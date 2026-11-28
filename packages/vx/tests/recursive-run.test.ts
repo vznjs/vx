@@ -100,6 +100,38 @@ describe('vx run inside a task', () => {
     expect(r.text).toContain('task app#ci runs `vx pipeline` inside its own workspace')
   }, 30_000)
 
+  // `vx watch` in a task of its own workspace: the refusal was a failed
+  // cycle, and the watch waited for an edit that could never fix it, so
+  // the outer task (and the CI job) never ended.
+  it('refuses vx watch and exits, never watching', async () => {
+    await addProject(
+      root,
+      'app',
+      `export default { tasks: { lint: { exec: { command: 'echo lint' } } } }`,
+    )
+    const r = await vx(root, ['watch', 'lint', '--all'], {
+      env: { VX_RUN_WORKSPACE: root, VX_RUN_TASK: 'app#dev' },
+    })
+    expect(r.text).toContain('task app#dev runs `vx watch` inside its own workspace')
+    expect(r.text).not.toContain('watching')
+    expect(r.code).toBe(1)
+  }, 30_000)
+
+  // A task following its own run: the run waited on the task, and each
+  // line the task printed came back to it as the run's output, without bound.
+  it('refuses vx last --live --follow of its own run', async () => {
+    await addProject(
+      root,
+      'app',
+      `export default { tasks: { lint: { exec: { command: 'echo lint' } } } }`,
+    )
+    const r = await vx(root, ['last', '--live', '--follow'], {
+      env: { VX_RUN_WORKSPACE: root, VX_RUN_TASK: 'app#watcher' },
+    })
+    expect(r.text).toContain('task app#watcher follows the run it is part of')
+    expect(r.code).toBe(1)
+  }, 30_000)
+
   // An outer run started at a root reached through a symlink (`run({ cwd })`,
   // macOS's /var/folders) marks its tasks with that spelling, and the inner
   // vx resolves its root from the canonical cwd: compared as strings, the
