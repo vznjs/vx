@@ -675,12 +675,15 @@ function right(text: string, width: number, colors: ColorSupport): string {
 /** `900B`, `412MB`, `1.1GB`: one width for a size, whatever it is. */
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes}B`
+  // Each tier is the printed value's: 1 MiB less 100 bytes printed `1024KB`,
+  // 999.6 MB `1000MB` and 9.97 GB `10.0GB`, each a column wider than a size.
+  const kb = Math.round(bytes / 1024)
+  if (kb < 1024) return `${kb}KB`
   const mb = bytes / 1024 / 1024
-  if (mb < 1) return `${Math.round(bytes / 1024)}KB`
-  if (mb < 9.95) return `${mb.toFixed(1)}MB`
-  if (mb < 1000) return `${Math.round(mb)}MB`
+  if (Number(mb.toFixed(1)) < 10) return `${mb.toFixed(1)}MB`
+  if (Math.round(mb) < 1000) return `${Math.round(mb)}MB`
   const gb = mb / 1024
-  return gb < 10 ? `${gb.toFixed(1)}GB` : `${Math.round(gb)}GB`
+  return Number(gb.toFixed(1)) < 10 ? `${gb.toFixed(1)}GB` : `${Math.round(gb)}GB`
 }
 
 // A run names a handful of workers over thousands of rows: each painted
