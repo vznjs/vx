@@ -9,6 +9,7 @@ export {
   nxProjectTarget,
   projectAtDir,
   projectNamed,
+  nestedRunRefusal,
 } from './run.js'
 export { CYCLE_INTERRUPT } from './run-stop.js'
 export {

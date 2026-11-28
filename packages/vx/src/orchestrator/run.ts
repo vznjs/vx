@@ -600,20 +600,14 @@ async function runOnBus(
   )
   // Resolved once, beside the keys that fold it (prepare.ts).
   const cleanOutputs = await abandoning(() => workspaceCleanOf(prepared.hashCache))
-  // A task whose command re-enters `vx run` in this workspace is refused:
-  // reaching the same task again forks runs until the machine gives out, and
-  // otherwise (`ci` shelling out to `vx run lint`) the nested run escapes the
-  // schedule, the concurrency budget and the task's key. The markers `taskEnv`
-  // sets on every child name the task. Roots compare canonical (symlinked cwd,
-  // macOS /var/folders); empty is unset.
-  const outerRoot = process.env[VX_RUN_WORKSPACE_ENV] || undefined
-  if (outerRoot !== undefined && canonical(outerRoot) === canonical(prepared.workspaceRoot)) {
-    await leaveUnrun()
+  const nested = nestedRunRefusal(
+    prepared.workspaceRoot,
     // `vx pipeline pr` is no `vx run` to the user who typed it.
-    const verb = /^vx [\w-]+/.exec(options.command ?? '')?.[0] ?? 'vx run'
-    throw new UserError(
-      `task ${process.env[VX_RUN_TASK_ENV] ?? '<unknown>'} runs \`${verb}\` inside its own workspace: a nested run is invisible to the outer graph (its tasks escape the schedule, the concurrency budget and the cache key) and a loop back to this task forks without bound. Declare what it needs with dependsOn instead.`,
-    )
+    /^vx [\w-]+/.exec(options.command ?? '')?.[0] ?? 'vx run',
+  )
+  if (nested !== undefined) {
+    await leaveUnrun()
+    throw nested
   }
   const nothing = await abandoning(() => nothingToRun(prepared, options, log))
   if (nothing !== undefined) {
@@ -2799,4 +2793,22 @@ function executorReports(warn: (line: string) => void) {
         undefined,
       ),
   }
+}
+
+/**
+ * The refusal of a task whose command re-enters `vx run`, `vx pipeline` or
+ * `vx watch` in this workspace, or undefined: reaching the same task again
+ * forks runs until the machine gives out, and otherwise (`ci` shelling out
+ * to `vx run lint`) the nested run escapes the schedule, the concurrency
+ * budget and the task's key. The markers `taskEnv` sets on every child name
+ * the task. Roots compare canonical (symlinked cwd, macOS /var/folders);
+ * empty is unset. `vx watch` asks before its first run: a refusal there was
+ * a failed cycle, and the watch held its task open forever.
+ */
+export function nestedRunRefusal(workspaceRoot: string, verb: string): UserError | undefined {
+  const outerRoot = process.env[VX_RUN_WORKSPACE_ENV] || undefined
+  if (outerRoot === undefined || canonical(outerRoot) !== canonical(workspaceRoot)) return undefined
+  return new UserError(
+    `task ${process.env[VX_RUN_TASK_ENV] ?? '<unknown>'} runs \`${verb}\` inside its own workspace: a nested run is invisible to the outer graph (its tasks escape the schedule, the concurrency budget and the cache key) and a loop back to this task forks without bound. Declare what it needs with dependsOn instead.`,
+  )
 }

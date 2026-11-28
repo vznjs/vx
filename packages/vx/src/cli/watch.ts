@@ -21,6 +21,7 @@ import {
   commandWindows,
   fingerprintClaims,
   forwardedSignal,
+  nestedRunRefusal,
   runCore as runOrchestrator,
   type HeldPersistent,
   type CoreRunOptions,
@@ -162,6 +163,8 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
   // run has staged the configs. Plus the workspace root, for lockfile
   // changes.
   const workspaceRoot = await findWorkspaceRoot(cwd)
+  const nested = nestedRunRefusal(workspaceRoot, 'vx watch')
+  if (nested !== undefined) throw nested
   // No lock yet is no project yet: the first cycle fails saying so, and
   // the lock `vx lock` writes is the event that arms the set.
   let unlocked = false

@@ -1019,9 +1019,9 @@ interface ExecEnv {
   `VX_RUN_TASK` (`project#task`) are added too.
 - vx sets these three over every layer, so a `define` of one is refused
   at load.
-- `vx run` in a task's command, in that same workspace, is refused: a
-  loop back to itself forks a run per run without bound. Declare it with
-  `dependsOn`.
+- `vx run`, `vx pipeline` or `vx watch` in a task's command, in that same
+  workspace, is refused, and exits 1: a loop back to itself forks a run
+  per run without bound. Declare it with `dependsOn`.
 - Why: even a nested run that ends is invisible to the outer graph. Its
   tasks escape the schedule, the concurrency budget and the cache key.
 - Driving a _different_ workspace from a task (a fixture suite, a
