@@ -7,6 +7,7 @@ import type { Pipeline } from '../config.js'
 import { envName, parseSettingValue, SETTINGS, settingRefusal } from '../settings.js'
 import { setVxOnlyEnv, nearest } from '../util/index.js'
 import {
+  expandHome,
   findWorkspaceRoot,
   loadWorkspaceConfig,
   PIPELINE_FLAGS,
@@ -110,7 +111,7 @@ export async function pipelineCmd(args: readonly string[]): Promise<number> {
   // Its paths are the workspace file's, so they stand from the root, as
   // `cache.dir` there does: from a project's directory a relative
   // `cacheDir` put a second cache inside that project.
-  const rooted = (p: string): string => path.resolve(root, p)
+  const rooted = (p: string): string => path.resolve(root, expandHome(p))
   const saved = {
     ...pipeline,
     ...(pipeline.cacheDir !== undefined ? { cacheDir: rooted(pipeline.cacheDir) } : {}),

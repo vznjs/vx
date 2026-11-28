@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { isatty } from 'node:tty'
-import { findWorkspaceRoot } from '../workspace/index.js'
+import { expandHome, findWorkspaceRoot } from '../workspace/index.js'
 import { AFFECTED_EMPTY, anchoredSpecError, flagHint, refuse, seeHelp } from './help.js'
 import {
   planCore,
@@ -232,7 +232,7 @@ function parse(
           error: `--cache-dir requires a path (got flag ${v}; a path that starts with - needs --cache-dir=${v})`,
         }
       }
-      out.cacheDir = v
+      out.cacheDir = expandHome(v)
     } else if (isFlag(a, '--cache-policy')) {
       cacheFlag = true
       const name = '--cache-policy'

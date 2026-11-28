@@ -3171,7 +3171,7 @@ A `vx watch` cycle holding the lock reads `a vx watch cycle (pid N)`, a clean `a
 vx cache clean --older-than 7d --cache-dir /tmp/vx-cache
 ```
 
-`--cache-dir <path>` names another folder, relative to the current one as on `vx run`, so a run that wrote elsewhere can be cleaned there.
+`--cache-dir <path>` names another folder, relative to the current one as on `vx run` (`~/` from the home directory), so a run that wrote elsewhere can be cleaned there.
 
 ### Other subcommands
 

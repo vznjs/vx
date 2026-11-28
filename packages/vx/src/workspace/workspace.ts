@@ -185,6 +185,17 @@ async function refuseNotAFile(file: string): Promise<never> {
 }
 
 /**
+ * `~` and `~/x` as the home directory and a path in it; any other path as it
+ * is. No shell expands `~` in a config string, a quoted variable or after a
+ * flag's `=`, and `'~/.cache/vx'` made a directory named `~` in the workspace.
+ */
+export function expandHome(p: string): string {
+  return p === '~' || p.startsWith('~/')
+    ? path.join(process.env['HOME'] || homedir(), p.slice(1))
+    : p
+}
+
+/**
  * The workspace's cache dir: `VX_CACHE_DIR`, else `cache.dir`, else
  * `.vx/cache`, relative to the root (`--cache-dir` beats both).
  */
@@ -198,10 +209,7 @@ export function resolveCacheDir(root: string, config: WorkspaceConfig | null): s
   const fromEnv = env !== undefined && env !== ''
   const rel = (fromEnv ? env : config?.cache?.dir) ?? path.join('.vx', 'cache')
   const home = process.env['HOME'] || homedir()
-  // No shell expands `~` in a config string or a quoted variable, and
-  // `'~/.cache/vx'` made a directory named `~` in the workspace.
-  const dir =
-    rel === '~' || rel.startsWith('~/') ? path.join(home, rel.slice(1)) : path.resolve(root, rel)
+  const dir = path.resolve(root, expandHome(rel))
   // The cache writes a `*`.gitignore beside its index: a bare `~` made a
   // directory named `~`, and expanded it would land in home itself.
   if (path.resolve(dir) === path.resolve(home)) {
