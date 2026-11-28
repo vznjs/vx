@@ -31,6 +31,7 @@ import {
   type LiveSnapshot,
   liveSocketPath,
   exitSignal,
+  ownRunTask,
   runFailures,
   shellQuote,
   taskLog,
@@ -1101,6 +1102,15 @@ export async function lastCmd(args: readonly string[]): Promise<number> {
   if (parsed.error !== undefined) throw new UserError(`vx last: ${parsed.error}`, 'VX_E_USAGE')
 
   const root = await findWorkspaceRoot(process.cwd())
+  // A task following its own run: the run ends only after the task, and
+  // each line it printed came back to it as the run's, without bound
+  // (1.2 GB of log in 20 s).
+  const own = parsed.follow === true ? ownRunTask(root) : undefined
+  if (own !== undefined)
+    throw new UserError(
+      `vx last: task ${own} follows the run it is part of: that run ends only after the task does, and what the task prints comes back to it — run vx last --live for a snapshot, or follow from outside the run`,
+      'VX_E_USAGE',
+    )
   if (parsed.live === true) return await printLive(root, parsed.follow === true, parsed.format)
   const at = verbWorkspace(root)
   const cacheDir = await cliCacheDir(at, parsed.cacheDir)

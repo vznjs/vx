@@ -2806,9 +2806,20 @@ function executorReports(warn: (line: string) => void) {
  * a failed cycle, and the watch held its task open forever.
  */
 export function nestedRunRefusal(workspaceRoot: string, verb: string): UserError | undefined {
+  const task = ownRunTask(workspaceRoot)
+  if (task === undefined) return undefined
+  return new UserError(
+    `task ${task} runs \`${verb}\` inside its own workspace: a nested run is invisible to the outer graph (its tasks escape the schedule, the concurrency budget and the cache key) and a loop back to this task forks without bound. Declare what it needs with dependsOn instead.`,
+  )
+}
+
+/**
+ * The task (`project#task`, or `<unknown>`) this process runs under when a
+ * run on `workspaceRoot` started it, else undefined: one workspace holds
+ * one run at a time, so a run there is the task's own.
+ */
+export function ownRunTask(workspaceRoot: string): string | undefined {
   const outerRoot = process.env[VX_RUN_WORKSPACE_ENV] || undefined
   if (outerRoot === undefined || canonical(outerRoot) !== canonical(workspaceRoot)) return undefined
-  return new UserError(
-    `task ${process.env[VX_RUN_TASK_ENV] ?? '<unknown>'} runs \`${verb}\` inside its own workspace: a nested run is invisible to the outer graph (its tasks escape the schedule, the concurrency budget and the cache key) and a loop back to this task forks without bound. Declare what it needs with dependsOn instead.`,
-  )
+  return process.env[VX_RUN_TASK_ENV] || '<unknown>'
 }

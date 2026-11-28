@@ -10,6 +10,7 @@ export {
   projectAtDir,
   projectNamed,
   nestedRunRefusal,
+  ownRunTask,
 } from './run.js'
 export { CYCLE_INTERRUPT } from './run-stop.js'
 export {

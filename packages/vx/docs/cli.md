@@ -6397,6 +6397,9 @@ success  @demo/web#test  1.20s
   killed with its socket left counts.
 - A run that does not answer within 5 s reads the same.
 - `--live` combines only with `--follow`, `--format` and `--cache-dir`.
+- `--follow` from a task of the run it would follow is refused (exit 1,
+  `VX_E_USAGE`): the run ends only after the task, and what the task
+  prints comes back to it. `--live` alone answers there.
 
 </div>
 </details>
