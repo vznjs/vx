@@ -3077,6 +3077,7 @@ interface CacheSettings {
 - `'build/.vx-cache'` is from the workspace root, `'~/vx-cache'` from the home directory, and `'/var/vx'` is used as-is.
 - `'~'` alone is refused: the home directory is not a cache.
 - `vx run`, `vx cache clean` and every other reader resolve the path the same way.
+- `--cache-dir=~/vx` and a pipeline's `cacheDir: '~/vx'` are from the home directory too: no shell expands `~` after `=`.
 - `''`, `'.'`, `'packages'`, `'..'` or `'/'` is refused before anything is written. A cache's `*` `.gitignore` would hide your sources from git and the keys.
 - That is: a first index is refused in a directory holding a `package.json`, `pnpm-workspace.yaml`, `vx.config.*` or `.vx/workspace.*`.
 - It is refused, too, where a subdirectory holds one, and in a directory that holds the workspace.

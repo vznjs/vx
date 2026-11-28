@@ -3,6 +3,8 @@
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { resolveCacheDir } from '../src/workspace/index.js'
+import { parseRunArgs } from '../src/cli/run.js'
+import { parseCacheDirFlag } from '../src/cli/workspace-config.js'
 import { restoreEnv } from './helpers/env.js'
 
 function refusal(f: () => unknown): string {
@@ -46,6 +48,25 @@ describe('a cache.dir under ~', () => {
     // Control: a directory under home is taken.
     delete process.env['VX_CACHE_DIR']
     expect(resolveCacheDir('/ws', { cache: { dir: '~/.vx' } })).toBe('/home/someone/.vx')
+  })
+})
+
+// `--cache-dir=~/vx` reaches vx unexpanded (a shell expands no `~` after
+// `=`), and so does `cacheDir: '~/vx'` in a pipeline: both made a directory
+// named `~` where `cache.dir` and VX_CACHE_DIR name home.
+describe('--cache-dir under ~', () => {
+  it('names the home directory, in vx run and in the reading verbs, and in --profile=', () => {
+    process.env['HOME'] = '/home/someone'
+    expect(parseRunArgs(['b', '--cache-dir=~/vx']).cacheDir).toBe('/home/someone/vx')
+    expect(parseRunArgs(['b', '--cache-dir', '~/vx']).cacheDir).toBe('/home/someone/vx')
+    expect(parseCacheDirFlag(['--cache-dir=~/vx'], 0)).toEqual({
+      cacheDir: '/home/someone/vx',
+      next: 0,
+    })
+    // Control: a name that only starts with `~` is the path as typed.
+    expect(parseRunArgs(['b', '--cache-dir=~vx']).cacheDir).toBe('~vx')
+    expect(parseRunArgs(['b', '--profile=~/p.json']).profile).toBe('/home/someone/p.json')
+    expect(parseCacheDirFlag(['--cache-dir', 'x/~'], 0)).toEqual({ cacheDir: 'x/~', next: 1 })
   })
 })
 

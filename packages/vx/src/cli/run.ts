@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { isatty } from 'node:tty'
-import { findWorkspaceRoot } from '../workspace/index.js'
+import { expandHome, findWorkspaceRoot } from '../workspace/index.js'
 import { AFFECTED_EMPTY, anchoredSpecError, flagHint, refuse, seeHelp } from './help.js'
 import {
   planCore,
@@ -232,7 +232,7 @@ function parse(
           error: `--cache-dir requires a path (got flag ${v}; a path that starts with - needs --cache-dir=${v})`,
         }
       }
-      out.cacheDir = v
+      out.cacheDir = expandHome(v)
     } else if (isFlag(a, '--cache-policy')) {
       cacheFlag = true
       const name = '--cache-policy'
@@ -295,7 +295,7 @@ function parse(
     } else if (a.startsWith('--profile=')) {
       // An empty `=` takes the bare form's default; resolved against cwd it
       // named the cwd directory and failed with EISDIR after the run.
-      out.profile = a.slice('--profile='.length) || 'profile.json'
+      out.profile = expandHome(a.slice('--profile='.length) || 'profile.json')
     } else if (a === '--affected') {
       out.affected = ''
       spacedValue('--affected', before[i + 1])

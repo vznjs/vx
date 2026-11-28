@@ -101,6 +101,8 @@ export function linkDiscoveredEdges(
 export function checkProjectNames(root: string, metas: ProjectMeta[]): ProjectMeta[]
 // Why `dependsOn` or `--filter` would read a project name as something else, or null
 export function projectNameProblem(name: string): string | null
+// `~` and `~/x` as home and a path in it; any other path as it is
+export function expandHome(p: string): string
 export function resolveCacheDir(root: string, config: WorkspaceConfig | null): string
 export function resolveStoreRoot(
   root: string,
@@ -241,6 +243,7 @@ Resolves the cache directory:
 - The home directory itself is refused: the cache writes a `*`
   `.gitignore` beside its index (D-153).
 - Default: `<root>/.vx/cache`.
+- `--cache-dir=~/vx` and a pipeline's `cacheDir: '~/vx'` expand the same way (`expandHome`): no shell expands `~` after `=`.
 
 #### `resolveStoreRoot(root, config)`
 

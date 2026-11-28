@@ -19,6 +19,7 @@ import {
 import type { BranchFacts, VxPlugin } from '../orchestrator/index.js'
 import {
   buildPackageGraph,
+  expandHome,
   type ProjectEntry,
   type ProjectMeta,
   resolveCacheDir,
@@ -162,7 +163,7 @@ export function parseCacheDirFlag(
       error: `--cache-dir requires a path (got flag ${v}; a path that starts with - needs --cache-dir=${v})`,
     }
   }
-  return { cacheDir: v, next: a === '--cache-dir' ? i + 1 : i }
+  return { cacheDir: expandHome(v), next: a === '--cache-dir' ? i + 1 : i }
 }
 
 /**
