@@ -595,8 +595,10 @@ describe('loadProjectConfig', () => {
       await expect(load(['dist/**', '!../secret.txt'])).rejects.toThrow(
         /'\.\.' path segments are not allowed/,
       )
-      const literal = ['%2e%2e/t.txt', '．．/t.txt', '~/t.txt', 'dist/**']
+      const literal = ['%2e%2e/t.txt', '．．/t.txt', 'dist/**']
       expect((await load(literal)).tasks?.['build']?.outputs?.files).toEqual(literal)
+      // `~` is no literal: `allow.read` and `cache.dir` read it as home.
+      await expect(load(['dist/**', '~/t.txt'])).rejects.toThrow(/starts at "~"/)
     })
 
     it('the directory-itself refusal also strips a leading `!`', async () => {
