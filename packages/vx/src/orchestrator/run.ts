@@ -48,7 +48,7 @@ import {
 import { resetSandbox } from '../sandbox/index.js'
 import { DeferredOutputs } from './deferred-outputs.js'
 import { encodeOutputLog } from './output-log.js'
-import { workspaceCleanOf } from './task-hash.js'
+import { setRunTimeout, workspaceCleanOf } from './task-hash.js'
 import { resolveDownloadModes } from './download-policy.js'
 import { trailable, TrailingOutputs } from './trailing-outputs.js'
 import {
@@ -589,6 +589,7 @@ async function runOnBus(
   // Setting variables are read before any task, so a bad value is refused here,
   // not mid-run, and never throws past the teardown and cache close.
   options = await abandoning(() => withRunSettings(options, prepared.workspaceConfig))
+  setRunTimeout(prepared.hashCache, options.timeout)
   const inputStability: { run: InputStability; workspace?: InputStability } = await abandoning(
     () => ({
       run: inputStabilityEnv(),
@@ -2139,6 +2140,9 @@ async function runOnBus(
     live?.unlisten()
     live?.dispose()
     stop.detach()
+    // A probe past its task's timeout runs on until here: a `vx watch` cycle
+    // left each one it timed out under the long-lived process.
+    stopRuntimeProbes(hashCache.runtime, hashCache.workspaceRuntime)
     // Plugins installed at the top of run() get their bus subscriptions
     // released here. Idempotent; safe even if installPlugins threw.
     disposePlugins?.()
@@ -2306,6 +2310,7 @@ export async function planCore(options: CoreRunOptions): Promise<RunPlan> {
   )
   try {
     options = withRunSettings(options, prepared.workspaceConfig)
+    setRunTimeout(prepared.hashCache, options.timeout)
     if (prepared.unresolvedTasks.length > 0) {
       return {
         tasks: [],
@@ -2373,6 +2378,7 @@ export async function planCore(options: CoreRunOptions): Promise<RunPlan> {
   } finally {
     // The plan called the cache and executor factories; teardown releases what
     // they opened, as a run's end does.
+    stopRuntimeProbes(prepared.hashCache.runtime, prepared.hashCache.workspaceRuntime)
     await teardownPlugins(prepared.plugins, warnOf(log))
     prepared.cache.close()
     // The same table a run prints: a dry run profiles the prepare stages on a

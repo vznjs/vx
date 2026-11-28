@@ -108,3 +108,19 @@ it('vx last and vx why name a key not derived, and keep the line vx said', async
     '  verdict   this task never ran: app#build did not pass, so it recorded no cache key — nothing to compare\n',
   )
 }, 60_000)
+
+// A probe that never answered held the run past every timeout, printing
+// nothing: `run.timeout` bounded only commands, and a hung `git` or
+// `node -e` in inputs.runtime stalled CI until the job's own limit.
+it("a probe that outlives the task's timeout fails the key, naming whose limit", async () => {
+  await project(`runtime: ['sleep 300']`)
+  const cwd = path.join(root, 'packages', 'app')
+  const started = Date.now()
+  const r = await vx('run', 'build', '--all', '--timeout', '1s')
+  expect(Date.now() - started).toBeLessThan(15_000)
+  expect(r.code).toBe(1)
+  expect(r.out + r.err).toContain(
+    `[vx] app#build: cache key not derived: inputs.runtime probe gave no answer in 1000ms: sleep 300 (cwd: ${cwd}); the run's timeout (--timeout, VX_RUN_TIMEOUT or run.timeout); raise it, or set the task's exec.timeout`,
+  )
+  expect(await Bun.file(path.join(cwd, 'ran.txt')).exists()).toBe(false)
+}, 60_000)

@@ -96,6 +96,16 @@ export function taskTimeoutMs(step: ExecConfig): number | undefined {
   return step.timeout === undefined ? undefined : parseDuration(step.timeout)!
 }
 
+/**
+ * Whose limit a timeout was and how to raise it, after the line that says it
+ * fired: "after 120000ms" alone sent the user looking for where it came from.
+ */
+export function timeoutOwner(fromTask: boolean): string {
+  return fromTask
+    ? "; the task's exec.timeout; raise it to give it longer"
+    : "; the run's timeout (--timeout, VX_RUN_TIMEOUT or run.timeout); raise it, or set the task's exec.timeout"
+}
+
 /** Persistent task `node` as a `servers` executor starts it: no forwarded args, which a dependency never gets. */
 export function serverSpec(
   node: TaskNode,
