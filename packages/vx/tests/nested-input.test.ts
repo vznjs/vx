@@ -94,6 +94,19 @@ describe('an output under a nested project', () => {
     expect(msg).toContain('Let a task of packages/a/dist write them')
   })
 
+  // Offered as the fix, `outputs.workspaceFiles: ['packages/a/dist']` was
+  // refused in turn: the clean before a run would delete dist's config.
+  it('offers no workspaceFiles spelling that covers the project config', async () => {
+    for (const out of ['dist', 'dist/**']) {
+      const msg = await lockError(await workspace(['src/**'], [out]))
+      expect(msg).toContain(`writes "${out}" in outputs.files, which lies inside the project`)
+      expect(msg).toContain(
+        `name in outputs.workspaceFiles only the files it writes there: "packages/a/${out}" ` +
+          'covers packages/a/dist/vx.config.mjs, the config of packages/a/dist',
+      )
+    }
+  })
+
   it('is refused in one alternative of a brace', async () => {
     expect(await lockError(await workspace(['src/**'], ['{out,dist}/**']))).toContain(
       '"{out,dist}/**" in outputs.files',

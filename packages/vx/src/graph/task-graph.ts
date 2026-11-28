@@ -863,7 +863,7 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
 
   checkGraph(nodes, options.workspaceRoot, options.rules)
   if (options.nestedProjects !== undefined && options.rules?.locked !== true)
-    refuseNestedGlobs(nodes, options.nestedProjects, options.workspaceRoot)
+    refuseNestedGlobs(nodes, options.nestedProjects, options.workspaceRoot, options.projectConfigs)
   if (options.projectConfigs !== undefined && options.workspaceRoot !== undefined)
     refuseConfigOutputs(nodes, options.projectConfigs, options.workspaceRoot)
   return nodes
@@ -918,6 +918,7 @@ function refuseNestedGlobs(
   nodes: ReadonlyMap<string, TaskNode>,
   nested: ReadonlyMap<string, ReadonlyArray<{ name: string; dir: string; workspace?: boolean }>>,
   workspaceRoot: string | undefined,
+  configs: ReadonlyArray<{ name: string; configPath: string }> = [],
 ): void {
   for (const n of nodes.values()) {
     const inner = nested.get(n.projectName)
@@ -961,14 +962,38 @@ function refuseNestedGlobs(
                   `(${JSON.stringify(rel)}).`
               : `${n.id} writes ${JSON.stringify(g)} in outputs.files, which lies inside the project ` +
                   `${hit.name}: a project's globs never reach another project's files, so it saves ` +
-                  `nothing. Let a task of ${hit.name} write them, or name them in outputs.workspaceFiles ` +
-                  `(${JSON.stringify(rel)}).`,
+                  `nothing. Let a task of ${hit.name} write them, or ` +
+                  nestedOutputSpelling(rel, hit.name, configs, workspaceRoot),
             side === 'inputs' ? 'VX_E_NESTED_INPUT' : 'VX_E_NESTED_OUTPUT',
           )
         }
       }
     }
   }
+}
+
+/**
+ * The `outputs.workspaceFiles` spelling a nested output refusal offers. Over
+ * the project's config (`dist`, `dist/**`) it is refused in turn, as the
+ * clean before a run would delete that config: then only the files written.
+ */
+function nestedOutputSpelling(
+  rel: string,
+  project: string,
+  configs: ReadonlyArray<{ name: string; configPath: string }>,
+  workspaceRoot: string | undefined,
+): string {
+  const config = configs.find((c) => c.name === project)
+  const configRel =
+    config === undefined || workspaceRoot === undefined
+      ? undefined
+      : relPosix(workspaceRoot, config.configPath)
+  if (configRel === undefined || !asTrees([rel]).some((t) => taskGlob(t).match(configRel)))
+    return `name them in outputs.workspaceFiles (${JSON.stringify(rel)}).`
+  return (
+    `name in outputs.workspaceFiles only the files it writes there: ${JSON.stringify(rel)} ` +
+    `covers ${configRel}, the config of ${project}, which the clean before a run would delete.`
+  )
 }
 
 /**
