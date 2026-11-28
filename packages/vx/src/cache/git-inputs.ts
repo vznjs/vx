@@ -300,7 +300,12 @@ class OidSlot {
    */
   drop(paths: Iterable<string>): void {
     if (this.built !== undefined) for (const p of paths) this.built.delete(p)
-    else (this.dropped ??= []).push(...paths)
+    else {
+      // One push per path: spread into push's arguments, ~700k restored
+      // outputs overflowed the stack and failed the task's save.
+      const dropped = (this.dropped ??= [])
+      for (const p of paths) dropped.push(p)
+    }
   }
 }
 
@@ -918,7 +923,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     // 648).
     if (!this.has(partitionDir)) return
     const cur = this.changed.get(partitionDir)
-    if (cur) cur.push(...relPaths)
+    // One push per path: spread, ~700k outputs overflowed the stack.
+    if (cur) for (const rel of relPaths) cur.push(rel)
     else this.changed.set(partitionDir, [...relPaths])
     // These paths just changed on disk; their index OIDs (if any) no
     // longer describe the working-tree content.
@@ -1570,19 +1576,19 @@ export function listingEnv(dir: string, workspaceRoot: string): Record<string, s
 }
 
 /** Every file and symlink under `dir`, relative and `/`-separated; a `.git` is skipped, a link not followed. */
-function walkFiles(dir: string, rel = ''): string[] {
+function walkFiles(dir: string, rel = '', out: string[] = []): string[] {
   let entries
   try {
     entries = readdirSync(path.join(dir, rel), { withFileTypes: true })
   } catch {
-    return []
+    return out
   }
-  const out: string[] = []
   for (const e of entries) {
     // Nothing tracks a vendored tree's files; an install there is not one.
     if (e.name === '.git' || e.name === 'node_modules') continue
     const r = rel === '' ? e.name : `${rel}/${e.name}`
-    if (e.isDirectory()) out.push(...walkFiles(dir, r))
+    // Into one list: a subtree's spread into push overflowed the stack past ~700k files.
+    if (e.isDirectory()) walkFiles(dir, r, out)
     else out.push(r)
   }
   return out
