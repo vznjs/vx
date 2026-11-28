@@ -1329,6 +1329,12 @@ describe('project name', () => {
     ['{ui}', 'reads as a directory to a filter'],
     // `ui{x}` read as the projects named `ui` in directory `x`.
     ['ui{x}', "ends in '{…}', which a filter reads as a directory"],
+    // `--filter ../ui` and `--filter a/../../ui` were refused as outside the root.
+    ['../ui', "climbs out with '..', which a filter reads as a directory outside the workspace"],
+    [
+      'a/../../ui',
+      "climbs out with '..', which a filter reads as a directory outside the workspace",
+    ],
   ])('refuses %j, which dependsOn or --filter cannot name', (name, why) => {
     expect(refusal(name)).toBe(
       `${CFG}: \`name\` ${JSON.stringify(name)} ${why} — dependsOn, --filter and the CLI could not name the project. Rename it.`,
@@ -1346,6 +1352,8 @@ describe('project name', () => {
       '[x',
       'x]',
       '//',
+      '..',
+      'a/../ui',
     ])
       expect(refusal(ok)).toBeNull()
   })

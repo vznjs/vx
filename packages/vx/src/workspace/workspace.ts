@@ -956,6 +956,10 @@ export function projectNameProblem(name: string): string | null {
     return `ends in "[${f.gitSince}]", which a filter reads as a git range`
   if (f.tag === true) return "starts with 'tag:', which a filter reads as a tag selector"
   if (f.isPath) return 'reads as a directory to a filter'
+  // A name with a `/` is also a directory to a filter (`apps/web`), checked
+  // against the real root: `--filter ../web` was refused as outside it.
+  if (f.dirFallback !== undefined && path.posix.normalize(name).split('/')[0] === '..')
+    return "climbs out with '..', which a filter reads as a directory outside the workspace"
   return null
 }
 
