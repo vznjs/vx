@@ -1598,6 +1598,11 @@ describe('list headers', () => {
     // Below 10 MB a size keeps one decimal: 1.2 MB is not 1MB.
     expect(formatSize(1.2 * MB)).toBe('1.2MB')
     expect(formatSize(340 * 1024)).toBe('340KB')
+    // A size just under a tier prints in the next one, never a column wider.
+    expect(formatSize(MB - 100)).toBe('1.0MB')
+    expect(formatSize(999.6 * MB)).toBe('1.0GB')
+    expect(formatSize(9.97 * 1024 * MB)).toBe('10GB')
+    expect(formatSize(9.96 * MB)).toBe('10MB')
     under('blocks', '14')
     expect(head.indexOf('worker')).toBe(row.indexOf('linux-arm-r\u2026'))
     expect(head.indexOf('task')).toBe(row.indexOf('p#a'))
