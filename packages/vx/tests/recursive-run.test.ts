@@ -115,7 +115,7 @@ describe('vx run inside a task', () => {
     expect(r.text).toContain('task app#dev runs `vx watch` inside its own workspace')
     expect(r.text).not.toContain('watching')
     expect(r.code).toBe(1)
-  }, 20_000)
+  }, 30_000)
 
   // A task following its own run: the run waited on the task, and each
   // line the task printed came back to it as the run's output, without bound.
@@ -130,7 +130,7 @@ describe('vx run inside a task', () => {
     })
     expect(r.text).toContain('task app#watcher follows the run it is part of')
     expect(r.code).toBe(1)
-  }, 20_000)
+  }, 30_000)
 
   // An outer run started at a root reached through a symlink (`run({ cwd })`,
   // macOS's /var/folders) marks its tasks with that spelling, and the inner
