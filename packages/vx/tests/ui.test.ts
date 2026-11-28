@@ -113,6 +113,15 @@ describe('ui components', () => {
     expect(Bun.stripANSI(painted.split('\n')[1]!)).toBe('  a#build  1s')
   })
 
+  // `vx why` after a change to every one of 1.1M inputs: a column's width
+  // spread a row per argument and threw RangeError.
+  it('table: a million rows', () => {
+    const rows = Array.from({ length: 1_000_000 }, (_, i) => [i === 7 ? 'longest' : 'x'])
+    const out = ui.table(['f'], rows).lines({ enabled: false, columns: 80 })
+    expect(out.length).toBe(1_000_001)
+    expect(out[8]).toBe('  longest')
+  }, 30_000)
+
   it('inline tokens nest inside text, blocks print a blank line apart', () => {
     expect(
       plain(ui.text(['wrote ', ui.path('dist/**'), ' for ', ui.id('a#build')]), ui.fix('vx lock')),
