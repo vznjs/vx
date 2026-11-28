@@ -210,6 +210,7 @@ refused by `vx lock`:
 - `web...` or `...web`: a dependency walk.
 - `web[main]`: a trailing `[<ref>]` is a git range.
 - `./web`, `{web}`, `web{dir}`: a directory form.
+- `../web`: a name with a `/` is also a directory, and this one is outside the workspace.
 - A name a plugin gives, and a project's path name, follow the same rule.
 - A plugin's name (a `package.json` `name`) is refused with its folder:
   rename it there.
