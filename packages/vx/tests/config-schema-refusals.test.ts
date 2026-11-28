@@ -837,6 +837,29 @@ describe('glob and filter refusals the sweep found unheld (item 653)', () => {
     expect(cacheRefusal({ files: ['src/**', '!src/**/*.spec.ts'] })).toBeNull()
   })
 
+  // `allow.read: ['~/.npmrc']` is the home file; the same spelling in a glob
+  // was a folder named `~` in the project, so the input keyed nothing, silently.
+  it('a glob starting at "~" is refused: vx expands no home', () => {
+    const home = (field: string, g: string, root: string) =>
+      `${CFG}: tasks.t.${field}: "${g}" starts at "~", which vx does not expand — ` +
+      `globs are ${root}-relative, so it names a folder called "~" there (write "[~]" for that folder)`
+    for (const g of ['~/.npmrc', '~', '!~/x', '{~/.npmrc,src/**}'])
+      expect(cacheRefusal({ files: ['src/**', g] })).toBe(home('inputs.files', g, 'project'))
+    expect(cacheRefusal({ files: ['src/**'], workspaceFiles: ['~/.npmrc'] })).toBe(
+      home('inputs.workspaceFiles', '~/.npmrc', 'workspace-root'),
+    )
+    expect(
+      taskRefusal({
+        exec: { command: 'x' },
+        inputs: { files: [] },
+        outputs: { files: ['~/.cache/x'] },
+        cache: true,
+      }),
+    ).toBe(home('outputs.files', '~/.cache/x', 'project'))
+    for (const g of ['[~]/x', 'src/~/x', './~/x', 'a~/x', '~a/x'])
+      expect(cacheRefusal({ files: ['src/**', g] })).toBeNull()
+  })
+
   it('"." in workspaceFiles names the workspace root and is refused', () => {
     expect(cacheRefusal({ files: ['src/**'], workspaceFiles: ['.'] })).toBe(
       `${CFG}: tasks.t.inputs.workspaceFiles: "." names the workspace root itself and selects nothing — use "**" for everything under it`,
