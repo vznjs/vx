@@ -295,7 +295,7 @@ function parse(
     } else if (a.startsWith('--profile=')) {
       // An empty `=` takes the bare form's default; resolved against cwd it
       // named the cwd directory and failed with EISDIR after the run.
-      out.profile = a.slice('--profile='.length) || 'profile.json'
+      out.profile = expandHome(a.slice('--profile='.length) || 'profile.json')
     } else if (a === '--affected') {
       out.affected = ''
       spacedValue('--affected', before[i + 1])

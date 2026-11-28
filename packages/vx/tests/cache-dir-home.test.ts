@@ -55,7 +55,7 @@ describe('a cache.dir under ~', () => {
 // `=`), and so does `cacheDir: '~/vx'` in a pipeline: both made a directory
 // named `~` where `cache.dir` and VX_CACHE_DIR name home.
 describe('--cache-dir under ~', () => {
-  it('names the home directory, in vx run and in the reading verbs', () => {
+  it('names the home directory, in vx run and in the reading verbs, and in --profile=', () => {
     process.env['HOME'] = '/home/someone'
     expect(parseRunArgs(['b', '--cache-dir=~/vx']).cacheDir).toBe('/home/someone/vx')
     expect(parseRunArgs(['b', '--cache-dir', '~/vx']).cacheDir).toBe('/home/someone/vx')
@@ -65,6 +65,7 @@ describe('--cache-dir under ~', () => {
     })
     // Control: a name that only starts with `~` is the path as typed.
     expect(parseRunArgs(['b', '--cache-dir=~vx']).cacheDir).toBe('~vx')
+    expect(parseRunArgs(['b', '--profile=~/p.json']).profile).toBe('/home/someone/p.json')
     expect(parseCacheDirFlag(['--cache-dir', 'x/~'], 0)).toEqual({ cacheDir: 'x/~', next: 1 })
   })
 })

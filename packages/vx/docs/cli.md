@@ -2326,7 +2326,7 @@ vx run build --profile
 | `dur` | length, in microseconds                                                       |
 | `tid` | the lane the task is drawn on                                                 |
 
-Default path: `profile.json` (cwd-relative).
+Default path: `profile.json` (cwd-relative). `--profile=~/p.json` is from the home directory.
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
