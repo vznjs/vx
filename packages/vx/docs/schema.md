@@ -517,6 +517,8 @@ as flaky still gets one more attempt.
 - `--fail-fast`: a task it kills when it stops the run is not retried. It
   ends `aborted`, even when its retry was already announced and
   preparing.
+- A key not derived (an `inputs.runtime` probe that failed or gave no
+  answer) is not retried: no attempt ran. The next run asks the probe again.
 - Declared outputs are cleaned before each retry, as before the first
   attempt. A failed attempt's partial outputs cannot leak into the next.
 - An [additive](caching.md#additive-outputs-two-tasks-one-tree-an-edge-between-them)
