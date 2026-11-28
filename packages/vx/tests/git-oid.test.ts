@@ -506,6 +506,19 @@ describe('GitFilesCache — OID bookkeeping', () => {
     expect(oids!.get(`${pkg}/src/a.ts`)).toBe('aaaa')
     expect(oids!.has(`${pkg}/dist/out.js`)).toBe(false)
   })
+
+  // A save or restore of ~800k output files (a cached node_modules) failed
+  // the task with "RangeError: Maximum call stack size exceeded": each list
+  // was spread into push's arguments.
+  it('markOutputsChanged takes a million paths, twice, before the lazy OIDs are built', () => {
+    const memo = new GitFilesCache()
+    memo.set(pkg, ['src/a.ts'])
+    memo.setLazyOids(pkg, () => new Map([[`${pkg}/src/a.ts`, 'aaaa']]))
+    const many = Array.from({ length: 1_000_000 }, (_, i) => `dist/${i}`)
+    memo.markOutputsChanged(pkg, many)
+    memo.markOutputsChanged(pkg, many)
+    expect(memo.oidsFor(pkg)!.get(`${pkg}/src/a.ts`)).toBe('aaaa')
+  })
 })
 
 describe('Cache.key — fileHashes seam', () => {
