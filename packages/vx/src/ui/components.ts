@@ -394,11 +394,12 @@ export type Column =
 export function table(columns: readonly Column[], rows: readonly (readonly Inline[])[]): Block {
   return block((c) => {
     const spec = (col: Column) => (typeof col === 'string' ? { title: col } : col)
-    const widthOf = (i: number): number =>
-      Math.max(
-        spec(columns[i]!).title.length,
-        ...rows.map((r) => (r[i] === undefined ? 0 : width(r[i]!))),
-      )
+    // A loop, not a spread: a row per argument threw past ~1M rows.
+    const widthOf = (i: number): number => {
+      let w = spec(columns[i]!).title.length
+      for (const r of rows) if (r[i] !== undefined) w = Math.max(w, width(r[i]!))
+      return w
+    }
     let shown = columns.map((_, i) => i)
     const last = columns.length - 1
     const under = columns.length > 1 && spec(columns[last]!).under === true
