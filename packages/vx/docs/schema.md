@@ -458,6 +458,9 @@ Default: no limit, unless the run sets one (`--timeout`, `run.timeout`).
   `exec.timeout` or the run's, and how to raise it.
 - A timeout is a real failure. A Ctrl-C teardown is reported `aborted`
   instead.
+- It bounds the task's `inputs.runtime` and `inputs.workspaceRuntime`
+  probes too, counted from each probe's start: one with no answer by then
+  fails the task before its command runs (see `inputs.runtime`).
 - A persistent task: `timeout` bounds the readiness wait instead. If
   `readyWhen` has not matched in time, the child is SIGTERMed and the task
   fails (see `persistent` below).
@@ -1570,6 +1573,7 @@ Default: `[]`, no commands.
 - A longer output is cut with `… N earlier characters dropped` above it.
 - Output that is not UTF-8 fails the run too. Pipe binary output through a hash or `od`.
 - `sleep 30 & echo x` answers `x` at once: the pipes are read for `250ms` after the shell exits, then the probe's process group is killed.
+- A probe with no answer within the task's timeout (`exec.timeout`, else the run's) fails the task: `inputs.runtime probe gave no answer in 3000ms: <command> (cwd: …)`, then whose limit it was. The probe is killed when the run ends. With no timeout, a hung probe holds the run until Ctrl-C.
 - What a leftover child prints later is not part of the answer.
 - The command sees only the essential environment every task sees (`PATH`, `HOME`, the locale; see `ExecEnv`), with vx's values.
 - It does not see the task's `exec.env.define` or `passThrough`, nor vx's other variables. One environment for every probe lets tasks share one spawn.
@@ -1606,7 +1610,7 @@ Default: `[]`, no commands.
 - A task whose `exec.env.define` sets `PATH` runs it on that `PATH`, once per distinct value.
 - A version manager's shim (nvm, Volta, mise, asdf) picks its version by the directory it runs in.
 - So a project with its own `.nvmrc`, `.tool-versions` or Volta pin needs `runtime: ['node -v']`. At the root, the probe answers the root's version, and a change to the project's pin replays the old output.
-- The rest is as in `runtime`: `sh -c`, run every time the key is needed, `vx lock` keeps the text, a non-zero exit fails the task.
+- The rest is as in `runtime`: `sh -c`, run every time the key is needed, `vx lock` keeps the text, a non-zero exit or no answer within the task's timeout fails the task.
 - `runtime: ['node -v']` and `workspaceRuntime: ['node -v']` never collide in the key: each field has its own space.
 
 </div>

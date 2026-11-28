@@ -32,13 +32,14 @@ import { explainServerExit, timeServer } from './persistent.js'
 import { shellVerdict } from './shell-verdict.js'
 import { forwardedSignal, terminateChildren } from './signals.js'
 import { computeTaskHash, keyOf } from './task-hash.js'
-import { keylessOf, timeoutOwner } from './task-policy.js'
+import { keylessOf } from './task-policy.js'
 import {
   forgetUndeclaredWrites,
   isAborted,
   taskBinDirs,
   taskEnv,
   taskTimeoutMs,
+  timeoutOwner,
 } from './task-process.js'
 
 /** How long a server may take to match `readyWhen` before vx says it waits. */

@@ -52,6 +52,7 @@ import {
 } from '../util/index.js'
 import { VERSION } from '../version.js'
 import { outputsLeft } from './run-report.js'
+import { taskTimeoutMs, timeoutOwner } from './task-process.js'
 import { expandGroupUpstream, filterUpstreamHashes } from './upstream.js'
 
 /**
@@ -100,6 +101,15 @@ type InputStrategies = { run?: InputStrategy; workspace?: InputStrategy }
 /** The run-level `inputs.stability.strategy` values the run's keys were derived under. */
 export function inputStrategiesOf(hashCache: HashCache): InputStrategies | undefined {
   return inputStrategies.get(hashCache)
+}
+
+/** The run's timeout (`run.timeout`), for a task without `exec.timeout`: it bounds probes too. */
+const runTimeouts = new WeakMap<HashCache, number>()
+
+/** Set once the run's settings are resolved, before any key is taken. */
+export function setRunTimeout(hashCache: HashCache, ms: number | undefined): void {
+  if (ms === undefined) runTimeouts.delete(hashCache)
+  else runTimeouts.set(hashCache, ms)
 }
 
 export function createHashCache(
@@ -585,6 +595,7 @@ function inputsArgs(args: ComputeHashArgs): ResolveInputsArgs {
     nestedProjectDirs: args.nestedProjectDirs,
     ...(args.gitFilesCache !== undefined ? { gitFilesCache: args.gitFilesCache } : {}),
     ...(args.probesAfterWrites?.has(args.node.id) === true ? { runtimeScope: args.node.id } : {}),
+    probeTimeout: probeTimeoutOf(cfg, args.hashCache),
     ...(args.hashCache !== undefined
       ? {
           runtimeCache: args.hashCache.runtime,
@@ -594,6 +605,16 @@ function inputsArgs(args: ComputeHashArgs): ResolveInputsArgs {
         }
       : {}),
   }
+}
+
+/** How long a task waits on its probes: its timeout, `exec.timeout` beating the run's. */
+function probeTimeoutOf(
+  cfg: TaskConfig,
+  hashCache: HashCache | undefined,
+): { ms: number; whose: string } | undefined {
+  const own = cfg.exec === undefined ? undefined : taskTimeoutMs(cfg.exec)
+  const ms = own ?? (hashCache === undefined ? undefined : runTimeouts.get(hashCache))
+  return ms === undefined ? undefined : { ms, whose: timeoutOwner(own !== undefined) }
 }
 
 async function resolveKeyInput(

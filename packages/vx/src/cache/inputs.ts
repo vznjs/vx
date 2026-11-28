@@ -147,6 +147,11 @@ export interface ResolveInputsArgs {
   /** Run-scoped memo of `inputs.workspaceRuntime`, by command alone. */
   workspaceRuntimeCache?: Map<string, Promise<string>>
   /**
+   * How long this task waits for each probe's answer, and whose limit it is
+   * (said after the failure): the task's timeout. Unset, it waits.
+   */
+  probeTimeout?: ProbeTimeout | undefined
+  /**
    * Answer this task's probes apart in both memos: they may read what its
    * upstream wrote this run. The task id.
    */
@@ -364,6 +369,7 @@ export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedIn
             `${args.runtimeScope === undefined ? `${args.projectDir}\0` : `${args.projectDir}\0${args.runtimeScope}\0`}${pathScope}`,
             'runtime',
             definedPath,
+            args.probeTimeout,
           ),
           resolveRuntimeValues(
             wsRuntimeDecl,
@@ -374,6 +380,7 @@ export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedIn
             `${args.runtimeScope === undefined ? '' : `\0${args.runtimeScope}\0`}${pathScope}`,
             'workspaceRuntime',
             definedPath,
+            args.probeTimeout,
           ),
         ])
   return {
@@ -987,6 +994,7 @@ async function resolveRuntimeValues(
   memoKeyPrefix: string,
   field: RuntimeField,
   definedPath: string | undefined,
+  timeout?: ProbeTimeout,
 ): Promise<Array<[string, string]>> {
   if (commands.length === 0) return []
   const unique = [...new Set(commands)].sort()
@@ -996,11 +1004,56 @@ async function resolveRuntimeValues(
       let p = memo?.get(key)
       if (p === undefined) {
         p = runRuntimeCommand(cmd, cwd, binDirs, workspaceRoot, memo, field, definedPath)
+        probeStarts.set(p, performance.now())
         memo?.set(key, p)
       }
-      return [cmd, await p] as [string, string]
+      return [cmd, timeout === undefined ? await p : await within(p, timeout, field, cmd, cwd)] as [
+        string,
+        string,
+      ]
     }),
   )
+}
+
+/** A task's limit on its probes' answers: `whose` follows the failure. */
+export interface ProbeTimeout {
+  readonly ms: number
+  readonly whose: string
+}
+
+/** When each probe started: a task's limit counts from there, however often its key is asked. */
+const probeStarts = new WeakMap<Promise<string>, number>()
+
+/**
+ * The probe's answer, or a UserError once `timeout` has passed since it
+ * started: a hung probe (`git` on a dead remote) held the run past every
+ * timeout. The probe runs on, shared by the run's other tasks, until the
+ * run's end.
+ */
+async function within(
+  answer: Promise<string>,
+  timeout: ProbeTimeout,
+  field: RuntimeField,
+  command: string,
+  cwd: string,
+): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new UserError(
+            `inputs.${field} probe gave no answer in ${timeout.ms}ms: ${command} (cwd: ${cwd})${timeout.whose}`,
+          ),
+        ),
+      Math.max(0, (probeStarts.get(answer) ?? performance.now()) + timeout.ms - performance.now()),
+    )
+  })
+  try {
+    return await Promise.race([answer, late])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /**
