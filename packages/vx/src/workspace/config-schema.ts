@@ -1090,6 +1090,7 @@ function validateInputs(inputs: unknown, task: TaskConfig, where: string): void 
           `inputs must be project-relative globs`,
       )
     }
+    assertNoHomeGlob(g, `${where}.inputs.files`, 'project')
     if (hasParentSegment(g)) {
       throw new UserError(
         `${where}.inputs.files: '..' path segments are not allowed (got "${g}") — ` +
@@ -1215,6 +1216,7 @@ function validateOutputs(
           `outputs must be project-relative globs`,
       )
     }
+    assertNoHomeGlob(g, `${where}.outputs.files`, 'project')
     if (hasParentSegment(g)) {
       throw new UserError(
         `${where}.outputs.files: '..' path segments are not allowed (got "${g}") — ` +
@@ -1791,6 +1793,20 @@ function isAbsoluteGlob(glob: string): boolean {
   return g.startsWith('/') || (bare.includes('{') && /[{,]\//.test(bare))
 }
 
+/**
+ * Refuses a glob that starts at `~` (or a brace alternative at its start
+ * does): `allow.read: ['~/.npmrc']` is the home file, but in a glob it is a
+ * folder named `~` in the project, so an input keyed nothing, silently.
+ */
+function assertNoHomeGlob(glob: string, where: string, root: string): void {
+  const g = glob.startsWith('!') ? glob.slice(1) : glob
+  if (!/^~(\/|$)/.test(g) && !/^\{(?:[^{}]*,)?~(\/|[,}])/.test(g)) return
+  throw new UserError(
+    `${where}: "${glob}" starts at "~", which vx does not expand — ` +
+      `globs are ${root}-relative, so it names a folder called "~" there (write "[~]" for that folder)`,
+  )
+}
+
 const DRIVE = /(^|[{,])[A-Za-z]:[\\/]+/g
 
 /**
@@ -2251,6 +2267,7 @@ function validateWorkspaceGlobs(v: unknown, where: string, negation: boolean): v
           `entries are workspace-root-relative globs`,
       )
     }
+    assertNoHomeGlob(g, where, 'workspace-root')
     if (hasParentSegment(g)) {
       throw new UserError(
         `${where}: '..' path segments are not allowed (got "${g}") — ` +

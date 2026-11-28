@@ -1371,6 +1371,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - `files: []` is valid: the key still holds the command, env, dependencies' keys and any plugin's key material.
 - With `files: []` and a lockfile plugin (`@vzn/vx-lockfile`), a lockfile change still misses.
 - `/etc/**` and `../shared/**` are refused, in every input and output glob: use `inputs.workspaceFiles` for paths outside the project.
+- `~/.npmrc` is refused in every input and output glob: vx expands no `~`, so it would name a folder called `~` in the project. `[~]/x` names that folder.
 - `{../shared,src}/**` and `{/etc,src}/*` are refused too: a brace alternative counts.
 - An escaped brace opens none: `'\\{/notes.md'`, a file under a folder named `{`, is relative.
 - `src\**`, `src\*.ts`, `C:\src\**` and `C:/src/**` are refused, naming the forward-slash glob to write.
@@ -1498,7 +1499,7 @@ Default: `[]`, no files outside the project.
 - The files join the same key file list as `files`.
 - `packages/ui/src/**` may reach into another project: there is no project boundary here.
 - Prefer `files` plus `dependsOn` for links between projects. `workspaceFiles` is for inputs that truly live at the root.
-- `/etc/**`, `../x/**` and `C:/x/**` are refused, as in `files`.
+- `/etc/**`, `../x/**`, `C:/x/**` and `~/.npmrc` are refused, as in `files`.
 - Still left out: `.git/**`, `.vx/cache/**`, `.vx/projects.lock`, `.vx/tmp/**`, and `vx.lock.json` in every project.
 - Also left out: the `.tmp-*` files a killed lock write leaves, and untracked files under `node_modules/`.
 - The task's own outputs are left out: its `outputs.workspaceFiles`, and the `outputs.files` its globs reach in its own project.
