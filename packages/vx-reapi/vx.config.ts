@@ -54,6 +54,7 @@ const SHARDS: readonly (readonly string[])[] = [
     'integrity',
     'materialise-concurrency',
     'no-env',
+    'no-spread-push',
     'plugin',
     'record-digest-sizes',
     'stream-cache',

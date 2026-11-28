@@ -1394,6 +1394,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-migrate/bunfig-ignored',
     'vx-migrate/nx-upstream-fold-note',
     'vx-migrate/turbo-no-lockfile-note',
+    'vx-reapi/no-spread-push',
     'wal-checkpointer',
     'wall-clock-step',
     'warm-outputs',
