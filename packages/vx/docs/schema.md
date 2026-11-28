@@ -1573,7 +1573,9 @@ Default: `[]`, no commands.
 - A longer output is cut with `… N earlier characters dropped` above it.
 - Output that is not UTF-8 fails the run too. Pipe binary output through a hash or `od`.
 - `sleep 30 & echo x` answers `x` at once: the pipes are read for `250ms` after the shell exits, then the probe's process group is killed.
-- A probe with no answer within the task's timeout (`exec.timeout`, else the run's) fails the task: `inputs.runtime probe gave no answer in 3000ms: <command> (cwd: …)`, then whose limit it was. The probe is killed when the run ends. With no timeout, a hung probe holds the run until Ctrl-C.
+- A probe with no answer within the task's timeout (`exec.timeout`, else the run's) fails the task.
+- It reads `inputs.runtime probe gave no answer in 3000ms: <command> (cwd: …)`, then whose limit it was.
+- The probe is killed when the run ends. With no timeout, a hung probe holds the run until Ctrl-C.
 - What a leftover child prints later is not part of the answer.
 - The command sees only the essential environment every task sees (`PATH`, `HOME`, the locale; see `ExecEnv`), with vx's values.
 - It does not see the task's `exec.env.define` or `passThrough`, nor vx's other variables. One environment for every probe lets tasks share one spawn.
