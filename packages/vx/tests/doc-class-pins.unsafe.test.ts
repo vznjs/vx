@@ -450,10 +450,13 @@ describe('every page stating the timeout ladder states all four rungs', () => {
       'utf8',
     )
     expect(run).toContain("timeout: 'run.timeout',")
-    // releases.mdx is git log's breaking footers, not a statement of the ladder.
+    // releases.mdx is git log's breaking footers, and a release post quotes
+    // a refusal's real output; neither states the ladder.
     const pages = handAuthoredDocs().filter(
       (p) =>
-        path.basename(p) !== 'releases.mdx' && readFileSync(p, 'utf8').includes('VX_RUN_TIMEOUT'),
+        path.basename(p) !== 'releases.mdx' &&
+        path.basename(path.dirname(p)) !== 'releases' &&
+        readFileSync(p, 'utf8').includes('VX_RUN_TIMEOUT'),
     )
     // cli.md, schema.md, the workspace, running-tasks and environment-variables
     // pages and the feature inventory. A seventh copy lands here unpinned no more.
