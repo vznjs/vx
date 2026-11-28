@@ -574,6 +574,12 @@ function intField(field: number, value: number): Uint8Array {
 
 const EMPTY = new Uint8Array()
 
+/** Spreading items into push throws RangeError past ~500k items (the engine's
+ * argument limit); an output tree or graft can hold more files. */
+export function append<T>(out: T[], items: readonly T[]): void {
+  for (const item of items) out.push(item)
+}
+
 export function concat(parts: readonly Uint8Array[]): Uint8Array {
   const total = parts.reduce((n, p) => n + p.length, 0)
   const out = new Uint8Array(total)

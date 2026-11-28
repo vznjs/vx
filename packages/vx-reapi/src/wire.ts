@@ -9,6 +9,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, type Hash } from 'node:crypto'
 import path from 'node:path'
 import {
+  append,
   canDigest,
   concat,
   digestWith,
@@ -1709,7 +1710,7 @@ export class ReapiClient {
       this.bounded(),
     ) as AsyncIterable<{ directories?: Directory[] }>
     const out: Directory[] = []
-    for await (const page of call) out.push(...(page.directories ?? []))
+    for await (const page of call) append(out, page.directories ?? [])
     return out
   }
 

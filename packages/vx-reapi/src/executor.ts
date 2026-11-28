@@ -41,6 +41,7 @@ import {
   digestWith,
   encodeAction,
   encodeCommand,
+  append,
   concat,
   encodeDirectory,
   lenField,
@@ -326,7 +327,7 @@ function decodeRpcStatus(buf: Uint8Array): RpcStatus {
       i = l
       const slice = buf.subarray(i, i + len)
       if (field === 2) st.message = new TextDecoder().decode(slice)
-      else if (field === 3) st.missing.push(...decodeMissing(slice))
+      else if (field === 3) append(st.missing, decodeMissing(slice))
       i += len
     } else break
   }
@@ -1007,10 +1008,10 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
         req.signal,
       )
       for (const g of grafts) {
-        localUpstreamPaths.push(...(g.local ?? []))
-        fileGrafts.push(...(g.files ?? []))
-        treeGrafts.push(...(g.trees ?? []))
-        symlinkGrafts.push(...(g.symlinks ?? []))
+        append(localUpstreamPaths, g.local ?? [])
+        append(fileGrafts, g.files ?? [])
+        append(treeGrafts, g.trees ?? [])
+        append(symlinkGrafts, g.symlinks ?? [])
       }
 
       const expected = new Map(req.inputs.files.map((f) => [f.path, f.digest]))
@@ -1400,9 +1401,9 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
                   )
                   return { directories: [rebased], files: [], symlinks: [] }
                 })
-                recorded.directories.push(...split.directories)
-                recorded.files.push(...split.files)
-                recorded.symlinks.push(...split.symlinks)
+                append(recorded.directories, split.directories)
+                append(recorded.files, split.files)
+                append(recorded.symlinks, split.symlinks)
               }
               await client
                 .updateActionResult(recordKey, {
