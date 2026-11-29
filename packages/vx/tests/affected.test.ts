@@ -2217,6 +2217,32 @@ describe('workspaceGlobOwners at scale', () => {
     expect(reads).toBeLessThanOrEqual(paths.length)
   })
 
+  it('selects no task for a nested repository its workspaceFiles take back', async () => {
+    // `!vendor/lib/**` keys none of the clone's files, so its commits must
+    // select nothing; the prefix alone said `vendor/**` reaches into it.
+    const configs: Config[] = [
+      {
+        name: 'p0',
+        tasks: {
+          gen: {
+            exec: { command: 'true' },
+            inputs: { files: [], workspaceFiles: ['vendor/**', '!vendor/lib/**', '!vendor/raw'] },
+          },
+        },
+      },
+    ]
+    const task = configs[0]!.tasks['gen'] as never
+    expect(workspaceFilesReachInto(task, 'vendor/lib')).toBe(false)
+    expect(workspaceFilesReachInto(task, 'vendor/raw')).toBe(false)
+    expect(workspaceFilesReachInto(task, 'vendor/other')).toBe(true)
+    expect(await workspaceGlobOwners('/ws', [], [], {}, stagedOf(configs), ['vendor/lib'])).toEqual(
+      [],
+    )
+    expect(
+      await workspaceGlobOwners('/ws', [], [], {}, stagedOf(configs), ['vendor/other']),
+    ).toEqual(['p0'])
+  })
+
   it('selects exactly what asking every task every path selects', async () => {
     // The pre-grouping logic, kept as the oracle.
     const oracle = (

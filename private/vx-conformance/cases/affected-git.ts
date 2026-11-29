@@ -742,6 +742,46 @@ export default [
   }),
 
   defineCase({
+    id: 'affected/root-submodule-taken-back-reaches-no-reader',
+    category: 'affected',
+    kind: 'efficiency',
+    title: 'An edit inside a root submodule a negation takes back selects no task',
+    why: 'A submodule outside every project, such as a vendored library at the root, is read by the tasks whose root inputs reach into it. A task that reads `vendor/**` but takes the submodule back with `!vendor/lib/**` reads none of its files. The outer diff names only the submodule path, so matching that path as a file reruns, or restores, work whose inputs did not change.',
+    from: ['affected-submodule'],
+    needs: ['affected'],
+    workspace: {
+      projects: {
+        a: {
+          tasks: {
+            gen: { command: 'true', inputs: [], rootInputs: ['vendor/**', '!vendor/lib/**'] },
+            all: { command: 'true', inputs: [], rootInputs: ['vendor/**'] },
+          },
+          files: { 'x.txt': '1\n' },
+        },
+      },
+      files: { 'vendor/keep.txt': 'k\n', 'vendor/lib/x.txt': '1\n' },
+    },
+    steps: [
+      {
+        sh: [
+          'mkdir -p .home/up-lib',
+          'cp -R vendor/lib/. .home/up-lib/',
+          'git -C .home/up-lib init -q -b main',
+          'git -C .home/up-lib add -A',
+          'git -C .home/up-lib commit -qm up',
+          'git rm -rq --cached vendor/lib',
+          'rm -rf vendor/lib',
+          'git -c protocol.file.allow=always submodule add -q "$PWD/.home/up-lib" vendor/lib',
+          'git commit -qm submodule',
+        ].join(' && '),
+      },
+      { write: { 'vendor/lib/x.txt': '2\n' } },
+      { affected: 'gen', base: 'HEAD', expect: { exit: 0, notRan: ['a#gen'] } },
+      { affected: 'all', base: 'HEAD', expect: { exit: 0, ran: ['a#all'] } },
+    ],
+  }),
+
+  defineCase({
     id: 'affected/embedded-repo-in-project',
     category: 'affected',
     kind: 'correctness',
