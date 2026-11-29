@@ -1444,6 +1444,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - `src/.vx/tmp/x` and `src/sub/vx.lock.json` are inputs: only the files where vx writes them are left out.
 - The run's cache folder (`cache.dir`, `--cache-dir`), wherever it sits, even when `tmp/**` names an ignored `tmp/vx-cache`.
 - Nothing else: a tool's temp files are the task's to exclude.
+- A FIFO, socket or device a glob matches: it holds no bytes, so it is never read and never keyed. A command that lists the folder sees it; the key does not.
 - `['**/*', '!**/*.bun-build', '!**/.????????????????-????????.tmp/**']`: on or beside a `bun build --compile` task, exclude Bun's intermediate and its cross-compile extraction folder.
 - `node_modules/x.js`, untracked and not ignored, is left out.
 - `node_modules/.prisma/client/**` (a generated client git ignores) named outright is an input. A broad glob skips it.
