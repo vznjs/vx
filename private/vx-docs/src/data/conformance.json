@@ -1216,9 +1216,9 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1953,
-        "can": 1953,
-        "of": 2022
+        "pass": 1954,
+        "can": 1954,
+        "of": 2023
       },
       "correctness": {
         "pass": 1626,
@@ -1226,9 +1226,9 @@
         "of": 1687
       },
       "efficiency": {
-        "pass": 327,
-        "can": 327,
-        "of": 335
+        "pass": 328,
+        "can": 328,
+        "of": 336
       },
       "graph": {
         "pass": 287,
@@ -1241,9 +1241,9 @@
         "of": 153
       },
       "affected": {
-        "pass": 192,
-        "can": 192,
-        "of": 192
+        "pass": 193,
+        "can": 193,
+        "of": 193
       },
       "cache": {
         "pass": 106,
@@ -1284,8 +1284,8 @@
     "turbo": {
       "all": {
         "pass": 1321,
-        "can": 1720,
-        "of": 2022
+        "can": 1721,
+        "of": 2023
       },
       "correctness": {
         "pass": 1075,
@@ -1294,8 +1294,8 @@
       },
       "efficiency": {
         "pass": 246,
-        "can": 319,
-        "of": 335
+        "can": 320,
+        "of": 336
       },
       "graph": {
         "pass": 185,
@@ -1309,8 +1309,8 @@
       },
       "affected": {
         "pass": 149,
-        "can": 191,
-        "of": 192
+        "can": 192,
+        "of": 193
       },
       "cache": {
         "pass": 88,
@@ -1350,9 +1350,9 @@
     },
     "nx": {
       "all": {
-        "pass": 1343,
-        "can": 1758,
-        "of": 2022
+        "pass": 1344,
+        "can": 1759,
+        "of": 2023
       },
       "correctness": {
         "pass": 1057,
@@ -1360,9 +1360,9 @@
         "of": 1687
       },
       "efficiency": {
-        "pass": 286,
-        "can": 329,
-        "of": 335
+        "pass": 287,
+        "can": 330,
+        "of": 336
       },
       "graph": {
         "pass": 227,
@@ -1375,9 +1375,9 @@
         "of": 153
       },
       "affected": {
-        "pass": 129,
-        "can": 192,
-        "of": 192
+        "pass": 130,
+        "can": 193,
+        "of": 193
       },
       "cache": {
         "pass": 81,
@@ -1419,7 +1419,7 @@
       "all": {
         "pass": 974,
         "can": 1325,
-        "of": 2022
+        "of": 2023
       },
       "correctness": {
         "pass": 818,
@@ -1429,7 +1429,7 @@
       "efficiency": {
         "pass": 156,
         "can": 212,
-        "of": 335
+        "of": 336
       },
       "graph": {
         "pass": 171,
@@ -1444,7 +1444,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 192
+        "of": 193
       },
       "cache": {
         "pass": 72,
@@ -1486,7 +1486,7 @@
       "all": {
         "pass": 1053,
         "can": 1329,
-        "of": 2022
+        "of": 2023
       },
       "correctness": {
         "pass": 906,
@@ -1496,7 +1496,7 @@
       "efficiency": {
         "pass": 147,
         "can": 186,
-        "of": 335
+        "of": 336
       },
       "graph": {
         "pass": 100,
@@ -1511,7 +1511,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 192
+        "of": 193
       },
       "cache": {
         "pass": 86,
@@ -1551,9 +1551,9 @@
     },
     "moon": {
       "all": {
-        "pass": 1203,
-        "can": 1634,
-        "of": 2022
+        "pass": 1204,
+        "can": 1635,
+        "of": 2023
       },
       "correctness": {
         "pass": 964,
@@ -1561,9 +1561,9 @@
         "of": 1687
       },
       "efficiency": {
-        "pass": 239,
-        "can": 286,
-        "of": 335
+        "pass": 240,
+        "can": 287,
+        "of": 336
       },
       "graph": {
         "pass": 178,
@@ -1576,9 +1576,9 @@
         "of": 153
       },
       "affected": {
-        "pass": 151,
-        "can": 192,
-        "of": 192
+        "pass": 152,
+        "can": 193,
+        "of": 193
       },
       "cache": {
         "pass": 85,
@@ -30308,6 +30308,41 @@
       "kind": "correctness",
       "title": "An edit inside a submodule nested in a project selects that project",
       "why": "A submodule can sit inside a project, for example a vendored library. Its files belong to the project that holds it, and an edit there changes what that project’s tasks read. The outer diff only marks the submodule dirty, so the tool must map it to the holding project.",
+      "from": [
+        "affected-submodule"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 4,
+          "detail": "did not run a#test"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/nested-submodule-reaches-only-its-readers",
+      "ref": "38xn1z",
+      "category": "affected",
+      "kind": "efficiency",
+      "title": "An edit inside a submodule nested in a project selects only the tasks that read it",
+      "why": "A submodule inside a project, such as a vendored library, is read by the tasks whose inputs reach into it. A task over the project’s own sources reads none of it. The outer diff names only the submodule path, so marking every task of the project reruns, or restores, work whose inputs did not change.",
       "from": [
         "affected-submodule"
       ],
