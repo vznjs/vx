@@ -204,6 +204,8 @@ it("an untracked repository inside a task's own outputs does not mark that task"
     build: keyed(['dist/**']),
     folder: keyed(['dist']),
     reader: keyed(['out/**']),
+    // `dist/keep` is no output, so the key folds what the clone holds there.
+    handedBack: keyed(['dist/**', '!dist/keep/**']),
   }
   const dir = path.join(root, 'packages', 'a')
   const nodes = new Map(
@@ -235,5 +237,6 @@ it("an untracked repository inside a task's own outputs does not mark that task"
   })
   expect(affectedRoots(nodes, [...nodes.keys()], changes, entries, graph, root)).toEqual([
     'a#reader',
+    'a#handedBack',
   ])
 })
