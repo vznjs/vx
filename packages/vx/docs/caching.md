@@ -270,7 +270,8 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     are listed by a walk and hash by content, so an empty one
     folds nothing. `--affected` follows the
     same shape — git reports the nested repository as one changed path,
-    and every project under it is selected.
+    every project under it is selected, and in the project holding it
+    the tasks whose globs reach into it.
 
     A task with **no `cache: true`** derives a key too, from its
     `inputs` — its dependents fold it (step 8), as Turbo and Nx hash

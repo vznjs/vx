@@ -8,6 +8,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { affectedChanges, affectedProjects } from '../src/workspace/affected.js'
+import { affectedRoots } from '../src/orchestrator/affected-tasks.js'
+import type { TaskNode } from '../src/graph/index.js'
+import type { TaskConfig } from '../src/config.js'
+import type { PackageGraph, ProjectEntry } from '../src/workspace/index.js'
 import { gitIn, gitInitCommit } from './helpers/workspace.js'
 
 let tmp: string
@@ -116,11 +120,72 @@ it('a nested repository inside a project reaches every task of it, and the proje
   await mkdir(emb)
   await writeFile(path.join(emb, 'e.txt'), 'e\n')
   gitInitCommit(emb)
-  expect(await changes()).toEqual({ projects: ['a'], whole: ['a'] })
+  expect(await changes()).toEqual({ projects: ['a'], whole: [] })
   await rm(emb, { recursive: true })
   await writeFile(path.join(root, 'packages', 'a', 'vendor', 'lib', 'c', 'f.txt'), '2\n')
-  expect(await changes()).toEqual({ projects: ['a', 'c'], whole: ['a', 'c'] })
+  expect(await changes()).toEqual({ projects: ['a', 'c'], whole: ['c'] })
   // Gone: the base's gitlink is the one side that says so.
   git('rm', '-q', '-f', 'packages/a/vendor/lib')
-  expect(await changes({ a: 'packages/a' })).toEqual({ projects: ['a'], whole: ['a'] })
+  expect(await changes({ a: 'packages/a' })).toEqual({ projects: ['a'], whole: [] })
+})
+
+// The repository inside a project is a directory standing for its files, as a
+// link to one is: a task whose globs reach into it is affected, one whose
+// globs cannot is not. Every task of the project was, so a submodule bump
+// restored a lint that reads only src/ (2026-11-29).
+it('a nested repository inside a project reaches only the tasks whose globs reach into it', async () => {
+  const lib = path.join(tmp, 'lib')
+  await mkdir(lib)
+  await writeFile(path.join(lib, 'f.txt'), '1\n')
+  gitInitCommit(lib)
+  git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'packages/a/vendor/lib')
+  git('commit', '-q', '-m', 'add nested submodule')
+  const keyed = (...files: string[]): TaskConfig => ({
+    exec: { command: 'true' },
+    inputs: { files },
+    outputs: { files: [] },
+    cache: true,
+  })
+  const tasks: Record<string, TaskConfig> = {
+    src: keyed('src/**'),
+    vendored: keyed('vendor/**/*.txt'),
+    literal: keyed('vendor/lib/f.txt'),
+    all: keyed('**'),
+    taken: keyed('**', '!vendor/**'),
+  }
+  const dir = path.join(root, 'packages', 'a')
+  const nodes = new Map(
+    Object.entries(tasks).map(([t, config]) => [
+      `a#${t}`,
+      {
+        id: `a#${t}`,
+        projectName: 'a',
+        projectDir: dir,
+        taskName: t,
+        config,
+        deps: [],
+      } as unknown as TaskNode,
+    ]),
+  )
+  const entries = new Map([['a', { name: 'a', dir, config: { tasks } }]]) as unknown as ReadonlyMap<
+    string,
+    ProjectEntry
+  >
+  const graph = { directDeps: () => [], dependentsOf: () => new Set() } as unknown as PackageGraph
+  const kept = async () =>
+    affectedRoots(
+      nodes,
+      [...nodes.keys()],
+      await affectedChanges({
+        workspaceRoot: root,
+        since: 'HEAD',
+        projects: projects({ a: 'packages/a' }),
+      }),
+      entries,
+      graph,
+      root,
+    ).sort()
+  expect(await kept()).toEqual([])
+  await writeFile(path.join(root, 'packages', 'a', 'vendor', 'lib', 'f.txt'), '2\n')
+  expect(await kept()).toEqual(['a#all', 'a#literal', 'a#vendored'])
 })
