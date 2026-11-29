@@ -282,6 +282,20 @@ describe('ctx.cache', () => {
     expect(remote.calls).toEqual(['hasMany 1', 'hasMany 1'])
   })
 
+  // A `?` per name passed Bun's SQLite cap of 250,000 variables; the error was read
+  // as an unreadable index, and every local entry answered absent.
+  it('hasMany finds local entries among 250,001 names', async () => {
+    const c = pluginCache('org/a', {
+      db: indexDb(localStore()),
+      policy: FULL,
+      remotes: [],
+      scope: undefined,
+    })
+    await c.put('x', bytes('mine'))
+    const names = Array.from({ length: 250_001 }, (_, i) => `n${i}`)
+    expect(await c.hasMany(['x', ...names])).toEqual(new Set(['x']))
+  })
+
   it('hasMany is one probe per layer, and null when a remote cannot batch', async () => {
     const remote = wire({ batch: true })
     const c = pluginCache('org/a', {
