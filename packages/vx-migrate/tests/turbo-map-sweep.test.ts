@@ -2036,9 +2036,8 @@ describe("turbo-map: Turbo's builtin env", () => {
   })
 })
 
-// A `!` beside `$TURBO_DEFAULT$` is written as given, but one ending in `/`
-// names a folder, which Turbo then takes no file back from: dropped.
-it('a ! beside $TURBO_DEFAULT$ is written as given, a folder one dropped', async () => {
+// One-to-one: a `!` beside `$TURBO_DEFAULT$` means in vx what vx's glob means.
+it('a ! beside $TURBO_DEFAULT$ is written as given', async () => {
   const dir = path.join(root, 'packages', 'a')
   await mkdir(dir, { recursive: true })
   await writeFile(
@@ -2060,6 +2059,11 @@ it('a ! beside $TURBO_DEFAULT$ is written as given, a folder one dropped', async
     opts,
   )
   const t = mapped.projects[0]!.tasks[0]!
-  expect((t.task!['inputs'] as { files: string[] }).files).toEqual(['**/*', '!test', '!README.md'])
+  expect((t.task!['inputs'] as { files: string[] }).files).toEqual([
+    '**/*',
+    '!test',
+    '!src/',
+    '!README.md',
+  ])
   expect(t.todos.filter((x) => x.includes('$TURBO_DEFAULT$'))).toEqual([])
 })
