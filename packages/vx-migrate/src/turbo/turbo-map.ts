@@ -747,7 +747,19 @@ function routeInputs(def: TurboTask, dir: string, root: string): TurboTask {
     // (turbo 2.11.13 keys src/sub/y.ts beside `!src/sub/**`); a vx `!`
     // subtracts wherever it sits, and an edit to it replayed a stale hit.
     // Dropped, the key reads more, never less.
-    else def.inputs = withoutLiteralTakeBacks(def.inputs, dir)
+    else {
+      def.inputs = withoutLiteralTakeBacks(def.inputs, dir)
+      // `$TURBO_ROOT$/` entries likewise, against the workspace root.
+      const R = '$TURBO_ROOT$/'
+      const rooted = (i: string) => i.replace(/^!/, '').startsWith(R)
+      const kept = new Set(
+        withoutLiteralTakeBacks(
+          def.inputs.filter(rooted).map((i) => i.replace(R, '')),
+          root,
+        ),
+      )
+      def.inputs = def.inputs.filter((i) => !rooted(i) || kept.has(i.replace(R, '')))
+    }
   }
   // So does its restore: turbo 2.11.13 restores dist/cache/c.js beside
   // `!dist/cache/**`, and a vx hit left it missing. Dropped, the task saves
@@ -1044,8 +1056,13 @@ export async function mapTurboWorkspace(
   // Turbo 1 lists an env var as `$NAME` among `globalDependencies` (and a
   // task's `dependsOn`); read as a file it was a glob that matched nothing, and
   // the var re-keyed nothing.
-  const globalDeps = (rootCfg.globalDependencies ?? []).map((g) =>
-    typeof g === 'string' ? existingBracketsLiteral(g, root) : g,
+  // Turbo hashes a file they name literally whatever the `!`s (turbo 2.11.13
+  // keys tsconfig.json beside `!*.json`), as in a task's inputs.
+  const globalDeps = withoutLiteralTakeBacks(
+    (rootCfg.globalDependencies ?? []).map((g) =>
+      typeof g === 'string' ? existingBracketsLiteral(g, root) : g,
+    ),
+    root,
   )
   const notes: string[] = []
   // `interruptible: true` maps to nothing (KNOWN_TASK_KEYS): a written

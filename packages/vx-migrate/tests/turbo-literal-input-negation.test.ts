@@ -10,14 +10,18 @@ import { describe, expect, it } from 'bun:test'
 import type { PackageMeta } from '../src/packages.js'
 import { mapTurboWorkspace } from '../src/turbo/turbo-map.js'
 
-const filesOf = async (inputs: string[]) => {
+const mapped = async (inputs: string[], globalDependencies?: string[]) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'vx-turbo-literal-neg-'))
   try {
     const app = path.join(dir, 'packages', 'app')
     await mkdir(path.join(app, 'src', 'sub'), { recursive: true })
     await writeFile(path.join(app, 'src', 'sub', 'y.ts'), 'y\n')
     await writeFile(path.join(app, 'src', 'x.ts'), 'x\n')
-    await writeFile(path.join(dir, 'turbo.json'), JSON.stringify({ tasks: { t: { inputs } } }))
+    await writeFile(path.join(dir, 'tsconfig.json'), '{}\n')
+    await writeFile(
+      path.join(dir, 'turbo.json'),
+      JSON.stringify({ globalDependencies, tasks: { t: { inputs } } }),
+    )
     const meta: PackageMeta = {
       name: 'app',
       dir: app,
@@ -25,11 +29,15 @@ const filesOf = async (inputs: string[]) => {
       configPath: null,
     }
     const m = await mapTurboWorkspace(dir, [meta], { splice: (_k, v) => v, persistentTodo: 'P' })
-    return (m.projects[0]!.tasks[0]!.task as { inputs: { files: unknown } }).inputs.files
+    return (
+      m.projects[0]!.tasks[0]!.task as { inputs: { files: unknown; workspaceFiles?: unknown } }
+    ).inputs
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+const filesOf = async (inputs: string[]) => (await mapped(inputs)).files
 
 describe('turbo-map: a `!` taking back a file named literally', () => {
   it('is dropped without $TURBO_DEFAULT$', async () => {
@@ -54,6 +62,16 @@ describe('turbo-map: a `!` taking back a file named literally', () => {
     expect(await filesOf(['$TURBO_DEFAULT$', 'src/x.ts', '!src/x.ts'])).toEqual([
       '**/*',
       '!src/x.ts',
+    ])
+  })
+
+  it('is dropped among `$TURBO_ROOT$/` inputs and globalDependencies too', async () => {
+    expect(
+      (await mapped(['src/**', '$TURBO_ROOT$/tsconfig.json', '!$TURBO_ROOT$/*.json']))
+        .workspaceFiles,
+    ).toEqual(['tsconfig.json'])
+    expect((await mapped(['src/**'], ['tsconfig.json', '!*.json'])).workspaceFiles).toEqual([
+      'tsconfig.json',
     ])
   })
 })
