@@ -240,3 +240,62 @@ it("an untracked repository inside a task's own outputs does not mark that task"
     'a#handedBack',
   ])
 })
+
+// A repository outside every project is the same one path: a `workspaceFiles`
+// glob asks it as a directory. Asked as a file, `vendor/**` matched it past
+// `!vendor/lib/**`, and a bump selected a task whose key folds none of it.
+it('a nested repository outside the projects reaches only the workspaceFiles that reach into it', async () => {
+  const lib = path.join(tmp, 'lib')
+  await mkdir(lib)
+  await writeFile(path.join(lib, 'f.txt'), '1\n')
+  gitInitCommit(lib)
+  git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'vendor/lib')
+  git('commit', '-q', '-m', 'add root submodule')
+  const keyed = (...workspaceFiles: string[]): TaskConfig => ({
+    exec: { command: 'true' },
+    inputs: { files: [], workspaceFiles },
+    outputs: { files: [] },
+    cache: true,
+  })
+  const tasks: Record<string, TaskConfig> = {
+    all: keyed('vendor/**'),
+    literal: keyed('vendor/lib/f.txt'),
+    taken: keyed('vendor/**', '!vendor/lib/**'),
+    folder: keyed('vendor/**', '!vendor/lib'),
+  }
+  const dir = path.join(root, 'packages', 'a')
+  const nodes = new Map(
+    Object.entries(tasks).map(([t, config]) => [
+      `a#${t}`,
+      {
+        id: `a#${t}`,
+        projectName: 'a',
+        projectDir: dir,
+        taskName: t,
+        config,
+        deps: [],
+      } as unknown as TaskNode,
+    ]),
+  )
+  const entries = new Map([['a', { name: 'a', dir, config: { tasks } }]]) as unknown as ReadonlyMap<
+    string,
+    ProjectEntry
+  >
+  const graph = { directDeps: () => [], dependentsOf: () => new Set() } as unknown as PackageGraph
+  const lib2 = gitIn(path.join(root, 'vendor', 'lib'))
+  lib2('config', 'user.email', 'test@vx.local')
+  lib2('config', 'user.name', 'vx test')
+  await writeFile(path.join(root, 'vendor', 'lib', 'f.txt'), '2\n')
+  lib2('commit', '-q', '-a', '-m', 'bump')
+  git('add', 'vendor/lib')
+  git('commit', '-q', '-m', 'bump pointer')
+  const changes = await affectedChanges({
+    workspaceRoot: root,
+    since: 'HEAD~1',
+    projects: projects({ a: 'packages/a' }),
+  })
+  expect(affectedRoots(nodes, [...nodes.keys()], changes, entries, graph, root).sort()).toEqual([
+    'a#all',
+    'a#literal',
+  ])
+})

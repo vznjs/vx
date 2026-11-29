@@ -271,7 +271,9 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     folds nothing. `--affected` follows the
     same shape — git reports the nested repository as one changed path,
     every project under it is selected, and in the project holding it
-    the tasks whose globs reach into it.
+    the tasks whose globs reach into it. Outside every project, a task
+    is selected when its `workspaceFiles` reach into it; a `!` that
+    takes it all back (`!vendor/lib/**`) selects none.
 
     A task with **no `cache: true`** derives a key too, from its
     `inputs` — its dependents fold it (step 8), as Turbo and Nx hash

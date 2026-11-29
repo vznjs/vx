@@ -225,8 +225,8 @@ export interface AffectedChanges {
    */
   nested?: readonly string[]
   /**
-   * The changed paths a glob matches as a directory (a link to one),
-   * workspace-relative: `declaresInput`'s `dirLink`.
+   * The changed paths a glob matches as a directory (a link to one, or a
+   * nested repository), workspace-relative: `declaresInput`'s `dirLink`.
    */
   dirLinks?: ReadonlySet<string>
   /**
@@ -324,8 +324,13 @@ export async function affectedChanges(
     }
   }
 
-  const { dirLinks } = diff
   const nestedDirs = [...diff.nested].map((rel) => rel.replace(/\/$/, ''))
+  // A nested repository is one changed path standing for its files: a glob
+  // asks it as a directory, so a `!` that takes all of it back selects no task.
+  const dirLinks =
+    diff.nested.size === 0
+      ? diff.dirLinks
+      : new Set([...diff.dirLinks, ...diff.nested, ...nestedDirs])
   const done = (): AffectedChanges => ({
     projects: owned,
     changed,

@@ -2739,7 +2739,13 @@ function ownWorkspaceOutput(task: TaskConfig, rel: string, projectDir?: string):
 export function workspaceFilesReachInto(task: TaskConfig, dir: string): boolean {
   const ws = task.inputs?.workspaceFiles
   if (ws === undefined || ws.length === 0) return false
-  return reaches(reachOf(splitNegations(ws).positive).prefixes, dir)
+  const { positive, negative } = splitNegations(ws)
+  if (!reaches(reachOf(positive).prefixes, dir)) return false
+  // A `!` that takes back every path under it keys none of its files.
+  return (
+    negative.length === 0 ||
+    !excludedBeneath(anyTaskGlob([...WORKSPACE_ALWAYS_IGNORE, ...asTrees(negative)]), dir)
+  )
 }
 
 /** The paths a task names outright: where a gitignored input can be. */
