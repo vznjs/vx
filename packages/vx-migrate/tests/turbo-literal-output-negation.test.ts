@@ -22,7 +22,10 @@ const outputsOf = async (outputs: string[]) => {
       configPath: null,
     }
     const m = await mapTurboWorkspace(dir, [meta], { splice: (_k, v) => v, persistentTodo: 'P' })
-    return (m.projects[0]!.tasks[0]!.task as { outputs: { files: unknown } }).outputs.files
+    const out = (
+      m.projects[0]!.tasks[0]!.task as { outputs: { files: unknown[]; workspaceFiles?: unknown[] } }
+    ).outputs
+    return [...out.files, ...(out.workspaceFiles ?? []).map((f) => `ws:${String(f)}`)]
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -43,5 +46,15 @@ describe('turbo-map: a `!` output taking back a file named literally', () => {
       'dist/a.js',
       '!dist/**/*.map',
     ])
+  })
+
+  it('is dropped among `$TURBO_ROOT$/` outputs too', async () => {
+    expect(
+      await outputsOf([
+        '$TURBO_ROOT$/out/**',
+        '!$TURBO_ROOT$/out/sub/**',
+        '$TURBO_ROOT$/out/sub/f',
+      ]),
+    ).toEqual(['ws:out/**', 'ws:out/sub/f'])
   })
 })
