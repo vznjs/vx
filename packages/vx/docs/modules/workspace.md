@@ -1265,12 +1265,12 @@ export interface AffectedChanges {
   projects: Set<string> // what affectedProjects returns
   changed: readonly string[] // workspace-relative changed paths
   paths: ReadonlyMap<string, readonly string[]> // project → its changed paths, project-relative
-  whole: ReadonlySet<string> // reached whatever inputs say: lockfile claim, config import, nested repo
+  whole: ReadonlySet<string> // reached whatever inputs say: lockfile claim, config import, nested repo that is the project
   wholeBy?: ReadonlyMap<string, string> // a whole project → the workspace-wide file that made it so
   wide?: boolean // wholeBy's file reached every project, not only those a claim named
   nested?: readonly string[] // changed nested repositories, workspace-relative: each stands for its files
   dirLinks?: ReadonlySet<string> // changed paths that are (or were) a link to a directory, workspace-relative
-  dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its dirLinks, project-relative
+  dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its dirLinks and nested repositories, project-relative
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its untracked changed paths, project-relative
   untracked?: ReadonlySet<string> // the changed paths git tracks neither now nor at the base, workspace-relative
   configTasks?: ReadonlyMap<string, ReadonlySet<string>> // project → the tasks its config edit moved in .vx/projects.lock (not whole)
@@ -1341,8 +1341,8 @@ export function headBase(workspaceRoot: string, ref: string): string | undefined
    when there is no merge base) — emits the union of committed, staged
    and unstaged changes. A path that is a gitlink (mode 160000) on either
    side, or an untracked `dir/`, is a nested repository: one path for every file
-   in it, so it reaches the project holding it whole and every project
-   under it (X-126). Matches Turbo's `[<since>]` semantics. A base
+   in it, so it reaches every project under it whole (X-126), and in the
+   project holding it each task whose globs may reach into it. Matches Turbo's `[<since>]` semantics. A base
    that names HEAD's own ancestor (`HEAD~1`, `HEAD^2`) is its own merge
    base, so its resolved commit stands in and no `git merge-base`
    spawns (#2288). It runs with `diff.autoRefreshIndex=false`: a

@@ -2689,8 +2689,18 @@ export function declaresInput(
     const plan = filesPlan(inputs.files, task.outputs?.files ?? [])
     // A glob head no entry matches is an input only as a link to a directory.
     const head = plan !== null && !dirLink && plan.passOnly.includes(projectRel)
+    // An untracked directory whose every path is the task's own output (a
+    // `dist/` that is its own clone) holds no file the key folds. A `!` in the
+    // outputs may hand a path under it back to the inputs: not asked then.
+    const ownTree =
+      plan !== null &&
+      dirLink &&
+      untracked &&
+      !(task.outputs?.files ?? []).some((g) => g.startsWith('!')) &&
+      excludedBeneath(plan.ownOutput, projectRel)
     if (
       plan !== null &&
+      !ownTree &&
       ((!head && inPlan(plan, projectRel, '', dirLink)) ||
         (!untracked && ownOnly(plan, projectRel)))
     ) {
@@ -2700,6 +2710,7 @@ export function declaresInput(
       plan !== null &&
       dirLink &&
       plan.mayHold(projectRel) &&
+      !ownTree &&
       !excludedBeneath(plan.isExcluded, projectRel)
     ) {
       return true

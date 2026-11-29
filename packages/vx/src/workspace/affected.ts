@@ -205,8 +205,8 @@ export async function affectedProjects(args: AffectedArgs): Promise<Set<string>>
 /**
  * What `--affected` seeds its tasks from: changed projects, each one's changed
  * paths, and the projects a change reaches whole (a lockfile claim, a config
- * import, a nested repository, a workspace-wide file), where every task is
- * affected.
+ * import, a nested repository that is the project, a workspace-wide file),
+ * where every task is affected.
  */
 export interface AffectedChanges {
   projects: Set<string>
@@ -229,7 +229,10 @@ export interface AffectedChanges {
    * workspace-relative: `declaresInput`'s `dirLink`.
    */
   dirLinks?: ReadonlySet<string>
-  /** Project → its `dirLinks`, relative to the project's directory. */
+  /**
+   * Project → its changed paths a glob matches as a directory (its `dirLinks`
+   * and the nested repositories in it), relative to the project's directory.
+   */
   dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>>
   /**
    * Per project, changed paths git tracks neither now nor at the base: one
@@ -330,7 +333,8 @@ export async function affectedChanges(
     whole,
     ...(claimedOwned.size > 0 ? { wholeBy: claimedOwned } : {}),
     ...(nestedDirs.length > 0 ? { nested: nestedDirs } : {}),
-    ...(dirLinks.size > 0 ? { dirLinks, dirLinksIn } : {}),
+    ...(dirLinks.size > 0 ? { dirLinks } : {}),
+    ...(dirLinksIn.size > 0 ? { dirLinksIn } : {}),
     ...(untrackedIn.size > 0 ? { untrackedIn } : {}),
     ...(untrackedSet.size > 0 ? { untracked: untrackedSet } : {}),
     ...(configTasks.size > 0 ? { configTasks } : {}),
@@ -765,7 +769,7 @@ async function pathOwners(
               if (loose) loose.add(rel)
               else untrackedIn.set(name, new Set([rel]))
             }
-            if (!dirLinks.has(wsRel)) return
+            if (!dirLinks.has(wsRel) && !diff.nested.has(wsRel)) return
             const links = dirLinksIn.get(name)
             if (links) links.add(rel)
             else dirLinksIn.set(name, new Set([rel]))
@@ -2135,7 +2139,7 @@ function projectsContaining(
   nested: ReadonlySet<string>,
   projects: readonly ProjectMeta[],
   realDirs: ReadonlyMap<string, string>,
-  /** Told each owned path relative to its project, and each nested repository's projects. */
+  /** Told each owned path relative to its project, and the projects a nested repository holds whole. */
   on?: { path(name: string, rel: string, wsRel: string): void; repo(name: string): void },
 ): Set<string> {
   // Index projects by canonical dir, then walk each changed path's ancestors
@@ -2163,9 +2167,10 @@ function projectsContaining(
         const { name } = hit
         owned.add(name)
         on?.path(name, relPosix(hit.dir, hit.dir === dir ? at : at.normalize('NFC')), rel)
-        // Its files are the project's inputs, and none of them is this
-        // path: a task's globs cannot say whether they reach inside.
-        if (repo) on?.repo(name)
+        // The repository is the project itself: every file of it moved. One
+        // inside it is a directory standing for its files (`path` marks it
+        // so), asked of each task's globs as a link to one is.
+        if (repo && dir === at) on?.repo(name)
         break
       }
       const parent = path.dirname(dir)

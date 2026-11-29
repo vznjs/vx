@@ -2009,8 +2009,9 @@ moved. A task seeds when:
 
 - it has `exec` and no `inputs`: in an affected project;
 - a changed path is one of its inputs (an untracked path under its own
-  outputs is none, as the key says), or its `workspaceFiles` may reach
-  into a changed nested repository (`workspaceFilesReachInto`);
+  outputs is none, as the key says), or its globs may reach into a
+  changed nested repository (`files` through `dirLinksIn`, `workspaceFiles`
+  through `workspaceFilesReachInto`);
 - its own definition moved in `.vx/projects.lock` (`configTasks`), a
   group too;
 - it has `inputs` and its key's material moved for its project (a

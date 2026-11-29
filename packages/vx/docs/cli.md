@@ -646,13 +646,15 @@ What a change marks:
 - Only the affected projects' tasks are scanned. Another project's task
   is marked only through a dependency.
 - A task with `inputs` (a no-op task too), when a changed path is one of
-  them (`files`, `workspaceFiles`), or a submodule or embedded repository
-  its `workspaceFiles` may reach into.
+  them (`files`, `workspaceFiles`).
+- Or a submodule or embedded repository its globs may reach into:
+  `vendor/**` does for `vendor/lib`, `src/**` does not.
 - `inputs: { files: [] }` on a task with `exec`: no path marks it, only
   its dependencies and its own definition.
 - Any task, a group included, whose own definition moved (below).
 - A task with `inputs`, when its key's material moved for its project: a
-  lockfile claim, a deleted dependency, a changed nested repository.
+  lockfile claim, a deleted dependency, a changed nested repository that
+  is the project itself.
 - An install that added or removed a dependency shows as the lockfile's change.
 - A changed path no input declares marks nothing: it is in no key.
 - A `vx.config.*` or `.vx/workspace.*` edit, or one to a file they
@@ -698,6 +700,8 @@ plus untracked files, so a new source file counts, as it does in the key.
 - A submodule or embedded repository that git reports changed (a dirty
   or moved `vendor/sub`, an untracked `vendor/nested/`) selects every
   project under it, and the project holding it.
+- In the project holding it, only the tasks whose globs reach into it
+  are marked.
 - A repository's `diff.ignoreSubmodules` or `submodule.<name>.ignore`
   does not apply: the key sees the change anyway.
 - A file git was told not to look at (`git update-index

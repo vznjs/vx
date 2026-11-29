@@ -715,6 +715,33 @@ export default [
   }),
 
   defineCase({
+    id: 'affected/nested-submodule-reaches-only-its-readers',
+    category: 'affected',
+    kind: 'efficiency',
+    title: 'An edit inside a submodule nested in a project selects only the tasks that read it',
+    why: 'A submodule inside a project, such as a vendored library, is read by the tasks whose inputs reach into it. A task over the project’s own sources reads none of it. The outer diff names only the submodule path, so marking every task of the project reruns, or restores, work whose inputs did not change.',
+    from: ['affected-submodule'],
+    needs: ['affected'],
+    workspace: {
+      projects: {
+        a: {
+          tasks: {
+            test: { command: 'cat src/a.txt vendor/lib/x.txt', inputs: ['src/**', 'vendor/**'] },
+            lint: { command: 'cat src/a.txt', inputs: ['src/**'] },
+          },
+          files: { 'src/a.txt': 'a\n', 'vendor/lib/x.txt': '1\n' },
+        },
+      },
+    },
+    steps: [
+      { sh: submodule('a/vendor/lib') },
+      { write: { 'packages/a/vendor/lib/x.txt': '2\n' } },
+      { affected: 'lint', base: 'HEAD', expect: { exit: 0, notRan: ['a#lint'] } },
+      { affected: 'test', base: 'HEAD', expect: { exit: 0, ran: ['a#test'] } },
+    ],
+  }),
+
+  defineCase({
     id: 'affected/embedded-repo-in-project',
     category: 'affected',
     kind: 'correctness',

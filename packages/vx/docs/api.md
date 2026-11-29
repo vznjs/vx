@@ -39,8 +39,8 @@ type · `src/workspace/affected.ts`
 
 What `--affected` seeds its tasks from: changed projects, each one's changed
 paths, and the projects a change reaches whole (a lockfile claim, a config
-import, a nested repository, a workspace-wide file), where every task is
-affected.
+import, a nested repository that is the project, a workspace-wide file),
+where every task is affected.
 
 ```ts
 export interface AffectedChanges {
