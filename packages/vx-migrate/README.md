@@ -270,6 +270,7 @@ Rules:
 **`inputs`.** Absent or `[]`, a task's inputs are `**/*`, Turbo's default.
 
 - `$TURBO_DEFAULT$` is `**/*`.
+- Beside it, Turbo matches a `!` against file paths only, so `!src/gen` takes back no file under that folder. A `!` naming a folder (on disk, or ending in `/`) is dropped there. That keys more, never a stale hit.
 - Exclusions alone narrow nothing, as in Turbo, which keys only `package.json` then.
 - An explicit list also keys the package's own `package.json`, as Turbo does whatever the negations.
 - So a negation that matches `package.json` (`!**/*.json`, `!**`) is dropped. That keys more, never a stale hit.
