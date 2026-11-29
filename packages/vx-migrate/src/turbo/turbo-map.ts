@@ -747,37 +747,44 @@ function routeInputs(def: TurboTask, dir: string, root: string): TurboTask {
     // (turbo 2.11.13 keys src/sub/y.ts beside `!src/sub/**`); a vx `!`
     // subtracts wherever it sits, and an edit to it replayed a stale hit.
     // Dropped, the key reads more, never less.
-    else {
-      def.inputs = withoutLiteralTakeBacks(def.inputs, dir)
-      // `$TURBO_ROOT$/` entries likewise, against the workspace root.
-      const R = '$TURBO_ROOT$/'
-      const rooted = (i: string) => i.replace(/^!/, '').startsWith(R)
-      const kept = new Set(
-        withoutLiteralTakeBacks(
-          def.inputs.filter(rooted).map((i) => i.replace(R, '')),
-          root,
-        ),
-      )
-      def.inputs = def.inputs.filter((i) => !rooted(i) || kept.has(i.replace(R, '')))
-    }
+    else def.inputs = withoutLiteralTakeBacks(def.inputs, dir, root)
   }
   // So does its restore: turbo 2.11.13 restores dist/cache/c.js beside
   // `!dist/cache/**`, and a vx hit left it missing. Dropped, the task saves
   // and cleans that folder too.
-  if (Array.isArray(def.outputs)) def.outputs = withoutLiteralTakeBacks(def.outputs, dir)
+  if (Array.isArray(def.outputs)) def.outputs = withoutLiteralTakeBacks(def.outputs, dir, root)
   return def
 }
 
-/** `list` without a `!` that takes back a file it names literally, which Turbo keeps whatever the `!`s. */
-function withoutLiteralTakeBacks(list: string[], dir: string): string[] {
-  const kept = list.flatMap((i) => {
-    const lit = typeof i === 'string' ? literalFile(i, dir) : null
-    return lit === null ? [] : [lit]
-  })
-  if (kept.length === 0) return list
+/**
+ * `list` without a `!` that takes back a file it names literally, which Turbo
+ * keeps whatever the `!`s: package-relative entries against `dir`,
+ * `$TURBO_ROOT$/` ones against `root`.
+ */
+function withoutLiteralTakeBacks(list: string[], dir: string, root: string): string[] {
+  const R = '$TURBO_ROOT$/'
+  const rooted = (i: string) => i.replace(/^!/, '').startsWith(R)
+  const pass = (part: string[], base: string) => {
+    const kept = part.flatMap((i) => {
+      const lit = literalFile(i, base)
+      return lit === null ? [] : [lit]
+    })
+    return new Set(
+      kept.length === 0
+        ? part
+        : part.filter((i) => !i.startsWith('!') || !kept.some((f) => takesBack(i.slice(1), f))),
+    )
+  }
+  const own = pass(
+    list.filter((i) => typeof i === 'string' && !rooted(i)),
+    dir,
+  )
+  const fromRoot = pass(
+    list.filter((i) => typeof i === 'string' && rooted(i)).map((i) => i.replace(R, '')),
+    root,
+  )
   return list.filter(
-    (i) =>
-      typeof i !== 'string' || !i.startsWith('!') || !kept.some((f) => takesBack(i.slice(1), f)),
+    (i) => typeof i !== 'string' || (rooted(i) ? fromRoot.has(i.replace(R, '')) : own.has(i)),
   )
 }
 
@@ -1062,6 +1069,7 @@ export async function mapTurboWorkspace(
     (rootCfg.globalDependencies ?? []).map((g) =>
       typeof g === 'string' ? existingBracketsLiteral(g, root) : g,
     ),
+    root,
     root,
   )
   const notes: string[] = []
