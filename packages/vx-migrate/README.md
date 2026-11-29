@@ -270,19 +270,15 @@ Rules:
 **`inputs`.** Absent or `[]`, a task's inputs are `**/*`, Turbo's default.
 
 - `$TURBO_DEFAULT$` is `**/*`.
-- Beside it, Turbo matches a `!` against file paths only, so `!src/gen` takes back no file under that folder.
-- So there a `!` naming a folder (on disk, or ending in `/`) is dropped. That keys more, never a stale hit.
 - Exclusions alone narrow nothing, as in Turbo, which keys only `package.json` then.
 - An explicit list also keys the package's own `package.json`, as Turbo does whatever the negations.
 - So a negation that matches `package.json` (`!**/*.json`, `!**`) is dropped. That keys more, never a stale hit.
-- Without `$TURBO_DEFAULT$`, Turbo keys a file the list names literally whatever the negations.
-- So a negation that takes such a file back (`src/a.ts` beside `!src/**`) is dropped too.
-- The same holds for `$TURBO_ROOT$/` entries and `globalDependencies` (`tsconfig.json` beside `!*.json`).
 - `$TURBO_ROOT$/<path>` is `inputs.workspaceFiles`, negation kept. Any other `$TURBO_ROOT$` use is a todo.
 - A `!$TURBO_ROOT$/` input with no positive `$TURBO_ROOT$/` glob takes back from the package's globs, as Turbo does, or nothing outside it.
 - So `!$TURBO_ROOT$/packages/a/src/gen/**` is `!src/gen/**`.
-- A list whose every positive a negation takes back selects nothing, in Turbo, Nx and Vite Task alike, and is written empty.
-- A file named literally is the exception in Turbo, as above.
+- A list whose every positive a negation takes back (`gen`, `!**`) selects nothing, in Turbo, Nx and Vite Task alike, and is written empty.
+- A `!` wins over a file the list names (`src/a.ts` beside `!src/**`), outputs and `$TURBO_ROOT$/` entries too. Turbo keys that file anyway; vx does what the `!` says.
+- Beside `$TURBO_DEFAULT$`, `!src/gen` takes back the whole folder, as in any vx glob.
 - An input wholly inside the task's own literal output (`lib` in both) is dropped with a todo: vx cleans the outputs before the task runs.
 
 <details><summary>Details</summary>
@@ -335,8 +331,6 @@ Rules:
 - A negated output rides beside its positives. It takes its paths back from the clean, the save and the restore.
 - Example: Next's `.next/**` minus `!.next/cache/**` keeps the cache.
 - One with no positive beside it takes back nothing, and is dropped.
-- One that takes back a file the list names literally is dropped too, as Turbo restores that file whatever the negations.
-- That holds for `$TURBO_ROOT$/` outputs too.
 - A path a negated output takes back is also left out of the task's own inputs when git tracks no file under it.
 - The task still writes it. Where it is not gitignored (`!dist/skip/**`), it changed after the key was taken, so no run was saved.
 - One over a committed file is source and stays an input, as Turbo keys it. Examples: medusa's `!src/**`, `lib/**` minus `!lib/vendor/**`.

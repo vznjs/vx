@@ -1,8 +1,7 @@
-// A literal input after an exclusion that covers it: Nx and vx subtract an
-// exclusion wherever it sits, so the file was never an input. vx refuses
-// the shape at load, and the adapters drop the literal so an unchanged repo
-// still runs. Turbo keys a file named literally whatever the `!`s, so
-// turbo() drops the `!` instead (turbo-literal-input-negation.test.ts).
+// A literal input after an exclusion that covers it: a vx `!` subtracts
+// wherever it sits (Nx agrees), so the file is no input.
+// vx refuses the shape at load, and the adapters drop the literal so an
+// unchanged repo still runs.
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -102,7 +101,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-it('turbo(): a task whose literal input an exclusion covers keeps it, as Turbo keys it', async () => {
+it('turbo(): a task whose literal input an exclusion covers maps without it', async () => {
   await writeFile(
     path.join(root, 'turbo.json'),
     JSON.stringify({
@@ -121,5 +120,51 @@ it('turbo(): a task whose literal input an exclusion covers keeps it, as Turbo k
   ]
   const m = await mapTurboWorkspace(root, metas, { splice: (_k, v) => v, persistentTodo: 'P' })
   const t = m.projects[0]!.tasks[0]!.task as { inputs: { files: unknown[] } }
-  expect(t.inputs.files).toEqual(['src/**', 'src/gen/keep.ts', 'package.json'])
+  expect(t.inputs.files).toEqual(['src/**', '!src/gen/**', 'package.json'])
+})
+
+// vx is not Turbo-compatible where Turbo is wrong: Turbo keys and restores a
+// file named literally despite a `!` covering it; in vx the `!` wins, as the
+// user wrote it, for outputs and `$TURBO_ROOT$` files too.
+it('turbo(): a literal output, root input or root output a ! covers maps without it', async () => {
+  await writeFile(
+    path.join(root, 'turbo.json'),
+    JSON.stringify({
+      tasks: {
+        build: {
+          inputs: [
+            'src/**',
+            '$TURBO_ROOT$/conf/**',
+            '$TURBO_ROOT$/conf/gen/a.json',
+            '!$TURBO_ROOT$/conf/gen/**',
+          ],
+          outputs: [
+            'dist/**',
+            'dist/cache/c.js',
+            '!dist/cache/**',
+            '$TURBO_ROOT$/out/**',
+            '$TURBO_ROOT$/out/tmp/t.txt',
+            '!$TURBO_ROOT$/out/tmp/**',
+          ],
+        },
+      },
+    }),
+  )
+  const dir = path.join(root, 'packages', 'a')
+  await mkdir(dir, { recursive: true })
+  const metas: PackageMeta[] = [
+    {
+      name: 'a',
+      dir,
+      packageJson: { name: 'a', scripts: { build: 'tsc' } } as never,
+      configPath: null,
+    },
+  ]
+  const m = await mapTurboWorkspace(root, metas, { splice: (_k, v) => v, persistentTodo: 'P' })
+  const t = m.projects[0]!.tasks[0]!.task as Record<string, Record<string, unknown>>
+  expect(t['inputs']!['workspaceFiles']).toEqual(['conf/**', '!conf/gen/**'])
+  expect(t['outputs']).toEqual({
+    files: ['dist/**', '!dist/cache/**'],
+    workspaceFiles: ['out/**', '!out/tmp/**'],
+  })
 })

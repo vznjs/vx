@@ -11,7 +11,6 @@
 // The consumer decides what a global becomes through `splice`.
 
 import path from 'node:path'
-import { statSync } from 'node:fs'
 import { isLiteralPattern, outputCovers, pruneOrphanPersistentNotes, UserError } from '@vzn/vx'
 import type { PackageMeta } from '../packages.js'
 import { refuseTaskNames } from '../plugin-gaps.js'
@@ -721,14 +720,9 @@ function definitionOf(pkgName: string, name: string, chain: readonly TurboJson[]
   return def
 }
 
-/**
- * `def` with its inputs' existing bracketed paths read literally
- * (`existingBracketsLiteral`), and, beside `$TURBO_DEFAULT$`, a `!` naming
- * a folder dropped; without it, and in its outputs, a `!` taking back a
- * file named literally.
- */
+/** `def` with its inputs' existing bracketed paths read literally (`existingBracketsLiteral`). */
 function routeInputs(def: TurboTask, dir: string, root: string): TurboTask {
-  if (Array.isArray(def.inputs)) {
+  if (Array.isArray(def.inputs))
     def.inputs = def.inputs.map((i) => {
       if (typeof i !== 'string') return i
       const neg = i.startsWith('!') ? '!' : ''
@@ -737,89 +731,7 @@ function routeInputs(def: TurboTask, dir: string, root: string): TurboTask {
         ? `${neg}$TURBO_ROOT$/${existingBracketsLiteral(body.slice(13), root)}`
         : existingBracketsLiteral(i, dir)
     })
-    // Beside `$TURBO_DEFAULT$`, Turbo matches a `!` against file paths only,
-    // so `!src/gen` takes back no file under the folder (turbo 2.11.13);
-    // core reads a literal as its whole tree, and an edit there replayed a
-    // stale hit. Dropped, the key reads more, never less.
-    if (def.inputs.includes('$TURBO_DEFAULT$'))
-      def.inputs = def.inputs.filter((i) => typeof i !== 'string' || !negatesFolder(i, dir))
-    // Without it, Turbo keys a file named literally whatever the `!`s
-    // (turbo 2.11.13 keys src/sub/y.ts beside `!src/sub/**`); a vx `!`
-    // subtracts wherever it sits, and an edit to it replayed a stale hit.
-    // Dropped, the key reads more, never less.
-    else def.inputs = withoutLiteralTakeBacks(def.inputs, dir, root)
-  }
-  // So does its restore: turbo 2.11.13 restores dist/cache/c.js beside
-  // `!dist/cache/**`, and a vx hit left it missing. Dropped, the task saves
-  // and cleans that folder too.
-  if (Array.isArray(def.outputs)) def.outputs = withoutLiteralTakeBacks(def.outputs, dir, root)
   return def
-}
-
-/**
- * `list` without a `!` that takes back a file it names literally, which Turbo
- * keeps whatever the `!`s: package-relative entries against `dir`,
- * `$TURBO_ROOT$/` ones against `root`.
- */
-function withoutLiteralTakeBacks(list: string[], dir: string, root: string): string[] {
-  const R = '$TURBO_ROOT$/'
-  const rooted = (i: string) => i.replace(/^!/, '').startsWith(R)
-  const pass = (part: string[], base: string) => {
-    const kept = part.flatMap((i) => {
-      const lit = literalFile(i, base)
-      return lit === null ? [] : [lit]
-    })
-    return new Set(
-      kept.length === 0
-        ? part
-        : part.filter((i) => !i.startsWith('!') || !kept.some((f) => takesBack(i.slice(1), f))),
-    )
-  }
-  const own = pass(
-    list.filter((i) => typeof i === 'string' && !rooted(i)),
-    dir,
-  )
-  const fromRoot = pass(
-    list.filter((i) => typeof i === 'string' && rooted(i)).map((i) => i.replace(R, '')),
-    root,
-  )
-  return list.filter(
-    (i) => typeof i !== 'string' || (rooted(i) ? fromRoot.has(i.replace(R, '')) : own.has(i)),
-  )
-}
-
-const unescaped = (glob: string) => glob.replace(/^(\.\/)+/, '').replace(/\\(.)/g, '$1')
-
-/** A positive literal path that is no folder under `dir` (a missing one counts), package-relative. */
-function literalFile(glob: string, dir: string): string | null {
-  if (glob.startsWith('!') || glob.startsWith('$') || glob.endsWith('/')) return null
-  const body = unescaped(glob)
-  if (body === '' || !isLiteralPattern(body)) return null
-  try {
-    return statSync(path.join(dir, body)).isDirectory() ? null : body
-  } catch {
-    return body
-  }
-}
-
-/** Whether a `!` body takes `file` back as core reads it: the glob's match, or a literal's whole tree. */
-function takesBack(neg: string, file: string): boolean {
-  const body = unescaped(neg).replace(/\/+$/, '')
-  if (isLiteralPattern(body)) return file === body || file.startsWith(`${body}/`)
-  return new Bun.Glob(neg.replace(/^(\.\/)+/, '')).match(file)
-}
-
-/** A `!` literal that names a folder: written with a trailing `/`, or one on disk under `dir`. */
-function negatesFolder(glob: string, dir: string): boolean {
-  if (!glob.startsWith('!')) return false
-  const body = glob.slice(1).replace(/^(\.\/)+/, '')
-  if (body === '' || !isLiteralPattern(body.replace(/\\(.)/g, '$1'))) return false
-  if (body.endsWith('/')) return true
-  try {
-    return statSync(path.join(dir, body.replace(/\\(.)/g, '$1'))).isDirectory()
-  } catch {
-    return false
-  }
 }
 
 /** A task's `{ mode: "dependencyOutputs" }` input: the producers it names, and which of their files. */
@@ -1063,14 +975,8 @@ export async function mapTurboWorkspace(
   // Turbo 1 lists an env var as `$NAME` among `globalDependencies` (and a
   // task's `dependsOn`); read as a file it was a glob that matched nothing, and
   // the var re-keyed nothing.
-  // Turbo hashes a file they name literally whatever the `!`s (turbo 2.11.13
-  // keys tsconfig.json beside `!*.json`), as in a task's inputs.
-  const globalDeps = withoutLiteralTakeBacks(
-    (rootCfg.globalDependencies ?? []).map((g) =>
-      typeof g === 'string' ? existingBracketsLiteral(g, root) : g,
-    ),
-    root,
-    root,
+  const globalDeps = (rootCfg.globalDependencies ?? []).map((g) =>
+    typeof g === 'string' ? existingBracketsLiteral(g, root) : g,
   )
   const notes: string[] = []
   // `interruptible: true` maps to nothing (KNOWN_TASK_KEYS): a written
