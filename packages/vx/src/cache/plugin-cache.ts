@@ -5,6 +5,7 @@
 // never a warning: what a plugin keeps here is a hint.
 
 import type { Database } from 'bun:sqlite'
+import { inHashes } from '../index-db/index.js'
 import { thrownMessage, xxh3hex } from '../util/index.js'
 import type { CachePolicy } from './policy.js'
 import { sayRemoteFault, type ResolvedRemote } from './remote-lane.js'
@@ -134,9 +135,10 @@ export function pluginCache(plugin: string, host: PluginCacheHost): PluginCache 
     const found = new Set<string>()
     if (!policy.localRead || keys.length === 0) return found
     try {
+      const { test, params } = inHashes(keys)
       const rows = db
-        .query(`SELECT key FROM plugin_blobs WHERE key IN (${keys.map(() => '?').join(', ')})`)
-        .all(...keys) as Array<{ key: string }>
+        .query(`SELECT key FROM plugin_blobs WHERE key ${test}`)
+        .all(...params) as Array<{ key: string }>
       for (const r of rows) found.add(r.key)
       // quiet: the local index, not a remote
     } catch {
