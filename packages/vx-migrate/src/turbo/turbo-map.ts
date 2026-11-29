@@ -724,7 +724,7 @@ function definitionOf(pkgName: string, name: string, chain: readonly TurboJson[]
 /**
  * `def` with its inputs' existing bracketed paths read literally
  * (`existingBracketsLiteral`), and, beside `$TURBO_DEFAULT$`, a `!` naming
- * a folder dropped.
+ * a folder dropped; without it, a `!` taking back a file named literally.
  */
 function routeInputs(def: TurboTask, dir: string, root: string): TurboTask {
   if (Array.isArray(def.inputs)) {
@@ -742,8 +742,46 @@ function routeInputs(def: TurboTask, dir: string, root: string): TurboTask {
     // stale hit. Dropped, the key reads more, never less.
     if (def.inputs.includes('$TURBO_DEFAULT$'))
       def.inputs = def.inputs.filter((i) => typeof i !== 'string' || !negatesFolder(i, dir))
+    else {
+      // Without it, Turbo keys a file named literally whatever the `!`s
+      // (turbo 2.11.13 keys src/sub/y.ts beside `!src/sub/**`); a vx `!`
+      // subtracts wherever it sits, and an edit to it replayed a stale hit.
+      // Dropped, the key reads more, never less.
+      const kept = def.inputs.flatMap((i) => {
+        const lit = typeof i === 'string' ? literalFile(i, dir) : null
+        return lit === null ? [] : [lit]
+      })
+      if (kept.length > 0)
+        def.inputs = def.inputs.filter(
+          (i) =>
+            typeof i !== 'string' ||
+            !i.startsWith('!') ||
+            !kept.some((f) => takesBack(i.slice(1), f)),
+        )
+    }
   }
   return def
+}
+
+const unescaped = (glob: string) => glob.replace(/^(\.\/)+/, '').replace(/\\(.)/g, '$1')
+
+/** A positive literal path that is no folder under `dir` (a missing one counts), package-relative. */
+function literalFile(glob: string, dir: string): string | null {
+  if (glob.startsWith('!') || glob.startsWith('$') || glob.endsWith('/')) return null
+  const body = unescaped(glob)
+  if (body === '' || !isLiteralPattern(body)) return null
+  try {
+    return statSync(path.join(dir, body)).isDirectory() ? null : body
+  } catch {
+    return body
+  }
+}
+
+/** Whether a `!` body takes `file` back as core reads it: the glob's match, or a literal's whole tree. */
+function takesBack(neg: string, file: string): boolean {
+  const body = unescaped(neg).replace(/\/+$/, '')
+  if (isLiteralPattern(body)) return file === body || file.startsWith(`${body}/`)
+  return new Bun.Glob(neg.replace(/^(\.\/)+/, '')).match(file)
 }
 
 /** A `!` literal that names a folder: written with a trailing `/`, or one on disk under `dir`. */

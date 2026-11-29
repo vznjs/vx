@@ -76,8 +76,9 @@ export function gluedGlobstarAsStar(glob: string): string {
 
 /**
  * `list` without a literal that one of its `!` entries takes back, and
- * without a repeat. Turbo, Nx and vx all subtract an exclusion wherever it
- * sits, so such a file was never an input there either; vx refuses it at
+ * without a repeat. Nx and vx subtract an exclusion wherever it sits, so
+ * such a file was never an input there either (turbo() first drops a `!`
+ * taking back a file named literally, which Turbo keys); vx refuses it at
  * load, which would stop an unchanged repo's run, so the adapters drop it.
  * A repeat adds nothing in any order: TanStack Query's `test:eslint` named
  * `eslint.config.js` twice (`sharedGlobals` and its own), and the written
