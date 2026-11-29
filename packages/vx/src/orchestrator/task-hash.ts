@@ -1,4 +1,4 @@
-import { lstatSync } from 'node:fs'
+import { lstatSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import type { InputStability, TaskConfig } from '../config.js'
 import {
@@ -743,12 +743,26 @@ async function heldOutputs(
   const held = new Map<string, string>()
   for (const [abs, oid] of found) {
     // Asked now, not at the run's start: a task's write since is no proof.
-    const st = lstatOrAbsent(abs)
+    const st = heldStat(abs)
     const rel = relPosix(args.workspaceRoot, abs)
     if (st?.isFile() === true && proven.has(`${rel}\0${st.ino}:${Math.floor(st.ctimeMs)}`))
       held.set(abs, oid)
   }
   return held.size > 0 ? held : undefined
+}
+
+/**
+ * A tracked file's lstat, or undefined where none can be: under a folder that
+ * became a link to itself (ELOOP) too. A tracked `src/d/e` there failed the
+ * key "internal error ... ELOOP" (2026-11-29); it is no proof of anything.
+ */
+function heldStat(abs: string): Stats | undefined {
+  try {
+    return lstatOrAbsent(abs)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ELOOP') return undefined
+    throw err
+  }
 }
 
 const foldedOf = new WeakMap<GitFilesCache, ReadonlySet<string>>()
@@ -767,7 +781,7 @@ function foldedIdentities(
   if (proven !== undefined) return proven
   const probes: StampProbe[] = []
   for (const [abs, oid] of run.stagedOids) {
-    const st = lstatOrAbsent(abs)
+    const st = heldStat(abs)
     if (st?.isFile() === true)
       probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs), oid })
   }

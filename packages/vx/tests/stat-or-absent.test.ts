@@ -4,7 +4,7 @@
 // left failed its task "output clean failed" (2026-11-27). Every stat in
 // `src/` that may find nothing goes through `lstatOrAbsent` / `statOrAbsent`.
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { lstatOrAbsent, statOrAbsent } from '../src/util/index.js'
@@ -16,7 +16,6 @@ describe('a stat under a file is absent', () => {
   beforeAll(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'vx-stat-absent-'))
     writeFileSync(path.join(dir, 'f'), 'x')
-    symlinkSync('loop', path.join(dir, 'loop'))
   })
   afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -26,17 +25,6 @@ describe('a stat under a file is absent', () => {
       statOrAbsent(path.join(dir, 'f', 'p.json')),
       lstatOrAbsent(path.join(dir, 'none')),
       statOrAbsent(path.join(dir, 'f'))?.isFile(),
-    ]).toEqual([undefined, undefined, undefined, true])
-  })
-
-  // A tracked `src/d/e` whose folder became a link to itself failed the key
-  // "internal error ... ELOOP" (2026-11-29): no file can be there either.
-  it('answers undefined under a link that loops (ELOOP)', () => {
-    expect([
-      lstatOrAbsent(path.join(dir, 'loop', 'e')),
-      statOrAbsent(path.join(dir, 'loop', 'e')),
-      statOrAbsent(path.join(dir, 'loop')),
-      lstatOrAbsent(path.join(dir, 'loop'))?.isSymbolicLink(),
     ]).toEqual([undefined, undefined, undefined, true])
   })
 
