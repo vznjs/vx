@@ -40,6 +40,15 @@ describe('withoutTakenBack', () => {
       ['lib/*.ts', 'src/**', '!lib'],
       ['src/**', '!lib'],
     ],
+    // A glob a `!` glob wholly covers: core refused it as taken back.
+    [
+      ['types/*.d.ts', 'dist/**', '!**/*.d.ts'],
+      ['dist/**', '!**/*.d.ts'],
+    ],
+    [
+      ['src/**/*.ts', 'lib/**', '!**/*.ts'],
+      ['lib/**', '!**/*.ts'],
+    ],
     // A repeat once, with an exclusion and without (TanStack Query's
     // `eslint.config.js`, from `sharedGlobals` and the target's own).
     [
@@ -59,6 +68,14 @@ describe('withoutTakenBack', () => {
     [
       ['src/subway/*.ts', '!src/sub'],
       ['src/subway/*.ts', '!src/sub'],
+    ],
+    [
+      ['src/*.ts', '!src/a*.ts'],
+      ['src/*.ts', '!src/a*.ts'],
+    ],
+    [
+      ['src/**/*.ts', '!src/*/*.ts'],
+      ['src/**/*.ts', '!src/*/*.ts'],
     ],
     [
       ['src/**', '!src/gen/**'],
