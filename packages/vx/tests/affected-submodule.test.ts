@@ -98,7 +98,7 @@ it('`.gitmodules` asking git to ignore the submodule hides none of it', async ()
 // globs: `**` claimed it, `vendor/**/*.txt` did not, and the task whose key
 // moved was left out ("Nothing affected"). A project inside such a
 // repository was never reached: the walk stopped at the outer project.
-it('a nested repository inside a project reaches every task of it, and the projects inside', async () => {
+it('a nested repository inside a project selects it, and the projects inside whole', async () => {
   const lib = path.join(tmp, 'lib')
   await mkdir(path.join(lib, 'c'), { recursive: true })
   await writeFile(path.join(lib, 'c', 'f.txt'), '1\n')
@@ -188,4 +188,52 @@ it('a nested repository inside a project reaches only the tasks whose globs reac
   expect(await kept()).toEqual([])
   await writeFile(path.join(root, 'packages', 'a', 'vendor', 'lib', 'f.txt'), '2\n')
   expect(await kept()).toEqual(['a#all', 'a#literal', 'a#vendored'])
+})
+
+// An untracked repository whose every path is a task's own output (a `dist/`
+// that is its own clone, to publish from) holds no file that task's key folds,
+// while a task that reads it is marked.
+it("an untracked repository inside a task's own outputs does not mark that task", async () => {
+  const keyed = (outputs: string[]): TaskConfig => ({
+    exec: { command: 'true' },
+    inputs: { files: ['**'] },
+    outputs: { files: outputs },
+    cache: true,
+  })
+  const tasks: Record<string, TaskConfig> = {
+    build: keyed(['dist/**']),
+    folder: keyed(['dist']),
+    reader: keyed(['out/**']),
+  }
+  const dir = path.join(root, 'packages', 'a')
+  const nodes = new Map(
+    Object.entries(tasks).map(([t, config]) => [
+      `a#${t}`,
+      {
+        id: `a#${t}`,
+        projectName: 'a',
+        projectDir: dir,
+        taskName: t,
+        config,
+        deps: [],
+      } as unknown as TaskNode,
+    ]),
+  )
+  const entries = new Map([['a', { name: 'a', dir, config: { tasks } }]]) as unknown as ReadonlyMap<
+    string,
+    ProjectEntry
+  >
+  const graph = { directDeps: () => [], dependentsOf: () => new Set() } as unknown as PackageGraph
+  const dist = path.join(dir, 'dist')
+  await mkdir(dist)
+  await writeFile(path.join(dist, 'index.js'), 'x\n')
+  gitInitCommit(dist)
+  const changes = await affectedChanges({
+    workspaceRoot: root,
+    since: 'HEAD',
+    projects: projects({ a: 'packages/a' }),
+  })
+  expect(affectedRoots(nodes, [...nodes.keys()], changes, entries, graph, root)).toEqual([
+    'a#reader',
+  ])
 })

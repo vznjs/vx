@@ -229,7 +229,10 @@ export interface AffectedChanges {
    * workspace-relative: `declaresInput`'s `dirLink`.
    */
   dirLinks?: ReadonlySet<string>
-  /** Project → its `dirLinks`, relative to the project's directory. */
+  /**
+   * Project → its changed paths a glob matches as a directory (its `dirLinks`
+   * and the nested repositories in it), relative to the project's directory.
+   */
   dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>>
   /**
    * Per project, changed paths git tracks neither now nor at the base: one
