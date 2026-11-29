@@ -2060,10 +2060,6 @@ it('a ! beside $TURBO_DEFAULT$ is written as given, a folder one dropped', async
     opts,
   )
   const t = mapped.projects[0]!.tasks[0]!
-  expect((t.task!['inputs'] as { files: string[] }).files).toEqual([
-    '**/*',
-    '!test',
-    '!README.md',
-  ])
+  expect((t.task!['inputs'] as { files: string[] }).files).toEqual(['**/*', '!test', '!README.md'])
   expect(t.todos.filter((x) => x.includes('$TURBO_DEFAULT$'))).toEqual([])
 })
