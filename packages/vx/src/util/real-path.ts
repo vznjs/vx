@@ -6,15 +6,22 @@ import path from 'node:path'
  * file included: Bun's `throwIfNoEntry: false` passes over ENOENT alone
  * (Node's over ENOTDIR too), and the ENOTDIR of `conf/b.txt` under a file
  * `conf` failed a key (2026-11-10), `--profile=<file>/p.json` and an output
- * under a file a past run left (2026-11-27).
+ * under a file a past run left (2026-11-27). A path through a link that
+ * loops (ELOOP) cannot be there either: a tracked `src/d/e` whose folder
+ * became a link to itself failed a key (2026-11-29).
  */
 export function lstatOrAbsent(p: string): Stats | undefined {
   try {
     return lstatSync(p, { throwIfNoEntry: false })
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined
+    if (cannotBeThere(err)) return undefined
     throw err
   }
+}
+
+function cannotBeThere(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException).code
+  return code === 'ENOTDIR' || code === 'ELOOP'
 }
 
 /** `stat` as `lstatOrAbsent` is `lstat`: a link to nothing is absent too. */
@@ -22,7 +29,7 @@ export function statOrAbsent(p: string): Stats | undefined {
   try {
     return statSync(p, { throwIfNoEntry: false })
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined
+    if (cannotBeThere(err)) return undefined
     throw err
   }
 }
