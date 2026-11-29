@@ -20,7 +20,7 @@ import {
   literalGlob,
   minimatchToVx,
   negationsAcrossBases,
-  withoutTakenBack,
+  withoutTakenBackBut,
 } from '../glob-grammar.js'
 import { shellQuote } from '../nx-command.js'
 import {
@@ -37,7 +37,6 @@ import {
   excludeWorkspaceOutputs,
   resolveSharedOutputs,
   resolveSharedWorkspaceOutputs,
-  takingBack,
   uncache,
   unkey,
   wildcardCleanTodo,
@@ -2142,7 +2141,20 @@ function buildTask(
   // The task's own root-relative inputs; globalDependencies, root-relative
   // by definition, join them in inputs.workspaceFiles.
   const wsFiles: string[] = []
+  // The positives the task's own `inputs` and `outputs` name: one a `!` takes
+  // back stays for `vx lock` to refuse, never dropped as Turbo-ish (M 11-29:
+  // turbo() translates to vx and copies no Turbo behaviour). What turbo()
+  // adds itself (package.json, global inputs) is dropped as before.
+  const named = new Set<unknown>()
+  const userNeg = new Set<unknown>()
   const atRoot = pkgDir === '' || pkgDir === '.'
+  const asNamed = (neg: boolean, globs: string[]) => {
+    for (const g of globs)
+      if (neg) userNeg.add(g)
+      else named.add(g)
+    return globs
+  }
+  const unlessNamed = <T>(list: readonly T[]): T[] => withoutTakenBackBut(list, named, userNeg)
   if (def.inputs === undefined || def.inputs.length === 0) {
     // Turbo's default input set is every package file, and an empty `inputs` is
     // that default: mapped as no files, it keyed on nothing in the package and
@@ -2182,9 +2194,9 @@ function buildTask(
         ? rootGlob(body.slice('$TURBO_ROOT$/'.length))
         : undefined
       if (typeof fromRoot === 'string') {
-        wsFiles.push(...withZeroSegments((neg ? '!' : '') + fromRoot))
+        wsFiles.push(...asNamed(neg, withZeroSegments((neg ? '!' : '') + fromRoot)))
       } else if (up !== null) {
-        wsFiles.push(...withZeroSegments(up))
+        wsFiles.push(...asNamed(neg, withZeroSegments(up)))
       } else if (fromRoot === null || body === '..' || body.startsWith('../')) {
         todos.push(`input ${JSON.stringify(i)}: leaves the workspace — map manually`)
       } else if (i.includes('$TURBO_ROOT$')) {
@@ -2194,7 +2206,7 @@ function buildTask(
         )
       } else {
         // Unkeyed, a root file edit `*\/**` reaches in Turbo replayed a stale hit.
-        files.push(...withZeroSegments(translated))
+        files.push(...asNamed(neg, withZeroSegments(translated)))
       }
     }
     // Turbo keys the package's own package.json beside any explicit
@@ -2211,8 +2223,8 @@ function buildTask(
       const g = files[n]
       if (typeof g === 'string' && g.startsWith('!') && pkgJson(g.slice(1))) files.splice(n, 1)
     }
-    const named = files.some((g) => typeof g === 'string' && !g.startsWith('!') && pkgJson(g))
-    if (!named) files.push('package.json')
+    if (!files.some((g) => typeof g === 'string' && !g.startsWith('!') && pkgJson(g)))
+      files.push('package.json')
   }
   // Turbo 1's task `dotEnv`: package-relative `.env` files it hashes,
   // gitignored as a rule, so read as files they keyed nothing.
@@ -2245,8 +2257,8 @@ function buildTask(
     inline ? [] : hidden('inputs'),
   )
   negationsAcrossBases(files, allWs, atRoot ? '' : pkgDir)
-  const inputs: Record<string, unknown> = { files: withoutTakenBack(files) }
-  if (allWs.length > 0) inputs['workspaceFiles'] = withoutTakenBack(allWs)
+  const inputs: Record<string, unknown> = { files: unlessNamed(files) }
+  if (allWs.length > 0) inputs['workspaceFiles'] = unlessNamed(allWs)
   if (keyEnv.length > 0) inputs['env'] = keyEnv
   if (pkgDotenv) inputs['runtime'] = [pkgDotenvDeep ? DOTENV_PROBE : DOTENV_PROBE_TOP]
   if (wsDotenv.length > 0) inputs['workspaceRuntime'] = [dotenvGlobsProbe(wsDotenv) ?? DOTENV_PROBE]
@@ -2286,7 +2298,12 @@ function buildTask(
       const head = zeroSegments(g)
       const out = head === null ? [neg + g] : [neg + g, neg + head]
       if (head !== null) zeroed.add(neg + head)
-      if (neg) for (const e of out) ownNegated.add(e)
+      if (neg)
+        for (const e of out) {
+          ownNegated.add(e)
+          userNeg.add(e)
+        }
+      else for (const e of out) named.add(e)
       return out
     }
     if (o.startsWith('$TURBO_ROOT$/')) {
@@ -2356,8 +2373,10 @@ function buildTask(
     if (g.startsWith('!') && !ownBefore.has(g)) ownNegated.add(g)
   // Sorted here, before the passes that take them back from other tasks'
   // inputs, so those `!` entries come in this order too (`sortOrderFree`).
-  const outputs: Record<string, unknown> = { files: takingBack(outFiles).sort(negationsLast) }
-  const ws = takingBack(wsOutFiles).sort(negationsLast)
+  const outputs: Record<string, unknown> = {
+    files: unlessNamed(outFiles).sort(negationsLast),
+  }
+  const ws = unlessNamed(wsOutFiles).sort(negationsLast)
   if (ws.length > 0) outputs['workspaceFiles'] = ws
   task['outputs'] = outputs
   todos.push(...dropOwnOutputInputs(task, atRoot ? '' : pkgDir, 'Turbo'))
@@ -2377,7 +2396,7 @@ function buildTask(
         !list?.includes(g) &&
         !tracked.some((f) => outputCovers(g.slice(1), f)),
     )
-    if (list !== undefined && negs.length > 0) inputs[field] = withoutTakenBack([...list, ...negs])
+    if (list !== undefined && negs.length > 0) inputs[field] = unlessNamed([...list, ...negs])
   }
   subtract('files', outputs['files'] as string[])
   subtract('workspaceFiles', ws)

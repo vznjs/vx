@@ -4,7 +4,7 @@
 import path from 'node:path'
 import { isLiteralPattern } from '@vzn/vx'
 import { gluedGlobstarAsStar, literalGlob, minimatchToVx, nxBareGroups } from '../glob-grammar.js'
-import { takingBack } from '../shared-outputs.js'
+import { withoutTakenBackBut } from '../glob-grammar.js'
 
 interface NxOutputs {
   readonly outFiles: string[]
@@ -223,7 +223,10 @@ export function mapNxOutputs(
         wsOutFiles.push(`${gn}${w}/**`)
     }
   }
-  return { outFiles: takingBack(outFiles), wsOutFiles: takingBack(wsOutFiles) }
+  // As written: a positive the config's own `!` takes back stays for vx lock
+  // to refuse (withoutTakenBackBut).
+  const own = (l: string[]) => withoutTakenBackBut(l, new Set(l), new Set(l))
+  return { outFiles: own(outFiles), wsOutFiles: own(wsOutFiles) }
 }
 
 /**

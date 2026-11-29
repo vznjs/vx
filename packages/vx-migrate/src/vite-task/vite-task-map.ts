@@ -14,7 +14,7 @@ import {
   hasGluedGlobstar,
   minimatchToVx,
   negationsAcrossBases,
-  withoutTakenBack,
+  withoutTakenBackBut,
 } from '../glob-grammar.js'
 import { packageScripts, relPosix } from '../paths.js'
 import { scriptCommand, yarnPnp } from '../script-command.js'
@@ -26,7 +26,6 @@ import {
   ownFileTodo,
   resolveSharedOutputs,
   resolveSharedWorkspaceOutputs,
-  takingBack,
   wildcardOutput,
   wildcardTodo,
 } from '../shared-outputs.js'
@@ -650,15 +649,18 @@ function globs(
     ;(workspace ? ws : files).push((neg ? '!' : '') + n)
   }
   negationsAcrossBases(files, ws, ctx.atRoot ? '' : ctx.pkgDir)
+  // Every entry is the config's own (a `.` widened to `**/*` too).
+  const named = new Set<unknown>([...files, ...ws])
+  const own = (l: string[]) => withoutTakenBackBut(l, named, named)
   const lists: Record<string, string[]> = {}
   if (kind === 'input') {
     // Exclusions alone narrow every file.
     if (files.length > 0 && files.every((g) => g.startsWith('!'))) files.unshift('**/*')
-    lists['files'] = withoutTakenBack(files)
-    if (ws.length > 0) lists['workspaceFiles'] = withoutTakenBack(ws)
+    lists['files'] = own(files)
+    if (ws.length > 0) lists['workspaceFiles'] = own(ws)
   } else {
-    lists['files'] = takingBack(files)
-    const w = takingBack(ws)
+    lists['files'] = own(files)
+    const w = own(ws)
     if (w.length > 0) lists['workspaceFiles'] = w
   }
   return { auto, uncached, lists }
