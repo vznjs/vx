@@ -20,7 +20,7 @@ import {
   literalGlob,
   minimatchToVx,
   negationsAcrossBases,
-  withoutTakenBack,
+  withoutTakenBackBut,
 } from '../glob-grammar.js'
 import { shellQuote } from '../nx-command.js'
 import {
@@ -1610,11 +1610,6 @@ function byText(a: unknown, b: unknown): number {
   return x < y ? -1 : x > y ? 1 : 0
 }
 
-/** A `!` output with no positive beside it saves nothing: no outputs. */
-function nonEmpty(globs: string[]): string[] {
-  return globs.some((g) => !g.startsWith('!')) ? globs : []
-}
-
 function negationsLast(a: unknown, b: unknown): number {
   const neg = (g: unknown) => Number(typeof g === 'string' && g.startsWith('!'))
   return neg(a) - neg(b) || byText(a, b)
@@ -2159,19 +2154,7 @@ function buildTask(
       else named.add(g)
     return globs
   }
-  const unlessNamed = <T>(list: readonly T[]): T[] => {
-    const kept = new Set(withoutTakenBack(list))
-    // A `!` turbo() adds (the manifest an output covers) still drops.
-    const theirs = new Set(withoutTakenBack(list.filter((e) => !userNeg.has(e))))
-    const out = [...new Set(list)].filter(
-      (e) =>
-        (typeof e === 'string' && e.startsWith('!')) ||
-        kept.has(e) ||
-        (named.has(e) && theirs.has(e)),
-    )
-    // Exclusions alone select nothing, and core refuses them.
-    return out.some((e) => typeof e !== 'string' || !e.startsWith('!')) ? out : []
-  }
+  const unlessNamed = <T>(list: readonly T[]): T[] => withoutTakenBackBut(list, named, userNeg)
   if (def.inputs === undefined || def.inputs.length === 0) {
     // Turbo's default input set is every package file, and an empty `inputs` is
     // that default: mapped as no files, it keyed on nothing in the package and
@@ -2391,9 +2374,9 @@ function buildTask(
   // Sorted here, before the passes that take them back from other tasks'
   // inputs, so those `!` entries come in this order too (`sortOrderFree`).
   const outputs: Record<string, unknown> = {
-    files: nonEmpty(unlessNamed(outFiles)).sort(negationsLast),
+    files: unlessNamed(outFiles).sort(negationsLast),
   }
-  const ws = nonEmpty(unlessNamed(wsOutFiles)).sort(negationsLast)
+  const ws = unlessNamed(wsOutFiles).sort(negationsLast)
   if (ws.length > 0) outputs['workspaceFiles'] = ws
   task['outputs'] = outputs
   todos.push(...dropOwnOutputInputs(task, atRoot ? '' : pkgDir, 'Turbo'))

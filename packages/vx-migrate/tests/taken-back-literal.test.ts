@@ -1,7 +1,8 @@
 // A literal input after an exclusion that covers it: a vx `!` subtracts
 // wherever it sits, so the file is no input and core refuses the shape.
-// nx() and vite-task drop such an entry; turbo() leaves one the task names
-// for vx lock to refuse (turbo-named-beside-negation.test.ts).
+// The adapters leave one the config names for vx lock to refuse
+// (turbo-named-beside-negation.test.ts); withoutTakenBack drops only what an
+// adapter added itself.
 import { describe, expect, it } from 'bun:test'
 import { withoutTakenBack } from '../src/glob-grammar.js'
 

@@ -27,13 +27,12 @@ import {
 } from '@vzn/vx'
 import type { PackageMeta } from '../packages.js'
 import { refuseTaskNames } from '../plugin-gaps.js'
-import { withoutTakenBack } from '../glob-grammar.js'
+import { withoutTakenBackBut } from '../glob-grammar.js'
 import { manifestGraph, type ManifestGraph } from '../manifest-graph.js'
 import { guardOutputs, mapRunCommands, shellQuote } from '../nx-command.js'
 import { type Owner, runsScriptHooks, scriptCommand, yarnPnp, yarnRun } from '../script-command.js'
 import {
   ownFileTakeBacks,
-  takingBack,
   excludeSiblingOutputs,
   excludeWorkspaceOutputs,
   resolveSharedOutputs,
@@ -1096,6 +1095,8 @@ function buildTask(
       : undefined
   if (wild !== undefined && cacheWanted && !persistent) todos.push(wildcardTodo(wild))
   // The manifest or config an output covers is taken back, so core loads it.
+  const namedOut = new Set<unknown>([...outFiles, ...wsOutFiles])
+  const negOut = new Set([...namedOut].filter((g) => typeof g === 'string' && g.startsWith('!')))
   if (wild === undefined) outFiles.push(...ownFileTakeBacks(outFiles, opts.ownConfig?.(projectRel)))
   // Nx keys the outputs of the tasks this one depends on, and vx their keys
   // through `dependsOn`. With no such edge left (the producer is a project vx
@@ -1220,6 +1221,9 @@ function buildTask(
   // not and seen though gitignored: the project's own as `files`, the root's
   // as `workspaceFiles`. Only an absolute `envFile` or one outside the
   // workspace is read by a probe.
+  // What the project's config names, before this adapter adds its own.
+  const namedIn = new Set<unknown>([...inputs.files, ...inputs.wsFiles])
+  const negIn = new Set([...namedIn].filter((g) => typeof g === 'string' && g.startsWith('!')))
   const envOutside: string[] = []
   for (const f of mapped.envInputs) {
     const ws = path.posix.normalize(path.posix.join(projectRel, f))
@@ -1227,7 +1231,9 @@ function buildTask(
     else if (f === '..' || f.startsWith('../')) inputs.wsFiles.push(ws)
     else inputs.files.push(f)
   }
-  const keyed: Record<string, unknown> = { files: withoutTakenBack(inputs.files) }
+  const keyed: Record<string, unknown> = {
+    files: withoutTakenBackBut(inputs.files, namedIn, negIn),
+  }
   // Nx hashes the root TypeScript config into every task (its TsConfiguration
   // input, other projects' `paths` left out): a compilerOptions edit re-ran
   // Nx's tests and replayed vx's (Growth). The whole file here: a `paths` edit
@@ -1245,14 +1251,18 @@ function buildTask(
     !inputs.wsFiles.includes(opts.lockfile)
   )
     inputs.wsFiles.push(opts.lockfile)
-  if (inputs.wsFiles.length > 0) keyed['workspaceFiles'] = withoutTakenBack(inputs.wsFiles)
+  if (inputs.wsFiles.length > 0)
+    keyed['workspaceFiles'] = withoutTakenBackBut(inputs.wsFiles, namedIn, negIn)
   if (inputs.envNames.length > 0) keyed['env'] = inputs.envNames
   if (envOutside.length > 0) keyed['runtime'] = [envProbe(envOutside)]
   if (inputs.runtimeCmds.length > 0) keyed['workspaceRuntime'] = inputs.runtimeCmds
   task['inputs'] = keyed
   if (cacheEnabled) {
-    const outputs: Record<string, unknown> = { files: takingBack(outFiles) }
-    if (wsOutFiles.length > 0) outputs['workspaceFiles'] = takingBack(wsOutFiles)
+    const outputs: Record<string, unknown> = {
+      files: withoutTakenBackBut(outFiles, namedOut, negOut),
+    }
+    if (wsOutFiles.length > 0)
+      outputs['workspaceFiles'] = withoutTakenBackBut(wsOutFiles, namedOut, negOut)
     task['outputs'] = outputs
     task['cache'] = true
   }

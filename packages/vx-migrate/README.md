@@ -276,8 +276,8 @@ Rules:
 - `$TURBO_ROOT$/<path>` is `inputs.workspaceFiles`, negation kept. Any other `$TURBO_ROOT$` use is a todo.
 - A `!$TURBO_ROOT$/` input with no positive `$TURBO_ROOT$/` glob takes back from the package's globs, as Turbo does, or nothing outside it.
 - So `!$TURBO_ROOT$/packages/a/src/gen/**` is `!src/gen/**`.
-- A list whose every positive a negation takes back (`gen`, `!**`) selects nothing: nx() and vite-task write it empty; turbo() leaves it to `vx lock`, which refuses it.
-- A file the list names beside a `!` that takes it back (`src/a.ts` beside `!src/**`), in inputs, outputs or `$TURBO_ROOT$/` entries, is a wrong vx config: `vx lock` refuses it and names the file. Narrow the `!` or drop the file.
+- A list whose every positive a negation takes back (`gen`, `!**`) selects nothing; `vx lock` refuses it.
+- A file the list names beside a `!` that takes it back (`src/a.ts` beside `!src/**`), in inputs, outputs or `$TURBO_ROOT$/` entries, is a wrong vx config: `vx lock` refuses it and names the file. Narrow the `!` or drop the file. nx() and vite-task do the same.
 - Beside `$TURBO_DEFAULT$`, `!src/gen` takes back the whole folder, as in any vx glob.
 - An input wholly inside the task's own literal output (`lib` in both) is dropped with a todo: vx cleans the outputs before the task runs.
 

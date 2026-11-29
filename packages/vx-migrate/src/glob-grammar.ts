@@ -118,6 +118,28 @@ export function withoutTakenBack<T>(entries: readonly T[]): T[] {
 }
 
 /**
+ * `withoutTakenBack`, save that a positive the user's own config names stays
+ * when one of the user's own `!` entries takes it back: that is a wrong vx
+ * config, and `vx lock` refuses it naming the file (M 11-29: the adapters
+ * translate into vx and never pick a rival's reading silently). A positive
+ * the adapter added, or one only an adapter-made `!` takes back, drops. A
+ * list left with exclusions alone selects nothing: none.
+ */
+export function withoutTakenBackBut<T>(
+  entries: readonly T[],
+  named: ReadonlySet<unknown>,
+  userNeg: ReadonlySet<unknown>,
+): T[] {
+  const neg = (e: T) => typeof e === 'string' && e.startsWith('!')
+  const kept = new Set(withoutTakenBack(entries))
+  const theirs = new Set(withoutTakenBack(entries.filter((e) => !(neg(e) && userNeg.has(e)))))
+  const out = [...new Set(entries)].filter(
+    (e) => neg(e) || kept.has(e) || (named.has(e) && theirs.has(e)),
+  )
+  return out.some((e) => !neg(e)) ? out : []
+}
+
+/**
  * Whether every path the glob `p` matches, `n` matches too, segment by
  * segment: core's own reading (config-schema's `coversAll`). Sound, not
  * complete: `*` covers one segment, `**` a run (at least one at the end).
