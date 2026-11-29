@@ -275,6 +275,8 @@ Rules:
 - Exclusions alone narrow nothing, as in Turbo, which keys only `package.json` then.
 - An explicit list also keys the package's own `package.json`, as Turbo does whatever the negations.
 - So a negation that matches `package.json` (`!**/*.json`, `!**`) is dropped. That keys more, never a stale hit.
+- Without `$TURBO_DEFAULT$`, Turbo keys a file the list names literally whatever the negations.
+- So a negation that takes such a file back (`src/a.ts` beside `!src/**`) is dropped too.
 - `$TURBO_ROOT$/<path>` is `inputs.workspaceFiles`, negation kept. Any other `$TURBO_ROOT$` use is a todo.
 - A `!$TURBO_ROOT$/` input with no positive `$TURBO_ROOT$/` glob takes back from the package's globs, as Turbo does, or nothing outside it.
 - So `!$TURBO_ROOT$/packages/a/src/gen/**` is `!src/gen/**`.
