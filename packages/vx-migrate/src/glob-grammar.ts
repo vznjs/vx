@@ -96,32 +96,44 @@ export function withoutTakenBack<T>(entries: readonly T[]): T[] {
   const globs = negative
     .flatMap((n) => (wild.test(n) ? [n] : [n, `${n.replace(/\/+$/, '')}/**`]))
     .map((g) => new Bun.Glob(g.replace(/^\.\//, '')))
-  // A `!` whose tree is a literal folder (`gen`, `gen/**`) takes back
-  // everything below it: a folder literal there, or a glob whose leading
-  // literal segments sit in it (`gen/*.ts`), which core refuses as well.
+  // A positive every path of which a `!` matches, as core reads it: a
+  // folder literal under `!gen/**`, a glob such as `gen/*.ts` there or
+  // `types/*.d.ts` under `!**/*.d.ts`. Core refuses it as taken back.
+  const segs = (g: string) => g.replace(/^\.\//, '').replace(/\/+$/, '').split('/')
   const trees = negative.flatMap((n) => {
-    const base = n.replace(/^\.\//, '').replace(/(\/\*\*)+\/?$|\/+$/, '')
-    return base === '**' ? [''] : wild.test(base) ? [] : [base]
+    const t = segs(n)
+    while (t.length >= 2 && t.at(-1) === '*' && t.at(-2) === '**') t.pop()
+    return wild.test(n) ? [t] : [t, [...t, '**']]
   })
-  const under = (p: string) => trees.some((t) => t === '' || p === t || p.startsWith(`${t}/`))
+  const covered = (p: string[]) => trees.some((t) => coversAll(t, p))
   const kept = list.filter((e) => {
     if (typeof e !== 'string' || e.startsWith('!')) return true
+    if (wild.test(e)) return !covered(segs(e))
     const bare = e.replace(/^\.\//, '').replace(/\/+$/, '')
-    if (wild.test(e)) {
-      const segs = bare.split('/')
-      const lead = segs
-        .slice(
-          0,
-          segs.findIndex((s) => wild.test(s)),
-        )
-        .join('/')
-      return !under(lead)
-    }
-    return !globs.some((g) => g.match(bare)) && !under(bare)
+    return !globs.some((g) => g.match(bare)) && !covered([...segs(e), '**'])
   })
   // Every positive taken back: the list selects nothing, and core refuses
   // the negations left alone ("selects NOTHING").
   return kept.length > negative.length || kept.length === list.length ? kept : []
+}
+
+/**
+ * Whether every path the glob `p` matches, `n` matches too, segment by
+ * segment: core's own reading (config-schema's `coversAll`). Sound, not
+ * complete: `*` covers one segment, `**` a run (at least one at the end).
+ */
+function coversAll(n: readonly string[], p: readonly string[]): boolean {
+  if (n.length === 0) return p.length === 0
+  if (n[0] === '**') {
+    if (n.length === 1) return p.length > 0
+    for (let i = 0; i <= p.length; i++) if (coversAll(n.slice(1), p.slice(i))) return true
+    return false
+  }
+  if (p.length === 0 || p[0] === '**') return false
+  const s = n[0]!
+  const q = p[0]!
+  const one = s === q || s === '*' || (!/[*?{}[\]\\]/.test(q) && new Bun.Glob(s).match(q))
+  return one && coversAll(n.slice(1), p.slice(1))
 }
 
 /**
