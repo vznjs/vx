@@ -1216,9 +1216,9 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1954,
-        "can": 1954,
-        "of": 2023
+        "pass": 1955,
+        "can": 1955,
+        "of": 2024
       },
       "correctness": {
         "pass": 1626,
@@ -1226,9 +1226,9 @@
         "of": 1687
       },
       "efficiency": {
-        "pass": 328,
-        "can": 328,
-        "of": 336
+        "pass": 329,
+        "can": 329,
+        "of": 337
       },
       "graph": {
         "pass": 287,
@@ -1241,9 +1241,9 @@
         "of": 153
       },
       "affected": {
-        "pass": 193,
-        "can": 193,
-        "of": 193
+        "pass": 194,
+        "can": 194,
+        "of": 194
       },
       "cache": {
         "pass": 106,
@@ -1284,8 +1284,8 @@
     "turbo": {
       "all": {
         "pass": 1321,
-        "can": 1721,
-        "of": 2023
+        "can": 1722,
+        "of": 2024
       },
       "correctness": {
         "pass": 1075,
@@ -1294,8 +1294,8 @@
       },
       "efficiency": {
         "pass": 246,
-        "can": 320,
-        "of": 336
+        "can": 321,
+        "of": 337
       },
       "graph": {
         "pass": 185,
@@ -1309,8 +1309,8 @@
       },
       "affected": {
         "pass": 149,
-        "can": 192,
-        "of": 193
+        "can": 193,
+        "of": 194
       },
       "cache": {
         "pass": 88,
@@ -1351,8 +1351,8 @@
     "nx": {
       "all": {
         "pass": 1344,
-        "can": 1759,
-        "of": 2023
+        "can": 1760,
+        "of": 2024
       },
       "correctness": {
         "pass": 1057,
@@ -1361,8 +1361,8 @@
       },
       "efficiency": {
         "pass": 287,
-        "can": 330,
-        "of": 336
+        "can": 331,
+        "of": 337
       },
       "graph": {
         "pass": 227,
@@ -1376,8 +1376,8 @@
       },
       "affected": {
         "pass": 130,
-        "can": 193,
-        "of": 193
+        "can": 194,
+        "of": 194
       },
       "cache": {
         "pass": 81,
@@ -1419,7 +1419,7 @@
       "all": {
         "pass": 974,
         "can": 1325,
-        "of": 2023
+        "of": 2024
       },
       "correctness": {
         "pass": 818,
@@ -1429,7 +1429,7 @@
       "efficiency": {
         "pass": 156,
         "can": 212,
-        "of": 336
+        "of": 337
       },
       "graph": {
         "pass": 171,
@@ -1444,7 +1444,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 193
+        "of": 194
       },
       "cache": {
         "pass": 72,
@@ -1486,7 +1486,7 @@
       "all": {
         "pass": 1053,
         "can": 1329,
-        "of": 2023
+        "of": 2024
       },
       "correctness": {
         "pass": 906,
@@ -1496,7 +1496,7 @@
       "efficiency": {
         "pass": 147,
         "can": 186,
-        "of": 336
+        "of": 337
       },
       "graph": {
         "pass": 100,
@@ -1511,7 +1511,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 193
+        "of": 194
       },
       "cache": {
         "pass": 86,
@@ -1551,9 +1551,9 @@
     },
     "moon": {
       "all": {
-        "pass": 1204,
-        "can": 1635,
-        "of": 2023
+        "pass": 1205,
+        "can": 1636,
+        "of": 2024
       },
       "correctness": {
         "pass": 964,
@@ -1561,9 +1561,9 @@
         "of": 1687
       },
       "efficiency": {
-        "pass": 240,
-        "can": 287,
-        "of": 336
+        "pass": 241,
+        "can": 288,
+        "of": 337
       },
       "graph": {
         "pass": 178,
@@ -1576,9 +1576,9 @@
         "of": 153
       },
       "affected": {
-        "pass": 152,
-        "can": 193,
-        "of": 193
+        "pass": 153,
+        "can": 194,
+        "of": 194
       },
       "cache": {
         "pass": 85,
@@ -30357,6 +30357,43 @@
         },
         "nx": {
           "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/root-submodule-taken-back-reaches-no-reader",
+      "ref": "ddupg5",
+      "category": "affected",
+      "kind": "efficiency",
+      "title": "An edit inside a root submodule a negation takes back selects no task",
+      "why": "A submodule outside every project, such as a vendored library at the root, is read by the tasks whose root inputs reach into it. A task that reads `vendor/**` but takes the submodule back with `!vendor/lib/**` reads none of its files. The outer diff names only the submodule path, so matching that path as a file reruns, or restores, work whose inputs did not change.",
+      "from": [
+        "affected-submodule"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 4,
+          "detail": "did not run a#all"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "ran a#gen, expected it replayed or left out"
         },
         "vite-task": {
           "status": "n/a",
