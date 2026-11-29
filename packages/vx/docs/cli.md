@@ -1233,6 +1233,9 @@ Flags that cannot go together:
 - In `vx run --affected main build`, `main` is a task. When no project
   declares it, the refusal names `--affected=main`.
 - `vx watch` and `vx show` say so too.
+- Not loud when the word is a task: `vx run build --all
+--exclude-dependencies gen` runs `gen` too and drops every edge. Write
+  `--exclude-dependencies=gen`.
 - `--dry json` is refused, naming `--dry --format json`.
 
 Empty values:
