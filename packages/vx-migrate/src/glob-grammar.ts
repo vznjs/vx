@@ -75,7 +75,8 @@ export function gluedGlobstarAsStar(glob: string): string {
 }
 
 /**
- * `list` without a literal that one of its `!` entries takes back, and
+ * `list` without a literal that one of its `!` entries takes back (a
+ * folder literal or a glob too, when wholly under a `!` folder), and
  * without a repeat. Nx and vx subtract an exclusion wherever it sits, so
  * such a file was never an input there either (turbo() first drops a `!`
  * taking back a file named literally, which Turbo keys); vx refuses it at
@@ -95,10 +96,28 @@ export function withoutTakenBack<T>(entries: readonly T[]): T[] {
   const globs = negative
     .flatMap((n) => (wild.test(n) ? [n] : [n, `${n.replace(/\/+$/, '')}/**`]))
     .map((g) => new Bun.Glob(g.replace(/^\.\//, '')))
+  // A `!` whose tree is a literal folder (`gen`, `gen/**`) takes back
+  // everything below it: a folder literal there, or a glob whose leading
+  // literal segments sit in it (`gen/*.ts`), which core refuses as well.
+  const trees = negative.flatMap((n) => {
+    const base = n.replace(/^\.\//, '').replace(/(\/\*\*)+\/?$|\/+$/, '')
+    return base === '**' ? [''] : wild.test(base) ? [] : [base]
+  })
+  const under = (p: string) => trees.some((t) => t === '' || p === t || p.startsWith(`${t}/`))
   const kept = list.filter((e) => {
-    if (typeof e !== 'string' || e.startsWith('!') || wild.test(e)) return true
-    const lit = e.replace(/^\.\//, '').replace(/\/+$/, '')
-    return !globs.some((g) => g.match(lit))
+    if (typeof e !== 'string' || e.startsWith('!')) return true
+    const bare = e.replace(/^\.\//, '').replace(/\/+$/, '')
+    if (wild.test(e)) {
+      const segs = bare.split('/')
+      const lead = segs
+        .slice(
+          0,
+          segs.findIndex((s) => wild.test(s)),
+        )
+        .join('/')
+      return !under(lead)
+    }
+    return !globs.some((g) => g.match(bare)) && !under(bare)
   })
   // Every positive taken back: the list selects nothing, and core refuses
   // the negations left alone ("selects NOTHING").

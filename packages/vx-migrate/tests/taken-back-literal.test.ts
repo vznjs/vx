@@ -26,6 +26,20 @@ describe('withoutTakenBack', () => {
     [['package.json', '!*.json'], []],
     [['gen', '!**'], []],
     [['lib/src/out', '!out/x/x', '!lib/src'], []],
+    // A folder literal, or a glob, wholly under a `!` folder: core refused
+    // it as taken back, which stopped an unchanged Turbo repo's lock.
+    [
+      ['src/**', 'src/sub', '!src/sub/**'],
+      ['src/**', '!src/sub/**'],
+    ],
+    [
+      ['src/sub/*.ts', 'src/**', '!src/sub/**'],
+      ['src/**', '!src/sub/**'],
+    ],
+    [
+      ['lib/*.ts', 'src/**', '!lib'],
+      ['src/**', '!lib'],
+    ],
     // A repeat once, with an exclusion and without (TanStack Query's
     // `eslint.config.js`, from `sharedGlobals` and the target's own).
     [
@@ -36,7 +50,16 @@ describe('withoutTakenBack', () => {
       ['src/**', '!src/gen/**', 'src/**', '!src/gen/**'],
       ['src/**', '!src/gen/**'],
     ],
-    // Controls: a glob, a file the exclusion leaves, no exclusion.
+    // Controls: a glob, a file the exclusion leaves, no exclusion, a glob
+    // whose literal head sits above the `!` folder.
+    [
+      ['src/*/*.ts', '!src/sub/**'],
+      ['src/*/*.ts', '!src/sub/**'],
+    ],
+    [
+      ['src/subway/*.ts', '!src/sub'],
+      ['src/subway/*.ts', '!src/sub'],
+    ],
     [
       ['src/**', '!src/gen/**'],
       ['src/**', '!src/gen/**'],
