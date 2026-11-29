@@ -3,6 +3,7 @@
 // timeout, 2026-11-23). A committed output keys by the version git holds
 // while this machine can prove its bytes came from such a key.
 
+import { symlinkSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -377,6 +378,44 @@ describe('committed outputs', () => {
       expect(vx(root, 'run', 'build')).not.toMatch(/build[^\n]*(up-to-date|restored)/)
       expect(await readFile(path.join(root, 'src/gen.txt'), 'utf8')).toBe('gen hand edit\n')
       expect(await readFile(path.join(root, 'out.txt'), 'utf8')).toBe('gen hand edit\na')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a staged file under a folder that became a link to itself keys as absent',
+    async () => {
+      // With a committed output and a staged change, the key read each staged
+      // file's lstat; `src/d/e` under `src/d -> d` threw ELOOP and the task
+      // failed "internal error" (stale-hit fuzzer, 2026-11-29).
+      await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
+      await writeLocalWorkspace(root)
+      await Bun.write(
+        path.join(root, 'vx.config.mjs'),
+        `export default {
+           tasks: {
+             build: {
+               exec: { command: 'mkdir -p dist && echo built > dist/index.js' },
+               inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+             },
+           },
+         }`,
+      )
+      await Bun.write(path.join(root, 'src/d/e'), 'a')
+      await Bun.write(path.join(root, 'dist/index.js'), 'committed')
+      await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\n')
+      gitInit(root)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'initial')
+      await writeLocalWorkspace(root)
+      vx(root, 'run', 'build')
+      await Bun.write(path.join(root, 'src/d/e'), 'b')
+      git(root, 'add', 'src/d/e')
+      await rm(path.join(root, 'src/d'), { recursive: true })
+      symlinkSync('d', path.join(root, 'src/d'))
+      const out = vx(root, 'run', 'build')
+      expect(out).not.toContain('internal error')
+      expect(out).toMatch(/build[^\n]*success/)
     },
     TIMEOUT,
   )
