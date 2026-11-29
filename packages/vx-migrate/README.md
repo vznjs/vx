@@ -334,6 +334,7 @@ Rules:
 - A negated output rides beside its positives. It takes its paths back from the clean, the save and the restore.
 - Example: Next's `.next/**` minus `!.next/cache/**` keeps the cache.
 - One with no positive beside it takes back nothing, and is dropped.
+- One that takes back a file the list names literally is dropped too, as Turbo restores that file whatever the negations.
 - A path a negated output takes back is also left out of the task's own inputs when git tracks no file under it.
 - The task still writes it. Where it is not gitignored (`!dist/skip/**`), it changed after the key was taken, so no run was saved.
 - One over a committed file is source and stays an input, as Turbo keys it. Examples: medusa's `!src/**`, `lib/**` minus `!lib/vendor/**`.

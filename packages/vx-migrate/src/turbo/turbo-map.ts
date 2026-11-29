@@ -724,7 +724,8 @@ function definitionOf(pkgName: string, name: string, chain: readonly TurboJson[]
 /**
  * `def` with its inputs' existing bracketed paths read literally
  * (`existingBracketsLiteral`), and, beside `$TURBO_DEFAULT$`, a `!` naming
- * a folder dropped; without it, a `!` taking back a file named literally.
+ * a folder dropped; without it, and in its outputs, a `!` taking back a
+ * file named literally.
  */
 function routeInputs(def: TurboTask, dir: string, root: string): TurboTask {
   if (Array.isArray(def.inputs)) {
@@ -742,25 +743,30 @@ function routeInputs(def: TurboTask, dir: string, root: string): TurboTask {
     // stale hit. Dropped, the key reads more, never less.
     if (def.inputs.includes('$TURBO_DEFAULT$'))
       def.inputs = def.inputs.filter((i) => typeof i !== 'string' || !negatesFolder(i, dir))
-    else {
-      // Without it, Turbo keys a file named literally whatever the `!`s
-      // (turbo 2.11.13 keys src/sub/y.ts beside `!src/sub/**`); a vx `!`
-      // subtracts wherever it sits, and an edit to it replayed a stale hit.
-      // Dropped, the key reads more, never less.
-      const kept = def.inputs.flatMap((i) => {
-        const lit = typeof i === 'string' ? literalFile(i, dir) : null
-        return lit === null ? [] : [lit]
-      })
-      if (kept.length > 0)
-        def.inputs = def.inputs.filter(
-          (i) =>
-            typeof i !== 'string' ||
-            !i.startsWith('!') ||
-            !kept.some((f) => takesBack(i.slice(1), f)),
-        )
-    }
+    // Without it, Turbo keys a file named literally whatever the `!`s
+    // (turbo 2.11.13 keys src/sub/y.ts beside `!src/sub/**`); a vx `!`
+    // subtracts wherever it sits, and an edit to it replayed a stale hit.
+    // Dropped, the key reads more, never less.
+    else def.inputs = withoutLiteralTakeBacks(def.inputs, dir)
   }
+  // So does its restore: turbo 2.11.13 restores dist/cache/c.js beside
+  // `!dist/cache/**`, and a vx hit left it missing. Dropped, the task saves
+  // and cleans that folder too.
+  if (Array.isArray(def.outputs)) def.outputs = withoutLiteralTakeBacks(def.outputs, dir)
   return def
+}
+
+/** `list` without a `!` that takes back a file it names literally, which Turbo keeps whatever the `!`s. */
+function withoutLiteralTakeBacks(list: string[], dir: string): string[] {
+  const kept = list.flatMap((i) => {
+    const lit = typeof i === 'string' ? literalFile(i, dir) : null
+    return lit === null ? [] : [lit]
+  })
+  if (kept.length === 0) return list
+  return list.filter(
+    (i) =>
+      typeof i !== 'string' || !i.startsWith('!') || !kept.some((f) => takesBack(i.slice(1), f)),
+  )
 }
 
 const unescaped = (glob: string) => glob.replace(/^(\.\/)+/, '').replace(/\\(.)/g, '$1')
