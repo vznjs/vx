@@ -904,6 +904,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-migrate/turbo-cache-sweep',
     'vx-migrate/turbo-cache-temp-dir',
     'vx-migrate/turbo-caret-stop',
+    'vx-migrate/turbo-default-folder-negation',
     'vx-migrate/turbo-dependency-outputs',
     'vx-migrate/turbo-dependency-outputs-upstream',
     'vx-migrate/turbo-dot-segments',
