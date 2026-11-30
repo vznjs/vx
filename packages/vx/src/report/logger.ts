@@ -1242,7 +1242,11 @@ export function defaultLogger(
       }
       // Otherwise a row in the task list, in every view that lists a
       // failure: the run exits red, and the row names why.
-      if (view.mode !== 'none' && view.mode !== 'hash-only') {
+      // hash-only is one line per task: a killed one's too, or a
+      // --fail-fast audit listed the failure and the skips but not what
+      // it killed.
+      if (view.mode === 'hash-only') emitLine(formatTaskHashLine(node, outcome, colors))
+      else if (view.mode !== 'none') {
         emitRow(formatTaskAbortedLine(node, outcome, colors, blocksOf(node.id)))
       }
       return
