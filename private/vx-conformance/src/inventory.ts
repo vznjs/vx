@@ -1362,6 +1362,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'task-save',
     'task-verb',
     'term-dumb',
+    'telemetry-print-region.unsafe',
     'terminal-output',
     'terminal.unsafe',
     'timeout-exit-race.unsafe',
