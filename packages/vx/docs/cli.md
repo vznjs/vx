@@ -6311,9 +6311,9 @@ not kept` when no cache entry holds what it printed.
 - In a project that declares it and never ran it, the name is that
   project's: refused as not run, naming the ones that ran, as `vx why` does.
 - A skipped task's `--log` says why it never ran: what blocked it (with
-  that task's `--log`), another platform, or `--fail-fast`. A blocker
-  `--fail-fast` killed has its `aborted` row: it was aborted before it
-  ended.
+  that task's `--log`), another platform, or `--fail-fast`.
+- A blocker `--fail-fast` killed has its `aborted` row: it was aborted
+  before it ended.
 - `//#<task>` is the root project's, here and in `--stats`.
 - `vx last @demo/web#build --log`: a `--log` with no value takes the
   positional as its task.
