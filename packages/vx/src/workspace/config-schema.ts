@@ -68,17 +68,25 @@ export function isCacheScope(v: unknown): v is string {
 const BASE_BRANCH_RULE = "must be a branch name like 'main'"
 
 /**
- * A branch name git takes after `origin/`: a leading '-' would reach git
- * as an option, and whitespace, `..`, `~^:?*[\\` are no ref's. A ref
- * spelling (`origin/main`, `refs/heads/main`) is no branch either: vx
- * looked for `origin/origin/main`, found no base, and a run on main took
- * a branch's cache scope.
+ * A branch name git takes after `origin/` (`git check-ref-format --branch`):
+ * a leading '-' would reach git as an option, and whitespace, `..`,
+ * `~^:?*[\\` are no ref's. A ref spelling (`origin/main`,
+ * `refs/heads/main`) is no branch either: vx looked for
+ * `origin/origin/main`, found no base, and a run on main took a branch's
+ * cache scope. `@{u}`, `main.lock`, `a/.b`, `main/` or `HEAD` loaded and
+ * every `--affected` run then refused with "no base here: set baseBranch".
  */
 function isBaseBranch(value: unknown): value is string {
   return (
     typeof value === 'string' &&
-    /^[^-\s\0~^:?*[\\][^\s\0~^:?*[\\]*$/.test(value) &&
+    /^[^-\s~^:?*[\\][^\s~^:?*[\\]*$/.test(value) &&
+    !hasControl(value) &&
     !value.includes('..') &&
+    !value.includes('@{') &&
+    value !== '@' &&
+    value !== 'HEAD' &&
+    !value.endsWith('.') &&
+    value.split('/').every((c) => c !== '' && !c.startsWith('.') && !c.endsWith('.lock')) &&
     !/^(?:origin|refs)\//.test(value)
   )
 }

@@ -132,6 +132,29 @@ describe('a baseBranch spelled as a ref', () => {
   })
 })
 
+// A name `git check-ref-format --branch` refuses loaded, and every
+// `--affected` run then refused with "no base here: set baseBranch".
+it('a baseBranch git takes as no branch is refused', () => {
+  for (const bad of [
+    '@{u}',
+    'main.lock',
+    'a/.b',
+    '.main',
+    'main/',
+    'a//b',
+    'main.',
+    '@',
+    'HEAD',
+    'a\u0001b',
+    'a\u007fb',
+  ])
+    expect(refusal({ baseBranch: bad })).toBe(
+      `${WS}: \`baseBranch\` must be a branch name like 'main'`,
+    )
+  for (const good of ['main', 'release/2.x', 'v1.0', 'feat@x', 'a.lock.b', 'heads'])
+    expect(refusal({ baseBranch: good })).toBeNull()
+})
+
 describe('workspace refusals the sweep found unheld (item 653)', () => {
   it('a fractional concurrency is refused — the integer arm, past the positivity one', () => {
     expect(refusal({ run: { concurrency: 1.5 } })).toBe(

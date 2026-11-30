@@ -3135,6 +3135,7 @@ interface CacheSettings {
 <div class="vx-deeper-body">
 
 - `baseBranch: 'develop'`: the repository's default branch, by name. `VX_BASE_BRANCH` beats it.
+- A name git takes as no branch (`@{u}`, `main.lock`, `a/.b`, `HEAD`) is refused when the file loads, as is `origin/main`.
 - `baseBranch` unset: `origin/HEAD`'s branch, then `main`, then `master`.
 - On `baseBranch`, a run has no cache scope and a bare `--affected` has no default: run `--all`, or pass the last good commit, `--affected=<sha>`.
 - Off it, a bare `--affected` compares with the merge base of HEAD and `origin/<baseBranch>`, or that branch's tip when they share no history.
