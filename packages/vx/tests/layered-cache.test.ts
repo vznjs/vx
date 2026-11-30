@@ -1866,6 +1866,10 @@ describe('LayeredCache', () => {
       expect(await said('https://cache.example.com/v1/cache?token=t0k')).toEqual([
         'probe h1 at https://cache.example.com/v1/cache failed: down',
       ])
+      // A password with `/` unescaped is no URL: it printed whole (2026-11-30).
+      expect(await said('https://user:pa/ss@cache.example.com/v8/artifacts')).toEqual([
+        'probe h1 at https://***@cache.example.com/v8/artifacts failed: down',
+      ])
       // Controls: a clean URL and a gRPC `host:port` print as given, and a
       // name no URL parser reads prints as given, never throws.
       expect(await said('cache.internal')).toEqual(['probe h1 at cache.internal failed: down'])

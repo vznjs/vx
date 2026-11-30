@@ -92,7 +92,9 @@ function describeValue(value: unknown): string {
 /** The layer's `endpoint` as it may be printed: no userinfo, query or fragment. */
 function printableEndpoint(endpoint: unknown): string | undefined {
   if (typeof endpoint !== 'string' || endpoint === '') return undefined
-  if (!URL.canParse(endpoint)) return endpoint
+  // One no parser reads (a password with `/`, `?` or `#` unescaped): its
+  // userinfo ends at the last `@`, and was printed whole.
+  if (!URL.canParse(endpoint)) return endpoint.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/is, '$1***@')
   const u = new URL(endpoint)
   if (u.username === '' && u.password === '' && u.search === '' && u.hash === '') return endpoint
   u.username = ''
