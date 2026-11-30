@@ -391,3 +391,28 @@ it('a task id without its project scope is offered the scoped one', async () => 
     noticed('vx last: no recorded run of envy#probe — did you mean @w/envy#probe?\n'),
   )
 })
+
+// `vx run own` in e runs e's own: its log printed b's in its place, unsaid.
+it("a bare name in a project that declares it and never ran it is refused, not another's log", async () => {
+  await addProject(
+    root,
+    'e',
+    `export default { tasks: { own: { exec: { command: 'echo e' } } } }\n`,
+  )
+  // Locked, as a user's workspace is: `vx last` reads no config.
+  expect(vx('show').code).toBe(0)
+  const at = (cwd: string, ...args: string[]) => {
+    const p = Bun.spawnSync({ cmd: [process.execPath, BIN, ...args], cwd })
+    return { code: p.exitCode, err: p.stderr.toString() }
+  }
+  expect(at(path.join(root, 'packages', 'e'), 'last', '--log', 'own')).toEqual({
+    code: 1,
+    err: noticed(
+      "vx last: no recorded run of e#own, the own of this directory's project; b#own ran\n",
+    ),
+  })
+  // A project that does not declare it still reads the one that ran it.
+  expect(at(path.join(root, 'packages', 'a'), 'last', '--log', 'own').err).toContain(
+    'b#own ended success',
+  )
+})
