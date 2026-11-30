@@ -132,7 +132,13 @@ interface Manager {
    * A settings file's bytes as the key folds them, where the lockfile
    * records part of what it says per project; undefined folds them whole.
    */
-  readonly settingsText?: (file: string, text: string) => string | undefined
+  readonly settingsText?: (file: string, text: string, root?: string) => string | undefined
+  /**
+   * The other root-relative files a settings file has the manager read
+   * (pnpm-workspace.yaml's `include`): an edit to one selects every project
+   * under `--affected`, as an edit to the file itself does.
+   */
+  readonly includes?: (file: string, text: string) => readonly string[]
   /**
    * The settings text an `--affected` diff compares, where it is not the
    * key's: the key reads Yarn's catalogs through the digest, but the base
@@ -212,10 +218,7 @@ const MANAGERS = {
       pnpmLock().importerDigests(
         pnpmParse(t),
         files,
-        pnpmSettings().hoistedLinker(
-          readText(path.join(root, 'pnpm-workspace.yaml')),
-          readText(path.join(root, '.npmrc')),
-        ),
+        pnpmSettings().hoistedLinker(pnpmWorkspaceYaml(root), readText(path.join(root, '.npmrc'))),
       ),
     importers: (t) => pnpmLock().importerLinks(pnpmParse(t)),
     extraFiles: (t, root) => [
@@ -228,12 +231,21 @@ const MANAGERS = {
     // The root manifest for its `pnpm` field: pnpm reads install
     // settings there that the lockfile does not record.
     settings: ['pnpm-workspace.yaml', '.npmrc', 'package.json', 'package.json5', 'package.yaml'],
-    settingsText: (file, text) =>
+    settingsText: (file, text, root) =>
       file === 'pnpm-workspace.yaml'
-        ? pnpmSettings().workspaceSettings(text)
+        ? pnpmSettings().workspaceSettings(
+            root === undefined ? text : pnpmSettings().withIncludes(text, root),
+          )
         : file.startsWith('package.')
           ? pnpmSettings().packageSettings(text, file)
           : undefined,
+    includes: (file, text) =>
+      file === 'pnpm-workspace.yaml'
+        ? pnpmSettings()
+            .includedFiles(text)
+            .map((f) => path.posix.normalize(f))
+            .filter((f) => !f.startsWith('../'))
+        : [],
     // pnpm reads a package.json5 or package.yaml where there is no
     // package.json, and records its dependencies like any other's.
     manifests: ['package.json', 'package.json5', 'package.yaml'],
@@ -505,6 +517,8 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
                 change.file,
                 new TextDecoder().decode(bytes),
               )
+        // A file it includes moved: what that file lays out is unknown here.
+        if (change.extras !== undefined && change.extras.size > 0) return undefined
         const before = folded(change.before)
         return before !== undefined && before === folded(change.after) ? [] : undefined
       },
@@ -517,10 +531,12 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
       // memo when it holds these bytes: `--affected` asks about every
       // changed path, and a classic `link:` to a workspace named without
       // the root widened an edit under that workspace to all.
-      extraFiles: async (file, bytes, ctx) =>
-        (await claimsAt(ctx.workspaceRoot)
-          .find((c) => c.file === file)
-          ?.claim.fingerprint.extraFiles?.(file, bytes, ctx)) ?? [],
+      extraFiles: async (file, bytes, ctx) => {
+        const claim = claimsAt(ctx.workspaceRoot).find((c) => c.file === file)?.claim
+        if (claim !== undefined)
+          return (await claim.fingerprint.extraFiles?.(file, bytes, ctx)) ?? []
+        return manager.includes?.(file, new TextDecoder().decode(bytes)) ?? []
+      },
     },
     async key(task, ctx) {
       let settings = settingsPerRun.get(ctx)
@@ -627,7 +643,7 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
             workspaces.length > 0 &&
             !workspaces.some((d) => importers.has(d)) &&
             !pnpmSettings().sharedWorkspaceLockfile(
-              await textOrNull(path.join(ctx.workspaceRoot, 'pnpm-workspace.yaml')),
+              pnpmWorkspaceYaml(ctx.workspaceRoot) ?? null,
               await textOrNull(path.join(ctx.workspaceRoot, '.npmrc')),
             )
           ) {
@@ -775,7 +791,7 @@ function listed(names: readonly string[]): string {
 async function readSettings(
   workspaceRoot: string,
   files: readonly string[],
-  settingsText?: (file: string, text: string) => string | undefined,
+  settingsText?: (file: string, text: string, root?: string) => string | undefined,
 ): Promise<Record<string, string>> {
   const out: Record<string, string> = {}
   for (const file of files) {
@@ -790,7 +806,7 @@ async function readSettings(
         `${file}: cannot be read (${err instanceof Error ? err.message : String(err)})`,
       )
     }
-    const text = settingsText?.(file, new TextDecoder().decode(bytes))
+    const text = settingsText?.(file, new TextDecoder().decode(bytes), workspaceRoot)
     out[file] = Bun.hash
       .xxHash3(text ?? bytes)
       .toString(16)
@@ -1014,7 +1030,7 @@ async function workspaceGlobs(
   // as a package.json that does not parse would (manifestOf refuses it).
   let doc: unknown
   try {
-    doc = Bun.YAML.parse(text)
+    doc = Bun.YAML.parse(pnpmSettings().withIncludes(text, root))
   } catch (err) {
     throw new UserError(
       `pnpm-workspace.yaml: not YAML (${err instanceof Error ? err.message : String(err)})`,
@@ -1319,6 +1335,12 @@ export function yarn(options: LockfileOptions = {}): VxPlugin {
 }
 
 /** A file's text, undefined when it cannot be read. Sync: the digest seam is. */
+/** pnpm-workspace.yaml with the files its `include` names merged in; undefined when absent. */
+function pnpmWorkspaceYaml(root: string): string | undefined {
+  const text = readText(path.join(root, 'pnpm-workspace.yaml'))
+  return text === undefined ? undefined : pnpmSettings().withIncludes(text, root)
+}
+
 function readText(file: string): string | undefined {
   try {
     return readUtf8(file)

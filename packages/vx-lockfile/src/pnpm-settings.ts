@@ -1,7 +1,8 @@
 // What every task folds from pnpm-workspace.yaml, apart from the lockfile
 // parser: a warm run reads the settings on every key, and loading pnpm.ts
 // for them cost ~1.5 ms a run.
-import { record, stable, type Json } from './json.js'
+import path from 'node:path'
+import { type Json, readUtf8, record, stable } from './json.js'
 
 /** What pnpm-lock.yaml records per project: its effect keys through the snapshots a project reaches. */
 const RECORDED = new Set([
@@ -34,6 +35,51 @@ export function workspaceSettings(text: string): string | undefined {
     if (!RECORDED.has(k)) rest[k] = v
   }
   return `pnpm-workspace\0${stable(rest)}`
+}
+
+/**
+ * The local files pnpm-workspace.yaml's `include` delegates settings to
+ * (pnpm 12.15+), as written: `./` or `../` paths, root-relative. A config
+ * dependency source is not one: the env lockfile records it.
+ */
+export function includedFiles(text: string): string[] {
+  let doc: unknown
+  try {
+    doc = Bun.YAML.parse(text)
+  } catch {
+    return []
+  }
+  return Object.keys(record(record(doc)?.['include']) ?? {}).filter((k) => /^\.\.?\//.test(k))
+}
+
+/**
+ * pnpm-workspace.yaml as pnpm reads it: each local file its `include` names
+ * merged in, as JSON (which YAML reads), or `text` itself when it names
+ * none. Read alone, a setting moved there (`nodeLinker`, `packages`) was
+ * no setting: a linker switch kept every key and restored outputs built
+ * against the old layout. A file that does not read or parse rides as its
+ * text, so an edit still moves the settings.
+ */
+export function withIncludes(text: string, root: string): string {
+  const files = includedFiles(text)
+  if (files.length === 0) return text
+  const merged: Json = { ...record(Bun.YAML.parse(text)) }
+  for (const file of files) {
+    let raw: string
+    try {
+      raw = readUtf8(path.join(root, file))
+    } catch (err) {
+      merged[`\0include:${file}`] = (err as NodeJS.ErrnoException).code ?? 'unreadable'
+      continue
+    }
+    let doc: Json | undefined
+    try {
+      doc = record(Bun.YAML.parse(raw))
+    } catch {}
+    if (doc === undefined) merged[`\0include:${file}`] = raw
+    else Object.assign(merged, doc)
+  }
+  return JSON.stringify(merged)
 }
 
 /**
