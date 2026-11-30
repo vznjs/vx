@@ -123,7 +123,7 @@ describe('a root vx.config makes the root a project (D-39)', () => {
 
   // `//` is two edits from any two-letter name, so with no root project the
   // refusal hinted a member's task (X-13): say what `//` is instead.
-  it('//#task with no root project says so rather than hinting a member', async () => {
+  it('//#task says the root is no project only when it is none, never hinting a member', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vx-rootslash-'))
     try {
       await mkdir(path.join(root, 'packages', 'ui'), { recursive: true })
@@ -164,6 +164,20 @@ describe('a root vx.config makes the root a project (D-39)', () => {
       expect(glob.stderr.toString()).toContain(
         "`*#build` names one project, not a pattern: run `build` with --filter '*' instead",
       )
+      // A root project: `//#biuld` said the root is no project, though it is one.
+      await writeFile(
+        path.join(root, 'vx.config.mjs'),
+        `export default { tasks: { build: { exec: { command: 'true' } } } }\n`,
+      )
+      const typo = Bun.spawnSync({
+        cmd: [process.execPath, bin, 'run', '//#biuld'],
+        cwd: root,
+        env: { ...process.env, NO_COLOR: '1' },
+      })
+      expect([typo.exitCode, typo.stderr.toString()]).toEqual([
+        1,
+        '✗ vx run  no projects declare task(s): //#biuld\n\n  fix  //#build\n',
+      ])
     } finally {
       await rm(root, { recursive: true, force: true })
     }
