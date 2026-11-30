@@ -6313,6 +6313,8 @@ not kept` when no cache entry holds what it printed.
   that task's `--log`), another platform, or `--fail-fast`. A blocker
   `--fail-fast` killed keeps no row, so no `--log` is offered for it.
 - `//#<task>` is the root project's, here and in `--stats`.
+- An id with an empty half (`web#`, `#build`) is refused, here and in
+  `--stats`, as `vx why` refuses it.
 - `vx last @demo/web#build --log`: a `--log` with no value takes the
   positional as its task.
 

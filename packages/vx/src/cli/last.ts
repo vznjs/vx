@@ -23,7 +23,7 @@ import {
   shortRunId,
 } from '../history/index.js'
 import { buildTaskGraph, expandRequested, isDefaultBuild, taskDefinitions } from '../graph/index.js'
-import { ambiguousTask, flagHint, formatValue, seeHelp } from './help.js'
+import { ambiguousTask, anchoredSpecError, flagHint, formatValue, seeHelp } from './help.js'
 import {
   applyGraphStage,
   currentBranch,
@@ -249,6 +249,16 @@ export function parseLastArgs(args: readonly string[]): LastArgs {
     }
     out.log = out.runId
     delete out.runId
+  }
+  // `a#` read as a task id matched nothing and was offered every task of a.
+  const spec = out.stats === true ? (out.runId ?? undefined) : out.log
+  if (spec !== undefined) {
+    const flag = out.stats === true ? '--stats' : '--log'
+    const error = anchoredSpecError(
+      spec,
+      (task) => `vx last ${flag} ${task} finds the project that ran it`,
+    )
+    if (error !== undefined) return { ...out, error }
   }
   if (out.stats === true) {
     if (out.list !== undefined || out.failed === true || out.log !== undefined) {
