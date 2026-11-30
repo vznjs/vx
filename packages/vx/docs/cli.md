@@ -6110,7 +6110,7 @@ then one row per task on the run's own grid. It reads as the run did.
 <div class="vx-deeper-body">
 
 - The header: verdict, command, when, duration, branch @ sha, CI, and
-  the task, hit and failure counts.
+  the task, hit, failure, skip and abort counts (`--list` rows too).
 - The same component draws a run and its replay.
 - `±usual` measures an executed task against its usual time now, as a
   run on this branch reads history.

@@ -733,6 +733,40 @@ describe('a root project stops at the walls: nested projects, .git, .vx', () => 
   })
 })
 
+// `.vx/cache` inside the workspace was refused, the store outside it was
+// not: `write: ['~/.vx/']` let a task plant artifacts and index rows in
+// every repository's local cache, restored unsandboxed by a later run.
+describe("vx's own store outside the workspace", () => {
+  let home = ''
+  const was = process.env['HOME']
+  beforeEach(async () => {
+    home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-store-home-')))
+    await mkdir(path.join(home, '.vx'))
+    process.env['HOME'] = home
+  })
+  afterEach(async () => {
+    process.env['HOME'] = was
+    await rm(home, { recursive: true, force: true })
+  })
+
+  it('a write grant at or inside it is refused, before anything is made', async () => {
+    const cache = path.join(home, 'cache')
+    for (const grant of [`${home}/.vx/`, `${home}/.vx/x/`, `${home}/.vx/f.txt`, `${cache}/`]) {
+      await expect(
+        sandboxRequestFor(node(), { allow: { write: [grant] } }, root, undefined, [], cache),
+      ).rejects.toThrow("vx's own cache store, writable")
+    }
+    expect(await kind(path.join(home, '.vx/x'))).toBe('none')
+  })
+
+  it('CONTROL: a grant above it or beside it stays', async () => {
+    for (const grant of [`${home}/`, `${home}/.vxa/`]) {
+      const r = await sandboxRequestFor(node(), { allow: { write: [grant] } }, root, undefined)
+      expect(r.sandbox.config.allowWrite).toEqual([grant.slice(0, -1)])
+    }
+  })
+})
+
 describe('the request derives nothing from cache', () => {
   // `SandboxConfig`'s doc comment claimed the baseline could "write the
   // prefixes of its `outputs.files`" — three times over — while the

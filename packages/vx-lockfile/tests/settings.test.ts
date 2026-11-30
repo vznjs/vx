@@ -3,7 +3,7 @@
 // `linker`, a registry in `.npmrc`, Yarn 4's catalogs) — and folds each
 // whole into every task, named by the file in `vx why`. A change to one
 // selects every project under `--affected`.
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -69,4 +69,64 @@ describe('install settings', () => {
       expect(await c.make().fingerprint!.affected(change, ctx)).toBeUndefined()
     })
   }
+})
+
+// pnpm 12.15+ reads settings from the local files pnpm-workspace.yaml's
+// `include` names. Folded alone, a `nodeLinker` moved there was no
+// setting: a linker switch kept every key and restored outputs built
+// against the old node_modules.
+describe('pnpm-workspace.yaml include', () => {
+  const yaml = "packages: ['packages/*']\ninclude:\n  ./config/policies.yaml: [nodeLinker]\n"
+
+  it('folds the settings of each included file into every task', async () => {
+    await mkdir(path.join(root, 'config'))
+    await writeFile(path.join(root, 'pnpm-workspace.yaml'), yaml)
+    await writeFile(path.join(root, 'config', 'policies.yaml'), 'nodeLinker: isolated\n')
+    const before = await key(pnpm())
+    await writeFile(path.join(root, 'config', 'policies.yaml'), 'nodeLinker: hoisted\n')
+    expect(await key(pnpm())).not.toEqual(before)
+  })
+
+  it('an edit to an included file selects every project under --affected', async () => {
+    const ctx = { workspaceRoot: root, cacheDir: root, warn() {}, projects: [] }
+    const claim = pnpm().fingerprint!
+    const bytes = new TextEncoder().encode(yaml)
+    expect(await claim.extraFiles!('pnpm-workspace.yaml', bytes, ctx)).toEqual([
+      'config/policies.yaml',
+    ])
+    const extras = new Map([
+      [
+        'config/policies.yaml',
+        {
+          before: new TextEncoder().encode('nodeLinker: isolated\n'),
+          after: new TextEncoder().encode('nodeLinker: hoisted\n'),
+        },
+      ],
+    ])
+    const change = { file: 'pnpm-workspace.yaml', before: bytes, after: bytes, extras }
+    expect(await claim.affected(change, ctx)).toBeUndefined()
+  })
+})
+
+it('reads workspace globs from pnpm-workspace.yaml alone, as pnpm installs them', async () => {
+  // pnpm 12.25 installed no `packages` an included file listed: a merged
+  // read refused the lockfile it wrote as out of date.
+  await mkdir(path.join(root, 'cfg'))
+  await mkdir(path.join(root, 'packages', 'a'), { recursive: true })
+  await writeFile(path.join(root, 'package.json'), '{"name":"root","private":true}')
+  await writeFile(path.join(root, 'packages', 'a', 'package.json'), '{"name":"a"}')
+  await writeFile(path.join(root, 'pnpm-workspace.yaml'), 'include:\n  ./cfg/ws.yaml: [packages]\n')
+  await writeFile(path.join(root, 'cfg', 'ws.yaml'), "packages: ['packages/*']\n")
+  await writeFile(
+    path.join(root, 'pnpm-lock.yaml'),
+    "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n",
+  )
+  const ctx = {
+    workspaceRoot: root,
+    cacheDir: path.join(root, '.vx', 'cache'),
+    projects: [],
+    warn() {},
+    worktreeChanges: async () => null,
+  }
+  expect(await pnpm().discover!(ctx)).toEqual([])
 })
