@@ -712,6 +712,28 @@ function cacheRefusal(inputs: object, outputs: object = { files: [] }, dependsOn
   return taskRefusal({ exec: { command: 'x' }, dependsOn, inputs, outputs, cache: true })
 }
 
+// The fix a negation-only list was offered paired `**/*` with `!**` and
+// `dist/**` with `!dist`, which the load refuses as taken back in turn.
+it('a negation-only list is offered a fix that loads', () => {
+  const offered = (r: string | null): string[] =>
+    JSON.parse(/e\.g\. (\[[^\]]*\])/.exec(r ?? '')![1]!.replaceAll("'", '"'))
+  for (const [inputs, outputs] of [
+    [{ files: ['!**'] }, { files: [] }],
+    [{ files: ['!x'] }, { files: [] }],
+    [{ files: [] }, { files: ['!dist'] }],
+    [{ files: [] }, { files: ['!x'] }],
+  ] as const) {
+    const refusal = cacheRefusal(inputs, outputs)
+    expect(refusal).toContain('every entry is a negation')
+    const fixed = offered(refusal)
+    const loads =
+      inputs.files.length > 0
+        ? cacheRefusal({ files: fixed }, outputs)
+        : cacheRefusal(inputs, { files: fixed })
+    expect([fixed, loads]).toEqual([fixed, null])
+  }
+})
+
 // A `!` entry subtracts wherever it sits: a literal named after it never
 // entered the key, and an edit to it replayed the old output.
 describe('a literal input a negation takes back (X-31)', () => {
