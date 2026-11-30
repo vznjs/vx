@@ -327,17 +327,20 @@ function piped(
  * ends as cleanly as a whole one; read on, it failed as a corrupt
  * artifact, and the re-run's save said the held one never heals though
  * the bucket's copy was whole. A transfer that failed is a miss, asked
- * again next run. A server that names no size is not held to one.
+ * again next run. A server that names no size, or one that is no byte
+ * count, is not held to one.
  */
 function sized(res: Response): Response {
-  const named = res.headers.get('vx-size')
-  if (res.body === null || named === null) return res
-  const size = Number(named)
+  const named = res.headers.get('vx-size')?.trim()
+  const size = named === undefined || named === '' ? Number.NaN : Number(named)
+  // A size that is no byte count names none: held to NaN, every download of
+  // the run failed as a miss, a whole body too.
+  if (res.body === null || !Number.isSafeInteger(size) || size < 0) return res
   let seen = 0
   // Named as its length too: core refuses a body past its artifact ceiling
   // by its length before reading it, and read 100 MB of a 286 MB one first.
   const headers = new Headers(res.headers)
-  if (Number.isSafeInteger(size) && size >= 0) headers.set('content-length', named)
+  headers.set('content-length', String(size))
   return piped(
     res.body,
     { status: res.status, statusText: res.statusText, headers },
