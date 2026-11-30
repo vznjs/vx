@@ -1349,6 +1349,24 @@ describe('project tags', () => {
   })
 })
 
+// Both loaded and printed alike; `vx run é` reached only the one typed the same way.
+it('refuses two task names that are one name in two Unicode forms', () => {
+  expect(() =>
+    validateProjectConfig(
+      {
+        tasks: {
+          '\u00e9': { exec: { command: 'x' } },
+          'e\u0301': { exec: { command: 'y' } },
+        },
+      } as never,
+      CFG,
+    ),
+  ).toThrow(
+    `${CFG}: task name "e\u0301" is "\u00e9" written in another Unicode form — dependsOn, ` +
+      'inputs.tasks and the CLI reach only the one typed the same way. Rename one.',
+  )
+})
+
 describe('project name', () => {
   const refusal = (name: unknown): string | null => {
     try {

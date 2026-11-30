@@ -1011,6 +1011,30 @@ export function checkProjectNames(root: string, metas: ProjectMeta[]): ProjectMe
       )
     }
   }
+  // One name in two Unicode forms (`café` composed and decomposed, as a
+  // macOS path can give it): both locked, printed alike, and `--filter café`
+  // reached only the one typed the same way.
+  const byForm = new Map<string, ProjectMeta[]>()
+  for (const meta of metas) {
+    const form = meta.name.normalize('NFC')
+    const group = byForm.get(form)
+    if (group === undefined) byForm.set(form, [meta])
+    else if (!group.some((m) => m.name === meta.name)) group.push(meta)
+  }
+  for (const group of byForm.values()) {
+    if (group.length < 2) continue
+    const named = group
+      .map((m) => [relPosix(root, m.dir) || '.', m.name] as const)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([dir, name]) => `${JSON.stringify(name)} (${dir})`)
+    same.push(
+      new UserError(
+        `projects ${named.join(' and ')} are one name written in two Unicode forms — ` +
+          `--filter, dependsOn and the CLI reach only the one typed the same way; ` +
+          `give one another \`name\` in its vx.config`,
+      ),
+    )
+  }
   // Every clash and unaddressable name at once: a migrated workspace can
   // hold several, and naming one a run left the next for the next `vx lock`.
   if (same.length === 1) throw same[0]!

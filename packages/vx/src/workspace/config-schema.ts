@@ -720,6 +720,18 @@ export function validateProjectConfig(
     throw new UserError(`${configPath}: \`tasks\` must be an object keyed by task name`)
   }
   for (const [name, task] of Object.entries(tasks)) validateTask(name, task, configPath, ownConfig)
+  // One name in two Unicode forms: both loaded, printed alike, and the CLI
+  // reached only the one typed the same way.
+  const forms = new Map<string, string>()
+  for (const name of Object.keys(tasks)) {
+    const other = forms.get(name.normalize('NFC'))
+    if (other !== undefined)
+      throw new UserError(
+        `${configPath}: task name ${JSON.stringify(name)} is ${JSON.stringify(other)} written in another ` +
+          `Unicode form — dependsOn, inputs.tasks and the CLI reach only the one typed the same way. Rename one.`,
+      )
+    forms.set(name.normalize('NFC'), name)
+  }
 }
 
 /** One task's fields, in the order a config states them: the first problem is the one said. */

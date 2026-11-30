@@ -129,6 +129,19 @@ describe('a plugin-named project discovery cannot hold is refused, whole', () =>
     )
   })
 
+  // Both locked and printed alike; `--filter café` reached only the one
+  // typed the same way.
+  it('one name in two Unicode forms, naming both directories', () => {
+    const metas = fresh()
+    metas[0]!.name = 'caf\u00e9'
+    metas[1]!.name = 'cafe\u0301'
+    expect(() => checkProjectNames(root, metas)).toThrow(
+      'projects "caf\u00e9" (packages/a) and "cafe\u0301" (packages/c) are one name written in two ' +
+        'Unicode forms — --filter, dependsOn and the CLI reach only the one typed the same way; ' +
+        'give one another `name` in its vx.config',
+    )
+  })
+
   it('a path name holding "#", and `//` away from the root', () => {
     const named = (rel: string, name?: string): ProjectMeta[] =>
       lockedProjects(root, {
