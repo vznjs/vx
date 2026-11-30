@@ -33,6 +33,10 @@ it("the PR's title is a Conventional Commits header", () => {
 const KNOWN = new Set([
   // #5861's inputs.tasks refusal, pushed before its subject was cut: 72 chars.
   'dc86634f55b60f946a83a771f804ff09b8191c06',
+  // #5878's samples commit, pushed before its subject was cut: 72 chars.
+  'eec979c5095e82856fe89a7dabe45c1f759cc29b',
+  // #5857's docs commit, pushed before its subject was cut: 73 chars.
+  '43f425aaef22213753a90394a7f7d945cf11e241',
   // #5813's nx and vite-task refusal, pushed before its subject was cut: 74 chars.
   '73e676f94385094b01b16c37783d8a10d93efcad',
   // #5791's project-name fix, pushed before its subject was cut: 72 chars.
@@ -238,6 +242,8 @@ const KNOWN = new Set([
   '6045bc073749e8b9fdc393b474a296400c08f005',
   '742072fc41404c5c94059fb8505b4d7be0083f4d',
   'c93a85cf4894bb6f23390b6ef6185551c137495f',
+  // #5858's docs commit, 72 chars; the branch takes no force push.
+  '13d5835566238f3e0435e9d2269936eaf62ceb32',
 ])
 
 it('every commit the PR adds has a Conventional Commits subject', () => {

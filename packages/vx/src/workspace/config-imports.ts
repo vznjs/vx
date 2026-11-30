@@ -1,8 +1,7 @@
-// The third changed-file-to-project channel for `--affected`. Containment says
-// which project owns a file, `inputs.workspaceFiles` which declared it; neither
-// sees a project's `vx.config.*` importing it. Resolved-config hashing folds
-// imported values into the key, so editing such a file re-keys the task, and
-// selection must follow.
+// What a change to a file the workspace config imports reaches. The workspace
+// config is the one config a run evaluates live, so a file it imports shapes
+// every project as an edit to it does. Project configs reach a run only
+// through the lock (M, 2026-11-25), so their imports are no channel here.
 //
 // A static scan: `Bun.Transpiler.scanImports` reads specifiers,
 // `Bun.resolveSync` makes paths. Nothing is evaluated.
@@ -10,10 +9,8 @@
 // - Local specifiers only (`localTarget`): relative, `#imports`, or a tsconfig
 //   `paths`/`baseUrl` alias. Other bare specifiers are packages, covered by a
 //   lockfile plugin's key.
-// - One reversed BFS from every config at once, each file read once. It
-//   descends into other projects' files too: a site config importing
-//   `../core/src/index.ts` evaluates what that imports, so an edit there moves
-//   the site's key.
+// - One reversed BFS from the workspace configs, each file read once. It
+//   descends into projects' files too.
 //
 // `configImports` walks one config's closure forward, by the same rule, for `vx
 // watch`.
@@ -23,7 +20,6 @@ import { realpath } from 'node:fs/promises'
 import { builtinModules } from 'node:module'
 import path from 'node:path'
 import { isOutOfFds, realPath } from '../util/index.js'
-import type { ProjectMeta } from './workspace.js'
 
 const BUILTINS = new Set(builtinModules)
 
@@ -441,13 +437,11 @@ function scanLocalImports(
   fromDir: string,
   loader: 'ts' | 'js',
   memo: LookupMemo,
-  /** Also follow a bare specifier into a package linked from outside `node_modules` ({@link linkedPackageFile}). */
-  linked = false,
 ): string[] {
   if (
     !LOCAL_CANDIDATE.test(source) &&
     !hasAliasCandidate(source, fromDir, memo.tsconfig) &&
-    !(linked && hasBareCandidate(source))
+    !hasBareCandidate(source)
   )
     return []
   let specifiers: string[]
@@ -463,7 +457,7 @@ function scanLocalImports(
     // Selection may widen on a named path; it is never hashed.
     const t = localTarget(spec, fromDir, memo)
     if (t === undefined) {
-      const file = linked ? linkedPackageFile(spec, fromDir) : undefined
+      const file = linkedPackageFile(spec, fromDir)
       if (file !== undefined) out.push(file)
     } else if ('file' in t) out.push(t.file)
     else out.push(...t.named)
@@ -496,24 +490,20 @@ function linkedPackageFile(spec: string, fromDir: string): string | undefined {
   }
 }
 
-export interface ConfigImportOwnersArgs {
+export interface WorkspaceImportArgs {
   /**
    * Realpath'd here, not by the caller: `Bun.resolveSync` returns realpaths, so
    * a raw root failed every containment check and the scan reported no imports,
    * indistinguishable from a clean tree.
    */
   workspaceRoot: string
-  projects: readonly ProjectMeta[]
   /** Workspace-relative POSIX paths — the same list containment consumed. */
   changed: readonly string[]
-  /** Already-selected projects; their configs need no scan. */
-  skip: ReadonlySet<string>
-  /** The workspace config files: one of `changed` they import is {@link ConfigImportOwners.workspace}. */
-  workspaceConfigs?: readonly string[]
+  /** The workspace config files. */
+  workspaceConfigs: readonly string[]
 }
 
-export interface ConfigImportOwners {
-  owners: Set<string>
+export interface WorkspaceImport {
   /** A changed file a workspace config imports, which can re-key any task. */
   workspace?: string
   /**
@@ -528,77 +518,55 @@ const TS_EXT = new Set(['.ts', '.mts', '.cts'])
 /** The extensions Bun tries for a specifier that names none. */
 const RESOLVED_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json']
 
-/** Projects whose config file transitively imports one of `changed`. */
-export async function configImportOwners(a: ConfigImportOwnersArgs): Promise<ConfigImportOwners> {
-  const selected = new Set<string>()
-  const wsConfigs = a.workspaceConfigs ?? []
-  if (a.changed.length === 0 && wsConfigs.length === 0) return { owners: selected }
-  if (a.skip.size === a.projects.length && wsConfigs.length === 0) return { owners: selected }
+/** A changed file a workspace config imports, transitively, or the files it imports above the root. */
+export async function workspaceImport(a: WorkspaceImportArgs): Promise<WorkspaceImport> {
+  if (a.workspaceConfigs.length === 0) return {}
   const workspaceRoot = await realpath(a.workspaceRoot).catch(() => a.workspaceRoot)
-
-  const roots = new Map<string, string>() // abs config path → project name
-  await Promise.all(
-    a.projects.map(async (p) => {
-      const cfg = p.configPath
-      if (cfg === null || cfg === '' || a.skip.has(p.name)) return
-      roots.set(await realpath(cfg).catch(() => path.resolve(cfg)), p.name)
-    }),
-  )
   const wsRoots = new Set(
-    await Promise.all(wsConfigs.map((f) => realpath(f).catch(() => path.resolve(f)))),
+    await Promise.all(a.workspaceConfigs.map((f) => realpath(f).catch(() => path.resolve(f)))),
   )
-  if (roots.size === 0 && wsRoots.size === 0) return { owners: selected }
 
-  // target → the files that import it. Reversed up front so one BFS from the
-  // changed set answers every root at once, instead of a walk per root.
+  // target → the files that import it, so one BFS from the changed set
+  // answers every config at once.
   const memo = lookupMemo()
   const importedBy = new Map<string, string[]>()
   const visited = new Set<string>()
   // The workspace config loads live, not from the lock, so its walk goes
-  // further: into workspace packages it names, and above the root.
+  // into workspace packages it names, and above the root.
   const outside = new Set<string>()
-  const walkImports = async (start: string[], ws: boolean): Promise<void> => {
-    // A level at a time, its files read together: one awaited read per config
-    // put 5,000 of them 200 ms behind.
-    let frontier = start
-    while (frontier.length > 0) {
-      const read = await Promise.all(
-        frontier.map(async (file) => {
-          if (visited.has(file)) return null
-          visited.add(file)
-          try {
-            return { file, source: await Bun.file(file).text() }
-          } catch (err) {
-            // Out of descriptors is this level's width, not the file: read as
-            // no edges, it dropped every project the import selects.
-            if (isOutOfFds(err)) throw err
-            return null // unreadable: no edges, and not this pass's problem to report
-          }
-        }),
-      )
-      frontier = []
-      for (const entry of read) {
-        if (entry === null) continue
-        const { file, source } = entry
-        const loader = TS_EXT.has(path.extname(file)) ? 'ts' : 'js'
-        for (const target of scanLocalImports(source, path.dirname(file), loader, memo, ws)) {
-          if (target.split(path.sep).includes('node_modules')) continue
-          if (!target.startsWith(workspaceRoot + path.sep)) {
-            if (!ws) continue
-            outside.add(target)
-          }
-          const list = importedBy.get(target)
-          if (list) list.push(file)
-          else importedBy.set(target, [file])
-          frontier.push(target)
+  // A level at a time, its files read together.
+  let frontier = [...wsRoots]
+  while (frontier.length > 0) {
+    const read = await Promise.all(
+      frontier.map(async (file) => {
+        if (visited.has(file)) return null
+        visited.add(file)
+        try {
+          return { file, source: await Bun.file(file).text() }
+        } catch (err) {
+          // Out of descriptors is this level's width, not the file: read as
+          // no edges, it dropped the import that selects every project.
+          if (isOutOfFds(err)) throw err
+          return null // unreadable: no edges, and not this pass's problem to report
         }
+      }),
+    )
+    frontier = []
+    for (const entry of read) {
+      if (entry === null) continue
+      const { file, source } = entry
+      const loader = TS_EXT.has(path.extname(file)) ? 'ts' : 'js'
+      for (const target of scanLocalImports(source, path.dirname(file), loader, memo)) {
+        if (target.split(path.sep).includes('node_modules')) continue
+        if (!target.startsWith(workspaceRoot + path.sep)) outside.add(target)
+        const list = importedBy.get(target)
+        if (list) list.push(file)
+        else importedBy.set(target, [file])
+        frontier.push(target)
       }
     }
   }
-  await walkImports([...wsRoots], true)
-  await walkImports([...roots.keys()], false)
 
-  let workspace: string | undefined
   const seen = new Set<string>()
   // Each entry carries the changed file it came from, to name the one that
   // reaches a workspace config.
@@ -607,13 +575,10 @@ export async function configImportOwners(a: ConfigImportOwnersArgs): Promise<Con
     const [file, from] = walk.pop()!
     if (seen.has(file)) continue
     seen.add(file)
-    const owner = roots.get(file)
-    if (owner !== undefined) selected.add(owner)
-    if (wsRoots.has(file)) workspace ??= from
+    if (wsRoots.has(file)) return { workspace: from }
     for (const importer of importedBy.get(file) ?? []) walk.push([importer, from])
   }
-  if (workspace !== undefined) return { owners: selected, workspace }
-  return outside.size === 0 ? { owners: selected } : { owners: selected, outside: [...outside] }
+  return outside.size === 0 ? {} : { outside: [...outside] }
 }
 
 /**

@@ -164,7 +164,9 @@ Make an edit, press Run, and read the reason vx gives for each task:
 
 ### A task runs every time
 
-The verdict starts `never cached`. The task, or one it depends on, has no `inputs`, so each run makes a new key. Add `inputs` to the task the verdict names.
+A task without `cache: true` runs on every invocation, and the verdict says so.
+
+A cached task whose verdict starts `never cached` depends on a task with no `inputs`, so each run makes a new key. Add `inputs` to the task the verdict names.
 
 ### A task skipped when it should have run
 

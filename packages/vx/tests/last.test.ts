@@ -608,6 +608,19 @@ describe('parseLastArgs', () => {
     // `--log=` was refused while `--log ''` read every task's log as ''.
     expect(parseLastArgs(['--log', '']).error).toBe(parseLastArgs(['--log=']).error)
   })
+
+  it('refuses a task id with an empty half, as vx why and vx run do', () => {
+    // `a#` matched no recorded task and was offered every task of a.
+    expect([
+      parseLastArgs(['--log', 'a#']).error,
+      parseLastArgs(['--stats', '#x']).error,
+      parseLastArgs(['--log=#x']).error,
+    ]).toEqual([
+      `missing task name after '#' in "a#" (vx show a lists the tasks)`,
+      `missing project name before '#' in "#x" (vx last --stats x finds the project that ran it)`,
+      `missing project name before '#' in "#x" (vx last --log x finds the project that ran it)`,
+    ])
+  })
 })
 
 // A thousand-task warm run replayed as a thousand rows put the one failure

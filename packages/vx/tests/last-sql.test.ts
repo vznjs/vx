@@ -281,3 +281,15 @@ it('keeps an integer past 2^53 whole, and prints a BLOB as its hex', () => {
   expect(table.code).toBe(0)
   expect(table.out).toContain('9007199254740993  -9007199254740993')
 })
+
+// A stored command may hold a line break (`-- $'a\nb'`): the table printed it
+// raw and the row broke in two, its cells under the wrong columns.
+it('prints a line break or tab in a value or a column name escaped, one line per row', () => {
+  const table = vx(
+    'last',
+    '--sql',
+    `SELECT 'a' || char(10) || 'b' AS "x${'\n'}y", 'c' || char(9) || 'd' AS t`,
+  )
+  expect(table.code).toBe(0)
+  expect(table.out).toBe('  x\\x0ay  t\n  a\\x0ab  c\\x09d\n')
+})

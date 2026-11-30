@@ -741,6 +741,318 @@ it('keeps the worker an uncached task left files on until its dependant runs the
   expect(r.endMs).toBe(20_000 + 60_000 + 40_000 + 10_000)
 })
 
+// The sim let a new worker take a task pinned to an online one's files, as
+// the run does not (`Orchestrator.pump`'s `size`): a dependant too big for
+// the small worker its upstream ran on asked a bigger one, which joined,
+// could not take it and left, again every warm-up, for good (2026-11-30).
+it('asks no worker for a task pinned to an online one', () => {
+  const r = simulate(
+    [
+      {
+        id: 'gen',
+        deps: [],
+        exec: true,
+        cache: false,
+        leaves: true,
+        ran: { ms: 5000, cores: 4, memory: 2e9 },
+        known: { ms: 10, memory: 0 },
+      },
+      {
+        id: 'use',
+        deps: ['gen'],
+        exec: true,
+        cache: false,
+        ran: { ms: 100, cores: 4, memory: 32e9 },
+      },
+    ],
+    {
+      sizes: [
+        { name: 'big', max: 3, cpu: 4, memory: 16e9 },
+        { name: 'tiny', max: 2, cpu: 2, memory: 1e9 },
+      ],
+      warmUpMs: () => 20_000,
+      probe: false,
+    },
+  )
+  expect(r.workers.map((w) => `${w.id} ${w.ran.join(',')}`)).toEqual(['tiny#1 gen,use'])
+})
+
+/** How many decisions `run`'s simulation made, and its result. */
+const counted = (run: () => SimResult): [number, SimResult] => {
+  let decides = 0
+  const decide = Planner.prototype.decide
+  Planner.prototype.decide = function (...a) {
+    decides++
+    return decide.apply(this, a)
+  }
+  try {
+    const r = run()
+    return [decides, r]
+  } finally {
+    Planner.prototype.decide = decide
+  }
+}
+
+// A task far past a short history (10 ms, ran a minute) was expected to
+// end within its 10 ms again at each decision: the idle worker kept for its
+// dependant was due then, so the run decided every 10 ms while it ran,
+// 5711 decisions in the sim (2026-11-30). Past its mean, it runs as long
+// again as it ran.
+it('decides no more often than a task overrunning its history', () => {
+  const [decides] = counted(() =>
+    simulate(
+      [
+        {
+          id: 'slow',
+          deps: [],
+          exec: true,
+          cache: true,
+          ran: { ms: 60_000, cores: 2, memory: 32e9 },
+          known: { ms: 10, cores: 0.5, memory: 1e9 },
+        },
+        {
+          id: 'quick',
+          deps: [],
+          exec: true,
+          cache: true,
+          ran: { ms: 100, cores: 0.1, memory: 2e9 },
+        },
+        {
+          id: 'after',
+          deps: ['slow'],
+          exec: true,
+          cache: true,
+          ran: { ms: 1, cores: 16, memory: 2e9 },
+        },
+      ],
+      {
+        sizes: [
+          { name: 'tiny', max: 1, cpu: 2, memory: 1e9 },
+          { name: 'big', max: 3, cpu: 4, memory: 16e9 },
+        ],
+        warmUpMs: () => 20_000,
+      },
+    ),
+  )
+  expect(decides).toBeLessThan(100)
+})
+
+// A worker whose memory a running task holds cannot take a task now: the
+// plan placed it there anyway, then it could not start, and the next tick
+// planned the same. The task waited 60 s for that task to end beside an idle
+// worker, the run deciding every millisecond (2026-11-30). Refused now, it
+// goes where it can start, or waits for an end there.
+it('starts a task on an idle worker when the busy one has no memory for it', () => {
+  const [decides, r] = counted(() =>
+    simulate(
+      [
+        {
+          id: 'long',
+          deps: [],
+          exec: true,
+          cache: true,
+          ran: { ms: 60_000, cores: 1, memory: 2e9 },
+        },
+        {
+          id: 'gen',
+          deps: [],
+          exec: true,
+          cache: true,
+          ran: { ms: 0, cores: 16, memory: 2e9, afterMs: 500 },
+        },
+        { id: 'hit', deps: ['gen'], exec: true, cache: true },
+        {
+          id: 'check',
+          deps: ['hit'],
+          exec: true,
+          cache: true,
+          ran: { ms: 1, cores: 0.1, memory: 2e9 },
+        },
+        {
+          id: 'pack',
+          deps: ['check'],
+          exec: true,
+          cache: true,
+          ran: { ms: 5000, cores: 16, memory: 32e9, afterMs: 500 },
+        },
+      ],
+      {
+        sizes: [{ name: 'small', max: 10, cpu: 8, memory: 1e9 }],
+        warmUpMs: (n) => [20_002, 60_001][n - 1] ?? 20_000,
+      },
+    ),
+  )
+  // `long` ends at 80 s; `pack` ran beside it, on the worker that joined at 60 s.
+  expect(r.endMs).toBeLessThan(81_000)
+  expect(decides).toBeLessThan(100)
+})
+
+// A Mac asked with a 20 s warm-up joined at 60 s: past its due it was
+// expected to join the next millisecond at each decision, the Linux worker
+// its dependant needs was to be asked a warm-up after that, and the run
+// decided every millisecond for 40 s (2026-11-30). Past its due, a worker
+// is expected as late again as it is.
+it('decides no more often than a worker joins late', () => {
+  const [decides] = counted(() =>
+    simulate(
+      [
+        {
+          id: 'mac',
+          deps: [],
+          exec: true,
+          cache: true,
+          platform: 'mac',
+          ran: { ms: 5000, cores: 4, memory: 1e6 },
+        },
+        { id: 'group', deps: ['mac'], exec: false, cache: true },
+        {
+          id: 'linux',
+          deps: ['group'],
+          exec: true,
+          cache: false,
+          ran: { ms: 60_000, cores: 4, memory: 2e9 },
+        },
+      ],
+      {
+        sizes: [
+          { name: 'small', max: 2, cpu: 1, memory: 4e9, platform: 'linux' },
+          { name: 'mac', max: 1, cpu: 1, memory: 1e9, platform: 'mac' },
+        ],
+        warmUpMs: (n, size) => (size === 'mac' ? 60_000 : 20_000),
+      },
+    ),
+  )
+  expect(decides).toBeLessThan(100)
+})
+
+// A Linux build that misses, a check of it that hits, then a Mac test with
+// a long history: the hit is done at the probe, and the chain after it was
+// cut there, so the build read as having the Mac test's whole history to
+// spare. Its worker was asked late in that slack, later at each decision:
+// none ever was, and the run never ended (2026-11-30).
+it('asks for a task at once when a hit leads from it to the critical path', () => {
+  const r = simulate(
+    [
+      {
+        id: 'build',
+        deps: [],
+        exec: true,
+        cache: true,
+        ran: { ms: 60_000, cores: 1, memory: 1e6 },
+      },
+      { id: 'check', deps: ['build'], exec: true, cache: true },
+      {
+        id: 'test',
+        deps: ['check'],
+        exec: true,
+        cache: true,
+        platform: 'mac',
+        ran: { ms: 5000, cores: 1, memory: 1e6 },
+        known: { ms: 100_000, memory: 1e6 },
+      },
+    ],
+    {
+      sizes: [
+        { name: 'small', max: 4, cpu: 4, memory: 16e9, platform: 'linux' },
+        { name: 'mac', max: 2, cpu: 4, memory: 16e9, platform: 'mac' },
+      ],
+      warmUpMs: () => 20_000,
+    },
+  )
+  expect(r.startedAt.get('build')).toBe(20_000)
+})
+
+// A hit is handed over only after its upstreams, so what waits on it waits
+// on them. A plan read the hit as done at the probe: the task after it as
+// ready now, its Mac dependant as due the next millisecond, and it decided
+// every millisecond the build ran, in the small plan and the large one
+// (2026-11-30).
+for (const [plan, max, fill] of [
+  ['small', 2, 0],
+  ['large', Infinity, 50],
+] as const)
+  it(`decides no more often than a hit waits on its build (${plan} plan)`, () => {
+    const [decides] = counted(() =>
+      simulate(
+        [
+          {
+            id: 'build',
+            deps: [],
+            exec: true,
+            cache: true,
+            ran: { ms: 60_000, cores: 1, memory: 1e6 },
+          },
+          { id: 'check', deps: ['build'], exec: true, cache: true },
+          {
+            id: 'pack',
+            deps: ['check'],
+            exec: true,
+            cache: true,
+            ran: { ms: 100, cores: 1, memory: 1e6 },
+          },
+          {
+            id: 'test',
+            deps: ['pack'],
+            exec: true,
+            cache: false,
+            platform: 'mac',
+            ran: { ms: 100, cores: 1, memory: 1e6 },
+          },
+          ...Array.from({ length: fill }, (_, k) => ({
+            id: `lint-${k}`,
+            deps: ['build'],
+            exec: true,
+            cache: false,
+            ran: { ms: 100, cores: 1, memory: 1e6 },
+          })),
+        ],
+        {
+          sizes: [
+            { name: 'small', max, cpu: 4, memory: 16e9, platform: 'linux' },
+            { name: 'mac', max: 1, cpu: 4, memory: 16e9, platform: 'mac' },
+          ],
+          warmUpMs: () => 1000,
+        },
+      ),
+    )
+    expect(decides).toBeLessThan(100)
+  })
+
+// Files left on a worker of another platform pin nothing: the run makes
+// them again where the dependant goes (`Orchestrator.pinUp`). The sim
+// pinned the dependant to the Mac and churned Linux workers for good.
+it('pins no task to files on a worker of another platform', () => {
+  const r = simulate(
+    [
+      {
+        id: 'gen',
+        deps: [],
+        exec: true,
+        cache: false,
+        leaves: true,
+        platform: 'mac',
+        ran: { ms: 1, cores: 0.1, memory: 2e9 },
+      },
+      {
+        id: 'use',
+        deps: ['gen'],
+        exec: true,
+        cache: true,
+        ran: { ms: 1, cores: 0.1, memory: 2e9 },
+      },
+    ],
+    {
+      sizes: [
+        { name: 'small', max: 3, cpu: 2, memory: 16e9, platform: 'linux' },
+        { name: 'mac', max: 3, cpu: 1, memory: 16e9, platform: 'mac' },
+      ],
+      warmUpMs: () => 20_000,
+    },
+  )
+  expect(r.endedAt.has('use')).toBe(true)
+  expect(r.workers.filter((w) => w.platform === 'linux')).toHaveLength(1)
+})
+
 // Main 5ba7a05 (2026-11-13): Mac tasks took 1.4x their history, Linux
 // ones 1.15x, and the plan stretched both by the run's 1.2x: the Mac
 // work looked to have room, so two shards waited 8.5 s for a core beside
@@ -1152,4 +1464,38 @@ it('an adopted worker’s join teaches no warm-up: it is kept for the task to co
   planner.joined('mac#1', 100)
   const d = planner.decide(100, (s) => `${s.name}#2`)
   expect([d.leave, d.ask]).toEqual([[], []])
+})
+
+// A worker lost mid-task (`Orchestrator.lose`): its task runs again on
+// another, from its start, and the run ends.
+it('runs a lost worker’s task again on another', () => {
+  const r = simulate(
+    [
+      {
+        id: 'build',
+        deps: [],
+        exec: true,
+        cache: true,
+        ran: { ms: 10_000, cores: 1, memory: 1e6 },
+      },
+      {
+        id: 'test',
+        deps: ['build'],
+        exec: true,
+        cache: true,
+        ran: { ms: 10_000, cores: 1, memory: 1e6 },
+      },
+    ],
+    {
+      sizes: [{ name: 'small', max: 2, cpu: 4, memory: 16e9, platform: 'linux' }],
+      warmUpMs: () => 20_000,
+      lostAfterMs: (worker) => (worker === 'small#1' ? 5000 : undefined),
+    },
+  )
+  expect(r.workers.map((w) => [w.id, w.lostAt])).toEqual([
+    ['small#1', 25_000],
+    ['small#2', undefined],
+  ])
+  expect(r.startedAt.get('build')).toBeGreaterThanOrEqual(25_000)
+  expect(r.endedAt.get('test')).toBe(r.endMs)
 })

@@ -65,6 +65,14 @@ export function sayAllCached(
   ui.print('out', ui.line(' ', n === 1 ? '1 task' : `${n} tasks`, ' cached, nothing ran'))
 }
 
+function isFile(abs: string): boolean {
+  try {
+    return fs.statSync(abs).isFile()
+  } catch {
+    return false
+  }
+}
+
 function isDirectory(abs: string): boolean {
   try {
     return fs.statSync(abs).isDirectory()
@@ -306,12 +314,16 @@ class WatchLoop {
   /** The root arm: recursive when workspace-wide or the one stream, else the root's own files only. */
   private rootArm: WatchHandle = CLOSED
   private dotVxArm: WatchHandle = CLOSED
+  /** The `.vx` folder `dotVxArm` holds, by inode (`dotVxReplaced`). */
+  private dotVxInode: string | undefined
   private readonly importArms = new Map<string, WatchHandle>()
   private importNames = new Map<string, Set<string>>()
   private readonly staleNamed = new Map<string, number>()
   private readonly linkArms = new Map<string, { target: string; handle: WatchHandle }>()
   private links: Set<string>
   private readonly extraArms = new Map<string, { at: string; handle: WatchHandle }>()
+  /** Recorded files and folders the one stream hears (`oneStream`): no arm opened or closed for them. */
+  private streamedExtras = new Map<string, boolean>()
   private readonly excludeFile: string | undefined
   // Said once, at the first arm: a re-arm repeated it between task rows.
   // `debug.watch` reports each arm on stderr.
@@ -783,6 +795,8 @@ class WatchLoop {
     const dir = path.dirname(abs)
     if (this.streamedAncestors.has(dir)) this.ancestorEvent(dir, path.basename(abs))
     if (this.streamedImports.has(dir)) this.importEvent(dir, path.basename(abs))
+    for (const [extra, isDir] of this.streamedExtras)
+      if (abs === extra || (isDir && abs.startsWith(extra + path.sep))) this.extraEvent(extra, abs)
   }
 
   // The deepest, as a nested project's file is its own.
@@ -822,12 +836,42 @@ class WatchLoop {
   }
 
   private rootFileEvent(filename: string): void {
+    if (filename === '.vx') return this.dotVxReplaced()
     const claimed = this.claimedRootFiles
     if (!isWorkspaceConfigFile(filename) && filename !== '.gitignore' && !claimed.has(filename))
       return
     if (shapesWatchedSet(filename) || filename === LOCKFILE_NAME || claimed.has(filename))
       this.reread = true
     this.trigger(`root ${filename}`, path.join(this.workspaceRoot, filename))
+  }
+
+  /**
+   * `.vx` came or went at the root. An OS watch holds the folder's inode: one
+   * removed and put back (a checkout, a stash) kept the old arm, heard none
+   * of the new folder's files, and an edit refused while it was gone stayed
+   * unbuilt. Armed again, and what the new folder holds is heard, as it
+   * came with it.
+   */
+  private dotVxReplaced(): void {
+    if (this.workspaceWide) return
+    const dir = path.join(this.workspaceRoot, '.vx')
+    const now = inodeOf(dir)
+    if (now === this.dotVxInode) return
+    this.dotVxInode = now
+    // The one stream needs no new arm, but a folder moved or cloned into
+    // place (`mv`, macOS `clonefile`) is one event for `.vx` alone.
+    if (!this.oneStream) {
+      this.dotVxArm.close()
+      this.dotVxArm = CLOSED
+    }
+    if (now === undefined) return
+    try {
+      if (!this.oneStream)
+        this.dotVxArm = this.arm(dir, false, (filename) => this.dotVxEvent(filename))
+      for (const name of fs.readdirSync(dir)) this.dotVxEvent(name)
+    } catch (err) {
+      sayCannot(`cannot watch ${dir}`, err)
+    }
   }
 
   private dotVxEvent(filename: string): void {
@@ -897,6 +941,7 @@ class WatchLoop {
     }
     // The workspace config and the lock sit in `.vx/`, which the root's
     // non-recursive arm does not see into.
+    this.dotVxInode = inodeOf(path.join(workspaceRoot, '.vx'))
     if (this.workspaceWide || this.oneStream) return
     try {
       this.dotVxArm = this.arm(path.join(workspaceRoot, '.vx'), false, (filename) =>
@@ -1061,6 +1106,15 @@ class WatchLoop {
       const dir = isDirectory(abs)
       want.set(abs, { at: dir ? abs : path.dirname(abs), dir })
     }
+    // Bun rebuilds the one FSEvents stream from "now" on every arm opened or
+    // closed: a recorded folder removed and put back during the re-arm that
+    // closed its stale arm was never heard. The stream hears it instead.
+    this.streamedExtras = new Map()
+    for (const [abs, { dir }] of want)
+      if (this.inStream(path.dirname(abs))) {
+        this.streamedExtras.set(abs, dir)
+        want.delete(abs)
+      }
     for (const [abs, armed] of this.extraArms) {
       if (want.get(abs)?.at === armed.at && !this.stale(armed.at)) continue
       armed.handle.close()
@@ -1072,10 +1126,7 @@ class WatchLoop {
       try {
         const handle = this.arm(at, dir, (filename) => {
           if (!dir && filename !== name) return
-          const changed = dir ? path.join(abs, filename) : abs
-          // A directory made where a file or nothing was armed: armed again, recursively.
-          if (!dir && isDirectory(abs)) this.reread = true
-          this.trigger(`root ${path.relative(this.workspaceRoot, changed)}`, changed)
+          this.extraEvent(abs, dir ? path.join(abs, filename) : abs)
         })
         this.extraArms.set(abs, { at, handle })
         this.armedAs.set(at, inodeOf(at) ?? '')
@@ -1083,6 +1134,12 @@ class WatchLoop {
         sayCannot(`cannot watch ${at}`, err)
       }
     }
+  }
+
+  private extraEvent(extra: string, changed: string): void {
+    // A directory made where a file or nothing was armed: armed again, recursively.
+    if (changed === extra && isDirectory(extra)) this.reread = true
+    this.trigger(`root ${path.relative(this.workspaceRoot, changed)}`, changed)
   }
 
   private armExclude(): void {
@@ -1203,7 +1260,12 @@ class WatchLoop {
     const ancestorNames = new Map<string, Set<string>>()
     this.ancestorNames = ancestorNames
     const rootDir = path.resolve(workspaceRoot)
-    const below = this.projectDirs.filter((d) => path.resolve(d) !== rootDir)
+    // A recorded `file:` folder or a patch's folder is armed as a project is,
+    // by inode: removed and put back (a checkout), it is heard from above.
+    const extraDirs = [...this.extraFiles].map((abs) => (isFile(abs) ? path.dirname(abs) : abs))
+    const below = [...new Set([...this.projectDirs, ...extraDirs])].filter(
+      (d) => path.resolve(d) !== rootDir,
+    )
     this.heldDirs = new Map(
       below.flatMap((d) => {
         const id = inodeOf(d)

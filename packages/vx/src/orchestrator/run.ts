@@ -1229,6 +1229,8 @@ async function runOnBus(
     // what it kills ends `aborted`, never cached.
     const failFast = new AbortController()
     let failFastKill: Promise<void> | undefined
+    // The scheduler's ear for a ready server's own death (`watchServers`).
+    let serverCrashed: (() => void) | undefined
     // Tasks a plugin's shared record names flaky (`ctx.flaky`).
     const sharedFlaky = new Set<string>()
     const scope: RunContext = {
@@ -1528,10 +1530,14 @@ async function runOnBus(
       ...(holders.size > 0 ? { exclusive: holders } : {}),
       ...(options.failFast === true ? { failFast: true } : {}),
       serverDied,
+      watchServers: (died) => {
+        serverCrashed = died
+      },
       onFailFast: () => {
         failFast.abort()
-        // The tasks still running, not the servers: those go at the run's
-        // end, as after any failure.
+        // The servers too (`liveChildren` holds them until they exit): the
+        // stop's, so not crashes nor kept for the session.
+        stop.failFast()
         failFastKill = terminateChildren(() => [...liveChildren])
       },
       signal: stop.signal,
@@ -1570,8 +1576,10 @@ async function runOnBus(
               !graphOver &&
               !stop.signal.aborted &&
               !servers.released.has(o.node.id)
-            )
+            ) {
               o.serverExit = code
+              serverCrashed?.()
+            }
           })
       },
       // A crash a hand-broken lock entry caused is named as that; asked
@@ -1685,9 +1693,12 @@ async function runOnBus(
     // to return.
     const foreground = options.log === undefined && (options.handleSignals ?? true)
     // An aborted run's children are already being torn down: nothing to
-    // hold, but the servers a `CYCLE_INTERRUPT` spared.
+    // hold, but the servers a `CYCLE_INTERRUPT` spared. Fail-fast's kill
+    // took its servers too: nothing to keep.
+    const tornDown = failFast.signal.aborted
     const hold =
       options.handoff?.holdPersistent === true &&
+      !tornDown &&
       (!stop.signal.aborted || stop.signal.reason === CYCLE_INTERRUPT)
     // A stop already signalled every server once and waits out its grace:
     // a SIGTERM here, while a server ran its cleanup, cut it short.
@@ -1697,7 +1708,7 @@ async function runOnBus(
       registry: persistentRegistry,
       nodes,
       outcomes,
-      keep: foreground || hold,
+      keep: (foreground || hold) && !tornDown,
       hold,
       keyed: keyedHeld,
       endedBeforeStop: stop.endedBeforeStop,
@@ -1959,8 +1970,15 @@ async function runOnBus(
         idealMs: executors.map(reports.idealMs).find((ms) => ms !== undefined),
         advice: executors.flatMap(reports.advice),
       })
-      sinks.emitSummary(summary)
-      await sinks.flush(timed)
+      // A sink may print (a one-line run report): with the live region up it
+      // wrote onto the region's last row, and the next draw erased it.
+      const release = terminal?.holdStatus()
+      try {
+        sinks.emitSummary(summary)
+        await sinks.flush(timed)
+      } finally {
+        release?.()
+      }
     }
     // A kept server can still fail the run in the wait below: its summary goes
     // out once the wait decides, or sinks read a pass over exit 1.

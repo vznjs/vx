@@ -191,6 +191,12 @@ export class Planner {
     return this.ix.has(task)
   }
 
+  /** `task` ended, or will not run here (a hit, or the run no longer needs it); a likely hit not yet known is not. */
+  ended(task: string): boolean {
+    const i = this.ix.get(task)
+    return i !== undefined && this.engine.ended(i)
+  }
+
   /** Core handed `task` over: it may start. */
   ready(task: string): void {
     const i = this.ix.get(task)

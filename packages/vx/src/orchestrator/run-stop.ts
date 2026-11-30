@@ -63,6 +63,11 @@ export interface RunStop {
   readonly endedBeforeStop: ReadonlySet<Child> | undefined
   /** The graph finished: a server ending from here on is said by the end of the run. */
   graphDone(): void
+  /**
+   * `--fail-fast` tripped: its kill takes the servers too, so one that ends
+   * from here on is its doing, as with a stop (`endedBeforeStop`), no crash.
+   */
+  failFast(): void
   /** Removes the signal handlers and abort listeners. */
   detach(): void
   /** run() has left its `finally`: a process signal waits for this before it exits. */
@@ -94,11 +99,22 @@ export function runStop(args: {
   // keep-alive wait say it) nor under a stop, nor once the run took it out to
   // stop it (no task left needed it).
   let graphDone = false
+  let endedBeforeStop: ReadonlySet<Child> | undefined
+  const markStopped = (): void => {
+    endedBeforeStop ??= new Set([...persistentRegistry.values()].filter(hasEnded))
+  }
   const persistentRegistry = new (class extends Map<string, Child> {
     override set(id: string, child: Child): this {
       super.set(id, child)
       onServerExit(child, 'graph', (code) => {
-        if (code === 0 || graphDone || controller.signal.aborted || this.get(id) !== child) return
+        if (
+          code === 0 ||
+          graphDone ||
+          endedBeforeStop !== undefined ||
+          controller.signal.aborted ||
+          this.get(id) !== child
+        )
+          return
         warnOf(log)(`vx: ${id} exited with code ${code} while the run went on`)
         for (const line of takeExitNotes(child, code)) warnOf(log)(line)
       })
@@ -138,10 +154,10 @@ export function runStop(args: {
       killGraceMs(SIGNAL_SHUTDOWN_GRACE_MS) + teardownTimeoutMs() * (1 + args.teardowns) + 2_000,
   })
   let aborting: Promise<void> | undefined
-  let endedBeforeStop: ReadonlySet<Child> | undefined
   const onAbort = (): void => {
     args.onStop()
-    endedBeforeStop = new Set([...persistentRegistry.values()].filter(hasEnded))
+    // After a fail-fast, a server its kill ended is still no crash.
+    markStopped()
     // Every ready server is in the registry, the handed ones included: the
     // initial watch run is handed none, and its ready servers restarted.
     const ready = new Set(persistentRegistry.values())
@@ -170,6 +186,7 @@ export function runStop(args: {
     graphDone: () => {
       graphDone = true
     },
+    failFast: markStopped,
     detach: () => {
       signals.remove()
       external?.removeEventListener('abort', forwardAbort)

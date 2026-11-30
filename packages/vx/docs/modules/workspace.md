@@ -1236,6 +1236,7 @@ export interface AffectedArgs {
   projects: readonly ProjectMeta[] | Promise<readonly ProjectMeta[]> // awaited after the diff starts
   /** Assume-unchanged / skip-worktree paths from the run's enumeration; null or absent asks `git ls-files -v`. */
   flagged?: () => Promise<readonly string[] | null>
+  keyPlugins?: () => Promise<boolean> // a `key` plugin claims no file: asked only when the workspace config moved
   /** Which projects declare a `workspaceFiles` glob matching these paths.
    *  Asked about every changed path, once something changed (item 954). */
   workspaceGlobOwners?: (
@@ -1274,6 +1275,7 @@ export interface AffectedChanges {
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its untracked changed paths, project-relative
   untracked?: ReadonlySet<string> // the changed paths git tracks neither now nor at the base, workspace-relative
   configTasks?: ReadonlyMap<string, ReadonlySet<string>> // project → the tasks its config edit moved in .vx/projects.lock (not whole)
+  workspaceKeyed?: string // the workspace config (or import) that moved while a key plugin claims no file: every keyed task
 }
 export function affectedChanges(args: AffectedArgs, perTask?: boolean): Promise<AffectedChanges> // perTask false: affectedProjects' set only
 /** The base side of a lockfile refusal under `--affected`: no install changes it, so name another base. */
@@ -1408,14 +1410,13 @@ export function headBase(workspaceRoot: string, ref: string): string | undefined
      project above it, whose inputs it took (D-1). (This replaced an
      earlier sort-by-directory-length-descending pass; the walk is
      O(files · depth) instead of O(files · projects).)
-   - **Config imports.** A project whose `vx.config.*` transitively
-     imports the changed file — see
-     [`workspace.md`](#srcworkspaceconfig-importsts--the-config-import-selection-channel). Resolved-config
-     hashing folds those values into the key, so selection has to see
-     them too. A changed file the workspace config imports selects
-     every project; one it imports above the workspace root, which the
-     `--relative` diff never lists, is asked of git by path
-     (`outsideChanged`).
+   - **Workspace config imports.** A changed file the workspace config
+     transitively imports selects every project — see
+     [`workspace.md`](#srcworkspaceconfig-importsts--config-import-walks);
+     one it imports above the workspace root, which the `--relative`
+     diff never lists, is asked of git by path (`outsideChanged`). Per
+     task, only with a `key` plugin that claims no file. A project
+     config's imports select nothing: a run reads the lock.
    - **Workspace globs.** For every changed path, `workspaceGlobOwners`
      (`cli/select.ts`) asks which projects declare
      a matching `inputs.workspaceFiles` glob — through the run
@@ -1530,20 +1531,17 @@ A base that fails outside a work tree, or in a repository with no commit
 yet, says that (util's `notAWorkTree`, or "no commit yet") rather than
 blaming the ref or a shallow clone; asked only after a base fails (X-52).
 
-## `src/workspace/config-imports.ts` — the config-import selection channel
+## `src/workspace/config-imports.ts` — config import walks
 
 ### Purpose
 
-Answer one question for `--affected`: **which projects' `vx.config.*`
-transitively import this changed file?**
-
-vx hashes the RESOLVED config (architecture principle #4), so a value a
-config imports participates in the cache key. Editing such a file
-re-keys the task — and `affected.ts` states the rule this module exists
-to keep: _"input hashing sees it, so `--affected` must too."_ Neither
-existing channel can see it. Containment maps a file to the project
-that OWNS it, and `inputs.workspaceFiles` maps a file a project
-DECLARED. A config import is neither.
+Answer one question for `--filter '[ref]'`: **does the workspace
+config transitively import this changed file?** A run loads
+`.vx/workspace.*` live, so a file it imports moves what every project
+runs, as an edit to the config does. Project configs reach a run only
+through the lock (M, 2026-11-25): their imports are no selection
+channel, and the lock's diff names a project whose locked config moved.
+Per task, `--affected` asks it only when a `key` plugin claims no file.
 
 ### Public surface
 
@@ -1560,19 +1558,16 @@ export function unprovidedBareImports(
 // serves only such a config from the bytes it read (project-loader.md).
 export function hasEsmExport(source: string, loader: 'ts' | 'js'): boolean
 
-export interface ConfigImportOwnersArgs {
+export interface WorkspaceImportArgs {
   workspaceRoot: string
-  projects: readonly ProjectMeta[]
   changed: readonly string[] // workspace-relative POSIX
-  skip: ReadonlySet<string> // already-selected projects
-  workspaceConfigs?: readonly string[] // `.vx/workspace.*` paths, walked as roots too
+  workspaceConfigs: readonly string[] // `.vx/workspace.*` paths, the walk's roots
 }
-export interface ConfigImportOwners {
-  owners: Set<string>
+export interface WorkspaceImport {
   workspace?: string // a changed file a workspace config imports: `affected.ts` widens to all
   outside?: string[] // files a workspace config imports above the root: `affected.ts` asks git
 }
-export function configImportOwners(a: ConfigImportOwnersArgs): Promise<ConfigImportOwners>
+export function workspaceImport(a: WorkspaceImportArgs): Promise<WorkspaceImport>
 
 /** Every file a config imports by local specifier, transitively, outside
  *  `node_modules`, the config excluded; an unresolved one by the names it would have.
@@ -1594,18 +1589,16 @@ analysis, so the `project-loader.ts` note that a cache-bust "cannot
 reach the config's import closure" (which is about runtime `import()`)
 does not apply.
 
-1. Roots are every project's `configPath`, minus `skip`, and the
-   workspace configs: their plugins shape every resolved config, so a
-   file they import can re-key any task.
+1. Roots are the workspace configs: their plugins shape every resolved
+   config, so a file they import can re-key any task.
 2. Read each level of the walk together, scan each file (a file with no
    quoted `./`, `../`, `.`, `..`, `#`, escape or tsconfig alias skips the scan), keep the
    local specifiers (below), resolve them, and record the REVERSE edge `target → importer`.
-   Targets outside the workspace, or under `node_modules`, are dropped.
-   The workspace config's walk goes further (below).
-3. **Descend through every file the walk reaches**, another project's
-   included: the evaluation follows those imports (`configImports`), so
-   the key does too (X-128). Each file is read once however many configs
-   reach it.
+   Targets under `node_modules` are dropped; one outside the workspace
+   is kept as `outside` (below).
+3. **Descend through every file the walk reaches**, a project's
+   included: the evaluation follows those imports (`configImports`).
+   Each file is read once.
 4. One reverse BFS from the changed set answers every root at once.
 
 Any read or parse failure skips that file silently: failing selection
@@ -1613,21 +1606,15 @@ over a broken out-of-scope file would break a working build. Out of
 file descriptors (`EMFILE`, `ENFILE`) is the exception: a level's
 reads run together, so the refusal is the level's width, not the
 file, and it fails the pass with the `ulimit -n` hint where it had
-dropped every project the import selects (D-63). A
+dropped the import that selects every project (D-63). A
 specifier that does not RESOLVE still records its edge, to the path it
 names (and, bare of an extension, to each file Bun would have tried):
 most often the change itself deleted or renamed the target, and the
-config importing it is the project the change broke. Without the edge,
-`--filter '[HEAD]'` exited 0 with that config broken (item 958).
+workspace config is what the change broke (item 958).
 
-**A file a config READS is not followed.** The scan sees imports only:
-a config that reads `shared/cfg.json` with `readFileSync` folds its
-bytes into the key (resolved-config hashing) while selection never
-learns of the edge. Import the file instead (`import cfg from
-'../../shared/cfg.json' with { type: 'json' }` is followed), or declare
-it in `inputs.workspaceFiles`. Selecting every config the purity
-gate cannot vouch for on any unowned change was weighed and left: it
-would run every such project on a README edit.
+**A file the config READS is not followed.** The scan sees imports
+only: import the file instead (`import cfg from './cfg.json' with {
+type: 'json' }` is followed).
 
 ### The rule that bounds it
 
@@ -1648,10 +1635,9 @@ maps is not scanned for one; at 5,000 configs that each import a
 package and sit under a tsconfig, the lookup costs a one-file change
 140 → 200 ms, and nothing when the configs import only `@vzn/vx`.
 
-**The workspace config goes further.** A project config is read from
-the lock; the workspace config is loaded live, so whatever its import
-closure holds moves every key. Its walk (and the walk of what it
-reaches) also follows a bare specifier whose nearest
+**Further than `configImports`.** The workspace config is loaded live,
+so whatever its import closure holds moves every key. Its walk also
+follows a bare specifier whose nearest
 `node_modules/<package>` links outside any `node_modules`: a workspace
 package (`workspace:*`), which no lockfile pins. And it keeps a target
 above the workspace root (`../../shared/p.ts` from a workspace in a
@@ -1659,16 +1645,6 @@ repository's subdirectory) as `outside`: `git diff --relative` never
 lists such a file, so `affected.ts` asks git about those paths alone
 and widens to every project when one changed or is untracked. A file
 outside the repository is not asked.
-
-**Not bounded by project.** The walk stopped at the first file of
-another project, on the reasoning that containment selects that project.
-It selects the owner, not the importer: `x`'s config imports
-`packages/lib/preset.mjs`, which imports `internal.mjs`, and an edit to
-`internal.mjs` moved `x`'s key while `--affected` ran `lib` alone. So did
-D-41's root-project case before it. The walk now follows every import
-the evaluation follows; a config reaching into another project's source
-pays for that project's import closure once (200 configs importing a
-500-file library: 10 → 28 ms for one changed file, min of 3).
 
 ### Realpath
 
@@ -1682,44 +1658,17 @@ found nothing.
 
 ### Cost
 
-Measured (Bun 1.4.0, warm, min-of-5, synthetic workspace, every config
-importing a shared preset that imports a second file):
-
-| configs | scan   | selected |
-| ------- | ------ | -------- |
-| 100     | 9.1 ms | 100      |
-| 1000    | 87 ms  | 1000     |
-
-Since D-23 a level's files are read together and a config with no
-relative-specifier candidate skips the scan: `affectedProjects` for one
-changed file at 5,000 configs with no relative imports went 433 → 140 ms
-(min of 10, three interleaved rounds; A/A 433–445).
-
-Before that, a workspace whose configs have NO relative imports cost 80 ms at 1000
-configs — so the price is dominated by READING the config files, not by
-resolving imports, and the closure is close to free once the read is
-paid. For scale: full config EVALUATION, which selection deliberately
-avoids, is ~200 ms at that size. On this repo (5 projects when measured)
-the channel cost 0.36 ms.
+One walk of the workspace config's import closure, its files read a
+level at a time. Project configs are never read: until 2026-11-30
+`--filter '[ref]'` read every project's config for its imports, which
+broke the rule that a run reads only the locks and selected projects
+whose locked tasks never moved.
 
 ### Where this stops
 
-Imports only (a file a config READS is not followed, above), local
-specifiers only (relative, `#imports` or tsconfig-mapped), and nothing under `node_modules` or outside the
-workspace, but for the workspace config's walk (above). Until X-128 the walk also stopped at the first file of
-another project (and, before D-41, of a root project): both left an
-importer out while its key moved.
-
-### Known over-selection
-
-A config that imports a file by relative path is selected by every edit
-to that file, even when the imported value cannot change the key (an
-identity like `defineProject`). vx cannot tell those apart without
-evaluating, and selection may over-select safely (it is never hashed)
-but must never under-select. A project config importing its helpers by BARE
-specifier opts out of this channel; every config in this repo imports
-`@vzn/vx` that way (`@vzn/vx-docs` once imported core's `src/index.ts`
-relatively and was selected by every edit to it).
+Imports only (a file the config READS is not followed, above), local
+specifiers only (relative, `#imports` or tsconfig-mapped), and nothing
+under `node_modules`.
 
 ### `unprovidedBareImports` (item 239)
 

@@ -903,7 +903,8 @@ agent: {
 - A failure elsewhere skips only its dependants: the rest stay up, and
   the run exits 1 when the session ends.
 - `--fail-fast` stops them at the first failure (`cli.md` § Output,
-  "Pinned persistent tasks").
+  "Pinned persistent tasks"). That stop is no crash: a ready server keeps
+  its `success`.
 - `persistent` with `cache` is refused at load: a persistent task does not
   end, so there is no exit code to cache and no moment to capture outputs.
 
@@ -2249,6 +2250,9 @@ The credential stores:
 - `~/.vx`, `VX_CACHE_DIR=~/.cache/vx`: vx's shared store, and a cache
   directory outside the workspace, are denied. Read, they would hand a
   task every project's cached outputs.
+- `write: ['~/.vx/']`: a write grant at or inside one is refused, as one
+  inside `.vx/cache` is: a task could plant outputs a later run restores.
+  A grant above one (`~/`) stays, the store denied around it.
 - A workspace below the git top-level, or a linked worktree
   (`@vzn/vx-dte`'s `local()` workers): its git dir lies outside the
   workspace, and `git --git-dir` there would read any project's bytes.

@@ -141,6 +141,13 @@ export function affectedRoots(
   const affectedSet = packageGraph.dependentsOf(own)
   for (const name of own) affectedSet.add(name)
   const changedProject = (name: string): boolean => affectedSet.has(name)
+  // The workspace config loads live every run, and a `key` plugin claiming
+  // no file may key from what it hands the plugin: its edit reaches every
+  // keyed task. Else the lock says what it moved (M, 2026-11-25).
+  const wsReason: AffectedReason | undefined =
+    changes.workspaceKeyed === undefined
+      ? undefined
+      : { kind: 'workspace', file: changes.workspaceKeyed, wide: true }
   const seeded = (n: TaskNode): boolean => {
     const task = n.config
     const keyed = task.inputs !== undefined
@@ -189,6 +196,10 @@ export function affectedRoots(
       seeds?.set(n.id, inProject(n.projectName, undefined))
       return true
     }
+    if (wsReason !== undefined) {
+      seeds?.set(n.id, wsReason)
+      return true
+    }
     return false
   }
   // Only the affected projects' tasks are matched, and those a path names
@@ -199,7 +210,7 @@ export function affectedRoots(
   const unloaded = [...changes.projects].some((p) => !projects.has(p))
   const wide = changes.changed.length > 0 || changes.nested !== undefined
   const asked = (n: TaskNode): boolean =>
-    touched.has(n.projectName)
+    touched.has(n.projectName) || wsReason !== undefined
       ? seeded(n)
       : wide && (n.config.inputs?.workspaceFiles?.length ?? 0) > 0 && seeded(n)
   // The deps a key folds (`inputs.tasks`, less order-only edges): one whose

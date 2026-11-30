@@ -1246,6 +1246,8 @@ async function harness(
     /** Sizes the plan may ask, each ask started through `spawn`. */
     sizes?: PlannerSize[]
     spawn?: (size: string) => string
+    /** The tasks the probe says miss; the rest are likely hits (default: every task). */
+    expected?: ReadonlySet<string>
     /** Awaited before each send of the orchestrator's: a slow relay. */
     sending?: (to: string, body: unknown) => Promise<void>
   } = {},
@@ -1287,7 +1289,7 @@ async function harness(
           const c = need(id).cores
           return { ms: tail?.(id), cores: Number.isFinite(c) ? c : undefined }
         },
-        expected: new Set(nodes.keys()),
+        expected: more.expected ?? new Set(nodes.keys()),
       })),
     ...more,
   })
@@ -2196,6 +2198,64 @@ for (const how of ['fault', 'report'] as const)
       expect(await b.batches()).toEqual([['t1']])
       await b.finish('t1')
       expect((await t1).exitCode).toBe(0)
+    } finally {
+      await h.stop()
+    }
+  })
+
+// A worker holding an uncached task's files stayed for them until the run
+// ended, though no task to come read them: main's small#3 sat idle 232 s
+// after test.bun.examples, which nothing follows (2026-11-30).
+// A group after it reads nothing; a likely hit after it may yet miss and read them.
+for (const [after, goes] of [
+  ['nothing', true],
+  ['a group', true],
+  ['a likely hit', false],
+] as const)
+  it(`lets go a worker whose kept files no task to come reads: ${after} after it`, async () => {
+    const asked: string[] = []
+    let o: Orchestrator | undefined
+    const group = [
+      'g',
+      { id: 'g', deps: ['u'], projectDir: '/ws', config: {} },
+    ] as unknown as readonly [string, TaskNode]
+    const h = await harness(
+      new Map([
+        node('u'),
+        node('long'),
+        ...(after === 'a group' ? [group] : after === 'a likely hit' ? [node('v', ['u'])] : []),
+      ]),
+      undefined,
+      400,
+      undefined,
+      (id) => (id === 'long' ? 60_000 : 30_000),
+      {
+        sizes: [{ name: 'small', max: 2, cores: 1, memory: 100, platform: '', warmUpMs: 10 }],
+        spawn: (size) => {
+          const id = `${size}#${asked.length + 1}`
+          o!.spawned(id, { size, cpu: 1, memory: 100 })
+          asked.push(id)
+          return id
+        },
+        expected: new Set(['u', 'long']),
+      },
+    )
+    o = h.o
+    try {
+      const u = h.o.execute(h.req('u'))
+      void h.o.execute(h.req('long'))
+      for (let i = 0; i < 40 && asked.length < 1; i++) await Bun.sleep(25)
+      const a = await h.worker(1, 'small#1')
+      // Started by the CI with the run's, as an adapter adopts it.
+      h.o.spawned('small#2', { size: 'small', cpu: 1, memory: 100 })
+      const b = await h.worker(1, 'small#2')
+      const got = [...(await a.batches()), ...(await b.batches())].flat().sort()
+      expect(got).toEqual(['long', 'u'])
+      const on = a.orders.some((x) => x.task === 'u') ? a : b
+      await on.finish('u')
+      expect((await u).exitCode).toBe(0)
+      if (goes) expect(await on.types()).toContain('exit')
+      else expect(await on.types()).not.toContain('exit')
     } finally {
       await h.stop()
     }
@@ -3730,6 +3790,29 @@ it('an uncached task’s dependant goes to the worker holding its files, made ag
     await first.finish('u', runKey(R, 'u'))
     expect((await u).exitCode).toBe(0)
     expect(second.orders.map((o) => o.task)).toEqual(['g2'])
+  } finally {
+    await h.stop()
+  }
+})
+
+// Files kept on a worker that is lost are gone with it: the dependant has
+// them made again on the worker it goes to, not wait for the lost one.
+it('an uncached task’s dependant has its files made again when their worker is lost', async () => {
+  const h = await harness(new Map([node('g'), node('u', ['g'])]))
+  try {
+    const a = await h.worker(1, 'a')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    await a.finish('g', runKey(R, 'g'))
+    await g
+    h.o.failed('worker#1', 'exited 137')
+    const b = await h.worker(1, 'b')
+    const u = h.o.execute(h.req('u'))
+    expect(await b.batches()).toEqual([['g']])
+    await b.finish('g', runKey(R, 'g', 1))
+    expect(await b.batches()).toEqual([['u']])
+    await b.finish('u', runKey(R, 'u'))
+    expect((await u).exitCode).toBe(0)
   } finally {
     await h.stop()
   }
@@ -7297,6 +7380,30 @@ it('a cancelled attempt that ends after its retry leaves the retry its time', as
     await a.finish('t', 'k-cancelled', { exitCode: 143, durationMs: 60_000 })
     expect((await first).exitCode).toBe(143)
     expect(h.o.finished(() => undefined).map((t) => t.took)).toEqual([400])
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+// A minute with nothing sent (the run waiting on a worker's warm-up), then
+// tasks sent as it joins: that is the run moving. It warned no task began
+// or ended for a minute, each just sent listed as "running for 0 s" (main,
+// 2026-11-30).
+it('says no stall as tasks are sent after a quiet wait', async () => {
+  const waiting: string[] = []
+  const beat = 200
+  const h = await harness(new Map([node('t1')]), undefined, beat, undefined, undefined, {
+    stalled: (w) => waiting.push(w),
+    stallMs: 300,
+  })
+  try {
+    void h.o.execute(h.req('t1'))
+    await Bun.sleep(500)
+    const a = await h.worker(1)
+    expect(await a.batches()).toEqual([['t1']])
+    await a.say({ type: 'report', running: ['t1'], batch: 1, load: { cpu: 0, memory: 0 } })
+    await Bun.sleep(100)
+    expect(waiting).toEqual([])
   } finally {
     await h.stop()
   }
