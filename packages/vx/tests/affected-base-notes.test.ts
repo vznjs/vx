@@ -415,7 +415,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     // Spelled as asked: a typed `[HEAD]` filter was told to pass --affected.
     const head = (main: string, prev: string) =>
       noticed(
-        `vx run: nothing affected since HEAD — the working tree has no change against HEAD; to compare commits, use the branch you merge into (${main}) or the previous commit (${prev})`,
+        `vx run: nothing affected since HEAD — the workspace has no change against HEAD; to compare commits, use the branch you merge into (${main}) or the previous commit (${prev})`,
         'info',
       ).trimEnd()
     const byFilter = head("--filter '[origin/main]'", "--filter '[HEAD~1]'")
@@ -477,6 +477,28 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
             : noticed('vx run: nothing affected since HEAD', 'info').trimEnd(),
       })
     }
+  })
+
+  it("a workspace below the git top-level says its own tree is clean, not the repository's", async () => {
+    // An edit beside the workspace, in the same repository, is outside every
+    // diff: the note said "the working tree has no change", which git denied.
+    const outer = await mkdtemp(path.join(os.tmpdir(), 'vx-affected-outer-'))
+    const ws = path.join(outer, 'ws')
+    await cp(await withoutGit(), ws, { recursive: true })
+    await writeFile(path.join(outer, 'other.txt'), 'o1\n')
+    gitInit(outer, '-b', 'feat')
+    git(outer, 'add', '-A')
+    git(outer, 'commit', '-q', '-m', 'one')
+    await writeFile(path.join(outer, 'other.txt'), 'o2\n')
+    const r = vx(ws, 'run', 'build', '--affected=HEAD')
+    await rm(outer, { recursive: true, force: true })
+    expect({ exitCode: r.code, out: r.text.trim() }).toEqual({
+      exitCode: 0,
+      out: noticed(
+        'vx run: nothing affected since HEAD — the workspace has no change against HEAD; to compare commits, use the branch you merge into (--affected=origin/main) or the previous commit (--affected=HEAD~1)',
+        'info',
+      ).trimEnd(),
+    })
   })
 
   it('no origin/HEAD and no parent commit: no base at all, exit 1', () => {

@@ -400,7 +400,7 @@ function emptySelection(
         self === undefined || (self === 'HEAD' && includes.some((f) => changedAny.has(f)))
           ? ''
           : self === 'HEAD'
-            ? ` — the working tree has no change against HEAD; to compare commits, use the branch you merge into (${as('origin/main')}) or the previous commit (${as('HEAD~1')})`
+            ? ` — the workspace has no change against HEAD; to compare commits, use the branch you merge into (${as('origin/main')}) or the previous commit (${as('HEAD~1')})`
             : ` — ${self} is HEAD itself: compare with ${self === 'origin/main' ? '' : `the branch you merge into (${as('origin/main')}) or `}the previous commit (${as('HEAD~1')})`
       return { empty: `nothing affected since ${refs}${hint}`, discovered: { root, projects } }
     }

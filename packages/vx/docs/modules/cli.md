@@ -219,7 +219,7 @@ a plugin's base commit (`setBranch({ base })`), else
 base that is HEAD itself on its own branch (a single-branch clone) is
 named, with the bases that would compare something, never the one in use
 (a fresh feature branch on its base gets the plain note); `HEAD` by name is told its
-working tree has no change when the diff named none (an edit to a root
+workspace has no change when the diff named none (an edit to a root
 file no task declares gets the bare note).
 
 ### Interactive picker
