@@ -1336,13 +1336,13 @@ export function yarn(options: LockfileOptions = {}): VxPlugin {
   return plugin(MANAGERS.yarn, options)
 }
 
-/** A file's text, undefined when it cannot be read. Sync: the digest seam is. */
 /** pnpm-workspace.yaml with the files its `include` names merged in; undefined when absent. */
 function pnpmWorkspaceYaml(root: string): string | undefined {
   const text = readText(path.join(root, 'pnpm-workspace.yaml'))
   return text === undefined ? undefined : pnpmSettings().withIncludes(text, root)
 }
 
+/** A file's text, undefined when it cannot be read. Sync: the digest seam is. */
 function readText(file: string): string | undefined {
   try {
     return readUtf8(file)

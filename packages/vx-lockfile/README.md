@@ -349,7 +349,11 @@ A file has one owner. So two of these plugins that share a settings file cannot 
 
 <details><summary>Details</summary>
 
-`pnpm()` hashes `pnpm-workspace.yaml`, with the local files its `include` names merged in (pnpm 12.15+), without the fields the lockfile records per project. An edit to an included file selects every project under `--affected`. Its `nodeLinker` and `sharedWorkspaceLockfile` are read from the merged settings too; its `packages` from `pnpm-workspace.yaml` alone, as pnpm 12.25 installs no `packages` an included file lists.
+`pnpm()` hashes `pnpm-workspace.yaml` without the fields the lockfile records per project.
+
+It merges in the local files its `include` names (pnpm 12.15+). An edit to one selects every project under `--affected`.
+
+`nodeLinker` and `sharedWorkspaceLockfile` are read from them too. `packages` is not: pnpm 12.25 installs none an included file lists.
 
 pnpm 10+ keeps those fields there: `patchedDependencies`, `overrides`, `packageExtensions`, `ignoredOptionalDependencies`, `catalog` and `catalogs`.
 
