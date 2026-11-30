@@ -1601,6 +1601,8 @@ export class Orchestrator extends RunReport<Worker> {
     if (job === undefined || a.started.has(task)) return
     a.started.add(task)
     job.startedAt = performance.now()
+    // The run moved: a stall said after a wait for a worker listed each task just sent as running for 0 s.
+    this.movedAt = job.startedAt
     a.usage.book(job.held?.cores ?? 0)
   }
 

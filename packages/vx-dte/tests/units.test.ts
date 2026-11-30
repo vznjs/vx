@@ -7302,6 +7302,30 @@ it('a cancelled attempt that ends after its retry leaves the retry its time', as
   }
 }, 30_000)
 
+// A minute with nothing sent (the run waiting on a worker's warm-up), then
+// tasks sent as it joins: that is the run moving. It warned no task began
+// or ended for a minute, each just sent listed as "running for 0 s" (main,
+// 2026-11-30).
+it('says no stall as tasks are sent after a quiet wait', async () => {
+  const waiting: string[] = []
+  const beat = 200
+  const h = await harness(new Map([node('t1')]), undefined, beat, undefined, undefined, {
+    stalled: (w) => waiting.push(w),
+    stallMs: 300,
+  })
+  try {
+    void h.o.execute(h.req('t1'))
+    await Bun.sleep(500)
+    const a = await h.worker(1)
+    expect(await a.batches()).toEqual([['t1']])
+    await a.say({ type: 'report', running: ['t1'], batch: 1, load: { cpu: 0, memory: 0 } })
+    await Bun.sleep(100)
+    expect(waiting).toEqual([])
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
 // A task core hands over while its upstream's entry is still being shared
 // passed the lost check before the run stranded: queued after, no worker
 // ever took it and the run hung until its timeout (2026-11-30).
