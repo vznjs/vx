@@ -298,6 +298,8 @@ export class Engine {
   private readonly startedAt: Float64Array
   /** Handed over to run at least once (gated). */
   private readonly handed: Uint8Array
+  /** Done as a likely hit (`assume`), not yet known to be one. */
+  private readonly guessed: Uint8Array
   private readonly doneAt: Float64Array
   private readonly ranMs: Float64Array
   /** What each task's end waits past its command (`EngineGraph.after`). */
@@ -442,6 +444,7 @@ export class Engine {
     this.progress = new Float64Array(n)
     this.startedAt = new Float64Array(n)
     this.handed = new Uint8Array(n)
+    this.guessed = new Uint8Array(n)
     this.doneAt = new Float64Array(n)
     this.ranMs = new Float64Array(n)
     this.timed = new Uint8Array(n)
@@ -517,6 +520,7 @@ export class Engine {
 
   /** Task `i` will not run (a cache hit): done at `t`, having taken nothing. */
   drop(i: number, t: number): void {
+    this.guessed[i] = 0
     if (this.state[i] === DONE) return
     this.advance(t)
     this.unplace(i)
@@ -527,6 +531,7 @@ export class Engine {
   assume(i: number): void {
     if (this.state[i] === DONE) return
     this.done(i, 0)
+    this.guessed[i] = 1
   }
 
   /** A probe's hit the run has not handed over: it is handed over, restored, after its upstreams. */
@@ -572,6 +577,7 @@ export class Engine {
 
   private done(i: number, t: number): void {
     this.state[i] = DONE
+    this.guessed[i] = 0
     this.doneAt[i] = t
     this.ranMs[i] = 0
     for (let x = this.kOff[i]!; x < this.kOff[i + 1]!; x++) {
@@ -695,6 +701,11 @@ export class Engine {
   /** Worker `w` left or was lost. */
   gone(w: number): boolean {
     return this.workers[w]!.leftAt !== undefined
+  }
+
+  /** Task `i` ended, or will not run here (a hit, or dropped); a likely hit not yet known is not. */
+  ended(i: number): boolean {
+    return this.state[i] === DONE && this.guessed[i] === 0
   }
 
   isDone(): boolean {

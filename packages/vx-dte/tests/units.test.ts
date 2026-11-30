@@ -1246,6 +1246,8 @@ async function harness(
     /** Sizes the plan may ask, each ask started through `spawn`. */
     sizes?: PlannerSize[]
     spawn?: (size: string) => string
+    /** The tasks the probe says miss; the rest are likely hits (default: every task). */
+    expected?: ReadonlySet<string>
     /** Awaited before each send of the orchestrator's: a slow relay. */
     sending?: (to: string, body: unknown) => Promise<void>
   } = {},
@@ -1287,7 +1289,7 @@ async function harness(
           const c = need(id).cores
           return { ms: tail?.(id), cores: Number.isFinite(c) ? c : undefined }
         },
-        expected: new Set(nodes.keys()),
+        expected: more.expected ?? new Set(nodes.keys()),
       })),
     ...more,
   })
@@ -2196,6 +2198,64 @@ for (const how of ['fault', 'report'] as const)
       expect(await b.batches()).toEqual([['t1']])
       await b.finish('t1')
       expect((await t1).exitCode).toBe(0)
+    } finally {
+      await h.stop()
+    }
+  })
+
+// A worker holding an uncached task's files stayed for them until the run
+// ended, though no task to come read them: main's small#3 sat idle 232 s
+// after test.bun.examples, which nothing follows (2026-11-30).
+// A group after it reads nothing; a likely hit after it may yet miss and read them.
+for (const [after, goes] of [
+  ['nothing', true],
+  ['a group', true],
+  ['a likely hit', false],
+] as const)
+  it(`lets go a worker whose kept files no task to come reads: ${after} after it`, async () => {
+    const asked: string[] = []
+    let o: Orchestrator | undefined
+    const group = [
+      'g',
+      { id: 'g', deps: ['u'], projectDir: '/ws', config: {} },
+    ] as unknown as readonly [string, TaskNode]
+    const h = await harness(
+      new Map([
+        node('u'),
+        node('long'),
+        ...(after === 'a group' ? [group] : after === 'a likely hit' ? [node('v', ['u'])] : []),
+      ]),
+      undefined,
+      400,
+      undefined,
+      (id) => (id === 'long' ? 60_000 : 30_000),
+      {
+        sizes: [{ name: 'small', max: 2, cores: 1, memory: 100, platform: '', warmUpMs: 10 }],
+        spawn: (size) => {
+          const id = `${size}#${asked.length + 1}`
+          o!.spawned(id, { size, cpu: 1, memory: 100 })
+          asked.push(id)
+          return id
+        },
+        expected: new Set(['u', 'long']),
+      },
+    )
+    o = h.o
+    try {
+      const u = h.o.execute(h.req('u'))
+      void h.o.execute(h.req('long'))
+      for (let i = 0; i < 40 && asked.length < 1; i++) await Bun.sleep(25)
+      const a = await h.worker(1, 'small#1')
+      // Started by the CI with the run's, as an adapter adopts it.
+      h.o.spawned('small#2', { size: 'small', cpu: 1, memory: 100 })
+      const b = await h.worker(1, 'small#2')
+      const got = [...(await a.batches()), ...(await b.batches())].flat().sort()
+      expect(got).toEqual(['long', 'u'])
+      const on = a.orders.some((x) => x.task === 'u') ? a : b
+      await on.finish('u')
+      expect((await u).exitCode).toBe(0)
+      if (goes) expect(await on.types()).toContain('exit')
+      else expect(await on.types()).not.toContain('exit')
     } finally {
       await h.stop()
     }

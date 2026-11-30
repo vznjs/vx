@@ -523,17 +523,7 @@ export class Orchestrator extends RunReport<Worker> {
     const p = this.bound
     const nodes = this.o.nodes()
     if (p === undefined || nodes === undefined) return
-    let down = this.dependants.get(nodes)
-    if (down === undefined) {
-      down = new Map()
-      for (const [t, n] of nodes)
-        for (const d of n.deps) {
-          const list = down.get(d)
-          if (list === undefined) down.set(d, [t])
-          else list.push(t)
-        }
-      this.dependants.set(nodes, down)
-    }
+    const down = this.down(nodes)
     const now = this.clock()
     const seen = new Set<string>()
     const stack = [...(down.get(id) ?? [])]
@@ -545,6 +535,38 @@ export class Orchestrator extends RunReport<Worker> {
       p.drop(t, now)
       stack.push(...(down.get(t) ?? []))
     }
+  }
+
+  /** Each task's dependants. */
+  private down(nodes: ReadonlyMap<string, TaskNode>): Map<string, string[]> {
+    let down = this.dependants.get(nodes)
+    if (down === undefined) {
+      down = new Map()
+      for (const [t, n] of nodes)
+        for (const d of n.deps) {
+          const list = down.get(d)
+          if (list === undefined) down.set(d, [t])
+          else list.push(t)
+        }
+      this.dependants.set(nodes, down)
+    }
+    return down
+  }
+
+  /** A task to come, after `id`, may read its files: one of its dependants has not ended. A group passes it on. */
+  private read(id: string, p: Planner, nodes: ReadonlyMap<string, TaskNode> | undefined): boolean {
+    if (nodes === undefined) return true
+    const down = this.down(nodes)
+    const seen = new Set<string>()
+    const stack = [...(down.get(id) ?? [])]
+    while (stack.length > 0) {
+      const t = stack.pop()!
+      if (seen.has(t)) continue
+      seen.add(t)
+      if (p.has(t) ? !p.ended(t) : nodes.get(t)?.config.exec?.command !== undefined) return true
+      stack.push(...(down.get(t) ?? []))
+    }
+    return false
   }
 
   /** The run's cache facts; once they end, every worker is sent them again before then. */
@@ -798,6 +820,8 @@ export class Orchestrator extends RunReport<Worker> {
       return b
     }
     const pending = new Map<Worker, { cores: number; servers: Set<string> }>()
+    // whether a task to come reads a kept task's files, once a pump
+    const read = new Map<string, boolean>()
     const d = p.decide(this.clock(), (size) => this.o.spawn!(size.name), {
       on: (task, worker, at) => {
         const a = byLabel.get(worker)
@@ -864,11 +888,17 @@ export class Orchestrator extends RunReport<Worker> {
         const a = byLabel.get(worker)
         return a === undefined ? 0 : this.used(a).cores
       },
-      // It holds files no cache has that a task to come reads.
+      // It holds files no cache has that a task to come reads. Any it holds kept main's small#3 idle 232 s for
+      // test.bun.examples' files, which no task reads (2026-11-30).
       stay: (worker) => {
         const a = byLabel.get(worker)
         if (a === undefined) return false
-        for (const k of this.kept.values()) if (k.worker === a.id) return true
+        for (const [id, k] of this.kept) {
+          if (k.worker !== a.id) continue
+          let r = read.get(id)
+          if (r === undefined) read.set(id, (r = this.read(id, p, nodes)))
+          if (r) return true
+        }
         return false
       },
     })
