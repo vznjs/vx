@@ -322,6 +322,8 @@ class WatchLoop {
   private readonly linkArms = new Map<string, { target: string; handle: WatchHandle }>()
   private links: Set<string>
   private readonly extraArms = new Map<string, { at: string; handle: WatchHandle }>()
+  /** Recorded files and folders the one stream hears (`oneStream`): no arm opened or closed for them. */
+  private streamedExtras = new Map<string, boolean>()
   private readonly excludeFile: string | undefined
   // Said once, at the first arm: a re-arm repeated it between task rows.
   // `debug.watch` reports each arm on stderr.
@@ -793,6 +795,8 @@ class WatchLoop {
     const dir = path.dirname(abs)
     if (this.streamedAncestors.has(dir)) this.ancestorEvent(dir, path.basename(abs))
     if (this.streamedImports.has(dir)) this.importEvent(dir, path.basename(abs))
+    for (const [extra, isDir] of this.streamedExtras)
+      if (abs === extra || (isDir && abs.startsWith(extra + path.sep))) this.extraEvent(extra, abs)
   }
 
   // The deepest, as a nested project's file is its own.
@@ -1102,6 +1106,15 @@ class WatchLoop {
       const dir = isDirectory(abs)
       want.set(abs, { at: dir ? abs : path.dirname(abs), dir })
     }
+    // Bun rebuilds the one FSEvents stream from "now" on every arm opened or
+    // closed: a recorded folder removed and put back during the re-arm that
+    // closed its stale arm was never heard. The stream hears it instead.
+    this.streamedExtras = new Map()
+    for (const [abs, { dir }] of want)
+      if (this.inStream(path.dirname(abs))) {
+        this.streamedExtras.set(abs, dir)
+        want.delete(abs)
+      }
     for (const [abs, armed] of this.extraArms) {
       if (want.get(abs)?.at === armed.at && !this.stale(armed.at)) continue
       armed.handle.close()
@@ -1113,10 +1126,7 @@ class WatchLoop {
       try {
         const handle = this.arm(at, dir, (filename) => {
           if (!dir && filename !== name) return
-          const changed = dir ? path.join(abs, filename) : abs
-          // A directory made where a file or nothing was armed: armed again, recursively.
-          if (!dir && isDirectory(abs)) this.reread = true
-          this.trigger(`root ${path.relative(this.workspaceRoot, changed)}`, changed)
+          this.extraEvent(abs, dir ? path.join(abs, filename) : abs)
         })
         this.extraArms.set(abs, { at, handle })
         this.armedAs.set(at, inodeOf(at) ?? '')
@@ -1124,6 +1134,12 @@ class WatchLoop {
         sayCannot(`cannot watch ${at}`, err)
       }
     }
+  }
+
+  private extraEvent(extra: string, changed: string): void {
+    // A directory made where a file or nothing was armed: armed again, recursively.
+    if (changed === extra && isDirectory(extra)) this.reread = true
+    this.trigger(`root ${path.relative(this.workspaceRoot, changed)}`, changed)
   }
 
   private armExclude(): void {
