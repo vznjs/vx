@@ -487,6 +487,7 @@ Hints:
   (`--filter '!@m/slow'` hints `!@m/slow-tests`).
 - `--filter a,b` hints `A filter is one pattern: --filter a --filter b`.
 - `{a,b}` hints `--filter {a} --filter {b}`, a project name bare (`--filter a`).
+- Operators wrap the list: `{a,b}...` hints `--filter a... --filter b...`.
 - A comma inside a glob's braces (`./packages/{a,b}`) is no list.
 - From a subfolder, a path filter that names a project read from there
   hints the root-relative path.
