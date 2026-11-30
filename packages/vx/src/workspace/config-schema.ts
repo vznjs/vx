@@ -36,10 +36,7 @@ import {
   hasControl,
   parseDependencySpec,
   DependencySpecError,
-  compileTaskPattern,
-  isTaskPattern,
   envPatternProblem,
-  type DependencySpec,
 } from '../util/index.js'
 import {
   envName,
@@ -1156,7 +1153,6 @@ function validateInputs(inputs: unknown, task: TaskConfig, where: string): void 
     // list of negations folded no dependency and the key stopped moving
     // with every upstream, as a negation-only inputs.files does.
     assertTaskFiltersNotNegationOnly(taskFilters, `${where}.inputs.tasks`)
-    assertNoTaskFilterTakenBack(taskFilters as string[], `${where}.inputs.tasks`)
     assertFilterNamesDeclaredDeps(taskFilters, task.dependsOn, where)
   }
   for (const field of ['runtime', 'workspaceRuntime'] as const) {
@@ -2163,45 +2159,6 @@ function assertNotNegationOnly(globs: readonly string[], where: string): void {
       `would fold zero file inputs and its cache key would stop tracking its source. ` +
       `Add the positive glob you meant, e.g. ${withPositive('**/*', globs[0]!, 'src/**', '!src/**/*.test.ts')}.`,
   )
-}
-
-/**
- * An entry a later `!` entry wholly takes back: it selects nothing, as a
- * negation-only list does, and `['*', '!*']` loaded with a key that never
- * moved with any upstream. Only where coverage is certain.
- */
-function assertNoTaskFilterTakenBack(filters: readonly string[], where: string): void {
-  const specs = filters.map((raw) => parseDependencySpec(raw, 'inputs.tasks'))
-  for (const [i, p] of specs.entries()) {
-    if (p.negated) continue
-    const j = specs.findIndex((n, k) => k > i && n.negated && specCovers(n, p))
-    if (j < 0) continue
-    throw new UserError(
-      `${where}: "${filters[i]}" is taken back by "${filters[j]}" after it, so it folds no ` +
-        `dependency. Drop it, or narrow the negation so it leaves "${filters[i]}".`,
-    )
-  }
-}
-
-/** Whether every task `p` selects is one `n` selects, as far as the two texts prove. */
-function specCovers(n: DependencySpec, p: DependencySpec): boolean {
-  const name = (a: string, b: string): boolean =>
-    a === b || (isTaskPattern(a) && !isTaskPattern(b) && compileTaskPattern(a).test(b))
-  switch (n.kind) {
-    case 'wildcardSelf':
-      return p.kind === 'self' || p.kind === 'wildcardSelf'
-    case 'wildcardDeps':
-      return p.kind === 'deps' || p.kind === 'wildcardDeps'
-    case 'self':
-    case 'deps':
-      return p.kind === n.kind && (n.task === '*' || name(n.task, p.task))
-    case 'cross':
-      return (
-        p.kind === 'cross' &&
-        (n.project === '*' || name(n.project, p.project)) &&
-        (n.task === '*' || name(n.task, p.task))
-      )
-  }
 }
 
 function assertTaskFiltersNotNegationOnly(filters: readonly string[], where: string): void {

@@ -933,33 +933,6 @@ describe('glob and filter refusals the sweep found unheld (item 653)', () => {
     ).toBeNull()
   })
 
-  // Entries apply in order, so a later `!` that takes an entry back whole
-  // leaves it folding nothing: `['*', '!*']` loaded with a key that never
-  // moved with an upstream.
-  it('an inputs.tasks entry a later negation takes back whole is refused', () => {
-    const refused = (tasks: string[]) =>
-      cacheRefusal({ files: ['src/**'], tasks }, { files: [] }, ['gen', 'build.a', '^build'])
-    for (const [tasks, p, n] of [
-      [['gen', '!gen'], 'gen', '!gen'],
-      [['*', '!*'], '*', '!*'],
-      [['gen', '^build', '!*'], 'gen', '!*'],
-      [['^build', '!^*'], '^build', '!^*'],
-      [['build.a', '!build.*'], 'build.a', '!build.*'],
-    ] as const) {
-      expect(refused([...tasks])).toBe(
-        `${CFG}: tasks.t.inputs.tasks: "${p}" is taken back by "${n}" after it, so it folds no ` +
-          `dependency. Drop it, or narrow the negation so it leaves "${p}".`,
-      )
-    }
-    // Before it, or narrower than it: the entry still selects.
-    for (const tasks of [
-      ['!gen', 'gen'],
-      ['*', '!gen'],
-      ['build.*', '!build.a'],
-    ])
-      expect(refused(tasks)).toBeNull()
-  })
-
   // The selection picks among the task's own dependencies and a group's
   // members are not among them (schema.md: name the group, whose hash
   // rolls its members up), so a name reached only through a group would
