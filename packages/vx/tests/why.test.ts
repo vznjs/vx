@@ -638,6 +638,21 @@ describe('vx why (e2e) — the exact lines', () => {
   )
 
   it(
+    "a project's name points at its tasks, not at vx last",
+    async () => {
+      // Read as a task's name, it said only that no task "app" ran.
+      const r = await vx(root, ['why', 'app'])
+      expect(r.code).toBe(1)
+      expect(err(r)).toBe(
+        noticed(
+          'vx why: no recorded runs for task "app" — app is a project: name one of its tasks, as app#build',
+        ).trimEnd(),
+      )
+    },
+    TIMEOUT,
+  )
+
+  it(
     'an id with no runs and no near miss points at vx last; no target is refused',
     async () => {
       const none = await vx(root, ['why', 'app#zzzzzzzz'])
