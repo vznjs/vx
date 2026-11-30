@@ -4286,6 +4286,9 @@ pnpm add @vzn/vx@0.0.2 @vzn/vx-otel@0.0.2 --save-dev
   `pnpm-workspace.yaml`, `.yarnrc.yml`, or Bun's root `package.json`.
 - Then the manager installs, so every member on that catalog moves too.
   An `add` would pin the root alone and leave the members behind.
+- Another project that pins one of them itself gets the new version in
+  its own `package.json`, its `^` or `~` kept.
+- That happens before the install: `pins set in apps/web/package.json`.
 - The versions are pinned, so pnpm's `minimumReleaseAge` refuses a
   release too young rather than mixing releases.
 - That error names `minimumReleaseAgeExclude`.

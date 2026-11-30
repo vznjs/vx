@@ -19,7 +19,7 @@ import { resolveRegistry, type Registry } from './registry.js'
 import { UserError } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { sayNotice } from '../ui/index.js'
-import { findWorkspaceRoot } from '../workspace/index.js'
+import { findWorkspaceRoot, readLockfile } from '../workspace/index.js'
 import { VERSION } from '../version.js'
 
 const PACKAGE = '@vzn/vx'
@@ -968,6 +968,49 @@ export function setCatalogs(install: ManagedInstall, version: string): string | 
 }
 
 /**
+ * Set every other project's own pin of a package `install` moves to
+ * `version`, keeping its `^` or `~`; the files written. The manager's `add`
+ * at the root moved the root's listing only, so a member pinning vx kept the
+ * old release: two vx releases in one workspace. A pin `version` already
+ * satisfies, a `catalog:` or a protocol (`workspace:`, `link:`) is left.
+ */
+export async function setMemberPins(install: ManagedInstall, version: string): Promise<string[]> {
+  if (install.scope !== 'project') return []
+  const root = await findWorkspaceRoot(install.cwd).catch(() => null)
+  const lock = root === null ? null : await readLockfile(root).catch(() => null)
+  if (root === null || lock === null) return []
+  const names = [PACKAGE, ...(install.plugins ?? [])]
+  const written: string[] = []
+  for (const dir of Object.keys(lock.projects)) {
+    const file = path.join(root, dir, 'package.json')
+    if (path.dirname(file) === path.resolve(install.cwd)) continue
+    const pkg = readJson(file)
+    if (pkg === null) continue
+    let moved = false
+    for (const field of ['dependencies', 'devDependencies', 'optionalDependencies'] as const) {
+      const deps = pkg[field]
+      if (typeof deps !== 'object' || deps === null) continue
+      for (const name of names) {
+        const spec = (deps as Record<string, unknown>)[name]
+        const pin =
+          typeof spec === 'string'
+            ? /^([\^~]?)=?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.exec(spec.trim())
+            : null
+        if (pin === null || Bun.semver.satisfies(version, spec as string)) continue
+        ;(deps as Record<string, unknown>)[name] = `${pin[1]}${version}`
+        moved = true
+      }
+    }
+    if (!moved) continue
+    const text = readFileSync(file, 'utf8')
+    const tab = /^[ \t]+(?=")/m.exec(text)?.[0] ?? '  '
+    writeFileSync(file, JSON.stringify(pkg, null, tab) + (text.endsWith('\n') ? '\n' : ''))
+    written.push(path.relative(root, file))
+  }
+  return written
+}
+
+/**
  * The install that follows `upgradeArgv`'s, if any. pnpm's `add` can write a
  * lockfile its own install does not match: on create-t3-turbo (pnpm 10.19)
  * it re-resolved a peer set (`metro-config@0.83.3(bufferutil)(utf-8-validate)`)
@@ -1022,6 +1065,7 @@ export async function upgradeManaged(
     )
   }
   const catalog = setCatalogs(install, version)
+  const pins = await setMemberPins(install, version)
   ui.print(
     'out',
     ui.status(
@@ -1029,10 +1073,11 @@ export async function upgradeManaged(
       'vx upgrade',
       `${step}${version === current ? 'plugins' : current} → ${version}`,
     ),
-    ui.text(...(catalog === undefined ? [] : [[ui.dim('catalog set in '), catalog]]), [
-      ui.cmd(argv.join(' ')),
-      ui.dim(` in ${install.cwd}`),
-    ]),
+    ui.text(
+      ...(catalog === undefined ? [] : [[ui.dim('catalog set in '), catalog]]),
+      ...(pins.length === 0 ? [] : [[ui.dim('pins set in '), pins.join(', ')]]),
+      [ui.cmd(argv.join(' ')), ui.dim(` in ${install.cwd}`)],
+    ),
   )
   const settle = settleArgv(install)
   for (const cmd of [argv, settle?.join(' ') === argv.join(' ') ? undefined : settle]) {
@@ -1044,7 +1089,7 @@ export async function upgradeManaged(
     })
     if (proc.exitCode !== 0) {
       throw new UserError(
-        `vx upgrade: ${cmd.join(' ')} failed (exit ${proc.exitCode}) — ${catalog === undefined ? 'vx changed nothing itself' : `vx changed only the catalog in ${catalog}`}${
+        `vx upgrade: ${cmd.join(' ')} failed (exit ${proc.exitCode}) — ${catalog === undefined && pins.length === 0 ? 'vx changed nothing itself' : `vx changed only ${[...(catalog === undefined ? [] : [catalog]), ...pins].join(', ')}`}${
           // The install is pinned, so pnpm refuses a release younger than its
           // minimumReleaseAge rather than mixing releases; its words print above,
           // so the way out is named.

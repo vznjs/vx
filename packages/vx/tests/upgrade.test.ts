@@ -30,6 +30,7 @@ import {
   releaseBinary,
   replaceBinary,
   setCatalogs,
+  setMemberPins,
   setYamlCatalog,
   startedVersion,
   upgradeArgv,
@@ -44,6 +45,7 @@ import {
   type SigningKey,
 } from '../src/cli/upgrade.js'
 import { UserError } from '../src/util/index.js'
+import { LOCKFILE_VERSION, writeLockfile } from '../src/workspace/lockfile.js'
 import { noticed } from './helpers/notice.js'
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-upgrade-'))
@@ -1530,6 +1532,68 @@ describe('upgradeManaged: a catalogued vx moves in its catalog', () => {
     expect(
       setCatalogs({ manager: 'pnpm', scope: 'project', cwd: path.join(root, 'none') }, '9.9.9'),
     ).toBeUndefined()
+  })
+})
+
+describe('upgradeManaged: a member pinning vx moves with the root', () => {
+  it("sets every other project's unsatisfied pin, keeping its range; leaves the rest", async () => {
+    const root = mkdtempSync(path.join(dir, 'pins-'))
+    const files: Record<string, string> = {
+      '.vx/workspace.ts': 'export default {}\n',
+      '.vx/dependencies.lock': '{"version":7,"files":[],"edges":true}\n',
+      'package.json': JSON.stringify({ devDependencies: { '@vzn/vx': '0.0.1' } }),
+      'apps/web/package.json': `${JSON.stringify(
+        {
+          name: 'web',
+          devDependencies: { '@vzn/vx': '0.0.1', '@vzn/vx-otel': '^0.0.1', react: '19.0.0' },
+        },
+        null,
+        4,
+      )}\n`,
+      'apps/api/package.json': JSON.stringify({
+        name: 'api',
+        dependencies: { '@vzn/vx': 'catalog:', '@vzn/vx-otel': 'workspace:*' },
+      }),
+      'apps/docs/package.json': JSON.stringify({
+        name: 'docs',
+        devDependencies: { '@vzn/vx': '>=0.0.1' },
+      }),
+    }
+    for (const [rel, body] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(root, rel)), { recursive: true })
+      await writeFile(path.join(root, rel), body)
+    }
+    const config = { tasks: { build: { exec: { command: 'true' } } } }
+    await writeLockfile(root, {
+      version: LOCKFILE_VERSION,
+      projects: Object.fromEntries(
+        ['web', 'api', 'docs'].map((n) => [`apps/${n}`, { name: n, file: 'vx.config.ts', config }]),
+      ),
+    })
+    const install = {
+      manager: 'pnpm' as const,
+      scope: 'project' as const,
+      cwd: root,
+      field: 'devDependencies' as const,
+      plugins: ['@vzn/vx-otel'],
+    }
+    // The root's `add` moved only the root: web kept 0.0.1, two releases in one workspace.
+    expect(await setMemberPins(install, '9.9.9')).toEqual([
+      path.join('apps', 'web', 'package.json'),
+    ])
+    expect(readFileSync(path.join(root, 'apps/web/package.json'), 'utf8')).toBe(
+      `${JSON.stringify(
+        {
+          name: 'web',
+          devDependencies: { '@vzn/vx': '9.9.9', '@vzn/vx-otel': '^9.9.9', react: '19.0.0' },
+        },
+        null,
+        4,
+      )}\n`,
+    )
+    // A catalog, a protocol and a range 9.9.9 satisfies are left; so is the root, the add's own.
+    for (const rel of ['apps/api/package.json', 'apps/docs/package.json', 'package.json'])
+      expect(readFileSync(path.join(root, rel), 'utf8')).toBe(files[rel]!)
   })
 })
 
