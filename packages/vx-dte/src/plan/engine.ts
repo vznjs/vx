@@ -298,6 +298,8 @@ export class Engine {
   private readonly startedAt: Float64Array
   /** Handed over to run at least once (gated). */
   private readonly handed: Uint8Array
+  /** Done as a likely hit (`assume`), not yet known to be one. */
+  private readonly guessed: Uint8Array
   private readonly doneAt: Float64Array
   private readonly ranMs: Float64Array
   /** What each task's end waits past its command (`EngineGraph.after`). */
@@ -442,6 +444,7 @@ export class Engine {
     this.progress = new Float64Array(n)
     this.startedAt = new Float64Array(n)
     this.handed = new Uint8Array(n)
+    this.guessed = new Uint8Array(n)
     this.doneAt = new Float64Array(n)
     this.ranMs = new Float64Array(n)
     this.timed = new Uint8Array(n)
@@ -517,6 +520,7 @@ export class Engine {
 
   /** Task `i` will not run (a cache hit): done at `t`, having taken nothing. */
   drop(i: number, t: number): void {
+    this.guessed[i] = 0
     if (this.state[i] === DONE) return
     this.advance(t)
     this.unplace(i)
@@ -527,6 +531,12 @@ export class Engine {
   assume(i: number): void {
     if (this.state[i] === DONE) return
     this.done(i, 0)
+    this.guessed[i] = 1
+  }
+
+  /** A probe's hit the run has not handed over: it is handed over, restored, after its upstreams. */
+  private unhanded(i: number): boolean {
+    return this.state[i] === DONE && this.timed[i] === 0 && this.handed[i] === 0
   }
 
   /** Task `i` is handed over to run (gated): it may start. */
@@ -567,6 +577,7 @@ export class Engine {
 
   private done(i: number, t: number): void {
     this.state[i] = DONE
+    this.guessed[i] = 0
     this.doneAt[i] = t
     this.ranMs[i] = 0
     for (let x = this.kOff[i]!; x < this.kOff[i + 1]!; x++) {
@@ -690,6 +701,11 @@ export class Engine {
   /** Worker `w` left or was lost. */
   gone(w: number): boolean {
     return this.workers[w]!.leftAt !== undefined
+  }
+
+  /** Task `i` ended, or will not run here (a hit, or dropped); a likely hit not yet known is not. */
+  ended(i: number): boolean {
+    return this.state[i] === DONE && this.guessed[i] === 0
   }
 
   isDone(): boolean {
@@ -833,7 +849,11 @@ export class Engine {
     for (const w of this.workers) {
       if (w.joinedAt !== undefined || w.leftAt !== undefined) continue
       const z = w.size
-      due[w.ix] = Math.max(w.askedAt + this.warm(z), last[z]! + this.spread(z))
+      const d = Math.max(w.askedAt + this.warm(z), last[z]! + this.spread(z))
+      // past it, as late again as it is: due the next tick, each tick was planned again until it joined
+      // (main's Macs join a minute past a 20 s warm-up). Those of its size asked after it join after it, as
+      // a CI queue lets them in.
+      due[w.ix] = d > this.t ? d : this.t + Math.max(1, this.t - d)
       last[z] = due[w.ix]!
     }
     return due
@@ -886,8 +906,8 @@ export class Engine {
       const surv = Phi((mu - Math.log(a)) / sg)
       if (surv > 0) return Math.max(0, (e * Phi((mu + s2 - Math.log(a)) / sg)) / surv - a)
     }
-    // past its mean with no spread known: as long again (the most uncertain guess)
-    return e - a > 0 ? e - a : e
+    // past its mean with no spread known: as long again as it ran (the most uncertain guess)
+    return e - a > 0 ? e - a : Math.max(e, a)
   }
   private live(): Worker[] {
     return this.workers.filter((w) => w.leftAt === undefined)
@@ -928,7 +948,6 @@ export class Engine {
       }
     for (let x = n - 1; x >= 0; x--) {
       const i = order[x]!
-      if (state[i] === DONE) continue
       let m = 0
       let v = 0
       for (let q = kOff[i]!; q < kOff[i + 1]!; q++) {
@@ -939,8 +958,10 @@ export class Engine {
           v = tv[k]!
         }
       }
-      tail[i] = E[i]! + this.aft[i]! + m
-      tv[i] = S2[i]! + v
+      // a probe's hit not yet handed over: the chain after it still waits on its upstreams
+      const h = this.unhanded(i)
+      tail[i] = h ? m : E[i]! + this.aft[i]! + m
+      tv[i] = h ? v : S2[i]! + v
     }
     const { avail, firstRun, sizePlat } = this
     const due = this.dues()
@@ -1321,8 +1342,36 @@ export class Engine {
     }
     const fin = new Float64Array(n)
     // when its dependants may start: its cores' end and what its end waits past them
-    const out = (i: number): number =>
+    const own = (i: number): number =>
       fin[i]! + (state[i] === DONE && this.timed[i] === 0 ? 0 : this.aft[i]!)
+    // a hit not yet handed over is handed over after its upstreams: what waits on it waits on theirs. Once a
+    // plan: upstreams are placed before what waits on them, as for a task's own deps.
+    const thru = new Float64Array(n).fill(-1)
+    const walk: number[] = []
+    const out = (i: number): number => {
+      if (!this.unhanded(i)) return own(i)
+      walk.push(i)
+      while (walk.length > 0) {
+        const v = walk[walk.length - 1]!
+        const before = walk.length
+        if (thru[v]! < 0)
+          for (let q = dOff[v]!; q < dOff[v + 1]!; q++) {
+            const d = dArr[q]!
+            if (this.unhanded(d) && thru[d]! < 0) walk.push(d)
+          }
+        if (walk.length > before) continue
+        walk.pop()
+        if (thru[v]! >= 0) continue
+        let m = own(v)
+        for (let q = dOff[v]!; q < dOff[v + 1]!; q++) {
+          const d = dArr[q]!
+          const o = this.unhanded(d) ? thru[d]! : own(d)
+          if (o > m) m = o
+        }
+        thru[v] = m
+      }
+      return thru[i]!
+    }
     const st = new Float64Array(n).fill(-1)
     const on: (Slot | undefined)[] = Array.from({ length: n })
     let end = t
@@ -1426,8 +1475,9 @@ export class Engine {
       let rd = -1
       for (let x = dOff[i]!; x < dOff[i + 1]!; x++) {
         const d = dArr[x]!
-        if (out(d) > r) {
-          r = out(d)
+        const o = out(d)
+        if (o > r) {
+          r = o
           rd = d
         }
       }
@@ -1455,9 +1505,18 @@ export class Engine {
         s.w !== undefined
           ? fits.on === undefined || fits.on(i, s.w.ix, false)
           : fits.size === undefined || fits.size(i, s.size)
+      // a joined worker that cannot take it now (its memory taken): from when one of its tasks ends
+      const refusedNow = (s: Slot, K: number): boolean =>
+        K <= t + 1e-6 &&
+        s.w?.joinedAt !== undefined &&
+        fits.on !== undefined &&
+        !fits.on(i, s.w.ix, true)
       const consider = (s: Slot): void => {
         if (!allowed(s)) return
-        const [K, d] = soonest(s, r, c, e)
+        let [K, d] = soonest(s, r, c, e)
+        // which of its tasks holds the memory is not known: once they all end
+        if (refusedNow(s, K) && s.T[s.T.length - 1]! > t + 1e-6)
+          [K, d] = soonest(s, Math.max(r, s.T[s.T.length - 1]!), c, e)
         if (K === Infinity) return
         const S = K
         // its expected start there: past the uncertain ends it waits for
@@ -1509,7 +1568,7 @@ export class Engine {
         } else
           for (; k < T.length && (T[k]! < end || T[k]! <= r); k++)
             if (!fits1(s, L[k]!, c)) return false
-        if (!allowed(s)) return false
+        if (!allowed(s) || refusedNow(s, r)) return false
         if (ext0 && addedHold(s, r, end, c) > 1e-6) return false
         if (risk(s, end, c, sdi) > 1e-6) return false
         if (expStart(s, r, c, r, rsd, rd) > r + 1e-6) return false
@@ -1860,13 +1919,18 @@ export class Engine {
     }
     let end = t
     let open = 0
-    for (let i = 0; i < n; i++) {
-      if (state[i] === DONE) {
-        fin[i] = this.doneAt[i]!
-        continue
+    // a hit whose upstream is open: handed over after it, so what waits on the hit waits on that upstream
+    const wait = new Uint8Array(n)
+    for (let x = 0; x < n; x++) {
+      const i = order[x]!
+      if (state[i] === DONE) fin[i] = this.doneAt[i]!
+      if (state[i] === DONE && !this.unhanded(i)) continue
+      for (let q = dOff[i]!; q < dOff[i + 1]!; q++) {
+        const d = dArr[q]!
+        if (state[d] !== DONE || wait[d] === 1) deps[i]!++
       }
-      open++
-      for (let x = dOff[i]!; x < dOff[i + 1]!; x++) if (state[dArr[x]!] !== DONE) deps[i]!++
+      if (state[i] !== DONE) open++
+      else if (deps[i]! > 0) wait[i] = 1
     }
     for (let i = 0; i < n; i++) {
       if (state[i] === DONE) continue
@@ -1893,8 +1957,11 @@ export class Engine {
     }
     const asks: [number, number][] = []
     const askFor: number[] = []
-    const okOn = (i: number, s: Slot): boolean =>
-      s.w === undefined || fits.on === undefined || fits.on(i, s.w.ix, false)
+    // `x`: when it would start; a joined worker that cannot take it now (its memory taken) waits for an end
+    const okOn = (i: number, s: Slot, x = Infinity): boolean =>
+      s.w === undefined ||
+      fits.on === undefined ||
+      fits.on(i, s.w.ix, x <= t + 1e-6 && s.w.joinedAt !== undefined)
     // the soonest a slot has room for i from x on, walking the run's ends in time order: [slot, time, load then]
     const aux: number[] = []
     const touched: Slot[] = []
@@ -1910,7 +1977,7 @@ export class Engine {
         const o = openL[p]!
         for (let k = 0; k < o.length; k++) {
           const s = o[k]!
-          if (okOn(i, s) && fitsOn(s, s.load, c) && (b === undefined || s.load > bL)) {
+          if (okOn(i, s, from) && fitsOn(s, s.load, c) && (b === undefined || s.load > bL)) {
             b = s
             bS = from
             bL = s.load
@@ -1920,7 +1987,11 @@ export class Engine {
       const pd = pend[p]!
       for (let k = 0; k < pd.length; k++) {
         const s = pd[k]!
-        if (Math.max(s.joinAt, from) < bS && okOn(i, s) && fitsOn(s, s.load, c)) {
+        if (
+          Math.max(s.joinAt, from) < bS &&
+          okOn(i, s, Math.max(s.joinAt, from)) &&
+          fitsOn(s, s.load, c)
+        ) {
           b = s
           bS = Math.max(s.joinAt, from)
           bL = s.load
@@ -1966,7 +2037,7 @@ export class Engine {
         if (s.fr === 0) touched.push(s)
         s.fr += cEst[j]!
         const L = s.load - s.fr
-        if (at >= s.joinAt && fitsOn(s, L, c) && okOn(i, s)) {
+        if (at >= s.joinAt && fitsOn(s, L, c) && okOn(i, s, Math.max(at, from))) {
           if (Math.max(at, from) < bS) {
             b = s
             bS = Math.max(at, from)
@@ -2014,7 +2085,7 @@ export class Engine {
       const o = openL[p]!
       for (let k = 0; k < o.length; k++) {
         const s = o[k]!
-        if (!fitsOn(s, s.load, c) || !okOn(i, s)) continue
+        if (!fitsOn(s, s.load, c) || !okOn(i, s, x)) continue
         // one history never measured: the slot it is expected to end least late on
         if (this.kms[i] == null) {
           const L = lateOf(i, x + E[i]! * stretch(i, s, c))
@@ -2198,6 +2269,7 @@ export class Engine {
       const i = dlH.pop()
       if (st[i]! < 0 && due(i, t)) dirty[plat[i]!] = 1
     }
+    const up: number[] = []
     for (;;) {
       const te = endsH.length > 0 ? fin[endsH[0]!]! : Infinity
       const tj = joinsH.length > 0 ? joinsH[0]![0] : Infinity
@@ -2225,10 +2297,17 @@ export class Engine {
           if (x >= s.joinAt && !isFull(s)) openAdd(s)
           dirty[s.plat] = 1
         }
-        for (let q = kOff[i]!; q < kOff[i + 1]!; q++) {
-          const k = kArr[q]!
-          deps[k] = deps[k]! - 1
-          if (deps[k] === 0 && state[k] !== DONE) {
+        up.push(i)
+        while (up.length > 0) {
+          const u = up.pop()!
+          for (let q = kOff[u]!; q < kOff[u + 1]!; q++) {
+            const k = kArr[q]!
+            deps[k] = deps[k]! - 1
+            if (deps[k] !== 0) continue
+            if (state[k] === DONE) {
+              if (wait[k] === 1) up.push(k)
+              continue
+            }
             rdy[k] = x
             enqueue(k, x)
             dirty[plat[k]!] = 1
