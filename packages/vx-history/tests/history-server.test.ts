@@ -64,6 +64,25 @@ describe('HistoryServer', () => {
     )
   })
 
+  // A plugin's measure is any non-empty definition and any finite duration:
+  // one with a space, or past 2^53 ms, was a 400 for the whole upload and
+  // the whole query, and the run's every timing was lost (2026-11-30).
+  it('leaves out what the server cannot hold, and sends the rest', async () => {
+    const token = await iss.sign('main', new URL(url).origin)
+    const client = new HistoryServer(url, NAMED, { VX_HISTORY_TOKEN: token })
+    await client.upload(
+      new Map([
+        ['b1', { durationMs: 100 }],
+        ['my plugin#warm', { durationMs: 5 }],
+        ['b2', { durationMs: 1e300 }],
+      ]),
+      undefined,
+      [{ hash: 'b1', key: 'k 1', outcome: 'fail' }],
+    )
+    const got = await client.query(['refs/heads/main'], ['b1', 'my plugin#warm', 'b2'])
+    expect(got.timings).toEqual(new Map([['b1', { durationMs: 100, slowMs: 100 }]]))
+  })
+
   it('sends a request refused for its size again in parts of the limit its refusal names', async () => {
     const sent: { path: string; count: number; outcomes: number }[] = []
     // A server whose limits are 2: what a smaller server than this one says.
