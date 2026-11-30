@@ -1190,11 +1190,13 @@ async function printLog(
     // never ran was told how to spell a task id. A typo of one that
     // ran is named, as `vx why` names it: by its matcher, which offers
     // `@w/envy#test` for `envy#test` too.
-    const recorded = parsed.log.includes('#') ? new LocalHistoryProvider(db).recentTaskIds() : []
-    const near = nearMatches(parsed.log, recorded)
+    const hashed = parsed.log.includes('#')
+    const recorded = new LocalHistoryProvider(db).recentTaskIds()
+    const near = hashed ? nearMatches(parsed.log, recorded) : []
     const ran = near.length === 0 ? undefined : near.join(', ')
     // No near name: what of that project has run, so the next try is a pick.
-    const project = parsed.log.slice(0, parsed.log.lastIndexOf('#') + 1)
+    // A project's name alone lists its tasks too.
+    const project = hashed ? parsed.log.slice(0, parsed.log.lastIndexOf('#') + 1) : `${parsed.log}#`
     const theirs = recorded
       .filter((id) => project !== '' && id.startsWith(project))
       .map((id) => id.slice(project.length))
