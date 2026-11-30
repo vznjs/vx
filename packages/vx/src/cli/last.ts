@@ -1078,11 +1078,6 @@ export function formatRunList(
   )
 }
 
-/**
- * A bare task name as `--log` reads it: the one project that ran it, the
- * cwd's among several (as `vx why` picks), else refused naming them. It
- * read as an id and said "no recorded run of build" for a task that ran.
- */
 /** Whether project `name` declares `task`; false when the projects cannot load (the lookup goes on). */
 async function declaresHere(at: VerbWorkspace, name: string, task: string): Promise<boolean> {
   try {
@@ -1095,6 +1090,12 @@ async function declaresHere(at: VerbWorkspace, name: string, task: string): Prom
   }
 }
 
+/**
+ * A bare task name as `--log` reads it: the one project that ran it, the
+ * cwd's among several (as `vx why` picks), else refused naming them; one
+ * the cwd's project declares and never ran is refused as its own. It
+ * read as an id and said "no recorded run of build" for a task that ran.
+ */
 async function bareTaskId(db: Database, task: string, at: VerbWorkspace): Promise<string> {
   if (task.includes('#')) return task
   // A project whose rows are all skipped never ran it: `b#build`, blocked
