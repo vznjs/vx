@@ -170,6 +170,12 @@ it('a task no run recorded, or one outside the run named, is refused', () => {
   expect(vx('last', 'deadbeef-0000', '--log', 'a#build').err).toContain(
     'no recorded run of a#build in run deadbeef-0000',
   )
+  // A project's name alone lists what of it ran: it said only how an id is spelled.
+  expect(vx('last', '--log', 'a').err).toBe(
+    noticed(
+      "vx last: no recorded run of a (a task id is project#task); a's recorded tasks: bad, build, mute, plain, quiet\n",
+    ),
+  )
   // A typo of a task that ran is named, as `vx why` names it.
   expect(vx('last', '--log', 'a#biuld').err).toBe(
     noticed('vx last: no recorded run of a#biuld — did you mean a#build?\n'),
