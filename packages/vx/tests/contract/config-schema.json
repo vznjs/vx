@@ -329,9 +329,7 @@
         "$CONFIG: `run.timeout` must be a duration like '500ms', '30s' or '5m', at most 24 days (got false)": [
           "false"
         ],
-        "$CONFIG: `run.timeout` must be a duration like '500ms', '30s' or '5m', at most 24 days (got 0)": [
-          "0"
-        ],
+        "$CONFIG: `run.timeout` must be more than 0 — omit it for no limit (got 0)": ["0"],
         "$CONFIG: `run.timeout` takes a duration with its unit, like '1s' or '1ms' (got 1)": ["1"],
         "$CONFIG: `run.timeout` must be a duration like '500ms', '30s' or '5m', at most 24 days (got 1.5)": [
           "1.5"
@@ -489,9 +487,7 @@
         "$CONFIG: `run.killGrace` must be a duration like '500ms', '30s' or '5m', at most 24 days (got false)": [
           "false"
         ],
-        "$CONFIG: `run.killGrace` must be a duration like '500ms', '30s' or '5m', at most 24 days (got 0)": [
-          "0"
-        ],
+        "$CONFIG: `run.killGrace` must be more than 0 (got 0)": ["0"],
         "$CONFIG: `run.killGrace` takes a duration with its unit, like '1s' or '1ms' (got 1)": [
           "1"
         ],
@@ -2421,9 +2417,7 @@
         "$CONFIG: `watch.debounce` must be a duration like '500ms', '30s' or '5m', at most 24 days (got false)": [
           "false"
         ],
-        "$CONFIG: `watch.debounce` must be a duration like '500ms', '30s' or '5m', at most 24 days (got 0)": [
-          "0"
-        ],
+        "$CONFIG: `watch.debounce` must be more than 0 (got 0)": ["0"],
         "$CONFIG: `watch.debounce` takes a duration with its unit, like '1s' or '1ms' (got 1)": [
           "1"
         ],
@@ -2517,9 +2511,7 @@
         "$CONFIG: `watch.pollInterval` must be a duration like '500ms', '30s' or '5m', at most 24 days (got false)": [
           "false"
         ],
-        "$CONFIG: `watch.pollInterval` must be a duration like '500ms', '30s' or '5m', at most 24 days (got 0)": [
-          "0"
-        ],
+        "$CONFIG: `watch.pollInterval` must be more than 0 (got 0)": ["0"],
         "$CONFIG: `watch.pollInterval` takes a duration with its unit, like '1s' or '1ms' (got 1)": [
           "1"
         ],
@@ -2648,7 +2640,7 @@
         "$CONFIG: `history.retention` must be a duration like '45s', '12h' or '30d' (got false)": [
           "false"
         ],
-        "$CONFIG: `history.retention` must be a duration like '45s', '12h' or '30d' (got 0)": ["0"],
+        "$CONFIG: `history.retention` must be more than 0 (got 0)": ["0"],
         "$CONFIG: `history.retention` takes a duration with its unit, like '1s' or '1ms' (got 1)": [
           "1"
         ],
@@ -3504,9 +3496,7 @@
         "$CONFIG: `pipelines.pr.timeout` must be a duration like '500ms', '30s' or '5m', at most 24 days (got false)": [
           "false"
         ],
-        "$CONFIG: `pipelines.pr.timeout` must be a duration like '500ms', '30s' or '5m', at most 24 days (got 0)": [
-          "0"
-        ],
+        "$CONFIG: `pipelines.pr.timeout` must be more than 0 — omit it for no limit (got 0)": ["0"],
         "$CONFIG: `pipelines.pr.timeout` takes a duration with its unit, like '1s' or '1ms' (got 1)": [
           "1"
         ],
@@ -4860,9 +4850,7 @@
         "$CONFIG: tasks.t.exec.timeout must be a duration like '500ms', '30s' or '5m', at most 24 days (got false)": [
           "false"
         ],
-        "$CONFIG: tasks.t.exec.timeout must be a duration like '500ms', '30s' or '5m', at most 24 days (got 0)": [
-          "0"
-        ],
+        "$CONFIG: tasks.t.exec.timeout must be more than 0 — omit it for no limit (got 0)": ["0"],
         "$CONFIG: tasks.t.exec.timeout takes a duration with its unit, like '1s' or '1ms' (got 1)": [
           "1"
         ],
