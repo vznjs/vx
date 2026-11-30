@@ -522,6 +522,7 @@ describe('VxCacheLayer', () => {
           timeoutMs: 5_000,
           uploadTimeoutMs: 5_000,
           retries: 0,
+          headers: {},
           issuer: GITHUB,
           repository: REPO,
         },
