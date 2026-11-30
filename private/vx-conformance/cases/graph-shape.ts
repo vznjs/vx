@@ -372,6 +372,7 @@ export default [
     title: 'A task that depends on itself fails the run',
     why: 'A task cannot run after itself, so a self dependency is a mistake in the config. Running the task anyway hides that mistake and ignores an order the user wrote, perhaps meaning another task. Failing the run makes the bad edge visible while it is cheap to fix.',
     from: GRAPH,
+    needs: ['self-dependency-refused'],
     workspace: { projects: { a: proj({ build: plain(['build']) }) } },
     steps: [{ run: 'build', expect: { exit: 'fail', notRan: ['a#build'] } }],
   }),

@@ -68,6 +68,7 @@ export default [
     title: '`^build` reaching one build through two projects without a build runs it once',
     why: '`^build` passes through dependencies that have no build to reach the builds beyond them. When two such paths lead to the same project, its build is still one task and runs once. Running it twice wastes time and can race two writers on the same output directory.',
     from: GRAPH,
+    needs: ['caret-through-taskless'],
     workspace: {
       projects: {
         shared: proj({ build: plain() }),
@@ -179,6 +180,7 @@ export default [
       '`^test` and `^lint` through a project with no tasks reach each project beyond that declares them',
     why: 'A project that declares no tasks still sits in the package graph. `^test` and `^lint` must each pass through it to the projects beyond that declare them, and the order they are listed in must not matter. Stopping at the empty project, or letting one name’s walk decide the other’s, runs the task before its real dependencies.',
     from: GRAPH,
+    needs: ['caret-through-taskless'],
     workspace: {
       projects: {
         lib2: proj({ test: plain(), lint: plain() }),
@@ -306,6 +308,7 @@ export default [
       'A package ring whose other projects declare no build is no task cycle: `^build` runs the build',
     why: 'A cycle in the package graph is not a cycle in the task graph unless tasks close it. Here walking past the projects without a build leads back to the project that asked, and a task is never its own dependency. Refusing would break a valid repo over a package loop that holds no task cycle.',
     from: GRAPH,
+    needs: ['caret-through-taskless'],
     workspace: {
       projects: {
         lib1: proj({ build: plain(['^build']) }, ['lib2']),
@@ -323,6 +326,7 @@ export default [
     title: 'A package cycle between a project with a build and one without orders and runs',
     why: 'app1’s build reaches app3’s build through app2, which has none. app3’s own walk back through app2 meets only itself, so there is no task cycle. The builds have a valid order and run; refusing them would fail a repo over a package loop its tasks never close.',
     from: GRAPH,
+    needs: ['caret-through-taskless'],
     workspace: {
       projects: {
         app3: proj({ build: plain(['^build']) }, ['app2']),
@@ -536,6 +540,7 @@ export default [
     title: 'A task named like a route, `t--src/app/[id]/page`, is one name in dependsOn',
     why: 'An exact name in dependsOn is matched as written, whatever characters it holds. Generated task names often follow file routes and contain `[`, `]` or `/`. Reading such a name as a pattern links the wrong task or none, and the dependant runs without what it needs.',
     from: GRAPH,
+    needs: ['any-char-task-name'],
     workspace: app({
       all: plain(['t--src/app/[id]/page']),
       't--src/app/[id]/page': plain(),

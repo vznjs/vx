@@ -239,7 +239,7 @@ export default [
     title: 'A task that fails while holding a shared lock lets the task waiting for it run',
     why: 'Two tasks that share a lock but not an edge are independent: one failing says nothing about the other. Whichever holds the lock first fails, and the lock must pass to the other, which then runs and fails on its own. A lock kept by a failed task leaves the run hanging, or drops a task the user asked for.',
     from: ['failure-mode'],
-    needs: ['mutex'],
+    needs: ['mutex', 'run-past-failure'],
     workspace: {
       projects: {
         b: { tasks: { build: uncached('echo ran > ran.txt; sleep 0.5; exit 1', { mutex: 'db' }) } },

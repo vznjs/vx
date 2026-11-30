@@ -338,6 +338,14 @@ export type Feature =
   | 'env-any-name'
   /** A task whose name holds a `:` (`test:unit`). */
   | 'colon-task-name'
+  /** A task whose name holds `[`, `]` or a space (`build all`). */
+  | 'any-char-task-name'
+  /** `^task` passing through a dependency without the task to the dependencies beyond it. */
+  | 'caret-through-taskless'
+  /** A task's dependency on itself refused. */
+  | 'self-dependency-refused'
+  /** A plain run that goes on to the tasks a failure does not block. */
+  | 'run-past-failure'
   /** A dependency ordered first whose inputs do not key the task. */
   | 'dependency-inputs-off'
   /** A task kept from reading, writing and reaching what it does not declare. */
