@@ -306,6 +306,17 @@ describe('vx show (e2e)', () => {
   )
 
   it(
+    'a task name holding another only as letters is no near match',
+    async () => {
+      const r = await vx(root, ['show', 'app#pricing'])
+      expect(r.code).toBe(1)
+      expect(r.err).not.toContain('did you mean')
+      expect(r.err).toContain('its tasks: ')
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a name Object.prototype carries is an unknown task, not a group (item 897)',
     async () => {
       const bare = await vx(root, ['show', 'constructor'])
