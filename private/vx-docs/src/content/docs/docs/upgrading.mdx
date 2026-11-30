@@ -14,57 +14,67 @@ vx upgrade
 
 <Levels />
 
-<Walkthrough title="@demo moves from 0.0.658 to 0.0.659">
+<Walkthrough title="@demo moves from 0.0.663 to 0.0.664">
 <Frame title="1. vx upgrade installs the release and locks again">
 
 ```ansi title="vx upgrade"
 [2m$[0m vx upgrade
 
-[38;2;6;182;212m›[0m [1mvx upgrade[0m  [38;2;203;213;225m0.0.658 → 0.0.659[0m
+[38;2;6;182;212m›[0m [1mvx upgrade[0m  [38;2;203;213;225mproject 0.0.663 → 0.0.664[0m
 
-  [1mbun add @vzn/vx@0.0.659 @vzn/vx-lockfile@0.0.659 --dev[0m[2m in /work/demo[0m
+  [1mbun add @vzn/vx@0.0.664 @vzn/vx-lockfile@0.0.664 --dev[0m[2m in /work/demo[0m
 [0m[1mbun add [0m[2mv1.4.4 (38afee6c8)[0m
-[0m[32minstalled[0m [1m@vzn/vx[0m[2m@0.0.659[0m with binaries:
+Saved lockfile
+
+[0m[32minstalled[0m [1m@vzn/vx[0m[2m@0.0.664[0m with binaries:
 [0m [2m- [0m[1mvx[0m
-[0m[32minstalled[0m [1m@vzn/vx-lockfile[0m[2m@0.0.659[0m
+[0m[32minstalled[0m [1m@vzn/vx-lockfile[0m[2m@0.0.664[0m
 
 [0m[2m[[1m5.00ms[0m[2m][0m[2m done[0m
-[38;2;34;197;94m✓[0m [1mvx lock[0m  [38;2;203;213;225m2 project configs → .vx/projects.lock, .vx/dependencies.lock[0m
+[38;2;6;182;212m›[0m [1mvx upgrade[0m  [38;2;203;213;225mglobal 0.0.663 → 0.0.664[0m
+
+  [1mbun add @vzn/vx@0.0.664[0m[2m in /home/you/.bun/bin/../install/global[0m
+[0m[1mbun add [0m[2mv1.4.4 (38afee6c8)[0m
+Saved lockfile
+
+[0m[32minstalled[0m [1m@vzn/vx[0m[2m@0.0.664[0m with binaries:
+[0m [2m- [0m[1mvx[0m
+
+[32m2[0m packages[0m installed [0m[2m[[1m8.00ms[0m[2m][0m[0m
+[38;2;34;197;94m✓[0m [1mvx lock[0m  [38;2;203;213;225m4 project configs → .vx/projects.lock, .vx/dependencies.lock[0m
 ```
 
-Read the first line: **0.0.658 → 0.0.659**. The last line is `vx lock`, run for you.
+The project moves first, then the global vx. The last line is `vx lock`, run for you.
 
 </Frame>
 <Frame title="2. Commit what changed">
 
 ```ansi title="git status --short"
+ [31mM[m .vx/dependencies.lock
  [31mM[m bun.lock
  [31mM[m package.json
-[31m??[m .vx/.gitignore
-[31m??[m .vx/dependencies.lock
-[31m??[m .vx/projects.lock
 ```
 
-`package.json` and `bun.lock` pin the new vx. `.vx/` holds the new lock and `.vx/.gitignore`, which the release adds: commit it too.
+`package.json` and `bun.lock` pin the new vx, and `vx lock` updated `.vx/dependencies.lock`. Commit all three.
 
 </Frame>
 <Frame title="3. The first build runs again, once">
 
 ```ansi title="vx run build, before and after"
-[2m$[0m vx run build    # on 0.0.658
-[2m┌─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m>[0m [38;2;34;197;94mup-to-date[0m [2m• 409a4c89[0m
-[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(1ms)[0m [2mup-to-date[0m
+[2m$[0m vx run build --output-logs hash-only    # on 0.0.663
+[38;2;34;197;94mup-to-date[0m [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m3c79c97aac04d37f[0m
+[38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m801fcbed06cd4f6d[0m
 
-[2m$[0m vx run build    # on 0.0.659: new key
-[2m┌─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m>[0m [2msuccess[0m
-[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(260ms)[0m [2msuccess[0m
+[2m$[0m vx run build --output-logs hash-only    # on 0.0.664: new keys
+[38;2;34;197;94msuccess[0m [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m [2mc820b074c4bc6f93[0m
+[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m49df925736feb647[0m
 
-[2m$[0m vx run build    # on 0.0.659 again
-[2m┌─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m>[0m [38;2;34;197;94mup-to-date[0m [2m• 3e19da81[0m
-[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(3ms)[0m [2mup-to-date[0m
+[2m$[0m vx run build --output-logs hash-only    # on 0.0.664 again
+[38;2;34;197;94mup-to-date[0m [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m [2mc820b074c4bc6f93[0m
+[38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m49df925736feb647[0m
 ```
 
-Old key **409a4c89** on 0.0.658. One real build on 0.0.659, then a hit under the new key **3e19da81**.
+Old key **801fcbed** on 0.0.663. One real build on 0.0.664, then a hit under the new key **49df9257**.
 
 </Frame>
 </Walkthrough>
@@ -86,7 +96,7 @@ Old key **409a4c89** on 0.0.658. One real build on 0.0.659, then a hit under the
 
 </Steps>
 
-<Quiz q="A teammate on 0.0.658 pulls your commit but does not install. What happens on their next vx run?">
+<Quiz q="A teammate on 0.0.663 pulls your commit but does not install. What happens on their next vx run?">
   If the release changed the lock's format, their vx refuses it: `.vx/projects.lock was written by a
   newer vx … upgrade vx`. One `bun install` gives them the pinned vx, and the run works.
 </Quiz>
@@ -99,18 +109,18 @@ Old key **409a4c89** on 0.0.658. One real build on 0.0.659, then a hit under the
   A short code vx computes from everything a task reads. The vx version is part of it.
 </Concept>
 
-<Compare leftTitle="vx 0.0.658" rightTitle="vx 0.0.659">
+<Compare leftTitle="vx 0.0.663" rightTitle="vx 0.0.664">
 <div slot="left">
 
 ```ansi
-[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(1ms)[0m [2mup-to-date[0m
+[38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m801fcbed06cd4f6d[0m
 ```
 
 </div>
 <div slot="right">
 
 ```ansi
-[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(260ms)[0m [2msuccess[0m
+[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m49df925736feb647[0m
 ```
 
 </div>
@@ -132,7 +142,7 @@ A new vx means new keys, so nothing old is reused. Each task runs once and is st
 `vx upgrade` takes a version. A lower one goes back:
 
 ```sh
-vx upgrade 0.0.659    # or v0.0.659
+vx upgrade 0.0.664    # or v0.0.664
 ```
 
 ### A global vx beside the project's
