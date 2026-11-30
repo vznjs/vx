@@ -92,6 +92,21 @@ describe('task selection', () => {
   )
 
   it(
+    "a project's name where a task goes names its tasks, not a near task",
+    async () => {
+      await addProject('lib', ['build', 'test'])
+      await addProject('t', ['big'])
+      const r = await run({ cwd: root, tasks: ['lib'], log: silent() })
+      expect(r.ok).toBe(false)
+      // It listed every task and said to run `vx lock`.
+      expect(r.refused).toBe(
+        'no projects declare task(s): lib. lib is a project: name one of its tasks, as lib#build, lib#test.',
+      )
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a qualified near-miss is hinted as a runnable spec, on either half — once',
     async () => {
       await addProject('app', ['build'])

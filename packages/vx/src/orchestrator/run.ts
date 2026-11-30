@@ -2493,6 +2493,7 @@ async function unresolvedHint(
     init === '' &&
     !near.startsWith(' Did you mean') &&
     !near.includes(NO_TASK) &&
+    !near.includes(' is a project: ') &&
     ownDefaultBuild(prepared.declaredElsewhere, selected, prepared.projects) === ''
       ? LOCK_HINT
       : ''
@@ -2550,6 +2551,19 @@ function didYouMean(
       continue
     }
     if (at < 0) {
+      // A project's name where a task goes (`vx run lib`): it listed every
+      // task and said to run `vx lock`.
+      const named = projectNamed(spec, projects)
+      const own = named === undefined ? [] : tasksOf(projects.get(named))
+      if (own.length > 0) {
+        lists.add(
+          `${named} is a project: name one of its tasks, as ${own
+            .slice(0, 3)
+            .map((t) => `${named}#${t}`)
+            .join(', ')}.`,
+        )
+        continue
+      }
       const t = nearest(spec, allTasks)
       if (t !== undefined) {
         hints.add(t)
