@@ -2587,7 +2587,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 
 **Folders removed and made again**
 
-- A project folder, or one a config imports from, removed and made again (a checkout that restores `packages/`) is still heard.
+- A project folder, one a config imports from, a recorded `file:` or patch folder, or `.vx/` itself, removed and made again (a checkout that restores `packages/`) is still heard.
 - It is heard from its nearest folder that exists and each one above it.
 - A watch whose folder was replaced is armed again: an OS watch holds the deleted one.
 - There, a project folder that is still the same one starts no cycle.
