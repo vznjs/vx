@@ -1344,5 +1344,8 @@ function unroutable(url: string): string | undefined {
 
 /** A relay URL as a refusal may print it: a `user:pass@` would reach the CI log. */
 function shown(url: string): string {
+  // A url no parser reads (a password with `/`, `?` or `#` unescaped) ends
+  // its userinfo at the last `@`: cut at the first, the rest was printed.
+  if (URL.parse(url) === null) return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/is, '$1***@')
   return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, '$1***@')
 }

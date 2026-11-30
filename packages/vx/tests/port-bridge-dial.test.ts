@@ -8,7 +8,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { PORT_DIAL_SCRIPT, PROXY_BRIDGE_WAIT } from '../src/sandbox/bridges.js'
+import { portDialScriptText, proxyBridgeWait } from '../src/sandbox/bridges.js'
 
 const HEAD =
   '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'
@@ -32,7 +32,10 @@ describe('the bridge dial', () => {
     await mkdir(path.join(dir, 'bin'))
     await writeFile(path.join(dir, 'bin', 'socat'), '#!/bin/sh\necho "$2"\n')
     await chmod(path.join(dir, 'bin', 'socat'), 0o755)
-    await writeFile(path.join(dir, 'dial.sh'), PORT_DIAL_SCRIPT)
+    await writeFile(
+      path.join(dir, 'dial.sh'),
+      portDialScriptText(path.join(dir, 'bin', 'socat'), 'grep'),
+    )
   })
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true })
@@ -83,17 +86,22 @@ describe('the bridge dial', () => {
 // proxy, nothing saying why (2026-11-10). Here it reads fixture tables,
 // with its bound cut to two tries.
 describe('the proxy bridge wait', () => {
-  async function wait(listening: boolean): Promise<{ code: number; err: string }> {
+  async function wait(
+    listening: boolean,
+    PATH = process.env['PATH'] ?? '',
+  ): Promise<{ code: number; err: string }> {
     const net = await mkdtemp(path.join(os.tmpdir(), 'vx-proxy-wait-'))
     try {
       const rows = listening ? row(0, V4.loop, 3128) + row(1, V4.loop, 1080) : ''
       await writeFile(path.join(net, 'tcp'), HEAD + rows)
-      const script = PROXY_BRIDGE_WAIT.replaceAll('/proc/net/', `${net}/`).replace(
-        '-ge 500',
-        '-ge 2',
-      )
+      const script = proxyBridgeWait()
+        .replaceAll('/proc/net/', `${net}/`)
+        .replace('-ge 500', '-ge 2')
       expect(script).not.toContain('/proc/net/')
-      const p = Bun.spawn(['sh', '-c', `${script} exit 0`], { stderr: 'pipe' })
+      const p = Bun.spawn([Bun.which('sh')!, '-c', `${script} exit 0`], {
+        env: { ...process.env, PATH },
+        stderr: 'pipe',
+      })
       const err = await new Response(p.stderr).text()
       return { code: await p.exited, err }
     } finally {
@@ -109,5 +117,12 @@ describe('the proxy bridge wait', () => {
         err: "[vx] the sandbox's network proxy bridges (ports 3128 and 1080) did not listen within 5 s; this task's network requests will be refused\n",
       },
     ])
+  })
+
+  // It runs under the task's PATH: `define: { PATH: '/opt/node22/bin' }`
+  // left grep and sleep unfound, a thousand "not found" lines and a false
+  // "did not listen".
+  it("finds its own tools when the task's PATH holds none", async () => {
+    expect(await wait(true, '/nonexistent')).toEqual({ code: 0, err: '' })
   })
 })

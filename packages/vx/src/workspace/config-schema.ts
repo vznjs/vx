@@ -2161,7 +2161,7 @@ function assertNotNegationOnly(globs: readonly string[], where: string): void {
     `${where}: every entry is a negation, which selects NOTHING (got ${JSON.stringify(globs)}) — ` +
       `negations only subtract from the files a positive glob already matched, so this task ` +
       `would fold zero file inputs and its cache key would stop tracking its source. ` +
-      `Add the positive glob you meant, e.g. ['**/*', ${JSON.stringify(globs[0])}].`,
+      `Add the positive glob you meant, e.g. ${withPositive('**/*', globs[0]!, 'src/**', '!src/**/*.test.ts')}.`,
   )
 }
 
@@ -2372,8 +2372,22 @@ function assertOutputsNotNegationOnly(globs: readonly string[], where: string): 
   throw new UserError(
     `${where}: every entry is a negation, which selects NOTHING (got ${JSON.stringify(globs)}) — ` +
       `a '!' entry only takes back what a positive glob selected. Add the outputs the task ` +
-      `produces, e.g. ['dist/**', ${JSON.stringify(globs[0])}], or declare [] for none.`,
+      `produces, e.g. ${withPositive('dist/**', globs[0]!, 'dist/**', '!dist/**/*.map')}, or declare [] for none.`,
   )
+}
+
+/**
+ * The fix a negation-only list is offered: `positive` beside the user's own
+ * negation, or a fixed pair where that negation takes `positive` back (`!**`
+ * after `**\/*`, `!dist` after `dist/**`), which the load refuses in turn.
+ */
+function withPositive(positive: string, negation: string, fallback: string, back: string): string {
+  try {
+    assertNoLiteralTakenBack([positive, negation], '')
+    return `['${positive}', ${JSON.stringify(negation)}]`
+  } catch {
+    return `['${fallback}', '${back}']`
+  }
 }
 
 const SANDBOX_FIELDS = new Set([

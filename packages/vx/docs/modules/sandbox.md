@@ -330,6 +330,9 @@ export function socketPathRefusal(tmpdir?: string, taskTmp?: string): string | u
 export function bridgedPorts(c: Pick<ResolvedSandboxConfig, 'localBinding'>): number[]
 export function portBridgeSocket(tag: string, port: number): string
 export function portBridgeInner(ports: readonly number[], tag: string): string
+// the in-sandbox proxy wait and the dial script, with vx's own grep, sleep and socat
+export function proxyBridgeWait(): string
+export function portDialScriptText(socat?: string, grep?: string): string
 export function portBridgeHostArgv(tag: string, port: number): string[]
 
 // macOS: the per-task seatbelt rules vx emits, and a path refused, never escaped
@@ -1437,7 +1440,9 @@ A `localBinding` port LIST is bridged out of the task's network namespace
 prefixes the sandboxed command with `portBridgeInner`: one
 `socat UNIX-LISTEN:<tmpdir>/vx-port-<tag>-<port>.sock,fork 'SYSTEM:sh <tmpdir>/vx-port-dial-<tag>.sh <port>'`
 per port, backgrounded and reaped with the shell (as SRT starts its own
-proxy bridges). The dial script (`PORT_DIAL_SCRIPT`, written beside the
+proxy bridges). Its socat, sh, grep and sleep are vx's own, by path: they
+run under the task's PATH, which a `define: { PATH }` may empty of them.
+The dial script (`portDialScriptText`, written beside the
 sockets) reads the namespace's `/proc/net/tcp` and `tcp6` per
 connection, before any byte moves, and dials `::1` when only `::1`
 listens on the port, else 127.0.0.1: a fixed 127.0.0.1 dial refused a

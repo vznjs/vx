@@ -77,7 +77,11 @@ it('says one count of every outcome in the exit, the footer, vx last and its jso
   expect(by['dep']).toMatchObject({ status: 'skipped', blockedBy: 'm#fail' })
   expect(by['sig']).toMatchObject({ status: 'failed', exitCode: 137 })
   const pretty = vx('last').out
-  expect(pretty).toContain('7 tasks · 1 hit (1 up-to-date, 0 restored) · 4 failed')
+  // The skip too, as the footer counts it: unsaid, the rest read as passed.
+  expect(pretty).toContain('7 tasks · 1 hit (1 up-to-date, 0 restored) · 4 failed · 1 skipped\n')
+  expect(vx('last', '--list', '1').out).toContain(
+    '7 tasks · 1 hit (1 up-to-date, 0 restored) · 4 failed · 1 skipped',
+  )
 })
 
 // A failed miss's row named the bytes it wrote only when a task depended on

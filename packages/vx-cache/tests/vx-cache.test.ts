@@ -506,6 +506,42 @@ describe('VxCacheLayer', () => {
       await elsewhere.stop(true)
     }
   })
+
+  // A relative Location resolved against a url holding `user:pw@` named
+  // the password in the refusal, which a CI log keeps.
+  it("names a redirect without the url's credentials", async () => {
+    const moved = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => new Response(null, { status: 302, headers: { location: '/elsewhere' } }),
+    })
+    try {
+      const c = new VxCacheLayer(
+        {
+          url: `http://user:s3cret@127.0.0.1:${moved.port}`,
+          timeoutMs: 5_000,
+          uploadTimeoutMs: 5_000,
+          retries: 0,
+          headers: {},
+          issuer: GITHUB,
+          repository: REPO,
+        },
+        fetch,
+        { VX_CACHE_TOKEN: write },
+      )
+      c.refs = [MAIN]
+      const err = await c.has('aa11').then(
+        () => undefined,
+        (e: Error) => e.message,
+      )
+      expect(err).toContain(
+        `HTTP 302 to http://***@127.0.0.1:${moved.port}/elsewhere: not followed`,
+      )
+      expect(err).not.toContain('s3cret')
+    } finally {
+      await moved.stop(true)
+    }
+  })
 })
 
 describe("the server's limits", () => {

@@ -235,7 +235,7 @@ async function redirected(res: Response, from: string): Promise<Error> {
   await res.body?.cancel()
   const to = res.headers.get('location')
   return new Error(
-    `HTTP ${res.status}${to === null ? '' : ` to ${new URL(to, from).href}`}: not followed, as it would carry the server's headers; name the server's own URL`,
+    `HTTP ${res.status}${to === null ? '' : ` to ${shown(new URL(to, from).href)}`}: not followed, as it would carry the server's headers; name the server's own URL`,
   )
 }
 
@@ -1097,6 +1097,9 @@ const MAX_TIMER_MS = 2 ** 31 - 1
 
 /** `url` as a refusal may print it: a `user:pass@` would reach the CI log. */
 function shown(url: string): string {
+  // A url no parser reads (a password with `/`, `?` or `#` unescaped) ends
+  // its userinfo at the last `@`: cut at the first, the rest was printed.
+  if (URL.parse(url) === null) return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/is, '$1***@')
   return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, '$1***@')
 }
 
