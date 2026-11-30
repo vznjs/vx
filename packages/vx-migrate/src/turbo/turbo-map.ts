@@ -129,6 +129,12 @@ function explicitEnv(
       excluded.push([e, regex(runs(e.slice(1)))])
       continue
     }
+    // Every variable: a list vx refuses, so the task stays written as Turbo's
+    // and `vx lock` names it (M 11-29: translate, never drop silently).
+    if (/^\*+$/.test(e)) {
+      out.push(e)
+      continue
+    }
     const parts = runs(e.startsWith('\\!') ? e.slice(1) : e)
     if (parts.length === 1) {
       const name = parts[0]!
@@ -2115,7 +2121,7 @@ function buildTask(
   // shell identifier never reached a task (`sh` drops it) and core refuses it
   // in passThrough.
   const passThrough = uniq([...global('pass'), ...passNames], hidden('pass')).filter(
-    (n) => typeof n !== 'string' || SHELL_NAME.test(n) || VX_PATTERN.test(n),
+    (n) => typeof n !== 'string' || SHELL_NAME.test(n) || VX_PATTERN.test(n) || /^\*+$/.test(n),
   )
 
   const exec: Record<string, unknown> = { command }

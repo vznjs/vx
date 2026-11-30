@@ -97,3 +97,44 @@ it('a `*` env name listed twice is one entry', async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+// Turbo's `"*"` keys or passes every variable. Dropped with a todo, the task
+// ran cached and saw none of them; kept as written, `vx lock` refuses it
+// with core's own message (M 11-29: translate, never pick silently).
+it('an env or passThroughEnv of `*` alone is kept for vx lock to refuse', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vx-migrate-envstar-'))
+  try {
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'ws', private: true }))
+    await writeFile(
+      path.join(root, 'turbo.json'),
+      JSON.stringify({
+        tasks: {
+          build: { env: ['*'], outputs: [] },
+          lint: { passThroughEnv: ['**'], outputs: [] },
+        },
+      }),
+    )
+    const dir = path.join(root, 'packages', 'a')
+    await mkdir(dir, { recursive: true })
+    await writeFile(path.join(dir, 'index.ts'), 'export const k = 1\n')
+    Bun.spawnSync(['git', 'init', '-q'], { cwd: root })
+    Bun.spawnSync(['git', 'add', '-A'], { cwd: root })
+    const scripts = { build: 'tsc', lint: 'eslint .' }
+    const metas: PackageMeta[] = [
+      { name: 'a', dir, packageJson: { name: 'a', scripts } as never, configPath: null },
+    ]
+    const p = await migrateTurbo(root, metas)
+    const task = (name: string) =>
+      p.projects.find((x) => x.name === 'a')!.tasks.find((t) => t.name === name)!
+    const of = (name: string) =>
+      task(name).task as { inputs: { env?: unknown }; exec: { env?: { passThrough?: unknown } } }
+    expect({
+      build: of('build').inputs.env,
+      buildTodos: task('build').todos,
+      lintPass: of('lint').exec.env?.passThrough,
+      lintTodos: task('lint').todos,
+    }).toEqual({ build: ['*'], buildTodos: [], lintPass: ['**'], lintTodos: [] })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

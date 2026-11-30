@@ -397,6 +397,7 @@ Rules:
 
 - A wildcard (`API_*`) is kept as written. Each run matches it against its own environment, as Turbo does.
 - A name both a global list and the task's own list carry is listed once.
+- `*` alone (Turbo's every variable) is kept too, and `vx lock` refuses it: list the names or a prefix in `turbo.json`.
 
 <details><summary>Details</summary>
 
