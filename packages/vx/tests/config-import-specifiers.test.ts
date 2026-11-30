@@ -1,12 +1,12 @@
-// `--affected` (`configImportOwners`) and `vx watch` (`configImports`) walk a
-// config's imports by one rule: every specifier Bun loads from a local file.
+// `--filter '[ref]'` (`workspaceImport`, the workspace config's imports) and
+// `vx watch` (`configImports`) walk a config's imports by one rule: every specifier Bun loads from a local file.
 // The watch walk kept `./` and `../` alone, deaf to a tsconfig alias the
 // other followed; both dropped `'..'` and package.json `#imports`.
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, test } from 'bun:test'
-import { configImportOwners, configImports } from '../src/workspace/config-imports.js'
+import { configImports, workspaceImport } from '../src/workspace/config-imports.js'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -25,20 +25,19 @@ async function workspace(files: Record<string, string>): Promise<string> {
 
 async function owners(root: string, configRel: string, changed: string): Promise<string[]> {
   const configPath = path.join(root, configRel)
-  const found = await configImportOwners({
+  const found = await workspaceImport({
     workspaceRoot: root,
-    projects: [{ name: 'app', dir: path.dirname(configPath), configPath }] as never,
     changed: [changed],
-    skip: new Set(),
+    workspaceConfigs: [configPath],
   })
-  return [...found.owners]
+  return found.workspace === undefined ? [] : ['app']
 }
 
 const config = (spec: string) => `import { cmd } from '${spec}'
 export default { tasks: { build: { exec: { command: cmd } } } }
 `
 
-test('configImports follows a tsconfig paths alias, as configImportOwners does', async () => {
+test('configImports follows a tsconfig paths alias, as workspaceImport does', async () => {
   const root = await workspace({
     'tsconfig.json': JSON.stringify({
       compilerOptions: { baseUrl: '.', paths: { '@shared/*': ['./shared/*'] } },

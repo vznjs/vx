@@ -861,28 +861,21 @@ line-ending and filter rules change the bytes a checkout writes.
 </div>
 </details>
 
-**A file your config imports selects that project.** Editing
-`shared/preset.ts` selects every project whose config imports it.
+**A file your config imports selects through the lock.** Editing
+`shared/preset.ts` changes nothing a run reads until `vx lock`. Then
+the lock's diff selects the tasks whose locked config moved.
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
 
-- The key holds the resolved config, so a shared preset a `vx.config.*`
-  imports is part of it.
-- An import through another shared file counts too.
-- The scan reads the source; it runs nothing.
-- It follows relative imports (`'..'` included), and package.json
-  `#imports` with a local target.
-- It follows a bare import the nearest tsconfig maps through `paths` or `baseUrl`.
-- Any other bare import is a package, which the lockfile covers.
-- `vx watch` follows the same imports.
-- It crosses projects as the config does: a config importing
-  `../../packages/ui/preset.ts` is selected when that file, or one it
-  imports, changes.
-- To opt a project config's helper out, import it by a bare package
-  name. See
-  [`docs/modules/workspace.md`](./modules/workspace.md#srcworkspaceconfig-importsts--the-config-import-selection-channel).
+- A run reads each project's config from the lock, never the config
+  or a file it imports.
+- `--filter '[<ref>]'` reads no project config either.
+- An import inside the project is one of its files, as any file is.
+- `.vx/workspace.*` is the one config a run loads: a file it imports
+  counts as the config itself (above).
+- `vx lock --check` in CI refuses an edit nobody locked.
 
 </div>
 </details>

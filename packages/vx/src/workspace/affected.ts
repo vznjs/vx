@@ -31,7 +31,7 @@ import {
   recordedDigests,
   parseDependenciesLock,
 } from './dependencies-lock.js'
-import { configImportOwners, realpathOr } from './config-imports.js'
+import { realpathOr, workspaceImport } from './config-imports.js'
 import { WORKSPACE_CONFIG_FILENAMES } from './project-loader.js'
 import { bunPatchFiles } from './fingerprint.js'
 import { inVxDir, PROJECT_CONFIG_FILENAMES, REVIEW_FILE, type ProjectMeta } from './workspace.js'
@@ -127,6 +127,12 @@ export interface AffectedArgs {
    * skip-worktree), from the run's enumeration; absent asks `git ls-files -v`.
    */
   flagged?: () => Promise<readonly string[] | null>
+  /**
+   * Whether a plugin keys tasks from what it was handed (a `key` hook that
+   * claims no file), asked only when the workspace config moved: its edit may
+   * have moved every key (`AffectedChanges.workspaceKeyed`).
+   */
+  keyPlugins?: () => Promise<boolean>
 }
 
 export interface FingerprintClaims {
@@ -248,6 +254,12 @@ export interface AffectedChanges {
    * 2026-11-25): only the lock it generates is.
    */
   configTasks?: ReadonlyMap<string, ReadonlySet<string>>
+  /**
+   * The workspace config, or a file it imports, that changed while a `key`
+   * plugin claims no file: that plugin may key from what the config hands
+   * it, so per task the edit reaches every keyed task.
+   */
+  workspaceKeyed?: string
 }
 
 /** `<base>...HEAD` / `<base>..HEAD`: the base alone, read as `affectedChanges` reads it. */
@@ -270,6 +282,7 @@ export async function affectedChanges(
   // project it still selects everything.
   const workspace = WORKSPACE_CONFIG_FILENAMES.find((n) => changed.includes(n))
   if (workspace !== undefined && !perTask) return everything(workspace)
+  let workspaceConfig = workspace
   // A line-ending rule changes the bytes a checkout writes for every file
   // under it while git's blobs stay the same, so no input path moves
   // (vercel/turborepo#15004).
@@ -300,29 +313,29 @@ export async function affectedChanges(
   if (typeof owners === 'string') return everything(owners)
   const { owned, whole, paths, dirLinksIn, untrackedIn, untrackedSet, configTasks } = owners
 
-  // Per project, a project whose config imports a changed file: resolved-config
-  // hashing folds it, so selection must too. Asked of every changed path, since
-  // a config often imports from another project (`../../src/index.ts`). A file
-  // the workspace config imports widens as the config does. Per task the locks
-  // already say what any import moved (M, 2026-11-25).
-  if (!perTask) {
-    const imports = await configImportOwners({
+  // Per task, the workspace config reaches a task only through a `key` plugin
+  // claiming no file; asked once, and only when it matters.
+  let keyed: Promise<boolean> | undefined
+  const keyPlugins = (): Promise<boolean> =>
+    (keyed ??= args.keyPlugins?.() ?? Promise.resolve(false))
+  // A file the workspace config imports moves as the config does: it loads
+  // live every run. A project config reaches a run only through the lock (M,
+  // 2026-11-25), whose diff already names its project.
+  if (workspaceConfig === undefined && (!perTask || (await keyPlugins()))) {
+    const imports = await workspaceImport({
       workspaceRoot: args.workspaceRoot,
-      projects: diff.projects,
       changed,
-      skip: owned,
       workspaceConfigs: WORKSPACE_CONFIG_FILENAMES.map((n) => path.join(diff.rootDir, n)),
     })
-    if (imports.workspace !== undefined) return everything(imports.workspace)
-    if (imports.outside !== undefined) {
-      const moved = await outsideChanged(args.workspaceRoot, base, imports.outside)
-      if (moved !== undefined) return everything(moved)
-    }
-    for (const name of imports.owners) {
-      owned.add(name)
-      whole.add(name)
-    }
+    workspaceConfig =
+      imports.workspace ??
+      (imports.outside === undefined
+        ? undefined
+        : await outsideChanged(args.workspaceRoot, base, imports.outside))
+    if (workspaceConfig !== undefined && !perTask) return everything(workspaceConfig)
   }
+  const workspaceKeyed =
+    workspaceConfig !== undefined && (await keyPlugins()) ? workspaceConfig : undefined
 
   const nestedDirs = [...diff.nested].map((rel) => rel.replace(/\/$/, ''))
   // A nested repository is one changed path standing for its files: a glob
@@ -343,6 +356,7 @@ export async function affectedChanges(
     ...(untrackedIn.size > 0 ? { untrackedIn } : {}),
     ...(untrackedSet.size > 0 ? { untracked: untrackedSet } : {}),
     ...(configTasks.size > 0 ? { configTasks } : {}),
+    ...(workspaceKeyed !== undefined ? { workspaceKeyed } : {}),
   })
   if (changed.length === 0 || args.workspaceGlobOwners === undefined) return done()
   const globOwners = await args.workspaceGlobOwners(changed, nestedDirs, dirLinks, untrackedSet)

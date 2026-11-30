@@ -1708,12 +1708,10 @@ describe('affectedProjects workspaceFiles gate', () => {
   })
 })
 
-// The THIRD selection channel: a project whose `vx.config.*` imports a changed
-// file. Resolved-config hashing folds those values into the cache key, so
-// `affected.ts`'s own rule applies — "input hashing sees it, so `--affected`
-// must too". The controls matter more than the pins here: widening selection
-// is free for correctness (selection is never hashed) and expensive in CI
-// time, so a channel that quietly selects everything would look like a pass.
+// A project config's imports are no selection channel: a run reads the lock,
+// not the config (M, 2026-11-25), so an import edit moves no key until `vx
+// lock` writes it, and then the lock's diff names the project. The workspace
+// config is the one a run evaluates live: what it imports selects everything.
 describe('affectedProjects: config import closures', () => {
   let root: string
   let projects: ProjectMeta[]
@@ -1771,25 +1769,24 @@ describe('affectedProjects: config import closures', () => {
     return [...out].sort()
   }
 
-  it('PIN: a config-imported orphan selects the importing project', async () => {
+  it('a file only project configs import selects no project: the run reads the lock', async () => {
+    // A run read app's and x's configs for their imports: an unlocked edit to
+    // a shared preset ran projects whose locked tasks it never touched.
     expect(
       await editThenSelect('shared/flag.mjs', `import './deep.mjs'\nexport const FLAG='two'\n`),
-    ).toEqual(['app'])
-  })
-
-  it('PIN: transitively, through an orphan that imports another orphan', async () => {
-    expect(await editThenSelect('shared/deep.mjs', `export const DEEP = 2\n`)).toEqual(['app'])
-  })
-
-  it('PIN: a config importing INTO another project selects both', async () => {
-    // The shape the orphan-only reading misses: the target is owned, so it is
-    // never an orphan, and no `workspaceFiles` glob is involved.
+    ).toEqual([])
+    expect(await editThenSelect('shared/deep.mjs', `export const DEEP = 2\n`)).toEqual([])
+    // Containment still: lib's own file, not its importer x.
     expect(
       await editThenSelect(
         'packages/lib/preset.mjs',
         `import './internal.mjs'\nexport const P=2\n`,
       ),
-    ).toEqual(['lib', 'x'])
+    ).toEqual(['lib'])
+    await rm(path.join(root, 'shared/a.mjs'))
+    expect(
+      [...(await affectedProjects({ workspaceRoot: root, since: 'HEAD', projects }))].sort(),
+    ).toEqual(['lib'])
   })
 
   it('a file the workspace config imports selects every project, like the config', async () => {
@@ -1814,24 +1811,6 @@ describe('affectedProjects: config import closures', () => {
     ])
   })
 
-  it("PIN: through the config's own helper file to an orphan", async () => {
-    // lib's config imports its own `tasks.mjs`, which imports a shared
-    // file. The walk stopped at `tasks.mjs` as owned, and an edit to the
-    // shared file left lib out while its resolved config moved.
-    await writeFile(
-      path.join(root, 'packages/lib/vx.config.mjs'),
-      `import { T } from './tasks.mjs'\nexport default { tasks: { build: { exec: { command: 'echo ' + T } } } }\n`,
-    )
-    await writeFile(
-      path.join(root, 'packages/lib/tasks.mjs'),
-      `import { O } from '../../shared/own.mjs'\nexport const T = O\n`,
-    )
-    await writeFile(path.join(root, 'shared/own.mjs'), `export const O = 1\n`)
-    git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'own helper')
-    expect(await editThenSelect('shared/own.mjs', `export const O = 2\n`)).toEqual(['lib'])
-  })
-
   it('CONTROL: an orphan module NO config imports selects the exact empty set', async () => {
     // The refutation of "any root-level .mjs change affects everything".
     expect(await editThenSelect('tools/build-helper.mjs', `export const helper = 2\n`)).toEqual([])
@@ -1841,16 +1820,6 @@ describe('affectedProjects: config import closures', () => {
     expect(await editThenSelect('shared/b.mjs', `export const B = 2\n`)).toEqual([])
   })
 
-  it('the walk descends past a project boundary (X-128)', async () => {
-    // `x`'s config imports lib/preset.mjs, which imports lib/internal.mjs.
-    // The evaluation follows that import, so editing internal.mjs moves x's
-    // key; the walk stopped at preset.mjs and selected lib alone.
-    expect(await editThenSelect('packages/lib/internal.mjs', `export const I = 2\n`)).toEqual([
-      'lib',
-      'x',
-    ])
-  })
-
   it('CONTROL: a bare specifier contributes no edge', async () => {
     expect(await editThenSelect('node_modules/pkgx/index.mjs', `export const p = 2\n`)).toEqual([])
   })
@@ -1858,76 +1827,59 @@ describe('affectedProjects: config import closures', () => {
   it('CONTROL: a docs-only change still selects nothing', async () => {
     expect(await editThenSelect('docs/x.md', `# docs edited\n`)).toEqual([])
   })
-  it('PIN: deleting an imported orphan selects the importer it broke (item 958)', async () => {
-    // The target no longer resolves, and an unresolvable import contributed
-    // no edge: `--filter '[HEAD]'` exited 0 with app's config broken.
-    await rm(path.join(root, 'shared/a.mjs'))
-    const out = await affectedProjects({ workspaceRoot: root, since: 'HEAD', projects })
-    expect([...out].sort()).toEqual(['app'])
-  })
-
-  it('PIN: a specifier spelled with an escape still reaches its importer (D-23)', async () => {
-    // The scan decodes `\x2e` to `.`; the textual pass before it must not
-    // drop a config whose relative import holds no literal `./`.
-    await writeFile(
-      path.join(root, 'packages/lib/vx.config.mjs'),
-      "import { B } from '\\x2e\\x2e/\\x2e\\x2e/shared/b.mjs'\nexport default { tasks: {} }\n",
-    )
-    git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'lib imports b, escaped')
-    expect(await editThenSelect('shared/b.mjs', 'export const B = 2\n')).toEqual(['lib'])
-  })
-
   it('PIN: an extensionless import whose target is deleted reaches its importer too (item 958)', async () => {
+    await mkdir(path.join(root, '.vx'), { recursive: true })
     await writeFile(
-      path.join(root, 'packages/lib/vx.config.mjs'),
-      `import { B } from '../../shared/b'\nexport default { tasks: {} }\n`,
+      path.join(root, '.vx/workspace.mjs'),
+      `import * as m from '../shared/b'\nexport default { plugins: [], m }\n`,
     )
     git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'lib imports b')
+    git(root, 'commit', '-q', '-m', 'workspace imports b')
     await rm(path.join(root, 'shared/b.mjs'))
     const out = await affectedProjects({ workspaceRoot: root, since: 'HEAD', projects })
-    expect([...out].sort()).toEqual(['lib'])
+    expect([...out].sort()).toEqual(['app', 'lib', 'x'])
   })
 
   it('PIN: an extensionless import of a deleted directory index reaches its importer', async () => {
     await mkdir(path.join(root, 'shared/c'), { recursive: true })
     await writeFile(path.join(root, 'shared/c/index.mjs'), `export const C = 1\n`)
+    await mkdir(path.join(root, '.vx'), { recursive: true })
     await writeFile(
-      path.join(root, 'packages/lib/vx.config.mjs'),
-      `import { C } from '../../shared/c'\nexport default { tasks: {} }\n`,
+      path.join(root, '.vx/workspace.mjs'),
+      `import * as m from '../shared/c'\nexport default { plugins: [], m }\n`,
     )
     git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'lib imports c')
+    git(root, 'commit', '-q', '-m', 'workspace imports c')
     await rm(path.join(root, 'shared/c'), { recursive: true })
     const out = await affectedProjects({ workspaceRoot: root, since: 'HEAD', projects })
-    expect([...out].sort()).toEqual(['lib'])
+    expect([...out].sort()).toEqual(['app', 'lib', 'x'])
   })
 
   it('PIN: a tsconfig paths alias is an import edge, its deletion too (D-27)', async () => {
     // Bun resolves `@shared/*` through the nearest tsconfig.json and loads
-    // the file from disk, so editing it re-keys lib's task; the walk read
-    // only relative specifiers and selected nothing.
+    // the file from disk; the walk read only relative specifiers.
     await writeFile(
       path.join(root, 'tsconfig.json'),
       '{ "compilerOptions": { "paths": { "@shared/*": ["./shared/*"] } } }',
     )
+    await mkdir(path.join(root, '.vx'), { recursive: true })
     await writeFile(
-      path.join(root, 'packages/lib/vx.config.mjs'),
-      `import { FLAG } from '@shared/flag.mjs'\nexport default { tasks: {} }\n`,
+      path.join(root, '.vx/workspace.mjs'),
+      `import * as m from '@shared/flag.mjs'\nexport default { plugins: [], m }\n`,
     )
     git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'lib imports flag by alias')
+    git(root, 'commit', '-q', '-m', 'workspace imports flag by alias')
     expect(
       await editThenSelect('shared/flag.mjs', `import './deep.mjs'\nexport const FLAG=2\n`),
-    ).toEqual(['app', 'lib'])
+    ).toEqual(['app', 'lib', 'x'])
     expect(await editThenSelect('shared/deep.mjs', `export const DEEP = 2\n`)).toEqual([
       'app',
       'lib',
+      'x',
     ])
     await rm(path.join(root, 'shared/flag.mjs'))
     const out = await affectedProjects({ workspaceRoot: root, since: 'HEAD', projects })
-    expect([...out].sort()).toEqual(['app', 'lib'])
+    expect([...out].sort()).toEqual(['app', 'lib', 'x'])
   })
 
   it('PIN: an alias through a symlinked dir names the file git reports (D-30)', async () => {
@@ -1938,23 +1890,24 @@ describe('affectedProjects: config import closures', () => {
       path.join(root, 'tsconfig.json'),
       '{ "compilerOptions": { "paths": { "@l/*": ["./linked/*"] } } }',
     )
+    await mkdir(path.join(root, '.vx'), { recursive: true })
     await writeFile(
-      path.join(root, 'packages/lib/vx.config.mjs'),
-      `import { B } from '@l/b.mjs'\nexport default { tasks: {} }\n`,
+      path.join(root, '.vx/workspace.mjs'),
+      `import * as m from '@l/b.mjs'\nexport default { plugins: [], m }\n`,
     )
     git(root, 'add', '-A')
-    git(root, 'commit', '-q', '-m', 'lib imports b through a link')
-    expect(await editThenSelect('shared/b.mjs', 'export const B = 2\n')).toEqual(['lib'])
+    git(root, 'commit', '-q', '-m', 'workspace imports b through a link')
+    expect(await editThenSelect('shared/b.mjs', 'export const B = 2\n')).toEqual([
+      'app',
+      'lib',
+      'x',
+    ])
   })
 })
 
-// The root `"."` member is a supported (and, in this repo, load-bearing)
-// shape, and since D-39 any root with a `vx.config` is one. Its directory is
-// the WHOLE workspace, so every shared file is "owned" by it; the walk
-// descends through the root's own files as through unowned ones, since they
-// are the same shared tooling (D-41). It stopped after one hop before, and
-// an edit to a helper two hops out left the importer unselected while its
-// key moved.
+// The root `"."` member: its directory is the whole workspace, so a shared
+// file is the root's. A project config importing it selects nothing more:
+// the run reads that project's locked config, not the import.
 describe('affectedProjects: a workspace whose ROOT is itself a project', () => {
   let root: string
   let projects: ProjectMeta[]
@@ -1996,22 +1949,14 @@ describe('affectedProjects: a workspace whose ROOT is itself a project', () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  it('still selects the importer one hop out', async () => {
+  it('a shared file selects the root that holds it, not a config importing it', async () => {
     await writeFile(
       path.join(root, 'shared/flag.mjs'),
       `import './deep.mjs'\nexport const FLAG='two'\n`,
     )
-    const out = await affectedProjects({ workspaceRoot: root, since: 'HEAD', projects })
-    expect([...out].sort()).toEqual(['app', 'root-pkg'])
-  })
-
-  it('selects the importer two hops out, through files the root owns (D-41)', async () => {
-    // `app`'s config reads FLAG, which is computed from deep.mjs, so app's
-    // key moves here; the walk stopped at the root's first file and left
-    // app out.
     await writeFile(path.join(root, 'shared/deep.mjs'), `export const DEEP = 2\n`)
     const out = await affectedProjects({ workspaceRoot: root, since: 'HEAD', projects })
-    expect([...out].sort()).toEqual(['app', 'root-pkg'])
+    expect([...out].sort()).toEqual(['root-pkg'])
   })
 })
 
