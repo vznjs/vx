@@ -2717,6 +2717,7 @@ Some paths never start a cycle. Everything else does, and the cache keys decide 
 | `.vx/tmp/`                | where restores stage                                        |
 | the resolved cache folder | vx's own cache writes                                       |
 | `mkdir src/new`           | a new empty folder holds nothing a key reads                |
+| `vx watch … > build.log`  | the file vx's own output goes to, inside a project or not   |
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
