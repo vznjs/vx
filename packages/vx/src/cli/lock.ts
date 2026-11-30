@@ -929,7 +929,8 @@ async function unkeyedReads(root: string, check: GraphCheck): Promise<string[]> 
   const steps = check.all.flatMap((m) =>
     Object.entries(check.resolved.get(m.name)?.tasks ?? {}).map(async ([name, t]) => {
       const task = `${m.name}#${name}`
-      const lines: string[] = []
+      // A dotenv note waits for the one git spawn below: it names the files git ignores.
+      const lines: (string | { dotenv: string[]; ws: string[] })[] = []
       const taskFound: Found[] = []
       // The workspace-relative paths a line of the task's probe output names.
       const probed = (): Promise<Set<string>> => {
@@ -996,9 +997,7 @@ async function unkeyedReads(root: string, check: GraphCheck): Promise<string[]> 
           unread = unread.filter((f) => !seen.has(relPosix(root, path.join(m.dir, f))))
         }
         if (unread.length > 0)
-          lines.push(
-            `${unread.join(', ')} beside its config ${unread.length === 1 ? 'is' : 'are'} in no input, and Vite, Next and Bun load ${unread.length === 1 ? 'it' : 'them'} on their own — add '.env*' to inputs.files, or '!.env*' if the task reads none`,
-          )
+          lines.push({ dotenv: unread, ws: unread.map((f) => relPosix(root, path.join(m.dir, f))) })
       }
       const quiet = [...(t.inputs?.env ?? []), ...(t.exec?.env?.secret ?? [])]
       const unkeyed = (t.exec?.env?.passThrough ?? []).filter(
@@ -1011,12 +1010,30 @@ async function unkeyedReads(root: string, check: GraphCheck): Promise<string[]> 
       return { task, lines, found: taskFound }
     }),
   )
-  for (const step of await Promise.all(steps)) {
-    found.push(...step.found)
-    for (const line of step.lines) said(step.task, line)
-  }
-  const ignored =
-    found.length === 0 ? null : checkIgnoreSync(root, [...new Set(found.map((f) => f.ws))])
+  const done = await Promise.all(steps)
+  for (const step of done) found.push(...step.found)
+  const asked = [
+    ...found.map((f) => f.ws),
+    ...done.flatMap((step) => step.lines.flatMap((l) => (typeof l === 'string' ? [] : l.ws))),
+  ]
+  const ignored = asked.length === 0 ? null : checkIgnoreSync(root, [...new Set(asked)])
+  for (const step of done)
+    for (const line of step.lines) {
+      if (typeof line === 'string') {
+        said(step.task, line)
+        continue
+      }
+      const unread = line.dotenv
+      // `.env*` is a glob, and a glob reads only what git lists: the ignored
+      // ones (`.env.local`) are keyed by name alone, as the note on a glob
+      // that matches one says.
+      const named = unread.filter((_, i) => ignored?.has(line.ws[i]!) === true)
+      const add = ["'.env*'", ...named.map((n) => `'${n}'`)]
+      said(
+        step.task,
+        `${unread.join(', ')} beside its config ${unread.length === 1 ? 'is' : 'are'} in no input, and Vite, Next and Bun load ${unread.length === 1 ? 'it' : 'them'} on their own — add ${add.length === 1 ? add[0] : `${add.slice(0, -1).join(', ')} and ${add.at(-1)}`} to inputs.files${named.length === 0 ? '' : ` (git ignores ${named.join(', ')}, and a glob reads only what git lists)`}, or '!.env*' if the task reads none`,
+      )
+    }
   const ignoredLines = found
     .filter((f) => ignored?.has(f.ws) === true)
     .map((f) => ignoredInputLine(f.task, f.rel, f.glob))
