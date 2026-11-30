@@ -15,6 +15,7 @@ import {
   atOrUnder,
   grantAlternatives,
   isMountableLiteral,
+  namesDirectory,
   loopbackPorts,
   unmountable,
   toRealPath,
@@ -762,12 +763,12 @@ async function prepareOutputsForBind(
     // --compile` reported a network error for an unwritable cache;
     // 2026-09-05). The `dir/` spelling was skipped until 2026-09-29.
     if (path.isAbsolute(g) || g.startsWith('~')) {
-      if (!hasWildcard && !g.endsWith('/')) continue
+      if (!hasWildcard && !namesDirectory(g)) continue
       const abs = expandHome(hasWildcard ? grantPrefix(g) : g)
       await mkdir(abs, { recursive: true }).catch(() => undefined)
       continue
     }
-    const dir = hasWildcard || g.endsWith('/')
+    const dir = hasWildcard || namesDirectory(g)
     const abs = path.join(projectDir, hasWildcard ? grantPrefix(g) : g)
     try {
       if (dir) {
@@ -1214,7 +1215,7 @@ export function grantedWriteGlobs(node: TaskNode): string[] | undefined {
   const globs: string[] = []
   for (const grant of node.config.exec?.sandbox?.allow?.write ?? []) {
     const prefix = grantPrefix(grant)
-    const literal = !BUN_GLOB_WILDCARDS.test(grant) && !grant.endsWith('/')
+    const literal = !BUN_GLOB_WILDCARDS.test(grant) && !namesDirectory(grant)
     const dir = literal ? path.dirname(prefix) : prefix
     const abs = path.resolve(node.projectDir, expandHome(dir))
     if (!atOrUnder(abs, node.projectDir)) continue

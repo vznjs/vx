@@ -131,6 +131,15 @@ export function globOf(pattern: string): Bun.Glob {
   )
 }
 
+/**
+ * True when a literal grant names a directory: `dist/`, and `dist/.` or
+ * `dist/..`, whose last segment is one. Joined, `dist/.` lost the `/.` and
+ * was bound as an empty file the task's own `mkdir dist` met.
+ */
+export function namesDirectory(grant: string): boolean {
+  return /(?:^|\/)\.{0,2}$/.test(grant)
+}
+
 /** True when a grant names one path the sandbox can mount, rather than a pattern to scan. */
 export function isMountableLiteral(grant: string): boolean {
   return wildcardAt(grant) === -1
