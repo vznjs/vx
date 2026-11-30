@@ -107,3 +107,26 @@ describe('pnpm-workspace.yaml include', () => {
     expect(await claim.affected(change, ctx)).toBeUndefined()
   })
 })
+
+it('reads workspace globs from pnpm-workspace.yaml alone, as pnpm installs them', async () => {
+  // pnpm 12.25 installed no `packages` an included file listed: a merged
+  // read refused the lockfile it wrote as out of date.
+  await mkdir(path.join(root, 'cfg'))
+  await mkdir(path.join(root, 'packages', 'a'), { recursive: true })
+  await writeFile(path.join(root, 'package.json'), '{"name":"root","private":true}')
+  await writeFile(path.join(root, 'packages', 'a', 'package.json'), '{"name":"a"}')
+  await writeFile(path.join(root, 'pnpm-workspace.yaml'), 'include:\n  ./cfg/ws.yaml: [packages]\n')
+  await writeFile(path.join(root, 'cfg', 'ws.yaml'), "packages: ['packages/*']\n")
+  await writeFile(
+    path.join(root, 'pnpm-lock.yaml'),
+    "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n",
+  )
+  const ctx = {
+    workspaceRoot: root,
+    cacheDir: path.join(root, '.vx', 'cache'),
+    projects: [],
+    warn() {},
+    worktreeChanges: async () => null,
+  }
+  expect(await pnpm().discover!(ctx)).toEqual([])
+})

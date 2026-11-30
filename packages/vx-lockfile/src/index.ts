@@ -1030,7 +1030,9 @@ async function workspaceGlobs(
   // as a package.json that does not parse would (manifestOf refuses it).
   let doc: unknown
   try {
-    doc = Bun.YAML.parse(pnpmSettings().withIncludes(text, root))
+    // From this file alone: pnpm 12.25 installs no `packages` an `include`d
+    // file lists, so a merged read refused its lockfile as out of date.
+    doc = Bun.YAML.parse(text)
   } catch (err) {
     throw new UserError(
       `pnpm-workspace.yaml: not YAML (${err instanceof Error ? err.message : String(err)})`,
