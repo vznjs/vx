@@ -888,6 +888,52 @@ it('starts a task on an idle worker when the busy one has no memory for it', () 
   expect(decides).toBeLessThan(100)
 })
 
+// A Mac asked with a 20 s warm-up joined at 60 s: past its due it was
+// expected to join the next millisecond at each decision, the Linux worker
+// its dependant needs was to be asked a warm-up after that, and the run
+// decided every millisecond for 40 s (2026-11-30). Past its due, a worker
+// is expected as late again as it is.
+it('decides no more often than a worker joins late', () => {
+  let decides = 0
+  const decide = Planner.prototype.decide
+  Planner.prototype.decide = function (...a) {
+    decides++
+    return decide.apply(this, a)
+  }
+  try {
+    simulate(
+      [
+        {
+          id: 'mac',
+          deps: [],
+          exec: true,
+          cache: true,
+          platform: 'mac',
+          ran: { ms: 5000, cores: 4, memory: 1e6 },
+        },
+        { id: 'group', deps: ['mac'], exec: false, cache: true },
+        {
+          id: 'linux',
+          deps: ['group'],
+          exec: true,
+          cache: false,
+          ran: { ms: 60_000, cores: 4, memory: 2e9 },
+        },
+      ],
+      {
+        sizes: [
+          { name: 'small', max: 2, cpu: 1, memory: 4e9, platform: 'linux' },
+          { name: 'mac', max: 1, cpu: 1, memory: 1e9, platform: 'mac' },
+        ],
+        warmUpMs: (n, size) => (size === 'mac' ? 60_000 : 20_000),
+      },
+    )
+  } finally {
+    Planner.prototype.decide = decide
+  }
+  expect(decides).toBeLessThan(100)
+})
+
 // Files left on a worker of another platform pin nothing: the run makes
 // them again where the dependant goes (`Orchestrator.pinUp`). The sim
 // pinned the dependant to the Mac and churned Linux workers for good.

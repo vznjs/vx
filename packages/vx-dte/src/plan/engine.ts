@@ -833,7 +833,10 @@ export class Engine {
     for (const w of this.workers) {
       if (w.joinedAt !== undefined || w.leftAt !== undefined) continue
       const z = w.size
-      due[w.ix] = Math.max(w.askedAt + this.warm(z), last[z]! + this.spread(z))
+      const d = Math.max(w.askedAt + this.warm(z), last[z]! + this.spread(z))
+      // past it, as long again as it is late: due the next tick, each tick planned again (main's Macs
+      // join a minute past a 20 s warm-up)
+      due[w.ix] = d > this.t ? d : this.t + Math.max(1, this.t - d)
       last[z] = due[w.ix]!
     }
     return due
