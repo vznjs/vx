@@ -672,8 +672,9 @@ const MAKEFILES = ['GNUmakefile', 'makefile', 'Makefile']
  * The hint for a failed task whose last output calls missing a path the
  * sandbox hides and the host has. A tool that stats before it opens (tsc's
  * `-p tsconfig.json`: "TS5058: The specified path does not exist") leaves
- * no record: strace does not stop on the stat family (`TRACED_CALLS`), so
- * the task failed with no violation and no fix. Each word of those lines
+ * no record where its stat is not observed (strace's `TRACED_CALLS` has no
+ * stat; the observer lets an lstat through), so the task failed with no
+ * violation and no fix. Each word of those lines
  * is asked of the host only on a failure; one already named is skipped.
  */
 function statedHiddenHint(
@@ -735,7 +736,7 @@ function statedHiddenHint(
   const said =
     `vx: the task failed naming paths the sandbox hides that exist on this machine: ` +
     `${found.slice(0, 5).join(', ')}${found.length > 5 ? ` and ${found.length - 5} more` : ''}. ` +
-    `A stat is not traced on Linux, so no violation names them.`
+    `Not every stat is traced on Linux, so no violation names them.`
   return {
     timestamp: new Date(),
     hint: true,

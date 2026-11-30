@@ -133,7 +133,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a hidden store', ()
     await writeFile(path.join(ws, 'tsconfig.base.json'), '{}\n')
     await Bun.write(path.join(ws, '.vx/workspace.mjs'), 'export default {}\n')
     // The shell opens each store: Ubuntu 26's cat (uutils) stats first,
-    // and a stat is not traced, so `cat ~/.vx/probe` left no record of
+    // and strace traces no stat, so `cat ~/.vx/probe` left no record of
     // the wall on CI (sandbox-runtime.md names the gap).
     const task = (command: string) =>
       `{ exec: { command: ${JSON.stringify(command)}, sandbox: { allow: { read: ['.'] } } } }`
@@ -298,9 +298,45 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     const r = await run({ cwd: root, tasks: ['t'], log: quiet })
     return [r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]
   }
-  // tsc prints its diagnostics on stdout; most tools, on stderr.
+  // tsc prints its diagnostics on stdout; most tools, on stderr. `ls -d`
+  // looks without following links, a stat the observer lets through, as
+  // tsc's own stat goes untraced under strace.
   const tsc = (file: string, to = '') =>
-    `[ -e ${file} ] || { echo "error TS5058: The specified path does not exist: '${file}'." ${to}; exit 1; }`
+    `ls -d ${file} >/dev/null 2>&1 || { echo "error TS5058: The specified path does not exist: '${file}'." ${to}; exit 1; }`
+
+  // Ubuntu 26's cat (uutils) statx-es a file and, on ENOENT, never opens
+  // it: `cat cfg || echo default` passed and cached the fallback. A stat
+  // that follows links is reported as a refused read, as an open is.
+  it.each([
+    ['test -e', '[ -e tsconfig.json ] || echo default'],
+    ['stat -L', 'stat -L tsconfig.json >/dev/null 2>&1 || echo default'],
+  ])('a fallback past a hidden file fails: %s', async (_, command) => {
+    const [status, lines] = await outcome(command)
+    expect(status).toBe('failed')
+    expect((lines as string[]).join('\n')).toMatch(/stat.*tsconfig\.json\) = -1 ENOENT/)
+  })
+
+  // uutils `mkdir -p` statx-es each level before it makes it: the folder
+  // it then makes under a write glob is its own output, not a hidden read.
+  it('a stat of a folder the task then makes under a write glob is no refusal', async () => {
+    expect(
+      await outcome(
+        'stat -L dist/sub >/dev/null 2>&1; mkdir -p dist/sub && echo a > dist/sub/a.js',
+        "{ allow: { write: ['dist/**/*.js'] } }",
+      ),
+    ).toEqual(['success', []])
+  })
+
+  // uutils `ln -sf ../.env dist/x` statx-es `dist/x` before it makes the
+  // link: that miss, judged through the link once made, named the target.
+  it('a stat of a link the task then makes is no refusal', async () => {
+    expect(
+      await outcome(
+        'stat -L dist/x >/dev/null 2>&1; ln -sf ../tsconfig.json dist/x',
+        "{ allow: { read: ['src/'], write: ['dist/'] } }",
+      ),
+    ).toEqual(['success', []])
+  })
 
   it('is named beside the failure, with the grant', async () => {
     const named = await outcome(tsc('tsconfig.json'))
@@ -310,7 +346,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
       'failed',
       [
         `vx: the task failed naming paths the sandbox hides that exist on this machine: ` +
-          `${root}/packages/app/tsconfig.json. A stat is not traced on Linux, so no violation ` +
+          `${root}/packages/app/tsconfig.json. Not every stat is traced on Linux, so no violation ` +
           "names them. If the task reads one, grant it, e.g. `allow: { read: ['tsconfig.json'] }`.",
       ],
     ])
@@ -323,7 +359,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
       'failed',
       [
         `vx: the task failed naming paths the sandbox hides that exist on this machine: ` +
-          `${root}/packages/app/tsconfig.json. A stat is not traced on Linux, so no violation ` +
+          `${root}/packages/app/tsconfig.json. Not every stat is traced on Linux, so no violation ` +
           "names them. If the task reads one, grant it, e.g. `allow: { read: ['tsconfig.json'] }` " +
           "(or its whole project, `read: ['.']`).",
       ],
@@ -340,7 +376,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     expect(status).toBe('failed')
     expect(lines).toContain(
       'vx: the task failed naming paths the sandbox hides that exist on this machine: ' +
-        '/etc/passwd. A stat is not traced on Linux, so no violation names them. If the task ' +
+        '/etc/passwd. Not every stat is traced on Linux, so no violation names them. If the task ' +
         "reads one, grant it, e.g. `allow: { read: ['/etc/passwd'] }`.",
     )
   })
@@ -412,7 +448,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
   ])('%s is named too', async (_, file, said) => {
     await addProject(root, 'app', {
       config: `export default { tasks: { t: { exec: {
-        command: ${JSON.stringify(`[ -e ${file} ] || { cat src/said >&2; exit 2; }`)},
+        command: ${JSON.stringify(`ls -d ${file} >/dev/null 2>&1 || { cat src/said >&2; exit 2; }`)},
         sandbox: { allow: { read: ['src/'] } },
       } } } }\n`,
       // Read from a file: the shell would run cargo's backquotes.
@@ -487,7 +523,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     const cached = (read: string[], files: string[], workspaceFiles: string[]) =>
       `export default { tasks: { t: {
         exec: { command: ${JSON.stringify(
-          '[ -e lk/lnk/s.json ] || { echo "cat: lk/lnk/s.json: No such file or directory" >&2; exit 1; }; cat lk/lnk/s.json lk/own.txt > out.txt',
+          'ls -d lk/lnk/s.json >/dev/null 2>&1 || { echo "cat: lk/lnk/s.json: No such file or directory" >&2; exit 1; }; cat lk/lnk/s.json lk/own.txt > out.txt',
         )},
           sandbox: { allow: { read: ${JSON.stringify(read)}, write: ['out.txt'] } } },
         cache: true,

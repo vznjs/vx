@@ -50,7 +50,7 @@ import type { SandboxedRunArgs } from './runtime.js'
  * task's cwd (set by Bun.spawn).
  */
 const SYSCALLS =
-  'openat|open|execve|faccessat2|faccessat|access|statx|newfstatat|readlinkat|readlink'
+  'openat|open|execve|faccessat2|faccessat|access|statx|newfstatat|stat|readlinkat|readlink'
 const QUOTED = '"((?:[^"\\\\]|\\\\.)+)"'
 // The directory descriptor a call names, `-y`'s path included: taken up to
 // the `, "` that opens the path argument, since a directory's name may hold
@@ -70,6 +70,8 @@ const STRACE_UNFINISHED_RE = new RegExp(
   `^(\\d+)\\s+(${SYSCALLS})\\((?:${DIRFD})?${QUOTED}${ARGS}<unfinished`,
 )
 const STRACE_RESUMED_RE = new RegExp(`^(\\d+)\\s+<\\.\\.\\. (${SYSCALLS}) resumed>.*?${FAILED}`)
+/** The stats the observer reports: each follows links. */
+const STATS = new Set(['statx', 'newfstatat', 'stat'])
 /**
  * The calls that ask whether a path is there rather than read it. A
  * `chdir` creates nothing: one into a directory the host lacks (`mkdir -p`
@@ -82,6 +84,7 @@ const PROBES = new Set([
   'access',
   'statx',
   'newfstatat',
+  'stat',
   'chdir',
   'readlinkat',
   'readlink',
@@ -601,6 +604,12 @@ export async function parseStraceViolations(
   const seen = new Set<string>()
   const judged = new Set<string>()
   const out: SandboxViolation[] = []
+  // What the task wrote, by the observer's `W` lines: uutils `ln -sf
+  // ../.env dist/x` statx-es `dist/x` before it makes the link, and that
+  // miss, judged through the link once made, named the hidden `.env`.
+  const made = new Set<string>()
+  for (const m of text.matchAll(/^W \S+ "(.*)"$/gm))
+    made.add(path.posix.normalize(cStringPath(m[1]!)))
   for (const { syscall, rawPath, errno, dir, read, writes } of deniedCalls(
     text,
     baselines.cwd,
@@ -642,8 +651,13 @@ export async function parseStraceViolations(
     if (read === true && !undeclared(abs)) continue
     // A hidden path answers ENOENT, as a missing one does: a probe
     // (`./gen.sh || …`, `test -x`, a PATH walk) is a refusal only where
-    // the host has the file.
-    if (errno === 'ENOENT' && PROBES.has(syscall) && !lstatOrAbsent(abs)) continue
+    // the host has the file, and the task did not make it as its own output:
+    // uutils `mkdir -p dist/sub` statx-es `dist/sub` under `dist/**/*.js`
+    // first (conformance sandbox/deep-glob-output-passes).
+    if (errno === 'ENOENT' && PROBES.has(syscall) && (!lstatOrAbsent(abs) || ownOutput(abs)))
+      continue
+    if (errno === 'ENOENT' && STATS.has(syscall) && made.has(path.posix.normalize(lexical)))
+      continue
     const key = `${syscall}|${abs}|${writes}`
     if (seen.has(key)) continue
     seen.add(key)

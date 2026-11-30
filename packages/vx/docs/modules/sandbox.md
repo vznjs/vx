@@ -625,12 +625,13 @@ only where the host has the path; `EACCES` and `EPERM` always count. A
 `chdir` is judged as a probe: `mkdir -p gen/deep`, refused at `gen`, then
 cds into it, and that `ENOENT` was reported, judged a write (nothing on
 the host) and fixed with a file grant `gen` that vx refuses beside `gen/`. The
-stat family stays untraced: a stop per stat cost `oxlint --type-aware`
+stat family stays untraced by strace (the observer reports a following
+stat, § The observer): a stop per stat cost `oxlint --type-aware`
 19% (min of 7, 679 → 811 ms) and `git status` 30% (57 → 74), where the
 execs and probes cost nothing measurable (688 and 58). Tracing it was tried
 again on 2026-10-23 and cost vx's own no-op run 69% (pr-bench, 495 → 835
-ms). So `test -e`, bash's PATH search and a tool that stats before it
-opens (Ubuntu 26's `cat`, uutils) still go unreported: a read through
+ms). So under strace `test -e`, bash's PATH search and a tool that stats
+before it opens (Ubuntu 26's `cat`, uutils) still go unreported: a read through
 the shell (`cat < x`) or any tool that opens first is reported. A failed
 task whose last output (the last two chunks of each stream, kept by
 reference) calls missing a path the sandbox hides and the host has (tsc's
@@ -828,7 +829,8 @@ and 283 ms under the observer (min of 3, 4 cores, 2026-11-17).
 What it writes to descriptor 5, the log vx reads at the task's end:
 
 - a read call that will fail (`openat`, `open`, `execve`, `access`,
-  `faccessat`, `faccessat2`, `readlink`, `readlinkat`, `chdir`), as a
+  `faccessat`, `faccessat2`, `readlink`, `readlinkat`, `chdir`, and a
+  `statx`, `newfstatat` or `stat` that follows links), as a
   strace line, so `deniedCalls` parses both. The path is as the caller
   spelled it; a relative one's directory is named as `strace -y` names it
   (`openat(AT_FDCWD</its/cwd>, "f", …)`), or by a `chdir` line before a
@@ -840,8 +842,20 @@ What it writes to descriptor 5, the log vx reads at the task's end:
   open answers EACCES where access() answers yes: a credential store's
   read went unreported (`sandbox-hidden-reads.unsafe.test.ts`).
 - with a widened write grant, each open or readlink that will succeed.
+
 - each write-intent call as `W <call> "<path>"`, which `observedWrites`
   turns into the `deny <call> <path>` records `refusedWrites` judges.
+
+A stat that follows links is the look before a read: Ubuntu 26's `cat`
+(uutils) `statx`es a file and, on ENOENT, never opens it, so
+`cat cfg || echo default` passed and cached the fallback (the
+conformance case `sandbox/fallback-on-hidden-file-fails`, 2026-11-30).
+The filter lets an fstat (`AT_EMPTY_PATH`) and an lstat
+(`AT_SYMLINK_NOFOLLOW`) through without a round trip: an lstat is a
+walk, git's of its whole index, and a round trip each cost a core test
+shard 10% (min of 4); with them through, 2% (15.46 → 15.82 s, min of 5),
+`ls -lR` of 1,467 files and Bun booting vx unchanged. So `ls`, `find`
+and `[ -L ]` on a hidden path still go unreported.
 
 The kernel allows one listener a filter chain, so vx leaves the runtime's
 own write observer out of that task's wrap (its socket's bind and
@@ -1130,7 +1144,8 @@ macOS has no widened directory, and seatbelt's `file-read*` deny covers a
 link's own `readlink` (SRT re-allows metadata on directories only), so an
 ungranted link is refused and recorded there as any read is.
 
-A `stat` there is not seen: the trace leaves the stat family out (above),
+A `stat` there is not seen: the trace leaves the stat family out (above;
+the observer reports only one that fails),
 so a task can learn a sibling's size, times or presence unreported
 (`stat -c %s README.md > out.txt`). An output that depends on such
 metadata is the residual stale-hit risk of a file grant at a project's
@@ -1194,9 +1209,10 @@ that opens it, by name (`hiddenUnderGrantHint`,
 
 ### git and a hidden `.git`
 
-git finds its repository by `stat`ing `.git` up from the cwd, and the
-trace leaves the stat family out, so a task denied `.git` fails with
-git's own `not a git repository` and no record. A failed task whose
+git finds its repository by `stat`ing `.git` up from the cwd. The
+observer reports that stat as a violation with its grant; strace leaves
+the stat family out, so there a task denied `.git` fails with git's own
+`not a git repository` and no record. A failed task whose
 stderr said those words (watched as the stream goes, as strace's own
 errors are, so a passing task pays one regex per stderr line) gets a
 hint naming the nearest `.git` above its cwd and its grant

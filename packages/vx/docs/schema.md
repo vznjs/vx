@@ -2651,7 +2651,7 @@ pack: {
   that key entry is spelled.
 - "does not exist", "could not find", "No rule to make target": on Linux
   a path a failed task's output calls missing, hidden by the wall but on
-  the host, is named the same way (a stat is not traced).
+  the host, is named the same way (some stats go unseen).
 - A cached task is then told the key entry too: `inputs.files` in the
   project, `inputs.workspaceFiles` elsewhere in the workspace.
 - `inputs: { workspaceFiles: ['.oxlintrc.json'] }` beside `read: ['.']`:
