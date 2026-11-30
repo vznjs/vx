@@ -125,6 +125,32 @@ describe('vx lock (e2e)', () => {
   )
 
   it(
+    'names a config that evaluates differently every time, not an edit',
+    async () => {
+      // It read the clock: every check failed, naming an edit or the
+      // environment, neither of which had changed.
+      await addProject(
+        root,
+        'app',
+        `export default { tasks: { build: { exec: { command: 'echo ' + Math.random() } } } }\n`,
+      )
+      expect((await vx(root, ['lock'], {})).code).toBe(0)
+      const check = await vx(root, ['lock', '--check'], {})
+      expect(check.code).toBe(1)
+      expect(check.err).toContain(
+        'packages/app/vx.config.mjs evaluates differently each time it is evaluated, with nothing changed',
+      )
+      // Control: a config reading the environment still names the environment.
+      await addProject(root, 'app', ENV_CONFIG)
+      expect((await vx(root, ['lock'], { X: 'a' })).code).toBe(0)
+      expect((await vx(root, ['lock', '--check'], { X: 'b' })).err).toBe(
+        DRIFT('tasks.build.exec.command: "echo flavor-a" → "echo flavor-b"'),
+      )
+    },
+    TIMEOUT,
+  )
+
+  it(
     'freezes env-dependent configs: a run trusts the lock; --check audits',
     async () => {
       await addProject(root, 'app', ENV_CONFIG)

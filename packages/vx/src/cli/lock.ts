@@ -1319,6 +1319,39 @@ interface LockProblem {
   message: string
 }
 
+/**
+ * The drifted configs whose second evaluation differs from the first: a
+ * config reading the clock failed every check, which named an edit or the
+ * environment nobody had changed. Asked only of drift, so a clean check
+ * evaluates nothing twice.
+ */
+async function unsteadyConfigs(
+  root: string,
+  lock: Lockfile,
+  check: GraphCheck,
+): Promise<Set<string>> {
+  if (!check.staged) return new Set()
+  const drift = Object.entries(check.fresh.projects).filter(([dir, fresh]) => {
+    const locked = Object.hasOwn(lock.projects, dir) ? lock.projects[dir] : undefined
+    return (
+      fresh.file !== undefined &&
+      locked?.file === fresh.file &&
+      !Bun.deepEquals(fresh.config, locked.config, true)
+    )
+  })
+  if (drift.length === 0) return new Set()
+  // Twice more, alike: the audit's own evaluation went through the plugins' stages.
+  const paths = drift.map(([dir, fresh]) => path.join(root, dir, fresh.file!))
+  const evaluate = () =>
+    loadProjectConfigs(paths, root).then(
+      (configs) => JSON.parse(JSON.stringify(configs)) as unknown[],
+      () => null,
+    )
+  const [one, two] = [await evaluate(), await evaluate()]
+  if (one === null || two === null) return new Set()
+  return new Set(drift.flatMap(([dir], i) => (Bun.deepEquals(one[i], two[i], true) ? [] : [dir])))
+}
+
 /** Drift `vx lock` fixes. */
 const stale = (message: string): LockProblem => ({ code: 'VX_E_LOCK', message })
 
@@ -1367,6 +1400,7 @@ async function checkLock(root: string, json: boolean): Promise<number> {
   }
   const failures: LockProblem[] = []
   const drifted = new Set<string>()
+  const unsteady = await unsteadyConfigs(root, lock, check)
   for (const [dir, fresh] of Object.entries(check.fresh.projects)) {
     if (fresh.file === undefined) continue
     const rel = dir === '.' ? fresh.file : `${dir}/${fresh.file}`
@@ -1376,14 +1410,21 @@ async function checkLock(root: string, json: boolean): Promise<number> {
         ? `${rel} is not in the lock — run 'vx lock'`
         : locked.file !== fresh.file
           ? `${rel} is not the ${locked.file} the lock holds for ${dir === '.' ? 'the workspace root project' : dir} — run 'vx lock'`
-          : check.staged && !Bun.deepEquals(fresh.config, locked.config, true)
-            ? `${rel} evaluates differently from the lock here — its config, a file ` +
-              `it imports, or the environment it reads changed; run 'vx lock'` +
-              // What changed: a config that reads the environment shows no file diff.
+          : unsteady.has(dir)
+            ? `${rel} evaluates differently each time it is evaluated, with nothing changed — ` +
+              `it reads a value of its own moment (the clock, a random number), so no lock ` +
+              `holds it; build it from its files and environment alone` +
               configDiff(locked.config, fresh.config)
                 .map((d) => `\n  ${maskedLine(d)}`)
                 .join('')
-            : null
+            : check.staged && !Bun.deepEquals(fresh.config, locked.config, true)
+              ? `${rel} evaluates differently from the lock here — its config, a file ` +
+                `it imports, or the environment it reads changed; run 'vx lock'` +
+                // What changed: a config that reads the environment shows no file diff.
+                configDiff(locked.config, fresh.config)
+                  .map((d) => `\n  ${maskedLine(d)}`)
+                  .join('')
+              : null
     if (problem === null) continue
     failures.push(stale(problem))
     drifted.add(dir)
