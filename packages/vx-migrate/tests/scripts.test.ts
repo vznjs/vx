@@ -2974,6 +2974,27 @@ describe('vx init declares the lockfile plugin', () => {
   )
 
   it(
+    "installs what the user's own workspace file imports",
+    async () => {
+      const root = await makeScriptsWorkspace()
+      try {
+        await writeFile(path.join(root, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n")
+        await mkdir(path.join(root, '.vx'), { recursive: true })
+        await writeFile(
+          path.join(root, '.vx/workspace.ts'),
+          "import { pnpm } from '@vzn/vx-lockfile'\n\nexport default { plugins: [pnpm()] }\n",
+        )
+        const r = await vx(root, ['init', '--dry'])
+        expect(r.code).toBe(0)
+        expect(row(r.out, 'install')).toEqual(['@vzn/vx @vzn/vx-lockfile'])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
+  it(
     '--keep declares yarn() beside turbo() and installs it in next:',
     async () => {
       const root = await makeScriptsWorkspace()
