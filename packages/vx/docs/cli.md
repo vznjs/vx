@@ -611,10 +611,11 @@ entries`.
 - In a shallow clone it adds how to fetch it: `git fetch --depth=1 origin <base>`.
 - With no origin remote: `git fetch --depth=1 <url> <base>` or
   `git remote add origin <url>`.
-- Without git on `PATH`, it prints one line: `vx requires git:
+- Without git on `PATH`, it prints one line: `vx requires git —
 failed to spawn 'git' … Install git and re-run`.
 - Outside a git work tree it says `vx requires
-git: <root> is not inside a git work tree`.
+git — <root> is not inside a git work tree`.
+- Either is said under the verb typed (`✗ vx run`).
 - A repository with no commit yet says so.
 - In a linked worktree's git hook, which exports `GIT_DIR` and no
   `GIT_WORK_TREE`, vx's git finds the worktree's top as a plain `git` does.

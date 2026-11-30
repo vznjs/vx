@@ -36,7 +36,7 @@ export const ERRORS: ErrorEntry[] = [
     code: 'VX_E_NO_GIT',
     stage: 'setup',
     means: 'git is missing, or this folder is not a git repository.',
-    sees: 'vx requires git: … is not inside a git work tree',
+    sees: 'vx requires git — … is not inside a git work tree',
     fix: 'Install git, or run `git init` at the workspace root.',
   },
   {
