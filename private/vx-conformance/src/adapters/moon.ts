@@ -169,15 +169,9 @@ export const moon: Adapter = {
     'timeout-fraction':
       'moon’s `timeout` is a whole number of seconds: a fraction fails to load the config.',
     'colon-task-name': 'A moon target is `project:task`, so a task named with a `:` cannot be run.',
-    // The next four from moon's maintainer too (moonrepo/moon#2818, 2026-11-28).
+    // From moon's maintainer too (moonrepo/moon#2818, 2026-11-28).
     'any-char-task-name':
       'A moon task ID holds only letters, digits, `/`, `.`, `_` and `-`: `[`, `]` or a space fails to load or parse.',
-    'caret-through-taskless':
-      'By design, `^:task` takes the task from each direct dependency only, and does not pass through one without it.',
-    'self-dependency-refused':
-      "By design, moon skips a task’s dependency on itself, as inherited ones are common (`implicitDeps: ['~:codegen']`, which `codegen` inherits too).",
-    'run-past-failure':
-      '`moon run` stops at the first failure, so a task that has not started is skipped; `moon exec --on-failure continue` goes on.',
     'idle-timeout': 'moon has no limit on how long a task may print nothing.',
     'output-checksum': 'moon has no way to pin an output’s bytes to a checksum.',
     'determinism-check': 'No moon run rebuilds a cached task to compare its bytes.',

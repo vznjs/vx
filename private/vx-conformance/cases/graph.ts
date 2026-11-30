@@ -149,7 +149,6 @@ export default [
     title: '`^build` reaches a dependency’s dependency when the middle project has no build',
     why: 'app reads lib’s output, reached through mid, which has no build of its own. A project without the task does not cut the chain; its own dependencies still have to be built. Stopping at mid leaves app reading a missing or stale lib, and the build of app still exits 0.',
     from: ['parity-turbo', 'graph-pipeline-properties'],
-    needs: ['caret-through-taskless'],
     workspace: {
       projects: {
         lib: chainProject('lib'),
