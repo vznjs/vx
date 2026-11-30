@@ -633,16 +633,17 @@ async function printQuery(db: Database, sql: string, format: 'pretty' | 'json'):
     return 0
   }
   // A column's value as SQLite returns it: TEXT, a number, NULL or a BLOB.
+  // One row per row: a stored `$'a\nb'` command broke the table in two.
   const cell = (v: string | number | bigint | Uint8Array | null): string =>
     v === null || v === undefined
       ? '-'
       : v instanceof Uint8Array
         ? `<${v.length} bytes>`
-        : String(v)
+        : printable(String(v))
   ui.print(
     'out',
     ui.table(
-      columns,
+      columns.map(printable),
       values.map((r) => r.map((v) => ui.strong(cell(v as Parameters<typeof cell>[0])))),
     ),
   )
