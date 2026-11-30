@@ -925,6 +925,43 @@ it('decides no more often than a worker joins late', () => {
   expect(decides).toBeLessThan(100)
 })
 
+// A Linux build that misses, a check of it that hits, then a Mac test with
+// a long history: the hit is done at the probe, and the chain after it was
+// cut there, so the build read as having the Mac test's whole history to
+// spare. Its worker was asked late in that slack, later at each decision:
+// none ever was, and the run never ended (2026-11-30).
+it('asks for a task at once when a hit leads from it to the critical path', () => {
+  const r = simulate(
+    [
+      {
+        id: 'build',
+        deps: [],
+        exec: true,
+        cache: true,
+        ran: { ms: 60_000, cores: 1, memory: 1e6 },
+      },
+      { id: 'check', deps: ['build'], exec: true, cache: true },
+      {
+        id: 'test',
+        deps: ['check'],
+        exec: true,
+        cache: true,
+        platform: 'mac',
+        ran: { ms: 5000, cores: 1, memory: 1e6 },
+        known: { ms: 100_000, memory: 1e6 },
+      },
+    ],
+    {
+      sizes: [
+        { name: 'small', max: 4, cpu: 4, memory: 16e9, platform: 'linux' },
+        { name: 'mac', max: 2, cpu: 4, memory: 16e9, platform: 'mac' },
+      ],
+      warmUpMs: () => 20_000,
+    },
+  )
+  expect(r.startedAt.get('build')).toBe(20_000)
+})
+
 // Files left on a worker of another platform pin nothing: the run makes
 // them again where the dependant goes (`Orchestrator.pinUp`). The sim
 // pinned the dependant to the Mac and churned Linux workers for good.

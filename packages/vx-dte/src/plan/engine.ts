@@ -932,7 +932,6 @@ export class Engine {
       }
     for (let x = n - 1; x >= 0; x--) {
       const i = order[x]!
-      if (state[i] === DONE) continue
       let m = 0
       let v = 0
       for (let q = kOff[i]!; q < kOff[i + 1]!; q++) {
@@ -943,8 +942,9 @@ export class Engine {
           v = tv[k]!
         }
       }
-      tail[i] = E[i]! + this.aft[i]! + m
-      tv[i] = S2[i]! + v
+      // done (a probe's hit, not yet handed over): the chain after it still waits on its upstreams
+      tail[i] = state[i] === DONE ? m : E[i]! + this.aft[i]! + m
+      tv[i] = state[i] === DONE ? v : S2[i]! + v
     }
     const { avail, firstRun, sizePlat } = this
     const due = this.dues()
