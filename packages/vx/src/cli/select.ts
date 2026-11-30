@@ -939,12 +939,15 @@ function didYouMeanProject(
       return '. `//` is the workspace root, which is no project here: add a vx.config there and run `vx lock`'
     }
     // Nx's `--projects=a,b`: the edit distance hinted the first name alone.
-    const parts = commaList(pattern)
+    // The operators wrap the list: `{app,lib}...` is `--filter app... --filter lib...`.
+    const [, pre, list, post] = /^(!?(?:\.\.\.\^?)?)(.*?)((?:\^?\.\.\.)?)$/.exec(pattern)!
+    const parts = commaList(list!)
     if (parts.length > 1) {
       // `{app,lib}` of project names: `--filter {app}` is the directory app,
       // which named nothing again.
-      const each = parts.map((p) =>
-        p.startsWith('{') && names.includes(p.slice(1, -1)) ? p.slice(1, -1) : p,
+      const each = parts.map(
+        (p) =>
+          `${pre}${p.startsWith('{') && names.includes(p.slice(1, -1)) ? p.slice(1, -1) : p}${post}`,
       )
       return `. A filter is one pattern: ${each.map((p) => `--filter ${p}`).join(' ')}`
     }

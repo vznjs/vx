@@ -299,6 +299,20 @@ describe('resolveFilters', () => {
       error:
         'no projects matched filter(s): "{app,packages/lib}". A filter is one pattern: --filter app --filter {packages/lib}',
     })
+    // The operators wrap the list: they were dropped, `{app,lib}...` hinted only the project list.
+    const hint = async (f: string) =>
+      ((await quiet(() => resolveFilters(root, [f]))).value as { error: string }).error.split(
+        '". ',
+      )[1]
+    expect([
+      await hint('{app,packages/lib}...'),
+      await hint('!app,lib'),
+      await hint('...^{app,lib}'),
+    ]).toEqual([
+      'A filter is one pattern: --filter app... --filter {packages/lib}...',
+      'A filter is one pattern: --filter !app --filter !lib',
+      'A filter is one pattern: --filter ...^app --filter ...^lib',
+    ])
     // A comma inside a glob's own braces is no list: `./packages/{app,nope}` is one pattern.
     const glob = await quiet(() => resolveFilters(root, ['./packages/{nope,none}']))
     expect(glob.value).toEqual({
