@@ -6306,6 +6306,8 @@ not kept` when no cache entry holds what it printed.
   (`@w/envy#test` for `envy#test`).
 - `--log build`: a bare name is the one project that ran it. With several,
   the cwd's project; else refused, listing them.
+- In a project that declares it and never ran it, the name is that
+  project's: refused as not run, naming the ones that ran, as `vx why` does.
 - A skipped task's `--log` says why it never ran: what blocked it (with
   that task's `--log`), another platform, or `--fail-fast`. A blocker
   `--fail-fast` killed keeps no row, so no `--log` is offered for it.
