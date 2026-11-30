@@ -305,6 +305,39 @@ const npmTree = (v: string): string => {
 }
 
 describe('npm(): node_modules/.package-lock.json', () => {
+  // npm 12 records the linked tree itself: each package once under
+  // node_modules/.store, each dependant's path a link to it, none of them a
+  // lockfile path. Every run after a good install refused.
+  it('reads an npm 12 install-strategy=linked record by name and version', async () => {
+    const store = (v: string): string => `node_modules/.store/is-number@${v}-9C8BjRcRzDOrS4TE11sgJQ`
+    const record = (v: string): string =>
+      JSON.stringify({
+        name: 'root',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          'packages/a': { version: '1.0.0', dependencies: { 'is-number': v } },
+          'packages/a/node_modules/is-number': {
+            resolved: `${store(v)}/node_modules/is-number`,
+            link: true,
+          },
+          [store(v)]: {},
+          [`${store(v)}/node_modules/is-number`]: { version: v },
+        },
+      })
+    const installed = (v: string): Record<string, string> => ({
+      'node_modules/.package-lock.json': record(v),
+      [`${store(v)}/node_modules/is-number/package.json`]: pkg(v),
+    })
+    await write({ ...MANIFESTS, 'package-lock.json': npmLock('7.0.0'), ...installed('7.0.0') })
+    expect(await run(npm())).toBe('ok')
+    // A `git pull` that bumps the lockfile, with no install.
+    await write({ 'package-lock.json': npmLock('7.0.1') })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different package-lock.json (is-number@7.0.0 is installed, and the lockfile does not list it) — run `npm install`',
+    )
+  })
+
   it('refuses a package installed at another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,
