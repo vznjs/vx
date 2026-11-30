@@ -29,6 +29,8 @@ import {
   relock,
   releaseBinary,
   replaceBinary,
+  setCatalogs,
+  setYamlCatalog,
   startedVersion,
   upgradeArgv,
   upgradeBinary,
@@ -1390,6 +1392,144 @@ describe('upgradeManaged: core and its plugins move together', () => {
     await expect(run()).rejects.toThrow(
       'vx upgrade: pnpm add @vzn/vx@9.9.9 @vzn/vx-otel@9.9.9 --save-dev failed (exit 1) — vx changed nothing itself; if pnpm refused a version published within its minimumReleaseAge, list @vzn/vx, @vzn/vx-otel under minimumReleaseAgeExclude in pnpm-workspace.yaml',
     )
+  })
+})
+
+// 2026-11-30, pnpm 10.28 and Bun 1.4.4 against the registry: `vx upgrade` in a
+// workspace listing vx as `catalog:` ran `pnpm add @vzn/vx@0.0.664`, which wrote
+// "0.0.664" over the root's `catalog:` and left the catalog at 0.0.657, so a
+// member listing `catalog:` kept 0.0.657: two vx releases in one workspace.
+describe('upgradeManaged: a catalogued vx moves in its catalog', () => {
+  it('sets the entry in the default or a named catalog, keeping comments, quotes and a range', () => {
+    const yaml = [
+      'packages:',
+      '  - packages/*',
+      'catalog:',
+      "  '@vzn/vx': ^0.0.1 # pinned",
+      '  react: 19.0.0',
+      'catalogs:',
+      '  tools:',
+      '    "@vzn/vx": 0.0.1',
+      '',
+    ].join('\n')
+    expect(setYamlCatalog(yaml, '', '@vzn/vx', '9.9.9')).toBe(
+      yaml.replace("'@vzn/vx': ^0.0.1 #", "'@vzn/vx': ^9.9.9 #"),
+    )
+    expect(setYamlCatalog(yaml, 'tools', '@vzn/vx', '9.9.9')).toBe(
+      yaml.replace('"@vzn/vx": 0.0.1', '"@vzn/vx": 9.9.9'),
+    )
+    expect(
+      setYamlCatalog('catalogs:\n  default:\n    "@vzn/vx": 0.0.1\n', '', '@vzn/vx', '9.9.9'),
+    ).toBe('catalogs:\n  default:\n    "@vzn/vx": 9.9.9\n')
+    // None there, or a flow mapping it does not read: undefined, never a guess.
+    expect(setYamlCatalog(yaml, 'other', '@vzn/vx', '9.9.9')).toBeUndefined()
+    expect(setYamlCatalog(yaml, '', '@vzn/vx-otel', '9.9.9')).toBeUndefined()
+    expect(
+      setYamlCatalog("catalog: { '@vzn/vx': 0.0.1 }\n", '', '@vzn/vx', '9.9.9'),
+    ).toBeUndefined()
+  })
+
+  const workspace = async (
+    manager: 'pnpm' | 'bun',
+    files: Record<string, string>,
+  ): Promise<{ root: string; said: string; run: () => Promise<void> }> => {
+    const root = mkdtempSync(path.join(dir, 'cat-'))
+    for (const [rel, body] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(root, rel)), { recursive: true })
+      await writeFile(path.join(root, rel), body)
+    }
+    const tools = path.join(root, 'tools')
+    const said = path.join(root, 'said')
+    await mkdir(tools)
+    await writeFile(path.join(tools, manager), `#!/bin/sh\necho "$*" >> ${said}\n`)
+    await chmod(path.join(tools, manager), 0o755)
+    const install = {
+      manager,
+      scope: 'project' as const,
+      cwd: root,
+      field: 'devDependencies' as const,
+      plugins: ['@vzn/vx-otel'],
+    }
+    const run = async (): Promise<void> => {
+      const PATH = process.env['PATH']
+      process.env['PATH'] = `${tools}:${PATH}`
+      try {
+        await upgradeManaged(install, '9.9.9', '0.0.1')
+      } finally {
+        process.env['PATH'] = PATH
+      }
+    }
+    return { root, said, run }
+  }
+
+  it('pnpm: sets pnpm-workspace.yaml, adds only what is not catalogued, installs once', async () => {
+    const { root, said, run } = await workspace('pnpm', {
+      'package.json': JSON.stringify({
+        devDependencies: { '@vzn/vx': 'catalog:', '@vzn/vx-otel': '0.0.1' },
+      }),
+      'pnpm-workspace.yaml': 'packages:\n  - apps/*\ncatalog:\n  "@vzn/vx": 0.0.1\n',
+      'apps/web/package.json': JSON.stringify({ devDependencies: { '@vzn/vx': 'catalog:' } }),
+    })
+    await run()
+    expect(await readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8')).toBe(
+      'packages:\n  - apps/*\ncatalog:\n  "@vzn/vx": 9.9.9\n',
+    )
+    expect(await readFile(said, 'utf8')).toBe(
+      'add @vzn/vx-otel@9.9.9 --save-dev --workspace-root\ninstall\n',
+    )
+    // Every one catalogued: the install alone, once.
+    const all = await workspace('pnpm', {
+      'package.json': JSON.stringify({
+        devDependencies: { '@vzn/vx': 'catalog:', '@vzn/vx-otel': 'catalog:tools' },
+      }),
+      'pnpm-workspace.yaml':
+        'catalog:\n  "@vzn/vx": 0.0.1\ncatalogs:\n  tools:\n    "@vzn/vx-otel": 0.0.1\n',
+    })
+    await all.run()
+    expect(await readFile(all.said, 'utf8')).toBe('install\n')
+    expect(await readFile(path.join(all.root, 'pnpm-workspace.yaml'), 'utf8')).toBe(
+      'catalog:\n  "@vzn/vx": 9.9.9\ncatalogs:\n  tools:\n    "@vzn/vx-otel": 9.9.9\n',
+    )
+  })
+
+  it("bun: sets the root package.json's workspaces catalog, then installs", async () => {
+    const { root, said, run } = await workspace('bun', {
+      'package.json': `${JSON.stringify(
+        {
+          workspaces: {
+            packages: ['apps/*'],
+            catalog: { '@vzn/vx': '0.0.1', '@vzn/vx-otel': '^0.0.1' },
+          },
+          devDependencies: { '@vzn/vx': 'catalog:', '@vzn/vx-otel': 'catalog:' },
+        },
+        null,
+        2,
+      )}\n`,
+    })
+    await run()
+    expect(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))).toEqual({
+      workspaces: {
+        packages: ['apps/*'],
+        catalog: { '@vzn/vx': '9.9.9', '@vzn/vx-otel': '^9.9.9' },
+      },
+      devDependencies: { '@vzn/vx': 'catalog:', '@vzn/vx-otel': 'catalog:' },
+    })
+    expect(await readFile(said, 'utf8')).toBe('install\n')
+  })
+
+  it('a catalog entry that is not there is refused before anything runs', async () => {
+    const { root, said, run } = await workspace('pnpm', {
+      'package.json': JSON.stringify({ devDependencies: { '@vzn/vx': 'catalog:tools' } }),
+      'pnpm-workspace.yaml': 'catalog:\n  "@vzn/vx": 0.0.1\n',
+    })
+    await expect(run()).rejects.toThrow(
+      `vx upgrade: @vzn/vx is listed as "catalog:tools", and ${path.join(root, 'pnpm-workspace.yaml')} holds no such entry — add it there, then run vx upgrade again`,
+    )
+    expect(existsSync(said)).toBe(false)
+    // Nothing catalogued: no file named, nothing written.
+    expect(
+      setCatalogs({ manager: 'pnpm', scope: 'project', cwd: path.join(root, 'none') }, '9.9.9'),
+    ).toBeUndefined()
   })
 })
 

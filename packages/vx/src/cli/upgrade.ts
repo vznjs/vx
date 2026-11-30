@@ -10,7 +10,7 @@
 // manager. Handed a call by a global vx, the project's vx moves that global too
 // (`upgradeGlobal`). `upgrade`, not `update`, as bun and deno name it.
 
-import { constants, existsSync, readFileSync } from 'node:fs'
+import { constants, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createPublicKey, verify } from 'node:crypto'
 import { access, chmod, chown, link, mkdtemp, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -773,7 +773,12 @@ export function upgradeArgv(install: ManagedInstall, version: string): string[] 
     bun: { devDependencies: '--dev', dependencies: '', optionalDependencies: '--optional' },
     yarn: { devDependencies: '--dev', dependencies: '', optionalDependencies: '--optional' },
   }[manager][field]
-  const specs = [spec, ...(install.plugins ?? []).map((p) => `${p}@${version}`)]
+  const catalogued = cataloguedNames(install)
+  const specs = [PACKAGE, ...(install.plugins ?? [])]
+    .filter((p) => !catalogued.has(p))
+    .map((p) => `${p}@${version}`)
+  // Every one comes from a catalog `setCatalogs` moved: the install links it.
+  if (specs.length === 0) return [manager, 'install']
   const argv = manager === 'npm' ? ['npm', 'install', ...specs] : [manager, 'add', ...specs]
   if (flag !== '') argv.push(flag)
   // npm writes `^<version>` over an exact pin; pnpm, bun and yarn 1 keep it.
@@ -798,6 +803,168 @@ export function upgradeArgv(install: ManagedInstall, version: string): string[] 
   )
     argv.push('-W')
   return argv
+}
+
+/**
+ * The packages `install` moves that its package.json lists from a catalog
+ * (`catalog:`, `catalog:<name>`), each with its catalog's name (`''` the
+ * default). An `add` of one wrote a plain version over `catalog:` and left
+ * the catalog as it was, so every other member listing it kept the old
+ * release: two vx releases in one workspace.
+ */
+function cataloguedNames(install: ManagedInstall): Map<string, string> {
+  const out = new Map<string, string>()
+  if (install.scope !== 'project') return out
+  const deps = readJson(path.join(install.cwd, 'package.json'))?.[
+    install.field ?? 'devDependencies'
+  ]
+  if (typeof deps !== 'object' || deps === null) return out
+  for (const name of [PACKAGE, ...(install.plugins ?? [])]) {
+    const spec = (deps as Record<string, unknown>)[name]
+    const m = typeof spec === 'string' ? /^catalog:(.*)$/.exec(spec.trim()) : null
+    if (m === null) continue
+    const catalog = m[1]!.trim()
+    out.set(name, catalog === 'default' ? '' : catalog)
+  }
+  return out
+}
+
+/** The nearest `file` from `dir` up, if any. */
+function findUp(dir: string, file: string, holds?: (f: string) => boolean): string | undefined {
+  for (let d = dir; ; d = path.dirname(d)) {
+    const f = path.join(d, file)
+    if (existsSync(f) && (holds === undefined || holds(f))) return f
+    if (path.dirname(d) === d) return undefined
+  }
+}
+
+/**
+ * `text` (YAML: pnpm-workspace.yaml, .yarnrc.yml) with `pkg` set to `version`
+ * in `catalog` (`''` the default), or undefined where it holds no such entry.
+ * A text edit, so the file keeps its comments and order; a range keeps its
+ * `^` or `~`.
+ */
+export function setYamlCatalog(
+  text: string,
+  catalog: string,
+  pkg: string,
+  version: string,
+): string | undefined {
+  const lines = text.split('\n')
+  const indent = (l: string): number => l.length - l.trimStart().length
+  const blank = (l: string): boolean => l.trim() === '' || l.trimStart().startsWith('#')
+  const key = (k: string): RegExp =>
+    new RegExp(`^(\\s*)(["']?)${k.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\2\\s*:(.*)$`)
+  // The line of `k` among the mapping's children in [from, to), and its end.
+  const child = (from: number, to: number, k: string): [number, number] | undefined => {
+    const first = lines.slice(from, to).findIndex((l) => !blank(l))
+    if (first === -1) return undefined
+    const at = indent(lines[from + first]!)
+    for (let i = from + first; i < to; i++) {
+      const l = lines[i]!
+      if (blank(l) || indent(l) !== at || !key(k).test(l)) continue
+      let end = i + 1
+      while (end < to && (blank(lines[end]!) || indent(lines[end]!) > at)) end++
+      return [i, end]
+    }
+    return undefined
+  }
+  const paths = catalog === '' ? [['catalog'], ['catalogs', 'default']] : [['catalogs', catalog]]
+  for (const walk of paths) {
+    let span: [number, number] | undefined = [-1, lines.length]
+    for (const k of walk) {
+      span = span && child(span[0] + 1, span[1], k)
+      // A mapping holds nothing on its own line but a comment: `catalog: {…}` is not read.
+      if (span !== undefined && !/^\s*(#.*)?$/.test(key(k).exec(lines[span[0]]!)![3]!))
+        span = undefined
+    }
+    const entry = span && child(span[0] + 1, span[1], pkg)
+    if (entry === undefined) continue
+    const line = lines[entry[0]]!
+    const m = /^(\s*)(["']?)([^"'#\s]*)\2(\s*(?:#.*)?)$/.exec(key(pkg).exec(line)![3]!)
+    if (m === null || m[3] === '') continue
+    const range = /^[\^~]/.exec(m[3]!)?.[0] ?? ''
+    lines[entry[0]] =
+      line.slice(0, line.length - key(pkg).exec(line)![3]!.length) +
+      `${m[1]}${m[2]}${range}${version}${m[2]}${m[4]}`
+    return lines.join('\n')
+  }
+  return undefined
+}
+
+/** `pkg`'s entry in a Bun root package.json's `catalog`, set to `version`; false where it has none. */
+function setJsonCatalog(
+  json: Record<string, unknown>,
+  catalog: string,
+  pkg: string,
+  version: string,
+): boolean {
+  const at = (o: unknown, ...keys: string[]): unknown =>
+    keys.reduce<unknown>(
+      (v, k) =>
+        typeof v === 'object' && v !== null ? (v as Record<string, unknown>)[k] : undefined,
+      o,
+    )
+  const tables =
+    catalog === ''
+      ? [
+          at(json, 'workspaces', 'catalog'),
+          at(json, 'catalog'),
+          at(json, 'workspaces', 'catalogs', 'default'),
+          at(json, 'catalogs', 'default'),
+        ]
+      : [at(json, 'workspaces', 'catalogs', catalog), at(json, 'catalogs', catalog)]
+  for (const t of tables) {
+    const old = at(t, pkg)
+    if (typeof old !== 'string') continue
+    ;(t as Record<string, unknown>)[pkg] = `${/^[\^~]/.exec(old)?.[0] ?? ''}${version}`
+    return true
+  }
+  return false
+}
+
+/**
+ * Set every catalogued package `install` moves to `version` in its catalog
+ * file (pnpm-workspace.yaml, Bun's root package.json, .yarnrc.yml), so the
+ * install that follows moves every member listing it. The file, or
+ * undefined where nothing is catalogued. Written only once every entry is found.
+ */
+export function setCatalogs(install: ManagedInstall, version: string): string | undefined {
+  const catalogued = cataloguedNames(install)
+  if (catalogued.size === 0) return undefined
+  const json = install.manager === 'bun'
+  const file = json
+    ? findUp(install.cwd, 'package.json', (f) => {
+        const pkg = readJson(f)
+        return pkg !== null && ('workspaces' in pkg || 'catalog' in pkg || 'catalogs' in pkg)
+      })
+    : findUp(install.cwd, install.manager === 'yarn' ? '.yarnrc.yml' : 'pnpm-workspace.yaml')
+  const missing = (pkg: string, catalog: string): UserError =>
+    new UserError(
+      `vx upgrade: ${pkg} is listed as "catalog:${catalog}", and ${file ?? 'no catalog file'} holds no such entry — add it there, then run vx upgrade again`,
+    )
+  if (file === undefined) {
+    const [pkg, catalog] = [...catalogued][0]!
+    throw missing(pkg, catalog)
+  }
+  const text = readFileSync(file, 'utf8')
+  let next = text
+  const parsed = json ? readJson(file)! : undefined
+  for (const [pkg, catalog] of catalogued) {
+    if (parsed !== undefined) {
+      if (!setJsonCatalog(parsed, catalog, pkg, version)) throw missing(pkg, catalog)
+      continue
+    }
+    const set = setYamlCatalog(next, catalog, pkg, version)
+    if (set === undefined) throw missing(pkg, catalog)
+    next = set
+  }
+  if (parsed !== undefined) {
+    const tab = /^[ \t]+(?=")/m.exec(text)?.[0] ?? '  '
+    next = JSON.stringify(parsed, null, tab) + (text.endsWith('\n') ? '\n' : '')
+  }
+  if (next !== text) writeFileSync(file, next)
+  return file
 }
 
 /**
@@ -854,6 +1021,7 @@ export async function upgradeManaged(
       `vx upgrade: this vx was installed by ${argv[0]}, which is not on PATH — vx does not install package managers; run it yourself: ${argv.join(' ')} (in ${install.cwd})`,
     )
   }
+  const catalog = setCatalogs(install, version)
   ui.print(
     'out',
     ui.status(
@@ -861,9 +1029,13 @@ export async function upgradeManaged(
       'vx upgrade',
       `${step}${version === current ? 'plugins' : current} → ${version}`,
     ),
-    ui.text([ui.cmd(argv.join(' ')), ui.dim(` in ${install.cwd}`)]),
+    ui.text(...(catalog === undefined ? [] : [[ui.dim('catalog set in '), catalog]]), [
+      ui.cmd(argv.join(' ')),
+      ui.dim(` in ${install.cwd}`),
+    ]),
   )
-  for (const cmd of [argv, settleArgv(install)]) {
+  const settle = settleArgv(install)
+  for (const cmd of [argv, settle?.join(' ') === argv.join(' ') ? undefined : settle]) {
     if (cmd === undefined) continue
     const proc = Bun.spawnSync({
       cmd: [bin, ...cmd.slice(1)],
@@ -872,7 +1044,7 @@ export async function upgradeManaged(
     })
     if (proc.exitCode !== 0) {
       throw new UserError(
-        `vx upgrade: ${cmd.join(' ')} failed (exit ${proc.exitCode}) — vx changed nothing itself${
+        `vx upgrade: ${cmd.join(' ')} failed (exit ${proc.exitCode}) — ${catalog === undefined ? 'vx changed nothing itself' : `vx changed only the catalog in ${catalog}`}${
           // The install is pinned, so pnpm refuses a release younger than its
           // minimumReleaseAge rather than mixing releases; its words print above,
           // so the way out is named.

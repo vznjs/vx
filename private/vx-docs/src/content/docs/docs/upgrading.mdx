@@ -163,6 +163,7 @@ CI installs what the lockfile pins, so a commit from step 3 is the whole CI upgr
 | as a binary, by hand    | downloads the release and replaces itself                |
 
 - **Plugins move too.** Every `@vzn/vx-*` plugin in the same `package.json` installs at the same version.
+- **Catalogs move.** A vx listed as `catalog:` changes in its catalog, so every package on it moves.
 - **The download is checked.** A hand-installed binary checks npm's signature and the file's hash first. Any mismatch refuses, and nothing is replaced.
 - **A broken binary is undone.** The new vx must answer `--version` within 10 s, or the old one comes back and the command exits 1.
 - **The lock follows.** After an install inside a workspace, the new vx runs `vx lock`. If that fails, it prints `vx lock failed: run vx lock`.

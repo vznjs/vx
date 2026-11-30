@@ -4279,6 +4279,10 @@ pnpm add @vzn/vx@0.0.2 @vzn/vx-otel@0.0.2 --save-dev
   release: `› vx upgrade  plugins → 0.0.2`.
 - A plugin in another field than core is refused, so no install moves a
   dependency's field.
+- One listed as `catalog:` or `catalog:<name>` moves in its catalog:
+  `pnpm-workspace.yaml`, `.yarnrc.yml`, or Bun's root `package.json`.
+- Then the manager installs, so every member on that catalog moves too.
+  An `add` would pin the root alone and leave the members behind.
 - The versions are pinned, so pnpm's `minimumReleaseAge` refuses a
   release too young rather than mixing releases.
 - That error names `minimumReleaseAgeExclude`.
