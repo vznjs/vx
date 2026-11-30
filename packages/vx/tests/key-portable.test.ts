@@ -3,8 +3,10 @@
 // times a checkout moved, a rebuilt index, and the same bytes still
 // uncommitted. A real change still moves exactly the keys that read it. A
 // probe of each case found no drift (hardening, 2026-11-24); this holds it.
+// A workspace moved with its `.vx` keeps no fact of its old path (moon#2795:
+// a graph cached with absolute paths ran tasks in the old directory).
 import { realpathSync } from 'node:fs'
-import { mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'bun:test'
@@ -118,3 +120,18 @@ it('a commit keys alike in every checkout, and a change moves only its readers',
     rootPkg: ['app#build'],
   })
 }, 120_000)
+
+it('a workspace moved with its .vx runs at its new path and keys an edit made there', async () => {
+  const before = clone('mover')
+  expect((await vx(before, ['run', 'build', '--all'])).code).toBe(0)
+  const moved = path.join(tmp, 'moved')
+  await rename(before, moved)
+  // The same size and mtime: only the bytes say it changed.
+  const a = path.join(moved, 'packages/lib/src/a.ts')
+  const { mtime } = await stat(a)
+  await writeFile(a, 'export const a = 9\n')
+  await utimes(a, mtime, mtime)
+  expect((await vx(moved, ['run', 'build', '--all'])).code).toBe(0)
+  expect(await Bun.file(path.join(moved, 'packages/lib/dist/out.js')).text()).toContain('a = 9')
+  expect(await Bun.file(path.join(moved, 'packages/app/dist/out.js')).text()).toContain('b = 2')
+}, 60_000)
