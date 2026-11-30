@@ -261,13 +261,24 @@ describe('defaultLogger visibility matrix — broad', () => {
     )
   })
 
-  it.each(['none', 'hash-only'] as const)('aborted → silent under %s', (mode) => {
+  it('aborted → silent under none', () => {
     const out = sink()
-    const log = defaultLogger(NO_COLORS, { mode }, out)
+    const log = defaultLogger(NO_COLORS, { mode: 'none' }, out)
     const n = mkNode('one#build')
     log.taskComplete(n, mkOutcome(n, 'aborted', { exitCode: 143, timing: { startNs: 1n } }))
     log.runEnd?.()
     expect(out.text()).toBe('')
+  })
+
+  // One line per task: a --fail-fast audit listed the failure and its
+  // skips, never the tasks it killed.
+  it('aborted → its line under hash-only', () => {
+    const out = sink()
+    const log = defaultLogger(NO_COLORS, { mode: 'hash-only' }, out)
+    const n = mkNode('one#build')
+    log.taskComplete(n, mkOutcome(n, 'aborted', { exitCode: 143, timing: { startNs: 1n } }))
+    log.runEnd?.()
+    expect(out.text()).toBe('aborted one#build abcdef0123456789\n')
   })
 })
 

@@ -458,7 +458,7 @@ export function settingRefusal(
   if (kind.type === 'duration') {
     const bare = n !== null && Number.isSafeInteger(n) && n > 0
     // A bare number past the ceiling is past it in either unit it could mean.
-    const ms = bare ? n : typeof raw === 'string' ? parseDuration(raw) : null
+    const ms = bare || n === 0 ? n : typeof raw === 'string' ? parseDuration(raw) : null
     if (bare && !(kind.timer === true && n > MAX_TIMEOUT_MS)) {
       // Below a thousand the number most likely meant seconds (`--timeout
       // 5`): that reading leads.

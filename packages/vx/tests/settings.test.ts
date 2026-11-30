@@ -202,6 +202,13 @@ describe('a workspace', () => {
     expect(() => validateWorkspace({ run: { timeout: '-1s' } } as never, 'w')).toThrow(
       'w: `run.timeout` must be more than 0 — omit it for no limit (got "-1s")',
     )
+    // A bare 0 got the generic "must be a duration like '500ms'" instead.
+    expect(() => validateWorkspace({ run: { timeout: 0 } } as never, 'w')).toThrow(
+      'w: `run.timeout` must be more than 0 — omit it for no limit (got 0)',
+    )
+    expect(() => settingEnv('run.timeout', { VX_RUN_TIMEOUT: '0' })).toThrow(
+      'VX_RUN_TIMEOUT must be more than 0 — omit it for no limit (got 0)',
+    )
     // Omitted, these take their default, not "no limit".
     for (const [key, raw] of [
       ['killGrace', '0ms'],
@@ -276,8 +283,8 @@ describe('the environment', () => {
     expect(() => checkSettingsEnv({ VX_KILL_GRACE_MS: '200', VX_TIMING: '1' })).not.toThrow()
   })
   it('refuses a value its kind does not take, before any verb runs', () => {
-    expect(() => checkSettingsEnv({ VX_RUN_TIMEOUT: '0' })).toThrow(
-      "VX_RUN_TIMEOUT must be a duration like '500ms', '30s' or '5m', at most 24 days (got 0)",
+    expect(() => checkSettingsEnv({ VX_RUN_TIMEOUT: 'soon' })).toThrow(
+      "VX_RUN_TIMEOUT must be a duration like '500ms', '30s' or '5m', at most 24 days (got soon)",
     )
     expect(() => checkSettingsEnv({ VX_RUN_RETRIES: '-1' })).toThrow('VX_RUN_RETRIES')
   })
