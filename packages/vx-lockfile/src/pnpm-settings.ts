@@ -43,6 +43,8 @@ export function workspaceSettings(text: string): string | undefined {
  * dependency source is not one: the env lockfile records it.
  */
 export function includedFiles(text: string): string[] {
+  // Most files name none: no second YAML parse on every run's settings read.
+  if (!text.includes('include')) return []
   let doc: unknown
   try {
     doc = Bun.YAML.parse(text)
