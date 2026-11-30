@@ -148,7 +148,7 @@ export function* taskBlockPieces(
     // No section label for the command (owner cut it) — the dim `$ `
     // line under the header reads as the command on its own.
     const at = body.dir === undefined || body.dir === '' ? '' : `${body.dir} `
-    lines.push('', corner(`${at}$ ${shownCommand(node, forwardArgs)}`), '')
+    lines.push('', corner(hang(at, shownCommand(node, forwardArgs))), '')
   }
 
   const isFile = links && outcome.status === 'failed' ? fileMemo() : undefined
@@ -1119,7 +1119,17 @@ export function formatFrameOpen(
   const corner = (t: string) => paint('muted', t, colors)
   const cmd = shownCommand(node, forwardArgs)
   const mark = persistentMark(node, colors)
-  return `${corner('┌─')} ${mark}${paintTaskId(node, colors, { bold: true })} ${corner('>')} $ ${cmd}`
+  const head = `${corner('┌─')} ${mark}${paintTaskId(node, colors, { bold: true })} ${corner('>')} `
+  return hang(head, cmd)
+}
+
+/**
+ * `prefix` then a command, its later lines under its first: flush left, a
+ * multi-line command's `echo b` read as a line the task printed.
+ */
+function hang(prefix: string, cmd: string): string {
+  const pad = ' '.repeat(Bun.stringWidth(prefix) + 2)
+  return `${prefix}$ ${cmd.replaceAll(/\n(?=.)/g, `\n${pad}`)}`
 }
 
 /**
