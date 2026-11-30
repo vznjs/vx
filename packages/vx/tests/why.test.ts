@@ -1021,6 +1021,37 @@ describe('vx why after a run of only a group (X-50)', () => {
   }, 30_000)
 })
 
+describe('vx why of a project named like another task', () => {
+  it('points at its tasks before a near task name', async () => {
+    const root = await makeWorkspace()
+    try {
+      for (const [name, task] of [
+        ['lib', 'build'],
+        ['t', 'big'],
+      ]) {
+        const dir = path.join(root, 'packages', name!)
+        await mkdir(dir, { recursive: true })
+        await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name }))
+        await writeFile(
+          path.join(dir, 'vx.config.mjs'),
+          `export default { tasks: { ${task}: { exec: { command: 'true' } } } }\n`,
+        )
+      }
+      expect((await vx(root, ['run', 'lib#build', 't#big'])).code).toBe(0)
+      // `lib` is two edits from the task `big`: it hinted t#big.
+      const r = await vx(root, ['why', 'lib'])
+      expect({ code: r.code, err: r.err.trim() }).toEqual({
+        code: 1,
+        err: noticed(
+          'vx why: no recorded runs for task "lib" — lib is a project: name one of its tasks, as lib#build',
+        ).trimEnd(),
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+})
+
 describe('vx why — what to do', () => {
   it('covers exactly the kinds the key fold captures', () => {
     // From the source of truth, not from the map: every `kind: '…'` the

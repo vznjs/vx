@@ -146,6 +146,11 @@ export function parseWhyArgs(args: readonly string[]): WhyArgs {
  * the runnable `project#task`; an anchored query is matched whole.
  */
 function suggest(query: string, ids: readonly string[], invoked: boolean): string {
+  // A project's name, read as a task's: name one of its tasks. First: an
+  // exact name beat by a near one hinted `vx why lib` at `t#big`.
+  const own = query.includes('#') ? [] : ids.filter((id) => splitTaskId(id)[0] === query)
+  if (own.length > 0)
+    return ` — ${query} is a project: name one of its tasks, as ${own.slice(0, 3).join(', ')}`
   let hits: string[]
   if (query.includes('#')) {
     hits = nearMatches(query, ids)
@@ -158,10 +163,6 @@ function suggest(query: string, ids: readonly string[], invoked: boolean): strin
     hits = nearMatches(query, byTask.keys()).flatMap((t) => byTask.get(t) ?? [])
   }
   if (hits.length > 0) return ` — did you mean ${hits.slice(0, 3).join(', ')}?`
-  // A project's name, read as a task's: name one of its tasks.
-  const own = query.includes('#') ? [] : ids.filter((id) => splitTaskId(id)[0] === query)
-  if (own.length > 0)
-    return ` — ${query} is a project: name one of its tasks, as ${own.slice(0, 3).join(', ')}`
   // No near name: say where to look, or that there is nothing yet.
   // A run of only group tasks records no task row: "nothing has run" was
   // false there, and its advice re-ran the group to the same answer.
