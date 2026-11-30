@@ -1,7 +1,8 @@
 // `vx show <task>` claims every field the run reads, yet its block left
 // out `exec.interactive` (the task holds the terminal) and
 // `exec.env.secret` (names masked whatever they are called) (X-47), and
-// later `exec.platforms`, `outputs.clean` and `inputs.stability`.
+// later `exec.platforms`, `outputs.clean`, `inputs.stability` and
+// `exec.worker` (the worker type a distributed run places it on).
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -43,7 +44,7 @@ export default {
         env: { passThrough: ['GH_PAT'], secret: ['GH_PAT'] },
       },
     },
-    quiet: { exec: { command: 'true', interactive: false } },
+    quiet: { exec: { command: 'true', interactive: false, worker: 'ubuntu' } },
     tsc: {
       exec: { command: 'tsc -b', platforms: ['linux-x64', 'darwin-arm64'] },
       inputs: { files: ['src/**'], stability: { strategy: 'mutable', severity: 'error' } },
@@ -75,6 +76,7 @@ export default {
         gradientRule({ enabled: false }, 'a#quiet'),
         '  dir          packages/a',
         '  command      true',
+        '  worker       ubuntu',
         '  interactive  no',
         '',
       ].join('\n'),

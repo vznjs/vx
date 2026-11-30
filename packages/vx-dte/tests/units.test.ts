@@ -7301,3 +7301,41 @@ it('a cancelled attempt that ends after its retry leaves the retry its time', as
     await h.stop()
   }
 }, 30_000)
+
+// A task core hands over while its upstream's entry is still being shared
+// passed the lost check before the run stranded: queued after, no worker
+// ever took it and the run hung until its timeout (2026-11-30).
+it('a task handed over as the run strands fails with it, not waits for good', async () => {
+  const a = [
+    'a',
+    {
+      id: 'a',
+      deps: [],
+      projectDir: '/ws',
+      config: { exec: { command: 'x' }, cache: true, outputs: { files: ['dist/**'] } },
+    } as unknown as TaskNode,
+  ] as const
+  const h = await harness(new Map([a, node('b', ['a'])]), undefined, 60_000, (id) =>
+    id === 'a' ? 'k-a' : undefined,
+  )
+  try {
+    let release!: () => void
+    h.store.artifacts.share = () => new Promise<boolean>((r) => (release = () => r(true)))
+    h.o.spawned('w#1', { size: 'small', cpu: 1, memory: 1 })
+    const b = h.o.execute(h.req('b'))
+    await Bun.sleep(20)
+    h.o.failed('w#1', 'install exited 1')
+    expect(h.o.lost).toBe('no worker could start: w#1 install exited 1')
+    release()
+    const got = await Promise.race([
+      b.then(
+        () => 'resolved',
+        (e: Error) => `rejected: ${e.message}`,
+      ),
+      Bun.sleep(1500).then(() => 'hung'),
+    ])
+    expect(got).toContain('rejected')
+  } finally {
+    await h.stop()
+  }
+})

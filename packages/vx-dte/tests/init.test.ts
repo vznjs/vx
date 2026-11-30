@@ -678,6 +678,10 @@ export default { plugins: [dte({ relay: ${JSON.stringify(relay)}, workers: { lin
   expect(said({ VX_DTE_RELAY: 'wss://u:s3cret@relay.example.com' })).toStartWith(
     '✗ vx dte worker  VX_DTE_RELAY must be http(s), got wss://***@relay.example.com\n',
   )
+  // A password with `/` unescaped is no URL: cut at it, the rest was printed.
+  expect(said({ VX_DTE_RELAY: 'wss://u:s3/cret@relay.example.com' })).toStartWith(
+    '✗ vx dte worker  VX_DTE_RELAY must be http(s), got wss://***@relay.example.com\n',
+  )
   await workspace('wss://u:s3cret@relay.example.com')
   expect(said({})).toContain(
     'dte() option "relay" must be an http(s) URL, got "wss://***@relay.example.com"',

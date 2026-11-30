@@ -112,7 +112,7 @@ A job uses a lent token over its own. It never lends one on, nor any once its re
 
 An upload answered with a 5xx or a 429, or whose connection reset, is sent again, `retries` + 1 tries in all (3 by default). A PUT names its hash, so a second one stores the same bytes.
 
-A download is asked again the same way, so one reset connection is no miss. In a distributed run a read that fails fails the run.
+A check and a download are asked again the same way, so one 503 or reset connection is no miss. In a distributed run a read that fails fails the run.
 
 An artifact is immutable on the server: one that did not read back (corrupt) is not replaced.
 

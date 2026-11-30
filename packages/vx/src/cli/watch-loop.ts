@@ -32,7 +32,7 @@ import {
   makeWatchIgnore,
   shapesWatchedSet,
 } from './watch-filter.js'
-import { CLOSED, realDir, type WatchHandle, WatcherPool } from './watch-fs.js'
+import { CLOSED, ownOutputFile, realDir, type WatchHandle, WatcherPool } from './watch-fs.js'
 import { ChangeJudge } from './watch-judge.js'
 import type { KeptResults } from './watch-kept.js'
 import { type WatchCycle, watchCycle } from './watch-cycle.js'
@@ -267,6 +267,8 @@ class WatchLoop {
   /** A declared output, tracked or not: the cycle notice's advice turns on it. */
   private isOutputPath: ReturnType<typeof makeWatchIgnore>
   private isInputPath: (abs: string) => boolean
+  /** The file vx's own output is redirected to (`ownOutputFile`). */
+  private readonly isOwnOutput = ownOutputFile()
   private fenced: ReturnType<typeof makeFence>
   /** Every project's directory, in scope or not (`WatchLoopArgs.fenceDirs`). */
   private allDirs: readonly string[]
@@ -550,6 +552,7 @@ class WatchLoop {
   }
 
   private trigger(label: string, abs: string): void {
+    if (this.isOwnOutput(abs)) return
     const changes = this.changes
     if (!changes.pending.has(abs)) changes.pending.set(abs, label)
     changes.sawEvent(abs)

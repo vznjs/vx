@@ -235,7 +235,7 @@ async function redirected(res: Response, from: string): Promise<Error> {
   await res.body?.cancel()
   const to = res.headers.get('location')
   return new Error(
-    `HTTP ${res.status}${to === null ? '' : ` to ${new URL(to, from).href}`}: not followed, as it would carry the server's headers; name the server's own URL`,
+    `HTTP ${res.status}${to === null ? '' : ` to ${shown(new URL(to, from).href)}`}: not followed, as it would carry the server's headers; name the server's own URL`,
   )
 }
 
@@ -724,13 +724,6 @@ export class VxCacheLayer implements RemoteCacheLayer {
     return res
   }
 
-  private json(path: string, body: unknown): Promise<Response | undefined> {
-    return this.request(path, {
-      body: JSON.stringify(body),
-      headers: { 'content-type': 'application/json' },
-    })
-  }
-
   /** A token refusal met by `open`'s ask, which no call could throw: the next check or download does. */
   private unsaid: Error | undefined
   /** A `replace` refused was said: it is said once a run. */
@@ -827,7 +820,12 @@ export class VxCacheLayer implements RemoteCacheLayer {
     hashes: readonly string[],
     again: boolean,
   ): Promise<Map<string, { size: number; scope: string }>> {
-    const res = await this.json('/v1/artifacts', { hashes, scopes })
+    // Retried as a download is: one 503 or 429 here failed the run's whole
+    // probe, and a run that plans on it asked each key apart.
+    const res = await this.retried('/v1/artifacts', {
+      body: JSON.stringify({ hashes, scopes }),
+      headers: { 'content-type': 'application/json' },
+    })
     if (res === undefined) return new Map()
     if (res.status !== 200) {
       const max = limitsNamed(res)?.maxCheckHashes
@@ -1099,6 +1097,9 @@ const MAX_TIMER_MS = 2 ** 31 - 1
 
 /** `url` as a refusal may print it: a `user:pass@` would reach the CI log. */
 function shown(url: string): string {
+  // A url no parser reads (a password with `/`, `?` or `#` unescaped) ends
+  // its userinfo at the last `@`: cut at the first, the rest was printed.
+  if (URL.parse(url) === null) return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/is, '$1***@')
   return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, '$1***@')
 }
 

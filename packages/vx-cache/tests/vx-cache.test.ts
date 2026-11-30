@@ -506,6 +506,42 @@ describe('VxCacheLayer', () => {
       await elsewhere.stop(true)
     }
   })
+
+  // A relative Location resolved against a url holding `user:pw@` named
+  // the password in the refusal, which a CI log keeps.
+  it("names a redirect without the url's credentials", async () => {
+    const moved = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => new Response(null, { status: 302, headers: { location: '/elsewhere' } }),
+    })
+    try {
+      const c = new VxCacheLayer(
+        {
+          url: `http://user:s3cret@127.0.0.1:${moved.port}`,
+          timeoutMs: 5_000,
+          uploadTimeoutMs: 5_000,
+          retries: 0,
+          headers: {},
+          issuer: GITHUB,
+          repository: REPO,
+        },
+        fetch,
+        { VX_CACHE_TOKEN: write },
+      )
+      c.refs = [MAIN]
+      const err = await c.has('aa11').then(
+        () => undefined,
+        (e: Error) => e.message,
+      )
+      expect(err).toContain(
+        `HTTP 302 to http://***@127.0.0.1:${moved.port}/elsewhere: not followed`,
+      )
+      expect(err).not.toContain('s3cret')
+    } finally {
+      await moved.stop(true)
+    }
+  })
 })
 
 describe("the server's limits", () => {
@@ -1496,6 +1532,36 @@ describe('config', () => {
         .get('ab17')
         .catch(() => undefined)
       expect(asked).toBe(1)
+    } finally {
+      await srv.stop()
+    }
+  })
+
+  // A check was sent once: one 503 or 429 failed the run's whole probe,
+  // and a run that plans on it asked each key apart (2026-11-30).
+  it('asks a check again after a 5xx, a 429 or a reset connection', async () => {
+    const srv = server()
+    try {
+      const token = await srv.token(MAIN_JOB)
+      await layer(srv.url, token).put('ab19', new Blob(['xyzw']), { durationMs: 1 })
+      const faults: (number | 'reset')[] = [503, 429, 'reset']
+      let asked = 0
+      const flaky: typeof fetch = Object.assign(
+        (input: string | URL | Request, init?: RequestInit) => {
+          if (init?.method !== 'POST') return fetch(input, init)
+          asked++
+          const fault = faults.shift()
+          if (fault === 'reset')
+            return Promise.reject(Object.assign(new Error('socket closed'), { code: 'ECONNRESET' }))
+          if (fault !== undefined) return Promise.resolve(new Response('busy', { status: fault }))
+          return fetch(input, init)
+        },
+        { preconnect: fetch.preconnect },
+      )
+      const c = layer(srv.url, token, [MAIN], flaky, 3)
+      ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async () => {}
+      expect(await c.has('ab19')).toEqual({ size: 4 })
+      expect(asked).toBe(4)
     } finally {
       await srv.stop()
     }

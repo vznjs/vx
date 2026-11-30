@@ -2637,7 +2637,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - Otherwise the loop re-runs on it. After three such cycles in a row, watch names the path and the remedy, once, and keeps going.
 - A git-ignored path never starts a cycle, since no cache key can see it. The exceptions follow.
 - In a submodule, the submodule's own `.gitignore` decides, as its keys read it.
-- Your edit to an ignored file still starts one in a project with a task that has a command and no cache: that task reads what it likes.
+- Your edit to an ignored file still starts one in a project with a task that has a command and no `inputs`: that task reads what it likes.
 - That holds outside any project nested in it, and for an ignored file a task names outright.
 - A write the last cycle made is not an edit, read off the later of its mtime and ctime. So an output a cache hit restores is the run's.
 - Unless no command of the cycle may have made it: an edit to `node_modules/.gen/**` after its task ran, while another task held the run, is a cycle.
@@ -2717,6 +2717,7 @@ Some paths never start a cycle. Everything else does, and the cache keys decide 
 | `.vx/tmp/`                | where restores stage                                        |
 | the resolved cache folder | vx's own cache writes                                       |
 | `mkdir src/new`           | a new empty folder holds nothing a key reads                |
+| `vx watch … > build.log`  | the file vx's own output goes to, inside a project or not   |
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
@@ -5199,7 +5200,7 @@ Fields the task does not set are left out. An empty list prints `none`.
 - `command  (group)`: a group task; `(no-op task)`: one with `inputs`
   and no `exec`.
 - Fields shown: description, command, `dependsOn`, `timeout`, `retries`,
-  `env.passThrough` / `env.define` / `env.secret`, `remote`, `platforms`,
+  `env.passThrough` / `env.define` / `env.secret`, `remote`, `platforms`, `worker`,
   `sandbox`.
 - More fields: `persistent` (`yes`, or its `readyWhen`) and
   `interactive` (`yes` / `no`).
@@ -6305,6 +6306,8 @@ not kept` when no cache entry holds what it printed.
   (`@w/envy#test` for `envy#test`).
 - `--log build`: a bare name is the one project that ran it. With several,
   the cwd's project; else refused, listing them.
+- In a project that declares it and never ran it, the name is that
+  project's: refused as not run, naming the ones that ran, as `vx why` does.
 - A skipped task's `--log` says why it never ran: what blocked it (with
   that task's `--log`), another platform, or `--fail-fast`. A blocker
   `--fail-fast` killed keeps no row, so no `--log` is offered for it.
