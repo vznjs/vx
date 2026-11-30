@@ -191,6 +191,36 @@ describe('configErrorFrame', () => {
     )
   })
 
+  // Unplaced, each printed the config's absolute path and no line.
+  it('frames a top-level value JSON cannot carry, and a config that is no object', async () => {
+    const top = path.join(dir, 'top', 'vx.config.ts')
+    await mkdir(path.dirname(top), { recursive: true })
+    await writeFile(top, "// export default\nexport default {\n  tags: new Set(['a']),\n}\n")
+    const cwd = path.dirname(top)
+    const json = 'a config must be JSON data, because the cache key is built from its JSON'
+    expect(configErrorFrame(`${top}: tags is an instance of Set — ${json}`, cwd)).toBe(
+      `vx.config.ts:3:3: tags is an instance of Set — ${json}\n\n` +
+        '  1 | // export default\n' +
+        '  2 | export default {\n' +
+        "> 3 |   tags: new Set(['a']),\n" +
+        '    |   ^',
+    )
+    expect(
+      configErrorFrame(`${top}: the default export is an instance of P — ${json}`, cwd)?.split(
+        '\n',
+      )[0],
+    ).toBe(`vx.config.ts:2:1: the default export is an instance of P — ${json}`)
+    const array = path.join(dir, 'top', 'cjs', 'vx.config.cjs')
+    await mkdir(path.dirname(array), { recursive: true })
+    await writeFile(array, 'module.exports = []\n')
+    expect(
+      configErrorFrame(
+        `${array} must be an object (fields: name, tags, tasks), not an array`,
+        cwd,
+      )?.split('\n')[0],
+    ).toBe('cjs/vx.config.cjs:1:1 must be an object (fields: name, tags, tasks), not an array')
+  })
+
   it('frames a backticked setting, nested or not, and a refused task name', async () => {
     const ws = path.join(dir, 'named', '.vx', 'workspace.ts')
     await mkdir(path.dirname(ws), { recursive: true })

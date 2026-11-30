@@ -8,10 +8,11 @@ import { readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
 // `<file>: tasks.<path>[:] …`, `<file>: \`<setting>\` …`, `<file>: task name
-// "<name>" …`, or a top-level `<file> has unknown field …`, from a project's
-// vx.config or the workspace's.vx/workspace.ts.
+// "<name>" …`, a top-level `<file> has unknown field …`, or a value JSON
+// cannot carry at the top (`<file>: tags is an instance of Set …`), from a
+// project's vx.config or the workspace's.vx/workspace.ts.
 const HEAD =
-  /^(\/[^\n]*?\/(?:vx\.config|\.vx\/workspace)\.[cm]?[jt]s)(?:: (?:(tasks\.[^\s:]+)(:?)|`([^`\n]+)`|task name ("(?:[^"\\\n]|\\.)*")))? /
+  /^(\/[^\n]*?\/(?:vx\.config|\.vx\/workspace)\.[cm]?[jt]s)(?:: (?:(tasks\.[^\s:]+)(:?)|`([^`\n]+)`|task name ("(?:[^"\\\n]|\\.)*")|(name|tags|tasks|the default export)(?= is )))? /
 
 /**
  * A quoted name as the source spells it. A glob refusal quotes the glob
@@ -47,9 +48,10 @@ interface Framed {
 function framedParts(message: string, cwd: string): Framed | undefined {
   const head = HEAD.exec(message)
   if (head === null) return positionFrame(message, cwd)
-  const [, file, tasksPath, colon, setting, taskName] = head as unknown as [
+  const [, file, tasksPath, colon, setting, taskName, top] = head as unknown as [
     string,
     string,
+    string?,
     string?,
     string?,
     string?,
@@ -72,11 +74,20 @@ function framedParts(message: string, cwd: string): Framed | undefined {
       ? ['tasks', unquote(taskName)]
       : element !== null
         ? element[1]!.split('.')
-        : (tasksPath ?? setting)?.split('.')
+        : top !== undefined && top !== 'the default export'
+          ? [top]
+          : (tasksPath ?? setting)?.split('.')
   const segments = [
     ...(fieldPath ?? []),
     ...(named === null || element !== null ? [] : [named[1]!]),
   ]
+  // The config as a whole (an array, a class instance): at its default
+  // export. Unplaced, it printed with the file's absolute path and no line.
+  if (
+    top === 'the default export' ||
+    (segments.length === 0 && rest.startsWith('must be an object'))
+  )
+    return sourceFrame(file, defaultExport, message.slice(file.length), cwd)
   if (segments.length === 0) return undefined
   const source = readOr(file)
   if (source === undefined) return undefined
@@ -318,6 +329,13 @@ const NOT_OBJECT =
 const MISSING_EXPORT =
   /^(?:Project|Workspace) config (\/[^\n]*?\/(?:vx\.config|\.vx\/workspace)\.[cm]?[jt]s): (an import names an export its module lacks: Export named '([^'\n]+)' not found in module '([^'\n]+)'[^]*)$/
 
+/** Where the config's default export is written (`module.exports =` in CommonJS), or -1. */
+function defaultExport(source: string): number {
+  const at = /^(?:export\s+default\b|module\.exports\s*=)/m
+  // Its own line first: the words in a comment above it are no export.
+  return (at.exec(source) ?? new RegExp(at.source.slice(1)).exec(source))?.index ?? -1
+}
+
 /** The file, the source offset `find` places in it, and what follows `<file>:<line>:<col>`. */
 function sourceFrame(
   file: string,
@@ -398,7 +416,10 @@ function positionFrame(message: string, cwd: string): Framed | undefined {
     return sourceFrame(
       file,
       // No default: at the named export written instead, when there is one.
-      (src) => (/^export\s+default\b/m.exec(src) ?? /^export\b/m.exec(src))?.index ?? -1,
+      (src) => {
+        const at = defaultExport(src)
+        return at >= 0 ? at : (/^export\b/m.exec(src)?.index ?? -1)
+      },
       `: ${said}`,
       cwd,
     )
@@ -603,7 +624,7 @@ export function configRefusal(message: string, cwd: string): ConfigRefusal | und
   if (p === undefined) {
     const head = HEAD.exec(message)
     // Only a refusal of a field: `<file> (after plugin 'p'): …` says its own.
-    if (head === null || (head[2] ?? head[4] ?? head[5]) === undefined) return undefined
+    if (head === null || (head[2] ?? head[4] ?? head[5] ?? head[6]) === undefined) return undefined
     where = shownPath(head[1]!, cwd)
     said = message.slice(head[1]!.length).replace(/^:? /, '')
   } else {
