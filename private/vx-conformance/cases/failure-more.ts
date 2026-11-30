@@ -536,6 +536,7 @@ export default [
     title: 'A task named like a route, `t--src/app/[id]/page`, is one name in dependsOn',
     why: 'An exact name in dependsOn is matched as written, whatever characters it holds. Generated task names often follow file routes and contain `[`, `]` or `/`. Reading such a name as a pattern links the wrong task or none, and the dependant runs without what it needs.',
     from: GRAPH,
+    needs: ['any-char-task-name'],
     workspace: app({
       all: plain(['t--src/app/[id]/page']),
       't--src/app/[id]/page': plain(),

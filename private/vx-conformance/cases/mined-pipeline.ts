@@ -2171,6 +2171,7 @@ export default [
     title: 'A task named `build all` runs when asked for by that name',
     why: 'Script names in package.json may hold spaces, and some projects use them. A runner that splits the name on its way through a shell, a config or its own task id finds `build` and `all`, or nothing. The task runs and replays next time.',
     from: ['cli-task-names', 'run-spaced-value'],
+    needs: ['any-char-task-name'],
     workspace: {
       projects: { a: { tasks: { 'build all': task(CONCAT) }, files: { 'src/a.txt': 'a\n' } } },
     },
