@@ -777,6 +777,58 @@ it('asks no worker for a task pinned to an online one', () => {
   expect(r.workers.map((w) => `${w.id} ${w.ran.join(',')}`)).toEqual(['tiny#1 gen,use'])
 })
 
+// A task far past a short history (10 ms, ran a minute) was expected to
+// end within its 10 ms again at each decision: the idle worker kept for its
+// dependant was due then, so the run decided every 10 ms while it ran,
+// 5711 decisions in the sim (2026-11-30). Past its mean, it runs as long
+// again as it ran.
+it('decides no more often than a task overrunning its history', () => {
+  let decides = 0
+  const decide = Planner.prototype.decide
+  Planner.prototype.decide = function (...a) {
+    decides++
+    return decide.apply(this, a)
+  }
+  try {
+    simulate(
+      [
+        {
+          id: 'slow',
+          deps: [],
+          exec: true,
+          cache: true,
+          ran: { ms: 60_000, cores: 2, memory: 32e9 },
+          known: { ms: 10, cores: 0.5, memory: 1e9 },
+        },
+        {
+          id: 'quick',
+          deps: [],
+          exec: true,
+          cache: true,
+          ran: { ms: 100, cores: 0.1, memory: 2e9 },
+        },
+        {
+          id: 'after',
+          deps: ['slow'],
+          exec: true,
+          cache: true,
+          ran: { ms: 1, cores: 16, memory: 2e9 },
+        },
+      ],
+      {
+        sizes: [
+          { name: 'tiny', max: 1, cpu: 2, memory: 1e9 },
+          { name: 'big', max: 3, cpu: 4, memory: 16e9 },
+        ],
+        warmUpMs: () => 20_000,
+      },
+    )
+  } finally {
+    Planner.prototype.decide = decide
+  }
+  expect(decides).toBeLessThan(100)
+})
+
 // Files left on a worker of another platform pin nothing: the run makes
 // them again where the dependant goes (`Orchestrator.pinUp`). The sim
 // pinned the dependant to the Mac and churned Linux workers for good.

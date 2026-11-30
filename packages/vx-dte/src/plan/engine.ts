@@ -886,8 +886,8 @@ export class Engine {
       const surv = Phi((mu - Math.log(a)) / sg)
       if (surv > 0) return Math.max(0, (e * Phi((mu + s2 - Math.log(a)) / sg)) / surv - a)
     }
-    // past its mean with no spread known: as long again (the most uncertain guess)
-    return e - a > 0 ? e - a : e
+    // past its mean with no spread known: as long again as it ran (the most uncertain guess)
+    return e - a > 0 ? e - a : Math.max(e, a)
   }
   private live(): Worker[] {
     return this.workers.filter((w) => w.leftAt === undefined)
