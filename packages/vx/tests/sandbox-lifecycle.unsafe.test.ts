@@ -38,7 +38,7 @@ import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
 import { validateProjectConfig } from '../src/workspace/index.js'
 import { prepareSandbox } from '../src/sandbox/request.js'
 import type { TaskNode } from '../src/graph/index.js'
-import { executablePath, taskShell } from '../src/util/index.js'
+import { taskShell } from '../src/util/index.js'
 import {
   TIMEOUT,
   type Fixture,
@@ -396,7 +396,7 @@ describe('localBinding port list — the pure halves', () => {
     const dial = path.join(path.dirname(sock), 'vx-port-dial-t1.sh')
     // vx's own socat and sh, by path: the task's PATH may hold neither.
     expect(inner).toContain(
-      `${executablePath('socat')} UNIX-LISTEN:${sock},fork,unlink-early 'SYSTEM:${taskShell()} ${dial} 3000' >/dev/null 2>&1 &`,
+      `${Bun.which('socat') ?? 'socat'} UNIX-LISTEN:${sock},fork,unlink-early 'SYSTEM:${taskShell()} ${dial} 3000' >/dev/null 2>&1 &`,
     )
     expect(inner).toContain(`'SYSTEM:${taskShell()} ${dial} 3001'`)
     // Backgrounded socats are reaped with the shell, as SRT reaps its own.
