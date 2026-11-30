@@ -19,8 +19,8 @@ afterEach(async () => {
 
 // `a` asks the server to exit 7, then waits until vx has reaped it
 // (`kill -0` holds for a zombie), so its death is known before `b`
-// would dispatch.
-const workspace = async (): Promise<string> => {
+// would dispatch. `after` is what `a` runs once the server is dead.
+const workspace = async (after = 'true'): Promise<string> => {
   const dir = await makeWorkspace({ prefix: 'vx-crash-ff-' })
   await addProject(
     dir,
@@ -31,7 +31,7 @@ const workspace = async (): Promise<string> => {
         persistent: { readyWhen: 'ready' },
       } },
       a: { dependsOn: ['srv'], exec: {
-        command: 'touch stop; while kill -0 $(cat srv.pid) 2>/dev/null; do sleep 0.02; done',
+        command: 'touch stop; while kill -0 $(cat srv.pid) 2>/dev/null; do sleep 0.02; done; ${after}',
       } },
       b: { dependsOn: ['a'], exec: { command: 'touch b.ran' } },
       c: { dependsOn: ['srv', 'a'], exec: { command: 'touch c.ran' } },
@@ -46,12 +46,16 @@ const runIn = (dir: string, failFast: boolean) =>
 const statusOf = (r: Awaited<ReturnType<typeof run>>) =>
   Object.fromEntries(r.outcomes.map((o) => [o.node.id, o.status]))
 
-it('a server that dies mid-run stops a --fail-fast run from dispatching', async () => {
-  root = await workspace()
+// The death is the failure itself, not news for the next dispatch: `a`,
+// still running, ran out its 10 s and only then did the run stop.
+it('a server that dies mid-run stops a --fail-fast run at once', async () => {
+  root = await workspace('sleep 10')
+  const t0 = performance.now()
   const result = await runIn(root, true)
+  expect(performance.now() - t0).toBeLessThan(8_000)
   expect(statusOf(result)).toEqual({
     'app#srv': 'failed',
-    'app#a': 'success',
+    'app#a': 'aborted',
     'app#b': 'skipped',
     'app#c': 'skipped',
   })

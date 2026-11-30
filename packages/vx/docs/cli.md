@@ -1648,6 +1648,7 @@ other persistent task`).
   crashed) skips only its dependants.
 - The healthy servers stay up, and the run exits 1 when the session ends.
 - Under `--fail-fast` the first failure stops them all and vx exits 1 at once.
+  The stop is no crash: each ready server keeps its `success`.
 - `vx watch` keeps its server through a failed cycle.
 - While vx holds them, what the servers write streams below the summary
   a line at a time under each one's id.
@@ -6132,10 +6133,10 @@ then one row per task on the run's own grid. It reads as the run did.
 - `src/a.ts changed during the run`: an `inputs.stability.severity:
 'error'` failure, read from its kept output.
 - `2 sandbox violations`.
-- `after @demo/ui#build failed`: a skipped task. Rows older than those
-  columns read as before.
-- `after @demo/ui#test did not pass`: skipped behind a task with no row,
-  one `--fail-fast` stopped. History keeps no row for it.
+- `after @demo/ui#build failed`, `after @demo/ui#test aborted`: a
+  skipped task. Rows older than those columns read as before.
+- `after @demo/ui#test did not pass`: skipped behind a task with no row
+  in this run, one a `vx watch` cycle before kept.
 - `needs another platform`, `after ios#build skipped: needs another
 platform`: a platform skip.
 - `2 attempts`: a task that retried, passed or failed. JSON: `attempts`,
@@ -6306,8 +6307,9 @@ not kept` when no cache entry holds what it printed.
 - In a project that declares it and never ran it, the name is that
   project's: refused as not run, naming the ones that ran, as `vx why` does.
 - A skipped task's `--log` says why it never ran: what blocked it (with
-  that task's `--log`), another platform, or `--fail-fast`. A blocker
-  `--fail-fast` killed keeps no row, so no `--log` is offered for it.
+  that task's `--log`), another platform, or `--fail-fast`.
+- A blocker `--fail-fast` killed has its `aborted` row: it was aborted
+  before it ended.
 - `//#<task>` is the root project's, here and in `--stats`.
 - An id with an empty half (`web#`, `#build`) is refused, here and in
   `--stats`, as `vx why` refuses it.
