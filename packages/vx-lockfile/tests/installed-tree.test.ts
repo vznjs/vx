@@ -562,6 +562,35 @@ describe('a root dependency is named the root’s', () => {
 })
 
 describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
+  // pnpm 12 under `lockfile.format: v13` writes its record in the v9
+  // shape with `lockfileVersion: '13.0'`. Read as v13, it had no importers,
+  // and a node_modules older than the lockfile passed.
+  it('reads a v9-shaped record that says lockfileVersion 13.0', async () => {
+    const v13 = (v: string): string => `{
+	"lockfileVersion": "13.0",
+	"projects": {
+		".": {},
+		"packages/a": {"dependencies": {"is-number": "${v}"}},
+	},
+	"packages": {
+		"is-number@${v}": {"integrity": "sha512-${v}"},
+	},
+}
+`
+    const record = (v: string): string => pnpmLock(v).replace("'9.0'", "'13.0'")
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': v13('5.0.0'),
+      'node_modules/.pnpm/lock.yaml': record('7.0.0'),
+    })
+    expect(await run(pnpm())).toBe(
+      "node_modules was installed from a different pnpm-lock.yaml (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `pnpm install`",
+    )
+    await write({ 'node_modules/.pnpm/lock.yaml': record('5.0.0') })
+    expect(await run(pnpm())).toBe('ok')
+  })
+
   it('refuses an importer linking another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,
