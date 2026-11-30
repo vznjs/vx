@@ -18,6 +18,32 @@ const UNSEEN = -2n
 /** `settledState` of a directory with no entries. */
 const EMPTY_DIR = xxh3(Buffer.from(''))
 
+/** One read's worth of `contentState`: a file is hashed in chunks of this, never whole. */
+const CHUNK_BYTES = 1 << 20
+let chunk: Buffer | undefined
+
+/**
+ * A file's bytes as one digest, read a chunk at a time. Read whole, a file
+ * over 4 GiB threw (ENOMEM) and read as gone, so every edit after the first
+ * settled to "the same" and ran nothing; one under it cost its size in
+ * memory at each judgement.
+ */
+function contentState(abs: string): bigint {
+  const fd = fs.openSync(abs, 'r')
+  try {
+    chunk ??= Buffer.allocUnsafe(CHUNK_BYTES)
+    let state = 0n
+    for (let at = 0; ;) {
+      const n = fs.readSync(fd, chunk, 0, CHUNK_BYTES, at)
+      if (n === 0) return state
+      state = xxh3(chunk.subarray(0, n), state)
+      at += n
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
 function settledState(abs: string): bigint {
   let st: fs.Stats
   try {
@@ -34,7 +60,7 @@ function settledState(abs: string): bigint {
     // task does), and with the bytes alone a judged file's `chmod -x`
     // settled to "the same" and ran nothing.
     try {
-      return xxh3(`${xxh3(fs.readFileSync(abs))}:${st.mode & 0o7777}`)
+      return xxh3(`${contentState(abs)}:${st.mode & 0o7777}`)
     } catch {
       return ABSENT
     }
@@ -81,7 +107,7 @@ function behindState(link: string): string {
   } catch {
     return ''
   }
-  if (st.isFile()) return `${xxh3(fs.readFileSync(real))}:${st.mode & 0o7777}`
+  if (st.isFile()) return `${contentState(real)}:${st.mode & 0o7777}`
   if (!st.isDirectory()) return ''
   return filesBehind(real)
     .map((rel) => {
