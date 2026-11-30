@@ -255,7 +255,7 @@ function ruleSelectorProblem(s: string): string | null {
     f = parseFilter(s, '/')
   } catch {
     // `...` alone: the walk with no project between.
-    return walk
+    return wholeRange(glob) ?? walk
   }
   if (f.withDeps || f.withDependents || f.onlyDeps || f.onlyDependents) return walk
   if (f.gitSince !== undefined)
@@ -2122,6 +2122,11 @@ export function taskNameProblem(name: string): string | null {
  * parser itself, so a suffix it learns to read is refused here too: `v1...`
  * read as a dependency walk from `v1`, `v[2]` as `v` changed since ref `2`.
  */
+/** A filter's refusal of `[<ref>]` that leaves no name before it, said as the range it is. */
+function wholeRange(s: string): string | null {
+  return /^\[[^\]]*\]$/.test(s) ? 'is a git range to a filter, with no name before it' : null
+}
+
 function tagProblem(tag: string): string | null {
   if (tag.trim() !== tag) return 'has surrounding whitespace'
   if (tag.includes('*')) return "holds '*', which makes it a pattern"
@@ -2134,8 +2139,9 @@ function tagProblem(tag: string): string | null {
     f = parseFilter(`tag:${tag}`, '/')
   } catch {
     // `...` alone: the walk leaves the filter no tag, and its refusal
-    // named neither the config nor the tag.
-    return walk
+    // named neither the config nor the tag. `[main]` alone is all git
+    // range, and was refused as a walk.
+    return wholeRange(tag) ?? walk
   }
   if (f.gitSince !== undefined) {
     return `ends in "[${f.gitSince}]", which a filter reads as a git range`

@@ -152,6 +152,8 @@ describe('the schema', () => {
     [' tag:app', 'surrounding whitespace'],
     ['tag: app', 'surrounding whitespace'],
     ['...', "'...'"],
+    // All range, no tag: refused as a walk once.
+    ['tag:[main]', 'git range'],
     // Matches no project name or tag; read as a walk once the filter
     // parser refused it.
     ['tag:a\x1bb', 'control character'],

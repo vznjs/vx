@@ -1337,6 +1337,8 @@ describe('project tags', () => {
     ['...', "ends in '...', which a filter reads as a dependency walk"],
     ['^...', "ends in '...', which a filter reads as a dependency walk"],
     ['v[2]', 'ends in "[2]", which a filter reads as a git range'],
+    // All range: refused as a walk once.
+    ['[main]', 'is a git range to a filter, with no name before it'],
   ])('refuses %j, which a tag filter cannot name', (tag, why) => {
     expect(refusal(['ok', tag])).toBe(
       `${CFG}: tag ${JSON.stringify(tag)} ${why} — \`--filter tag:<name>\` could not name it. Rename the tag.`,
