@@ -7240,6 +7240,9 @@ it('a cancelled attempt names the worker it ran on', async () => {
     await a.finish('t', 'k-t', { exitCode: 143, durationMs: 1 })
     const end = await first
     expect([end.exitCode, end.where]).toEqual([143, label])
+    // Its 143 came with no signal: the worker's row read `1 failed` for it.
+    const [m] = h.o.machines()
+    expect([m!.done, m!.failed, m!.aborted]).toEqual([1, 0, 1])
   } finally {
     await h.stop()
   }

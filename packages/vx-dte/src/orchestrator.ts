@@ -1648,7 +1648,7 @@ export class Orchestrator extends RunReport<Worker> {
     a.started.delete(task)
     a.ran++
     a.done.push(task)
-    a.usage.record(head, job.sentAt)
+    a.usage.record(head, job.sentAt, job.req.signal?.aborted === true)
     // Cancelled: its retry may have run elsewhere meanwhile. Laid, its files
     // lay over the retry's, its key sent dependants its bytes, and its time,
     // a hang's cut by a timeout, taught later runs the task's pace.

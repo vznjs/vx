@@ -98,9 +98,11 @@ export class Usage {
       readonly peakRssBytes?: number | undefined
     },
     from?: number,
+    stopped = false,
   ): void {
     if (r.exitCode === 0) this.done++
-    else if ((r.signal === 'SIGINT' || r.signal === 'SIGTERM') && r.timedOut !== true)
+    // A worker's cancelled task ends 143 with no signal: by the run's stop, not its own fault.
+    else if ((stopped || r.signal === 'SIGINT' || r.signal === 'SIGTERM') && r.timedOut !== true)
       this.aborted++
     else this.failed++
     const end = performance.now()
