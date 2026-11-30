@@ -849,16 +849,21 @@ class WatchLoop {
    * came with it.
    */
   private dotVxReplaced(): void {
-    if (this.workspaceWide || this.oneStream) return
+    if (this.workspaceWide) return
     const dir = path.join(this.workspaceRoot, '.vx')
     const now = inodeOf(dir)
     if (now === this.dotVxInode) return
-    this.dotVxArm.close()
-    this.dotVxArm = CLOSED
     this.dotVxInode = now
+    // The one stream needs no new arm, but a folder moved or cloned into
+    // place (`mv`, macOS `clonefile`) is one event for `.vx` alone.
+    if (!this.oneStream) {
+      this.dotVxArm.close()
+      this.dotVxArm = CLOSED
+    }
     if (now === undefined) return
     try {
-      this.dotVxArm = this.arm(dir, false, (filename) => this.dotVxEvent(filename))
+      if (!this.oneStream)
+        this.dotVxArm = this.arm(dir, false, (filename) => this.dotVxEvent(filename))
       for (const name of fs.readdirSync(dir)) this.dotVxEvent(name)
     } catch (err) {
       sayCannot(`cannot watch ${dir}`, err)
@@ -932,9 +937,9 @@ class WatchLoop {
     }
     // The workspace config and the lock sit in `.vx/`, which the root's
     // non-recursive arm does not see into.
+    this.dotVxInode = inodeOf(path.join(workspaceRoot, '.vx'))
     if (this.workspaceWide || this.oneStream) return
     try {
-      this.dotVxInode = inodeOf(path.join(workspaceRoot, '.vx'))
       this.dotVxArm = this.arm(path.join(workspaceRoot, '.vx'), false, (filename) =>
         this.dotVxEvent(filename),
       )

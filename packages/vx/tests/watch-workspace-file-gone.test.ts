@@ -2,7 +2,7 @@
 // watch cycle did not — it ran on with no workspace config, its plugins
 // gone, the task under another name (`packages/app#build`).
 
-import { cp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import {
@@ -39,6 +39,7 @@ describe('vx watch: the workspace file removed', () => {
   it('the whole .vx folder put back is a cycle, so an edit made while it was gone builds', async () => {
     // A checkout or stash that restores `.vx/` made a new folder the old arm
     // never heard: the edit the gap refused stayed unbuilt until the next save.
+    // Put back by a rename, one event for `.vx` alone, as a macOS clone is.
     f.watch = startWatch(f.root, ['--all'])
     const w = f.watch
     await until(() => w.out().includes('watching '), 'the watching marker')
@@ -51,7 +52,7 @@ describe('vx watch: the workspace file removed', () => {
     await writeFile(path.join(f.dir, 'src', 'a.txt'), 'gap\n')
     await until(() => w.cycles() === 2, 'the edit made meanwhile, refused')
     await Bun.sleep(SETTLE_MS)
-    await cp(kept, dotVx, { recursive: true })
+    await rename(kept, dotVx)
     await until(async () => (await executions(f.log)) === 2, 'the run once .vx is back')
     expect(await readFile(path.join(f.dir, 'dist', 'out.txt'), 'utf8')).toBe('gap\n')
   }, 40_000)
