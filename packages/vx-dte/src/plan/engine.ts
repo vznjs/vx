@@ -1455,9 +1455,20 @@ export class Engine {
         s.w !== undefined
           ? fits.on === undefined || fits.on(i, s.w.ix, false)
           : fits.size === undefined || fits.size(i, s.size)
+      // a joined worker that cannot take it now (its memory taken): from when one of its tasks ends
+      const refusedNow = (s: Slot, K: number): boolean =>
+        K <= t + 1e-6 &&
+        s.w?.joinedAt !== undefined &&
+        fits.on !== undefined &&
+        !fits.on(i, s.w.ix, true)
       const consider = (s: Slot): void => {
         if (!allowed(s)) return
-        const [K, d] = soonest(s, r, c, e)
+        let [K, d] = soonest(s, r, c, e)
+        if (refusedNow(s, K)) {
+          const freed = s.T.find((x, k) => x > t + 1e-6 && s.L[k]! < s.L[k - 1]!)
+          if (freed === undefined) return
+          ;[K, d] = soonest(s, Math.max(r, freed), c, e)
+        }
         if (K === Infinity) return
         const S = K
         // its expected start there: past the uncertain ends it waits for
@@ -1509,7 +1520,7 @@ export class Engine {
         } else
           for (; k < T.length && (T[k]! < end || T[k]! <= r); k++)
             if (!fits1(s, L[k]!, c)) return false
-        if (!allowed(s)) return false
+        if (!allowed(s) || refusedNow(s, r)) return false
         if (ext0 && addedHold(s, r, end, c) > 1e-6) return false
         if (risk(s, end, c, sdi) > 1e-6) return false
         if (expStart(s, r, c, r, rsd, rd) > r + 1e-6) return false
@@ -1893,8 +1904,11 @@ export class Engine {
     }
     const asks: [number, number][] = []
     const askFor: number[] = []
-    const okOn = (i: number, s: Slot): boolean =>
-      s.w === undefined || fits.on === undefined || fits.on(i, s.w.ix, false)
+    // `x`: when it would start; a joined worker that cannot take it now (its memory taken) waits for an end
+    const okOn = (i: number, s: Slot, x = Infinity): boolean =>
+      s.w === undefined ||
+      fits.on === undefined ||
+      fits.on(i, s.w.ix, x <= t + 1e-6 && s.w.joinedAt !== undefined)
     // the soonest a slot has room for i from x on, walking the run's ends in time order: [slot, time, load then]
     const aux: number[] = []
     const touched: Slot[] = []
@@ -1910,7 +1924,7 @@ export class Engine {
         const o = openL[p]!
         for (let k = 0; k < o.length; k++) {
           const s = o[k]!
-          if (okOn(i, s) && fitsOn(s, s.load, c) && (b === undefined || s.load > bL)) {
+          if (okOn(i, s, from) && fitsOn(s, s.load, c) && (b === undefined || s.load > bL)) {
             b = s
             bS = from
             bL = s.load
@@ -2014,7 +2028,7 @@ export class Engine {
       const o = openL[p]!
       for (let k = 0; k < o.length; k++) {
         const s = o[k]!
-        if (!fitsOn(s, s.load, c) || !okOn(i, s)) continue
+        if (!fitsOn(s, s.load, c) || !okOn(i, s, x)) continue
         // one history never measured: the slot it is expected to end least late on
         if (this.kms[i] == null) {
           const L = lateOf(i, x + E[i]! * stretch(i, s, c))

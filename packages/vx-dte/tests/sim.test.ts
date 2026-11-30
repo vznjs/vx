@@ -829,6 +829,65 @@ it('decides no more often than a task overrunning its history', () => {
   expect(decides).toBeLessThan(100)
 })
 
+// A worker whose memory a running task holds cannot take a task now: the
+// plan placed it there anyway, then it could not start, and the next tick
+// planned the same. The task waited 60 s for that task to end beside an idle
+// worker, the run deciding every millisecond (2026-11-30). Refused now, it
+// goes where it can start, or waits for an end there.
+it('starts a task on an idle worker when the busy one has no memory for it', () => {
+  let decides = 0
+  const decide = Planner.prototype.decide
+  Planner.prototype.decide = function (...a) {
+    decides++
+    return decide.apply(this, a)
+  }
+  let r: SimResult
+  try {
+    r = simulate(
+      [
+        {
+          id: 'long',
+          deps: [],
+          exec: true,
+          cache: true,
+          ran: { ms: 60_000, cores: 1, memory: 2e9 },
+        },
+        {
+          id: 'gen',
+          deps: [],
+          exec: true,
+          cache: true,
+          ran: { ms: 0, cores: 16, memory: 2e9, afterMs: 500 },
+        },
+        { id: 'hit', deps: ['gen'], exec: true, cache: true },
+        {
+          id: 'check',
+          deps: ['hit'],
+          exec: true,
+          cache: true,
+          ran: { ms: 1, cores: 0.1, memory: 2e9 },
+        },
+        {
+          id: 'pack',
+          deps: ['check'],
+          exec: true,
+          cache: true,
+          ran: { ms: 5000, cores: 16, memory: 32e9, afterMs: 500 },
+        },
+      ],
+      {
+        sizes: [{ name: 'small', max: 10, cpu: 8, memory: 1e9 }],
+        warmUpMs: (n) => [20_002, 60_001][n - 1] ?? 20_000,
+      },
+    )
+  } finally {
+    Planner.prototype.decide = decide
+  }
+  // `long` ends at 80 s; `pack` ran beside it, on the worker that joined at 60 s.
+  expect(r.endMs).toBeLessThan(81_000)
+  expect(decides).toBeLessThan(100)
+})
+
 // Files left on a worker of another platform pin nothing: the run makes
 // them again where the dependant goes (`Orchestrator.pinUp`). The sim
 // pinned the dependant to the Mac and churned Linux workers for good.
