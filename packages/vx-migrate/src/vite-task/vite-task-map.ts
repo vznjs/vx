@@ -44,6 +44,7 @@ const VITE_CONFIG_FILES = [
 
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies'] as const
 type DepField = (typeof DEP_FIELDS)[number]
+const ALL_DEP_FIELDS = [...DEP_FIELDS, 'optionalDependencies'] as const
 
 /** A command segment that runs Vite Task: `vp run`, `vpr`, through a package runner too. */
 const VP_RUN = /^(?:(?:pnpm(?: exec)?|npx|bunx|yarn)\s+)?(?:vp\s+run|vpr)(?:\s|$)/
@@ -343,10 +344,26 @@ export async function mapViteTaskWorkspace(
       picked = [rootMeta]
     } else return defines(self, spec) && spec !== own ? [spec] : null
     // Vite Task prunes the task's own reference (a root `build: vp run -r build`).
-    return picked
-      .filter((m) => defines(m, spec) && !(m === self && spec === own))
-      .map((m) => `${m.name}#${spec}`)
-      .sort()
+    const run = picked.filter((m) => defines(m, spec) && !(m === self && spec === own))
+    // It runs them dependencies first; bare edges hold no order between them.
+    const names = new Set(run.map((m) => m.name))
+    if (run.some((m) => [...below(m)].some((n) => names.has(n)))) return null
+    return run.map((m) => `${m.name}#${spec}`).sort()
+  }
+
+  /** Every member `m` depends on, through any field, transitively. */
+  function below(m: PackageMeta): Set<string> {
+    const seen = new Set<string>()
+    const stack = [m]
+    while (stack.length > 0) {
+      const at = stack.pop()!
+      for (const n of ALL_DEP_FIELDS.flatMap((f) => depsIn(at, f)))
+        if (!seen.has(n)) {
+          seen.add(n)
+          stack.push(byName.get(n)!)
+        }
+    }
+    return seen
   }
 
   const projects: GeneratedProject[] = []
@@ -380,8 +397,7 @@ export async function mapViteTaskWorkspace(
         (f): f is DepField => (DEP_FIELDS as readonly unknown[]).includes(f),
       )
       const chosen = new Set(fields.flatMap((f) => depsIn(m, f)))
-      const others = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
-        .filter((f) => !(fields as string[]).includes(f))
+      const others = ALL_DEP_FIELDS.filter((f) => !(fields as string[]).includes(f))
         .flatMap((f) => depsIn(m, f))
         .filter((n) => !chosen.has(n) && defines(byName.get(n)!, entry.task))
       if (others.length === 0) return [`^${entry.task}`]
