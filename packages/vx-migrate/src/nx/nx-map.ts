@@ -1315,7 +1315,16 @@ function keyUncachedProducerOutputs(
       if (reader === undefined || t.task?.['cache'] !== true) continue
       const rels: string[] = []
       const unfold: string[] = []
+      // The reader cleans its own literal outputs before it runs, so a
+      // producer's file there never reaches it; probed, the reader's own
+      // files from the run before moved its key, and its second run missed.
+      const own = (producedPaths.get(t) ?? []).filter((o) => !/[*?[{]/.test(o))
+      const mine = (rel: string): boolean => {
+        const head = globHead(rel)
+        return own.some((o) => head === o || head.startsWith(`${o}/`))
+      }
       const keyOutputs = (producer: GeneratedTask, globs: readonly string[]): void => {
+        const before = rels.length
         for (const o of producedPaths.get(producer) ?? [])
           // A glob output (`dist/**/*.{js,d.ts}{,.map}`): every file under
           // its literal head, which the probe can walk.
@@ -1325,6 +1334,8 @@ function keyUncachedProducerOutputs(
               // `**/<name>` is a find under the output; any other glob (a brace, a
               // class), every file there.
               rels.push(/^\*\*\/[^/*?[{]*\*?[^/*?[{]*$/.test(g) ? `${o}/${g}` : `${o}/**/*`)
+        const added = rels.splice(before).filter((r) => !mine(r))
+        rels.push(...added)
       }
       const uncachedWriter = (producer: GeneratedTask | undefined): producer is GeneratedTask =>
         producer?.task?.['exec'] !== undefined &&
@@ -1356,8 +1367,8 @@ function keyUncachedProducerOutputs(
         keyOutputs(producer, reader.globs)
         for (const b of below) keyOutputs(b, reader.transitive)
       }
-      if (rels.length === 0) continue
-      const probe = dotenvGlobsProbe([...new Set(rels)])
+      if (unfold.length === 0) continue
+      const probe = rels.length === 0 ? undefined : dotenvGlobsProbe([...new Set(rels)])
       if (probe === null) {
         uncache(t.task)
         t.todos.push(
@@ -1367,8 +1378,9 @@ function keyUncachedProducerOutputs(
         continue
       }
       const inputs = t.task['inputs'] as Record<string, unknown>
-      inputs['workspaceRuntime'] = [...((inputs['workspaceRuntime'] as unknown[]) ?? []), probe]
       inputs['tasks'] = ['*', '^*', ...unfold]
+      if (probe !== undefined)
+        inputs['workspaceRuntime'] = [...((inputs['workspaceRuntime'] as unknown[]) ?? []), probe]
     }
   }
 }
