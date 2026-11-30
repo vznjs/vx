@@ -1309,6 +1309,12 @@ export async function mapTurboWorkspace(
   }
   const emittedAnywhere = new Set<string>()
   for (const set of emitted.values()) for (const name of set) emittedAnywhere.add(name)
+  const metaByName = new Map(metas.map((m) => [m.name, m]))
+  // Whether turbo.json (the root's, or the package's own) defines `task` for `pkg`.
+  const turboDefines = (pkg: string, task: string): boolean => {
+    const m = metaByName.get(pkg)
+    return m !== undefined && definitions(m).defined.has(task)
+  }
 
   // Turbo's framework inference: the framework's names join each task's env
   // list as written, where the task's own `!` entries can take names back. A
@@ -1372,6 +1378,7 @@ export async function mapTurboWorkspace(
               defFor,
               emitted,
               emittedAnywhere,
+              turboDefines,
               turboNames,
               globals,
               opts,
@@ -1405,6 +1412,7 @@ export async function mapTurboWorkspace(
           defFor,
           emitted,
           emittedAnywhere,
+          turboDefines,
           turboNames,
           globals,
           opts,
@@ -1466,6 +1474,7 @@ export async function mapTurboWorkspace(
         defFor,
         emitted,
         emittedAnywhere,
+        turboDefines,
         turboNames,
         globals,
         opts,
@@ -1916,6 +1925,10 @@ function keyOnlyGroup(t: TurboMappedTask): TurboMappedTask {
   return { ...t, task: group, uses: new Set([...t.uses].filter((k) => k !== 'pass')) }
 }
 
+/** A task some turbo.json names, but not for the package the edge reaches. */
+const notDefinedHereTodo = (d: string): string =>
+  `dependsOn ${JSON.stringify(d)}: turbo.json defines no "${d.replace(/^\^|^[^#]*#/, '')}" task there — edge dropped`
+
 function buildTask(
   globalPrepended: ReadonlySet<string>,
   name: string,
@@ -1925,6 +1938,7 @@ function buildTask(
   defFor: (name: string) => TurboTask | undefined,
   emitted: ReadonlyMap<string, ReadonlySet<string>>,
   emittedAnywhere: ReadonlySet<string>,
+  turboDefines: (pkg: string, task: string) => boolean,
   turboNames: ReadonlySet<string>,
   globals: TurboMapping['globals'],
   opts: MapTurboOptions,
@@ -2023,7 +2037,7 @@ function buildTask(
         // unordered and its key blind to its dependencies' edits.
         if (emittedAnywhere.has(d.slice(1)) || !turboNames.has(d.slice(1))) {
           if (!deps.includes(d)) deps.push(d)
-        }
+        } else if (defFor(d.slice(1)) === undefined) todos.push(notDefinedHereTodo(d))
         continue
       }
       const hashAt = d.indexOf('#')
@@ -2055,7 +2069,8 @@ function buildTask(
         // the package's scripts hold: kept, `vx lock` refuses it too.
         else if (!turboNames.has(task)) {
           if (!deps.includes(d)) deps.push(d)
-        } else
+        } else if (!turboDefines(pkg, task)) todos.push(notDefinedHereTodo(d))
+        else
           todos.push(
             `dependsOn ${JSON.stringify(d)}: ${pkg} declares no ${task} script — edge dropped`,
           )
@@ -2070,7 +2085,8 @@ function buildTask(
       if (hop !== undefined) {
         through.add(d)
         walk(hop.dependsOn ?? [])
-      } else if (!turboNames.has(d) && !deps.includes(d)) deps.push(d)
+      } else if (turboNames.has(d)) todos.push(notDefinedHereTodo(d))
+      else if (!deps.includes(d)) deps.push(d)
     }
   }
   walk(def.dependsOn ?? [])

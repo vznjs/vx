@@ -723,6 +723,31 @@ describe('turbo-map: what the sweep found unheld', () => {
     expect([t.task!['dependsOn'], t.todos]).toEqual([[d], []])
   })
 
+  // CONTROL: `gen` only b's own turbo.json defines is no typo, so no refusal;
+  // for `a` the edge has no task, and the todo says so.
+  it.each(['gen', '^gen', 'c#gen'])(
+    'a dependsOn %s another package alone defines is dropped with a todo',
+    async (d) => {
+      const m = await map(
+        { tasks: { build: { dependsOn: [d] } } },
+        {
+          a: { scripts: { build: 'b', gen: 'g' } },
+          b: { scripts: { gen: 'g' }, turbo: { extends: ['//'], tasks: { gen: {} } } },
+          c: { scripts: { gen: 'g' } },
+        },
+      )
+      const t = m.projects.find((p) => p.name === 'a')!.tasks[0]!
+      expect([t.task!['dependsOn'], t.todos]).toEqual([
+        d === '^gen' ? ['^gen'] : undefined,
+        d === '^gen'
+          ? []
+          : [
+              `dependsOn ${JSON.stringify(d)}: turbo.json defines no "gen" task there — edge dropped`,
+            ],
+      ])
+    },
+  )
+
   // vercel/turborepo#3592: a root script turbo.json does not name `//#x` is
   // no task; "ws declares no x script" pointed at a script that is there.
   it('a `//#task` edge turbo.json does not define says so', async () => {
