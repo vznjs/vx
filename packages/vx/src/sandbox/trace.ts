@@ -166,7 +166,7 @@ export function ownGroupCommand(
  * stat cost oxlint 19% and `git status` 30%, where the execs and probes cost nothing measurable, and
  * vx's own no-op run 69% (pr-bench, 495 → 835 ms, 2026-10-23). So a tool
  * that stats before it opens, as Ubuntu 26's cat (uutils) does, refused
- * nothing the trace sees.
+ * nothing the trace sees; vx's observer, the default, reports one.
  *
  * `rseq` and `set_robust_list` say nothing the report reads: glibc makes
  * each once as a thread starts. strace stops a new thread at EVERY call

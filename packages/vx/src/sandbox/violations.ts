@@ -50,7 +50,7 @@ import type { SandboxedRunArgs } from './runtime.js'
  * task's cwd (set by Bun.spawn).
  */
 const SYSCALLS =
-  'openat|open|execve|faccessat2|faccessat|access|statx|newfstatat|readlinkat|readlink'
+  'openat|open|execve|faccessat2|faccessat|access|statx|newfstatat|stat|readlinkat|readlink'
 const QUOTED = '"((?:[^"\\\\]|\\\\.)+)"'
 // The directory descriptor a call names, `-y`'s path included: taken up to
 // the `, "` that opens the path argument, since a directory's name may hold
@@ -82,6 +82,7 @@ const PROBES = new Set([
   'access',
   'statx',
   'newfstatat',
+  'stat',
   'chdir',
   'readlinkat',
   'readlink',
