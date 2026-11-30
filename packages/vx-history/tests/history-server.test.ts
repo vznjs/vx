@@ -675,6 +675,15 @@ describe('HistoryServer', () => {
     expect(JSON.stringify(none)).not.toContain('null')
   })
 
+  // A password with `/`, `?` or `#` unescaped is no URL: cut at the first of
+  // them, the userinfo's rest was printed (2026-11-30).
+  it('refuses a url no parser reads without its credentials', () => {
+    for (const pw of ['pa/ss', 'pa?ss', 'pa#ss'])
+      expect(() => vxHistory({ url: `https://u:${pw}@h.example`, ...NAMED })).toThrow(
+        'vxHistory(): url must be https (http only to 127.0.0.1, ::1 or localhost), got https://***@h.example',
+      )
+  })
+
   it('refuses a workspace that names a server but no issuer or repository', () => {
     expect(() => vxHistory({ url: 'https://h.example', repository: 'acme/app' })).toThrow(
       "vxHistory(): issuer must be the CI issuer's URL",
