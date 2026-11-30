@@ -32,8 +32,13 @@ function unquote(quoted: string): string {
  * frame of the source under it; undefined when the message names no
  * config field or the field is not found in the file.
  */
-export function configErrorFrame(message: string, cwd: string): string | undefined {
-  const p = framedParts(message, cwd)
+export function configErrorFrame(
+  message: string,
+  cwd: string,
+  /** Only where the field itself is written, never at the object that leaves it out. */
+  exact = false,
+): string | undefined {
+  const p = framedParts(message, cwd, exact)
   return p === undefined ? undefined : `${p.line}\n\n${p.frame}`
 }
 
@@ -45,7 +50,7 @@ interface Framed {
   via?: string
 }
 
-function framedParts(message: string, cwd: string): Framed | undefined {
+function framedParts(message: string, cwd: string, exact = false): Framed | undefined {
   const head = HEAD.exec(message)
   if (head === null) return positionFrame(message, cwd)
   const [, file, tasksPath, colon, setting, taskName, top] = head as unknown as [
@@ -100,7 +105,7 @@ function framedParts(message: string, cwd: string): Framed | undefined {
     element === null ? undefined : Number(element[2]),
     0,
   )
-  if (hit === undefined) return undefined
+  if (hit === undefined || (exact && !hit.exact)) return undefined
   const out = framed(hit.file, hit.source, hit.at, message.slice(file.length), cwd)
   return hit.file === file ? out : { ...out, via: shownPath(file, cwd) }
 }

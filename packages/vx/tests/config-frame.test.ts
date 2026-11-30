@@ -127,6 +127,26 @@ describe('configErrorFrame', () => {
     )
   })
 
+  // A plugin's `project` stage gave a task the file writes a bad `dependsOn`:
+  // vx lock framed the task's line as if its author had written it.
+  it('asked for exactly the field, frames nothing where the file leaves it out', async () => {
+    const own = path.join(dir, 'exact', 'vx.config.ts')
+    await mkdir(path.dirname(own), { recursive: true })
+    await writeFile(
+      own,
+      "export default {\n  tasks: {\n    t: { exec: { command: 'x' } },\n    u: { dependsOn: ['nope'] },\n  },\n}\n",
+    )
+    const at = (m: string, exact: boolean) =>
+      configErrorFrame(`${own}: ${m}`, dir, exact)?.split('\n')[0]
+    expect(at('tasks.t.dependsOn names a#nope', true)).toBeUndefined()
+    expect(at('tasks.t.dependsOn names a#nope', false)).toBe(
+      'exact/vx.config.ts:3:5: tasks.t.dependsOn names a#nope',
+    )
+    expect(at('tasks.u.dependsOn names a#nope', true)).toBe(
+      'exact/vx.config.ts:4:10: tasks.u.dependsOn names a#nope',
+    )
+  })
+
   it("frames a syntax error at the loader's line:col", () => {
     // Bun's BuildMessage, as the loader words it: no field, a position.
     expect(configErrorFrame(`Project config ${file}:7:15: Expected "}" but found "x"`, dir)).toBe(

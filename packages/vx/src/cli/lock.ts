@@ -141,7 +141,9 @@ function placedDependsOn(
   // The frame turns a trailing ` — did you mean X?` into its fix line.
   const said = /^(?:does not|patterns are)\b/.test(m[3]!) ? m[3] : `names ${m[3]}`
   const placed = `${configPath}: tasks.${m[2]}.dependsOn ${said!.replace(/\. Did you mean (.+)\?$/s, ' — did you mean $1?')}`
-  return configErrorFrame(placed, root) === undefined ? undefined : placed
+  // Exact: a plugin's `project` stage may add the `dependsOn` to a task the
+  // file writes, and the task's line framed it as the author's.
+  return configErrorFrame(placed, root, true) === undefined ? undefined : placed
 }
 
 export async function lockCmd(args: readonly string[]): Promise<number> {
