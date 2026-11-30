@@ -5689,6 +5689,9 @@ run before it.
 vx why @demo/web#build --run 01a20a09    # a unique prefix of the id is enough
 ```
 
+A project's name alone (`vx why @demo/web`) is answered with the tasks of
+it that ran: name one.
+
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
