@@ -941,7 +941,12 @@ function didYouMeanProject(
     // Nx's `--projects=a,b`: the edit distance hinted the first name alone.
     const parts = commaList(pattern)
     if (parts.length > 1) {
-      return `. A filter is one pattern: ${parts.map((p) => `--filter ${p}`).join(' ')}`
+      // `{app,lib}` of project names: `--filter {app}` is the directory app,
+      // which named nothing again.
+      const each = parts.map((p) =>
+        p.startsWith('{') && names.includes(p.slice(1, -1)) ? p.slice(1, -1) : p,
+      )
+      return `. A filter is one pattern: ${each.map((p) => `--filter ${p}`).join(' ')}`
     }
     // The pattern as typed with the name put right: `apq...` hinted `app`,
     // and the run it was copied into dropped the dependencies.
