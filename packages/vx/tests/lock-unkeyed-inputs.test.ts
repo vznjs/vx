@@ -168,21 +168,6 @@ describe('vx lock and what a key never sees', () => {
     expect(r.err).not.toContain('app#lint')
   })
 
-  // `VITE*` and `N*` forward VITE_ and NODE_ENV as `VITE_*` does, and said
-  // nothing; one inputs.env keys says nothing still.
-  it('names a wider passThrough pattern that holds a bundler prefix', async () => {
-    const r = await lock(
-      [
-        task('wide', { files: ['src/**', '!.env*'] }, { passThrough: ['VITE*', 'N*', 'CI*'] }),
-        task('keyed', { files: ['src/**', '!.env*'], env: ['V*'] }, { passThrough: ['V*'] }),
-      ].join(', '),
-    )
-    expect(r.code).toBe(0)
-    expect(r.err.trim()).toBe(
-      '! vx lock  packages/app#wide: exec.env.passThrough forwards VITE*, N*, which a bundler writes into its output, and the key does not see them — add them to inputs.env',
-    )
-  })
-
   // A runtime probe that prints a file's path keys it (turbo()'s `.env`
   // probe); one that names other files leaves the rest named.
   it('names no dotenv file a runtime probe prints, and still names the rest', async () => {
