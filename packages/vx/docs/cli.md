@@ -2608,6 +2608,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - macOS delivers the initial run's own writes after the arm. The later of the path's mtime and ctime says which side it is on.
 - So a file moved in with an old mtime by `mv`, `cp -p` or `tar x` still counts. A symlink's own times are read, never its target's.
 - A path git did not list at the arm that is gone again is no edit: vim's `4913` write probe, a lock file.
+- Nor is the empty file a sandbox write grant names, which vx makes before the task and removes when the task never wrote it.
 - A `.gitignore` edit lists again, so a file it stops ignoring is an edit.
 
 **Nothing is judged during a cycle**
