@@ -9,10 +9,11 @@ import path from 'node:path'
 
 // `<file>: tasks.<path>[:] …`, `<file>: \`<setting>\` …`, `<file>: task name
 // "<name>" …`, a top-level `<file> has unknown field …`, or a value JSON
-// cannot carry at the top (`<file>: tags is an instance of Set …`), from a
+// cannot carry at the top (`<file>: tags is an instance of Set …`), a refused
+// tag or pipeline name (`<file>: tag "<tag>" …`), from a
 // project's vx.config or the workspace's.vx/workspace.ts.
 const HEAD =
-  /^(\/[^\n]*?\/(?:vx\.config|\.vx\/workspace)\.[cm]?[jt]s)(?:: (?:(tasks\.[^\s:]+)(:?)|`([^`\n]+)`|task name ("(?:[^"\\\n]|\\.)*")|(name|tags|tasks|the default export)(?= is )))? /
+  /^(\/[^\n]*?\/(?:vx\.config|\.vx\/workspace)\.[cm]?[jt]s)(?:: (?:(tasks\.[^\s:]+)(:?)|`([^`\n]+)`|task name ("(?:[^"\\\n]|\\.)*")|(name|tags|tasks|the default export)(?= is )|(tag|pipeline name) ("(?:[^"\\\n]|\\.)*")))? /
 
 /**
  * A quoted name as the source spells it. A glob refusal quotes the glob
@@ -53,9 +54,11 @@ interface Framed {
 function framedParts(message: string, cwd: string, exact = false): Framed | undefined {
   const head = HEAD.exec(message)
   if (head === null) return positionFrame(message, cwd)
-  const [, file, tasksPath, colon, setting, taskName, top] = head as unknown as [
+  const [, file, tasksPath, colon, setting, taskName, top, listed, quoted] = head as unknown as [
     string,
     string,
+    string?,
+    string?,
     string?,
     string?,
     string?,
@@ -81,7 +84,11 @@ function framedParts(message: string, cwd: string, exact = false): Framed | unde
         ? element[1]!.split('.')
         : top !== undefined && top !== 'the default export'
           ? [top]
-          : (tasksPath ?? setting)?.split('.')
+          : listed === 'tag'
+            ? ['tags']
+            : listed !== undefined
+              ? ['pipelines', unquote(quoted!)]
+              : (tasksPath ?? setting)?.split('.')
   const segments = [
     ...(fieldPath ?? []),
     ...(named === null || element !== null ? [] : [named[1]!]),
@@ -629,7 +636,8 @@ export function configRefusal(message: string, cwd: string): ConfigRefusal | und
   if (p === undefined) {
     const head = HEAD.exec(message)
     // Only a refusal of a field: `<file> (after plugin 'p'): …` says its own.
-    if (head === null || (head[2] ?? head[4] ?? head[5] ?? head[6]) === undefined) return undefined
+    if (head === null || (head[2] ?? head[4] ?? head[5] ?? head[6] ?? head[7]) === undefined)
+      return undefined
     where = shownPath(head[1]!, cwd)
     said = message.slice(head[1]!.length).replace(/^:? /, '')
   } else {

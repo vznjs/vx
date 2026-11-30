@@ -241,6 +241,23 @@ describe('configErrorFrame', () => {
     ).toBe('cjs/vx.config.cjs:1:1 must be an object (fields: name, tags, tasks), not an array')
   })
 
+  // Unplaced, each printed the config's absolute path and no line.
+  it('frames a refused tag at `tags`, a refused pipeline name at its key', async () => {
+    const tagged = path.join(dir, 'tagged', 'vx.config.ts')
+    await mkdir(path.dirname(tagged), { recursive: true })
+    await writeFile(tagged, "export default {\n  tags: ['ok', 'v1...'],\n}\n")
+    const ws = path.join(dir, 'tagged', '.vx', 'workspace.ts')
+    await mkdir(path.dirname(ws), { recursive: true })
+    await writeFile(ws, "export default {\n  pipelines: {\n    'a b': { tasks: ['x'] },\n  },\n}\n")
+    const cwd = path.dirname(tagged)
+    expect(configErrorFrame(`${tagged}: tag "v1..." ends in '...'`, cwd)?.split('\n')[0]).toBe(
+      `vx.config.ts:2:3: tag "v1..." ends in '...'`,
+    )
+    expect(configErrorFrame(`${ws}: pipeline name "a b" must be a word`, cwd)?.split('\n')[0]).toBe(
+      '.vx/workspace.ts:3:6: pipeline name "a b" must be a word',
+    )
+  })
+
   it('frames a backticked setting, nested or not, and a refused task name', async () => {
     const ws = path.join(dir, 'named', '.vx', 'workspace.ts')
     await mkdir(path.dirname(ws), { recursive: true })
