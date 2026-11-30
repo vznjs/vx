@@ -78,6 +78,8 @@ export interface SimOptions {
    * as the plugin's first ask does.
    */
   readonly historyAt?: number
+  /** How long after it joins a worker is lost (`Orchestrator.lose`); undefined, never. */
+  readonly lostAfterMs?: (worker: string) => number | undefined
 }
 
 export interface SimWorker {
@@ -86,6 +88,7 @@ export interface SimWorker {
   joinedAt?: number
   leftAt?: number
   cancelledAt?: number
+  lostAt?: number
   tasks: number
   busyMs: number
   /** Joined, nothing running, while the run had work left. */
@@ -134,6 +137,7 @@ interface Running {
 interface Live extends SimWorker {
   readonly size: Size
   readonly joinAt: number
+  loseAt?: number
   readonly running: Map<string, Running>
 }
 
@@ -375,6 +379,7 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
     for (const w of workers) {
       if (!live(w)) continue
       if (w.joinedAt === undefined) next = Math.min(next, w.joinAt)
+      else if (w.loseAt !== undefined) next = Math.min(next, w.loseAt)
       const s = Math.max(1, load(w) / w.cores)
       for (const r of w.running.values()) next = Math.min(next, now + r.left * s)
     }
@@ -406,6 +411,21 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
       if (w.joinedAt === undefined && w.joinAt <= now) {
         w.joinedAt = now
         planner.joined(w.id, now)
+        const after = options.lostAfterMs?.(w.id)
+        if (after !== undefined) w.loseAt = now + after
+      }
+      if (w.loseAt !== undefined && w.loseAt <= now) {
+        // Lost: what it ran goes back to the queue, and its files with it.
+        w.leftAt = w.lostAt = now
+        goneAt.push({ size: w.size.name, at: now })
+        planner.lost(w.id, now)
+        for (const id of w.running.keys()) {
+          planner.again(id)
+          startedAt.delete(id)
+        }
+        w.running.clear()
+        for (const on of keptOn.values()) on.delete(w.id)
+        continue
       }
       for (const r of [...w.running.values()])
         if (r.left <= 1e-6) {
@@ -435,7 +455,7 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
   const cpu = workers.reduce((a, w) => a + w.cpuMs, 0)
   return {
     endMs: now,
-    workers: workers.map(({ running: _r, size: _s, joinAt: _j, ...w }) => w),
+    workers: workers.map(({ running: _r, size: _s, joinAt: _j, loseAt: _l, ...w }) => w),
     churn,
     executed: executed.size,
     utilization: online > 0 ? cpu / online : 0,

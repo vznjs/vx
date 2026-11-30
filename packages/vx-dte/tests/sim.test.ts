@@ -1465,3 +1465,37 @@ it('an adopted worker’s join teaches no warm-up: it is kept for the task to co
   const d = planner.decide(100, (s) => `${s.name}#2`)
   expect([d.leave, d.ask]).toEqual([[], []])
 })
+
+// A worker lost mid-task (`Orchestrator.lose`): its task runs again on
+// another, from its start, and the run ends.
+it('runs a lost worker’s task again on another', () => {
+  const r = simulate(
+    [
+      {
+        id: 'build',
+        deps: [],
+        exec: true,
+        cache: true,
+        ran: { ms: 10_000, cores: 1, memory: 1e6 },
+      },
+      {
+        id: 'test',
+        deps: ['build'],
+        exec: true,
+        cache: true,
+        ran: { ms: 10_000, cores: 1, memory: 1e6 },
+      },
+    ],
+    {
+      sizes: [{ name: 'small', max: 2, cpu: 4, memory: 16e9, platform: 'linux' }],
+      warmUpMs: () => 20_000,
+      lostAfterMs: (worker) => (worker === 'small#1' ? 5000 : undefined),
+    },
+  )
+  expect(r.workers.map((w) => [w.id, w.lostAt])).toEqual([
+    ['small#1', 25_000],
+    ['small#2', undefined],
+  ])
+  expect(r.startedAt.get('build')).toBeGreaterThanOrEqual(25_000)
+  expect(r.endedAt.get('test')).toBe(r.endMs)
+})
