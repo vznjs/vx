@@ -136,7 +136,7 @@ A refused write (a job that reads only) turns off writes alone.
 
 Any other refusal is a warning naming the server's own words, and the task reads as a miss.
 
-A token the request sent (the job's OIDC token, a lent one, `VX_CACHE_TOKEN`) that those words or any error quote is written `***`.
+A token the request sent (the job's OIDC token, a lent one, `VX_CACHE_TOKEN`) or a `headers` value that those words or any error quote is written `***`.
 
 ### Branches and limits
 

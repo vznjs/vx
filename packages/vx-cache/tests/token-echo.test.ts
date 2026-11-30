@@ -77,3 +77,29 @@ it('a lent token a refusal quotes says ***', async () => {
 it("GitHub's refusal that quotes the request token says ***", async () => {
   hidden(await said(layer(echoing(0)).hasMany([HASH])), ASK)
 })
+
+// A proxy's header (an Access service token) is a secret as the bearer is:
+// a refusal that quoted the request printed it whole (2026-11-30).
+it("a refusal that quotes a proxy's header says ***", async () => {
+  const SECRET = 'cf-access-secret-0123456789'
+  const quoting = (async (_: string | URL, init?: RequestInit) =>
+    Response.json(
+      { message: `denied: ${new Headers(init?.headers).get('cf-access-client-secret')}` },
+      { status: 403 },
+    )) as typeof fetch
+  const c = new VxCacheLayer(
+    {
+      url: 'https://cache.example',
+      timeoutMs: 5_000,
+      uploadTimeoutMs: 5_000,
+      retries: 0,
+      headers: { 'CF-Access-Client-Secret': SECRET },
+      issuer: 'https://token.actions.githubusercontent.com',
+      repository: 'acme/app',
+    },
+    quoting,
+    { VX_CACHE_TOKEN: 'job-token-0123456789' },
+  )
+  c.refs = ['refs/heads/main']
+  hidden(await said(c.hasMany([HASH])), SECRET)
+})
