@@ -38,6 +38,10 @@ it('prints a refused URL without its credentials', () => {
     expect(() => resolveVxCacheConfig({ ...NAMED, url: `https://u:${pw}@c.example` }, {})).toThrow(
       'vxCache(): url must be https (http only to 127.0.0.1, ::1 or localhost), got https://***@c.example',
     )
+  // A digit password before a `/` parses, read as a port and a path.
+  expect(() => resolveVxCacheConfig({ ...NAMED, url: 'http://u:123/ss@c.example' }, {})).toThrow(
+    'vxCache(): url must be https (http only to 127.0.0.1, ::1 or localhost), got http://***@c.example',
+  )
 })
 
 // A blank around the URL was taken: ` https://c.example` was named with its

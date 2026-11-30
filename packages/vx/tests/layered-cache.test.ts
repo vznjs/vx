@@ -1870,6 +1870,10 @@ describe('LayeredCache', () => {
       expect(await said('https://user:pa/ss@cache.example.com/v8/artifacts')).toEqual([
         'probe h1 at https://***@cache.example.com/v8/artifacts failed: down',
       ])
+      // A digit password before a `/` parses, read as a port and a path.
+      expect(await said('https://user:123/ss@cache.example.com/v8/artifacts?t=1')).toEqual([
+        'probe h1 at https://***@cache.example.com/v8/artifacts failed: down',
+      ])
       // Controls: a clean URL and a gRPC `host:port` print as given, and a
       // name no URL parser reads prints as given, never throws.
       expect(await said('cache.internal')).toEqual(['probe h1 at cache.internal failed: down'])
