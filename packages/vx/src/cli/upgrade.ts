@@ -1018,23 +1018,54 @@ export function setCatalogs(install: ManagedInstall, version: string): string | 
     throw missing(pkg, catalog)
   }
   const text = readFileSync(file, 'utf8')
-  let next = text
-  const parsed = json ? readJson(file)! : undefined
-  for (const [pkg, catalog] of catalogued) {
-    if (parsed !== undefined) {
+  if (json) {
+    const parsed = readJson(file)!
+    for (const [pkg, catalog] of catalogued) {
       if (!setJsonCatalog(parsed, catalog, pkg, version)) throw missing(pkg, catalog)
-      continue
     }
-    const set = setYamlCatalog(next, catalog, pkg, version)
-    if (set === undefined) throw missing(pkg, catalog)
-    next = set
-  }
-  if (parsed !== undefined) {
     const tab = /^[ \t]+(?=")/m.exec(text)?.[0] ?? '  '
-    next = JSON.stringify(parsed, null, tab) + (text.endsWith('\n') ? '\n' : '')
+    const next = JSON.stringify(parsed, null, tab) + (text.endsWith('\n') ? '\n' : '')
+    if (next !== text) writeFileSync(file, next)
+    return file
   }
-  if (next !== text) writeFileSync(file, next)
-  return file
+  // pnpm 12.15+ may keep a catalog in a file pnpm-workspace.yaml's `include`
+  // names; told to add the entry to pnpm-workspace.yaml, the user was sent
+  // where pnpm refuses a delegated setting.
+  const texts = new Map([[file, text]])
+  if (install.manager === 'pnpm') {
+    for (const f of pnpmIncludes(text)) {
+      const at = path.resolve(path.dirname(file), f)
+      try {
+        texts.set(at, readFileSync(at, 'utf8'))
+      } catch {}
+    }
+  }
+  const next = new Map(texts)
+  for (const [pkg, catalog] of catalogued) {
+    const hit = [...next].find(([, t]) => setYamlCatalog(t, catalog, pkg, version) !== undefined)
+    if (hit === undefined) throw missing(pkg, catalog)
+    next.set(hit[0], setYamlCatalog(hit[1], catalog, pkg, version)!)
+  }
+  const written = [...next].filter(([f, t]) => t !== texts.get(f))
+  for (const [f, t] of written) writeFileSync(f, t)
+  return written.length === 0 ? file : written.map(([f]) => f).join(', ')
+}
+
+/** The local files pnpm-workspace.yaml's `include` names (`./`, `../`), as written. */
+function pnpmIncludes(text: string): string[] {
+  if (!text.includes('include')) return []
+  let doc: unknown
+  try {
+    doc = Bun.YAML.parse(text)
+  } catch {
+    return []
+  }
+  const include =
+    typeof doc === 'object' && doc !== null
+      ? (doc as Record<string, unknown>)['include']
+      : undefined
+  if (typeof include !== 'object' || include === null) return []
+  return Object.keys(include).filter((k) => /^\.\.?\//.test(k))
 }
 
 /**

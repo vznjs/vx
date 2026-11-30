@@ -4298,7 +4298,7 @@ pnpm add @vzn/vx@0.0.2 @vzn/vx-otel@0.0.2 --save-dev
 - A plugin in another field than core is refused, so no install moves a
   dependency's field.
 - One listed as `catalog:` or `catalog:<name>` moves in its catalog:
-  `pnpm-workspace.yaml`, `.yarnrc.yml`, or Bun's root `package.json`.
+  `pnpm-workspace.yaml` or a file its `include` names, `.yarnrc.yml`, or Bun's root `package.json`.
 - Then the manager installs, so every member on that catalog moves too.
   An `add` would pin the root alone and leave the members behind.
 - Another project that pins one of them itself gets the new version in

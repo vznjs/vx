@@ -1537,6 +1537,25 @@ describe('upgradeManaged: a catalogued vx moves in its catalog', () => {
     )
   })
 
+  it('pnpm: sets a catalog where an `include`d file keeps it, as pnpm 12.15+ reads it', async () => {
+    const { root, said, run } = await workspace('pnpm', {
+      'package.json': JSON.stringify({
+        devDependencies: { '@vzn/vx': 'catalog:', '@vzn/vx-otel': 'catalog:tools' },
+      }),
+      'pnpm-workspace.yaml':
+        'include:\n  ./config/catalog.yaml: [catalog]\ncatalogs:\n  tools:\n    "@vzn/vx-otel": 0.0.1\n',
+      'config/catalog.yaml': 'catalog:\n  "@vzn/vx": ^0.0.1\n',
+    })
+    await run()
+    expect(await readFile(path.join(root, 'config', 'catalog.yaml'), 'utf8')).toBe(
+      'catalog:\n  "@vzn/vx": ^9.9.9\n',
+    )
+    expect(await readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8')).toBe(
+      'include:\n  ./config/catalog.yaml: [catalog]\ncatalogs:\n  tools:\n    "@vzn/vx-otel": 9.9.9\n',
+    )
+    expect(await readFile(said, 'utf8')).toBe('install\n')
+  })
+
   it("bun: sets the root package.json's workspaces catalog, then installs", async () => {
     const { root, said, run } = await workspace('bun', {
       'package.json': `${JSON.stringify(
