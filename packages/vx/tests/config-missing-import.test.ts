@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
-import { configImportOwners, unprovidedBareImports } from '../src/workspace/config-imports.js'
+import { unprovidedBareImports, workspaceImport } from '../src/workspace/config-imports.js'
 import { loadProjectConfig, loadWorkspaceConfig } from '../src/workspace/project-loader.js'
 
 describe('unprovidedBareImports', () => {
@@ -252,7 +252,7 @@ describe('unprovidedBareImports', () => {
   })
 })
 
-describe('configImportOwners under a NON-CANONICAL workspace root', () => {
+describe('workspaceImport under a NON-CANONICAL workspace root', () => {
   // Two docblocks in this file warn that `Bun.resolveSync` hands back
   // REALPATH'd targets, so a raw root "silently fails every containment
   // check and the scan reports no imports — indistinguishable from a
@@ -284,26 +284,20 @@ describe('configImportOwners under a NON-CANONICAL workspace root', () => {
     await rm(path.dirname(root), { recursive: true, force: true })
   })
 
+  // The config stands as the workspace config: a changed file it reaches
+  // selects every project, named here by `app`.
   const owners = async (changed: string[]): Promise<string[]> =>
-    [
-      ...(
-        await configImportOwners({
-          workspaceRoot: root,
-          projects: [
-            {
-              name: 'app',
-              dir: path.join(root, 'app'),
-              packageJson: { name: 'app' },
-              configPath: path.join(root, 'app', 'vx.config.ts'),
-            },
-          ] as never,
-          changed,
-          skip: new Set<string>(),
-        })
-      ).owners,
-    ].sort()
+    (
+      await workspaceImport({
+        workspaceRoot: root,
+        changed,
+        workspaceConfigs: [path.join(root, 'app', 'vx.config.ts')],
+      })
+    ).workspace === undefined
+      ? []
+      : ['app']
 
-  it('a changed preset still selects the project that imports it', async () => {
+  it('a changed preset the workspace config imports selects every project', async () => {
     // The whole point of the pass. Under a raw root the containment check
     // rejects every realpath'd target, no edge is recorded, and the
     // answer is the empty set — a clean tree, as far as `--affected` can
@@ -386,41 +380,15 @@ describe('configImportOwners under a NON-CANONICAL workspace root', () => {
       path.join(root, 'app', 'vx.config.ts'),
       "import { d } from '../core/src/index.js'\nexport default { tasks: {}, d }\n",
     )
-    const projects = [
-      {
-        name: 'app',
-        dir: path.join(root, 'app'),
-        packageJson: { name: 'app' },
-        configPath: path.join(root, 'app', 'vx.config.ts'),
-      },
-      {
-        name: 'core',
-        dir: path.join(root, 'core'),
-        packageJson: { name: 'core' },
-        configPath: null,
-      },
-    ] as never
-    const ownersOf = async (changed: string[]): Promise<string[]> =>
-      [
-        ...(
-          await configImportOwners({
-            workspaceRoot: root,
-            projects,
-            changed,
-            skip: new Set<string>(),
-          })
-        ).owners,
-      ].sort()
-
-    expect(await ownersOf(['core/src/index.ts'])).toEqual(['app'])
-    expect(await ownersOf(['core/src/deep.ts'])).toEqual(['app'])
+    expect(await owners(['core/src/index.ts'])).toEqual(['app'])
+    expect(await owners(['core/src/deep.ts'])).toEqual(['app'])
     // CONTROL: a file of core's no import reaches selects nothing here.
     await writeFile(path.join(root, 'core', 'src', 'other.ts'), 'export const o = 1\n')
-    expect(await ownersOf(['core/src/other.ts'])).toEqual([])
+    expect(await owners(['core/src/other.ts'])).toEqual([])
   })
 
-  it('the config itself changing selects its project', async () => {
-    // The `roots` map is keyed by the config's realpath, so this is the
+  it('the workspace config itself changing selects every project', async () => {
+    // The config set is keyed by its realpath, so this is the
     // arm that fails when only THAT normalisation is dropped: the BFS
     // records the edge correctly and the changed file still matches no
     // root.
@@ -455,7 +423,7 @@ describe('a config importing what no node_modules provides', () => {
     // reachable by renaming a config.
     //
     // 539 found the same "loader from the extension" rule unheld in
-    // `configImportOwners`; this is its second copy, one file over.
+    // `workspaceImport`; this is its second copy, one file over.
     const mts = path.join(dir, 'vx.config.mts')
     await writeFile(
       mts,

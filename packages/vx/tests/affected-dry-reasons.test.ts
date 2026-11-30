@@ -189,6 +189,38 @@ describe('vx run --affected --dry says why each requested task was kept', () => 
     }
   })
 
+  it('a workspace config edit reaches every keyed task when a key plugin claims no file', async () => {
+    // The plugin keys from a value the workspace config hands it: the edit
+    // moved every key, no lock entry moved, and --affected said nothing was
+    // affected while the run missed every task.
+    const ws = await makeWorkspace({ prefix: 'vx-affected-keyplugin-', git: false })
+    const source = (flag: string) =>
+      localWorkspaceSource(
+        [edgesSource(), pluginSource('org/flag', '{ key: () => ({ flag: FLAG }) }')],
+        `const FLAG = '${flag}'\n`,
+      )
+    try {
+      await Bun.write(path.join(ws, '.vx/workspace.mjs'), source('a'))
+      await addProject(ws, 'a', { config: cached(), files: { 'src/a.js': 'export {}\n' } })
+      await addProject(ws, 'b', { config: cached(), files: { 'src/a.js': 'export {}\n' } })
+      gitInitCommit(ws)
+      await Bun.write(path.join(ws, '.vx/workspace.mjs'), source('b'))
+      const p = Bun.spawnSync({
+        cmd: [process.execPath, BIN, 'run', 'build', 'lint', '--affected=HEAD', '--dry'],
+        cwd: ws,
+        env: { ...process.env, NO_COLOR: '1' },
+      })
+      expect([p.exitCode, p.stderr.toString()]).toEqual([0, ''])
+      const out = p.stdout.toString()
+      for (const id of ['a#build', 'b#build'])
+        expect(out).toContain(`${id}  affected: .vx/workspace.mjs changed (workspace-wide)`)
+      // No inputs: only a project change reaches it (M, 2026-11-25).
+      expect(out).not.toContain('#lint')
+    } finally {
+      await rm(ws, { recursive: true, force: true })
+    }
+  })
+
   it('text: a claimed root file that reached some projects says so, not workspace-wide', async () => {
     // A lockfile claim names the projects whose digest moved; the label
     // said "(workspace-wide)" of a change that reached one project.

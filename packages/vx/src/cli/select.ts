@@ -489,6 +489,11 @@ export async function resolveFilters(
           untracked,
         ),
       fingerprintClaims: async () => workspaceFingerprintClaims(root, await discovering, load),
+      keyPlugins: async () => {
+        const projects = await discovering
+        const ws = workspaceOfDiscovery(projects) ?? (await loadCliWorkspace(root))
+        return ws.plugins.some((p) => p.key !== undefined && p.fingerprint === undefined)
+      },
       ...(verb === 'show' ? {} : { lockedClaims: true as const }),
       untracked: async () => (await enumeration())?.untracked ?? null,
       links: async () => {

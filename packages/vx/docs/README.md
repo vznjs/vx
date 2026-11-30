@@ -50,8 +50,9 @@ that are easy to miss and expensive to hit: a shared preset that no
 project _owns_, a config that imports a file from another package. If
 input hashing can see a change, selection has to see it too, or CI
 runs nothing and reports success. vx routes changed files to projects
-through three channels — directory containment, declared
-`workspaceFiles` globs, and a static scan of what each config
+through directory containment, declared `workspaceFiles` globs, the
+lock's diff (a config, or a file it imports, moves a run only once
+`vx lock` writes it), and a static scan of what the workspace config
 **imports**. ([modules/affected.md](./modules/workspace.md#srcworkspaceaffectedts--git-relative-project-selection))
 
 ### 4. Boundaries that hold under pressure
