@@ -387,13 +387,19 @@ function parse(
   // --filter run is refused once planned, if it asks for more than one.
   if (out.forwardArgs.length > 0) {
     // A name given twice is one task, as the run takes it.
-    const names = new Set(out.tasks).size
+    const names = [...new Set(out.tasks)]
     const many =
-      out.affected !== undefined ? '--affected' : names > 1 ? `${names} tasks` : undefined
+      out.affected !== undefined
+        ? '--affected'
+        : names.length > 1
+          ? `${names.length} tasks: ${names.join(', ')}`
+          : undefined
+    // The example names the run's own task: `app#test -- --watch` was one
+    // the workspace may not have.
     if (many !== undefined)
       return {
         ...out,
-        error: `forwarded args (after --) go to one task in one project; run that task alone, e.g. vx run app#test -- --watch (got ${many})`,
+        error: `forwarded args (after --) go to one task in one project; run that task alone, e.g. vx run ${names[0] ?? 'app#test'} -- … (got ${many})`,
       }
   }
   // A run prints no JSON of its own; `vx last --format json` reads it after.
