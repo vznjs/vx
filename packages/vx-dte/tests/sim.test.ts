@@ -741,6 +741,77 @@ it('keeps the worker an uncached task left files on until its dependant runs the
   expect(r.endMs).toBe(20_000 + 60_000 + 40_000 + 10_000)
 })
 
+// The sim let a new worker take a task pinned to an online one's files, as
+// the run does not (`Orchestrator.pump`'s `size`): a dependant too big for
+// the small worker its upstream ran on asked a bigger one, which joined,
+// could not take it and left, again every warm-up, for good (2026-11-30).
+it('asks no worker for a task pinned to an online one', () => {
+  const r = simulate(
+    [
+      {
+        id: 'gen',
+        deps: [],
+        exec: true,
+        cache: false,
+        leaves: true,
+        ran: { ms: 5000, cores: 4, memory: 2e9 },
+        known: { ms: 10, memory: 0 },
+      },
+      {
+        id: 'use',
+        deps: ['gen'],
+        exec: true,
+        cache: false,
+        ran: { ms: 100, cores: 4, memory: 32e9 },
+      },
+    ],
+    {
+      sizes: [
+        { name: 'big', max: 3, cpu: 4, memory: 16e9 },
+        { name: 'tiny', max: 2, cpu: 2, memory: 1e9 },
+      ],
+      warmUpMs: () => 20_000,
+      probe: false,
+    },
+  )
+  expect(r.workers.map((w) => `${w.id} ${w.ran.join(',')}`)).toEqual(['tiny#1 gen,use'])
+})
+
+// Files left on a worker of another platform pin nothing: the run makes
+// them again where the dependant goes (`Orchestrator.pinUp`). The sim
+// pinned the dependant to the Mac and churned Linux workers for good.
+it('pins no task to files on a worker of another platform', () => {
+  const r = simulate(
+    [
+      {
+        id: 'gen',
+        deps: [],
+        exec: true,
+        cache: false,
+        leaves: true,
+        platform: 'mac',
+        ran: { ms: 1, cores: 0.1, memory: 2e9 },
+      },
+      {
+        id: 'use',
+        deps: ['gen'],
+        exec: true,
+        cache: true,
+        ran: { ms: 1, cores: 0.1, memory: 2e9 },
+      },
+    ],
+    {
+      sizes: [
+        { name: 'small', max: 3, cpu: 2, memory: 16e9, platform: 'linux' },
+        { name: 'mac', max: 3, cpu: 1, memory: 16e9, platform: 'mac' },
+      ],
+      warmUpMs: () => 20_000,
+    },
+  )
+  expect(r.endedAt.has('use')).toBe(true)
+  expect(r.workers.filter((w) => w.platform === 'linux')).toHaveLength(1)
+})
+
 // Main 5ba7a05 (2026-11-13): Mac tasks took 1.4x their history, Linux
 // ones 1.15x, and the plan stretched both by the run's 1.2x: the Mac
 // work looked to have room, so two shards waited 8.5 s for a core beside

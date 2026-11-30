@@ -219,7 +219,14 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
     for (const u of reads(id))
       for (const on of keptOn.get(u) ?? []) {
         const w = byWorker.get(on)
-        if (w !== undefined && w.joinedAt !== undefined && w.leftAt === undefined) return on
+        // One of another platform cannot take it: its upstreams run again where it goes.
+        if (
+          w !== undefined &&
+          w.joinedAt !== undefined &&
+          w.leftAt === undefined &&
+          w.platform === platformOf(byId.get(id)!)
+        )
+          return on
       }
     return undefined
   }
@@ -308,6 +315,8 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
         const m = known(task)?.memory ?? 0
         return at ? w.memory - memoryUsed(w) >= Math.min(m, w.memory) : true
       },
+      // Pinned to a worker online: no new one may take it (`Orchestrator.pump`).
+      size: (task) => holder(task) === undefined,
       load: (worker) => load(byWorker.get(worker)!),
       // It holds files a task to come reads (`Orchestrator.kept`).
       stay: (worker) => {
