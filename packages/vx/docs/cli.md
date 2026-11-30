@@ -3400,6 +3400,9 @@ Under the line, `--check` shows up to three places where the evaluated
 config differs. That helps when a config reads the environment and no
 file diff shows the change.
 
+A config that differs between two evaluations with nothing changed, as
+one reading the clock does, is named as that: no lock can hold it.
+
 ### When to run it
 
 Run `vx lock` and commit `.vx/projects.lock` after you:
