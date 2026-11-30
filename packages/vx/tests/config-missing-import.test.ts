@@ -297,7 +297,7 @@ describe('workspaceImport under a NON-CANONICAL workspace root', () => {
       ? []
       : ['app']
 
-  it('a changed preset still selects the project that imports it', async () => {
+  it('a changed preset the workspace config imports selects every project', async () => {
     // The whole point of the pass. Under a raw root the containment check
     // rejects every realpath'd target, no edge is recorded, and the
     // answer is the empty set — a clean tree, as far as `--affected` can
@@ -387,7 +387,7 @@ describe('workspaceImport under a NON-CANONICAL workspace root', () => {
     expect(await owners(['core/src/other.ts'])).toEqual([])
   })
 
-  it('the config itself changing selects its project', async () => {
+  it('the workspace config itself changing selects every project', async () => {
     // The config set is keyed by its realpath, so this is the
     // arm that fails when only THAT normalisation is dropped: the BFS
     // records the edge correctly and the changed file still matches no

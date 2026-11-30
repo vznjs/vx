@@ -829,6 +829,9 @@ inputs stop at every project below it.
 - It marks the tasks whose locked config moved, as a project config does.
 - With a plugin that has a `key` hook and claims no file, it marks every
   task with `inputs`: vx cannot tell what that key reads.
+- A plugin that claims a file keys from that file: its edit selects.
+- Removing a `key` plugin moves every key, and the edit names no plugin
+  that keyed: run that change without `--affected`.
 - A comment marks only the tasks marked always.
 - `--filter '[<ref>]'` still selects every project for it.
 - An edit to a file it imports counts the same, directly or through another file.
