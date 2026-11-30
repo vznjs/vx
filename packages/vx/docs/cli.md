@@ -6696,7 +6696,8 @@ indexes them.
 - `--format json` follows `schemas/docs.json`.
 - Exit `0`: the search ran, a search with no match included. That one
   names the tag searched.
-- Exit `1`, `VX_E_USAGE`: a missing query or a bad flag.
+- Exit `1`, `VX_E_USAGE`: a missing query or a bad flag. A flag is no
+  query: `vx docs --affected` says to drop the dashes, `vx docs affected`.
 - Exit `1`, `VX_E_NETWORK`: the pages could not be read. It names the
   site.
 

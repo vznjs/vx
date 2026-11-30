@@ -143,6 +143,21 @@ describe('vx docs', () => {
     ])
   })
 
+  // A flag is what an agent looks up, and every form of one was refused
+  // with nothing saying the query takes its words without the dashes.
+  it('a flag no verb hint names says to look it up without its dashes', async () => {
+    const lines = await Promise.all(
+      [['--affected'], ['--cache-policy=x'], ['--limt', '2', 'x']].map(async (args) =>
+        (await vx(args)).err.split('\n')[0]!.trim(),
+      ),
+    )
+    expect(lines).toEqual([
+      '✗ vx docs  unknown flag: --affected; to look it up, drop the dashes: `vx docs affected`',
+      '✗ vx docs  unknown flag: --cache-policy=x; to look it up, drop the dashes: `vx docs cache-policy`',
+      '✗ vx docs  unknown flag: --limt',
+    ])
+  })
+
   it('no match is an answer; no query is a usage refusal', async () => {
     const none = await vx(['zzqx'])
     expect([none.code, none.out.startsWith('vx docs: no section of the docs at ')]).toEqual([
