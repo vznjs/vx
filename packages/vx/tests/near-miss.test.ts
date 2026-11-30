@@ -55,6 +55,13 @@ describe('nearMatches', () => {
     expect(nearMatches('ui#build', ['ui', 'api'])).toEqual(['ui'])
   })
 
+  // `vx why //` offered every task named `a`, `vx show x` the project `p`.
+  it('offers no name every letter of which an edit rewrites', () => {
+    expect(nearMatches('//', ['p#a', 'a'])).toEqual([])
+    expect(nearMatches('x', ['p', 'ab'])).toEqual([])
+    expect(nearMatches('ab', ['a', 'cd'])).toEqual(['a'])
+  })
+
   it('never returns more than the limit, however many are near', () => {
     expect(nearMatches('ab', ['aa', 'bb', 'ac', 'cb', 'ax'])).toEqual(['aa', 'bb', 'ac'])
   })

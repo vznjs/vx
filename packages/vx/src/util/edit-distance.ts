@@ -77,7 +77,9 @@ export function nearMatches(name: string, candidates: Iterable<string>, limit = 
   const q = name.toLowerCase()
   const byDistance = all
     .map((c) => [c, editDistance(name, c)] as const)
-    .filter(([, d]) => d < 3)
+    // As in `nearest`: edits that rewrite the whole of both leave nothing in
+    // common (`vx why //` offered every task named `a`).
+    .filter(([c, d]) => d < 3 && d < Math.max(name.length, c.length))
     .sort((a, b) => a[1] - b[1])
     .map(([c]) => c)
   const out = [...byDistance]
