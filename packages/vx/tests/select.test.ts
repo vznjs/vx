@@ -293,6 +293,12 @@ describe('resolveFilters', () => {
       error:
         'no projects matched filter(s): "{packages/app,packages/lib}". A filter is one pattern: --filter {packages/app} --filter {packages/lib}',
     })
+    // Braced project names: `--filter {app}` is the directory app, refused again.
+    const named = await quiet(() => resolveFilters(root, ['{app,packages/lib}']))
+    expect(named.value).toEqual({
+      error:
+        'no projects matched filter(s): "{app,packages/lib}". A filter is one pattern: --filter app --filter {packages/lib}',
+    })
     // A comma inside a glob's own braces is no list: `./packages/{app,nope}` is one pattern.
     const glob = await quiet(() => resolveFilters(root, ['./packages/{nope,none}']))
     expect(glob.value).toEqual({
