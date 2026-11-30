@@ -1020,6 +1020,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-reapi/wire-exec-unavailable',
     'vx-reapi/wire-only-options',
     'vx-reapi/wire-sweep',
+    'watch-sandbox-placeholder',
     'why',
     'why-config-hint',
     'why-verdict',
