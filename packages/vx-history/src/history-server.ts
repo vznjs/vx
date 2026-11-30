@@ -228,6 +228,16 @@ function expiryOf(jwt: string): number {
 const isCount = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
 
+/** A hash or key as the server holds one (its `OPAQUE`): 1 to 512 ASCII characters, none a space, control, `"` or `\\`. */
+const isOpaque = (s: string): boolean => /^[\x21\x23-\x5b\x5d-\x7e]{1,512}$/.test(s)
+
+/** A report the server folds (its `parseReports`). */
+const storable = (hash: string, t: ServerTiming): boolean =>
+  isOpaque(hash) &&
+  isCount(t.durationMs) &&
+  (t.cores === undefined || (Number.isFinite(t.cores) && t.cores >= 0)) &&
+  (t.rssBytes === undefined || isCount(t.rssBytes))
+
 /**
  * A request refused for its size, its refusal naming a smaller limit
  * (`vx-max-*`): sent again in parts of at most `max`.
@@ -501,6 +511,8 @@ export class HistoryServer {
 
   /** Each held hash's numbers under the first of `refs` that holds them, and the flaky ones: one request a run. */
   async query(refs: readonly string[], hashes: readonly string[]): Promise<Answer> {
+    // A hash the server cannot hold was a 400 for the whole query.
+    hashes = hashes.filter(isOpaque)
     if (hashes.length === 0 || this.refused) return { timings: new Map(), flaky: new Set() }
     const asked = this.parts(hashes, 'vx-max-query-hashes', true, async (part, sized) => {
       const res = await this.call(
@@ -559,8 +571,13 @@ export class HistoryServer {
     answered?: (status: number | undefined) => void,
     landed?: (hashes: readonly string[], outcomes: readonly ServerOutcome[]) => void,
   ): Promise<void> {
-    if ((timings.size === 0 && outcomes.length === 0) || this.refused) return
-    const all = [...timings].map(([hash, t]) => ({ hash, ...t }))
+    if (this.refused) return
+    // Only what the server takes: one report it refuses (a plugin's measure
+    // whose definition holds a space, or past 2^53 ms) refused the whole
+    // upload, and the run's every timing was lost.
+    const all = [...timings].flatMap(([hash, t]) => (storable(hash, t) ? [{ hash, ...t }] : []))
+    outcomes = outcomes.filter((o) => isOpaque(o.hash) && isOpaque(o.key))
+    if (all.length === 0 && outcomes.length === 0) return
     const at = Array.from({ length: Math.max(all.length, outcomes.length) }, (_, i) => i)
     // A refused upload folded nothing: sent again in parts, none counts twice.
     await this.guard(
