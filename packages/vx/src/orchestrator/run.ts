@@ -2580,13 +2580,20 @@ function didYouMean(
       } else if (allTasks.size === 0 && elsewhere.length === 0) lists.add(NO_TASK)
       continue
     }
-    const [proj, task] = [spec.slice(0, at), spec.slice(at + 1)]
-    // `//` is two edits from any two-letter name: it hinted `ui#build`.
+    let [proj, task] = [spec.slice(0, at), spec.slice(at + 1)]
+    // `//` is two edits from any two-letter name: it hinted `ui#build`. With
+    // a root project, `//` is it: `//#tset` said the root is no project.
     if (proj === '//') {
-      lists.add(
-        '`//` is the workspace root, which is no project here: add a vx.config there with that task and run `vx lock`.',
-      )
-      continue
+      const rootName = [...projects.values()].find(
+        (p) => path.resolve(root, p.dir) === path.resolve(root),
+      )?.name
+      if (rootName === undefined) {
+        lists.add(
+          '`//` is the workspace root, which is no project here: add a vx.config there with that task and run `vx lock`.',
+        )
+        continue
+      }
+      proj = rootName
     }
     // `*` is one edit from any one-letter name and two from `ui`: `*#lint`
     // hinted `ui#lint`, though the user meant every project.

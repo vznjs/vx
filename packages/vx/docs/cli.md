@@ -111,6 +111,8 @@ nowhere. So `vx run lint test e2e` fails on CI the day `e2e` is renamed.
   says so and names `--all` or `--filter`.
 - `p/a#build` hints `alpha#build` when `alpha` lives at `p/a`: a
   directory from the root names its project.
+- `//#biuld` hints the root project's `//#build`; with no root project,
+  the refusal says `//` is no project here.
 - `Tasks: build, test.`: nothing is close, so the refusal lists what
   exists.
 - `No project is named zzz; projects: a, b.`: an unknown `pkg`.
