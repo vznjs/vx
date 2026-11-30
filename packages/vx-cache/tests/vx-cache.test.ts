@@ -1501,6 +1501,36 @@ describe('config', () => {
     }
   })
 
+  // A check was sent once: one 503 or 429 failed the run's whole probe,
+  // and a run that plans on it asked each key apart (2026-11-30).
+  it('asks a check again after a 5xx, a 429 or a reset connection', async () => {
+    const srv = server()
+    try {
+      const token = await srv.token(MAIN_JOB)
+      await layer(srv.url, token).put('ab19', new Blob(['xyzw']), { durationMs: 1 })
+      const faults: (number | 'reset')[] = [503, 429, 'reset']
+      let asked = 0
+      const flaky: typeof fetch = Object.assign(
+        (input: string | URL | Request, init?: RequestInit) => {
+          if (init?.method !== 'POST') return fetch(input, init)
+          asked++
+          const fault = faults.shift()
+          if (fault === 'reset')
+            return Promise.reject(Object.assign(new Error('socket closed'), { code: 'ECONNRESET' }))
+          if (fault !== undefined) return Promise.resolve(new Response('busy', { status: fault }))
+          return fetch(input, init)
+        },
+        { preconnect: fetch.preconnect },
+      )
+      const c = layer(srv.url, token, [MAIN], flaky, 3)
+      ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async () => {}
+      expect(await c.has('ab19')).toEqual({ size: 4 })
+      expect(asked).toBe(4)
+    } finally {
+      await srv.stop()
+    }
+  })
+
   // A server down (connection refused) cost every request its 3 tries:
   // a 300-task run took 30 s, not 1 s (2026-11-23).
   it('turns the remote off for the run once a request finds no server, said once', async () => {

@@ -724,13 +724,6 @@ export class VxCacheLayer implements RemoteCacheLayer {
     return res
   }
 
-  private json(path: string, body: unknown): Promise<Response | undefined> {
-    return this.request(path, {
-      body: JSON.stringify(body),
-      headers: { 'content-type': 'application/json' },
-    })
-  }
-
   /** A token refusal met by `open`'s ask, which no call could throw: the next check or download does. */
   private unsaid: Error | undefined
   /** A `replace` refused was said: it is said once a run. */
@@ -827,7 +820,12 @@ export class VxCacheLayer implements RemoteCacheLayer {
     hashes: readonly string[],
     again: boolean,
   ): Promise<Map<string, { size: number; scope: string }>> {
-    const res = await this.json('/v1/artifacts', { hashes, scopes })
+    // Retried as a download is: one 503 or 429 here failed the run's whole
+    // probe, and a run that plans on it asked each key apart.
+    const res = await this.retried('/v1/artifacts', {
+      body: JSON.stringify({ hashes, scopes }),
+      headers: { 'content-type': 'application/json' },
+    })
     if (res === undefined) return new Map()
     if (res.status !== 200) {
       const max = limitsNamed(res)?.maxCheckHashes
