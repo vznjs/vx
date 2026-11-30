@@ -569,7 +569,7 @@ export function formatOutcomeTable(
   colors: ColorSupport = NO_COLOR,
 ): string[] {
   const rows = outcomes
-    .filter((o) => !isGroupTask(o.node))
+    .filter((o) => !isGroupTask(o.node) || isKeyFailed(o))
     .map((o) => {
       const v = projectOutcome(o)
       const status = neverStarted(o)
@@ -653,9 +653,7 @@ export function formatRunSummary(
     (o) => !isGroupTask(o.node) && o.restoreFailed === true,
   ).length
   // A task with no key asked no cache and ran nothing: not a miss.
-  const keyFailed = outcomes.filter(
-    (o) => !isGroupTask(o.node) && o.status === 'failed' && isKeyFailed(o),
-  ).length
+  const keyFailed = outcomes.filter((o) => o.status === 'failed' && isKeyFailed(o)).length
   const t = tallyOutcomes(outcomes)
   // Spread over executed tasks only — `success`/`failed` statuses ran
   // a command; cache-hit statuses replayed one, and a failed restore ran none.

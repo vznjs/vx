@@ -124,8 +124,8 @@ export function* taskBlockPieces(
   links = false,
 ): Generator<string> {
   // Groups do no work and have no body: an empty box is noise. The summary and
-  // analytics exclude them too.
-  if (isGroupTask(node)) return
+  // analytics exclude them too. One whose key failed says why.
+  if (isGroupTask(node) && !isKeyFailed(outcome)) return
 
   const out: string[] = []
   const lines = lineWriter((p) => out.push(p))

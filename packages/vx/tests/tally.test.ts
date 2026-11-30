@@ -4,7 +4,12 @@
 
 import { describe, expect, it } from 'bun:test'
 import { tallyOutcomes, type Tally } from '../src/report/tally.js'
-import type { TaskNode, TaskOutcome, TaskStatus } from '../src/graph/index.js'
+import {
+  markKeyFailed,
+  type TaskNode,
+  type TaskOutcome,
+  type TaskStatus,
+} from '../src/graph/index.js'
 
 const ZERO: Tally = {
   successful: 0,
@@ -279,6 +284,14 @@ describe('group tasks are excluded from every count', () => {
     // umbrella node — which spawned nothing and so cannot have been killed —
     // starts appearing in the Aborted count that explains a red exit.
     expect(tallyOutcomes([mkOutcome('pkg#ci', { status: 'aborted', group: true })])).toEqual(ZERO)
+  })
+
+  // A default build whose key threw blocked its dependant with no failure
+  // in the count: `1 success · 1 skipped` for a red run.
+  it('a no-op whose key failed counts as a failed task', () => {
+    const o = mkOutcome('mid#build', { status: 'failed', group: true })
+    markKeyFailed(o)
+    expect(tallyOutcomes([o])).toEqual(tally({ total: 1, failed: 1 }))
   })
 
   it('a group never dilutes the real tasks around it', () => {

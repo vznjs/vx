@@ -13,7 +13,7 @@ import {
   runEntryName,
 } from '../cache/index.js'
 import type { CiContext } from './run-context.js'
-import { isGroupTask, type TaskNode, type TaskOutcome } from '../graph/index.js'
+import { isGroupTask, isKeyFailed, type TaskNode, type TaskOutcome } from '../graph/index.js'
 import { relPosix } from '../util/index.js'
 import { decodeOutputLog } from './output-log.js'
 import { freezeDeep } from './read-only.js'
@@ -213,7 +213,7 @@ function reportOf(
 ): RunReport {
   const tasks: RunReportTask[] = []
   for (const o of final) {
-    if (isGroupTask(o.node)) continue
+    if (isGroupTask(o.node) && !isKeyFailed(o)) continue
     const kept = keeper?.keptOf(o.node.id)
     tasks.push({
       id: o.node.id,

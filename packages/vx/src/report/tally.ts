@@ -1,7 +1,7 @@
 // Outcome tally for the end-of-run footer (`summary.ts`): the bucket rules,
 // group tasks excluded.
 
-import { isGroupTask, type TaskOutcome } from '../graph/index.js'
+import { isGroupTask, isKeyFailed, type TaskOutcome } from '../graph/index.js'
 
 export interface Tally {
   successful: number
@@ -55,7 +55,8 @@ export function tallyOutcomes(outcomes: readonly TaskOutcome[]): Tally {
     total: 0,
   }
   for (const o of outcomes) {
-    if (isGroupTask(o.node)) continue
+    // A no-op whose key failed is counted: its dependants' `blocked by` names it.
+    if (isGroupTask(o.node) && !isKeyFailed(o)) continue
     if (o.status === 'aborted') {
       t.aborted++
       continue

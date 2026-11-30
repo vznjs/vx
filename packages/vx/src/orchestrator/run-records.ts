@@ -20,6 +20,7 @@ import {
 import {
   exitCodeOf,
   isGroupTask,
+  isKeyFailed,
   taskDefinition,
   type TaskNode,
   type TaskOutcome,
@@ -136,7 +137,8 @@ export function assembleRunRecords(input: RunRecordsInput): RunRecords {
   let restoredRemoteCount = 0
   let abortedCount = 0
   for (const o of outcomes) {
-    if (isGroupTask(o.node)) continue
+    // A no-op whose key failed keeps its row: its dependants' `blocked by` names it.
+    if (isGroupTask(o.node) && !isKeyFailed(o)) continue
     // Aborted (a stop or --fail-fast killed it) is no pass or failure, but
     // one that started keeps its row, as the terminal lists it; one the
     // stop reached first is only `notRunCount`.
