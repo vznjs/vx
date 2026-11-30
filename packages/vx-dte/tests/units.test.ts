@@ -3795,6 +3795,29 @@ it('an uncached task’s dependant goes to the worker holding its files, made ag
   }
 })
 
+// Files kept on a worker that is lost are gone with it: the dependant has
+// them made again on the worker it goes to, not wait for the lost one.
+it('an uncached task’s dependant has its files made again when their worker is lost', async () => {
+  const h = await harness(new Map([node('g'), node('u', ['g'])]))
+  try {
+    const a = await h.worker(1, 'a')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    await a.finish('g', runKey(R, 'g'))
+    await g
+    h.o.failed('worker#1', 'exited 137')
+    const b = await h.worker(1, 'b')
+    const u = h.o.execute(h.req('u'))
+    expect(await b.batches()).toEqual([['g']])
+    await b.finish('g', runKey(R, 'g', 1))
+    expect(await b.batches()).toEqual([['u']])
+    await b.finish('u', runKey(R, 'u'))
+    expect((await u).exitCode).toBe(0)
+  } finally {
+    await h.stop()
+  }
+})
+
 it('an uncached task’s dependant waits on its worker, then has it made again on another', async () => {
   const h = await harness(
     new Map([node('g'), node('x'), node('u', ['g'])]),
