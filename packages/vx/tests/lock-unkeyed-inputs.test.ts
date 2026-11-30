@@ -17,7 +17,10 @@ afterAll(async () => {
   for (const r of roots) await rm(r, { recursive: true, force: true })
 })
 
-async function lock(tasks: string): Promise<{ code: number; err: string; locked: string }> {
+async function lock(
+  tasks: string,
+  extra: Record<string, string> = {},
+): Promise<{ code: number; err: string; locked: string }> {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-lock-unkeyed-')))
   roots.push(root)
   await Bun.write(path.join(root, '.vx/workspace.mjs'), localWorkspaceSource())
@@ -30,6 +33,7 @@ async function lock(tasks: string): Promise<{ code: number; err: string; locked:
   await writeFile(path.join(dir, '.env.production.local'), 'A=2\n')
   await writeFile(path.join(dir, '.env.example'), 'A=\n')
   await writeFile(path.join(dir, 'gen.local'), 'out\n')
+  for (const [f, text] of Object.entries(extra)) await writeFile(path.join(dir, f), text)
   await writeFile(path.join(dir, 'vx.config.mjs'), `export default { tasks: { ${tasks} } }\n`)
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: root }).exitCode).toBe(0)
   const r = Bun.spawnSync({
@@ -137,6 +141,24 @@ describe('vx lock and what a key never sees', () => {
   })
 
   // `['**']` keys every file git lists, and `.env.production.local` is not one.
+  // `cfg[1].local` as an input is a character class, which vx lock refuses,
+  // and the escaped name that keys the file was still told to name it.
+  it('advises an escaped name for an ignored file with glob characters, and accepts it', async () => {
+    const odd = { 'cfg[1].local': 'x\n' }
+    const told = await lock(
+      task('build', { files: ['src/**', '*.local', '.env*', '.env.production.local'] }),
+      odd,
+    )
+    expect(told.err).toContain(
+      "inputs leave out git-ignored cfg[1].local (matched by *.local) — a glob reads only what git lists; name it as a literal input ('cfg\\[1\\].local') to key on it",
+    )
+    const named = await lock(
+      task('build', { files: ['src/**', 'cfg\\[1\\].local', '.env*', '.env.production.local'] }),
+      odd,
+    )
+    expect({ code: named.code, err: named.err }).toEqual({ code: 0, err: '' })
+  })
+
   it('names an ignored .env file a cached task reads through `**`', async () => {
     const r = await lock(task('all', { files: ['**'] }))
     expect(r.code).toBe(0)

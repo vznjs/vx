@@ -38,8 +38,8 @@ import {
   ignoredByGlobs,
   ignoredInputLine,
   isFsRefusal,
-  isLiteralPattern,
   isOutOfFds,
+  literalPath,
   ConfigsRefused,
   isUserError,
   listed,
@@ -965,9 +965,10 @@ async function unkeyedReads(root: string, check: GraphCheck): Promise<string[]> 
       const ownWs = outputMatcher(t.outputs?.workspaceFiles ?? [])
       // A literal entry keys the ignored file it names, as a run's walk does.
       const named = (globs: readonly string[] | undefined, base: string) =>
-        (globs ?? [])
-          .filter((g) => !g.startsWith('!') && isLiteralPattern(g))
-          .map((g) => ({ path: relPosix(root, path.join(base, g)) }))
+        (globs ?? []).flatMap((g) => {
+          const lit = g.startsWith('!') ? null : literalPath(g)
+          return lit === null ? [] : [{ path: relPosix(root, path.join(base, lit)) }]
+        })
       const literals = [...named(t.inputs?.files, m.dir), ...named(t.inputs?.workspaceFiles, root)]
       for (const [abs, rel, glob] of [
         ...ignoredByGlobs(t.inputs?.files, m.dir, root, literals),

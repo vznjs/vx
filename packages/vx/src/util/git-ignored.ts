@@ -7,7 +7,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { gitEnv } from './hide-env.js'
-import { anyTaskGlob, isLiteralPattern, normalizeGlob, relPosix } from './paths.js'
+import {
+  anyTaskGlob,
+  GLOB_WILDCARDS,
+  isLiteralPattern,
+  literalPath,
+  normalizeGlob,
+  relPosix,
+} from './paths.js'
 import { executablePath } from './which.js'
 
 /** A directory name no ignore rule names, standing for one a task may create. */
@@ -416,7 +423,8 @@ export function ignoredByGlobs(
 ): [abs: string, rel: string, glob: string][] {
   if (declared === undefined) return []
   const shallow = declared.filter((g) => {
-    if (g.startsWith('!') || isLiteralPattern(g) || g.includes('**')) return false
+    // An escaped name (`cfg\[1\].local`) is a literal too: it keys the file.
+    if (g.startsWith('!') || literalPath(g) !== null || g.includes('**')) return false
     const segments = g.split('/')
     return segments.slice(0, -1).every((s) => isLiteralPattern(s) && s !== '..' && s !== '.')
   })
@@ -462,10 +470,14 @@ export function ignoredByGlobs(
   return found
 }
 
+// `cfg[1].local` as an input is a character class that never names the file; `vx lock` refuses it.
+const escapeGlob = (rel: string): string =>
+  rel.replace(new RegExp(GLOB_WILDCARDS.source, 'g'), (c) => `\\${c}`)
+
 /** What a run's miss and `vx lock` say of a file {@link ignoredByGlobs} found. */
 export function ignoredInputLine(task: string, rel: string, glob: string): string {
   return (
     `${task}: inputs leave out git-ignored ${rel} (matched by ${glob}) — ` +
-    `a glob reads only what git lists; name it as a literal input ('${rel}') to key on it`
+    `a glob reads only what git lists; name it as a literal input ('${escapeGlob(rel)}') to key on it`
   )
 }

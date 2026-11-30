@@ -345,7 +345,8 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     A glob whose last segment matches an ignored file directly
     (`.env*` over an ignored `.env.local`, `config/*.json`) still leaves
     it out, but `vx lock` and the miss name it: `inputs leave out git-ignored
-.env.local (matched by .env*)`, with the literal that folds it. A
+.env.local (matched by .env*)`, with the literal that folds it,
+    escaped where the name has glob characters (`'cfg\[1\].local'`). A
     `**` glob is asked only for the `.env*` files where its `**` starts
     (beside the config for `**`, in `env/` for `env/**`), so an ignored
     `.env.local` is named and an ignored `node_modules` is not.
