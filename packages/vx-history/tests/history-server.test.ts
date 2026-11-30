@@ -140,6 +140,21 @@ describe('HistoryServer', () => {
     expect(sent).toBe(1)
   })
 
+  // A proxy's header (an Access service token) is a secret as the bearer is:
+  // a refusal that quoted the request printed it whole (2026-11-30).
+  it("says *** for a proxy's header a refusal quotes", async () => {
+    const secret = 'cf-access-secret-0123456789'
+    const quoting = (async (_: string | URL, init?: RequestInit) =>
+      Response.json(
+        { message: `denied: ${new Headers(init?.headers).get('cf-access-client-secret')}` },
+        { status: 403 },
+      )) as unknown as typeof fetch
+    const client = new HistoryServer('https://h.example', NAMED, {}, quoting, {
+      'CF-Access-Client-Secret': secret,
+    })
+    await expect(client.query(['refs/heads/main'], ['a'])).rejects.toThrow('HTTP 403: denied: ***')
+  })
+
   // Core masks only secret-named variables: the job's OIDC token a server
   // quoted from the Authorization header reached the CI log whole.
   it('says *** for a token a refusal quotes, none of it left past the cut', async () => {
