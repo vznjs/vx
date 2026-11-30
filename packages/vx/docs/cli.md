@@ -6653,7 +6653,9 @@ indexes them.
 - A source checkout reads `main`.
 - Each page is cut at its headings. A section that holds every word of
   the query matches.
-- A word in a section's heading ranks it above any count in its text.
+- A word in a section's heading ranks it above any count in its text, and
+  the word itself (`outputs (optional)`) above one inside a longer word
+  (`outputsMissingFacts`).
 - `vx docs VX_E_CYCLE`: a one-word query that titles a section, such as
   an error code, prints that section alone.
 - The best sections print whole, each under its page, heading and URL on

@@ -173,6 +173,20 @@ function count(hay: string, term: string): number {
   return n
 }
 
+const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * A term in a heading: as a whole word, or only inside one. `outputs` within
+ * the API's `outputsMissingFacts` tied with schema's `outputs` and the page
+ * order put the internal function first.
+ */
+function headScore(head: string, term: string): number {
+  if (!head.includes(term)) return 0
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escape(term)}($|[^\\p{L}\\p{N}])`, 'u').test(head)
+    ? 10
+    : 6
+}
+
 /**
  * The sections holding every term, best first: a term in the heading
  * outweighs any count in the text. A section titled by the one word asked
@@ -195,7 +209,7 @@ export function searchDocs(
       for (const t of terms) {
         const inBody = count(body, t)
         if (inBody === 0) all = false
-        score += (head.includes(t) ? 10 : 0) + Math.min(inBody, 5)
+        score += headScore(head, t) + Math.min(inBody, 5)
       }
       if (all) scored.push({ s, score, order })
     }
