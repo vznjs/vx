@@ -311,8 +311,9 @@ export async function showCmd(args: readonly string[]): Promise<number> {
 }
 
 /**
- * Near misses by edit distance, plus partial names in either direction.
- * `prefix` makes each a spec the user can paste (`app#build`, not `build`).
+ * Near misses as every verb finds them (`nearMatches`). `prefix` makes each a
+ * spec the user can paste (`app#build`, not `build`). A bare substring both
+ * ways offered `app#ci` for `app#pricing` and `a` for any name with an a.
  */
 function suggest(
   query: string,
@@ -320,13 +321,8 @@ function suggest(
   prefix = '',
   label = 'names',
 ): string {
-  const q = query.toLowerCase()
-  const near = new Set(nearMatches(query, candidates))
-  for (const c of candidates) {
-    const n = c.toLowerCase()
-    if (n.includes(q) || q.includes(n)) near.add(c)
-  }
-  if (near.size > 0) return ` — did you mean ${[...near].map((n) => prefix + n).join(', ')}?`
+  const near = nearMatches(query, candidates)
+  if (near.length > 0) return ` — did you mean ${[...near].map((n) => prefix + n).join(', ')}?`
   // Nothing near named nothing to pick from: say what exists.
   return candidates.length === 0 ? '' : `; ${label}: ${listed(candidates.map((c) => prefix + c))}`
 }
