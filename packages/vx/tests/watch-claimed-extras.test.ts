@@ -4,7 +4,7 @@
 // heard none of them: it idled over outputs built from the old bytes.
 // So did an edit to `.git/info/exclude`, which keys read as a `.gitignore`.
 
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -52,6 +52,23 @@ describe('vx watch and the files a claimed file names', () => {
     await writeFile(path.join(f.root, 'vendor/left/lib/index.js'), 'L2\n')
     await until(() => w.cycles() === 1, 'the cycle for the linked directory')
     expect(w.out()).toContain('changed root vendor/left/lib/index.js')
+  }, 40_000)
+
+  it('a recorded directory removed and put back is heard again', async () => {
+    // A checkout that restores `vendor/left` makes a new folder: the old arm
+    // held the deleted one's inode, and an edit after it was never a cycle.
+    await seed(['vendor/left'])
+    f.watch = startWatch(f.root)
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+    await rm(path.join(f.root, 'vendor/left'), { recursive: true })
+    await until(() => w.cycles() === 1, 'the cycle for the removal')
+    await mkdir(path.join(f.root, 'vendor/left/lib'), { recursive: true })
+    await writeFile(path.join(f.root, 'vendor/left/lib/index.js'), 'L3\n')
+    await until(() => w.cycles() === 2, 'the cycle for the folder put back')
+    await writeFile(path.join(f.root, 'vendor/left/lib/index.js'), 'L4\n')
+    await until(() => w.cycles() === 3, 'the cycle for an edit in it')
   }, 40_000)
 
   it('an edit to a recorded patch file is a cycle', async () => {

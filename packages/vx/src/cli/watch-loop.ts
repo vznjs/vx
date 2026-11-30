@@ -65,6 +65,14 @@ export function sayAllCached(
   ui.print('out', ui.line(' ', n === 1 ? '1 task' : `${n} tasks`, ' cached, nothing ran'))
 }
 
+function isFile(abs: string): boolean {
+  try {
+    return fs.statSync(abs).isFile()
+  } catch {
+    return false
+  }
+}
+
 function isDirectory(abs: string): boolean {
   try {
     return fs.statSync(abs).isDirectory()
@@ -306,6 +314,8 @@ class WatchLoop {
   /** The root arm: recursive when workspace-wide or the one stream, else the root's own files only. */
   private rootArm: WatchHandle = CLOSED
   private dotVxArm: WatchHandle = CLOSED
+  /** The `.vx` folder `dotVxArm` holds, by inode (`dotVxReplaced`). */
+  private dotVxInode: string | undefined
   private readonly importArms = new Map<string, WatchHandle>()
   private importNames = new Map<string, Set<string>>()
   private readonly staleNamed = new Map<string, number>()
@@ -822,12 +832,37 @@ class WatchLoop {
   }
 
   private rootFileEvent(filename: string): void {
+    if (filename === '.vx') return this.dotVxReplaced()
     const claimed = this.claimedRootFiles
     if (!isWorkspaceConfigFile(filename) && filename !== '.gitignore' && !claimed.has(filename))
       return
     if (shapesWatchedSet(filename) || filename === LOCKFILE_NAME || claimed.has(filename))
       this.reread = true
     this.trigger(`root ${filename}`, path.join(this.workspaceRoot, filename))
+  }
+
+  /**
+   * `.vx` came or went at the root. An OS watch holds the folder's inode: one
+   * removed and put back (a checkout, a stash) kept the old arm, heard none
+   * of the new folder's files, and an edit refused while it was gone stayed
+   * unbuilt. Armed again, and what the new folder holds is heard, as it
+   * came with it.
+   */
+  private dotVxReplaced(): void {
+    if (this.workspaceWide || this.oneStream) return
+    const dir = path.join(this.workspaceRoot, '.vx')
+    const now = inodeOf(dir)
+    if (now === this.dotVxInode) return
+    this.dotVxArm.close()
+    this.dotVxArm = CLOSED
+    this.dotVxInode = now
+    if (now === undefined) return
+    try {
+      this.dotVxArm = this.arm(dir, false, (filename) => this.dotVxEvent(filename))
+      for (const name of fs.readdirSync(dir)) this.dotVxEvent(name)
+    } catch (err) {
+      sayCannot(`cannot watch ${dir}`, err)
+    }
   }
 
   private dotVxEvent(filename: string): void {
@@ -899,6 +934,7 @@ class WatchLoop {
     // non-recursive arm does not see into.
     if (this.workspaceWide || this.oneStream) return
     try {
+      this.dotVxInode = inodeOf(path.join(workspaceRoot, '.vx'))
       this.dotVxArm = this.arm(path.join(workspaceRoot, '.vx'), false, (filename) =>
         this.dotVxEvent(filename),
       )
@@ -1203,7 +1239,12 @@ class WatchLoop {
     const ancestorNames = new Map<string, Set<string>>()
     this.ancestorNames = ancestorNames
     const rootDir = path.resolve(workspaceRoot)
-    const below = this.projectDirs.filter((d) => path.resolve(d) !== rootDir)
+    // A recorded `file:` folder or a patch's folder is armed as a project is,
+    // by inode: removed and put back (a checkout), it is heard from above.
+    const extraDirs = [...this.extraFiles].map((abs) => (isFile(abs) ? path.dirname(abs) : abs))
+    const below = [...new Set([...this.projectDirs, ...extraDirs])].filter(
+      (d) => path.resolve(d) !== rootDir,
+    )
     this.heldDirs = new Map(
       below.flatMap((d) => {
         const id = inodeOf(d)
