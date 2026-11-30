@@ -1060,6 +1060,7 @@ export function formatRunList(
     > &
       Partial<Pick<InvocationDetail, 'abortedCount'>>
     id: string
+    skipped?: number
   }[],
 ): ui.Block {
   return ui.table(
@@ -1071,13 +1072,14 @@ export function formatRunList(
       { title: 'time', align: 'right' },
       { title: 'command', under: true },
     ],
-    runs.map(({ inv, id }) => [
+    runs.map(({ inv, id, skipped = 0 }) => [
       inv.exitOk ? ui.tone('ok', 'ok') : ui.tone('error', 'FAILED'),
       fmtWhen(inv.startedAt),
       ui.strong(id),
       [
         ui.dim(`${tasksLine(inv.taskCount + (inv.abortedCount ?? 0))} · ${hitsLine(inv)}`),
         ...(inv.failedCount > 0 ? [ui.tone('error', ` · ${inv.failedCount} failed`)] : []),
+        ...(skipped > 0 ? [ui.tone('warn', ` · ${skipped} skipped`)] : []),
         ...((inv.abortedCount ?? 0) > 0 ? [ui.tone('warn', ` · ${inv.abortedCount} aborted`)] : []),
       ],
       fmtMs(inv.totalDurationMs),
@@ -1336,10 +1338,25 @@ function printRunList(
     ui.section(
       'Runs',
       String(invocations.length),
-      formatRunList(invocations.map((inv) => ({ inv, id: shortRunId(db, inv.runId) }))),
+      formatRunList(
+        invocations.map((inv) => ({
+          inv,
+          id: shortRunId(db, inv.runId),
+          skipped: skippedIn(db, inv.runId),
+        })),
+      ),
     ),
   )
   return 0
+}
+
+/** A run's skipped tasks, as its footer counted them. */
+function skippedIn(db: Database, runId: string): number {
+  return (
+    db
+      .query(`SELECT COUNT(*) AS n FROM runs WHERE run_id = ? AND status = 'skipped'`)
+      .get(runId) as { n: number }
+  ).n
 }
 
 /**
@@ -1433,6 +1450,9 @@ function printRun(
     for (const f of runFailures(db, inv.runId)?.tasks ?? [])
       if (f.inputMoved !== undefined) moved.set(f.taskId, f.inputMoved)
   }
+  // The run's footer counts each skip: unsaid, "2 tasks · 0 hits · 1
+  // failed" read as one passed.
+  const skipped = (detail?.tasks ?? []).filter((t) => t.status === 'skipped').length
   const blocks: ui.Block[] = [
     ui.section(
       'Run',
@@ -1452,6 +1472,7 @@ function printRun(
           [
             ui.dim(`${tasksLine(inv.taskCount + inv.abortedCount)} · ${hitsLine(inv)}`),
             ...(inv.failedCount > 0 ? [ui.tone('error', ` · ${inv.failedCount} failed`)] : []),
+            ...(skipped > 0 ? [ui.tone('warn', ` · ${skipped} skipped`)] : []),
             ...(inv.abortedCount > 0 ? [ui.tone('warn', ` · ${inv.abortedCount} aborted`)] : []),
           ],
         ],
