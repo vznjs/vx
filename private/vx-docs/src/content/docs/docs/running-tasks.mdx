@@ -477,7 +477,7 @@ Set it in [`.vx/workspace.ts`](../workspace/) or with `VX_BASE_BRANCH`.
   `--affected main`, `main` is read as a task name.
 
 What marks a task: a changed file in its `inputs`, or a change to its
-own definition. A task with `exec` and no `inputs` is always marked; a
+own definition. A task with `exec` and no `inputs` is marked whenever its project is affected; a
 group only through what it depends on.
 
 A change then travels only along `dependsOn`. Full rules: [`--affected`](../../cli/run/#--affectedbase).
