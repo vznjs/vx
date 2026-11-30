@@ -133,6 +133,34 @@ describe('vx cache clean with no bound clears the cache', () => {
     TIMEOUT,
   )
 
+  // Run outside any workspace, --global was refused with `vx init` as the
+  // fix, though the stores it clears are no workspace's to name.
+  it(
+    '--global clears the stores from outside any workspace, and makes nothing there',
+    async () => {
+      expect((await vx(['run', 'build', '--all'])).code).toBe(0)
+      const st = store()
+      const outside = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-clear-out-')))
+      try {
+        const proc = Bun.spawnSync([process.execPath, BIN, 'cache', 'clean', '--global'], {
+          cwd: outside,
+          env: { ...process.env, NO_COLOR: '1', HOME: home, VX_CACHE_DIR: '' },
+        })
+        expect([proc.exitCode, proc.stdout.toString()]).toEqual([0, expect.stringContaining(st)])
+        expect([existsSync(st), readdirSync(outside)]).toEqual([false, []])
+        // A bare clean there still has no workspace to clear.
+        const bare = Bun.spawnSync([process.execPath, BIN, 'cache', 'clean'], {
+          cwd: outside,
+          env: { ...process.env, NO_COLOR: '1', HOME: home },
+        })
+        expect(bare.exitCode).toBe(1)
+      } finally {
+        await rm(outside, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
   it(
     'deletes the store the index names only when it is a vx store',
     async () => {
