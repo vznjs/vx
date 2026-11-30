@@ -376,22 +376,22 @@ export function toolVersions(): VxPlugin {
 Bump Node in `.tool-versions`, build again, and ask why it ran:
 
 ```ansi title="vx why @demo/web#build"
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhy[0m[4m[58;2;110;118;129m [2m@demo/web#build[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mrun     [0m  [38;2;203;213;225m01a20ae3-738a-743f-b053-7cd1fb12c5e7[0m
-  [2mthis run[0m  [38;2;203;213;225m2026-11-24T00:10:08.430Z · success · executed · key bad37b0158a1c092[0m
-  [2mprevious[0m  [38;2;203;213;225m2026-11-24T00:10:07.764Z · cache-hit · up-to-date · key b030c1fda30fa573[0m
-  [2mverdict [0m  [38;2;234;179;8mcache key changed: plugin demo/.tool-versions, upstream @demo/ui#build[0m
+[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhy[0m[4m[58;2;110;118;129m [2m@demo/web#build[0m[4m[58;2;110;118;129m                                                                                                                                           [0m
+  [2mrun     [0m  [38;2;203;213;225m01a22e4b-abcb-75dd-b05d-8fdd8218af6a[0m
+  [2mthis run[0m  [38;2;203;213;225m2026-11-30T21:10:41.038Z · success · executed · key e50aa43e892208ae[0m
+  [2mprevious[0m  [38;2;203;213;225m2026-11-30T21:10:40.789Z · cache-hit · up-to-date · key c0c65e6478c9df1e[0m
+  [2mverdict [0m  [38;2;234;179;8mcache key changed: plugin vitest-plugin/.tool-versions, upstream @demo/ui#build[0m
 
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m2 of 8[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mchange   kind      name                 before → after[0m
-  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mplugin[0m    [1mdemo/.tool-versions[0m  [38;2;203;213;225m847216d73acfcd07 → 2556dc31bae7dc73[0m
-  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mupstream[0m  [1m@demo/ui#build[0m       [38;2;203;213;225mac0ae9aed514ad77 → a93fbe2ede60cdb2[0m
+[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m2 of 17[0m[4m[58;2;110;118;129m                                                                                                                                          [0m
+  [2mchange   kind      name                          before → after[0m
+  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mplugin[0m    [1mvitest-plugin/.tool-versions[0m  [38;2;203;213;225mea38fc7651e7e030 → d4a66e933f9fb734[0m
+  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mupstream[0m  [1m@demo/ui#build[0m                [38;2;203;213;225m04badc5457d043c9 → ff55d9b903784ce6[0m
 
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mRoot cause[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m[2m ← [0m[38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m[2m ← [0m[1mplugin demo/.tool-versions[0m
+[4m[58;2;110;118;129m  [1m[38;2;167;139;250mRoot cause[0m[4m[58;2;110;118;129m                                                                                                                                                    [0m
+  [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m[2m ← [0m[38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m[2m ← [0m[1mplugin vitest-plugin/.tool-versions[0m
 
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat to do[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [2mplugin  [0m  [38;2;203;213;225mdemo keys on .tool-versions: what this task reads of it moved; that plugin decides what goes into the key[0m
+[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat to do[0m[4m[58;2;110;118;129m                                                                                                                                                    [0m
+  [2mplugin  [0m  [38;2;203;213;225mvitest-plugin keys on .tool-versions: what this task reads of it moved; that plugin decides what goes into the key[0m
 ```
 
 Read **What changed**: `vx why` names your plugin and the key part it added.
