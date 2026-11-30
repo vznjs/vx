@@ -643,8 +643,11 @@ export async function parseStraceViolations(
     if (read === true && !undeclared(abs)) continue
     // A hidden path answers ENOENT, as a missing one does: a probe
     // (`./gen.sh || …`, `test -x`, a PATH walk) is a refusal only where
-    // the host has the file.
-    if (errno === 'ENOENT' && PROBES.has(syscall) && !lstatOrAbsent(abs)) continue
+    // the host has the file, and the task did not make it as its own output:
+    // uutils `mkdir -p dist/sub` statx-es `dist/sub` under `dist/**/*.js`
+    // first (conformance sandbox/deep-glob-output-passes).
+    if (errno === 'ENOENT' && PROBES.has(syscall) && (!lstatOrAbsent(abs) || ownOutput(abs)))
+      continue
     const key = `${syscall}|${abs}|${writes}`
     if (seen.has(key)) continue
     seen.add(key)

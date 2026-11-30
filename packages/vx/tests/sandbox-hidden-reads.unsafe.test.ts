@@ -316,6 +316,17 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     expect((lines as string[]).join('\n')).toMatch(/stat.*tsconfig\.json\) = -1 ENOENT/)
   })
 
+  // uutils `mkdir -p` statx-es each level before it makes it: the folder
+  // it then makes under a write glob is its own output, not a hidden read.
+  it('a stat of a folder the task then makes under a write glob is no refusal', async () => {
+    expect(
+      await outcome(
+        'stat -L dist/sub >/dev/null 2>&1; mkdir -p dist/sub && echo a > dist/sub/a.js',
+        "{ allow: { write: ['dist/**/*.js'] } }",
+      ),
+    ).toEqual(['success', []])
+  })
+
   it('is named beside the failure, with the grant', async () => {
     const named = await outcome(tsc('tsconfig.json'))
     await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })
