@@ -6349,6 +6349,8 @@ vx last --stats test               # test, in every project
 - A task the window has no run of is refused, exit 1.
 - The refusal names runs the window holds only under an older command or
   `env.define`, or of a task gone from the lock.
+- A project's name (`vx last --stats web`) is refused with up to three of
+  its tasks to name instead.
 - The branch: `--branch`, else `VX_RUN_BRANCH`, else git's, then the CI
   provider's, as a run's.
 - `--format json`: `{ window, branch, stats }`.
