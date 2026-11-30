@@ -94,6 +94,19 @@ describe('searchDocs', () => {
     ])
   })
 
+  it('a heading holding the word itself outranks one holding it inside a longer word', () => {
+    // `vx docs outputs` led with the API's outputsMissingFacts: api.md sorts first.
+    const text = 'outputs outputs outputs outputs outputs'
+    const ranked = {
+      api: `## outputsMissingFacts\n${text}`,
+      schema: `## outputs (optional)\n${text}`,
+    }
+    expect(searchDocs(ranked, ['outputs'], 5).map((h) => h.heading)).toEqual([
+      'outputs (optional)',
+      'outputsMissingFacts',
+    ])
+  })
+
   it('the opening is its page, and --limit cuts', () => {
     expect(searchDocs(pages, ['intro'], 5).map((h) => [h.heading, h.url])).toEqual([
       ['', 'https://vznjs.github.io/vx/a/'],
