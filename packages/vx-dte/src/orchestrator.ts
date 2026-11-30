@@ -481,6 +481,8 @@ export class Orchestrator extends RunReport<Worker> {
     }
     for (const u of req.inputs?.upstream ?? []) this.upstreamKeys.set(u.taskId, u.hash)
     await this.share(up, nodes)
+    // The run was lost while this one waited above: no worker will take it.
+    if (this.lost !== undefined) throw new Error(this.lost)
     return new Promise((resolve, reject) => {
       const need = this.o.need(req.taskId)
       const job: Job = {
