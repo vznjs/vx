@@ -6358,6 +6358,8 @@ vx last --stats test               # test, in every project
 - A task the window has no run of is refused, exit 1.
 - The refusal names runs the window holds only under an older command or
   `env.define`, or of a task gone from the lock.
+- One the window holds only as skipped or aborted is refused as never
+  run there, pointing at its `--log`.
 - A project's name (`vx last --stats web`) is refused with up to three of
   its tasks to name instead.
 - A task id within two edits of one in the window (`web#biuld`) is

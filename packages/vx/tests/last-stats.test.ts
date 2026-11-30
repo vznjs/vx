@@ -24,13 +24,15 @@ const inputs = { files: ['package.json'] }
 export default { tasks: {
   build: { exec: { command: 'echo built' }, inputs, outputs, cache: true },
   bad: { exec: { command: 'exit 3' } },
+  after: { dependsOn: ['bad'], exec: { command: 'echo after' } },
 } }
 `
   await addProject(root, 'a', config)
   await addProject(root, 'b', config)
   expect(vx('run', 'build', '--all').code).toBe(0)
   expect(vx('run', 'build', '--all').code).toBe(0)
-  expect(vx('run', 'a#bad').code).toBe(1)
+  // a#bad fails, so a#after is only ever skipped.
+  expect(vx('run', 'a#after').code).toBe(1)
 }, 60_000)
 afterAll(async () => {
   await rm(root, { recursive: true, force: true })
@@ -128,6 +130,12 @@ it('a task nothing recorded is refused; --stats combines with no run selector', 
   expect(vx('last', '--stats', 'a').err).toBe(
     '✗ vx last  no recorded run of a in the last 50 runs; a is a project: name one of its tasks, as a#bad, a#build\n',
   )
+  // Only skipped: recorded, as `vx last` lists it, but never timed.
+  expect(vx('last', '--stats', 'a#after')).toEqual({
+    code: 1,
+    out: '',
+    err: '✗ vx last  a#after did not run in the last 50 runs: it was skipped or aborted each time, so it has no timing (`vx last --log a#after` says why)\n',
+  })
   expect(vx('last', '--stats', '--list').err).toContain('--stats does not combine')
   expect(vx('last', '--stats', '--failed').err).toContain('--stats does not combine')
   expect(vx('last', '--stats', '--log', 'a#bad').err).toContain('--stats does not combine')

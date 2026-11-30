@@ -418,6 +418,15 @@ async function printStats(
         'VX_E_NO_HISTORY',
       )
     }
+    // Only skipped or aborted in the window: it ran nothing to time, yet
+    // `vx last` lists it, so "no recorded run" denied what the run shows.
+    const unran = provider.recentTaskIds().filter(matches)
+    if (unran.length > 0) {
+      throw new UserError(
+        `vx last: ${target} did not run in the last ${provider.recent} runs: it was skipped or aborted each time, so it has no timing (\`vx last --log ${unran[0]}\` says why)`,
+        'VX_E_NO_HISTORY',
+      )
+    }
     // A project's name where a task goes: its tasks, as `--log` lists them.
     const ids = [...(await provider.loadAll()).keys()]
     const own = target.includes('#') ? [] : ids.filter((id) => splitTaskId(id)[0] === target).sort()
