@@ -327,6 +327,17 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     ).toEqual(['success', []])
   })
 
+  // uutils `ln -sf ../.env dist/x` statx-es `dist/x` before it makes the
+  // link: that miss, judged through the link once made, named the target.
+  it('a stat of a link the task then makes is no refusal', async () => {
+    expect(
+      await outcome(
+        'stat -L dist/x >/dev/null 2>&1; ln -sf ../tsconfig.json dist/x',
+        "{ allow: { read: ['src/'], write: ['dist/'] } }",
+      ),
+    ).toEqual(['success', []])
+  })
+
   it('is named beside the failure, with the grant', async () => {
     const named = await outcome(tsc('tsconfig.json'))
     await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })

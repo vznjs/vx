@@ -75,6 +75,8 @@ const STRACE_RESUMED_RE = new RegExp(`^(\\d+)\\s+<\\.\\.\\. (${SYSCALLS}) resume
  * `chdir` creates nothing: one into a directory the host lacks (`mkdir -p`
  * after its refused mkdir) was judged a write, and the fix named a file.
  */
+/** The stats the observer reports: each follows links. */
+const STATS = new Set(['statx', 'newfstatat', 'stat'])
 const PROBES = new Set([
   'execve',
   'faccessat2',
@@ -602,6 +604,12 @@ export async function parseStraceViolations(
   const seen = new Set<string>()
   const judged = new Set<string>()
   const out: SandboxViolation[] = []
+  // What the task wrote, by the observer's `W` lines: uutils `ln -sf
+  // ../.env dist/x` statx-es `dist/x` before it makes the link, and that
+  // miss, judged through the link once made, named the hidden `.env`.
+  const made = new Set<string>()
+  for (const m of text.matchAll(/^W \S+ "(.*)"$/gm))
+    made.add(path.posix.normalize(cStringPath(m[1]!)))
   for (const { syscall, rawPath, errno, dir, read, writes } of deniedCalls(
     text,
     baselines.cwd,
@@ -647,6 +655,8 @@ export async function parseStraceViolations(
     // uutils `mkdir -p dist/sub` statx-es `dist/sub` under `dist/**/*.js`
     // first (conformance sandbox/deep-glob-output-passes).
     if (errno === 'ENOENT' && PROBES.has(syscall) && (!lstatOrAbsent(abs) || ownOutput(abs)))
+      continue
+    if (errno === 'ENOENT' && STATS.has(syscall) && made.has(path.posix.normalize(lexical)))
       continue
     const key = `${syscall}|${abs}|${writes}`
     if (seen.has(key)) continue
