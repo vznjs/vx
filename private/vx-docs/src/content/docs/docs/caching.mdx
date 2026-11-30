@@ -290,10 +290,10 @@ inputs: {
 
 ### An environment variable
 
-`inputs.env` puts a variable's value in the key. `exec.env.passThrough` hands it to the command. List it in both:
+`inputs.env` hands a variable to the command and puts its value in the key, so a new value runs the task:
 
-```ts mark={1,4}
-exec: { command: 'vite build', env: { passThrough: ['MODE'] } },
+```ts mark={4}
+exec: { command: 'vite build' },
 inputs: {
   files: ['src/**', 'vite.config.ts'],
   env: ['MODE'],
