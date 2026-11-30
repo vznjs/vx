@@ -26,7 +26,7 @@ import {
 import { warnOf } from '../report/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 import type { MissRun } from './miss-run.js'
-import { commandWriteReach } from '../sandbox/index.js'
+import { commandWriteReach, isPlaceholder } from '../sandbox/index.js'
 import { type InputFact, movedInput } from './task-hash.js'
 import { forgetUndeclaredWrites } from './task-process.js'
 import { declareStateHint, stateChanged, type stampUndeclaredState } from './undeclared-state.js'
@@ -108,11 +108,13 @@ export async function movedSinceKey(
   }
   return (
     (await movedInput(
-      keyed(described!.facts),
+      // A sandbox grant's placeholder another task of the project made and
+      // swept is vx's, never an input that moved.
+      keyed(described!.facts).filter((f) => !isPlaceholder(f.path)),
       args.run.cache,
       commandFrom,
       m.policy.stability.strategy === 'mutable' ? ownRewrite : undefined,
-    )) ?? described!.added()
+    )) ?? described!.added(isPlaceholder)
   )
 }
 

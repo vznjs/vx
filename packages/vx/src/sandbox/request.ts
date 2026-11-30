@@ -27,6 +27,7 @@ import type { TaskNode } from '../graph/index.js'
 import {
   BUN_GLOB_WILDCARDS,
   grantPrefix,
+  lstatOrAbsent,
   relPosix,
   restorableOutput,
   scannable,
@@ -781,7 +782,9 @@ async function prepareOutputsForBind(
       if (await lstat(abs).catch(() => undefined)) continue
       await mkdir(path.dirname(abs), { recursive: true })
       await writeFile(abs, '', { flag: 'wx' })
-      placeholders.push({ path: abs, mtimeMs: (await lstat(abs)).mtimeMs })
+      const made = { path: abs, mtimeMs: (await lstat(abs)).mtimeMs }
+      placeholders.push(made)
+      madeHere.set(abs, made.mtimeMs)
     } catch (err) {
       await sweepPlaceholders(placeholders)
       const code = (err as NodeJS.ErrnoException).code
@@ -875,11 +878,32 @@ export async function sweepPlaceholders(placeholders: readonly Placeholder[]): P
     // `lstat`: a link the task put in the placeholder's place is its
     // output, never vx's litter to remove (item 1003).
     const st = await lstat(p.path).catch(() => undefined)
-    if (st === undefined || !st.isFile() || st.size !== 0 || st.mtimeMs !== p.mtimeMs) continue
+    if (st === undefined || !st.isFile() || st.size !== 0 || st.mtimeMs !== p.mtimeMs) {
+      madeHere.delete(p.path)
+      continue
+    }
     await rm(p.path, { force: true })
     untouched.push(p.path)
   }
   return untouched
+}
+
+/** Each placeholder this process made, by path, with its stamp. */
+const madeHere = new Map<string, number>()
+
+/**
+ * Whether `abs` is a placeholder vx made, as it made it or swept away:
+ * `vx watch` hears both, and neither is an edit. Read as the user's, a
+ * write grant under a task's inputs (`src/scratch.txt` beside `src/**`)
+ * started a cycle each run, and an uncached task looped forever.
+ */
+export function isPlaceholder(abs: string): boolean {
+  const mtimeMs = madeHere.get(abs)
+  if (mtimeMs === undefined) return false
+  const st = lstatOrAbsent(abs)
+  if (st === undefined || (st.isFile() && st.size === 0 && st.mtimeMs === mtimeMs)) return true
+  madeHere.delete(abs)
+  return false
 }
 
 /**

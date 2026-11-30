@@ -1652,6 +1652,8 @@ export async function dependencyReads(
 export async function sweepPlaceholders(placeholders: readonly Placeholder[]): Promise<string[]>
 // One shared sweep: every caller gets the same answer, whoever asked first
 export function placeholderSweeper(placeholders: readonly Placeholder[]): () => Promise<string[]>
+// Whether `abs` is a placeholder this process made, as made or swept: neither vx watch nor another task's key re-check reads it as an edit
+export function isPlaceholder(abs: string): boolean
 export function untouchedPlaceholderLine(projectDir: string, placeholder: string): string
 export function reachedWithheld(
   withheld: readonly WithheldLink[],

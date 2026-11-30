@@ -1033,7 +1033,9 @@ one status line names the file (``[vx] app#format: `packages/app/a.ts`
 changed after its key was taken — …``), and the run forgets what it
 knew about the project, as after an uncached task (§ Cache key
 derivation, step 11). This covers a formatter rewriting its own input
-(turborepo#10111) and a user's edit mid-run (turborepo#1146). A
+(turborepo#10111) and a user's edit mid-run (turborepo#1146). The
+empty file vx makes for a sibling task's sandbox write grant, and
+removes when that task never wrote it, is vx's own: it moves nothing. A
 dependency's outputs are held the same way. The key folds a dependency's
 input key, never its bytes. So a `git checkout` or `git stash` that puts
 back a committed output of a dependency while its dependant runs, or a

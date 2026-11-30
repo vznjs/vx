@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { FILE_HASH_RACY_MS, racyWindowMs } from '../memo/index.js'
 import { filesBehind } from '../cache/index.js'
-import { commandWindows, type CommandWindows } from '../orchestrator/index.js'
+import { commandWindows, isPlaceholder, type CommandWindows } from '../orchestrator/index.js'
 import { printable, xxh3 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { gitIgnored, gitSpeller, gitTracks } from './watch-filter.js'
@@ -209,7 +209,7 @@ export class ChangeJudge {
    */
   sawEvent(abs: string): void {
     const c = this.cycle
-    if (c === undefined) return
+    if (c === undefined || isPlaceholder(abs)) return
     let t: number
     try {
       t = fs.lstatSync(abs).ctimeMs
@@ -431,6 +431,7 @@ export class ChangeJudge {
     const changed: string[] = []
     for (const [p, l] of this.pending) {
       if (ignored.has(p) && !editForUncached(p)) continue
+      if (isPlaceholder(p)) continue
       if (this.sameState(p, ignored.has(p), spell)) continue
       changed.push(p)
       if (!fs.existsSync(p)) {

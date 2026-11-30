@@ -3173,9 +3173,11 @@ export function addedInput(
   listings: readonly InputListing[],
   keyFiles: ReadonlySet<string>,
   listedAt: number,
+  /** A path vx itself put there for a while (a sandbox grant's placeholder): no input. */
+  vxOwn: (abs: string) => boolean = () => false,
 ): string | undefined {
   for (const l of listings) {
-    const found = addedTo(l, keyFiles, listedAt)
+    const found = addedTo(l, keyFiles, listedAt, vxOwn)
     if (found !== undefined) return found
   }
   return undefined
@@ -3185,6 +3187,7 @@ function addedTo(
   l: InputListing,
   keyFiles: ReadonlySet<string>,
   listedAt: number,
+  vxOwn: (abs: string) => boolean,
 ): string | undefined {
   const candidates: string[] = []
   for (const lit of l.literals) {
@@ -3230,7 +3233,7 @@ function addedTo(
     if (isInstalledPath(rel) || l.nested(rel)) continue
     const abs = path.resolve(l.root, rel)
     if (!l.isInput(rel) && !(l.linked(rel) && dirLinkInput(abs, undefined))) continue
-    if (!keyFiles.has(abs) && isInputOnDisk(abs)) return abs
+    if (!keyFiles.has(abs) && isInputOnDisk(abs) && !vxOwn(abs)) return abs
   }
   return undefined
 }
