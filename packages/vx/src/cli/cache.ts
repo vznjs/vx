@@ -226,6 +226,16 @@ async function cleanCmd(args: readonly string[]): Promise<number> {
   try {
     root = await findWorkspaceRoot(cwd)
   } catch (err) {
+    // `--global` frees what every workspace left under ~/.vx: run from
+    // outside one, it was refused with `vx init` as the fix.
+    if (
+      isUserError(err) &&
+      errorCode(err) === 'VX_E_NO_WORKSPACE' &&
+      parsed.global === true &&
+      parsed.olderThanMs === undefined &&
+      parsed.maxBytes === undefined
+    )
+      return clearHeld(args, cwd, null, null, parsed)
     return refuse(
       'cache clean',
       args,
@@ -402,7 +412,8 @@ async function clear(
 async function clearHeld(
   args: readonly string[],
   root: string,
-  dir: string,
+  /** Null outside a workspace: `--global`'s stores alone. */
+  dir: string | null,
   storeRoot: string | null,
   parsed: PruneArgs,
 ): Promise<number> {
@@ -410,12 +421,13 @@ async function clearHeld(
   // added) both go; a directory with no index is not a vx cache to delete.
   const targets: string[] = []
   try {
-    refuseForeignCacheDir(dir, root)
+    if (dir !== null) refuseForeignCacheDir(dir, root)
   } catch (err) {
     if (!isUserError(err)) throw err
     return refuse('cache clean', args, err.message, errorCode(err))
   }
-  if (existsSync(path.join(dir, 'cache.db'))) {
+  const self = dir === null ? undefined : path.resolve(dir)
+  if (dir !== null && existsSync(path.join(dir, 'cache.db'))) {
     // An index SQLite cannot read is what its own refusal sends here to
     // clear: today's store stands in for the one it recorded.
     let store: string | undefined = storeRoot ?? undefined
@@ -470,8 +482,9 @@ async function clearHeld(
   // the link: removing the link alone left the cache where it points. Only
   // vx's entries there: emptying it took whatever else the target held.
   const own = path.join(dotVx, 'cache')
-  const named = path.resolve(dir) === own ? undefined : path.resolve(dir)
-  const linked = named === undefined && existsSync(own) && lstatSync(own).isSymbolicLink()
+  const named = self === own ? undefined : self
+  const linked =
+    self !== undefined && named === undefined && existsSync(own) && lstatSync(own).isSymbolicLink()
   // Every target is asked before the first delete: a store another user
   // owns (one `sudo vx run`) failed the clear after `.vx/cache` was gone.
   // Such a store is left, as runs leave it for `.vx/cache`; a cache
@@ -480,7 +493,7 @@ async function clearHeld(
   for (const t of found) {
     const why = removeBlocked(t, t !== named && !(linked && t === own))
     if (why === null) doomed.push(t)
-    else if (t !== path.resolve(dir))
+    else if (t !== self)
       warnToStderr(`cache store ${t} left as is: this user cannot remove it (${why})`)
     else
       return refuse(
@@ -509,7 +522,7 @@ async function clearHeld(
     // until then; so is a cache directory with no store, which another
     // workspace's runs may share. In path order, so two clears never wait
     // on each other.
-    const shared = storeRoot === null ? path.resolve(dir) : undefined
+    const shared = storeRoot === null ? self : undefined
     const holds: (() => void)[] = []
     const asides: string[] = []
     try {
@@ -524,7 +537,7 @@ async function clearHeld(
           // after it. Deleted where it stood, a run in another checkout
           // opening it mid-delete made a store.db there that the delete then
           // took, with the entry the run saved.
-          const aside = e === t && t !== path.resolve(dir) ? moveAside(t) : undefined
+          const aside = e === t && t !== self ? moveAside(t) : undefined
           if (aside !== undefined) asides.push(aside)
           else rmSync(e, { recursive: true, force: true })
         }
@@ -553,7 +566,7 @@ async function clearHeld(
       freedStatus(dry, bytes, shown.length > 0),
       ...(shown.length > 0 ? [ui.text(...shown)] : []),
       // The index holds the run history: said where the user decides.
-      ...(doomed.includes(path.resolve(dir))
+      ...(self !== undefined && doomed.includes(self)
         ? [ui.text(`run history ${dry ? 'goes' : 'cleared'} too: vx last and vx why start over`)]
         : []),
     )

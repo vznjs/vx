@@ -3236,6 +3236,7 @@ With `--format json` it prints `{ dry, cleared, bytesFreed }` (`schemas/cache.js
 - The store the index last named, if another one (after a changed HOME, or an origin added).
 - `--global` also clears every other workspace's store: each `~/.vx/*/cache` holding a `store.db`. Any other folder there stays.
 - `--global` takes no bound and no `--cache-dir`.
+- Outside any workspace, `--global` clears those stores alone.
 
 **What stays**
 
