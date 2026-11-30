@@ -2637,7 +2637,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - Otherwise the loop re-runs on it. After three such cycles in a row, watch names the path and the remedy, once, and keeps going.
 - A git-ignored path never starts a cycle, since no cache key can see it. The exceptions follow.
 - In a submodule, the submodule's own `.gitignore` decides, as its keys read it.
-- Your edit to an ignored file still starts one in a project with a task that has a command and no cache: that task reads what it likes.
+- Your edit to an ignored file still starts one in a project with a task that has a command and no `inputs`: that task reads what it likes.
 - That holds outside any project nested in it, and for an ignored file a task names outright.
 - A write the last cycle made is not an edit, read off the later of its mtime and ctime. So an output a cache hit restores is the run's.
 - Unless no command of the cycle may have made it: an edit to `node_modules/.gen/**` after its task ran, while another task held the run, is a cycle.
