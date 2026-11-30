@@ -108,14 +108,16 @@ export function yarnRun(name: string): string {
 /**
  * Yarn ≥ 2 links Plug'n'Play unless `.yarnrc.yml` names another `nodeLinker`.
  * Read once per mapping; synchronous so every mapper, the synchronous ones
- * included, can ask it.
+ * included, can ask it. With no `.yarnrc.yml`, a Yarn 4 workspace that
+ * corepack runs (`packageManager: yarn@4…`) is Plug'n'Play too: read as
+ * not, its scripts were inlined and `require` found nothing (Yarn 4.19).
  */
 export function yarnPnp(root: string): boolean {
   let rc: string
   try {
     rc = readFileSync(path.join(root, '.yarnrc.yml'), 'utf8')
   } catch {
-    return false
+    return ownerOf(root, new Map()).manager === 'berry'
   }
   const linker = /^nodeLinker:[ \t]*["']?([\w-]+)/m.exec(rc)?.[1]
   return linker === undefined || linker === 'pnp'

@@ -67,16 +67,20 @@ describe("Yarn Plug'n'Play: no node_modules, so every script runs through `yarn 
   })
 
   it.each([
-    ['no .yarnrc.yml (yarn 1, npm, pnpm)', null, false],
-    ['a .yarnrc.yml naming no linker (yarn >= 2 defaults to pnp)', 'yarnPath: y.js\n', true],
-    ['nodeLinker: pnp', 'nodeLinker: pnp\n', true],
-    ['nodeLinker: "pnp", quoted', 'nodeLinker: "pnp"\n', true],
-    ['nodeLinker: node-modules', 'yarnPath: y.js\nnodeLinker: node-modules\n', false],
-    ['nodeLinker: pnpm', "nodeLinker: 'pnpm'\n", false],
-  ])('%s', async (_what, rc, expected) => {
+    ['no .yarnrc.yml (yarn 1, npm, pnpm)', null, false, undefined],
+    ['a .yarnrc.yml naming no linker (yarn >= 2 defaults to pnp)', 'yarnPath: y.js\n', true, undefined],
+    ['nodeLinker: pnp', 'nodeLinker: pnp\n', true, undefined],
+    ['nodeLinker: "pnp", quoted', 'nodeLinker: "pnp"\n', true, undefined],
+    ['nodeLinker: node-modules', 'yarnPath: y.js\nnodeLinker: node-modules\n', false, undefined],
+    ['nodeLinker: pnpm', "nodeLinker: 'pnpm'\n", false, undefined],
+    ['no .yarnrc.yml, corepack runs yarn 4 (pnp)', null, true, 'yarn@4.19.0'],
+    ['no .yarnrc.yml, corepack runs yarn 1', null, false, 'yarn@1.22.22'],
+  ])('%s', async (_what, rc, expected, packageManager) => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vx-migrate-pnp-'))
     try {
       if (rc !== null) await writeFile(path.join(root, '.yarnrc.yml'), rc)
+      if (packageManager !== undefined)
+        await writeFile(path.join(root, 'package.json'), JSON.stringify({ packageManager }))
       expect(yarnPnp(root)).toBe(expected)
     } finally {
       await rm(root, { recursive: true, force: true })

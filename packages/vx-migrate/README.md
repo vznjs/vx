@@ -185,7 +185,7 @@ Rules:
 - Nor are hooks joined where the package's manager runs none. That is Yarn 2+, npm under `ignore-scripts=true`, and pnpm under `enable-pre-post-scripts=false` or `enablePrePostScripts: false`.
 - Turbo and Nx run `<pm> run <name>` there, so the hook never ran. The scripts mapper of `bunx @vzn/vx-migrate` follows the same rule.
 - An `.npmrc` or `pnpm-workspace.yaml` change maps afresh.
-- A Yarn Plug'n'Play workspace (`.yarnrc.yml` with no `nodeLinker`, or `pnp`) has no `node_modules`.
+- A Yarn Plug'n'Play workspace (`.yarnrc.yml` with no `nodeLinker`, or `pnp`; or none, under `packageManager: yarn@4`) has no `node_modules`.
 - There a dependency resolves only through `.pnp.cjs`, and a bin only through yarn's shims.
 - So there every script runs as `yarn run <name>`, and a `nodeLinker` change maps afresh.
 - The same rules apply to `nx:run-script` below.
