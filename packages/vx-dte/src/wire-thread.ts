@@ -33,13 +33,15 @@ export async function joinOffLoop(
   info: unknown,
   token: string | undefined | (() => Promise<string | undefined>),
   extra: Readonly<Record<string, string>> = {},
+  /** Whether the run has a task out: a hold with none (its end's history and summary) costs no worker, and said nothing worth a warning. */
+  inFlight: () => boolean = () => true,
 ): Promise<Participant> {
   // [0]: when this loop last ran (Date.now, the clock both threads share); [1]: online.
   const shared = new Float64Array(new SharedArrayBuffer(16))
   const tick = (): void => {
     const now = Date.now()
     const held = now - shared[0]! - TICK_MS
-    if (shared[0] && held >= HELD_SAY_MS)
+    if (shared[0] && held >= HELD_SAY_MS && inFlight())
       ui.say('warn', `[vx] dte: this machine's loop was held ${held} ms`)
     shared[0] = now
   }
