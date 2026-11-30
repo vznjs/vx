@@ -4261,6 +4261,12 @@ The path names the install:
 | yarn global            | `…/yarn/global/…`                                      | `yarn global add @vzn/vx@<v>`                  |
 | a project's dependency | the package.json that lists `@vzn/vx`                  | its manager's add, same field                  |
 
+A pnpm 11+ global, or a project under `enableGlobalVirtualStore`, runs from
+`<store>/v11/links`, which names neither.
+
+vx asks which one's `@vzn/vx` links to it: the project from the working
+directory up, else the global.
+
 vx prints what it runs, runs it there, and exits with an error if it
 fails. Plugins move with core:
 

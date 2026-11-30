@@ -10,7 +10,14 @@
 // manager. Handed a call by a global vx, the project's vx moves that global too
 // (`upgradeGlobal`). `upgrade`, not `update`, as bun and deno name it.
 
-import { constants, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  constants,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import { createPublicKey, verify } from 'node:crypto'
 import { access, chmod, chown, link, mkdtemp, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -704,6 +711,10 @@ export function managedInstall(execPath: string, cwd: string): ManagedInstall | 
       `vx upgrade: this vx runs from a package-manager cache (${execPath}) — nothing is installed to upgrade; ask for the version you want instead: bunx @vzn/vx@latest`,
     )
   }
+  if (/\/v\d+\/links\//.test(p)) {
+    const linked = virtualStoreOwner(execPath, p, cwd)
+    if (linked !== undefined) return linked
+  }
   // A global dir moved by BUN_INSTALL or PNPM_HOME read as a project, which
   // `vx upgrade -g` refused as "the project's own".
   if (p.includes('/.bun/install/global/') || root === underEnv('BUN_INSTALL', '/install/global'))
@@ -743,6 +754,65 @@ export function managedInstall(execPath: string, cwd: string): ManagedInstall | 
   throw new UserError(
     `vx upgrade: this vx was installed by a package manager (${execPath} belongs to ${owner}), but no package.json from ${cwd} up lists ${PACKAGE} — run the upgrade with the manager that installed it, e.g. npm install -g ${PACKAGE}@latest`,
   )
+}
+
+/**
+ * Who installed a vx pnpm 11+ links from its global virtual store
+ * (`<pnpm home>/store/v11/links/…`): every global install, and a project's
+ * under `enableGlobalVirtualStore`. The path names neither, and
+ * `vx upgrade -g` refused a pnpm 12 global as unknown: the owner is the
+ * project from `cwd` up, else the global dir, whose `@vzn/vx` links to
+ * this very binary.
+ */
+function virtualStoreOwner(execPath: string, p: string, cwd: string): ManagedInstall | undefined {
+  const real = (f: string): string | undefined => {
+    try {
+      return realpathSync(f)
+    } catch {
+      return undefined
+    }
+  }
+  const self = real(execPath)
+  const parts = p.split('/')
+  const at = parts.lastIndexOf('node_modules')
+  // `@vzn/vx-<platform>/vx`: its path beside `@vzn/vx`'s real dir.
+  const tail = parts.slice(at + 2)
+  const reaches = (dir: string): boolean => {
+    const pkg = real(path.join(dir, 'node_modules', ...PACKAGE.split('/')))
+    return pkg !== undefined && self !== undefined && real(path.join(pkg, '..', ...tail)) === self
+  }
+  for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
+    const field = listingField(d)
+    if (field !== undefined && reaches(d)) {
+      const plugins = pluginsBeside(d, field)
+      return { manager: 'pnpm', scope: 'project', cwd: d, field, plugins }
+    }
+    if (path.dirname(d) === d) break
+  }
+  const homes = [underEnv('PNPM_HOME', ''), p.slice(0, p.lastIndexOf('/store/'))]
+  for (const home of homes) {
+    if (home === undefined || home === '') continue
+    const global = path.join(home, 'global')
+    let layouts: string[]
+    try {
+      layouts = readdirSync(global)
+    } catch {
+      continue
+    }
+    for (const layout of layouts) {
+      let dirs: string[]
+      try {
+        dirs = readdirSync(path.join(global, layout))
+      } catch {
+        continue
+      }
+      // The layout dir, not the install's: pnpm replaces that one, and the
+      // upgrade's cwd went with it.
+      if (dirs.some((d) => reaches(path.join(global, layout, d))))
+        return { manager: 'pnpm', scope: 'global', cwd: path.join(global, layout) }
+    }
+  }
+  return undefined
 }
 
 /** The argv that brings `install` to `version`. */
