@@ -527,6 +527,8 @@ The edges are read from the same memo as the digests. There are these kinds:
 
   The setting is `sharedWorkspaceLockfile: false` in `pnpm-workspace.yaml`, which pnpm 10.8+ reads first, or the one in `.npmrc`.
 
+  With `gitBranchLockfile` true, pnpm writes `pnpm-lock.<branch>.yaml`, so there is no `pnpm-lock.yaml`. `vx lock` warns, naming the setting.
+
 A workspace manifest that does not parse **refuses `vx lock`**, under every manager. It names the manifest and, for JSON, the line and column.
 
 Not parsing means git merge conflict markers, a syntax error, or JSON, JSON5 or YAML that is not an object.
