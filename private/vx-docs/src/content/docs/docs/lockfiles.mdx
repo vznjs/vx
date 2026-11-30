@@ -214,14 +214,14 @@ import { bun } from '@vzn/vx-lockfile'
 export default defineWorkspace({ plugins: [bun({ scope: 'workspace' })] })
 ```
 
-The same `ms` bump in `@demo/web` now affects both projects:
+With `'workspace'`, the same `ms` bump in `@demo/web` affects every project. Once `@demo/ui` has a build of its own, it is listed too:
 
 ```ansi title="scope: 'workspace'"
 [2m$[0m vx show --affected=HEAD
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mProjects[0m[4m[58;2;110;118;129m [2m2[0m[4m[58;2;110;118;129m                                                                                                            [0m
   [2mproject    dir           tasks[0m
-  [38;2;192;132;252m@demo/ui[0m   [38;2;203;213;225mpackages/ui[0m   [38;2;203;213;225m1 task, default build (no vx config)[0m
+  [38;2;192;132;252m@demo/ui[0m   [38;2;203;213;225mpackages/ui[0m   [38;2;203;213;225m1 task[0m
   [38;2;244;114;182m@demo/web[0m  [38;2;203;213;225mpackages/web[0m  [38;2;203;213;225m1 task[0m
 ```
 

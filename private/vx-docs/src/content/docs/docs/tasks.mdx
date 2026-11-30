@@ -386,7 +386,7 @@ build: {
     command: 'vite build',
     env: {
       define: { NODE_ENV: 'production' },
-      passThrough: ['CI', 'VITE_API_URL', 'SENTRY_AUTH_TOKEN'],
+      passThrough: ['CI', 'SENTRY_AUTH_TOKEN'],
       secret: ['SENTRY_AUTH_TOKEN'],
     },
   },
@@ -399,7 +399,7 @@ build: {
 | `exec.env.define` | this exact value | yes |
 | `exec.env.passThrough` | your shell's value | no |
 | `exec.env.secret` | nothing new; a name it also gets is shown as `***` | no |
-| `inputs.env` | nothing (so `VITE_API_URL` is in `passThrough` too) | yes |
+| `inputs.env` | your shell's value | yes |
 
 <Aside type="note">
   Names with `TOKEN`, `SECRET`, `KEY` or `PASSWORD` are masked anyway.
