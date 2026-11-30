@@ -32,6 +32,12 @@ it('prints a refused URL without its credentials', () => {
   expect(() =>
     resolveVxCacheConfig(NAMED, { VX_CACHE_URL: 'https://u:s3cret@c.example/v1' }),
   ).toThrow("vxCache(): VX_CACHE_URL is the server's base, without /v1: https://***@c.example")
+  // A password with `/`, `?` or `#` unescaped is no URL: cut at the first of
+  // them, the userinfo's rest was printed (2026-11-30).
+  for (const pw of ['pa/ss', 'pa?ss', 'pa#ss'])
+    expect(() => resolveVxCacheConfig({ ...NAMED, url: `https://u:${pw}@c.example` }, {})).toThrow(
+      'vxCache(): url must be https (http only to 127.0.0.1, ::1 or localhost), got https://***@c.example',
+    )
 })
 
 // A blank around the URL was taken: ` https://c.example` was named with its

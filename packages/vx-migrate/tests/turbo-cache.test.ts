@@ -388,6 +388,13 @@ describe('resolveTurboCacheConfig', () => {
         resolveTurboCacheConfig({ token: 't' }, { TURBO_API: 'https://:p@c.example/' }),
       ),
     ]).toEqual([MSG, MSG, ENV])
+    // A password with `/` unescaped is no URL: it passed, every request failed,
+    // and core printed it whole with each failure (2026-11-30).
+    expect(
+      refusal(() => resolveTurboCacheConfig({ url: 'https://u:pa/ss@c.example', token: 't' }, {})),
+    ).toBe(
+      'turboCache() option "url" is not a URL a request can carry, got "https://***@c.example"',
+    )
     // CONTROL: the same host without userinfo resolves.
     expect(resolveTurboCacheConfig({ url: 'https://c.example', token: 't' }, {})?.url).toBe(
       'https://c.example',

@@ -202,12 +202,10 @@ Rules:
 
 **`dependsOn`** becomes vx edges.
 
-- `^x` passes through when some package runs `x` or turbo.json defines it. Otherwise it is dropped.
-- Core refuses a `^x` no project declares, as a typo.
-- A `^x` or `x` that turbo.json does not define at all (a typo, `^biuld`) is dropped with a todo naming it, as Turbo refuses it.
-- `pkg#task` is kept only when `pkg` emits `task`. Otherwise the edge is dropped with a todo.
-- That todo names turbo.json when it defines no `task`, which Turbo refuses.
-- A name Turbo does not define has no edge. `$TURBO_ROOT$` deps are a todo.
+- `^x` passes through when some package runs `x`. One turbo.json defines but no package runs is dropped.
+- A `^x`, `x` or `pkg#x` that turbo.json does not define (a typo, `^biuld`) is kept, so `vx lock` refuses it naming the edge, as Turbo refuses it.
+- Any other `pkg#task` is kept only when `pkg` emits `task`. Otherwise the edge is dropped with a todo.
+- `$TURBO_ROOT$` deps are a todo.
 
 <details><summary>Details</summary>
 

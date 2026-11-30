@@ -418,6 +418,15 @@ async function printStats(
         'VX_E_NO_HISTORY',
       )
     }
+    // Only skipped or aborted in the window: it ran nothing to time, yet
+    // `vx last` lists it, so "no recorded run" denied what the run shows.
+    const unran = provider.recentTaskIds().filter(matches)
+    if (unran.length > 0) {
+      throw new UserError(
+        `vx last: ${target} did not run in the last ${provider.recent} runs: it was skipped or aborted each time, so it has no timing (\`vx last --log ${unran[0]}\` says why)`,
+        'VX_E_NO_HISTORY',
+      )
+    }
     // A project's name where a task goes: its tasks, as `--log` lists them.
     const ids = [...(await provider.loadAll()).keys()]
     const own = target.includes('#') ? [] : ids.filter((id) => splitTaskId(id)[0] === target).sort()
@@ -1078,9 +1087,22 @@ export function formatRunList(
   )
 }
 
+/** Whether project `name` declares `task`; false when the projects cannot load (the lookup goes on). */
+async function declaresHere(at: VerbWorkspace, name: string, task: string): Promise<boolean> {
+  try {
+    const projects = await loadCliProjects(at.root, await at.projects(), 'all', {
+      warn: () => {},
+    })
+    return Object.hasOwn(projects.get(name)?.config.tasks ?? {}, task)
+  } catch {
+    return false
+  }
+}
+
 /**
  * A bare task name as `--log` reads it: the one project that ran it, the
- * cwd's among several (as `vx why` picks), else refused naming them. It
+ * cwd's among several (as `vx why` picks), else refused naming them; one
+ * the cwd's project declares and never ran is refused as its own. It
  * read as an id and said "no recorded run of build" for a task that ran.
  */
 async function bareTaskId(db: Database, task: string, at: VerbWorkspace): Promise<string> {
@@ -1093,9 +1115,17 @@ async function bareTaskId(db: Database, task: string, at: VerbWorkspace): Promis
        GROUP BY project ORDER BY project`,
     )
     .all(task) as { project: string; ran: number }[]
-  if (rows.length <= 1) return rows[0] === undefined ? task : `${rows[0].project}#${task}`
+  if (rows.length === 0) return task
   const here = await findCwdProject(process.cwd(), at)
   if (here !== null && rows.some((r) => r.project === here)) return `${here}#${task}`
+  // `vx run test` here runs this project's own: another project's log
+  // printed in its place, unsaid, read as this one's.
+  if (here !== null && (await declaresHere(at, here, task)))
+    throw new UserError(
+      `vx last: no recorded run of ${here}#${task}, the ${task} of this directory's project; ${rows.map((r) => `${r.project}#${task}`).join(', ')} ran`,
+      'VX_E_NO_HISTORY',
+    )
+  if (rows.length === 1) return `${rows[0]!.project}#${task}`
   const ran = rows.filter((r) => r.ran === 1)
   const ids = (ran.length > 0 ? ran : rows).map((r) => `${r.project}#${task}`)
   if (ids.length === 1) return ids[0]!

@@ -25,13 +25,15 @@ export function checkRemoteUrl(url: string, from: string): void {
     throw new UserError(`${from} must be an http(s) URL, got ${JSON.stringify(url)}`)
   // The URL is printed in every refusal line, so a `user:pass@` in it would
   // leak to the log. Credentials go in the token.
-  if (URL.canParse(url)) {
-    const u = new URL(url)
-    if (u.username !== '' || u.password !== '')
-      throw new UserError(
-        `${from} carries credentials (user:pass@); pass them as the token instead`,
-      )
-  }
+  // One no parser reads (a password with `/`, `?` or `#` unescaped) failed
+  // every request, and core printed it whole with each failure.
+  const u = URL.parse(url)
+  if (u === null)
+    throw new UserError(
+      `${from} is not a URL a request can carry, got ${JSON.stringify(url.replace(/^(https?:\/\/).*@/is, '$1***@'))}`,
+    )
+  if (u.username !== '' || u.password !== '')
+    throw new UserError(`${from} carries credentials (user:pass@); pass them as the token instead`)
 }
 
 /**
