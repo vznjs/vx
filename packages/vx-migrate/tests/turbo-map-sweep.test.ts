@@ -535,7 +535,7 @@ describe('turbo-map: what the sweep found unheld', () => {
       },
     )
     const test = m.projects[0]!.tasks.find((t) => t.name === 'test')!
-    expect(test.task!['dependsOn']).toEqual(['^build', 'lint'])
+    expect(test.task!['dependsOn']).toEqual(['^build', 'lint', 'nowhere'])
   })
 
   // Item 940: Turbo 2 hashes and passes a framework's env prefix with
@@ -706,37 +706,44 @@ describe('turbo-map: what the sweep found unheld', () => {
     expect(t.task!['cache']).toBeUndefined()
   })
 
-  // Turbo 2.11 refuses `^biuld` / `gen` when turbo.json defines no such
-  // task; dropped without a word, the typo left `build` unordered and its
-  // key blind to its dependencies' edits.
-  it.each(['^biuld', 'gen'])('a dependsOn %s naming no turbo.json task says so', async (d) => {
+  // Turbo 2.11 refuses `^biuld` / `gen` / `b#gen` when turbo.json defines no
+  // such task. Dropped with a note, `vx lock` passed and the typo left `build`
+  // unordered and its key blind to its dependencies' edits: kept, the edge
+  // is one `vx lock` refuses, as Turbo does.
+  it.each([
+    ['^biuld', { build: 'b', gen: 'g' }],
+    ['gen', { build: 'b', gen: 'g' }],
+    ['b#gen', { build: 'b' }],
+  ])('a dependsOn %s naming no turbo.json task is kept for vx lock to refuse', async (d, a) => {
     const m = await map(
       { tasks: { build: { dependsOn: [d] } } },
-      { a: { scripts: { build: 'b', gen: 'g' } } },
+      { a: { scripts: a }, b: { scripts: { build: 'x', gen: 'g' } } },
     )
-    const a = m.projects[0]!.tasks[0]!
-    expect(a.task!['dependsOn']).toBeUndefined()
-    expect(a.todos).toEqual([
-      `dependsOn ${JSON.stringify(d)}: turbo.json defines no "${d.replace('^', '')}" task, which Turbo refuses — edge dropped`,
-    ])
+    const t = m.projects.find((p) => p.name === 'a')!.tasks[0]!
+    expect([t.task!['dependsOn'], t.todos]).toEqual([[d], []])
   })
 
-  // Turbo refuses `b#gen` when turbo.json defines no `gen` task, script or
-  // not; "b declares no gen script" pointed at a script that is there.
-  it.each([
-    ['without', { build: 'x' }],
-    ['with', { build: 'x', gen: 'g' }],
-  ])(
-    'a `pkg#task` edge to a task turbo.json does not define, %s the script, says so',
-    async (_, scripts) => {
+  // CONTROL: `gen` only b's own turbo.json defines is no typo, so no refusal;
+  // for `a` the edge has no task, and the todo says so.
+  it.each(['gen', '^gen', 'c#gen'])(
+    'a dependsOn %s another package alone defines is dropped with a todo',
+    async (d) => {
       const m = await map(
-        { tasks: { build: { dependsOn: ['b#gen'] } } },
-        { a: { scripts: { build: 'b' } }, b: { scripts } },
+        { tasks: { build: { dependsOn: [d] } } },
+        {
+          a: { scripts: { build: 'b', gen: 'g' } },
+          b: { scripts: { gen: 'g' }, turbo: { extends: ['//'], tasks: { gen: {} } } },
+          c: { scripts: { gen: 'g' } },
+        },
       )
-      const a = m.projects[0]!.tasks[0]!
-      expect(a.task!['dependsOn']).toBeUndefined()
-      expect(a.todos).toEqual([
-        'dependsOn "b#gen": turbo.json defines no "gen" task, which Turbo refuses — edge dropped',
+      const t = m.projects.find((p) => p.name === 'a')!.tasks[0]!
+      expect([t.task!['dependsOn'], t.todos]).toEqual([
+        d === '^gen' ? ['^gen'] : undefined,
+        d === '^gen'
+          ? []
+          : [
+              `dependsOn ${JSON.stringify(d)}: turbo.json defines no "gen" task there — edge dropped`,
+            ],
       ])
     },
   )
