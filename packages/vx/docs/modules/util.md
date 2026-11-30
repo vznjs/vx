@@ -635,7 +635,7 @@ export type DependencySpec =
   | { kind: 'wildcardDeps'; negated: boolean } // '^*'
 
 export class DependencySpecError extends Error {
-  constructor(field: 'dependsOn' | 'inputs.tasks', raw: string, message: string) // message: `invalid <field> "<raw>": <message>`
+  constructor(field: 'dependsOn' | 'inputs.tasks', raw: string, readonly detail: string) // message: `invalid <field> "<raw>": <detail>`
 }
 
 export function parseDependencySpec(
@@ -646,6 +646,9 @@ export function parseDependencySpec(
 // A task name holding `*` is a PATTERN over task names (`build.*`, `check.*`):
 export function isTaskPattern(task: string): boolean
 export function compileTaskPattern(pattern: string): RegExp // `*` is any characters; anchored
+
+// Why dependsOn cannot add a parsed entry (bare wildcard, negation, pattern in pkg#task), or null:
+export function dependsOnProblem(raw: string, spec: DependencySpec): string | null
 ```
 
 ### Grammar
@@ -669,9 +672,10 @@ Errors:
 
 ### Caller-side semantics
 
-`graph/task-graph.ts` rejects the BARE wildcards (`*`, `^*`) and
+`dependsOnProblem` rejects the BARE wildcards (`*`, `^*`) and
 negation in `dependsOn` — those are filter-only — and a pattern in
-the `pkg#task` form. A partial pattern in the `self` and `deps` forms
+the `pkg#task` form. The schema asks it at load, so `vx lock` frames
+the line; `graph/task-graph.ts` asks again for entries a plugin added. A partial pattern in the `self` and `deps` forms
 (`build.*`, `^build.*`) is legal there: it names a namespace of tasks
 to add (Nx 19.5 parity), every other same-project task matching it,
 or the matching tasks of each dependency; zero matches is legal, since

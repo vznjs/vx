@@ -889,6 +889,27 @@ describe('glob and filter refusals the sweep found unheld (item 653)', () => {
     expect(cacheRefusal({ files: ['src/**'], workspaceFiles: ['tsconfig.json'] })).toBeNull()
   })
 
+  // A malformed or unaddable dependsOn entry passed the file and was
+  // refused by the graph, named by task id: `vx lock` framed no line.
+  it('a dependsOn entry the graph cannot add is refused at load, naming tasks.<name>.dependsOn', () => {
+    for (const [entry, reason] of [
+      ['#build', 'cannot read "#build": pkg#task requires a non-empty project AND task'],
+      ['b#', 'cannot read "b#": pkg#task requires a non-empty project AND task'],
+      ['^', 'cannot read "^": "^" with no task name'],
+      ['*', 'does not accept bare wildcards (got "*")'],
+      ['^*', 'does not accept bare wildcards (got "^*")'],
+      ['!lint', 'does not accept negation (got "!lint")'],
+      ['b#bu*', 'patterns are not supported in the "pkg#task" form (got "b#bu*")'],
+    ] as const) {
+      expect(taskRefusal({ exec: { command: 'x' }, dependsOn: [entry] })).toStartWith(
+        `${CFG}: tasks.t.dependsOn ${reason}`,
+      )
+    }
+    expect(
+      taskRefusal({ exec: { command: 'x' }, dependsOn: ['lint', '^build', 'b#build', 'build.*'] }),
+    ).toBeNull()
+  })
+
   // A malformed entry passed `vx lock`, and the run failed the task late,
   // after its upstream ran, naming `dependsOn`. The parser's reason, not
   // "names no task in dependsOn", which sends the author after a typo.

@@ -21,6 +21,7 @@ import {
   wholeSubtreePrefixes,
   DependencySpecError,
   compileTaskPattern,
+  dependsOnProblem,
   isTaskPattern,
   parseDependencySpec,
   type DependencySpec,
@@ -443,24 +444,8 @@ function packageCycles(packageGraph: PackageGraph): PackageCycles {
  * patterns (`build.*`) name a namespace to add (Nx 19.5 parity).
  */
 function refuseUnaddable(id: string, raw: string, spec: DependencySpec): void {
-  if (spec.kind === 'wildcardSelf' || spec.kind === 'wildcardDeps') {
-    throw new UserError(
-      `${id}: dependsOn does not accept bare wildcards (got "${raw}"): name the tasks, or a namespace like build.*`,
-      'VX_E_DEPENDS_ON',
-    )
-  }
-  if (spec.negated) {
-    throw new UserError(
-      `${id}: dependsOn does not accept negation (got "${raw}"): dependsOn only adds tasks, so drop the entry`,
-      'VX_E_DEPENDS_ON',
-    )
-  }
-  if (spec.kind === 'cross' && (isTaskPattern(spec.task) || isTaskPattern(spec.project))) {
-    throw new UserError(
-      `${id}: dependsOn patterns are not supported in the "pkg#task" form (got "${raw}"): name the project and task exactly, as in web#build`,
-      'VX_E_DEPENDS_ON',
-    )
-  }
+  const why = dependsOnProblem(raw, spec)
+  if (why !== null) throw new UserError(`${id}: ${why}`, 'VX_E_DEPENDS_ON')
 }
 
 /** A same-project `dependsOn` names a task its project does not declare. */

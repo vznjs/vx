@@ -36,6 +36,7 @@ import {
   hasControl,
   parseDependencySpec,
   DependencySpecError,
+  dependsOnProblem,
   envPatternProblem,
 } from '../util/index.js'
 import {
@@ -796,6 +797,19 @@ function validateTask(
           : `${where}.dependsOn must be an array of strings ` +
               `(Turbo/Nx micro-syntax: 'name', '^name', 'pkg#name')`,
       )
+    }
+    // Each entry's syntax, as inputs.tasks's: `#build` or `*` passed the
+    // file and was refused by the graph, named by task id, not file.
+    for (const raw of dependsOn as string[]) {
+      let why: string | null
+      try {
+        why = dependsOnProblem(raw, parseDependencySpec(raw, 'dependsOn'))
+      } catch (err) {
+        if (!(err instanceof DependencySpecError)) throw err
+        why = `dependsOn cannot read "${raw}": ${err.detail}`
+      }
+      // `${where}.dependsOn …`: framed at the field.
+      if (why !== null) throw new UserError(`${where}.${why}`)
     }
   }
   const inputs = (task as { inputs?: unknown }).inputs
