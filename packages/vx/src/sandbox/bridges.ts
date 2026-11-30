@@ -41,8 +41,23 @@ export function bridgedPorts(c: Pick<ResolvedSandboxConfig, 'localBinding'>): nu
  * and passed with nothing reported (2026-11-06). The wait costs ~4 ms, the
  * socat's own start.
  */
-export const PROXY_BRIDGE_WAIT =
-  "( i=0; until grep -qsE ':0C38 [0-9A-F]+:0000 0A' /proc/net/tcp /proc/net/tcp6 && grep -qsE ':0438 [0-9A-F]+:0000 0A' /proc/net/tcp /proc/net/tcp6; do [ $i -ge 500 ] && { echo \"[vx] the sandbox's network proxy bridges (ports 3128 and 1080) did not listen within 5 s; this task's network requests will be refused\" >&2; break; }; i=$((i+1)); sleep 0.01; done );"
+export function proxyBridgeWait(): string {
+  const grep = tool('grep')
+  return `( i=0; until ${grep} -qsE ':0C38 [0-9A-F]+:0000 0A' /proc/net/tcp /proc/net/tcp6 && ${grep} -qsE ':0438 [0-9A-F]+:0000 0A' /proc/net/tcp /proc/net/tcp6; do [ $i -ge 500 ] && { echo "[vx] the sandbox's network proxy bridges (ports 3128 and 1080) did not listen within 5 s; this task's network requests will be refused" >&2; break; }; i=$((i+1)); ${tool('sleep')} 0.01; done );`
+}
+
+/**
+ * A program the bridges run inside the sandbox, by vx's own path: they run
+ * under the task's PATH, and a task's `define: { PATH }` left them unfound,
+ * a thousand "grep: command not found" lines and a network that never came.
+ */
+function tool(name: string): string {
+  try {
+    return shellQuote(executablePath(name))
+  } catch {
+    return name
+  }
+}
 
 /** Each networked task's own proxy front, by tag, closed when its bridges go. */
 const taskProxies = new Map<string, TaskProxy>()
@@ -126,14 +141,16 @@ export function portBridgeSocket(tag: string, port: number): string {
  * on `::1` alone, and a fixed 127.0.0.1 dial was refused. Read before any
  * byte moves, so a connection is never retried halfway through.
  */
-export const PORT_DIAL_SCRIPT = `p=$1 n=\${2:-/proc/net}
+export function portDialScriptText(socat = tool('socat'), grep = tool('grep')): string {
+  return `p=$1 n=\${2:-/proc/net}
 h=$(printf %04X "$p")
-if grep -qsE "^ *[0-9]+: 0{24}01000000:$h [0-9A-F]+:0{4} 0A" "$n/tcp6" &&
-  ! grep -qsE "^ *[0-9]+: (0100007F|0{8}):$h [0-9A-F]+:0{4} 0A" "$n/tcp"; then
-  exec socat - "TCP6:[::1]:$p"
+if ${grep} -qsE "^ *[0-9]+: 0{24}01000000:$h [0-9A-F]+:0{4} 0A" "$n/tcp6" &&
+  ! ${grep} -qsE "^ *[0-9]+: (0100007F|0{8}):$h [0-9A-F]+:0{4} 0A" "$n/tcp"; then
+  exec ${socat} - "TCP6:[::1]:$p"
 fi
-exec socat - "TCP4:127.0.0.1:$p"
+exec ${socat} - "TCP4:127.0.0.1:$p"
 `
+}
 
 /** Where the dial script lives: beside the bridge's sockets, written by `wrapSandboxedCommand`. */
 export function portDialScript(tag: string): string {
@@ -143,7 +160,7 @@ export function portDialScript(tag: string): string {
 /**
  * The task's side of the bridge, in front of the user command inside the
  * sandbox: one socat per port, listening on the unix socket and relaying
- * into the namespace's loopback through `PORT_DIAL_SCRIPT`. Backgrounded
+ * into the namespace's loopback through `portDialScriptText`. Backgrounded
  * and reaped with the shell, exactly as SRT starts its own proxy bridges.
  * `unlink-early` clears a socket a killed task left behind; `>/dev/null`
  * keeps its chatter out of the task's frame.
@@ -151,7 +168,7 @@ export function portDialScript(tag: string): string {
 export function portBridgeInner(ports: readonly number[], tag: string): string {
   const cmds = ports.map(
     (p) =>
-      `socat UNIX-LISTEN:${shellQuote(portBridgeSocket(tag, p))},fork,unlink-early ${shellQuote(`SYSTEM:sh ${portDialScript(tag)} ${p}`)} >/dev/null 2>&1 &`,
+      `${tool('socat')} UNIX-LISTEN:${shellQuote(portBridgeSocket(tag, p))},fork,unlink-early ${shellQuote(`SYSTEM:${shellQuote(taskShell())} ${portDialScript(tag)} ${p}`)} >/dev/null 2>&1 &`,
   )
   return `${cmds.join(' ')} trap 'kill $(jobs -p) 2>/dev/null' EXIT;`
 }
@@ -186,28 +203,30 @@ function procNetPort(port: number): string {
  * resolves `localhost` to ::1 first is refused there otherwise), relaying
  * each connection to the unix socket the host's side holds, with a retry
  * as the host's side of a port bridge has. Then a wait, bounded at ~5 s
- * as `PROXY_BRIDGE_WAIT`'s, until each listens: the client dials at once.
+ * as `proxyBridgeWait`'s, until each listens: the client dials at once.
  */
 export function reachBridgeInner(ports: readonly number[], tag: string, ipv6: boolean): string {
   const listens = ports.flatMap((p) => {
     const to = shellQuote(`UNIX-CONNECT:${reachBridgeSocket(tag, p)},retry=40,interval=0.25`)
     return [
-      `socat TCP4-LISTEN:${p},bind=127.0.0.1,fork,reuseaddr ${to} >/dev/null 2>&1 &`,
+      `${tool('socat')} TCP4-LISTEN:${p},bind=127.0.0.1,fork,reuseaddr ${to} >/dev/null 2>&1 &`,
       ...(ipv6
-        ? [`socat TCP6-LISTEN:${p},bind=[::1],ipv6only=1,fork,reuseaddr ${to} >/dev/null 2>&1 &`]
+        ? [
+            `${tool('socat')} TCP6-LISTEN:${p},bind=[::1],ipv6only=1,fork,reuseaddr ${to} >/dev/null 2>&1 &`,
+          ]
         : []),
     ]
   })
   const waits = ports.map(
     (p) =>
-      `( i=0; until grep -qsE ':${procNetPort(p)} [0-9A-F]+:0000 0A' /proc/net/tcp; do [ $i -ge 500 ] && break; i=$((i+1)); sleep 0.01; done );`,
+      `( i=0; until ${tool('grep')} -qsE ':${procNetPort(p)} [0-9A-F]+:0000 0A' /proc/net/tcp; do [ $i -ge 500 ] && break; i=$((i+1)); ${tool('sleep')} 0.01; done );`,
   )
   return `${listens.join(' ')} trap 'kill $(jobs -p) 2>/dev/null' EXIT; ${waits.join(' ')}`
 }
 
 /**
  * The host's side of a reached port: a unix socket in the task's tmpdir,
- * dialling the host's loopback per connection through `PORT_DIAL_SCRIPT`
+ * dialling the host's loopback per connection through `portDialScriptText`
  * (::1 when only it holds the port: Vite's `localhost`).
  */
 function reachBridgeHostArgv(tag: string, port: number): string[] {

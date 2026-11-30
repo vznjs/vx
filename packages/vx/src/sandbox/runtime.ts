@@ -144,10 +144,10 @@ import {
   portsHeld,
   hostBridges,
   portDialScript,
-  PORT_DIAL_SCRIPT,
+  portDialScriptText,
   portBridgeInner,
   reachBridgeInner,
-  PROXY_BRIDGE_WAIT,
+  proxyBridgeWait,
   ownProxy,
   spawnHostBridges,
   hostBridgesListen,
@@ -420,7 +420,7 @@ async function wrapIn(
   const bridged = ports.length > 0 || reach.length > 0
   if (bridged) {
     hostBridges.set(tag, { ports, reach, procs: [] })
-    writeFileSync(portDialScript(tag), PORT_DIAL_SCRIPT)
+    writeFileSync(portDialScript(tag), portDialScriptText())
   }
   const grouped =
     process.platform === 'linux'
@@ -443,7 +443,7 @@ async function wrapIn(
     ports.length > 0 ? portBridgeInner(ports, tag) : '',
     reach.length > 0 ? reachBridgeInner(reach, tag, hostHasIpv6()) : '',
     process.platform === 'linux' && SandboxManager.getLinuxHttpSocketPath() !== undefined
-      ? PROXY_BRIDGE_WAIT
+      ? proxyBridgeWait()
       : '',
     grouped.command,
   ]
