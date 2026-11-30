@@ -148,7 +148,8 @@ describe('vx lock and what a key never sees', () => {
   })
 
   // Vite, Next and Bun load `.env` and `.env.<mode>.local` beside the config
-  // on their own: `src/**` alone replayed the old bundle after an edit.
+  // on their own: `src/**` alone replayed the old bundle after an edit. The
+  // fix names the ignored one: `.env*` alone was a second note's subject.
   it('names a dotenv file beside the config that no input of a build names', async () => {
     const r = await lock(
       [task('build', { files: ['src/**'] }), task('lint', { files: ['src/**'] })]
@@ -157,8 +158,12 @@ describe('vx lock and what a key never sees', () => {
     )
     expect(r.code).toBe(0)
     expect(r.err).toContain(
-      "packages/app#build: .env, .env.production.local beside its config are in no input, and Vite, Next and Bun load them on their own — add '.env*' to inputs.files, or '!.env*' if the task reads none",
+      "packages/app#build: .env, .env.production.local beside its config are in no input, and Vite, Next and Bun load them on their own — add '.env*' and '.env.production.local' to inputs.files (git ignores .env.production.local, and a glob reads only what git lists), or '!.env*' if the task reads none",
     )
+    // The advice taken leaves nothing to say: `.env*` alone was told it
+    // leaves out the ignored file.
+    const taken = await lock(task('build', { files: ['src/**', '.env*', '.env.production.local'] }))
+    expect({ code: taken.code, err: taken.err }).toEqual({ code: 0, err: '' })
     // A task with no outputs builds nothing a value is inlined into.
     expect(r.err).not.toContain('app#lint')
   })
