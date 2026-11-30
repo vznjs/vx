@@ -427,6 +427,9 @@ describe('applyFilters', () => {
     expect(pick('apps/web')).toEqual(['@s/web'])
     expect(pick('packages/**')).toEqual(['ui'])
     expect(pick('!apps/*')).toEqual(['@s/mobile', 'ui'])
+    // A brace list too: read as the name `apps/` in `{web,docs}`, it matched nothing.
+    expect(pick('apps/{web,docs}')).toEqual(['@s/docs', '@s/web'])
+    expect(pick('apps/{web,x}...')).toEqual(['@s/web'])
     // A name match wins: `*/mobile` is `@s/mobile` by name, not a dir.
     expect(pick('*/mobile')).toEqual(['@s/mobile'])
     expect(pick('*/web')).toEqual(['@s/web'])

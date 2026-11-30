@@ -403,7 +403,7 @@ Names:
 - `*` matches any characters, including `/`.
 - `cart` is `@acme/cart` when one package carries that name: a pattern
   matching no package may leave out the scope.
-- `apps/*` is `./apps/*`: a pattern holding a `/` outside a scope that
+- `apps/*` is `./apps/*`, `apps/{web,docs}` is `./apps/{web,docs}`: a pattern holding a `/` outside a scope that
   matches no package is a directory.
 
 Folders:

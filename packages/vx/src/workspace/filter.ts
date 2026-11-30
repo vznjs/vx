@@ -206,6 +206,12 @@ export function parseFilter(
   const named = /^([^{}]+)\{([^{}]*)\}$/.exec(s)
   if (named !== null && !named[1]!.startsWith('./') && named[1] !== '.') {
     if (named[2]!.trim() === '') throw noProject(raw)
+    // `apps/{web,docs}` is a directory glob, as `apps/*` is: read as the
+    // name `apps/` inside `{web,docs}`, it matched nothing.
+    const dirFallback =
+      named[1]!.includes('/') && !named[1]!.startsWith('@')
+        ? parseFilter(`./${s}`, workspaceRoot, raw)
+        : undefined
     return {
       raw,
       negate,
@@ -216,6 +222,7 @@ export function parseFilter(
       isPath: false,
       matcher: named[1]!,
       within: parseFilter(`{${named[2]}}`, workspaceRoot, raw),
+      ...(dirFallback !== undefined ? { dirFallback } : {}),
       ...(gitSince !== undefined ? { gitSince } : {}),
       ...(sinceViaDeps ? { sinceViaDeps: true as const } : {}),
     }
@@ -315,9 +322,12 @@ function matchSelector(
   tags: ProjectTags | undefined,
 ): string[] {
   if (filter.within !== undefined) {
-    const { within, ...name } = filter
+    const { within, dirFallback, ...name } = filter
     const inDir = new Set(matchSelector(within, projects, tags))
-    return matchSelector(name, projects, tags).filter((n) => inDir.has(n))
+    const out = matchSelector(name, projects, tags).filter((n) => inDir.has(n))
+    return out.length === 0 && dirFallback !== undefined
+      ? matchSelector(dirFallback, projects, tags)
+      : out
   }
   const out: string[] = []
   if (filter.tag === true) {
