@@ -7271,6 +7271,9 @@ name above it:
 - A skip with no failed or aborted upstream is fail-fast's and carries no suffix.
 - A blocked group (a task with no command) has no row. It never starts,
   and no counter counts it.
+- A no-op task whose cache key could not be derived (a default `build`
+  whose `**` reaches a committed link into another project) has a
+  `failed` row and says why: the tasks it blocks name it.
 
 </div>
 </details>

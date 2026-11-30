@@ -198,7 +198,7 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
       `would replay a stale hit. ` +
       (declared === undefined
         ? `Depend on a task of ${owner.name}`
-        : `Depend on a task of ${owner.name} that declares ${rel} in its inputs.files or outputs`) +
+        : `Depend on a task of ${owner.name} that declares ${rel === '' ? "'**'" : rel} in its inputs.files or outputs`) +
       `, or take the link back ` +
       `with "!${own}" and name the files in inputs.workspaceFiles (${JSON.stringify(target)}).`,
     'VX_E_NESTED_INPUT',

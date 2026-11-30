@@ -5,7 +5,7 @@
 import type { Database } from 'bun:sqlite'
 import { indexDb, type Cache, storedLog } from '../cache/index.js'
 import { expandHits, keepRunNotes, keptFailures, PASS_STATUSES } from '../history/index.js'
-import { isGroupTask, type SandboxFix, type TaskOutcome } from '../graph/index.js'
+import { isGroupTask, isKeyFailed, type SandboxFix, type TaskOutcome } from '../graph/index.js'
 import { decodeOutputLog } from './output-log.js'
 import { maskedLine, relPosix, splitTaskId, stripEscapes } from '../util/index.js'
 import { fileLocations, fileMemo, type OutputLocation } from '../ui/index.js'
@@ -55,7 +55,7 @@ export function writeRunFailures(
       (o.failedOutput === undefined &&
         o.inputMoved === undefined &&
         o.attempts?.outputs === undefined) ||
-      isGroupTask(o.node)
+      (isGroupTask(o.node) && !isKeyFailed(o))
     )
       continue
     const output = attemptsText(o)

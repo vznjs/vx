@@ -1247,8 +1247,10 @@ export function defaultLogger(
       }
       return
     }
-    // Group tasks (no exec) do no work — no surface prints them.
-    if (!isGroupTask(node)) {
+    // Group tasks (no exec) do no work — no surface prints them, unless one
+    // failed: a no-op whose key threw blocked its dependants with no word.
+    const quiet = isGroupTask(node) && !isKeyFailed(outcome)
+    if (!quiet) {
       done++
       if (outcome.status === 'failed') {
         failed++
@@ -1304,7 +1306,7 @@ export function defaultLogger(
       }
       refresh(true)
     }
-    if (isGroupTask(node)) return
+    if (quiet) return
     if (holdsTerminal(node) && streamsLive(node) && outcome.status !== 'skipped') {
       emitFrameClose(formatFrameClose(node, outcome, colors, keptServers.delete(node.id)))
       return

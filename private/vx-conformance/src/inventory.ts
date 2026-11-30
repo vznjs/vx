@@ -1131,6 +1131,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'footer-time-lock-wait',
     'exit-codes-complete',
     'exit-held-loop',
+    'failed-default-build',
     'failure-cache-properties',
     'file-url-paths',
     'filter-properties',
