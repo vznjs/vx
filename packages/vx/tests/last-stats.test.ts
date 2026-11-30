@@ -115,6 +115,10 @@ it('the text view is one table, a row per task', () => {
 })
 
 it('a task nothing recorded is refused; --stats combines with no run selector', () => {
+  // A typo of a task id is named, as `--log` names it.
+  expect(vx('last', '--stats', 'a#biuld').err).toBe(
+    '✗ vx last  no recorded run of a#biuld in the last 50 runs\n\n  fix  a#build\n',
+  )
   expect(vx('last', '--stats', 'a#nope')).toEqual({
     code: 1,
     out: '',
