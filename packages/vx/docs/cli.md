@@ -5200,7 +5200,7 @@ Fields the task does not set are left out. An empty list prints `none`.
 - `command  (group)`: a group task; `(no-op task)`: one with `inputs`
   and no `exec`.
 - Fields shown: description, command, `dependsOn`, `timeout`, `retries`,
-  `env.passThrough` / `env.define` / `env.secret`, `remote`, `platforms`,
+  `env.passThrough` / `env.define` / `env.secret`, `remote`, `platforms`, `worker`,
   `sandbox`.
 - More fields: `persistent` (`yes`, or its `readyWhen`) and
   `interactive` (`yes` / `no`).
