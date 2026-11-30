@@ -47,7 +47,15 @@ export function parseDocsArgs(args: readonly string[]): DocsArgs {
       }
       out.limit = n
     } else if (a.startsWith('-')) {
-      return { ...out, error: `${refusedWord(a)}: ${a}${flagHint('docs', a)}${seeHelp('docs')}` }
+      // A flag is what one looks up (`vx docs --affected`), and no form took
+      // one: its words, without the dashes, are the query.
+      const hint = flagHint('docs', a)
+      const bare = a.replace(/^-+/, '').replace(/=.*$/, '')
+      const lookUp =
+        hint === '' && /^[a-z][a-z0-9-]*$/i.test(bare)
+          ? `; to look it up, drop the dashes: \`vx docs ${bare}\``
+          : ''
+      return { ...out, error: `${refusedWord(a)}: ${a}${hint}${lookUp}${seeHelp('docs')}` }
     } else out.terms.push(...words(a))
   }
   return out
