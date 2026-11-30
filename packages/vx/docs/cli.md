@@ -6354,6 +6354,8 @@ vx last --stats test               # test, in every project
   `env.define`, or of a task gone from the lock.
 - A project's name (`vx last --stats web`) is refused with up to three of
   its tasks to name instead.
+- A task id within two edits of one in the window (`web#biuld`) is
+  hinted, as `--log` hints it.
 - The branch: `--branch`, else `VX_RUN_BRANCH`, else git's, then the CI
   provider's, as a run's.
 - `--format json`: `{ window, branch, stats }`.

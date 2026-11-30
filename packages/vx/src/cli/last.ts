@@ -419,11 +419,12 @@ async function printStats(
       )
     }
     // A project's name where a task goes: its tasks, as `--log` lists them.
-    const own = target.includes('#')
-      ? []
-      : [...(await provider.loadAll()).keys()].filter((id) => splitTaskId(id)[0] === target).sort()
+    const ids = [...(await provider.loadAll()).keys()]
+    const own = target.includes('#') ? [] : ids.filter((id) => splitTaskId(id)[0] === target).sort()
+    // A typo of a task id is named, as `--log` names it.
+    const near = target.includes('#') ? nearMatches(target, ids) : []
     throw new UserError(
-      `vx last: no recorded run of ${target} in the last ${provider.recent} runs${own.length === 0 ? '' : `; ${target} is a project: name one of its tasks, as ${own.slice(0, 3).join(', ')}`}`,
+      `vx last: no recorded run of ${target} in the last ${provider.recent} runs${own.length === 0 ? '' : `; ${target} is a project: name one of its tasks, as ${own.slice(0, 3).join(', ')}`}${near.length === 0 ? '' : ` — did you mean ${near.join(', ')}?`}`,
       'VX_E_NO_HISTORY',
     )
   }
