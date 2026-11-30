@@ -187,6 +187,16 @@ async function dispatch(command: string | undefined, rest: string[]): Promise<nu
       // `vx help run` is the same question as `vx run --help`, and so is
       // `vx help <plugin verb>`: a plugin verb owns its own help.
       const [verb, extra] = rest
+      // `vx help --format json` was told `unexpected argument: json`: the
+      // flag before it is the word vx does not take.
+      if (extra !== undefined && verb!.startsWith('-') && !isCoreVerb(verb!)) {
+        return refuse(
+          'help',
+          rest,
+          `unknown flag: ${verb}${flagHint('help', verb!)} (see \`vx help\`)`,
+          'VX_E_USAGE',
+        )
+      }
       if (extra !== undefined) {
         return refuse(
           'help',

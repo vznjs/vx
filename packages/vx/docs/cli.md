@@ -6309,6 +6309,8 @@ not kept` when no cache entry holds what it printed.
   that task's `--log`), another platform, or `--fail-fast`. A blocker
   `--fail-fast` killed keeps no row, so no `--log` is offered for it.
 - `//#<task>` is the root project's, here and in `--stats`.
+- An id with an empty half (`web#`, `#build`) is refused, here and in
+  `--stats`, as `vx why` refuses it.
 - `vx last @demo/web#build --log`: a `--log` with no value takes the
   positional as its task.
 
@@ -6524,7 +6526,9 @@ milliseconds.
 - `WITH … SELECT` works too.
 - `--format json`: `{ rows }`, one object per row keyed by column. An
   integer keeps every digit, past 2^53 too, and a BLOB is its hex, as
-  SQLite's `hex()` spells it. The table shows a BLOB as `<N bytes>`.
+  SQLite's `hex()` spells it.
+- The table shows a BLOB as `<N bytes>`, and a control character (a line
+  break, a tab) as `\xNN`: a row is one line.
 - The table prints every column, a name repeated by a join's `SELECT *`
   (`run_id`) too.
 - `--format json` refuses a repeated name, since an object holds one

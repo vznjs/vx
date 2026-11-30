@@ -200,6 +200,11 @@ describe('cli run()', () => {
       stdout: '',
       stderr: noticed('vx help: unexpected argument: extra (see `vx help`)\n'),
     })
+    // A flag where the verb goes is the word refused, not the value after it.
+    stdout = ''
+    stderr = ''
+    expect(await run(['help', '--format', 'json'])).toBe(1)
+    expect(stderr).toBe(noticed('vx help: unknown flag: --format (see `vx help`)\n'))
   })
 
   // Every argument error points at the verb's own help, which is only

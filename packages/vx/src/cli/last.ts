@@ -23,7 +23,7 @@ import {
   shortRunId,
 } from '../history/index.js'
 import { buildTaskGraph, expandRequested, isDefaultBuild, taskDefinitions } from '../graph/index.js'
-import { ambiguousTask, flagHint, formatValue, seeHelp } from './help.js'
+import { ambiguousTask, anchoredSpecError, flagHint, formatValue, seeHelp } from './help.js'
 import {
   applyGraphStage,
   currentBranch,
@@ -249,6 +249,16 @@ export function parseLastArgs(args: readonly string[]): LastArgs {
     }
     out.log = out.runId
     delete out.runId
+  }
+  // `a#` read as a task id matched nothing and was offered every task of a.
+  const spec = out.stats === true ? (out.runId ?? undefined) : out.log
+  if (spec !== undefined) {
+    const flag = out.stats === true ? '--stats' : '--log'
+    const error = anchoredSpecError(
+      spec,
+      (task) => `vx last ${flag} ${task} finds the project that ran it`,
+    )
+    if (error !== undefined) return { ...out, error }
   }
   if (out.stats === true) {
     if (out.list !== undefined || out.failed === true || out.log !== undefined) {
@@ -633,16 +643,17 @@ async function printQuery(db: Database, sql: string, format: 'pretty' | 'json'):
     return 0
   }
   // A column's value as SQLite returns it: TEXT, a number, NULL or a BLOB.
+  // One row per row: a stored `$'a\nb'` command broke the table in two.
   const cell = (v: string | number | bigint | Uint8Array | null): string =>
     v === null || v === undefined
       ? '-'
       : v instanceof Uint8Array
         ? `<${v.length} bytes>`
-        : String(v)
+        : printable(String(v))
   ui.print(
     'out',
     ui.table(
-      columns,
+      columns.map(printable),
       values.map((r) => r.map((v) => ui.strong(cell(v as Parameters<typeof cell>[0])))),
     ),
   )
