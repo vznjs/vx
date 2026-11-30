@@ -613,6 +613,8 @@ export interface ScheduleOptions {
   failFast?: boolean
   /** A ready server that died: its dependants not yet started skip (through groups too); under `failFast` dispatch stops. */
   serverDied?: (id: string) => boolean
+  /** Hands over what to call when a ready server dies: under `failFast` it trips at once, though no task ended. */
+  watchServers?: (died: () => void) => void
   /** Called once when `failFast` stops dispatch: the caller kills what is in flight. */
   onFailFast?: () => void
   execute: (node: TaskNode, upstream: TaskOutcome[]) => Promise<TaskOutcome>

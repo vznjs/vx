@@ -55,6 +55,11 @@ export interface ScheduleOptions {
    */
   serverDied?: (id: string) => boolean
   /**
+   * Hands the scheduler what to call when a ready server dies on its own:
+   * under `failFast` that is the run's first failure, though no task ended.
+   */
+  watchServers?: (died: () => void) => void
+  /**
    * Called once, when `failFast` stops dispatch: the caller kills what is
    * in flight, and no retry starts.
    */
@@ -355,6 +360,12 @@ class GraphRun {
       }
       // A stop reaches the scheduler through a completion, and a held server
       // waiting on the remote has none: the run waited out the remote's answer.
+      this.options.watchServers?.(() => {
+        if (this.failFast && this.servers.some(this.serverDied)) {
+          this.tripFailFast()
+          this.tick()
+        }
+      })
       const signal = this.options.signal
       if (this.unanswered.size > 0 && signal !== undefined) {
         const stop = (): void => {

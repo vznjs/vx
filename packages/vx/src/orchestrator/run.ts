@@ -1229,6 +1229,8 @@ async function runOnBus(
     // what it kills ends `aborted`, never cached.
     const failFast = new AbortController()
     let failFastKill: Promise<void> | undefined
+    // The scheduler's ear for a ready server's own death (`watchServers`).
+    let serverCrashed: (() => void) | undefined
     // Tasks a plugin's shared record names flaky (`ctx.flaky`).
     const sharedFlaky = new Set<string>()
     const scope: RunContext = {
@@ -1528,6 +1530,9 @@ async function runOnBus(
       ...(holders.size > 0 ? { exclusive: holders } : {}),
       ...(options.failFast === true ? { failFast: true } : {}),
       serverDied,
+      watchServers: (died) => {
+        serverCrashed = died
+      },
       onFailFast: () => {
         failFast.abort()
         // The servers too (`liveChildren` holds them until they exit): the
@@ -1571,8 +1576,10 @@ async function runOnBus(
               !graphOver &&
               !stop.signal.aborted &&
               !servers.released.has(o.node.id)
-            )
+            ) {
               o.serverExit = code
+              serverCrashed?.()
+            }
           })
       },
       // A crash a hand-broken lock entry caused is named as that; asked
