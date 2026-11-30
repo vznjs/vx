@@ -50,27 +50,49 @@ interface Artifact {
   workflow_run?: { id: number; head_branch: string }
 }
 
+/**
+ * `fetch`, again after a 5xx, a 429 or a dropped connection, `waitMs`, then
+ * twice and four times that, apart. GitHub's artifact storage answered one
+ * download `503 ServerBusy` ("Egress is over the account limit"), and main's
+ * deploy failed on it (2026-11-30).
+ */
+async function fetchRetried(url: string, init: RequestInit, waitMs: number): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt === 3
+    try {
+      const res = await fetch(url, init)
+      if (last || (res.status < 500 && res.status !== 429)) return res
+      await res.body?.cancel()
+    } catch (err) {
+      if (last) throw err
+    }
+    await Bun.sleep(waitMs * 2 ** attempt)
+  }
+}
+
 /** `file` of the newest unexpired artifact `name` a run on main uploaded, and the run that did; none found is undefined. */
 export async function newestArtifact(
   env: LiveEnv,
   name: string,
   file: string,
+  waitMs = 5_000,
 ): Promise<{ run: number; json: string } | undefined> {
   const api = env.GITHUB_API_URL ?? 'https://api.github.com'
   const headers = {
     authorization: `Bearer ${env.GITHUB_TOKEN}`,
     accept: 'application/vnd.github+json',
   }
-  const res = await fetch(
+  const res = await fetchRetried(
     `${api}/repos/${env.GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=30`,
     { headers },
+    waitMs,
   )
   if (!res.ok) throw new Error(`live-bench: list artifacts: ${res.status} ${await res.text()}`)
   // The API lists the newest first.
   const { artifacts } = (await res.json()) as { artifacts: Artifact[] }
   const found = artifacts.find((a) => a.workflow_run?.head_branch === 'main' && !a.expired)
   if (!found) return undefined
-  const zip = await fetch(found.archive_download_url, { headers })
+  const zip = await fetchRetried(found.archive_download_url, { headers }, waitMs)
   if (!zip.ok) throw new Error(`live-bench: download: ${zip.status} ${await zip.text()}`)
   const json = new TextDecoder().decode(unzipOne(new Uint8Array(await zip.arrayBuffer()), file))
   JSON.parse(json)
@@ -78,8 +100,11 @@ export async function newestArtifact(
 }
 
 /** The newest numbers Bench measured on main: none fails, never the committed copy. */
-export async function newestBench(env: LiveEnv): Promise<{ run: number; json: string }> {
-  const found = await newestArtifact(env, 'bench-data', 'bench.json')
+export async function newestBench(
+  env: LiveEnv,
+  waitMs?: number,
+): Promise<{ run: number; json: string }> {
+  const found = await newestArtifact(env, 'bench-data', 'bench.json', waitMs)
   if (!found) throw new Error('live-bench: no bench-data artifact from main')
   return found
 }

@@ -54,10 +54,11 @@ it('reads the one file of a stored or a deflated zip', () => {
   expect(() => unzipOne(new Uint8Array(40), 'bench.json')).toThrow('not a zip')
 })
 
-function fake(artifacts: (origin: string) => object[]) {
+function fake(artifacts: (origin: string) => object[], busy = 0) {
   const server = Bun.serve({
     port: 0,
     fetch(req) {
+      if (busy-- > 0) return new Response('ServerBusy', { status: 503 })
       const url = new URL(req.url)
       expect(req.headers.get('authorization')).toBe('Bearer gh')
       if (url.pathname === '/repos/o/r/actions/artifacts') {
@@ -93,6 +94,17 @@ it('takes the newest unexpired numbers measured on main', async () => {
   ])
   try {
     expect(await newestBench(env)).toEqual({ run: 2, json: '{"run":2}' })
+  } finally {
+    await server.stop(true)
+  }
+})
+
+// GitHub's storage answered a download 503 ServerBusy once, and main's
+// deploy failed (2026-11-30): a busy answer is asked again.
+it('asks again after a busy answer', async () => {
+  const { server, env } = fake((origin) => [artifact(origin, 2, 'main')], 3)
+  try {
+    expect(await newestBench(env, 1)).toEqual({ run: 2, json: '{"run":2}' })
   } finally {
     await server.stop(true)
   }
