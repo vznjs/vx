@@ -950,7 +950,8 @@ Who gets them:
 - The args are shell-quoted and appended to `exec.command`.
 - Only `vx run` and `vx watch` forward, and only to one task in one project.
 - With `--affected` or several tasks the run is refused
-  (`forwarded args (after --) go to one task in one project`, `VX_E_USAGE`).
+  (`forwarded args (after --) go to one task in one project`, `VX_E_USAGE`),
+  naming the tasks and the first as the example.
 - A task named twice (`vx run test test -- -t adds`) is one task.
 - A `--all` or `--filter` run that asks for the task in more than one
   project is refused once planned, naming them.

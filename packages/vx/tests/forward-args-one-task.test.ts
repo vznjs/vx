@@ -8,24 +8,28 @@ import { parseRunArgs } from '../src/cli/run.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
+// The example names the run's own first task: it named `app#test`, which the
+// workspace may not have.
 const ONE_TASK =
-  'forwarded args (after --) go to one task in one project; run that task alone, e.g. vx run app#test -- --watch'
+  'forwarded args (after --) go to one task in one project; run that task alone, e.g. vx run test -- …'
 
 describe('vx run … -- <args>', () => {
   it('refuses them with --affected or several tasks before planning', () => {
     expect(parseRunArgs(['test', '--affected', '--', 'x']).error).toBe(
       `${ONE_TASK} (got --affected)`,
     )
-    expect(parseRunArgs(['test', 'lint', '--', 'x']).error).toBe(`${ONE_TASK} (got 2 tasks)`)
+    expect(parseRunArgs(['test', 'lint', '--', 'x']).error).toBe(
+      `${ONE_TASK} (got 2 tasks: test, lint)`,
+    )
     expect(parseRunArgs(['test', 'lint', '--', 'x'], 'watch').error).toBe(
-      `${ONE_TASK} (got 2 tasks)`,
+      `${ONE_TASK} (got 2 tasks: test, lint)`,
     )
   })
 
   it('takes a task named twice as the one task it is', () => {
     expect(parseRunArgs(['test', 'test', '--', 'x']).error).toBeUndefined()
     expect(parseRunArgs(['test', 'test', 'lint', '--', 'x']).error).toBe(
-      `${ONE_TASK} (got 2 tasks)`,
+      `${ONE_TASK} (got 2 tasks: test, lint)`,
     )
   })
 
