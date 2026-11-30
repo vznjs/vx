@@ -341,6 +341,16 @@ describe('a write grant is pre-created for the bind', () => {
     expect(r.placeholders).toEqual([])
   })
 
+  // `dist/.` lost its `/.` to the join and was bound as an empty file: the
+  // task's `mkdir dist` met "File exists".
+  it('a last segment `.` or `..` names a directory too', async () => {
+    for (const g of ['dist/.', 'gen/x/..']) {
+      const r = await requestFor([g])
+      expect(await kind(path.join(dir, g))).toBe('dir')
+      expect(r.placeholders).toEqual([])
+    }
+  })
+
   it('a glob names its static prefix as a directory', async () => {
     const r = await requestFor(['coverage/**'])
     expect(await kind(path.join(dir, 'coverage'))).toBe('dir')
