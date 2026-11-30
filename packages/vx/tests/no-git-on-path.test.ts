@@ -9,7 +9,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { gitIgnored } from '../src/cli/watch-filter.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
-import { vxSync } from './helpers/vx.js'
+import { BIN, vxSync } from './helpers/vx.js'
 
 /** A PATH with bun and sh alone: the child cannot find git. */
 async function pathWithoutGit(): Promise<string> {
@@ -18,8 +18,6 @@ async function pathWithoutGit(): Promise<string> {
   await symlink('/bin/sh', path.join(dir, 'sh'))
   return dir
 }
-
-const vx = (cwd: string, bin: string, args: string[]) => vxSync(cwd, args, { env: { PATH: bin } })
 
 describe('git absent from PATH', () => {
   let root: string
@@ -52,9 +50,14 @@ describe('git absent from PATH', () => {
   // One row per invocation, each title a literal: the upstream ledger
   // (docs/upstream-ledger.md) cites them by their exact text.
   const oneLine = (args: string[]) => () => {
-    const r = vx(root, bin, args)
+    // Locked with git, as a checkout's committed lock is: locked without
+    // it, the run said only "no lock" and the lock's refusal passed here.
+    expect(vxSync(root, ['lock']).code).toBe(0)
+    const r = vxSync(root, args, { env: { PATH: bin }, bin: BIN })
     expect(r.code).toBe(1)
-    expect(r.text).toContain("vx requires git: failed to spawn 'git'")
+    expect(r.text).toContain("vx requires git — failed to spawn 'git'")
+    // Under the verb typed: `vx requires git: …` read as the verb `vx requires git`.
+    expect(r.err).toStartWith('✗ vx run  vx requires git — ')
     expect(r.text).toContain('Install git and re-run')
     // The stack Bun's ENOENT carried, and the "not a work tree" guess.
     expect(r.text).not.toContain('Executable not found')
@@ -97,7 +100,7 @@ describe('git absent from PATH', () => {
     ])
     expect(p.signalCode).toBeNull()
     expect(code).toBe(1)
-    expect(out + err).toContain("vx requires git: failed to spawn 'git'")
+    expect(out + err).toContain("vx requires git — failed to spawn 'git'")
     expect(out + err).not.toContain('watching')
   }, 30_000)
 

@@ -211,7 +211,7 @@ describe('a git that could not be spawned', () => {
     const err = gitSpawnRefusal('/work/repo')
     expect(err).toBeInstanceOf(UserError)
     expect(err.message).toBe(
-      "vx requires git: failed to spawn 'git' (working dir: /work/repo). Install git and re-run.",
+      "vx requires git — failed to spawn 'git' (working dir: /work/repo). Install git and re-run.",
     )
   })
 })

@@ -610,8 +610,8 @@ Look at the second line: the old command, then the new one. Run `vx lock` to tak
 - **`… holds a line … never writes`.** A merge left a conflict in the lock: see [Fix a merge conflict in the lock](../ci/#fix-a-merge-conflict-in-the-lock).
 - **`… evaluates differently from the lock here`.** `vx lock --check` found a config changed without `vx lock`: run `vx lock` and commit the lock.
 - **`… evaluates differently each time it is evaluated`.** The config reads the clock or a random number, so no lock holds it. Build it from its files and environment alone.
-- **`vx requires git: … is not inside a git work tree`.** vx needs git: run `git init` at the workspace root.
-- **`vx requires git: failed to spawn 'git'`.** Install git.
+- **`vx requires git — … is not inside a git work tree`.** vx needs git: run `git init` at the workspace root.
+- **`vx requires git — failed to spawn 'git'`.** Install git.
 
 - **The editor cannot find `@vzn/vx`.** Add it as a devDependency. vx
   runs a config without it.

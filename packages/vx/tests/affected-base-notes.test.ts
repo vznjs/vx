@@ -514,7 +514,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     // vx names the canonical root: macOS's /tmp is a link to /private/tmp.
     const real = await realpath(root)
     const refusal = noticed(
-      `vx run: vx requires git: ${real} is not inside a git work tree. Run 'git init' in your workspace root.`,
+      `vx run: vx requires git — ${real} is not inside a git work tree. Run 'git init' in your workspace root.`,
     ).trimEnd()
     // A sandboxed CI shard's temp dir sits under a repository git found by
     // walking up; the ceiling keeps the fixture its own world.
