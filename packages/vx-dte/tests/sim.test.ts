@@ -777,12 +777,8 @@ it('asks no worker for a task pinned to an online one', () => {
   expect(r.workers.map((w) => `${w.id} ${w.ran.join(',')}`)).toEqual(['tiny#1 gen,use'])
 })
 
-// A task far past a short history (10 ms, ran a minute) was expected to
-// end within its 10 ms again at each decision: the idle worker kept for its
-// dependant was due then, so the run decided every 10 ms while it ran,
-// 5711 decisions in the sim (2026-11-30). Past its mean, it runs as long
-// again as it ran.
-it('decides no more often than a task overrunning its history', () => {
+/** How many decisions `run`'s simulation made, and its result. */
+const counted = (run: () => SimResult): [number, SimResult] => {
   let decides = 0
   const decide = Planner.prototype.decide
   Planner.prototype.decide = function (...a) {
@@ -790,6 +786,20 @@ it('decides no more often than a task overrunning its history', () => {
     return decide.apply(this, a)
   }
   try {
+    const r = run()
+    return [decides, r]
+  } finally {
+    Planner.prototype.decide = decide
+  }
+}
+
+// A task far past a short history (10 ms, ran a minute) was expected to
+// end within its 10 ms again at each decision: the idle worker kept for its
+// dependant was due then, so the run decided every 10 ms while it ran,
+// 5711 decisions in the sim (2026-11-30). Past its mean, it runs as long
+// again as it ran.
+it('decides no more often than a task overrunning its history', () => {
+  const [decides] = counted(() =>
     simulate(
       [
         {
@@ -822,10 +832,8 @@ it('decides no more often than a task overrunning its history', () => {
         ],
         warmUpMs: () => 20_000,
       },
-    )
-  } finally {
-    Planner.prototype.decide = decide
-  }
+    ),
+  )
   expect(decides).toBeLessThan(100)
 })
 
@@ -835,15 +843,8 @@ it('decides no more often than a task overrunning its history', () => {
 // worker, the run deciding every millisecond (2026-11-30). Refused now, it
 // goes where it can start, or waits for an end there.
 it('starts a task on an idle worker when the busy one has no memory for it', () => {
-  let decides = 0
-  const decide = Planner.prototype.decide
-  Planner.prototype.decide = function (...a) {
-    decides++
-    return decide.apply(this, a)
-  }
-  let r: SimResult
-  try {
-    r = simulate(
+  const [decides, r] = counted(() =>
+    simulate(
       [
         {
           id: 'long',
@@ -879,10 +880,8 @@ it('starts a task on an idle worker when the busy one has no memory for it', () 
         sizes: [{ name: 'small', max: 10, cpu: 8, memory: 1e9 }],
         warmUpMs: (n) => [20_002, 60_001][n - 1] ?? 20_000,
       },
-    )
-  } finally {
-    Planner.prototype.decide = decide
-  }
+    ),
+  )
   // `long` ends at 80 s; `pack` ran beside it, on the worker that joined at 60 s.
   expect(r.endMs).toBeLessThan(81_000)
   expect(decides).toBeLessThan(100)
@@ -894,13 +893,7 @@ it('starts a task on an idle worker when the busy one has no memory for it', () 
 // decided every millisecond for 40 s (2026-11-30). Past its due, a worker
 // is expected as late again as it is.
 it('decides no more often than a worker joins late', () => {
-  let decides = 0
-  const decide = Planner.prototype.decide
-  Planner.prototype.decide = function (...a) {
-    decides++
-    return decide.apply(this, a)
-  }
-  try {
+  const [decides] = counted(() =>
     simulate(
       [
         {
@@ -927,10 +920,8 @@ it('decides no more often than a worker joins late', () => {
         ],
         warmUpMs: (n, size) => (size === 'mac' ? 60_000 : 20_000),
       },
-    )
-  } finally {
-    Planner.prototype.decide = decide
-  }
+    ),
+  )
   expect(decides).toBeLessThan(100)
 })
 
