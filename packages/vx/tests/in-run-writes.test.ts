@@ -884,6 +884,9 @@ describe('commandWriteReach and mayWriteFingerprint — where a command may writ
     expect(globs(['dist/', 'tsconfig.tsbuildinfo'])).toBeUndefined()
     expect(globs(['**'])).toBeUndefined()
     expect(globs(['./'])).toBeUndefined()
+    // A last segment `..` names the directory above, not a file in it.
+    expect(globs(['dist/..'])).toBeUndefined()
+    expect(globs(['gen/types/..'])).toEqual(['gen/**'])
   })
 })
 

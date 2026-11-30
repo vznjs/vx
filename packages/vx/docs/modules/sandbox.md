@@ -343,6 +343,8 @@ export function sbplResolvedPath(value: string, field: string): string
 // decide whether an output grant is a glob.
 export const MOUNT_WILDCARDS: RegExp
 export function isMountableLiteral(grant: string): boolean
+// a literal grant naming a directory: `dist/`, `dist/.`, `dist/..`
+export function namesDirectory(grant: string): boolean
 // Linux: a directory whose name holds a wildcard, recorded as a name
 // (`packages/[legacy]/`); the index of a grant's first wildcard past one,
 // and an absolute pattern as Bun.Glob reads it (that name escaped).

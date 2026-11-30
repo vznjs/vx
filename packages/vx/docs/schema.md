@@ -2388,6 +2388,7 @@ export default defineProject({
   empty `dist/vx` the build overwrites.
 - `write: ['coverage/']` or `write: ['dist/**']`: a directory the task
   will create.
+- `write: ['dist/.']` names a directory too, as `dist/` does.
 - `write: ['~/.bun/install/cache/']`: outside the project only those two
   shapes are made, never a file.
 - `write: ['coverage']` then `mkdir coverage`: the task meets "File
