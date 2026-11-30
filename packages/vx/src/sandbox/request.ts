@@ -286,6 +286,7 @@ export async function sandboxRequestFor(
   ].map(toRealPath)
   const walls = [...nested.map(toRealPath), ...sealed]
   const resolved = resolveSandboxConfig(sandbox, node.projectDir, walls, workspaceRoot)
+  refuseStoreWrites(resolved, workspaceRoot, cacheDir)
   // Made before the walls judge the binds: a directory grant naming nothing
   // yet (`dist/`, `dist/**`) was judged as a file, its bind its parent, and
   // a root project's was refused for `.git`.
@@ -1094,6 +1095,37 @@ async function vxStores(
     .map(toRealPath)
     .filter((p) => !atOrUnder(root, p) && !atOrUnder(p, root))
   return (await Promise.all(stores.map((p) => denyAround(p, writes)))).flat()
+}
+
+/**
+ * Refuse a write grant at or inside vx's own stores outside the workspace
+ * (`~/.vx`, which holds every repository's local cache, and a cache
+ * directory configured outside it), as `.vx/cache` inside it is refused: a
+ * task granted `~/.vx/` planted artifacts and index rows another run
+ * restores unsandboxed. A grant above one (`~/`) stays: the store is denied
+ * around it (`vxStores`). Judged before anything is made for a grant.
+ */
+function refuseStoreWrites(
+  config: ResolvedSandboxConfig,
+  workspaceRoot: string,
+  cacheDir: string | undefined,
+): void {
+  const root = toRealPath(workspaceRoot)
+  const home = process.env['HOME'] || homedir()
+  const stores = [path.join(home, '.vx'), ...(cacheDir === undefined ? [] : [cacheDir])]
+    .map(toRealPath)
+    .filter((p) => !atOrUnder(p, root))
+  // The grant as named, and the bind it makes: a file grant binds its
+  // directory, and a missing one its parent.
+  for (const bind of [...config.allowWrite, ...bindableWrites(config.allowWrite)]) {
+    const store = stores.find((s) => atOrUnder(bind, s))
+    if (store === undefined) continue
+    throw new UserError(
+      `exec.sandbox.allow.write: the grant of ${bind} would make ${store}, vx's own ` +
+        `cache store, writable — a task could plant outputs another run restores. Grant a ` +
+        `directory of the task's own instead, such as "dist/".`,
+    )
+  }
 }
 
 /** The repository's git dirs and other work trees outside the workspace (`outsideGit`). */
