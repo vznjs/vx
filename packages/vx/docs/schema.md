@@ -903,7 +903,8 @@ agent: {
 - A failure elsewhere skips only its dependants: the rest stay up, and
   the run exits 1 when the session ends.
 - `--fail-fast` stops them at the first failure (`cli.md` § Output,
-  "Pinned persistent tasks").
+  "Pinned persistent tasks"). That stop is no crash: a ready server keeps
+  its `success`.
 - `persistent` with `cache` is refused at load: a persistent task does not
   end, so there is no exit code to cache and no moment to capture outputs.
 

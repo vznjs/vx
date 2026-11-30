@@ -1530,8 +1530,9 @@ async function runOnBus(
       serverDied,
       onFailFast: () => {
         failFast.abort()
-        // The tasks still running, not the servers: those go at the run's
-        // end, as after any failure.
+        // The servers too (`liveChildren` holds them until they exit): the
+        // stop's, so not crashes nor kept for the session.
+        stop.failFast()
         failFastKill = terminateChildren(() => [...liveChildren])
       },
       signal: stop.signal,
@@ -1685,9 +1686,12 @@ async function runOnBus(
     // to return.
     const foreground = options.log === undefined && (options.handleSignals ?? true)
     // An aborted run's children are already being torn down: nothing to
-    // hold, but the servers a `CYCLE_INTERRUPT` spared.
+    // hold, but the servers a `CYCLE_INTERRUPT` spared. Fail-fast's kill
+    // took its servers too: nothing to keep.
+    const tornDown = failFast.signal.aborted
     const hold =
       options.handoff?.holdPersistent === true &&
+      !tornDown &&
       (!stop.signal.aborted || stop.signal.reason === CYCLE_INTERRUPT)
     // A stop already signalled every server once and waits out its grace:
     // a SIGTERM here, while a server ran its cleanup, cut it short.
@@ -1697,7 +1701,7 @@ async function runOnBus(
       registry: persistentRegistry,
       nodes,
       outcomes,
-      keep: foreground || hold,
+      keep: (foreground || hold) && !tornDown,
       hold,
       keyed: keyedHeld,
       endedBeforeStop: stop.endedBeforeStop,

@@ -883,6 +883,26 @@ describe('a persistent server that dies before the run stops it', () => {
     expect(await run(root, ['e2e'])).toEqual(green)
   }, 30_000)
 
+  // Fail-fast's kill takes the servers too: each read as a crash (`exited
+  // with code 143`, counted failed) and the shell's note blamed "something
+  // outside vx".
+  it('a server fail-fast stopped is no crash', async () => {
+    await addProject(
+      root,
+      'app',
+      `export default { tasks: {
+        srv: { exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
+        bad: { dependsOn: ['srv'], exec: { command: 'exit 4' } },
+      } }`,
+    )
+    expect(await run(root, ['srv', 'bad', '--fail-fast'])).toEqual({
+      code: 1,
+      said: [],
+      pinned: [],
+      tally: '1 failed · 1 success · 2 total',
+    })
+  }, 30_000)
+
   // Item 1061: a Ctrl-C tears the servers down before the graph ends, so
   // each one the stop killed had ended by the time the end of the run asked,
   // and was named as a crash. The dependant holds on in its INT trap, so the

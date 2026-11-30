@@ -1652,6 +1652,7 @@ other persistent task`).
   crashed) skips only its dependants.
 - The healthy servers stay up, and the run exits 1 when the session ends.
 - Under `--fail-fast` the first failure stops them all and vx exits 1 at once.
+  The stop is no crash: each ready server keeps its `success`.
 - `vx watch` keeps its server through a failed cycle.
 - While vx holds them, what the servers write streams below the summary
   a line at a time under each one's id.
