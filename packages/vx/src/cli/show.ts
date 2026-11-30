@@ -126,7 +126,7 @@ export async function showCmd(args: readonly string[]): Promise<number> {
   const taskName = hashAt === -1 ? undefined : parsed.target!.slice(hashAt + 1)
   if (projectName === '' && taskName !== undefined && taskName !== '') {
     throw new UserError(
-      `vx show: missing project name before '#' in "${parsed.target}" (vx show ${taskName} shows it in every project)`,
+      `vx show: missing project name before '#' in "${parsed.target}"${taskName.includes('#') ? '' : ` (vx show ${taskName} shows it in every project)`}`,
       'VX_E_USAGE',
     )
   }

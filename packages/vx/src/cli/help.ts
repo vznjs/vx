@@ -469,7 +469,9 @@ export function anchoredSpecError(
     const list = project ? `vx show ${project}` : 'vx show'
     return `missing task name after '#' in "${spec}" (${list} lists the tasks)`
   }
-  if (!project) return `missing project name before '#' in "${spec}" (${bare(task)})`
+  // `##`: the rest holds a '#' no task name can, so `vx run # --all` would be no hint.
+  if (!project)
+    return `missing project name before '#' in "${spec}"${task.includes('#') ? '' : ` (${bare(task)})`}`
   return undefined
 }
 
