@@ -457,6 +457,7 @@ export interface AffectedChanges {
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   untracked?: ReadonlySet<string>
   configTasks?: ReadonlyMap<string, ReadonlySet<string>>
+  workspaceKeyed?: string
 }
 == type AffectedReason (src/orchestrator/affected-tasks.ts)
 export interface AffectedReason {

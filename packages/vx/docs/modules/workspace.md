@@ -1236,6 +1236,7 @@ export interface AffectedArgs {
   projects: readonly ProjectMeta[] | Promise<readonly ProjectMeta[]> // awaited after the diff starts
   /** Assume-unchanged / skip-worktree paths from the run's enumeration; null or absent asks `git ls-files -v`. */
   flagged?: () => Promise<readonly string[] | null>
+  keyPlugins?: () => Promise<boolean> // a `key` plugin claims no file: asked only when the workspace config moved
   /** Which projects declare a `workspaceFiles` glob matching these paths.
    *  Asked about every changed path, once something changed (item 954). */
   workspaceGlobOwners?: (
@@ -1274,6 +1275,7 @@ export interface AffectedChanges {
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its untracked changed paths, project-relative
   untracked?: ReadonlySet<string> // the changed paths git tracks neither now nor at the base, workspace-relative
   configTasks?: ReadonlyMap<string, ReadonlySet<string>> // project → the tasks its config edit moved in .vx/projects.lock (not whole)
+  workspaceKeyed?: string // the workspace config (or import) that moved while a key plugin claims no file: every keyed task
 }
 export function affectedChanges(args: AffectedArgs, perTask?: boolean): Promise<AffectedChanges> // perTask false: affectedProjects' set only
 /** The base side of a lockfile refusal under `--affected`: no install changes it, so name another base. */
