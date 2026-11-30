@@ -1469,7 +1469,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - A `build` that only delegates (`pnpm run compile`) is a group, and the edge goes on the script that does the work.
 - A `TODO(vx-migrate)` shows the block to add, with the package's real inputs and outputs.
 - The same block is the task's first line, commented: set the real globs and delete the `// `.
-- `test` / `typecheck` wait for `build` when the package has one. `lint` reads sources and gets no edge.
+- `test`, `typecheck`, `check` and `e2e` wait for `build` when the package has one. `lint` reads sources and gets no edge.
 - `dev` / `start` / `serve` / `watch` / `preview` become persistent tasks. A TODO asks for `readyWhen` when another task depends on one.
 
 <details><summary>Details</summary>
