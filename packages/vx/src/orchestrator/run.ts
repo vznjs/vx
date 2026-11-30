@@ -1959,8 +1959,15 @@ async function runOnBus(
         idealMs: executors.map(reports.idealMs).find((ms) => ms !== undefined),
         advice: executors.flatMap(reports.advice),
       })
-      sinks.emitSummary(summary)
-      await sinks.flush(timed)
+      // A sink may print (a one-line run report): with the live region up it
+      // wrote onto the region's last row, and the next draw erased it.
+      const release = terminal?.holdStatus()
+      try {
+        sinks.emitSummary(summary)
+        await sinks.flush(timed)
+      } finally {
+        release?.()
+      }
     }
     // A kept server can still fail the run in the wait below: its summary goes
     // out once the wait decides, or sinks read a pass over exit 1.
