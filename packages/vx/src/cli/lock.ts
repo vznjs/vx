@@ -872,8 +872,25 @@ const PROBE_ANSWER_MS = 5_000
  * Only these: `passThrough` exists for values that do not change the output
  * (`CI`, a region, a token).
  */
-const INLINED_ENV =
-  /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|PUBLIC_|EXPO_PUBLIC_|GATSBY_|STORYBOOK_|VUE_APP_|BUN_PUBLIC_|NX_PUBLIC_|NUXT_ENV_|NUXT_PUBLIC_|REDWOOD_ENV_|SANITY_STUDIO_)|^NODE_ENV$/
+const INLINED_PREFIXES = [
+  'VITE_',
+  'NEXT_PUBLIC_',
+  'REACT_APP_',
+  'PUBLIC_',
+  'EXPO_PUBLIC_',
+  'GATSBY_',
+  'STORYBOOK_',
+  'VUE_APP_',
+  'BUN_PUBLIC_',
+  'NX_PUBLIC_',
+  'NUXT_ENV_',
+  'NUXT_PUBLIC_',
+  'REDWOOD_ENV_',
+  'SANITY_STUDIO_',
+]
+const INLINED_ENV = new RegExp(`^(?:${INLINED_PREFIXES.join('|')})|^NODE_ENV$`)
+/** The inlined names as patterns: a wider `passThrough` (`VITE*`, `NEXT*`) forwards them too. */
+const INLINED_PATTERNS = [...INLINED_PREFIXES.map((p) => `${p}*`), 'NODE_ENV']
 
 /**
  * A dotenv file Vite, Next and Bun load from a project's directory on their
@@ -1000,8 +1017,13 @@ async function unkeyedReads(root: string, check: GraphCheck): Promise<string[]> 
           lines.push({ dotenv: unread, ws: unread.map((f) => relPosix(root, path.join(m.dir, f))) })
       }
       const quiet = [...(t.inputs?.env ?? []), ...(t.exec?.env?.secret ?? [])]
+      const keyedEnv = (v: string) => quiet.some((q) => envCovers(q, v))
       const unkeyed = (t.exec?.env?.passThrough ?? []).filter(
-        (v) => INLINED_ENV.test(v) && !quiet.some((q) => envCovers(q, v)) && !secretNamed(v),
+        (v) =>
+          !secretNamed(v) &&
+          (INLINED_ENV.test(v)
+            ? !keyedEnv(v)
+            : INLINED_PATTERNS.some((p) => envCovers(v, p) && !keyedEnv(p))),
       )
       if (unkeyed.length > 0)
         lines.push(

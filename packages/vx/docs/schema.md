@@ -1060,6 +1060,8 @@ interface ExecEnv {
 - `passThrough: ['VITE_API_URL']` on a cached task gets a `vx lock` note
   unless `inputs.env` names it: a bundler writes the value into its
   output, so another value replays the old bundle.
+- A wider pattern that holds one gets it too: `VITE*` or `N*`
+  forwards `VITE_` names and `NODE_ENV`.
 - That note covers `NODE_ENV` and the public bundler prefixes, once per
   task, never for a secret (by name or `secret`):
   - `VITE_`, `NEXT_PUBLIC_`, `REACT_APP_`, `PUBLIC_`, `EXPO_PUBLIC_`,
