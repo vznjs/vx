@@ -70,13 +70,13 @@ const STRACE_UNFINISHED_RE = new RegExp(
   `^(\\d+)\\s+(${SYSCALLS})\\((?:${DIRFD})?${QUOTED}${ARGS}<unfinished`,
 )
 const STRACE_RESUMED_RE = new RegExp(`^(\\d+)\\s+<\\.\\.\\. (${SYSCALLS}) resumed>.*?${FAILED}`)
+/** The stats the observer reports: each follows links. */
+const STATS = new Set(['statx', 'newfstatat', 'stat'])
 /**
  * The calls that ask whether a path is there rather than read it. A
  * `chdir` creates nothing: one into a directory the host lacks (`mkdir -p`
  * after its refused mkdir) was judged a write, and the fix named a file.
  */
-/** The stats the observer reports: each follows links. */
-const STATS = new Set(['statx', 'newfstatat', 'stat'])
 const PROBES = new Set([
   'execve',
   'faccessat2',
