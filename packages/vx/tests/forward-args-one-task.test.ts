@@ -45,7 +45,9 @@ describe('vx run … -- <args>', () => {
   describe('a --all or --filter run, once planned', () => {
     let root = ''
     const vx = (...args: string[]): { code: number; out: string; err: string } => {
-      const r = Bun.spawnSync([process.execPath, BIN, 'run', ...args], {
+      const verb = args[0] === 'watch' ? [] : ['run']
+      const r = Bun.spawnSync([process.execPath, BIN, ...verb, ...args], {
+        timeout: 20_000,
         cwd: root,
         env: { ...process.env, CI: '', GITHUB_ACTIONS: '', NO_COLOR: '1' },
       })
@@ -90,6 +92,15 @@ describe('vx run … -- <args>', () => {
       expect(vx('say', '--filter', 'a', '--filter', 'b', '--', 'hi').code).toBe(1)
       // CONTROL: without args the same run passes.
       expect(vx('say', '--all').code).toBe(0)
+    }, 30_000)
+
+    it('vx watch refuses it and exits, as no edit changes its args', () => {
+      // It watched on, refusing the same run on every change.
+      const all = vx('watch', 'say', '--all', '--', 'hi')
+      expect([all.code, all.err]).toEqual([
+        1,
+        expect.stringContaining('forwarded args (after --) go to one task in one project'),
+      ])
     }, 30_000)
   })
 })

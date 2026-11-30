@@ -950,7 +950,8 @@ Who gets them:
   naming the tasks and the first as the example.
 - A task named twice (`vx run test test -- -t adds`) is one task.
 - A `--all` or `--filter` run that asks for the task in more than one
-  project is refused once planned, naming them.
+  project is refused once planned, naming them (`VX_E_USAGE`); `vx watch`
+  exits 1 on it.
 - That is because nothing says which command the args were meant for.
 - Any other core verb refuses a `--` (`vx show forwards nothing after --`, `VX_E_USAGE`).
 - A group (a task with no command) takes none, so a request that names
@@ -2869,7 +2870,7 @@ Each edit rebuilds only the libraries it reaches on the way to the app. The serv
 ### Exit codes
 
 - `0` — clean Ctrl+C / SIGTERM exit; also once its reader is gone; also, with no watch, when `--affected` selects nothing (`› vx watch  nothing affected since <ref>`, as `vx run` does).
-- `1` — parser error, missing scope, or a task name no project in scope declares (the initial run refuses it as `vx run` does, with the same `fix` hint).
+- `1` — parser error, missing scope, a task name no project in scope declares (the initial run refuses it as `vx run` does, with the same `fix` hint), or args after `--` for a run that asks for several tasks (`vx watch build --all -- --x`), or a `VX_*` value it does not take: no edit changes them.
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
