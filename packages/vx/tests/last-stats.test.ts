@@ -120,6 +120,10 @@ it('a task nothing recorded is refused; --stats combines with no run selector', 
     out: '',
     err: '✗ vx last  no recorded run of a#nope in the last 50 runs\n',
   })
+  // A project's name where a task goes: its tasks, as `--log` lists them.
+  expect(vx('last', '--stats', 'a').err).toBe(
+    '✗ vx last  no recorded run of a in the last 50 runs; a is a project: name one of its tasks, as a#bad, a#build\n',
+  )
   expect(vx('last', '--stats', '--list').err).toContain('--stats does not combine')
   expect(vx('last', '--stats', '--failed').err).toContain('--stats does not combine')
   expect(vx('last', '--stats', '--log', 'a#bad').err).toContain('--stats does not combine')

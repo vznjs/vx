@@ -418,8 +418,12 @@ async function printStats(
         'VX_E_NO_HISTORY',
       )
     }
+    // A project's name where a task goes: its tasks, as `--log` lists them.
+    const own = target.includes('#')
+      ? []
+      : [...(await provider.loadAll()).keys()].filter((id) => splitTaskId(id)[0] === target).sort()
     throw new UserError(
-      `vx last: no recorded run of ${target} in the last ${provider.recent} runs`,
+      `vx last: no recorded run of ${target} in the last ${provider.recent} runs${own.length === 0 ? '' : `; ${target} is a project: name one of its tasks, as ${own.slice(0, 3).join(', ')}`}`,
       'VX_E_NO_HISTORY',
     )
   }
