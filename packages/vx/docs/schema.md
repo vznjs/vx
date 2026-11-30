@@ -3438,6 +3438,7 @@ workspace's own setting (or vx's default) applies.
 - `env` is saved as the keys are: its `VX_CACHE_POLICY` drops no saved `noCache`.
 - `env: { VX_RUN_RETRIES: '2' }` beside `retries` is refused: an entry for a key's own setting; drop one.
 - `tasks: ['build', 'web#e2e']` takes names as `vx run` does. `'--force'` or `'^build'` is refused when the file loads.
+- `filter` is parsed as `--filter` is: `'...'` or `'tag:'` is refused when the file loads.
 - A refusal names the key. One that names a flag the pipeline saved says which key holds it (`--affected is \`pipelines.pr.affected\``).
 - `vx pipeline pr -- --watch` is refused: forwarded args reach one task in one project, and a pipeline is never one.
 

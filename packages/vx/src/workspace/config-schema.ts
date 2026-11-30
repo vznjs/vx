@@ -356,6 +356,14 @@ function validatePipelines(value: unknown, configPath: string): void {
           break
         case 'filter':
           if (!words(v)) throw bad("a non-empty array of filters, like ['@acme/*']")
+          // Parsed as the run parses it: `...` or `tag:` passed the lock and
+          // was refused only when the pipeline ran.
+          for (const f of v)
+            try {
+              parseFilter(f, '/')
+            } catch (err) {
+              throw new UserError(`${where}: ${(err as Error).message}`)
+            }
           break
         case 'affected':
           if (

@@ -86,6 +86,15 @@ describe('pipelines in .vx/workspace', () => {
       refusal({ pr: { tasks: ['a'], retries: 1, env: { VX_RUN_RETRIES: '' } } }),
     ).toBeUndefined()
     expect(refusal(['pr'])).toContain('`pipelines` must be an object')
+    // A filter the run cannot parse passed the lock and failed only at the run.
+    expect(refusal({ pr: { tasks: ['a'], filter: ['...'] } })).toBe(
+      'ws.ts: `pipelines.pr.filter`: filter "..." names no project. Name a project, a ./path or a tag:<name>, as in --filter web...',
+    )
+    for (const bad of ['tag:', '!', 'a^...[main]'])
+      expect(refusal({ pr: { tasks: ['a'], filter: [bad] } })).toContain('`pipelines.pr.filter`')
+    expect(
+      refusal({ pr: { tasks: ['a'], filter: ['./apps/*', 'tag:x...', '!b'] } }),
+    ).toBeUndefined()
   })
 
   it('is the vx run line it saves; a typed flag or its variable beats a key', () => {
