@@ -582,6 +582,7 @@ Naming a base:
 - When the base you name is the commit you are on, the
   `nothing affected since <ref>` note says so and names the bases you
   probably meant (`--affected=origin/main`, `--affected=HEAD~1`).
+- Asked with a filter, it names them as filters (`--filter '[HEAD~1]'`).
 
 Refused before git sees it:
 
