@@ -140,3 +140,28 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a reader whose own outputs hold an uncached producer’s is a hit on its second run',
+  async () => {
+    // Both write `out` (Nx's default `{projectRoot}/dist` for two targets
+    // is the common case): the probe of fetch's outputs read codegen's own
+    // `types.json`, left by the run before, so each run keyed it anew and
+    // the second missed (hunt, nxstruct fuzz 2026-11-30). codegen cleans
+    // `out` before it runs, so nothing fetch wrote there reaches it.
+    const graph = await Bun.file(path.join(root, 'graph.json')).json()
+    const targets = graph.graph.nodes.lib.data.targets
+    targets.fetch.outputs = ['{projectRoot}/out']
+    targets.fetch.options.command = 'mkdir -p out && cat ../../remote.txt > out/schema.json'
+    targets.codegen.options.command = 'mkdir -p out && echo t > out/types.json'
+    await writeFile(path.join(root, 'graph.json'), JSON.stringify(graph))
+    Bun.spawnSync({ cmd: ['git', 'add', '-A'], cwd: root })
+    const opts = { cwd: root, tasks: ['lib#codegen'], log: silent(), handleSignals: false }
+    const statusOf = (r: Awaited<ReturnType<typeof run>>) =>
+      r.outcomes.find((o) => o.node.id === 'lib#codegen')!.status
+    await writeFile(path.join(root, 'remote.txt'), 'v1\n')
+    expect(statusOf(await run(opts))).toBe('success')
+    expect(statusOf(await run(opts))).toBe('cache-hit')
+  },
+  TIMEOUT,
+)
