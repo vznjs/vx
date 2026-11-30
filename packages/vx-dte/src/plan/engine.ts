@@ -529,6 +529,11 @@ export class Engine {
     this.done(i, 0)
   }
 
+  /** A probe's hit the run has not handed over: it is handed over, restored, after its upstreams. */
+  private unhanded(i: number): boolean {
+    return this.state[i] === DONE && this.timed[i] === 0 && this.handed[i] === 0
+  }
+
   /** Task `i` is handed over to run (gated): it may start. */
   ready(i: number): void {
     if (this.state[i] === RUNNING) return
@@ -942,9 +947,10 @@ export class Engine {
           v = tv[k]!
         }
       }
-      // done (a probe's hit, not yet handed over): the chain after it still waits on its upstreams
-      tail[i] = state[i] === DONE ? m : E[i]! + this.aft[i]! + m
-      tv[i] = state[i] === DONE ? v : S2[i]! + v
+      // a probe's hit not yet handed over: the chain after it still waits on its upstreams
+      const h = this.unhanded(i)
+      tail[i] = h ? m : E[i]! + this.aft[i]! + m
+      tv[i] = h ? v : S2[i]! + v
     }
     const { avail, firstRun, sizePlat } = this
     const due = this.dues()
@@ -1325,8 +1331,36 @@ export class Engine {
     }
     const fin = new Float64Array(n)
     // when its dependants may start: its cores' end and what its end waits past them
-    const out = (i: number): number =>
+    const own = (i: number): number =>
       fin[i]! + (state[i] === DONE && this.timed[i] === 0 ? 0 : this.aft[i]!)
+    // a hit not yet handed over is handed over after its upstreams: what waits on it waits on theirs. Once a
+    // plan: upstreams are placed before what waits on them, as for a task's own deps.
+    const thru = new Float64Array(n).fill(-1)
+    const walk: number[] = []
+    const out = (i: number): number => {
+      if (!this.unhanded(i)) return own(i)
+      walk.push(i)
+      while (walk.length > 0) {
+        const v = walk[walk.length - 1]!
+        const before = walk.length
+        if (thru[v]! < 0)
+          for (let q = dOff[v]!; q < dOff[v + 1]!; q++) {
+            const d = dArr[q]!
+            if (this.unhanded(d) && thru[d]! < 0) walk.push(d)
+          }
+        if (walk.length > before) continue
+        walk.pop()
+        if (thru[v]! >= 0) continue
+        let m = own(v)
+        for (let q = dOff[v]!; q < dOff[v + 1]!; q++) {
+          const d = dArr[q]!
+          const o = this.unhanded(d) ? thru[d]! : own(d)
+          if (o > m) m = o
+        }
+        thru[v] = m
+      }
+      return thru[i]!
+    }
     const st = new Float64Array(n).fill(-1)
     const on: (Slot | undefined)[] = Array.from({ length: n })
     let end = t
@@ -1430,8 +1464,9 @@ export class Engine {
       let rd = -1
       for (let x = dOff[i]!; x < dOff[i + 1]!; x++) {
         const d = dArr[x]!
-        if (out(d) > r) {
-          r = out(d)
+        const o = out(d)
+        if (o > r) {
+          r = o
           rd = d
         }
       }
@@ -1873,13 +1908,18 @@ export class Engine {
     }
     let end = t
     let open = 0
-    for (let i = 0; i < n; i++) {
-      if (state[i] === DONE) {
-        fin[i] = this.doneAt[i]!
-        continue
+    // a hit whose upstream is open: handed over after it, so what waits on the hit waits on that upstream
+    const wait = new Uint8Array(n)
+    for (let x = 0; x < n; x++) {
+      const i = order[x]!
+      if (state[i] === DONE) fin[i] = this.doneAt[i]!
+      if (state[i] === DONE && !this.unhanded(i)) continue
+      for (let q = dOff[i]!; q < dOff[i + 1]!; q++) {
+        const d = dArr[q]!
+        if (state[d] !== DONE || wait[d] === 1) deps[i]!++
       }
-      open++
-      for (let x = dOff[i]!; x < dOff[i + 1]!; x++) if (state[dArr[x]!] !== DONE) deps[i]!++
+      if (state[i] !== DONE) open++
+      else if (deps[i]! > 0) wait[i] = 1
     }
     for (let i = 0; i < n; i++) {
       if (state[i] === DONE) continue
@@ -2218,6 +2258,7 @@ export class Engine {
       const i = dlH.pop()
       if (st[i]! < 0 && due(i, t)) dirty[plat[i]!] = 1
     }
+    const up: number[] = []
     for (;;) {
       const te = endsH.length > 0 ? fin[endsH[0]!]! : Infinity
       const tj = joinsH.length > 0 ? joinsH[0]![0] : Infinity
@@ -2245,10 +2286,17 @@ export class Engine {
           if (x >= s.joinAt && !isFull(s)) openAdd(s)
           dirty[s.plat] = 1
         }
-        for (let q = kOff[i]!; q < kOff[i + 1]!; q++) {
-          const k = kArr[q]!
-          deps[k] = deps[k]! - 1
-          if (deps[k] === 0 && state[k] !== DONE) {
+        up.push(i)
+        while (up.length > 0) {
+          const u = up.pop()!
+          for (let q = kOff[u]!; q < kOff[u + 1]!; q++) {
+            const k = kArr[q]!
+            deps[k] = deps[k]! - 1
+            if (deps[k] !== 0) continue
+            if (state[k] === DONE) {
+              if (wait[k] === 1) up.push(k)
+              continue
+            }
             rdy[k] = x
             enqueue(k, x)
             dirty[plat[k]!] = 1

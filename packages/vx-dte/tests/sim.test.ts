@@ -962,6 +962,62 @@ it('asks for a task at once when a hit leads from it to the critical path', () =
   expect(r.startedAt.get('build')).toBe(20_000)
 })
 
+// A hit is handed over only after its upstreams, so what waits on it waits
+// on them. A plan read the hit as done at the probe: the task after it as
+// ready now, its Mac dependant as due the next millisecond, and it decided
+// every millisecond the build ran, in the small plan and the large one
+// (2026-11-30).
+for (const [plan, max, fill] of [
+  ['small', 2, 0],
+  ['large', Infinity, 50],
+] as const)
+  it(`decides no more often than a hit waits on its build (${plan} plan)`, () => {
+    const [decides] = counted(() =>
+      simulate(
+        [
+          {
+            id: 'build',
+            deps: [],
+            exec: true,
+            cache: true,
+            ran: { ms: 60_000, cores: 1, memory: 1e6 },
+          },
+          { id: 'check', deps: ['build'], exec: true, cache: true },
+          {
+            id: 'pack',
+            deps: ['check'],
+            exec: true,
+            cache: true,
+            ran: { ms: 100, cores: 1, memory: 1e6 },
+          },
+          {
+            id: 'test',
+            deps: ['pack'],
+            exec: true,
+            cache: false,
+            platform: 'mac',
+            ran: { ms: 100, cores: 1, memory: 1e6 },
+          },
+          ...Array.from({ length: fill }, (_, k) => ({
+            id: `lint-${k}`,
+            deps: ['build'],
+            exec: true,
+            cache: false,
+            ran: { ms: 100, cores: 1, memory: 1e6 },
+          })),
+        ],
+        {
+          sizes: [
+            { name: 'small', max, cpu: 4, memory: 16e9, platform: 'linux' },
+            { name: 'mac', max: 1, cpu: 4, memory: 16e9, platform: 'mac' },
+          ],
+          warmUpMs: () => 1000,
+        },
+      ),
+    )
+    expect(decides).toBeLessThan(100)
+  })
+
 // Files left on a worker of another platform pin nothing: the run makes
 // them again where the dependant goes (`Orchestrator.pinUp`). The sim
 // pinned the dependant to the Mac and churned Linux workers for good.
