@@ -885,9 +885,16 @@ async function scripts(
         : [
             `the workspace globs (${globs.map((g) => `"${g}"`).join(', ')}) match no package.json: add a package under one, or fix the glob`,
           ]
+  // The user's own workspace file stays, and so must what it imports: a
+  // `pnpm()` from @vzn/vx-lockfile that package.json does not list left
+  // `vx lock` unable to find it (as the Turbo and Nx paths install).
+  const imported =
+    ownWorkspace && existing !== undefined
+      ? importedPackages(readText(path.join(root, existing)))
+      : []
   const installed = await prepareRepo(
     root,
-    ['@vzn/vx', ...new Set(plugins.map((p) => p.pkg))],
+    ['@vzn/vx', ...new Set([...plugins.map((p) => p.pkg), ...imported])],
     args,
   )
   const code = await applyMigration({
