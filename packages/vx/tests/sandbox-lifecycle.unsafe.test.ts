@@ -38,6 +38,7 @@ import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
 import { validateProjectConfig } from '../src/workspace/index.js'
 import { prepareSandbox } from '../src/sandbox/request.js'
 import type { TaskNode } from '../src/graph/index.js'
+import { executablePath, taskShell } from '../src/util/index.js'
 import {
   TIMEOUT,
   type Fixture,
@@ -393,10 +394,11 @@ describe('localBinding port list — the pure halves', () => {
     expect(sock.endsWith('/vx-port-t1-3000.sock')).toBe(true)
     const inner = portBridgeInner([3000, 3001], 't1')
     const dial = path.join(path.dirname(sock), 'vx-port-dial-t1.sh')
+    // vx's own socat and sh, by path: the task's PATH may hold neither.
     expect(inner).toContain(
-      `socat UNIX-LISTEN:${sock},fork,unlink-early 'SYSTEM:sh ${dial} 3000' >/dev/null 2>&1 &`,
+      `${executablePath('socat')} UNIX-LISTEN:${sock},fork,unlink-early 'SYSTEM:${taskShell()} ${dial} 3000' >/dev/null 2>&1 &`,
     )
-    expect(inner).toContain(`'SYSTEM:sh ${dial} 3001'`)
+    expect(inner).toContain(`'SYSTEM:${taskShell()} ${dial} 3001'`)
     // Backgrounded socats are reaped with the shell, as SRT reaps its own.
     expect(inner.endsWith("trap 'kill $(jobs -p) 2>/dev/null' EXIT;")).toBe(true)
     expect(portBridgeHostArgv('t1', 3000)).toEqual([
