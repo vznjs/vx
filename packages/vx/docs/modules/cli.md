@@ -1426,7 +1426,17 @@ export interface ManagedInstall {
 export function managedInstall(execPath: string, cwd: string): ManagedInstall | null
 // the version `tag` names, else the registry's latest; `vx init` asks it too (verb prefixes refusals)
 export async function targetVersion(tag: string | undefined, verb?: string): Promise<string>
-export function upgradeArgv(install: ManagedInstall, version: string): string[] // core and plugins pinned to `version`, one install
+export function upgradeArgv(install: ManagedInstall, version: string): string[] // core and plugins pinned to `version`, one install; a catalogued one is left to the install
+// `text` with `pkg` at `version` in `catalog` ('' the default), comments and range kept; undefined when absent
+export function setYamlCatalog(
+  text: string,
+  catalog: string,
+  pkg: string,
+  version: string,
+): string | undefined
+// the catalogued (`catalog:`) core and plugins set in their catalog file (pnpm-workspace.yaml, .yarnrc.yml,
+// Bun's root package.json), so the install moves every member; the file, or undefined when none is catalogued
+export function setCatalogs(install: ManagedInstall, version: string): string | undefined
 // `latest` on the four below: `version` is the registry's latest, refused below `current`
 // runs that argv; a plugin behind `version` runs it even when core is at it
 export async function upgradeManaged(
