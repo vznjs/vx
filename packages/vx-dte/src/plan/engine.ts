@@ -827,21 +827,17 @@ export class Engine {
    * When each worker asked and not joined is due: its warm-up from its ask, and a spread after the one of its
    * size before it, as a CI queue lets them in one after another.
    */
-  /**
-   * When a worker due at `d` joins, seen now: past it, as late again as it is. Due the next tick, each
-   * tick was planned again until it joined (main's Macs join a minute past a 20 s warm-up).
-   */
-  private joinOf(d: number): number {
-    const t = this.t
-    return d > t ? d : t + Math.max(1, t - d)
-  }
   private dues(): Float64Array {
     const due = new Float64Array(this.workers.length)
     const last = new Float64Array(this.sizes.length).fill(-Infinity)
     for (const w of this.workers) {
       if (w.joinedAt !== undefined || w.leftAt !== undefined) continue
       const z = w.size
-      due[w.ix] = Math.max(w.askedAt + this.warm(z), last[z]! + this.spread(z))
+      const d = Math.max(w.askedAt + this.warm(z), last[z]! + this.spread(z))
+      // past it, as late again as it is: due the next tick, each tick was planned again until it joined
+      // (main's Macs join a minute past a 20 s warm-up). Those of its size asked after it join after it, as
+      // a CI queue lets them in.
+      due[w.ix] = d > this.t ? d : this.t + Math.max(1, this.t - d)
       last[z] = due[w.ix]!
     }
     return due
@@ -959,7 +955,7 @@ export class Engine {
     for (const w of this.live())
       avail[sizePlat[w.size]!] = Math.min(
         avail[sizePlat[w.size]!]!,
-        w.joinedAt ?? this.joinOf(due[w.ix]!),
+        w.joinedAt ?? Math.max(t, due[w.ix]!),
       )
     for (let q = 0; q < this.platforms; q++) {
       // a fact replaces the forecast: the first join once it happened, else no sooner than now
@@ -1111,7 +1107,7 @@ export class Engine {
     const due = this.dues()
     const q = this.queue(due)
     for (const w of this.live()) {
-      const joinAt = w.joinedAt ?? this.joinOf(due[w.ix]!)
+      const joinAt = w.joinedAt ?? Math.max(due[w.ix]!, t + 1)
       slotOf.set(
         w,
         add({
@@ -1744,7 +1740,7 @@ export class Engine {
     const dueAt = this.dues()
     const q = this.queue(dueAt)
     for (const w of this.live()) {
-      const joinAt = w.joinedAt ?? this.joinOf(dueAt[w.ix]!)
+      const joinAt = w.joinedAt ?? Math.max(dueAt[w.ix]!, t + 1)
       slotOf.set(w, mk(this.sizePlat[w.size]!, w.size, w.cores, joinAt, t, w.ix, w))
     }
     const isFull = (s: Slot): boolean => s.load >= s.cores - 1e-9
