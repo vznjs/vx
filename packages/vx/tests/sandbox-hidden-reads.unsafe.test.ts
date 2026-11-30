@@ -133,7 +133,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a hidden store', ()
     await writeFile(path.join(ws, 'tsconfig.base.json'), '{}\n')
     await Bun.write(path.join(ws, '.vx/workspace.mjs'), 'export default {}\n')
     // The shell opens each store: Ubuntu 26's cat (uutils) stats first,
-    // and a stat is not traced, so `cat ~/.vx/probe` left no record of
+    // and strace traces no stat, so `cat ~/.vx/probe` left no record of
     // the wall on CI (sandbox-runtime.md names the gap).
     const task = (command: string) =>
       `{ exec: { command: ${JSON.stringify(command)}, sandbox: { allow: { read: ['.'] } } } }`

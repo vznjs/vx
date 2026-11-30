@@ -843,6 +843,9 @@ What it writes to descriptor 5, the log vx reads at the task's end:
   read went unreported (`sandbox-hidden-reads.unsafe.test.ts`).
 - with a widened write grant, each open or readlink that will succeed.
 
+- each write-intent call as `W <call> "<path>"`, which `observedWrites`
+  turns into the `deny <call> <path>` records `refusedWrites` judges.
+
 A stat that follows links is the look before a read: Ubuntu 26's `cat`
 (uutils) `statx`es a file and, on ENOENT, never opens it, so
 `cat cfg || echo default` passed and cached the fallback (the
@@ -853,9 +856,6 @@ walk, git's of its whole index, and a round trip each cost a core test
 shard 10% (min of 4); with them through, 2% (15.46 → 15.82 s, min of 5),
 `ls -lR` of 1,467 files and Bun booting vx unchanged. So `ls`, `find`
 and `[ -L ]` on a hidden path still go unreported.
-
-- each write-intent call as `W <call> "<path>"`, which `observedWrites`
-  turns into the `deny <call> <path>` records `refusedWrites` judges.
 
 The kernel allows one listener a filter chain, so vx leaves the runtime's
 own write observer out of that task's wrap (its socket's bind and

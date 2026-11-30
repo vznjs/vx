@@ -189,8 +189,8 @@ describe.skipIf(!available)("a root project's read grant stops at the walls", ()
       )
       const run = (command: string) =>
         runSandboxed({ command, cwd: root, env: process.env, ...sandbox })
-      // The shell opens each: Ubuntu 26's cat (uutils) stats first, and a
-      // stat is not traced.
+      // The shell opens each: Ubuntu 26's cat (uutils) stats first, and
+      // strace traces no stat.
       const missing = await run('true < nope.txt; true < src/nope.txt; true < "a:b/c;d"; true')
       expect(missing.violations.map((v) => v.line)).toEqual([])
       // Nor is a failure there told to grant the directory it was granted.

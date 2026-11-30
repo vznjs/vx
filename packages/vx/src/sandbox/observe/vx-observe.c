@@ -267,7 +267,10 @@ static int filter(struct insn *f) {
 #endif
   /* fstat is a statx or newfstatat of "" with AT_EMPTY_PATH, made by
    * nearly every program: it names no path, so it skips the supervisor's
-   * round trip, as an lstat does (CALLS). The flags are an int: the
+   * round trip, as an lstat does (CALLS). The kernel ignores AT_EMPTY_PATH
+   * beside a path that is not empty, so a caller passing both is not
+   * observed: the filter cannot read the path, and the round trip on
+   * every fstat is the cost the flag saves. The flags are an int: the
    * argument's low word. */
   int at[NCALLS], m = 0;
   for (int i = 0; i < NCALLS; i++) {
