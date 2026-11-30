@@ -338,6 +338,8 @@ export type Feature =
   | 'env-any-name'
   /** A task whose name holds a `:` (`test:unit`). */
   | 'colon-task-name'
+  /** A task whose name holds `[`, `]` or a space (`build all`). */
+  | 'any-char-task-name'
   /** A dependency ordered first whose inputs do not key the task. */
   | 'dependency-inputs-off'
   /** A task kept from reading, writing and reaching what it does not declare. */

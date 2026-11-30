@@ -169,6 +169,9 @@ export const moon: Adapter = {
     'timeout-fraction':
       'moon’s `timeout` is a whole number of seconds: a fraction fails to load the config.',
     'colon-task-name': 'A moon target is `project:task`, so a task named with a `:` cannot be run.',
+    // From moon's maintainer too (moonrepo/moon#2818, 2026-11-28).
+    'any-char-task-name':
+      'A moon task ID holds only letters, digits, `/`, `.`, `_` and `-`: `[`, `]` or a space fails to load or parse.',
     'idle-timeout': 'moon has no limit on how long a task may print nothing.',
     'output-checksum': 'moon has no way to pin an output’s bytes to a checksum.',
     'determinism-check': 'No moon run rebuilds a cached task to compare its bytes.',
