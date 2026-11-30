@@ -581,7 +581,8 @@ Naming a base:
 - A root tree (`main^{tree}`) is still a base.
 - When the base you name is the commit you are on, the
   `nothing affected since <ref>` note says so and names the bases you
-  probably meant (`--affected=origin/main`, `--affected=HEAD~1`).
+  probably meant (`--affected=origin/main`, `--affected=HEAD~1`), spelled
+  as filters (`--filter '[HEAD~1]'`) when you asked with one.
 
 Refused before git sees it:
 

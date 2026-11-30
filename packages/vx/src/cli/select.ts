@@ -364,6 +364,8 @@ function emptySelection(
   emptyWalks: readonly string[],
   /** Each `[<since>]` filter's changed projects. */
   affectedByFilter: ReadonlyMap<ReturnType<typeof parseFilter>, ReadonlySet<string>>,
+  /** The filter `--affected` became, if any. */
+  byAffected: ReturnType<typeof parseFilter> | undefined,
 ): FilterResolution {
   const includes = parsed.filter((f) => !f.negate)
   // Every pattern matched and an exclusion took them all back: "no
@@ -389,12 +391,17 @@ function emptySelection(
       const self = includes.map((f) => headBase(root, f.gitSince!)).find((b) => b !== undefined)
       // `HEAD` asked by name checks uncommitted work: "HEAD is HEAD itself"
       // read as nonsense for a valid question.
+      // Spelled as it was asked: `--filter '[HEAD]'` was told to pass --affected.
+      const as = (ref: string): string =>
+        byAffected !== undefined && includes.includes(byAffected)
+          ? `--affected=${ref}`
+          : `--filter '[${ref}]'`
       const hint =
         self === undefined || (self === 'HEAD' && includes.some((f) => changedAny.has(f)))
           ? ''
           : self === 'HEAD'
-            ? ' — the working tree has no change against HEAD; to compare commits, use the branch you merge into (--affected=origin/main) or the previous commit (--affected=HEAD~1)'
-            : ` — ${self} is HEAD itself: compare with ${self === 'origin/main' ? '' : 'the branch you merge into (--affected=origin/main) or '}the previous commit (--affected=HEAD~1)`
+            ? ` — the working tree has no change against HEAD; to compare commits, use the branch you merge into (${as('origin/main')}) or the previous commit (${as('HEAD~1')})`
+            : ` — ${self} is HEAD itself: compare with ${self === 'origin/main' ? '' : `the branch you merge into (${as('origin/main')}) or `}the previous commit (${as('HEAD~1')})`
       return { empty: `nothing affected since ${refs}${hint}`, discovered: { root, projects } }
     }
     // The diff matched and a walk or exclusion left nothing: still exit 0,
@@ -627,6 +634,7 @@ export async function resolveFilters(
       changedAny,
       emptyWalks,
       affectedByFilter,
+      byAffected,
     )
   // Each include is a union: `--filter other` runs its tasks whether or not the
   // `--affected` diff reaches them; an exclude still removes.

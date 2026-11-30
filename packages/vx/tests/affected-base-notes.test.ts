@@ -412,17 +412,23 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
       const r = vx(root, 'run', 'build', ...args)
       return { exitCode: r.code, out: r.text.trim() }
     }
-    const head = noticed(
-      'vx run: nothing affected since HEAD — the working tree has no change against HEAD; to compare commits, use the branch you merge into (--affected=origin/main) or the previous commit (--affected=HEAD~1)',
-      'info',
-    ).trimEnd()
+    // Spelled as asked: a typed `[HEAD]` filter was told to pass --affected.
+    const head = (main: string, prev: string) =>
+      noticed(
+        `vx run: nothing affected since HEAD — the working tree has no change against HEAD; to compare commits, use the branch you merge into (${main}) or the previous commit (${prev})`,
+        'info',
+      ).trimEnd()
+    const byFilter = head("--filter '[origin/main]'", "--filter '[HEAD~1]'")
+    const byAffected = head('--affected=origin/main', '--affected=HEAD~1')
     const cases = [
       ['--filter', '[HEAD]', '--filter', '!lib'],
       ['--filter', '[HEAD]^...'],
       ['--affected=HEAD', '--filter', '!lib', '--filter', '!app'],
     ]
     // CONTROL: an empty diff keeps the HEAD note, whatever else is asked.
-    expect(cases.map((c) => note(...c))).toEqual(cases.map(() => ({ exitCode: 0, out: head })))
+    expect(cases.map((c) => note(...c))).toEqual(
+      [byFilter, byFilter, byAffected].map((out) => ({ exitCode: 0, out })),
+    )
     await writeFile(path.join(root, 'pkgs/lib/src/l.txt'), 'l2\n')
     // Still exit 0: an exclusion that leaves nothing is no CI failure.
     expect(cases.map((c) => note(...c))).toEqual([
