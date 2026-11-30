@@ -235,7 +235,7 @@ async function redirected(res: Response, from: string): Promise<Error> {
   await res.body?.cancel()
   const to = res.headers.get('location')
   return new Error(
-    `HTTP ${res.status}${to === null ? '' : ` to ${new URL(to, from).href}`}: not followed, as it would carry the server's headers; name the server's own URL`,
+    `HTTP ${res.status}${to === null ? '' : ` to ${shown(new URL(to, from).href)}`}: not followed, as it would carry the server's headers; name the server's own URL`,
   )
 }
 
