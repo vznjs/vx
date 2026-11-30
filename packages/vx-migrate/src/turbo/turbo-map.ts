@@ -1074,6 +1074,12 @@ export async function mapTurboWorkspace(
     if (file !== null) files.set(meta.name, await readTurboJson(file, root))
   }
 
+  // Every task name a turbo.json holds a key for (`x`, `pkg#x`), opted out
+  // or not: a `dependsOn` naming none of them is one Turbo refuses.
+  const turboNames = new Set<string>()
+  for (const cfg of files.values())
+    for (const key of Object.keys(tasksOf(cfg))) turboNames.add(key.slice(key.indexOf('#') + 1))
+
   const rootTaskNames = Object.keys(rootTasks)
     .filter((k) => k.startsWith(`${ROOT}#`) && !optedOut(rootTasks[k]!))
     .map((k) => k.slice(ROOT.length + 1))
@@ -1303,12 +1309,6 @@ export async function mapTurboWorkspace(
   }
   const emittedAnywhere = new Set<string>()
   for (const set of emitted.values()) for (const name of set) emittedAnywhere.add(name)
-  const metaByName = new Map(metas.map((m) => [m.name, m]))
-  // Whether turbo.json (the root's, or the package's own) defines `task` for `pkg`.
-  const turboDefines = (pkg: string, task: string): boolean => {
-    const m = metaByName.get(pkg)
-    return m !== undefined && definitions(m).defined.has(task)
-  }
 
   // Turbo's framework inference: the framework's names join each task's env
   // list as written, where the task's own `!` entries can take names back. A
@@ -1372,7 +1372,7 @@ export async function mapTurboWorkspace(
               defFor,
               emitted,
               emittedAnywhere,
-              turboDefines,
+              turboNames,
               globals,
               opts,
               relPosix(root, meta.dir),
@@ -1405,7 +1405,7 @@ export async function mapTurboWorkspace(
           defFor,
           emitted,
           emittedAnywhere,
-          turboDefines,
+          turboNames,
           globals,
           opts,
           relPosix(root, meta.dir),
@@ -1466,7 +1466,7 @@ export async function mapTurboWorkspace(
         defFor,
         emitted,
         emittedAnywhere,
-        turboDefines,
+        turboNames,
         globals,
         opts,
         relPosix(root, meta.dir),
@@ -1916,15 +1916,6 @@ function keyOnlyGroup(t: TurboMappedTask): TurboMappedTask {
   return { ...t, task: group, uses: new Set([...t.uses].filter((k) => k !== 'pass')) }
 }
 
-/**
- * Turbo refuses a `dependsOn` naming a task turbo.json does not define
- * (`^biuld`), whatever the packages' scripts hold. Dropped without a word,
- * the typo left the task unordered and its key unfolded: a dependency's
- * edit was a hit.
- */
-const undefinedTaskTodo = (d: string): string =>
-  `dependsOn ${JSON.stringify(d)}: turbo.json defines no "${d.replace(/^\^/, '')}" task, which Turbo refuses — edge dropped`
-
 function buildTask(
   globalPrepended: ReadonlySet<string>,
   name: string,
@@ -1934,7 +1925,7 @@ function buildTask(
   defFor: (name: string) => TurboTask | undefined,
   emitted: ReadonlyMap<string, ReadonlySet<string>>,
   emittedAnywhere: ReadonlySet<string>,
-  turboDefines: (pkg: string, task: string) => boolean,
+  turboNames: ReadonlySet<string>,
   globals: TurboMapping['globals'],
   opts: MapTurboOptions,
   pkgDir: string,
@@ -2027,9 +2018,12 @@ function buildTask(
       if (d.startsWith('^')) {
         // A task no package runs gives `^name` no edges under turbo. Passed
         // through, core refuses it as a typo: no project declares the name.
-        if (emittedAnywhere.has(d.slice(1))) {
+        // A task turbo.json does not define (`^biuld`) is kept too: Turbo
+        // refuses it, and so does `vx lock`. Dropped, the typo left the task
+        // unordered and its key blind to its dependencies' edits.
+        if (emittedAnywhere.has(d.slice(1)) || !turboNames.has(d.slice(1))) {
           if (!deps.includes(d)) deps.push(d)
-        } else if (defFor(d.slice(1)) === undefined) todos.push(undefinedTaskTodo(d))
+        }
         continue
       }
       const hashAt = d.indexOf('#')
@@ -2058,13 +2052,10 @@ function buildTask(
             `dependsOn ${JSON.stringify(d)}: turbo.json defines no "${d}" task — edge dropped`,
           )
         // Turbo refuses a `pkg#task` turbo.json defines no `task` for, whatever
-        // the package's scripts hold; saying "no script" there sent users to
-        // a package.json that had it.
-        else if (!turboDefines(pkg, task))
-          todos.push(
-            `dependsOn ${JSON.stringify(d)}: turbo.json defines no "${task}" task, which Turbo refuses — edge dropped`,
-          )
-        else
+        // the package's scripts hold: kept, `vx lock` refuses it too.
+        else if (!turboNames.has(task)) {
+          if (!deps.includes(d)) deps.push(d)
+        } else
           todos.push(
             `dependsOn ${JSON.stringify(d)}: ${pkg} declares no ${task} script — edge dropped`,
           )
@@ -2079,7 +2070,7 @@ function buildTask(
       if (hop !== undefined) {
         through.add(d)
         walk(hop.dependsOn ?? [])
-      } else todos.push(undefinedTaskTodo(d))
+      } else if (!turboNames.has(d) && !deps.includes(d)) deps.push(d)
     }
   }
   walk(def.dependsOn ?? [])
