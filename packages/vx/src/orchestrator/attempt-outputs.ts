@@ -250,21 +250,35 @@ export class OutputGuard {
    * or the run removed a committed file its clean left (`committedKept`).
    */
   async own(): Promise<OwnOutputs | undefined> {
-    if (this.failedTouchedFound) return undefined
-    if (this.committedKept.some((f) => lstatOrAbsent(f) === undefined)) return undefined
+    if (this.failedTouchedFound)
+      return this.unsaved(
+        'a failed attempt changed or removed a file it found under its outputs, which no retry puts back',
+      )
+    const gone = this.committedKept.find((f) => lstatOrAbsent(f) === undefined)
+    if (gone !== undefined)
+      return this.unsaved(
+        `it removed ${relPosix(this.args.run.workspaceRoot, gone)}, a committed file under its outputs, which no hit puts back`,
+      )
     const mine: OwnOutputs = {}
     const left = this.leftByOwnEntries()
+    const removed = 'it removed a file it found under its outputs, which no hit puts back'
     if (this.stampedBefore !== undefined) {
       const files = await ownOutputsSince(this.cleanArgs, this.stampedBefore, left)
-      if (files === undefined) return undefined
+      if (files === undefined) return this.unsaved(removed)
       mine.ownOutputFiles = files
     }
     if (this.wsStampedBefore !== undefined) {
       const files = await ownWorkspaceOutputsSince(this.wsCleanArgs, this.wsStampedBefore, left)
-      if (files === undefined) return undefined
+      if (files === undefined) return this.unsaved(removed)
       mine.ownWsOutputFiles = files
     }
     return mine
+  }
+
+  /** The footer counted it `not saved` and nothing said why; `vx why` reads this line back. */
+  private unsaved(why: string): undefined {
+    warnOf(this.args.log)(`[vx] ${this.args.node.id}: ${why} — the result stands, but is not saved`)
+    return undefined
   }
 
   /**

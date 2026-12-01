@@ -35,6 +35,8 @@ const KNOWN = new Set([
   '70dd512d8660b661c0d1d65dd73b7b6edf783768',
   // #5892's CI-law fix, pushed before its subject was cut: 82 chars.
   '1a78794eca7996e4e0d960cbe4e8096161193fdf',
+  // #5921's not-saved warning, pushed before its subject was cut: 73 chars.
+  'd3ad763d0971e87cf991d0bd061e518720845d18',
   // #5861's test follow-up, pushed before its subject was cut: 72 chars.
   '9711def312acf6053878317aee7ede2b7f565d34',
   // #5861's inputs.tasks refusal, pushed before its subject was cut: 72 chars.

@@ -224,7 +224,23 @@ describe('stale cache hits', () => {
         await writeLocalWorkspace(root)
         vx(root, 'run', 'build')
         git(root, 'checkout', '--', 'dist/tracked.txt')
-        expect(vx(root, 'run', 'build')).not.toMatch(/build[^\n]*(up-to-date|restored)/)
+        const out = vx(root, 'run', 'build')
+        expect(out).not.toMatch(/build[^\n]*(up-to-date|restored)/)
+        // The footer said `1 not saved` and nothing said why.
+        expect(out).toContain(
+          '[vx] r#build: it removed dist/tracked.txt, a committed file under its outputs, which no hit puts back — the result stands, but is not saved',
+        )
+        // And `vx why` blamed a prune that never happened.
+        expect(vx(root, 'why', 'build')).toContain(
+          'the previous run on this key did not save its result (it removed dist/tracked.txt, a committed file under its outputs, which no hit puts back)',
+        )
+        // Under a new key too: this run kept no fingerprints, and why is its own line.
+        await Bun.write(path.join(root, 'src/a.txt'), 'b')
+        git(root, 'checkout', '--', 'dist/tracked.txt')
+        vx(root, 'run', 'build')
+        expect(vx(root, 'why', 'build')).toContain(
+          'this run did not save its result (it removed dist/tracked.txt, a committed file under its outputs, which no hit puts back)',
+        )
         expect(await readdir(path.join(root, 'dist'))).toEqual(['a'])
         // With the file gone the key moves, and that run saves as usual.
         expect(vx(root, 'run', 'build')).toContain('local 1↑')

@@ -1438,7 +1438,8 @@ With the rule off, an edge fixes the order, and the dependant is
   wrote, never what it took away, and the upstream's restore puts the
   file back, so the dependant runs again on every warm run. Any
   task that removes a committed file under its outputs saves nothing
-  the same way (Strict output ownership);
+  the same way (Strict output ownership). Each says so in a `[vx]`
+  warning, and `vx why` repeats it;
 - before a **retry**, what the failed attempt added is removed, so its
   partial outputs are neither left nor saved; a failed attempt that
   changed or removed a file it found saves nothing on the retry's pass,
