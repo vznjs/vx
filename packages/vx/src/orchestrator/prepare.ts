@@ -88,6 +88,8 @@ import {
   loadWorkspacePlugins,
   lockReader,
   type LoadedProjects,
+  type SparseLeft,
+  sparseRefusal,
 } from './projects.js'
 import { keptByAffected } from './affected-tasks.js'
 import { applyGraphStage } from './graph-stage.js'
@@ -594,6 +596,7 @@ async function loadScope(
     packageGraph: scope.packageGraph,
     configs: readLock,
     warn: warnOf(log),
+    ...(options.affected !== undefined ? { sparseLater: true } : {}),
   }
   let loaded: LoadedProjects
   try {
@@ -609,11 +612,11 @@ async function loadScope(
     localCache.close()
     throw err
   }
-  const { projects, configured: projectsWithConfigs } = loaded
+  const { projects, configured: projectsWithConfigs, sparseLeft } = loaded
   mark('load configs')
   const everyProject = (): Promise<LoadedProjects> =>
     loadProjects({ ...loadArgs, seeds: 'all', closure: false, staged: projects })
-  return { allStaged, projects, projectsWithConfigs, everyProject }
+  return { allStaged, projects, projectsWithConfigs, everyProject, sparseLeft }
 }
 type Load = Awaited<ReturnType<typeof loadScope>>
 
@@ -871,6 +874,19 @@ async function buildGraph(
     } else if (kept.length < requested.length) {
       unproven.length = 0
       nodes = graphOf(kept)
+    }
+  }
+  // What `--affected` kept is what runs: a project a sparse checkout left out
+  // is refused only now, when a kept task or one it depends on is its.
+  if (load.sparseLeft !== undefined) {
+    const needed = new Map<string, SparseLeft>()
+    for (const n of nodes.values()) {
+      const left = load.sparseLeft.get(n.projectName)
+      if (left !== undefined) needed.set(left.name, left)
+    }
+    if (needed.size > 0) {
+      cache.close()
+      throw sparseRefusal(workspaceRoot, [...needed.values()])
     }
   }
   if (unproven.length > 0) await refuseUndeclaredDeps(unproven, everyProject)

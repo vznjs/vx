@@ -3703,6 +3703,8 @@ So a config that reads the environment keeps its lock-time values.
   selects it or depends on it.
 - So is one whose directory the checkout kept for the ignored files in it
   (an install's `node_modules`), a config-less project's too.
+- Under `--affected`, only when a task the diff reaches is its, or depends
+  on one of its: a change elsewhere runs as usual.
 - Only a repository where a sparse checkout was set asks git about a
   config-less project's directory: one spawn per run.
 - The refusal names every such project, and the one

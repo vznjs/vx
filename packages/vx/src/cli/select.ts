@@ -58,6 +58,7 @@ import {
   type VerbWorkspace,
   workspaceOfDiscovery,
 } from './workspace-config.js'
+import type { SparseLeft } from '../orchestrator/index.js'
 
 /**
  * The projects whose tasks declare an `inputs.workspaceFiles` glob matching a
@@ -457,9 +458,16 @@ export async function resolveFilters(
   )
   // Every reader of staged configs here shares one load, which the run reuses
   // (`RunHandoff.staged`): the `project` stage runs once per project per run.
+  // A project a sparse checkout left out loads from the lock: every
+  // `--affected` and graph-walking selection refused it, though only a run
+  // that selects it or depends on it needs it. Such a load is never handed
+  // to the run, whose own load refuses what it needs.
+  const sparseLeft = new Map<string, SparseLeft>()
   let stagedPromise: Promise<Map<string, ProjectEntry>> | undefined
   const stagedOnce = (): Promise<Map<string, ProjectEntry>> =>
-    (stagedPromise ??= discovering.then((projects) => loadCliProjects(root, projects, 'all', load)))
+    (stagedPromise ??= discovering.then((projects) =>
+      loadCliProjects(root, projects, 'all', { ...load, sparseLeft }),
+    ))
   // A scoped enumeration lists only its projects: null asks git.
   const enumeration = async () => (git === undefined ? undefined : await git.start())
   // Each `[<since>]` diff starts now: merge-base and diff need only root and
@@ -665,6 +673,7 @@ export async function resolveFilters(
       // The owners walk fell through to its per-file sweep; the run loads for itself.
       staged = undefined
     }
+    if (sparseLeft.size > 0) staged = undefined
   }
   return {
     names: [...selected].sort(),

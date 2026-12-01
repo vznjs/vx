@@ -16,7 +16,7 @@ import {
   loadWorkspacePlugins,
   lockReader,
 } from '../orchestrator/index.js'
-import type { BranchFacts, VxPlugin } from '../orchestrator/index.js'
+import type { BranchFacts, SparseLeft, VxPlugin } from '../orchestrator/index.js'
 import {
   buildPackageGraph,
   expandHome,
@@ -228,6 +228,11 @@ export interface CliLoadOptions {
    * itself: printed per read, one cycle said it seven times.
    */
   warn?: (message: string) => void
+  /**
+   * Given, a project a sparse checkout left out loads from the lock instead
+   * of refusing, and is added here (`LoadProjectsArgs.sparseLater`).
+   */
+  sparseLeft?: Map<string, SparseLeft>
 }
 
 /**
@@ -259,6 +264,8 @@ export async function loadCliProjects(
       : { closure: false as const }),
     configs: discoveryOf(metas).lock ?? lockReader(workspaceRoot),
     warn,
+    ...(opts.sparseLeft !== undefined ? { sparseLater: true } : {}),
   })
+  for (const [name, left] of loaded.sparseLeft ?? []) opts.sparseLeft?.set(name, left)
   return loaded.projects
 }

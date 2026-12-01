@@ -394,6 +394,14 @@ interface LoadProjectsBase {
    * so the stage's cost and warnings come once per run. Never across runs.
    */
   staged?: ReadonlyMap<string, ProjectEntry>
+  /**
+   * An `--affected` run: a project a sparse checkout left out loads from the
+   * lock instead of refusing, named in `LoadedProjects.sparseLeft`, and the
+   * run refuses only when its final graph holds one of its tasks
+   * (`sparseRefusal`). Refused at load, every such run in a sparse checkout
+   * failed, though the diff reached none of those projects.
+   */
+  sparseLater?: boolean
 }
 
 export interface LoadedProjects {
@@ -411,6 +419,29 @@ export interface LoadedProjects {
   stage?: Map<string, ProjectConfig>
   /** With `stage`: the files each project's plugins made it from, absolute, by directory. */
   reads?: Map<string, Set<string>>
+  /** With `sparseLater`: each loaded project a sparse checkout left out, and what `git sparse-checkout add` takes for it. */
+  sparseLeft?: Map<string, SparseLeft>
+}
+
+/** A project a sparse checkout left out, and the path that brings it back. */
+export interface SparseLeft {
+  name: string
+  dir: string
+  add: string
+}
+
+/** The refusal of a run that needs projects a sparse checkout left out. */
+export function sparseRefusal(workspaceRoot: string, left: readonly SparseLeft[]): UserError {
+  const add = `git sparse-checkout add ${[...new Set(left.map((s) => s.add))].join(' ')}`
+  const one = left.length === 1 ? left[0]! : null
+  return new UserError(
+    one !== null
+      ? `${lockedProject(workspaceRoot, one.name, one.dir)} is outside this sparse checkout, but this run needs it — run \`${add}\``
+      : `${listed(
+          left.map((s) => lockedProject(workspaceRoot, s.name, s.dir)),
+          5,
+        )} are outside this sparse checkout, but this run needs them — run \`${add}\``,
+  )
 }
 
 /**
@@ -508,6 +539,7 @@ export async function loadProjects(args: LoadProjectsArgs): Promise<LoadedProjec
   const root = path.resolve(workspaceRoot)
   const rootName = args.projectMetas.find((m) => path.resolve(m.dir) === root)?.name
   const projects = new Map<string, ProjectEntry>()
+  const sparseLeft = new Map<string, SparseLeft>()
   // What each project's `project` plugins said they made it from, by
   // directory (`ProjectHookContext.read`): `vx lock` scans them for secrets.
   const reads = hooks ? new Map<string, Set<string>>() : undefined
@@ -596,31 +628,26 @@ export async function loadProjects(args: LoadProjectsArgs): Promise<LoadedProjec
       for (const [k, [, i]] of standing.entries())
         if (left?.has(rels[k]!) === true) there[i] = false
     }
-    const goneAll = [...withFile, ...bare].filter((_, i) => !there[i])
-    const gone = goneAll[0]
-    if (gone !== undefined) {
+    let goneAll = [...withFile, ...bare].filter((_, i) => !there[i])
+    if (goneAll.length > 0) {
       // A sparse checkout left it out, not deleted: `vx lock` there
       // refuses too. Asked only on this failure path, of every gone project
       // of the round, so one command brings them all back.
-      const sparse = goneAll.flatMap((m) => {
+      const sparse = goneAll.flatMap((m): SparseLeft[] => {
         const dir = relPosix(workspaceRoot, m.dir)
         if (m.configPath === null)
-          return skipWorktreeSync(workspaceRoot, dir) === null ? [] : [{ meta: m, add: dir }]
+          return skipWorktreeSync(workspaceRoot, dir) === null
+            ? []
+            : [{ name: m.name, dir: m.dir, add: dir }]
         const at = skipWorktreeSync(workspaceRoot, relPosix(workspaceRoot, m.configPath))
-        return at === null ? [] : [{ meta: m, add: path.posix.dirname(at) }]
+        return at === null ? [] : [{ name: m.name, dir: m.dir, add: path.posix.dirname(at) }]
       })
-      if (sparse.length > 0) {
-        const add = `git sparse-checkout add ${[...new Set(sparse.map((s) => s.add))].join(' ')}`
-        const one = sparse.length === 1 ? sparse[0]!.meta : null
-        throw new UserError(
-          one !== null
-            ? `${lockedProject(workspaceRoot, one.name, one.dir)} is outside this sparse checkout, but this run needs it — run \`${add}\``
-            : `${listed(
-                sparse.map((s) => lockedProject(workspaceRoot, s.meta.name, s.meta.dir)),
-                5,
-              )} are outside this sparse checkout, but this run needs them — run \`${add}\``,
-        )
-      }
+      if (sparse.length > 0 && args.sparseLater !== true) throw sparseRefusal(workspaceRoot, sparse)
+      for (const s of sparse) sparseLeft.set(s.name, s)
+      goneAll = goneAll.filter((m) => !sparseLeft.has(m.name))
+    }
+    const gone = goneAll[0]
+    if (gone !== undefined) {
       // A submodule a clone skipped, not deleted either: `vx lock` would
       // drop it, and the committed lock would flip between machines.
       const unchecked = goneAll.flatMap((m) => {
@@ -724,9 +751,10 @@ export async function loadProjects(args: LoadProjectsArgs): Promise<LoadedProjec
       }
     }
   }
+  const left = sparseLeft.size > 0 ? { sparseLeft } : {}
   return stage === undefined
-    ? { projects, configured }
-    : { projects, configured, stage, reads: reads! }
+    ? { projects, configured, ...left }
+    : { projects, configured, stage, reads: reads!, ...left }
 }
 
 function withDefaultBuild(config: ProjectConfig): ProjectConfig {

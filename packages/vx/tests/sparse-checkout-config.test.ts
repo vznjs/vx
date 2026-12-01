@@ -108,6 +108,26 @@ it('a run that does not need the excluded project proceeds', async () => {
   expect(r.out).toContain('built')
 }, 30_000)
 
+it('--affected refuses the excluded project only when what it reaches needs it', async () => {
+  // Every --affected run, and every graph-walking filter, loaded each
+  // project and refused the left-out one, though the diff reached none of it.
+  const nothing = await vx(root, ['run', 'build', '--affected=HEAD'])
+  expect([nothing.code, nothing.err]).toEqual([0, expect.stringContaining('nothing affected')])
+  const walk = await vx(root, ['run', 'build', '--filter', '...other', '--output-logs=full'])
+  expect([walk.code, walk.out.includes('built')]).toEqual([0, true])
+  await Bun.write(path.join(root, 'packages/other/src.txt'), 'edit')
+  const other = await vx(root, ['run', 'build', '--affected=HEAD', '--output-logs=full'])
+  expect([other.code, other.out.includes('other#build'), other.err]).toEqual([
+    0,
+    true,
+    expect.not.stringContaining('sparse'),
+  ])
+  // app's build depends on lib's: the run needs lib.
+  await Bun.write(path.join(root, 'packages/app/src.txt'), 'edit')
+  const app = await vx(root, ['run', 'build', '--affected=HEAD'])
+  expect([app.code, app.out.includes('built'), app.err.trim()]).toEqual([1, false, REFUSAL])
+}, 30_000)
+
 it('vx lock and its --check refuse what the sparse checkout left out, the lock untouched', async () => {
   const lockFile = path.join(root, '.vx/projects.lock')
   const before = await Bun.file(lockFile).text()
