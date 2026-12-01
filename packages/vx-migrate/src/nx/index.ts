@@ -56,7 +56,7 @@ import { trackedKinds } from '../tracked-outputs.js'
 import { isRecord, relPosix } from '../paths.js'
 import { memberProjects, withManifests } from '../manifests.js'
 import type { AdoptionMapping } from '../mapping-cache.js'
-import { yarnrcText } from '../script-command.js'
+import { pnpmIncludeTexts, yarnrcText } from '../script-command.js'
 import { lockfilePlugin } from '../workspace-notes.js'
 
 /** The snapshot's name under vx's cache dir — local to the machine, like the cache. */
@@ -418,6 +418,7 @@ async function nxReads(
     ...(await Promise.all(
       ['package.json', '.npmrc', 'pnpm-workspace.yaml'].map((f) => textOf(path.join(root, f))),
     )),
+    ...pnpmIncludeTexts(root),
     // Which root tsconfig every task keys (`rootTsConfig`), decided by
     // existence: an untracked new one changes no git index.
     JSON.stringify(
