@@ -1117,6 +1117,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'closure-search',
     'colors',
     'command-windows-scale',
+    'config-literal-path-hint',
     'consumer-types.unsafe',
     'core-source-key.unsafe',
     'dead-shell-group',
