@@ -87,6 +87,41 @@ describe('exec.retries — e2e', () => {
     TIMEOUT,
   )
 
+  // An attempt that exited 0 but never wrote a declared output fails as
+  // exit 1; its retry line said `after exit 1`, a code the shell never gave.
+  it(
+    'a retry after outputs the attempt never wrote names that, not exit 1',
+    async () => {
+      await addProject(
+        fixture.root,
+        'unwritten',
+        `export default {
+          tasks: {
+            build: {
+              exec: {
+                command: 'mkdir -p out; if test -f flag.txt; then echo ok > out/x; else touch flag.txt; fi',
+                retries: 1,
+              },
+              inputs: { files: ['package.json'] }, outputs: { files: ['out/x'] }, cache: true,
+            },
+          },
+        }
+        `,
+      )
+      const r = await run({
+        cwd: fixture.root,
+        tasks: ['build'],
+        projects: ['unwritten'],
+        log: capturingLogger(fixture),
+      })
+      expect(r.outcomes[0]!.status).toBe('success')
+      expect(fixture.err.join('')).toContain(
+        'vx: retrying unwritten#build (attempt 2/2) after exit 0 with outputs it never wrote\n',
+      )
+    },
+    TIMEOUT,
+  )
+
   it(
     'fails once, succeeds on the retry; the winning attempt is cached',
     async () => {

@@ -713,7 +713,8 @@ one-shot handler mid-cleanup.
      line between attempts, which ends `after a timeout` instead when
      the attempt was killed by `timeout`, and
      `after <n> sandbox violation(s)` when the shell exited 0 and only
-     a refusal failed it.
+     a refusal failed it, and `after exit 0 with outputs it never wrote`
+     when only a missing literal output did.
      A retried attempt's violation lines go into its own output, under
      `SANDBOX VIOLATIONS (<n>)` (the outcome's section is the last
      attempt's), so `vx last --log` keeps them. The final outcome (and the
