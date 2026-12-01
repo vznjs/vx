@@ -2171,13 +2171,15 @@ export function taskNameProblem(name: string): string | null {
         ? "holds '#', which separates a project from its task"
         : name.includes('*')
           ? "holds '*', which makes it a pattern"
-          : name.startsWith('^') || name.startsWith('!')
-            ? `starts with '${name[0]}', which names dependencies' tasks or negates`
-            : name.startsWith('-')
-              ? "starts with '-', which the CLI reads as a flag"
-              : hasControl(name)
-                ? 'holds a control character'
-                : null
+          : name.includes(',')
+            ? "holds ',', which --exclude-dependencies reads as a list"
+            : name.startsWith('^') || name.startsWith('!')
+              ? `starts with '${name[0]}', which names dependencies' tasks or negates`
+              : name.startsWith('-')
+                ? "starts with '-', which the CLI reads as a flag"
+                : hasControl(name)
+                  ? 'holds a control character'
+                  : null
 }
 
 /** A filter's refusal of `[<ref>]` that leaves no name before it, said as the range it is. */

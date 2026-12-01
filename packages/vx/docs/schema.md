@@ -170,6 +170,7 @@ refused. `vx lock` evaluates it once, from the workspace root.
 - `' build'`: surrounding whitespace.
 - `a#b`: `#` separates project and task.
 - `b*`: `*` is a pattern.
+- `x,y`: `--exclude-dependencies` reads `,` as a list.
 - `^build`: a leading `^` means dependencies' tasks.
 - `!build`: a leading `!` is a negation.
 - `-build`: a leading `-` is a CLI flag.

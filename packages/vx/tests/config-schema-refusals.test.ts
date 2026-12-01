@@ -488,6 +488,8 @@ describe('task refusals the sweep found unheld (item 653)', () => {
       [' sp ', 'has surrounding whitespace'],
       ['x#y', "holds '#', which separates a project from its task"],
       ['b.*', "holds '*', which makes it a pattern"],
+      // `--exclude-dependencies=x,y` read it as two names.
+      ['x,y', "holds ',', which --exclude-dependencies reads as a list"],
       ['^gen', "starts with '^', which names dependencies' tasks or negates"],
       ['!gen', "starts with '!', which names dependencies' tasks or negates"],
       // `vx run -x` read it as a flag.
