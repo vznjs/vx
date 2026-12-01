@@ -181,6 +181,20 @@ describe.skipIf(!loaderPresent)('npm-launcher.sh hands off', () => {
     expect(own.stdout.toString().trim()).toBe('local [] x')
   })
 
+  it('names a local vx that lost its executable bit, as the compiled binary does', () => {
+    const repo = path.join(root, 'repo-noexec')
+    mkdirSync(path.join(repo, '.git'), { recursive: true })
+    mkdirSync(path.join(repo, '.vx'), { recursive: true })
+    writeFileSync(path.join(repo, '.vx/workspace.ts'), '')
+    install(path.join(repo, 'node_modules'), 'local')
+    chmodSync(path.join(repo, 'node_modules', '@vzn', 'vx', 'launcher.sh'), 0o644)
+    const p = Bun.spawnSync({ cmd: [globalVx, 'run', 'a'], cwd: repo, env: { PATH: tools } })
+    expect([p.exitCode, p.stderr.toString()]).toEqual([
+      126,
+      `vx: cannot start the project's vx, ${repo}/node_modules/.bin/vx: it is not an executable file. Reinstall the workspace's dependencies.\n`,
+    ])
+  })
+
   it('once handed off, never again', () => {
     const repo = path.join(root, 'repo')
     expect(run(repo, { VX_HANDED_OFF: '/elsewhere/vx' })).toBe('global [/elsewhere/vx] run a')
