@@ -1044,6 +1044,7 @@ async function applyKeyStages(
       const named = ids.length > 3 ? `${ids.slice(0, 3).join(', ')}, …` : ids.join(', ')
       throw new UserError(
         `forwarded args (after --) go to one task in one project, and this run asks for ${ids.length}: ${named}; run that task alone, e.g. vx run ${ids[0]} -- …`,
+        'VX_E_USAGE',
       )
     }
     if (requestedNodes.length > 0 && requestedNodes.every(isGroupTask)) {
