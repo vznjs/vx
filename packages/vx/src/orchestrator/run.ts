@@ -1288,10 +1288,10 @@ async function runOnBus(
           await new Promise<void>((resolve) => setImmediate(resolve))
           dead = behind(serverDied)
         }
-        if (dead === undefined) return false
+        if (dead === undefined) return undefined
         taintSeeds.add(node.id)
         taintedRan.set(node.id, dead)
-        return true
+        return dead
       }
     scope.leftRunning = (node) => {
       // The check stays off until the first leftover: it is seeded before

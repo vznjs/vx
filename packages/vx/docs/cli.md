@@ -1930,7 +1930,8 @@ Default: `run.failFast`, else off.
   dependents not yet started.
 - That includes those that reach it through a group or another server.
 - A dependent running when the server died finishes but is not saved,
-  nor is what is built on it.
+  nor is what is built on it. Its `[vx]` warning names the server, and
+  `vx why` repeats it.
 - Nothing ever runs on a failed dependency.
 - A task `exec.platforms` skips is no failure, but its dependents are skipped too.
 

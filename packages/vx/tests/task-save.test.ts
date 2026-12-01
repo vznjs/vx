@@ -192,8 +192,14 @@ describe('saveVerdict: may this task save', () => {
   })
 
   it('a server that died under the task withholds the save', async () => {
-    const { v } = await verdictOf({ over: { run: { serverDiedUnder: async () => true } } })
+    const { v, warned } = await verdictOf({
+      over: { run: { serverDiedUnder: async () => 'p#srv' } },
+    })
     expect(v).toEqual({ kind: 'mark' })
+    // The footer said `not saved` and nothing named the server.
+    expect(warned).toContain(
+      '[vx] p#build: p#srv, a server it depends on, exited while it ran — the result stands, but is not saved',
+    )
   })
 
   it('outputs that are not its own (a removed found file) withhold the save', async () => {
@@ -208,7 +214,7 @@ describe('saveVerdict: may this task save', () => {
         run: {
           serverDiedUnder: async () => {
             asked = true
-            return false
+            return undefined
           },
         },
       },
@@ -231,8 +237,12 @@ describe('saveVerdict: may this task save', () => {
       keyed: false,
     })
     expect(
-      (await verdictOf({ result: deferred, over: { run: { serverDiedUnder: async () => true } } }))
-        .v,
+      (
+        await verdictOf({
+          result: deferred,
+          over: { run: { serverDiedUnder: async () => 'p#srv' } },
+        })
+      ).v,
     ).toEqual({ kind: 'defer', materialize, keyed: false })
   })
 

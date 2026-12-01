@@ -60,9 +60,7 @@ export async function saveVerdict(
     const materialize =
       ran.result.outputs?.kind === 'deferred' ? ran.result.outputs.materialize : undefined
     if (materialize === undefined) return { kind: 'defer', keyed: false }
-    const keyed =
-      (await keyStillTrue(m, ran.result, check)) &&
-      (await args.run.serverDiedUnder?.(args.node)) !== true
+    const keyed = (await keyStillTrue(m, ran.result, check)) && (await noServerDied(m))
     return { kind: 'defer', materialize, keyed }
   }
   if (
@@ -73,7 +71,7 @@ export async function saveVerdict(
     (await keyStillTrue(m, ran.result, check)) &&
     upstreamOutputsHeld(m) &&
     (await upstreamInputsHeld(m, check)) &&
-    (await args.run.serverDiedUnder?.(args.node)) !== true
+    (await noServerDied(m))
   ) {
     const own = await m.guard.own()
     if (own !== undefined) return { kind: 'save', own }
@@ -221,6 +219,20 @@ const isErrno = (err: unknown): boolean =>
  * bound cut it, so it may still write outputs: a save now would file a tree
  * the run does not leave, and a hit elsewhere would replay it.
  */
+/**
+ * No server it depends on died while it ran. One did: the footer counted it
+ * `not saved`, `vx why` blamed a prune, and nothing named the server.
+ */
+async function noServerDied(m: MissRun): Promise<boolean> {
+  const dead = await m.args.run.serverDiedUnder?.(m.args.node)
+  if (dead === undefined) return true
+  warnOf(m.args.log)(
+    `[vx] ${m.args.node.id}: ${dead}, a server it depends on, exited while it ran — ` +
+      `the result stands, but is not saved`,
+  )
+  return false
+}
+
 function nothingLeftRunning(m: MissRun, ran: Attempts): boolean {
   if (!ran.leftRunning) return true
   warnOf(m.args.log)(
