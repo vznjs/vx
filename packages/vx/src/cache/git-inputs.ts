@@ -1276,6 +1276,8 @@ interface GitLsResult {
    * before trusting.
    */
   oids: Map<string, string>
+  /** The stage-0 symlinks among `files`, trusted or not. */
+  links: string[]
   /** Paths flagged skip-worktree / assume-unchanged (only when `-v` was passed). */
   flagged: Set<string>
   /** Gitlinks (mode 160000): a submodule or an embedded repository, one entry for its whole tree. */
@@ -1616,6 +1618,7 @@ function parseLsFilesOutput(
   const oids = new Map<string, string>()
   const flagged = new Set<string>()
   const gitlinks = new Set<string>()
+  const links: string[] = []
   const undecodable: string[] = []
   // One listing is read in place: a record per path split out of it, then
   // a regex match per record, was ~40 MB of garbage and 70 ms at 130,000
@@ -1670,6 +1673,7 @@ function parseLsFilesOutput(
     if ((mode === '100644' || mode === '100755' || mode === '120000') && stage === 48) {
       const oid = record.slice(head.mode + 7, head.path - 3)
       oids.set(filePath, fileIdentity(mode, oid))
+      if (mode === '120000') links.push(filePath)
       if (debug !== undefined && mode !== '120000') {
         debug.indexed.set(filePath, {
           oid,
@@ -1687,7 +1691,7 @@ function parseLsFilesOutput(
     const flag = head.flag
     if (flag === 83 || (flag >= 97 && flag <= 122)) flagged.add(filePath)
   }
-  return { files, oids, flagged, gitlinks, undecodable }
+  return { files, oids, links, flagged, gitlinks, undecodable }
 }
 
 const isOctal = (c: number): boolean => c >= 48 && c <= 55
@@ -2405,6 +2409,12 @@ export interface GitEnumeration {
   /** Workspace-relative path → index OID, for files whose worktree state matched the index. */
   trusted: Map<string, string>
   /**
+   * The tracked symlinks, workspace-relative, whether or not their OID is
+   * trusted: a fresh checkout's files share the index's second, and
+   * `core.checkStat=minimal` trusts none.
+   */
+  links: readonly string[]
+  /**
    * Workspace-relative path → index OID of each tracked file `git status`
    * named changed (no link): what git holds, not the bytes on disk. Keys a
    * committed output no input glob names (`GitFilesCache.stagedOid`).
@@ -2900,7 +2910,7 @@ export async function startGitEnumeration(
   if (parsedLs === undefined)
     throw gitFailure(workspaceRoot, 'ls-files', ls.exitCode, ls.stderr.trim())
   if (status !== null && status.exitCode === 0) refuseUnopenedDirs(workspaceRoot, status.stderr)
-  const { files: tracked, oids, flagged, gitlinks, undecodable } = parsedLs
+  const { files: tracked, oids, links, flagged, gitlinks, undecodable } = parsedLs
   // Normalize `status`'s repo-root-relative paths to workspace-relative (strip
   // the `--show-prefix`) so the dirty set is keyed identically to the trusted
   // OID map. Without this, when the workspace root is a git subdir, a modified
@@ -2995,6 +3005,7 @@ export async function startGitEnumeration(
     tracked: gitlinks.size === 0 ? tracked : tracked.concat([...gitlinks]),
     scopes: pathspecs,
     trusted,
+    links,
     staged,
     ...(staged.size > 0 && indexFile !== undefined && stampBefore !== undefined
       ? { stagedIndex: { file: indexFile, stamp: stampBefore } }

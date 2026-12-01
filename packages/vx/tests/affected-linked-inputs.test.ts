@@ -9,7 +9,10 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { affectedChanges } from '../src/workspace/affected.js'
 import type { ProjectMeta } from '../src/workspace/workspace.js'
-import { gitIn, makeWorkspace } from './helpers/workspace.js'
+import { lock } from './helpers/orchestrator.js'
+import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+
+const CORE_BIN = path.resolve(import.meta.dir, '..', 'src', 'bin.ts')
 
 let root: string
 let outside: string
@@ -97,4 +100,38 @@ describe('--affected and a symlinked input', () => {
     await writeFile(path.join(root, 'shared', 'd', 'y.txt'), 'Y2\n')
     expect([...(await changes()).projects]).toEqual([])
   })
+})
+
+// A run's --affected took its links from the enumeration's TRUSTED OIDs, and
+// a link git's stat cannot vouch for has none: a fresh checkout's files share
+// the index's second, and `core.checkStat=minimal` drops them all. The link
+// was then no link, so an edit behind it selected nothing while its key moved.
+it('a run selects an edit behind a link whose index OID is not trusted', async () => {
+  await addProject(root, 'c', {
+    config:
+      "export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }\n",
+    files: { 'src/own.txt': 'c' },
+  })
+  await symlink('../../../shared/x.txt', path.join(root, 'packages/c/src/x.txt'))
+  gitIn(root)('config', 'core.checkStat', 'minimal')
+  await lock(root)
+  commit()
+  await writeFile(path.join(root, 'shared', 'x.txt'), 'V2\n')
+  const p = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      CORE_BIN,
+      'run',
+      'build',
+      '--affected=HEAD',
+      '--dry',
+      '--format',
+      'json',
+    ],
+    cwd: root,
+    env: { ...process.env, NO_COLOR: '1' },
+  })
+  expect(p.stderr.toString()).toBe('')
+  const plan = JSON.parse(p.stdout.toString()) as { tasks: { id: string }[] }
+  expect(plan.tasks.map((t) => t.id)).toEqual(['c#build'])
 })
