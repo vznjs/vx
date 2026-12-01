@@ -2023,7 +2023,9 @@ expanded whole in memory (2 GiB from a 32 KB body) before its length was
 checked. The frame's blocks are walked by their own sizes to tell.
 The ceiling bounds bytes that are decoded. The default store keeps this
 machine's entries as plain files, never decoded, so it saves and
-restores an entry past the ceiling. Only its upload meets the ceiling,
+restores an entry past the ceiling. An entry it would embed
+(`cache.store.embeddings`) is decoded on restore, so one past the
+ceiling is kept as files instead. Only its upload meets the ceiling,
 the bound every remote hit enforces: the remote warns `not sent to a
 remote: its outputs pack to …, past the 1.0 GB cache.artifactCeiling a
 remote hit enforces; this machine keeps it`

@@ -557,8 +557,10 @@ async function packForSave(
   // No ceiling: a tree is this machine's own files, never decoded. The
   // ceiling bounds what a remote makes a hit write, so an upload meets it
   // (`pinArtifact`); a 2.1 GB Next.js standalone build was never cached.
+  // An inline entry is decoded on restore, so it embeds only within the
+  // ceiling: past it, every hit called the entry corrupt and ran the task.
   const plan = await planOutputs(args)
-  if (ix.store.embeddings > 0 && plan.size <= ix.store.embeddings) {
+  if (ix.store.embeddings > 0 && plan.size <= Math.min(ix.store.embeddings, ix.artifactCeiling)) {
     const tar = await packArtifactBytes(plan)
     return { compressed: await zstdCompress(tar), tar }
   }
