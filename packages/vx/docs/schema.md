@@ -1471,7 +1471,8 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - A task that rewrites files in place declares no outputs.
 - `inputs.files: ['src/**']` beside `outputs.workspaceFiles: ['app/src/**']` is the same refusal: the two are compared from the root.
 - `dist -> src`, an output folder linked into a folder `src/**` or `**/*.ts` reaches, is refused when a run finds it, committed or not.
-- `src/www -> ../dist`, an input link to the task's own outputs, or to those of a task in its project its key folds, keys its target string alone, built or not: no write there moves the key or starts a `vx watch` cycle. Under outputs that fill it only in part (`dist/*.js`), its other files key, and it keys as unbuilt while it holds none.
+- `src/www -> ../dist`, an input link to outputs in its project (the task's own, or those of a task its key folds), keys its target string alone, built or not.
+- No write there moves the key or starts a `vx watch` cycle. Under outputs that fill it only in part (`dist/*.js`), its other files key; holding none, it keys as unbuilt.
 
 **Nested projects**
 
