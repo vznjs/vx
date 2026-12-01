@@ -59,7 +59,7 @@ describe('a cache.dir under an env var', () => {
       ['$HOME/.cache/vx', '$HOME'],
       ['${XDG_CACHE_HOME}/vx', '${XDG_CACHE_HOME}'],
       ['$HOME', '$HOME'],
-    ])
+    ] as const)
       expect(refusal(() => resolveCacheDir('/ws', { cache: { dir } }))).toBe(
         `cache.dir ${JSON.stringify(dir)} starts at "${v}", which vx does not expand — write '~/…' for the home directory, or a path relative to the workspace root`,
       )
