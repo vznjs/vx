@@ -882,10 +882,15 @@ function refuseConfigOutputs(
           !back.some((t) => taskGlob(t).match(c.rel)),
       )
       if (hit === undefined) continue
+      // The root project's name is `//`, which says nothing to a reader.
+      const [whose, who] =
+        hit.name === '//'
+          ? ["the workspace root's config", 'the root']
+          : [`the config of the project ${hit.name}`, 'the project']
       throw new UserError(
-        `${n.id}: outputs.workspaceFiles ${JSON.stringify(g)} covers ${hit.rel}, the config of ` +
-          `the project ${hit.name} — vx deletes a task's outputs before it runs and restores ` +
-          `them on a hit, so the project would lose its config. Name the directory the task ` +
+        `${n.id}: outputs.workspaceFiles ${JSON.stringify(g)} covers ${hit.rel}, ${whose} — ` +
+          `vx deletes a task's outputs before it runs and restores ` +
+          `them on a hit, so ${who} would lose its config. Name the directory the task ` +
           `writes, or take the file back with "!${hit.rel}".`,
       )
     }
