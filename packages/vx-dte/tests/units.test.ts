@@ -2647,9 +2647,9 @@ it('works out ideal, perfect and advice from the workers that joined unasked', a
   }
 })
 
-// No task ran on a worker: nothing to replay, and the footer says so
+// No task ran to its end on a worker: nothing to replay, and the footer says so
 // rather than leave the rows out.
-it('says ideal is not worked out when no task ran on a worker', async () => {
+it('says ideal is not worked out when no task on a worker ran to its end', async () => {
   const h = await harness(new Map([node('t1')]))
   try {
     await h.worker(1)
@@ -2663,7 +2663,35 @@ it('says ideal is not worked out when no task ran on a worker', async () => {
       )
       .map(([, line]) => ui.inline(line, { enabled: false }))
     expect(rows.filter((r) => r.startsWith('ideal'))).toEqual([
-      'ideal     not worked out: no task ran on a worker',
+      'ideal     not worked out: no task on a worker ran to its end',
+    ])
+  } finally {
+    await h.stop()
+  }
+})
+
+// A task stopped on its worker ran there: "no task ran on a worker" was
+// false. A stopped task is no replay's length, so the footer says that.
+it('names a task stopped on its worker as not run to its end', async () => {
+  const h = await harness(new Map([node('t1')]))
+  try {
+    const w = await h.worker(1)
+    await Bun.sleep(50)
+    const stop = new AbortController()
+    const t1 = h.o.execute({ ...h.req('t1'), signal: stop.signal })
+    expect(await w.batches()).toEqual([['t1']])
+    stop.abort()
+    await w.finish('t1', 'k-t1', { exitCode: 143, durationMs: 5 })
+    await t1
+    await h.stop()
+    const rows = h.o
+      .footer(
+        () => h.o.idealMs(() => [], []),
+        () => h.o.perfectMs(() => []),
+      )
+      .map(([, line]) => ui.inline(line, { enabled: false }))
+    expect(rows.filter((r) => r.startsWith('ideal'))).toEqual([
+      'ideal     not worked out: no task on a worker ran to its end',
     ])
   } finally {
     await h.stop()

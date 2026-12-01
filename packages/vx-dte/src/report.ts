@@ -792,7 +792,9 @@ export class RunReport<W extends RecordedWorker> {
                   : [
                       [
                         '',
-                        ui.dim(`${'ideal'.padEnd(width)}  not worked out: no task ran on a worker`),
+                        ui.dim(
+                          `${'ideal'.padEnd(width)}  not worked out: no task on a worker ran to its end`,
+                        ),
                       ] as [string, ui.Inline],
                     ]
                 : [
