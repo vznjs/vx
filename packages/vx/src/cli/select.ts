@@ -438,8 +438,10 @@ export async function resolveFilters(
   try {
     parsed = raw.map((r) => parseFilter(r, root))
   } catch (err) {
-    await loadWorkspaceProjects(cwd, load)
-    return refusalOf(err)
+    const projects = await loadWorkspaceProjects(cwd, load)
+    const refusal = refusalOf(err)
+    const hint = climbHint(root, cwd, raw, projects)
+    return hint === undefined ? refusal : { ...refusal, error: refusal.error + hint }
   }
   // By place, not text: a typed `--filter '...[main]'` beside `--affected=main`
   // was taken for it, and its whole projects never ran.
@@ -889,6 +891,30 @@ function rootRelativeHint(
     })
     if (hit.size === 0) continue
     return `. A path filter is relative to the workspace root: did you mean ${meant}?`
+  }
+  return undefined
+}
+
+/**
+ * `--filter ../b` typed in `a/` (pnpm's cwd-relative sibling) climbs out of
+ * the root, as vx reads a path; a project that path names from the cwd gets
+ * its root-relative spelling.
+ */
+function climbHint(
+  root: string,
+  cwd: string,
+  raw: readonly string[],
+  projects: readonly ProjectMeta[],
+): string | undefined {
+  for (const r of raw) {
+    const m = /^(!?)(\{)?((?:\.\/)?\.\.(?:\/[^{}]*?)?)\/?\}?(\^?\.\.\.)?$/.exec(r)
+    if (m === null) continue
+    const at = path.resolve(cwd, m[3]!)
+    const rel = relPosix(root, at)
+    if (rel === '' || rel === '..' || rel.startsWith('../')) continue
+    if (!projects.some((p) => path.resolve(p.dir) === at)) continue
+    const dir = m[2] !== undefined ? `{${rel}}` : `./${rel}`
+    return `; did you mean ${m[1]}${dir}${m[4] ?? ''}?`
   }
   return undefined
 }

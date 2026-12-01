@@ -195,6 +195,27 @@ describe('resolveFilters', () => {
     })
   })
 
+  it('a path filter that climbs from a project to its sibling hints the root-relative path', async () => {
+    // From packages/app, pnpm's `../lib` was refused as outside the root, with no way on.
+    const from = path.join(root, 'packages', 'app')
+    const outside = (f: string) =>
+      `filter "${f}" names a directory outside the workspace root: a path filter is relative to the root`
+    for (const [f, meant] of [
+      ['../lib', './packages/lib'],
+      ['./../lib/', './packages/lib'],
+      ['{../lib}^...', '{packages/lib}^...'],
+      ['!../lib', '!./packages/lib'],
+    ] as const) {
+      const { value } = await quiet(() => resolveFilters(from, [f]))
+      expect(value).toEqual({ error: `${outside(f)}; did you mean ${meant}?` })
+    }
+    // CONTROL: a climb to no project, and one out of the root, get no hint.
+    for (const f of ['../nosuch', '../../..']) {
+      const { value } = await quiet(() => resolveFilters(from, [f]))
+      expect(value).toEqual({ error: outside(f) })
+    }
+  })
+
   it('a selector whose projects did not change, beside a change elsewhere, says so', async () => {
     // `app[HEAD]` with only lib changed said "nothing affected since HEAD".
     const loose = path.join(root, 'packages', 'lib', 'loose.txt')
