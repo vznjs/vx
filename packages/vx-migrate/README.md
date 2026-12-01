@@ -671,6 +671,9 @@ With this file, `vx run build --all` maps every project's `build` target the way
 **Persistent targets.** A target that says `continuous` is a persistent task, and never cached.
 
 - It is ready on spawn, as Nx has it: Nx starts the dependents once it has started. A run-commands `readyWhen` gates them (below).
+- Nx 24's target `readyWhen` gates them too, every dependent as if its edge said `waitFor: "ready"`.
+- `logMatches` becomes `exec.persistent.readyWhen`, and a list of strings waits for each of them.
+- vx has no `url`, `port`, `command` or `signal` check, so a target with one is ready on spawn, with a todo.
 - In a graph from an Nx older than that field, a target that runs a server executor is persistent too.
 - Server executors include `@nx/vite:dev-server` and `@nx/next:server`.
 - The target's name never decides: a cached `dev` caches like any other target.
@@ -759,6 +762,7 @@ Nx's own option handling is rendered as one POSIX `sh` line. `vx show` prints it
 - `{args}` takes them in place.
 - `{args.name}` is the value passed after `vx run … --` under that name, else from the target's options and `args`.
 - It is spliced in as text, as Nx splices it.
+- `{args.name ?? env.NAME ?? text}` (Nx 24.1) uses the first fallback that is set and not empty. A variable it reads is keyed into `inputs.env`, unless the target's own `env` sets it.
 - **An argument replaces its option:** an option the arguments after `vx run … --` name is not appended, as Nx drops it.
 - The forms are `--region=us`, `--region us`, `--no-region`, and `-r` for a one-letter option. There is no camel-case expansion.
 - The line decides once it has them. `tests/nx-run-commands-override-live.test.ts` holds it to `nx run`.

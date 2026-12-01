@@ -582,7 +582,7 @@
   {
     "key": "project.json targets.*.options",
     "status": "mapped",
-    "reason": "Rendered into `run-commands`, or passed as `nx-exec`'s `--options`; `{args.*}` forwarding gets a TODO."
+    "reason": "Rendered into `run-commands`, or passed as `nx-exec`'s `--options`. A run-commands line fills `{args}` and `{args.*}` as Nx does, `??` fallbacks included; `{args.*}` in another executor's options gets a TODO."
   },
   {
     "key": "project.json targets.*.outputs",
@@ -622,7 +622,7 @@
   {
     "key": "project.json targets.*.continuous",
     "status": "supported",
-    "reason": "An uncached `exec.persistent` task, ready on spawn: Nx starts its dependents once it has started, and so does vx. A run-commands `readyWhen` becomes `exec.persistent.readyWhen`."
+    "reason": "An uncached `exec.persistent` task, ready on spawn: Nx starts its dependents once it has started, and so does vx. A run-commands `readyWhen`, or the target's `readyWhen.logMatches` (Nx 24), becomes `exec.persistent.readyWhen`."
   },
   {
     "key": "project.json targets.*.parallelism",
