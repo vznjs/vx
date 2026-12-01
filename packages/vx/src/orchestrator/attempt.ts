@@ -263,14 +263,16 @@ export async function runAttempts(
         ? ''
         : failedOutputLog(stream.output, true, secrets.mask ?? undefined),
     )
-    // The shell's own exit 0 failed only on the refusal: `exit 1` named
-    // nothing that happened.
+    // The shell's own exit 0 failed only on the refusal or on outputs it
+    // never wrote: `exit 1` named nothing that happened.
     const why =
       result.timedOut === true
         ? 'a timeout'
         : result.exitCode === 0 && denials > 0
           ? `${denials} sandbox violation${denials === 1 ? '' : 's'}`
-          : `exit ${a.exitCode}`
+          : result.exitCode === 0 && m.outputsMissing !== undefined
+            ? 'exit 0 with outputs it never wrote'
+            : `exit ${a.exitCode}`
     log.taskStderr(
       node,
       `${stream.nl()}vx: retrying ${node.id} (attempt ${m.attempt + 1}/${maxAttempts}) after ${why}\n`,

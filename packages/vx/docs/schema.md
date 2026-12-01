@@ -537,6 +537,8 @@ as flaky still gets one more attempt.
 - `… after a timeout`: `timeout` killed the attempt.
 - `… after 1 sandbox violation`: the command exited 0 and a refused
   access failed it.
+- `… after exit 0 with outputs it never wrote`: the command exited 0
+  and a literal output was missing.
 - That attempt's violation lines print above the retry line, under
   `SANDBOX VIOLATIONS (<n>)`, and stay in its log.
 - The last attempt decides. The first pass wins and is what gets cached:
