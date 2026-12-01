@@ -497,6 +497,8 @@ Hints:
   hints the root-relative path.
 - In `packages/`, `--filter ./lib` hints
   `A path filter is relative to the workspace root: did you mean ./packages/lib?`.
+- In `packages/app`, pnpm's `--filter ../lib` climbs out of the root and is
+  refused, with `fix  ./packages/lib`.
 - Otherwise `Projects: a, b`: eight names, then a count.
 - For a `tag:` filter, the nearest tag (`Did you mean tag:scope:web?`),
   else the list of tags.
