@@ -136,6 +136,11 @@ interface Section {
   heading: string
   /** The heading's id on the site; absent for the page's opening. */
   id?: string
+  /**
+   * The first word of each heading above it and its own, dot-joined: a
+   * field's place in the schema (`exec.env` for `#### env` under `### exec`).
+   */
+  path: string
   text: string
 }
 
@@ -150,9 +155,13 @@ function sections(page: string, md: string): Section[] {
   // `######` heading of the page, as import-docs.ts's `headingIds` does:
   // cli.md repeats Usage per verb, and each linked the first.
   const seen = new Map<string, number>()
+  // The open headings above the line, by level: each one's first word.
+  const above: { level: number; word: string }[] = []
+  let at = ''
   const flush = () => {
     const text = lines.join('\n').trim()
-    if (text !== '') out.push({ page, heading, ...(id !== undefined ? { id } : {}), text })
+    if (text !== '')
+      out.push({ page, heading, ...(id !== undefined ? { id } : {}), path: at, text })
   }
   for (const line of md.split('\n')) {
     if (/^\s*(```|~~~)/.test(line)) fence = !fence
@@ -164,11 +173,17 @@ function sections(page: string, md: string): Section[] {
       seen.set(base, n + 1)
       slug = n === 0 ? base : `${base}-${n}`
     }
-    if (h !== null && h[1]!.length <= 4) {
+    // Every level cuts: schema.md gives each `inputs` field a `#####`, and
+    // `vx docs inputs.env` printed exec's `env` above the whole InputsConfig.
+    if (h !== null) {
       flush()
       heading = h[2]!.replace(/`/g, '').trim()
       id = slug ?? anchor(heading)
       lines = [line]
+      const level = h[1]!.length
+      while (above.length > 0 && above[above.length - 1]!.level >= level) above.pop()
+      above.push({ level, word: words(heading)[0] ?? '' })
+      at = above.map((a) => a.word).join('.')
     } else lines.push(line)
   }
   flush()
@@ -216,8 +231,10 @@ export function searchDocs(
       let all = true
       for (const t of terms) {
         const inBody = count(body, t)
-        if (inBody === 0) all = false
-        score += headScore(head, t) + Math.min(inBody, 5)
+        // A dotted field names its place too: `exec.env` is `#### env` under `### exec`.
+        const placed = t.includes('.') && (s.path === t || s.path.endsWith(`.${t}`))
+        if (inBody === 0 && !placed) all = false
+        score += (placed ? 10 : headScore(head, t)) + Math.min(inBody, 5)
       }
       if (all) scored.push({ s, score, order })
     }
