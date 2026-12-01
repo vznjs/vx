@@ -72,6 +72,33 @@ describe('vx watch reruns only what a change reaches (e2e)', () => {
     expect(await readFile(path.join(root, 'packages/app/out.txt'), 'utf8')).toBe('l2\na2\n')
   }, 40_000)
 
+  it('an uncached task whose declared outputs were deleted runs again', async () => {
+    // Kept as a pass, it left `gen/` gone, and its dependant failed reading it.
+    await addProject(root, 'lib', {
+      config: `export default { tasks: { gen: {
+        exec: { command: 'mkdir -p gen && cat src/*.txt > gen/out.txt && echo lib#gen >> ${log}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['gen/**'] },
+      } } }\n`,
+      files: { 'src/a.txt': 'l1\n', '.gitignore': 'gen/\n' },
+    })
+    await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+        dependsOn: ['lib#gen'],
+        exec: { command: 'cat ../lib/gen/out.txt src/*.txt > out.txt && echo app#build >> ${log}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+      } } }\n`,
+      files: { 'src/a.txt': 'a1\n', '.gitignore': 'out.txt\n' },
+    })
+    watch = startWatch(root, [], {}, 'app#build')
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await rm(path.join(root, 'packages/lib/gen'), { recursive: true })
+    await writeFile(path.join(root, 'packages/app/src/a.txt'), 'a2\n')
+    await until(async () => (await count('app#build')) === 2, 'the app rebuilt')
+    expect(await count('lib#gen')).toBe(2)
+    expect(await readFile(path.join(root, 'packages/app/out.txt'), 'utf8')).toBe('l1\na2\n')
+  }, 40_000)
+
   it('a failed task is not run again by an edit in an unrelated project', async () => {
     const lint = (id: string, cmd: string): string => `export default { tasks: { lint: {
         exec: { command: '${cmd} && echo ${id} >> ${log}; echo ${id} >> ${log}.all; ${cmd}' },

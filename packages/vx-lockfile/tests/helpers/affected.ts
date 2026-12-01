@@ -12,8 +12,12 @@ export function moved(before: Record<string, string>, after: Record<string, stri
     .sort()
 }
 
-/** Commit everything in the fixture, so `--affected=HEAD` diffs the working tree against it. */
+/**
+ * `vx lock`, then commit everything in the fixture, so `--affected=HEAD` diffs
+ * the working tree against it: a workspace that uses vx commits its lock.
+ */
 export function commitAll(root: string): void {
+  Bun.spawnSync({ cmd: [process.execPath, CORE_BIN, 'lock'], cwd: root })
   const git = (...args: string[]) =>
     Bun.spawnSync({
       cmd: [

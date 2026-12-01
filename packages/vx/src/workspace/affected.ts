@@ -810,19 +810,21 @@ async function pathOwners(
   const lockChanged = diffed.paths.includes(LOCKFILE_NAME) || untracked.includes(LOCKFILE_NAME)
   // The lock is what a run reads: an edit it did not move re-keys nothing.
   if (lockChanged) {
-    // A side with no lock (or one that will not parse) ran nothing from it:
-    // there is no entry to compare (a first lock moves no key a run used).
+    // A base with no lock (or one that will not parse) ran no task from it:
+    // every task in the lock now is new to it (the commit that adopts vx).
+    // With no lock now, the run is refused before selection.
     const before = lockEntries(await gitBytesAt(args.workspaceRoot, base, LOCKFILE_NAME))
     const after = lockEntries(await bytesOrNull(path.join(args.workspaceRoot, LOCKFILE_NAME)))
     const same = (dir: string): boolean =>
-      before === null ||
       after === null ||
-      (Object.hasOwn(before, dir) === Object.hasOwn(after, dir) &&
+      (before === null && !Object.hasOwn(after, dir)) ||
+      (before !== null &&
+        Object.hasOwn(before, dir) === Object.hasOwn(after, dir) &&
         JSON.stringify(keysSorted(before[dir])) === JSON.stringify(keysSorted(after[dir])))
     for (const p of projects) {
       const key = lockKey(rootDir, p.dir)
       if (same(key)) continue
-      const moved = perTask ? movedTasks(before![key], after![key]) : undefined
+      const moved = perTask && before !== null ? movedTasks(before[key], after![key]) : undefined
       owned.add(p.name)
       if (moved !== undefined) {
         configTasks.set(p.name, moved)

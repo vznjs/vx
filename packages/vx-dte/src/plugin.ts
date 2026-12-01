@@ -796,11 +796,21 @@ export function dte(options: DteOptions = {}) {
           }),
         }
       }
+      // Its loop is watched from the join on, before `o` is: starting, the run has tasks to come.
+      let inFlight = (): boolean => true
       const o = new Orchestrator({
         me: seal.sealOrchestrator(
           // Off this loop: the run's own sync work held its acks, and every
           // worker then running ended (CI, 2026-10-29).
-          await joinOffLoop(relay, run, null, () => token(relay), headers),
+          await joinOffLoop(
+            relay,
+            run,
+            null,
+            () => token(relay),
+            headers,
+            // Main's runs warned of a 1 s hold each, their history written after every task ended.
+            () => inFlight(),
+          ),
           run,
           proof,
           ctx.warn,
@@ -837,6 +847,7 @@ export function dte(options: DteOptions = {}) {
         warn: ctx.warn,
         status: ctx.status,
       })
+      inFlight = () => o.inFlight()
       orchestrator = o
       let index = 0
       // Numbered within its size: one count across sizes left M asking
@@ -1347,5 +1358,9 @@ function shown(url: string): string {
   // A url no parser reads (a password with `/`, `?` or `#` unescaped) ends
   // its userinfo at the last `@`: cut at the first, the rest was printed.
   if (URL.parse(url) === null) return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/is, '$1***@')
-  return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, '$1***@')
+  // `u:123/ss@host` parses, its password read as a port and a path, and
+  // was printed whole; a path `@` with no port before it is kept.
+  return url
+    .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, '$1***@')
+    .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*:\d+\/[^?#]*@/i, '$1***@')
 }

@@ -11,6 +11,7 @@ import {
   formatTaskExecutedLine,
   formatTaskHitLine,
   formatTaskSkippedLine,
+  planList,
 } from '../src/report/framed-output.js'
 import { idParts } from '../src/ui/components.js'
 import type { TaskOutcome } from '../src/graph/outcome.js'
@@ -793,6 +794,37 @@ describe('persistent task framing', () => {
     expect(formatFrameClose(n, outcome('@vzn/vx#lint', 'success'))).toBe(
       '└─ @vzn/vx#lint ── (0ms) success',
     )
+  })
+
+  it("a command's control characters print escaped, its tabs and line breaks kept", () => {
+    // A raw `\x1b[2J` in the config's command cleared the screen.
+    const n = node('a#t', 'echo "\u001b[2J\u0007"\n\tdone')
+    expect(formatFrameOpen(n)).toBe('┌─ a#t > $ echo "\\x1b[2J\\x07"\n           \tdone')
+  })
+
+  it("a --dry row's description is escaped, as vx show prints it", () => {
+    // Its line break split the row, and its escape reached the terminal.
+    const lines = planList([
+      {
+        node: node('a#t', 'true'),
+        status: 'run',
+        tone: 'info',
+        cache: 'miss',
+        cacheTone: 'muted',
+        worker: 'local',
+        note: 'two\nlines \u001b[31mred',
+      } as unknown as Parameters<typeof planList>[0][number],
+    ]).lines({ enabled: false })
+    expect(lines.length).toBe(1)
+    expect(lines[0]!.endsWith('a#t  two\\x0alines \\x1b[31mred')).toBe(true)
+  })
+
+  it("a multi-line command's later lines hang under its first", () => {
+    // Flush left, `echo b` read as a line the task printed.
+    const n = node('a#t', 'echo a\necho b\n')
+    expect(formatFrameOpen(n)).toBe('┌─ a#t > $ echo a\n           echo b\n')
+    const failed = formatTaskBlock(n, outcome('a#t', 'failed'), { dir: 'a' }).split('\n')
+    expect(failed.slice(2, 4)).toEqual(['a $ echo a', '    echo b'])
   })
 
   it('a persistent task that FAILED closes as failed, not running', () => {

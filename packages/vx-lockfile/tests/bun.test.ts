@@ -685,22 +685,7 @@ describe('vx run with bun() declared', () => {
   })
 
   it('`--affected` selects the projects the bump reaches', async () => {
-    const git = (...args: string[]) =>
-      Bun.spawnSync({
-        cmd: [
-          'git',
-          '-c',
-          'commit.gpgsign=false',
-          '-c',
-          'user.email=t@vx',
-          '-c',
-          'user.name=t',
-          ...args,
-        ],
-        cwd: root,
-      })
-    git('add', '.')
-    git('commit', '-q', '-m', 'init')
+    commitAll(root)
     await writeFile(path.join(root, 'bun.lock'), lock({ baz: '3.0.1' }))
     const r = Bun.spawnSync({
       cmd: [process.execPath, CORE_BIN, 'run', 'build', '--affected=HEAD'],

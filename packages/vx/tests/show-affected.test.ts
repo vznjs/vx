@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { writeEdges } from './helpers/plugin.js'
 import { git } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
@@ -51,6 +52,7 @@ async function fixture(yTest: string): Promise<string> {
   await write('pkgs/y/package.json', JSON.stringify({ name: 'y' }))
   await write('pkgs/y/vx.config.mjs', `export default { tasks: { test: ${yTest} } }\n`)
   git(root, 'init', '-q')
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', 'init')
   await write('pkgs/x/f.txt', 'q\n')
@@ -154,6 +156,7 @@ describe('vx show <task> --affected', () => {
       `export default { tasks: { lint: { exec: { command: 'echo l' }, inputs: { files: ['*.txt'] } } } }\n`,
     )
     git(root, 'init', '-q')
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-qm', 'init')
     await write('pkgs/z/f.txt', 'q\n')

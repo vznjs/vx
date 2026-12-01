@@ -247,6 +247,18 @@ describe('discover', () => {
     ])
   })
 
+  // pnpm 12.25 under gitBranchLockfile wrote pnpm-lock.<branch>.yaml alone,
+  // and the warning sent the user to the install that had just run.
+  it('no lockfile under gitBranchLockfile: names the setting, not the install', async () => {
+    await writeFile(path.join(root, 'pnpm-workspace.yaml'), 'gitBranchLockfile: true\n')
+    await writeFile(path.join(root, 'pnpm-lock.main.yaml'), "lockfileVersion: '9.0'\n")
+    const warnings: string[] = []
+    expect(await discover(pnpm(), undefined, warnings)).toEqual([])
+    expect(warnings).toEqual([
+      "[vx] pnpm(): gitBranchLockfile is set, so pnpm writes pnpm-lock.<branch>.yaml, which pnpm() does not read — remove the setting and run `pnpm install`; until then it orders and keys no package's dependencies",
+    ])
+  })
+
   // A pnpm-workspace.yaml may hold settings alone (a catalog here). pnpm
   // 10.28 then installs the root only (probed: the lockfile lists `.`, and
   // `pnpm ls -r` the root), so a package.json below is no workspace the

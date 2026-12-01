@@ -289,6 +289,8 @@ Off a terminal (a pipe, CI) there is no list: name the task.
 
 - **In a TTY**: a picker lists every `pkg#task` in the workspace, each
   with its `description`, and runs the number you type.
+- A description's line break or escape prints as `\xNN`, there and
+  beside a `--dry` row, so it stays on its row.
 - `--filter` or `--affected`: the picker lists only the selected projects.
 - `--affected` that selects nothing exits `0`.
 - `vx run > out.txt` still asks: the menu goes to stderr.
@@ -738,6 +740,9 @@ What `vx lock` writes:
   `<name>.tmp-<pid>-<x>` temp a killed write left beside one.
 - So is the `.vx/.gitignore` `vx init` writes.
 - `.vx/projects.lock` counts entry by entry when the base has one.
+- A base with no `.vx/projects.lock`, or one that does not parse, ran no
+  task, so every task the lock names is selected: the commit that adopts vx
+  runs everything.
 - A project whose name, edges, project-level fields or set of tasks
   changed is selected whole, with the lock as the reason shown.
 - `vx lock` rewriting the same entries selects nothing.
@@ -950,7 +955,8 @@ Who gets them:
   naming the tasks and the first as the example.
 - A task named twice (`vx run test test -- -t adds`) is one task.
 - A `--all` or `--filter` run that asks for the task in more than one
-  project is refused once planned, naming them.
+  project is refused once planned, naming them (`VX_E_USAGE`); `vx watch`
+  exits 1 on it.
 - That is because nothing says which command the args were meant for.
 - Any other core verb refuses a `--` (`vx show forwards nothing after --`, `VX_E_USAGE`).
 - A group (a task with no command) takes none, so a request that names
@@ -2689,6 +2695,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - That holds when its key is the one it ran under and no path that started the cycle lies in its project.
 - So editing the app runs no uncached generator it builds on, and an edit elsewhere runs no failing lint again.
 - A path outside every project, a timeout, a proven flake or a result its key does not vouch for keeps nothing.
+- A pass whose declared outputs were deleted since keeps nothing: it runs and writes them again.
 - A task with no `inputs`, or one whose key reads such a task's, runs every cycle: that key is new each run.
 - Events that arrive during a cycle queue and run after it.
 - A cycle starts ~150 ms after the last event, and at most 1 s after the first, so a writer that never pauses holds no edit back.
@@ -2870,6 +2877,7 @@ Each edit rebuilds only the libraries it reaches on the way to the app. The serv
 
 - `0` — clean Ctrl+C / SIGTERM exit; also once its reader is gone; also, with no watch, when `--affected` selects nothing (`› vx watch  nothing affected since <ref>`, as `vx run` does).
 - `1` — parser error, missing scope, or a task name no project in scope declares (the initial run refuses it as `vx run` does, with the same `fix` hint).
+- `1` too when no edit could fix the start: args after `--` for several tasks (`vx watch build --all -- --x`), or a `VX_*` value it does not take.
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
@@ -4259,6 +4267,12 @@ The path names the install:
 | yarn global            | `…/yarn/global/…`                                      | `yarn global add @vzn/vx@<v>`                  |
 | a project's dependency | the package.json that lists `@vzn/vx`                  | its manager's add, same field                  |
 
+A pnpm 11+ global, or a project under `enableGlobalVirtualStore`, runs from
+`<store>/v11/links`, which names neither.
+
+vx asks which one's `@vzn/vx` links to it: the project from the working
+directory up, else the global.
+
 vx prints what it runs, runs it there, and exits with an error if it
 fails. Plugins move with core:
 
@@ -4290,7 +4304,7 @@ pnpm add @vzn/vx@0.0.2 @vzn/vx-otel@0.0.2 --save-dev
 - A plugin in another field than core is refused, so no install moves a
   dependency's field.
 - One listed as `catalog:` or `catalog:<name>` moves in its catalog:
-  `pnpm-workspace.yaml`, `.yarnrc.yml`, or Bun's root `package.json`.
+  `pnpm-workspace.yaml` or a file its `include` names, `.yarnrc.yml`, or Bun's root `package.json`.
 - Then the manager installs, so every member on that catalog moves too.
   An `add` would pin the root alone and leave the members behind.
 - Another project that pins one of them itself gets the new version in
@@ -6284,13 +6298,15 @@ log in its cache entry, so a passing task's log reads too.
 - Or when a key is pruned and saved again, or saved by two checkouts of
   one store at once: it holds the later run's output.
 - No log kept: an uncached task that passed, a skip, or a failed task
-  past the newest 50 failed runs.
+  past the newest 50 failed runs. Only then does stderr name the 50.
 - Then stdout is empty and stderr says so, exit 0.
 - `c#after did not run: c#gate blocked it (vx last --log c#gate)`: a
   skip names what blocked it.
 - A kept log that is empty says the task printed nothing.
 - A task that failed before its command ran (its key not derived, a
   restore that threw) keeps the line vx said.
+- A server that never got ready, or died after it, keeps what it wrote,
+  as a failed task does, with vx's own line on why.
 - `── attempt 1 of 2 · exit 1 ──`: a task that retried shows every
   attempt under a heading.
 - The last heading reads `passed` when a retry passed, or `passed, output
@@ -7092,6 +7108,9 @@ copy/paste yields the verbatim output.
 - A hit replays its stored output and shows no command line. Except: a
   task you asked for in the focused flow shows it, run or not.
 - The folder is from the workspace root; none for a project at the root.
+- A multi-line command's later lines hang under its first, so none
+  reads as a line the task printed.
+- A control character in the command prints as `\xNN`, a tab aside.
 - `src/index.ts` in a task's output is `packages/web/src/index.ts`: a
   task names paths from its own folder, as a shell prompt would show.
 - `OUTPUT` shows only when the task wrote something.

@@ -151,10 +151,10 @@ const QUERY_BYTES_PER_HASH = 2048
 /** Shorter values are not hidden, as core masks none under 6 characters: each would blank common words. */
 const MIN_TOKEN_CHARS = 6
 
-/** `text` with each of `tokens` written `***`. */
+/** `text` with each of `tokens` written `***`, the longest first, so none is left in part. */
 function hideTokens(text: string, tokens: Iterable<string>): string {
   let out = text
-  for (const token of tokens)
+  for (const token of [...tokens].sort((a, b) => b.length - a.length))
     if (token.length >= MIN_TOKEN_CHARS) out = out.replaceAll(token, '***')
   return out
 }
@@ -295,6 +295,13 @@ export class HistoryServer {
     bounds: Partial<ServerBounds> = {},
   ) {
     this.bounds = { timeoutMs: DEADLINE_MS, retries: RETRIES, ...bounds }
+    // A proxy's header is its secret (an Access service token), and one that
+    // quoted the request in its refusal printed it as it would the bearer.
+    for (const v of Object.values(headers)) {
+      this.sent.add(v)
+      const credential = /^\S+\s+(\S+)$/.exec(v)?.[1]
+      if (credential !== undefined) this.sent.add(credential)
+    }
   }
 
   private readonly bounds: ServerBounds

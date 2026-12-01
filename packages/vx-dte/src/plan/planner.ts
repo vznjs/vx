@@ -191,6 +191,11 @@ export class Planner {
     return this.ix.has(task)
   }
 
+  /** Every task ended, or will not run here. */
+  over(): boolean {
+    return this.engine.isDone()
+  }
+
   /** `task` ended, or will not run here (a hit, or the run no longer needs it); a likely hit not yet known is not. */
   ended(task: string): boolean {
     const i = this.ix.get(task)

@@ -221,7 +221,12 @@ export function cwdMounted(
  * may resolve out through a link (`node_modules` into the store) and is
  * not judged here; a grant spelled outside the project is the user's own.
  */
-function assertWriteStaysHome(grant: string, real: string, projectDir: string): void {
+function assertWriteStaysHome(
+  grant: string,
+  real: string,
+  projectDir: string,
+  walls: readonly string[],
+): void {
   if (grant.startsWith('~') || path.isAbsolute(grant)) return
   const lexical = path.resolve(projectDir, grant)
   if (!atOrUnder(lexical, projectDir)) return
@@ -229,10 +234,16 @@ function assertWriteStaysHome(grant: string, real: string, projectDir: string): 
   // `toRealPath` stops at a DANGLING link and keeps its own path, which is
   // inside; the link's target is where a write through it would land.
   const target = throughLinks(real)
-  if (atOrUnder(real, home) && atOrUnder(target, home)) return
+  // A nested project is no part of this one: `dist -> inner/build` bound
+  // the nested project's directory writable, as a link out of it did. A
+  // grant spelled into it (`inner/build/`) is the user's own, as `../b/` is.
+  const nested = (p: string): boolean => walls.some((w) => atOrUnder(p, w))
+  const spelled = path.join(home, path.relative(projectDir, lexical))
+  const intoNested = !nested(spelled) && (nested(real) || nested(target))
+  if (atOrUnder(real, home) && atOrUnder(target, home) && !intoNested) return
   throw new UserError(
-    `exec.sandbox.allow.write: "${grant}" resolves through a symlink to ${atOrUnder(real, home) ? target : real}, outside the ` +
-      `project — a write grant binds the path it names in the project, and vx does not follow a ` +
+    `exec.sandbox.allow.write: "${grant}" resolves through a symlink to ${atOrUnder(real, home) ? target : real}, ` +
+      `${intoNested ? "behind a wall (a nested project, .git or vx's own)" : 'outside the project'} — a write grant binds the path it names in the project, and vx does not follow a ` +
       `link out of it. Remove the link, or grant the target by its own path.`,
   )
 }
@@ -317,7 +328,7 @@ export function resolveSandboxConfig(
     allowWrite: expandGrants(
       (a.write ?? []).flatMap(grantAlternatives).map((p) => {
         const real = resolve(p)
-        assertWriteStaysHome(p, real, projectDir)
+        assertWriteStaysHome(p, real, projectDir, walls)
         const link = linkSpelling(p, real, projectDir, root)
         if (link !== undefined) linked.push(link)
         // A directory a write glob matches is writable whole, as Linux's

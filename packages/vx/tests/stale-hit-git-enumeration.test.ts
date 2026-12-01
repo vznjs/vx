@@ -6,6 +6,7 @@ import { mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promi
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { affectedProjects } from '../src/workspace/index.js'
 import { CHECK_ATTR, parseCheckAttrOutput } from '../src/util/index.js'
@@ -590,6 +591,7 @@ describe.skipIf(process.platform === 'darwin')('a name that is not UTF-8', () =>
       await Bun.write(path.join(root, 'docs', 'ok'), '1')
       await writeFile(badIn(path.join(root, 'docs')), 'doc1')
       git(root, 'init', '-q')
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-q', '-m', 'init')
       const first = vxExit(root, 'run', 'build', '--all')

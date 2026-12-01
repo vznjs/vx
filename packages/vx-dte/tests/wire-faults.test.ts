@@ -502,6 +502,7 @@ it('a worker lost for its silence that speaks again is not answered, and ends', 
 for (const [how, open, heldMs, want] of [
   ['on the loop', 'loop', 2_000, 'ended relay: the orchestrator went silent'],
   ['off the loop', 'thread', 2_000, 'alive'],
+  ['off the loop, no task out', 'idle', 2_000, 'alive'],
   ['off the loop, past its bound', 'thread', 3_500, 'ended relay: the run is closed'],
 ] as const)
   it(`an orchestrator whose loop is held ${heldMs} ms, its socket ${how}: the worker says ${want}`, async () => {
@@ -528,9 +529,9 @@ for (const [how, open, heldMs, want] of [
     }
     const url = await line()
     const o =
-      open === 'thread'
-        ? await joinOffLoop(url, R2, null, undefined)
-        : await join(url, R2, 'orchestrator', null, undefined)
+      open === 'loop'
+        ? await join(url, R2, 'orchestrator', null, undefined)
+        : await joinOffLoop(url, R2, null, undefined, {}, () => open === 'thread')
     void child.stdin.write('go\n')
     void child.stdin.flush()
     expect(await line()).toBe('joined')
@@ -544,7 +545,7 @@ for (const [how, open, heldMs, want] of [
     while (performance.now() < until) {}
     await Bun.sleep(500)
     process.stderr.write = write
-    // What held it is not known here: its length and time are said, for the run's log.
+    // What held it is not known here: its length and time are said, for the run's log, while a task is out.
     expect(said.some((l) => l.includes("dte: this machine's loop was held"))).toBe(
       open === 'thread',
     )

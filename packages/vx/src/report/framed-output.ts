@@ -148,7 +148,7 @@ export function* taskBlockPieces(
     // No section label for the command (owner cut it) — the dim `$ `
     // line under the header reads as the command on its own.
     const at = body.dir === undefined || body.dir === '' ? '' : `${body.dir} `
-    lines.push('', corner(`${at}$ ${shownCommand(node, forwardArgs)}`), '')
+    lines.push('', corner(hang(at, shownCommand(node, forwardArgs))), '')
   }
 
   const isFile = links && outcome.status === 'failed' ? fileMemo() : undefined
@@ -915,8 +915,10 @@ export function planList(rows: readonly PlannedRow[]): ui.Block {
  * task's name where it fits there, else at the gutter, where a field's value
  * starts. Off a terminal it stays beside.
  */
-function withNote(row: string, id: string, note: string, c: ColorSupport): string[] {
-  if (note === '') return [row]
+function withNote(row: string, id: string, raw: string, c: ColorSupport): string[] {
+  if (raw === '') return [row]
+  // A config's description is the user's text: its line break split the row.
+  const note = printable(raw)
   const width = Bun.stringWidth(Bun.stripANSI(row))
   if (c.columns === undefined || width + 2 + Bun.stringWidth(note) <= c.columns)
     return [`${row}  ${paint('muted', note, c)}`]
@@ -1119,7 +1121,20 @@ export function formatFrameOpen(
   const corner = (t: string) => paint('muted', t, colors)
   const cmd = shownCommand(node, forwardArgs)
   const mark = persistentMark(node, colors)
-  return `${corner('┌─')} ${mark}${paintTaskId(node, colors, { bold: true })} ${corner('>')} $ ${cmd}`
+  const head = `${corner('┌─')} ${mark}${paintTaskId(node, colors, { bold: true })} ${corner('>')} `
+  return hang(head, cmd)
+}
+
+/**
+ * `prefix` then a command, its later lines under its first: flush left, a
+ * multi-line command's `echo b` read as a line the task printed. A control
+ * character in the config's text prints escaped, a tab aside: a raw
+ * `\x1b[2J` cleared the screen.
+ */
+function hang(prefix: string, cmd: string): string {
+  const pad = ' '.repeat(Bun.stringWidth(prefix) + 2)
+  const lines = cmd.split('\n').map((l) => l.split('\t').map(printable).join('\t'))
+  return `${prefix}$ ${lines.map((l, i) => (i === 0 || l === '' ? l : pad + l)).join('\n')}`
 }
 
 /**

@@ -8,6 +8,7 @@ import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { edgesSource, PLUGIN_IMPORT, pluginSource, writeEdges } from './helpers/plugin.js'
 import { noticed } from './helpers/notice.js'
 import { git, gitInit } from './helpers/workspace.js'
@@ -38,6 +39,7 @@ beforeEach(async () => {
   await writeFile(path.join(root, 'pkgs/app/src/a.txt'), 'a1\n')
   await writeFile(path.join(root, '.gitignore'), 'out.txt\n.vx/cache/\n')
   gitInit(root, '-b', 'feat')
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-q', '-m', 'one')
 })
@@ -135,6 +137,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     git(root, 'rm', '-q', '--cached', '.vx/workspace.mjs')
     git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/feat')
     await writeFile(path.join(root, 'pkgs/app/src/a.txt'), 'a2\n')
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'two')
     git(root, 'update-ref', 'refs/remotes/origin/feat', 'HEAD')
@@ -167,6 +170,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     await writeFile(path.join(root, '.gitignore'), 'out.txt\n.vx/cache/\n.vx/workspace.mjs\n')
     git(root, 'rm', '-q', '--cached', '.vx/workspace.mjs')
     await writeFile(path.join(root, 'pkgs/app/src/a.txt'), 'a2\n')
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'two')
     git(root, 'update-ref', 'refs/remotes/origin/feat', 'HEAD')
@@ -222,6 +226,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
 
   it('CONTROL: a real base that happens to select nothing keeps the plain note', async () => {
     await writeFile(path.join(root, 'README.md'), 'docs only\n')
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'docs')
     const r = vx(root, 'run', 'build', '--affected=HEAD~1')
@@ -240,6 +245,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
       return { code: p.code, stdout: p.out, stderr: p.err }
     }
     await writeFile(path.join(root, 'README.md'), 'docs only\n')
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'docs')
     const none = dry('--affected=HEAD~1')
@@ -258,6 +264,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
       path.join(root, 'pkgs/docs/vx.config.mjs'),
       `export default { tasks: { lint: { exec: { command: 'true' } } } }\n`,
     )
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'docs project')
     const undeclared = dry('--affected=HEAD~1')
@@ -273,6 +280,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
       .stdout.toString()
       .trim()
     await writeFile(path.join(root, 'pkgs/app/src/a.txt'), 'a2\n')
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'two')
     const shimDir = await mkdtemp(path.join(os.tmpdir(), 'vx-git-shim-'))
@@ -309,9 +317,11 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     )
     await writeFile(path.join(root, 'pkgs/lib/src/l.txt'), 'l1\n')
     await writeEdges(root, { app: ['lib'] })
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'two')
     await writeFile(path.join(root, 'pkgs/lib/src/l.txt'), 'l2\n')
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'three')
 
@@ -352,6 +362,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     )
     await writeFile(path.join(root, 'pkgs/lib/src/l.txt'), 'l1\n')
     await writeEdges(root, { app: ['lib'] })
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'two')
     await writeFile(path.join(root, 'pkgs/lib/src/l.txt'), 'l2\n')
@@ -379,6 +390,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
       )
       await writeFile(path.join(root, `pkgs/${name}/src/l.txt`), 'l1\n')
     }
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'two')
     await writeFile(path.join(root, 'pkgs/lib/src/l.txt'), 'l2\n')
@@ -406,6 +418,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     )
     await writeFile(path.join(root, 'pkgs/lib/src/l.txt'), 'l1\n')
     await writeEdges(root, { app: ['lib'] })
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'two')
     const note = (...args: string[]) => {
@@ -460,6 +473,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     // The note claimed a clean tree whenever no project was selected, though
     // a tracked root file no task declares had been edited.
     await writeFile(path.join(root, 'README.md'), 'r1\n')
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'readme')
     await writeFile(path.join(root, 'README.md'), 'r2\n')
@@ -487,6 +501,7 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     await cp(await withoutGit(), ws, { recursive: true })
     await writeFile(path.join(outer, 'other.txt'), 'o1\n')
     gitInit(outer, '-b', 'feat')
+    await lock(ws)
     git(outer, 'add', '-A')
     git(outer, 'commit', '-q', '-m', 'one')
     await writeFile(path.join(outer, 'other.txt'), 'o2\n')

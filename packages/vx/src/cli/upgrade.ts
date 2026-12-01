@@ -10,7 +10,14 @@
 // manager. Handed a call by a global vx, the project's vx moves that global too
 // (`upgradeGlobal`). `upgrade`, not `update`, as bun and deno name it.
 
-import { constants, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  constants,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import { createPublicKey, verify } from 'node:crypto'
 import { access, chmod, chown, link, mkdtemp, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -704,6 +711,10 @@ export function managedInstall(execPath: string, cwd: string): ManagedInstall | 
       `vx upgrade: this vx runs from a package-manager cache (${execPath}) — nothing is installed to upgrade; ask for the version you want instead: bunx @vzn/vx@latest`,
     )
   }
+  if (/\/v\d+\/links\//.test(p)) {
+    const linked = virtualStoreOwner(execPath, p, cwd)
+    if (linked !== undefined) return linked
+  }
   // A global dir moved by BUN_INSTALL or PNPM_HOME read as a project, which
   // `vx upgrade -g` refused as "the project's own".
   if (p.includes('/.bun/install/global/') || root === underEnv('BUN_INSTALL', '/install/global'))
@@ -743,6 +754,66 @@ export function managedInstall(execPath: string, cwd: string): ManagedInstall | 
   throw new UserError(
     `vx upgrade: this vx was installed by a package manager (${execPath} belongs to ${owner}), but no package.json from ${cwd} up lists ${PACKAGE} — run the upgrade with the manager that installed it, e.g. npm install -g ${PACKAGE}@latest`,
   )
+}
+
+/**
+ * Who installed a vx pnpm 11+ links from its global virtual store
+ * (`<pnpm home>/store/v11/links/…`): every global install, and a project's
+ * under `enableGlobalVirtualStore`. The path names neither, and
+ * `vx upgrade -g` refused a pnpm 12 global as unknown: the owner is the
+ * project from `cwd` up, else the global dir, whose `@vzn/vx` links to
+ * this very binary.
+ */
+function virtualStoreOwner(execPath: string, p: string, cwd: string): ManagedInstall | undefined {
+  const real = (f: string): string | undefined => {
+    try {
+      return realpathSync(f)
+    } catch {
+      return undefined
+    }
+  }
+  const self = real(execPath)
+  const parts = p.split('/')
+  const at = parts.lastIndexOf('node_modules')
+  // `@vzn/vx-<platform>/vx`: its path beside `@vzn/vx`'s real dir.
+  const tail = parts.slice(at + 2)
+  const reaches = (dir: string): boolean => {
+    const pkg = real(path.join(dir, 'node_modules', ...PACKAGE.split('/')))
+    return pkg !== undefined && self !== undefined && real(path.join(pkg, '..', ...tail)) === self
+  }
+  for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
+    const field = listingField(d)
+    if (field !== undefined && reaches(d)) {
+      const plugins = pluginsBeside(d, field)
+      return { manager: 'pnpm', scope: 'project', cwd: d, field, plugins }
+    }
+    if (path.dirname(d) === d) break
+  }
+  const store = p.lastIndexOf('/store/')
+  const homes = [underEnv('PNPM_HOME', ''), store === -1 ? undefined : p.slice(0, store)]
+  for (const home of homes) {
+    if (home === undefined || home === '') continue
+    const global = path.join(home, 'global')
+    let layouts: string[]
+    try {
+      layouts = readdirSync(global)
+    } catch {
+      continue
+    }
+    for (const layout of layouts) {
+      let dirs: string[]
+      try {
+        dirs = readdirSync(path.join(global, layout))
+      } catch {
+        continue
+      }
+      // The layout dir, not the install's: pnpm replaces that one, and the
+      // upgrade's cwd went with it.
+      if (dirs.some((d) => reaches(path.join(global, layout, d))))
+        return { manager: 'pnpm', scope: 'global', cwd: path.join(global, layout) }
+    }
+  }
+  return undefined
 }
 
 /** The argv that brings `install` to `version`. */
@@ -948,23 +1019,54 @@ export function setCatalogs(install: ManagedInstall, version: string): string | 
     throw missing(pkg, catalog)
   }
   const text = readFileSync(file, 'utf8')
-  let next = text
-  const parsed = json ? readJson(file)! : undefined
-  for (const [pkg, catalog] of catalogued) {
-    if (parsed !== undefined) {
+  if (json) {
+    const parsed = readJson(file)!
+    for (const [pkg, catalog] of catalogued) {
       if (!setJsonCatalog(parsed, catalog, pkg, version)) throw missing(pkg, catalog)
-      continue
     }
-    const set = setYamlCatalog(next, catalog, pkg, version)
-    if (set === undefined) throw missing(pkg, catalog)
-    next = set
-  }
-  if (parsed !== undefined) {
     const tab = /^[ \t]+(?=")/m.exec(text)?.[0] ?? '  '
-    next = JSON.stringify(parsed, null, tab) + (text.endsWith('\n') ? '\n' : '')
+    const next = JSON.stringify(parsed, null, tab) + (text.endsWith('\n') ? '\n' : '')
+    if (next !== text) writeFileSync(file, next)
+    return file
   }
-  if (next !== text) writeFileSync(file, next)
-  return file
+  // pnpm 12.15+ may keep a catalog in a file pnpm-workspace.yaml's `include`
+  // names; told to add the entry to pnpm-workspace.yaml, the user was sent
+  // where pnpm refuses a delegated setting.
+  const texts = new Map([[file, text]])
+  if (install.manager === 'pnpm') {
+    for (const f of pnpmIncludes(text)) {
+      const at = path.resolve(path.dirname(file), f)
+      try {
+        texts.set(at, readFileSync(at, 'utf8'))
+      } catch {}
+    }
+  }
+  const next = new Map(texts)
+  for (const [pkg, catalog] of catalogued) {
+    const hit = [...next].find(([, t]) => setYamlCatalog(t, catalog, pkg, version) !== undefined)
+    if (hit === undefined) throw missing(pkg, catalog)
+    next.set(hit[0], setYamlCatalog(hit[1], catalog, pkg, version)!)
+  }
+  const written = [...next].filter(([f, t]) => t !== texts.get(f))
+  for (const [f, t] of written) writeFileSync(f, t)
+  return written.length === 0 ? file : written.map(([f]) => f).join(', ')
+}
+
+/** The local files pnpm-workspace.yaml's `include` names (`./`, `../`), as written. */
+function pnpmIncludes(text: string): string[] {
+  if (!text.includes('include')) return []
+  let doc: unknown
+  try {
+    doc = Bun.YAML.parse(text)
+  } catch {
+    return []
+  }
+  const include =
+    typeof doc === 'object' && doc !== null
+      ? (doc as Record<string, unknown>)['include']
+      : undefined
+  if (typeof include !== 'object' || include === null) return []
+  return Object.keys(include).filter((k) => /^\.\.?\//.test(k))
 }
 
 /**

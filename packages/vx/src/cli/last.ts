@@ -8,6 +8,7 @@ import type { Database } from 'bun:sqlite'
 import { cachesNothing, indexDb, indexError, Cache, parseCachePolicy } from '../cache/index.js'
 import {
   expandHits,
+  failuresTrimmed,
   type FailureMode,
   getInvocation,
   getRun,
@@ -1310,7 +1311,11 @@ async function printLog(
           : skip?.code === 1
             ? `${log.taskId} did not run: --fail-fast stopped the run before it started`
             : log.status === 'failed'
-              ? `${log.taskId} ended failed, and vx kept no output for it: it keeps the newest 50 failed runs`
+              ? // Pruning is named only when it happened: a run within the
+                // kept window lost the output some other way.
+                failuresTrimmed(db, log.runId)
+                ? `${log.taskId} ended failed, and vx kept no output for it: it keeps the newest 50 failed runs`
+                : `${log.taskId} ended failed, and this run kept no output for it`
               : log.status === 'aborted'
                 ? `${log.taskId} was aborted before it ended, and vx keeps no output for a killed task`
                 : cached

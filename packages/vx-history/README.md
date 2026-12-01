@@ -131,7 +131,7 @@ A token the server refuses (401) is said at once. The warning also names the rep
 
 After a 401 the server is off for the rest of the run.
 
-A refusal is said with the server's words, each token the request sent written `***`.
+A refusal is said with the server's words, each token or `headers` value the request sent written `***`.
 
 Every warning shows the server's url with a `user:pass@` as `***@`.
 

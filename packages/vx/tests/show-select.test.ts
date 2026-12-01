@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { writeEdges } from './helpers/plugin.js'
 import { git } from './helpers/workspace.js'
 
@@ -50,6 +51,7 @@ beforeAll(async () => {
   await write('pkgs/tool/package.json', JSON.stringify({ name: 'tool' }))
   await write('pkgs/tool/vx.config.mjs', LINT)
   git(root, 'init', '-q')
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', 'init')
   await write('pkgs/lib/src.ts', 'export {}\n')

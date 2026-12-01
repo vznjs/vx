@@ -15,6 +15,7 @@ import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 import { dry } from './helpers/parity.js'
 
@@ -160,6 +161,7 @@ describe('the key and --affected under a git config that reshapes output', () =>
     for (const name of ['a', 'b']) {
       await addProject(root, name, { config: CONFIG, files: { 'src/x é.txt': `${name}\n` } })
     }
+    await lock(root)
     const git = gitIn(root)
     git('add', '-A')
     git('commit', '-q', '-m', 'init')

@@ -857,6 +857,49 @@ describe('managedInstall', () => {
     }
   })
 
+  // pnpm 11+ links a global install, and a project's under
+  // enableGlobalVirtualStore, from `<home>/store/v11/links`, as pnpm 12.25
+  // laid it out: the path names neither, and `vx upgrade -g` refused it.
+  it('names the owner of a vx linked from the global virtual store', async () => {
+    const { mkdir, rm, symlink, writeFile } = await import('node:fs/promises')
+    const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vx-gvs-')))
+    const links = `${home}/store/v11/links/@vzn`
+    const vx = `${links}/vx/0.0.1/aaa/node_modules/@vzn`
+    const bin = `${links}/vx-linux-x64/0.0.1/bbb/node_modules/@vzn/vx-linux-x64/vx`
+    await mkdir(`${vx}/vx`, { recursive: true })
+    await mkdir(path.dirname(bin), { recursive: true })
+    await writeFile(bin, '')
+    await symlink(path.dirname(bin), `${vx}/vx-linux-x64`)
+    const install = async (dir: string): Promise<void> => {
+      await mkdir(`${dir}/node_modules/@vzn`, { recursive: true })
+      await symlink(`${vx}/vx`, `${dir}/node_modules/@vzn/vx`)
+      await writeFile(`${dir}/package.json`, lists('dependencies'))
+    }
+    const saved = process.env['PNPM_HOME']
+    delete process.env['PNPM_HOME']
+    try {
+      await mkdir(`${home}/global/v11/1-a-0`, { recursive: true })
+      await symlink('1-a-0', `${home}/global/v11/ccc`)
+      await install(`${home}/global/v11/1-a-0`)
+      expect(managedInstall(bin, path.dirname(bin))).toEqual({
+        manager: 'pnpm',
+        scope: 'global',
+        cwd: `${home}/global/v11`,
+      })
+      await install(`${home}/app`)
+      expect(managedInstall(bin, `${home}/app`)).toEqual({
+        manager: 'pnpm',
+        scope: 'project',
+        cwd: `${home}/app`,
+        field: 'dependencies',
+        plugins: [],
+      })
+    } finally {
+      if (saved !== undefined) process.env['PNPM_HOME'] = saved
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it("names a project's manager by its lockfile, and the field that lists vx", async () => {
     const cases: [string, Record<string, string>, string, string][] = [
       ['pnpm', { 'pnpm-lock.yaml': '' }, 'devDependencies', 'pnpm add @vzn/vx@1.2.3 --save-dev'],
@@ -1492,6 +1535,25 @@ describe('upgradeManaged: a catalogued vx moves in its catalog', () => {
     expect(await readFile(path.join(all.root, 'pnpm-workspace.yaml'), 'utf8')).toBe(
       'catalog:\n  "@vzn/vx": 9.9.9\ncatalogs:\n  tools:\n    "@vzn/vx-otel": 9.9.9\n',
     )
+  })
+
+  it('pnpm: sets a catalog where an `include`d file keeps it, as pnpm 12.15+ reads it', async () => {
+    const { root, said, run } = await workspace('pnpm', {
+      'package.json': JSON.stringify({
+        devDependencies: { '@vzn/vx': 'catalog:', '@vzn/vx-otel': 'catalog:tools' },
+      }),
+      'pnpm-workspace.yaml':
+        'include:\n  ./config/catalog.yaml: [catalog]\ncatalogs:\n  tools:\n    "@vzn/vx-otel": 0.0.1\n',
+      'config/catalog.yaml': 'catalog:\n  "@vzn/vx": ^0.0.1\n',
+    })
+    await run()
+    expect(await readFile(path.join(root, 'config', 'catalog.yaml'), 'utf8')).toBe(
+      'catalog:\n  "@vzn/vx": ^9.9.9\n',
+    )
+    expect(await readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8')).toBe(
+      'include:\n  ./config/catalog.yaml: [catalog]\ncatalogs:\n  tools:\n    "@vzn/vx-otel": 9.9.9\n',
+    )
+    expect(await readFile(said, 'utf8')).toBe('install\n')
   })
 
   it("bun: sets the root package.json's workspaces catalog, then installs", async () => {

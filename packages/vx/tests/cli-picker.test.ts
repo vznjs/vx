@@ -89,6 +89,23 @@ describe('vx run interactive picker', () => {
     ])
   })
 
+  it("escapes a description's line break and escape, as vx show does", async () => {
+    // A line break split the row; an escape sequence reached the terminal.
+    await writeFile(
+      path.join(root, 'packages', 'beta', 'vx.config.mjs'),
+      "export default { tasks: { test: { exec: { command: 'true' }, description: 'two\\nlines \\u001b[31mred' } } }",
+    )
+    const input = new PassThrough()
+    const output = new PassThrough()
+    let menu = ''
+    output.on('data', (c) => (menu += String(c)))
+    const picking = pick(root, { input, output })
+    while (!menu.includes('Pick a task')) await Bun.sleep(5)
+    input.write('\n')
+    await picking
+    expect(menu).toContain('beta#test    two\\x0alines \\x1b[31mred\n')
+  })
+
   it('says when no project declares a task, instead of an empty menu', async () => {
     for (const name of ['alpha', 'beta']) {
       await writeFile(

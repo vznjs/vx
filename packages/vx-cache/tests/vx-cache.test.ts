@@ -1508,6 +1508,30 @@ describe('config', () => {
     }
   })
 
+  it('holds a download to no size when vx-size is no byte count', async () => {
+    const srv = server()
+    try {
+      const token = await srv.token(MAIN_JOB)
+      await layer(srv.url, token).put('ab23', new Blob(['12345']), { durationMs: 1 })
+      for (const said of ['five', '', '1.5', '-5']) {
+        const odd: typeof fetch = Object.assign(
+          async (input: string | URL | Request, init?: RequestInit) => {
+            const res = await fetch(input, init)
+            if (init?.method !== 'GET') return res
+            const headers = new Headers(res.headers)
+            headers.set('vx-size', said)
+            return new Response(res.body, { status: res.status, headers })
+          },
+          { preconnect: fetch.preconnect },
+        )
+        const got = await layer(srv.url, token, [MAIN], odd).get('ab23')
+        expect(await (got!.body as Response).text()).toBe('12345')
+      }
+    } finally {
+      await srv.stop()
+    }
+  })
+
   it('asks no more than `retries` says', async () => {
     const srv = server()
     try {

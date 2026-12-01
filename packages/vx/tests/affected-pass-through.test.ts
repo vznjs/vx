@@ -7,6 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { edgesSource } from './helpers/plugin.js'
 import { git } from './helpers/workspace.js'
@@ -43,6 +44,7 @@ beforeEach(async () => {
   }
   await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\n')
   git(root, 'init', '-q')
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', 'init')
 })
@@ -74,6 +76,7 @@ async function afterEdit(rel: string): Promise<{ moved: boolean; selected: boole
   const before = plan('--all').get('app#lint')
   if (before === undefined) throw new Error('app#lint is not planned')
   await Bun.write(path.join(root, rel), 'y\n')
+  await lock(root)
   git(root, 'commit', '-qam', `edit ${rel}`)
   return {
     moved: plan('--all').get('app#lint') !== before,
