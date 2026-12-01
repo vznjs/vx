@@ -140,7 +140,11 @@ it('a task the stop cut off on its first run says the stop ended it', async () =
   const id = / · run (\S+)\n/.exec(out)?.[1]
   const why = vx('why', 'a#fresh', '--run', id!)
   const log = vx('last', id!, '--log', 'a#fresh')
-  expect([why.code, why.err, log.code, log.err]).toEqual([
+  // By its bare name, from its project's folder, as `vx run fresh` there.
+  const p = Bun.spawnSync({ cmd: [process.execPath, BIN, 'why', 'fresh', '--run', id!], cwd: dir })
+  expect([why.code, why.err, p.exitCode, p.stderr.toString(), log.code, log.err]).toEqual([
+    1,
+    `✗ vx why  run ${id} was stopped before a#fresh ended, so vx kept no row for it\n`,
     1,
     `✗ vx why  run ${id} was stopped before a#fresh ended, so vx kept no row for it\n`,
     1,
