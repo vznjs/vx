@@ -697,6 +697,10 @@ describe('HistoryServer', () => {
       expect(() => vxHistory({ url: `https://u:${pw}@h.example`, ...NAMED })).toThrow(
         'vxHistory(): url must be https (http only to 127.0.0.1, ::1 or localhost), got https://***@h.example',
       )
+    // A digit password before a `/` parses, read as a port and a path.
+    expect(() => vxHistory({ url: 'http://u:123/ss@h.example', ...NAMED })).toThrow(
+      'vxHistory(): url must be https (http only to 127.0.0.1, ::1 or localhost), got http://***@h.example',
+    )
   })
 
   it('refuses a workspace that names a server but no issuer or repository', () => {
