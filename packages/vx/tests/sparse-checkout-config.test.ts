@@ -128,6 +128,19 @@ it('--affected refuses the excluded project only when what it reaches needs it',
   expect([app.code, app.out.includes('built'), app.err.trim()]).toEqual([1, false, REFUSAL])
 }, 30_000)
 
+it('vx show lists and prints the excluded project as the lock holds it', async () => {
+  // Every `vx show` but one of a kept project was refused.
+  const list = await vx(root, ['show', '--format', 'json'])
+  expect([list.code, JSON.parse(list.out).map((p: { name: string }) => p.name)]).toEqual([
+    0,
+    ['app', 'lib', 'other'],
+  ])
+  for (const target of ['lib', 'lib#build', 'build']) {
+    const r = await vx(root, ['show', target])
+    expect([target, r.code, r.out.includes('lib#build'), r.err]).toEqual([target, 0, true, ''])
+  }
+}, 30_000)
+
 it('vx lock and its --check refuse what the sparse checkout left out, the lock untouched', async () => {
   const lockFile = path.join(root, '.vx/projects.lock')
   const before = await Bun.file(lockFile).text()
