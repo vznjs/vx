@@ -915,8 +915,10 @@ export function planList(rows: readonly PlannedRow[]): ui.Block {
  * task's name where it fits there, else at the gutter, where a field's value
  * starts. Off a terminal it stays beside.
  */
-function withNote(row: string, id: string, note: string, c: ColorSupport): string[] {
-  if (note === '') return [row]
+function withNote(row: string, id: string, raw: string, c: ColorSupport): string[] {
+  if (raw === '') return [row]
+  // A config's description is the user's text: its line break split the row.
+  const note = printable(raw)
   const width = Bun.stringWidth(Bun.stripANSI(row))
   if (c.columns === undefined || width + 2 + Bun.stringWidth(note) <= c.columns)
     return [`${row}  ${paint('muted', note, c)}`]

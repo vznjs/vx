@@ -289,6 +289,8 @@ Off a terminal (a pipe, CI) there is no list: name the task.
 
 - **In a TTY**: a picker lists every `pkg#task` in the workspace, each
   with its `description`, and runs the number you type.
+- A description's line break or escape prints as `\xNN`, there and
+  beside a `--dry` row, so it stays on its row.
 - `--filter` or `--affected`: the picker lists only the selected projects.
 - `--affected` that selects nothing exits `0`.
 - `vx run > out.txt` still asks: the menu goes to stderr.
