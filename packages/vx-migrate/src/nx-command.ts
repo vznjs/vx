@@ -70,6 +70,8 @@ interface RunCommandsLine {
    * is a dependency edge instead.
    */
   readonly nxCalls?: readonly { readonly project: string; readonly target: string }[]
+  /** The variables a `{args.x ?? env.NAME}` fallback reads: keyed, so the task sees them. */
+  readonly envReads?: readonly string[]
 }
 
 /** `nx <target> <project>` or `nx run <project>:<target>`, through a package runner or not, with nothing else. */
@@ -245,6 +247,106 @@ function templateText(v: unknown): string {
   return String(v as string | number | boolean | null)
 }
 
+/**
+ * A command holding `{args.name}` as one shell word for `eval`, each token
+ * a `$(…)` filled once the forwarded arguments are known. Read with Nx
+ * 24.1's token grammar (`tasks-runner/tokens.js`): braces nest, and `??`
+ * lists fallbacks, the first set and non-empty one used: another
+ * `args.name`, `env.NAME` (the command's env, so keyed here), or a last
+ * literal. Split at the first `}`, `{args.port ?? env.PORT ?? 8080}` read
+ * as the argument `port ?? env.PORT ?? 8080` and filled `--port=` with
+ * nothing. Null when Nx refuses the command (`todos` says why).
+ */
+function argsWord(
+  template: string,
+  parsed: Record<string, unknown>,
+  envReads: string[],
+  todos: string[],
+): string | null {
+  const out: string[] = []
+  let text = ''
+  let at = 0
+  for (let open = template.indexOf('{'); open !== -1; open = template.indexOf('{', at)) {
+    const close = closingBrace(template, open)
+    const sources = close === -1 ? null : fallbacks(template.slice(open + 1, close))
+    if (sources === null || sources[0]!.split('.')[0] !== 'args') {
+      text += template.slice(at, open + 1)
+      at = open + 1
+      continue
+    }
+    text += template.slice(at, open)
+    if (text !== '') out.push(shellQuote(text))
+    text = ''
+    const picks: string[] = []
+    for (const [i, source] of sources.entries()) {
+      const dot = source.indexOf('.')
+      const name = dot === -1 ? source : source.slice(0, dot)
+      const key = dot === -1 ? undefined : source.slice(dot + 1)
+      if (name === 'args') {
+        // `{args}` alone reads no argument: always empty.
+        if (key !== undefined)
+          picks.push(`$(nx_val ${shellQuote(key)} ${shellQuote(templateText(parsed[key]))} "$@")`)
+      } else if (name === 'env' && key !== undefined && /^[\w.()-]+$/.test(key)) {
+        if (/^[A-Za-z_]\w*$/.test(key)) {
+          if (!envReads.includes(key)) envReads.push(key)
+          picks.push(`"\${${key}-}"`)
+        } else
+          todos.push(
+            `nx:run-commands: \`env.${key}\` is not a shell variable name — vx passes no such variable, read as unset`,
+          )
+      } else if (i < sources.length - 1) {
+        todos.push(
+          `nx:run-commands: Nx refuses ${JSON.stringify(template.slice(open, close + 1))}: a fallback after the literal ${JSON.stringify(source)} can never be used`,
+        )
+        return null
+      } else {
+        const lit = argsWord(source, parsed, envReads, todos)
+        if (lit === null) return null
+        picks.push(lit === '' ? "''" : lit)
+      }
+    }
+    out.push(
+      picks.length === 0
+        ? "''"
+        : picks.length === 1 && picks[0]!.startsWith('$(')
+          ? `"${picks[0]}"`
+          : `"$(${picks.map((p, i) => (i === 0 ? `nx_t=${p}` : `[ -n "$nx_t" ] || nx_t=${p}`)).join('; ')}; printf '%s' "$nx_t")"`,
+    )
+    at = close + 1
+  }
+  text += template.slice(at)
+  if (text !== '') out.push(shellQuote(text))
+  return out.join('')
+}
+
+/** The index of the `}` closing the `{` at `open`, braces nesting; -1 when none does. */
+function closingBrace(s: string, open: number): number {
+  let depth = 0
+  for (let i = open; i < s.length; i++) {
+    if (s[i] === '{') depth++
+    else if (s[i] === '}' && --depth === 0) return i
+  }
+  return -1
+}
+
+/** A token's body split at each top-level `??`, each part trimmed. */
+function fallbacks(body: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === '{') depth++
+    else if (body[i] === '}') depth--
+    else if (depth === 0 && body.startsWith('??', i)) {
+      parts.push(body.slice(start, i))
+      start = i + 2
+      i++
+    }
+  }
+  parts.push(body.slice(start))
+  return parts.map((p) => p.trim())
+}
+
 /** `cd <from the project dir to where Nx ran it> && `, or nothing when that is the project dir. */
 function cdPrefix(cwd: unknown, ctx: NxCommandContext): string {
   let where = '.'
@@ -400,6 +502,7 @@ export function mapRunCommands(
 
   const commands: Interpolated[] = []
   let named = false
+  const envReads: string[] = []
   for (const e of entries) {
     const c = e.command
     if (c.includes('{args.') && c.includes('{args}')) {
@@ -411,16 +514,9 @@ export function mapRunCommands(
     let tail: string | undefined
     if (c.includes('{args.')) {
       // Spliced in as text, as Nx splices it, once the arguments are known.
-      text =
-        'eval ' +
-        c
-          .split(/\{args\.([^}]+)\}/)
-          .map((p, i) =>
-            i % 2 === 0
-              ? shellQuote(p)
-              : `"$(nx_val ${shellQuote(p)} ${shellQuote(templateText(parsed[p]))} "$@")"`,
-          )
-          .join('')
+      const word = argsWord(c, parsed, envReads, todos)
+      if (word === null) return null
+      text = `eval ${word}`
       runtime = 'none'
       named = true
     } else if (c.includes('{args}')) {
@@ -513,6 +609,7 @@ export function mapRunCommands(
     envFile,
     ...ready,
     ...calls,
+    ...(envReads.length > 0 ? { envReads } : {}),
   }
 }
 

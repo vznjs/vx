@@ -759,6 +759,7 @@ Nx's own option handling is rendered as one POSIX `sh` line. `vx show` prints it
 - `{args}` takes them in place.
 - `{args.name}` is the value passed after `vx run … --` under that name, else from the target's options and `args`.
 - It is spliced in as text, as Nx splices it.
+- `{args.name ?? env.NAME ?? text}` (Nx 24.1) uses the first fallback that is set and not empty. A variable it reads is keyed into `inputs.env`, unless the target's own `env` sets it.
 - **An argument replaces its option:** an option the arguments after `vx run … --` name is not appended, as Nx drops it.
 - The forms are `--region=us`, `--region us`, `--no-region`, and `-r` for a one-letter option. There is no camel-case expansion.
 - The line decides once it has them. `tests/nx-run-commands-override-live.test.ts` holds it to `nx run`.

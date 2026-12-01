@@ -1178,6 +1178,11 @@ function buildTask(
   // The bins read it at run time, as Nx does: passed, and keyed.
   if (mapped.envInputs.length > 0 && !inputs.envNames.includes('NX_LOAD_DOT_ENV_FILES'))
     inputs.envNames.push('NX_LOAD_DOT_ENV_FILES')
+  // A `{args.x ?? env.NAME}` fallback reads the variable into the command:
+  // keyed, so vx passes it and a new value re-runs the task. One the target's
+  // `env` sets is define's, keyed already.
+  for (const n of mapped.envReads ?? [])
+    if (!Object.hasOwn(mapped.env, n) && !inputs.envNames.includes(n)) inputs.envNames.push(n)
   if (opts.migration === true) {
     const call = nxSelfCall(mapped.command)
     if (call !== undefined) todos.push(call)
@@ -1480,6 +1485,8 @@ interface MappedCommand {
   readonly timeout?: Duration
   /** The Nx targets a leading `nx <target> <project>` ran: dependency edges (nx-command.ts). */
   readonly nxCalls?: readonly { readonly project: string; readonly target: string }[]
+  /** The variables a run-commands `{args.x ?? env.NAME}` reads. */
+  readonly envReads?: readonly string[]
 }
 
 /** A task's `.env` candidates, relative to the project dir, and whether git tracks one. */
@@ -1564,6 +1571,7 @@ function mapCommand(
     return {
       ...shell(rc.command, envFile, { env: rc.env, readyWhen: rc.readyWhen }, rc.readyAll),
       ...(rc.nxCalls === undefined ? {} : { nxCalls: rc.nxCalls }),
+      ...(rc.envReads === undefined ? {} : { envReads: rc.envReads }),
     }
   }
   if (executor === 'nx:run-script') {
