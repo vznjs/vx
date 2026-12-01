@@ -344,6 +344,8 @@ describe('RunOptions.signal aborts a run in flight', () => {
       ['app#e2e', 'aborted'],
       ['app#srv', 'aborted'],
     ])
+    // Its key, as an aborted one-shot keeps its own (hash-only, `vx last`).
+    expect(r.outcomes.find((o) => o.node.id === 'app#srv')!.hash).toMatch(/^[0-9a-f]{16}$/)
     expect(await waitForDead(pid, 1_000)).toBe(true)
   }, 30_000)
 

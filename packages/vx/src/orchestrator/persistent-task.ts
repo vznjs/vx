@@ -84,14 +84,16 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     startNs: wallclockStartNs,
     endNs: process.hrtime.bigint() - args.run.runStartHrTimeNs,
   })
+  const hash = await serverKey(args)
+  // Its key, as an aborted one-shot keeps its own.
   const aborted = (exitCode: number, durationMs: number): TaskOutcome => ({
     node,
     status: 'aborted',
     exitCode,
     durationMs,
+    ...(hash !== undefined ? { hash } : {}),
     timing: timing(),
   })
-  const hash = await serverKey(args)
   // Carried to what folds this server's key, as a task's outcome carries it:
   // without it a dependant behind a keyed server saved under a key that
   // folds a keyless one, an entry no later run reads.
