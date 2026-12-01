@@ -403,6 +403,29 @@ function canonical(info: Record<string, unknown>): string {
   )
 }
 
+/** A join read: its info, this side's answer and session, or none for a key not the run's. */
+type Admitted = { info: Record<string, unknown>; hello: object; session: Session } | undefined
+
+/** A join whose check could not run: an `outage` when its check or this side's token failed. */
+class Unchecked extends Error {
+  constructor(
+    err: unknown,
+    readonly outage = true,
+  ) {
+    super(err instanceof Error ? err.message : String(err))
+  }
+}
+
+/** A throw of `admit` as a check that could not run: past a check or a token, one that never will. */
+const unchecked = (err: unknown): Unchecked =>
+  err instanceof Unchecked ? err : new Unchecked(err, false)
+
+/** The relay's word of a worker that joined. */
+type Joined = { type: 'joined'; id: string; info?: Record<string, unknown> | null }
+
+/** How long a join whose check could not run is tried again, and how often. */
+const CHECK_FOR = { ms: 60_000, againMs: 2_000 }
+
 /**
  * The orchestrator's side, the responder. Each relay `joined` carries an
  * worker's first handshake message, its info the payload; one this side
@@ -414,6 +437,7 @@ export function sealOrchestrator(
   run: string,
   proof: Proof,
   warn: (message: string) => void = (m) => ui.say('warn', m),
+  checkFor: { ms: number; againMs: number } = CHECK_FOR,
 ): Participant {
   const unsent = (what: string, to: string) => unsentBy((m) => warn(`[vx] ${m}`), what, to)
   const sessions = new Map<string, Session>()
@@ -423,14 +447,36 @@ export function sealOrchestrator(
    * hello ended the real one. A rejoin names its id instead (wire.ts).
    */
   const admitted = new Set<string>()
+  /**
+   * Joins whose check could not run (GitHub's token endpoint or keys out of
+   * reach), tried again off the poll until `checkFor.ms` has passed: one
+   * such minute refused two healthy workers of a run (2026-11-30). A retry
+   * awaited in the poll held every admitted worker's messages for its 25 s.
+   */
+  const later = new Map<string, { b: Joined; since: number }>()
+  /** Retries settled, taken up by the next poll. */
+  const settled: { b: Joined; since: number; got: Admitted | Unchecked }[] = []
+  const retry = (b: Joined, since: number): void => {
+    later.set(b.id, { b, since })
+    setTimeout(() => {
+      if (!later.has(b.id)) return
+      void admit(b.info ?? {}).then(
+        (got) => settled.push({ b, since, got }),
+        (err: unknown) => settled.push({ b, since, got: unchecked(err) }),
+      )
+    }, checkFor.againMs).unref()
+  }
   /** A worker's first message, read: its info, and this side's answer. */
-  const admit = async (
-    info: Record<string, unknown>,
-  ): Promise<{ info: Record<string, unknown>; hello: object; session: Session } | undefined> => {
+  const admit = async (info: Record<string, unknown>): Promise<Admitted> => {
     const { noise, token } = info
     if (typeof noise !== 'string') return undefined
     if (proof.psk === undefined) {
-      if (typeof token !== 'string' || !(await proof.check!(token, ['join', run, noise])))
+      if (
+        typeof token !== 'string' ||
+        !(await proof.check!(token, ['join', run, noise]).catch((err: unknown) => {
+          throw new Unchecked(err)
+        }))
+      )
         return undefined
     }
     const hs = await handshake(proof, false, run)
@@ -446,7 +492,13 @@ export function sealOrchestrator(
     const { send, receive } = await hs.split()
     const hello =
       proof.psk === undefined
-        ? { type: 'hello', noise: answer, token: await proof.sign!(['hello', run, b64(hs.hash)]) }
+        ? {
+            type: 'hello',
+            noise: answer,
+            token: await proof.sign!(['hello', run, b64(hs.hash)]).catch((err: unknown) => {
+              throw new Unchecked(err)
+            }),
+          }
         : { type: 'hello', noise: answer }
     return { info: parsed, hello, session: new Session(send, receive, true) }
   }
@@ -467,35 +519,53 @@ export function sealOrchestrator(
     },
     async poll(signal) {
       const out: RelayMessage[] = []
+      const joined = async (
+        b: Joined,
+        since: number,
+        read?: Admitted | Unchecked,
+      ): Promise<void> => {
+        const id = b.id
+        if (sessions.has(id)) return
+        const first = b.info?.['noise']
+        let got: Admitted | Unchecked | string
+        if (admitted.has(first as string))
+          got = 'its join was the relay’s replay of another worker’s'
+        else got = read ?? (await admit(b.info ?? {}).catch(unchecked))
+        if (got instanceof Unchecked) {
+          if (got.outage && performance.now() - since < checkFor.ms) return retry(b, since)
+          // A check that could not run is no mismatch: it was refused as
+          // one, and the cause never said.
+          got = `its token could not be checked: ${got.message}`
+        }
+        if (got === undefined || typeof got === 'string') {
+          const reason = got ?? `its key is not the run’s: ${proof.mismatch}`
+          warn(`[vx] dte: refused a worker: ${reason}`)
+          await me.send(id, { type: 'refused', reason }).catch(unsent('refused', id))
+          await me.remove(id).catch(unsent('remove', id))
+          return
+        }
+        sessions.set(id, got.session)
+        admitted.add(first as string)
+        await me.send(id, got.hello).catch(unsent('hello', id))
+        out.push({ from: 'relay', body: { ...b, info: got.info } })
+      }
+      for (const { b, since, got } of settled.splice(0)) {
+        if (later.get(b.id)?.since !== since) continue
+        later.delete(b.id)
+        await joined(b, since, got)
+      }
       for (const m of await me.poll(signal)) {
         if (m.from === 'relay') {
           const b = m.body as { type?: string; id?: string; info?: Record<string, unknown> | null }
           if (b.type === 'joined') {
-            const id = b.id!
-            if (sessions.has(id)) continue
-            const first = b.info?.['noise']
-            // A check that could not run (GitHub's keys unreachable) is no
-            // mismatch: it was refused as one, and the cause never said.
-            const got = admitted.has(first as string)
-              ? 'its join was the relay’s replay of another worker’s'
-              : await admit(b.info ?? {}).catch(
-                  (err: unknown) =>
-                    `its token could not be checked: ${err instanceof Error ? err.message : String(err)}`,
-                )
-            if (got === undefined || typeof got === 'string') {
-              const reason = got ?? `its key is not the run’s: ${proof.mismatch}`
-              warn(`[vx] dte: refused a worker: ${reason}`)
-              await me.send(id, { type: 'refused', reason }).catch(unsent('refused', id))
-              await me.remove(id).catch(unsent('remove', id))
-              continue
-            }
-            sessions.set(id, got.session)
-            admitted.add(first as string)
-            await me.send(id, got.hello).catch(unsent('hello', id))
-            out.push({ from: 'relay', body: { ...b, info: got.info } })
+            // One already waiting on its check keeps its first minute.
+            if (!later.has(b.id!)) await joined(b as Joined, performance.now())
             continue
           }
-          if (b.type === 'lost') sessions.delete(b.id!)
+          if (b.type === 'lost') {
+            sessions.delete(b.id!)
+            later.delete(b.id!)
+          }
           out.push(m)
           continue
         }

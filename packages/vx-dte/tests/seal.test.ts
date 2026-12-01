@@ -304,6 +304,7 @@ it('a token it could not check refuses the worker by that cause, and says it', a
     R3,
     proof(() => Promise.reject(new Error('GitHub keys: HTTP 503'))),
     (m) => said.push(m),
+    { ms: 0, againMs: 0 },
   )
   const a = await sealWorker(
     (info) => join(r.url, R3, 'worker', info, undefined),
@@ -315,6 +316,77 @@ it('a token it could not check refuses the worker by that cause, and says it', a
   const reason = 'its token could not be checked: GitHub keys: HTTP 503'
   expect((await until(a)).map((m) => m.body)).toEqual([{ type: 'refused', reason }])
   expect(said).toEqual([`[vx] dte: refused a worker: ${reason}`])
+})
+
+// 2026-11-30: a minute GitHub's token endpoint timed out refused two healthy
+// workers of one run: a check that could not run is tried again first.
+it('tries again a token it could not check, and admits the worker once it can', async () => {
+  const r = relay()
+  const said: string[] = []
+  let down = 2
+  const o = sealOrchestrator(
+    await join(r.url, R3, 'orchestrator', null, undefined),
+    R3,
+    {
+      sign: async () => 'token',
+      check: async () => {
+        if (down-- > 0) throw new Error("GitHub's OIDC token: The operation timed out.")
+        return true
+      },
+      mismatch: 'run both in this repository',
+    },
+    (m) => said.push(m),
+    { ms: 60_000, againMs: 0 },
+  )
+  const a = await sealWorker(
+    (info) => join(r.url, R3, 'worker', info, undefined),
+    R3,
+    { sign: async () => 'token', check: async () => true, mismatch: '' },
+    { v: 1 },
+  )
+  const [joined] = await until(o)
+  expect(joined!.body).toMatchObject({ type: 'joined', id: a.id, info: { v: 1 } })
+  expect(said).toEqual([])
+  await o.send(a.id, { type: 'welcome', name: 'worker#1' })
+  expect((await until(a)).map((m) => m.body)).toEqual([{ type: 'welcome', name: 'worker#1' }])
+})
+
+// Review of the above: a retry awaited in the poll held every admitted
+// worker's messages for as long as GitHub took to fail it again.
+it('reads an admitted worker while another’s check is tried again', async () => {
+  const r = relay()
+  let b = 0
+  const o = sealOrchestrator(
+    await join(r.url, R3, 'orchestrator', null, undefined),
+    R3,
+    {
+      sign: async () => 'token',
+      check: (token) => {
+        if (token !== 'b') return Promise.resolve(true)
+        return b++ === 0 ? Promise.reject(new Error('timed out')) : new Promise<boolean>(() => {})
+      },
+      mismatch: 'run both in this repository',
+    },
+    () => {},
+    { ms: 60_000, againMs: 0 },
+  )
+  const worker = (token: string) =>
+    sealWorker(
+      (info) => join(r.url, R3, 'worker', info, undefined),
+      R3,
+      { sign: async () => token, check: async () => true, mismatch: '' },
+      { v: 1 },
+    )
+  const a = await worker('a')
+  await until(o)
+  await o.send(a.id, { type: 'welcome', name: 'worker#1' })
+  await until(a)
+  await worker('b')
+  expect(await o.poll()).toEqual([])
+  // The retry is out, and never answers.
+  while (b < 2) await Bun.sleep(1)
+  await a.send('orchestrator', { type: 'ran', task: 't' })
+  expect((await until(o)).map((m) => m.body)).toEqual([{ type: 'ran', task: 't' }])
 })
 
 it('loses a worker whose body the relay changed', async () => {
