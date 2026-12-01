@@ -352,6 +352,29 @@ export async function whyCmd(args: readonly string[]): Promise<number> {
     // Each run keeps its hits packed: this verb reads them as rows.
     expandHits(db)
     const target = await rootSpelled(at, parsed.target)
+    // Cut off on its first run, the task has no row anywhere, and resolving
+    // it read "no runs yet" where a stopped run is named.
+    const here =
+      parsed.runId === undefined || target.includes('#')
+        ? null
+        : await findCwdProject(process.cwd(), at)
+    const asked = target.includes('#') ? target : here === null ? undefined : `${here}#${target}`
+    if (parsed.runId !== undefined && asked !== undefined) {
+      const [project, task] = splitTaskId(asked)
+      const known = resolveRunId(db, parsed.runId, 'vx why')
+      if (
+        known !== null &&
+        getInvocation(db, known) === null &&
+        db
+          .query('SELECT 1 FROM main.runs WHERE project = ? AND task = ? LIMIT 1')
+          .get(project, task) === null &&
+        (await declares(at, asked, !target.includes('#'))) === 'task'
+      )
+        throw new UserError(
+          `vx why: run ${known} was stopped before ${asked} ended, so vx kept no row for it`,
+          'VX_E_NO_HISTORY',
+        )
+    }
     const taskId = await resolveTarget(
       cache,
       target,

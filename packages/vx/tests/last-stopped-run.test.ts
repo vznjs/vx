@@ -38,6 +38,7 @@ beforeAll(async () => {
   bad: { exec: { command: 'echo boom; exit 3' } },
   build: { exec: { command: 'echo built' }, inputs: { files: ['package.json'] }, outputs: { files: [] }, cache: true },
   slow: { exec: { command: 'echo $$ > pid.txt; exec sleep 30' } },
+  fresh: { exec: { command: 'echo $$ > pid.txt; exec sleep 30' } },
   wait: { exec: { command: 'test -f quick || { echo $$ > pid.txt; exec sleep 30; }' } },
 } }
 `,
@@ -129,4 +130,24 @@ it('`vx last <id> --log` of a task the stop cut off says the stop ended it', asy
     code: 1,
     err: `✗ vx last  run ${id} was stopped before a#wait ended, so vx kept no row for it\n`,
   })
+}, 30_000)
+
+// Cut off on its first run, a task has no row anywhere: `vx why --run` said
+// "no runs of a#fresh yet" and `--log` "no recorded run … did you mean
+// a#build?", where a task that ran before was told the stop ended it.
+it('a task the stop cut off on its first run says the stop ended it', async () => {
+  const out = await stopAfterSlowStarts('a#build', 'a#fresh')
+  const id = / · run (\S+)\n/.exec(out)?.[1]
+  const why = vx('why', 'a#fresh', '--run', id!)
+  const log = vx('last', id!, '--log', 'a#fresh')
+  // By its bare name, from its project's folder, as `vx run fresh` there.
+  const p = Bun.spawnSync({ cmd: [process.execPath, BIN, 'why', 'fresh', '--run', id!], cwd: dir })
+  expect([why.code, why.err, p.exitCode, p.stderr.toString(), log.code, log.err]).toEqual([
+    1,
+    `✗ vx why  run ${id} was stopped before a#fresh ended, so vx kept no row for it\n`,
+    1,
+    `✗ vx why  run ${id} was stopped before a#fresh ended, so vx kept no row for it\n`,
+    1,
+    `✗ vx last  run ${id} was stopped before a#fresh ended, so vx kept no row for it\n`,
+  ])
 }, 30_000)

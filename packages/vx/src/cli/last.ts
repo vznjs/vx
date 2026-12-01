@@ -1228,9 +1228,15 @@ async function printLog(
     if (noRuns() && new LocalHistoryProvider(db).recentTaskIds().length === 0) throw noRunsYet()
     // A task that ran, but not in the run named: listed back as a pick,
     // it read as recorded there. Said as `vx why --run` says it.
-    if (known !== null && new LocalHistoryProvider(db).recentTaskIds().includes(taskId))
+    // One cut off on its first run has no row anywhere, but is declared.
+    const stopped = known !== null && getInvocation(db, known) === null
+    if (
+      known !== null &&
+      (new LocalHistoryProvider(db).recentTaskIds().includes(taskId) ||
+        (stopped && taskId.includes('#') && (await declaresHere(at, ...splitTaskId(taskId)))))
+    )
       throw new UserError(
-        getInvocation(db, known) === null
+        stopped
           ? `vx last: run ${known} was stopped before ${taskId} ended, so vx kept no row for it`
           : `vx last: run ${known} has no row for ${taskId}; \`vx last ${known}\` shows what it ran`,
         'VX_E_NO_HISTORY',
