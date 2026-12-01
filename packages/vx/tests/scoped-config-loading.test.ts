@@ -323,12 +323,14 @@ describe('scoped config loading', () => {
   )
 
   it(
-    'a malformed cross spec is the schema’s error, naming the config and field',
+    'a malformed cross spec is the GRAPH BUILDER’s error, placed at the field',
     async () => {
       // Config loading walks `dependsOn` to find `pkg#task` targets whose
       // configs it must pull in, and swallows a spec it cannot parse on
-      // purpose: the schema refuses it, naming the config and
-      // `tasks.<name>.dependsOn`, so `vx lock` frames its line.
+      // purpose: the graph builder reports it, with the offending task's id
+      // in front, which `vx lock` places at the config's line. Rethrowing
+      // here would surface the same sentence stripped of the one thing that
+      // says WHERE to fix it — and earlier, from a load that has no task.
       await addProject(
         'lib',
         `export default { tasks: { build: {

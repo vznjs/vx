@@ -674,8 +674,8 @@ Errors:
 
 `dependsOnProblem` rejects the BARE wildcards (`*`, `^*`) and
 negation in `dependsOn` — those are filter-only — and a pattern in
-the `pkg#task` form. The schema asks it at load, so `vx lock` frames
-the line; `graph/task-graph.ts` asks again for entries a plugin added. A partial pattern in the `self` and `deps` forms
+the `pkg#task` form. `graph/task-graph.ts` asks it; `vx lock` places
+its refusal at the config's line. A partial pattern in the `self` and `deps` forms
 (`build.*`, `^build.*`) is legal there: it names a namespace of tasks
 to add (Nx 19.5 parity), every other same-project task matching it,
 or the matching tasks of each dependency; zero matches is legal, since

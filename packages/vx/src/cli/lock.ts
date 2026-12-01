@@ -150,6 +150,14 @@ function graphRefusalField(
 ): { project: string; task: string; field: string } | undefined {
   const msg = err.message
   if (err.code === 'VX_E_DEPENDS_ON') {
+    // An entry the parser cannot read (`#build`, `^`).
+    const bad = /^([^#]+)#(.+?): invalid dependsOn ("(?:[^"\\]|\\.)*"): (.+)$/s.exec(msg)
+    if (bad !== null)
+      return {
+        project: bad[1]!,
+        task: bad[2]!,
+        field: `dependsOn cannot read ${bad[3]!}: ${bad[4]!}`,
+      }
     const m = /^([^#]+)#(.+?): dependsOn (.+)$/s.exec(msg)
     if (m === null) return undefined
     // `does not accept …` reads on from the field; a named dep takes `names`.

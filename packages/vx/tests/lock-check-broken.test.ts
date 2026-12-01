@@ -250,6 +250,32 @@ it("a workspaceFiles output inside another task's output is named at the field",
   }
 })
 
+// `#build` in dependsOn was refused naming the task id: `vx lock` framed
+// no line, where `*` or a missing task was placed at the field.
+it('a dependsOn entry the parser cannot read is named at the field', async () => {
+  const ws = await makeWorkspace({ prefix: 'vx-lock-check-spec-' })
+  try {
+    const a = await addProject(ws, 'a', CONFIG)
+    expect(Bun.spawnSync({ cmd: [process.execPath, BIN, 'lock'], cwd: ws }).exitCode).toBe(0)
+    await writeFile(
+      path.join(a, 'vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'true' }, dependsOn: ['#build'] } } }\n`,
+    )
+    const r = Bun.spawnSync({
+      cmd: [process.execPath, BIN, 'lock', '--check', '--format', 'json'],
+      cwd: ws,
+    })
+    const { problems } = JSON.parse(r.stdout.toString()) as {
+      problems: { code: string; message: string }[]
+    }
+    expect(problems.find((p) => p.code === 'VX_E_DEPENDS_ON')?.message).toBe(
+      'packages/a/vx.config.mjs: tasks.build.dependsOn cannot read "#build": pkg#task requires a non-empty project AND task',
+    )
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
 // Seven codes the docs told an agent to branch on reached it only as prose:
 // `vx lock` prints no JSON, and the audit's problems were strings.
 it('each graph rule reaches the audit under its own code', async () => {
