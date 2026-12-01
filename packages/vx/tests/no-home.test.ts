@@ -2,23 +2,24 @@
 // no home directory, and `os.homedir()` throws there: every `vx run` crashed
 // as "a bug in vx" while loading `.vx/workspace.ts`. No home is an answer:
 // no shared store (`~/.vx`), no user `.npmrc`, and a `~` path refused by name.
-// `mock.module` holds for the whole file, so the row has a file of its own.
 import * as realOs from 'node:os'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, it, mock } from 'bun:test'
 
+// `mock.module` holds for the whole test process and a second one does not
+// undo it: show-info.test.ts, on a shard with this file, met no home. So
+// the mock throws only while this file runs.
+let homeless = true
+const realHomedir = realOs.homedir
+const homedir = (): string => {
+  if (!homeless) return realHomedir()
+  throw new Error('ENOENT: no such file or directory, uv_os_homedir')
+}
 await mock.module('node:os', () => ({
   ...realOs,
-  default: {
-    ...realOs,
-    homedir: () => {
-      throw new Error('ENOENT: no such file or directory, uv_os_homedir')
-    },
-  },
-  homedir: () => {
-    throw new Error('ENOENT: no such file or directory, uv_os_homedir')
-  },
+  default: { ...realOs, homedir },
+  homedir,
 }))
 const { expandHome, loadWorkspaceConfig, resolveCacheDir, resolveStoreRoot } =
   await import('../src/workspace/index.js')
@@ -47,6 +48,7 @@ beforeAll(() => {
   git('commit', '-qm', 'init')
 })
 afterAll(() => {
+  homeless = false
   if (home !== undefined) process.env['HOME'] = home
   rmSync(root, { recursive: true, force: true })
 })
