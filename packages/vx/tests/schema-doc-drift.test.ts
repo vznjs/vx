@@ -137,6 +137,22 @@ const CASES: Array<[string, () => string | null | Promise<string | null>]> = [
     },
   ],
   [
+    '<message> — its path holds a question mark, under which Bun cannot resolve every import; move the workspace to a path without one',
+    // A `../` import from a folder whose path holds `?`.
+    async () => {
+      const dir = path.join(scratchDir(), 'w?x')
+      await Bun.write(path.join(dir, 'shared.ts'), 'export const tasks = {}\n')
+      const file = path.join(dir, 'pkg', 'vx.config.ts')
+      await Bun.write(file, "import { tasks } from '../shared.ts'\nexport default { tasks }\n")
+      try {
+        await loadProjectConfig(file)
+        return null
+      } catch (err) {
+        return (err as Error).message
+      }
+    },
+  ],
+  [
     '<path> is <what> — a config must be JSON data, because the cache key is built from its JSON',
     () => validated({ tasks: { b: { ...ok, description: () => 'b' } } }),
   ],
