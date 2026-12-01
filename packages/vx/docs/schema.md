@@ -1380,6 +1380,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - With `files: []` and a lockfile plugin (`@vzn/vx-lockfile`), a lockfile change still misses.
 - `/etc/**` and `../shared/**` are refused, in every input and output glob: use `inputs.workspaceFiles` for paths outside the project.
 - `~/.npmrc` is refused in every input and output glob: vx expands no `~`, so it would name a folder called `~` in the project. `[~]/x` names that folder.
+- `$HOME/.npmrc` and `${XDG_CONFIG_HOME}/x` are refused the same way: vx expands no variable. `[$]HOME/x` names a folder called `$HOME`.
 - `{../shared,src}/**` and `{/etc,src}/*` are refused too: a brace alternative counts.
 - An escaped brace opens none: `'\\{/notes.md'`, a file under a folder named `{`, is relative.
 - `src\**`, `src\*.ts`, `C:\src\**` and `C:/src/**` are refused, naming the forward-slash glob to write.

@@ -919,6 +919,25 @@ describe('glob and filter refusals the sweep found unheld (item 653)', () => {
       expect(cacheRefusal({ files: ['src/**', g] })).toBeNull()
   })
 
+  // `$HOME/.npmrc` named a folder called `$HOME`, as `~` did: no shell reads a glob.
+  it('a glob starting at an env var is refused: vx expands none', () => {
+    const env = (field: string, g: string, v: string, root: string) =>
+      `${CFG}: tasks.t.${field}: "${g}" starts at "${v}", which vx does not expand — ` +
+      `globs are ${root}-relative, so it names a folder called "${v}" there (write "[$]${v.slice(1)}" for that folder)`
+    for (const [g, v] of [
+      ['$HOME/.npmrc', '$HOME'],
+      ['!$HOME/x', '$HOME'],
+      ['${XDG_CONFIG_HOME}/x', '${XDG_CONFIG_HOME}'],
+      ['{$HOME/x,src/**}', '$HOME'],
+    ] as const)
+      expect(cacheRefusal({ files: ['src/**', g] })).toBe(env('inputs.files', g, v, 'project'))
+    expect(cacheRefusal({ files: ['src/**'], workspaceFiles: ['$HOME/.npmrc'] })).toBe(
+      env('inputs.workspaceFiles', '$HOME/.npmrc', '$HOME', 'workspace-root'),
+    )
+    for (const g of ['[$]HOME/x', 'routes/$id.tsx', '$id.tsx', 'src/$HOME/x', 'a$HOME/x'])
+      expect(cacheRefusal({ files: ['src/**', g] })).toBeNull()
+  })
+
   it('"." in workspaceFiles names the workspace root and is refused', () => {
     expect(cacheRefusal({ files: ['src/**'], workspaceFiles: ['.'] })).toBe(
       `${CFG}: tasks.t.inputs.workspaceFiles: "." names the workspace root itself and selects nothing — use "**" for everything under it`,

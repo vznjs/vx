@@ -1863,10 +1863,19 @@ function isAbsoluteGlob(glob: string): boolean {
  */
 function assertNoHomeGlob(glob: string, where: string, root: string): void {
   const g = glob.startsWith('!') ? glob.slice(1) : glob
-  if (!/^~(\/|$)/.test(g) && !/^\{(?:[^{}]*,)?~(\/|[,}])/.test(g)) return
+  if (/^~(\/|$)/.test(g) || /^\{(?:[^{}]*,)?~(\/|[,}])/.test(g))
+    throw new UserError(
+      `${where}: "${glob}" starts at "~", which vx does not expand — ` +
+        `globs are ${root}-relative, so it names a folder called "~" there (write "[~]" for that folder)`,
+    )
+  // `$HOME/.npmrc` and `${XDG_CONFIG_HOME}/x` likewise: no shell reads a glob.
+  const v = /^(?:\{(?:[^{}]*,)?)?(\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*))(?:\/|$|(?<=\{.*)[,}])/.exec(
+    g,
+  )?.[1]
+  if (v === undefined) return
   throw new UserError(
-    `${where}: "${glob}" starts at "~", which vx does not expand — ` +
-      `globs are ${root}-relative, so it names a folder called "~" there (write "[~]" for that folder)`,
+    `${where}: "${glob}" starts at "${v}", which vx does not expand — ` +
+      `globs are ${root}-relative, so it names a folder called "${v}" there (write "[$]${v.slice(1)}" for that folder)`,
   )
 }
 
