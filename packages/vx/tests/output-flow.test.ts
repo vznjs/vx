@@ -1451,6 +1451,23 @@ describe('persistent post-ready output', () => {
     }
   })
 
+  // A server ready at taskComplete read `success` in hash-only's audit line
+  // even when it died after ready and failed the run: the line now waits
+  // for runEnd and names the outcome it ended with.
+  it("hash-only names a server's final outcome, once", () => {
+    for (const end of ['failed', 'success'] as const) {
+      const out = sink()
+      const log = defaultLogger(NO_COLORS, { mode: 'hash-only' }, out)
+      const n = mkPersistent('app#server')
+      const outcome = mkOutcome(n, 'success', { durationMs: 7 })
+      log.taskComplete(n, outcome)
+      expect(out.text()).toBe('')
+      if (end === 'failed') outcome.status = 'failed'
+      log.runEnd?.()
+      expect(out.text()).toBe(`${end} app#server abcdef0123456789\n`)
+    }
+  })
+
   // A server healthy at the summary that dies after it: errors-only reset
   // its tail at runEnd, so what it wrote between ready and the summary (a
   // crash message right after ready) never printed.

@@ -1894,6 +1894,8 @@ Default: `VX_RUN_OUTPUT_LOGS`, else set by the run's flow. On CI, `errors-only`.
   with what it wrote since: the CI noise budget.
 - `hash-only` prints no log output at all: the run's audit trail of
   which key each task resolved to.
+- A server's `hash-only` line prints at the run's end, with the
+  outcome it ended with: one that died after ready reads `failed`.
 - The end-of-run summary always prints.
 
 </div>

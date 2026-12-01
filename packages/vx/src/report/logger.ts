@@ -1063,6 +1063,9 @@ export function defaultLogger(
       if (flushedPersistent) flushKept()
       else {
         flushedPersistent = true
+        if (view.mode === 'hash-only')
+          for (const t of persistentTails.values())
+            if (t.outcome !== undefined) emitLine(formatTaskHashLine(t.node, t.outcome, colors))
         if (view.mode !== 'none') {
           for (const t of persistentTails.values()) {
             // No outcome: still pre-ready, so no since-ready window; its output
@@ -1330,7 +1333,9 @@ export function defaultLogger(
         return
       case 'hash-only': {
         // The word carries the outcome; the key is what this mode shows,
-        // absent when never computed.
+        // absent when never computed. A server's waits for runEnd: ready
+        // read `success`, and one that died after it said so over its red.
+        if (persistentTails.get(node.id)?.outcome === outcome) return
         emitLine(formatTaskHashLine(node, outcome, colors))
         return
       }
