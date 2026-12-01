@@ -421,6 +421,31 @@ describe('exec.timeout — persistent task (readiness bound)', () => {
     },
     TIMEOUT,
   )
+
+  // A failed one-shot keeps its key (`--output-logs hash-only`, `vx last`,
+  // `vx why`); a server that never became ready dropped the one it had
+  // computed, so its audit line read `failed srv#dev` with none.
+  it(
+    'a server that never became ready keeps its key',
+    async () => {
+      await addProject(
+        fixture.root,
+        'srv',
+        `export default {
+          tasks: {
+            dev: { exec: { command: 'exit 5', persistent: { readyWhen: 'Listening' } } },
+            e2e: { dependsOn: ['dev'], exec: { command: 'true' } },
+          },
+        }
+        `,
+      )
+      const r = await run({ cwd: fixture.root, tasks: ['e2e'], log: silentLogger(fixture) })
+      const dev = r.outcomes.find((o) => o.node.taskName === 'dev')!
+      expect(dev.notReady).toBe('exited')
+      expect(dev.hash).toMatch(/^[0-9a-f]{16}$/)
+    },
+    TIMEOUT,
+  )
 })
 
 describe('exec.timeout — loader validation', () => {
