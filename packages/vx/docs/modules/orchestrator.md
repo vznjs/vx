@@ -3261,14 +3261,25 @@ interface LoadProjectsBase {
   warn: (m: string) => void
   lock?: boolean // `vx lock`'s audit: the one load that runs the `project` hooks
   staged?: ReadonlyMap<string, ProjectEntry> // entries a load in this process already produced
+  sparseLater?: boolean // a project a sparse checkout left out loads from the lock into `sparseLeft` instead of refusing
 }
 export interface LoadedProjects {
   projects: Map<string, ProjectEntry>
   configured: readonly ProjectMeta[] // every project that can carry tasks
   stage?: Map<string, ProjectConfig> // with `lock`: each config the hooks left, by dir, before the default build
   reads?: Map<string, Set<string>> // with `stage`: the files each project's plugins made it from, by dir
+  sparseLeft?: Map<string, SparseLeft> // with `sparseLater`: the projects a sparse checkout left out, by name
 }
 export function loadProjects(args: LoadProjectsArgs): Promise<LoadedProjects>
+// A project a sparse checkout left out: its name, dir, and the path `git sparse-checkout add` takes.
+export interface SparseLeft {
+  name: string
+  dir: string
+  add: string
+}
+// "X is outside this sparse checkout, but this run needs it": a run under
+// `--affected` says it only when a kept task is the project's.
+export function sparseRefusal(workspaceRoot: string, left: readonly SparseLeft[]): UserError
 
 /** A reader's view: from the lock (no lock is NO_LOCK), every stage applied, no closure. */
 export function loadResolvedProjects(
