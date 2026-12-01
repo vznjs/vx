@@ -924,6 +924,21 @@ describe('glob and filter refusals the sweep found unheld (item 653)', () => {
     expect(cacheRefusal({ files: ['src/**'], workspaceFiles: ['tsconfig.json'] })).toBeNull()
   })
 
+  // Two tags, or two pipelines, that are one name in two Unicode forms:
+  // `--filter tag:café` or `vx pipeline café` reached only one of them.
+  it('refuses a tag or pipeline name in two Unicode forms', () => {
+    const [nfc, nfd] = ['caf\u00e9', 'cafe\u0301']
+    expect(() => validateProjectConfig({ tags: [nfc, nfd], tasks: {} } as never, CFG)).toThrow(
+      `${CFG}: tag "${nfd}" is "${nfc}" written in another Unicode form`,
+    )
+    expect(() =>
+      validateWorkspace(
+        { pipelines: { [nfc]: { tasks: ['a'] }, [nfd]: { tasks: ['a'] } } } as never,
+        WS,
+      ),
+    ).toThrow(`${WS}: pipeline name "${nfd}" is "${nfc}" written in another Unicode form`)
+  })
+
   // A malformed entry passed `vx lock`, and the run failed the task late,
   // after its upstream ran, naming `dependsOn`. The parser's reason, not
   // "names no task in dependsOn", which sends the author after a typo.

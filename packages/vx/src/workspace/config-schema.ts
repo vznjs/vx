@@ -306,6 +306,12 @@ function validatePipelines(value: unknown, configPath: string): void {
     throw new UserError(
       `${configPath}: \`pipelines\` must be an object of named pipelines, like { pr: { tasks: ['lint', 'test'] } }`,
     )
+  assertOneForm(
+    Object.keys(value),
+    (name, other) =>
+      `${configPath}: pipeline name ${JSON.stringify(name)} is ${JSON.stringify(other)} written in ` +
+      `another Unicode form — vx pipeline reaches only the one typed the same way. Rename one.`,
+  )
   for (const [name, p] of Object.entries(value)) {
     const at = `${configPath}: \`pipelines.${name}\``
     if (name.trim() === '' || name.startsWith('-') || /\s/.test(name) || hasControl(name))
@@ -712,6 +718,12 @@ export function validateProjectConfig(
     throw new UserError(`${configPath}: \`tags\` must be an array of non-empty strings`)
   }
   if (tags !== undefined) assertOnce(tags as string[], `${configPath}: \`tags\``)
+  assertOneForm(
+    (tags ?? []) as string[],
+    (name, other) =>
+      `${configPath}: tag ${JSON.stringify(name)} is ${JSON.stringify(other)} written in another ` +
+      `Unicode form — --filter tag: and run.rules reach only the one typed the same way. Drop one.`,
+  )
   for (const tag of (tags ?? []) as string[]) {
     const why = tagProblem(tag)
     if (why !== null) {
@@ -736,18 +748,12 @@ export function validateProjectConfig(
     throw new UserError(`${configPath}: \`tasks\` must be an object keyed by task name`)
   }
   for (const [name, task] of Object.entries(tasks)) validateTask(name, task, configPath, ownConfig)
-  // One name in two Unicode forms: both loaded, printed alike, and the CLI
-  // reached only the one typed the same way.
-  const forms = new Map<string, string>()
-  for (const name of Object.keys(tasks)) {
-    const other = forms.get(name.normalize('NFC'))
-    if (other !== undefined)
-      throw new UserError(
-        `${configPath}: task name ${JSON.stringify(name)} is ${JSON.stringify(other)} written in another ` +
-          `Unicode form — dependsOn, inputs.tasks and the CLI reach only the one typed the same way. Rename one.`,
-      )
-    forms.set(name.normalize('NFC'), name)
-  }
+  assertOneForm(
+    Object.keys(tasks),
+    (name, other) =>
+      `${configPath}: task name ${JSON.stringify(name)} is ${JSON.stringify(other)} written in another ` +
+      `Unicode form — dependsOn, inputs.tasks and the CLI reach only the one typed the same way. Rename one.`,
+  )
 }
 
 /** One task's fields, in the order a config states them: the first problem is the one said. */
@@ -1769,6 +1775,22 @@ function assertNoBraceRange(glob: string, where: string): void {
     `${where}: "${glob}" holds the brace range ${m[0]}, which vx expands only within one case ` +
       `and up to ${BRACE_RANGE_LIMIT} names. Write a smaller range or a comma brace.`,
   )
+}
+
+/**
+ * Two names that are one name in two Unicode forms: both loaded, printed
+ * alike, and the CLI reached only the one typed the same way.
+ */
+function assertOneForm(
+  names: Iterable<string>,
+  said: (name: string, other: string) => string,
+): void {
+  const forms = new Map<string, string>()
+  for (const name of names) {
+    const other = forms.get(name.normalize('NFC'))
+    if (other !== undefined && other !== name) throw new UserError(said(name, other))
+    forms.set(name.normalize('NFC'), name)
+  }
 }
 
 /**
