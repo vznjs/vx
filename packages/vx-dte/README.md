@@ -1074,8 +1074,9 @@ a worker's when it is done.
   every other token ask stops at 3 tries in 10 s.
 - A worker whose OIDC token could not be checked (GitHub out of reach) is
   checked again for a minute, 2 s after each failed check, off the loop
-  that reads the other workers. Only then is it refused, by that cause, not
-  as a key mismatch, and the run says so.
+  that reads the other workers.
+- Only then is it refused, by that cause, not as a key mismatch, and the
+  run says so.
 
 </details>
 

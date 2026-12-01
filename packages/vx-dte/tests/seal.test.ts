@@ -391,7 +391,7 @@ it('keeps a worker whose check is tried again alive past the heartbeats that los
   for (let i = 0; i < 100 && got.length === 0; i++) await Bun.sleep(10)
   expect(got.map((m) => m.body)).toEqual([{ type: 'welcome', name: 'worker#1' }])
   await a.leave()
-}, 10_000)
+})
 
 // Review of the above: a retry awaited in the poll held every admitted
 // worker's messages for as long as GitHub took to fail it again.
