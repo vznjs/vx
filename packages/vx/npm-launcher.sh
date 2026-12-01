@@ -64,7 +64,12 @@ if [ -z "${VX_HANDED_OFF-}" ] && [ -z "$stay" ]; then
     if [ -n "$root" ]; then
       bin=$d/node_modules/.bin/$base
       # -O: a vx another user planted would run as you.
-      if [ -d "$d/node_modules/$scope/$base" ] && [ ! "$d/node_modules/$scope/$base" -ef "$here" ] && [ -x "$bin" ] && [ -O "$bin" ]; then
+      if [ -d "$d/node_modules/$scope/$base" ] && [ ! "$d/node_modules/$scope/$base" -ef "$here" ] && [ -e "$bin" ] && [ -O "$bin" ]; then
+        # One that lost its mode bits is named, as the compiled binary names it.
+        if [ ! -x "$bin" ]; then
+          echo "vx: cannot start the project's vx, $bin: it is not an executable file. Reinstall the workspace's dependencies." >&2
+          exit 126
+        fi
         VX_HANDED_OFF=$self
         export VX_HANDED_OFF
         exec "$bin" "$@"
