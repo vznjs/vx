@@ -730,7 +730,7 @@ describe('cacheKeyDiff', () => {
       )
     })
   })
-  // `--no-cache` / `--cache-policy=local:r` passes and saves nothing: the
+  // `--no-cache` / `--cache-policy=local:r` passes and saves nothing here: the
   // note blamed a prune for it.
   it('names a run that did not write the cache, not a prune', () => {
     const run = (cache: Cache, hash: string, runId: string, startedAt: number, policy: string) =>
@@ -739,13 +739,14 @@ describe('cacheKeyDiff', () => {
         invocation: mkInvocation({ runId, startedAt, cachePolicy: policy }),
       })
     const rw = 'local:rw,remote:'
-    for (const policy of ['local:,remote:', 'local:r,remote:']) {
+    // A remote-only write keeps no fingerprints either: they live with the local entry.
+    for (const policy of ['local:,remote:', 'local:r,remote:', 'local:,remote:rw']) {
       withCache((cache) => {
         run(cache, 'hA', 'r-1', 1000, rw)
         run(cache, 'hB', 'r-2', 2000, policy)
         seedEntryInputs(cache, 'hA', [{ kind: 'file', name: 'a.ts', hash: 'x' }])
         expect(cacheKeyDiff(indexDb(cache), 'r-2', 'pkg#test').note).toBe(
-          'cache key changed but input fingerprints are unavailable — this run did not write the cache (--no-cache, or a --cache-policy without write) and saved no entry; only the key change is known',
+          'cache key changed but input fingerprints are unavailable — this run did not write the local cache (--no-cache, or a --cache-policy without local write) and saved no entry; only the key change is known',
         )
       })
     }
@@ -760,7 +761,7 @@ describe('cacheKeyDiff', () => {
       expect([diff.previousRunId, diff.entries.map((e) => e.name), diff.note]).toEqual([
         'r-1',
         ['a.ts'],
-        '1 cache-key component(s) changed since run r-1, the last that saved an entry (the previous run did not write the cache: --no-cache, or a --cache-policy without write)',
+        '1 cache-key component(s) changed since run r-1, the last that saved an entry (the previous run did not write the local cache: --no-cache, or a --cache-policy without local write)',
       ])
     })
     // With no saved run before it, the cause is still named.
@@ -769,7 +770,7 @@ describe('cacheKeyDiff', () => {
       run(cache, 'hC', 'r-3', 3000, rw)
       seedEntryInputs(cache, 'hC', [{ kind: 'file', name: 'a.ts', hash: 'z' }])
       expect(cacheKeyDiff(indexDb(cache), 'r-3', 'pkg#test').note).toBe(
-        'cache key changed but input fingerprints are unavailable — the previous run did not write the cache (--no-cache, or a --cache-policy without write) and saved no entry; only the key change is known',
+        'cache key changed but input fingerprints are unavailable — the previous run did not write the local cache (--no-cache, or a --cache-policy without local write) and saved no entry; only the key change is known',
       )
     })
   })

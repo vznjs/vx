@@ -20,6 +20,8 @@ import { clampInt, MASKED, secretNamed, splitTaskId } from '../util/index.js'
 // A recorded `cache_policy` is the `--cache-policy` spec (`local:rw,remote:r`).
 const readsCache = (spec: string): boolean => /(?:^|,)(?:local|remote):w?r/.test(spec)
 const writesCache = (spec: string): boolean => /(?:^|,)(?:local|remote):r?w/.test(spec)
+// Fingerprints live with the local entry: a remote-only write keeps none.
+const writesLocal = (spec: string): boolean => /(?:^|,)local:r?w/.test(spec)
 
 // ---------------------------------------------------------------------------
 // Run listing + detail
@@ -392,15 +394,15 @@ export interface WhyDidThisRerun {
   note: string
 }
 
-const NO_WRITE = '--no-cache, or a --cache-policy without write'
+const NO_LOCAL_WRITE = '--no-cache, or a --cache-policy without local write'
 
 /** False only when the run's recorded policy writes no cache; an unrecorded one may have. */
-function runWritesCache(db: Database, id: string | null): boolean {
+function runWritesCache(db: Database, id: string | null, writes = writesCache): boolean {
   if (id === null) return true
   const row = db.query('SELECT cache_policy AS p FROM invocations WHERE run_id = ?').get(id) as {
     p: string
   } | null
-  return row === null || writesCache(row.p)
+  return row === null || writes(row.p)
 }
 
 /**
@@ -871,7 +873,7 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
   // A failed previous run kept no fingerprints; the last run that saved an
   // entry still names what moved since.
   // So did one whose run wrote no cache (--no-cache, a read-only policy).
-  const prevNoWrite = isPassStatus(prev.status) && !runWritesCache(db, prev.runId)
+  const prevNoWrite = isPassStatus(prev.status) && !runWritesCache(db, prev.runId, writesLocal)
   if (cur.length > 0 && old.length === 0 && (!isPassStatus(prev.status) || prevNoWrite)) {
     const saved = db
       .query(
@@ -884,7 +886,7 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
     if (saved) {
       const { entries, unchangedCount } = diffKeyComponents(loadEntryInputs(db, saved.hash), cur)
       const why = prevNoWrite
-        ? `the previous run did not write the cache: ${NO_WRITE}`
+        ? `the previous run did not write the local cache: ${NO_LOCAL_WRITE}`
         : `the previous run ended ${prev.status}`
       const since = `run ${saved.runId}, the last that saved an entry (${why})`
       const diff: CacheKeyDiff = {
@@ -912,12 +914,12 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
     const unsaved =
       cur.length === 0 && !isPassStatus(this_.status)
         ? `this run ended ${this_.status}`
-        : cur.length === 0 && !runWritesCache(db, runId)
-          ? `this run did not write the cache (${NO_WRITE})`
+        : cur.length === 0 && !runWritesCache(db, runId, writesLocal)
+          ? `this run did not write the local cache (${NO_LOCAL_WRITE})`
           : old.length === 0 && !isPassStatus(prev.status)
             ? `the previous run ended ${prev.status}`
             : old.length === 0 && prevNoWrite
-              ? `the previous run did not write the cache (${NO_WRITE})`
+              ? `the previous run did not write the local cache (${NO_LOCAL_WRITE})`
               : null
     const withheld =
       unsaved === null && old.length === 0 && isPassStatus(prev.status)
