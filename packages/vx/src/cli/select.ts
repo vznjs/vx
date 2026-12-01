@@ -509,10 +509,7 @@ export async function resolveFilters(
       untracked: async () => (await enumeration())?.untracked ?? null,
       links: async () => {
         const g = await enumeration()
-        if (g === undefined || !g.scopes.includes('.')) return null
-        const out: string[] = []
-        for (const [rel, oid] of g.trusted) if (oid.startsWith('120000:')) out.push(rel)
-        return out
+        return g !== undefined && g.scopes.includes('.') ? g.links : null
       },
       flagged: async () => {
         const g = await enumeration()
