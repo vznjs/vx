@@ -447,6 +447,32 @@ describe('a symlinked input keys what it points to', () => {
   )
 })
 
+// 2026-12-01: `src/www -> ../dist`, a link to the task's own outputs, keyed
+// what each build wrote there, so the key moved under every run and nothing
+// was ever saved. Own outputs are no input, through a link either.
+describe("a link to the task's own outputs keys as the link", () => {
+  it(
+    'a build writing behind it is saved, then hit',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && date +%s%N > dist/stamp && cat src/x.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+      })
+      await mkdir(path.join(app, 'src'), { recursive: true })
+      await writeFile(path.join(app, 'src', 'x.txt'), 'V1\n')
+      await writeFile(path.join(app, '.gitignore'), 'dist\n')
+      await symlink('../dist', path.join(app, 'src', 'www'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      // Control: the task's real input still moves it.
+      await writeFile(path.join(app, 'src', 'x.txt'), 'V2\n')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('V2\n')
+    },
+    TIMEOUT,
+  )
+})
+
 // Principle 6: a glob never crosses into another project, through a link
 // either. A link into a sibling project keys as the link (its target
 // string); followed, `b` keyed `a`'s gitignored dist, so `a`'s restore

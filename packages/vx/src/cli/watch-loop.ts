@@ -1085,6 +1085,10 @@ class WatchLoop {
       try {
         const handle = this.arm(dir ? real : path.dirname(real), dir, (filename) => {
           if (!dir && filename !== name) return
+          // A declared output behind it is no input (cache/linked-inputs.ts):
+          // `www -> dist` re-ran the task on its own write, without end.
+          const at = dir ? path.join(real, filename) : real
+          if (this.isOutputPath(path.dirname(at), path.basename(at))) return
           this.trigger(label, link)
         })
         this.linkArms.set(link, { target: real, handle })

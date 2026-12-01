@@ -54,6 +54,23 @@ describe('vx watch and a symlinked input', () => {
     expect(w.out()).toContain('changed app src/d')
   }, 40_000)
 
+  // `src/www -> ../dist`: the task's own outputs behind a link are no input,
+  // so its write there starts nothing. Followed, every cycle wrote `dist`,
+  // and `www` started the next one, without end (2026-12-01).
+  it('a link to its own outputs: an edit runs once, its write starts nothing', async () => {
+    await symlink('../dist', path.join(f.dir, 'src', 'www'))
+    gitIn(f.root)('add', '-A')
+    f.watch = startWatch(f.root)
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+    await writeFile(path.join(f.dir, 'src', 'a.txt'), 'a2\n')
+    await until(async () => (await executions(f.log)) === 2, 'the rebuild')
+    await Bun.sleep(SETTLE_MS * 2)
+    expect(await executions(f.log), w.out()).toBe(2)
+    expect(w.cycles(), w.out()).toBe(1)
+  }, 40_000)
+
   // Control: the target rewritten with its own bytes is no change.
   it('the target rewritten with the same bytes starts nothing', async () => {
     await writeFile(path.join(outside, 'o.txt'), 'o1\n')

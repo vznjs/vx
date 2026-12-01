@@ -18,7 +18,16 @@
 
 import { readdirSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { relPosix, UserError, xxh3hex } from '../util/index.js'
+import {
+  anyTaskGlob,
+  asTrees,
+  outputMatcher,
+  relPosix,
+  splitNegations,
+  staticPrefix,
+  UserError,
+  xxh3hex,
+} from '../util/index.js'
 import { absentOr } from './key-fold.js'
 
 /** What a dangling link, or a loop of links, holds behind it: nothing to read. */
@@ -210,6 +219,29 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
 }
 
 /**
+ * Whether `real` is the task's own declared output: never its input, as
+ * `dist/**` is not, so a link in its project to `dist` (`www -> dist`) keys
+ * its target string alone. Followed, each build re-keyed the task, which was
+ * never saved, and `vx watch` ran it again on its own write, without end.
+ */
+function ownOutput(bounds: LinkBounds | undefined, real: string, isDir = false): boolean {
+  if (bounds === undefined || !within(bounds.own, real)) return false
+  const outputs = bounds.run.task(bounds.taskId)?.config.outputs?.files
+  if (outputs === undefined || outputs.length === 0) return false
+  const rel = relPosix(bounds.own, real)
+  if (outputMatcher(outputs)(rel)) return true
+  if (!isDir || rel === '') return false
+  // A tree the outputs hold whole (`dist` under `dist/**`) keys as a link to
+  // nothing does: built or not yet, a cold checkout's first key held.
+  const { positive, negative } = splitNegations(outputs)
+  const overlaps = (n: string): boolean => {
+    const p = staticPrefix(n)
+    return p === '.' || within(rel, p, '/') || within(p, rel, '/')
+  }
+  return anyTaskGlob(asTrees(positive))(`${rel}/\0`) && !negative.some(overlaps)
+}
+
+/**
  * The files under `dir` a linked directory keys, relative and `/`-separated,
  * sorted: every regular file and link at any depth. A link is listed, never
  * entered (`behindLink` follows it), so a loop of directories ends. Under
@@ -233,7 +265,8 @@ function walkBehind(dir: string, bounds: LinkBounds | undefined): string[] {
       if (e.isDirectory()) {
         const child = path.join(abs, e.name)
         if (!skipped(childRel) && !otherProject(bounds, child)) walk(child, childRel)
-      } else if (e.isFile() || e.isSymbolicLink()) out.push(childRel)
+      } else if ((e.isFile() || e.isSymbolicLink()) && !ownOutput(bounds, path.join(abs, e.name)))
+        out.push(childRel)
     }
   }
   walk(dir, '')
@@ -270,7 +303,8 @@ async function follow(
   } catch {
     return NOTHING_BEHIND
   }
-  if (seen.has(real) || otherProject(bounds, real)) return NOTHING_BEHIND
+  if (seen.has(real) || otherProject(bounds, real) || ownOutput(bounds, real, st.isDirectory()))
+    return NOTHING_BEHIND
   // A repository's own store, as a `.git/**` input names nothing: walked,
   // every commit and index write re-keyed the task. Its target string keys.
   if (real.split(path.sep).includes('.git')) return NOTHING_BEHIND
