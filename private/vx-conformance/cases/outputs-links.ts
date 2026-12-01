@@ -289,6 +289,30 @@ export const outputsLinks = [
   }),
 
   defineCase({
+    id: 'outputs/output-dir-linked-to-empty-folder-kept',
+    category: 'outputs',
+    kind: 'correctness',
+    title: 'An output directory linked to an empty folder stays the link and fills the folder',
+    why: 'Here a setup step links `dist` to an empty `out`, and the build writes into `dist`. Clearing the outputs must empty the folder, not remove the link: a tool that unlinks it leaves the command no `dist` to write into, or a plain folder where the link was. Either way the files never reach `out`, where the setup expects them. A replay must put them there too.',
+    from: ['committed-through-link'],
+    workspace: one(
+      { command: 'cat src/a.txt > dist/a.js', inputs: ['src/**'], outputs: ['dist/**'] },
+      { 'src/a.txt': 'a\n', '.gitignore': 'dist\nout\n' },
+    ),
+    steps: [
+      { write: { [`${A}/out/x`]: 'x\n' } },
+      { write: { [`${A}/out/x`]: null } },
+      { link: { [`${A}/dist`]: 'out' } },
+      { commit: 'init' },
+      { run: 'build', expect: { exit: 0, files: { [`${A}/out/a.js`]: 'a\n' } } },
+      { check: { links: { [`${A}/dist`]: 'out' } } },
+      { write: { [`${A}/out/a.js`]: null } },
+      { run: 'build', expect: { exit: 0, files: { [`${A}/out/a.js`]: 'a\n' } } },
+      { check: { links: { [`${A}/dist`]: 'out' } } },
+    ],
+  }),
+
+  defineCase({
     id: 'outputs/output-dir-linked-onto-own-folder-keeps-files',
     category: 'outputs',
     kind: 'correctness',

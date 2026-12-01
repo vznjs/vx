@@ -78,6 +78,9 @@ is stable. Then:
   (`bun src/merge.ts`, or patch rows and recompute scores) so the site
   shows the case (`private/vx-docs/tests/conformance.test.ts` needs every
   case there).
+- The root `README.md` table ("How it compares") repeats the scores:
+  update its counts, then `bun test tests/site-samples.unsafe.test.ts`
+  in `packages/vx`.
 - `bun test` in `private/vx-conformance` (inventory, refs) and
   `bun test tests/conformance.test.ts` in `private/vx-docs`.
 
