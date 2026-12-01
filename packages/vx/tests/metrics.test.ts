@@ -1254,6 +1254,13 @@ describe('whyDidThisRerunQuery', () => {
     const unknown =
       'cache key unchanged — re-executed on the same key though this run read the cache; vx cannot name the cause'
     expect(verdict({ entryAt: 500 })).toBe(unknown)
+    // Reading only a remote, it missed what this machine held: that said
+    // "vx cannot name the cause", and a key it saved locally named a prune.
+    for (const policy of ['local:,remote:rw', 'local:w,remote:r'])
+      for (const entryAt of [undefined, 500, 2500])
+        expect(verdict({ policy, ...(entryAt === undefined ? {} : { entryAt }) })).toBe(
+          'cache key unchanged — re-executed because this run did not read the local cache (a --cache-policy without local read) and no remote it read held the key',
+        )
     // The previous run executed and succeeded on a full policy, and no entry
     // holds the key: its save failed (or a prune took it). This blamed
     // --no-cache / --force under a policy that shows neither (X-46).

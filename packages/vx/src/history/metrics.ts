@@ -22,6 +22,7 @@ const readsCache = (spec: string): boolean => /(?:^|,)(?:local|remote):w?r/.test
 const writesCache = (spec: string): boolean => /(?:^|,)(?:local|remote):r?w/.test(spec)
 // Fingerprints live with the local entry: a remote-only write keeps none.
 const writesLocal = (spec: string): boolean => /(?:^|,)local:r?w/.test(spec)
+const readsLocal = (spec: string): boolean => /(?:^|,)local:w?r/.test(spec)
 
 // ---------------------------------------------------------------------------
 // Run listing + detail
@@ -507,6 +508,11 @@ function unchangedKeyNote(
     prev.blockedBy !== null
   ) {
     return `cache key unchanged — the previous run on this key built on ${prev.blockedBy}, whose result was not saved, so it saved nothing and there was nothing to hit`
+  }
+  // Reading only a remote, it missed what this machine held (the previous
+  // run's local entry or outputs): "vx cannot name the cause" when it can.
+  if (policy !== undefined && !readsLocal(policy)) {
+    return 'cache key unchanged — re-executed because this run did not read the local cache (a --cache-policy without local read) and no remote it read held the key'
   }
   if (createdAt !== undefined && createdAt >= this_.startedAt) {
     return 'cache key unchanged — no entry for this key was in the cache when it ran (pruned or evicted), so it executed and saved one'
