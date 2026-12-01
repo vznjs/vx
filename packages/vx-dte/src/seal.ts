@@ -479,6 +479,8 @@ export function sealOrchestrator(
   const settled: { b: Joined; since: number; got: Admitted | Unchecked }[] = []
   const retry = (b: Joined, since: number): void => {
     later.set(b.id, { b, since })
+    // Its worker hears this side, and beats so this side hears it: unsaid, both lost the other in 3 heartbeats.
+    void me.send(b.id, { type: 'wait' }).catch(unsent('wait', b.id))
     setTimeout(() => {
       if (!later.has(b.id)) return
       void admit(b.info ?? {}).then(
@@ -556,7 +558,9 @@ export function sealOrchestrator(
           if (got.outage && performance.now() - since < checkFor.ms) return retry(b, since)
           // A check that could not run is no mismatch: it was refused as
           // one, and the cause never said.
-          got = `its token could not be checked: ${got.message}`
+          got = got.outage
+            ? `its token could not be checked: ${got.message}`
+            : `its join could not be read: ${got.message}`
         }
         if (got === undefined || typeof got === 'string') {
           const reason = got ?? `its key is not the run’s: ${proof.mismatch}`
@@ -613,7 +617,8 @@ export function sealOrchestrator(
 /**
  * The worker's side, the initiator: `join` with its first handshake message
  * (`info` the payload, sealed under the psk), then wait for the
- * orchestrator's. Before it, only a plain `refused` is passed on.
+ * orchestrator's. Before it, only a plain `refused` is passed on, and a
+ * `wait` (its join checked again) is taken.
  */
 export async function sealWorker(
   joinAs: (info: Record<string, unknown>) => Promise<Participant>,
@@ -627,6 +632,8 @@ export async function sealWorker(
     proof.psk === undefined ? { noise, token: await proof.sign!(['join', run, noise]) } : { noise },
   )
   let session: Session | undefined
+  /** The orchestrator said it checks this join again (`wait`): beats keep both sides alive meanwhile. */
+  let checking = false
   const answer = async (b: { noise?: unknown; token?: unknown }): Promise<boolean> => {
     if (typeof b.noise !== 'string') return false
     try {
@@ -651,7 +658,10 @@ export async function sealWorker(
       return me.online
     },
     resumed: (f) => me.resumed(f),
-    quiet: (f) => me.quiet(f),
+    // Before the hello a report has no session to go by: nothing is said, so
+    // an orchestrator that never answers is lost to its silence, unless it
+    // said it checks the join again, when the wire's beat keeps both alive.
+    quiet: (f) => me.quiet((peer) => (session !== undefined ? f(peer) : !checking)),
     async send(to, body) {
       if (session === undefined) throw new Error('no session with the orchestrator yet')
       await session.send(body, (sealed) => me.send(to, sealed))
@@ -666,6 +676,10 @@ export async function sealWorker(
         if (session === undefined) {
           const b = m.body as { type?: string; noise?: unknown; token?: unknown; reason?: unknown }
           if (b.type === 'hello' && (await answer(b))) continue
+          if (b.type === 'wait') {
+            checking = true
+            continue
+          }
           if (b.type === 'refused' && typeof b.reason === 'string') {
             out.push(m)
             continue

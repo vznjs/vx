@@ -535,6 +535,49 @@ it('a worker its orchestrator went silent on says so, joins again, and exits 0 a
   }
 })
 
+// Every worker whose hello came a heartbeat late warned "sending report to
+// the orchestrator failed: no session with the orchestrator yet": its
+// heartbeat, before the run took it, had no one to tell.
+it('a worker says no heartbeat failed before the run takes it', async () => {
+  const served = servedRelay({ heartbeatMs: 100 })
+  const written: string[] = []
+  const write = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((chunk: string) => {
+    written.push(String(chunk))
+    return true
+  }) as typeof process.stderr.write
+  try {
+    const o = sealOrchestrator(
+      await join(served.url, R, 'orchestrator', null, undefined),
+      R,
+      secretProof('s'),
+    )
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root: process.cwd(),
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => fakeArtifacts().artifacts,
+    })
+    // Its hello waits on this side's next poll: heartbeats pass first.
+    await Bun.sleep(300)
+    let id: string | undefined
+    for (let i = 0; i < 200 && id === undefined; i++)
+      for (const { from, body } of flat(await o.poll())) {
+        const m = body as { type: string; id?: string }
+        if (from === 'relay' && m.type === 'joined') id = m.id
+      }
+    await o.send(id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
+    await o.send(id!, { type: 'exit' })
+    expect(await code).toBe(0)
+    expect(written.join('')).not.toContain('sending report')
+  } finally {
+    process.stderr.write = write
+    await served.stop()
+  }
+})
+
 // One never answered again (a hung run) ends at its next silence, not a join loop.
 it('a worker whose join the orchestrator never answers ends at its silence', async () => {
   const served = servedRelay({ heartbeatMs: 100 })

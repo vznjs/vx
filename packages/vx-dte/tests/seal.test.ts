@@ -351,6 +351,48 @@ it('tries again a token it could not check, and admits the worker once it can', 
   expect((await until(a)).map((m) => m.body)).toEqual([{ type: 'welcome', name: 'worker#1' }])
 })
 
+// Review of the above: before its hello a worker said nothing, so a check
+// tried again past 3 heartbeats lost it on both sides before it could pass.
+it('keeps a worker whose check is tried again alive past the heartbeats that lose a quiet one', async () => {
+  const served = servedRelay({ heartbeatMs: 100 })
+  stops.push(() => served.stop())
+  const until = performance.now() + 800
+  const o = sealOrchestrator(
+    await join(served.url, R3, 'orchestrator', null, undefined),
+    R3,
+    {
+      sign: async () => 'token',
+      check: async () => {
+        if (performance.now() < until) throw new Error('timed out')
+        return true
+      },
+      mismatch: 'run both in this repository',
+    },
+    () => {},
+    { ms: 60_000, againMs: 100 },
+  )
+  const a = await sealWorker(
+    (info) => join(served.url, R3, 'worker', info, undefined),
+    R3,
+    { sign: async () => 'token', check: async () => true, mismatch: '' },
+    { v: 1 },
+  )
+  a.quiet(() => void a.send('orchestrator', { type: 'report' }))
+  const got: RelayMessage[] = []
+  const worker = (async () => {
+    for (;;) got.push(...(await a.poll()))
+  })()
+  void worker.catch(() => undefined)
+  let joined: RelayMessage | undefined
+  while (joined === undefined)
+    joined = (await o.poll()).find((m) => (m.body as { type?: string }).type === 'joined')
+  expect(performance.now()).toBeGreaterThanOrEqual(until)
+  await o.send(a.id, { type: 'welcome', name: 'worker#1' })
+  for (let i = 0; i < 100 && got.length === 0; i++) await Bun.sleep(10)
+  expect(got.map((m) => m.body)).toEqual([{ type: 'welcome', name: 'worker#1' }])
+  await a.leave()
+}, 10_000)
+
 // Review of the above: a retry awaited in the poll held every admitted
 // worker's messages for as long as GitHub took to fail it again.
 it('reads an admitted worker while another’s check is tried again', async () => {
