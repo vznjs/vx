@@ -418,7 +418,10 @@ function withheldSave(db: Database, runId: string | null, taskId: string): strin
   if (said === undefined) return undefined
   const what = said.slice(head.length)
   const dash = what.indexOf(' — ')
-  return dash === -1 ? what : what.slice(0, dash)
+  if (dash === -1) return what
+  // `not saved — <why>; <fix>`: the reason follows the dash.
+  if (what.startsWith('not saved — ')) return what.slice(dash + 3).split('; ')[0]
+  return what.slice(0, dash)
 }
 
 /**

@@ -188,10 +188,11 @@ export interface RunContext {
   serverReady?: (id: string) => void
   /**
    * Asked just before a miss is saved: whether a server it depends on
-   * (through groups too) died while it ran, which then holds the save. Its
-   * key is a healthy run's; its bytes were built against a dead server.
+   * (through groups too) died while it ran, which then holds the save: that
+   * server's id. Its key is a healthy run's; its bytes were built against a
+   * dead server.
    */
-  serverDiedUnder?: (node: TaskNode) => Promise<boolean>
+  serverDiedUnder?: (node: TaskNode) => Promise<string | undefined>
   /**
    * A server carried to the machine that ran a dependant died there
    * (`ExecuteResult.deadServers`): from now on it counts as one that died

@@ -1201,6 +1201,16 @@ describe('whyDidThisRerunQuery', () => {
       'cache key unchanged — the previous run on this key did not save its result (`pkg/src/x.txt` changed after its key was taken), so there was nothing to hit'
     expect(verdict({ entryAt: 2500, prevWarning: moved })).toBe(withheld)
     expect(verdict({ prevWarning: moved })).toBe(withheld)
+    // A line that opens `not saved —` gives its reason after the dash: this
+    // read "did not save its result (not saved)".
+    expect(
+      verdict({
+        prevWarning:
+          '[vx] pkg#test: not saved — its key folds pkg#srv, which declares no `inputs`, so no later run derives it; declare inputs on pkg#srv',
+      }),
+    ).toBe(
+      'cache key unchanged — the previous run on this key did not save its result (its key folds pkg#srv, which declares no `inputs`, so no later run derives it), so there was nothing to hit',
+    )
     // CONTROL: another task's warning explains nothing here.
     expect(verdict({ entryAt: 2500, prevWarning: moved.replace('pkg#test', 'pkg#build') })).toBe(
       'cache key unchanged — no entry for this key was in the cache when it ran (pruned or evicted), so it executed and saved one',
