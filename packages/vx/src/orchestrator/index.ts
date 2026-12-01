@@ -40,6 +40,7 @@ export {
   lockReader,
   type LoadedProjects,
   type LoadProjectsArgs,
+  type SparseLeft,
 } from './projects.js'
 export { computeTaskHash, createHashCache, type HashCache } from './task-hash.js'
 export type {

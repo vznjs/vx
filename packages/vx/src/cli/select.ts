@@ -58,6 +58,7 @@ import {
   type VerbWorkspace,
   workspaceOfDiscovery,
 } from './workspace-config.js'
+import type { SparseLeft } from '../orchestrator/index.js'
 
 /**
  * The projects whose tasks declare an `inputs.workspaceFiles` glob matching a
@@ -270,9 +271,7 @@ export async function taskEdges(
 }
 
 /** The same edges, read from a load the caller already has. */
-export function taskEdgesFrom(
-  staged: ReadonlyMap<string, Pick<ProjectEntry, 'name' | 'config'>>,
-): Map<string, string[]> {
+export function taskEdgesFrom(staged: ReadonlyMap<string, ProjectEntry>): Map<string, string[]> {
   const out = new Map<string, string[]>()
   for (const p of staged.values()) {
     const targets = new Set<string>()
@@ -290,22 +289,6 @@ export function taskEdgesFrom(
       }
     }
     if (targets.size > 0) out.set(p.name, [...targets].sort())
-  }
-  return out
-}
-
-/** Each project's config as the lock holds it, for a selection whose staged load failed. */
-async function lockedConfigs(
-  root: string,
-  projects: readonly ProjectMeta[],
-): Promise<Map<string, Pick<ProjectEntry, 'name' | 'config'>>> {
-  const lock = await readLockfile(root)
-  if (lock === null) throw new UserError(NO_LOCK, 'VX_E_LOCK')
-  const out = new Map<string, Pick<ProjectEntry, 'name' | 'config'>>()
-  for (const meta of projects) {
-    const dir = lockKey(root, meta.dir)
-    const config = Object.hasOwn(lock.projects, dir) ? lock.projects[dir]!.config : undefined
-    if (config !== undefined) out.set(meta.name, { name: meta.name, config })
   }
   return out
 }
@@ -475,9 +458,16 @@ export async function resolveFilters(
   )
   // Every reader of staged configs here shares one load, which the run reuses
   // (`RunHandoff.staged`): the `project` stage runs once per project per run.
+  // A project a sparse checkout left out loads from the lock: every
+  // `--affected` and graph-walking selection refused it, though only a run
+  // that selects it or depends on it needs it. Such a load is never handed
+  // to the run, whose own load refuses what it needs.
+  const sparseLeft = new Map<string, SparseLeft>()
   let stagedPromise: Promise<Map<string, ProjectEntry>> | undefined
   const stagedOnce = (): Promise<Map<string, ProjectEntry>> =>
-    (stagedPromise ??= discovering.then((projects) => loadCliProjects(root, projects, 'all', load)))
+    (stagedPromise ??= discovering.then((projects) =>
+      loadCliProjects(root, projects, 'all', { ...load, sparseLeft }),
+    ))
   // A scoped enumeration lists only its projects: null asks git.
   const enumeration = async () => (git === undefined ? undefined : await git.start())
   // Each `[<since>]` diff starts now: merge-base and diff need only root and
@@ -536,17 +526,10 @@ export async function resolveFilters(
     previous = started
   }
   const projects = await discovering
-  // A load that fails reads the lock's entries instead: a project a sparse
-  // checkout left out failed every `--affected` and `tag:` selection, though
-  // only a run that selects it or depends on it needs it (the run refuses
-  // that itself).
-  let configs: ReadonlyMap<string, Pick<ProjectEntry, 'name' | 'config'>> | undefined
-  const configsOnce = async () =>
-    (configs ??= await stagedOnce().catch(() => lockedConfigs(root, projects)))
   let edges: Map<string, string[]> | undefined
   if (walksGraph) {
     try {
-      edges = taskEdgesFrom(await configsOnce())
+      edges = taskEdgesFrom(await stagedOnce())
     } catch (err) {
       return refusalOf(err)
     }
@@ -556,12 +539,7 @@ export async function resolveFilters(
   let tags: Map<string, readonly string[]> | undefined
   if (parsed.some((f) => f.tag === true)) {
     try {
-      tags = new Map(
-        [...(await configsOnce()).values()].map((p) => [
-          p.name,
-          Array.isArray(p.config.tags) ? p.config.tags : [],
-        ]),
-      )
+      tags = new Map([...(await stagedOnce()).values()].map((p) => [p.name, p.config.tags ?? []]))
     } catch (err) {
       return refusalOf(err)
     }
@@ -695,6 +673,7 @@ export async function resolveFilters(
       // The owners walk fell through to its per-file sweep; the run loads for itself.
       staged = undefined
     }
+    if (sparseLeft.size > 0) staged = undefined
   }
   return {
     names: [...selected].sort(),
