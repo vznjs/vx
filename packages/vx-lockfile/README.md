@@ -273,6 +273,7 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
   For a dependency the lockfile resolves to a `patch:` entry, it reads the locator installed there. So a pull that adds a patch refuses too.
 
 - Yarn 2+ under `nodeLinker: pnpm`: also its `node_modules/.store`, a directory per package, named by its locator's hash.
+- Yarn 2+ under Plug'n'Play: `.pnp.cjs` (or `.pnp.data.json`), each package it maps.
 - Bun 1.4 leaves no record, so `bun()` reads the installed packages themselves (below).
 
 <details><summary>Details</summary>
@@ -525,6 +526,8 @@ The edges are read from the same memo as the digests. There are these kinds:
   With `shared-workspace-lockfile` false, pnpm writes a lockfile per package and the root's lists none of them. So `vx lock` refuses, naming the setting: an install would not fix it.
 
   The setting is `sharedWorkspaceLockfile: false` in `pnpm-workspace.yaml`, which pnpm 10.8+ reads first, or the one in `.npmrc`.
+
+  With `gitBranchLockfile` true, pnpm writes `pnpm-lock.<branch>.yaml`, so there is no `pnpm-lock.yaml`. `vx lock` warns, naming the setting.
 
 A workspace manifest that does not parse **refuses `vx lock`**, under every manager. It names the manifest and, for JSON, the line and column.
 

@@ -860,6 +860,42 @@ kleur@4.1.5:
     await write({ 'yarn.lock': yarnBerry('7.0.0') })
     expect(await run(yarn())).toBe('ok')
   })
+
+  // Plug'n'Play writes no node_modules: its record is `.pnp.cjs`, the map
+  // as a JSON string literal, escaped as Yarn 4.19 escapes it. After a pull
+  // that bumped a version, `yarn run` ran the old one.
+  it('refuses a package Yarn 2+ maps in .pnp.cjs that the lockfile does not resolve to', async () => {
+    const state = (v: string): string =>
+      JSON.stringify(
+        {
+          ignorePatternData: '(^(?:\\.yarn\\/sdks)$)',
+          packageRegistryData: [
+            [null, [[null, { packageLocation: './' }]]],
+            ['a', [['workspace:packages/a', { packageDependencies: [['is-number', `npm:${v}`]] }]]],
+            ['is-number', [[`npm:${v}`, { packageLocation: "../it's/is-number/" }]]],
+            ['a', [['virtual:0123#workspace:packages/a', {}]]],
+            ['root', [['workspace:.', {}]]],
+          ],
+        },
+        null,
+        2,
+      )
+    const pnp = (v: string): string =>
+      `#!/usr/bin/env node\n"use strict";\n\nconst RAW_RUNTIME_STATE =\n'${state(v)
+        .replaceAll('\\', '\\\\')
+        .replaceAll("'", "\\'")
+        .replaceAll('\n', '\\\n')}';\n\nfunction $$SETUP_STATE() {}\n`
+    await write({ ...MANIFESTS, 'yarn.lock': yarnBerry('5.0.0'), '.pnp.cjs': pnp('7.0.0') })
+    expect(await run(yarn())).toBe(
+      "The Plug'n'Play map was installed from a different yarn.lock (is-number@npm:7.0.0 is installed, and the lockfile does not list it) — run `yarn install`",
+    )
+    await write({ 'yarn.lock': yarnBerry('7.0.0') })
+    expect(await run(yarn())).toBe('ok')
+    // `pnpEnableInlining: false` keeps the map in .pnp.data.json.
+    await rm(path.join(root, '.pnp.cjs'))
+    await write({ '.pnp.data.json': state('5.0.0') })
+    expect(await run(yarn())).toContain('(is-number@npm:5.0.0 is installed')
+  })
 })
 
 // Each parse of the lockfile, counted in a process of its own: a run whose

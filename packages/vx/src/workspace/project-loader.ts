@@ -1095,6 +1095,7 @@ const BUN_MEMBERS_VX_READS: readonly PropertyKey[] = [
   'Subprocess',
   'TOML',
   'Transpiler',
+  'YAML',
   'build',
   'color',
   'concatArrayBuffers',

@@ -6,7 +6,8 @@
 // Each manager leaves a record of what it installed beside the tree (npm
 // `node_modules/.package-lock.json`, pnpm `node_modules/.pnpm/lock.yaml`,
 // Yarn 1 `node_modules/.yarn-integrity`, Yarn 2+ `node_modules/.yarn-state.yml`,
-// or under `nodeLinker: pnpm` its `node_modules/.store`);
+// or under `nodeLinker: pnpm` its `node_modules/.store`, or under Plug'n'Play
+// its `.pnp.cjs`);
 // Bun leaves none (1.4.4, either linker), so its workspaces' dependencies
 // are read where Node resolves them, and every package where its linker
 // put it. The answer is a pure function of the
@@ -367,6 +368,38 @@ function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): str
   return undefined
 }
 
+/**
+ * Yarn 2+'s Plug'n'Play map, `.pnp.cjs` (its state a JSON string literal
+ * in it) or `.pnp.data.json`: each package it maps, as `<name>@<reference>`.
+ * One the lockfile does not list is another install's: after a pull that
+ * bumped a version, `yarn run` still ran the old one (Yarn 4.19).
+ */
+function yarnPnpCompare(
+  lock: import('./yarn.js').Lockfile,
+  marker: { file: string; text: string },
+): string | undefined {
+  let json = marker.text
+  if (marker.file.endsWith('.cjs')) {
+    const m = /\nconst RAW_RUNTIME_STATE =\n'((?:[^'\\]|\\[\s\S])*)'/.exec(marker.text)
+    // Its data kept beside it (`pnpEnableInlining: false`) is `.pnp.data.json`'s compare.
+    if (m === null) return undefined
+    json = m[1]!.replace(/\\(\n|[\s\S])/g, (_, c: string) => (c === '\n' ? '' : c))
+  }
+  const data = JSON.parse(json) as { packageRegistryData?: unknown }
+  if (!Array.isArray(data.packageRegistryData)) throw new Error('no packageRegistryData')
+  for (const [name, refs] of data.packageRegistryData as [string | null, [string | null][]][]) {
+    if (name === null) continue
+    for (const [ref] of refs) {
+      if (ref === null) continue
+      // A peer set's copy names the package after `#`.
+      const locator = `${name}@${ref.startsWith('virtual:') ? ref.slice(ref.indexOf('#') + 1) : ref}`
+      if (!lock.entries.has(locator))
+        return `${locator} is installed, and the lockfile does not list it`
+    }
+  }
+  return undefined
+}
+
 /** The version of the package installed at root-relative `dir`; none when absent or unreadable. */
 function versionAt(root: string, dir: string): string | undefined {
   let text: string
@@ -648,11 +681,14 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
       'node_modules/.yarn-integrity',
       'node_modules/.yarn-state.yml',
       'node_modules/.store',
+      '.pnp.cjs',
+      '.pnp.data.json',
     ],
     compare: (lock, parse, marker, root) => {
       const parsed = parse(lock) as import('./yarn.js').Lockfile
       if (marker!.file.endsWith('.yarn-state.yml'))
         return yarnBerryCompare(parsed, marker!.text, root)
+      if (marker!.file.startsWith('.pnp.')) return { mismatch: yarnPnpCompare(parsed, marker!) }
       return {
         mismatch: marker!.file.endsWith('.yarn-integrity')
           ? yarnClassicCompare(parsed, marker!.text)
@@ -678,7 +714,7 @@ function identity(file: string): { id: string; mtime: number } {
  * Refuses the run when `node_modules` is not the install `lockFile` names.
  * Not checked: no `node_modules` (nothing installed is wrong; a task that
  * needs a package fails, and a failure saves nothing), or a manager's
- * record absent (Yarn PnP, an install by another tool). `version`: the
+ * record absent (an install by another tool). `version`: the
  * check's own, so a changed check asks again. `parse`: the lockfile's
  * parser, memoised with the claim's, so a run whose claim parsed this text
  * (a changed lockfile) does not parse it again.
@@ -692,9 +728,14 @@ export function checkInstalled(
   parse: (text: string) => unknown,
 ): readonly string[] {
   const check = INSTALL_CHECKS[manager]!
-  if (statSync(path.join(root, 'node_modules'), { throwIfNoEntry: false }) === undefined) return []
   const marker = check.markers?.find((m) => statSync(path.join(root, m), { throwIfNoEntry: false }))
   if (check.markers !== undefined && marker === undefined) return []
+  // Plug'n'Play installs no node_modules: its record is the marker.
+  if (
+    check.markers === undefined &&
+    statSync(path.join(root, 'node_modules'), { throwIfNoEntry: false }) === undefined
+  )
+    return []
   // Beside cache.db, as vx-migrate keeps its Nx graph: machine-local, and
   // per root, since a cache dir may be shared.
   const stampFile = path.join(
@@ -740,7 +781,7 @@ export function checkInstalled(
   }
   if (verdict.mismatch !== undefined) {
     throw new UserError(
-      `node_modules was installed from a different ${lockFile} (${verdict.mismatch}) — run \`${verdict.fix ?? `${manager} install`}\``,
+      `${marker?.startsWith('.pnp.') === true ? "The Plug'n'Play map was" : 'node_modules was'} installed from a different ${lockFile} (${verdict.mismatch}) — run \`${verdict.fix ?? `${manager} install`}\``,
     )
   }
   const warnings = verdict.warnings ?? []
