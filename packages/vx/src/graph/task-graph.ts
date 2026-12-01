@@ -1721,8 +1721,15 @@ function collide(
         return
       }
       // Two spellings: one task may take the other's back. `dist` beside
-      // `d*/y.js` is the common case since a literal reads as a folder.
-      const back = ga === gb ? '' : `, or add "!${gb}" to ${a.id}'s outputs.${field}`
+      // `d*/y.js` is the common case since a literal reads as a folder. The
+      // wider takes back the narrower: `!gen/**` on a task writing only
+      // `gen/a/**` took back all it writes.
+      const back =
+        ga === gb
+          ? ''
+          : outputTakenBack(ga, [gb])
+            ? `, or add "!${ga}" to ${b.id}'s outputs.${field}`
+            : `, or add "!${gb}" to ${a.id}'s outputs.${field}`
       throw refusal(
         { ...parts, fix: `give each task its own output path${back}` },
         {
