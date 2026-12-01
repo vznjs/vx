@@ -3,7 +3,7 @@
 // setup script) was asked about as `public/logo.txt`, a path git never
 // lists, and the clean before the miss deleted `static/logo.txt`.
 
-import { existsSync, readdirSync, symlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, symlinkSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -307,6 +307,75 @@ it.each(["'src/**'", "'*.json'", "'src/*/a.txt'", "'{src,lib}/**'"])(
     expect(r.outcomes[0]?.status).toBe('success')
     expect(existsSync(path.join(dir, 'build-out/a.out'))).toBe(true)
     expect(existsSync(path.join(dir, 'build-out/stale.out'))).toBe(false)
+  },
+  TIMEOUT,
+)
+
+// A literal output took its own link for a file when the target held none:
+// the clean unlinked `dist -> build-out`, the command made a plain `dist`, and
+// the target never got the run's files, on a miss and on a hit alike.
+// `dist/**` is the control: it never took the link itself.
+it.each(["'dist'", "'dist/'", "'dist/**'"])(
+  'an output dir linked to an empty sibling stays the link (%s)',
+  async (out) => {
+    const dir = await addProject(f.root, 'app', {
+      files: { 'src/a.txt': 'v1', '.gitignore': 'dist\nbuild-out\n' },
+      config: `export default { tasks: { build: {
+        exec: { command: 'cp src/a.txt dist/a.out' },
+        inputs: { files: ['src/**'] }, outputs: { files: [${out}] }, cache: true,
+      } } }`,
+    })
+    const git = gitIn(f.root)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'init')
+    const build = async (): Promise<[string | undefined, boolean, string[]]> => {
+      await rm(path.join(dir, 'dist'), { recursive: true, force: true })
+      await rm(path.join(dir, 'build-out'), { recursive: true, force: true })
+      await mkdir(path.join(dir, 'build-out'))
+      symlinkSync('build-out', path.join(dir, 'dist'))
+      const r = await run({ cwd: f.root, tasks: ['build'], log: silentLogger(f) })
+      return [
+        r.outcomes[0]?.status,
+        lstatSync(path.join(dir, 'dist')).isSymbolicLink(),
+        readdirSync(path.join(dir, 'build-out')),
+      ]
+    }
+    expect(await build()).toEqual(['success', true, ['a.out']])
+    expect(await build()).toEqual(['cache-hit', true, ['a.out']])
+  },
+  TIMEOUT,
+)
+
+// The same walk serves outputs.workspaceFiles: `gen -> gen-out` at the
+// root, its target empty, was unlinked as well.
+it(
+  'a workspace output dir linked to an empty sibling stays the link',
+  async () => {
+    await writeFile(path.join(f.root, '.gitignore'), 'gen\ngen-out\n')
+    await addProject(f.root, 'app', {
+      files: { 'src/a.txt': 'v1' },
+      config: `export default { tasks: { build: {
+        exec: { command: 'cp src/a.txt ../../gen/a.out' },
+        inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['gen'] }, cache: true,
+      } } }`,
+    })
+    const git = gitIn(f.root)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'init')
+    const build = async (): Promise<[string | undefined, boolean, string[]]> => {
+      await rm(path.join(f.root, 'gen'), { recursive: true, force: true })
+      await rm(path.join(f.root, 'gen-out'), { recursive: true, force: true })
+      await mkdir(path.join(f.root, 'gen-out'))
+      symlinkSync('gen-out', path.join(f.root, 'gen'))
+      const r = await run({ cwd: f.root, tasks: ['build'], log: silentLogger(f) })
+      return [
+        r.outcomes[0]?.status,
+        lstatSync(path.join(f.root, 'gen')).isSymbolicLink(),
+        readdirSync(path.join(f.root, 'gen-out')),
+      ]
+    }
+    expect(await build()).toEqual(['success', true, ['a.out']])
+    expect(await build()).toEqual(['cache-hit', true, ['a.out']])
   },
   TIMEOUT,
 )
