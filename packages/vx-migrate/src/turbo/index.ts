@@ -33,6 +33,7 @@ import {
 import type * as TurboMap from './turbo-map.js'
 import type { TurboMappedProject } from './turbo-map.js'
 import { microfrontendsConfigs, rootTaskProject, turboConfigFile } from './turbo-reads.js'
+import { pnpmIncludeTexts } from '../script-command.js'
 
 /** The note every persistent task carries; like every gap, reported once per run for all its tasks. */
 const PERSISTENT_NOTE =
@@ -251,6 +252,7 @@ async function run(root: string, projects: readonly ProjectMeta[]): Promise<Adop
       yarnrc,
       // Whether pnpm or npm runs a script's `pre` / `post` hooks (`runsScriptHooks`).
       ...hookConfigs,
+      ...pnpmIncludeTexts(root),
       // Its dependencies are global inputs, a member or not; its `packageManager` names who runs hooks.
       rootManifest,
       JSON.stringify(microfrontendsConfigs(root, dirs)),

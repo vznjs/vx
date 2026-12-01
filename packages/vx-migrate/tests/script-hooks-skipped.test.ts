@@ -85,6 +85,16 @@ const CASES: [string, string, Record<string, string>][] = [
     { 'pnpm-workspace.yaml': 'packages:\n  - packages/*\nenablePrePostScripts: false\n' },
   ],
   ['npm with ignore-scripts=true', 'npm@10.0.0', { '.npmrc': 'ignore-scripts=true\n' }],
+  // pnpm 12.15+ reads a setting from a file `include` delegates it to (12.25 probed).
+  [
+    'pnpm with enablePrePostScripts: false in an included file',
+    'pnpm@12.25.1',
+    {
+      'pnpm-workspace.yaml':
+        'packages:\n  - packages/*\ninclude:\n  ./hooks.yaml: [enablePrePostScripts]\n',
+      'hooks.yaml': 'enablePrePostScripts: false\n',
+    },
+  ],
 ]
 
 describe('a hook the manager skips is not folded', () => {

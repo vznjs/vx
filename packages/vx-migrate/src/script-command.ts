@@ -152,7 +152,8 @@ export function runsScriptHooks(dir: string, memo: Map<string, Owner>): string |
       : manager === 'npm'
         ? !set('ignore-scripts', 'true')
         : manager === 'pnpm'
-          ? !set('enable-pre-post-scripts', 'false') && !pnpmSkipsHooks(read('pnpm-workspace.yaml'))
+          ? !set('enable-pre-post-scripts', 'false') &&
+            !pnpmSkipsHooks(read('pnpm-workspace.yaml'), at)
           : true
   return runs ? manager : null
 }
@@ -160,16 +161,53 @@ export function runsScriptHooks(dir: string, memo: Map<string, Owner>): string |
 /**
  * `enablePrePostScripts: false` in `pnpm-workspace.yaml`, read as pnpm reads
  * it, as YAML: a line regex missed `false # hooks off` and a flow mapping,
- * which pnpm 10 honours, and folded hooks pnpm does not run.
+ * which pnpm 10 honours, and folded hooks pnpm does not run. Or in a local
+ * file its `include` delegates the setting to (pnpm 12.15+): pnpm 12.25
+ * runs no hook then either.
  */
-function pnpmSkipsHooks(yaml: string | undefined): boolean {
-  if (yaml === undefined) return false
-  try {
-    const parsed = Bun.YAML.parse(yaml) as { enablePrePostScripts?: unknown } | null
-    return parsed?.enablePrePostScripts === false
-  } catch {
-    return false
+function pnpmSkipsHooks(yaml: string | undefined, dir: string): boolean {
+  const off = (text: string | undefined): boolean => {
+    try {
+      return (yamlRecord(text)?.['enablePrePostScripts'] ?? true) === false
+    } catch {
+      return false
+    }
   }
+  if (off(yaml)) return true
+  return pnpmIncludes(yaml)
+    .filter(
+      ([, settings]) =>
+        settings === '*' || (Array.isArray(settings) && settings.includes('enablePrePostScripts')),
+    )
+    .some(([file]) => off(readIn(dir, file)))
+}
+
+function yamlRecord(text: string | undefined): Record<string, unknown> | undefined {
+  if (text === undefined) return undefined
+  const doc = Bun.YAML.parse(text) as unknown
+  return doc !== null && typeof doc === 'object' && !Array.isArray(doc)
+    ? (doc as Record<string, unknown>)
+    : undefined
+}
+
+/** Each local file `pnpm-workspace.yaml`'s `include` names, with the settings it delegates. */
+function pnpmIncludes(yaml: string | undefined): [string, unknown][] {
+  if (yaml === undefined || !yaml.includes('include')) return []
+  let include: unknown
+  try {
+    include = yamlRecord(yaml)?.['include']
+  } catch {
+    return []
+  }
+  if (include === null || typeof include !== 'object' || Array.isArray(include)) return []
+  return Object.entries(include).filter(([file]) => /^\.\.?\//.test(file))
+}
+
+/** The texts of the files `pnpm-workspace.yaml` includes: whether hooks run reads them too. */
+export function pnpmIncludeTexts(root: string): string[] {
+  return pnpmIncludes(readIn(root, 'pnpm-workspace.yaml')).map(
+    ([file]) => readIn(root, file) ?? '\0absent',
+  )
 }
 
 function readIn(dir: string, file: string): string | undefined {
