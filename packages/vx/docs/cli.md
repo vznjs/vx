@@ -7092,6 +7092,8 @@ copy/paste yields the verbatim output.
 - A hit replays its stored output and shows no command line. Except: a
   task you asked for in the focused flow shows it, run or not.
 - The folder is from the workspace root; none for a project at the root.
+- A multi-line command's later lines hang under its first, so none
+  reads as a line the task printed.
 - `src/index.ts` in a task's output is `packages/web/src/index.ts`: a
   task names paths from its own folder, as a shell prompt would show.
 - `OUTPUT` shows only when the task wrote something.

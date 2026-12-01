@@ -795,6 +795,14 @@ describe('persistent task framing', () => {
     )
   })
 
+  it("a multi-line command's later lines hang under its first", () => {
+    // Flush left, `echo b` read as a line the task printed.
+    const n = node('a#t', 'echo a\necho b\n')
+    expect(formatFrameOpen(n)).toBe('┌─ a#t > $ echo a\n           echo b\n')
+    const failed = formatTaskBlock(n, outcome('a#t', 'failed'), { dir: 'a' }).split('\n')
+    expect(failed.slice(2, 4)).toEqual(['a $ echo a', '    echo b'])
+  })
+
   it('a persistent task that FAILED closes as failed, not running', () => {
     // `running` is the right close only for the success outcome a ready
     // persistent task lands on — its child is still alive. A failed one is
