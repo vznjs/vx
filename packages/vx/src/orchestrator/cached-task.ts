@@ -178,7 +178,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     }
   }
 
-  const kept = keptOutcome(args, hash, taskStartNs)
+  const kept = keptOutcome(args, policy, hash, taskStartNs)
   if (kept !== undefined) return kept
   const hit = await probe(args, policy, hash, taskStartNs, got)
   if (hit !== null) return hit
