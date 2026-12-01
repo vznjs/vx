@@ -804,6 +804,46 @@ it('asks GitHub for an OIDC token again after a 5xx, three tries at most, never 
   expect(calls).toBe(1)
 })
 
+// 2026-11-30: a slow minute of GitHub's token endpoint ended four workers
+// in a day before they joined. A join, with nothing else to do, waits longer.
+it('asks GitHub for a join token past three failed tries, a hello token three at most', async () => {
+  let calls = 0
+  let fail: number[] = []
+  const issuer = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(req) {
+      if (new URL(req.url).pathname !== '/token') return new Response(null, { status: 404 })
+      calls++
+      const status = fail.shift()
+      return status === undefined ? Response.json({ value: 'tok' }) : new Response(null, { status })
+    },
+  })
+  stops.push(async () => {
+    await issuer.stop(true)
+  })
+  process.env['ACTIONS_ID_TOKEN_REQUEST_URL'] = `http://127.0.0.1:${issuer.port}/token?v=1`
+  process.env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'] = 'req-token'
+  process.env['GITHUB_REPOSITORY_ID'] = '11'
+  try {
+    const proof = githubProof(async () => ({}))
+    fail = [503, 503, 503]
+    expect(await proof.sign!(['join', R, 'n'])).toBe('tok')
+    expect(calls).toBe(4)
+    calls = 0
+    fail = [503, 503, 503, 503]
+    await expect(proof.sign!(['hello', R, 'h'])).rejects.toThrow("GitHub's OIDC token: HTTP 503")
+    expect(calls).toBe(3)
+  } finally {
+    for (const k of [
+      'ACTIONS_ID_TOKEN_REQUEST_URL',
+      'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+      'GITHUB_REPOSITORY_ID',
+    ])
+      delete process.env[k]
+  }
+}, 30_000)
+
 // 2026-10-31, PR #4887: GitHub's token endpoint held one request open, and
 // that one try spent the whole 10 s budget, so small#5 never joined.
 it('asks GitHub for an OIDC token again when a try hangs, within the same budget', async () => {

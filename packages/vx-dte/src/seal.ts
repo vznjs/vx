@@ -43,14 +43,35 @@ const GITHUB = 'https://token.actions.githubusercontent.com'
 /** One try at GitHub's token endpoint, which answers in well under a second. */
 const TOKEN_TRY_MS = 3_000
 
+/** How long and how many tries an OIDC token is asked for. */
+interface TokenBudget {
+  readonly ms: number
+  readonly tries: number
+}
+
+/** A run's own asks: three tries in 10 s, as its loop or start waits on them. */
+const TOKEN_BUDGET: TokenBudget = { ms: 10_000, tries: 3 }
+
+/**
+ * A worker's join: it has nothing else to do. One slow minute of GitHub's
+ * token endpoint ended four workers in a day, two of them Macs, before
+ * they joined (2026-11-30).
+ */
+const JOIN_BUDGET: TokenBudget = { ms: 60_000, tries: 20 }
+
 /**
  * An OIDC token for `audience` from GitHub's token endpoint. A 5xx, a dropped
- * connection or a try that hangs past 3 s is tried again, three tries in 10 s
- * at most: one 503 ended a worker before it joined, and one held request spent
- * the whole budget.
+ * connection or a try that hangs past 3 s is tried again within `budget`:
+ * one 503 ended a worker before it joined, and one held request spent the
+ * whole budget.
  */
-export async function oidcToken(url: string, bearer: string, audience: string): Promise<string> {
-  const until = performance.now() + 10_000
+export async function oidcToken(
+  url: string,
+  bearer: string,
+  audience: string,
+  budget: TokenBudget = TOKEN_BUDGET,
+): Promise<string> {
+  const until = performance.now() + budget.ms
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(`${url}&audience=${encodeURIComponent(audience)}`, {
       headers: { authorization: `bearer ${bearer}` },
@@ -65,8 +86,8 @@ export async function oidcToken(url: string, bearer: string, audience: string): 
     }
     const why = typeof res === 'string' ? res : await refusedWith(res)
     const again = typeof res === 'string' || res.status >= 500 || res.status === 429
-    const pause = 250 * 2 ** (attempt - 1)
-    if (!again || attempt >= 3 || performance.now() + pause >= until)
+    const pause = Math.min(250 * 2 ** (attempt - 1), 4_000)
+    if (!again || attempt >= budget.tries || performance.now() + pause >= until)
       throw new Error(`GitHub's OIDC token: ${why}`)
     await Bun.sleep(pause)
   }
@@ -111,7 +132,7 @@ export function githubProof(
   const check = oidcClaims({ allow: [{ issuer: GITHUB }], ...(fetchJson ? { fetchJson } : {}) })
   return {
     async sign(parts) {
-      return oidcToken(url, bearer, aud(parts))
+      return oidcToken(url, bearer, aud(parts), parts[0] === 'join' ? JOIN_BUDGET : TOKEN_BUDGET)
     },
     async check(token, parts) {
       try {
