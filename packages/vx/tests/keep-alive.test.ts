@@ -721,8 +721,18 @@ describe('a persistent server that dies before the run stops it', () => {
     const rows = JSON.parse(await new Response(last.stdout).text()).tasks as Array<{
       task: string
       durationMs: number
+      startedAt: number
+      endedAt: number
+      wallclockStartNs: string
+      wallclockEndNs: string
     }>
-    expect(rows.find((t) => t.task === 'srv')!.durationMs).toBeGreaterThanOrEqual(1_500)
+    const srv = rows.find((t) => t.task === 'srv')!
+    expect(srv.durationMs).toBeGreaterThanOrEqual(1_500)
+    // Its span too: the row's end and the profile's bar stopped at ready.
+    expect(srv.endedAt - srv.startedAt).toBeGreaterThanOrEqual(1_500)
+    expect(
+      Number(BigInt(srv.wallclockEndNs) - BigInt(srv.wallclockStartNs)),
+    ).toBeGreaterThanOrEqual(1_500e6)
   }, 30_000)
 
   // Dead within a few ms of its spawn, the server was not yet reaped when
