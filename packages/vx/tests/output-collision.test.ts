@@ -892,6 +892,13 @@ describe('the path index finds every pair the rule refuses', () => {
     ).not.toThrow()
   })
 
+  // `dist/a` and `dist/a/**` are one tree: either take-back empties a task.
+  it('names no take-back for one tree spelled two ways', () => {
+    expect(() => graph({ app: { x: task(['dist/a/**']), y: task(['dist/a']) } })).toThrow(
+      /Give each task its own output path\.$/,
+    )
+  })
+
   it('CONTROL: globs that share no path stay apart', () => {
     for (const [a, b] of [
       ['dist/{esm,cjs}/**', 'lib/**'],

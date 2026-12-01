@@ -115,6 +115,25 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     )
   })
 
+  // `!dist/**` was named for an input `dist/**`, which that takes back whole:
+  // a refusal of its own. Only the other way out is left.
+  it('names no take-back that would empty the input it reads', () => {
+    const tail = "app#test's inputs.tasks, so its key hashes those bytes instead."
+    expect(refusal(app({ build, test: task(['dist/**'], []) }))).toBe(
+      'app#test reads "dist/**" in inputs.files, which matches app#build\'s output "dist/**" — ' +
+        "a task's key must not read the outputs of a task it does not depend on, or whose " +
+        'key it already includes. Exclude it: depend on app#build and leave it out of ' +
+        tail,
+    )
+    expect(
+      refusal(app({ build, test: task(['dist/types/**'], [], { dependsOn: ['build'] }) })),
+    ).toBe(
+      'app#test reads "dist/types/**" in inputs.files, which matches app#build\'s output "dist/**" — ' +
+        'it depends on app#build, whose key its own already includes. ' +
+        `Exclude it: leave app#build out of ${tail}`,
+    )
+  })
+
   it('refuses with or without an edge, whichever is declared first', () => {
     const test = task(['**'], [], { dependsOn: ['build'] })
     expect(refusal(app({ test, build }))).toMatch(/^app#test reads "\*\*"/)
@@ -171,8 +190,12 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
   })
 
   it("refuses a workspaceFiles input over another project's files output, said in its terms", () => {
+    expect(refusal({ a: { build }, b: { use: wsTask(['a/**'], []) } })).toMatch(
+      /^b#use reads "a\/\*\*" in inputs\.workspaceFiles, which matches a#build's output "dist\/\*\*" .* add "!a\/dist\/\*\*" to b#use's inputs\.workspaceFiles/,
+    )
+    // A literal that output holds is taken back whole by it: no take-back is named.
     expect(refusal({ a: { build }, b: { use: wsTask(['a/dist/index.js'], []) } })).toMatch(
-      /^b#use reads "a\/dist\/index\.js" in inputs\.workspaceFiles, which matches a#build's output "dist\/\*\*" .* add "!a\/dist\/\*\*" to b#use's inputs\.workspaceFiles/,
+      /^b#use reads "a\/dist\/index\.js" in inputs\.workspaceFiles, .* Exclude it: depend on a#build/,
     )
   })
 })
