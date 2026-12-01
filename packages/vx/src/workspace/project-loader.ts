@@ -259,7 +259,8 @@ async function loadDefaultExport(
       if (e.stack !== undefined)
         e.stack = e.stack.replaceAll(specifier, configPath).replace(BUST_QUERY, '')
     }
-    throw loadFailure(err, configPath, kind)
+    const failure = loadFailure(err, configPath, kind)
+    throw literal ? literalPathFailure(failure, configPath) : failure
   } finally {
     unguard()
     if (source !== null) releaseSource(hash, plain, configPath)
@@ -275,6 +276,21 @@ async function loadDefaultExport(
   } catch (err) {
     throw loadFailure(err, configPath, kind)
   }
+}
+
+/**
+ * A config under a path holding `?` or `\` that failed to load: Bun resolves
+ * a `../` or package import from such a directory wrongly ("cannot find
+ * '../x.ts'", "ENOENT reading" the path cut at the `?`), so the path is named
+ * as the likely cause.
+ */
+function literalPathFailure(failure: unknown, configPath: string): unknown {
+  if (!isUserError(failure)) return failure
+  const hint = ` — its path holds ${configPath.includes('\\') ? 'a backslash' : 'a question mark'}, under which Bun cannot resolve every import; move the workspace to a path without one`
+  failure.message += hint
+  if (failure.parts !== undefined)
+    failure.parts = { ...failure.parts, fix: failure.parts.fix ?? hint.slice(3) }
+  return failure
 }
 
 /** `work` settled, or a UserError once the eval budget (VX_CONFIG_WORKER_TIMEOUT) passes. */

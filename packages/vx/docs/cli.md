@@ -2286,7 +2286,7 @@ vx run build lint --affected=main --dry
 - On a terminal too narrow for the reason beside its row, the reason goes on its own line under the row.
 - When one of its inputs changed too, the reason is `input`, the most precise one.
 - A `project` reason for a config import has no `file`.
-- `workspace` from the workspace config reaches every project, shown as `changed (workspace-wide)`.
+- `workspace` from the workspace config reaches every project when a `key` plugin is declared, shown as `changed (workspace-wide)`.
 - `workspace` from a root file a plugin claims (a lockfile) or a folder it names reaches only the projects whose digest moved.
 - That one is shown as `changed (in its key)`.
 - A dependency the kept tasks pull in carries no reason.
