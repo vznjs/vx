@@ -71,3 +71,12 @@ it('a ~ path with no home is refused by name, not crashed on', () => {
 it('the registry reads no user .npmrc with no home', () => {
   expect(resolveRegistry('@vzn', root, {}).url).toBe('https://registry.npmjs.org/')
 })
+
+it('the sandbox is unavailable by name with no home, before the runtime reads one', async () => {
+  const { probeSandbox } = await import('../src/sandbox/index.js')
+  expect(await probeSandbox()).toEqual({
+    available: false,
+    reason:
+      'the sandbox needs a home directory, and this user has none (no HOME, no passwd entry): set HOME',
+  })
+})
