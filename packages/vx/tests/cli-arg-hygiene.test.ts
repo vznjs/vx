@@ -562,6 +562,18 @@ describe('--profile names a file, checked before the run', () => {
     }
   })
 
+  it("refuses the workspace's own files reached through a link", async () => {
+    await fs.mkdir(path.join(tmp, '.vx'))
+    await fs.writeFile(path.join(tmp, '.vx', 'projects.lock'), 'kept')
+    await fs.symlink('.vx', path.join(tmp, 'lk'))
+    await fs.symlink('.vx/projects.lock', path.join(tmp, 'lock'))
+    for (const target of ['lk/projects.lock', 'lock']) {
+      expect(await run(['run', 'build', `--profile=${target}`])).toBe(1)
+      expect(stderr).toContain(`--profile: ${target} is the workspace's own file`)
+    }
+    expect(await fs.readFile(path.join(tmp, '.vx', 'projects.lock'), 'utf8')).toBe('kept')
+  })
+
   it('a file in an existing directory goes on to the run (control)', async () => {
     // No workspace here: the run's own refusal, thrown, is the next fault.
     const thrown = await run(['run', 'build', '--profile=p.json']).catch((e: Error) => e.message)
