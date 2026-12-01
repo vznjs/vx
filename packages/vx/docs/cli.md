@@ -5961,6 +5961,8 @@ saved with each cache entry (`entry_inputs`). When an entry is gone,
 - A run that built on a dependency whose result was not saved (a server
   that died, an unsaved upstream) saved none either: the detail line names
   that dependency.
+- A run that read only a remote (`--cache-policy local:,remote:rw`) and
+  missed on an unchanged key says so, not "vx cannot name the cause".
 - A task with `inputs` and no `cache: true` derives a key, which
   dependents fold, but saves no entry.
 - For such a task `vx why` can only report the key change, and says so.

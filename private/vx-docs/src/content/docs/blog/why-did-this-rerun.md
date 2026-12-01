@@ -80,6 +80,7 @@ of these exact sentences:
 | cache key unchanged — the previous run on this key was aborted before it ended and saved nothing, so there was nothing to hit | a stop or `--fail-fast` killed it, so no entry was saved |
 | cache key unchanged — re-executed because this run did not read the cache (--force, or a --cache-policy without read) | the run's policy read no cache |
 | cache key unchanged — re-executed because this run did not use the cache (--no-cache, or a --cache-policy without read or write) | the run used no cache |
+| cache key unchanged — re-executed because this run did not read the local cache (a --cache-policy without local read) and no remote it read held the key | the run read only a remote, which held no entry |
 | cache key unchanged — the previous run on this key did not save its result (…), so there was nothing to hit | the previous run withheld its save and said why (an input edited while it ran) |
 | cache key unchanged — no entry for this key was in the cache when it ran (pruned or evicted), so it executed and saved one | the entry was gone |
 | cache key unchanged — the previous run on this key executed but no entry for it is in the cache (its save failed, or it was pruned since), so there was nothing to hit | the previous run's save failed, or a prune took the entry |
