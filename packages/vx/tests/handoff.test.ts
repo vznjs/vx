@@ -302,7 +302,7 @@ describe('the compiled binary hands off', () => {
     ])
     expect(start('#!/nonexistent/interpreter\n', 0o755)).toEqual([
       127,
-      `vx: cannot start the project's vx, <bin>: the interpreter its #! line names is missing${fix}`,
+      `vx: cannot start the project's vx, <bin>: it, or the interpreter its #! line names, is missing${fix}`,
     ])
   })
 

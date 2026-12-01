@@ -350,7 +350,7 @@ export async function handOff(bin: string, args: readonly string[]): Promise<nev
       code === 'EACCES'
         ? 'it is not an executable file'
         : code === 'ENOENT'
-          ? 'the interpreter its #! line names is missing'
+          ? 'it, or the interpreter its #! line names, is missing'
           : (err as Error).message
     process.stderr.write(
       `vx: cannot start the project's vx, ${bin}: ${why}. Reinstall the workspace's dependencies.\n`,
