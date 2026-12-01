@@ -740,6 +740,9 @@ What `vx lock` writes:
   `<name>.tmp-<pid>-<x>` temp a killed write left beside one.
 - So is the `.vx/.gitignore` `vx init` writes.
 - `.vx/projects.lock` counts entry by entry when the base has one.
+- A base with no `.vx/projects.lock`, or one that does not parse, ran no
+  task, so every task the lock names is selected: the commit that adopts vx
+  runs everything.
 - A project whose name, edges, project-level fields or set of tasks
   changed is selected whole, with the lock as the reason shown.
 - `vx lock` rewriting the same entries selects nothing.

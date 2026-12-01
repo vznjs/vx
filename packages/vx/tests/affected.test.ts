@@ -494,9 +494,9 @@ describe('affectedProjects', () => {
       ].join('\n')
     const all = () =>
       affectedProjects({ workspaceRoot: root, since: 'HEAD', projects }).then((s) => [...s].sort())
-    // Control: a lock the base did not have ran nothing there to compare.
+    // A base with no lock ran no task: every project the lock now names is new.
     await Bun.write(path.join(root, LOCKFILE_NAME), lockOf('one'))
-    expect(await all()).toEqual([])
+    expect(await all()).toEqual(['a', 'b'])
     git(root, 'add', '.')
     git(root, 'commit', '-q', '-m', 'lock')
     // Control: the same entries, written again in another layout.
