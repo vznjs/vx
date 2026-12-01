@@ -866,7 +866,8 @@ function profileProblem(cwd: string, target: string): string | undefined {
     if ((err as NodeJS.ErrnoException).code !== 'ELOOP') throw err
     return `--profile: ${target} loops back through links and never ends — name a file`
   }
-  if (st?.isDirectory() === true)
+  // `--profile=traces/` with no `traces` yet wrote the trace as a file named `traces`.
+  if (st?.isDirectory() === true || (st === undefined && target.endsWith('/')))
     return `--profile: ${target} is a directory — name a file, e.g. --profile=${path.join(target, 'profile.json')}`
   // `--profile=.vx/workspace.ts` wrote the trace over the workspace file,
   // and every verb after failed to parse it; a run never writes the locks.
@@ -880,4 +881,4 @@ function profileProblem(cwd: string, target: string): string | undefined {
   return undefined
 }
 
-const VX_OWN_FILE = /^(?:workspace\.[cm]?[jt]s|[^/]+\.lock|\.gitignore)$/
+const VX_OWN_FILE = /^(?:workspace\.[cm]?[jt]s|[^/]+\.lock|\.git(?:ignore|attributes))$/
