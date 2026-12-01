@@ -4095,6 +4095,9 @@ vx 0.0.640 (/repo/node_modules/@vzn/vx-linux-x64/vx, handed off from /usr/local/
   anything, then runs the local vx with its stdio.
 - It passes on a signal sent to it alone, and exits with the local vx's
   code.
+- A local vx that cannot start (its `.bin/vx` lost the executable bit, or
+  names a missing interpreter) is named, with exit 126 or 127 as a shell
+  gives: reinstall the workspace's dependencies.
 - From source (`bun src/bin.ts`), vx never hands off.
 - `vx info` shows the file that ran and who handed off: `vxPath` and
   `handedOffFrom`.

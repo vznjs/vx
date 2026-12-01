@@ -279,6 +279,33 @@ describe('the compiled binary hands off', () => {
     ])
   })
 
+  it('names a local vx it cannot start, with the shell codes, not a stack', () => {
+    const start = (body: string, mode: number): [number, string] => {
+      const bin = path.join(root, 'unstartable', 'vx')
+      mkdirSync(path.dirname(bin), { recursive: true })
+      writeFileSync(bin, body)
+      chmodSync(bin, mode)
+      const p = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          '-e',
+          `const { handOff } = await import(${JSON.stringify(HANDOFF)}); await handOff(${JSON.stringify(bin)}, ['run'])`,
+        ],
+        env: { PATH: process.env['PATH'] ?? '' },
+      })
+      return [p.exitCode, p.stderr.toString().replaceAll(bin, '<bin>')]
+    }
+    const fix = ". Reinstall the workspace's dependencies.\n"
+    expect(start('#!/bin/sh\necho hi\n', 0o644)).toEqual([
+      126,
+      `vx: cannot start the project's vx, <bin>: it is not an executable file${fix}`,
+    ])
+    expect(start('#!/nonexistent/interpreter\n', 0o755)).toEqual([
+      127,
+      `vx: cannot start the project's vx, <bin>: it, or the interpreter its #! line names, is missing${fix}`,
+    ])
+  })
+
   // Turbo #6724: a SIGTERM sent to the global vx alone (a process
   // manager, `kill`) must reach the local vx it handed off to.
   it('passes a SIGTERM sent to it alone on to the local vx', async () => {
