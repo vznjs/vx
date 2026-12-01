@@ -2316,6 +2316,13 @@ export class Orchestrator extends RunReport<Worker> {
     }
   }
 
+  /** A task handed over and not ended, or one still to come. */
+  inFlight(): boolean {
+    if (this.waiting.size > 0 || this.handed.size > 0) return true
+    for (const a of this.workers.values()) if (a.busy.size > 0) return true
+    return this.bound !== undefined && !this.bound.over()
+  }
+
   /** The worker running a task; `null` while it waits, here or in a worker's queue, for one to begin it. */
   where(taskId: string): string | null | undefined {
     for (const a of this.workers.values())

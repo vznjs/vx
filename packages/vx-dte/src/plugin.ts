@@ -796,11 +796,21 @@ export function dte(options: DteOptions = {}) {
           }),
         }
       }
+      // Its loop is watched from the join on, before `o` is: starting, the run has tasks to come.
+      let inFlight = (): boolean => true
       const o = new Orchestrator({
         me: seal.sealOrchestrator(
           // Off this loop: the run's own sync work held its acks, and every
           // worker then running ended (CI, 2026-10-29).
-          await joinOffLoop(relay, run, null, () => token(relay), headers),
+          await joinOffLoop(
+            relay,
+            run,
+            null,
+            () => token(relay),
+            headers,
+            // Main's runs warned of a 1 s hold each, their history written after every task ended.
+            () => inFlight(),
+          ),
           run,
           proof,
           ctx.warn,
@@ -837,6 +847,7 @@ export function dte(options: DteOptions = {}) {
         warn: ctx.warn,
         status: ctx.status,
       })
+      inFlight = () => o.inFlight()
       orchestrator = o
       let index = 0
       // Numbered within its size: one count across sizes left M asking

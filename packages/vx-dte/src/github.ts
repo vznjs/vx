@@ -158,7 +158,9 @@ export function github(options: GithubOptions = {}): DteAdapter {
   /**
    * Whether a job of `run` has a runner: its worker's setup is paid, and
    * a cancel only races its join. Read fresh, past the poll's ETag, which
-   * it leaves alone; undefined when GitHub does not answer.
+   * it leaves alone; undefined when GitHub does not answer. A run just
+   * dispatched is not yet listed (404 for its first seconds): it has none,
+   * and that is no fault to say (PR run 46514599269, 2026-11-30).
    */
   const hasRunner = async (run: string): Promise<boolean | undefined> => {
     const res = await call(`${run}/jobs?per_page=100`).catch((err: unknown) => {
@@ -166,6 +168,7 @@ export function github(options: GithubOptions = {}): DteAdapter {
       return undefined
     })
     if (res === undefined) return undefined
+    if (res.status === 404) return false
     if (!res.ok) {
       failed(
         `reading ${runOf(run)}'s jobs`,

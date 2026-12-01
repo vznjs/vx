@@ -1044,7 +1044,7 @@ a worker's when it is done.
   is dialed again.
 - The orchestrator's socket, its acks and redials run on a thread of their
   own. So sync work on the run's loop never holds them.
-- A loop held a second or more says so, with how long.
+- A loop held a second or more while the run has a task out or to come says so, with how long.
 - A loop held 5 heartbeats (10 s) ends the run, as a dead orchestrator
   would.
 - Each send is numbered for its receiver and held until the receiver

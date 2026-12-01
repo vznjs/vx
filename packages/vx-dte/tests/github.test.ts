@@ -295,6 +295,43 @@ it('cancels a dispatched run once every worker in it is not needed', async () =>
   }
 })
 
+// A run just dispatched is not yet listed: its jobs answer 404 for its first
+// seconds. Let go then, its run warned "reading workflow run N's jobs failed:
+// 404" (PR run 46514599269, 2026-11-30); it has no runner, and is cancelled.
+it('reads a run not yet listed as having no runner, quietly, and cancels it', async () => {
+  const calls: string[] = []
+  const warned: string[] = []
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(req) {
+      const path = new URL(req.url).pathname
+      calls.push(`${req.method} ${path}`)
+      if (path.endsWith('/dispatches')) return Response.json({ workflow_run_id: 7 })
+      if (path.endsWith('/jobs')) return Response.json({ message: 'Not Found' }, { status: 404 })
+      return new Response(null, { status: 202 })
+    },
+  })
+  Object.assign(process.env, {
+    GITHUB_API_URL: `http://127.0.0.1:${server.port}`,
+    GITHUB_REPOSITORY: 'o/r',
+    GITHUB_TOKEN: 'ght',
+  })
+  try {
+    const adapter = github()
+    adapter.report?.((m) => warned.push(m))
+    await adapter.spawn(spawn('small#1', 'small'))
+    void adapter.cancel?.(['small#1'])
+    for (let i = 0; i < 200 && !calls.some((c) => c.endsWith('/cancel')); i++) await Bun.sleep(10)
+    expect(calls.filter((c) => c.endsWith('/cancel'))).toEqual([
+      'POST /repos/o/r/actions/runs/7/cancel',
+    ])
+    expect(warned).toEqual([])
+  } finally {
+    await server.stop(true)
+  }
+})
+
 // A worker let go while its dispatch was in flight: its run was never
 // cancelled until the run closed, holding a runner it would never use.
 it('cancels a run whose workers were all let go while it was dispatched', async () => {
