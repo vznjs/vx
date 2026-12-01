@@ -308,6 +308,13 @@ export function defaultLogger(
   // and `broad` defer and a server's tail printed a task's `::error::` raw.
   const fenced = (block: string): string =>
     view.gha === true && block.length > 0 ? ghaFence(block, ghaToken) : block
+  // A failure's annotation on GitHub Actions, a server's that died after
+  // ready too: the red check named no task. The message is ours (a
+  // literal, an integer and a signal name); only the title carries user input.
+  const failedNote = (node: TaskNode, outcome: TaskOutcome): string =>
+    view.gha === true && outcome.status === 'failed'
+      ? `::error title=${ghaProperty(node.id)}::${outcomeLabel(outcome)}\n`
+      : ''
 
   // All stdout goes through the writer so the status line never interleaves
   // with content. Passthrough off a TTY and in CI. Every write is paced
@@ -465,7 +472,7 @@ export function defaultLogger(
       )
       resetTail(t.out)
       resetTail(t.err)
-      if (block !== '') emitBlock(fenced(block))
+      if (block !== '') emitBlock(failedNote(t.node, t.outcome) + fenced(block))
     }
   }
   const printsKept = (tail: { outcome?: TaskOutcome }): boolean =>
@@ -1063,6 +1070,9 @@ export function defaultLogger(
       if (flushedPersistent) flushKept()
       else {
         flushedPersistent = true
+        if (view.mode === 'hash-only')
+          for (const t of persistentTails.values())
+            if (t.outcome !== undefined) emitLine(formatTaskHashLine(t.node, t.outcome, colors))
         if (view.mode !== 'none') {
           for (const t of persistentTails.values()) {
             // No outcome: still pre-ready, so no since-ready window; its output
@@ -1070,17 +1080,18 @@ export function defaultLogger(
             if (t.outcome === undefined) continue
             if (view.mode === 'errors-only' && t.outcome.status !== 'failed') continue
             emitBlock(
-              fenced(
-                formatPersistentTailBlock(
-                  t.node,
-                  t.outcome,
-                  { stdout: tailText(t.out), stderr: tailText(t.err) },
-                  { stdout: t.out.dropped, stderr: t.err.dropped },
-                  colors,
-                  forwardArgs,
-                  stoppedServers.has(t.node.id),
+              failedNote(t.node, t.outcome) +
+                fenced(
+                  formatPersistentTailBlock(
+                    t.node,
+                    t.outcome,
+                    { stdout: tailText(t.out), stderr: tailText(t.err) },
+                    { stdout: t.out.dropped, stderr: t.err.dropped },
+                    colors,
+                    forwardArgs,
+                    stoppedServers.has(t.node.id),
+                  ),
                 ),
-              ),
             )
           }
         }
@@ -1199,13 +1210,7 @@ export function defaultLogger(
     // The failed row now; its frame replays with the others at runEnd.
     const deferFailure = (): void => {
       emitRow(failureRow(node, outcome))
-      keepFrame(
-        false,
-        // The message is ours; only the title carries user input.
-        view.gha === true
-          ? `::error title=${ghaProperty(node.id)}::${outcomeLabel(outcome)}\n`
-          : '',
-      )
+      keepFrame(false, failedNote(node, outcome))
     }
     // An aborted task frees its slot and counts as the footer will: `aborted`
     // or `not run`.
@@ -1330,7 +1335,9 @@ export function defaultLogger(
         return
       case 'hash-only': {
         // The word carries the outcome; the key is what this mode shows,
-        // absent when never computed.
+        // absent when never computed. A server's waits for runEnd: ready
+        // read `success`, and one that died after it said so over its red.
+        if (persistentTails.get(node.id)?.outcome === outcome) return
         emitLine(formatTaskHashLine(node, outcome, colors))
         return
       }
@@ -1422,13 +1429,7 @@ export function defaultLogger(
           // Failed tasks stay pre-expanded in the Actions viewer: an::error
           // annotation instead of a collapsed group.
           if (outcome.status === 'failed') {
-            // The message is ours (a literal, an integer and a signal
-            // name); only the title carries user input.
-            printFrame(
-              false,
-              `::error title=${ghaProperty(node.id)}::${outcomeLabel(outcome)}\n${open}`,
-              close,
-            )
+            printFrame(false, `${failedNote(node, outcome)}${open}`, close)
           } else {
             printFrame(
               false,

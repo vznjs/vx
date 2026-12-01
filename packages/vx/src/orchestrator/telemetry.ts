@@ -735,7 +735,7 @@ export function createTelemetrySource(args: {
         // task.end per task, and the one sent at ready read `success` over
         // a crash after it.
         if (node.config.exec.persistent !== undefined) {
-          heldEnds.set(node.id, { ts, outcome })
+          heldEnds.set(node.id, { ts, outcome, endNs: outcome.timing?.endNs })
           return
         }
         deliver({
@@ -759,7 +759,10 @@ export function createTelemetrySource(args: {
     }
   }
 
-  const heldEnds = new Map<string, { ts: number; outcome: TaskOutcome }>()
+  const heldEnds = new Map<
+    string,
+    { ts: number; outcome: TaskOutcome; endNs: bigint | undefined }
+  >()
   return {
     subscriber,
     ...(wantsSample ? { track } : {}),
@@ -768,11 +771,16 @@ export function createTelemetrySource(args: {
         if (keep?.has(id) === true) continue
         heldEnds.delete(id)
         const outcome = final.find((o) => o.node.id === id) ?? held.outcome
+        // A crash after ready moved its span's end (`failServer`): so does
+        // the record's, or a trace ended the server at ready.
+        const endNs = outcome.timing?.endNs
+        const moved =
+          endNs === undefined || held.endNs === undefined ? 0 : Number(endNs - held.endNs) / 1e6
         deliver({
           v: TELEMETRY_SCHEMA_VERSION,
           kind: 'task.end',
           runId,
-          ts: held.ts,
+          ts: held.ts + Math.max(0, Math.round(moved)),
           ...taskTelemetryOf(outcome),
         })
       }

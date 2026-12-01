@@ -1858,6 +1858,8 @@ and a failed task gets an error annotation.
 - Above 128 the label names the signal: `failed (exit 137, 128 + SIGKILL)`.
 - A timeout names its reason: `failed (timed out, exit 143)`.
 - A persistent task that never became ready names its reason.
+- A server that died after ready gets the same annotation, above what
+  it wrote since ready.
 - A command that exited 0 but left an output glob matching nothing:
   `failed (exited 0, no file matched <glob>)`.
 - A sandboxed task names its violation count, as every surface labels a failure.
@@ -1894,6 +1896,8 @@ Default: `VX_RUN_OUTPUT_LOGS`, else set by the run's flow. On CI, `errors-only`.
   with what it wrote since: the CI noise budget.
 - `hash-only` prints no log output at all: the run's audit trail of
   which key each task resolved to.
+- A server's `hash-only` line prints at the run's end, with the
+  outcome it ended with: one that died after ready reads `failed`.
 - The end-of-run summary always prints.
 
 </div>

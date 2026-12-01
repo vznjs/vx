@@ -553,7 +553,13 @@ export function failServer(
   // Its outcome was timed to ready: a server up 1.5 s read 17ms in the
   // footer and `vx last`. It ran until it died.
   const lived = child === undefined ? undefined : liveTimes.get(child)
-  if (lived !== undefined) o.durationMs = lived.liveMs()
+  if (lived !== undefined) {
+    o.durationMs = lived.liveMs()
+    // Its span as well: `vx last`'s end and the profile's bar stopped at ready.
+    const start = o.timing?.startNs
+    if (start !== undefined)
+      o.timing = { ...o.timing, endNs: start + BigInt(o.durationMs) * 1_000_000n }
+  }
   // What it wrote, as a failed one-shot task keeps it for `vx last --log`.
   if (lived !== undefined) o.failedOutput ??= lived.output()
 }

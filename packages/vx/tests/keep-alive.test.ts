@@ -377,9 +377,10 @@ describe('foreground keep-alive ends when one requested server exits', () => {
             `{
               telemetry: () => ({
                 name: 'sum',
-                wants: ['task.end'],
+                wants: ['task.start', 'task.end'],
                 onRecord(r) {
-                  appendFileSync(${JSON.stringify(out)}, JSON.stringify({ end: r.task + ':' + r.status + ':' + r.exitCode }) + '\\n')
+                  if (r.kind === 'task.start') return void (globalThis.startedAt = r.ts)
+                  appendFileSync(${JSON.stringify(out)}, JSON.stringify({ end: r.task + ':' + r.status + ':' + r.exitCode, spanMs: r.ts - globalThis.startedAt }) + '\\n')
                 },
                 onRunSummary(s) {
                   appendFileSync(${JSON.stringify(out)}, JSON.stringify({ exitOk: s.exitOk, aborted: s.abortedCount, tasks: s.tasks.map((t) => t.task + ':' + t.status), heldMs: s.endedAt - s.startedAt }) + '\\n')
@@ -421,7 +422,10 @@ describe('foreground keep-alive ends when one requested server exits', () => {
       const [end, summary, ...rest] = recorded(out)
       // One task.end, with the final status; one summary, the run's last word.
       expect(rest).toEqual([])
-      expect(end).toEqual({ end: exitCode === 0 ? 'dev:success:0' : `dev:failed:${exitCode}` })
+      const { spanMs, ...ended } = end!
+      expect(ended).toEqual({ end: exitCode === 0 ? 'dev:success:0' : `dev:failed:${exitCode}` })
+      // A crash's span runs to the crash: it ended at ready, 0.5 s short.
+      if (exitCode !== 0) expect(spanMs as number).toBeGreaterThanOrEqual(500)
       const { heldMs, ...verdict } = summary!
       expect(verdict).toEqual(
         exitCode === 0
@@ -459,7 +463,7 @@ describe('foreground keep-alive ends when one requested server exits', () => {
     await reading
     const [end, summary, ...rest] = recorded(out)
     expect(rest).toEqual([])
-    expect(end).toEqual({ end: 'dev:aborted:130' })
+    expect(end?.end).toBe('dev:aborted:130')
     const { heldMs: _, ...verdict } = summary!
     expect(verdict).toEqual({ exitOk: false, aborted: 1, tasks: ['dev:aborted'] })
   }, 30_000)
@@ -721,8 +725,18 @@ describe('a persistent server that dies before the run stops it', () => {
     const rows = JSON.parse(await new Response(last.stdout).text()).tasks as Array<{
       task: string
       durationMs: number
+      startedAt: number
+      endedAt: number
+      wallclockStartNs: string
+      wallclockEndNs: string
     }>
-    expect(rows.find((t) => t.task === 'srv')!.durationMs).toBeGreaterThanOrEqual(1_500)
+    const srv = rows.find((t) => t.task === 'srv')!
+    expect(srv.durationMs).toBeGreaterThanOrEqual(1_500)
+    // Its span too: the row's end and the profile's bar stopped at ready.
+    expect(srv.endedAt - srv.startedAt).toBeGreaterThanOrEqual(1_500)
+    expect(
+      Number(BigInt(srv.wallclockEndNs) - BigInt(srv.wallclockStartNs)),
+    ).toBeGreaterThanOrEqual(1_500e6)
   }, 30_000)
 
   // Dead within a few ms of its spawn, the server was not yet reaped when

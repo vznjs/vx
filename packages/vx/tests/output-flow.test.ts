@@ -1451,6 +1451,61 @@ describe('persistent post-ready output', () => {
     }
   })
 
+  // A server ready at taskComplete read `success` in hash-only's audit line
+  // even when it died after ready and failed the run: the line now waits
+  // for runEnd and names the outcome it ended with.
+  it("hash-only names a server's final outcome, once", () => {
+    for (const end of ['failed', 'success'] as const) {
+      const out = sink()
+      const log = defaultLogger(NO_COLORS, { mode: 'hash-only' }, out)
+      const n = mkPersistent('app#server')
+      const outcome = mkOutcome(n, 'success', { durationMs: 7 })
+      log.taskComplete(n, outcome)
+      expect(out.text()).toBe('')
+      if (end === 'failed') outcome.status = 'failed'
+      log.runEnd?.()
+      expect(out.text()).toBe(`${end} app#server abcdef0123456789\n`)
+    }
+  })
+
+  // A failed one-shot's frame carries an `::error` annotation on GitHub
+  // Actions; a server that died after ready failed the run with none, so
+  // the red check named no task.
+  it('on GitHub Actions, a crashed server is annotated above its fenced tail', () => {
+    for (const mode of ['full', 'errors-only'] as const) {
+      const out = sink()
+      const log = defaultLogger(NO_COLORS, { mode, gha: true, ci: true }, out)
+      const n = mkPersistent('app#server')
+      const outcome = mkOutcome(n, 'success', { durationMs: 7 })
+      log.taskComplete(n, outcome)
+      log.taskStderr(n, 'EADDRINUSE\n')
+      const ok = mkPersistent('app#ok')
+      log.taskComplete(ok, mkOutcome(ok, 'success', { durationMs: 7 }))
+      log.taskStderr(ok, 'fine\n')
+      outcome.status = 'failed'
+      outcome.exitCode = 3
+      log.runEnd?.()
+      const text = out.text()
+      const note = text.indexOf('::error title=app#server::failed (exit 3)\n')
+      expect(note).toBeGreaterThan(-1)
+      expect(text.indexOf('::stop-commands::', note)).toBeGreaterThan(note)
+      expect(text.match(/::error /g)).toHaveLength(1)
+    }
+    // Dead after the summary, in the keep-alive wait: its tail prints then.
+    const out = sink()
+    const log = defaultLogger(NO_COLORS, { mode: 'errors-only', gha: true, ci: true }, out)
+    const n = mkPersistent('app#server')
+    const outcome = mkOutcome(n, 'success', { durationMs: 7 })
+    log.taskComplete(n, outcome)
+    log.runEnd?.()
+    log.taskStderr(n, 'EADDRINUSE\n')
+    expect(out.text()).not.toContain('::error ')
+    outcome.status = 'failed'
+    outcome.exitCode = 3
+    log.status('vx: app#server exited with code 3')
+    expect(out.text().match(/::error title=app#server::failed \(exit 3\)\n/g)).toHaveLength(1)
+  })
+
   // A server healthy at the summary that dies after it: errors-only reset
   // its tail at runEnd, so what it wrote between ready and the summary (a
   // crash message right after ready) never printed.
