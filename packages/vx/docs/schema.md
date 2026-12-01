@@ -2733,6 +2733,9 @@ pack: {
   platform, since a refused touch is reported one line per record.
 - `/dev/shm/ws`: on Linux a project under `/dev` is refused (the sandbox
   mounts a fresh `/dev`), and `vx info` calls the sandbox unavailable.
+- A user with no home directory (no `HOME`, no passwd entry, as a
+  container's arbitrary uid runs): the sandbox is unavailable, so a
+  sandboxed task fails by name. Set `HOME`.
 
 **Nesting**
 
@@ -3088,6 +3091,7 @@ interface CacheSettings {
 - `--cache-dir` beats `VX_CACHE_DIR`, which beats `cache.dir`.
 - `'build/.vx-cache'` is from the workspace root, `'~/vx-cache'` from the home directory, and `'/var/vx'` is used as-is.
 - `'~'` alone is refused: the home directory is not a cache.
+- A user with no home (no `HOME`, no passwd entry) gets `~/vx-cache` refused, naming the path: set `HOME`. With `cache.dir` unset, its entries stay in `.vx/cache`.
 - `vx run`, `vx cache clean` and every other reader resolve the path the same way.
 - `--cache-dir=~/vx` and a pipeline's `cacheDir: '~/vx'` are from the home directory too: no shell expands `~` after `=`.
 - `''`, `'.'`, `'packages'`, `'..'` or `'/'` is refused before anything is written. A cache's `*` `.gitignore` would hide your sources from git and the keys.

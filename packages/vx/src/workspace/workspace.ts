@@ -4,7 +4,6 @@
 // (`//` for the root). docs/design/language-agnostic-core-2026-10.md.
 import { type Dirent, readdirSync, realpathSync } from 'node:fs'
 import { lstat, readdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import path from 'node:path'
 import type { ProjectConfig, WorkspaceConfig } from '../config.js'
 import {
@@ -14,6 +13,7 @@ import {
   gitEnv,
   gitSpawnRefusal,
   hasControl,
+  homeDir,
   isExecutableMissing,
   isOutOfFds,
   lstatOrAbsent,
@@ -190,9 +190,11 @@ async function refuseNotAFile(file: string): Promise<never> {
  * flag's `=`, and `'~/.cache/vx'` made a directory named `~` in the workspace.
  */
 export function expandHome(p: string): string {
-  return p === '~' || p.startsWith('~/')
-    ? path.join(process.env['HOME'] || homedir(), p.slice(1))
-    : p
+  if (p !== '~' && !p.startsWith('~/')) return p
+  const home = homeDir()
+  if (home === undefined)
+    throw new UserError(`${p} starts at the home directory, and this user has none: set HOME`)
+  return path.join(home, p.slice(1))
 }
 
 /**
@@ -208,11 +210,11 @@ export function resolveCacheDir(root: string, config: WorkspaceConfig | null): s
   }
   const fromEnv = env !== undefined && env !== ''
   const rel = (fromEnv ? env : config?.cache?.dir) ?? path.join('.vx', 'cache')
-  const home = process.env['HOME'] || homedir()
+  const home = homeDir()
   const dir = path.resolve(root, expandHome(rel))
   // The cache writes a `*`.gitignore beside its index: a bare `~` made a
   // directory named `~`, and expanded it would land in home itself.
-  if (path.resolve(dir) === path.resolve(home)) {
+  if (home !== undefined && path.resolve(dir) === path.resolve(home)) {
     const source = fromEnv ? 'VX_CACHE_DIR' : 'cache.dir'
     throw new UserError(
       `${source} ${JSON.stringify(rel)} is the home directory itself, where the cache's \`*\` .gitignore and index would land — name a directory under it, like '~/.cache/vx'`,
@@ -232,9 +234,8 @@ export async function resolveStoreRoot(
   config: WorkspaceConfig | null,
 ): Promise<string | null> {
   if (config?.cache?.dir !== undefined || process.env['VX_CACHE_DIR']) return null
-  // HOME first: Bun's homedir() keeps the HOME the process started with (1.4.2).
-  const home = process.env['HOME'] || homedir()
-  if (!path.isAbsolute(home)) return null
+  const home = homeDir()
+  if (home === undefined || !path.isAbsolute(home)) return null
   let id = repoIds.get(root)
   if (id === undefined) repoIds.set(root, (id = repoIdOf(root)))
   const resolved = await id

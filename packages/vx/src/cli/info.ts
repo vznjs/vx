@@ -3,12 +3,11 @@
 // The facts come from the orchestrator's `collectInfo` (doctor.ts); this
 // file parses the flags and renders the rows.
 
-import os from 'node:os'
 import { collectInfo, type InfoFacts } from '../orchestrator/index.js'
 import { type FlakyTask } from '../history/index.js'
 import { flagHint, formatValue, refuse, refusedWord, seeHelp } from './help.js'
 import { namedCacheDir, parseCacheDirFlag, warnToStderr } from './workspace-config.js'
-import { formatBytes, MIN_BUN } from '../util/index.js'
+import { formatBytes, homeDir, MIN_BUN } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { type ColorSupport } from '../ui/index.js'
 import { envName } from '../settings.js'
@@ -177,7 +176,8 @@ function describeSettings(settings: InfoFacts['settings']): string {
 
 /** A path under the home directory as `~/…`: shorter, and no user name in a pasted report. */
 function tildePath(p: string): string {
-  const home = os.homedir()
+  const home = homeDir()
+  if (home === undefined) return p
   return p === home ? '~' : p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p
 }
 

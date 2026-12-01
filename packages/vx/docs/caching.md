@@ -1838,6 +1838,9 @@ entries, and once it has an identity (its first commit) the next run
 moves them into the store, so they still replay. Rewriting the first
 commit with no remote (`commit --amend`, `rebase --root`) is a new id and
 an empty store; the old one stays in `~/.vx` until removed by hand.
+A user with no home directory (no `HOME` and no passwd entry, as a
+container's arbitrary uid runs) has no `~/.vx`: its workspace holds its
+entries, as one with no identity does.
 Each level of `~/.vx` is
 owner-only; vx closes one of yours that others can read (chmod 700), and one others can write, or owned by another user, is not used. Design: [`design/shared-store-2026-10.md`](./design/shared-store-2026-10.md).
 

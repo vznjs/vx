@@ -1,6 +1,24 @@
+import { homedir } from 'node:os'
 import path from 'node:path'
 
 const IS_POSIX = path.sep === '/'
+
+/**
+ * The home directory: `HOME`, else the user database's, else undefined. A
+ * user with no passwd entry and no `HOME` (a container's arbitrary uid) has
+ * none, and `os.homedir()` throws there: every run crashed as a bug in vx.
+ * `HOME` first: Bun's `homedir()` keeps the HOME the process started with.
+ */
+export function homeDir(): string | undefined {
+  const env = process.env['HOME']
+  if (env) return env
+  try {
+    return homedir() || undefined
+  } catch {
+    // quiet: no home is an answer its callers handle, each in its own way
+    return undefined
+  }
+}
 
 /** Convert a path to POSIX-style for cross-platform stable cache keys. */
 export function toPosix(p: string): string {

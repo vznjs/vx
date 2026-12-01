@@ -29,6 +29,7 @@ import {
   executablePath,
   helperEnv,
   holdSecret,
+  homeDir,
   lstatOrAbsent,
   procfsIsOwn,
   taskShell,
@@ -128,11 +129,19 @@ export async function probeSandbox(opts?: {
   return verdict
 }
 
+/** Why the sandbox cannot start for a user with no home directory. */
+const NO_HOME_REASON =
+  'the sandbox needs a home directory, and this user has none (no HOME, no passwd entry): set HOME'
+
 async function probeUncached(weakerNested: boolean): Promise<SandboxAvailability> {
   const { SandboxManager } = await loadSrt()
   if (!SandboxManager.isSupportedPlatform()) {
     return { available: false, reason: `platform ${process.platform} not supported` }
   }
+  // The runtime and vx's own grants place paths under home (`~/` grants,
+  // its default write paths, the credential stores it denies): with none,
+  // `os.homedir()` threw inside the wrap and the run crashed as a bug.
+  if (homeDir() === undefined) return { available: false, reason: NO_HOME_REASON }
   // SRT checks the scan command its live config names, and once that is
   // vx's no-scan file (B-92) a process `exit` hook may have removed it
   // while the process goes on: name one that is there.

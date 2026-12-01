@@ -5,6 +5,7 @@
 import { chmodSync, lstatSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { homeDir } from './paths.js'
 import { lstatOrAbsent } from './real-path.js'
 
 /** A helper's path per architecture, as its `with { type: 'file' }` imports name it. */
@@ -39,12 +40,11 @@ export async function embeddedBinaryPath(from: EmbeddedBinary): Promise<string |
  */
 async function extracted(embedded: string): Promise<string> {
   const uid = process.getuid?.()
+  const home = homeDir()
+  const cache =
+    process.env['XDG_CACHE_HOME'] || (home === undefined ? undefined : path.join(home, '.cache'))
   const dirs = [
-    path.join(
-      process.env['XDG_CACHE_HOME'] || path.join(process.env['HOME'] || os.homedir(), '.cache'),
-      'vx',
-      'helpers',
-    ),
+    ...(cache === undefined ? [] : [path.join(cache, 'vx', 'helpers')]),
     path.join(os.tmpdir(), `vx-helpers-${uid}`),
   ]
   let failure: unknown
