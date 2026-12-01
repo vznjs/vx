@@ -32,6 +32,20 @@ describe('configErrorFrame', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
+  // `throw new Error('a\nb')`: the message's newline left the throw
+  // unplaced, printed with the file's absolute path and no frame.
+  it('frames a throw whose message spans lines', () => {
+    expect(
+      configErrorFrame(`Project config ${file} threw: boom\nsecond line (at ${file}:7:7)`, dir),
+    ).toBe(
+      'vx.config.ts:7:7: threw: boom\nsecond line\n\n' +
+        '  5 |     },\n' +
+        "  6 |     'lint.fix': {\n" +
+        "> 7 |       exec: { comand: 'x', timeout: -1 },\n" +
+        '    |       ^',
+    )
+  })
+
   it('names the field at line:col and frames the lines above it', () => {
     expect(configErrorFrame(`${file}: tasks.lint.fix.exec has unknown field "comand"`, dir)).toBe(
       'vx.config.ts:7:15: tasks.lint.fix.exec has unknown field "comand"\n\n' +

@@ -325,7 +325,7 @@ const POSITION =
 // The loader's `Project config <file> threw: <message> (at <file>:<line>:<col>)`:
 // the config's own throw, placed by its stack in the config itself.
 const THREW =
-  /^(?:Project|Workspace) config (\/[^\n]*?\/(?:vx\.config|\.vx\/workspace)\.[cm]?[jt]s) threw: ([^\n]*?) \(at (\/[^\n]*?):(\d+):(\d+)\)([^]*)$/
+  /^(?:Project|Workspace) config (\/[^\n]*?\/(?:vx\.config|\.vx\/workspace)\.[cm]?[jt]s) threw: ([^]*?) \(at (\/[^\n]*?):(\d+):(\d+)\)([^]*)$/
 
 // The loader's `<kind> config <file>: cannot find '<pkg>' …`: placed at the
 // specifier. And `<kind> config at <file> did not export a default object`:
