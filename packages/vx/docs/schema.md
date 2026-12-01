@@ -856,8 +856,9 @@ agent: {
   ahead of it, so there the server still starts.
 - That is a dependant in the server's own project whose inputs the
   server's write grants reach, or any there that reads or writes a file of
-  the project when the server is not sandboxed. One keyed on `files: []`
-  with no outputs, such as a server on top of it, is probed.
+  the project when the server is not sandboxed.
+- One keyed on `files: []` with no outputs, such as a server on top of
+  it, is probed.
 - `vx run --dry` says so: such a server is `not started` (`not-started` in
   `--dry --format json`), not `would exec`.
 - Exit 0 before `readyWhen` matches: the task is ready. A setup step
