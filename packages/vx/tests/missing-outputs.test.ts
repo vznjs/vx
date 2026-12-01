@@ -277,6 +277,8 @@ describe('an output glob whose only match the save never takes', () => {
           inputs: { files: [] }, outputs: { files: ['**/*.js', '!d/**'] }, cache: true },
         fifo: { exec: { command: 'mkdir -p d && rm -f d/p && mkfifo d/p' },
           inputs: { files: [] }, outputs: { files: ['d/p'] }, cache: true },
+        ownfile: { exec: { command: 'true' },
+          inputs: { files: [] }, outputs: { files: [], workspaceFiles: ['**/workspace.mjs', '!packages/**'] }, cache: true },
         takenback: { exec: { command: 'mkdir -p node_modules/q && echo x > node_modules/q/i.cjs' },
           inputs: { files: [] }, outputs: { files: ['**/*.cjs', '!node_modules/q/**', '!d/**'] }, cache: true },
       } }\n`,
@@ -294,7 +296,19 @@ describe('an output glob whose only match the save never takes', () => {
     expect([r.status, r.lines]).toEqual([
       'failed',
       [
-        "[vx] app#installed: outputs matched no files (**/*.js) — the command exited 0 but never wrote it, so the task fails and nothing is cached: write it, or fix the pattern — it wrote node_modules/p/i.js, which an output never takes: vx's own files never, and node_modules only when the glob names it (node_modules/**)",
+        "[vx] app#installed: outputs matched no files (**/*.js) — the command exited 0 but never wrote it, so the task fails and nothing is cached: write it, or fix the pattern — it matched only node_modules/p/i.js, which an output never takes: vx's own files never, and node_modules only when the glob names it (node_modules/**)",
+      ],
+    ])
+  })
+
+  // The task wrote nothing, yet the line said "it wrote .vx/workspace.mjs":
+  // the file a wildcard reached was vx's own, there before the run.
+  it('says a match the save never takes was matched, not written', async () => {
+    const r = await runTask('ownfile')
+    expect([r.status, r.lines]).toEqual([
+      'failed',
+      [
+        "[vx] app#ownfile: outputs matched no files (**/workspace.mjs) — the command exited 0 but never wrote it, so the task fails and nothing is cached: write it, or fix the pattern — it matched only .vx/workspace.mjs, which an output never takes: vx's own files never, and node_modules only when the glob names it (node_modules/**)",
       ],
     ])
   })
