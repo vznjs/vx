@@ -376,6 +376,7 @@ export interface CacheLayer {
   stats(opts?: CacheStatsOptions): CacheStats
   outputsPath(hash: string): string
   artifactSize?(hash: string): number | undefined
+  readonly localWritesEnabled?: boolean
   outputBytes?(hash: string): number | undefined
   discard?(hash: string): Promise<void>
   prune(options: PruneOptions): Promise<PruneResult>

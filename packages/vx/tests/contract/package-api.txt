@@ -655,6 +655,7 @@ export interface CacheLayer {
   stats(opts?: CacheStatsOptions): CacheStats
   outputsPath(hash: string): string
   artifactSize?(hash: string): number | undefined
+  readonly localWritesEnabled?: boolean
   outputBytes?(hash: string): number | undefined
   discard?(hash: string): Promise<void>
   prune(options: PruneOptions): Promise<PruneResult>
@@ -2191,6 +2192,13 @@ export interface StoreMemo {
     holds?: (files: readonly string[]) => boolean,
   ): Promise<void>
   recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
+  stampUnstored(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+    taken: ReadonlyMap<string, Stats>,
+    wsTaken: ReadonlyMap<string, Stats>,
+  ): void
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent(projectDir: string, rows: readonly OutputDirRow[]): boolean
   warmOutputs(
@@ -2328,6 +2336,13 @@ export interface TaskMemo {
     holds?: (files: readonly string[]) => boolean,
   ): Promise<void>
   recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  stampUnstored?(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+    taken: ReadonlyMap<string, Stats>,
+    wsTaken: ReadonlyMap<string, Stats>,
+  ): void
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent?(projectDir: string, rows: readonly OutputDirRow[]): boolean
   dropWarm?(): void
