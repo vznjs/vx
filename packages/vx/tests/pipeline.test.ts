@@ -237,6 +237,7 @@ describe('vx pipeline <name>', () => {
           badplan: { tasks: ['build'], dry: true, format: 'json', cachePolicy: 'bogus' },
           envfail: { tasks: ['need'], filter: ['a'], env: { SHOWN: 'vx-only' } },
           traces: { tasks: ['build'], filter: ['a'], profile: 'traces/' },
+          envdir: { tasks: ['keep'], filter: ['a'], cacheDir: '$HOME/vx-cache' },
         }`,
       ),
     )
@@ -313,6 +314,18 @@ describe('vx pipeline <name>', () => {
     expect(r.code).toBe(1)
     expect(r.err).toContain(`--profile: ${root}/traces/ is a directory`)
     expect(existsSync(path.join(root, 'traces'))).toBe(false)
+  }, 30_000)
+
+  // `cacheDir: '$HOME/vx-cache'` made a folder named `$HOME` at the root.
+  it('refuses a saved path that starts at an env var, naming its key', async () => {
+    const r = await vx('pipeline', 'envdir')
+    expect([r.code, r.err]).toEqual([
+      1,
+      expect.stringContaining(
+        `\`pipelines.envdir.cacheDir\` "$HOME/vx-cache" starts at "$HOME", which vx does not expand`,
+      ),
+    ])
+    expect(existsSync(path.join(root, '$HOME'))).toBe(false)
   }, 30_000)
 
   // The load cannot check these; the run's parser refused them as a typed

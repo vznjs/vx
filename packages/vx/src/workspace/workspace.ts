@@ -197,6 +197,11 @@ export function expandHome(p: string): string {
   return path.join(home, p.slice(1))
 }
 
+/** The `$NAME` or `${NAME}` a path starts at, which no shell expanded, or undefined. */
+export function envVarStart(p: string): string | undefined {
+  return /^\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)(?=\/|$)/.exec(p)?.[0]
+}
+
 /**
  * The workspace's cache dir: `VX_CACHE_DIR`, else `cache.dir`, else
  * `.vx/cache`, relative to the root (`--cache-dir` beats both).
@@ -211,7 +216,7 @@ export function resolveCacheDir(root: string, config: WorkspaceConfig | null): s
   const fromEnv = env !== undefined && env !== ''
   const rel = (fromEnv ? env : config?.cache?.dir) ?? path.join('.vx', 'cache')
   // `$HOME/.cache/vx` made a folder named `$HOME` at the root: nothing expands it.
-  const v = /^\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)(?=\/|$)/.exec(rel)?.[0]
+  const v = envVarStart(rel)
   if (v !== undefined) {
     const source = fromEnv ? 'VX_CACHE_DIR' : 'cache.dir'
     throw new UserError(

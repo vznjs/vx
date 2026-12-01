@@ -7,6 +7,7 @@ import type { Pipeline } from '../config.js'
 import { envName, parseSettingValue, SETTINGS, settingRefusal } from '../settings.js'
 import { setVxOnlyEnv, nearest } from '../util/index.js'
 import {
+  envVarStart,
   expandHome,
   findWorkspaceRoot,
   loadWorkspaceConfig,
@@ -69,6 +70,13 @@ function savedRefusal(name: string, p: Pipeline, typed: readonly string[]): stri
   if (p.cachePolicy !== undefined) {
     const why = policy('cachePolicy', p.cachePolicy)
     if (why !== undefined) return why
+  }
+  // `cacheDir: '$HOME/vx'` made a folder named `$HOME` at the root.
+  for (const key of ['cacheDir', 'profile'] as const) {
+    const v = p[key]
+    const at = typeof v === 'string' ? envVarStart(v) : undefined
+    if (at !== undefined)
+      return `${where(key)} ${JSON.stringify(v)} starts at "${at}", which vx does not expand — write '~/…' for the home directory, or a path relative to the workspace root`
   }
   const given = (flag: string) => typed.some((a) => a === flag || a.startsWith(`${flag}=`))
   for (const [k, v] of Object.entries(p.env ?? {})) {
