@@ -1721,8 +1721,18 @@ function collide(
         return
       }
       // Two spellings: one task may take the other's back. `dist` beside
-      // `d*/y.js` is the common case since a literal reads as a folder.
-      const back = ga === gb ? '' : `, or add "!${gb}" to ${a.id}'s outputs.${field}`
+      // `d*/y.js` is the common case since a literal reads as a folder. The
+      // wider takes back the narrower: `!gen/**` on a task writing only
+      // `gen/a/**` took back all it writes.
+      // One tree spelled twice (`dist/a` and `dist/a/**`) has no take-back.
+      const aInB = outputTakenBack(ga, [gb])
+      const bInA = outputTakenBack(gb, [ga])
+      const back =
+        ga === gb || (aInB && bInA)
+          ? ''
+          : aInB
+            ? `, or add "!${ga}" to ${b.id}'s outputs.${field}`
+            : `, or add "!${gb}" to ${a.id}'s outputs.${field}`
       throw refusal(
         { ...parts, fix: `give each task its own output path${back}` },
         {
@@ -2127,6 +2137,11 @@ function readsOutputs(
         writer.rel === undefined || writer.rel === '' ? go : go.slice(writer.rel.length + 1)
       const out = at !== '' && mine.startsWith(at) ? mine.slice(at.length) : mine
       const prefix = staticPrefix(readerAt + gi)
+      // `!out` that takes back the whole entry is refused in turn: name only
+      // the other way out.
+      const exclude = outputTakenBack(gi.slice(at.length), [out])
+        ? ''
+        : `add ${JSON.stringify(`!${out}`)} to ${reader.node.id}'s inputs.${field}, or `
       if (list === undefined) found.set(rooted, (list = []))
       list.push({
         reader: reader.node,
@@ -2139,12 +2154,10 @@ function readsOutputs(
               // "or depend on it" told a task that already did to do it.
               (reader.node.deps.includes(writer.node.id)
                 ? `it depends on ${writer.node.id}, whose key its own already includes. ` +
-                  `Exclude it: add ${JSON.stringify(`!${out}`)} to ` +
-                  `${reader.node.id}'s inputs.${field}, or leave ${writer.node.id} out of ` +
+                  `Exclude it: ${exclude}leave ${writer.node.id} out of ` +
                   `${reader.node.id}'s inputs.tasks, so its key hashes those bytes instead.`
                 : `a task's key must not read the outputs of a task it does not depend on, or whose key it already includes. ` +
-                  `Exclude it: add ${JSON.stringify(`!${out}`)} to ${reader.node.id}'s ` +
-                  `inputs.${field}, or depend on ${writer.node.id} and leave it out of ` +
+                  `Exclude it: ${exclude}depend on ${writer.node.id} and leave it out of ` +
                   `${reader.node.id}'s inputs.tasks, so its key hashes those bytes instead.`),
             'VX_E_INPUT_IS_OUTPUT',
           ),

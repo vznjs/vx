@@ -878,6 +878,27 @@ describe('the path index finds every pair the rule refuses', () => {
     )
   })
 
+  // It named `!dist/**` on the task writing only `dist/a/**`, which takes
+  // back all that task writes: the wider one takes the narrower back.
+  it('names the take-back on the task whose output holds the other', () => {
+    expect(() => graph({ app: { x: task(['dist/a/**']), y: task(['dist/**']) } })).toThrow(
+      'Give each task its own output path, or add "!dist/a/**" to app#y\'s outputs.files.',
+    )
+    expect(() => graph({ app: { x: task(['dist/**']), y: task(['dist/a/**']) } })).toThrow(
+      'Give each task its own output path, or add "!dist/a/**" to app#x\'s outputs.files.',
+    )
+    expect(() =>
+      graph({ app: { x: task(['dist/a/**']), y: task(['dist/**', '!dist/a/**']) } }),
+    ).not.toThrow()
+  })
+
+  // `dist/a` and `dist/a/**` are one tree: either take-back empties a task.
+  it('names no take-back for one tree spelled two ways', () => {
+    expect(() => graph({ app: { x: task(['dist/a/**']), y: task(['dist/a']) } })).toThrow(
+      /Give each task its own output path\.$/,
+    )
+  })
+
   it('CONTROL: globs that share no path stay apart', () => {
     for (const [a, b] of [
       ['dist/{esm,cjs}/**', 'lib/**'],
