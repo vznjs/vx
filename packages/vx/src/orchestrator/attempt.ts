@@ -733,7 +733,7 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
         `socket or device, which no output holds`
       : '') +
     (unsaved.length > 0
-      ? ` — it wrote ${unsaved.map(printable).join(', ')}, which an output never takes: vx's own ` +
+      ? ` — it matched only ${unsaved.map(printable).join(', ')}, which an output never takes: vx's own ` +
         `files never, and node_modules only when the glob names it (node_modules/**)`
       : '') +
     (left.length > 0
