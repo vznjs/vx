@@ -122,28 +122,60 @@ export function parseLockArgs(args: readonly string[]): LockArgs {
 type ConfiguredMeta = ProjectMeta & { configPath: string }
 
 /**
- * A `dependsOn` the graph refused (`a#dep: dependsOn a#nope …`), said as
- * a schema refusal of that field, so it prints at the config's line with
- * its frame as every other config error does. Undefined when the task's
- * `dependsOn` is not in its file (a plugin's task, the default build).
+ * A graph refusal of one task's field (`a#dep: dependsOn a#nope …`,
+ * `a#b writes "x" in outputs.files, which …`), said as a schema refusal
+ * of that field, so it prints at the config's line with its frame as
+ * every other config error does. Undefined when the field is not in the
+ * task's file (a plugin's task, the default build).
  */
-function placedDependsOn(
+function placedGraphRefusal(
   err: UserError,
   all: readonly ProjectMeta[],
   root: string,
 ): string | undefined {
-  if (err.code !== 'VX_E_DEPENDS_ON') return undefined
-  const m = /^(.+)#([^#\s]+): dependsOn (.+)$/s.exec(err.message)
-  if (m === null) return undefined
-  const configPath = all.find((p) => p.name === m[1])?.configPath
+  const said = graphRefusalField(err)
+  if (said === undefined) return undefined
+  const configPath = all.find((p) => p.name === said.project)?.configPath
   if (configPath === undefined || configPath === null) return undefined
-  // `does not accept …` reads on from the field; a named dep takes `names`.
-  // The frame turns a trailing ` — did you mean X?` into its fix line.
-  const said = /^(?:does not|patterns are)\b/.test(m[3]!) ? m[3] : `names ${m[3]}`
-  const placed = `${configPath}: tasks.${m[2]}.dependsOn ${said!.replace(/\. Did you mean (.+)\?$/s, ' — did you mean $1?')}`
-  // Exact: a plugin's `project` stage may add the `dependsOn` to a task the
+  const placed = `${configPath}: tasks.${said.task}.${said.field}`
+  // Exact: a plugin's `project` stage may add the field to a task the
   // file writes, and the task's line framed it as the author's.
   return configErrorFrame(placed, root, true) === undefined ? undefined : placed
+}
+
+/** The project, task and `<field> <message>` a graph refusal is about. */
+function graphRefusalField(
+  err: UserError,
+): { project: string; task: string; field: string } | undefined {
+  const msg = err.message
+  if (err.code === 'VX_E_DEPENDS_ON') {
+    const m = /^([^#]+)#(.+?): dependsOn (.+)$/s.exec(msg)
+    if (m === null) return undefined
+    // `does not accept …` reads on from the field; a named dep takes `names`.
+    // The frame turns a trailing ` — did you mean X?` into its fix line.
+    const said = /^(?:does not|patterns are)\b/.test(m[3]!) ? m[3]! : `names ${m[3]!}`
+    return {
+      project: m[1]!,
+      task: m[2]!,
+      field: `dependsOn ${said.replace(/\. Did you mean (.+)\?$/s, ' — did you mean $1?')}`,
+    }
+  }
+  if (err.code === 'VX_E_NESTED_INPUT' || err.code === 'VX_E_NESTED_OUTPUT') {
+    const m =
+      /^([^#]+)#(.+?) (?:reads|writes) ("(?:[^"\\]|\\.)*") in ((?:inputs|outputs)\.(?:files|workspaceFiles)), which (.+)$/s.exec(
+        msg,
+      )
+    if (m === null) return undefined
+    return { project: m[1]!, task: m[2]!, field: `${m[4]!} lists ${m[3]!}, which ${m[5]!}` }
+  }
+  if (err.code === 'VX_E_INPUT_IS_OUTPUT') {
+    const m = /^([^#]+)#(.+?): every file ("(?:[^"\\]|\\.)*") in (inputs\.\w+) selects (.+)$/s.exec(
+      msg,
+    )
+    if (m === null) return undefined
+    return { project: m[1]!, task: m[2]!, field: `${m[4]!}: every file ${m[3]!} selects ${m[5]!}` }
+  }
+  return undefined
 }
 
 export async function lockCmd(args: readonly string[]): Promise<number> {
@@ -433,7 +465,7 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
           m.configPath === null ? [] : [{ name: m.name, configPath: m.configPath }],
         ),
       },
-      (err) => placedDependsOn(err, out.all, root),
+      (err) => placedGraphRefusal(err, out.all, root),
     )
     if (hasHook(plugins, 'graph'))
       await applyGraphStage(plugins, nodes, {
@@ -452,7 +484,7 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
     if (isUserError(err))
       return {
         ...out,
-        broken: placedDependsOn(err, out.all, root) ?? err.message,
+        broken: placedGraphRefusal(err, out.all, root) ?? err.message,
         brokenCode: errorCode(err),
         ...(err.parts ? { brokenParts: err.parts } : {}),
         ...(err instanceof ConfigsRefused ? { alsoBroken: err.all.slice(1) } : {}),

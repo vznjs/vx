@@ -184,6 +184,44 @@ it('every broken dependsOn is named, root-relative', async () => {
   )
 })
 
+// A glob into a nested project, or an input its own outputs cover, was
+// refused by the graph naming the task id: `vx lock` framed no line.
+it('a nested glob and an input that is its own output are named at the field', async () => {
+  const ws = await makeWorkspace({ prefix: 'vx-lock-check-placed-' })
+  try {
+    const a = await addProject(ws, 'a', CONFIG)
+    await addProject(ws, 'b', CONFIG)
+    await writeFile(path.join(ws, 'vx.config.mjs'), CONFIG)
+    expect(Bun.spawnSync({ cmd: [process.execPath, BIN, 'lock'], cwd: ws }).exitCode).toBe(0)
+    await writeFile(
+      path.join(ws, 'vx.config.mjs'),
+      `export default { tasks: { r: { exec: { command: 'true' }, inputs: { files: ['x/**'] }, outputs: { files: ['packages/b/dist/**'] }, cache: true } } }\n`,
+    )
+    await writeFile(
+      path.join(a, 'vx.config.mjs'),
+      `export default { tasks: { s: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: ['src/**'] }, cache: true } } }\n`,
+    )
+    const r = Bun.spawnSync({
+      cmd: [process.execPath, BIN, 'lock', '--check', '--format', 'json'],
+      cwd: ws,
+    })
+    const { problems } = JSON.parse(r.stdout.toString()) as {
+      problems: { code: string; message: string }[]
+    }
+    const said = (code: string) => problems.find((p) => p.code === code)?.message
+    expect(said('VX_E_NESTED_OUTPUT')).toStartWith(
+      'vx.config.mjs: tasks.r.outputs.files lists "packages/b/dist/**", which lies inside the project b',
+    )
+    expect(said('VX_E_INPUT_IS_OUTPUT')).toStartWith(
+      'packages/a/vx.config.mjs: tasks.s.inputs.files: every file "src/**" selects is also its own output',
+    )
+    const pretty = Bun.spawnSync({ cmd: [process.execPath, BIN, 'lock'], cwd: ws })
+    expect(pretty.stderr.toString()).toMatch(/vx\.config\.mjs:1:\d+/)
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
 // Seven codes the docs told an agent to branch on reached it only as prose:
 // `vx lock` prints no JSON, and the audit's problems were strings.
 it('each graph rule reaches the audit under its own code', async () => {
