@@ -2100,7 +2100,7 @@ exec: {
 
 | Field                    | Type                  | Default | What it does                                                                                                                                                   |
 | ------------------------ | --------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `allow`                  | `SandboxGrants`       | `{}`    | What the command may do beyond reading its project: the grants below (`{ read: ['~/.npmrc'] }`).                                                               |
+| `allow`                  | `SandboxGrants`       | `{}`    | What the command may do: the grants below. `{}` hides even its own project, so most start `{ read: ['.'] }`.                                                   |
 | `allow.read`             | `string[]`            | `[]`    | Paths or globs it may read: project-relative, `~/`-relative or absolute (`['~/.npmrc']`). Not a cache input.                                                   |
 | `allow.write`            | `string[]`            | `[]`    | Paths or globs it may write (`['dist/']`). A write grant can be read too.                                                                                      |
 | `allow.network`          | `true \| string[]`    | none    | Domains it may reach (`['registry.npmjs.org']`); `'localhost:4173'` reaches a server on this machine. `true` opens the network but adds no domain.             |
