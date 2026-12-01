@@ -789,7 +789,8 @@ function virtualStoreOwner(execPath: string, p: string, cwd: string): ManagedIns
     }
     if (path.dirname(d) === d) break
   }
-  const homes = [underEnv('PNPM_HOME', ''), p.slice(0, p.lastIndexOf('/store/'))]
+  const store = p.lastIndexOf('/store/')
+  const homes = [underEnv('PNPM_HOME', ''), store === -1 ? undefined : p.slice(0, store)]
   for (const home of homes) {
     if (home === undefined || home === '') continue
     const global = path.join(home, 'global')
