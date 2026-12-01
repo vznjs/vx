@@ -2695,6 +2695,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - That holds when its key is the one it ran under and no path that started the cycle lies in its project.
 - So editing the app runs no uncached generator it builds on, and an edit elsewhere runs no failing lint again.
 - A path outside every project, a timeout, a proven flake or a result its key does not vouch for keeps nothing.
+- A pass whose declared outputs were deleted since keeps nothing: it runs and writes them again.
 - A task with no `inputs`, or one whose key reads such a task's, runs every cycle: that key is new each run.
 - Events that arrive during a cycle queue and run after it.
 - A cycle starts ~150 ms after the last event, and at most 1 s after the first, so a writer that never pauses holds no edit back.

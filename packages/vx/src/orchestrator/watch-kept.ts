@@ -9,7 +9,9 @@
 // those out): the same inputs, the same command, the same files on disk.
 
 import { isGroupTask, isKeyFailed, outputsFailedOf, type TaskOutcome } from '../graph/index.js'
+import { missingOutputs } from './attempt-outputs.js'
 import type { ExecuteArgs } from './execute-task.js'
+import type { TaskPolicy } from './task-policy.js'
 
 /**
  * Whether a cycle's outcome may stand for the next cycles while its key
@@ -50,11 +52,15 @@ function ranHere(o: TaskOutcome): boolean {
 /** The task's kept result from an earlier cycle when its key is the same, else undefined: it runs. */
 export function keptOutcome(
   args: ExecuteArgs,
+  policy: TaskPolicy,
   hash: string,
   startNs: bigint,
 ): TaskOutcome | undefined {
   const last = args.run.kept?.get(args.node.id)
   if (last === undefined || last.hash !== hash || args.upstream.some(ranHere)) return undefined
+  // A pass whose outputs were deleted since is not the same files on disk:
+  // kept, it left them gone and its dependant read nothing.
+  if (last.status === 'success' && outputsGone(args, policy)) return undefined
   const timing = { startNs, endNs: startNs }
   const cache = { ...last.cache, kept: true as const }
   if (last.status === 'failed')
@@ -69,4 +75,16 @@ export function keptOutcome(
       ...(last.failedOutput !== undefined ? { failedOutput: last.failedOutput } : {}),
     }
   return { node: args.node, status: 'success', exitCode: 0, durationMs: 0, hash, timing, cache }
+}
+
+function outputsGone(args: ExecuteArgs, policy: TaskPolicy): boolean {
+  if (policy.outputs.length + policy.wsOutputs.length === 0) return false
+  if (policy.deferred || args.executor.capabilities?.remote === true) return false
+  const nested = args.outputNestedDirs ?? args.nestedProjectDirs
+  return (
+    missingOutputs([
+      { base: args.node.projectDir, globs: policy.outputs, nestedDirs: nested },
+      { base: args.run.workspaceRoot, globs: policy.wsOutputs, nestedDirs: [], scope: 'workspace' },
+    ]).length > 0
+  )
 }
