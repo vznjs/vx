@@ -64,9 +64,6 @@ it('a task behind a server skips when the server below it dies', async () => {
   expect(existsSync(join(root, 'packages/app/c.ran'))).toBe(false)
 }, 30_000)
 
-// `api` in a project of its own: an uncached server may write anywhere in
-// its project, so beside `web` it leaves `web`'s key preliminary, and with
-// it every key above (stable-keys.ts).
 it('a server only an idle server needs is not started either', async () => {
   root = await makeWorkspace({ prefix: 'vx-server-chain-' })
   const server = (name: string) =>
@@ -97,6 +94,38 @@ it('a server only an idle server needs is not started either', async () => {
     't#e2e hit-local',
     'web#dev not-started',
   ])
+  expect(await go()).toEqual(['t#e2e cache-hit'])
+  expect(await Bun.file(join(root, 'boots.log')).text()).toBe('api\nweb\n')
+}, 30_000)
+
+// An uncached server may write anywhere in its project, but `web` reads no
+// file there (`files: []`), so `api` beside it leaves its key up front.
+it('a server chain in one project is not started when every dependant hits', async () => {
+  root = await makeWorkspace({ prefix: 'vx-server-chain-' })
+  const server = (name: string) =>
+    `exec: { command: 'echo ${name} >> ../../boots.log; echo ready; exec sleep 30',
+      persistent: { readyWhen: 'ready' } }, inputs: { files: [] }`
+  await addProject(
+    root,
+    'srv',
+    `export default { tasks: {
+      api: { ${server('api')} },
+      web: { dependsOn: ['api'], ${server('web')} },
+    } }`,
+  )
+  await addProject(
+    root,
+    't',
+    `export default { tasks: {
+      e2e: { dependsOn: ['srv#web'], cache: true, inputs: { files: [] }, outputs: { files: [] },
+        exec: { command: 'true' } },
+    } }`,
+  )
+  const go = async () =>
+    (await run({ cwd: root!, tasks: ['t#e2e'], log: silent, handleSignals: false })).outcomes
+      .map((o) => `${o.node.id} ${o.status}`)
+      .sort()
+  expect(await go()).toEqual(['srv#api success', 'srv#web success', 't#e2e success'])
   expect(await go()).toEqual(['t#e2e cache-hit'])
   expect(await Bun.file(join(root, 'boots.log')).text()).toBe('api\nweb\n')
 }, 30_000)

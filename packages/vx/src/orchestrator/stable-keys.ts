@@ -712,7 +712,11 @@ export function dependsOnSiblingOutputs(
   const declared = node.config.inputs
   // A task with no inputs has no key to take up front.
   if (declared === undefined) return false
-  if (upstreamOutputProjects.has(node.projectName)) {
+  // A task that reads no file of its project and writes none there (a server
+  // keyed on `files: []` behind another server in its project) is out of any
+  // sibling's reach: that chain booted both servers on a warm run.
+  const ownFiles = declared.files.length > 0 || (node.config.outputs?.files?.length ?? 0) > 0
+  if (ownFiles && upstreamOutputProjects.has(node.projectName)) {
     // A same-project producer with all writes declared reaches these inputs
     // only where the globs meet: `test` over `src/**` after `build` writing
     // `dist/**` keys the same either way (classing it unstable hashed every
