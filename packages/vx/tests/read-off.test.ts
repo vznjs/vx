@@ -185,7 +185,7 @@ process.exit(0)
           stderr: 'pipe',
         })
         // Its cleanup ran before the throw: the task is no longer a live child.
-      expect(JSON.parse(p.stdout.toString())).toEqual(['EMFILE', [], 0])
+        expect(JSON.parse(p.stdout.toString())).toEqual(['EMFILE', [], 0])
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
