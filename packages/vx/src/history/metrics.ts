@@ -498,6 +498,16 @@ function unchangedKeyNote(
   if (withheld !== undefined) {
     return `cache key unchanged — the previous run on this key did not save its result (${withheld}), so there was nothing to hit`
   }
+  // It built on a dependency whose result was not saved (a server that
+  // died, an unsaved upstream), so it saved none either.
+  if (
+    (createdAt === undefined || createdAt >= this_.startedAt) &&
+    prev.status === 'success' &&
+    prev.cacheHit === 0 &&
+    prev.blockedBy !== null
+  ) {
+    return `cache key unchanged — the previous run on this key built on ${prev.blockedBy}, whose result was not saved, so it saved nothing and there was nothing to hit`
+  }
   if (createdAt !== undefined && createdAt >= this_.startedAt) {
     return 'cache key unchanged — no entry for this key was in the cache when it ran (pruned or evicted), so it executed and saved one'
   }
@@ -838,12 +848,12 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
 
   const prev = db
     .query(
-      `SELECT run_id AS runId, hash, status FROM runs
+      `SELECT run_id AS runId, hash, status, blocked_by AS blockedBy FROM runs
        WHERE project = ? AND task = ? AND id < ? AND ${KEYED_RUNS_SQL}
        ORDER BY id DESC LIMIT 1`,
     )
     .get(project, task, this_.id) as
-    | { runId: string | null; hash: string; status: string }
+    | { runId: string | null; hash: string; status: string; blockedBy: string | null }
     | undefined
 
   if (!prev) {
@@ -936,10 +946,21 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
       isPassStatus(prev.status)
         ? withheldSave(db, prev.runId, taskId)
         : undefined
+    // A pass built on a dependency whose result was not saved (a dead
+    // server, a left-out or unsaved upstream) saves nothing either; its row
+    // names that dependency (`blocked_by`) and no line of its own says so.
+    const built =
+      unsaved !== null || thisWithheld !== undefined || withheld !== undefined
+        ? undefined
+        : cur.length === 0 && this_.blockedBy !== null
+          ? `this run built on ${this_.blockedBy}, whose result was not saved,`
+          : old.length === 0 && prev.blockedBy !== null
+            ? `the previous run built on ${prev.blockedBy}, whose result was not saved,`
+            : undefined
     // An entry a remote put here arrives with no fingerprints (the artifact
     // carries none): that is why, not a prune.
     const remote =
-      unsaved !== null
+      unsaved !== null || built !== undefined
         ? null
         : cur.length === 0 && restoredFromRemote(db, project, task, this_.hash)
           ? "this run's entry"
@@ -960,13 +981,15 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
             'without `cache: true` vx saves nothing for it, so it cannot say which of its `inputs` changed; with no `inputs`, it counts as changed on every run'
           : unsaved !== null
             ? `cache key changed but input fingerprints are unavailable — ${unsaved} and saved no entry; only the key change is known`
-            : thisWithheld !== undefined
-              ? `cache key changed but input fingerprints are unavailable — this run did not save its result (${thisWithheld}); only the key change is known`
-              : withheld !== undefined
-                ? `cache key changed but input fingerprints are unavailable — the previous run did not save its result (${withheld}); only the key change is known`
-                : remote !== null
-                  ? `cache key changed but input fingerprints are unavailable — ${remote} was restored from the remote cache, which keeps no input fingerprints, so vx cannot name what changed; only the key change is known`
-                  : 'cache key changed but input fingerprints are unavailable — the entry was pruned (or the row predates the `cached` column); only the key change is known',
+            : built !== undefined
+              ? `cache key changed but input fingerprints are unavailable — ${built} and saved no entry; only the key change is known`
+              : thisWithheld !== undefined
+                ? `cache key changed but input fingerprints are unavailable — this run did not save its result (${thisWithheld}); only the key change is known`
+                : withheld !== undefined
+                  ? `cache key changed but input fingerprints are unavailable — the previous run did not save its result (${withheld}); only the key change is known`
+                  : remote !== null
+                    ? `cache key changed but input fingerprints are unavailable — ${remote} was restored from the remote cache, which keeps no input fingerprints, so vx cannot name what changed; only the key change is known`
+                    : 'cache key changed but input fingerprints are unavailable — the entry was pruned (or the row predates the `cached` column); only the key change is known',
     }
   }
 

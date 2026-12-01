@@ -540,6 +540,7 @@ The key matched, but no stored result could be used. The line says why.
 - `cache key unchanged — no entry for this key was in the cache when it ran (pruned or evicted), so it executed and saved one`<br/>the entry was gone
 - `cache key unchanged — the previous run on this key executed but no entry for it is in the cache (its save failed, or it was pruned since), so there was nothing to hit`<br/>the previous run's save failed, or a prune took the entry
 - `cache key unchanged — the previous run on this key built on a dependency it left out (…), so it saved nothing and there was nothing to hit`<br/>the previous run left that dependency out, and saves nothing built on one
+- `cache key unchanged — the previous run on this key built on …, whose result was not saved, so it saved nothing and there was nothing to hit`<br/>a server it used died, or an upstream's result was not saved
 - `cache key unchanged — the previous run on this key did not write the cache (--no-cache, or a --cache-policy without write), so there was nothing to hit`<br/>the previous run's policy wrote no cache
 - `cache key unchanged — re-executed on the same key though this run read the cache; vx cannot name the cause`<br/>none of the above; vx cannot name the cause
 - `cache key unchanged — re-executed on the same key (--no-cache / --force, or unrelated)`<br/>no invocation recorded this run's cache policy, so vx cannot rule the flags out

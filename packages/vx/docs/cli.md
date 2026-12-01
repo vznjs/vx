@@ -5958,6 +5958,9 @@ saved with each cache entry (`entry_inputs`). When an entry is gone,
   run that saved an entry.
 - Then the detail line names that run, even when the diff has rows.
 - This run wrote no cache: the detail line says so, not "pruned".
+- A run that built on a dependency whose result was not saved (a server
+  that died, an unsaved upstream) saved none either: the detail line names
+  that dependency.
 - A task with `inputs` and no `cache: true` derives a key, which
   dependents fold, but saves no entry.
 - For such a task `vx why` can only report the key change, and says so.
