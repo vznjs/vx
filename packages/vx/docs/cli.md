@@ -7096,6 +7096,7 @@ copy/paste yields the verbatim output.
 - The folder is from the workspace root; none for a project at the root.
 - A multi-line command's later lines hang under its first, so none
   reads as a line the task printed.
+- A control character in the command prints as `\xNN`, a tab aside.
 - `src/index.ts` in a task's output is `packages/web/src/index.ts`: a
   task names paths from its own folder, as a shell prompt would show.
 - `OUTPUT` shows only when the task wrote something.

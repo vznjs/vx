@@ -1127,11 +1127,14 @@ export function formatFrameOpen(
 
 /**
  * `prefix` then a command, its later lines under its first: flush left, a
- * multi-line command's `echo b` read as a line the task printed.
+ * multi-line command's `echo b` read as a line the task printed. A control
+ * character in the config's text prints escaped, a tab aside: a raw
+ * `\x1b[2J` cleared the screen.
  */
 function hang(prefix: string, cmd: string): string {
   const pad = ' '.repeat(Bun.stringWidth(prefix) + 2)
-  return `${prefix}$ ${cmd.replaceAll(/\n(?=.)/g, `\n${pad}`)}`
+  const lines = cmd.split('\n').map((l) => l.split('\t').map(printable).join('\t'))
+  return `${prefix}$ ${lines.map((l, i) => (i === 0 || l === '' ? l : pad + l)).join('\n')}`
 }
 
 /**
