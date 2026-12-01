@@ -103,6 +103,8 @@ export function checkProjectNames(root: string, metas: ProjectMeta[]): ProjectMe
 export function projectNameProblem(name: string): string | null
 // `~` and `~/x` as home and a path in it; any other path as it is
 export function expandHome(p: string): string
+// The `$NAME` or `${NAME}` a path starts at, which no shell expanded, or undefined
+export function envVarStart(p: string): string | undefined
 export function resolveCacheDir(root: string, config: WorkspaceConfig | null): string
 export function resolveStoreRoot(
   root: string,

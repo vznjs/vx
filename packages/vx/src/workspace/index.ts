@@ -78,6 +78,7 @@ export {
   lockedProjects,
   pathName,
   PROJECT_CONFIG_FILENAMES,
+  envVarStart,
   expandHome,
   resolveCacheDir,
   resolveStoreRoot,

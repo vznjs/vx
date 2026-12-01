@@ -1091,6 +1091,8 @@ interface ExecEnv {
   other name, so `my.var` would reach a task on macOS and never on Linux.
 - `inputs.env` takes any name an environment can hold: the key reads it
   from vx's own environment, and `sh` drops one that is no shell name.
+- `inputs.env: ['$NODE_ENV']` is refused: a name is written bare
+  (`NODE_ENV`), never with the shell's `$`.
 - `passThrough: ['VITE_*']` passes every variable whose name matches.
   `*` is the one wildcard and matches letters, digits and `_`.
 - A pattern matches names only, never values. Each run matches it once
@@ -1380,6 +1382,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - With `files: []` and a lockfile plugin (`@vzn/vx-lockfile`), a lockfile change still misses.
 - `/etc/**` and `../shared/**` are refused, in every input and output glob: use `inputs.workspaceFiles` for paths outside the project.
 - `~/.npmrc` is refused in every input and output glob: vx expands no `~`, so it would name a folder called `~` in the project. `[~]/x` names that folder.
+- `$HOME/.npmrc` and `${XDG_CONFIG_HOME}/x` are refused the same way: vx expands no variable. `[$]HOME/x` names a folder called `$HOME`.
 - `{../shared,src}/**` and `{/etc,src}/*` are refused too: a brace alternative counts.
 - An escaped brace opens none: `'\\{/notes.md'`, a file under a folder named `{`, is relative.
 - `src\**`, `src\*.ts`, `C:\src\**` and `C:/src/**` are refused, naming the forward-slash glob to write.
@@ -3097,6 +3100,7 @@ interface CacheSettings {
 - A user with no home (no `HOME`, no passwd entry) gets `~/vx-cache` refused, naming the path: set `HOME`. With `cache.dir` unset, its entries stay in `.vx/cache`.
 - `vx run`, `vx cache clean` and every other reader resolve the path the same way.
 - `--cache-dir=~/vx` and a pipeline's `cacheDir: '~/vx'` are from the home directory too: no shell expands `~` after `=`.
+- `cache.dir: '$HOME/.cache/vx'` (or `VX_CACHE_DIR`, or a pipeline's `cacheDir` or `profile`) is refused: vx expands no variable. Write `~/.cache/vx`.
 - `''`, `'.'`, `'packages'`, `'..'` or `'/'` is refused before anything is written. A cache's `*` `.gitignore` would hide your sources from git and the keys.
 - That is: a first index is refused in a directory holding a `package.json`, `pnpm-workspace.yaml`, `vx.config.*` or `.vx/workspace.*`.
 - It is refused, too, where a subdirectory holds one, and in a directory that holds the workspace.
