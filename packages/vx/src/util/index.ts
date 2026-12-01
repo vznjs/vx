@@ -92,6 +92,7 @@ export {
   braceRange,
   BRACE_RANGE_LIMIT,
   writableUnder,
+  homeDir,
 } from './paths.js'
 export {
   claimExitForSignal,

@@ -8,7 +8,6 @@ import {
   renameSync,
   rmSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import path from 'node:path'
 import {
   Cache,
@@ -21,6 +20,7 @@ import { flagHint, formatValue, refuse, refusedWord, seeHelp } from './help.js'
 import {
   errorCode,
   formatBytes,
+  homeDir,
   isUserError,
   UserError,
   nearest,
@@ -453,12 +453,13 @@ async function clearHeld(
     if (storeRoot !== null) targets.push(storeRoot)
   } else if (storeRoot !== null) targets.push(storeRoot)
   if (parsed.global === true) {
-    const vxHome = path.join(process.env['HOME'] || homedir(), '.vx')
-    const ids = existsSync(vxHome) ? readdirSync(vxHome) : []
+    const home = homeDir()
+    const vxHome = home === undefined ? undefined : path.join(home, '.vx')
+    const ids = vxHome !== undefined && existsSync(vxHome) ? readdirSync(vxHome) : []
     // `~/.vx` is not vx's alone to fill: a `cache` directory with no
     // store.db is someone else's and stays.
     for (const id of ids) {
-      const store = path.join(vxHome, id, 'cache')
+      const store = path.join(vxHome!, id, 'cache')
       if (isStore(store)) targets.push(store)
     }
   }

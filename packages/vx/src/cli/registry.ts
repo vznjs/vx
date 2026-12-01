@@ -8,9 +8,8 @@
 // goes with each request under it, never to another host.
 
 import { readFileSync } from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import { ownEnv, UserError } from '../util/index.js'
+import { homeDir, ownEnv, UserError } from '../util/index.js'
 
 const NPMJS = 'https://registry.npmjs.org/'
 
@@ -130,15 +129,17 @@ export function resolveRegistry(
   scope: string,
   cwd: string = process.cwd(),
   env: Env = process.env,
-  home: string = os.homedir(),
+  home: string | undefined = homeDir(),
 ): Registry {
-  const userrc = npmEnv(env, 'userconfig') ?? path.join(home, '.npmrc')
+  // No home: no user file but the one npm_config_userconfig names.
+  const userrc =
+    npmEnv(env, 'userconfig') ?? (home === undefined ? undefined : path.join(home, '.npmrc'))
   const rcs: { file: string; keys: Map<string, string> }[] = []
   // A cwd under home reaches the user's file as an ancestor; it is read once, last.
   const files = ancestors(cwd)
     .map((d) => path.join(d, '.npmrc'))
     .filter((f) => f !== userrc)
-  for (const file of [...files, userrc]) {
+  for (const file of userrc === undefined ? files : [...files, userrc]) {
     const text = readText(file)
     if (text !== undefined) rcs.push({ file, keys: parseNpmrc(text, env) })
   }
@@ -180,7 +181,9 @@ export function resolveRegistry(
 
   const bunfigs = [
     ...ancestors(cwd).map((d) => path.join(d, 'bunfig.toml')),
-    path.join(env['XDG_CONFIG_HOME'] ?? home, '.bunfig.toml'),
+    ...((env['XDG_CONFIG_HOME'] ?? home) === undefined
+      ? []
+      : [path.join((env['XDG_CONFIG_HOME'] ?? home)!, '.bunfig.toml')]),
   ]
   for (const file of bunfigs) {
     const text = readText(file)

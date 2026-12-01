@@ -1218,6 +1218,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'no-auto-install.unsafe',
     'no-cache-word',
     'no-git-on-path',
+    'no-home',
     'no-nested-run.unsafe',
     'no-shell-on-path',
     'notice',

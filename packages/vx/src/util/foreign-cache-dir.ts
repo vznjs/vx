@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import path from 'node:path'
 import { UserError } from './errors.js'
+import { homeDir } from './paths.js'
 
 export const OWN_DIR_HINT =
   'Point `cache.dir` in .vx/workspace.ts (or --cache-dir) at a directory of its own, such as .vx/cache.'
@@ -28,10 +28,10 @@ export function refuseForeignCacheDir(cacheDir: string, workspaceRoot: string | 
   } catch {
     return
   }
-  const home = process.env['HOME'] || homedir()
+  const home = homeDir()
   let what: string | undefined
   if (real === path.parse(real).root) what = 'the file system root'
-  else if (sameDir(real, home)) what = 'the home directory'
+  else if (home !== undefined && sameDir(real, home)) what = 'the home directory'
   else if (
     (workspaceRoot !== undefined && !path.relative(real, workspaceRoot).startsWith('..')) ||
     existsSync(path.join(real, '.git'))
