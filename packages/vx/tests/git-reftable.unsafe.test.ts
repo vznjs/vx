@@ -14,7 +14,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import type { RunSummary } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
-import { run } from './helpers/orchestrator.js'
+import { lock, run } from './helpers/orchestrator.js'
 import { captureGitContext } from '../src/orchestrator/run-context.js'
 import { repoIdOf } from '../src/workspace/repo-id.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
@@ -73,6 +73,7 @@ async function workspace(
   git('init', '-q', `--ref-format=${format}`, `--object-format=${objects}`, '-b', 'main')
   git('config', 'user.email', 'test@vx.local')
   git('config', 'user.name', 'vx test')
+  await lock(root)
   git('add', '-A')
   // One date, so both formats make the same commit.
   git('-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'init', '--date=2026-01-01T00:00:00Z')
