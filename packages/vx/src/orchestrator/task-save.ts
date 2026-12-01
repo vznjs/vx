@@ -215,11 +215,6 @@ const isErrno = (err: unknown): boolean =>
   err instanceof Error && typeof (err as NodeJS.ErrnoException).code === 'string'
 
 /**
- * A process the shell left behind still held its output when the drain
- * bound cut it, so it may still write outputs: a save now would file a tree
- * the run does not leave, and a hit elsewhere would replay it.
- */
-/**
  * No server it depends on died while it ran. One did: the footer counted it
  * `not saved`, `vx why` blamed a prune, and nothing named the server.
  */
@@ -233,6 +228,11 @@ async function noServerDied(m: MissRun): Promise<boolean> {
   return false
 }
 
+/**
+ * A process the shell left behind still held its output when the drain
+ * bound cut it, so it may still write outputs: a save now would file a tree
+ * the run does not leave, and a hit elsewhere would replay it.
+ */
 function nothingLeftRunning(m: MissRun, ran: Attempts): boolean {
   if (!ran.leftRunning) return true
   warnOf(m.args.log)(
