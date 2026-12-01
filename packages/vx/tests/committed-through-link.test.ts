@@ -346,6 +346,40 @@ it.each(["'dist'", "'dist/'", "'dist/**'"])(
   TIMEOUT,
 )
 
+// The same walk serves outputs.workspaceFiles: `gen -> gen-out` at the
+// root, its target empty, was unlinked as well.
+it(
+  'a workspace output dir linked to an empty sibling stays the link',
+  async () => {
+    await writeFile(path.join(f.root, '.gitignore'), 'gen\ngen-out\n')
+    await addProject(f.root, 'app', {
+      files: { 'src/a.txt': 'v1' },
+      config: `export default { tasks: { build: {
+        exec: { command: 'cp src/a.txt ../../gen/a.out' },
+        inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['gen'] }, cache: true,
+      } } }`,
+    })
+    const git = gitIn(f.root)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'init')
+    const build = async (): Promise<[string | undefined, boolean, string[]]> => {
+      await rm(path.join(f.root, 'gen'), { recursive: true, force: true })
+      await rm(path.join(f.root, 'gen-out'), { recursive: true, force: true })
+      await mkdir(path.join(f.root, 'gen-out'))
+      symlinkSync('gen-out', path.join(f.root, 'gen'))
+      const r = await run({ cwd: f.root, tasks: ['build'], log: silentLogger(f) })
+      return [
+        r.outcomes[0]?.status,
+        lstatSync(path.join(f.root, 'gen')).isSymbolicLink(),
+        readdirSync(path.join(f.root, 'gen-out')),
+      ]
+    }
+    expect(await build()).toEqual(['success', true, ['a.out']])
+    expect(await build()).toEqual(['cache-hit', true, ['a.out']])
+  },
+  TIMEOUT,
+)
+
 // git tracks no file through a symlink, so a committed `dist -> real` link
 // covers nothing under it. Asked as an ancestor, it made every file past
 // it committed: no clean deleted one, each miss saved the files of every
