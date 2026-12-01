@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { isatty } from 'node:tty'
 import { expandHome, findWorkspaceRoot } from '../workspace/index.js'
@@ -871,9 +872,10 @@ function profileProblem(cwd: string, target: string): string | undefined {
     return `--profile: ${target} is a directory — name a file, e.g. --profile=${path.join(target, 'profile.json')}`
   // `--profile=.vx/workspace.ts` wrote the trace over the workspace file,
   // and every verb after failed to parse it; a run never writes the locks.
-  const at = path.resolve(cwd, target)
+  // Through a link (`--profile=lk/projects.lock`, lk -> .vx) it wrote the lock.
+  const at = st === undefined ? undefined : realpathSync(path.resolve(cwd, target))
   if (
-    st !== undefined &&
+    at !== undefined &&
     path.basename(path.dirname(at)) === '.vx' &&
     VX_OWN_FILE.test(path.basename(at))
   )
