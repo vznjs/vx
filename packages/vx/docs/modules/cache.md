@@ -122,6 +122,7 @@ export interface CacheLayer {
   stats(opts?: CacheStatsOptions): CacheStats // { project? } narrows both aggregates
   outputsPath(hash: string): string // a file-backed artifact's path; a small one lives in the index
   artifactSize?(hash: string): number | undefined // the stored artifact's compressed size, wherever it lives
+  readonly localWritesEnabled?: boolean // false: a save leaves the local store as it was (`--cache-policy local:`)
   outputBytes?(hash: string): number | undefined // the entry this process just saved: its files' bytes, uncompressed; asked once
   prune(options: PruneOptions): Promise<PruneResult>
   close(): void
@@ -142,6 +143,13 @@ export interface TaskMemo {
     holds?: (files: readonly string[]) => boolean,
   ): Promise<void>
   recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  stampUnstored?(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+    taken: ReadonlyMap<string, Stats>,
+    wsTaken: ReadonlyMap<string, Stats>,
+  ): void // local writes off: stamp in memory only
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent?(projectDir: string, rows: readonly OutputDirRow[]): boolean
 }

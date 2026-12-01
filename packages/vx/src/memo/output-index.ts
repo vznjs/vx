@@ -17,7 +17,7 @@ import { inHashes, lazyStatement, isIndexFull } from '../index-db/index.js'
 import { lstatOrAbsent, modeMatches, statOrAbsent } from '../util/index.js'
 import { stampGrainMs, racyWindowMs } from './fs-clock.js'
 import { STAT_FIELDS } from './stat-thread.js'
-import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync, type Stats } from 'node:fs'
 import path from 'node:path'
 
 /**
@@ -660,6 +660,56 @@ export class OutputIndex {
         return t === undefined ? r : { ...r, ino: t[0], ctimeMs: t[1], stampMtimeMs: t[2] }
       }),
     )
+  }
+
+  /**
+   * Stamp files a save left out of this store (local writes off), in memory
+   * only: the store's rows for `hash` are an earlier save's, so nothing here
+   * reaches them. A dependant's save checks its upstream's outputs by these.
+   * `taken`: each file's stats when its command ended, before a dependant
+   * could start; one that differs now, or whose whole-second ctime is still
+   * racy, stays unstamped and reads as moved.
+   */
+  stampUnstored(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+    taken: ReadonlyMap<string, Stats>,
+    wsTaken: ReadonlyMap<string, Stats>,
+  ): void {
+    const rows: StampedRow[] = []
+    const now = Date.now()
+    const add = (abs: string, before: Stats, rel: string): void => {
+      if (!before.isFile()) return
+      const row: StampedRow = {
+        path: rel,
+        size: before.size,
+        mode: before.mode,
+        mtimeMs: Math.floor(before.mtimeMs),
+      }
+      const s = lstatOrAbsent(abs)
+      if (
+        s !== undefined &&
+        s.ino === before.ino &&
+        s.size === before.size &&
+        s.mtimeMs === before.mtimeMs &&
+        s.ctimeMs === before.ctimeMs &&
+        (stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
+      ) {
+        row.ino = s.ino
+        row.ctimeMs = Math.floor(s.ctimeMs)
+        row.stampMtimeMs = s.mtimeMs
+      }
+      rows.push(row)
+    }
+    for (const [f, st] of taken) add(f, st, path.relative(projectDir, f).split(path.sep).join('/'))
+    for (const [f, st] of wsTaken)
+      add(
+        f,
+        st,
+        WORKSPACE_OUTPUT_PREFIX + path.relative(workspaceRoot, f).split(path.sep).join('/'),
+      )
+    this.stamped.set(hash, rows)
   }
 
   /** Land every pending stamp and snapshot in one transaction each; a null snapshot clears its rows. */

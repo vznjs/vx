@@ -10,6 +10,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { parseCachePolicy, type RemoteCacheLayer } from '../src/cache/index.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
@@ -196,3 +197,87 @@ it('a dependant that deletes its dependency output is named among the causes', a
     '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process) — the result stands, but is not saved under a key that names the bytes it was built from',
   ])
 }, 30_000)
+
+// With local writes off (`--cache-policy local:,remote:rw`) a dependency's
+// save left the local store as an earlier run had it, and its rows were
+// stamped against the files it had just written: the dependant read them
+// as changed mid-run and its upload was withheld, every run.
+it('a dependency that ran with local writes off leaves its dependant saved', async () => {
+  await addProject(root, 'lib', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a ../lib/dist/o > dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  // The local store holds lib's entry under the key the next run computes.
+  expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
+  const { store, remoteCache } = memoryRemote()
+  await writeFile(path.join(app, 'src/a'), 'y\n')
+  status = []
+  const r = await run({
+    cwd: root,
+    tasks: ['build'],
+    log: logger,
+    remoteCache,
+    cache: parseCachePolicy('local:,remote:rw'),
+  })
+  expect(r.ok).toBe(true)
+  expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([])
+  expect(r.outcomes.map((o) => o.status)).toEqual(['success', 'success'])
+  expect(store.size).toBe(2)
+}, 30_000)
+
+// Off the local store, the dependency's fresh files are stamped in memory,
+// so an output rewritten mid-run still withholds the upload.
+it('with local writes off, a dependency output rewritten mid-run is not uploaded', async () => {
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cat ../lib/dist/o > dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  const { store, remoteCache } = memoryRemote()
+  status = []
+  const running = run({
+    cwd: root,
+    tasks: ['build'],
+    log: logger,
+    remoteCache,
+    cache: parseCachePolicy('local:,remote:rw'),
+  })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  await writeFile(path.join(lib, 'dist/o'), 'B\n')
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(true)
+  expect(status.filter((l) => l.includes('changed while it ran'))).toHaveLength(1)
+  expect(store.size).toBe(1)
+}, 30_000)
+
+function memoryRemote(): { store: Map<string, Uint8Array>; remoteCache: RemoteCacheLayer } {
+  const store = new Map<string, Uint8Array>()
+  const remoteCache: RemoteCacheLayer = {
+    has: async (h) => (store.has(h) ? {} : null),
+    get: async (h) => {
+      const b = store.get(h)
+      return b === undefined ? null : { body: new Blob([b]), durationMs: undefined }
+    },
+    put: async (h, body) => void store.set(h, new Uint8Array(await body.arrayBuffer())),
+  }
+  return { store, remoteCache }
+}

@@ -557,6 +557,10 @@ export class LayeredCache implements CacheLayer {
     return this.local.outputsPath(hash)
   }
 
+  get localWritesEnabled(): boolean {
+    return this.local.localWritesEnabled
+  }
+
   artifactSize(hash: string): number | undefined {
     return this.local.artifactSize(hash)
   }
