@@ -919,6 +919,19 @@ describe('glob and filter refusals the sweep found unheld (item 653)', () => {
       expect(cacheRefusal({ files: ['src/**', g] })).toBeNull()
   })
 
+  // `inputs.env: ['$NODE_ENV']` keyed a variable no environment sets.
+  it('an env name written with a $ is refused, naming it bare', () => {
+    for (const [n, bare] of [
+      ['$NODE_ENV', 'NODE_ENV'],
+      ['${CI}', 'CI'],
+      ['$VITE_*', 'VITE_*'],
+    ])
+      expect(cacheRefusal({ files: ['src/**'], env: [n] })).toBe(
+        `${CFG}: tasks.t.inputs.env: ${JSON.stringify(n)} starts with '$' — an env name is written bare: ${JSON.stringify(bare)}`,
+      )
+    expect(cacheRefusal({ files: ['src/**'], env: ['NODE_ENV', 'my.var'] })).toBeNull()
+  })
+
   // `$HOME/.npmrc` named a folder called `$HOME`, as `~` did: no shell reads a glob.
   it('a glob starting at an env var is refused: vx expands none', () => {
     const env = (field: string, g: string, v: string, root: string) =>

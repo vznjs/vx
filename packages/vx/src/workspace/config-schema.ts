@@ -2087,6 +2087,13 @@ function specForm(spec: string): SpecForm {
  * name holding one would key '' for a literal no variable has.
  */
 function assertEnvPattern(name: string, field: string): boolean {
+  // `$NODE_ENV` keyed a variable no environment sets, and NODE_ENV not at all.
+  const bare = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*\*?))$/.exec(name)
+  if (bare !== null) {
+    throw new UserError(
+      `${field}: ${JSON.stringify(name)} starts with '$' — an env name is written bare: ${JSON.stringify(bare[1] ?? bare[2])}`,
+    )
+  }
   if (/[?[\]{}]/.test(name)) {
     throw new UserError(
       `${field}: ${JSON.stringify(name)} — \`*\` is the only wildcard in env names`,
