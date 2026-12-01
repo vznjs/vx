@@ -352,8 +352,10 @@ export async function handOff(bin: string, args: readonly string[]): Promise<nev
         : code === 'ENOENT'
           ? 'it, or the interpreter its #! line names, is missing'
           : (err as Error).message
-    process.stderr.write(
-      `vx: cannot start the project's vx, ${bin}: ${why}. Reinstall the workspace's dependencies.\n`,
+    const { say } = await import('./ui/index.js')
+    say(
+      'error',
+      `vx: cannot start the project's vx, ${bin}: ${why}. Reinstall the workspace's dependencies.`,
     )
     process.exit(code === 'ENOENT' ? 127 : 126)
   }
