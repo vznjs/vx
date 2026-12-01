@@ -130,4 +130,38 @@ describe('an output set past the artifact ceiling, on the plain-file store', () 
       cache.close()
     }
   })
+
+  // An entry small enough to embed was stored compressed in the index, and its
+  // restore decodes it under the ceiling: below the inline bound, every hit
+  // called the task's own entry corrupt, dropped it and ran the task again.
+  it('is saved and hit when it fits inline, under a ceiling below the inline bound', async () => {
+    const small = 4 * 1024
+    await rm(root, { recursive: true, force: true })
+    root = await makeWorkspace({ prefix: 'vx-artifact-ceiling-inline-hit-' })
+    await addProject(root, 'small', {
+      files: { 'src/x.txt': 'x' },
+      config: `
+        export default {
+          tasks: {
+            build: {
+              exec: { command: 'mkdir -p dist && head -c ${small * 2} /dev/urandom > dist/out.bin' },
+              inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+            },
+          },
+        }
+      `,
+    })
+    const git = gitIn(root)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'init')
+    const lines: string[] = []
+    const opts = { cwd: root, tasks: ['build'], log: collecting(lines) }
+    expect((await runAt(small, opts)).outcomes.map((o) => o.status)).toEqual(['success'])
+    const out = path.join(root, 'packages', 'small', 'dist', 'out.bin')
+    const built = await readFile(out)
+    await rm(path.join(root, 'packages', 'small', 'dist'), { recursive: true, force: true })
+    expect((await runAt(small, opts)).outcomes.map((o) => o.status)).toEqual(['cache-hit'])
+    expect(Buffer.compare(await readFile(out), built)).toBe(0)
+    expect(lines.filter((l) => l.includes('[vx]') || l.includes('corrupt'))).toEqual([])
+  })
 })
