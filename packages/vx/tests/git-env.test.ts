@@ -1,7 +1,8 @@
 // A `git` vx runs got vx's whole env, and is readable after its `exec`
 // like any child, so a same-user task could read a token vx never passed
 // it there (`vx watch` runs git while its tasks run). It now gets what git
-// reads and nothing else (`gitEnv`, util/hide-env.ts).
+// reads and nothing else (`gitEnv`, util/hide-env.ts). Its locale is C: vx
+// reads git's messages, and a translated git (German) failed `--affected`.
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -15,7 +16,7 @@ afterAll(async () => {
   if (root !== undefined) await rm(root, { recursive: true, force: true })
 })
 
-it('every git vx runs sees the git and locale variables, not the rest', async () => {
+it('every git vx runs sees the git variables and the C locale, not the rest', async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'vx-git-env-'))
   const real = Bun.which('git')!
   const shim = path.join(root, 'bin')
@@ -25,7 +26,7 @@ it('every git vx runs sees the git and locale variables, not the rest', async ()
   await writeFile(
     path.join(shim, 'git'),
     // One file per git run: runs overlap.
-    `#!/bin/sh\nenv | grep -E '^(VX_TEST_CANARY|GIT_CONFIG_NOSYSTEM|HOME)=' | sed 's/=.*//' > "$(mktemp ${JSON.stringify(seen)}/XXXXXX)"\nexec ${JSON.stringify(real)} "$@"\n`,
+    `#!/bin/sh\nf="$(mktemp ${JSON.stringify(seen)}/XXXXXX)"\nenv | grep -E '^(VX_TEST_CANARY|GIT_CONFIG_NOSYSTEM|HOME|LANGUAGE)=' | sed 's/=.*//' > "$f"\necho "LC_ALL=$LC_ALL" >> "$f"\nexec ${JSON.stringify(real)} "$@"\n`,
   )
   await chmod(path.join(shim, 'git'), 0o755)
   const ws = path.join(root, 'ws')
@@ -49,6 +50,8 @@ it('every git vx runs sees the git and locale variables, not the rest', async ()
       PATH: `${shim}${path.delimiter}${process.env['PATH']}`,
       VX_TEST_CANARY: 'secret',
       GIT_CONFIG_NOSYSTEM: '1',
+      LC_ALL: 'de_DE.UTF-8',
+      LANGUAGE: 'de',
     },
     stdout: 'pipe',
     stderr: 'pipe',
@@ -60,7 +63,7 @@ it('every git vx runs sees the git and locale variables, not the rest', async ()
     ),
   )
   expect(runs.length).toBeGreaterThan(0)
-  expect([...new Set(runs)]).toEqual(['GIT_CONFIG_NOSYSTEM HOME'])
+  expect([...new Set(runs)]).toEqual(['GIT_CONFIG_NOSYSTEM HOME LC_ALL=C'])
 })
 
 // A linked worktree's pre-commit hook exports GIT_DIR (its gitdir) and no

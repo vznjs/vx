@@ -88,23 +88,26 @@ export function helperEnv(): Record<string, string> {
 }
 
 /**
- * The env for a `git` vx runs: what git reads (`GIT_*`, the locale,
+ * The env for a `git` vx runs: what git reads (`GIT_*`,
  * `XDG_CONFIG_HOME`, the essentials: `HOME`, `PATH`) and nothing else.
  * A git child is readable after its `exec` like any helper, and `vx
- * watch` runs git while its tasks run.
+ * watch` runs git while its tasks run. Its locale is `C`: vx reads git's
+ * messages (`does not exist in`, `could not open directory`), and a
+ * translated git (a German `LANG`) failed every `--affected` run whose
+ * branch added a `.gitattributes`. vx reads paths with `-z`, as bytes.
  */
 export function gitEnv(): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [name, value] of Object.entries(process.env)) {
     if (value === undefined) continue
     if (
-      name.startsWith('GIT_') ||
-      name.startsWith('LC_') ||
-      name === 'LANGUAGE' ||
-      ESSENTIAL_ENV.includes(name)
+      (name.startsWith('GIT_') || ESSENTIAL_ENV.includes(name)) &&
+      !name.startsWith('LC_') &&
+      name !== 'LANGUAGE'
     )
       env[name] = value
   }
+  env['LC_ALL'] = 'C'
   if (env['GIT_DIR'] !== undefined && env['GIT_WORK_TREE'] === undefined) {
     if (rediscovers(env['GIT_DIR'])) delete env['GIT_DIR']
   }
