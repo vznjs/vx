@@ -571,8 +571,13 @@ export async function resolveRunOptions(
     if (!cwdProject) {
       const nx = await nxTargetHint(tasks, cwd)
       if (nx !== null) return { error: nx }
+      // `vx run app#build --profile out.json` at the root read `out.json` as
+      // a bare task: name the `=` form, not only the project it lacks.
+      const spaced = bareTasks.includes(parsed.spaced?.value ?? '')
+        ? await spacedHint(parsed, cwd)
+        : ''
       return {
-        error: `not inside a project: run from a project directory, or pass --all or --filter <pattern>${seeHelp(verb)}`,
+        error: `not inside a project: run from a project directory, or pass --all or --filter <pattern>${spaced && `;${spaced}`}${seeHelp(verb)}`,
       }
     }
     projects = [cwdProject.name]

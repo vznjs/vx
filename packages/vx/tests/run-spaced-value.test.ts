@@ -98,6 +98,13 @@ describe('a word after a bare --affected or --profile that no project declares',
     expect(stderr).toContain("`--affected` takes its base with '=': --affected=main")
   })
 
+  it('--profile at the root, beside an anchored task: names the = form', async () => {
+    expect(await run(['run', 'p#build', '--profile', 'out.json'])).toBe(1)
+    expect(stderr).toContain(
+      "not inside a project: run from a project directory, or pass --all or --filter <pattern>; `--profile` takes its file with '=': --profile=out.json",
+    )
+  })
+
   it('vx watch names the = form too', async () => {
     expect(await run(['watch', '--affected', 'main', 'build'])).toBe(1)
     expect(stderr).toContain("`--affected` takes its base with '=': --affected=main")
