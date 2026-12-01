@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
@@ -49,6 +50,7 @@ beforeAll(async () => {
 `,
     files: { 'src/x.js': 'x' },
   })
+  await lock(root)
   const git = gitIn(root)
   git('add', '-A')
   git('commit', '-q', '-m', 'init')

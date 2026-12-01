@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { git, gitInit } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
@@ -36,9 +37,11 @@ beforeEach(async () => {
   }
   await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n')
   gitInit(root, '-b', 'feat')
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-q', '-m', 'one')
   await writeFile(path.join(root, 'pkgs', 'docs', 'in.txt'), 'y\n')
+  await lock(root)
   git(root, 'commit', '-qam', 'docs only')
 })
 afterEach(async () => {
@@ -117,8 +120,10 @@ describe('--affected: a task only an unaffected dependency declares is not a typ
       path.join(root, 'pkgs', 'docs', 'package.json'),
       JSON.stringify({ name: 'docs', dependencies: { app: 'workspace:*' } }),
     )
+    await lock(root)
     git(root, 'commit', '-qam', 'docs depends on app')
     await writeFile(path.join(root, 'pkgs', 'docs', 'in.txt'), 'z\n')
+    await lock(root)
     git(root, 'commit', '-qam', 'docs only')
     const run = vx(root, 'run', 'test', '--affected=HEAD~1')
     const both = vx(root, 'run', 'lint', 'test', '--affected=HEAD~1')
@@ -137,8 +142,10 @@ describe('--affected: a task only an unaffected dependency declares is not a typ
 describe('--affected: a changed project with no vx config', () => {
   it('exits 0 and says no affected project declares the task', async () => {
     await rm(path.join(root, 'pkgs', 'docs', 'vx.config.mjs'))
+    await lock(root)
     git(root, 'commit', '-qam', 'docs has no config')
     await writeFile(path.join(root, 'pkgs', 'docs', 'in.txt'), 'z\n')
+    await lock(root)
     git(root, 'commit', '-qam', 'docs only')
     const run = vx(root, 'run', 'test', '--affected=HEAD~1')
     const dry = vx(root, 'run', 'test', '--affected=HEAD~1', '--dry')

@@ -5,6 +5,7 @@
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { gitIn } from './helpers/workspace.js'
 import { SETTLE_MS, executions, startWatch, until, useWatchFixture } from './helpers/watch-loop.js'
 
@@ -30,6 +31,7 @@ describe('vx watch --affected (e2e)', () => {
     )
     await writeFile(path.join(f.dir, 'notes.md'), 'n1\n')
     const git = gitIn(f.root)
+    await lock(f.root)
     git('add', '-A')
     git('commit', '-q', '-m', 'init')
     await writeFile(path.join(f.dir, 'notes.md'), 'n2\n')
