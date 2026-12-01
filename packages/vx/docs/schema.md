@@ -2326,6 +2326,8 @@ export default defineProject({
   so it could not be told apart.
 - `write: ['../outside/']` through a symlink that leaves the project is
   refused: vx follows no link out of the project.
+- `write: ['dist/']` over `dist -> inner/build`, inner a nested project,
+  is refused too. `write: ['inner/build/']`, spelled there, is allowed.
 - `write: ['gen/']` over `gen -> real`: a link that stays inside binds at
   both spellings, so a write through `gen` lands in `real`.
 - `read: ['src/']` over `src -> lib`: on Linux each link is laid as it

@@ -998,7 +998,8 @@ Canonicalizing a WRITE grant is also how a link moved it: `out.txt ->
 project b's directory writable, and vx, unsandboxed, created the empty
 placeholder at the link's target first (item 1003). A project-relative
 write grant whose path through its links (a dangling last one included)
-leaves the project is now refused before anything is created, a
+leaves the project, or reaches a wall from outside it (`dist ->
+inner/build`, inner a nested project), is now refused before anything is created, a
 placeholder is made only where nothing is (an exclusive create after an
 `lstat`), and the sweep takes back only a regular file. A read grant may
 still resolve out through a link: `node_modules` links into the store.
