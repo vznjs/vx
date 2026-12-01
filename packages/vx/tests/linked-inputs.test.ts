@@ -471,6 +471,72 @@ describe("a link to the task's own outputs keys as the link", () => {
     },
     TIMEOUT,
   )
+
+  // `dist` keyed '' before the first build and an empty `dir` after it, so
+  // that build was never saved: "changed after its key was taken".
+  it(
+    'a directory the outputs fill only in part is saved on its first build',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && date +%s%N > dist/a.js && cat src/x.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt', 'dist/*.js'] }, cache: true } } }`,
+      })
+      await mkdir(path.join(app, 'src'), { recursive: true })
+      await writeFile(path.join(app, 'src', 'x.txt'), 'V1\n')
+      await writeFile(path.join(app, '.gitignore'), 'dist\n')
+      await symlink('../dist', path.join(app, 'src', 'www'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      // Control: a file there that is no output is an input.
+      await writeFile(path.join(app, 'dist', 'note.txt'), 'n\n')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+    },
+    TIMEOUT,
+  )
+
+  // The key is taken before a#gen runs: `gen` behind the link was keyed as it
+  // stood then, so each change to it was "changed after its key was taken",
+  // never saved, and run again next time.
+  it(
+    'a link to the outputs of a task it depends on is saved, then hit',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { gen: { exec: { command: 'mkdir -p gen && cat seed.txt > gen/g.txt' }, inputs: { files: ['seed.txt'] }, outputs: { files: ['gen/**'] }, cache: true }, build: { dependsOn: ['gen'], exec: { command: 'cat src/www/g.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+        files: { 'seed.txt': 'S1\n', '.gitignore': 'gen\n' },
+      })
+      await mkdir(path.join(app, 'src'), { recursive: true })
+      await symlink('../gen', path.join(app, 'src', 'www'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      await writeFile(path.join(app, 'seed.txt'), 'S2\n')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('S2\n')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      await writeFile(path.join(app, 'seed.txt'), 'S1\n')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      expect(await out()).toBe('S1\n')
+    },
+    TIMEOUT,
+  )
+
+  // Its key does not fold a#gen's, so the bytes behind the link key instead.
+  it(
+    'a link to the outputs of a task it depends on but does not fold keys their bytes',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { gen: { exec: { command: 'mkdir -p gen && cat seed.txt > gen/g.txt' }, inputs: { files: ['seed.txt'] }, outputs: { files: ['gen/**'] }, cache: true }, build: { dependsOn: ['gen'], exec: { command: 'cat src/www/g.txt > out.txt' }, inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+        files: { 'seed.txt': 'S1\n', '.gitignore': 'gen\n' },
+      })
+      await mkdir(path.join(app, 'src'), { recursive: true })
+      await symlink('../gen', path.join(app, 'src', 'www'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      await writeFile(path.join(app, 'seed.txt'), 'S2\n')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('S2\n')
+    },
+    TIMEOUT,
+  )
 })
 
 // Principle 6: a glob never crosses into another project, through a link
@@ -481,14 +547,14 @@ describe('a link into another project keys as the link', () => {
   // A link was accepted when dependsOn reached ANY task of the project, and
   // keyed by its target string alone: b read a's assets, which a#typecheck
   // never keys, and an edit there replayed b's old output, green.
-  async function assets(declared: string): Promise<string> {
+  async function assets(declared: string, folds = ''): Promise<string> {
     await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\n')
     await addProject(root, 'a', {
       config: `export default { tasks: { typecheck: { exec: { command: 'true' }, inputs: { files: [${declared}] }, outputs: { files: [] }, cache: true } } }`,
       files: { 'assets/logo.svg': 'L1\n', 'src/index.ts': 'export {}\n' },
     })
     const b = await addProject(root, 'b', {
-      config: `export default { tasks: { build: { dependsOn: ['a#typecheck'], exec: { command: 'cat src/assets/logo.svg > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+      config: `export default { tasks: { build: { dependsOn: ['a#typecheck'], exec: { command: 'cat src/assets/logo.svg > out.txt' }, inputs: { files: ['src/**']${folds} }, outputs: { files: ['out.txt'] }, cache: true } } }`,
     })
     await mkdir(path.join(b, 'src'))
     await symlink('../../a/assets', path.join(b, 'src', 'assets'))
@@ -510,6 +576,23 @@ describe('a link into another project keys as the link', () => {
       )
       expect(said_).toContain(
         'Depend on a task of a that declares assets in its inputs.files or outputs',
+      )
+    },
+    TIMEOUT,
+  )
+
+  // The declaring task's key must reach b's: under `inputs.tasks: []` an edit
+  // in a's assets moved neither key, and b replayed its old output.
+  it(
+    'is refused when the declaring task is not in its key (inputs.tasks)',
+    async () => {
+      await assets(`'src/**/*.ts', 'assets/**'`, ', tasks: []')
+      const err = await all().then(
+        () => undefined,
+        (e: unknown) => e as Error & { code?: string },
+      )
+      expect(`${err?.message ?? ''}${said.join('')}`).toContain(
+        'b#build reads packages/b/src/assets in inputs.files, a link into the project a',
       )
     },
     TIMEOUT,

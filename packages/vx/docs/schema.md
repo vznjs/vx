@@ -1471,7 +1471,8 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - A task that rewrites files in place declares no outputs.
 - `inputs.files: ['src/**']` beside `outputs.workspaceFiles: ['app/src/**']` is the same refusal: the two are compared from the root.
 - `dist -> src`, an output folder linked into a folder `src/**` or `**/*.ts` reaches, is refused when a run finds it, committed or not.
-- `src/www -> ../dist`, an input link to the task's own outputs, keys its target string alone, built or not: no write there moves the key or starts a `vx watch` cycle.
+- `src/www -> ../dist`, an input link to outputs in its project (the task's own, or those of a task its key folds), keys its target string alone, built or not.
+- No write there moves the key or starts a `vx watch` cycle. Under outputs that fill it only in part (`dist/*.js`), its other files key; holding none, it keys as unbuilt.
 
 **Nested projects**
 
@@ -1480,7 +1481,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - Depend on that project's task instead, or name its files in `inputs.workspaceFiles`.
 - A pattern that reaches into it past its fixed folder is refused too: `*/d.txt`, or a root project's `packages/**/*.ts` over its members.
 - A leading `**`, a sibling folder and a `!` entry over a nested project are fine.
-- `src/a -> ../../a/dist`, an input link into another project, is refused when a run finds it, unless a task its `dependsOn` reaches there declares the target.
+- `src/a -> ../../a/dist`, an input link into another project, is refused when a run finds it, unless a task its key folds there (`dependsOn`, as `inputs.tasks` selects) declares the target.
 - That task declares it in `inputs.files` or `outputs` (`dist/**`). Then the link keys its target string alone.
 
 </div>

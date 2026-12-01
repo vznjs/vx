@@ -61,6 +61,7 @@ import {
   excludeDependencies,
   expandRequested,
   type GraphRules,
+  foldedDeps,
   isDefaultBuild,
   isGroupTask,
   markOutsideAdditions,
@@ -308,9 +309,20 @@ export async function prepareRunLocked(
     const graph = await buildGraph(options, log, ws, scope, load, asked, hashCache, cache)
     if (graph === 'none-affected') return emptyRun('none-affected')
     const { nodes } = graph
-    // A link input into another project needs a dependsOn path there (linked-inputs.ts).
+    // A link input into another project needs a path of folded keys there,
+    // and one to an upstream output in its own project keys through them
+    // (linked-inputs.ts): `inputs.tasks: []` folds none, so its links are followed.
     let keyedOnly: ReadonlyMap<string, TaskNode> | undefined
-    setLinkBounds(workspaceRoot, projectMetas, (id) => nodes.get(id) ?? keyedOnly?.get(id))
+    const nodeOf = (id: string): TaskNode | undefined => nodes.get(id) ?? keyedOnly?.get(id)
+    const folds = new Map<string, readonly string[]>()
+    setLinkBounds(workspaceRoot, projectMetas, (id) => {
+      const node = nodeOf(id)
+      if (node === undefined) return undefined
+      let deps = folds.get(id)
+      if (deps === undefined)
+        folds.set(id, (deps = foldedDeps(node, (d) => nodeOf(d)!).map((c) => c.node.id)))
+      return { projectDir: node.projectDir, config: node.config, deps }
+    })
     const git = await enumerateGit(options, ws, store, asked, graph, hashCache, countDependents)
     const keyOnly = await applyKeyStages(
       options,
