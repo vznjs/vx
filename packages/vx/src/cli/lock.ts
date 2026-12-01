@@ -94,6 +94,7 @@ import {
 } from '../workspace/index.js'
 import { taskEdgesFrom } from './select.js'
 import { loadCliWorkspace, warnToStderr } from './workspace-config.js'
+import { workspaceFile } from '../handoff.js'
 
 interface LockArgs {
   check: boolean
@@ -487,7 +488,12 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
     // graph every run trusts, refuses it too.
     refuseFiltersThroughGroups(nodes)
     // A typo in a pipeline's task waited for the CI job that runs it.
-    refuseUnknownPipelineTasks(workspaceConfig?.pipelines, nodes.keys(), projects.keys())
+    refuseUnknownPipelineTasks(
+      workspaceConfig?.pipelines,
+      nodes.keys(),
+      projects.keys(),
+      await workspaceFile(root),
+    )
   } catch (err) {
     if (isUserError(err))
       return {
@@ -517,8 +523,12 @@ function refuseUnknownPipelineTasks(
     | undefined,
   ids: Iterable<string>,
   names: Iterable<string>,
+  /** `.vx/workspace.*`, which the refusal names so `vx lock` frames its line. */
+  file: string | null,
 ): void {
   if (pipelines === undefined) return
+  const at = (name: string, key: string) =>
+    file === null ? `pipelines.${name}.${key}` : `${file}: \`pipelines.${name}.${key}\``
   const all = new Set(ids)
   const bare = new Set([...all].map((id) => id.slice(id.lastIndexOf('#') + 1)))
   // Every project has a `build`: core's default one, which the graph leaves
@@ -533,7 +543,7 @@ function refuseUnknownPipelineTasks(
     const unknown = p.tasks.filter((t) => !known(t))
     if (unknown.length > 0)
       throw new UserError(
-        `pipelines.${name}.tasks names ${unknown.join(', ')}, which no project declares; tasks: ${[...bare].sort().join(', ')}`,
+        `${at(name, 'tasks')} names ${unknown.join(', ')}, which no project declares; tasks: ${[...bare].sort().join(', ')}`,
         'VX_E_CONFIG',
       )
     // A name, never `pkg#task`, as the run's `--exclude-dependencies` takes it.
@@ -542,7 +552,7 @@ function refuseUnknownPipelineTasks(
     const ghosts = names.filter((t) => t.includes('#') || (t !== 'build' && !bare.has(t)))
     if (ghosts.length > 0)
       throw new UserError(
-        `pipelines.${name}.excludeDependencies names ${ghosts.join(', ')}, which no project declares (it takes task names, not project#task); tasks: ${[...bare].sort().join(', ')}`,
+        `${at(name, 'excludeDependencies')} names ${ghosts.join(', ')}, which no project declares (it takes task names, not project#task); tasks: ${[...bare].sort().join(', ')}`,
         'VX_E_CONFIG',
       )
   }
