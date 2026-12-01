@@ -294,6 +294,13 @@ claim or a timed test. Add a lesson here, not to CLAUDE.md.
   `VX_KILL_GRACE_MS` at the top and every vx it spawned ran on the 2 s
   default, and one row passed only by a race (item 849). A test that
   sets an env var for a child passes `env: { ...process.env, … }`.
+- The other way round, a `process.env` write at a test file's top
+  reaches every file after it in the same `bun test` process, and Bun's
+  file order is not the command line's. `cache-hygiene.test.ts` sets a
+  200 ms kill grace; a new file re-dealt the shards, it ran before
+  `runner.test.ts`, and a late-stop test whose cleanup takes 0.3 s
+  failed every CI run (12-01). A test that needs a timer's default
+  sets it itself and restores it.
 - Two signals sent back to back can land as one: a "second signal"
   row that sent two SIGINTs in a row ran the first-signal path, and
   three mutants of the exit hook it named survived (items 862, 863).
