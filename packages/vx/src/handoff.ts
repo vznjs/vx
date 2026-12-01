@@ -330,16 +330,33 @@ export async function handOff(bin: string, args: readonly string[]): Promise<nev
       if (!inForeground()) child?.kill(sig)
     })
   }
-  child = Bun.spawn([bin, ...args], {
-    stdio: ['inherit', 'inherit', 'inherit'],
-    // A group stop reaches the local vx from here too (util/signal-relay.ts).
-    env: {
-      ...process.env,
-      VX_HANDED_OFF: process.execPath,
-      VX_SIGNAL_RELAY: '1',
-      ...(ignored.length > 0 ? { [util.IGNORED_SIGNALS_ENV]: ignored.join(',') } : {}),
-    },
-  })
+  try {
+    child = Bun.spawn([bin, ...args], {
+      stdio: ['inherit', 'inherit', 'inherit'],
+      // A group stop reaches the local vx from here too (util/signal-relay.ts).
+      env: {
+        ...process.env,
+        VX_HANDED_OFF: process.execPath,
+        VX_SIGNAL_RELAY: '1',
+        ...(ignored.length > 0 ? { [util.IGNORED_SIGNALS_ENV]: ignored.join(',') } : {}),
+      },
+    })
+  } catch (err) {
+    // A `.bin/vx` that lost its mode bits, or names a missing interpreter: the
+    // spawn's raw error read as vx's own crash, a stack and a hint about
+    // writing. Shell's codes, as the npm launcher's `exec` gives.
+    const code = (err as NodeJS.ErrnoException).code
+    const why =
+      code === 'EACCES'
+        ? 'it is not an executable file'
+        : code === 'ENOENT'
+          ? 'the interpreter its #! line names is missing'
+          : (err as Error).message
+    process.stderr.write(
+      `vx: cannot start the project's vx, ${bin}: ${why}. Reinstall the workspace's dependencies.\n`,
+    )
+    process.exit(code === 'ENOENT' ? 127 : 126)
+  }
   const code = await child.exited
   const signal = child.signalCode
   if (signal === null) process.exit(code)
