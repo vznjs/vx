@@ -315,6 +315,8 @@ export async function mapViteTaskWorkspace(
     const specs: string[] = []
     for (let k = 0; k < words.length; k++) {
       const w = words[k]!
+      // Anything after the task name is the task's argument, a flag too.
+      if (specs.length > 0) return null
       if (w === '-r' || w === '--recursive') recursive = true
       else if (w === '-w' || w === '--workspace-root') workspace = true
       else if (w === '-F' || w === '--filter') filters.push(words[++k] ?? '')
