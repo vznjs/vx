@@ -282,10 +282,10 @@ function shown(url: string): string {
   // its userinfo at the last `@`: cut at the first, the rest was printed.
   if (URL.parse(url) === null) return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/is, '$1***@')
   // `u:123/ss@host` parses, its password read as a port and a path, and
-  // was printed whole; an `@` deeper in a real path is left alone.
+  // was printed whole; a path `@` with no port before it is kept.
   return url
     .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, '$1***@')
-    .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*:\d+\/[^/?#]*@/i, '$1***@')
+    .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*:\d+\/[^?#]*@/i, '$1***@')
 }
 
 /**

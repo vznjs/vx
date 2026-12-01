@@ -42,6 +42,9 @@ it('prints a refused URL without its credentials', () => {
   expect(() => resolveVxCacheConfig({ ...NAMED, url: 'http://u:123/ss@c.example' }, {})).toThrow(
     'vxCache(): url must be https (http only to 127.0.0.1, ::1 or localhost), got http://***@c.example',
   )
+  expect(() => resolveVxCacheConfig({ ...NAMED, url: 'http://u:123/a/b@c.example' }, {})).toThrow(
+    'vxCache(): url must be https (http only to 127.0.0.1, ::1 or localhost), got http://***@c.example',
+  )
   // An `@` in a real path is no password: the host is kept.
   expect(() => resolveVxCacheConfig({ ...NAMED, url: 'http://c.example/npm/@scope' }, {})).toThrow(
     'vxCache(): url must be https (http only to 127.0.0.1, ::1 or localhost), got http://c.example/npm/@scope',
