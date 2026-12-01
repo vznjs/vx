@@ -311,9 +311,10 @@ async function serve(
           },
         )
     } catch (err) {
-      // Its outputs refused (a link out of its project): the task fails, as
-      // core fails it, not this worker. Taken as a fault, it failed every
-      // worker it reached and the run with them.
+      // Its outputs refused (a link out of the workspace or into .git): the
+      // task fails, not this worker. Core keeps such a file and only saves no
+      // entry, but here its files come back only through one. Taken as a
+      // fault, it failed every worker it reached and the run with them.
       if (bare || !isUserError(err)) throw err
       return reply(
         m,
