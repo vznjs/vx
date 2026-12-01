@@ -315,7 +315,6 @@ describe('--affected sees a workspaceFiles change', () => {
       const sub = path.join(root, 'vendor/sub')
       await Bun.write(path.join(sub, 'f.txt'), '1')
       gitInit(sub)
-      await lock(sub)
       git(sub, 'add', '-A')
       git(sub, 'commit', '-qm', 'sub')
       for (const [name, glob] of [
