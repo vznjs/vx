@@ -1898,6 +1898,7 @@ Default: `VX_RUN_OUTPUT_LOGS`, else set by the run's flow. On CI, `errors-only`.
   which key each task resolved to.
 - A server's `hash-only` line prints at the run's end, with the
   outcome it ended with: one that died after ready reads `failed`.
+- A server that never became ready keeps its key, as a failed task does.
 - The end-of-run summary always prints.
 
 </div>

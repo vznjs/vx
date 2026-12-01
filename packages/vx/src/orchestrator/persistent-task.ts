@@ -367,6 +367,8 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
           : (ready?.exitCode ?? 1),
       durationMs: spawn.readyMs(),
       ...(ready !== undefined ? { notReady: ready.reason } : {}),
+      // Its key, as a failed one-shot keeps its own: hash-only and `vx last` read it.
+      ...(hash !== undefined ? { hash } : {}),
       failedOutput: encodeOutputLog(kept.chunks()),
       timing: timing(),
     }
