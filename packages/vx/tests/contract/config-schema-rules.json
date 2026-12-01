@@ -10,7 +10,8 @@
       "dependsOn=[\"t\"] + exec=<absent>": "ok",
       "exec.interactive=true + exec.persistent={\"readyWhen\":\"ready\"}": "$CONFIG: tasks.t: `persistent.readyWhen` is not allowed on an interactive task — its output goes to the terminal, so vx reads none of it; it is ready once spawned",
       "exec.interactive=true + exec.sandbox={\"allow\":{\"read\":[\".\"],\"write\":[\"dist\"],\"network\":[\"example.com\"],\"systemInfo\":[\"vfs.disk-space\"],\"unixSockets\":[\"/run/x.sock\"],\"localBinding\":[3000],\"machLookup\":[\"com.apple.x\"],\"pty\":true,\"gitConfig\":false},\"deny\":{\"network\":[\"example.org\"]},\"ignore\":{\"read\":[\".\"],\"write\":[\"dist\"],\"network\":[\"example.com\"],\"systemInfo\":[\"vfs.disk-space\"]},\"weakerWhenNested\":true,\"weakerNetworkIsolation\":false,\"hermetic\":false}": "$CONFIG: tasks.t: `sandbox` is not allowed on an interactive task — a sandboxed task's output passes through vx, and an interactive one writes to the terminal",
-      "exec.persistent={\"readyWhen\":\"ready\"} + exec.retries=1": "$CONFIG: tasks.t: `retries` is not allowed on a persistent task — persistent tasks don't terminate, so there's no failed exit to retry"
+      "exec.persistent={\"readyWhen\":\"ready\"} + exec.retries=1": "$CONFIG: tasks.t: `retries` is not allowed on a persistent task — persistent tasks don't terminate, so there's no failed exit to retry",
+      "exec.persistent={\"readyWhen\":\"ready\"} + outputs={\"files\":[\"dist/**\"],\"workspaceFiles\":[\"out/**\"],\"clean\":false}": "$CONFIG: tasks.t: `outputs` is not allowed on a persistent task — vx never cleans, checks or saves what a persistent task writes; let a one-shot task it depends on write them"
     }
   },
   "group task": {

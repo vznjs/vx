@@ -323,14 +323,12 @@ describe('scoped config loading', () => {
   )
 
   it(
-    'a malformed cross spec is the GRAPH BUILDER’s error, naming the task',
+    'a malformed cross spec is the schema’s error, naming the config and field',
     async () => {
       // Config loading walks `dependsOn` to find `pkg#task` targets whose
       // configs it must pull in, and swallows a spec it cannot parse on
-      // purpose: the graph builder reports it, with the offending task's id
-      // in front. Rethrowing here would surface the same sentence stripped
-      // of the one thing that says WHERE to fix it — and earlier, from a
-      // load that has no task to name.
+      // purpose: the schema refuses it, naming the config and
+      // `tasks.<name>.dependsOn`, so `vx lock` frames its line.
       await addProject(
         'lib',
         `export default { tasks: { build: {
@@ -342,7 +340,8 @@ describe('scoped config loading', () => {
         (err: unknown) => err,
       )
       const message = r instanceof Error ? r.message : String(r)
-      expect(message).toContain('lib#build:')
+      expect(message).toContain('lib/vx.config.mjs:2:11')
+      expect(message).toContain('tasks.build.dependsOn cannot read "^lib#build"')
       expect(message).toContain('"^" cannot combine with "pkg#task"')
     },
     TIMEOUT,

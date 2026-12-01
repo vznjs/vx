@@ -167,7 +167,7 @@ function graphRefusalField(
         msg,
       )
     if (m === null) return undefined
-    return { project: m[1]!, task: m[2]!, field: `${m[4]!} lists ${m[3]!}, which ${m[5]!}` }
+    return { project: m[1]!, task: m[2]!, field: `${m[4]!}: ${msg}` }
   }
   if (err.code === 'VX_E_OUTPUT_OVERLAP') {
     const m =
@@ -175,14 +175,18 @@ function graphRefusalField(
         msg,
       )
     if (m === null) return undefined
-    return { project: m[1]!, task: m[2]!, field: `${m[4]!} lists ${m[3]!}, ${m[5]!}` }
+    return { project: m[1]!, task: m[2]!, field: `${m[4]!}: ${msg}` }
   }
   if (err.code === 'VX_E_INPUT_IS_OUTPUT') {
     const m = /^([^#]+)#(.+?): every file ("(?:[^"\\]|\\.)*") in (inputs\.\w+) selects (.+)$/s.exec(
       msg,
     )
     if (m === null) return undefined
-    return { project: m[1]!, task: m[2]!, field: `${m[4]!}: every file ${m[3]!} selects ${m[5]!}` }
+    return {
+      project: m[1]!,
+      task: m[2]!,
+      field: `${m[4]!}: ${msg.slice(m[1]!.length + m[2]!.length + 3)}`,
+    }
   }
   return undefined
 }

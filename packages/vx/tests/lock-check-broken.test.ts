@@ -210,10 +210,10 @@ it('a nested glob and an input that is its own output are named at the field', a
     }
     const said = (code: string) => problems.find((p) => p.code === code)?.message
     expect(said('VX_E_NESTED_OUTPUT')).toStartWith(
-      'vx.config.mjs: tasks.r.outputs.files lists "packages/b/dist/**", which lies inside the project b',
+      'vx.config.mjs: tasks.r.outputs.files: fixture-root#r writes "packages/b/dist/**" in outputs.files, which lies inside the project b',
     )
     expect(said('VX_E_INPUT_IS_OUTPUT')).toStartWith(
-      'packages/a/vx.config.mjs: tasks.s.inputs.files: every file "src/**" selects is also its own output',
+      'packages/a/vx.config.mjs: tasks.s.inputs.files: every file "src/**" in inputs.files selects is also its own output',
     )
     const pretty = Bun.spawnSync({ cmd: [process.execPath, BIN, 'lock'], cwd: ws })
     expect(pretty.stderr.toString()).toMatch(/vx\.config\.mjs:1:\d+/)
@@ -243,7 +243,7 @@ it("a workspaceFiles output inside another task's output is named at the field",
       problems: { code: string; message: string }[]
     }
     expect(problems.find((p) => p.code === 'VX_E_OUTPUT_OVERLAP')?.message).toStartWith(
-      `packages/a/vx.config.mjs: tasks.build.outputs.workspaceFiles lists "packages/b/x", inside b#build's "x"`,
+      `packages/a/vx.config.mjs: tasks.build.outputs.workspaceFiles: a#build declares the output "packages/b/x" in outputs.workspaceFiles, inside b#build's "x"`,
     )
   } finally {
     await rm(ws, { recursive: true, force: true })

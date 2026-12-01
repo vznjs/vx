@@ -4687,14 +4687,9 @@
           "<absent>",
           "[]",
           "[\"x\"]",
-          "[\"\"]",
           "[\"/x\"]",
-          "[\"!/x\"]",
           "[\"../x\"]",
-          "[\"!x\"]",
-          "[\"!!x\",\"y\"]",
           "[\".\"]",
-          "[\"**\"]",
           "[\"A=B\"]",
           "[\"A*\"]",
           "[\"^t\"]"
@@ -4719,7 +4714,20 @@
         "$CONFIG: tasks.t.dependsOn must be an array — write dependsOn: [\"(\"]": ["\"(\""],
         "$CONFIG: tasks.t.dependsOn must be an array — write dependsOn: [\"30d\"]": ["\"30d\""],
         "$CONFIG: tasks.t.dependsOn must be an array — write dependsOn: [\"10G\"]": ["\"10G\""],
-        "$CONFIG: tasks.t.dependsOn must be an array — write dependsOn: [\"10\"]": ["\"10\""]
+        "$CONFIG: tasks.t.dependsOn must be an array — write dependsOn: [\"10\"]": ["\"10\""],
+        "$CONFIG: tasks.t.dependsOn cannot read \"\": empty spec": ["[\"\"]"],
+        "$CONFIG: tasks.t.dependsOn does not accept negation (got \"!/x\"): dependsOn only adds tasks, so drop the entry": [
+          "[\"!/x\"]"
+        ],
+        "$CONFIG: tasks.t.dependsOn does not accept negation (got \"!x\"): dependsOn only adds tasks, so drop the entry": [
+          "[\"!x\"]"
+        ],
+        "$CONFIG: tasks.t.dependsOn does not accept negation (got \"!!x\"): dependsOn only adds tasks, so drop the entry": [
+          "[\"!!x\",\"y\"]"
+        ],
+        "$CONFIG: tasks.t.dependsOn does not accept bare wildcards (got \"**\"): name the tasks, or a namespace like build.*": [
+          "[\"**\"]"
+        ]
       },
       "tasks.*.exec": {
         "ok": ["<absent>", "<seed>"],
