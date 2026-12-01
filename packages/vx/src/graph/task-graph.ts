@@ -453,9 +453,21 @@ function missingSelfTargetError(node: TaskNode, project: ProjectEntry, task: str
   const others = Object.keys(project.config.tasks ?? {}).filter((n) => n !== node.taskName)
   const meant = nearest(task, others)
   return new UserError(
-    `${node.id}: dependsOn ${taskId(node.projectName, task)} but no such task is declared${meant === undefined ? '' : `. Did you mean ${meant}?`}`,
+    `${node.id}: dependsOn ${taskId(node.projectName, task)} but no such task is declared${otherForm(task, others) ?? (meant === undefined ? '' : `. Did you mean ${meant}?`)}`,
     'VX_E_DEPENDS_ON',
   )
+}
+
+/**
+ * Where `name` and a declared one are one name in two Unicode forms (NFC
+ * typed, NFD pasted): printed alike, the refusal read as nonsense.
+ */
+function otherForm(name: string, declared: Iterable<string>): string | undefined {
+  const nfc = name.normalize('NFC')
+  for (const d of declared)
+    if (d !== name && d.normalize('NFC') === nfc)
+      return ` — the declared ${d} looks the same, but the two are written in different Unicode forms (NFC and NFD): retype one so both match`
+  return undefined
 }
 
 /** A `pkg#task` `dependsOn` names a project or task nobody declares. */
@@ -493,13 +505,17 @@ function missingCrossTargetError(
     names.length > 12
       ? `${names.slice(0, 12).join(', ')} and ${names.length - 12} more`
       : names.join(', ')
-  const fix = remove
-    ? ` — remove ${target} from dependsOn`
-    : meant !== undefined
-      ? `. Did you mean ${meant}?`
-      : owner === undefined
-        ? ` (projects: ${known}) — name one of them, or remove ${target} from dependsOn`
-        : ''
+  const form = owner === undefined ? otherForm(project, projects.keys()) : otherForm(task, tasks)
+  const fix =
+    form !== undefined
+      ? form
+      : remove
+        ? ` — remove ${target} from dependsOn`
+        : meant !== undefined
+          ? `. Did you mean ${meant}?`
+          : owner === undefined
+            ? ` (projects: ${known}) — name one of them, or remove ${target} from dependsOn`
+            : ''
   return new UserError(`${node.id}: dependsOn ${target}, but ${what}${fix}`, 'VX_E_DEPENDS_ON')
 }
 
