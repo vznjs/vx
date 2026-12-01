@@ -7541,6 +7541,7 @@ is not readable by this user`.
 - `EMFILE`, `ENFILE`: out of file descriptors. macOS starts a shell at 256.
 - That exits 1 with the error and `— the process is out of file
 descriptors; raise the limit (ulimit -n 4096) and re-run`.
+- Inside a run, each task it failed says the same, never that the lock is invalid.
 
 </div>
 </details>

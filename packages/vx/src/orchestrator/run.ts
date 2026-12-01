@@ -80,6 +80,7 @@ import {
   machineParallelism,
   secretMask,
   isFsRefusal,
+  isOutOfFds,
   isUserError,
   SecretBroker,
   thrownMessage,
@@ -1588,7 +1589,10 @@ async function runOnBus(
         const on = executorFailedOn(err)
         if (on !== undefined) thrownOn.set(node.id, on)
         const said =
-          !isUserError(err) && !isFsRefusal(err) && (lockBroken ??= lockEntryBroken(workspaceRoot))
+          !isUserError(err) &&
+          !isFsRefusal(err) &&
+          !isOutOfFds(err) &&
+          (lockBroken ??= lockEntryBroken(workspaceRoot))
             ? `[vx] ${node.id}: ${LOCK_INVALID}\n`
             : line
         thrownSaid.set(node.id, said)

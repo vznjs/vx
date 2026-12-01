@@ -1506,6 +1506,7 @@ export async function runCommand(opts: RunOptions): Promise<RunResult> {
   const ends = lineEnds(opts.onStdout, opts.onStderr)
   const taken: StreamTally = { chars: 0 }
   let errEnd = ''
+  let readFailed: { err: unknown } | undefined
   const streams = Promise.all([
     streamToString(out, ends.onStdout, ac.signal, opts.capture?.stdout ?? true, taken),
     streamToString(
@@ -1519,7 +1520,16 @@ export async function runCommand(opts: RunOptions): Promise<RunResult> {
       opts.capture?.stderr ?? true,
       taken,
     ),
-  ]).finally(() => pipes.close())
+  ])
+    // A reader that failed (a full descriptor table) is the task's error,
+    // thrown once the cleanup below ran: thrown mid-way, the task's group
+    // stayed listed and the other reader held the run open.
+    .catch((err: unknown) => {
+      readFailed = { err }
+      ac.abort()
+      return ['', ''] as const
+    })
+    .finally(() => pipes.close())
   // Gate on the child's exit, not stream EOF: an orphaned grandchild (`server &
   // echo up`, or after a timeout) keeps the pipe open. A timeout aborts the
   // readers at once; otherwise `drainOrAbort` cuts a stuck reader after a
@@ -1550,6 +1560,7 @@ export async function runCommand(opts: RunOptions): Promise<RunResult> {
   const left = cut || (await groupOutlives(proc, POST_EXIT_DRAIN_MS))
   opts.liveChildren?.delete(proc)
   releaseGroup(proc)
+  if (readFailed !== undefined) throw readFailed.err
   const exited = proc.exitCode ?? (proc.signalCode ? signalExitCode(proc.signalCode) : 1)
   // The spare's `cd` failed: the task never ran, as a spawn into a missing
   // directory throws. A 127 is the shell's own otherwise.

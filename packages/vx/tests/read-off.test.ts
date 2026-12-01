@@ -70,6 +70,129 @@ describe("a task's output is read off the scheduler thread", () => {
     closeSync(w!)
   })
 
+  // Out of descriptors, the thread's close of a number already gone threw
+  // EBADF before it said the stream ended: the task's output never ended and
+  // the run hung on it.
+  it.skipIf(!linux)('a stream ends though its descriptor was closed under it', async () => {
+    const [r, w] = heldPipe()!
+    const reader = readOff(r!).getReader()
+    writeSync(w!, 'x')
+    expect((await reader.read()).done).toBe(false)
+    closeSync(r!)
+    closeSync(w!)
+    const end = await Promise.race([reader.read(), Bun.sleep(2000).then(() => 'hung')])
+    expect(end).toEqual({ done: true, value: undefined })
+  })
+
+  // Out of descriptors, Bun's dup of a read end threw on the thread and ended
+  // it: every task's output stopped, and the run hung ("can never settle").
+  it.skipIf(!linux)(
+    'a full descriptor table fails that stream, not the others',
+    async () => {
+      const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-read-off-emfile-'))
+      const src = path.join(import.meta.dir, '../src/exec')
+      await Bun.write(
+        path.join(dir, 'probe.ts'),
+        `import { closeSync, openSync, writeSync } from 'node:fs'
+import { heldPipe } from ${JSON.stringify(`${src}/pipes.ts`)}
+import { readOff } from ${JSON.stringify(`${src}/read-off.ts`)}
+const race = (p) => Promise.race([p, Bun.sleep(2000).then(() => 'hung')])
+const [r0, w0] = heldPipe()
+const first = readOff(r0).getReader()
+writeSync(w0, 'a')
+await first.read()
+const [r, w] = heldPipe()
+const held = []
+try { for (;;) held.push(openSync('/dev/null', 'r')) } catch {}
+const second = await race(readOff(r).getReader().read().then(() => 'read', (e) => e.code ?? e.message))
+for (const fd of held) closeSync(fd)
+closeSync(w0)
+closeSync(w)
+console.log(JSON.stringify([second, await race(first.read())]))
+process.exit(0)
+`,
+      )
+      try {
+        const p = Bun.spawnSync({
+          cmd: [
+            'sh',
+            '-c',
+            'ulimit -n 64 && exec "$0" "$@"',
+            process.execPath,
+            path.join(dir, 'probe.ts'),
+          ],
+          stdout: 'pipe',
+          stderr: 'pipe',
+        })
+        expect(JSON.parse(p.stdout.toString())).toEqual(['EMFILE', { done: true }])
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    15_000,
+  )
+
+  // The reader failing while the task still ran rejected a promise nothing
+  // awaited yet: "vx: unhandled rejection" printed beside the task's error.
+  it.skipIf(!linux)(
+    "a reader failing before the exit is the task's error alone",
+    async () => {
+      const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-read-off-early-'))
+      await Bun.write(
+        path.join(dir, 'probe.ts'),
+        `import { closeSync, openSync } from 'node:fs'
+import { runCommand } from ${JSON.stringify(path.join(import.meta.dir, '../src/exec/runner.ts'))}
+const unhandled = []
+process.on('unhandledRejection', (e) => unhandled.push(String(e?.message ?? e)))
+// IFS, a name sh sets itself, spawns it fresh: a spare's refill races the fill.
+const env = { PATH: process.env.PATH ?? '', IFS: ' ' }
+await runCommand({ command: 'true', cwd: '/', env })
+await Bun.sleep(100)
+const held = []
+const live = new Set()
+let result
+try {
+  await runCommand({
+    command: 'sleep 0.8',
+    liveChildren: live,
+    cwd: '/',
+    env,
+    // Full before the thread's dup of the read end, free again before the exit.
+    onSpawn: () => {
+      try { for (;;) held.push(openSync('/dev/null', 'r')) } catch {}
+      setTimeout(() => { for (const fd of held.splice(0)) closeSync(fd) }, 400)
+    },
+  })
+  result = 'ran'
+} catch (e) {
+  result = e?.code ?? e?.message
+}
+await Bun.sleep(50)
+console.log(JSON.stringify([result, unhandled, live.size]))
+process.exit(0)
+`,
+      )
+      try {
+        const p = Bun.spawnSync({
+          cmd: [
+            'sh',
+            '-c',
+            'ulimit -n 64 && exec "$0" "$@"',
+            process.execPath,
+            path.join(dir, 'probe.ts'),
+          ],
+          stdout: 'pipe',
+          stderr: 'pipe',
+        })
+        // Its cleanup ran before the throw: the task is no longer a live child.
+        expect(JSON.parse(p.stdout.toString())).toEqual(['EMFILE', [], 0])
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    15_000,
+  )
+
   // Unpaced, the thread drained a pipe as fast as the task wrote it and held
   // every chunk the logger had not taken yet: 1.5 GB for a 3 GB stdout.
   it.skipIf(!linux)('a stream nobody reads stalls the writer', async () => {
