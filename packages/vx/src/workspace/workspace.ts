@@ -210,6 +210,14 @@ export function resolveCacheDir(root: string, config: WorkspaceConfig | null): s
   }
   const fromEnv = env !== undefined && env !== ''
   const rel = (fromEnv ? env : config?.cache?.dir) ?? path.join('.vx', 'cache')
+  // `$HOME/.cache/vx` made a folder named `$HOME` at the root: nothing expands it.
+  const v = /^\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)(?=\/|$)/.exec(rel)?.[0]
+  if (v !== undefined) {
+    const source = fromEnv ? 'VX_CACHE_DIR' : 'cache.dir'
+    throw new UserError(
+      `${source} ${JSON.stringify(rel)} starts at "${v}", which vx does not expand — write '~/…' for the home directory, or a path relative to the workspace root`,
+    )
+  }
   const home = homeDir()
   const dir = path.resolve(root, expandHome(rel))
   // The cache writes a `*`.gitignore beside its index: a bare `~` made a

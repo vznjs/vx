@@ -51,6 +51,31 @@ describe('a cache.dir under ~', () => {
   })
 })
 
+// `cache.dir: '$HOME/.cache/vx'` made a folder named `$HOME` at the root.
+describe('a cache.dir under an env var', () => {
+  it('is refused from the config and from VX_CACHE_DIR: vx expands none', () => {
+    delete process.env['VX_CACHE_DIR']
+    for (const [dir, v] of [
+      ['$HOME/.cache/vx', '$HOME'],
+      ['${XDG_CACHE_HOME}/vx', '${XDG_CACHE_HOME}'],
+      ['$HOME', '$HOME'],
+    ])
+      expect(refusal(() => resolveCacheDir('/ws', { cache: { dir } }))).toBe(
+        `cache.dir ${JSON.stringify(dir)} starts at "${v}", which vx does not expand — write '~/…' for the home directory, or a path relative to the workspace root`,
+      )
+    process.env['VX_CACHE_DIR'] = '$HOME/vx'
+    expect(refusal(() => resolveCacheDir('/ws', null))).toBe(
+      `VX_CACHE_DIR "$HOME/vx" starts at "$HOME", which vx does not expand — write '~/…' for the home directory, or a path relative to the workspace root`,
+    )
+    // Control: a `$` past the start, or not before a name, is a plain path.
+    delete process.env['VX_CACHE_DIR']
+    expect(resolveCacheDir('/ws', { cache: { dir: 'c/$HOME' } })).toBe(
+      path.resolve('/ws', 'c/$HOME'),
+    )
+    expect(resolveCacheDir('/ws', { cache: { dir: '$1/c' } })).toBe(path.resolve('/ws', '$1/c'))
+  })
+})
+
 // `--cache-dir=~/vx` reaches vx unexpanded (a shell expands no `~` after
 // `=`), and so does `cacheDir: '~/vx'` in a pipeline: both made a directory
 // named `~` where `cache.dir` and VX_CACHE_DIR name home.
