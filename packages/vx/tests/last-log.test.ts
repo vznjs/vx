@@ -123,8 +123,21 @@ it('a failed task whose kept failures were pruned says so, not that it printed n
   >[]
   expect(kept.length).toBe(1)
   db.run('DELETE FROM failures WHERE run_id = ?', [runIds['bad']!])
+  const said = () => vx('last', runIds['bad']!, '--log', 'a#bad')
   try {
-    expect(vx('last', runIds['bad']!, '--log', 'a#bad')).toEqual({
+    // Within the newest 50: not pruning, so it does not say so.
+    expect(said()).toEqual({
+      code: 0,
+      out: '',
+      err: noticed('vx last: a#bad ended failed, and this run kept no output for it\n', 'info'),
+    })
+    // 50 newer failed runs: past the window.
+    for (let i = 0; i < 50; i++)
+      db.run(
+        "INSERT INTO failures(run_id, task_id, output, locations) VALUES (?, 'a#x', '', '[]')",
+        [`zz-${String(i).padStart(2, '0')}`],
+      )
+    expect(said()).toEqual({
       code: 0,
       out: '',
       err: noticed(
@@ -133,6 +146,7 @@ it('a failed task whose kept failures were pruned says so, not that it printed n
       ),
     })
   } finally {
+    db.run("DELETE FROM failures WHERE run_id LIKE 'zz-%'")
     for (const r of kept)
       db.run(
         'INSERT INTO failures(run_id, task_id, input_moved, output, locations, sandbox_fix) VALUES (?, ?, ?, ?, ?, ?)',

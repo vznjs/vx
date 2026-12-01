@@ -6288,13 +6288,15 @@ log in its cache entry, so a passing task's log reads too.
 - Or when a key is pruned and saved again, or saved by two checkouts of
   one store at once: it holds the later run's output.
 - No log kept: an uncached task that passed, a skip, or a failed task
-  past the newest 50 failed runs.
+  past the newest 50 failed runs. Only then does stderr name the 50.
 - Then stdout is empty and stderr says so, exit 0.
 - `c#after did not run: c#gate blocked it (vx last --log c#gate)`: a
   skip names what blocked it.
 - A kept log that is empty says the task printed nothing.
 - A task that failed before its command ran (its key not derived, a
   restore that threw) keeps the line vx said.
+- A server that never got ready, or died after it, keeps what it wrote,
+  as a failed task does, with vx's own line on why.
 - `── attempt 1 of 2 · exit 1 ──`: a task that retried shows every
   attempt under a heading.
 - The last heading reads `passed` when a retry passed, or `passed, output

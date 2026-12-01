@@ -392,6 +392,7 @@ keepRunNotes(db, runId, notes: RunNotes): void // RunNotes: { steps?, warnings?,
 keptSteps(db, runId): RunStep[] // [] when the run kept none
 keptWarnings(db, runId): string[] // [] when it said none or they are gone
 keptFailures(db, runId): Map<string, KeptFailure> // by task id
+failuresTrimmed(db, runId): boolean // 50 newer runs kept failures: what runId kept is gone
 
 export interface RunStep {
   id: string // 'vx:prefetch'
