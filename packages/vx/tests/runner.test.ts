@@ -2458,6 +2458,10 @@ describe('a stop that lands while the spawn is awaited', () => {
     async () => {
       const cwd = await mkdtemp(path.join(os.tmpdir(), 'vx-late-stop-'))
       const stop = new AbortController()
+      // The cleanup outlasts a 200 ms grace, which another file in the same
+      // process may have set (cache-hygiene.test.ts): CI ran it first.
+      const grace = process.env['VX_RUN_KILL_GRACE']
+      process.env['VX_RUN_KILL_GRACE'] = '5s'
       const spawnOff = spawnOffModule.spawnOff
       // The stop lands once the task runs, before its spawn's answer.
       const spy = spyOn(spawnOffModule, 'spawnOff').mockImplementation(async (o) => {
@@ -2478,6 +2482,8 @@ describe('a stop that lands while the spawn is awaited', () => {
         })
         expect(existsSync(path.join(cwd, 'cleaned.txt'))).toBe(true)
       } finally {
+        if (grace === undefined) delete process.env['VX_RUN_KILL_GRACE']
+        else process.env['VX_RUN_KILL_GRACE'] = grace
         spy.mockRestore()
         await rm(cwd, { recursive: true, force: true })
       }
