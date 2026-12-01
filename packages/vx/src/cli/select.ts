@@ -797,12 +797,14 @@ export async function pickTask(
       sayNotice('info', 'vx run', 'no task picked')
       return null
     }
-    const n = Number(answer)
+    // Digits only: `Number` took `1.0`, `0x2` and `1e0` as a pick, and the
+    // answer is echoed escaped, as a pasted escape would repaint the screen.
+    const n = /^\d+$/.test(answer) ? Number(answer) : NaN
     if (!Number.isInteger(n) || n < 1 || n > entries.length) {
       sayNotice(
         'error',
         'vx run',
-        `invalid selection: ${answer} (type a number from 1 to ${entries.length})`,
+        `invalid selection: ${printable(answer)} (type a number from 1 to ${entries.length})`,
       )
       return null
     }

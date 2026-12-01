@@ -62,6 +62,31 @@ describe('vx run interactive picker', () => {
     }
   })
 
+  it('takes digits only, and names a refused answer escaped', async () => {
+    let stderr = ''
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderr += String(chunk)
+      return true
+    })
+    // `Number` read each of these as 1 or 2 and ran that task.
+    for (const [answer, shown] of [
+      ['1.0', '1.0'],
+      ['0x2', '0x2'],
+      ['1e0', '1e0'],
+      ['+1', '+1'],
+      ['\x1b[2J1', '\\x1b[2J1'],
+    ]) {
+      const input = new PassThrough()
+      const output = new PassThrough()
+      output.on('data', () => undefined)
+      const picking = pick(root, { input, output })
+      await Bun.sleep(50)
+      input.write(`${answer}\n`)
+      expect(await picking).toBeNull()
+      expect(stderr).toContain(`invalid selection: ${shown} (type a number from 1 to 2)`)
+    }
+  })
+
   it('pads an id only to line up a description: a bare row ends at its id', async () => {
     // Every row was padded to the longest id, so one id wider than the
     // terminal wrapped every row into a blank second line.
