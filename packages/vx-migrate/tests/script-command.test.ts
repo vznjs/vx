@@ -68,7 +68,12 @@ describe("Yarn Plug'n'Play: no node_modules, so every script runs through `yarn 
 
   it.each([
     ['no .yarnrc.yml (yarn 1, npm, pnpm)', null, false, undefined],
-    ['a .yarnrc.yml naming no linker (yarn >= 2 defaults to pnp)', 'yarnPath: y.js\n', true, undefined],
+    [
+      'a .yarnrc.yml naming no linker (yarn >= 2 defaults to pnp)',
+      'yarnPath: y.js\n',
+      true,
+      undefined,
+    ],
     ['nodeLinker: pnp', 'nodeLinker: pnp\n', true, undefined],
     ['nodeLinker: "pnp", quoted', 'nodeLinker: "pnp"\n', true, undefined],
     ['nodeLinker: node-modules', 'yarnPath: y.js\nnodeLinker: node-modules\n', false, undefined],
