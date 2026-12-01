@@ -833,6 +833,19 @@ function validateTask(
     }
   }
   const outputs = (task as { outputs?: unknown }).outputs
+  // A persistent task's run never cleans, checks or saves its outputs: a
+  // setup step that exited 0 without its literal output passed green.
+  if (
+    plainObject(exec) &&
+    exec['persistent'] !== undefined &&
+    plainObject(outputs) &&
+    ['files', 'workspaceFiles'].some((f) => Array.isArray(outputs[f]) && outputs[f].length > 0)
+  ) {
+    throw new UserError(
+      `${where}: \`outputs\` is not allowed on a persistent task — vx never cleans, checks ` +
+        `or saves what a persistent task writes; let a one-shot task it depends on write them`,
+    )
+  }
   if (cache === true) {
     // The key is the task's inputs, and a group runs nothing to cache.
     if (exec === undefined) {

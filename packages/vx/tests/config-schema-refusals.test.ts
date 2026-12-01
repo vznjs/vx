@@ -313,6 +313,18 @@ describe('task refusals the sweep found unheld (item 653)', () => {
     )
   })
 
+  // Its outputs were never cleaned or checked: a setup step that exited 0
+  // without its literal output passed green, where a one-shot task fails.
+  it('a persistent task with outputs is refused', () => {
+    const t = (outputs: object) =>
+      taskRefusal({ exec: { command: 'x', persistent: { readyWhen: 'up' } }, outputs })
+    expect(t({ files: ['o.txt'] })).toBe(
+      `${CFG}: tasks.t: \`outputs\` is not allowed on a persistent task — vx never cleans, checks or saves what a persistent task writes; let a one-shot task it depends on write them`,
+    )
+    expect(t({ files: [], workspaceFiles: ['o.txt'] })).toContain('`outputs` is not allowed')
+    expect(t({ files: [] })).toBeNull()
+  })
+
   it('a remote that is neither a boolean nor "only" is refused', () => {
     expect(taskRefusal({ exec: { command: 'x', remote: 'yes' } })).toBe(
       `${CFG}: tasks.t.exec.remote must be a boolean or 'only' (or omitted)`,
