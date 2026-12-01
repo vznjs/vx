@@ -174,7 +174,7 @@ function pnpmSkipsHooks(yaml: string | undefined, dir: string): boolean {
     }
   }
   if (off(yaml)) return true
-  return pnpmIncludes(dir, yaml)
+  return pnpmIncludes(yaml)
     .filter(
       ([, settings]) =>
         settings === '*' || (Array.isArray(settings) && settings.includes('enablePrePostScripts')),
@@ -191,7 +191,7 @@ function yamlRecord(text: string | undefined): Record<string, unknown> | undefin
 }
 
 /** Each local file `pnpm-workspace.yaml`'s `include` names, with the settings it delegates. */
-function pnpmIncludes(dir: string, yaml: string | undefined): [string, unknown][] {
+function pnpmIncludes(yaml: string | undefined): [string, unknown][] {
   if (yaml === undefined || !yaml.includes('include')) return []
   let include: unknown
   try {
@@ -205,7 +205,7 @@ function pnpmIncludes(dir: string, yaml: string | undefined): [string, unknown][
 
 /** The texts of the files `pnpm-workspace.yaml` includes: whether hooks run reads them too. */
 export function pnpmIncludeTexts(root: string): string[] {
-  return pnpmIncludes(root, readIn(root, 'pnpm-workspace.yaml')).map(
+  return pnpmIncludes(readIn(root, 'pnpm-workspace.yaml')).map(
     ([file]) => readIn(root, file) ?? '\0absent',
   )
 }
