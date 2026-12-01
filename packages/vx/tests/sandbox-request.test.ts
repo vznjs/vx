@@ -422,6 +422,24 @@ describe('a write grant that leaves the project through a link is refused', () =
     expect(await lexists(path.join(sibling, 'new.txt'))).toBe(false)
   })
 
+  // `dist -> inner/build`, inner a nested project: the link stayed in the
+  // project's directory, so the nested project's was bound writable.
+  it('a link into a nested project is refused; a grant spelled there is not', async () => {
+    const inner = path.join(dir, 'inner')
+    await mkdir(path.join(inner, 'build'), { recursive: true })
+    await symlink('inner/build', path.join(dir, 'dist'))
+    const req = (write: string[]) =>
+      sandboxRequestFor(node(), { allow: { write } }, root, undefined, [inner])
+    for (const grant of ['dist/', 'dist/f.txt']) {
+      await expect(req([grant])).rejects.toThrow(
+        `exec.sandbox.allow.write: "${grant}" resolves through a symlink to ${path.join(inner, 'build', grant === 'dist/' ? '' : 'f.txt')}, behind a wall`,
+      )
+    }
+    expect(await lexists(path.join(inner, 'build', 'f.txt'))).toBe(false)
+    const r = await req(['inner/build/'])
+    expect(r.sandbox.config.allowWrite).toEqual([path.join(inner, 'build')])
+  })
+
   it('CONTROL: a link that stays inside the project is granted', async () => {
     await mkdir(path.join(dir, 'real'))
     await symlink('real', path.join(dir, 'alias'))

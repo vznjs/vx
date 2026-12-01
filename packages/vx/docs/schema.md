@@ -2324,7 +2324,9 @@ export default defineProject({
   newline) is refused at load. A reported write spells a tab as a space,
   so it could not be told apart.
 - `write: ['../outside/']` through a symlink that leaves the project is
-  refused: vx follows no link out of the project.
+  refused: vx follows no link out of the project. So is one into a
+  nested project (`dist -> inner/build`); `write: ['inner/build/']`,
+  spelled there, is the user's own.
 - `write: ['gen/']` over `gen -> real`: a link that stays inside binds at
   both spellings, so a write through `gen` lands in `real`.
 - `read: ['src/']` over `src -> lib`: on Linux each link is laid as it
