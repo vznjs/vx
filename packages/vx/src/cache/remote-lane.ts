@@ -96,9 +96,11 @@ function printableEndpoint(endpoint: unknown): string | undefined {
   // userinfo ends at the last `@`, and was printed whole.
   if (!URL.canParse(endpoint)) return endpoint.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/is, '$1***@')
   const u = new URL(endpoint)
-  // `u:123/ss@host` parses, its password read as a port and a path.
-  if (u.username === '' && u.password === '' && u.pathname.includes('@')) {
-    return endpoint.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^?#]*@/i, '$1***@').replace(/[?#].*$/s, '')
+  // `u:123/ss@host` parses, its password read as a port and a path; an
+  // `@` deeper in a real path is left alone.
+  const portShaped = /^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*:\d+\/[^/?#]*@/i
+  if (u.username === '' && u.password === '' && portShaped.test(endpoint)) {
+    return endpoint.replace(portShaped, '$1***@').replace(/[?#].*$/s, '')
   }
   if (u.username === '' && u.password === '' && u.search === '' && u.hash === '') return endpoint
   u.username = ''
