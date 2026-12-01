@@ -279,8 +279,10 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
         'vx watch',
         `cycle failed: ${err instanceof Error ? err.message : String(err)}`,
       )
-      // No workspace edit installs git: watching on idled forever.
-      if (err instanceof UserError && err.code === 'VX_E_NO_GIT') refusedToStart = true
+      // No workspace edit installs git, and none changes the args it was
+      // started with: watching on idled, or refused every cycle, forever.
+      if (err instanceof UserError && (err.code === 'VX_E_NO_GIT' || err.code === 'VX_E_USAGE'))
+        refusedToStart = true
       return undefined
     },
   )

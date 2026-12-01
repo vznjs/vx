@@ -185,7 +185,7 @@ Rules:
 - Nor are hooks joined where the package's manager runs none. That is Yarn 2+, npm under `ignore-scripts=true`, and pnpm under `enable-pre-post-scripts=false` or `enablePrePostScripts: false`.
 - Turbo and Nx run `<pm> run <name>` there, so the hook never ran. The scripts mapper of `bunx @vzn/vx-migrate` follows the same rule.
 - An `.npmrc` or `pnpm-workspace.yaml` change maps afresh.
-- A Yarn Plug'n'Play workspace (`.yarnrc.yml` with no `nodeLinker`, or `pnp`) has no `node_modules`.
+- A Yarn Plug'n'Play workspace (`.yarnrc.yml` with no `nodeLinker`, or `pnp`; or none, under `packageManager: yarn@4`) has no `node_modules`.
 - There a dependency resolves only through `.pnp.cjs`, and a bin only through yarn's shims.
 - So there every script runs as `yarn run <name>`, and a `nodeLinker` change maps afresh.
 - The same rules apply to `nx:run-script` below.
@@ -1359,10 +1359,11 @@ There is no live plugin, so `--keep` is refused.
 - When one of those packages depends on another, `-r` or `-F` stays in the command with a TODO: Vite Task runs them dependencies first, and edges hold no order between them.
 - The task runs nothing when nothing follows them: a no-op task of its `cache.input`, or a group with none. Its `cache` and outputs are dropped.
 - The edges run in parallel where Vite Task ran a chain in order.
-- Any other form stays in the command with a TODO: `--parallel`, `-t`, forwarded arguments, or a `vp run` after another command.
+- Any other form stays in the command with a TODO: `--parallel`, `-t`, forwarded arguments (anything after the task name, a flag too), or a `vp run` after another command.
 - So does a command with `||`, `;`, `&`, a subshell or a backtick outside quotes: Vite Task runs it whole in a shell, so what runs after a failure differs.
 - A quoted `&&` (`echo "a&&b"`) is never a cut.
 - A `vp run` behind an env prefix (`MODE=ci vp run x`) stays in the command with a TODO.
+- Vite Task passes its default untracked env (`CI`, `GITHUB_*`, `VERCEL_*`, `*_TOKEN` and the rest) to every task; vx passes only the names a task lists, so the report notes it.
 
 | Vite Task                                                  | vx                                                                                                                                                                                                                                                                                                          |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

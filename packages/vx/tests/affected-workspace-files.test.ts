@@ -19,6 +19,7 @@ import { mkdtemp, rm, symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { git, gitInit } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
@@ -60,6 +61,7 @@ beforeEach(async () => {
     ].join('\n'),
   )
   gitInit(root)
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', 'initial')
 })
@@ -79,6 +81,7 @@ describe('--affected sees a workspaceFiles change', () => {
       // Change the SHARED file — inside no project, but folded into app#build's
       // key by its `workspaceFiles` glob.
       await Bun.write(path.join(root, 'shared/schema.txt'), 'v2')
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'bump shared schema')
 
@@ -92,6 +95,7 @@ describe('--affected sees a workspaceFiles change', () => {
       // only come from selection, not from the key still being cold.
       expect(vx(root, 'run', 'build', '--all').text).toMatch(/ \d+✓/)
       await Bun.write(path.join(root, 'shared/schema.txt'), 'v3')
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'bump again')
 
@@ -123,9 +127,11 @@ describe('--affected sees a workspaceFiles change', () => {
           '',
         ].join('\n'),
       )
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'tool reads app data')
       await Bun.write(path.join(root, 'pkgs/app/data.json'), '{"v":2}')
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'bump data')
 
@@ -144,6 +150,7 @@ describe('--affected sees a workspaceFiles change', () => {
       // not by "the path belongs to no project" — otherwise every README edit
       // rebuilds the workspace.
       await Bun.write(path.join(root, 'docs/notes.md'), 'hello')
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'add unrelated doc')
 
@@ -160,6 +167,7 @@ describe('--affected sees a workspaceFiles change', () => {
       // The other control: the common path must be untouched by whatever
       // machinery the widening needs.
       await Bun.write(path.join(root, 'pkgs/app/src/index.ts'), 'export const x = 2')
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'edit app source')
 
@@ -175,6 +183,7 @@ describe('--affected sees a workspaceFiles change', () => {
     async () => {
       // As a real repo has it: an untracked output is a change --affected counts.
       await Bun.write(path.join(root, '.gitignore'), 'dist/\n')
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'ignore dist')
       expect(vx(root, 'run', 'build', '--all').code).toBe(0)
@@ -182,6 +191,7 @@ describe('--affected sees a workspaceFiles change', () => {
         path.join(root, 'package.json'),
         JSON.stringify({ name: 'r', workspaces: ['pkgs/*'], description: 'x' }, null, 2),
       )
+      await lock(root)
       git(root, 'commit', '-qam', 'root manifest')
       const plan = (...args: string[]) => {
         const r = vx(root, 'run', 'build', ...args, '--dry', '--format', 'json')
@@ -219,6 +229,7 @@ describe('--affected sees a workspaceFiles change', () => {
           '',
         ].join('\n'),
       )
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'app lints')
       const planned = (): string[] | string => {
@@ -228,12 +239,14 @@ describe('--affected sees a workspaceFiles change', () => {
       }
 
       await Bun.write(path.join(root, 'shared/schema.txt'), 'v2')
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'bump shared schema')
       expect(planned()).toEqual(['app#build'])
 
       // CONTROL: a change inside the project still seeds the uncached task.
       await Bun.write(path.join(root, 'pkgs/app/src/index.ts'), 'export const x = 2')
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'edit app source')
       expect(planned()).toEqual(['app#build', 'app#lint'])
@@ -267,6 +280,7 @@ describe('--affected sees a workspaceFiles change', () => {
           '',
         ].join('\n'),
       )
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'two root configs')
       const planned = (): string[] | string => {
@@ -275,13 +289,16 @@ describe('--affected sees a workspaceFiles change', () => {
         return (JSON.parse(r.out) as { tasks: { id: string }[] }).tasks.map((t) => t.id).sort()
       }
       await Bun.write(path.join(root, 'test-config.txt'), 't2')
+      await lock(root)
       git(root, 'commit', '-qam', 'test config')
       expect(planned()).toEqual(['app#test'])
       await Bun.write(path.join(root, 'other.txt'), 'o2')
+      await lock(root)
       git(root, 'commit', '-qam', 'other')
       expect(planned()).toEqual([])
       // CONTROL: the other config selects the other task.
       await Bun.write(path.join(root, 'build-config.txt'), 'b2')
+      await lock(root)
       git(root, 'commit', '-qam', 'build config')
       expect(planned()).toEqual(['app#build'])
     },
@@ -312,6 +329,7 @@ describe('--affected sees a workspaceFiles change', () => {
         )
       }
       // `git add` of an embedded repository records a gitlink, as a submodule's.
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'readers of vendor')
       const planned = (): string[] | string => {
@@ -349,9 +367,11 @@ describe('--affected and a directory link below a glob', () => {
   const keyed = (files: string, ws = '[]') =>
     `{ exec: { command: "true" }, inputs: { files: ${files}, workspaceFiles: ${ws} }, outputs: { files: [] }, cache: true }`
   const editBehindLink = async (): Promise<void> => {
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-qm', 'link')
     await Bun.write(path.join(root, 'linked/b.txt'), '2')
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-qm', 'edit behind the link')
   }

@@ -153,7 +153,7 @@ describe('a refusal under --format json', () => {
         "p#p and p#q both write dist/**\n  vx clears a task's outputs before it runs, so one deletes the other's\n\n  fix  give each task its own output path",
       ),
       inputIsOutput: refused(
-        'p#s: every file "src/**" in inputs.files selects is also its own output — vx removes a task\'s outputs before it runs, so the task would delete its own sources\n  A task that rewrites files in place (a formatter) declares no outputs',
+        "packages/p/vx.config.mjs:2:49\n  tasks.s.inputs.files: every file \"src/**\" in inputs.files selects is also its own output — vx removes a task's outputs before it runs, so the task would delete its own sources. A task that rewrites files in place (a formatter) declares no outputs.\n\n    1 | export default { tasks: {\n  > 2 |       s: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: ['src/**'] }, cache: true },\n      |                                                 ^",
       ),
       // The text is config-error-audit.test.ts's to pin.
       config: [

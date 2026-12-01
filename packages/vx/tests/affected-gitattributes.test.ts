@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { git, gitInit } from './helpers/workspace.js'
 
@@ -61,6 +62,7 @@ beforeEach(async () => {
   }
   await Bun.write(path.join(root, 'tools/.keep'), '')
   gitInit(root)
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', 'initial')
 })
@@ -71,6 +73,7 @@ afterEach(async () => {
 
 async function commitRule(at: string): Promise<void> {
   await Bun.write(path.join(root, at, '.gitattributes'), '*.txt text eol=crlf\n')
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', `eol rule in ${at}`)
 }
@@ -129,6 +132,7 @@ it(
 
 async function commitAttributes(text: string, message: string): Promise<void> {
   await Bun.write(path.join(root, '.gitattributes'), text)
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', message)
 }
@@ -166,6 +170,7 @@ it(
   'a view-only rule above projects selects nothing under it',
   async () => {
     await Bun.write(path.join(root, 'pkgs/.gitattributes'), '*.txt linguist-vendored\n')
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-qm', 'nested view-only')
     const out = affected(root)

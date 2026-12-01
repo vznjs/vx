@@ -1,6 +1,7 @@
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { lock } from './helpers/orchestrator.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { edgesSource, pluginSource } from './helpers/plugin.js'
 import { addProject, gitIn, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
@@ -44,6 +45,7 @@ beforeAll(async () => {
 `,
     files: { 'src/a.js': 'export {}\n', 'dist/committed.js': 'export {}\n' },
   })
+  await lock(root)
   gitInitCommit(root)
   await writeFile(path.join(root, 'packages/lib/src/a.js'), 'export const a = 1\n')
 })
@@ -203,6 +205,7 @@ describe('vx run --affected --dry says why each requested task was kept', () => 
       await Bun.write(path.join(ws, '.vx/workspace.mjs'), source('a'))
       await addProject(ws, 'a', { config: cached(), files: { 'src/a.js': 'export {}\n' } })
       await addProject(ws, 'b', { config: cached(), files: { 'src/a.js': 'export {}\n' } })
+      await lock(ws)
       gitInitCommit(ws)
       await Bun.write(path.join(ws, '.vx/workspace.mjs'), source('b'))
       const p = Bun.spawnSync({
@@ -239,6 +242,7 @@ describe('vx run --affected --dry says why each requested task was kept', () => 
       await addProject(ws, 'a', { config: cached(), files: { 'src/a.js': 'export {}\n' } })
       await addProject(ws, 'b', { config: cached(), files: { 'src/a.js': 'export {}\n' } })
       await writeFile(path.join(ws, 'pnpm-lock.yaml'), 'v1\n')
+      await lock(ws)
       gitInitCommit(ws)
       await writeFile(path.join(ws, 'pnpm-lock.yaml'), 'v2\n')
       const p = Bun.spawnSync({
@@ -281,6 +285,7 @@ describe("vx run --affected: a path under a task's own outputs, by its workspace
     })
     await Bun.write(path.join(ws, 'shared/a.txt'), 'a\n')
     await Bun.write(path.join(ws, 'shared/gen/committed.txt'), 'c\n')
+    await lock(ws)
     gitInitCommit(ws)
   })
   afterAll(() => rm(ws, { recursive: true, force: true }))

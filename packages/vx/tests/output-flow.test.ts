@@ -1451,6 +1451,24 @@ describe('persistent post-ready output', () => {
     }
   })
 
+  // A server healthy at the summary that dies after it: errors-only reset
+  // its tail at runEnd, so what it wrote between ready and the summary (a
+  // crash message right after ready) never printed.
+  it('errors-only keeps what a healthy server wrote before the summary', () => {
+    const out = sink()
+    const log = defaultLogger(NO_COLORS, { mode: 'errors-only' }, out)
+    const n = mkPersistent('app#server')
+    const outcome = mkOutcome(n, 'success', { durationMs: 7 })
+    log.taskComplete(n, outcome)
+    log.taskStderr(n, 'EADDRINUSE\n')
+    log.runEnd?.()
+    expect(out.text()).not.toContain('EADDRINUSE')
+    outcome.status = 'failed'
+    outcome.exitCode = 3
+    log.status('vx: app#server exited with code 3')
+    expect(out.text()).toContain('EADDRINUSE')
+  })
+
   it('the tail is bounded and says how much of the head it dropped', () => {
     const out = sink()
     const log = defaultLogger(NO_COLORS, { mode: 'full' }, out)

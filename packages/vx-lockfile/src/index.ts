@@ -594,6 +594,14 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
       dirs.catch(() => {})
       const read = await readImporters(ctx, manifest)
       if (read === undefined) {
+        // pnpm under `gitBranchLockfile` writes pnpm-lock.<branch>.yaml: the
+        // install the warning asked for wrote none of the files read here.
+        if (manager.name === 'pnpm' && pnpmSettings().gitBranchLockfile(ctx.workspaceRoot)) {
+          ctx.warn(
+            `[vx] pnpm(): gitBranchLockfile is set, so pnpm writes pnpm-lock.<branch>.yaml, which pnpm() does not read — remove the setting and run \`pnpm install\`; until then it orders and keys no package's dependencies`,
+          )
+          return []
+        }
         // Core's word for the edges this leaves out names the plugin, not the file.
         ctx.warn(
           `[vx] ${manager.name}(): no ${manager.files.join(' or ')} in ${ctx.workspaceRoot} — run \`${manager.name} install\`; until then it orders and keys no package's dependencies`,

@@ -40,7 +40,9 @@ describe('vx watch: the workspace file removed', () => {
     // A checkout or stash that restores `.vx/` made a new folder the old arm
     // never heard: the edit the gap refused stayed unbuilt until the next save.
     // Put back by a rename, one event for `.vx` alone, as a macOS clone is.
-    f.watch = startWatch(f.root, ['--all'])
+    // The cache outside `.vx`: the initial run's late cache writes made
+    // `.vx/cache` again in the gap, and the folder could not be put back (CI).
+    f.watch = startWatch(f.root, ['--all'], { VX_CACHE_DIR: `${f.log}.cache` })
     const w = f.watch
     await until(() => w.out().includes('watching '), 'the watching marker')
     await initialOnly(w, f.log)

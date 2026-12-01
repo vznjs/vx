@@ -305,6 +305,39 @@ const npmTree = (v: string): string => {
 }
 
 describe('npm(): node_modules/.package-lock.json', () => {
+  // npm 12 records the linked tree itself: each package once under
+  // node_modules/.store, each dependant's path a link to it, none of them a
+  // lockfile path. Every run after a good install refused.
+  it('reads an npm 12 install-strategy=linked record by name and version', async () => {
+    const store = (v: string): string => `node_modules/.store/is-number@${v}-9C8BjRcRzDOrS4TE11sgJQ`
+    const record = (v: string): string =>
+      JSON.stringify({
+        name: 'root',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          'packages/a': { version: '1.0.0', dependencies: { 'is-number': v } },
+          'packages/a/node_modules/is-number': {
+            resolved: `${store(v)}/node_modules/is-number`,
+            link: true,
+          },
+          [store(v)]: {},
+          [`${store(v)}/node_modules/is-number`]: { version: v },
+        },
+      })
+    const installed = (v: string): Record<string, string> => ({
+      'node_modules/.package-lock.json': record(v),
+      [`${store(v)}/node_modules/is-number/package.json`]: pkg(v),
+    })
+    await write({ ...MANIFESTS, 'package-lock.json': npmLock('7.0.0'), ...installed('7.0.0') })
+    expect(await run(npm())).toBe('ok')
+    // A `git pull` that bumps the lockfile, with no install.
+    await write({ 'package-lock.json': npmLock('7.0.1') })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different package-lock.json (is-number@7.0.0 is installed, and the lockfile does not list it) — run `npm install`',
+    )
+  })
+
   it('refuses a package installed at another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,
@@ -529,6 +562,35 @@ describe('a root dependency is named the root’s', () => {
 })
 
 describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
+  // pnpm 12 under `lockfile.format: v13` writes its record in the v9
+  // shape with `lockfileVersion: '13.0'`. Read as v13, it had no importers,
+  // and a node_modules older than the lockfile passed.
+  it('reads a v9-shaped record that says lockfileVersion 13.0', async () => {
+    const v13 = (v: string): string => `{
+	"lockfileVersion": "13.0",
+	"projects": {
+		".": {},
+		"packages/a": {"dependencies": {"is-number": "${v}"}},
+	},
+	"packages": {
+		"is-number@${v}": {"integrity": "sha512-${v}"},
+	},
+}
+`
+    const record = (v: string): string => pnpmLock(v).replace("'9.0'", "'13.0'")
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': v13('5.0.0'),
+      'node_modules/.pnpm/lock.yaml': record('7.0.0'),
+    })
+    expect(await run(pnpm())).toBe(
+      "node_modules was installed from a different pnpm-lock.yaml (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `pnpm install`",
+    )
+    await write({ 'node_modules/.pnpm/lock.yaml': record('5.0.0') })
+    expect(await run(pnpm())).toBe('ok')
+  })
+
   it('refuses an importer linking another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,
@@ -797,6 +859,42 @@ kleur@4.1.5:
     )
     await write({ 'yarn.lock': yarnBerry('7.0.0') })
     expect(await run(yarn())).toBe('ok')
+  })
+
+  // Plug'n'Play writes no node_modules: its record is `.pnp.cjs`, the map
+  // as a JSON string literal, escaped as Yarn 4.19 escapes it. After a pull
+  // that bumped a version, `yarn run` ran the old one.
+  it('refuses a package Yarn 2+ maps in .pnp.cjs that the lockfile does not resolve to', async () => {
+    const state = (v: string): string =>
+      JSON.stringify(
+        {
+          ignorePatternData: '(^(?:\\.yarn\\/sdks)$)',
+          packageRegistryData: [
+            [null, [[null, { packageLocation: './' }]]],
+            ['a', [['workspace:packages/a', { packageDependencies: [['is-number', `npm:${v}`]] }]]],
+            ['is-number', [[`npm:${v}`, { packageLocation: "../it's/is-number/" }]]],
+            ['a', [['virtual:0123#workspace:packages/a', {}]]],
+            ['root', [['workspace:.', {}]]],
+          ],
+        },
+        null,
+        2,
+      )
+    const pnp = (v: string): string =>
+      `#!/usr/bin/env node\n"use strict";\n\nconst RAW_RUNTIME_STATE =\n'${state(v)
+        .replaceAll('\\', '\\\\')
+        .replaceAll("'", "\\'")
+        .replaceAll('\n', '\\\n')}';\n\nfunction $$SETUP_STATE() {}\n`
+    await write({ ...MANIFESTS, 'yarn.lock': yarnBerry('5.0.0'), '.pnp.cjs': pnp('7.0.0') })
+    expect(await run(yarn())).toBe(
+      "The Plug'n'Play map was installed from a different yarn.lock (is-number@npm:7.0.0 is installed, and the lockfile does not list it) — run `yarn install`",
+    )
+    await write({ 'yarn.lock': yarnBerry('7.0.0') })
+    expect(await run(yarn())).toBe('ok')
+    // `pnpEnableInlining: false` keeps the map in .pnp.data.json.
+    await rm(path.join(root, '.pnp.cjs'))
+    await write({ '.pnp.data.json': state('5.0.0') })
+    expect(await run(yarn())).toContain('(is-number@npm:5.0.0 is installed')
   })
 })
 

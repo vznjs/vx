@@ -553,14 +553,19 @@ export function failServer(
   // Its outcome was timed to ready: a server up 1.5 s read 17ms in the
   // footer and `vx last`. It ran until it died.
   const lived = child === undefined ? undefined : liveTimes.get(child)
-  if (lived !== undefined) o.durationMs = lived()
+  if (lived !== undefined) o.durationMs = lived.liveMs()
+  // What it wrote, as a failed one-shot task keeps it for `vx last --log`.
+  if (lived !== undefined) o.failedOutput ??= lived.output()
 }
 
-const liveTimes = new WeakMap<Child, () => number>()
+const liveTimes = new WeakMap<Child, { liveMs: () => number; output: () => string }>()
 
-/** How to time `child` if it dies on its own: from its spawn to its exit (`PersistentSpawn.liveMs`). */
-export function timeServer(child: Child, liveMs: () => number): void {
-  liveTimes.set(child, liveMs)
+/**
+ * How to time `child` if it dies on its own: from its spawn to its exit
+ * (`PersistentSpawn.liveMs`), and what it wrote by then (`failedOutput`).
+ */
+export function timeServer(child: Child, liveMs: () => number, output: () => string): void {
+  liveTimes.set(child, { liveMs, output })
 }
 
 function holdAll(

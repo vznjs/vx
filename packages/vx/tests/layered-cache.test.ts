@@ -1874,6 +1874,13 @@ describe('LayeredCache', () => {
       expect(await said('https://user:123/ss@cache.example.com/v8/artifacts?t=1')).toEqual([
         'probe h1 at https://***@cache.example.com/v8/artifacts failed: down',
       ])
+      expect(await said('https://user:123/a/b@cache.example.com/v8')).toEqual([
+        'probe h1 at https://***@cache.example.com/v8 failed: down',
+      ])
+      // An `@` in a real path is no password: the host is kept.
+      expect(await said('https://cache.example.com/npm/@scope/v8')).toEqual([
+        'probe h1 at https://cache.example.com/npm/@scope/v8 failed: down',
+      ])
       // Controls: a clean URL and a gRPC `host:port` print as given, and a
       // name no URL parser reads prints as given, never throws.
       expect(await said('cache.internal')).toEqual(['probe h1 at cache.internal failed: down'])

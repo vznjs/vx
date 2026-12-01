@@ -859,6 +859,8 @@ agent: {
   `--dry --format json`), not `would exec`.
 - Exit 0 before `readyWhen` matches: the task is ready. A setup step
   (migrate, seed) did its work, and its dependants run.
+- A persistent task declares no `outputs`: vx never cleans, checks or
+  saves them, so a setup step's files are a one-shot task's to write.
 - A crash or non-zero exit before ready is `failed`, even when a process
   it left running prints the marker after the exit.
 - Crash after ready fails the run: a persistent task that exits non-zero,
@@ -2326,6 +2328,8 @@ export default defineProject({
   so it could not be told apart.
 - `write: ['../outside/']` through a symlink that leaves the project is
   refused: vx follows no link out of the project.
+- `write: ['dist/']` over `dist -> inner/build`, inner a nested project,
+  is refused too. `write: ['inner/build/']`, spelled there, is allowed.
 - `write: ['gen/']` over `gen -> real`: a link that stays inside binds at
   both spellings, so a write through `gen` lands in `real`.
 - `read: ['src/']` over `src -> lib`: on Linux each link is laid as it
@@ -3135,6 +3139,7 @@ interface CacheSettings {
 <div class="vx-deeper-body">
 
 - `baseBranch: 'develop'`: the repository's default branch, by name. `VX_BASE_BRANCH` beats it.
+- A name git takes as no branch (`@{u}`, `main.lock`, `a/.b`, `HEAD`) is refused when the file loads, as is `origin/main`.
 - `baseBranch` unset: `origin/HEAD`'s branch, then `main`, then `master`.
 - On `baseBranch`, a run has no cache scope and a bare `--affected` has no default: run `--all`, or pass the last good commit, `--affected=<sha>`.
 - Off it, a bare `--affected` compares with the merge base of HEAD and `origin/<baseBranch>`, or that branch's tip when they share no history.
@@ -3438,6 +3443,7 @@ workspace's own setting (or vx's default) applies.
 - `env` is saved as the keys are: its `VX_CACHE_POLICY` drops no saved `noCache`.
 - `env: { VX_RUN_RETRIES: '2' }` beside `retries` is refused: an entry for a key's own setting; drop one.
 - `tasks: ['build', 'web#e2e']` takes names as `vx run` does. `'--force'` or `'^build'` is refused when the file loads.
+- `filter` is parsed as `--filter` is: `'...'` or `'tag:'` is refused when the file loads.
 - A refusal names the key. One that names a flag the pipeline saved says which key holds it (`--affected is \`pipelines.pr.affected\``).
 - `vx pipeline pr -- --watch` is refused: forwarded args reach one task in one project, and a pipeline is never one.
 
@@ -3782,6 +3788,7 @@ The messages you meet most:
 | `exec.persistent.readyWhen must be a string regex`                                                                                    | `readyWhen` is not a string.                                                                                                                                                                                                                                                   |
 | `exec.persistent.readyWhen is blank, which matches any line: omit it to be ready on spawn`                                            | An empty or whitespace `readyWhen`.                                                                                                                                                                                                                                            |
 | `exec.persistent.readyWhen is not a valid regex (<error>)`                                                                            | A `readyWhen` that does not compile, such as `(`.                                                                                                                                                                                                                              |
+| `outputs is not allowed on a persistent task`                                                                                         | `persistent` and `outputs` with entries: vx never cleans, checks or saves a persistent task's outputs.                                                                                                                                                                         |
 | `cache is not allowed on a persistent task`                                                                                           | `persistent` and `cache` together.                                                                                                                                                                                                                                             |
 | `exec.interactive must be a boolean (or omitted)`                                                                                     | Wrong shape: write `interactive: true`.                                                                                                                                                                                                                                        |
 | `cache is not allowed on an interactive task`                                                                                         | `interactive` and `cache` together: what it does depends on what is typed.                                                                                                                                                                                                     |
@@ -3853,6 +3860,10 @@ Project-discovery errors:
 | Symptom                                                                                                                              | Cause                                                                                                                                   |
 | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `two projects are named "<name>": <dir> and <dir> — give one another \`name\` in its vx.config`                                      | Two directories got one name: a config's `name`, a plugin's, or the path.                                                               |
+| `projects "<name>" (<dir>) and "<name>" (<dir>) are one name written in two Unicode forms`                                           | One name composed and decomposed (`café`): `--filter` and `dependsOn` reach only the one typed the same way.                            |
+| `task name "<name>" is "<name>" written in another Unicode form`                                                                     | Two tasks of one project, one name composed and decomposed.                                                                             |
+| `tag "<tag>" is "<tag>" written in another Unicode form`                                                                             | Two tags of one project, one name composed and decomposed: `--filter tag:` reaches only one.                                            |
+| `pipeline name "<name>" is "<name>" written in another Unicode form`                                                                 | Two pipelines, one name composed and decomposed: `vx pipeline` reaches only one.                                                        |
 | `<dir>: a project is named by its path unless named, and this one holds "#" …`                                                       | A path no task name can address: set `name` in its config. `vx lock` names every such project, and every clash, at once.                |
 | `<dir>: the directory's name is not valid UTF-8, which no project path may hold — rename it`                                         | A project directory's name has bytes UTF-8 cannot read, shown as `\xNN`.                                                                |
 | `<dir>: "//" names the workspace root — set another \`name\``                                                                        | A config away from the root says `name: '//'`.                                                                                          |

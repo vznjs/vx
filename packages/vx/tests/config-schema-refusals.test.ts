@@ -132,6 +132,29 @@ describe('a baseBranch spelled as a ref', () => {
   })
 })
 
+// A name `git check-ref-format --branch` refuses loaded, and every
+// `--affected` run then refused with "no base here: set baseBranch".
+it('a baseBranch git takes as no branch is refused', () => {
+  for (const bad of [
+    '@{u}',
+    'main.lock',
+    'a/.b',
+    '.main',
+    'main/',
+    'a//b',
+    'main.',
+    '@',
+    'HEAD',
+    'a\u0001b',
+    'a\u007fb',
+  ])
+    expect(refusal({ baseBranch: bad })).toBe(
+      `${WS}: \`baseBranch\` must be a branch name like 'main'`,
+    )
+  for (const good of ['main', 'release/2.x', 'v1.0', 'feat@x', 'a.lock.b', 'heads'])
+    expect(refusal({ baseBranch: good })).toBeNull()
+})
+
 describe('workspace refusals the sweep found unheld (item 653)', () => {
   it('a fractional concurrency is refused — the integer arm, past the positivity one', () => {
     expect(refusal({ run: { concurrency: 1.5 } })).toBe(
@@ -288,6 +311,18 @@ describe('task refusals the sweep found unheld (item 653)', () => {
     ).toBe(
       `${CFG}: tasks.t: \`cache\` is not allowed on a persistent task — persistent tasks don't terminate, so there's no exit to cache`,
     )
+  })
+
+  // Its outputs were never cleaned or checked: a setup step that exited 0
+  // without its literal output passed green, where a one-shot task fails.
+  it('a persistent task with outputs is refused', () => {
+    const t = (outputs: object) =>
+      taskRefusal({ exec: { command: 'x', persistent: { readyWhen: 'up' } }, outputs })
+    expect(t({ files: ['o.txt'] })).toBe(
+      `${CFG}: tasks.t: \`outputs\` is not allowed on a persistent task — vx never cleans, checks or saves what a persistent task writes; let a one-shot task it depends on write them`,
+    )
+    expect(t({ files: [], workspaceFiles: ['o.txt'] })).toContain('`outputs` is not allowed')
+    expect(t({ files: [] })).toBeNull()
   })
 
   it('a remote that is neither a boolean nor "only" is refused', () => {
@@ -889,6 +924,21 @@ describe('glob and filter refusals the sweep found unheld (item 653)', () => {
     expect(cacheRefusal({ files: ['src/**'], workspaceFiles: ['tsconfig.json'] })).toBeNull()
   })
 
+  // Two tags, or two pipelines, that are one name in two Unicode forms:
+  // `--filter tag:café` or `vx pipeline café` reached only one of them.
+  it('refuses a tag or pipeline name in two Unicode forms', () => {
+    const [nfc, nfd] = ['caf\u00e9', 'cafe\u0301']
+    expect(() => validateProjectConfig({ tags: [nfc, nfd], tasks: {} } as never, CFG)).toThrow(
+      `${CFG}: tag "${nfd}" is "${nfc}" written in another Unicode form`,
+    )
+    expect(() =>
+      validateWorkspace(
+        { pipelines: { [nfc]: { tasks: ['a'] }, [nfd]: { tasks: ['a'] } } } as never,
+        WS,
+      ),
+    ).toThrow(`${WS}: pipeline name "${nfd}" is "${nfc}" written in another Unicode form`)
+  })
+
   // A malformed entry passed `vx lock`, and the run failed the task late,
   // after its upstream ran, naming `dependsOn`. The parser's reason, not
   // "names no task in dependsOn", which sends the author after a typo.
@@ -1337,6 +1387,8 @@ describe('project tags', () => {
     ['...', "ends in '...', which a filter reads as a dependency walk"],
     ['^...', "ends in '...', which a filter reads as a dependency walk"],
     ['v[2]', 'ends in "[2]", which a filter reads as a git range'],
+    // All range: refused as a walk once.
+    ['[main]', 'is a git range to a filter, with no name before it'],
   ])('refuses %j, which a tag filter cannot name', (tag, why) => {
     expect(refusal(['ok', tag])).toBe(
       `${CFG}: tag ${JSON.stringify(tag)} ${why} — \`--filter tag:<name>\` could not name it. Rename the tag.`,
@@ -1345,6 +1397,24 @@ describe('project tags', () => {
   it('keeps the characters a tag filter reads literally', () => {
     expect(refusal(['scope:web', 'a.b', 'v1..', '[x', 'x]', 'a b', 'a#b', '^x', '!x'])).toBeNull()
   })
+})
+
+// Both loaded and printed alike; `vx run é` reached only the one typed the same way.
+it('refuses two task names that are one name in two Unicode forms', () => {
+  expect(() =>
+    validateProjectConfig(
+      {
+        tasks: {
+          '\u00e9': { exec: { command: 'x' } },
+          'e\u0301': { exec: { command: 'y' } },
+        },
+      } as never,
+      CFG,
+    ),
+  ).toThrow(
+    `${CFG}: task name "e\u0301" is "\u00e9" written in another Unicode form — dependsOn, ` +
+      'inputs.tasks and the CLI reach only the one typed the same way. Rename one.',
+  )
 })
 
 describe('project name', () => {

@@ -175,6 +175,13 @@ const CASES: Array<[string, () => string | null | Promise<string | null>]> = [
     () => validated({ tasks: { b: { exec: { command: 'x', persistent: { readyWhen: '(' } } } } }),
   ],
   [
+    'outputs is not allowed on a persistent task',
+    () =>
+      validated({
+        tasks: { b: { exec: { command: 'x', persistent: {} }, outputs: { files: ['o'] } } },
+      }),
+  ],
+  [
     'cache is not allowed on a persistent task',
     () =>
       validated({

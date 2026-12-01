@@ -148,3 +148,25 @@ export function hoistedLinker(
   }
   return npmrc !== undefined && /^[ \t]*node-linker[ \t]*=[ \t]*["']?hoisted\b/m.test(npmrc)
 }
+
+/**
+ * pnpm's `git-branch-lockfile`: pnpm-workspace.yaml's `gitBranchLockfile`,
+ * else `.npmrc`'s. pnpm then writes `pnpm-lock.<branch>.yaml`.
+ */
+export function gitBranchLockfile(root: string): boolean {
+  const read = (f: string): string | undefined => {
+    try {
+      return readUtf8(path.join(root, f))
+    } catch {
+      return undefined
+    }
+  }
+  const yaml = read('pnpm-workspace.yaml')
+  if (yaml !== undefined) {
+    try {
+      const set = record(Bun.YAML.parse(yaml))?.['gitBranchLockfile']
+      if (typeof set === 'boolean') return set
+    } catch {}
+  }
+  return /^[ \t]*git-branch-lockfile[ \t]*=[ \t]*true\b/m.test(read('.npmrc') ?? '')
+}

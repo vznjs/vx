@@ -1114,9 +1114,11 @@ function shown(url: string): string {
   // A url no parser reads (a password with `/`, `?` or `#` unescaped) ends
   // its userinfo at the last `@`: cut at the first, the rest was printed.
   if (URL.parse(url) === null) return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/is, '$1***@')
-  // Up to the last `@` before the query: `u:123/ss@host` parses, its
-  // password read as a port and a path, and was printed whole.
-  return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^?#]*@/i, '$1***@')
+  // `u:123/ss@host` parses, its password read as a port and a path, and
+  // was printed whole; a path `@` with no port before it is kept.
+  return url
+    .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, '$1***@')
+    .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*:\d+\/[^?#]*@/i, '$1***@')
 }
 
 /**

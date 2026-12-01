@@ -1150,6 +1150,7 @@ describe('fingerprint claim — a plugin keys a lockfile per project', () => {
         })
         if (r.exitCode !== 0) throw new Error(new TextDecoder().decode(r.stderr))
       }
+      await lock(root)
       git('add', '.')
       git('commit', '-q', '-m', 'init')
       await writeFile(path.join(root, 'pnpm-lock.yaml'), 'v2\n')

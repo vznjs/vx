@@ -67,17 +67,25 @@ export function isCacheScope(v: unknown): v is string {
 const BASE_BRANCH_RULE = "must be a branch name like 'main'"
 
 /**
- * A branch name git takes after `origin/`: a leading '-' would reach git
- * as an option, and whitespace, `..`, `~^:?*[\\` are no ref's. A ref
- * spelling (`origin/main`, `refs/heads/main`) is no branch either: vx
- * looked for `origin/origin/main`, found no base, and a run on main took
- * a branch's cache scope.
+ * A branch name git takes after `origin/` (`git check-ref-format --branch`):
+ * a leading '-' would reach git as an option, and whitespace, `..`,
+ * `~^:?*[\\` are no ref's. A ref spelling (`origin/main`,
+ * `refs/heads/main`) is no branch either: vx looked for
+ * `origin/origin/main`, found no base, and a run on main took a branch's
+ * cache scope. `@{u}`, `main.lock`, `a/.b`, `main/` or `HEAD` loaded and
+ * every `--affected` run then refused with "no base here: set baseBranch".
  */
 function isBaseBranch(value: unknown): value is string {
   return (
     typeof value === 'string' &&
-    /^[^-\s\0~^:?*[\\][^\s\0~^:?*[\\]*$/.test(value) &&
+    /^[^-\s~^:?*[\\][^\s~^:?*[\\]*$/.test(value) &&
+    !hasControl(value) &&
     !value.includes('..') &&
+    !value.includes('@{') &&
+    value !== '@' &&
+    value !== 'HEAD' &&
+    !value.endsWith('.') &&
+    value.split('/').every((c) => c !== '' && !c.startsWith('.') && !c.endsWith('.lock')) &&
     !/^(?:origin|refs)\//.test(value)
   )
 }
@@ -255,7 +263,7 @@ function ruleSelectorProblem(s: string): string | null {
     f = parseFilter(s, '/')
   } catch {
     // `...` alone: the walk with no project between.
-    return walk
+    return wholeRange(glob) ?? walk
   }
   if (f.withDeps || f.withDependents || f.onlyDeps || f.onlyDependents) return walk
   if (f.gitSince !== undefined)
@@ -298,6 +306,12 @@ function validatePipelines(value: unknown, configPath: string): void {
     throw new UserError(
       `${configPath}: \`pipelines\` must be an object of named pipelines, like { pr: { tasks: ['lint', 'test'] } }`,
     )
+  assertOneForm(
+    Object.keys(value),
+    (name, other) =>
+      `${configPath}: pipeline name ${JSON.stringify(name)} is ${JSON.stringify(other)} written in ` +
+      `another Unicode form — vx pipeline reaches only the one typed the same way. Rename one.`,
+  )
   for (const [name, p] of Object.entries(value)) {
     const at = `${configPath}: \`pipelines.${name}\``
     if (name.trim() === '' || name.startsWith('-') || /\s/.test(name) || hasControl(name))
@@ -356,6 +370,14 @@ function validatePipelines(value: unknown, configPath: string): void {
           break
         case 'filter':
           if (!words(v)) throw bad("a non-empty array of filters, like ['@acme/*']")
+          // Parsed as the run parses it: `...` or `tag:` passed the lock and
+          // was refused only when the pipeline ran.
+          for (const f of v)
+            try {
+              parseFilter(f, '/')
+            } catch (err) {
+              throw new UserError(`${where}: ${(err as Error).message}`)
+            }
           break
         case 'affected':
           if (
@@ -696,6 +718,12 @@ export function validateProjectConfig(
     throw new UserError(`${configPath}: \`tags\` must be an array of non-empty strings`)
   }
   if (tags !== undefined) assertOnce(tags as string[], `${configPath}: \`tags\``)
+  assertOneForm(
+    (tags ?? []) as string[],
+    (name, other) =>
+      `${configPath}: tag ${JSON.stringify(name)} is ${JSON.stringify(other)} written in another ` +
+      `Unicode form — --filter tag: and run.rules reach only the one typed the same way. Drop one.`,
+  )
   for (const tag of (tags ?? []) as string[]) {
     const why = tagProblem(tag)
     if (why !== null) {
@@ -720,6 +748,12 @@ export function validateProjectConfig(
     throw new UserError(`${configPath}: \`tasks\` must be an object keyed by task name`)
   }
   for (const [name, task] of Object.entries(tasks)) validateTask(name, task, configPath, ownConfig)
+  assertOneForm(
+    Object.keys(tasks),
+    (name, other) =>
+      `${configPath}: task name ${JSON.stringify(name)} is ${JSON.stringify(other)} written in another ` +
+      `Unicode form — dependsOn, inputs.tasks and the CLI reach only the one typed the same way. Rename one.`,
+  )
 }
 
 /** One task's fields, in the order a config states them: the first problem is the one said. */
@@ -791,6 +825,19 @@ function validateTask(
     }
   }
   const outputs = (task as { outputs?: unknown }).outputs
+  // A persistent task's run never cleans, checks or saves its outputs: a
+  // setup step that exited 0 without its literal output passed green.
+  if (
+    plainObject(exec) &&
+    exec['persistent'] !== undefined &&
+    plainObject(outputs) &&
+    ['files', 'workspaceFiles'].some((f) => Array.isArray(outputs[f]) && outputs[f].length > 0)
+  ) {
+    throw new UserError(
+      `${where}: \`outputs\` is not allowed on a persistent task — vx never cleans, checks ` +
+        `or saves what a persistent task writes; let a one-shot task it depends on write them`,
+    )
+  }
   if (cache === true) {
     // The key is the task's inputs, and a group runs nothing to cache.
     if (exec === undefined) {
@@ -1731,6 +1778,22 @@ function assertNoBraceRange(glob: string, where: string): void {
 }
 
 /**
+ * Two names that are one name in two Unicode forms: both loaded, printed
+ * alike, and the CLI reached only the one typed the same way.
+ */
+function assertOneForm(
+  names: Iterable<string>,
+  said: (name: string, other: string) => string,
+): void {
+  const forms = new Map<string, string>()
+  for (const name of names) {
+    const other = forms.get(name.normalize('NFC'))
+    if (other !== undefined && other !== name) throw new UserError(said(name, other))
+    forms.set(name.normalize('NFC'), name)
+  }
+}
+
+/**
  * A list whose names each count once (a set): a repeat loaded clean and keyed
  * the task apart from the list without it.
  */
@@ -2117,6 +2180,11 @@ export function taskNameProblem(name: string): string | null {
                 : null
 }
 
+/** A filter's refusal of `[<ref>]` that leaves no name before it, said as the range it is. */
+function wholeRange(s: string): string | null {
+  return /^\[[^\]]*\]$/.test(s) ? 'is a git range to a filter, with no name before it' : null
+}
+
 /**
  * Why `--filter tag:<tag>` cannot name `tag`, or null. Asked of the filter
  * parser itself, so a suffix it learns to read is refused here too: `v1...`
@@ -2134,8 +2202,9 @@ function tagProblem(tag: string): string | null {
     f = parseFilter(`tag:${tag}`, '/')
   } catch {
     // `...` alone: the walk leaves the filter no tag, and its refusal
-    // named neither the config nor the tag.
-    return walk
+    // named neither the config nor the tag. `[main]` alone is all git
+    // range, and was refused as a walk.
+    return wholeRange(tag) ?? walk
   }
   if (f.gitSince !== undefined) {
     return `ends in "[${f.gitSince}]", which a filter reads as a git range`

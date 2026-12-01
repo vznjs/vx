@@ -12,6 +12,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { edgesSource, pluginSource } from './helpers/plugin.js'
+import { lock } from './helpers/orchestrator.js'
 import { git } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
 
@@ -56,9 +57,11 @@ beforeEach(async () => {
     await Bun.write(path.join(root, `pkgs/${p}/vx.config.mjs`), CONFIG)
   }
   git(root, 'init', '-q')
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', 'init')
   await Bun.write(path.join(root, 'pkgs/lib/src/index.ts'), 'export const x = 2')
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', 'edit lib')
 })
@@ -84,11 +87,34 @@ function appBuildHash(): string {
 
 async function commitEdit(rel: string, content: string): Promise<void> {
   await Bun.write(path.join(root, rel), content)
+  await lock(root)
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', `edit ${rel}`)
 }
 
 describe('--affected and the dependents of what changed', () => {
+  it(
+    'a base with no lock selects every task: the commit that adopts vx runs everything',
+    async () => {
+      // The base ran no task, so each one the lock names is new to it. It
+      // selected none: CI on the adopting PR skipped the whole workspace.
+      git(root, 'rm', '-q', '--cached', '.vx/projects.lock', '.vx/dependencies.lock')
+      git(root, 'commit', '-qm', 'no lock')
+      await lock(root)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-qm', 'adopt vx')
+      expect(planned(['build', 'lint'], '--affected=HEAD~1')).toEqual([
+        'app#build',
+        'app#lint',
+        'lib#build',
+        'lib#lint',
+        'tool#build',
+        'tool#lint',
+      ])
+    },
+    TIMEOUT,
+  )
+
   it(
     'an edit to lib selects lib AND app, never tool',
     () => {
@@ -240,6 +266,7 @@ describe('--affected follows task edges (2026-10-04)', () => {
         path.join(root, 'pkgs/tool/vx.config.mjs'),
         `export default { tasks: { toString: { exec: { command: 'true' }, inputs: { files: ['src/**'] } } } }\n`,
       )
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'toString')
       await commitEdit('pkgs/lib/src/index.ts', 'export const x = 3')
@@ -269,6 +296,7 @@ describe('--affected follows task edges (2026-10-04)', () => {
         path.join(root, 'pkgs/app/vx.config.mjs'),
         `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['src/**'] } } } }\n`,
       )
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'unlink')
       await commitEdit('pkgs/lib/src/index.ts', 'export const x = 3')
@@ -286,6 +314,7 @@ describe('--affected follows task edges (2026-10-04)', () => {
         path.join(root, 'pkgs/lib/vx.config.mjs'),
         `export default { tasks: { test: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }\n`,
       )
+      await lock(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-qm', 'no build')
       await commitEdit('pkgs/lib/src/index.test.ts', 'test 2')
@@ -327,6 +356,7 @@ describe('--affected follows the graph a `graph` plugin leaves', () => {
       path.join(root, '.vx/workspace.mjs'),
       localWorkspaceSource([EDGES, pluginSource('org/edge', `{ graph(nodes) { ${body} } }`)]),
     )
+    await lock(root)
     git(root, 'add', '-A')
     git(root, 'commit', '-qm', 'plugin')
   }
@@ -382,18 +412,18 @@ describe('--affected follows the graph a `graph` plugin leaves', () => {
     async () => {
       // A run judged `^nope` only for the tasks the diff kept; a run now
       // checks no rule, and the lock checks every task.
+      await graphPlugin('')
       await Bun.write(
         path.join(root, 'pkgs/tool/vx.config.mjs'),
         CONFIG.replace("dependsOn: ['^build']", "dependsOn: ['^build', '^nope']"),
       )
-      await graphPlugin('')
-      const lock = Bun.spawnSync({
+      const locked = Bun.spawnSync({
         cmd: ['bun', path.join(import.meta.dir, '..', 'src', 'bin.ts'), 'lock'],
         cwd: root,
         stderr: 'pipe',
         env: { ...process.env, VX_LOCK_REVIEW_FILES: 'false' },
       })
-      expect([lock.exitCode, lock.stderr.toString()]).toEqual([
+      expect([locked.exitCode, locked.stderr.toString()]).toEqual([
         1,
         "✗ vx lock  lock not written\n\n  pkgs/tool/vx.config.mjs:4:7\n  tasks.build.dependsOn names ^nope but no project in the workspace declares nope\n\n    2 |   tasks: {\n    3 |     build: {\n  > 4 |       dependsOn: ['^build', '^nope'],\n      |       ^\n",
       ])

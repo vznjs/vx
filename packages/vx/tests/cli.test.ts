@@ -829,6 +829,7 @@ describe('cli run() end-to-end against a real fixture workspace', () => {
         stderr: 'pipe',
       })
     }
+    await lock(workspaceRoot)
     commit('add', '.')
     commit('commit', '-q', '-m', 'baseline')
 

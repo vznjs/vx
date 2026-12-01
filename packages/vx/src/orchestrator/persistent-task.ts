@@ -5,6 +5,7 @@
 import { tagged } from '../ui/index.js'
 import type { ExecConfig } from '../config.js'
 import {
+  BoundedCapture,
   lineEnds,
   PersistentReadyError,
   runPersistent,
@@ -28,6 +29,7 @@ import {
   undeclaredWriteReach,
   untouchedPlaceholderLine,
 } from '../sandbox/index.js'
+import { encodeOutputLog, failedOutputHead, failedOutputTail } from './output-log.js'
 import { explainServerExit, timeServer } from './persistent.js'
 import { shellVerdict } from './shell-verdict.js'
 import { forwardedSignal, terminateChildren } from './signals.js'
@@ -174,11 +176,21 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     node.projectDir,
     commandWriteReach(node, args.run.workspaceRoot),
   )
+  // What it wrote, bounded as a one-shot task's failure is: a server that
+  // never got ready, or died after, kept no output for `vx last --log`.
+  const kept = new BoundedCapture(failedOutputHead(), failedOutputTail())
+  const say = {
+    out: (t: string): void => {
+      kept.push(t)
+      log.taskStdout(node, t)
+    },
+    err: (t: string): void => {
+      kept.push(t, true)
+      log.taskStderr(node, t)
+    },
+  }
   // Whether the server's output ends mid-line, for vx's never-ready note.
-  const ends = lineEnds(
-    (t) => log.taskStdout(node, t),
-    (t) => log.taskStderr(node, t),
-  )
+  const ends = lineEnds(say.out, say.err)
   // Masked as one: a stream's held tail goes out before the other's next chunk.
   const serverMasked = serverSecrets && maskedStreams(serverSecrets, ends.onStdout!, ends.onStderr!)
   const persistentOpts: Parameters<typeof runPersistent>[0] = {
@@ -323,19 +335,18 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     // an open line goes first.
     ends.end()
     const paint = args.run.colors ?? { enabled: false }
-    log.taskStderr(
-      node,
+    say.err(
       ends.own(
         `${tagged('warn', `[vx] ${node.id}: not ready: ${message}${err instanceof PersistentReadyError && err.reason === 'timeout' ? timeoutOwner(taskTimeoutMs(step) !== undefined) : ''}`, paint)}\n`,
       ),
     )
     if (err instanceof PersistentReadyError && err.reason === 'exited')
       for (const line of exitNotes(err.exitCode, spawn.child?.signalCode ?? undefined))
-        log.taskStderr(node, `${tagged('warn', line, paint)}\n`)
+        say.err(`${tagged('warn', line, paint)}\n`)
     // The server is dead or being torn down, so the sweep on its exit may
     // already be running: ask the shared one rather than starting a second.
     for (const p of await sweptUntouched()) {
-      log.taskStderr(node, `${untouchedPlaceholderLine(node.projectDir, p)}\n`)
+      say.err(`${untouchedPlaceholderLine(node.projectDir, p)}\n`)
     }
     // The reason rides the outcome (every label reads it), and a child that
     // exited before ready keeps its own exit code rather than a made-up 1. One
@@ -356,6 +367,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
           : (ready?.exitCode ?? 1),
       durationMs: spawn.readyMs(),
       ...(ready !== undefined ? { notReady: ready.reason } : {}),
+      failedOutput: encodeOutputLog(kept.chunks()),
       timing: timing(),
     }
   }
@@ -370,7 +382,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   // Ready, so it spawned: only a failed spawn has no child.
   const child = spawn.child!
   explainServerExit(child, (code) => exitNotes(code, child.signalCode ?? undefined))
-  timeServer(child, spawn.liveMs)
+  timeServer(child, spawn.liveMs, () => encodeOutputLog(kept.chunks()))
   args.run.persistentRegistry?.set(node.id, child)
   forgetUndeclaredWrites(
     args.node,

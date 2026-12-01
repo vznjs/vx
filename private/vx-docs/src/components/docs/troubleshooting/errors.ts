@@ -92,7 +92,7 @@ export const ERRORS: ErrorEntry[] = [
     code: 'VX_E_NESTED_OUTPUT',
     stage: 'lock',
     means: 'An output glob reaches into another project.',
-    sees: '… writes … in outputs.files, which lies inside the project …',
+    sees: '… outputs.files …, which lies inside the project …',
     fix: 'Let that project’s task write the files, or list them in `outputs.workspaceFiles`.',
   },
   {

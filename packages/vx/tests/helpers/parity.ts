@@ -9,6 +9,7 @@
 
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { lock } from './orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './workspace.js'
 
 const BIN = path.resolve(import.meta.dir, 'vx-locked.ts')
@@ -65,6 +66,8 @@ export async function makeParityWorkspace(prefix: string): Promise<string> {
   })
   await mkdir(path.join(root, 'shared'), { recursive: true })
   await writeFile(path.join(root, 'tsconfig.base.json'), '{"compilerOptions":{}}\n')
+  // The base commit holds the lock, as a workspace that uses vx does.
+  await lock(root)
   const git = gitIn(root)
   git('add', '-A')
   git('commit', '-q', '-m', 'init')

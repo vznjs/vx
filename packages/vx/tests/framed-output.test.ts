@@ -796,6 +796,12 @@ describe('persistent task framing', () => {
     )
   })
 
+  it("a command's control characters print escaped, its tabs and line breaks kept", () => {
+    // A raw `\x1b[2J` in the config's command cleared the screen.
+    const n = node('a#t', 'echo "\u001b[2J\u0007"\n\tdone')
+    expect(formatFrameOpen(n)).toBe('┌─ a#t > $ echo "\\x1b[2J\\x07"\n           \tdone')
+  })
+
   it("a --dry row's description is escaped, as vx show prints it", () => {
     // Its line break split the row, and its escape reached the terminal.
     const lines = planList([
