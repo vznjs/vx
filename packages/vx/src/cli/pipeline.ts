@@ -112,7 +112,10 @@ export async function pipelineCmd(args: readonly string[]): Promise<number> {
   // Its paths are the workspace file's, so they stand from the root, as
   // `cache.dir` there does: from a project's directory a relative
   // `cacheDir` put a second cache inside that project.
-  const rooted = (p: string): string => path.resolve(root, expandHome(p))
+  // `path.resolve` drops a trailing `/`, and a saved `profile: 'traces/'` was
+  // written as a file named `traces`; the run refuses a folder path.
+  const rooted = (p: string): string =>
+    path.resolve(root, expandHome(p)) + (p.endsWith('/') && p !== '/' ? '/' : '')
   const saved = {
     ...pipeline,
     ...(pipeline.cacheDir !== undefined ? { cacheDir: rooted(pipeline.cacheDir) } : {}),

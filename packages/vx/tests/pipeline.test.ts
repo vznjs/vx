@@ -236,6 +236,7 @@ describe('vx pipeline <name>', () => {
           gone: { tasks: ['build'], filter: ['zzz'] },
           badplan: { tasks: ['build'], dry: true, format: 'json', cachePolicy: 'bogus' },
           envfail: { tasks: ['need'], filter: ['a'], env: { SHOWN: 'vx-only' } },
+          traces: { tasks: ['build'], filter: ['a'], profile: 'traces/' },
         }`,
       ),
     )
@@ -304,6 +305,14 @@ describe('vx pipeline <name>', () => {
     expect(existsSync(path.join(root, 'saved.json'))).toBe(true)
     expect(existsSync(path.join(root, 'packages', 'a', 'saved-cache'))).toBe(false)
     expect(existsSync(path.join(root, 'packages', 'a', 'saved.json'))).toBe(false)
+  }, 30_000)
+
+  // `path.resolve` dropped the `/`, and the trace was written as a file named `traces`.
+  it('refuses a saved profile that names a folder', async () => {
+    const r = await vx('pipeline', 'traces')
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(`--profile: ${root}/traces/ is a directory`)
+    expect(existsSync(path.join(root, 'traces'))).toBe(false)
   }, 30_000)
 
   // The load cannot check these; the run's parser refused them as a typed
