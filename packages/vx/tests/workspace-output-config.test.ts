@@ -14,9 +14,14 @@ afterEach(async () => {
   for (const r of roots.splice(0)) await rm(r, { recursive: true, force: true })
 })
 
-async function lockError(outputs: string[]): Promise<string | null> {
+async function lockError(outputs: string[], rootConfig = false): Promise<string | null> {
   const root = await makeWorkspace({ prefix: 'vx-ws-output-config-', workspaceFile: false })
   roots.push(root)
+  if (rootConfig)
+    await Bun.write(
+      `${root}/vx.config.mjs`,
+      "export default { tasks: { r: { exec: { command: 'true' } } } }\n",
+    )
   await addProject(root, 'a', {
     config: `export default { tasks: { gen: {
   exec: { command: 'true' },
@@ -54,6 +59,17 @@ describe('an outputs.workspaceFiles glob over a project config', () => {
     )
     expect(await lockError(['packages/b/vx.config.mjs'])).toBe(
       said('packages/b/vx.config.mjs', 'packages/b/vx.config.mjs', 'packages/b'),
+    )
+  })
+
+  // The root project's name is `//`: "the config of the project //".
+  it("names the workspace root's config as the root's, not as project //", async () => {
+    expect(await lockError(['*.mjs'], true)).toBe(
+      '✗ vx lock  lock not written\n\n' +
+        `  packages/a#gen: outputs.workspaceFiles "*.mjs" covers vx.config.mjs, the workspace root's config ` +
+        `— vx deletes a task's outputs before it runs and restores them on a hit, ` +
+        `so the root would lose its config\n` +
+        `  Name the directory the task writes, or take the file back with "!vx.config.mjs"`,
     )
   })
 
