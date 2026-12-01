@@ -103,14 +103,18 @@ export const LOCK_INVALID = `${LOCKFILE_NAME} is invalid, run \`vx lock\``
  * validate no entry, so a hand-broken one crashed deep in a run with a
  * raw TypeError; asked only on that crash's path, so a run pays nothing.
  */
-export function lockEntryBroken(root: string): boolean {
+export function lockEntryBroken(root: string): boolean | undefined {
   let lock: Decoded
   try {
     // As `readLockfile` reads it: `Bun.file().text()` drops a leading BOM.
     lock = decoded(readFileSync(lockfilePath(root), 'utf8').replace(/^\uFEFF/, ''))
   } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    // A full descriptor table cannot tell: undefined, asked again by the next
+    // crash, as an answer remembered from it would decide that one.
+    if (code === 'EMFILE' || code === 'ENFILE') return undefined
     // No lock broke nothing: the crash is its own, `vx lock`'s included.
-    return (err as NodeJS.ErrnoException).code !== 'ENOENT'
+    return code !== 'ENOENT'
   }
   for (const [dir, config] of configsOf(lock.projects)) {
     try {
