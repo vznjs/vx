@@ -1486,16 +1486,15 @@ describe('the migrate-from-nx guide lists no translated executor', () => {
 })
 
 describe('the tasks guide states which wildcards dependsOn takes', () => {
-  it('a task-name pattern is legal and a bare wildcard is not, as task-graph.ts rules', () => {
+  it('a task-name pattern is legal and a bare wildcard is not, as the graph rules', () => {
     // The guide said wildcards are "not allowed in dependsOn", full stop,
     // where `build.*` and `^build.*` ARE (Nx 19.5 parity) and only bare
     // wildcards, negation and patterns in `pkg#task` are refused.
     // comparison.md had it right; item 348 read the guide and checked only
     // that `inputs.tasks` accepts the filter forms (item 354).
-    const src = readFileSync(
-      path.resolve(import.meta.dir, '..', 'src', 'graph', 'task-graph.ts'),
-      'utf8',
-    )
+    const src = ['graph/task-graph.ts', 'util/dependency-spec.ts']
+      .map((f) => readFileSync(path.resolve(import.meta.dir, '..', 'src', f), 'utf8'))
+      .join('\n')
     for (const refusal of [
       'dependsOn does not accept bare wildcards',
       'dependsOn does not accept negation',

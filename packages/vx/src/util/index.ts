@@ -199,6 +199,7 @@ export { terminalOf, type SecretTerminal } from './hidden-prompt.js'
 export {
   DependencySpecError,
   compileTaskPattern,
+  dependsOnProblem,
   isTaskPattern,
   parseDependencySpec,
   type DependencySpec,

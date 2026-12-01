@@ -15,8 +15,13 @@ export type DependencySpec =
 type SpecField = 'dependsOn' | 'inputs.tasks'
 
 export class DependencySpecError extends Error {
-  constructor(field: SpecField, raw: string, message: string) {
-    super(`invalid ${field} "${raw}": ${message}`)
+  constructor(
+    field: SpecField,
+    raw: string,
+    /** What is wrong with the entry, without the field and entry. */
+    readonly detail: string,
+  ) {
+    super(`invalid ${field} "${raw}": ${detail}`)
   }
 }
 
@@ -88,4 +93,18 @@ export function parseDependencySpec(raw: string, field: SpecField): DependencySp
   }
 
   return { kind: 'self', task: s, negated }
+}
+
+/**
+ * Why `dependsOn` cannot add the parsed entry, or null. Shared by the schema
+ * (`vx lock`, framed at the file) and the graph (a plugin's own entries).
+ */
+export function dependsOnProblem(raw: string, spec: DependencySpec): string | null {
+  if (spec.kind === 'wildcardSelf' || spec.kind === 'wildcardDeps')
+    return `dependsOn does not accept bare wildcards (got "${raw}"): name the tasks, or a namespace like build.*`
+  if (spec.negated)
+    return `dependsOn does not accept negation (got "${raw}"): dependsOn only adds tasks, so drop the entry`
+  if (spec.kind === 'cross' && (isTaskPattern(spec.task) || isTaskPattern(spec.project)))
+    return `dependsOn patterns are not supported in the "pkg#task" form (got "${raw}"): name the project and task exactly, as in web#build`
+  return null
 }

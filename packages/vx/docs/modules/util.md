@@ -635,7 +635,7 @@ export type DependencySpec =
   | { kind: 'wildcardDeps'; negated: boolean } // '^*'
 
 export class DependencySpecError extends Error {
-  constructor(field: 'dependsOn' | 'inputs.tasks', raw: string, message: string) // message: `invalid <field> "<raw>": <message>`
+  constructor(field: 'dependsOn' | 'inputs.tasks', raw: string, readonly detail: string) // message: `invalid <field> "<raw>": <detail>`
 }
 
 export function parseDependencySpec(
@@ -646,6 +646,9 @@ export function parseDependencySpec(
 // A task name holding `*` is a PATTERN over task names (`build.*`, `check.*`):
 export function isTaskPattern(task: string): boolean
 export function compileTaskPattern(pattern: string): RegExp // `*` is any characters; anchored
+
+// Why dependsOn cannot add a parsed entry (bare wildcard, negation, pattern in pkg#task), or null:
+export function dependsOnProblem(raw: string, spec: DependencySpec): string | null
 ```
 
 ### Grammar
@@ -669,9 +672,10 @@ Errors:
 
 ### Caller-side semantics
 
-`graph/task-graph.ts` rejects the BARE wildcards (`*`, `^*`) and
+`dependsOnProblem` rejects the BARE wildcards (`*`, `^*`) and
 negation in `dependsOn` — those are filter-only — and a pattern in
-the `pkg#task` form. A partial pattern in the `self` and `deps` forms
+the `pkg#task` form. `graph/task-graph.ts` asks it; `vx lock` places
+its refusal at the config's line. A partial pattern in the `self` and `deps` forms
 (`build.*`, `^build.*`) is legal there: it names a namespace of tasks
 to add (Nx 19.5 parity), every other same-project task matching it,
 or the matching tasks of each dependency; zero matches is legal, since
@@ -1077,7 +1081,7 @@ export function notAWorkTree(cwd: string, stderr?: string): UserError // the one
 export function gitFailure(cwd: string, args: string, exitCode: number, stderr: string): UserError // a git that failed in cwd: notAWorkTree, else VX_E_GIT
 
 // src/util/config-frame.ts: a config refusal at its `line:col`, with the source under it; undefined when it names no field
-export function configErrorFrame(message: string, cwd: string): string | undefined
+export function configErrorFrame(message: string, cwd: string, exact?: boolean): string | undefined
 export function configRefusal(message: string, cwd: string): ConfigRefusal | undefined // { where, problem, allowed?, fix?, via?, frame }: the same, in a notice's parts
 ```
 
@@ -1149,9 +1153,11 @@ finds the field's key in the file, each path segment inside the object
 literal of the one before (a field the object leaves out, `outputs is
 required`, is placed at that object's key; an element, `plugins[1]`, at
 the element; a refused key a message quotes, `define: "A=B" …`, at that
-key), and returns the message with the file at `line:col`(relative to`cwd`
-unless that climbs out) and the lines up to it with a caret; undefined
-when it cannot place the field, and the message prints as it was. The
+key), and returns the message with the file at `line:col`(relative to`cwd`unless that climbs out) and the lines up to it with a caret; undefined
+when it cannot place the field, and the message prints as it was.
+With`exact`, undefined too when only the object that leaves the field
+out is found: `vx lock` places a graph refusal (a plugin may add the field
+to a task the file writes) only where the file writes the field. The
 loader's syntax error (`Project config <file>:<line>:<col>: …`, Bun's
 position) is framed at that position, and a config's own throw
 (`Project config <file> threw: … (at <file>:<line>:<col>)`) at the line

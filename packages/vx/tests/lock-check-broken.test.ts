@@ -184,6 +184,98 @@ it('every broken dependsOn is named, root-relative', async () => {
   )
 })
 
+// A glob into a nested project, or an input its own outputs cover, was
+// refused by the graph naming the task id: `vx lock` framed no line.
+it('a nested glob and an input that is its own output are named at the field', async () => {
+  const ws = await makeWorkspace({ prefix: 'vx-lock-check-placed-' })
+  try {
+    const a = await addProject(ws, 'a', CONFIG)
+    await addProject(ws, 'b', CONFIG)
+    await writeFile(path.join(ws, 'vx.config.mjs'), CONFIG)
+    expect(Bun.spawnSync({ cmd: [process.execPath, BIN, 'lock'], cwd: ws }).exitCode).toBe(0)
+    await writeFile(
+      path.join(ws, 'vx.config.mjs'),
+      `export default { tasks: { r: { exec: { command: 'true' }, inputs: { files: ['x/**'] }, outputs: { files: ['packages/b/dist/**'] }, cache: true } } }\n`,
+    )
+    await writeFile(
+      path.join(a, 'vx.config.mjs'),
+      `export default { tasks: { s: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: ['src/**'] }, cache: true } } }\n`,
+    )
+    const r = Bun.spawnSync({
+      cmd: [process.execPath, BIN, 'lock', '--check', '--format', 'json'],
+      cwd: ws,
+    })
+    const { problems } = JSON.parse(r.stdout.toString()) as {
+      problems: { code: string; message: string }[]
+    }
+    const said = (code: string) => problems.find((p) => p.code === code)?.message
+    expect(said('VX_E_NESTED_OUTPUT')).toStartWith(
+      'vx.config.mjs: tasks.r.outputs.files: fixture-root#r writes "packages/b/dist/**" in outputs.files, which lies inside the project b',
+    )
+    expect(said('VX_E_INPUT_IS_OUTPUT')).toStartWith(
+      'packages/a/vx.config.mjs: tasks.s.inputs.files: every file "src/**" in inputs.files selects is also its own output',
+    )
+    const pretty = Bun.spawnSync({ cmd: [process.execPath, BIN, 'lock'], cwd: ws })
+    expect(pretty.stderr.toString()).toMatch(/vx\.config\.mjs:1:\d+/)
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
+it("a workspaceFiles output inside another task's output is named at the field", async () => {
+  const ws = await makeWorkspace({ prefix: 'vx-lock-check-overlap-' })
+  try {
+    const a = await addProject(ws, 'a', CONFIG)
+    const b = await addProject(ws, 'b', CONFIG)
+    expect(Bun.spawnSync({ cmd: [process.execPath, BIN, 'lock'], cwd: ws }).exitCode).toBe(0)
+    const task = (outputs: string) =>
+      `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: ${outputs}, cache: true } } }\n`
+    await writeFile(
+      path.join(a, 'vx.config.mjs'),
+      task(`{ files: [], workspaceFiles: ['packages/b/x'] }`),
+    )
+    await writeFile(path.join(b, 'vx.config.mjs'), task(`{ files: ['x'] }`))
+    const r = Bun.spawnSync({
+      cmd: [process.execPath, BIN, 'lock', '--check', '--format', 'json'],
+      cwd: ws,
+    })
+    const { problems } = JSON.parse(r.stdout.toString()) as {
+      problems: { code: string; message: string }[]
+    }
+    expect(problems.find((p) => p.code === 'VX_E_OUTPUT_OVERLAP')?.message).toStartWith(
+      `packages/a/vx.config.mjs: tasks.build.outputs.workspaceFiles: a#build declares the output "packages/b/x" in outputs.workspaceFiles, inside b#build's "x"`,
+    )
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
+// `#build` in dependsOn was refused naming the task id: `vx lock` framed
+// no line, where `*` or a missing task was placed at the field.
+it('a dependsOn entry the parser cannot read is named at the field', async () => {
+  const ws = await makeWorkspace({ prefix: 'vx-lock-check-spec-' })
+  try {
+    const a = await addProject(ws, 'a', CONFIG)
+    expect(Bun.spawnSync({ cmd: [process.execPath, BIN, 'lock'], cwd: ws }).exitCode).toBe(0)
+    await writeFile(
+      path.join(a, 'vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'true' }, dependsOn: ['#build'] } } }\n`,
+    )
+    const r = Bun.spawnSync({
+      cmd: [process.execPath, BIN, 'lock', '--check', '--format', 'json'],
+      cwd: ws,
+    })
+    const { problems } = JSON.parse(r.stdout.toString()) as {
+      problems: { code: string; message: string }[]
+    }
+    expect(problems.find((p) => p.code === 'VX_E_DEPENDS_ON')?.message).toBe(
+      'packages/a/vx.config.mjs: tasks.build.dependsOn cannot read "#build": pkg#task requires a non-empty project AND task',
+    )
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
 // Seven codes the docs told an agent to branch on reached it only as prose:
 // `vx lock` prints no JSON, and the audit's problems were strings.
 it('each graph rule reaches the audit under its own code', async () => {

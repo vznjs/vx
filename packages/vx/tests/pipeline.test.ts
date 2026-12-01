@@ -86,6 +86,15 @@ describe('pipelines in .vx/workspace', () => {
       refusal({ pr: { tasks: ['a'], retries: 1, env: { VX_RUN_RETRIES: '' } } }),
     ).toBeUndefined()
     expect(refusal(['pr'])).toContain('`pipelines` must be an object')
+    // A filter the run cannot parse passed the lock and failed only at the run.
+    expect(refusal({ pr: { tasks: ['a'], filter: ['...'] } })).toBe(
+      'ws.ts: `pipelines.pr.filter`: filter "..." names no project. Name a project, a ./path or a tag:<name>, as in --filter web...',
+    )
+    for (const bad of ['tag:', '!', 'a^...[main]'])
+      expect(refusal({ pr: { tasks: ['a'], filter: [bad] } })).toContain('`pipelines.pr.filter`')
+    expect(
+      refusal({ pr: { tasks: ['a'], filter: ['./apps/*', 'tag:x...', '!b'] } }),
+    ).toBeUndefined()
   })
 
   it('is the vx run line it saves; a typed flag or its variable beats a key', () => {
@@ -160,16 +169,18 @@ it('vx lock refuses a pipeline task no project declares', async () => {
     expect(await lock(`['lint', 'nope', 'a#lnt']`)).toEqual({
       code: 1,
       err: expect.stringContaining(
-        'pipelines.pr.tasks names nope, a#lnt, which no project declares; tasks: lint',
+        '`pipelines.pr.tasks` names nope, a#lnt, which no project declares; tasks: lint',
       ),
     })
+    // At its line in .vx/workspace, as every other config refusal.
+    expect((await lock(`['nope']`)).err).toContain('.vx/workspace.mjs:')
     // Every project's default build counts, as a run takes it.
     expect((await lock(`['lint', 'a#lint', 'build', 'a#build']`)).code).toBe(0)
     // excludeDependencies too: the run refused it, in the CI job.
     expect(await lock(`['lint'], excludeDependencies: ['lnt', 'a#lint']`)).toEqual({
       code: 1,
       err: expect.stringContaining(
-        'pipelines.pr.excludeDependencies names lnt, a#lint, which no project declares (it takes task names, not project#task); tasks: lint',
+        '`pipelines.pr.excludeDependencies` names lnt, a#lint, which no project declares (it takes task names, not project#task); tasks: lint',
       ),
     })
     expect((await lock(`['lint'], excludeDependencies: ['lint']`)).code).toBe(0)

@@ -32,6 +32,20 @@ describe('configErrorFrame', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
+  // `throw new Error('a\nb')`: the message's newline left the throw
+  // unplaced, printed with the file's absolute path and no frame.
+  it('frames a throw whose message spans lines', () => {
+    expect(
+      configErrorFrame(`Project config ${file} threw: boom\nsecond line (at ${file}:7:7)`, dir),
+    ).toBe(
+      'vx.config.ts:7:7: threw: boom\nsecond line\n\n' +
+        '  5 |     },\n' +
+        "  6 |     'lint.fix': {\n" +
+        "> 7 |       exec: { comand: 'x', timeout: -1 },\n" +
+        '    |       ^',
+    )
+  })
+
   it('names the field at line:col and frames the lines above it', () => {
     expect(configErrorFrame(`${file}: tasks.lint.fix.exec has unknown field "comand"`, dir)).toBe(
       'vx.config.ts:7:15: tasks.lint.fix.exec has unknown field "comand"\n\n' +
@@ -127,6 +141,26 @@ describe('configErrorFrame', () => {
     )
   })
 
+  // A plugin's `project` stage gave a task the file writes a bad `dependsOn`:
+  // vx lock framed the task's line as if its author had written it.
+  it('asked for exactly the field, frames nothing where the file leaves it out', async () => {
+    const own = path.join(dir, 'exact', 'vx.config.ts')
+    await mkdir(path.dirname(own), { recursive: true })
+    await writeFile(
+      own,
+      "export default {\n  tasks: {\n    t: { exec: { command: 'x' } },\n    u: { dependsOn: ['nope'] },\n  },\n}\n",
+    )
+    const at = (m: string, exact: boolean) =>
+      configErrorFrame(`${own}: ${m}`, dir, exact)?.split('\n')[0]
+    expect(at('tasks.t.dependsOn names a#nope', true)).toBeUndefined()
+    expect(at('tasks.t.dependsOn names a#nope', false)).toBe(
+      'exact/vx.config.ts:3:5: tasks.t.dependsOn names a#nope',
+    )
+    expect(at('tasks.u.dependsOn names a#nope', true)).toBe(
+      'exact/vx.config.ts:4:10: tasks.u.dependsOn names a#nope',
+    )
+  })
+
   it("frames a syntax error at the loader's line:col", () => {
     // Bun's BuildMessage, as the loader words it: no field, a position.
     expect(configErrorFrame(`Project config ${file}:7:15: Expected "}" but found "x"`, dir)).toBe(
@@ -219,6 +253,23 @@ describe('configErrorFrame', () => {
         cwd,
       )?.split('\n')[0],
     ).toBe('cjs/vx.config.cjs:1:1 must be an object (fields: name, tags, tasks), not an array')
+  })
+
+  // Unplaced, each printed the config's absolute path and no line.
+  it('frames a refused tag at `tags`, a refused pipeline name at its key', async () => {
+    const tagged = path.join(dir, 'tagged', 'vx.config.ts')
+    await mkdir(path.dirname(tagged), { recursive: true })
+    await writeFile(tagged, "export default {\n  tags: ['ok', 'v1...'],\n}\n")
+    const ws = path.join(dir, 'tagged', '.vx', 'workspace.ts')
+    await mkdir(path.dirname(ws), { recursive: true })
+    await writeFile(ws, "export default {\n  pipelines: {\n    'a b': { tasks: ['x'] },\n  },\n}\n")
+    const cwd = path.dirname(tagged)
+    expect(configErrorFrame(`${tagged}: tag "v1..." ends in '...'`, cwd)?.split('\n')[0]).toBe(
+      `vx.config.ts:2:3: tag "v1..." ends in '...'`,
+    )
+    expect(configErrorFrame(`${ws}: pipeline name "a b" must be a word`, cwd)?.split('\n')[0]).toBe(
+      '.vx/workspace.ts:3:6: pipeline name "a b" must be a word',
+    )
   })
 
   it('frames a backticked setting, nested or not, and a refused task name', async () => {
