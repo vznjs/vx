@@ -89,7 +89,11 @@ export function parseLockfile(text: string): Lockfile {
   }
   // Read as v9, a v13 file had no `importers`: no project folded a
   // dependency, and a bump replayed every project's old output.
-  const doc = major >= 13 ? fromV13(last) : last
+  // By shape, not version: pnpm 12 writes node_modules/.pnpm/lock.yaml in
+  // the v9 shape under `lockfileVersion: '13.0'`. Converted, it had no
+  // importers, and the install check passed a node_modules older than the
+  // lockfile: a build against it was saved under the new key.
+  const doc = major >= 13 && record(last['importers']) === undefined ? fromV13(last) : last
 
   const importers = new Map<string, ReadonlyMap<string, string>>()
   const sections = new Map<string, string>()

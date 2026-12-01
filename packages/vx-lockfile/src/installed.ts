@@ -80,7 +80,28 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
       return `${p} is ${installed === undefined ? 'not installed' : String(installed)}, node_modules/.package-lock.json names ${String(version)}`
     }
   }
-  for (const [p, raw] of Object.entries(tree)) {
+  // npm 12's install-strategy=linked records the tree it linked: each
+  // package once under node_modules/.store, every dependant's path a link
+  // to it, none of them the lockfile's paths, so every run after a good
+  // install refused. There the install is its set of name@version.
+  const linked = Object.keys(tree).some((p) => p.startsWith('node_modules/.store/'))
+  const have = new Set<string>()
+  if (linked) {
+    const listed = new Set<string>()
+    for (const [p, raw] of Object.entries(lock)) {
+      const version = obj(raw)['version']
+      if (p.includes('node_modules/') && typeof version === 'string')
+        listed.add(`${nameAt(p)}@${version}`)
+    }
+    for (const [p, raw] of Object.entries(tree)) {
+      const version = obj(raw)['version']
+      if (!p.startsWith('node_modules/.store/') || typeof version !== 'string') continue
+      const id = `${nameAt(p)}@${version}`
+      if (!listed.has(id)) return `${id} is installed, and the lockfile does not list it`
+      have.add(id)
+    }
+  }
+  for (const [p, raw] of linked ? [] : Object.entries(tree)) {
     const want = lock[p]
     if (want === undefined) return `${p} is installed, and the lockfile does not list it`
     const [w, t] = [obj(want), obj(raw)]
@@ -103,14 +124,25 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
   for (const p of from) {
     for (const name of Object.keys(obj(obj(lock[p])['dependencies']))) {
       const at = npmLock().resolve(keys, p, name)
-      if (at === undefined || at in tree) continue
+      if (at === undefined) continue
       const e = obj(lock[at])
+      // A workspace's link is no store package: the workspace is on disk.
+      if (
+        linked
+          ? e['link'] === true || have.has(`${nameAt(at)}@${String(e['version'])}`)
+          : at in tree
+      )
+        continue
       if (e['dev'] === true || e['optional'] === true || e['devOptional'] === true) continue
       return `${at} is not installed`
     }
   }
   return undefined
 }
+
+/** The package name a `node_modules/` path ends in. */
+const nameAt = (p: string): string =>
+  p.slice(p.lastIndexOf('node_modules/') + 'node_modules/'.length)
 
 /**
  * npm's `install-strategy=linked` (npm 10.9): the record keeps the hoisted
