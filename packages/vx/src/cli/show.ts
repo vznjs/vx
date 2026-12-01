@@ -211,7 +211,12 @@ export async function showCmd(args: readonly string[]): Promise<number> {
     }
   }
 
-  const projects = await loadCliProjects(root, metas, scope, { closure: true })
+  // A project a sparse checkout left out is shown as the lock holds it: what
+  // a run would read once it is checked out.
+  const projects = await loadCliProjects(root, metas, scope, {
+    closure: true,
+    sparseLeft: new Map(),
+  })
 
   if (parsed.target === undefined) {
     if (metas.length === 0)

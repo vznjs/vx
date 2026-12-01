@@ -731,7 +731,9 @@ export async function pickTask(
   // The staged load: a task a `project` plugin gave a config-less package
   // is on the menu, as it is in a run.
   const root = await findWorkspaceRoot(cwd)
-  const staged = await loadCliProjects(root, projects, 'all', load)
+  // A task of a project a sparse checkout left out is listed: picked, the
+  // run names the checkout.
+  const staged = await loadCliProjects(root, projects, 'all', { ...load, sparseLeft: new Map() })
   const entries: PickedTask[] = []
   for (const meta of projects) {
     if (only !== undefined && !only.has(meta.name)) continue
