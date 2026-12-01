@@ -421,6 +421,7 @@ describe('vx pipeline <name>', () => {
 
   it('refuses no name, an unknown one, a task and --all, naming the fix', async () => {
     expect((await vx('pipeline')).err).toContain('missing pipeline name')
+    expect((await vx('pipeline', '')).err).toContain('missing pipeline name')
     const typo = (await vx('pipeline', 'chek')).err
     expect(typo).toContain(
       'no pipeline named chek; pipelines: check, one, env, quiet, paths, policy',

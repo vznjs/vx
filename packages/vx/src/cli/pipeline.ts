@@ -34,7 +34,8 @@ export function parsePipelineArgs(args: readonly string[]): {
   if (parsed.error !== undefined && parsed.error !== FORMAT_NEEDS_DRY)
     return { rest, error: `${parsed.error}${see}` }
   const [name, ...extra] = parsed.tasks
-  if (name === undefined)
+  // `vx pipeline ''` named no pipeline: the miss line printed `{ : { tasks … } }`.
+  if (name === undefined || name === '')
     return {
       rest,
       error: `missing pipeline name: vx pipeline <name>, one of \`pipelines\` in .vx/workspace.ts${see}`,
