@@ -790,4 +790,31 @@ export default [
     workspace: one({ command: 'sleep 60 & kill -9 $$', cache: false }),
     steps: [{ run: 'build', expect: { exit: 'fail', within: 30, alone: true } }],
   }),
+  defineCase({
+    id: 'inputs/link-to-own-outputs-replays',
+    category: 'inputs',
+    kind: 'efficiency',
+    title: 'A link inside the inputs pointing at the task’s own outputs does not rerun every build',
+    why: '`src/www` is a committed link to `../dist`, where the build writes, a common way to serve a build from the source tree. What the build writes there is its output, not its input. A tool that keys the files behind the link sees each build change its own key: the result is never saved or never hit, and every run rebuilds.',
+    from: ['linked-inputs'],
+    workspace: one(
+      {
+        command: 'mkdir -p dist && cat src/a.txt > dist/out.txt && date +%s%N > dist/stamp',
+        inputs: ['src/**'],
+        outputs: ['dist/**'],
+      },
+      { 'src/a.txt': 'a\n', '.gitignore': 'dist\n' },
+    ),
+    steps: [
+      { link: { 'packages/a/src/www': '../dist' } },
+      { commit: 'link' },
+      { run: 'build', expect: { exit: 0, files: { 'packages/a/dist/out.txt': 'a\n' } } },
+      { run: 'build', expect: { exit: 0, notRan: ['a#build'] } },
+      { write: { 'packages/a/src/a.txt': 'b\n' } },
+      {
+        run: 'build',
+        expect: { exit: 0, ran: ['a#build'], files: { 'packages/a/dist/out.txt': 'b\n' } },
+      },
+    ],
+  }),
 ]

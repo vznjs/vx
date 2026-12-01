@@ -137,12 +137,12 @@ supports but gets wrong.
 
 | Tool              | Cases passed   | Issues |
 | ----------------- | -------------- | ------ |
-| **vx**            | 1,956 of 2,025 | **0**  |
-| Nx 24.0.2         | 1,344 of 2,025 | 417    |
-| Turborepo 2.11.10 | 1,322 of 2,025 | 401    |
-| moon 2.6.5        | 1,205 of 2,025 | 432    |
-| Nix 2.34.6        | 1,053 of 2,025 | 277    |
-| Vite Task 1.4.0   | 975 of 2,025   | 351    |
+| **vx**            | 1,957 of 2,026 | **0**  |
+| Nx 24.0.2         | 1,345 of 2,026 | 417    |
+| Turborepo 2.11.10 | 1,322 of 2,026 | 402    |
+| moon 2.6.5        | 1,206 of 2,026 | 432    |
+| Nix 2.34.6        | 1,054 of 2,026 | 277    |
+| Vite Task 1.4.0   | 976 of 2,026   | 351    |
 
 vx has 0 issues in every area: cache, inputs, outputs, affected, sandbox
 and watch. Every case, every tool: [conformance](https://vznjs.github.io/vx/conformance/).
