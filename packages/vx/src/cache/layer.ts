@@ -2,6 +2,7 @@
 // implementation (`Cache`, `LayeredCache`, a plugin's remote layer) honours it.
 // No implementation lives here.
 
+import type { Stats } from 'node:fs'
 import type { Cache } from './cache.js'
 import type { ArtifactInfo } from './layered-cache.js'
 import type { OutputDirRow, OutputFileRow, StampProbe } from '../memo/index.js'
@@ -325,6 +326,14 @@ export interface TaskMemo {
    * every hit restores). Skips a file that no longer matches.
    */
   recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  /** A save the local store did not take (writes off): stamp its files in memory only. */
+  stampUnstored?(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+    taken: ReadonlyMap<string, Stats>,
+    wsTaken: ReadonlyMap<string, Stats>,
+  ): void
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent?(projectDir: string, rows: readonly OutputDirRow[]): boolean
   /**
@@ -491,6 +500,8 @@ export interface CacheLayer {
   outputsPath(hash: string): string
   /** The stored artifact's compressed size, wherever it lives; undefined when none is stored. */
   artifactSize?(hash: string): number | undefined
+  /** False when a save leaves the local store as it was (`--cache-policy local:`): its rows are an earlier save's. */
+  readonly localWritesEnabled?: boolean
   /** The output files' bytes, uncompressed, of the entry this process just saved; asked once. */
   outputBytes?(hash: string): number | undefined
   /**

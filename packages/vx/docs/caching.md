@@ -1045,7 +1045,9 @@ the stamps its save or restore left, and withholds the entry when one
 moved: `[vx] app#build: an output of lib#build changed while it ran (the
 task itself, a checkout, a stash, another process) — …`. A dependant
 that deletes or rewrites a dependency's output is withheld the same way,
-on every run. Each output is `lstat`ed once
+on every run. With local writes off (`--cache-policy local:,remote:rw`, or
+a cache dir vx cannot write) a dependency's fresh files are stamped in
+memory, so an upload is held the same way. Each output is `lstat`ed once
 per dependant's save, and not again for a dependant whose command ended
 before the last check found them held. So are the inputs of every task the key folds, dependencies of
 dependencies too (`inputs.tasks` decides which): an editor's save or a

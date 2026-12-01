@@ -2,6 +2,7 @@
 // the store's index: file hashes, blob sizes and verdicts, folds, output
 // rows and stamps. The store opens the index and hands each slice in.
 
+import type { Stats } from 'node:fs'
 import path from 'node:path'
 import { relPosix } from '../util/index.js'
 import type { FileHashStore } from './file-hashes.js'
@@ -45,6 +46,13 @@ export interface StoreMemo {
     holds?: (files: readonly string[]) => boolean,
   ): Promise<void>
   recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
+  stampUnstored(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+    taken: ReadonlyMap<string, Stats>,
+    wsTaken: ReadonlyMap<string, Stats>,
+  ): void
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent(projectDir: string, rows: readonly OutputDirRow[]): boolean
   warmOutputs(
@@ -288,6 +296,17 @@ export class LocalMemo implements StoreMemo {
     const dated = this.datedMtimes.get(hash)
     this.datedMtimes.delete(hash)
     this.outputs.recordOutputStamps(hash, projectDir, workspaceRoot, dated)
+  }
+
+  /** In memory only: see `OutputIndex.stampUnstored`. */
+  stampUnstored(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+    taken: ReadonlyMap<string, Stats>,
+    wsTaken: ReadonlyMap<string, Stats>,
+  ): void {
+    this.outputs.stampUnstored(hash, projectDir, workspaceRoot, taken, wsTaken)
   }
 
   /**

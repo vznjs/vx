@@ -7,7 +7,7 @@
 // a later run replays.
 
 import type { KeyCheck } from './input-recheck.js'
-import { existsSync } from 'node:fs'
+import { existsSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import {
   type CacheLayer,
@@ -30,6 +30,7 @@ import {
   normalizeGlob,
   outputDirPrefixes,
   printable,
+  lstatOrAbsent,
   relPosix,
   span,
   splitNegations,
@@ -414,6 +415,11 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
     }
   }
   const facts: SaveFacts = {}
+  // Local writes off: the files' stats now, before the outcome lets a
+  // dependant start; the save stamps only a file still as it was.
+  const unstored = cache.localWritesEnabled === false
+  const taken = unstored ? statsOf(outputFiles) : undefined
+  const wsTaken = unstored ? statsOf(wsOutputFiles) : undefined
   const save = async (): Promise<void> => {
     const saveStart = a.measure === true ? performance.now() : 0
     const endSave = span('miss: save')
@@ -443,13 +449,20 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
       },
     })
     endSave()
+    // Local writes off (`--cache-policy local:`, or an unwritable cache
+    // dir): the store kept what an earlier save of this key left, and its
+    // rows name that build's files, not these. Stamped against them, a
+    // dependant's save read its upstream's fresh outputs as changed
+    // mid-run and was refused: these files are stamped in memory instead.
+    const kept = !unstored
     const bytes = cache.outputBytes?.(a.hash)
     if (bytes !== undefined) facts.outputBytes = bytes
     if (a.measure === true) {
       facts.saveMs = Math.round(performance.now() - saveStart)
       // No local artifact (local writes off): no size to say.
-      const size =
-        cache.artifactSize !== undefined
+      const size = !kept
+        ? undefined
+        : cache.artifactSize !== undefined
           ? cache.artifactSize(a.hash)
           : statOrAbsent(cache.outputsPath(a.hash))?.size
       if (size !== undefined) facts.artifactBytes = size
@@ -457,6 +470,10 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
     // The files the task just wrote are the entry's bytes: stamp them,
     // so the next hit can tell them from another entry's with the same
     // size and mtime (item 886).
+    if (!kept) {
+      cache.memo.stampUnstored?.(a.hash, node.projectDir, a.workspaceRoot, taken!, wsTaken!)
+      return
+    }
     cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
     // The directory snapshot behind the next hit's skip-restore, taken at
     // run end from the run's list: the task wrote these directories
@@ -662,4 +679,13 @@ export function bracketLiteralHint(
     hint += ` — [ starts a character class and ${literal} exists: write ${escaped} to name it`
   }
   return hint
+}
+
+function statsOf(files: readonly string[]): Map<string, Stats> {
+  const out = new Map<string, Stats>()
+  for (const f of files) {
+    const s = lstatOrAbsent(f)
+    if (s !== undefined) out.set(f, s)
+  }
+  return out
 }
