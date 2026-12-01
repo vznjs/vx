@@ -59,3 +59,23 @@ it('a recursive or filtered run over dependent packages stays a nested run', asy
     todos: 1,
   })
 })
+
+// "Put these flags before the task name. Anything after the task name is
+// passed to the task" (viteplus.dev/guide/run): `vp run build -r` runs
+// `build` with `-r`, not a recursive run.
+it('a flag after the task name is an argument, kept in the command', async () => {
+  const dir = path.join(root, 'packages', 'solo')
+  await mkdir(dir, { recursive: true })
+  const json = {
+    name: 'solo',
+    scripts: { build: 'tsc', all: 'vp run build -r', v: 'vp run build -v' },
+  }
+  const m = await mapViteTaskWorkspace(root, [
+    { name: 'solo', dir, packageJson: json as never, configPath: null },
+  ])
+  const t = Object.fromEntries(m.projects[0]!.tasks.map((x) => [x.name, x.task]))
+  expect({ all: t['all'], v: t['v'] }).toEqual({
+    all: { exec: { command: 'vp run build -r' } },
+    v: { exec: { command: 'vp run build -v' } },
+  })
+})

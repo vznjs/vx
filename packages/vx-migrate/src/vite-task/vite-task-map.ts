@@ -315,6 +315,8 @@ export async function mapViteTaskWorkspace(
     const specs: string[] = []
     for (let k = 0; k < words.length; k++) {
       const w = words[k]!
+      // Anything after the task name is the task's argument, a flag too.
+      if (specs.length > 0) return null
       if (w === '-r' || w === '--recursive') recursive = true
       else if (w === '-w' || w === '--workspace-root') workspace = true
       else if (w === '-F' || w === '--filter') filters.push(words[++k] ?? '')
@@ -432,8 +434,13 @@ export async function mapViteTaskWorkspace(
   resolveSharedWorkspaceOutputs(root, projects)
   excludeWorkspaceOutputs(root, projects)
   refuseTaskNames(projects, 'task')
-  return { projects, notes: [] }
+  return { projects, notes: projects.length === 0 ? [] : [UNTRACKED_ENV_NOTE] }
 }
+
+/** Vite Task passes its default untracked patterns to every task, unlisted. */
+const UNTRACKED_ENV_NOTE =
+  'Vite Task passes its default untracked env (CI, GITHUB_*, VERCEL_*, *_TOKEN and the rest) to each task; ' +
+  'vx passes the names a task lists — add the ones a task reads to exec.env.passThrough'
 
 /**
  * A task whose command was only `vp run`s: nothing of its own runs, so
