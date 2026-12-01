@@ -1153,10 +1153,9 @@ finds the field's key in the file, each path segment inside the object
 literal of the one before (a field the object leaves out, `outputs is
 required`, is placed at that object's key; an element, `plugins[1]`, at
 the element; a refused key a message quotes, `define: "A=B" …`, at that
-key), and returns the message with the file at `line:col`(relative to`cwd`
-unless that climbs out) and the lines up to it with a caret; undefined
+key), and returns the message with the file at `line:col`(relative to`cwd`unless that climbs out) and the lines up to it with a caret; undefined
 when it cannot place the field, and the message prints as it was.
-With `exact`, undefined too when only the object that leaves the field
+With`exact`, undefined too when only the object that leaves the field
 out is found: `vx lock` places a graph refusal (a plugin may add the field
 to a task the file writes) only where the file writes the field. The
 loader's syntax error (`Project config <file>:<line>:<col>: …`, Bun's
