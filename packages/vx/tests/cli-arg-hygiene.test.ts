@@ -533,6 +533,15 @@ describe('--profile names a file, checked before the run', () => {
     )
   })
 
+  // `--profile=traces/` wrote the trace as a file named `traces`.
+  it('refuses a missing path that ends in a slash', async () => {
+    expect(await run(['run', 'build', '--profile=traces/'])).toBe(1)
+    expect(stderr).toContain(
+      '--profile: traces/ is a directory — name a file, e.g. --profile=traces/profile.json',
+    )
+    expect(await fs.exists(path.join(tmp, 'traces'))).toBe(false)
+  })
+
   it('refuses a loop of links', async () => {
     await fs.symlink('b', path.join(tmp, 'a'))
     await fs.symlink('a', path.join(tmp, 'b'))
@@ -543,7 +552,7 @@ describe('--profile names a file, checked before the run', () => {
   // `--profile=.vx/workspace.ts` wrote the trace over the workspace file.
   it("refuses the workspace's own files in .vx", async () => {
     await fs.mkdir(path.join(tmp, '.vx'))
-    for (const f of ['projects.lock', '.gitignore', 'workspace.ts']) {
+    for (const f of ['projects.lock', '.gitignore', '.gitattributes', 'workspace.ts']) {
       await fs.writeFile(path.join(tmp, '.vx', f), 'kept')
       expect(await run(['run', 'build', `--profile=.vx/${f}`])).toBe(1)
       expect(stderr).toContain(
