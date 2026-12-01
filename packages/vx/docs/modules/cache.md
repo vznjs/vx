@@ -143,7 +143,13 @@ export interface TaskMemo {
     holds?: (files: readonly string[]) => boolean,
   ): Promise<void>
   recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
-  stampUnstored?(hash: string, projectDir: string, workspaceRoot: string, taken: ReadonlyMap<string, Stats>, wsTaken: ReadonlyMap<string, Stats>): void // local writes off: stamp in memory only
+  stampUnstored?(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+    taken: ReadonlyMap<string, Stats>,
+    wsTaken: ReadonlyMap<string, Stats>,
+  ): void // local writes off: stamp in memory only
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent?(projectDir: string, rows: readonly OutputDirRow[]): boolean
 }
