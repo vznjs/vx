@@ -2159,16 +2159,16 @@ export function taskNameProblem(name: string): string | null {
                 : null
 }
 
-/**
- * Why `--filter tag:<tag>` cannot name `tag`, or null. Asked of the filter
- * parser itself, so a suffix it learns to read is refused here too: `v1...`
- * read as a dependency walk from `v1`, `v[2]` as `v` changed since ref `2`.
- */
 /** A filter's refusal of `[<ref>]` that leaves no name before it, said as the range it is. */
 function wholeRange(s: string): string | null {
   return /^\[[^\]]*\]$/.test(s) ? 'is a git range to a filter, with no name before it' : null
 }
 
+/**
+ * Why `--filter tag:<tag>` cannot name `tag`, or null. Asked of the filter
+ * parser itself, so a suffix it learns to read is refused here too: `v1...`
+ * read as a dependency walk from `v1`, `v[2]` as `v` changed since ref `2`.
+ */
 function tagProblem(tag: string): string | null {
   if (tag.trim() !== tag) return 'has surrounding whitespace'
   if (tag.includes('*')) return "holds '*', which makes it a pattern"

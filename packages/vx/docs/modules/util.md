@@ -1081,7 +1081,7 @@ export function notAWorkTree(cwd: string, stderr?: string): UserError // the one
 export function gitFailure(cwd: string, args: string, exitCode: number, stderr: string): UserError // a git that failed in cwd: notAWorkTree, else VX_E_GIT
 
 // src/util/config-frame.ts: a config refusal at its `line:col`, with the source under it; undefined when it names no field
-export function configErrorFrame(message: string, cwd: string): string | undefined
+export function configErrorFrame(message: string, cwd: string, exact?: boolean): string | undefined
 export function configRefusal(message: string, cwd: string): ConfigRefusal | undefined // { where, problem, allowed?, fix?, via?, frame }: the same, in a notice's parts
 ```
 
@@ -1155,7 +1155,10 @@ required`, is placed at that object's key; an element, `plugins[1]`, at
 the element; a refused key a message quotes, `define: "A=B" …`, at that
 key), and returns the message with the file at `line:col`(relative to`cwd`
 unless that climbs out) and the lines up to it with a caret; undefined
-when it cannot place the field, and the message prints as it was. The
+when it cannot place the field, and the message prints as it was.
+With `exact`, undefined too when only the object that leaves the field
+out is found: `vx lock` places a graph refusal (a plugin may add the field
+to a task the file writes) only where the file writes the field. The
 loader's syntax error (`Project config <file>:<line>:<col>: …`, Bun's
 position) is framed at that position, and a config's own throw
 (`Project config <file> threw: … (at <file>:<line>:<col>)`) at the line
