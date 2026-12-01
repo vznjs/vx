@@ -119,6 +119,15 @@ it.each([
     framed(60, 'tasks.build.dependsOn names p#nope but no such task is declared'),
   ],
   [
+    // NFC declared, NFD named: printed alike, "no such task" read as nonsense.
+    'a `dependsOn` naming a task in another Unicode form',
+    `export default { tasks: { 'caf\u00e9': { exec: { command: 'x' } }, build: { exec: { command: 'x' }, dependsOn: ['cafe\u0301'] } } }\n`,
+    framed(
+      96,
+      'tasks.build.dependsOn names p#cafe\u0301 but no such task is declared — the declared caf\u00e9 looks the same, but the two are written in different Unicode forms (NFC and NFD): retype one so both match',
+    ),
+  ],
+  [
     'a string `dependsOn`',
     task("exec: { command: 'x' }, dependsOn: '^build'"),
     framed(60, 'tasks.build.dependsOn must be an array — write dependsOn: ["^build"]'),
