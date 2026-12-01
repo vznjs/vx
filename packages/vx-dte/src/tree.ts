@@ -2,7 +2,7 @@
 // them. Workers compare trees, not commits, so a run on uncommitted changes
 // still matches the worktrees `local()` makes from them.
 
-import { existsSync, lstatSync } from 'node:fs'
+import { existsSync, lstatSync, rmSync } from 'node:fs'
 import { copyFile, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -34,6 +34,7 @@ export async function snapshot(
     )?.split('\n') ?? []
   if (top === undefined || index === undefined) return none
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-dte-index-'))
+  removeOnExit(dir)
   try {
     const env = { GIT_INDEX_FILE: path.join(dir, 'index') }
     try {
@@ -69,8 +70,21 @@ export async function snapshot(
     )?.trim()
     return commit === undefined || commit === '' ? none : { commit, tree, edited: true }
   } finally {
+    live.delete(dir)
     await rm(dir, { recursive: true, force: true })
   }
+}
+
+// A run stopped mid-snapshot exits through `process.exit`, past the `finally`.
+const live = new Set<string>()
+let hooked = false
+function removeOnExit(dir: string): void {
+  live.add(dir)
+  if (hooked) return
+  hooked = true
+  process.on('exit', () => {
+    for (const d of live) rmSync(d, { recursive: true, force: true })
+  })
 }
 
 /**

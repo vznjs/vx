@@ -1,5 +1,6 @@
 // The run's snapshot of its tracked files (src/tree.ts).
 
+import { readdirSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -342,5 +343,55 @@ it('writes back as its blob a file a git filter checked out otherwise', async ()
     expect(await readFile(path.join(repo, 'u.txt'), 'utf8')).toBe('a\nb\n')
   } finally {
     await rm(repo, { recursive: true, force: true })
+  }
+})
+
+// Stopped mid-snapshot (Ctrl-C), vx exits through `process.exit` and the
+// `finally` never ran: the run left its copy of the git index, as big as the
+// workspace's, in the temp dir.
+it('leaves no copy of the index behind when the run exits mid-snapshot', async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'vx-dte-exit-'))
+  try {
+    const repo = path.join(base, 'repo')
+    const tmp = path.join(base, 'tmp')
+    const bin = path.join(base, 'bin')
+    await mkdir(repo)
+    await mkdir(tmp)
+    await mkdir(bin)
+    const real = Bun.which('git')!
+    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }
+    const git = (...a: string[]) =>
+      Bun.spawnSync([real, '-c', 'user.email=t@vx.local', '-c', 'user.name=t', ...a], {
+        cwd: repo,
+        env,
+      })
+    git('init', '-q', '-b', 'main')
+    await writeFile(path.join(repo, 'f'), 'a\n')
+    git('add', 'f')
+    git('commit', '-qm', 'a')
+    // `add` waits, so the run is stopped while the copy exists.
+    await writeFile(
+      path.join(bin, 'git'),
+      `#!/bin/sh\nfor a; do [ "$a" = add ] && exec sleep 5; done\nexec ${real} "$@"\n`,
+    )
+    await chmod(path.join(bin, 'git'), 0o755)
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        '-e',
+        `import { readdirSync, existsSync } from 'node:fs'
+         import { snapshot } from ${JSON.stringify(path.resolve(import.meta.dir, '../src/tree.ts'))}
+         void snapshot(${JSON.stringify(repo)})
+         setInterval(() => {
+           const d = readdirSync(${JSON.stringify(tmp)}).find((n) => n.startsWith('vx-dte-index-'))
+           if (d !== undefined && existsSync(${JSON.stringify(tmp)} + '/' + d + '/index')) process.exit(130)
+         }, 10)`,
+      ],
+      { env: { ...env, TMPDIR: tmp, PATH: `${bin}:${process.env['PATH']}` }, stderr: 'inherit' },
+    )
+    expect(await child.exited).toBe(130)
+    expect(readdirSync(tmp).filter((n) => n.startsWith('vx-dte-index-'))).toEqual([])
+  } finally {
+    await rm(base, { recursive: true, force: true })
   }
 })
