@@ -2250,9 +2250,13 @@ for (const how of ['fault', 'report'] as const)
 // ended, though no task to come read them: main's small#3 sat idle 232 s
 // after test.bun.examples, which nothing follows (2026-11-30).
 // A group after it reads nothing; a likely hit after it may yet miss and read them.
+// A group also waiting on a running task kept main's mac#2 idle 137 s after its
+// last task (canary.sandbox.cold-build, under `canary` and `main`).
 for (const [after, goes] of [
   ['nothing', true],
   ['a group', true],
+  ['a group still waiting on a running task', true],
+  ['groups ending late', true],
   ['a likely hit', false],
 ] as const)
   it(`lets go a worker whose kept files no task to come reads: ${after} after it`, async () => {
@@ -2260,13 +2264,28 @@ for (const [after, goes] of [
     let o: Orchestrator | undefined
     const group = [
       'g',
-      { id: 'g', deps: ['u'], projectDir: '/ws', config: {} },
+      {
+        id: 'g',
+        deps: after === 'a group' ? ['u'] : ['u', 'long'],
+        projectDir: '/ws',
+        config: {},
+      },
     ] as unknown as readonly [string, TaskNode]
     const h = await harness(
       new Map([
         node('u'),
         node('long'),
-        ...(after === 'a group' ? [group] : after === 'a likely hit' ? [node('v', ['u'])] : []),
+        ...(after === 'groups ending late'
+          ? ([
+              ['canary', { id: 'canary', deps: ['u'], projectDir: '/ws', config: {} }],
+              ['deploy', { id: 'deploy', deps: ['long'], projectDir: '/ws', config: {} }],
+              ['main', { id: 'main', deps: ['canary', 'deploy'], projectDir: '/ws', config: {} }],
+            ] as unknown as [string, TaskNode][])
+          : after.startsWith('a group')
+            ? [group]
+            : after === 'a likely hit'
+              ? [node('v', ['u'])]
+              : []),
       ]),
       undefined,
       400,
