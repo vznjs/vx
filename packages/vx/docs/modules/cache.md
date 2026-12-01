@@ -36,7 +36,7 @@ the `history` module's (history.md), and the tables `index-db`'s
   `behindLink(link, hashFile)` is the digest the key folds for one; the
   inputs re-check follows each linked input again with it. Given the task,
   an `inputs.files` link into another project keys nothing behind it when
-  a task its `dependsOn` reaches there declares the target in its
+  a task its key folds there (`dependsOn` as `inputs.tasks` selects) declares the target in its
   `inputs.files` or `outputs` (a file a glob matches, a directory a
   `dir/**` or `dir/**/*` holds whole, as `**` and `**/*` do), and is refused (`VX_E_NESTED_INPUT`) when not, by
   what `setLinkBounds` names. Any task of the project was enough: a link

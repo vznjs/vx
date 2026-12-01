@@ -63,6 +63,7 @@ interface RunBounds {
   /** Made real, deepest first, at the first link: links are rare. */
   real?: ProjectAt[]
   readonly reach: Map<string, ReadonlyMap<string, readonly Declared[]>>
+  readonly outs: Map<string, readonly OutputList[]>
 }
 
 /** One reached task's declared files, relative to its project. */
@@ -74,15 +75,15 @@ const boundsByRoot = new Map<string, RunBounds>()
 
 /**
  * Set as a run builds its graph: each project, and each task's `projectDir`
- * and `deps`, so a link input knows its task's project and the projects its
- * `dependsOn` reaches. Nothing is resolved until a link input asks.
+ * and the `deps` its key folds, so a link input knows its task's project and
+ * the projects those reach. Nothing is resolved until a link input asks.
  */
 export function setLinkBounds(
   workspaceRoot: string,
   projects: readonly ProjectAt[],
   task: RunBounds['task'],
 ): void {
-  boundsByRoot.set(workspaceRoot, { projects, task, reach: new Map() })
+  boundsByRoot.set(workspaceRoot, { projects, task, reach: new Map(), outs: new Map() })
 }
 
 function realOr(p: string): string {
@@ -95,6 +96,13 @@ function realOr(p: string): string {
 
 const within = (dir: string, p: string, sep: string = path.sep): boolean =>
   p === dir || p.startsWith(dir + sep)
+
+/** One task's `outputs.files`, compiled once a run. */
+interface OutputList {
+  readonly matches: (rel: string) => boolean
+  readonly trees: (rel: string) => boolean
+  readonly negative: readonly string[]
+}
 
 /** The task a link input belongs to, when the link lies in the task's own project. */
 interface LinkBounds {
@@ -219,27 +227,60 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
 }
 
 /**
- * Whether `real` is the task's own declared output: never its input, as
- * `dist/**` is not, so a link in its project to `dist` (`www -> dist`) keys
- * its target string alone. Followed, each build re-keyed the task, which was
- * never saved, and `vx watch` ran it again on its own write, without end.
+ * The output lists that write in the task's own project: its own and those
+ * of each task there its key folds, at any depth.
+ */
+function outputsHere(bounds: LinkBounds): readonly OutputList[] {
+  const known = bounds.run.outs.get(bounds.taskId)
+  if (known !== undefined) return known
+  const out: OutputList[] = []
+  const seen = new Set<string>()
+  const stack = [bounds.taskId]
+  while (stack.length > 0) {
+    const id = stack.pop()!
+    if (seen.has(id)) continue
+    seen.add(id)
+    const node = bounds.run.task(id)
+    if (node === undefined) continue
+    const files = node.config.outputs?.files ?? []
+    if (files.length > 0 && realOr(node.projectDir) === bounds.own) {
+      const { positive, negative } = splitNegations(files)
+      const trees = anyTaskGlob(asTrees(positive))
+      out.push({ matches: outputMatcher(files), trees: (rel) => trees(`${rel}/\0`), negative })
+    }
+    stack.push(...node.deps)
+  }
+  bounds.run.outs.set(bounds.taskId, out)
+  return out
+}
+
+/**
+ * Whether `real` is a declared output of the task or of a task in its project
+ * its key folds: never its input, as `dist/**` is not, so a link in its
+ * project to `dist` (`www -> dist`) keys its target string alone. Followed,
+ * each build re-keyed the task, which was never saved, and `vx watch` ran it
+ * again on its own write, without end; an upstream write landed after the key
+ * was taken, which the folded upstream key already holds.
  */
 function ownOutput(bounds: LinkBounds | undefined, real: string, isDir = false): boolean {
   if (bounds === undefined || !within(bounds.own, real)) return false
-  const outputs = bounds.run.task(bounds.taskId)?.config.outputs?.files
-  if (outputs === undefined || outputs.length === 0) return false
   const rel = relPosix(bounds.own, real)
-  if (outputMatcher(outputs)(rel)) return true
-  if (!isDir || rel === '') return false
-  // A tree the outputs hold whole (`dist` under `dist/**`) keys as a link to
-  // nothing does: built or not yet, a cold checkout's first key held.
-  const { positive, negative } = splitNegations(outputs)
-  const overlaps = (n: string): boolean => {
-    const p = staticPrefix(n)
+  return outputsHere(bounds).some((o) => {
+    if (o.matches(rel)) return true
+    if (!isDir || rel === '') return false
+    // A tree the outputs hold whole (`dist` under `dist/**`) keys as a link to
+    // nothing does: built or not yet, a cold checkout's first key held.
+    return o.trees(rel) && !o.negative.some(reaches(rel))
+  })
+}
+
+/** Whether glob `g` may name a path at, inside or above `rel`. */
+const reaches =
+  (rel: string) =>
+  (g: string): boolean => {
+    const p = staticPrefix(g)
     return p === '.' || within(rel, p, '/') || within(p, rel, '/')
   }
-  return anyTaskGlob(asTrees(positive))(`${rel}/\0`) && !negative.some(overlaps)
-}
 
 /**
  * The files under `dir` a linked directory keys, relative and `/`-separated,
@@ -248,11 +289,18 @@ function ownOutput(bounds: LinkBounds | undefined, real: string, isDir = false):
  * a link's bounds a directory of another project is not entered.
  */
 export function filesBehind(dir: string): string[] {
-  return walkBehind(dir, undefined)
+  return walkBehind(dir, undefined).files
 }
 
-function walkBehind(dir: string, bounds: LinkBounds | undefined): string[] {
-  const out: string[] = []
+/** `walkBehind`'s files, and whether it left out an output (`ownOutput`). */
+interface Behind {
+  readonly files: string[]
+  readonly outputs: boolean
+}
+
+function walkBehind(dir: string, bounds: LinkBounds | undefined): Behind {
+  const files: string[] = []
+  let outputs = false
   const walk = (abs: string, rel: string): void => {
     let entries
     try {
@@ -265,12 +313,14 @@ function walkBehind(dir: string, bounds: LinkBounds | undefined): string[] {
       if (e.isDirectory()) {
         const child = path.join(abs, e.name)
         if (!skipped(childRel) && !otherProject(bounds, child)) walk(child, childRel)
-      } else if ((e.isFile() || e.isSymbolicLink()) && !ownOutput(bounds, path.join(abs, e.name)))
-        out.push(childRel)
+      } else if (e.isFile() || e.isSymbolicLink()) {
+        if (ownOutput(bounds, path.join(abs, e.name))) outputs = true
+        else files.push(childRel)
+      }
     }
   }
   walk(dir, '')
-  return out.sort()
+  return { files: files.sort(), outputs }
 }
 
 /**
@@ -311,8 +361,13 @@ async function follow(
   if (st.isFile()) return `file\0${await hashFile(real).catch(absentOr)}`
   if (!st.isDirectory()) return 'special'
   const inner = new Set(seen).add(real)
+  const behind = walkBehind(real, bounds)
+  // `dist` under `dist/*.js` holds nothing but outputs once built: it keys as
+  // the link to nothing it was before the first build, or that build is
+  // never saved.
+  if (behind.files.length === 0 && behind.outputs) return NOTHING_BEHIND
   const parts = await Promise.all(
-    walkBehind(real, bounds).map(async (rel) => {
+    behind.files.map(async (rel) => {
       const abs = path.join(real, rel)
       const id = await hashFile(abs).catch(absentOr)
       return id.startsWith('120000:')

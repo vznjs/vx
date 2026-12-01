@@ -464,15 +464,20 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     (`.git`, `node_modules`, `.vx/cache` and `.yarn/cache` aside, as Nx's walker skips them), a link
     among them followed in turn. The target may be in the project,
     elsewhere in the workspace or outside it, but an `inputs.files` link
-    is never followed into another project. When a task its `dependsOn`
-    reaches there declares the target in its `inputs.files` or `outputs`,
+    is never followed into another project. When a task its key folds
+    (`dependsOn`, as `inputs.tasks` selects) declares the target there in
+    its `inputs.files` or `outputs`,
     the link keys its target string alone and a linked
     directory's walk skips that project: what the task reads there
     reaches its key as that task's input keys. Otherwise the run
     refuses it (`VX_E_NESTED_INPUT`), as it refuses a glob into another
     project. Followed, `b/src/a -> ../../a` keyed `a`'s git-ignored
     `dist`, so `a`'s restore re-keyed `b`, which was never saved
-    (2026-11-24). An `inputs.workspaceFiles` link has no boundary and
+    (2026-11-24). A link in the project to an output of the task, or of
+    a task there its key folds (`www -> dist`), keys its target string
+    alone too: the build writes it, and the key already holds that task.
+    A directory those outputs fill only in part keys its other files, and
+    keys as unbuilt while it holds none. An `inputs.workspaceFiles` link has no boundary and
     is followed anywhere. Retargeting a link
     changes the key, to equal bytes too; an edit behind it changes the
     key. A dangling link, or a loop of links, keys its target string
