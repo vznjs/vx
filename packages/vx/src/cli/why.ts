@@ -264,6 +264,10 @@ async function resolveTarget(
     if (matches.length > 1) {
       throw ambiguousTask('why', target, matches)
     }
+    // Asked outside the one project declaring it, a group read as a task
+    // that never ran, pointed at `vx last --stats`.
+    const kind = await declared()
+    if (kind === 'group' || kind === 'no-op task') throw groupRefusal(target, kind)
   }
   const ids = new LocalHistoryProvider(db).recentTaskIds()
   const invoked = ids.length === 0 && db.query('SELECT 1 FROM invocations LIMIT 1').get() !== null

@@ -973,6 +973,9 @@ describe('vx why of a declared task that never ran', () => {
       for (const [cwd, target, id] of [
         [app, 'all', 'app#all'],
         [root, 'app#all', 'app#all'],
+        // Bare from the root it read "no recorded runs for task", as if it
+        // could have run.
+        [root, 'all', 'all'],
       ] as const) {
         const r = await vx(cwd, ['why', target])
         expect({ code: r.code, err: r.err }).toEqual({
