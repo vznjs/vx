@@ -671,6 +671,7 @@ With this file, `vx run build --all` maps every project's `build` target the way
 **Persistent targets.** A target that says `continuous` is a persistent task, and never cached.
 
 - It is ready on spawn, as Nx has it: Nx starts the dependents once it has started. A run-commands `readyWhen` gates them (below).
+- Nx 24's target `readyWhen` gates them too. `logMatches` becomes `exec.persistent.readyWhen`, and a list of strings waits for each of them. vx has no `url`, `port`, `command` or `signal` check, so a target with one is ready on spawn, with a todo.
 - In a graph from an Nx older than that field, a target that runs a server executor is persistent too.
 - Server executors include `@nx/vite:dev-server` and `@nx/next:server`.
 - The target's name never decides: a cached `dev` caches like any other target.

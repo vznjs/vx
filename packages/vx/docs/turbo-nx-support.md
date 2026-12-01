@@ -152,7 +152,7 @@ A key a new upstream release adds fails vx's tests until it has a row here.
 | `targets.*.dependsOn` | mapped, with a note | `project:target` becomes `pkg#target`; project patterns and tags resolved; a target glob (`test:e2e--*`) expands over the workspace's target names, as Nx 19.5+ does, a same-project one over its own; `params: forward` gets a TODO. vx also keys a task on each task it depends on, as Nx does not, so an input only the upstream reads re-runs the dependant; the migration says so once. |
 | `targets.*.command` | mapped, with a note | Run as the `run-commands` shorthand: one POSIX sh line. |
 | `targets.*.cache` | supported | `cache: true` (or `cacheableOperations`) stays `cache: true`; persistent tasks stay uncached. |
-| `targets.*.continuous` | supported | An uncached `exec.persistent` task, ready on spawn: Nx starts its dependents once it has started, and so does vx. A run-commands `readyWhen` becomes `exec.persistent.readyWhen`. |
+| `targets.*.continuous` | supported | An uncached `exec.persistent` task, ready on spawn: Nx starts its dependents once it has started, and so does vx. A run-commands `readyWhen`, or the target's `readyWhen.logMatches` (Nx 24), becomes `exec.persistent.readyWhen`. |
 | `targets.*.parallelism` | not supported | `parallelism: false` gets a TODO to run with `--concurrency 1`; vx has no per-task exclusivity. |
 | `targets.*.metadata` | mapped, with a note | Only `nonAtomizedTarget` is read, to find `.env` files. |
 | `targets.*.syncGenerators` | not supported | One workspace note per generator list, counting its tasks, says to run `nx sync` (a migration: keep their output by hand); vx never runs sync generators. |

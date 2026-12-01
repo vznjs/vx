@@ -841,6 +841,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-migrate/nx-skipped-edge',
     'vx-migrate/nx-sync-note',
     'vx-migrate/nx-target-normalize',
+    'vx-migrate/nx-target-ready-when',
     'vx-migrate/nx-task-env',
     'vx-migrate/nx-tracked-output-input',
     'vx-migrate/nx-uncached-outputs',

@@ -29,7 +29,7 @@ import type { PackageMeta } from '../packages.js'
 import { refuseTaskNames } from '../plugin-gaps.js'
 import { withoutTakenBackBut } from '../glob-grammar.js'
 import { manifestGraph, type ManifestGraph } from '../manifest-graph.js'
-import { guardOutputs, mapRunCommands, shellQuote } from '../nx-command.js'
+import { guardOutputs, mapRunCommands, NX_ENV_READY, shellQuote } from '../nx-command.js'
 import { type Owner, runsScriptHooks, scriptCommand, yarnPnp, yarnRun } from '../script-command.js'
 import {
   ownFileTakeBacks,
@@ -76,6 +76,8 @@ interface NxTarget {
   dependsOn?: unknown[]
   cache?: boolean
   continuous?: boolean
+  /** Nx 24: how a continuous target's waiters tell it is ready. */
+  readyWhen?: unknown
   parallelism?: boolean
   syncGenerators?: unknown[]
   metadata?: { nonAtomizedTarget?: unknown }
@@ -1083,7 +1085,13 @@ function buildTask(
   // `build` carries it, its `dev` does not) or its name is in the legacy
   // `cacheableOperations` list. Caching every target with outputs would
   // cache refine's 204 persistent `dev` targets (tsup --watch, outputs `dist`).
-  const readyWhen = mapped?.readyWhen
+  // A run-commands `readyWhen` option ends the line itself; with none, a
+  // continuous target's own `readyWhen` says when its waiters may start.
+  const ready =
+    mapped?.readyWhen === undefined && persistentTarget(target)
+      ? targetReadyWhen(target.readyWhen, todos)
+      : undefined
+  const readyWhen = mapped?.readyWhen ?? ready?.pattern
   const persistent = readyWhen !== undefined || persistentTarget(target)
   // vx cleans outputs before a run and Nx never does. With git's file list
   // known, a wildcard-first output (`**/*.d.ts`) stays cached: core never
@@ -1187,7 +1195,12 @@ function buildTask(
     const call = nxSelfCall(mapped.command)
     if (call !== undefined) todos.push(call)
   }
-  const exec: Record<string, unknown> = { command: mapped.command }
+  const exec: Record<string, unknown> = {
+    command:
+      ready?.all === undefined
+        ? mapped.command
+        : `nx-env ${ready.all.map((m) => `--ready-when ${shellQuote(m)}`).join(' ')} -- ${shellQuote(mapped.command)}`,
+  }
   // Nx's `{ env }` inputs are core's `inputs.env`, which passes what it keys.
   const env: Record<string, unknown> = {}
   // Nx hands every task its target (`getNxEnvVariablesForTask`), and `nx exec
@@ -1795,6 +1808,53 @@ function persistentTarget(target: NxTarget): boolean {
   if (typeof target.continuous === 'boolean') return target.continuous
   const known = target.executor === undefined ? undefined : KNOWN_EXECUTORS[target.executor]
   return known?.persistent ?? false
+}
+
+/**
+ * A continuous target's Nx 24 `readyWhen` as vx's: `logMatches`, text the
+ * output holds (each string of a list, in any order), is the pattern, a
+ * list through `nx-env --ready-when`. Read as nothing, the target was ready
+ * on spawn and an e2e task Nx held until the server printed its banner
+ * started against no server. A probe vx has no twin for (`url`, `port`,
+ * `command`, `signal`) is a todo; a `port` of 0 or `auto` is no check in
+ * Nx either.
+ */
+function targetReadyWhen(
+  r: unknown,
+  todos: string[],
+): { pattern: string; all?: string[] } | undefined {
+  if (!isRecord(r)) return undefined
+  const lm = r['logMatches']
+  if (lm !== undefined && lm !== null) {
+    const all = (Array.isArray(lm) ? lm : [lm]).filter(
+      (m): m is string => typeof m === 'string' && m !== '',
+    )
+    if (all.length === 0) return undefined
+    // vx tests each line on its own, and fills no placeholder.
+    const odd = all.find(
+      (m) =>
+        m.includes('\n') ||
+        /\{(?:options|env)\.|\{(?:project|workspace)Root\}|\{projectName\}/.test(m),
+    )
+    if (odd !== undefined) {
+      todos.push(
+        `readyWhen.logMatches ${JSON.stringify(odd)}: vx matches one output line, with no placeholder filled — ` +
+          'the task is ready once it starts; set exec.persistent.readyWhen',
+      )
+      return undefined
+    }
+    return all.length === 1
+      ? { pattern: all[0]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
+      : { pattern: NX_ENV_READY, all }
+  }
+  if (r['port'] === 0 || r['port'] === 'auto') return undefined
+  const kind = ['url', 'port', 'command', 'signal'].find((k) => r[k] !== undefined && r[k] !== null)
+  if (kind !== undefined)
+    todos.push(
+      `readyWhen.${kind}: vx has no such check — the task is ready once it starts, so a task waiting for it may start too soon; ` +
+        'set exec.persistent.readyWhen to a line it prints once ready',
+    )
+  return undefined
 }
 
 /** Each project node's direct dependencies on the Nx graph, projects only. */

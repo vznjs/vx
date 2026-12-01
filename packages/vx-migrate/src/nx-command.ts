@@ -47,7 +47,7 @@ interface NxCommandContext {
 }
 
 /** The line `nx-env --ready-when` prints once every string is seen (`READY` in nx-env.cjs). */
-const NX_ENV_READY = '^nx-env: ready$'
+export const NX_ENV_READY = '^nx-env: ready$'
 
 /** A run-commands target as vx runs it. */
 interface RunCommandsLine {
