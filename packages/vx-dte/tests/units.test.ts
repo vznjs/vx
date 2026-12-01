@@ -7409,6 +7409,30 @@ it('says no stall as tasks are sent after a quiet wait', async () => {
   }
 }, 30_000)
 
+// Main's runs after 60cd43b still listed tasks "sent 0 s ago, not begun"
+// as a stall: a worker that joined after a long warm-up was sent them, and
+// the check ran while their batch was still on its way.
+it('says no stall as tasks are sent to a worker that joins after a quiet wait', async () => {
+  const waiting: string[] = []
+  const h = await harness(new Map([node('t1')]), undefined, 100, undefined, undefined, {
+    stalled: (w) => waiting.push(w),
+    stallMs: 400,
+    // A batch's send takes its time: sealed, compressed, through the relay.
+    sending: async (_, body) => {
+      if ((body as { type?: string }).type === 'batch') await Bun.sleep(250)
+    },
+  })
+  try {
+    void h.o.execute(h.req('t1'))
+    await Bun.sleep(600)
+    const a = await h.worker(1)
+    expect(await a.batches()).toEqual([['t1']])
+    expect(waiting).toEqual([])
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
 // A task core hands over while its upstream's entry is still being shared
 // passed the lost check before the run stranded: queued after, no worker
 // ever took it and the run hung until its timeout (2026-11-30).
