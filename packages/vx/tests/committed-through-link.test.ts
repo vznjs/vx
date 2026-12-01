@@ -314,6 +314,7 @@ it.each(["'src/**'", "'*.json'", "'src/*/a.txt'", "'{src,lib}/**'"])(
 // A literal output took its own link for a file when the target held none:
 // the clean unlinked `dist -> build-out`, the command made a plain `dist`, and
 // the target never got the run's files, on a miss and on a hit alike.
+// `dist/**` is the control: it never took the link itself.
 it.each(["'dist'", "'dist/'", "'dist/**'"])(
   'an output dir linked to an empty sibling stays the link (%s)',
   async (out) => {

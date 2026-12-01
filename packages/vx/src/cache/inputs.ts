@@ -3258,7 +3258,9 @@ async function scanUnion(
 ): Promise<Set<string>> {
   const matches = new Set<string>()
   const links: string[] = []
-  // The directories a pattern's static head walked (`scanRoot` stat'd each).
+  // The paths literals named, and the directories a pattern's static head
+  // walked (`scanRoot` stat'd each).
+  const literals = new Set<string>()
   const walkedHeads = new Set<string>()
   // Bun's scan skips FIFOs, sockets and devices, so `special` lists the
   // directories the walk entered. Derived only when asked.
@@ -3358,6 +3360,7 @@ async function scanUnion(
         const lit = normalizeGlob(pattern)
         roots?.add(path.dirname(path.resolve(cwd, lit)))
         take(lit)
+        literals.add(path.resolve(cwd, lit))
         continue
       }
       const from = scanRoot(cwd, pattern)
@@ -3379,12 +3382,13 @@ async function scanUnion(
   }
   // A literal names the path and its tree, walked through a directory link at
   // its head; otherwise one artifact would hold `dist` as a file and a
-  // directory. A head walked is the tree's even with nothing under it: taken
-  // as a file, the clean unlinked `dist -> out` while `out` was empty.
+  // directory. A literal's own link, walked, is its tree even with nothing
+  // under it: taken as a file, the clean unlinked `dist -> out` while `out`
+  // was empty.
   if (links.length > 0) {
     const sorted = [...matches].sort()
     for (const link of links) {
-      if (walkedHeads.has(link)) {
+      if (literals.has(link) && walkedHeads.has(link)) {
         matches.delete(link)
         continue
       }
