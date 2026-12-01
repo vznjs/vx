@@ -304,6 +304,7 @@ it('a token it could not check refuses the worker by that cause, and says it', a
     R3,
     proof(() => Promise.reject(new Error('GitHub keys: HTTP 503'))),
     (m) => said.push(m),
+    { ms: 0, againMs: 0 },
   )
   const a = await sealWorker(
     (info) => join(r.url, R3, 'worker', info, undefined),
@@ -315,6 +316,119 @@ it('a token it could not check refuses the worker by that cause, and says it', a
   const reason = 'its token could not be checked: GitHub keys: HTTP 503'
   expect((await until(a)).map((m) => m.body)).toEqual([{ type: 'refused', reason }])
   expect(said).toEqual([`[vx] dte: refused a worker: ${reason}`])
+})
+
+// 2026-11-30: a minute GitHub's token endpoint timed out refused two healthy
+// workers of one run: a check that could not run is tried again first.
+it('tries again a token it could not check, and admits the worker once it can', async () => {
+  const r = relay()
+  const said: string[] = []
+  let down = 2
+  const o = sealOrchestrator(
+    await join(r.url, R3, 'orchestrator', null, undefined),
+    R3,
+    {
+      sign: async () => 'token',
+      check: async () => {
+        if (down-- > 0) throw new Error("GitHub's OIDC token: The operation timed out.")
+        return true
+      },
+      mismatch: 'run both in this repository',
+    },
+    (m) => said.push(m),
+    { ms: 60_000, againMs: 0 },
+  )
+  const a = await sealWorker(
+    (info) => join(r.url, R3, 'worker', info, undefined),
+    R3,
+    { sign: async () => 'token', check: async () => true, mismatch: '' },
+    { v: 1 },
+  )
+  const [joined] = await until(o)
+  expect(joined!.body).toMatchObject({ type: 'joined', id: a.id, info: { v: 1 } })
+  expect(said).toEqual([])
+  await o.send(a.id, { type: 'welcome', name: 'worker#1' })
+  expect((await until(a)).map((m) => m.body)).toEqual([{ type: 'welcome', name: 'worker#1' }])
+})
+
+// Review of the above: before its hello a worker said nothing, so a check
+// tried again past 3 heartbeats lost it on both sides before it could pass.
+it('keeps a worker whose check is tried again alive past the heartbeats that lose a quiet one', async () => {
+  const served = servedRelay({ heartbeatMs: 100 })
+  stops.push(() => served.stop())
+  const until = performance.now() + 800
+  const o = sealOrchestrator(
+    await join(served.url, R3, 'orchestrator', null, undefined),
+    R3,
+    {
+      sign: async () => 'token',
+      check: async () => {
+        if (performance.now() < until) throw new Error('timed out')
+        return true
+      },
+      mismatch: 'run both in this repository',
+    },
+    () => {},
+    { ms: 60_000, againMs: 100 },
+  )
+  const a = await sealWorker(
+    (info) => join(served.url, R3, 'worker', info, undefined),
+    R3,
+    { sign: async () => 'token', check: async () => true, mismatch: '' },
+    { v: 1 },
+  )
+  a.quiet(() => void a.send('orchestrator', { type: 'report' }))
+  const got: RelayMessage[] = []
+  const worker = (async () => {
+    for (;;) got.push(...(await a.poll()))
+  })()
+  void worker.catch(() => undefined)
+  let joined: RelayMessage | undefined
+  while (joined === undefined)
+    joined = (await o.poll()).find((m) => (m.body as { type?: string }).type === 'joined')
+  expect(performance.now()).toBeGreaterThanOrEqual(until)
+  await o.send(a.id, { type: 'welcome', name: 'worker#1' })
+  for (let i = 0; i < 100 && got.length === 0; i++) await Bun.sleep(10)
+  expect(got.map((m) => m.body)).toEqual([{ type: 'welcome', name: 'worker#1' }])
+  await a.leave()
+})
+
+// Review of the above: a retry awaited in the poll held every admitted
+// worker's messages for as long as GitHub took to fail it again.
+it('reads an admitted worker while another’s check is tried again', async () => {
+  const r = relay()
+  let b = 0
+  const o = sealOrchestrator(
+    await join(r.url, R3, 'orchestrator', null, undefined),
+    R3,
+    {
+      sign: async () => 'token',
+      check: (token) => {
+        if (token !== 'b') return Promise.resolve(true)
+        return b++ === 0 ? Promise.reject(new Error('timed out')) : new Promise<boolean>(() => {})
+      },
+      mismatch: 'run both in this repository',
+    },
+    () => {},
+    { ms: 60_000, againMs: 0 },
+  )
+  const worker = (token: string) =>
+    sealWorker(
+      (info) => join(r.url, R3, 'worker', info, undefined),
+      R3,
+      { sign: async () => token, check: async () => true, mismatch: '' },
+      { v: 1 },
+    )
+  const a = await worker('a')
+  await until(o)
+  await o.send(a.id, { type: 'welcome', name: 'worker#1' })
+  await until(a)
+  await worker('b')
+  expect(await o.poll()).toEqual([])
+  // The retry is out, and never answers.
+  while (b < 2) await Bun.sleep(1)
+  await a.send('orchestrator', { type: 'ran', task: 't' })
+  expect((await until(o)).map((m) => m.body)).toEqual([{ type: 'ran', task: 't' }])
 })
 
 it('loses a worker whose body the relay changed', async () => {
@@ -731,6 +845,46 @@ it('asks GitHub for an OIDC token again after a 5xx, three tries at most, never 
   await expect(oidcToken(url, 'b', 'aud')).rejects.toThrow("GitHub's OIDC token: HTTP 401")
   expect(calls).toBe(1)
 })
+
+// 2026-11-30: a slow minute of GitHub's token endpoint ended four workers
+// in a day before they joined. A join, with nothing else to do, waits longer.
+it('asks GitHub for a join token past three failed tries, a hello token three at most', async () => {
+  let calls = 0
+  let fail: number[] = []
+  const issuer = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(req) {
+      if (new URL(req.url).pathname !== '/token') return new Response(null, { status: 404 })
+      calls++
+      const status = fail.shift()
+      return status === undefined ? Response.json({ value: 'tok' }) : new Response(null, { status })
+    },
+  })
+  stops.push(async () => {
+    await issuer.stop(true)
+  })
+  process.env['ACTIONS_ID_TOKEN_REQUEST_URL'] = `http://127.0.0.1:${issuer.port}/token?v=1`
+  process.env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'] = 'req-token'
+  process.env['GITHUB_REPOSITORY_ID'] = '11'
+  try {
+    const proof = githubProof(async () => ({}))
+    fail = [503, 503, 503]
+    expect(await proof.sign!(['join', R, 'n'])).toBe('tok')
+    expect(calls).toBe(4)
+    calls = 0
+    fail = [503, 503, 503, 503]
+    await expect(proof.sign!(['hello', R, 'h'])).rejects.toThrow("GitHub's OIDC token: HTTP 503")
+    expect(calls).toBe(3)
+  } finally {
+    for (const k of [
+      'ACTIONS_ID_TOKEN_REQUEST_URL',
+      'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+      'GITHUB_REPOSITORY_ID',
+    ])
+      delete process.env[k]
+  }
+}, 30_000)
 
 // 2026-10-31, PR #4887: GitHub's token endpoint held one request open, and
 // that one try spent the whole 10 s budget, so small#5 never joined.

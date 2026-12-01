@@ -196,10 +196,11 @@ export interface Participant {
   resumed(f: (peer?: string) => void): void
   /**
    * A worker's `f` is told when it said nothing to its orchestrator a
-   * heartbeat: it says something now, its live report. Untold, the wire
-   * sends a beat. The orchestrator is never told: it speaks on no timer.
+   * heartbeat: it says something now, its live report. Untold, or `f`
+   * answering false (nothing it can say yet), the wire sends a beat. The
+   * orchestrator is never told: it speaks on no timer.
    */
-  quiet(f: (peer: string) => void): void
+  quiet(f: (peer: string) => boolean | void): void
   send(to: string, body: unknown): Promise<void>
   /** Held up to one heartbeat, which also keeps this participant alive. */
   poll(signal?: AbortSignal): Promise<RelayMessage[]>
@@ -335,7 +336,7 @@ export async function join(
   }
   /** When this side last sent each peer anything: a worker quiet a heartbeat says something. */
   const said = new Map<string, number>()
-  let onQuiet: ((peer: string) => void) | undefined
+  let onQuiet: ((peer: string) => boolean | void) | undefined
   /** The ack owed `to`, if any, for a send to it to carry; and `to` was just said to. */
   const owed = (to: string): { a?: number } => {
     said.set(to, performance.now())
@@ -486,10 +487,7 @@ export async function join(
       if (role === 'orchestrator') continue
       if (now - (said.get(peer) ?? 0) < QUIET_BEATS * heartbeatMs) continue
       said.set(peer, now)
-      if (onQuiet !== undefined) {
-        onQuiet(peer)
-        continue
-      }
+      if (onQuiet !== undefined && onQuiet(peer) !== false) continue
       let o = outbox.get(peer)
       if (o === undefined) outbox.set(peer, (o = { next: 0, unacked: new Map() }))
       const seq = ++o.next

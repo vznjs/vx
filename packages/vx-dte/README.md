@@ -1070,8 +1070,13 @@ a worker's when it is done.
   since that loss is reported on its own.
 - Its number still reaches the receiver, carrying nothing, so the sends
   after it are not held up.
-- A worker whose OIDC token could not be checked is refused by that cause,
-  not as a key mismatch, and the run says so.
+- A worker asks GitHub for its `join` token for up to a minute, 20 tries;
+  every other token ask stops at 3 tries in 10 s.
+- A worker whose OIDC token could not be checked (GitHub out of reach) is
+  checked again for a minute, 2 s after each failed check, off the loop
+  that reads the other workers.
+- Only then is it refused, by that cause, not as a key mismatch, and the
+  run says so.
 
 </details>
 

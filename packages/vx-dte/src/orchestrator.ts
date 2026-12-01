@@ -915,6 +915,8 @@ export class Orchestrator extends RunReport<Worker> {
       byId.delete(id)
       job.worker = a.id
       job.sentAt = performance.now()
+      // The run moved: a stall said as a batch was on its way listed its tasks "sent 0 s ago".
+      this.movedAt = job.sentAt
       a.usage.sent(job.sentAt)
       a.busy.set(id, job)
       job.held = {

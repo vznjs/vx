@@ -535,6 +535,49 @@ it('a worker its orchestrator went silent on says so, joins again, and exits 0 a
   }
 })
 
+// Every worker whose hello came a heartbeat late warned "sending report to
+// the orchestrator failed: no session with the orchestrator yet": its
+// heartbeat, before the run took it, had no one to tell.
+it('a worker says no heartbeat failed before the run takes it', async () => {
+  const served = servedRelay({ heartbeatMs: 100 })
+  const written: string[] = []
+  const write = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((chunk: string) => {
+    written.push(String(chunk))
+    return true
+  }) as typeof process.stderr.write
+  try {
+    const o = sealOrchestrator(
+      await join(served.url, R, 'orchestrator', null, undefined),
+      R,
+      secretProof('s'),
+    )
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root: process.cwd(),
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => fakeArtifacts().artifacts,
+    })
+    // Its hello waits on this side's next poll: heartbeats pass first.
+    await Bun.sleep(300)
+    let id: string | undefined
+    for (let i = 0; i < 200 && id === undefined; i++)
+      for (const { from, body } of flat(await o.poll())) {
+        const m = body as { type: string; id?: string }
+        if (from === 'relay' && m.type === 'joined') id = m.id
+      }
+    await o.send(id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
+    await o.send(id!, { type: 'exit' })
+    expect(await code).toBe(0)
+    expect(written.join('')).not.toContain('sending report')
+  } finally {
+    process.stderr.write = write
+    await served.stop()
+  }
+})
+
 // One never answered again (a hung run) ends at its next silence, not a join loop.
 it('a worker whose join the orchestrator never answers ends at its silence', async () => {
   const served = servedRelay({ heartbeatMs: 100 })
@@ -2207,9 +2250,13 @@ for (const how of ['fault', 'report'] as const)
 // ended, though no task to come read them: main's small#3 sat idle 232 s
 // after test.bun.examples, which nothing follows (2026-11-30).
 // A group after it reads nothing; a likely hit after it may yet miss and read them.
+// A group also waiting on a running task kept main's mac#2 idle 137 s after its
+// last task (canary.sandbox.cold-build, under `canary` and `main`).
 for (const [after, goes] of [
   ['nothing', true],
   ['a group', true],
+  ['a group still waiting on a running task', true],
+  ['groups ending late', true],
   ['a likely hit', false],
 ] as const)
   it(`lets go a worker whose kept files no task to come reads: ${after} after it`, async () => {
@@ -2217,13 +2264,28 @@ for (const [after, goes] of [
     let o: Orchestrator | undefined
     const group = [
       'g',
-      { id: 'g', deps: ['u'], projectDir: '/ws', config: {} },
+      {
+        id: 'g',
+        deps: after === 'a group' ? ['u'] : ['u', 'long'],
+        projectDir: '/ws',
+        config: {},
+      },
     ] as unknown as readonly [string, TaskNode]
     const h = await harness(
       new Map([
         node('u'),
         node('long'),
-        ...(after === 'a group' ? [group] : after === 'a likely hit' ? [node('v', ['u'])] : []),
+        ...(after === 'groups ending late'
+          ? ([
+              ['canary', { id: 'canary', deps: ['u'], projectDir: '/ws', config: {} }],
+              ['deploy', { id: 'deploy', deps: ['long'], projectDir: '/ws', config: {} }],
+              ['main', { id: 'main', deps: ['canary', 'deploy'], projectDir: '/ws', config: {} }],
+            ] as unknown as [string, TaskNode][])
+          : after.startsWith('a group')
+            ? [group]
+            : after === 'a likely hit'
+              ? [node('v', ['u'])]
+              : []),
       ]),
       undefined,
       400,
@@ -7403,6 +7465,30 @@ it('says no stall as tasks are sent after a quiet wait', async () => {
     expect(await a.batches()).toEqual([['t1']])
     await a.say({ type: 'report', running: ['t1'], batch: 1, load: { cpu: 0, memory: 0 } })
     await Bun.sleep(100)
+    expect(waiting).toEqual([])
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+// Main's runs after 60cd43b still listed tasks "sent 0 s ago, not begun"
+// as a stall: a worker that joined after a long warm-up was sent them, and
+// the check ran while their batch was still on its way.
+it('says no stall as tasks are sent to a worker that joins after a quiet wait', async () => {
+  const waiting: string[] = []
+  const h = await harness(new Map([node('t1')]), undefined, 100, undefined, undefined, {
+    stalled: (w) => waiting.push(w),
+    stallMs: 400,
+    // A batch's send takes its time: sealed, compressed, through the relay.
+    sending: async (_, body) => {
+      if ((body as { type?: string }).type === 'batch') await Bun.sleep(250)
+    },
+  })
+  try {
+    void h.o.execute(h.req('t1'))
+    await Bun.sleep(600)
+    const a = await h.worker(1)
+    expect(await a.batches()).toEqual([['t1']])
     expect(waiting).toEqual([])
   } finally {
     await h.stop()
