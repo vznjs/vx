@@ -45,12 +45,18 @@ it.skipIf(process.platform !== 'linux')(
     expect(vxAt(undefined, r, 'lock').exitCode).toBe(0)
     // Outputs on disk: the forced run's clean is the call the full table refuses.
     expect(vxAt(undefined, r, 'run', 'build', '--all').exitCode).toBe(0)
-    const p = vxAt(48, r, 'run', 'build', '--all', '--force', '--concurrency', '24')
-    const out = p.stdout.toString() + p.stderr.toString()
-    expect(out).not.toContain('projects.lock is invalid')
-    expect(out).toContain('out of file descriptors; raise the limit (ulimit -n 4096)')
+    // Bun's own start needs a machine-dependent share of the table: at 48 a
+    // CI runner's bun died before vx ran. A sweep finds a limit vx reaches.
+    let named = 0
+    for (const limit of [48, 56, 64, 72, 80]) {
+      const p = vxAt(limit, r, 'run', 'build', '--all', '--force', '--concurrency', '24')
+      const out = p.stdout.toString() + p.stderr.toString()
+      expect(out).not.toContain('projects.lock is invalid')
+      if (out.includes('out of file descriptors; raise the limit (ulimit -n 4096)')) named++
+    }
+    expect(named).toBeGreaterThan(0)
   },
-  60_000,
+  120_000,
 )
 
 // A full table answered "not broken", and the run remembers its answer: a
