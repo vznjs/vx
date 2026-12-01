@@ -6687,8 +6687,10 @@ indexes them.
 - It reads every page of `packages/vx/docs` at this vx's release tag on
   GitHub (`v<version>`), online, each time. Nothing ships inside vx.
 - A source checkout reads `main`.
-- Each page is cut at its headings. A section that holds every word of
-  the query matches.
+- Each page is cut at every heading, whatever its level. A section that
+  holds every word of the query matches.
+- A dotted field also matches the section its place names:
+  `vx docs exec.env` finds `env` under `exec`.
 - A word in a section's heading ranks it above any count in its text, and
   the word itself (`outputs (optional)`) above one inside a longer word
   (`outputsMissingFacts`).

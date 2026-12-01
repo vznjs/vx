@@ -91,7 +91,30 @@ describe('searchDocs', () => {
     expect(searchDocs(page, ['usage'], 5).map((h) => [h.text.split('\n')[1], h.url])).toEqual([
       ['run usage', 'https://vznjs.github.io/vx/cli/#usage'],
       ['watch usage', 'https://vznjs.github.io/vx/cli/#usage-2'],
+      ['deep', 'https://vznjs.github.io/vx/cli/#usage-1'],
     ])
+  })
+
+  it('a field finds its own section, at any heading level, and by its place', () => {
+    // `##### inputs.env` stayed inside InputsConfig, so `vx docs inputs.env`
+    // led with exec's `#### env`, and `vx docs exec.env` with InputsConfig.
+    const schema = {
+      schema: [
+        '### exec (optional)',
+        'exec runs a command.',
+        '#### env (optional)',
+        'passThrough and define; not inputs.env, which keys.',
+        '### inputs (optional)',
+        '#### InputsConfig',
+        'inputs.env inputs.env inputs.env exec.env exec.env',
+        '##### inputs.env (optional)',
+        'Names whose values key the task.',
+      ].join('\n'),
+    }
+    expect(searchDocs(schema, ['inputs.env'], 1).map((h) => [h.heading, h.url])).toEqual([
+      ['inputs.env (optional)', 'https://vznjs.github.io/vx/schema/#inputsenv-optional'],
+    ])
+    expect(searchDocs(schema, ['exec.env'], 1).map((h) => h.heading)).toEqual(['env (optional)'])
   })
 
   it('a heading holding the word itself outranks one holding it inside a longer word', () => {
