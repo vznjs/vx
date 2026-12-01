@@ -1085,6 +1085,15 @@ export function defaultLogger(
           }
         }
         for (const t of persistentTails.values()) {
+          // Under errors-only a healthy server's tail is kept, not printed:
+          // reset here, what it wrote between ready and the summary (often
+          // its crash message) was gone when it died.
+          if (
+            view.mode === 'errors-only' &&
+            t.outcome !== undefined &&
+            t.outcome.status !== 'failed'
+          )
+            continue
           resetTail(t.out)
           resetTail(t.err)
         }
