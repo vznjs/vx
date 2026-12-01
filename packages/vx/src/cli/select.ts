@@ -34,6 +34,7 @@ import {
   maskedCommand,
   maskedLine,
   nearest,
+  printable,
   relPosix,
   UserError,
 } from '../util/index.js'
@@ -763,7 +764,7 @@ export async function pickTask(
     const name = `${e.project}#${e.task}`
     // Padded only to line up a description: trailing spaces past the
     // terminal's width wrapped every bare row into a blank line.
-    const desc = e.description ? `  ${e.description}` : ''
+    const desc = e.description ? `  ${printable(e.description)}` : ''
     const id = desc === '' ? name : name + ' '.repeat(idW - Bun.stringWidth(name))
     out.write(`  ${n}. ${id}${desc}\n`)
   })

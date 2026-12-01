@@ -11,6 +11,7 @@ import {
   formatTaskExecutedLine,
   formatTaskHitLine,
   formatTaskSkippedLine,
+  planList,
 } from '../src/report/framed-output.js'
 import { idParts } from '../src/ui/components.js'
 import type { TaskOutcome } from '../src/graph/outcome.js'
@@ -793,6 +794,23 @@ describe('persistent task framing', () => {
     expect(formatFrameClose(n, outcome('@vzn/vx#lint', 'success'))).toBe(
       '└─ @vzn/vx#lint ── (0ms) success',
     )
+  })
+
+  it("a --dry row's description is escaped, as vx show prints it", () => {
+    // Its line break split the row, and its escape reached the terminal.
+    const lines = planList([
+      {
+        node: node('a#t', 'true'),
+        status: 'run',
+        tone: 'info',
+        cache: 'miss',
+        cacheTone: 'muted',
+        worker: 'local',
+        note: 'two\nlines \u001b[31mred',
+      } as unknown as Parameters<typeof planList>[0][number],
+    ]).lines({ enabled: false })
+    expect(lines.length).toBe(1)
+    expect(lines[0]!.endsWith('a#t  two\\x0alines \\x1b[31mred')).toBe(true)
   })
 
   it("a multi-line command's later lines hang under its first", () => {
