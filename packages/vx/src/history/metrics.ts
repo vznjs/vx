@@ -921,8 +921,16 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
             : old.length === 0 && prevNoWrite
               ? `the previous run did not write the local cache (${NO_LOCAL_WRITE})`
               : null
+    // Each side's own warning, this run's first: it is the one asked about.
+    const thisWithheld =
+      unsaved === null && cur.length === 0 && isPassStatus(this_.status)
+        ? withheldSave(db, runId, taskId)
+        : undefined
     const withheld =
-      unsaved === null && old.length === 0 && isPassStatus(prev.status)
+      unsaved === null &&
+      thisWithheld === undefined &&
+      old.length === 0 &&
+      isPassStatus(prev.status)
         ? withheldSave(db, prev.runId, taskId)
         : undefined
     // An entry a remote put here arrives with no fingerprints (the artifact
@@ -949,11 +957,13 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
             'without `cache: true` vx saves nothing for it, so it cannot say which of its `inputs` changed; with no `inputs`, it counts as changed on every run'
           : unsaved !== null
             ? `cache key changed but input fingerprints are unavailable — ${unsaved} and saved no entry; only the key change is known`
-            : withheld !== undefined
-              ? `cache key changed but input fingerprints are unavailable — the previous run did not save its result (${withheld}); only the key change is known`
-              : remote !== null
-                ? `cache key changed but input fingerprints are unavailable — ${remote} was restored from the remote cache, which keeps no input fingerprints, so vx cannot name what changed; only the key change is known`
-                : 'cache key changed but input fingerprints are unavailable — the entry was pruned (or the row predates the `cached` column); only the key change is known',
+            : thisWithheld !== undefined
+              ? `cache key changed but input fingerprints are unavailable — this run did not save its result (${thisWithheld}); only the key change is known`
+              : withheld !== undefined
+                ? `cache key changed but input fingerprints are unavailable — the previous run did not save its result (${withheld}); only the key change is known`
+                : remote !== null
+                  ? `cache key changed but input fingerprints are unavailable — ${remote} was restored from the remote cache, which keeps no input fingerprints, so vx cannot name what changed; only the key change is known`
+                  : 'cache key changed but input fingerprints are unavailable — the entry was pruned (or the row predates the `cached` column); only the key change is known',
     }
   }
 
