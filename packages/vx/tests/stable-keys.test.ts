@@ -113,6 +113,36 @@ describe('dependsOnSiblingOutputs — restore-tier stability gate', () => {
       expect(gate(['src/**'], declared(['dist/**'], ['B']))).toBe(true)
       expect(gate(['src/**'], declared([]))).toBe(true)
     })
+
+    // A server keyed on `files: []` behind another server in its project.
+    it('does not reach a task reading and writing no file of the project', () => {
+      expect(gate([], declared(['dist/**'], ['B']))).toBe(false)
+      expect(gate([], declared([]))).toBe(false)
+      expect(
+        dependsOnSiblingOutputs(
+          {
+            projectName: 'B',
+            config: { inputs: { files: [] }, outputs: { files: [] }, cache: true },
+          } as unknown as TaskNode,
+          new Set(['B']),
+          false,
+        ),
+      ).toBe(false)
+      // CONTROL: one file read, or one written, stays in reach.
+      expect(gate(['package.json'], declared([], ['B']))).toBe(true)
+      expect(
+        dependsOnSiblingOutputs(
+          {
+            projectName: 'B',
+            config: { inputs: { files: [] }, outputs: { files: ['out/**'] }, cache: true },
+          } as unknown as TaskNode,
+          new Set(['B']),
+          false,
+          undefined,
+          declared([], ['B']),
+        ),
+      ).toBe(true)
+    })
   })
 
   it('a project-relative reader whose only upstream producer is ANOTHER project → STABLE', () => {
