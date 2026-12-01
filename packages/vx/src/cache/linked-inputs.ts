@@ -192,13 +192,17 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
     path.join(realOr(path.dirname(bounds.link)), path.basename(bounds.link)),
   )
   const target = relPosix(realOr(bounds.root), real)
+  // The root project's name is `//`, which says nothing to a reader.
+  const root = owner.name === '//'
+  const into = root ? 'the workspace root' : `the project ${owner.name}`
+  const of = root ? 'a root task (//#<task>)' : `a task of ${owner.name}`
   throw new UserError(
-    `${bounds.taskId} reads ${link} in inputs.files, a link into the project ${owner.name} ` +
+    `${bounds.taskId} reads ${link} in inputs.files, a link into ${into} ` +
       `(${target}): a project's inputs never reach another project's files, so an edit there ` +
       `would replay a stale hit. ` +
       (declared === undefined
-        ? `Depend on a task of ${owner.name}`
-        : `Depend on a task of ${owner.name} that declares ${rel === '' ? "'**'" : rel} in its inputs.files or outputs`) +
+        ? `Depend on ${of}`
+        : `Depend on ${of} that declares ${rel === '' ? "'**'" : rel} in its inputs.files or outputs`) +
       `, or take the link back ` +
       `with "!${own}" and name the files in inputs.workspaceFiles (${JSON.stringify(target)}).`,
     'VX_E_NESTED_INPUT',

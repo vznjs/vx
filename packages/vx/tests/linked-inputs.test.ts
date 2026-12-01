@@ -603,6 +603,38 @@ describe('a link into another project keys as the link', () => {
     TIMEOUT,
   )
 
+  // The root project's name is `//`: "a link into the project //".
+  it(
+    "a link into the root project's files names the workspace root, not project //",
+    async () => {
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\n')
+      await writeFile(
+        path.join(root, 'vx.config.mjs'),
+        `export default { tasks: { r: { exec: { command: 'true' } } } }`,
+      )
+      // Unnamed, the root project is `//`.
+      await writeFile(path.join(root, 'package.json'), '{ "private": true }\n')
+      await mkdir(path.join(root, 'shared'), { recursive: true })
+      await writeFile(path.join(root, 'shared', 's.txt'), 'S\n')
+      const b = await addProject(root, 'b', {
+        config: `export default { tasks: { build: { exec: { command: 'cat src/s/s.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+      })
+      await mkdir(path.join(b, 'src'))
+      await symlink('../../../shared', path.join(b, 'src', 's'))
+      commit('fixture')
+      const err = await all().then(
+        () => undefined,
+        (e: unknown) => e as Error & { code?: string },
+      )
+      const said_ = `${err?.message ?? ''}${said.join('')}`
+      expect(said_).toContain(
+        'b#build reads packages/b/src/s in inputs.files, a link into the workspace root (shared)',
+      )
+      expect(said_).toContain('Depend on a root task (//#<task>), or take the link back')
+    },
+    TIMEOUT,
+  )
+
   it(
     'a link among inputs.workspaceFiles still keys what is behind it, in a project too',
     async () => {
