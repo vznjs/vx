@@ -776,6 +776,39 @@ describe('cacheKeyDiff', () => {
   })
 })
 
+// A pass built on a dependency whose result was not saved (a server that
+// died, an unsaved upstream) saves nothing and says nothing itself: the note
+// blamed a prune.
+it('names the dependency a run built on, not a prune', () => {
+  const run = (cache: Cache, hash: string, runId: string, startedAt: number, blockedBy?: string) =>
+    runHistory(cache).recordRun(
+      mkRun({
+        hash,
+        project: 'pkg',
+        task: 'test',
+        runId,
+        startedAt,
+        ...(blockedBy ? { blockedBy } : {}),
+      }),
+    )
+  withCache((cache) => {
+    run(cache, 'hA', 'r-1', 1000)
+    run(cache, 'hB', 'r-2', 2000, 'pkg#build')
+    seedEntryInputs(cache, 'hA', [{ kind: 'file', name: 'a.ts', hash: 'x' }])
+    expect(cacheKeyDiff(indexDb(cache), 'r-2', 'pkg#test').note).toBe(
+      'cache key changed but input fingerprints are unavailable — this run built on pkg#build, whose result was not saved, and saved no entry; only the key change is known',
+    )
+  })
+  withCache((cache) => {
+    run(cache, 'hA', 'r-1', 1000, 'pkg#build')
+    run(cache, 'hB', 'r-2', 2000)
+    seedEntryInputs(cache, 'hB', [{ kind: 'file', name: 'a.ts', hash: 'x' }])
+    expect(cacheKeyDiff(indexDb(cache), 'r-2', 'pkg#test').note).toBe(
+      'cache key changed but input fingerprints are unavailable — the previous run built on pkg#build, whose result was not saved, and saved no entry; only the key change is known',
+    )
+  })
+})
+
 describe('getRun', () => {
   it('returns null for an unknown runId', () => {
     withCache((cache) => {
@@ -1237,8 +1270,12 @@ describe('whyDidThisRerunQuery', () => {
     expect(verdict({ prevBlockedBy: ['pkg#build', false], entryAt: 2500 })).toBe(
       'cache key unchanged — the previous run on this key built on a dependency it left out (pkg#build, --exclude-dependencies), so it saved nothing and there was nothing to hit',
     )
-    // CONTROL: a blocker that run recorded is no left-out dependency.
-    expect(verdict({ prevBlockedBy: ['pkg#build', true] })).toBe(unsaved)
+    // A blocker that run recorded is no left-out dependency: it built on a
+    // result that was not saved (a server that died under it). This blamed
+    // a failed save or a prune.
+    expect(verdict({ prevBlockedBy: ['pkg#build', true] })).toBe(
+      'cache key unchanged — the previous run on this key built on pkg#build, whose result was not saved, so it saved nothing and there was nothing to hit',
+    )
     expect(verdict({ prevPolicy: 'local:r,remote:' })).toBe(
       'cache key unchanged — the previous run on this key did not write the cache (--no-cache, or a --cache-policy without write), so there was nothing to hit',
     )
