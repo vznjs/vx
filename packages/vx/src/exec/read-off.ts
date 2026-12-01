@@ -43,10 +43,20 @@ self.onmessage = async (e) => {
   if (m.probe !== undefined) { const l = live.get(m.probe); postMessage({ asked: m.ask, left: l === undefined ? false : await writerLeft(l.fd) }); return }
   if (m.more !== undefined) { const l = live.get(m.more); if (l) { l.credit++; wake(l) } return }
   if (m.cancel !== undefined) { const l = live.get(m.cancel); if (l) { l.r.cancel().catch(() => {}); l.credit = Infinity; wake(l) } return }
-  const r = Bun.file(m.fd).stream().getReader()
+  let r
+  try {
+    r = Bun.file(m.fd).stream().getReader()
+  } catch (err) {
+    // A full table refuses Bun's dup (EMFILE): thrown here it ended the
+    // thread, and with it every task's output, and the run hung.
+    try { closeSync(m.fd) } catch {}
+    postMessage({ id: m.id, done: true, error: String(err?.message ?? err), code: err?.code })
+    return
+  }
   const l = { r, credit: ${WINDOW}, wake: undefined, fd: m.fd }
   live.set(m.id, l)
   let error
+  let code
   try {
     for (;;) {
       while (l.credit <= 0) await new Promise((res) => (l.wake = res))
@@ -57,13 +67,15 @@ self.onmessage = async (e) => {
     }
   } catch (err) {
     error = String(err?.message ?? err)
+    code = err?.code
   }
   live.delete(m.id)
   // The descriptor is this thread's from the hand-off: closed only once its
   // stream ended, as a number closed before the first pull is reused by the
-  // next spawn's pipe and read as this one.
-  closeSync(m.fd)
-  postMessage({ id: m.id, done: true, error })
+  // next spawn's pipe and read as this one. A close refused (EBADF, the
+  // number gone under it) still ends the stream: unsaid, the task hung.
+  try { closeSync(m.fd) } catch {}
+  postMessage({ id: m.id, done: true, error, code })
 }
 `
 
@@ -85,6 +97,7 @@ function thread(): Worker {
       chunk?: Uint8Array
       done?: true
       error?: string
+      code?: string
       asked?: number
       left?: boolean
     }
@@ -103,7 +116,9 @@ function thread(): Worker {
     // An idle thread keeps no run alive.
     if (open.size === 0) w.unref()
     if (o.cancelled !== undefined) o.cancelled()
-    else if (m.error !== undefined) o.c.error(new Error(m.error))
+    else if (m.error !== undefined)
+      // Its code crosses too: EMFILE is named as the limit to raise.
+      o.c.error(Object.assign(new Error(m.error), m.code === undefined ? {} : { code: m.code }))
     else o.c.close()
   }
   w.unref()
