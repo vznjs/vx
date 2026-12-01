@@ -305,6 +305,7 @@ it("a skip's log and why say why it never ran when no blocker's log can tell", a
     'f',
     `export default { tasks: {
   mac: { exec: { command: 'echo mac', platforms: ['${other}'] } },
+  onmac: { dependsOn: ['mac'], exec: { command: 'true' } },
   bad: { exec: { command: 'exit 3' } },
   bad2: { dependsOn: ['bad'], exec: { command: 'true' } },
   slow: { exec: { command: 'sleep 5' } },
@@ -342,6 +343,11 @@ it("a skip's log and why say why it never ran when no blocker's log can tell", a
   )
   expect(vx('why', 'f#mac').out).toContain(
     'verdict   this task was skipped: it needs another platform',
+  )
+  // A platform skip's dependant read "f#mac did not pass", as a failure's does.
+  expect(vx('run', 'f#onmac').code).toBe(0)
+  expect(vx('why', 'f#onmac').out).toContain(
+    'verdict   this task was skipped: f#mac needs another platform',
   )
 }, 30_000)
 

@@ -552,7 +552,8 @@ The key matched, but no stored result could be used. The line says why.
 This run made no key, or there is no earlier run.
 
 - `this task was skipped: it needs another platform, so it recorded no cache key`<br/>it waits for a worker of that platform
-- `this task never ran: … did not pass, so it recorded no cache key`<br/>a task it depends on failed or was skipped
+- `this task was skipped: … needs another platform, so it recorded no cache key`<br/>a task it depends on was skipped for another platform
+- `this task never ran: … failed, so it recorded no cache key`<br/>a task it depends on failed (or was aborted)
 - `this task never ran: --fail-fast stopped the run before it started, so it recorded no cache key`<br/>another task failed first
 - `this task was skipped, so it recorded no cache key`<br/>its row does not say why
 - ``this task's cache key could not be derived, so its command never ran (…)``<br/>the line names the `vx last` command that shows why
