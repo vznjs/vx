@@ -72,6 +72,7 @@ export {
 } from './run-history.js'
 export { encodeHits, HIT, HitBatch, hitRecords, type HitRows } from './hit-rows.js'
 export {
+  failuresTrimmed,
   type KeptFailure,
   keepRunNotes,
   keptFailures,

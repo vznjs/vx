@@ -400,6 +400,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'last-input-moved',
     'last-live',
     'last-log',
+    'last-log-server',
     'last-root-spelling',
     'last-sql',
     'last-stats',

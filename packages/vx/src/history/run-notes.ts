@@ -99,6 +99,14 @@ export function keptWarnings(db: Database, runId: string): string[] {
   return rows.map((r) => r.text)
 }
 
+/** Whether `runId` is older than the newest `KEPT` runs that kept failures: what it kept was trimmed. */
+export function failuresTrimmed(db: Database, runId: string): boolean {
+  const newer = db
+    .query('SELECT COUNT(DISTINCT run_id) AS n FROM failures WHERE run_id > ?')
+    .get(runId) as { n: number }
+  return newer.n >= KEPT
+}
+
 /** What `runId` kept of its failed tasks, by task id; empty when it kept none. */
 export function keptFailures(db: Database, runId: string): Map<string, KeptFailure> {
   const rows = db
