@@ -432,8 +432,13 @@ export async function mapViteTaskWorkspace(
   resolveSharedWorkspaceOutputs(root, projects)
   excludeWorkspaceOutputs(root, projects)
   refuseTaskNames(projects, 'task')
-  return { projects, notes: [] }
+  return { projects, notes: projects.length === 0 ? [] : [UNTRACKED_ENV_NOTE] }
 }
+
+/** Vite Task passes its default untracked patterns to every task, unlisted. */
+const UNTRACKED_ENV_NOTE =
+  'Vite Task passes its default untracked env (CI, GITHUB_*, VERCEL_*, *_TOKEN and the rest) to each task; ' +
+  'vx passes the names a task lists — add the ones a task reads to exec.env.passThrough'
 
 /**
  * A task whose command was only `vp run`s: nothing of its own runs, so

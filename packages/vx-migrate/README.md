@@ -1363,6 +1363,7 @@ There is no live plugin, so `--keep` is refused.
 - So does a command with `||`, `;`, `&`, a subshell or a backtick outside quotes: Vite Task runs it whole in a shell, so what runs after a failure differs.
 - A quoted `&&` (`echo "a&&b"`) is never a cut.
 - A `vp run` behind an env prefix (`MODE=ci vp run x`) stays in the command with a TODO.
+- Vite Task passes its default untracked env (`CI`, `GITHUB_*`, `VERCEL_*`, `*_TOKEN` and the rest) to every task; vx passes only the names a task lists, so the report notes it.
 
 | Vite Task                                                  | vx                                                                                                                                                                                                                                                                                                          |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
