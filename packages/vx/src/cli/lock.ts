@@ -168,6 +168,14 @@ function graphRefusalField(
     if (m === null) return undefined
     return { project: m[1]!, task: m[2]!, field: `${m[4]!} lists ${m[3]!}, which ${m[5]!}` }
   }
+  if (err.code === 'VX_E_OUTPUT_OVERLAP') {
+    const m =
+      /^([^#]+)#(.+?) declares the output ("(?:[^"\\]|\\.)*") in (outputs\.workspaceFiles), (.+)$/s.exec(
+        msg,
+      )
+    if (m === null) return undefined
+    return { project: m[1]!, task: m[2]!, field: `${m[4]!} lists ${m[3]!}, ${m[5]!}` }
+  }
   if (err.code === 'VX_E_INPUT_IS_OUTPUT') {
     const m = /^([^#]+)#(.+?): every file ("(?:[^"\\]|\\.)*") in (inputs\.\w+) selects (.+)$/s.exec(
       msg,

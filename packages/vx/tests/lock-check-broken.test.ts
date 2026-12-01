@@ -222,6 +222,34 @@ it('a nested glob and an input that is its own output are named at the field', a
   }
 })
 
+it("a workspaceFiles output inside another task's output is named at the field", async () => {
+  const ws = await makeWorkspace({ prefix: 'vx-lock-check-overlap-' })
+  try {
+    const a = await addProject(ws, 'a', CONFIG)
+    const b = await addProject(ws, 'b', CONFIG)
+    expect(Bun.spawnSync({ cmd: [process.execPath, BIN, 'lock'], cwd: ws }).exitCode).toBe(0)
+    const task = (outputs: string) =>
+      `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: ${outputs}, cache: true } } }\n`
+    await writeFile(
+      path.join(a, 'vx.config.mjs'),
+      task(`{ files: [], workspaceFiles: ['packages/b/x'] }`),
+    )
+    await writeFile(path.join(b, 'vx.config.mjs'), task(`{ files: ['x'] }`))
+    const r = Bun.spawnSync({
+      cmd: [process.execPath, BIN, 'lock', '--check', '--format', 'json'],
+      cwd: ws,
+    })
+    const { problems } = JSON.parse(r.stdout.toString()) as {
+      problems: { code: string; message: string }[]
+    }
+    expect(problems.find((p) => p.code === 'VX_E_OUTPUT_OVERLAP')?.message).toStartWith(
+      `packages/a/vx.config.mjs: tasks.build.outputs.workspaceFiles lists "packages/b/x", inside b#build's "x"`,
+    )
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
 // Seven codes the docs told an agent to branch on reached it only as prose:
 // `vx lock` prints no JSON, and the audit's problems were strings.
 it('each graph rule reaches the audit under its own code', async () => {
