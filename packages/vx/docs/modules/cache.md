@@ -1993,6 +1993,7 @@ export interface GitEnumeration {
   tracked: readonly string[] // every index path (a submodule as its gitlink), root-relative: never cleaned
   scopes: readonly string[] // the pathspecs listed, root-relative
   trusted: Map<string, string> // path → index OID, for the tracked-clean ones
+  links: readonly string[] // every tracked symlink, trusted or not: --affected checks what each points to
   staged: Map<string, string> // path → index OID, for the tracked ones status named changed (no link); folded into filesDigest
   stagedIndex?: { file: string; stamp: string } // the index staged was read from, and its stamp
   flagged: readonly string[] // tracked paths git does not look at on disk (assume-unchanged, skip-worktree)
