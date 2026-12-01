@@ -41,6 +41,9 @@ const KEYS: PluginOptionKinds<GithubOptions> = {
 const WATCH_FIRST_MS = 2_000
 const WATCH_MAX_MS = 30_000
 
+/** A dispatched run whose jobs still answer 404 this long after the first is said to be unreadable. */
+const UNLISTED_MS = 60_000
+
 /** A dispatch the API limit refused waits for its reset only this long: the worker is `starting` meanwhile. */
 const DISPATCH_WAIT_MS = 5 * 60_000
 
@@ -101,6 +104,9 @@ export function github(options: GithubOptions = {}): DteAdapter {
   const etags = new Map<string, string>()
   // No jobs are asked before this (epoch ms): the API limit is spent.
   let held = 0
+  // Runs whose jobs answered once, and when each other run first answered 404.
+  const listed = new Set<string>()
+  const unlisted = new Map<string, number>()
   // The workflow runs whose jobs are this run's workers, by id: a run's id
   // is a dispatch input anyone who reads the repository's Actions sees, so
   // a job of any other run is no worker of it.
@@ -235,6 +241,14 @@ export function github(options: GithubOptions = {}): DteAdapter {
         return undefined
       })
       if (res === undefined || res.status === 304) return undefined
+      // A run just dispatched is not yet listed: its jobs answer 404 for its
+      // first seconds, which every distributed CI run warned of (main run
+      // 46673572624). Said only once it lasts past `UNLISTED_MS`.
+      if (res.status === 404 && page === 1 && !listed.has(run)) {
+        const since = unlisted.get(run) ?? Date.now()
+        unlisted.set(run, since)
+        if (Date.now() - since < UNLISTED_MS) return undefined
+      }
       if (!res.ok) {
         const reset = limitReset(res)
         if (reset !== undefined) held = Math.max(held, reset)
@@ -252,6 +266,7 @@ export function github(options: GithubOptions = {}): DteAdapter {
         return undefined
       })) as { jobs?: Job[] } | null | undefined
       if (body === undefined) return undefined
+      listed.add(run)
       // A boundary: GitHub's list once held a null, and `j.name` threw
       // outside any catch, failing a run whose tasks all passed.
       const jobs = (Array.isArray(body?.jobs) ? body.jobs : []).filter(

@@ -5,7 +5,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { afterEach, beforeEach, expect, it, setSystemTime } from 'bun:test'
 import type { WorkerSpawn } from '../src/index.js'
 import { github as make } from '../src/index.js'
 
@@ -659,6 +659,60 @@ it('says each poll and cancel GitHub refused, by status and body, once', async (
       '[vx] github(): cancelling workflow run 7 failed: 500 cannot cancel',
     ])
   } finally {
+    await server.stop(true)
+  }
+}, 30_000)
+
+// A run just dispatched is not yet listed: its jobs answer 404 for its first
+// seconds, and every distributed CI run warned of it (main run 46673572624).
+it("reads a run's jobs past its first 404s quietly, saying one that lasts", async () => {
+  let asked = 0
+  let listed = true
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(req) {
+      const path = new URL(req.url).pathname
+      if (path.endsWith('/dispatches')) return Response.json({ workflow_run_id: 7 })
+      if (path.endsWith('/jobs')) {
+        asked++
+        if (asked === 1 || !listed) return Response.json({ message: 'Not Found' }, { status: 404 })
+        return Response.json({
+          jobs: [{ name: 'small#1', status: 'completed', conclusion: 'failure', steps: [] }],
+        })
+      }
+      return new Response(null, { status: 202 })
+    },
+  })
+  Object.assign(process.env, {
+    GITHUB_API_URL: `http://127.0.0.1:${server.port}`,
+    GITHUB_REPOSITORY: 'o/r',
+    GITHUB_TOKEN: 'ght',
+  })
+  try {
+    const said: string[] = []
+    const why: string[] = []
+    const adapter = github()
+    adapter.report?.((m) => said.push(m))
+    void adapter.spawn(spawn('small#1', 'small', (w) => why.push(w)))
+    for (let i = 0; i < 100 && why.length === 0; i++) await Bun.sleep(100)
+    expect(why).toEqual(['job failure'])
+    expect(said).toEqual([])
+    await adapter.close?.()
+
+    // One never listed is said, once a minute has passed since its first 404.
+    asked = 0
+    listed = false
+    const late = github()
+    late.report?.((m) => said.push(m))
+    void late.spawn(spawn('small#1', 'small'))
+    for (let i = 0; i < 50 && asked === 0; i++) await Bun.sleep(100)
+    expect(said).toEqual([])
+    setSystemTime(new Date(Date.now() + 61_000))
+    for (let i = 0; i < 100 && said.length === 0; i++) await Bun.sleep(100)
+    expect(said[0]).toStartWith("[vx] github(): reading workflow run 7's jobs failed: 404")
+  } finally {
+    setSystemTime()
     await server.stop(true)
   }
 }, 30_000)
