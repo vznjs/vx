@@ -63,7 +63,7 @@ it('a file starting at ~ or an env var is refused: vx expands neither', () => {
   ] as const)
     expect(refusal(() => vxHistory({ file: f }))).toBe(
       `vxHistory() option "file" ${JSON.stringify(f)} starts at ${JSON.stringify(at)}, which vx does not expand — ` +
-        'write a path from the workspace root, or an absolute one (`${os.homedir()}/…`, `${process.env.X}/…`)',
+        'write a path from the workspace root, or build an absolute one in the config',
     )
   for (const f of ['a~/t.json', 'x/$y.json', '/abs/t.json'])
     expect(refusal(() => vxHistory({ file: f }))).toBe('taken')

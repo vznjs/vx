@@ -430,7 +430,7 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
   if (start !== undefined) {
     throw new UserError(
       `vxHistory() option "file" ${JSON.stringify(options.file)} starts at ${JSON.stringify(start)}, which vx does not expand — ` +
-        'write a path from the workspace root, or an absolute one (`${os.homedir()}/…`, `${process.env.X}/…`)',
+        'write a path from the workspace root, or build an absolute one in the config',
     )
   }
   const hooks: Parameters<typeof definePlugin>[1] = {
