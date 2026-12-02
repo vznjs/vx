@@ -423,6 +423,16 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
       `vxHistory() option "file" must be a path, got ${JSON.stringify(options.file)}`,
     )
   }
+  // `~/t.json` and `$RUNNER_TEMP/t.json` named folders called `~` and
+  // `$RUNNER_TEMP` at the workspace root: nothing expands either.
+  const start =
+    options.file === undefined ? undefined : /^(~[^/]*|\$\{?\w+\}?)(?:\/|$)/.exec(options.file)?.[1]
+  if (start !== undefined) {
+    throw new UserError(
+      `vxHistory() option "file" ${JSON.stringify(options.file)} starts at ${JSON.stringify(start)}, which vx does not expand — ` +
+        'write a path from the workspace root, or an absolute one (`${os.homedir()}/…`, `${process.env.X}/…`)',
+    )
+  }
   const hooks: Parameters<typeof definePlugin>[1] = {
     commands: {
       history: {
