@@ -1033,8 +1033,11 @@ a worker's when it is done.
 - Time its own process did not run (a GC, a long synchronous call, a
   starved CPU) does not count: the other's frames wait unread meanwhile.
 - A worker that said nothing for half of that (3 s) sends its report.
-- The orchestrator never speaks on a timer: only orders, and the acks of
-  what it heard.
+- The orchestrator sends only orders and acks. Once a worker has heard
+  nothing from it for a heartbeat, every worker it owes an ack, or said
+  nothing to for half a heartbeat, gets one in a single frame.
+- So each worker hears its orchestrator every heartbeat, and a run of
+  many workers sends one frame of acks a heartbeat, not one per beat.
 - A send unacknowledged for 3 s goes again.
 - A worker that loses its orchestrator stops its tasks, says so, and joins
   the run again as a new worker. Once the run is over it exits.
@@ -1054,9 +1057,7 @@ a worker's when it is done.
 - So a send a socket or the relay dropped goes again after a heartbeat and
   a half, or at once on a new socket.
 - The receiver takes each send once, in order.
-- An ack rides the next send back.
-- The orchestrator's acks, with no order to ride, go together after half a
-  heartbeat. A quiet worker's beat is acked at once.
+- An ack rides the next send back, or the orchestrator's next frame of acks.
 - A task sent runs at once: no message says it began.
 - A command that ended (`ran`, with when it began and ended by the worker's
   clock) rides the worker's next frame, never alone.
