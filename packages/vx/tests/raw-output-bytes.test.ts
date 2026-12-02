@@ -98,5 +98,5 @@ it('an artifact keeps the log’s bytes through its pack and both scans', async 
   const stdout = decodeRaw(RAW)
   const tar = await packArtifact({ key: 'k', stdout, outputs: new Map() })
   expect(Buffer.from(tar).includes(RAW)).toBe(true)
-  expect((await scanBothOrThrow(tar)).stdout).toBe(stdout)
+  expect((await scanBothOrThrow(tar)).stdout).toEqual(RAW)
 })

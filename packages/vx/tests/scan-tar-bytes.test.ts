@@ -22,6 +22,7 @@ import { Cache } from '../src/cache/cache.js'
 import { tarPack, type TarInput } from '../src/cache/tar-stream.js'
 import type { CapturedChunk } from '../src/exec/index.js'
 import { decodeOutputLog, encodeOutputLog } from '../src/orchestrator/output-log.js'
+import { decodeRaw } from '../src/util/raw-utf8.js'
 import { withSum } from './helpers/artifact-sum.js'
 import { rng } from './helpers/rng.js'
 import { scanBoth, type ScanOutcome } from './helpers/scan-parity.js'
@@ -162,8 +163,8 @@ describe('scanTarBytes reads what scanArtifact reads', () => {
       expect(o.ok.key).toBe(`k-${seed}`)
       // The stored output log reads back byte for byte, and decodes to what ran.
       if (!bom) {
-        expect(o.ok.stdout).toBe(log)
-        expect(decodeOutputLog(o.ok.stdout!)).toEqual(joined(chunks))
+        expect(decodeRaw(o.ok.stdout!)).toBe(log)
+        expect(decodeOutputLog(decodeRaw(o.ok.stdout!))).toEqual(joined(chunks))
       }
     }
   }, 60_000)
