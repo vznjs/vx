@@ -930,6 +930,12 @@ describe('glob and filter refusals the sweep found unheld (item 653)', () => {
         `${CFG}: tasks.t.inputs.env: ${JSON.stringify(n)} starts with '$' — an env name is written bare: ${JSON.stringify(bare)}`,
       )
     expect(cacheRefusal({ files: ['src/**'], env: ['NODE_ENV', 'my.var'] })).toBeNull()
+    // A secret so named was accepted: the mask looked for `$DEPLOY_TOKEN`,
+    // and DEPLOY_TOKEN's value printed in clear.
+    expect(taskRefusal({ exec: { command: 'x', env: { secret: ['$DEPLOY_TOKEN'] } } })).toBe(
+      `${CFG}: tasks.t.exec.env.secret: "$DEPLOY_TOKEN" starts with '$' — an env name is written bare: "DEPLOY_TOKEN"`,
+    )
+    expect(taskRefusal({ exec: { command: 'x', env: { secret: ['DEPLOY_TOKEN'] } } })).toBeNull()
   })
 
   // `$HOME/.npmrc` named a folder called `$HOME`, as `~` did: no shell reads a glob.

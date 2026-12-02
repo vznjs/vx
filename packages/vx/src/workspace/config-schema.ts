@@ -995,6 +995,8 @@ function validateExecEnv(env: unknown, where: string): void {
   if (secret !== undefined) {
     assertNoEnvNegation(secret as string[], `${where}.exec.env.secret`)
     assertOnce(secret as string[], `${where}.exec.env.secret`)
+    // `$TOKEN` masked a variable no environment sets, and TOKEN's value printed.
+    for (const n of secret as string[]) assertEnvPattern(n, `${where}.exec.env.secret`)
   }
   const define = (env as { define?: unknown }).define
   if (define !== undefined) {
