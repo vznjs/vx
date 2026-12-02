@@ -479,7 +479,7 @@ export function sealOrchestrator(
   const settled: { b: Joined; since: number; got: Admitted | Unchecked }[] = []
   const retry = (b: Joined, since: number): void => {
     later.set(b.id, { b, since })
-    // Its worker hears this side, and beats so this side hears it: unsaid, both lost the other in 3 heartbeats.
+    // Its worker hears this side, and beats so this side hears it: unsaid, both lost the other in 4 heartbeats.
     void me.send(b.id, { type: 'wait' }).catch(unsent('wait', b.id))
     setTimeout(() => {
       if (!later.has(b.id)) return

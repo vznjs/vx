@@ -159,10 +159,11 @@ next used. A join whose socket never opened (its client dropped during
 the upgrade) has the same grace from the join. A client whose socket drops dials again, and says its `leave`
 again on a new socket if the first dropped under it.
 `heartbeatMs` is how often participants should hear from each other: a
-peer quiet on a socket that never closed is its peers' to lose. The
-clients probe a quiet peer with an empty numbered send, which it
-acknowledges at once, and lose one quiet for two `heartbeatMs`. A
-numbered frame the relay leaves unanswered a heartbeat is a dead socket.
+peer quiet on a socket that never closed is its peers' to lose.
+`@vzn/vx-dte`'s workers say something after 1.5 `heartbeatMs` quiet, its
+host acks all of them in one frame as often, and each loses a peer quiet
+4 `heartbeatMs`. A numbered frame the relay leaves unanswered a heartbeat
+is a dead socket.
 
 ## Close codes
 

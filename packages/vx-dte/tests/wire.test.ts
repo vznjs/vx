@@ -79,11 +79,12 @@ it('learns it was let go from the frame the relay says it in, not the close', as
 
 // Each frame is a message a relay host may bill: pings at two a heartbeat
 // were nearly all of a run's (2026-10-23). Only a worker quiet 1.5
-// heartbeats speaks (2026-11-03: "Make probe 3s"), and the orchestrator
-// answers with acks alone (the orchestrator "only sends orders"): quiet,
-// a beat each 3 s and an ack each heartbeat; talking, no beat, and nobody
-// pings.
-it('a quiet worker beats once each heartbeat and a half, its orchestrator only acks, a talking worker never beats, and none pings', async () => {
+// heartbeats speaks (2026-11-03: "Make probe 3s"). 2026-12-02 (M, "3 8"):
+// its beat is fire and forget, an ack of what it took, numbered for no
+// answer, and the orchestrator says something to all its workers in one
+// frame each 1.5 heartbeats instead of acking each beat. Talking, no beat,
+// and nobody pings.
+it('a quiet worker beats once each heartbeat and a half for no answer, a talking worker never beats, and none pings', async () => {
   const { url, pings, frames, answers } = sockets(500)
   const o = await join(url, R2, 'orchestrator', null, undefined)
   const a = await join(url, R2, 'worker', null, undefined)
@@ -91,14 +92,15 @@ it('a quiet worker beats once each heartbeat and a half, its orchestrator only a
   frames.length = 0
   answers.length = 0
   await Bun.sleep(2_600)
-  const beat = new RegExp(`"sends":\\[\\{"to":"host","body":\\{"n":\\d+(,"a":\\d+)?\\}\\}\\]`)
-  const ack = new RegExp(`"sends":\\[\\{"to":"${a.id}","body":\\{"a":\\d+\\}\\}\\]`)
+  const beat = /"sends":\[\{"to":"host","body":\{"a":\d+\}\}\]/
+  const numbered = /"to":"host","body":\{"n":/
+  const round = new RegExp(`"sends":\\[\\{"to":"${a.id}","body":\\{"a":\\d+\\}\\}\\]`)
   const quiet = frames.splice(0)
-  // 3.5 quiet spans of 1.5 heartbeats, a beat each; 5.2 heartbeats, an ack each.
+  // 3.5 quiet spans of 1.5 heartbeats: the worker's beat each and the orchestrator's frame each.
   const beats = quiet.filter((f) => beat.test(f)).length
-  const acks = quiet.filter((f) => ack.test(f)).length
-  expect([beats >= 2, beats <= 4, acks >= 4, acks <= 6]).toEqual([true, true, true, true])
-  expect(quiet.length).toBe(beats + acks)
+  const rounds = quiet.filter((f) => round.test(f)).length
+  expect([beats >= 2, beats <= 4, rounds >= 2, rounds <= 4]).toEqual([true, true, true, true])
+  expect([quiet.length, quiet.filter((f) => numbered.test(f))]).toEqual([beats + rounds, []])
   // Neither waits on the relay's answer to either, so it sends none.
   expect(answers).toEqual([])
   const t = performance.now()
@@ -110,19 +112,17 @@ it('a quiet worker beats once each heartbeat and a half, its orchestrator only a
   }
   const talking = frames.splice(0)
   expect([talking.filter((f) => beat.test(f) || f.includes('"sends":[]')), pings]).toEqual([[], []])
-  // Its acks go together, at most one frame a half heartbeat: four
-  // heartbeats of talk counted.
-  expect(talking.filter((f) => ack.test(f)).length).toBeLessThanOrEqual(9)
+  // Its acks go one frame each 1.5 heartbeats: four heartbeats of talk counted.
+  expect(talking.filter((f) => round.test(f)).length).toBeLessThanOrEqual(4)
   await a.leave()
   await o.leave()
 }, 30_000)
 
 // 2026-12-02: each frame into the relay wakes its Durable Object, a billed
-// request, and a run's were three in four heartbeats: each quiet worker's
-// beat and the orchestrator's ack of it, one frame each. The orchestrator
-// now acks all its workers in one frame a heartbeat, so each hears it
-// every heartbeat, sooner than its own beat's ack came.
-it('the orchestrator acks all its workers in one frame a heartbeat, and each hears it every heartbeat', async () => {
+// request, and three in four of a run's were each quiet worker's beat and
+// the orchestrator's ack of it. The relay passes one frame to many
+// workers for free: the orchestrator says something to all of them at once.
+it('the orchestrator speaks to all its workers in one frame each heartbeat and a half', async () => {
   const { url, frames } = sockets(500)
   const o = await join(url, R2, 'orchestrator', null, undefined)
   const ws = await Promise.all([1, 2, 3, 4].map(() => join(url, R2, 'worker', null, undefined)))
@@ -139,18 +139,21 @@ it('the orchestrator acks all its workers in one frame a heartbeat, and each hea
       for (const [id, at] of heardAt)
         if (frames[read]!.includes(`"to":"${id}"`)) at.push(performance.now())
   }, 5)
-  while (performance.now() - t0 < 3_000) await o.poll(AbortSignal.timeout(100)).catch(() => [])
+  while (performance.now() - t0 < 4_500) await o.poll(AbortSignal.timeout(100)).catch(() => [])
   clearInterval(watch)
   polling = false
   await Promise.all(polls)
   const quiet = frames.slice(seen)
   const fromOrchestrator = quiet.filter((f) => !f.includes('"to":"host"'))
-  const beats = quiet.length - fromOrchestrator.length
-  // Six heartbeats: one frame each, four workers' beats at one each 1.5 heartbeats.
-  expect([fromOrchestrator.length <= 7, beats >= 12]).toEqual([true, true])
+  // Six spans of 1.5 heartbeats: a frame each to all four, and each worker's beat each.
+  expect([
+    fromOrchestrator.length <= 7,
+    fromOrchestrator.every((f) => ws.every((w) => f.includes(`"to":"${w.id}"`))),
+    quiet.length - fromOrchestrator.length >= 20,
+  ]).toEqual([true, true, true])
   for (const at of heardAt.values()) {
     const gaps = at.slice(1).map((t, i) => t - at[i]!)
-    expect(Math.max(...gaps)).toBeLessThan(750)
+    expect(Math.max(...gaps)).toBeLessThan(1_000)
   }
   for (const w of ws) await w.leave()
   await o.leave()
@@ -179,22 +182,24 @@ it('a stall of its own process loses no peer', async () => {
 }, 30_000)
 
 // CI run 41952026507 (2026-11-05): three busy workers ended at once on
-// their orchestrator's silence while it ran. A quiet worker beats 3 s
-// after it last spoke and is lost at 6 s: an ack half a heartbeat late
-// left 2 s for a stall. Its beat's ack goes within a heartbeat, and the
-// orchestrator speaks to it every heartbeat anyway (2026-12-02).
-it('the orchestrator acks a quiet worker’s beat within a heartbeat', async () => {
+// their orchestrator's silence while it ran: a quiet worker heard it about
+// 3 s apart and lost it at 6 s, and one late ack crossed it. Now it hears
+// it every 3 s, needing nothing it said, and loses it at 8 s (2026-12-02).
+it('a quiet worker hears its orchestrator each heartbeat and a half', async () => {
   const { url, frames } = sockets(2_000)
   const o = await join(url, R2, 'orchestrator', null, undefined)
   const a = await join(url, R2, 'worker', null, undefined)
   await o.poll()
-  const beat = /"sends":\[\{"to":"host","body":\{"n":\d+(,"a":\d+)?\}\}\]/
-  const ack = new RegExp(`"sends":\\[\\{"to":"${a.id}","body":\\{"a":\\d+\\}\\}\\]`)
-  frames.length = 0
-  while (!frames.some((f) => beat.test(f))) await Bun.sleep(5)
-  const t = performance.now()
-  while (!frames.some((f) => ack.test(f)) && performance.now() - t < 3_000) await Bun.sleep(5)
-  expect(performance.now() - t).toBeLessThan(2_300)
+  const to = `"to":"${a.id}"`
+  const at: number[] = []
+  let read = frames.length
+  const t0 = performance.now()
+  while (performance.now() - t0 < 7_000) {
+    for (; read < frames.length; read++) if (frames[read]!.includes(to)) at.push(performance.now())
+    await Bun.sleep(5)
+  }
+  const gaps = at.slice(1).map((t, i) => t - at[i]!)
+  expect([at.length >= 2, Math.max(...gaps) < 3_400]).toEqual([true, true])
   await a.leave()
   await o.leave()
 }, 30_000)
@@ -243,7 +248,7 @@ it('a worker that sends just before its next beat still hears its orchestrator',
   const o = await join(url, R2, 'orchestrator', null, undefined)
   const a = await join(url, R2, 'worker', null, undefined)
   await o.poll()
-  const probe = /"sends":\[\{"to":"host","body":\{"n":\d+(,"a":\d+)?\}\}\]/
+  const probe = /"sends":\[\{"to":"host","body":\{"a":\d+\}\}\]/
   frames.length = 0
   while (!frames.some((f) => probe.test(f))) await Bun.sleep(5)
   await Bun.sleep(700)

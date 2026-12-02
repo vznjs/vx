@@ -43,17 +43,17 @@ export function unsent(
  */
 const FIRST_REDIAL_MS = 250
 /**
- * A peer quiet this many heartbeats is lost (6 s on the default): the one
- * number the others derive from.
+ * A side quiet this long says something (3 s on the default): a worker its
+ * report or a beat, the orchestrator one frame to all its workers.
  */
-const LOST_BEATS = 3
+const QUIET_BEATS = 1.5
 /**
- * A worker quiet half of `LOST_BEATS` sends its report (3 s), and its
- * orchestrator's ack answers it: one late frame is not a loss.
+ * A peer quiet this many heartbeats is lost (8 s on the default): two of
+ * `QUIET_BEATS` and a heartbeat for a late frame (M, 2026-12-02: "3 8").
  */
-const QUIET_BEATS = LOST_BEATS / 2
-/** A send unacknowledged as long goes again: its ack comes within it. */
-const RESEND_BEATS = LOST_BEATS / 2
+const LOST_BEATS = 2 * QUIET_BEATS + 1
+/** A send unacknowledged as long goes again: past the `QUIET_BEATS` its ack comes within. */
+const RESEND_BEATS = 2
 /** Why a worker ends on its orchestrator's silence. */
 export const ORCHESTRATOR_SILENT = 'relay: the orchestrator went silent'
 /**
@@ -62,7 +62,7 @@ export const ORCHESTRATOR_SILENT = 'relay: the orchestrator went silent'
  * again, a worker as itself.
  */
 const REJOIN_BEATS = 2
-/** What a beat delivers: nothing. */
+/** What a numbered send with no body delivers: nothing. */
 const BEAT = Symbol('beat')
 /** A frame of several sends stays under this, half the relay's 1 MiB body limit. */
 const FRAME_BYTES = 512 * 1024
@@ -119,8 +119,8 @@ const isNumbered = (b: unknown): b is Numbered =>
   'b' in b &&
   Object.keys(b).length === ('a' in b ? 3 : 2)
 /**
- * What a side with nothing else to say a heartbeat sends: a numbered send
- * with no body, carrying its acks, delivered to no one.
+ * A number with no body, delivered to no one: what goes in place of a send
+ * the relay refused, so its receiver waits on no gap.
  */
 interface Beat {
   readonly n: number
@@ -287,25 +287,26 @@ export async function join(
   const owing = new Set<string>()
   /**
    * An ack rides the next send to its peer. The orchestrator sends only
-   * orders and acks: once a worker has heard nothing from it a heartbeat,
-   * every worker it owes an ack or said nothing to in half a heartbeat gets
-   * its ack in one frame (`round`). Each frame into the relay is a request
-   * its host may bill: an ack per quiet worker's beat was a frame each.
+   * orders and acks: once it said nothing to a worker for `QUIET_BEATS`, it
+   * acks all its workers in one frame (`round`), which the relay passes to
+   * each. Each frame into the relay is a request its host may bill: an ack
+   * per quiet worker's beat was a frame each.
    */
   const owe = (peer: string): void => {
     owing.add(peer)
   }
+  /** `peer` hears this side's ack of what it took from it, owed or not: a beat, answered by nobody. */
+  const acked = (peer: string, now: number): void => {
+    owing.delete(peer)
+    said.set(peer, now)
+    // quiet: a lost one is only a beat, and the next one comes
+    put(peer, { a: taken.get(peer)?.upTo ?? 0 } satisfies Acked).catch(() => undefined)
+  }
   const round = (now: number): void => {
     let due = false
-    for (const peer of heard.keys()) if (now - (said.get(peer) ?? 0) >= heartbeatMs) due = true
-    if (!due) return
-    for (const peer of heard.keys()) {
-      if (!owing.has(peer) && now - (said.get(peer) ?? 0) < heartbeatMs / 2) continue
-      owing.delete(peer)
-      said.set(peer, now)
-      // quiet: a lost ack only costs a resend, which is dropped as seen
-      put(peer, { a: taken.get(peer)?.upTo ?? 0 } satisfies Acked).catch(() => undefined)
-    }
+    for (const peer of heard.keys())
+      if (now - (said.get(peer) ?? 0) >= QUIET_BEATS * heartbeatMs) due = true
+    if (due) for (const peer of heard.keys()) acked(peer, now)
   }
   /** When this side last sent each peer anything: a worker quiet a heartbeat says something. */
   const said = new Map<string, number>()
@@ -455,12 +456,7 @@ export async function join(
       if (now - (said.get(peer) ?? 0) < QUIET_BEATS * heartbeatMs) continue
       said.set(peer, now)
       if (onQuiet !== undefined && onQuiet(peer) !== false) continue
-      let o = outbox.get(peer)
-      if (o === undefined) outbox.set(peer, (o = { next: 0, unacked: new Map() }))
-      const seq = ++o.next
-      o.unacked.set(seq, { body: BEAT, at: now })
-      // quiet: unacknowledged, it goes again
-      put(peer, { n: seq, ...owed(peer) } satisfies Beat).catch(() => undefined)
+      acked(peer, now)
     }
     if (role === 'orchestrator') round(now)
   }

@@ -1028,17 +1028,18 @@ a worker's when it is done.
   above and within 10 s.
 - The relay keeps it, and its run, for 10 s. Past either limit the run is
   over.
-- Either side hearing nothing from the other for 3 heartbeats (6 s on the
-  default) loses it. The rest follows from that.
+- Either side hearing nothing from the other for 4 heartbeats (8 s on the
+  default) loses it: two 3 s silences and 2 s for a late frame.
 - Time its own process did not run (a GC, a long synchronous call, a
   starved CPU) does not count: the other's frames wait unread meanwhile.
-- A worker that said nothing for half of that (3 s) sends its report.
-- The orchestrator sends only orders and acks. Once a worker has heard
-  nothing from it for a heartbeat, every worker it owes an ack, or said
-  nothing to for half a heartbeat, gets one in a single frame.
-- So each worker hears its orchestrator every heartbeat, and a run of
-  many workers sends one frame of acks a heartbeat, not one per beat.
-- A send unacknowledged for 3 s goes again.
+- A worker that said nothing for 3 s sends its report, or a beat that
+  nobody answers.
+- The orchestrator sends only orders and acks. Once it said nothing to a
+  worker for 3 s, it acks all its workers in one frame, which the relay
+  passes to each.
+- So each worker hears its orchestrator every 3 s, and a run of many
+  workers sends one such frame every 3 s, not one ack per beat.
+- A send unacknowledged for 4 s goes again.
 - A worker that loses its orchestrator stops its tasks, says so, and joins
   the run again as a new worker. Once the run is over it exits.
 - A worker the orchestrator lost that speaks again is answered no more. So
@@ -1054,8 +1055,8 @@ a worker's when it is done.
   would.
 - Each send is numbered for its receiver and held until the receiver
   acknowledges it.
-- So a send a socket or the relay dropped goes again after a heartbeat and
-  a half, or at once on a new socket.
+- So a send a socket or the relay dropped goes again after 2 heartbeats,
+  or at once on a new socket.
 - The receiver takes each send once, in order.
 - An ack rides the next send back, or the orchestrator's next frame of acks.
 - A task sent runs at once: no message says it began.
@@ -1114,8 +1115,8 @@ does not answer, so a warm run starts none.
 - With that `max` spent, the last worker of its platform also stays while
   any task of that platform has not ended.
 - That is because a hit whose restore fails runs after all.
-- A worker is lost when its socket closes, or when it says nothing for 3
-  heartbeats (6 s).
+- A worker is lost when its socket closes, or when it says nothing for 4
+  heartbeats (8 s).
 - It is lost at once when its adapter sees its process or job end.
 - Once one worker has joined, its warm-up is the least the next of its size
   takes.
