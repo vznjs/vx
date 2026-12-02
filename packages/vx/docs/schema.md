@@ -2335,6 +2335,8 @@ export default defineProject({
   home directory.
 - `read: ['~root/x/']` is refused when the config loads, naming the
   entry: vx does not look up another user's home.
+- `read: ['$HOME/.npmrc']` is refused too: vx expands no variable, so it
+  would name a project folder called `$HOME`. Write `~/.npmrc`.
 - `write: ['g\tx']`: a write grant holding a control character (a tab, a
   newline) is refused at load. A reported write spells a tab as a space,
   so it could not be told apart.

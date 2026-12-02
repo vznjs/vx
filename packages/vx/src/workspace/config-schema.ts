@@ -2482,11 +2482,21 @@ function assertStringArray(v: unknown, where: string): void {
  */
 function assertOwnHome(v: readonly string[], where: string): void {
   const other = v.find((p) => p.startsWith('~') && p !== '~' && !p.startsWith('~/'))
-  if (other === undefined) return
-  throw new UserError(
-    `${where}: ${JSON.stringify(other)} names a user's home, which vx does not expand — ` +
-      `write '~/…' for your own home, or an absolute path`,
-  )
+  if (other !== undefined)
+    throw new UserError(
+      `${where}: ${JSON.stringify(other)} names a user's home, which vx does not expand — ` +
+        `write '~/…' for your own home, or an absolute path`,
+    )
+  // `$HOME/.npmrc` granted a project folder named `$HOME`, and the denied
+  // read was reported as walled on purpose, with no grant to suggest.
+  for (const p of v) {
+    const name = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(?:\/|$)/.exec(p)
+    if (name === null) continue
+    throw new UserError(
+      `${where}: ${JSON.stringify(p)} starts at $${name[1] ?? name[2]}, which vx does not expand — ` +
+        `write '~/…' for your own home, or an absolute path`,
+    )
+  }
 }
 
 /**
