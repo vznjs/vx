@@ -187,6 +187,13 @@ const CASES: Array<[string, () => string | null | Promise<string | null>]> = [
     () => validated({ tasks: { b: { exec: { command: 'x', persistent: { readyWhen: ' ' } } } } }),
   ],
   [
+    'exec.persistent.readyWhen "/Local/i" is a regex literal written as a string, so it waits for the slashes and flags in the line — write the pattern alone: "Local"',
+    () =>
+      validated({
+        tasks: { b: { exec: { command: 'x', persistent: { readyWhen: '/Local/i' } } } },
+      }),
+  ],
+  [
     'exec.persistent.readyWhen is not a valid regex (<error>)',
     () => validated({ tasks: { b: { exec: { command: 'x', persistent: { readyWhen: '(' } } } } }),
   ],

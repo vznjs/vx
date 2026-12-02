@@ -1021,6 +1021,14 @@ function validateExecEnv(env: unknown, where: string): void {
         throw new UserError(`${where}.exec.env.define.${k} must be a string with no NUL`)
       }
       assertUtf8(val, `${where}.exec.env.define.${k}`)
+      // `PATH: '$PATH:./bin'` set PATH to that text: every tool off
+      // node_modules/.bin was gone, and only "command not found" said so.
+      if (new RegExp(`\\$(?:${k}\\b|\\{${k}\\})`).test(val)) {
+        throw new UserError(
+          `${where}.exec.env.define.${k}: ${JSON.stringify(val)} names $${k}, which vx does not expand — ` +
+            `a define is the value itself; extend it in the command instead (\`${k}="$${k}:…" cmd\`)`,
+        )
+      }
     }
   }
 }
@@ -1077,6 +1085,16 @@ function validateLongRunning(exec: object, where: string, cache: unknown, retrie
     if (typeof readyWhen === 'string' && readyWhen.trim() === '') {
       throw new UserError(
         `${where}.exec.persistent.readyWhen is blank, which matches any line: omit it to be ready on spawn`,
+      )
+    }
+    // `'/Local/i'` is a JS literal written as a string: as a pattern it
+    // wants the slashes and the flag in the line, so the server never read
+    // ready and the run waited on it, saying nothing.
+    const literal = typeof readyWhen === 'string' ? /^\/(.+)\/([dgimsuvy]+)$/.exec(readyWhen) : null
+    if (literal !== null) {
+      throw new UserError(
+        `${where}.exec.persistent.readyWhen ${JSON.stringify(readyWhen)} is a regex literal written as a string, ` +
+          `so it waits for the slashes and flags in the line — write the pattern alone: ${JSON.stringify(literal[1])}`,
       )
     }
     // Compiled here as the runner compiles it: an unbalanced `(` loaded
