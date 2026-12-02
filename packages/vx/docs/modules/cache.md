@@ -1557,6 +1557,7 @@ export async function ownOutputsSince(
   },
   before: ReadonlyMap<string, OutputStamp>,
   mine?: (abs: string) => boolean,
+  wasMine?: (abs: string, was: OutputStamp) => boolean,
 ): Promise<string[] | undefined>
 // The same two for root-anchored `outputs.workspaceFiles` (A-43).
 export async function stampWorkspaceOutputs(args: {
@@ -1568,6 +1569,7 @@ export async function ownWorkspaceOutputsSince(
   args: { workspaceRoot: string; outputs: readonly string[]; inputs?: OwnInputs | undefined },
   before: ReadonlyMap<string, OutputStamp>,
   mine?: (abs: string) => boolean,
+  wasMine?: (abs: string, was: OutputStamp) => boolean,
 ): Promise<string[] | undefined>
 // No clean deletes a committed file, so before a retry these tell whether
 // a failed attempt added, removed or touched one among the files a clean
