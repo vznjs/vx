@@ -210,13 +210,16 @@ export function macProfileRules(c: ResolvedSandboxConfig): string[] {
 }
 
 /**
- * A path safe to interpolate into a seatbelt profile. Same reasoning as
- * {@link sbplToken}, with the separators a path needs.
+ * A declared path safe to interpolate into a seatbelt profile: what can
+ * leave the quoted string or the shell argument (as {@link sbplResolvedPath})
+ * and a `..` segment. A space or a non-ASCII letter stays: a `~/` grant
+ * expands to a real home, `/Users/Jane Smith` included.
  */
 function sbplPath(value: string, field: string): string {
-  if (!/^[A-Za-z0-9._\-/@+]+$/.test(value) || value.includes('..')) {
+  // eslint-disable-next-line no-control-regex -- the control range is the point
+  if (/["'\\\x00-\x1f\x7f]/.test(value) || value.split('/').includes('..')) {
     throw new UserError(
-      `${field}: '${value}' is not a valid path — use only letters, digits and . _ - / @ +, with no '..'`,
+      `${field}: '${value}' is not a valid path — it may hold no quote, backslash, control character or '..'`,
     )
   }
   return value
@@ -224,7 +227,7 @@ function sbplPath(value: string, field: string): string {
 
 /**
  * The check for a path the FILESYSTEM handed back (`toRealPath` of a
- * declared socket), which the declared-value allowlist above is wrong for:
+ * declared socket), which the declared check above is wrong for:
  * a real macOS home is `/Users/Jane Smith`, and refusing the space would
  * regress every such layout to close a hole. What can leave the quoted
  * SBPL string, or the single-quoted `sandbox-exec -p '…'` argument it

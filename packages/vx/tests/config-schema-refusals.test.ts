@@ -1170,6 +1170,7 @@ describe('sandbox refusals the sweep found unheld (item 653)', () => {
     ['allow', 'write'],
     ['ignore', 'read'],
     ['ignore', 'write'],
+    ['allow', 'unixSockets'],
   ] as const) {
     it(`refuses a ~user path in ${list}.${f}, and takes ~ and ~/`, () => {
       expect(sandboxRefusal({ [list]: { [f]: ['~/a', '~root/x/'] } })).toBe(

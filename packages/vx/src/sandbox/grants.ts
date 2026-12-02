@@ -359,7 +359,17 @@ export function resolveSandboxConfig(
   if (a.network !== undefined) r.network = a.network
   if (cfg.deny?.network !== undefined) r.denyNetwork = cfg.deny.network
   if (a.systemInfo !== undefined) r.systemInfo = a.systemInfo
-  if (a.unixSockets !== undefined) r.unixSockets = a.unixSockets
+  // Spelled as read and write are: seatbelt matches the absolute path, so
+  // `~/.docker/run/docker.sock` (Docker Desktop's) was refused at the run
+  // and a project-relative socket matched nothing.
+  if (a.unixSockets !== undefined) {
+    r.unixSockets =
+      a.unixSockets === true
+        ? true
+        : a.unixSockets.map((p) =>
+            p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : path.resolve(projectDir, p),
+          )
+  }
   if (a.localBinding !== undefined) r.localBinding = a.localBinding
   if (a.machLookup !== undefined) r.machLookup = a.machLookup
   if (a.pty !== undefined) r.pty = a.pty

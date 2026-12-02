@@ -2560,6 +2560,7 @@ function validateSandbox(sandbox: unknown, where: string): void {
     for (const f of ['network', 'unixSockets']) {
       if (g[f] !== undefined && g[f] !== true) {
         assertStringArray(g[f], `${where}.sandbox.allow.${f}`)
+        if (f === 'unixSockets') assertOwnHome(g[f] as string[], `${where}.sandbox.allow.${f}`)
       }
     }
     // A boolean, or the ports to bridge out of the sandbox: a non-empty
