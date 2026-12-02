@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { scanArtifact } from '../src/cache/archive.js'
 import { Cache } from '../src/cache/cache.js'
 import { decodedTar } from '../src/cache/zstd.js'
+import { decodeRaw } from '../src/util/raw-utf8.js'
 import { storedArtifact } from './helpers/stored-artifact.js'
 
 let root: string
@@ -92,7 +93,7 @@ describe('a save and an ingest of the same bytes index the same rows', () => {
       }))
       .sort((a, b) => (a.path < b.path ? -1 : 1))
     expect(fromScan).toEqual(saved)
-    expect({ stdout: scanned.stdout, exec: scanned.exec }).toEqual({
+    expect({ stdout: decodeRaw(scanned.stdout!), exec: scanned.exec }).toEqual({
       stdout: 'built\n',
       exec: { cpuMs: 7500, peakRssBytes: 512 * 1024 * 1024 },
     })

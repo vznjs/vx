@@ -13,7 +13,6 @@ import {
   relPosix,
   span,
   splitTaskId,
-  rawEncode,
 } from '../util/index.js'
 import {
   ArchiveSecurityError,
@@ -583,7 +582,7 @@ function assertArtifactOf(
   hash: string,
   scanned: ArtifactScan,
   meta: IngestMeta,
-): asserts scanned is ArtifactScan & { stdout: string } {
+): asserts scanned is ArtifactScan & { stdout: Uint8Array } {
   if (scanned.stdout === null) {
     throw new CorruptArtifactError(hash, 'missing stdout entry')
   }
@@ -799,8 +798,9 @@ export async function writeArtifactAndIndex(
     totalBytes = diskBytes(await stat(tmpPath))
   const outputFileRows = outputFileRowsOf(scanned)
   // Compressed before the write lock is taken: logs are most of what the
-  // index held as text.
-  const stdoutBlob = scanned.stdout === '' ? null : await zstdCompress(rawEncode(scanned.stdout))
+  // index held as text. The scan's bytes as they are: decoded to a string and
+  // encoded back, a 16 MiB log cost ~48 MB more at its save.
+  const stdoutBlob = scanned.stdout.byteLength === 0 ? null : await zstdCompress(scanned.stdout)
 
   const [project, task] = splitTaskId(meta.taskId)
   const now = Date.now()
