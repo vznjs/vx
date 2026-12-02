@@ -1,11 +1,10 @@
 {
   "coverage": {
-    "ported": 388,
+    "ported": 389,
     "rest": {
       "pending": [
         "affected-config-tasks",
         "affected-diff-early",
-        "affected-key-deps",
         "affected-workspace-plugin",
         "clean-readonly-dir",
         "compiled-bunfig",
@@ -157,6 +156,7 @@
         "last-input-moved",
         "last-live",
         "last-log",
+        "last-log-server",
         "last-root-spelling",
         "last-sql",
         "last-stats",
@@ -463,6 +463,7 @@
         "vx-migrate/migrate-vite-task",
         "vx-migrate/migrate-workspace-rules",
         "vx-migrate/migration-member-link",
+        "vx-migrate/named-beside-negation-nx-vite",
         "vx-migrate/no-conflict-markers",
         "vx-migrate/no-install-next",
         "vx-migrate/nx",
@@ -522,6 +523,7 @@
         "vx-migrate/nx-root-outside",
         "vx-migrate/nx-root-tsconfig",
         "vx-migrate/nx-root-tsconfig-reads",
+        "vx-migrate/nx-run-commands-args-fallback",
         "vx-migrate/nx-run-commands-args-name-live",
         "vx-migrate/nx-run-commands-decoration",
         "vx-migrate/nx-run-commands-override-live",
@@ -532,6 +534,7 @@
         "vx-migrate/nx-skipped-edge",
         "vx-migrate/nx-sync-note",
         "vx-migrate/nx-target-normalize",
+        "vx-migrate/nx-target-ready-when",
         "vx-migrate/nx-task-env",
         "vx-migrate/nx-tracked-output-input",
         "vx-migrate/nx-uncached-outputs",
@@ -613,6 +616,7 @@
         "vx-migrate/turbo-map-shell-names",
         "vx-migrate/turbo-map-spliced-dedupe",
         "vx-migrate/turbo-map-sweep",
+        "vx-migrate/turbo-named-beside-negation",
         "vx-migrate/turbo-negated-output-inputs",
         "vx-migrate/turbo-nested-inputs",
         "vx-migrate/turbo-nested-package-output",
@@ -639,7 +643,9 @@
         "vx-migrate/vite-task-glued-globstar",
         "vx-migrate/vite-task-mapped-config-loads",
         "vx-migrate/vite-task-negated-inputs",
+        "vx-migrate/vite-task-recursive-order",
         "vx-migrate/vite-task-shared-outputs",
+        "vx-migrate/vite-task-untracked-env-note",
         "vx-migrate/vite-task-nested-run",
         "vx-migrate/workspace-imports-sorted",
         "vx-migrate/workspace-keys",
@@ -711,6 +717,7 @@
         "vx-reapi/wire-exec-unavailable",
         "vx-reapi/wire-only-options",
         "vx-reapi/wire-sweep",
+        "watch-sandbox-placeholder",
         "why",
         "why-config-hint",
         "why-verdict",
@@ -787,6 +794,7 @@
         "cli-verb-sections",
         "closure-search",
         "command-windows-scale",
+        "config-literal-path-hint",
         "consumer-types.unsafe",
         "core-source-key.unsafe",
         "dependencies-lock",
@@ -802,6 +810,7 @@
         "footer-time-lock-wait",
         "exit-codes-complete",
         "exit-held-loop",
+        "failed-default-build",
         "file-url-paths",
         "fixture-helpers",
         "fold-memo",
@@ -861,6 +870,7 @@
         "narrow-terminal",
         "no-auto-install.unsafe",
         "no-cache-word",
+        "no-home",
         "no-nested-run.unsafe",
         "notice",
         "npm-launcher",
@@ -929,6 +939,7 @@
         "run-lock-fs",
         "run-lock-owner",
         "run-lock-recycled.unsafe",
+        "run-out-of-fds",
         "run-output-coalesce",
         "run-record-completeness",
         "run-records",
@@ -975,6 +986,7 @@
         "task-platforms",
         "task-policy",
         "term-dumb",
+        "telemetry-print-region.unsafe",
         "terminal-output",
         "terminal.unsafe",
         "tool-not-on-path",
@@ -1004,6 +1016,7 @@
         "vx-migrate/bunfig-ignored",
         "vx-migrate/nx-upstream-fold-note",
         "vx-migrate/turbo-no-lockfile-note",
+        "vx-reapi/no-spread-push",
         "wal-checkpointer",
         "wall-clock-step",
         "warn-in-live-frame",
@@ -1012,9 +1025,11 @@
         "watch-cycle-clock",
         "watch-edit-before-arm",
         "watch-ignore-submodule",
+        "watch-judge-large-file",
         "watch-judge-label",
         "watch-loop-dump",
         "watch-one-stream",
+        "watch-own-output",
         "watch-pool-close",
         "watch-server-blame",
         "watch-timing",
@@ -1216,14 +1231,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1958,
-        "can": 1958,
-        "of": 2027
+        "pass": 1959,
+        "can": 1959,
+        "of": 2028
       },
       "correctness": {
-        "pass": 1627,
-        "can": 1627,
-        "of": 1688
+        "pass": 1628,
+        "can": 1628,
+        "of": 1689
       },
       "efficiency": {
         "pass": 331,
@@ -1246,9 +1261,9 @@
         "of": 194
       },
       "cache": {
-        "pass": 106,
-        "can": 106,
-        "of": 129
+        "pass": 107,
+        "can": 107,
+        "of": 130
       },
       "inputs": {
         "pass": 484,
@@ -1284,13 +1299,13 @@
     "turbo": {
       "all": {
         "pass": 1322,
-        "can": 1725,
-        "of": 2027
+        "can": 1726,
+        "of": 2028
       },
       "correctness": {
         "pass": 1076,
-        "can": 1402,
-        "of": 1688
+        "can": 1403,
+        "of": 1689
       },
       "efficiency": {
         "pass": 246,
@@ -1314,8 +1329,8 @@
       },
       "cache": {
         "pass": 88,
-        "can": 105,
-        "of": 129
+        "can": 106,
+        "of": 130
       },
       "inputs": {
         "pass": 342,
@@ -1351,13 +1366,13 @@
     "nx": {
       "all": {
         "pass": 1345,
-        "can": 1763,
-        "of": 2027
+        "can": 1764,
+        "of": 2028
       },
       "correctness": {
         "pass": 1057,
-        "can": 1430,
-        "of": 1688
+        "can": 1431,
+        "of": 1689
       },
       "efficiency": {
         "pass": 288,
@@ -1381,8 +1396,8 @@
       },
       "cache": {
         "pass": 81,
-        "can": 97,
-        "of": 129
+        "can": 98,
+        "of": 130
       },
       "inputs": {
         "pass": 347,
@@ -1418,13 +1433,13 @@
     "vite-task": {
       "all": {
         "pass": 976,
-        "can": 1328,
-        "of": 2027
+        "can": 1329,
+        "of": 2028
       },
       "correctness": {
         "pass": 819,
-        "can": 1114,
-        "of": 1688
+        "can": 1115,
+        "of": 1689
       },
       "efficiency": {
         "pass": 157,
@@ -1448,8 +1463,8 @@
       },
       "cache": {
         "pass": 72,
-        "can": 84,
-        "of": 129
+        "can": 85,
+        "of": 130
       },
       "inputs": {
         "pass": 315,
@@ -1485,13 +1500,13 @@
     "nix": {
       "all": {
         "pass": 1055,
-        "can": 1332,
-        "of": 2027
+        "can": 1333,
+        "of": 2028
       },
       "correctness": {
         "pass": 906,
-        "can": 1144,
-        "of": 1688
+        "can": 1145,
+        "of": 1689
       },
       "efficiency": {
         "pass": 149,
@@ -1515,8 +1530,8 @@
       },
       "cache": {
         "pass": 86,
-        "can": 102,
-        "of": 129
+        "can": 103,
+        "of": 130
       },
       "inputs": {
         "pass": 348,
@@ -1552,13 +1567,13 @@
     "moon": {
       "all": {
         "pass": 1207,
-        "can": 1639,
-        "of": 2027
+        "can": 1640,
+        "of": 2028
       },
       "correctness": {
         "pass": 964,
-        "can": 1349,
-        "of": 1688
+        "can": 1350,
+        "of": 1689
       },
       "efficiency": {
         "pass": 243,
@@ -1582,8 +1597,8 @@
       },
       "cache": {
         "pass": 85,
-        "can": 103,
-        "of": 129
+        "can": 104,
+        "of": 130
       },
       "inputs": {
         "pass": 352,
@@ -37139,6 +37154,47 @@
           "status": "fail",
           "step": 3,
           "detail": "packages/app/dist/o.txt is \"B\\n\", expected \"A\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/file-added-to-absent-input-folder-mid-run-not-replayed",
+      "ref": "9t98yu",
+      "category": "cache",
+      "kind": "correctness",
+      "title": "A file a sibling task adds to an input folder that did not exist yet is not replayed once removed",
+      "why": "A task can declare a folder another task fills, generated code under `gen/`, before that folder exists. When a sibling task or an editor writes the first file there while the build reads it, the build holds bytes from a file its key never saw. Stored under that key, the build comes back after the file is gone: a green run that ships code nobody has on disk.",
+      "from": [
+        "inputs-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"x\\nB\\n\", expected \"x\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"x\\nB\\n\", expected \"x\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"x\\nB\\n\", expected \"x\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/app/dist/o.txt is \"x\\n\", expected \"x\\nB\\n\""
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"x\\nB\\n\", expected \"x\\n\""
         }
       }
     },
