@@ -1455,12 +1455,16 @@ export async function cleanOutputs(args: {
   kept?: string[] // filled with the committed files it found and left (absolute)
 }): Promise<string[]>
 
-// Set as a run builds its graph: given an output's declared path and the
-// real path a link in its project gives it, another task's outputs.files
-// entry the real path reaches, which the output scan refuses by name.
+// Set as a run builds its graph: every task of a project with its
+// outputs.files, and the lock's overlap test. An output a link in its
+// project puts inside another task's outputs is refused by name, whether
+// or not that task is in the run.
 export function setLinkedOutputClash(
   workspaceRoot: string,
-  clash: (projectDir: string, lexical: string, through: string) => string | undefined,
+  outputs: {
+    tasks: (projectDir: string) => readonly { id: string; files: readonly string[] }[]
+    overlap: (a: string, b: string) => boolean
+  },
 ): void
 
 // The same pair for `outputs.workspaceFiles`, anchored at the root with

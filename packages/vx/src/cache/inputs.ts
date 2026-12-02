@@ -37,6 +37,7 @@ import {
   literalPath,
   lstatOrAbsent,
   normalizeGlob,
+  GLOB_WILDCARDS,
   outputExcluded,
   outputMatcher,
   ownEnv,
@@ -1209,6 +1210,46 @@ export function committedFiles(
   return (cache ?? new GitFilesCache()).committedIn(dir)
 }
 
+/** One task of a project and its `outputs.files`, as the run's config declares them. */
+interface OutputOwner {
+  readonly id: string
+  readonly files: readonly string[]
+}
+
+interface LinkedOutputs {
+  readonly tasks: (projectDir: string) => readonly OutputOwner[]
+  readonly overlap: (a: string, b: string) => boolean
+}
+
+const linkedOutputsByRoot = new Map<string, LinkedOutputs>()
+const GLOB_ESCAPE = new RegExp(GLOB_WILDCARDS.source, 'g')
+
+/**
+ * Set as a run builds its graph: every task of each project and the lock's own
+ * overlap test, so a scan that finds an output under a link in its project
+ * names the task whose outputs the link reaches. The lock compares declared
+ * paths only.
+ */
+export function setLinkedOutputClash(workspaceRoot: string, outputs: LinkedOutputs): void {
+  linkedOutputsByRoot.set(workspaceRoot, outputs)
+}
+
+/** `<task>'s "<glob>"` of another task whose outputs `through` reaches, or undefined. */
+function linkedOutputClash(projectDir: string, tree: string, through: string): string | undefined {
+  let best: string | undefined
+  for (const root of linkedOutputsByRoot.keys())
+    if (isInside(root, projectDir) && (best === undefined || root.length > best.length)) best = root
+  if (best === undefined) return undefined
+  const { tasks, overlap } = linkedOutputsByRoot.get(best)!
+  for (const t of tasks(projectDir)) {
+    const positive = splitNegations(t.files).positive
+    if (asTrees(positive).includes(tree)) continue
+    const hit = positive.find((f) => overlap(f, through))
+    if (hit !== undefined) return `${t.id}'s ${JSON.stringify(hit)}`
+  }
+  return undefined
+}
+
 /**
  * The literal head of each output glob, walked: the scan follows a link there
  * (`dist -> ../elsewhere`) and only there; a link below is an output, kept as a
@@ -1219,38 +1260,6 @@ export function committedFiles(
  * scope, also a head linked into a nested project, whose files the scan never
  * walks.
  */
-/**
- * Another task's `outputs.files` entry in the project at `projectDir` that
- * `through` (an output's real path) reaches and its declared path `lexical`
- * does not: `'<task>' "<glob>"`, or undefined.
- */
-type LinkedOutputClash = (
-  projectDir: string,
-  lexical: string,
-  through: string,
-) => string | undefined
-
-const clashByRoot = new Map<string, LinkedOutputClash>()
-
-/**
- * Set as a run builds its graph, so a scan that finds an output under a link
- * in its project can name the task whose outputs the link reaches: the lock
- * compares declared paths only.
- */
-export function setLinkedOutputClash(workspaceRoot: string, clash: LinkedOutputClash): void {
-  clashByRoot.set(workspaceRoot, clash)
-}
-
-function linkedOutputClash(
-  projectDir: string,
-  lexical: string,
-  through: string,
-): string | undefined {
-  for (const [root, clash] of clashByRoot)
-    if (isInside(root, projectDir)) return clash(projectDir, lexical, through)
-  return undefined
-}
-
 function refuseDirLinkedOut(
   root: string,
   trees: readonly string[],
@@ -1263,7 +1272,8 @@ function refuseDirLinkedOut(
   let realRoot: string | undefined
   for (const tree of trees) {
     let at = root
-    for (const part of staticPrefix(tree).split('/')) {
+    const parts = staticPrefix(tree).split('/')
+    for (const [i, part] of parts.entries()) {
       if (part === '' || part === '.') continue
       at = path.join(at, part)
       if (!isInside(root, at)) break
@@ -1323,9 +1333,9 @@ function refuseDirLinkedOut(
       // `www -> dist` with `www/b` one task's and `dist` another's: the lock
       // saw two paths, and each clean or restore of dist deleted www/b under
       // a green run.
-      const head = relPosix(root, at)
-      if (scope === 'project' && tree.startsWith(head)) {
-        const through = relPosix(realRoot, real) + tree.slice(head.length)
+      if (scope === 'project') {
+        const rest = tree.split('/').slice(i + 1)
+        const through = [relPosix(realRoot, real).replace(GLOB_ESCAPE, '\\$&'), ...rest].join('/')
         const other = linkedOutputClash(root, tree, through)
         if (other !== undefined) {
           throw new UserError(
