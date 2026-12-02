@@ -1478,6 +1478,11 @@ unordered pair), so the run loads every project's config to find them. A file th
 which is correct and costs the upstream a restore on
 the next warm run; the design note keeps that shape out of scope.
 
+Two tasks with no edge between them never share an output, rule or
+not: either could run first. With an edge, the upstream's save lands
+before the dependant starts, also for a task run on another machine,
+whose dependants otherwise start while its files are still coming.
+
 ## Invalidation paths
 
 A task's cache becomes invalid when any of these change:

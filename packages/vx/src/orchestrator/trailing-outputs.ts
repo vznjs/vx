@@ -67,6 +67,10 @@ export function trailable(
   for (const n of nodes.values()) {
     if (isGroupTask(n) || n.config.exec?.persistent !== undefined) continue
     if (!remote(n.id)) continue
+    // A dependant adds to its outputs (`exclusiveOutputs: false`): its save
+    // must land before the dependant writes there, or the entry holds the
+    // dependant's files.
+    if ((n.outputsAddedToBy?.length ?? 0) > 0) continue
     if (!readerBelow(n.id)) out.add(n.id)
   }
   return out
