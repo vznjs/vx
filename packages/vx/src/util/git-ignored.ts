@@ -38,13 +38,16 @@ export function ignoreProbes(
   glob: string,
 ): { paths: string[]; deep: boolean; dir: string; rules?: string[] } | null {
   const segs = normalizeGlob(glob).split('/')
+  // An escaped part names itself (`\{x\}` is the folder `{x}`, as a project
+  // folder is spelled once rebased to the root), asked of git unescaped.
+  const lits: string[] = []
   let i = 0
-  while (i < segs.length && isLiteralPattern(segs[i]!)) i++
-  const lit = segs.slice(0, i).join('/')
+  for (let l; i < segs.length && (l = literalPath(segs[i]!)) !== null; i++) lits.push(l)
+  const lit = lits.join('/')
   if (i === segs.length) return { paths: [lit], deep: false, dir: lit }
   const at = lit === '' ? '' : `${lit}/`
-  const name = segs[i + 1]
-  if (segs[i] === '**' && name !== undefined && isLiteralPattern(name)) {
+  const name = segs[i + 1] === undefined ? null : literalPath(segs[i + 1]!)
+  if (segs[i] === '**' && name !== null) {
     const leaf = i + 2 < segs.length ? `${name}/` : name
     return { paths: [at + leaf, `${at}${FRESH}/${leaf}`], deep: true, dir: lit }
   }

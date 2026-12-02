@@ -249,3 +249,35 @@ describe('a path that reads as pathspec magic', () => {
     }
   })
 })
+
+// A project folder spelled with glob characters is escaped once rebased to the
+// root (`\{x\}/dist`), and an escaped part counted as a wildcard: git was never
+// asked, so an ignored output of a `{x}` project refused a reader that a plain
+// folder's passed.
+describe('an ignored output in a project folder named with glob characters', () => {
+  for (const dir of ['plain', '{x}', '!bang', '[x]']) {
+    it(`is no overlap in ${dir}`, async () => {
+      const root = await makeWorkspace({ prefix: 'vx-ignored-odd-dir-' })
+      try {
+        const odd = await addProject(root, dir, {
+          config: `export default { name: 'odd', tasks: { b: { exec: { command: 'mkdir -p dist' }, inputs: { files: ['src'] }, outputs: { files: ['dist'] }, cache: true } } }`,
+          files: { src: 's' },
+        })
+        await addProject(root, 'r', {
+          config: `export default { tasks: { b: { dependsOn: ['odd#b'], exec: { command: 'true' }, inputs: { files: ['s'], workspaceFiles: ['**/src'] }, outputs: { files: [] }, cache: true } } }`,
+          files: { s: 's' },
+        })
+        // The manifest's name, not the folder's, names the project.
+        await writeFile(path.join(odd, 'package.json'), '{"name":"odd","version":"0.0.0"}')
+        await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist\n')
+        gitIn(root)('add', '-A')
+        gitIn(root)('commit', '-q', '-m', 'init')
+        const prepared = await prepareRun({ cwd: root, tasks: ['r#b'], log: silent }, silent)
+        prepared.cache.close()
+        expect(prepared.nodes.has('r#b')).toBe(true)
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    }, 30_000)
+  }
+})
