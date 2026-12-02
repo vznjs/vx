@@ -539,6 +539,27 @@ describe("a link to the task's own outputs keys as the link", () => {
   )
 })
 
+// What moved was behind the link: "declare it in outputs" named the link,
+// which no task writes.
+describe('a write behind a linked input', () => {
+  it(
+    'names the link and the task that writes there',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'echo more >> src/s/f.txt && cat src/s/f.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+        files: { 'shared/f.txt': 'v\n', 'src/a.txt': 'a\n' },
+      })
+      await symlink('../shared', path.join(app, 'src', 's'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(said.join('')).toContain(
+        '`packages/a/src/s` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it is a link, and what lies behind it changed',
+      )
+    },
+    TIMEOUT,
+  )
+})
+
 // Principle 6: a glob never crosses into another project, through a link
 // either. A link into a sibling project keys as the link (its target
 // string); followed, `b` keyed `a`'s gitignored dist, so `a`'s restore
