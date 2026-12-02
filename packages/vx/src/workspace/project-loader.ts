@@ -1153,6 +1153,7 @@ const BUN_MEMBERS_VX_READS: readonly PropertyKey[] = [
   'stdout',
   'stringWidth',
   'stripANSI',
+  'unsafe',
   'version',
   'which',
   'write',
