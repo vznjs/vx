@@ -41,7 +41,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
 import { VX_RUN_TASK_ENV, VX_RUN_WORKSPACE_ENV } from '../exec/index.js'
-import { isTmpdirRefusal, procfsIsOwn, TMPDIR_HINT, UserError, xxh3hex } from '../util/index.js'
+import {
+  ignoreDir,
+  isTmpdirRefusal,
+  procfsIsOwn,
+  TMPDIR_HINT,
+  UserError,
+  xxh3hex,
+} from '../util/index.js'
 
 /** Runs in this process currently holding the lock, per lock directory. */
 const heldHere = new Map<string, number>()
@@ -188,6 +195,9 @@ function ownLockRoot(lockDir: string): void {
     )
   }
   if ((st.mode & 0o077) !== 0) chmodSync(root, 0o700)
+  // A TMPDIR inside a task's inputs (`$PWD/src/tmp`): the lock entries read
+  // as files the task's run added, and no task was ever saved.
+  ignoreDir(root)
   ownedRoots.add(root)
 }
 
