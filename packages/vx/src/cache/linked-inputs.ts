@@ -21,6 +21,8 @@ import path from 'node:path'
 import {
   anyTaskGlob,
   asTrees,
+  braceAlternatives,
+  isLiteralPattern,
   outputMatcher,
   relPosix,
   splitNegations,
@@ -68,6 +70,8 @@ interface RunBounds {
 
 /** One reached task's declared files, relative to its project. */
 interface Declared {
+  readonly task: string
+  readonly field: 'inputs.files' | 'outputs.files'
   readonly files: readonly string[]
 }
 
@@ -153,8 +157,8 @@ function reachOf(run: RunBounds, id: string): ReadonlyMap<string, readonly Decla
     let list = out.get(dir)
     if (list === undefined) out.set(dir, (list = []))
     list.push(
-      { files: node.config.inputs?.files ?? [] },
-      { files: node.config.outputs?.files ?? [] },
+      { task: d, field: 'inputs.files', files: node.config.inputs?.files ?? [] },
+      { task: d, field: 'outputs.files', files: node.config.outputs?.files ?? [] },
     )
     stack.push(...node.deps)
   }
@@ -171,16 +175,49 @@ function reachOf(run: RunBounds, id: string): ReadonlyMap<string, readonly Decla
 function covers(declared: Declared, rel: string, isDir: boolean): boolean {
   const neg = declared.files.filter((f) => f.startsWith('!')).map((f) => f.slice(1))
   const pos = declared.files.filter((f) => !f.startsWith('!'))
-  if (isDir) {
-    // `**/*` holds a directory whole as `**` does: every file under it.
-    const holds = pos.some((f) => {
-      if (f === '**' || f === '**/*') return true
-      const tail = f.endsWith('/**') ? 3 : f.endsWith('/**/*') ? 5 : 0
-      return tail > 0 && within(f.slice(0, -tail), rel, '/')
-    })
-    return holds && !neg.some((n) => within(rel, n, '/') || new Bun.Glob(n).match(rel))
-  }
-  return pos.some((f) => new Bun.Glob(f).match(rel)) && !neg.some((n) => new Bun.Glob(n).match(rel))
+  if (isDir) return holdsDir(pos, rel) && takenBackUnder(neg, rel) === undefined
+  return pos.some(names(rel)) && !neg.some(names(rel))
+}
+
+/** Whether glob `g` names the file `rel`: a match, or a literal folder holding it. */
+const names =
+  (rel: string) =>
+  (g: string): boolean =>
+    new Bun.Glob(g).match(rel) || (isLiteralPattern(g) && within(staticPrefix(g), rel, '/'))
+
+/** Whether a positive glob holds the directory `rel` whole: `**`, `**\/*`, `dir`, `dir/**`, `dir/**\/*`. */
+function holdsDir(pos: readonly string[], rel: string): boolean {
+  // `**/*` holds a directory whole as `**` does: every file under it.
+  return pos.flatMap(braceAlternatives).some((f) => {
+    if (f === '**' || f === '**/*') return true
+    // A literal names a folder as its tree: `src` holds `src/gen`.
+    if (isLiteralPattern(f)) return within(staticPrefix(f), rel, '/')
+    const tail = f.endsWith('/**') ? 3 : f.endsWith('/**/*') ? 5 : 0
+    return tail > 0 && within(f.slice(0, -tail), rel, '/')
+  })
+}
+
+/**
+ * The first negation that may take back a path at or under the directory
+ * `rel`, by each brace alternative's fixed prefix and depth. Only a prefix at
+ * or under `rel` was looked at: `!**\/*.test.ts` took nothing back there, so
+ * an edit to a test behind the link moved no key and replayed the old output.
+ */
+function takenBackUnder(neg: readonly string[], rel: string): string | undefined {
+  // The project's own root: every negation names a path under it.
+  if (rel === '') return neg[0]
+  const depth = rel.split('/').length
+  return neg.find(
+    (n) =>
+      new Bun.Glob(n).match(rel) ||
+      braceAlternatives(n).some((alt) => {
+        const p = staticPrefix(alt)
+        if (within(rel, p, '/')) return true
+        if (p !== '.' && !within(p, rel, '/')) return false
+        // A literal above `rel` (`!src` over `src/gen`) takes back its tree.
+        return isLiteralPattern(alt) || alt.includes('**') || alt.split('/').length > depth
+      }),
+  )
 }
 
 /**
@@ -219,11 +256,27 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
       `would replay a stale hit. ` +
       (declared === undefined
         ? `Depend on ${of}`
-        : `Depend on ${of} that declares ${rel === '' ? "'**'" : rel} in its inputs.files or outputs`) +
+        : `${takenBack(declared, rel, isDir)}Depend on ${of} that declares ${rel === '' ? "'**'" : rel} in its inputs.files or outputs`) +
       `, or take the link back ` +
       `with "!${own}" and name the files in inputs.workspaceFiles (${JSON.stringify(target)}).`,
     'VX_E_NESTED_INPUT',
   )
+}
+
+/** The sentence naming a reached task that holds the directory but takes part of it back, or ''. */
+function takenBack(declared: readonly Declared[], rel: string, isDir: boolean): string {
+  if (!isDir) return ''
+  for (const d of declared) {
+    const pos = d.files.filter((f) => !f.startsWith('!'))
+    if (!holdsDir(pos, rel)) continue
+    const n = takenBackUnder(
+      d.files.filter((f) => f.startsWith('!')).map((f) => f.slice(1)),
+      rel,
+    )
+    if (n !== undefined)
+      return `${d.task} declares it in its ${d.field} but takes back "!${n}", which may reach under it. `
+  }
+  return ''
 }
 
 /**
