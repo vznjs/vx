@@ -16,6 +16,7 @@ import {
   resolveOutputTree,
   resolveWorkspaceOutputTree,
   sweepRestoreTemps,
+  taskEntryHashes,
 } from '../cache/index.js'
 import { OUTPUT_DIRS_OVER_CAP, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
 import type { OutcomeCache, OutcomeTiming, TaskOutcome } from '../graph/index.js'
@@ -297,7 +298,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     // rename goes first; what the entry does not hold goes after. The clean
     // used to run first: a reader polling a 64 MB output while ten hits
     // restored met ENOENT on 153,336 of 204,411 reads. An ADDITIVE task owns
-    // only its rows, and the restore rewrites exactly those.
+    // only its rows: the restore rewrites those and takes away what another
+    // of its entries left (`ownLeftovers`).
     const walkArgs = { special: 'later', clearing: true } as const
     let foundRels: string[] = []
     let foundWsRels: string[] = []
@@ -307,6 +309,10 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     let staleWsDirs: string[] = []
     // The output heads the walk found absent: the copy lays them unasked.
     let absent: ReadonlySet<string> | undefined
+    // An additive task's files another of its entries left that this one
+    // does not hold: a restore of this entry alone left them, so the tree
+    // held a file no run of this key writes.
+    let leftovers: { rels: string[]; wsRels: string[] } | undefined
     // The restore writes into the tree as a command would, and a write in a
     // cycle no window covers is the user's to `vx watch` (`sawEvent`): with
     // none, a hit's restore started one more cycle whenever the next
@@ -363,12 +369,30 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             })
           }
         }
+      } else {
+        leftovers = ownLeftovers(args, hash, heldRels, heldWsRels)
       }
       await args.run.cache.restoreOutputs(hash, node.projectDir, args.run.workspaceRoot, {
         files: outputs,
         workspaceFiles: wsOutputs,
         ...(absent !== undefined ? { absent } : {}),
       })
+      if (leftovers !== undefined && leftovers.rels.length > 0) {
+        await cleanOutputPaths({
+          projectDir: node.projectDir,
+          rels: leftovers.rels,
+          outputs,
+          committed: cleanArgs.committed,
+        })
+      }
+      if (leftovers !== undefined && leftovers.wsRels.length > 0) {
+        await cleanOutputPaths({
+          projectDir: args.run.workspaceRoot,
+          rels: leftovers.wsRels,
+          outputs: wsOutputs,
+          committed: wsCleanArgs.committed,
+        })
+      }
       if (staleRels.length > 0 || staleDirs.length > 0) {
         await cleanOutputPaths({
           projectDir: node.projectDir,
@@ -439,6 +463,39 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     }
   }
   return hitOutcome(restore, !skipRestore && anyOutputs)
+}
+
+/**
+ * The files an additive task's other entries hold that this entry does not,
+ * where they lie as that entry left them (the proof a hit trusts): its own,
+ * from an earlier run or restore. The upstream's files have no row of this
+ * task's, and one it rewrote in place is current for the upstream instead.
+ */
+function ownLeftovers(
+  args: ExecuteArgs,
+  hash: string,
+  heldRels: readonly string[],
+  heldWsRels: readonly string[],
+): { rels: string[]; wsRels: string[] } {
+  const { node } = args
+  const rels = new Set<string>()
+  const wsRels = new Set<string>()
+  const others = taskEntryHashes(args.run.cache, node.id).filter((h) => h !== hash)
+  if (others.length === 0) return { rels: [], wsRels: [] }
+  const held = new Set(heldRels)
+  const heldWs = new Set(heldWsRels)
+  for (const rows of args.run.cache.memo.loadOutputFilesBatch(others).values()) {
+    for (const row of rows) {
+      if (row.ino === undefined) continue
+      const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+      const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
+      if ((ws ? heldWs : held).has(rel)) continue
+      const root = ws ? args.run.workspaceRoot : node.projectDir
+      if (args.run.cache.memo.isOutputsCurrent(root, [{ ...row, path: rel }]))
+        (ws ? wsRels : rels).add(rel)
+    }
+  }
+  return { rels: [...rels], wsRels: [...wsRels] }
 }
 
 /**

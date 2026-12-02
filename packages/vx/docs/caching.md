@@ -1452,7 +1452,10 @@ With the rule off, an edge fixes the order, and the dependant is
 - it **cleans by recorded rows**, never by glob, before a run (nothing:
   stale files of its own are its command's to clean, as under Turbo) and
   before a restore (its rows only, pruning emptied directories only
-  inside its declared trees, so a sibling's fresh directory stays);
+  inside its declared trees, so a sibling's fresh directory stays); a
+  restore also removes a file another of its entries holds and this one
+  does not, where it lies as that entry left it: its own from an earlier
+  key, which no run of this key writes;
 - its "already current" check requires its rows present and current and
   ignores everything else under the glob;
 - it is **never restore-tier**: it restores or runs after its upstream,
