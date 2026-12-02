@@ -782,7 +782,10 @@ never leaves. The set is handed to
 `ownWorkspaceOutputsSince`, `ownWsOutputFiles`; A-43). A run that removed a file
 it found (a bundler deleting its upstream's intermediate) saves nothing:
 an artifact holds what a run wrote, never what it took away, and the
-upstream's restore puts the file back (X-32). Any task's run that removed
+upstream's restore puts the file back (X-32). Not a file another of its
+entries left as it lay before the run (`leftByOwnEntries`' `wasLeft`, by
+the stamp): a hit takes that away too (`ownLeftovers`), so the run is
+saved. Any task's run that removed
 a committed file its clean left (`cleanOutputs`'s `kept`) saves nothing
 for the same reason: no restore deletes a committed file, so no hit
 replays the removal (2026-11-11). Before a retry, what the

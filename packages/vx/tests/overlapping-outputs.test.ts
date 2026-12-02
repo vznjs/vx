@@ -802,6 +802,58 @@ describe('overlapping outputs: a hit takes away what another entry of its own le
     },
     TIMEOUT,
   )
+
+  // Its command cleaning a file of its own from another key, as the
+  // dependant must (a run never cleans it), saved nothing: the hit takes
+  // that file away too, so the run is saved and the next one hits.
+  it(
+    'a run removing its own file from another key is saved',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-left-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/a': 'A', 'xs/m': 'M' },
+        config,
+      })
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      await rm(path.join(app, 'xs', 'm'))
+      await writeFile(path.join(app, 'xs', 'n'), 'N')
+      const want: Array<[string, string]> = [
+        ['dist/a.o', 'A'],
+        ['dist/x/n', 'N'],
+      ]
+      const miss = await run({ cwd: root, tasks: ['extra'], log: silent })
+      expect(statusOf(miss).extra).toBe('success')
+      expect(tree(app)).toEqual(want)
+      const warm = await run({ cwd: root, tasks: ['extra'], log: silent })
+      expect(statusOf(warm).extra).toBe('cache-hit')
+      expect(tree(app)).toEqual(want)
+    },
+    TIMEOUT,
+  )
+
+  // Not its own as an entry left it: a file the upstream wrote, a hit puts
+  // back, so the removal still saves nothing.
+  it(
+    'a run removing a file its entries hold but someone rewrote saves nothing',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-left-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/a': 'A', 'xs/m': 'M' },
+        config,
+      })
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      await writeFile(path.join(app, 'dist', 'x', 'm'), 'hand')
+      await rm(path.join(app, 'xs', 'm'))
+      await writeFile(path.join(app, 'xs', 'n'), 'N')
+      expect(statusOf(await run({ cwd: root, tasks: ['extra'], log: silent })).extra).toBe(
+        'success',
+      )
+      expect(statusOf(await run({ cwd: root, tasks: ['extra'], log: silent })).extra).toBe(
+        'success',
+      )
+    },
+    TIMEOUT,
+  )
 })
 
 // The upstream run alone: its dependant is not in the graph, so nothing

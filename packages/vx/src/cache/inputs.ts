@@ -1848,7 +1848,9 @@ function stampFiles(files: readonly string[]): Map<string, OutputStamp> {
  * incremental emitter keeps unchanged files).
  *
  * Undefined when the run REMOVED a file it found: an artifact holds what a run
- * wrote, never what it took away, so no entry reproduces that run.
+ * wrote, never what it took away, so no entry reproduces that run. Unless
+ * `wasMine` says another entry of this task left it so: a hit takes such a
+ * file away too.
  */
 export async function ownOutputsSince(
   args: {
@@ -1859,8 +1861,9 @@ export async function ownOutputsSince(
   },
   before: ReadonlyMap<string, OutputStamp>,
   mine?: (abs: string) => boolean,
+  wasMine?: (abs: string, was: OutputStamp) => boolean,
 ): Promise<string[] | undefined> {
-  return changedSince(await resolveOutputs(args), before, mine)
+  return changedSince(await resolveOutputs(args), before, mine, wasMine)
 }
 
 /** `ownOutputsSince` for root-anchored `outputs.workspaceFiles`. */
@@ -1868,17 +1871,19 @@ export async function ownWorkspaceOutputsSince(
   args: { workspaceRoot: string; outputs: readonly string[]; inputs?: OwnInputs | undefined },
   before: ReadonlyMap<string, OutputStamp>,
   mine?: (abs: string) => boolean,
+  wasMine?: (abs: string, was: OutputStamp) => boolean,
 ): Promise<string[] | undefined> {
-  return changedSince(await resolveWorkspaceOutputs(args), before, mine)
+  return changedSince(await resolveWorkspaceOutputs(args), before, mine, wasMine)
 }
 
 function changedSince(
   after: readonly string[],
   before: ReadonlyMap<string, OutputStamp>,
   mine?: (abs: string) => boolean,
+  wasMine?: (abs: string, was: OutputStamp) => boolean,
 ): string[] | undefined {
   const own: string[] = []
-  let kept = 0
+  const found = new Set<string>()
   for (const f of after) {
     const was = before.get(f)
     if (was === undefined) {
@@ -1887,7 +1892,7 @@ function changedSince(
     }
     try {
       const st = lstatSync(f)
-      kept++
+      found.add(f)
       if (
         st.size !== was.size ||
         st.mtimeMs !== was.mtimeMs ||
@@ -1900,7 +1905,10 @@ function changedSince(
       // Vanished since the walk: removed, as one the walk missed is.
     }
   }
-  return kept < before.size ? undefined : own
+  if (found.size === before.size) return own
+  if (wasMine === undefined) return undefined
+  for (const [f, was] of before) if (!found.has(f) && !wasMine(f, was)) return undefined
+  return own
 }
 
 /**
