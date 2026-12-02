@@ -223,6 +223,33 @@ describe('a full clone that fetched one branch', () => {
     return to
   }
 
+  it("never asks for origin's credentials on the terminal", async () => {
+    // An origin wanting a login: `ls-remote origin HEAD` asked "Username for
+    // …" mid-run, where the fetch after it never prompts.
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => new Response('', { status: 401, headers: { 'www-authenticate': 'Basic' } }),
+    })
+    const saved = {
+      prompt: process.env['GIT_TERMINAL_PROMPT'],
+      askpass: process.env['GIT_ASKPASS'],
+    }
+    delete process.env['GIT_TERMINAL_PROMPT']
+    delete process.env['GIT_ASKPASS']
+    try {
+      const root = await single('feat')
+      gitIn(root)('remote', 'set-url', 'origin', `http://127.0.0.1:${server.port}/r.git`)
+      expect(
+        await defaultAffectedBase(root, undefined).catch((err: Error) => err.message),
+      ).toContain('terminal prompts disabled')
+    } finally {
+      if (saved.prompt !== undefined) process.env['GIT_TERMINAL_PROMPT'] = saved.prompt
+      if (saved.askpass !== undefined) process.env['GIT_ASKPASS'] = saved.askpass
+      void server.stop(true)
+    }
+  })
+
   it('fetches the base and diffs from the merge base', async () => {
     const bare = await single('feat')
     expect(await defaultAffectedBase(bare, undefined)).toBe('origin/main')

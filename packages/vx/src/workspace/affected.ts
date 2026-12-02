@@ -70,7 +70,9 @@ function spawnGit(
   try {
     return Bun.spawn({
       cmd: [executablePath('git'), ...args],
-      env: gitEnv(),
+      // `ls-remote origin` asked for a username on the terminal, mid-run, for
+      // an origin wanting credentials: vx's git never prompts, as its fetch.
+      env: { ...gitEnv(), GIT_TERMINAL_PROMPT: '0' },
       cwd,
       stdin: stdin ?? 'ignore',
       stdout: 'pipe',
