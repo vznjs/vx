@@ -10,7 +10,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { run } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
-import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { addProject, git, makeWorkspace } from './helpers/workspace.js'
 import { BIN } from './helpers/vx.js'
 
 const available = await sandboxAvailable('sandbox hidden reads test')
@@ -73,6 +73,52 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     await writeFile(path.join(root, 'tsconfig.base.json'), '{ "v": 2 }\n')
     expect((await t())?.status).toBe('success')
     expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('{ "v": 2 }\n')
+  })
+
+  // The hint named `workspaceFiles: ['.git/**']`, which `vx lock` refuses
+  // (git never lists .git): a read of git's data is keyed by a command.
+  it('keys a read under .git by a runtime command, which re-runs on a commit', async () => {
+    git(root, 'init', '-q')
+    git(root, 'commit', '-q', '--allow-empty', '-m', 'a')
+    const cached = (read: string[], runtime: string[]) =>
+      `export default { tasks: { t: {
+        exec: { command: 'git rev-parse HEAD > out.txt',
+          sandbox: { allow: { read: ${JSON.stringify(read)}, write: ['out.txt'] } } },
+        cache: true,
+        inputs: { files: ['src/**'], runtime: ${JSON.stringify(runtime)} },
+        outputs: { files: ['out.txt'] },
+      } } }\n`
+    const app = await addProject(root, 'app', { config: cached(['.'], []) })
+    const t = async () => (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]
+    const [line] = (await t())?.sandbox?.lines ?? []
+    expect(line).toEndWith(
+      "key what it reads there: `inputs: { runtime: ['git rev-parse HEAD'] }`.",
+    )
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      cached(['.', '../../.git'], ['git rev-parse HEAD']),
+    )
+    expect((await t())?.status).toBe('success')
+    git(root, 'commit', '-q', '--allow-empty', '-m', 'b')
+    expect((await t())?.status).toBe('success')
+    expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe(
+      `${git(root, 'rev-parse', 'HEAD').trim()}\n`,
+    )
+  })
+
+  it('keys a file read under .git by a runtime command, never a .git glob', async () => {
+    git(root, 'init', '-q')
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: {
+        exec: { command: 'cat < ../../.git/HEAD', sandbox: { allow: { read: ['.'] } } },
+        cache: true, inputs: { files: ['src/**'] }, outputs: { files: [] },
+      } } }\n`,
+    })
+    const [line] =
+      (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]?.sandbox?.lines ?? []
+    expect(line).toEndWith(
+      "key what it reads there: `inputs: { runtime: ['git rev-parse HEAD'] }`.",
+    )
   })
 
   // The key entry named `!cfg` raw: applied as given it was a negation that
