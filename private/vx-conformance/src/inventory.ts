@@ -1375,6 +1375,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'terminal-output',
     'terminal.unsafe',
     'timeout-exit-race.unsafe',
+    'tmpdir-in-inputs',
     'tmpdir-refusal',
     'tool-not-on-path',
     'trailing-outputs',

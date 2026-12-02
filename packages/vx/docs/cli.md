@@ -7536,6 +7536,9 @@ path is on is read-only; mount a writable one there`.
 - The run lock lives in this user's own folder in the temp directory.
 - So two runs take turns only when one user runs both with the same
   `TMPDIR`. A `nix develop` shell sets its own.
+- That folder, and each other folder vx makes in the temp directory,
+  holds a `*` .gitignore: a `TMPDIR` inside a task's inputs (`src/tmp`)
+  keys none of vx's files.
 - `EACCES`, `EPERM`, `EROFS`: a read-only checkout, another user's files.
   Exit 1.
 - `ENOSPC`, `EDQUOT`: `— the disk that path is on is full`. Exit 1.
