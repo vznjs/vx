@@ -410,7 +410,7 @@ export function gitlabInit(options: GitlabOptions, setup: DteSetup): DteInit {
         ]
   const image =
     setup.manager === 'bun'
-      ? 'oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d'
+      ? 'oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18'
       : 'node:22.23.4@sha256:18a6d90fd60542269850c80ca03b29b1d9b14d6b221ac7ee8e35b0d33ef904bd'
   const root = setup.manager === 'bun' ? ["bun install --frozen-lockfile --filter './'"] : install
   const lines = (l: readonly string[]): string => l.map((x) => `    - ${x}`).join('\n')

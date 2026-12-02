@@ -4,14 +4,14 @@ The vx binary (the @vzn/vx-<platform> npm packages and the GitHub release
 assets) is vx compiled with Bun. It embeds the Bun runtime and the npm
 packages below; their licenses follow. vx itself is MIT (LICENSE).
 
-Bun v1.4.4
+Bun v1.4.5
 @anthropic-ai/sandbox-runtime@0.0.83 (Apache-2.0)
 @pondwader/socks5-server@1.0.10 (MIT)
 node-forge@1.4.4 ((BSD-3-Clause OR GPL-2.0), used under BSD-3-Clause)
 zod@3.25.76 (MIT)
 
 ========================================================================
-Bun v1.4.4 (https://github.com/oven-sh/bun/blob/bun-v1.4.4/LICENSE.md)
+Bun v1.4.5 (https://github.com/oven-sh/bun/blob/bun-v1.4.5/LICENSE.md)
 ========================================================================
 
 Bun itself is MIT-licensed.

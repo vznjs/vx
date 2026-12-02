@@ -5,9 +5,9 @@
   "description": "Workspace root for @vzn/vx and its plugin packages.",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.5"
   },
   "workspaces": [
     "packages/*",
@@ -15,7 +15,7 @@
   ],
   "devDependencies": {
     "@actions/attest": "3.2.0",
-    "@types/bun": "1.4.4",
+    "@types/bun": "1.4.5",
     "@vzn/vx": "workspace:*",
     "@vzn/vx-cache": "workspace:*",
     "@vzn/vx-ci": "workspace:*",

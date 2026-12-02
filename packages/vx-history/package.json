@@ -26,7 +26,7 @@
     "README.md"
   ],
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.5"
   },
   "//": [
     "@vzn/vx-history-server, @vzn/vx-devtools: the tests run the plugin against the real server, in process.",

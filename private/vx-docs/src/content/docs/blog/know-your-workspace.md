@@ -17,7 +17,7 @@ $ vx info
 
 ─ vx info ────────────────────────────────────────────────────
   vx                0.0.0
-  bun               1.4.4
+  bun               1.4.5
   git               2.43.0
   git status cache  core.fsmonitor, core.untrackedCache off
   projects          4 (18 tasks)
