@@ -879,11 +879,19 @@ describe('a literal input a negation takes back (X-31)', () => {
     expect(cacheRefusal({ files: ['src/**', '!src/**/*'] })).toBe(glob('src/**', 'src/**/*'))
     expect(cacheRefusal({ files: ['src/**', '!**/*'] })).toBe(glob('src/**', '**/*'))
     expect(cacheRefusal({ files: ['**/a/**', '!**/a/**/*'] })).toBe(glob('**/a/**', '**/a/**/*'))
+    // The alternative is named: "leaves {src/gen,lib}/*.ts" read as if lib were taken back too.
+    const alt = (g: string, by: string, part: string) =>
+      `${CFG}: tasks.t.inputs.files: "${g}" is taken back by "!${by}" in its alternative "${part}" — a \`!\` ` +
+      `entry subtracts wherever it sits in the list, so a file it matches never enters the key. Narrow the ` +
+      `negation so it leaves "${part}", or drop that alternative.`
     expect(cacheRefusal({ files: ['src/**', '!src/gen/**', '{src/gen,lib}/*.ts'] })).toBe(
-      glob('{src/gen,lib}/*.ts', 'src/gen/**'),
+      alt('{src/gen,lib}/*.ts', 'src/gen/**', 'src/gen/*.ts'),
     )
     expect(cacheRefusal({ files: ['src/**', '!src/gen/**', '{src/gen/k.ts,lib/x.ts}'] })).toBe(
-      glob('{src/gen/k.ts,lib/x.ts}', 'src/gen/**'),
+      alt('{src/gen/k.ts,lib/x.ts}', 'src/gen/**', 'src/gen/k.ts'),
+    )
+    expect(cacheRefusal({ files: ['src/*.{ts,js}', '!src/*.js'] })).toBe(
+      alt('src/*.{ts,js}', 'src/*.js', 'src/*.js'),
     )
   })
   it('CONTROL: a directory literal a negation trims, and a glob, load', () => {
