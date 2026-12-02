@@ -1039,7 +1039,7 @@ a worker's when it is done.
   passes to each.
 - So each worker hears its orchestrator every 3 s, and a run of many
   workers sends one such frame every 3 s, not one ack per beat.
-- A send unacknowledged for 4 s goes again.
+- A send unacknowledged for 6 s goes again.
 - A worker that loses its orchestrator stops its tasks, says so, and joins
   the run again as a new worker. Once the run is over it exits.
 - A worker the orchestrator lost that speaks again is answered no more. So
@@ -1055,7 +1055,7 @@ a worker's when it is done.
   would.
 - Each send is numbered for its receiver and held until the receiver
   acknowledges it.
-- So a send a socket or the relay dropped goes again after 2 heartbeats,
+- So a send a socket or the relay dropped goes again after 3 heartbeats,
   or at once on a new socket.
 - The receiver takes each send once, in order.
 - An ack rides the next send back, or the orchestrator's next frame of acks.

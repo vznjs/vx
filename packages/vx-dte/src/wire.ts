@@ -52,8 +52,11 @@ const QUIET_BEATS = 1.5
  * `QUIET_BEATS` and a heartbeat for a late frame (M, 2026-12-02: "3 8").
  */
 const LOST_BEATS = 2 * QUIET_BEATS + 1
-/** A send unacknowledged as long goes again: past the `QUIET_BEATS` its ack comes within. */
-const RESEND_BEATS = 2
+/**
+ * A send unacknowledged as long goes again: its ack rides the receiver's
+ * next frame, within `QUIET_BEATS`, and a resend is a frame the host bills.
+ */
+const RESEND_BEATS = LOST_BEATS - 1
 /** Why a worker ends on its orchestrator's silence. */
 export const ORCHESTRATOR_SILENT = 'relay: the orchestrator went silent'
 /**
@@ -348,6 +351,8 @@ export async function join(
             continue
           }
           heard.set(notice.id, performance.now())
+          // Its orders go to it now; the next round is its, not a round for every worker.
+          said.set(notice.id, performance.now())
         }
         if (notice?.type === 'lost' && typeof notice.id === 'string') {
           const held = heldIds.get(notice.id) ?? notice.id

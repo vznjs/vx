@@ -45,10 +45,10 @@ export function serveRelay(opts: ServeOptions): RelayServer {
       // does so past 32 MiB). Under it a frame over 1 MiB is a 413; more
       // would only hold more of a sender's bytes per socket.
       maxPayloadLength: 16 << 20,
-      // A socket with no frame in three heartbeats has no peer listening
-      // either (each probes a quiet one within two): closed, it loses its
+      // A socket with no frame in four heartbeats has no peer listening
+      // either (@vzn/vx-dte loses a quiet one at four): closed, it loses its
       // participant, as a half-open one on no other host would be.
-      idleTimeout: Math.max(1, Math.ceil((3 * (opts.heartbeatMs ?? 2_000)) / 1000)),
+      idleTimeout: Math.max(1, Math.ceil((4 * (opts.heartbeatMs ?? 2_000)) / 1000)),
       open(ws: ServerWebSocket<Held>) {
         const { key, id } = ws.data
         ws.data.socket = {
