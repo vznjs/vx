@@ -107,6 +107,8 @@ nowhere. So `vx run lint test e2e` fails on CI the day `e2e` is renamed.
   project. For `pkg#task`, a runnable one.
 - A project's name where a task goes (`vx run lib`) names its tasks:
   `lib is a project: name one of its tasks, as lib#build, lib#test.`
+  Outside any project too, where the refusal said only `not inside a
+project`.
 - When only projects outside the run's selection declare it, the hint
   says so and names `--all` or `--filter`.
 - `p/a#build` hints `alpha#build` when `alpha` lives at `p/a`: a
