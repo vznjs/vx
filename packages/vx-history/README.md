@@ -180,7 +180,7 @@ Core's history store keeps no such number either.
 
 ## Timings between CI runners, without a server
 
-A fresh CI runner has no history. `file` names a JSON file, from the workspace root, that carries it between runs:
+A fresh CI runner has no history. `file` names a JSON file, from the workspace root (or absolute: `~` and `$VAR` are not expanded), that carries it between runs:
 
 ```ts
 export default {

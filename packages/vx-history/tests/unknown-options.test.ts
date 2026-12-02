@@ -53,6 +53,22 @@ it('an empty file is refused: it named the workspace root', () => {
   expect(refusal(() => vxHistory({ file: '.vx/timings.json' }))).toBe('taken')
 })
 
+// `~/t.json` wrote a folder called `~` at the workspace root.
+it('a file starting at ~ or an env var is refused: vx expands neither', () => {
+  for (const [f, at] of [
+    ['~/t.json', '~'],
+    ['~', '~'],
+    ['$RUNNER_TEMP/t.json', '$RUNNER_TEMP'],
+    ['${HOME}/t.json', '${HOME}'],
+  ] as const)
+    expect(refusal(() => vxHistory({ file: f }))).toBe(
+      `vxHistory() option "file" ${JSON.stringify(f)} starts at ${JSON.stringify(at)}, which vx does not expand — ` +
+        'write a path from the workspace root, or build an absolute one in the config',
+    )
+  for (const f of ['a~/t.json', 'x/$y.json', '/abs/t.json'])
+    expect(refusal(() => vxHistory({ file: f }))).toBe('taken')
+})
+
 // Only the top level was checked: `resources: { headrom }` packed on the
 // default headroom, and `{ cpu: 2 }` reserved no cores, both unsaid.
 it('a misspelt key inside resources or a reservation is refused', () => {
