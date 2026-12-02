@@ -1218,6 +1218,8 @@ interface OutputOwner {
 
 interface LinkedOutputs {
   readonly tasks: (projectDir: string) => readonly OutputOwner[]
+  /** Every task's outputs as root-relative globs: `files` rebased, then `workspaceFiles`. */
+  readonly everyTask: () => readonly OutputOwner[]
   readonly overlap: (a: string, b: string) => boolean
 }
 
@@ -1233,14 +1235,22 @@ export function setLinkedOutputClash(workspaceRoot: string, outputs: LinkedOutpu
   linkedOutputsByRoot.set(workspaceRoot, outputs)
 }
 
-/** `<task>'s "<glob>"` of another task whose outputs `through` reaches, or undefined. */
-function linkedOutputClash(projectDir: string, tree: string, through: string): string | undefined {
+/**
+ * `<task>'s "<glob>"` of another task whose outputs `through` reaches, or
+ * undefined: in `root`'s project, or across the workspace rooted at `root`.
+ */
+function linkedOutputClash(
+  root: string,
+  scope: 'project' | 'workspace',
+  tree: string,
+  through: string,
+): string | undefined {
   let best: string | undefined
-  for (const root of linkedOutputsByRoot.keys())
-    if (isInside(root, projectDir) && (best === undefined || root.length > best.length)) best = root
+  for (const r of linkedOutputsByRoot.keys())
+    if (isInside(r, root) && (best === undefined || r.length > best.length)) best = r
   if (best === undefined) return undefined
-  const { tasks, overlap } = linkedOutputsByRoot.get(best)!
-  for (const t of tasks(projectDir)) {
+  const { tasks, everyTask, overlap } = linkedOutputsByRoot.get(best)!
+  for (const t of scope === 'project' ? tasks(root) : everyTask()) {
     const positive = splitNegations(t.files).positive
     if (asTrees(positive).includes(tree)) continue
     const hit = positive.find((f) => overlap(f, through))
@@ -1332,10 +1342,10 @@ function refuseDirLinkedOut(
       // `www -> dist` with `www/b` one task's and `dist` another's: the lock
       // saw two paths, and each clean or restore of dist deleted www/b under
       // a green run.
-      if (scope === 'project') {
+      {
         const rest = tree.split('/').slice(i + 1)
         const through = [taskGlobOf(relPosix(realRoot, real)), ...rest].join('/')
-        const other = linkedOutputClash(root, tree, through)
+        const other = linkedOutputClash(root, scope, tree, through)
         if (other !== undefined) {
           throw new UserError(
             `${at} is a symbolic link to ${real}, so the output "${tree}" lands at ` +

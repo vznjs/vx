@@ -155,3 +155,38 @@ it.each([
   },
   30_000,
 )
+
+it("a workspaceFiles output reached through a root link into another project's outputs is refused", async () => {
+  // `qlink -> packages/q/dist`, p's `qlink/x` and q's `dist`: the lock compared the
+  // declared paths, and each clean of q/dist deleted x under a green run.
+  const root = await makeWorkspace({ prefix: 'vx-linked-ws-output-' })
+  made.push(root)
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+  await addProject(root, 'p', {
+    config: `export default { tasks: { b: { exec: { command: 'echo p > ../../qlink/x' }, inputs: { files: ['src'] }, outputs: { files: [], workspaceFiles: ['qlink/x'] }, cache: true } } }`,
+    files: { src: 'x\n' },
+  })
+  const q = await addProject(root, 'q', {
+    config: `export default { tasks: { b: { exec: { command: 'echo q > dist/y' }, inputs: { files: ['src'] }, outputs: { files: ['dist'] }, cache: true } } }`,
+    files: { src: 'x\n' },
+  })
+  mkdirSync(path.join(q, 'dist'))
+  symlinkSync('packages/q/dist', path.join(root, 'qlink'))
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'fixture')
+  const said: string[] = []
+  const r = await run({
+    cwd: root,
+    tasks: ['p#b'],
+    log: {
+      status: (line) => said.push(line),
+      taskStdout: () => {},
+      taskStderr: (_node, chunk) => said.push(String(chunk)),
+      taskComplete: () => {},
+    },
+  })
+  expect(r.outcomes.find((o) => o.node.id === 'p#b')?.status, said.join('')).toBe('failed')
+  expect(said.join('')).toContain(
+    `so the output "qlink/x" lands at "packages/q/dist/x", inside q#b's "packages/q/dist"`,
+  )
+}, 30_000)
