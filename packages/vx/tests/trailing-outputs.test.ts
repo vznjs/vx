@@ -45,6 +45,14 @@ describe('trailable', () => {
     ])
     expect([...trailable(nodes, none, (id) => id !== 'here')]).toEqual([])
   })
+  // Released early, the dependant wrote into `make`'s folder before `make`'s
+  // save took it from this disk: the entry held the dependant's files.
+  it('is no task a dependant adds to (exclusiveOutputs: false)', () => {
+    const nodes = new Map([node('make', [], cmd), node('use', ['make'], cmd)])
+    nodes.get('make')!.outputsAddedToBy = ['dist/**']
+    nodes.get('use')!.addsToOutputsOf = ['make']
+    expect([...trailable(nodes, none, all)]).toEqual(['use'])
+  })
   it('is no task with a dependant whose key is still to be taken from files', () => {
     const keyed = { ...cmd, inputs: { files: ['src/**'] } }
     const nodes = new Map([node('make', [], cmd), node('use', ['make'], keyed)])

@@ -4687,7 +4687,9 @@ export class TrailingOutputs {
 
 - `trailable` is the tasks asked with `download: 'trailing'`: commands
   on another machine with no dependant, however far, that runs here or
-  still takes a key from files. Only under `--cache-download=all`.
+  still takes a key from files, and none adding to its outputs
+  (`exclusiveOutputs: false`: its save lands first). Only under
+  `--cache-download=all`.
 - A cached one is saved from this disk once its files are here
   (`cached-task.ts`): the verdict is taken before it ends and again
   after they land. Its dependants do not wait (the scheduler's `trails`);
