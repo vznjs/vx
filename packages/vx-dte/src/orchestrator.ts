@@ -1294,10 +1294,13 @@ export class Orchestrator extends RunReport<Worker> {
   }
 
   /**
-   * True when one of `keys` `job` did not run again for already reached a
-   * remote. Each key is sent once and each job runs again once for it:
-   * two dependants failing on one key together, the second found it sent
-   * and failed, though the copy it could not read was replaced.
+   * True when `job` has not run again for one of `keys`: each is sent once
+   * from this machine and each job runs again once for it. Two dependants
+   * failing on one key together, the second found it sent and failed,
+   * though the copy it could not read was replaced. A copy no remote took
+   * again still runs it again: a worker that could not pull the remote's
+   * whole copy in time (a slow cache Worker) failed the distributed run
+   * though the copy was sound.
    */
   private async resend(job: Job, keys: readonly string[]): Promise<boolean> {
     const fresh = keys.filter((k) => typeof k === 'string' && job.reread?.has(k) !== true)
@@ -1305,18 +1308,18 @@ export class Orchestrator extends RunReport<Worker> {
     // Sent from this machine's copy: one still on its way is not here yet.
     await Promise.all(this.homing.values())
     job.reread = new Set([...(job.reread ?? []), ...fresh])
-    const got = await Promise.all(
+    await Promise.all(
       fresh.map((k) => {
         let sent = this.resent.get(k)
         if (sent === undefined) {
-          // quiet: a key no remote took fails the task, by name
+          // quiet: a key it cannot read again fails the task, by name
           sent = this.o.artifacts.resend(k).catch(() => false)
           this.resent.set(k, sent)
         }
         return sent
       }),
     )
-    return got.includes(true)
+    return true
   }
 
   /**
