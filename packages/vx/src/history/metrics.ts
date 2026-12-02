@@ -582,9 +582,14 @@ function noKeyCause(
         .query('SELECT status FROM runs WHERE run_id = ? AND project = ? AND task = ?')
         .get(runId, project, task) as { status: string } | undefined
     )?.status
-    return blocker === 'skipped'
-      ? `this task was skipped: ${r.blockedBy} needs another platform, so it recorded no cache key`
-      : `this task never ran: ${r.blockedBy} ${blocker === 'failed' || blocker === 'aborted' ? blocker : 'did not pass'}, so it recorded no cache key`
+    // One sentence a status: the docs' tables quote each (site-samples test).
+    if (blocker === 'skipped')
+      return `this task was skipped: ${r.blockedBy} needs another platform, so it recorded no cache key`
+    if (blocker === 'failed')
+      return `this task never ran: ${r.blockedBy} failed, so it recorded no cache key`
+    if (blocker === 'aborted')
+      return `this task never ran: ${r.blockedBy} was aborted, so it recorded no cache key`
+    return `this task never ran: ${r.blockedBy} did not pass, so it recorded no cache key`
   }
   // A skip with no blocker exits 0 for another platform, 1 for --fail-fast.
   if (r.status === 'skipped')
