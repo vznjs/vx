@@ -25,7 +25,7 @@ import {
 import { warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
-import { bracketLiteralHint } from './miss-save.js'
+import { bracketLiteralHint, unicodeFormHint } from './miss-save.js'
 import type { TaskPolicy } from './task-policy.js'
 import { describeTaskInputs, type InputFact } from './task-hash.js'
 import { TaskSecrets } from './miss-run.js'
@@ -146,13 +146,15 @@ export async function describeMiss(
             relPosix(args.run.workspaceRoot, node.projectDir),
           )
   if (unmatched.length > 0) {
+    const declared = [
+      ...(cfg.inputs?.files ?? []).map((g) => [node.projectDir, g] as const),
+      ...(cfg.inputs?.workspaceFiles ?? []).map((g) => [args.run.workspaceRoot, g] as const),
+    ]
     warnOf(log)(
       `[vx] ${node.id}: inputs matched no files (${unmatched.join(', ')}) — ` +
         `the key will not change when this project's source does` +
-        bracketLiteralHint([
-          ...(cfg.inputs?.files ?? []).map((g) => [node.projectDir, g] as const),
-          ...(cfg.inputs?.workspaceFiles ?? []).map((g) => [args.run.workspaceRoot, g] as const),
-        ]),
+        bracketLiteralHint(declared) +
+        unicodeFormHint(declared),
     )
   }
 

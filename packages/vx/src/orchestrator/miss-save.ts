@@ -681,6 +681,32 @@ export function bracketLiteralHint(
   return hint
 }
 
+/**
+ * For a glob whose literal head is not on disk in the form typed but is in the
+ * other Unicode form (NFC typed, NFD on disk, as macOS names files): the two
+ * look the same, so "matched no files" alone read as a wrong path.
+ */
+export function unicodeFormHint(globs: readonly (readonly [base: string, glob: string])[]): string {
+  let hint = ''
+  for (const [base, glob] of globs) {
+    if (glob.startsWith('!') || glob.normalize('NFC') === glob.normalize('NFD')) continue
+    const segments: string[] = []
+    for (const seg of glob.split('/')) {
+      if (/(^|[^\\])[*?{}[]/.test(seg)) break
+      segments.push(seg)
+    }
+    const typed = segments.join('/').replace(/\\(.)/g, '$1')
+    if (typed === '' || existsSync(path.join(base, typed))) continue
+    for (const form of ['NFC', 'NFD'] as const) {
+      const other = typed.normalize(form)
+      if (other === typed || !existsSync(path.join(base, other))) continue
+      hint += ` — ${typed} is on disk in the other Unicode form (${form}), which looks the same: retype it so both match`
+      break
+    }
+  }
+  return hint
+}
+
 function statsOf(files: readonly string[]): Map<string, Stats> {
   const out = new Map<string, Stats>()
   for (const f of files) {

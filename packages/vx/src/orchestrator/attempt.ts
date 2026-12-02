@@ -30,7 +30,7 @@ import {
   unsavedOutputMatches,
 } from './attempt-outputs.js'
 import { buildRequest } from './attempt-request.js'
-import { bracketLiteralHint } from './miss-save.js'
+import { bracketLiteralHint, unicodeFormHint } from './miss-save.js'
 import { declareStateHint, stateLeft } from './undeclared-state.js'
 import type { MissRun, PriorAttempt } from './miss-run.js'
 import { executorLabel, nameExecutorFailure, watchedExecute } from './plugin-host.js'
@@ -721,6 +721,8 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
     // coverage dir, written only with coverage on, failed every other run.
     (!noWrite &&
     facts.wroteNone === true &&
+    // A look-alike glob's hint is the cause, not a sometimes-written output.
+    facts.bracket === undefined &&
     inNested.length === 0 &&
     unsaved.length === 0 &&
     special.length === 0
@@ -781,10 +783,13 @@ function bracketOnly(
   projectDir: string,
   root: string,
 ): OutputsMissingFacts {
-  const bracket = bracketLiteralHint([
+  const pairs = [
     ...policy.outputs.map((g) => [projectDir, g] as const),
     ...policy.wsOutputs.map((g) => [root, g] as const),
-  ])
+  ]
+  // The look-alike hints ride with the bracket one: each names a glob that
+  // reads as right but is not.
+  const bracket = bracketLiteralHint(pairs) + unicodeFormHint(pairs)
   return bracket === '' ? {} : { bracket }
 }
 
@@ -804,7 +809,7 @@ export function outputsMissingFacts(
       missing.filter((g) => s.globs.includes(g)),
     ),
   )
-  const bracket = bracketLiteralHint(pairs)
+  const bracket = bracketLiteralHint(pairs) + unicodeFormHint(pairs)
   return {
     ...(wroteNone(missing, pairs) ? { wroteNone: true as const } : {}),
     ...(folderAsFile.length > 0 ? { folderAsFile: [...new Set(folderAsFile)] } : {}),

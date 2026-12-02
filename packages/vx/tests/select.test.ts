@@ -109,6 +109,29 @@ describe('resolveFilters', () => {
     }
   })
 
+  it('a filter typed in the other Unicode form of a project says so', async () => {
+    // NFD on disk (macOS names files so), NFC typed: two edits apart, so the
+    // refusal listed the project exactly as typed, with no hint.
+    const ws = realpathSync(await makeWorkspace({ prefix: 'vx-select-nfd-' }))
+    try {
+      const nfd = 'cafe\u0301'
+      await addProject(ws, nfd, {
+        config: `export default { tasks: { t: { exec: { command: 'true' } } } }\n`,
+      })
+      await lock(ws)
+      const name = (await quiet(() => resolveFilters(ws, [nfd]))).value as { projects?: unknown }
+      expect(name).not.toHaveProperty('error')
+      for (const typed of ['caf\u00e9', './packages/caf\u00e9']) {
+        const { value } = await quiet(() => resolveFilters(ws, [typed]))
+        expect((value as { error: string }).error).toEndWith(
+          'though they look the same: the two are written in different Unicode forms (NFC and NFD)',
+        )
+      }
+    } finally {
+      await rm(ws, { recursive: true, force: true })
+    }
+  })
+
   it('a name that matches nothing beside a diff that matched nothing is a typo, not "nothing affected"', async () => {
     // With `some` for `every`, the git filter's empty answer spoke for both
     // and the typo exited 0 as "nothing affected since HEAD".

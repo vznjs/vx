@@ -2586,6 +2586,11 @@ function didYouMean(
         )
         continue
       }
+      const look = otherForm(spec, allTasks)
+      if (look !== undefined) {
+        lists.add(lookAlike(spec, 'the task', look))
+        continue
+      }
       const t = nearest(spec, allTasks)
       if (t !== undefined) {
         hints.add(t)
@@ -2656,6 +2661,11 @@ function didYouMean(
       }
       continue
     }
+    const look = otherForm(task, tasksOf(projects.get(proj)))
+    if (look !== undefined) {
+      lists.add(lookAlike(task, `${proj}'s task`, look))
+      continue
+    }
     const t = nearest(task, tasksOf(projects.get(proj)))
     if (t !== undefined) hints.add(`${proj}#${t}`)
     else if (tasksOf(projects.get(proj)).length > 0) {
@@ -2667,6 +2677,17 @@ function didYouMean(
     [...lists].map((l) => ` ${l}`).join('')
   )
 }
+
+/** The name in `names` that `typed` is in its other Unicode form (NFC typed, NFD declared, or back). */
+function otherForm(typed: string, names: Iterable<string>): string | undefined {
+  const want = typed.normalize('NFC')
+  for (const n of names) if (n !== typed && n.normalize('NFC') === want) return n
+  return undefined
+}
+
+// Two edits apart, so no near-name hint, and the list named it exactly as typed.
+const lookAlike = (typed: string, what: string, form: string): string =>
+  `${typed} is not ${what} ${form}, though they look the same: the two are written in different Unicode forms (NFC and NFD).`
 
 /**
  * Nx's `project:target` (`nx run web:build`) as vx spells it, `web#build`,

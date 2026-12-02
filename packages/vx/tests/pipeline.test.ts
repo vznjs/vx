@@ -189,6 +189,18 @@ it('vx lock refuses a pipeline task no project declares', async () => {
     })
     expect((await lock(`['lint'], excludeDependencies: ['lint']`)).code).toBe(0)
     expect((await lock(`['lint'], excludeDependencies: true`)).code).toBe(0)
+    // One name in two Unicode forms, printed alike: "names café ...; tasks: café".
+    const [nfc, nfd] = ['caf\u00e9', 'cafe\u0301']
+    await writeFile(
+      path.join(root, 'packages', 'a', 'vx.config.mjs'),
+      `export default { tasks: { '${nfd}': { exec: { command: 'true' } } } }`,
+    )
+    expect((await lock(`['${nfc}']`)).err).toContain(
+      `\`pipelines.pr.tasks\` names ${nfc}, which no project declares; tasks: ${nfd} — ${nfc} is not ${nfd}, though they look the same: they are written in different Unicode forms (NFC and NFD)`,
+    )
+    expect((await lock(`['${nfd}'], excludeDependencies: ['${nfc}']`)).err).toContain(
+      `${nfc} is not ${nfd}, though they look the same`,
+    )
   } finally {
     await rm(root, { recursive: true, force: true })
   }

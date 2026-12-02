@@ -2081,9 +2081,16 @@ function assertFilterNamesDeclaredDeps(
     if (f.task.includes('*') || named(f)) continue
     // `where` opens with the config's path; the message names it once.
     const task = where.slice(where.lastIndexOf(': tasks.') + 2)
+    // Printed alike, `"café" names no task in dependsOn ('café')` read as nonsense.
+    const look = (dependsOn ?? []).find(
+      (d) => d !== raw && d.normalize('NFC') === raw.normalize('NFC'),
+    )
     throw new UserError(
       `${where}.inputs.tasks: "${raw}" names no task in ${task}.dependsOn ` +
         `(${declared.length === 0 ? 'none declared' : dependsOn!.map((d) => `'${d}'`).join(', ')}) — ` +
+        (look === undefined
+          ? ''
+          : `'${look}' looks the same, but the two are written in different Unicode forms (NFC and NFD): retype one so both match — `) +
         `it would match nothing and fold no upstream hash, decoupling the task from its ` +
         `dependencies. \`name\` is this project's task, \`^name\` its dependencies', ` +
         `\`pkg#name\` one project's. Fix the name, or use [] to decouple on purpose.`,
