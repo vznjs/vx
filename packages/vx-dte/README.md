@@ -843,6 +843,8 @@ every task the one it runs depends on.
 - A hit whose remote copy does not read back on a worker (a truncated
   upload) is sent again from this machine over that copy.
 - The task then runs again; this happens once per entry.
+- It runs again even when no remote takes that copy (a worker that pulled
+  the entry too slowly): the second read usually gets through.
 
 </details>
 

@@ -3588,6 +3588,28 @@ it('sends a dependency a worker could not read over the remotes’ copy, and the
   }
 })
 
+// A worker that could not pull a sound dependency in time (a slow cache
+// Worker: "under 1 MiB a second") failed the distributed run: no remote
+// took this machine's copy over the one it held, so the task never ran
+// again (2026-12-02).
+it('runs a task again once over a dependency it could not read that no remote took again', async () => {
+  const h = await harness(new Map([node('t')]))
+  h.store.artifacts.resend = async () => false
+  try {
+    const a = await h.worker(1)
+    await Bun.sleep(50)
+    const ran = h.o.execute(h.req('t'))
+    expect(await a.batches()).toEqual([['t']])
+    const unread = { exitCode: 1, durationMs: 0, unread: ['k-d'] }
+    await a.finish('t', a.orders[0]!.runKey, unread)
+    expect(await a.batches()).toEqual([['t']])
+    await a.finish('t', a.orders[1]!.runKey, unread)
+    expect((await ran).exitCode).toBe(1)
+  } finally {
+    await h.stop()
+  }
+})
+
 // A worker ended its task and held it no more while this machine sent a
 // dependency it could not read again, longer than a lease: the lease
 // ending meanwhile called the worker faulty and gave the task to another.
@@ -3613,8 +3635,9 @@ for (const sent of [true, false])
         for (const m of await b.poll()) toB.push((m.body as { type: string }).type)
       expect(toB.filter((t) => t === 'batch')).toEqual([])
       expect(faults).toEqual([])
-      if (sent) expect(await a.batches()).toEqual([['t']])
-      else expect((await ran).exitCode).toBe(1)
+      expect(await a.batches()).toEqual([['t']])
+      await a.finish('t')
+      expect((await ran).exitCode).toBe(0)
     } finally {
       await h.stop()
     }
