@@ -1111,12 +1111,14 @@ directories a glob reaches are `lstat`ed, one whose ctime moved since
 the listing is read, and a new name the declaration matches (or an
 unlisted directory) is asked of git, which alone knows what is ignored;
 a literal input absent then and present now is asked too, and so is
-a new link to a directory a glob may match below. Not seen: a
-file added inside a directory that held no listed file before (only
-ignored ones, or none) and was not itself created mid-run. Cost: one
-`lstat` per input and per reached directory on a miss that saves, a
-`readdir` per directory that changed, and a `git ls-files` only when a
-candidate turned up; a hit runs no command and checks nothing.
+a new link to a directory a glob may match below. A directory that
+held no listed file (empty, or only ignored files), or a glob's folder
+absent at the key, is seen too: each unlisted directory a glob reaches
+is walked for a moved ctime (up to 1,000 directories; past that, it
+counts as moved). Cost: one `lstat` per input, a `readdir` per reached
+directory and the walk of unlisted ones on a miss that saves, and a
+`git ls-files` only when a candidate turned up; a hit runs no command
+and checks nothing.
 The line for a file that appeared (added, or a literal input absent
 before) does not say to declare it an output: vx deletes an uncommitted
 output before each run, so a snapshot vitest writes on its first run

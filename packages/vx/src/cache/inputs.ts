@@ -3233,9 +3233,10 @@ function reaches(prefixes: readonly string[], rel: string): boolean {
  *
  * Adding a name changes its directory's ctime, so the listing's directories a
  * positive entry reaches are stat'ed and only one changed since `listedAt` is
- * read; its unknown names go to git, which alone knows what is ignored. Not
- * seen: a file added in a directory that held no listed file and was not itself
- * made during the run.
+ * read; its unknown names go to git, which alone knows what is ignored. A
+ * directory that held no listed file (empty, or only ignored files) is no
+ * listing's: adding a name there moves only its own ctime, so each one under a
+ * reached directory is walked for a moved ctime too (`unlistedMoved`).
  */
 export function addedInput(
   listings: readonly InputListing[],
@@ -3264,13 +3265,16 @@ function addedTo(
   }
   const known = listedDirs(l.listed)
   for (const dir of known) {
-    if (!reaches(l.prefixes, dir) || (dir !== '' && l.nested(`${dir}/`))) continue
+    // The root holds every prefix: `gen/**` over a `gen/` that held no listed
+    // file is reached through it.
+    if (dir !== '' && (!reaches(l.prefixes, dir) || l.nested(`${dir}/`))) continue
     const abs = dir === '' ? l.root : path.resolve(l.root, dir)
     let entries
+    let moved
     try {
       const st = lstatOrAbsent(abs)
       if (st === undefined) continue
-      if (st.ctimeMs < listedAt - racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS)) continue
+      moved = !before(st.ctimeMs, listedAt)
       entries = readdirSync(abs, { withFileTypes: true })
     } catch {
       // Unreadable here: git answers for the whole directory instead.
@@ -3281,7 +3285,14 @@ function addedTo(
       const rel = dir === '' ? e.name : `${dir}/${e.name}`
       if (e.isDirectory()) {
         if (known.has(rel) || e.name === 'node_modules' || l.nested(`${rel}/`)) continue
-        if (reaches(l.prefixes, rel)) candidates.push(rel)
+        if (!reaches(l.prefixes, rel)) continue
+        // An unlisted directory this one did not gain: a name added in it, or
+        // below, moved only its own ctime (an empty `src/gen/` the command
+        // or an editor wrote into).
+        if (moved || unlistedMoved(l, path.resolve(abs, e.name), rel, listedAt))
+          candidates.push(rel)
+      } else if (!moved) {
+        continue
       } else if (
         (l.isInput(rel) ||
           (e.isSymbolicLink() &&
@@ -3304,6 +3315,40 @@ function addedTo(
     if (!keyFiles.has(abs) && isInputOnDisk(abs) && !vxOwn(abs)) return abs
   }
   return undefined
+}
+
+/** Whether a ctime is from before the listing, past the racy window. */
+const before = (ctimeMs: number, listedAt: number): boolean =>
+  ctimeMs < listedAt - racyWindowMs(ctimeMs, FILE_HASH_RACY_MS)
+
+/** Directories `unlistedMoved` reads at most per listing directory: it runs on a saving miss only. */
+const UNLISTED_WALK_DIRS = 1_000
+
+/**
+ * Whether the unlisted directory `abs`, or one below it, changed since the
+ * listing: a name added there. Past `UNLISTED_WALK_DIRS`, true: git answers.
+ */
+function unlistedMoved(l: InputListing, abs: string, rel: string, listedAt: number): boolean {
+  const stack: Array<[string, string]> = [[abs, rel]]
+  for (let seen = 0; stack.length > 0; seen++) {
+    if (seen >= UNLISTED_WALK_DIRS) return true
+    const [at, atRel] = stack.pop()!
+    let entries
+    try {
+      const st = lstatOrAbsent(at)
+      if (st === undefined || !st.isDirectory()) continue
+      if (!before(st.ctimeMs, listedAt)) return true
+      entries = readdirSync(at, { withFileTypes: true })
+    } catch {
+      return true
+    }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name === 'node_modules') continue
+      const r = `${atRel}/${e.name}`
+      if (!l.nested(`${r}/`) && reaches(l.prefixes, r)) stack.push([path.join(at, e.name), r])
+    }
+  }
+  return false
 }
 
 const FATAL_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
