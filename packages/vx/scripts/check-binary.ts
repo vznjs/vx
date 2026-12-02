@@ -123,6 +123,7 @@ run(
     '--compile-autoload-tsconfig',
     '--minify',
     '--bytecode',
+    '--compile-jit-policy=16',
     '--format=esm',
     '--splitting',
     `--target=bun-${host}`,

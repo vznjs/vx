@@ -1200,6 +1200,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'kill-tree-proc.unsafe',
     'left-running-save',
     'load-reads',
+    'local-executor-jit-policy',
     'local-shortcircuit',
     'lock-files-paired',
     'log-spacing',

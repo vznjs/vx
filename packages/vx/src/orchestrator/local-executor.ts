@@ -10,6 +10,16 @@ import { runSandboxed } from '../sandbox/index.js'
 const locals = new WeakSet<TaskExecutor>()
 
 /**
+ * The release binary starts with JSC's tier-up thresholds scaled up
+ * (`--compile-jit-policy=16`, vx.config.ts): run-once startup code stays in
+ * the interpreter instead of paying for compiles it never uses. The first
+ * spawn ends startup, and a run that executes tasks gets the normal policy
+ * back: kept scaled, a 1,000-project `--force` run lost 13 % of its wall time,
+ * and reset here it ties (2026-12-02, min of 4-25 interleaved).
+ */
+let startup = true
+
+/**
  * Whether `executor` is core's own. By identity: a plugin may name its
  * executor 'local', and core bounds a plugin's `execute` after an abort,
  * which the local one (it SIGKILLs its own group) never needs.
@@ -23,6 +33,11 @@ export function localExecutor(): TaskExecutor {
   const executor: TaskExecutor = {
     name: 'local',
     async execute(req) {
+      if (startup) {
+        startup = false
+        // Below the floor (1.4.5) a Bun may lack it; vx only warns there.
+        if (typeof Bun.unsafe.setJITPolicy === 'function') Bun.unsafe.setJITPolicy(1)
+      }
       // A stop that landed before the spawn (during the output clean, the
       // request's build) leaves nothing to kill yet: a command spawned now
       // runs after the teardown swept the run's children, and held the run

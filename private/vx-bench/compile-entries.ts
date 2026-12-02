@@ -23,7 +23,7 @@ export function vxCompileFlags(config = readFileSync(CORE_CONFIG, 'utf8')): stri
   const command = /`bun build --compile ([^`]*?) --target=/.exec(config)?.[1]
   if (command === undefined) throw new Error(`no compile.bun.* command in ${CORE_CONFIG}`)
   const flags = command.split(/\s+/)
-  const bad = flags.filter((f) => !/^--[a-z][a-z-]*(=[a-z]+)?$/.test(f))
+  const bad = flags.filter((f) => !/^--[a-z][a-z-]*(=[a-z0-9]+)?$/.test(f))
   if (bad.length > 0) throw new Error(`compile.bun.*: cannot read the flags ${bad.join(' ')}`)
   return flags
 }
