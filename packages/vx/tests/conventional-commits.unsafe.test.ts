@@ -31,6 +31,8 @@ it("the PR's title is a Conventional Commits header", () => {
 // subject cannot change without rewriting the branch every landed PR
 // shares (2026-10-28).
 const KNOWN = new Set([
+  // #5949's brace-alternative fix, pushed before its subject was cut: 72 chars.
+  '5ac979c1a42f7c36f10636677fe3eeaec4b1fce9',
   // #5913's --profile fix, pushed before its subject was cut: 73 chars.
   '70dd512d8660b661c0d1d65dd73b7b6edf783768',
   // #5892's CI-law fix, pushed before its subject was cut: 82 chars.
