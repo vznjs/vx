@@ -176,8 +176,14 @@ function covers(declared: Declared, rel: string, isDir: boolean): boolean {
   const neg = declared.files.filter((f) => f.startsWith('!')).map((f) => f.slice(1))
   const pos = declared.files.filter((f) => !f.startsWith('!'))
   if (isDir) return holdsDir(pos, rel) && takenBackUnder(neg, rel) === undefined
-  return pos.some((f) => new Bun.Glob(f).match(rel)) && !neg.some((n) => new Bun.Glob(n).match(rel))
+  return pos.some(names(rel)) && !neg.some(names(rel))
 }
+
+/** Whether glob `g` names the file `rel`: a match, or a literal folder holding it. */
+const names =
+  (rel: string) =>
+  (g: string): boolean =>
+    new Bun.Glob(g).match(rel) || (isLiteralPattern(g) && within(staticPrefix(g), rel, '/'))
 
 /** Whether a positive glob holds the directory `rel` whole: `**`, `**\/*`, `dir`, `dir/**`, `dir/**\/*`. */
 function holdsDir(pos: readonly string[], rel: string): boolean {

@@ -698,6 +698,49 @@ describe('a link into another project keys as the link', () => {
     TIMEOUT,
   )
 
+  // A file link under a folder literal: declared by `'assets'`, taken back by
+  // `'!assets/old'`, each as the folder's tree.
+  async function fileLink(declared: string): Promise<string> {
+    await addProject(root, 'a', {
+      config: `export default { tasks: { typecheck: { exec: { command: 'true' }, inputs: { files: [${declared}] }, outputs: { files: [] }, cache: true } } }`,
+      files: { 'assets/old/logo.svg': 'L1\n' },
+    })
+    const b = await addProject(root, 'b', {
+      config: `export default { tasks: { build: { dependsOn: ['a#typecheck'], exec: { command: 'cat src/logo.svg > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+    })
+    await mkdir(path.join(b, 'src'))
+    await symlink('../../a/assets/old/logo.svg', path.join(b, 'src', 'logo.svg'))
+    commit('fixture')
+    return b
+  }
+
+  it(
+    'takes a folder literal as declaring a linked file under it',
+    async () => {
+      const b = await fileLink(`'assets'`)
+      expect((await all())['b#build'], said.join('')).toBe('success')
+      await writeFile(path.join(root, 'packages', 'a', 'assets', 'old', 'logo.svg'), 'L2\n')
+      expect((await all())['b#build'], said.join('')).toBe('success')
+      expect(await readFile(path.join(b, 'out.txt'), 'utf8')).toBe('L2\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'is refused when a folder literal takes the linked file back',
+    async () => {
+      await fileLink(`'assets/**', '!assets/old'`)
+      const err = await all().then(
+        () => undefined,
+        (e: unknown) => e as Error & { code?: string },
+      )
+      expect(`${err?.message ?? ''}${said.join('')}`).toContain(
+        'b#build reads packages/b/src/logo.svg in inputs.files, a link into the project a',
+      )
+    },
+    TIMEOUT,
+  )
+
   // A take-back that reaches nothing under the directory leaves it declared.
   it(
     'takes the directory as declared when a take-back reaches only beside it',
