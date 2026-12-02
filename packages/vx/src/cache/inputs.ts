@@ -879,8 +879,17 @@ async function runRuntimeCommand(
     appendTail(tail, `${lossy.decode(stdout)}${lossy.decode(stderr)}`.trim())
     const shown = tailText(tail)
     const lost = tail.dropped === 0 ? '' : `… ${tail.dropped} earlier characters dropped\n`
+    // The task's own 127 names the `.bin` PATH could not hold; the probe's
+    // said only "exited 127", sending the reader to install the program.
+    const unplaced =
+      exitCode === 127 ? binDirs.find((dir) => dir.includes(path.delimiter)) : undefined
+    const why =
+      unplaced === undefined
+        ? ''
+        : ` — ${unplaced} holds "${path.delimiter}", which PATH reads as a separator, so vx cannot put it there; move the workspace to a path without "${path.delimiter}"`
     throw new UserError(
-      `${probe} exited ${exitCode}: ${command} (cwd: ${cwd})` + (shown ? `\n${lost}${shown}` : ''),
+      `${probe} exited ${exitCode}: ${command} (cwd: ${cwd})${why}` +
+        (shown ? `\n${lost}${shown}` : ''),
     )
   }
   let out: string

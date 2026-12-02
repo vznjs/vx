@@ -1594,6 +1594,7 @@ Default: `[]`, no commands.
 - A non-zero exit fails the task before its command runs, and `--dry` exits 1. A flaky probe never turns into a stale hit.
 - The failure reads `[vx] app#build: cache key not derived: inputs.runtime probe exited 7: <command> (cwd: …)`, then the probe's last 64 KiB of output.
 - A longer output is cut with `… N earlier characters dropped` above it.
+- A 127 whose `node_modules/.bin` sits under a path holding `:` says so: PATH cannot hold that directory, as the task's own 127 says.
 - Output that is not UTF-8 fails the run too. Pipe binary output through a hash or `od`.
 - `sleep 30 & echo x` answers `x` at once: the pipes are read for `250ms` after the shell exits, then the probe's process group is killed.
 - A probe with no answer within the task's timeout (`exec.timeout`, else the run's) fails the task.
