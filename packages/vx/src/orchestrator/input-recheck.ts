@@ -222,14 +222,18 @@ export async function keyStillTrue(
             (args.run.watch === true ? '' : '; the next run runs on it')
           : !read
             ? appeared(moved)
-            : // `jest -u`: a snapshot the task checks against is committed, as
-              // a new one is, never an output or a mutable input.
-              SNAPSHOT.test(moved)
-              ? '; it is a test snapshot the task updated: commit it'
-              : '; if the task generates it, declare it in outputs' +
-                (stability.strategy !== 'mutable'
-                  ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
-                  : ''))
+            : isLink(moved)
+              ? // What a link reaches moved, not the link: "declare it in
+                // outputs" named the link, which the task never wrote.
+                '; it is a link, and what lies behind it changed: declare that in the outputs of the task that writes there, and depend on that task'
+              : // `jest -u`: a snapshot the task checks against is committed, as
+                // a new one is, never an output or a mutable input.
+                SNAPSHOT.test(moved)
+                ? '; it is a test snapshot the task updated: commit it'
+                : '; if the task generates it, declare it in outputs' +
+                  (stability.strategy !== 'mutable'
+                    ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
+                    : ''))
   if (stability.severity === 'error') {
     warnOf(log)(
       `[vx] ${node.id}: ${what} — the result is not saved, ` +
@@ -459,4 +463,12 @@ export async function upstreamInputsHeld(m: MissRun, check: KeyCheck): Promise<b
   check.unkeyed = true
   check.drifted = moved.file
   return false
+}
+
+function isLink(file: string): boolean {
+  try {
+    return lstatSync(file).isSymbolicLink()
+  } catch {
+    return false
+  }
 }
