@@ -2,10 +2,11 @@
 // hit's replay. A plain UTF-8 decode turned each byte that is not UTF-8
 // into U+FFFD (EF BF BD), so `printf '\377\376'` printed two replacement
 // characters on the miss and the stored log replayed them on every hit.
-import { rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { packArtifact } from '../src/cache/archive.js'
+import { packArtifact, planArtifact, writeTree } from '../src/cache/archive.js'
 import { decodeRaw, rawEncode, RawUtf8Decoder } from '../src/util/raw-utf8.js'
 import { scanBothOrThrow } from './helpers/scan-parity.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
@@ -98,5 +99,18 @@ it('an artifact keeps the log’s bytes through its pack and both scans', async 
   const stdout = decodeRaw(RAW)
   const tar = await packArtifact({ key: 'k', stdout, outputs: new Map() })
   expect(Buffer.from(tar).includes(RAW)).toBe(true)
-  expect((await scanBothOrThrow(tar)).stdout).toBe(stdout)
+  expect((await scanBothOrThrow(tar)).stdout).toEqual(RAW)
+})
+
+// A save's tree scan held the log decoded and then encoded back: for a 16 MiB
+// log, ~48 MB more at its save. The scan hands on the plan's own bytes.
+it('a tree save scans the planned log bytes without a copy', async () => {
+  const plan = await planArtifact({ key: 'k', stdout: decodeRaw(RAW), outputs: new Map() })
+  const dir = path.join(await mkdtemp(path.join(os.tmpdir(), 'vx-tree-')), 'tree')
+  try {
+    const scan = await writeTree(plan, dir)
+    expect(scan.stdout).toBe(plan.inputs.find((i) => i.name === 'stdout')!.body as Uint8Array)
+  } finally {
+    await rm(path.dirname(dir), { recursive: true, force: true })
+  }
 })

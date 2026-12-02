@@ -65,6 +65,13 @@ describe.skipIf(!available || process.platform !== 'linux')('the no-scan directo
     expect(await scanCommand(tmp)).toBe(first)
   }, 30_000)
 
+  // A TMPDIR inside a task's inputs (`src/tmp`) keyed `rg` as an input that
+  // appeared mid-run, so no sandboxed task there was ever saved.
+  it('is hidden from git', async () => {
+    await scanCommand(tmp)
+    expect(await Bun.file(path.join(own, '.gitignore')).text()).toBe('*\n')
+  }, 30_000)
+
   it('refuses a directory others can write, for `true`', async () => {
     mkdirSync(own, { mode: 0o700 })
     chmodSync(own, 0o777)

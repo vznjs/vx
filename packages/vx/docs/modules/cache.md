@@ -1706,8 +1706,9 @@ directory a positive entry reaches, reads one whose ctime moved since
 name there matches the declaration and the key lacks it, or names an
 unlisted directory; a literal absent from the key that exists now is
 asked too, and a new link to a directory a glob may match below
-(`InputListing.linked`). Blind to a file added inside a directory that held no
-listed file and was not itself created since the listing.
+(`InputListing.linked`). An unlisted directory a glob reaches (empty, only
+ignored files, or absent at the key) is walked for a moved ctime
+(`unlistedMoved`, up to 1,000 directories; past that, it counts as moved).
 
 ### Env resolution rules
 
@@ -1827,8 +1828,8 @@ block verifies:
 - `node_modules` always-ignored even when force-added to git.
 
 **`tests/inputs-moved.test.ts`** — `addedInput` end to end: a file
-added mid-run in a listed directory, in a new one, a literal that
-appears, and the control (an ignored file, a non-matching one).
+added mid-run in a listed directory, in a new one, in an unlisted one
+(empty, or only ignored files), a literal that appears, and the control (an ignored file, a non-matching one).
 
 **`tests/orchestrator.test.ts`** — e2e behaviour:
 

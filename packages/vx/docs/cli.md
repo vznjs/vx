@@ -105,7 +105,8 @@ nowhere. So `vx run lint test e2e` fails on CI the day `e2e` is renamed.
 
 - `Did you mean <task>?`: a declared task within two edits, in any
   project. For `pkg#task`, a runnable one.
-- A project's name where a task goes (`vx run lib`) names its tasks:
+- A project's name where a task goes (`vx run lib`), in or outside a
+  project, names its tasks:
   `lib is a project: name one of its tasks, as lib#build, lib#test.`
 - When only projects outside the run's selection declare it, the hint
   says so and names `--all` or `--filter`.
@@ -1146,6 +1147,8 @@ twice keeps the last value.
   `cache directory <path> is not writable (EACCES: …)`.
 - One under a selected task's declared outputs fails the run before any
   task, naming the task: its output clean would delete the cache.
+- One under a task's inputs is no input: vx writes its `*` .gitignore
+  there before any other file, so the first run's key never reads one.
 
 `--retries <n>`:
 
@@ -7534,6 +7537,9 @@ path is on is read-only; mount a writable one there`.
 - The run lock lives in this user's own folder in the temp directory.
 - So two runs take turns only when one user runs both with the same
   `TMPDIR`. A `nix develop` shell sets its own.
+- That folder, and each other folder vx makes in the temp directory,
+  holds a `*` .gitignore: a `TMPDIR` inside a task's inputs (`src/tmp`)
+  keys none of vx's files.
 - `EACCES`, `EPERM`, `EROFS`: a read-only checkout, another user's files.
   Exit 1.
 - `ENOSPC`, `EDQUOT`: `— the disk that path is on is full`. Exit 1.

@@ -2318,6 +2318,7 @@ function assertNoLiteralTakenBack(
     if (g.startsWith('!')) continue
     const whole = isLiteralPattern(normalizeGlob(g).replace(/\/+$/, ''))
     let by: string | undefined
+    let part = g
     for (const alt of g.includes('{') ? braceAlternatives(g) : [g]) {
       const lit = normalizeGlob(alt).replace(/\/+$/, '')
       if (lit === '') continue
@@ -2326,13 +2327,17 @@ function assertNoLiteralTakenBack(
           ? negative.find((n) => anyTaskGlob(asTrees([n]))(lit))
           : takenBy([...segs(lit), '**'])
         : takenBy(segs(lit))
+      part = alt
       if (by !== undefined) break
     }
     if (by === undefined) continue
     const what = whole ? lost : lost.replace('the file', 'a file it matches')
+    // One alternative of a brace is named: the rest of the glob is keyed,
+    // and "leave the glob" read as if all of it were taken back.
+    const alone = part === g ? '' : ` in its alternative "${part}"`
     throw new UserError(
-      `${where}: "${g}" is taken back by "!${by}" — a \`!\` entry subtracts wherever it sits in ` +
-        `the list, so ${what}. Narrow the negation so it leaves "${g}".`,
+      `${where}: "${g}" is taken back by "!${by}"${alone} — a \`!\` entry subtracts wherever it sits in ` +
+        `the list, so ${what}. Narrow the negation so it leaves "${part}"${alone === '' ? '' : ', or drop that alternative'}.`,
     )
   }
 }

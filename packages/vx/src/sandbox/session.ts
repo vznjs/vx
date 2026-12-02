@@ -30,6 +30,7 @@ import {
   helperEnv,
   holdSecret,
   homeDir,
+  ignoreDir,
   lstatOrAbsent,
   procfsIsOwn,
   taskShell,
@@ -264,6 +265,8 @@ function ownTmpDir(prefix: string): string {
   if (!d.isDirectory() || d.uid !== uid || (d.mode & 0o077) !== 0) {
     throw new Error(`${dir} is not this user's own directory`)
   }
+  // A TMPDIR inside a task's inputs would key this folder's files.
+  ignoreDir(dir)
   return dir
 }
 

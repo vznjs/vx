@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { homeDir } from './paths.js'
 import { lstatOrAbsent } from './real-path.js'
+import { ignoreDir } from './write-file.js'
 
 /** A helper's path per architecture, as its `with { type: 'file' }` imports name it. */
 export type EmbeddedBinary = Partial<Record<NodeJS.Architecture, string>>
@@ -93,6 +94,8 @@ async function extractedTo(
     return target
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   if (!own()) throw new Error(`${dir} is not this user's own directory`)
+  // A TMPDIR inside a task's inputs would key the helper.
+  ignoreDir(dir)
   const tmp = `${target}.${process.pid}.tmp`
   writeFileSync(tmp, new Uint8Array(await bytes.arrayBuffer()), { mode: 0o755 })
   chmodSync(tmp, 0o755)

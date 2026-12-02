@@ -54,7 +54,6 @@ import {
 } from 'node:fs/promises'
 import path from 'node:path'
 import {
-  decodeRaw,
   ignoreDir,
   lstatOrAbsent,
   rawEncode,
@@ -641,7 +640,7 @@ export async function writeTree(plan: ArtifactPlan, dir: string): Promise<Artifa
   for (const i of plan.inputs) {
     if (i.name === META_ENTRY) continue
     assertSafeName(i.name)
-    if (i.name === STDOUT_ENTRY) fold.stdout = decodeRaw(i.body as Uint8Array)
+    if (i.name === STDOUT_ENTRY) fold.stdout = i.body as Uint8Array
     fold.entry(i.name, i.size, times[i.name]?.[1] ?? 0)
   }
   // A stdout-only entry writes no file to make the directory.
@@ -742,7 +741,8 @@ export interface ArtifactScan {
   links: Array<[name: string, target: string]>
   /** The sidecar's directory modes, each a directory the artifact holds something in or is. */
   dirModes: Array<[name: string, mode: number]>
-  stdout: string | null
+  /** The output log's bytes as stored: a save compresses them as they are. */
+  stdout: Uint8Array | null
   exec: ExecUsage | undefined
   key: string | undefined
 }
@@ -756,7 +756,7 @@ class ScanFold {
   private dirModes: Array<[string, number]> = []
   private exec: ExecUsage | undefined
   private key: string | undefined
-  stdout: string | null = null
+  stdout: Uint8Array | null = null
 
   sidecar(text: string): void {
     const parsed = JSON.parse(text) as MetaFile
@@ -830,7 +830,7 @@ export async function scanArtifact(tar: ReadableStream<Uint8Array>): Promise<Art
       continue
     }
     assertSafeName(e.name)
-    if (e.name === STDOUT_ENTRY) fold.stdout = decodeRaw(await bytesOf(body))
+    if (e.name === STDOUT_ENTRY) fold.stdout = await bytesOf(body)
     else await drain(body)
     fold.entry(e.name, e.size, e.mtimeMs)
   }
@@ -861,7 +861,7 @@ export function scanTarBytes(tar: Uint8Array): ArtifactScan {
     assertSafeName(e.name)
     const body = e.body()
     check.add(body)
-    if (e.name === STDOUT_ENTRY) fold.stdout = decodeRaw(body)
+    if (e.name === STDOUT_ENTRY) fold.stdout = body
     fold.entry(e.name, e.size, e.mtimeMs)
   }
   check.done()
@@ -1281,8 +1281,7 @@ export async function extractArtifactStream(
       fold?.entry(e.name, e.size, e.mtimeMs)
       const dest = x.destFor(e.name)
       if (dest === null || dest.rel.length === 0) {
-        if (fold !== undefined && e.name === STDOUT_ENTRY)
-          fold.stdout = decodeRaw(await bytesOf(body))
+        if (fold !== undefined && e.name === STDOUT_ENTRY) fold.stdout = await bytesOf(body)
         else await drain(body)
         continue
       }
