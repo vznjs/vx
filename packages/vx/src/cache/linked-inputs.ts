@@ -179,11 +179,13 @@ function covers(declared: Declared, rel: string, isDir: boolean): boolean {
   return pos.some((f) => new Bun.Glob(f).match(rel)) && !neg.some((n) => new Bun.Glob(n).match(rel))
 }
 
-/** Whether a positive glob holds the directory `rel` whole: `**`, `**\/*`, `dir/**`, `dir/**\/*`. */
+/** Whether a positive glob holds the directory `rel` whole: `**`, `**\/*`, `dir`, `dir/**`, `dir/**\/*`. */
 function holdsDir(pos: readonly string[], rel: string): boolean {
   // `**/*` holds a directory whole as `**` does: every file under it.
   return pos.some((f) => {
     if (f === '**' || f === '**/*') return true
+    // A literal names a folder as its tree: `src` holds `src/gen`.
+    if (isLiteralPattern(f)) return within(staticPrefix(f), rel, '/')
     const tail = f.endsWith('/**') ? 3 : f.endsWith('/**/*') ? 5 : 0
     return tail > 0 && within(f.slice(0, -tail), rel, '/')
   })

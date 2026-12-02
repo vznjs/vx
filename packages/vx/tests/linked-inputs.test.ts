@@ -634,7 +634,9 @@ describe('a link into another project keys as the link', () => {
   // `**/*` and `assets/**/*` hold the directory whole as `assets/**` does
   // (every file under it), and were refused as undeclared: a task keying its
   // whole project, the commonest broad glob, refused every link into it.
-  for (const declared of [`'**/*'`, `'assets/**/*'`])
+  // A literal names a folder as its tree, as everywhere in inputs.files: the
+  // link was refused and told to declare what `'assets'` already declared.
+  for (const declared of [`'**/*'`, `'assets/**/*'`, `'assets'`, `'./assets/'`])
     it(
       `takes ${declared} as declaring the linked directory`,
       async () => {
