@@ -1484,7 +1484,15 @@ POST_EXIT_DRAIN_MS                                // 250: the drain after a shel
 claimExitForSignal(): void                        // a signal's handler will end the process
 exitClaimedBySignal(): boolean
 dieOf(signal: 'SIGINT' | 'SIGTERM' | 'SIGHUP'): void // die of it, waiting (1 s bound) for it to land
+interface EvalWatch { start(kind, configPath, noticeMs, budgetMs): () => void }
+watchEvaluations(w: EvalWatch | undefined): void  // the CLI's spin watch (cli/index.ts), set around a verb
+evalWatcher(): EvalWatch | undefined              // read by config-eval.ts evalStarted
 ```
+
+- `EvalWatch` hears each in-process config evaluation from source. A
+  loop never yields, so no timer on the main thread can name it; the
+  CLI's watch beats a shared counter and a worker thread names an
+  evaluation the beat stopped for, then stops vx at the budget.
 
 - `timerSettingMs` (private) reads a user-facing timer setting
   (`run.killGrace`, `run.pluginTimeout`) where the timer arms: its `VX_*` variable, read per call

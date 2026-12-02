@@ -294,7 +294,8 @@ export function thrownValueMessage(kind: string, configPath: string, shown: stri
 
 /**
  * How long a single config evaluation may take, in the worker or in process; in
- * process a synchronous loop holds the thread the deadline needs. Real
+ * process a synchronous loop holds the thread the deadline needs, so the CLI's
+ * spin watch enforces it from another thread (`evalStarted`). Real
  * evaluations are ~10 ms; this exists only so a hung config or a killed worker
  * cannot stall a run or a long-lived process indefinitely.
  * `config.workerTimeout` (`VX_CONFIG_WORKER_TIMEOUT`, read before any workspace
