@@ -596,10 +596,12 @@ it('an orchestrator whose wall clock steps a minute: the worker says alive', asy
   while (!(await o.poll()).some((m) => m.from === 'relay')) {}
   const now = Date.now
   Date.now = () => now() - 60_000
+  let polling = true
   const ended = (async () => {
-    for (;;) await o.poll()
+    while (polling) await o.poll()
   })().catch((e: unknown) => e)
   const got = await Promise.race([ended, Bun.sleep(1_500).then(() => 'alive')])
+  polling = false
   Date.now = now
   expect(got).toBe('alive')
   void child.stdin.write('done\n')
