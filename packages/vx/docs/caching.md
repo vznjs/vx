@@ -1114,8 +1114,10 @@ a literal input absent then and present now is asked too, and so is
 a new link to a directory a glob may match below. A directory that
 held no listed file (empty, or only ignored files), or a glob's folder
 absent at the key, is seen too: each unlisted directory a glob reaches
-is walked for a moved ctime (up to 1,000 directories; past that, it
-counts as moved). Cost: one `lstat` per input, a `readdir` per reached
+is walked for a moved ctime (up to 1,000 directories per walk; past
+that, it counts as moved), so a task that writes into an unlisted
+directory a glob reaches (an excluded `!src/gen/**`, an ignored one)
+asks git on each miss that saves. Cost: one `lstat` per input, a `readdir` per reached
 directory and the walk of unlisted ones on a miss that saves, and a
 `git ls-files` only when a candidate turned up; a hit runs no command
 and checks nothing.

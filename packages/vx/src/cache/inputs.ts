@@ -3321,7 +3321,7 @@ function addedTo(
 const before = (ctimeMs: number, listedAt: number): boolean =>
   ctimeMs < listedAt - racyWindowMs(ctimeMs, FILE_HASH_RACY_MS)
 
-/** Directories `unlistedMoved` reads at most per listing directory: it runs on a saving miss only. */
+/** Directories one `unlistedMoved` walk reads at most: it runs on a saving miss only. */
 const UNLISTED_WALK_DIRS = 1_000
 
 /**
