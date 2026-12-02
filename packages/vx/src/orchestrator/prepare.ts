@@ -41,6 +41,7 @@ import {
   lazyGitEnumeration,
   DEFAULT_STORE,
   setLinkBounds,
+  setLinkedOutputClash,
 } from '../cache/index.js'
 import { clockDir, measureFsClockLag } from '../memo/index.js'
 import {
@@ -65,6 +66,7 @@ import {
   isDefaultBuild,
   isGroupTask,
   markOutsideAdditions,
+  outputsOverlap,
   refuseFiltersThroughGroups,
   type TaskNode,
   undeclaredDepsError,
@@ -322,6 +324,18 @@ export async function prepareRunLocked(
       if (deps === undefined)
         folds.set(id, (deps = foldedDeps(node, (d) => nodeOf(d)!).map((c) => c.node.id)))
       return { projectDir: node.projectDir, config: node.config, deps, order: node.deps }
+    })
+    setLinkedOutputClash(workspaceRoot, (projectDir, lexical, through) => {
+      const reaches = (g: string) => (f: string) => !f.startsWith('!') && outputsOverlap(f, g)
+      for (const n of [...nodes.values(), ...(keyedOnly?.values() ?? [])]) {
+        if (n.projectDir !== projectDir) continue
+        const files = n.config.outputs?.files ?? []
+        // A task declaring the link's own path too is the one being scanned.
+        if (files.some(reaches(lexical))) continue
+        const hit = files.find(reaches(through))
+        if (hit !== undefined) return `${n.id}'s ${JSON.stringify(hit)}`
+      }
+      return undefined
     })
     const git = await enumerateGit(options, ws, store, asked, graph, hashCache, countDependents)
     const keyOnly = await applyKeyStages(

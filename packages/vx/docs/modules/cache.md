@@ -1455,6 +1455,14 @@ export async function cleanOutputs(args: {
   kept?: string[] // filled with the committed files it found and left (absolute)
 }): Promise<string[]>
 
+// Set as a run builds its graph: given an output's declared path and the
+// real path a link in its project gives it, another task's outputs.files
+// entry the real path reaches, which the output scan refuses by name.
+export function setLinkedOutputClash(
+  workspaceRoot: string,
+  clash: (projectDir: string, lexical: string, through: string) => string | undefined,
+): void
+
 // The same pair for `outputs.workspaceFiles`, anchored at the root with
 // no project-dir exclusion; the clean returns the root-relative paths
 // it removed, for `GitFilesCache.markWorkspaceOutputsChanged`.

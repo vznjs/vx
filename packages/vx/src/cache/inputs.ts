@@ -1219,6 +1219,38 @@ export function committedFiles(
  * scope, also a head linked into a nested project, whose files the scan never
  * walks.
  */
+/**
+ * Another task's `outputs.files` entry in the project at `projectDir` that
+ * `through` (an output's real path) reaches and its declared path `lexical`
+ * does not: `'<task>' "<glob>"`, or undefined.
+ */
+type LinkedOutputClash = (
+  projectDir: string,
+  lexical: string,
+  through: string,
+) => string | undefined
+
+const clashByRoot = new Map<string, LinkedOutputClash>()
+
+/**
+ * Set as a run builds its graph, so a scan that finds an output under a link
+ * in its project can name the task whose outputs the link reaches: the lock
+ * compares declared paths only.
+ */
+export function setLinkedOutputClash(workspaceRoot: string, clash: LinkedOutputClash): void {
+  clashByRoot.set(workspaceRoot, clash)
+}
+
+function linkedOutputClash(
+  projectDir: string,
+  lexical: string,
+  through: string,
+): string | undefined {
+  for (const [root, clash] of clashByRoot)
+    if (isInside(root, projectDir)) return clash(projectDir, lexical, through)
+  return undefined
+}
+
 function refuseDirLinkedOut(
   root: string,
   trees: readonly string[],
@@ -1288,6 +1320,23 @@ function refuseDirLinkedOut(
         )
       }
       if (inputs !== undefined) refuseLinkedIntoInputs(at, real, inputs)
+      // `www -> dist` with `www/b` one task's and `dist` another's: the lock
+      // saw two paths, and each clean or restore of dist deleted www/b under
+      // a green run.
+      const head = relPosix(root, at)
+      if (scope === 'project' && tree.startsWith(head)) {
+        const through = relPosix(realRoot, real) + tree.slice(head.length)
+        const other = linkedOutputClash(root, tree, through)
+        if (other !== undefined) {
+          throw new UserError(
+            `${at} is a symbolic link to ${real}, so the output "${tree}" lands at ` +
+              `"${through}", inside ${other} — vx cleans a task's declared outputs before it ` +
+              `runs and before a cache-hit restore, so whichever of these runs second DELETES ` +
+              `the other's output. Give each task its own output path.`,
+            'VX_E_OUTPUT_OVERLAP',
+          )
+        }
+      }
     }
   }
   return absent

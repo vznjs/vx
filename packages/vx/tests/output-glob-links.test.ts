@@ -4,11 +4,14 @@
 // delete, and a committed file is never deleted.
 
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
 import { cleanOutputs, resolveOutputs } from '../src/cache/inputs.js'
 import { relPosix } from '../src/util/index.js'
+import { run } from './helpers/orchestrator.js'
+import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
 const made: string[] = []
 afterEach(() => {
@@ -107,3 +110,37 @@ it('an escaped literal output directory is pruned like a plain one', async () =>
   expect(existsSync(path.join(d, 'out/x'))).toBe(false)
   expect(existsSync(path.join(d, 'out/[x]'))).toBe(false)
 })
+
+it("an output reached through a link into another task's outputs is refused", async () => {
+  // `www -> dist`, `www/b` site's and `dist` gen's: the lock compared the
+  // declared paths, and each clean or restore of dist deleted www/b under a
+  // green run, every other run.
+  const root = await makeWorkspace({ prefix: 'vx-linked-output-' })
+  made.push(root)
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+  const app = await addProject(root, 'a', {
+    config: `export default { tasks: {
+      gen: { exec: { command: 'mkdir -p dist && echo a > dist/a' }, inputs: { files: ['src'] }, outputs: { files: ['dist'] }, cache: true },
+      site: { exec: { command: 'echo b > www/b' }, inputs: { files: ['src'] }, outputs: { files: ['www/b'] }, cache: true },
+    } }`,
+    files: { src: 'x\n' },
+  })
+  mkdirSync(path.join(app, 'dist'))
+  symlinkSync('dist', path.join(app, 'www'))
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'fixture')
+  const said: string[] = []
+  const r = await run({
+    cwd: root,
+    tasks: ['gen', 'site'],
+    log: {
+      status: (line) => said.push(line),
+      taskStdout: () => {},
+      taskStderr: (_node, chunk) => said.push(String(chunk)),
+      taskComplete: () => {},
+    },
+  })
+  const site = r.outcomes.find((o) => o.node.id === 'a#site')
+  expect(site?.status, said.join('')).toBe('failed')
+  expect(said.join('')).toContain(`so the output "www/b" lands at "dist/b", inside a#gen's "dist"`)
+}, 30_000)
