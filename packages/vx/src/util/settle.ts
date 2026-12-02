@@ -189,8 +189,8 @@ export function exitClaimedBySignal(): boolean {
  * thread can say so. The CLI sets it (cli/index.ts `spinWatch`).
  */
 export interface EvalWatch {
-  start(kind: string, configPath: string, noticeMs: number, budgetMs: number): void
-  end(): void
+  /** Returns the evaluation's end. */
+  start(kind: string, configPath: string, noticeMs: number, budgetMs: number): () => void
 }
 
 let evalWatch: EvalWatch | undefined

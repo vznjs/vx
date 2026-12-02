@@ -95,6 +95,9 @@ function spinWatch(verb: string): () => void {
   let beat: Int32Array | undefined
   let pulse: ReturnType<typeof setInterval> | undefined
   let w: Worker | undefined
+  // Evaluations overlap (projects load together): the newest still open is
+  // the one watched, so one ending never unwatches another.
+  const open: object[] = []
   const time = (ms: number): string => (ms < 1000 ? `${ms} ms` : `${ms / 1000} s`)
   watchEvaluations({
     start(kind, configPath, noticeMs, budgetMs) {
@@ -108,7 +111,7 @@ function spinWatch(verb: string): () => void {
       pulse ??= setInterval(() => Atomics.add(b, 0, 1), SPIN_BEAT_MS)
       pulse.unref()
       const colors = ui.detectColors(process.stderr)
-      w.postMessage({
+      const job = {
         noticeMs,
         budgetMs,
         notice: ui.render(
@@ -131,12 +134,16 @@ function spinWatch(verb: string): () => void {
           ],
           colors,
         ),
-      })
-    },
-    end() {
-      w?.postMessage(null)
-      clearInterval(pulse)
-      pulse = undefined
+      }
+      open.push(job)
+      w.postMessage(job)
+      return () => {
+        open.splice(open.indexOf(job), 1)
+        w?.postMessage(open.at(-1) ?? null)
+        if (open.length > 0) return
+        clearInterval(pulse)
+        pulse = undefined
+      }
     },
   })
   return () => {

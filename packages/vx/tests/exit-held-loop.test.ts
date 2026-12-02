@@ -118,6 +118,28 @@ it(
 )
 
 it(
+  'a config that spins after another config ends is still stopped at the budget',
+  async () => {
+    // Configs evaluate together: the first to end unwatched the one still
+    // evaluating, which then spun silently until killed.
+    await mkdir(path.join(root, 'packages', 'b'), { recursive: true })
+    await writeFile(path.join(root, 'packages', 'b', 'package.json'), '{"name":"b"}')
+    const spinning = path.join(root, 'packages', 'b', 'vx.config.mjs')
+    await writeFile(
+      spinning,
+      'await new Promise((r) => setTimeout(r, 300))\nwhile (true) {}\nexport default {}\n',
+    )
+    const r = await lock('export default {}\n', { VX_CONFIG_WORKER_TIMEOUT: '1500ms' })
+    expect({ code: r.code, out: r.out, err: r.err }).toEqual({
+      code: 143,
+      out: '',
+      err: `✗ vx lock  lock not written\n\n  Project config ${spinning} did not finish evaluating within 1500ms\n  It never yielded, as a loop that never ends does: end the loop, or raise VX_CONFIG_WORKER_TIMEOUT\n`,
+    })
+  },
+  HANG_MS + 5_000,
+)
+
+it(
   'a workspace config spinning in a loop stops any verb at the budget',
   async () => {
     // `.vx/workspace.ts` is evaluated by every verb: `vx show` sat silent at

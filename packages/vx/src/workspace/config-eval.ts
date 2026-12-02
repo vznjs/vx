@@ -349,8 +349,12 @@ export function evalDeadline(
 export function evalStarted(kind: string, configPath: string): () => void {
   const w = evalWatcher()
   if (w === undefined) return () => {}
-  w.start(kind, configPath, testTimerMs('CONFIG_EVAL_NOTICE', EVAL_NOTICE_MS), evalBudgetMs())
-  return () => w.end()
+  return w.start(
+    kind,
+    configPath,
+    testTimerMs('CONFIG_EVAL_NOTICE', EVAL_NOTICE_MS),
+    evalBudgetMs(),
+  )
 }
 
 const pending = new Map<number, Pending>()
