@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { ProjectConfig, TaskConfig, WorkspaceRules } from '../config.js'
 import {
@@ -508,17 +509,40 @@ function missingCrossTargetError(
       ? `${names.slice(0, 12).join(', ')} and ${names.length - 12} more`
       : names.join(', ')
   const form = owner === undefined ? otherForm(project, projects.keys()) : otherForm(task, tasks)
+  const pkg = owner === undefined ? packageNamed(projects, project) : undefined
   const fix =
     form !== undefined
       ? form
-      : remove
-        ? ` — remove ${target} from dependsOn`
-        : meant !== undefined
-          ? `. Did you mean ${meant}?`
-          : owner === undefined
-            ? ` (projects: ${known}) — name one of them, or remove ${target} from dependsOn`
-            : ''
+      : pkg !== undefined
+        ? ` — ${pkg}'s package.json names it ${project}, but a project is named by its path unless its vx.config sets \`name\` or a lockfile plugin (bun(), pnpm(), npm(), yarn()) names it: write ${taskId(pkg, task)}`
+        : remove
+          ? ` — remove ${target} from dependsOn`
+          : meant !== undefined
+            ? `. Did you mean ${meant}?`
+            : owner === undefined
+              ? ` (projects: ${known}) — name one of them, or remove ${target} from dependsOn`
+              : ''
   return new UserError(`${node.id}: dependsOn ${target}, but ${what}${fix}`, 'VX_E_DEPENDS_ON')
+}
+
+/**
+ * The project whose `package.json` is named `name`: `@acme/ui#build` with no
+ * lockfile plugin was told only that no project has that name. Read on this
+ * refusal alone; a name never comes from it.
+ */
+function packageNamed(
+  projects: ReadonlyMap<string, ProjectEntry>,
+  name: string,
+): string | undefined {
+  for (const [key, entry] of projects) {
+    try {
+      const pkg = JSON.parse(readFileSync(path.join(entry.dir, 'package.json'), 'utf8')) as unknown
+      if ((pkg as { name?: unknown } | null)?.name === name) return key
+    } catch {
+      // No package.json, or none that parses: no hint from it.
+    }
+  }
+  return undefined
 }
 
 /** Drop every node no requested task reaches. */

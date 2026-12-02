@@ -1244,6 +1244,7 @@ Default: none, the task waits for nothing.
 
 - `'packages/ui#build'`: the project and its task must exist. A miss is an error that offers the nearest declared one the list does not name yet, or else to remove the entry.
 - `'ui#build'` offers `packages/ui#build`: a project is named by its path unless its config sets `name`.
+- `'@acme/ui#build'`, a `package.json` name, says to write `packages/ui#build` when no lockfile plugin names projects.
 - `'//#build'` names the workspace's root project, here and in `inputs.tasks`. With no root project it is refused.
 
 **`'^build'`: the projects this one depends on**

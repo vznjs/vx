@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import type { TaskConfig } from '../src/config.js'
 import type { PackageGraph } from '../src/workspace/package-graph.js'
 import {
@@ -408,6 +411,37 @@ describe('buildTaskGraph', () => {
     expect(graph(project('d3', { compile: cmd('d3') }))).toThrow(
       /^root#compile: dependsOn d2#compile, but no project is named d2\. Did you mean d3#compile\?$/,
     )
+  })
+
+  // With no lockfile plugin a project is named by its path: `@acme/ui#build`
+  // was told only that no project has that name.
+  it('a pkg#task naming a package.json name says the project goes by its path', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-pkgname-'))
+    try {
+      mkdirSync(path.join(dir, 'packages/ui'), { recursive: true })
+      writeFileSync(path.join(dir, 'packages/ui/package.json'), '{"name":"@acme/ui"}')
+      const ui: ProjectEntry = {
+        name: 'packages/ui',
+        dir: path.join(dir, 'packages/ui'),
+        config: { tasks: { build: cmd('ui') } },
+      }
+      const graph = (target: string) => () =>
+        buildTaskGraph({
+          projects: projects(
+            ui,
+            project('apps/web', { build: { ...cmd('w'), dependsOn: [target] } }),
+          ),
+          packageGraph: packageGraph({}),
+          requested: [{ project: 'apps/web', task: 'build' }],
+        })
+      expect(graph('@acme/ui#build')).toThrow(
+        "apps/web#build: dependsOn @acme/ui#build, but no project is named @acme/ui — packages/ui's package.json names it @acme/ui, but a project is named by its path unless its vx.config sets `name` or a lockfile plugin (bun(), pnpm(), npm(), yarn()) names it: write packages/ui#build",
+      )
+      // CONTROL: a name no package.json holds keeps the list.
+      expect(graph('@acme/x#build')).toThrow('(projects: apps/web, packages/ui)')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   // `packages/a` moved away: packages/b#build, the one task left that is
