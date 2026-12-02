@@ -318,6 +318,26 @@ describe('cache declarations that match nothing', () => {
     ])
   })
 
+  it('an input typed in the other Unicode form of a file on disk says so', async () => {
+    // NFD on disk (as macOS names files), NFC typed: the two look the same,
+    // so "matched no files" read as a wrong path, and every later run is a hit.
+    const app = path.join(root, 'packages', 'app')
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      `export default { tasks: {
+        uni: { exec: { command: 'true' },
+          inputs: { files: ['caf\u00e9/x.txt'] }, outputs: { files: [] }, cache: true },
+      } }\n`,
+    )
+    await lock(root)
+    await mkdir(path.join(app, 'cafe\u0301'), { recursive: true })
+    await writeFile(path.join(app, 'cafe\u0301', 'x.txt'), 'x\n')
+    expect(await runTask('uni', false)).toEqual([
+      "[vx] app#uni: inputs matched no files (caf\u00e9/x.txt) — the key will not change when this project's source does — " +
+        'caf\u00e9/x.txt is on disk in the other Unicode form (NFD), which looks the same: retype it so both match',
+    ])
+  })
+
   it('matching globs and a deliberate empty output list say nothing (control)', async () => {
     expect(await runTask('found')).toEqual([])
     expect(await runTask('noop')).toEqual([])
