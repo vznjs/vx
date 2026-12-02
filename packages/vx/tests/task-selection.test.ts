@@ -258,6 +258,23 @@ describe('task selection', () => {
     TIMEOUT,
   )
 
+  // The same for a task: `uni#café` beside a task named in NFD listed
+  // "uni's tasks: café", no hint.
+  it(
+    'a task name that differs only in Unicode form says so',
+    async () => {
+      const nfd = 'cafe\u0301'
+      await addProject('uni', [nfd])
+      const said = async (spec: string) =>
+        (await run({ cwd: root, tasks: [spec], log: silent() })).refused
+      expect([await said('uni#caf\u00e9'), await said('caf\u00e9')]).toEqual([
+        `no projects declare task(s): uni#caf\u00e9. caf\u00e9 is not uni's task ${nfd}, though they look the same: the two are written in different Unicode forms (NFC and NFD). A run reads the lock: after editing a vx.config, run \`vx lock\`.`,
+        `no projects declare task(s): caf\u00e9. caf\u00e9 is not the task ${nfd}, though they look the same: the two are written in different Unicode forms (NFC and NFD). A run reads the lock: after editing a vx.config, run \`vx lock\`.`,
+      ])
+    },
+    TIMEOUT,
+  )
+
   it(
     "a project's directory typed for its name hints the project, not a near name",
     async () => {
