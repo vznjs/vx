@@ -555,7 +555,7 @@ function refuseUnknownPipelineTasks(
     const unknown = p.tasks.filter((t) => !known(t))
     if (unknown.length > 0)
       throw new UserError(
-        `${at(name, 'tasks')} names ${unknown.join(', ')}, which no project declares; tasks: ${[...bare].sort().join(', ')}`,
+        `${at(name, 'tasks')} names ${unknown.join(', ')}, which no project declares; tasks: ${[...bare].sort().join(', ')}${lookAlikes(unknown, [...all, ...bare])}`,
         'VX_E_CONFIG',
       )
     // A name, never `pkg#task`, as the run's `--exclude-dependencies` takes it.
@@ -564,10 +564,24 @@ function refuseUnknownPipelineTasks(
     const ghosts = names.filter((t) => t.includes('#') || (t !== 'build' && !bare.has(t)))
     if (ghosts.length > 0)
       throw new UserError(
-        `${at(name, 'excludeDependencies')} names ${ghosts.join(', ')}, which no project declares (it takes task names, not project#task); tasks: ${[...bare].sort().join(', ')}`,
+        `${at(name, 'excludeDependencies')} names ${ghosts.join(', ')}, which no project declares (it takes task names, not project#task); tasks: ${[...bare].sort().join(', ')}${lookAlikes(ghosts, bare)}`,
         'VX_E_CONFIG',
       )
   }
+}
+
+/** Names `typed` holds in the other Unicode form of a known one: printed alike, the list read as nonsense. */
+function lookAlikes(typed: readonly string[], known: Iterable<string>): string {
+  const byForm = new Map<string, string>()
+  for (const k of known) byForm.set(k.normalize('NFC'), k)
+  const said: string[] = []
+  for (const t of typed) {
+    const k = byForm.get(t.normalize('NFC'))
+    if (k !== undefined && k !== t) said.push(`${t} is not ${k}`)
+  }
+  return said.length === 0
+    ? ''
+    : ` — ${said.join(', ')}, though they look the same: they are written in different Unicode forms (NFC and NFD)`
 }
 
 /**
