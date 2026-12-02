@@ -65,6 +65,7 @@ export {
   literalPath,
   scannable,
   taskGlobOf,
+  rootedGlob,
   GLOB_WILDCARDS,
   normalizeBunGlob,
   normalizeGlob,

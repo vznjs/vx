@@ -43,12 +43,13 @@ function wsTask(inputs: string[], outputs: string[]): TaskConfig {
 function refusal(
   projects: Record<string, Record<string, TaskConfig>>,
   rules?: WorkspaceRules,
+  dirs: Record<string, string> = {},
 ): string | null {
   const entries = new Map<string, ProjectEntry>()
   for (const [name, tasks] of Object.entries(projects)) {
     entries.set(name, {
       name,
-      dir: `/w/${name}`,
+      dir: `/w/${dirs[name] ?? name}`,
       configPath: `/w/${name}/vx.config.ts`,
       config: { tasks } as ProjectConfig,
     } as ProjectEntry)
@@ -161,6 +162,30 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
         "depend on g#gen and leave it out of app#build's inputs.tasks, so its key " +
         'hashes those bytes instead.',
     )
+  })
+
+  // A project folder spelled with glob characters names itself: `app[1]/src/**`
+  // read as a class matched `app1`, not the folder, so the overlap went unseen.
+  it("refuses a files input in a folder named with glob characters over another task's output there", () => {
+    expect(
+      refusal(
+        {
+          g: { gen: wsTask([], [String.raw`app\[1\]/gen/a.ts`]) },
+          app: { build: task(['**'], []) },
+        },
+        undefined,
+        { app: 'app[1]' },
+      ),
+    ).toMatch(
+      /^app#build reads "\*\*" in inputs\.files, which matches g#gen's output "app\\\\\[1\\\\\]\/gen\/a\.ts" — .*add "!gen\/a\.ts"/,
+    )
+    expect(
+      refusal(
+        { g: { gen: wsTask([], ['app1/gen/a.ts']) }, app: { build: task(['**'], []) } },
+        undefined,
+        { app: 'app[1]' },
+      ),
+    ).toBeNull()
   })
 
   it('CONTROL: a workspaceFiles output in another project, or taken back, passes', () => {

@@ -47,12 +47,16 @@ function remoteOnlyTask(outputs: string[], wsOutputs?: string[]): TaskConfig {
 }
 
 /** Build a graph over projects → tasks, requesting every task. */
-function graph(projects: Record<string, Record<string, TaskConfig>>, rules?: WorkspaceRules): void {
+function graph(
+  projects: Record<string, Record<string, TaskConfig>>,
+  rules?: WorkspaceRules,
+  dirs: Record<string, string> = {},
+): void {
   const entries = new Map<string, ProjectEntry>()
   for (const [name, tasks] of Object.entries(projects)) {
     entries.set(name, {
       name,
-      dir: `/w/${name}`,
+      dir: `/w/${dirs[name] ?? name}`,
       configPath: `/w/${name}/vx.config.ts`,
       config: { tasks } as ProjectConfig,
     } as ProjectEntry)
@@ -81,12 +85,15 @@ const ADDITIVE: WorkspaceRules = { exclusiveOutputs: false }
  * Like `graph`, returning the nodes, for the rows that read what the build
  * marked: built with `exclusiveOutputs` off, the rule the marks need.
  */
-function graphNodes(projects: Record<string, Record<string, TaskConfig>>): Map<string, TaskNode> {
+function graphNodes(
+  projects: Record<string, Record<string, TaskConfig>>,
+  dirs: Record<string, string> = {},
+): Map<string, TaskNode> {
   const entries = new Map<string, ProjectEntry>()
   for (const [name, tasks] of Object.entries(projects)) {
     entries.set(name, {
       name,
-      dir: `/w/${name}`,
+      dir: `/w/${dirs[name] ?? name}`,
       configPath: `/w/${name}/vx.config.ts`,
       config: { tasks } as ProjectConfig,
     } as ProjectEntry)
@@ -277,6 +284,54 @@ describe("a workspaceFiles output inside another project's files output", () => 
       }),
     ).toThrow(
       `a#build declares the output "b/dist/a.txt" in outputs.workspaceFiles, inside b#build's "dist/**" in outputs.files`,
+    )
+  })
+
+  // `b[1]/dist/**` read as a class matched `b1`, not the folder `b[1]`.
+  it('is refused in a project folder named with glob characters', () => {
+    expect(() =>
+      graph(
+        {
+          a: { build: task([], [String.raw`b\[1\]/dist/a.txt`]) },
+          b: { build: task(['dist/**']) },
+        },
+        undefined,
+        { b: 'b[1]' },
+      ),
+    ).toThrow(
+      String.raw`a#build declares the output "b\\[1\\]/dist/a.txt" in outputs.workspaceFiles, inside b#build's "dist/**"`,
+    )
+    expect(() =>
+      graph(
+        { a: { build: task([], ['b1/dist/a.txt']) }, b: { build: task(['dist/**']) } },
+        undefined,
+        { b: 'b[1]' },
+      ),
+    ).not.toThrow()
+    const nodes = graphNodes(
+      {
+        a: {
+          build: {
+            ...task([], [String.raw`b\[1\]/dist/a.txt`]),
+            dependsOn: ['b#build'],
+          } as TaskConfig,
+        },
+        b: { build: task(['dist/**']) },
+      },
+      { b: 'b[1]' },
+    )
+    expect(nodes.get('b#build')?.outputsAddedToBy).toEqual(['dist/a.txt'])
+  })
+
+  it('a task cleaning its own inputs through its folder named with glob characters is refused', () => {
+    const own: TaskConfig = {
+      exec: { command: 'build' },
+      inputs: { files: ['src/**'] },
+      outputs: { files: [], workspaceFiles: [String.raw`b\[1\]/src`] },
+      cache: true,
+    }
+    expect(() => graph({ b: { build: own } }, undefined, { b: 'b[1]' })).toThrow(
+      'b#build: every file "src/**" in inputs.files selects is also its own output',
     )
   })
 

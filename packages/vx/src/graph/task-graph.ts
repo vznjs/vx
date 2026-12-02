@@ -25,6 +25,8 @@ import {
   isTaskPattern,
   parseDependencySpec,
   type DependencySpec,
+  rootedGlob,
+  taskGlobOf,
 } from '../util/index.js'
 import type { PackageGraph, ProjectEntry } from '../workspace/index.js'
 import { isDefaultBuild } from './default-build.js'
@@ -1030,11 +1032,11 @@ function refuseReach(
         ? `${n.id} reads ${JSON.stringify(g)} in inputs.files, which reaches into the project ` +
             `${p.name}: a project's globs never reach another project's files, so those would key ` +
             `nothing. A task of ${p.name} owns them: depend on it, or take them back ` +
-            `with "!${rel}/**".`
+            `with "!${taskGlobOf(rel)}/**".`
         : `${n.id} writes ${JSON.stringify(g)} in outputs.files, which reaches into the project ` +
             `${p.name}: a project's globs never reach another project's files, so those would ` +
             `never be saved. A task of ${p.name} owns them: let it write them, or take ` +
-            `them back with "!${rel}/**".`,
+            `them back with "!${taskGlobOf(rel)}/**".`,
       side === 'inputs' ? 'VX_E_NESTED_INPUT' : 'VX_E_NESTED_OUTPUT',
     )
   }
@@ -1398,7 +1400,7 @@ function detectOutputCollisions(
   for (const bucket of byProject.values()) {
     for (const node of bucket) {
       const rel = relPosix(workspaceRoot, node.projectDir)
-      const globs = (filesOf(node) ?? []).map((g) => (rel === '' ? g : `${rel}/${g}`))
+      const globs = (filesOf(node) ?? []).map((g) => rootedGlob(rel, g))
       entries.push({ node, globs, rel })
     }
   }
@@ -1442,14 +1444,16 @@ function collideAcross(
 ): void {
   if (neverWritesLocally(ws) || neverWritesLocally(files)) return
   const wsBack = takenBackOf(ws, 'workspaceFiles')
-  const filesBack = takenBackOf(files, 'files').map((g) => (rel === '' ? g : `${rel}/${g}`))
+  const filesBack = takenBackOf(files, 'files').map((g) => rootedGlob(rel, g))
+  // `rel` as the rebased globs spell it.
+  const at = taskGlobOf(rel)
   for (const ga of wsGlobs) {
     for (const gb of rebased) {
       if (!outputsOverlap(ga, gb) || outputTakenBack(gb, wsBack) || outputTakenBack(ga, filesBack))
         continue
       const head =
         `${ws.id} declares the output ${JSON.stringify(ga)} in outputs.workspaceFiles, ` +
-        `inside ${files.id}'s ${JSON.stringify(gb.slice(rel === '' ? 0 : rel.length + 1))} in ` +
+        `inside ${files.id}'s ${JSON.stringify(gb.slice(at === '' ? 0 : at.length + 1))} in ` +
         `outputs.files — vx cleans a task's declared outputs before it runs and before a ` +
         `cache-hit restore, so whichever of these runs second DELETES the other's output`
       if (exclusive && (reaches(files.id, ws.id) || reaches(ws.id, files.id))) {
@@ -1462,7 +1466,7 @@ function collideAcross(
       }
       if (reaches(ws.id, files.id)) {
         const own = wsGlobs.map((g) =>
-          rel === '' ? g : g.startsWith(`${rel}/`) ? g.slice(rel.length + 1) : null,
+          at === '' ? g : g.startsWith(`${at}/`) ? g.slice(at.length + 1) : null,
         )
         if (own.every((g): g is string => g !== null)) {
           ;(ws.addsToOutputsOf ??= []).push(files.id)
@@ -1794,12 +1798,7 @@ function refuseSelfClean(node: TaskNode, workspaceRoot: string | undefined): voi
   const wsIn = (inputs.workspaceFiles?.length ?? 0) > 0
   if (workspaceRoot === undefined || (!wsOut && !wsIn)) return
   const rel = relPosix(workspaceRoot, node.projectDir)
-  const rebased = (globs: readonly string[] | undefined) =>
-    globs?.map((g) => {
-      const neg = g.startsWith('!') ? '!' : ''
-      const body = g.slice(neg.length).replace(/^\.\//, '')
-      return rel === '' ? g : `${neg}${rel}/${body}`
-    })
+  const rebased = (globs: readonly string[] | undefined) => globs?.map((g) => rootedGlob(rel, g))
   if (wsOut) selfClean(node, 'files', rebased(inputs.files), outputs.workspaceFiles, inputs.files)
   if (wsIn) selfClean(node, 'workspaceFiles', inputs.workspaceFiles, rebased(outputs.files))
 }
@@ -1881,7 +1880,9 @@ interface Side {
   reads: boolean
   /** The project's root-relative dir for rebased `files` globs. */
   rel?: string
-  /** The root-relative dir project-relative `globs` sit in, for git. */
+  /** `rel` as the rebased globs spell it (`taskGlobOf`). */
+  at?: string
+  /** The root-relative dir project-relative `globs` sit in, for git, as a glob spells it. */
   anchor?: string | undefined
 }
 
@@ -1921,7 +1922,8 @@ function detectInputOverlaps(nodes: Map<string, TaskNode>, workspaceRoot?: strin
     const outFiles = positives(declaredOutputs?.files ?? [])
     const outWs = positives(declaredOutputs?.workspaceFiles ?? [])
     if (outFiles.length > 0) {
-      const anchor = workspaceRoot === undefined ? undefined : relPosix(workspaceRoot, n.projectDir)
+      const anchor =
+        workspaceRoot === undefined ? undefined : taskGlobOf(relPosix(workspaceRoot, n.projectDir))
       bucket(n.projectName).push({ node: n, globs: outFiles, reads: false, anchor })
       filesWriters.push(n)
     }
@@ -1934,7 +1936,8 @@ function detectInputOverlaps(nodes: Map<string, TaskNode>, workspaceRoot?: strin
     const inFiles = positives(inputs.files)
     const inWs = positives(inputs.workspaceFiles ?? [])
     if (inFiles.length > 0) {
-      const anchor = workspaceRoot === undefined ? undefined : relPosix(workspaceRoot, n.projectDir)
+      const anchor =
+        workspaceRoot === undefined ? undefined : taskGlobOf(relPosix(workspaceRoot, n.projectDir))
       bucket(n.projectName).push({ node: n, globs: inFiles, reads: true, anchor })
       filesReaders.push(n)
       projectReaders = true
@@ -1960,10 +1963,8 @@ function detectInputOverlaps(nodes: Map<string, TaskNode>, workspaceRoot?: strin
     const sides = [...wsWriters]
     for (const node of filesReaders) {
       const rel = relPosix(workspaceRoot, node.projectDir)
-      const globs = positives(node.config.inputs!.files).map((g) =>
-        rel === '' ? g : `${rel}/${g}`,
-      )
-      sides.push({ node, globs, reads: true, rel })
+      const globs = positives(node.config.inputs!.files).map((g) => rootedGlob(rel, g))
+      sides.push({ node, globs, reads: true, rel, at: taskGlobOf(rel) })
     }
     for (const [i, j] of overlapCandidates(
       sides,
@@ -1987,10 +1988,8 @@ function readsRootedOutputs(
   if (workspaceRoot !== undefined) {
     for (const node of filesWriters) {
       const rel = relPosix(workspaceRoot, node.projectDir)
-      const globs = positives(node.config.outputs!.files).map((g) =>
-        rel === '' ? g : `${rel}/${g}`,
-      )
-      rooted.push({ node, globs, reads: false, rel })
+      const globs = positives(node.config.outputs!.files).map((g) => rootedGlob(rel, g))
+      rooted.push({ node, globs, reads: false, rel, at: taskGlobOf(rel) })
     }
   }
   for (const [i, j] of overlapCandidates(
@@ -2112,7 +2111,7 @@ function takenBack(
     const inputs = reader.node.config.inputs!
     const declaredOutputs = reader.node.config.outputs
     // A reader rebased to the root speaks in its project's terms.
-    const at = reader.rel === undefined || reader.rel === '' ? '' : `${reader.rel}/`
+    const at = reader.at === undefined || reader.at === '' ? '' : `${reader.at}/`
     // What the reader's key never reads: its `!` entries and its own outputs.
     const list = [
       ...splitNegations(field === 'files' ? inputs.files : (inputs.workspaceFiles ?? [])).negative,
@@ -2141,7 +2140,7 @@ function readsOutputs(
 ): void {
   if (x.reads === y.reads || x.node === y.node) return
   const [reader, writer] = x.reads ? [x, y] : [y, x]
-  const at = reader.rel === undefined || reader.rel === '' ? '' : `${reader.rel}/`
+  const at = reader.at === undefined || reader.at === '' ? '' : `${reader.at}/`
   const readerAt = reader.anchor === undefined || reader.anchor === '' ? '' : `${reader.anchor}/`
   for (const go of writer.globs) {
     const rooted =
@@ -2150,12 +2149,12 @@ function readsOutputs(
     if (list?.some((o) => o.reader === reader.node) === true) continue
     // The part of the output in the reader's folder: `*/src/gen` is the reader's
     // `src/gen`, which its `!src/gen` takes back.
-    const mine = at === '' ? go : outputWithin(go, reader.rel!)
+    const mine = at === '' ? go : outputWithin(go, reader.rel!, reader.at!)
     if (takenBack(memo, reader, field, mine)) continue
     for (const gi of reader.globs) {
       if (!outputsOverlap(gi, go)) continue
       const shown =
-        writer.rel === undefined || writer.rel === '' ? go : go.slice(writer.rel.length + 1)
+        writer.at === undefined || writer.at === '' ? go : go.slice(writer.at.length + 1)
       const out = at !== '' && mine.startsWith(at) ? mine.slice(at.length) : mine
       const prefix = staticPrefix(readerAt + gi)
       // `!out` that takes back the whole entry is refused in turn: name only
@@ -2195,15 +2194,15 @@ function readsOutputs(
  * a brace may span the segments compared, and one naming nothing there is the
  * overlap check's to clear.
  */
-function outputWithin(output: string, rel: string): string {
+function outputWithin(output: string, rel: string, at: string): string {
   const segs = output.split('/')
   const dirs = rel.split('/')
   if (segs.slice(0, dirs.length).some((g) => g.includes('{') || g.includes('}'))) return output
   for (let i = 0; i < dirs.length; i++) {
-    if (i === segs.length) return `${rel}/**`
+    if (i === segs.length) return `${at}/**`
     if (segs[i] === '**' || !taskGlob(segs[i]!).match(dirs[i]!)) return output
   }
-  return segs.length === dirs.length ? `${rel}/**` : `${rel}/${segs.slice(dirs.length).join('/')}`
+  return segs.length === dirs.length ? `${at}/**` : `${at}/${segs.slice(dirs.length).join('/')}`
 }
 
 function detectCycle(nodes: Map<string, TaskNode>): void {
