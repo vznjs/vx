@@ -43,22 +43,20 @@ export function unsent(
  */
 const FIRST_REDIAL_MS = 250
 /**
- * A peer quiet this many heartbeats is lost (6 s on the default): the one
- * number the others derive from.
+ * A side quiet this long says something (3 s on the default): a worker its
+ * report or a beat, the orchestrator one frame to all its workers.
  */
-const LOST_BEATS = 3
+const QUIET_BEATS = 1.5
 /**
- * A worker quiet half of `LOST_BEATS` sends its report (3 s), and its
- * orchestrator's ack answers it: one late frame is not a loss.
+ * A peer quiet this many heartbeats is lost (8 s on the default): two of
+ * `QUIET_BEATS` and a heartbeat for a late frame (M, 2026-12-02: "3 8").
  */
-const QUIET_BEATS = LOST_BEATS / 2
+const LOST_BEATS = 2 * QUIET_BEATS + 1
 /**
- * How long the orchestrator gives its own reaction to a frame (a pump, a
- * batch) to carry the frame's ack, before the ack goes alone.
+ * A send unacknowledged as long goes again: its ack rides the receiver's
+ * next frame, within `QUIET_BEATS`, and a resend is a frame the host bills.
  */
-const REACT_MS = 20
-/** A send unacknowledged as long goes again: its ack comes within it. */
-const RESEND_BEATS = LOST_BEATS / 2
+const RESEND_BEATS = LOST_BEATS - 1
 /** Why a worker ends on its orchestrator's silence. */
 export const ORCHESTRATOR_SILENT = 'relay: the orchestrator went silent'
 /**
@@ -67,7 +65,7 @@ export const ORCHESTRATOR_SILENT = 'relay: the orchestrator went silent'
  * again, a worker as itself.
  */
 const REJOIN_BEATS = 2
-/** What a beat delivers: nothing. */
+/** What a numbered send with no body delivers: nothing. */
 const BEAT = Symbol('beat')
 /** A frame of several sends stays under this, half the relay's 1 MiB body limit. */
 const FRAME_BYTES = 512 * 1024
@@ -124,8 +122,8 @@ const isNumbered = (b: unknown): b is Numbered =>
   'b' in b &&
   Object.keys(b).length === ('a' in b ? 3 : 2)
 /**
- * What a side with nothing else to say a heartbeat sends: a numbered send
- * with no body, carrying its acks, delivered to no one.
+ * A number with no body, delivered to no one: what goes in place of a send
+ * the relay refused, so its receiver waits on no gap.
  */
 interface Beat {
   readonly n: number
@@ -198,7 +196,8 @@ export interface Participant {
    * A worker's `f` is told when it said nothing to its orchestrator a
    * heartbeat: it says something now, its live report. Untold, or `f`
    * answering false (nothing it can say yet), the wire sends a beat. The
-   * orchestrator is never told: it speaks on no timer.
+   * orchestrator is never told: its acks go to all its workers in one frame
+   * a heartbeat (`round`).
    */
   quiet(f: (peer: string) => boolean | void): void
   send(to: string, body: unknown): Promise<void>
@@ -290,49 +289,27 @@ export async function join(
   /** Acks owed, by peer: each rides the next send to its peer. */
   const owing = new Set<string>()
   /**
-   * The orchestrator sends only orders and acks: an ack no order carried
-   * goes on its own after half a heartbeat, every peer's in one frame. A
-   * worker's ride its next send, which it makes within a heartbeat. A peer
-   * the orchestrator said nothing to in a heartbeat (a quiet worker's
-   * report) is answered once the orchestrator reacted: an order sent in
-   * reply carries the ack, and with none it goes alone, `REACT_MS` on.
+   * An ack rides the next send to its peer. The orchestrator sends only
+   * orders and acks: once it said nothing to a worker for `QUIET_BEATS`, it
+   * acks all its workers in one frame (`round`), which the relay passes to
+   * each. Each frame into the relay is a request its host may bill: an ack
+   * per quiet worker's beat was a frame each.
    */
-  let acking: ReturnType<typeof setTimeout> | undefined
-  let answering: ReturnType<typeof setTimeout> | undefined
-  const soon = new Set<string>()
-  const ack = (peer: string): void => {
-    const upTo = taken.get(peer)?.upTo
-    owing.delete(peer)
-    said.set(peer, performance.now())
-    // quiet: a lost ack only costs a resend, which is dropped as seen
-    if (upTo !== undefined) put(peer, { a: upTo } satisfies Acked).catch(() => undefined)
-  }
-  const flushAcks = (): void => {
-    acking = undefined
-    if (left || ended !== undefined) return
-    for (const peer of [...owing]) ack(peer)
-  }
-  const answer = (): void => {
-    answering = undefined
-    const peers = [...soon]
-    soon.clear()
-    if (left || ended !== undefined) return
-    for (const peer of peers) if (owing.has(peer)) ack(peer)
-  }
   const owe = (peer: string): void => {
     owing.add(peer)
-    if (role !== 'orchestrator') return
-    if (performance.now() - (said.get(peer) ?? 0) >= heartbeatMs) {
-      soon.add(peer)
-      if (answering === undefined) {
-        answering = setTimeout(answer, REACT_MS)
-        answering.unref()
-      }
-      return
-    }
-    if (acking !== undefined) return
-    acking = setTimeout(flushAcks, heartbeatMs / 2)
-    acking.unref()
+  }
+  /** `peer` hears this side's ack of what it took from it, owed or not: a beat, answered by nobody. */
+  const acked = (peer: string, now: number): void => {
+    owing.delete(peer)
+    said.set(peer, now)
+    // quiet: a lost one is only a beat, and the next one comes
+    put(peer, { a: taken.get(peer)?.upTo ?? 0 } satisfies Acked).catch(() => undefined)
+  }
+  const round = (now: number): void => {
+    let due = false
+    for (const peer of heard.keys())
+      if (now - (said.get(peer) ?? 0) >= QUIET_BEATS * heartbeatMs) due = true
+    if (due) for (const peer of heard.keys()) acked(peer, now)
   }
   /** When this side last sent each peer anything: a worker quiet a heartbeat says something. */
   const said = new Map<string, number>()
@@ -374,6 +351,8 @@ export async function join(
             continue
           }
           heard.set(notice.id, performance.now())
+          // Its orders go to it now; the next round is its, not a round for every worker.
+          said.set(notice.id, performance.now())
         }
         if (notice?.type === 'lost' && typeof notice.id === 'string') {
           const held = heldIds.get(notice.id) ?? notice.id
@@ -401,13 +380,7 @@ export async function join(
           t.ahead.delete(t.upTo)
           if (next !== BEAT) out.push({ from, body: next })
         }
-        // A beat comes only from a worker quiet `QUIET_BEATS`: half a
-        // heartbeat more would leave it 2 s of `LOST_BEATS` for a stall.
-        if (role === 'orchestrator') {
-          owing.delete(from)
-          // quiet: a lost ack only costs a resend, which is dropped as seen
-          put(from, { a: t.upTo } satisfies Acked).catch(() => undefined)
-        } else owe(from)
+        owe(from)
       } else if (isNumbered(body)) {
         if (body.a !== undefined) settle(from, body.a)
         let t = taken.get(from)
@@ -483,18 +456,14 @@ export async function join(
         nudge()
         continue
       }
-      // The orchestrator never speaks on a timer: its workers do.
+      // The orchestrator's acks go in rounds: its workers beat.
       if (role === 'orchestrator') continue
       if (now - (said.get(peer) ?? 0) < QUIET_BEATS * heartbeatMs) continue
       said.set(peer, now)
       if (onQuiet !== undefined && onQuiet(peer) !== false) continue
-      let o = outbox.get(peer)
-      if (o === undefined) outbox.set(peer, (o = { next: 0, unacked: new Map() }))
-      const seq = ++o.next
-      o.unacked.set(seq, { body: BEAT, at: now })
-      // quiet: unacknowledged, it goes again
-      put(peer, { n: seq, ...owed(peer) } satisfies Beat).catch(() => undefined)
+      acked(peer, now)
     }
+    if (role === 'orchestrator') round(now)
   }
   /** Sends again what waited `ms` unacknowledged, to `only` or to all; all of it, at 0. */
   const resend = (ms: number, only?: string): void => {
@@ -772,7 +741,6 @@ export async function join(
     async leave() {
       leaving = true
       clearInterval(listening)
-      clearTimeout(acking)
       // The final call: the relay keeps one whose socket dropped for its
       // redial, so only `leave` ends it, and a host's session, at once. A
       // socket that drops under it is dialed again for it. The relay drops it

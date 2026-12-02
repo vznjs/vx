@@ -77,7 +77,7 @@ it('drops a socket the relay stopped answering, and carries on over a new one', 
 // A Cloudflare relay over its daily limit answers no frame: a send waited
 // for its answer forever, and the run with it (CI on #3888, 2026-10-22).
 // Owner, 2026-10-23: "if it does not reply for 10s its dead".
-it('a worker whose relay answers nothing ends, and the orchestrator loses it, within three heartbeats', async () => {
+it('a worker whose relay answers nothing ends, and the orchestrator loses it, within four heartbeats', async () => {
   const { url, drop } = dropping()
   const o = await join(url, R2, 'orchestrator', null, undefined)
   const a = await join(url, R2, 'worker', null, undefined)
@@ -92,7 +92,7 @@ it('a worker whose relay answers nothing ends, and the orchestrator loses it, wi
   const read = []
   for (let i = 0; i < 10 && read.length === 0; i++) read.push(...(await o.poll()))
   expect(read).toEqual([{ from: 'relay', body: { type: 'lost', id: a.id } }])
-  expect(performance.now() - at).toBeLessThan(3_600)
+  expect(performance.now() - at).toBeLessThan(4_600)
   await o.leave()
 }, 30_000)
 
@@ -500,9 +500,9 @@ it('a worker lost for its silence that speaks again is not answered, and ends', 
 // Held five heartbeats, the loop is taken as hung: the thread leaves, the
 // relay closes the run, and the run hears why when its loop is back.
 for (const [how, open, heldMs, want] of [
-  ['on the loop', 'loop', 2_000, 'ended relay: the orchestrator went silent'],
-  ['off the loop', 'thread', 2_000, 'alive'],
-  ['off the loop, no task out', 'idle', 2_000, 'alive'],
+  ['on the loop', 'loop', 2_200, 'ended relay: the orchestrator went silent'],
+  ['off the loop', 'thread', 2_200, 'alive'],
+  ['off the loop, no task out', 'idle', 2_200, 'alive'],
   ['off the loop, past its bound', 'thread', 3_500, 'ended relay: the run is closed'],
 ] as const)
   it(`an orchestrator whose loop is held ${heldMs} ms, its socket ${how}: the worker says ${want}`, async () => {
@@ -536,7 +536,7 @@ for (const [how, open, heldMs, want] of [
     void child.stdin.flush()
     expect(await line()).toBe('joined')
     while (!(await o.poll()).some((m) => m.from === 'relay')) {}
-    // Past a worker's loss (1.9 heartbeats of 500 ms), short of the
+    // Past a worker's loss (four heartbeats of 500 ms), short of the
     // thread's bound on a held loop (five).
     const said: string[] = []
     const write = process.stderr.write.bind(process.stderr)
@@ -552,7 +552,7 @@ for (const [how, open, heldMs, want] of [
     void child.stdin.write('done\n')
     void child.stdin.flush()
     expect(await line()).toBe(want)
-    if (heldMs > 2_000) {
+    if (heldMs > 2_500) {
       const err = await (async () => {
         for (;;) await o.poll()
       })().catch((e: unknown) => e)
