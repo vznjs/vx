@@ -77,7 +77,10 @@ describe.skipIf(!available || process.platform !== 'linux')('a compiled vx', () 
 
   it('copies each helper out once, as this user’s own file', () => {
     const dir = path.join(tmp, 'xdg', 'vx', 'helpers')
-    const names = readdirSync(dir).sort()
+    const all = readdirSync(dir).sort()
+    // Hidden from git: a cache home inside a task's inputs keys none of it.
+    expect(all[0]).toBe('.gitignore')
+    const names = all.slice(1)
     // The runtime's seccomp helper, and vx's own observer.
     expect(names.map((n) => n.replace(/-[^-]+$/, ''))).toEqual([
       'apply-seccomp',
@@ -98,7 +101,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a compiled vx', () 
     mkdirSync(t)
     const r = run({ XDG_CACHE_HOME: '/proc/none', TMPDIR: t }, 'run', 'leak', '--all')
     expect(r.out).toContain('a write no grant covers')
-    expect(readdirSync(path.join(t, `vx-helpers-${process.getuid!()}`))).toHaveLength(2)
+    expect(readdirSync(path.join(t, `vx-helpers-${process.getuid!()}`))).toHaveLength(3)
   }, 60_000)
 })
 
