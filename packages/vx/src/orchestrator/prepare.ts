@@ -321,7 +321,7 @@ export async function prepareRunLocked(
       let deps = folds.get(id)
       if (deps === undefined)
         folds.set(id, (deps = foldedDeps(node, (d) => nodeOf(d)!).map((c) => c.node.id)))
-      return { projectDir: node.projectDir, config: node.config, deps }
+      return { projectDir: node.projectDir, config: node.config, deps, order: node.deps }
     })
     const git = await enumerateGit(options, ws, store, asked, graph, hashCache, countDependents)
     const keyOnly = await applyKeyStages(

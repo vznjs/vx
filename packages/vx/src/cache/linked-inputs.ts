@@ -56,6 +56,8 @@ interface RunBounds {
     | {
         readonly projectDir: string
         readonly deps: readonly string[]
+        /** Every `dependsOn` edge, folded or not: only to name a cut one. */
+        readonly order: readonly string[]
         readonly config: {
           readonly inputs?: { readonly files: readonly string[] }
           readonly outputs?: { readonly files: readonly string[] }
@@ -240,6 +242,7 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
     isDir = false
   }
   if (declared?.some((d) => covers(d, rel, isDir)) === true) return true
+  const cut = cutDeclaring(bounds, owner.dir, rel, isDir)
   const link = relPosix(bounds.root, bounds.link)
   const own = relPosix(
     bounds.own,
@@ -254,13 +257,46 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
     `${bounds.taskId} reads ${link} in inputs.files, a link into ${into} ` +
       `(${target}): a project's inputs never reach another project's files, so an edit there ` +
       `would replay a stale hit. ` +
-      (declared === undefined
-        ? `Depend on ${of}`
-        : `${takenBack(declared, rel, isDir)}Depend on ${of} that declares ${rel === '' ? "'**'" : rel} in its inputs.files or outputs`) +
+      (cut !== undefined
+        ? `${cut} declares it, but ${bounds.taskId}'s key does not fold ${cut}'s: ` +
+          `an inputs.tasks on the way leaves it out. Count ${JSON.stringify(cut)} in inputs.tasks`
+        : declared === undefined
+          ? `Depend on ${of}`
+          : `${takenBack(declared, rel, isDir)}Depend on ${of} that declares ${rel === '' ? "'**'" : rel} in its inputs.files or outputs`) +
       `, or take the link back ` +
       `with "!${own}" and name the files in inputs.workspaceFiles (${JSON.stringify(target)}).`,
     'VX_E_NESTED_INPUT',
   )
+}
+
+/**
+ * A task of the project at `dir`, reached by `dependsOn` alone, that
+ * declares `rel`: the key would cover the link but for an `inputs.tasks`
+ * that leaves it out, so "Depend on" would name an edge already there.
+ */
+function cutDeclaring(
+  bounds: LinkBounds,
+  dir: string,
+  rel: string,
+  isDir: boolean,
+): string | undefined {
+  const seen = new Set<string>([bounds.taskId])
+  const stack = [...(bounds.run.task(bounds.taskId)?.order ?? [])]
+  while (stack.length > 0) {
+    const id = stack.pop()!
+    if (seen.has(id)) continue
+    seen.add(id)
+    const node = bounds.run.task(id)
+    if (node === undefined) continue
+    const files = [node.config.inputs?.files ?? [], node.config.outputs?.files ?? []]
+    if (
+      realOr(node.projectDir) === dir &&
+      files.some((f) => covers({ task: id, field: 'inputs.files', files: f }, rel, isDir))
+    )
+      return id
+    stack.push(...node.order)
+  }
+  return undefined
 }
 
 /** The sentence naming a reached task that holds the directory but takes part of it back, or ''. */

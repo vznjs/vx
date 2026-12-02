@@ -612,9 +612,16 @@ describe('a link into another project keys as the link', () => {
         () => undefined,
         (e: unknown) => e as Error & { code?: string },
       )
-      expect(`${err?.message ?? ''}${said.join('')}`).toContain(
+      const said_ = `${err?.message ?? ''}${said.join('')}`
+      expect(said_).toContain(
         'b#build reads packages/b/src/assets in inputs.files, a link into the project a',
       )
+      // It already depends on a#typecheck: "Depend on a task of a" named an
+      // edge already there, and hid the inputs.tasks that cut it.
+      expect(said_).toContain(
+        `a#typecheck declares it, but b#build's key does not fold a#typecheck's: an inputs.tasks on the way leaves it out. Count "a#typecheck" in inputs.tasks`,
+      )
+      expect(said_).not.toContain('Depend on')
     },
     TIMEOUT,
   )
