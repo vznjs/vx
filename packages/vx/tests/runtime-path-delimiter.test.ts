@@ -33,7 +33,12 @@ describe('a runtime probe under a directory holding the PATH delimiter', () => {
         ownOutputs: [],
         nestedProjectDirs: [],
       })
-      await expect(resolved).rejects.toThrow('inputs.runtime probe exited 127')
+      // Named as the task's 127 names it: "exited 127" alone sent the
+      // reader to install a program that is there.
+      const bin = path.join(dir, 'node_modules', '.bin')
+      await expect(resolved).rejects.toThrow(
+        `inputs.runtime probe exited 127: mytool (cwd: ${dir}) — ${bin} holds "${D}", which PATH reads as a separator, so vx cannot put it there; move the workspace to a path without "${D}"`,
+      )
       expect(existsSync(marker)).toBe(false)
     } finally {
       await rm(parent, { recursive: true, force: true })
