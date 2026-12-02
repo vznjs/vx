@@ -1063,6 +1063,18 @@ describe('glob and filter refusals the sweep found unheld (item 653)', () => {
       expect(cacheRefusal({ files: ['src/**'], tasks: [dep] }, { files: [] }, [dep])).toBeNull()
     }
   })
+
+  it('an inputs.tasks name in the other Unicode form of its dependsOn says so', () => {
+    // Printed alike: `"café" names no task in dependsOn ('café')` read as nonsense.
+    const [nfc, nfd] = ['caf\u00e9', 'cafe\u0301']
+    expect(cacheRefusal({ files: ['src/**'], tasks: [nfc] }, { files: [] }, [nfd])).toBe(
+      `${CFG}: tasks.t.inputs.tasks: "${nfc}" names no task in tasks.t.dependsOn ('${nfd}') — ` +
+        `'${nfd}' looks the same, but the two are written in different Unicode forms (NFC and NFD): retype one so both match — ` +
+        `it would match nothing and fold no upstream hash, decoupling the task from its ` +
+        `dependencies. \`name\` is this project's task, \`^name\` its dependencies', ` +
+        `\`pkg#name\` one project's. Fix the name, or use [] to decouple on purpose.`,
+    )
+  })
 })
 
 describe('sandbox refusals the sweep found unheld (item 653)', () => {
