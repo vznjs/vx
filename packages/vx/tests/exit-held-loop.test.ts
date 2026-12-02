@@ -223,3 +223,21 @@ it(
   },
   HANG_MS + 5_000,
 )
+
+it(
+  'a default Promise that spins after the import ends stops vx lock at the budget',
+  async () => {
+    // The watch ended with the import, so the default's own loop, past an
+    // await, sat at full CPU, silent, until killed.
+    const r = await lock(
+      'export default (async () => { await new Promise((r) => setTimeout(r, 10)); while (true) {} })()\n',
+      { VX_CONFIG_WORKER_TIMEOUT: '1500ms' },
+    )
+    expect({ code: r.code, out: r.out, err: r.err }).toEqual({
+      code: 143,
+      out: '',
+      err: `✗ vx lock  lock not written\n\n  Project config ${r.file} did not finish evaluating within 1500ms\n  It never yielded, as a loop that never ends does: end the loop, or raise VX_CONFIG_WORKER_TIMEOUT\n`,
+    })
+  },
+  HANG_MS + 5_000,
+)
