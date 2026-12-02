@@ -3263,7 +3263,7 @@ export async function applyGitEnumeration(
   // meet `cache.lock` there before the folder's `*` .gitignore: the first
   // run keyed it and the next one missed.
   const vxOwn = cache.vxDirs
-    .map((d) => path.relative(workspaceRoot, d).split(path.sep).join('/'))
+    .map((d) => relPosix(workspaceRoot, d))
     .filter((rel) => rel !== '' && !rel.startsWith('..'))
   if (vxOwn.length > 0 && untracked.length > 0) {
     const inVx = (rel: string): boolean => vxOwn.some((d) => rel === d || rel.startsWith(`${d}/`))

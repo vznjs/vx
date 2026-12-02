@@ -20,6 +20,7 @@ import {
   TIMEOUT,
 } from './helpers/orchestrator-fixture.js'
 import { gitIn } from './helpers/workspace.js'
+import { relPosix } from '../src/util/index.js'
 
 let fx: Fixture
 beforeEach(async () => {
@@ -80,7 +81,7 @@ it(
       nestedProjectDirs: [],
       gitFilesCache: cache,
     })
-    expect(got.files.map((f) => path.relative(dir, f))).toEqual(['src/x'])
+    expect(got.files.map((f) => relPosix(dir, f))).toEqual(['src/x'])
   },
   TIMEOUT,
 )
