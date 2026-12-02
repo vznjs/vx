@@ -1941,8 +1941,8 @@ each path.
 - `www -> dist`, with `www/b` one task's output and `dist` another's,
   refuses the task when it cleans, saves or restores, naming both: each
   clean of `dist` would delete `www/b`, even in a run without that task.
-  The same holds for an `outputs.workspaceFiles` entry behind a link at the
-  root (`qlink -> q/dist`) landing in any project's outputs.
+- An `outputs.workspaceFiles` entry behind a link at the root
+  (`qlink -> q/dist`) that lands in any project's outputs is refused the same way.
 
 **The clean.**
 
