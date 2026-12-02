@@ -23,7 +23,7 @@ import {
 import { signalExitCode, warmSpares } from '../exec/index.js'
 import { RestoreDemoted, RestoreFailed, type TaskOutcome } from '../graph/index.js'
 import { span } from '../util/index.js'
-import { warnOf } from '../report/index.js'
+import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { OutputGuard } from './attempt-outputs.js'
@@ -279,11 +279,12 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     saves === undefined ||
     // A moved input fails the task: decided before it is done.
     policy.stability.severity === 'error' ||
-    (await saveVerdict(m, ran, check, stamp)).kind !== 'save'
+    (await saveVerdict(sayOnce(m), ran, check, stamp)).kind !== 'save'
   ) {
-    // Nothing to save, or no one to settle it later: once its files are here.
+    // Nothing to save, or no one to settle it later: once its files are here,
+    // every check made again on them.
     await landed.catch(() => {})
-    save = await saveBy(check)
+    save = await applySave(m, ran, await saveVerdict(sayOnce(m), ran, check, stamp), check, stamp)
   } else {
     // Its files are still on their way: it is done, its dependants on other
     // machines start (`trailingSaves`), and it is saved from this disk once
@@ -459,3 +460,27 @@ function stampState(m: MissRun): StateStamp {
       : undefined
   return { state, from }
 }
+
+/**
+ * `m` whose warnings say each line once for the task: a trailing task's save
+ * verdict is taken before its files land and again after, and each check
+ * that failed said why twice ("changed after its key was taken").
+ */
+function sayOnce(m: MissRun): MissRun {
+  const said = (saidOnce.get(m) ?? saidOnce.set(m, new Set()).get(m))!
+  const log = m.args.log
+  const warn = (line: string): void => {
+    if (said.has(line)) return
+    said.add(line)
+    warnOf(log)(line)
+  }
+  const once = new Proxy(log, {
+    get: (t, k) => {
+      if (k === 'warn') return warn
+      const v: unknown = Reflect.get(t, k)
+      return typeof v === 'function' ? v.bind(t) : v
+    },
+  }) as Logger
+  return { ...m, args: { ...m.args, log: once } }
+}
+const saidOnce = new WeakMap<MissRun, Set<string>>()
