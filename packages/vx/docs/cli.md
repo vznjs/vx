@@ -1146,6 +1146,8 @@ twice keeps the last value.
   `cache directory <path> is not writable (EACCES: …)`.
 - One under a selected task's declared outputs fails the run before any
   task, naming the task: its output clean would delete the cache.
+- One under a task's inputs is no input: vx writes its `*` .gitignore
+  there before any other file, so the first run's key never reads one.
 
 `--retries <n>`:
 
