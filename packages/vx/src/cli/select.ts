@@ -631,6 +631,7 @@ export async function resolveFilters(
     const hint =
       bracedHint(root, parsed, unmatched, projects, graph) ??
       rootRelativeHint(root, cwd, parsed, unmatched, projects, graph) ??
+      unicodeFormHint(root, unmatched, projects) ??
       didYouMean(unmatched, projects, tags)
     // Quoted: bare, `apq...` and the hint's
     // full stop read `apq....` in the flat message `--format json` carries.
@@ -912,6 +913,30 @@ function climbHint(
     if (!projects.some((p) => path.resolve(p.dir) === at)) continue
     const dir = m[2] !== undefined ? `{${rel}}` : `./${rel}`
     return `; did you mean ${m[1]}${dir}${m[4] ?? ''}?`
+  }
+  return undefined
+}
+
+/**
+ * A name or folder typed in one Unicode form (NFC) that is the other (NFD) on
+ * disk: two edits apart, so no near-name hint, and the list named the
+ * project exactly as typed.
+ */
+function unicodeFormHint(
+  root: string,
+  unmatched: readonly string[],
+  projects: readonly ProjectMeta[],
+): string | undefined {
+  for (const pattern of unmatched) {
+    const typed = typedName(pattern)
+      .replace(/^\{(.*)\}$/, '$1')
+      .replace(/^\.\//, '')
+      .replace(/\/+$/, '')
+    const want = typed.normalize('NFC')
+    for (const p of projects)
+      for (const form of [p.name, relPosix(root, p.dir)])
+        if (form !== typed && form.normalize('NFC') === want)
+          return `. "${typed}" is not ${form}, though they look the same: the two are written in different Unicode forms (NFC and NFD)`
   }
   return undefined
 }
