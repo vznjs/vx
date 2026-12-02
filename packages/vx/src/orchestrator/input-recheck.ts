@@ -124,6 +124,16 @@ let ownOutput: ((abs: string) => boolean) | undefined
 const isOwnOutput = (): ((abs: string) => boolean) => (ownOutput ??= ownOutputFile())
 
 /**
+ * The way out when `file` is where vx's own output goes (`vx run build >
+ * build.log`): vx wrote it, not a task, so it moves every run.
+ */
+export function ownOutputHint(file: string, task = "the task's"): string | undefined {
+  return isOwnOutput()(file)
+    ? `; it is where vx's own output goes: git-ignore it, or write the log outside ${task} inputs`
+    : undefined
+}
+
+/**
  * Does the key still describe the inputs the command ran over? It was taken
  * before the command, up front or before `describeTaskInputs`, and a save
  * files the outputs under it. A user's edit mid-run, or a task rewriting
@@ -222,9 +232,8 @@ export async function keyStillTrue(
       ? "; if the task hard-links it, copy it instead, or set inputs.stability: { strategy: 'mutable' }"
       : moved === null || rewroteBy !== undefined || !existsSync(moved)
         ? ''
-        : isOwnOutput()(moved)
-          ? // `vx run build > build.log`: vx wrote it, not the task.
-            "; it is where vx's own output goes: git-ignore it, or write the log outside the task's inputs"
+        : ownOutputHint(moved) !== undefined
+          ? ownOutputHint(moved)!
           : notTheTask
             ? '; the sandbox let the task write none of it, so another process changed it during the run (an editor, a checkout)' +
               (args.run.watch === true ? '' : '; the next run runs on it')
@@ -462,9 +471,10 @@ export async function upstreamInputsHeld(m: MissRun, check: KeyCheck): Promise<b
     `[vx] ${args.node.id}: \`${rel}\`, an input of ${moved.task}, changed after that task's key was taken` +
       (by === undefined ? '' : ` while ${by} ran`) +
       ' — the result stands, but is not saved under a key that names the bytes it was built from' +
-      (by === undefined
-        ? ''
-        : `; if ${by} writes it, exclude it from ${moved.task}'s inputs or move the write into a task ${moved.task} depends on`),
+      (ownOutputHint(moved.file, `${moved.task}'s`) ??
+        (by === undefined
+          ? ''
+          : `; if ${by} writes it, exclude it from ${moved.task}'s inputs or move the write into a task ${moved.task} depends on`)),
   )
   forgetUndeclaredWrites(args.node, args.run.gitFilesCache, 'workspace')
   // Its key folds one that no longer describes its bytes: nothing built on it saves either.

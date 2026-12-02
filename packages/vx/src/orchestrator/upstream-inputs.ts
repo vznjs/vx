@@ -25,6 +25,7 @@ import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
 import type { CommandWindows } from './command-windows.js'
+import { ownOutputHint } from './input-recheck.js'
 import { type InputFact, inputFilesOf, movedInput } from './task-hash.js'
 
 /** What a dependant's save asks of one task under it. */
@@ -307,7 +308,8 @@ export class KeyedTasks {
       warnOf(log)(
         `[vx] \`${rel}\`, an input of ${task}, changed after that task's key was taken` +
           (by === undefined ? '' : ` while ${by} ran`) +
-          ` — the results stand, but the entries of ${named} are dropped: their keys do not name the bytes they were built from`,
+          ` — the results stand, but the entries of ${named} are dropped: their keys do not name the bytes they were built from` +
+          (ownOutputHint(file, `${task}'s`) ?? ''),
       )
     }
   }
