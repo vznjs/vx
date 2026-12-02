@@ -264,23 +264,29 @@ async function loadDefaultExport(
       if (e.stack !== undefined)
         e.stack = e.stack.replaceAll(specifier, configPath).replace(BUST_QUERY, '')
     }
+    unwatch()
     const failure = loadFailure(err, configPath, kind)
     throw literal ? literalPathFailure(failure, configPath) : failure
   } finally {
-    unwatch()
     unguard()
     if (source !== null) releaseSource(hash, plain, configPath)
   }
-  const mod = defaultOf(ns, kind, configPath)
-  if (compiledRoot !== undefined && loaded !== undefined) {
-    buildCompiled(compiledRoot, configPath, bytes, loaded, ns)
-  }
+  // Watched until the default settles: a default Promise that spins once
+  // the import has ended sat silent at full CPU, unwatched.
   try {
-    // The budget again: a default that is a Promise which never settles
-    // hung every verb once the import's deadline was cleared.
-    return await withinBudget(mod, kind, configPath)
-  } catch (err) {
-    throw loadFailure(err, configPath, kind)
+    const mod = defaultOf(ns, kind, configPath)
+    if (compiledRoot !== undefined && loaded !== undefined) {
+      buildCompiled(compiledRoot, configPath, bytes, loaded, ns)
+    }
+    try {
+      // The budget again: a default that is a Promise which never settles
+      // hung every verb once the import's deadline was cleared.
+      return await withinBudget(mod, kind, configPath)
+    } catch (err) {
+      throw loadFailure(err, configPath, kind)
+    }
+  } finally {
+    unwatch()
   }
 }
 
