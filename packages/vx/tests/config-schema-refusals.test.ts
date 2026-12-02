@@ -930,10 +930,10 @@ describe('glob and filter refusals the sweep found unheld (item 653)', () => {
         `${CFG}: tasks.t.inputs.env: ${JSON.stringify(n)} starts with '$' — an env name is written bare: ${JSON.stringify(bare)}`,
       )
     expect(cacheRefusal({ files: ['src/**'], env: ['NODE_ENV', 'my.var'] })).toBeNull()
-    // A secret so named was accepted: the mask looked for `$DEPLOY_TOKEN`,
-    // and DEPLOY_TOKEN's value printed in clear.
-    expect(taskRefusal({ exec: { command: 'x', env: { secret: ['$DEPLOY_TOKEN'] } } })).toBe(
-      `${CFG}: tasks.t.exec.env.secret: "$DEPLOY_TOKEN" starts with '$' — an env name is written bare: "DEPLOY_TOKEN"`,
+    // A secret so named was accepted: the mask looked for `$DB_URL`,
+    // and DB_URL's value printed in clear (no name rule masks it).
+    expect(taskRefusal({ exec: { command: 'x', env: { secret: ['$DB_URL'] } } })).toBe(
+      `${CFG}: tasks.t.exec.env.secret: "$DB_URL" starts with '$' — an env name is written bare: "DB_URL"`,
     )
     expect(taskRefusal({ exec: { command: 'x', env: { secret: ['DEPLOY_TOKEN'] } } })).toBeNull()
   })
