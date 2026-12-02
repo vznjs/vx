@@ -1021,6 +1021,14 @@ function validateExecEnv(env: unknown, where: string): void {
         throw new UserError(`${where}.exec.env.define.${k} must be a string with no NUL`)
       }
       assertUtf8(val, `${where}.exec.env.define.${k}`)
+      // `PATH: '$PATH:./bin'` set PATH to that text: every tool off
+      // node_modules/.bin was gone, and only "command not found" said so.
+      if (new RegExp(`\\$(?:${k}\\b|\\{${k}\\})`).test(val)) {
+        throw new UserError(
+          `${where}.exec.env.define.${k}: ${JSON.stringify(val)} names $${k}, which vx does not expand — ` +
+            `a define is the value itself; extend it in the command instead (\`${k}="$${k}:…" cmd\`)`,
+        )
+      }
     }
   }
 }

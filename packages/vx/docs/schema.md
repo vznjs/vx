@@ -1081,6 +1081,8 @@ interface ExecEnv {
   `inputs.env` must be one an environment can hold: non-empty, with no `=`
   and no NUL.
 - A `define` value holding a NUL is refused at load.
+- `define: { PATH: '$PATH:./bin' }` is refused: vx expands nothing, so
+  PATH would be that text. Extend it in the command instead.
 - `'\ud800'`, a lone surrogate, is refused in a `define` value,
   `exec.command`, and an `inputs.runtime` or `workspaceRuntime` command.
 - Why: UTF-8 has no form for one, so the task would run U+FFFD in its

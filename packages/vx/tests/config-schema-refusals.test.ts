@@ -423,6 +423,24 @@ describe('task refusals the sweep found unheld (item 653)', () => {
       )
     }
     expect(define({ VX_RUN: 'x' })).toBeNull()
+    // `PATH: '$PATH:./bin'` set PATH to that text: every tool outside
+    // node_modules/.bin was "command not found".
+    for (const [k, v] of [
+      ['PATH', '$PATH:./bin'],
+      ['PATH', './bin:${PATH}'],
+      ['NODE_OPTIONS', '$NODE_OPTIONS --max-old-space-size=4096'],
+    ] as const)
+      expect(define({ [k]: v })).toBe(
+        `${CFG}: tasks.t.exec.env.define.${k}: ${JSON.stringify(v)} names $${k}, which vx does not expand — ` +
+          `a define is the value itself; extend it in the command instead (\`${k}="$${k}:…" cmd\`)`,
+      )
+    for (const [k, v] of [
+      ['PATH', '/opt/bin:/usr/bin'],
+      ['PATH', '$PATHS'],
+      ['PASS', 'a$b'],
+      ['X', '$PATH'],
+    ] as const)
+      expect(define({ [k]: v })).toBeNull()
     // Controls: a name with no `=` or NUL, and a value holding `=`, pass.
     expect(define({ A_B: 'x=y' })).toBeNull()
     expect(taskRefusal({ exec: { command: 'x', env: { passThrough: ['A_B'] } } })).toBeNull()
