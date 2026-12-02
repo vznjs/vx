@@ -41,7 +41,7 @@ import { computeTaskHash, describeTaskInputs, keyOf, keyOrDescribe } from './tas
 import { type TaskPolicy, taskPolicy } from './task-policy.js'
 import { isLocalExecutor } from './local-executor.js'
 import { isAborted, taskEnv } from './task-process.js'
-import { applySave, saveVerdict } from './task-save.js'
+import { applySave, saveVerdict, type SaveVerdict } from './task-save.js'
 import { stampUndeclaredState } from './undeclared-state.js'
 import { keptOutcome } from './watch-kept.js'
 
@@ -250,6 +250,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   const saveBy = async (c: KeyCheck): Promise<{ saved: boolean; unsavedBytes?: number }> =>
     applySave(m, ran, await saveVerdict(m, ran, c, stamp), c, stamp)
   let save: { saved: boolean; unsavedBytes?: number }
+  let verdict: SaveVerdict
   const saves = args.run.deferredSaves
   if (
     landed === undefined &&
@@ -278,12 +279,17 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   else if (
     saves === undefined ||
     // A moved input fails the task: decided before it is done.
-    policy.stability.severity === 'error' ||
-    (await saveVerdict(m, ran, check, stamp)).kind !== 'save'
+    policy.stability.severity === 'error'
   ) {
-    // Nothing to save, or no one to settle it later: once its files are here.
+    // No one to settle it later: once its files are here.
     await landed.catch(() => {})
     save = await saveBy(check)
+  } else if ((verdict = await saveVerdict(m, ran, check, stamp)).kind !== 'save') {
+    // Nothing to save: carried out once its files are here, on the verdict
+    // taken, whose checks each said why already. Taken again, a worker's
+    // task that moved its input warned twice.
+    await landed.catch(() => {})
+    save = await applySave(m, ran, verdict, check, stamp)
   } else {
     // Its files are still on their way: it is done, its dependants on other
     // machines start (`trailingSaves`), and it is saved from this disk once

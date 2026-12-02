@@ -99,10 +99,13 @@ it('runs a task whose key reads an uncached dependency’s output', async () => 
 // machine never saw the rewrite, and the next run hit it (2026-10-24).
 it('saves no entry under its key for a task that changed its input on its worker', async () => {
   const first = vx(['run', 'f#fmt'], 'fmt-1')
-  expect([first.exitCode, first.stdout.toString() + first.stderr.toString()]).toEqual([
-    0,
-    expect.stringContaining('`f/in.txt` changed after its key was taken'),
-  ])
+  const said = first.stdout.toString() + first.stderr.toString()
+  // Said once: the verdict taken before its files landed was taken again
+  // after, and the line said twice (2026-12-02).
+  expect([
+    first.exitCode,
+    said.split('`f/in.txt` changed after its key was taken').length - 1,
+  ]).toEqual([0, 1])
   const again = vx(['run', 'f#fmt'], 'fmt-2')
   expect([again.exitCode, again.stdout.toString().includes('linux.small#')]).toEqual([0, true])
 }, 60_000)
