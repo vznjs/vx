@@ -59,6 +59,25 @@ describe("vx run's own output file inside a task's inputs", () => {
     expect(out).not.toContain('declare it in outputs')
   }, 30_000)
 
+  // `| tee run.log`: tee writes it, through vx's stdout pipe (Linux: found by /proc).
+  it.skipIf(process.platform !== 'linux')(
+    'a log tee writes from its output is named too',
+    async () => {
+      const log = path.join(root, 'run.log')
+      await rm(log, { force: true })
+      const proc = Bun.spawn(
+        ['sh', '-c', `"${process.execPath}" "${BIN}" run sum 2>&1 | tee run.log >/dev/null`],
+        { cwd: root, env: { ...process.env, NO_COLOR: '1' } },
+      )
+      expect(await proc.exited).toBe(0)
+      const out = await readFile(log, 'utf8')
+      expect(out).toContain('`run.log` changed after its key was taken')
+      expect(out).toContain("where vx's own output goes")
+      expect(out).not.toContain('declare it in outputs')
+    },
+    30_000,
+  )
+
   it("a dependant's warning names it too", async () => {
     const out = await runLogged('app#build')
     expect(out).toContain('`run.log`, an input of //#list, changed after that task')
