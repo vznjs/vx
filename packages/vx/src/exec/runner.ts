@@ -421,7 +421,7 @@ export function withForwardArgs(command: string, args: readonly string[] | undef
     const at = end === undefined ? redirectsAfterCloser(trimmed) : -1
     if (at >= 0) return `${withForwardArgs(trimmed.slice(0, at), args)}${trimmed.slice(at)}`
     if (end !== undefined) {
-      const head = trimmed.slice(0, -end.length).trimEnd()
+      const head = trimBlanks(trimmed.slice(0, -end.length))
       return `${withForwardArgs(head, args)}${trimmed.slice(head.length)}`
     }
     // Only the one character the backslash escapes: blank lines after a
@@ -433,9 +433,19 @@ export function withForwardArgs(command: string, args: readonly string[] | undef
   for (let c = comment; c >= 0; c = shellShape(trimmed.slice(0, c).trimEnd()).comment) comment = c
   // What precedes the comment may end in a heredoc: the args go where they
   // would with no comment, never on its terminator.
-  const head = trimmed.slice(0, comment).trimEnd()
+  const head = trimBlanks(trimmed.slice(0, comment))
   const gap = trimmed.slice(head.length, comment) || ' '
   return `${withForwardArgs(head, args)}${gap}${trimmed.slice(comment)}`
+}
+
+/**
+ * `s` without its trailing blanks, but for one an odd run of backslashes
+ * escapes: `a\  # c` trimmed to `a\` glued the first arg to the word.
+ */
+function trimBlanks(s: string): string {
+  const t = s.trimEnd()
+  const escaped = (/\\+$/.exec(t)?.[0].length ?? 0) % 2 === 1
+  return escaped && t.length < s.length ? s.slice(0, t.length + 1) : t
 }
 
 // Any shell control or expansion character means `sh` has real work to do and

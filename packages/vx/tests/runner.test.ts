@@ -1155,6 +1155,8 @@ describe('withForwardArgs', () => {
     ['a line continuation then a spaces-only line', '\n  echo args: \\\n  \n', 'args: --fix a b\n'],
     ['an escaped trailing space then a blank line', 'echo a\\ \n\n', 'a  --fix a b\n'],
     ['control: an escaped trailing space', 'echo a\\ ', 'a  --fix a b\n'],
+    ['an escaped trailing space then a comment', 'echo a\\  # c', 'a  --fix a b\n'],
+    ['an escaped trailing space then ;', 'echo a\\  ;', 'a  --fix a b\n'],
     ['control: an escaped backslash before the newline', 'echo a\\\\\n', 'a\\ --fix a b\n'],
   ])('%s', (_name, command, printed) => {
     expect(shOut(withForwardArgs(command, ['--fix', 'a b']))).toBe(printed)
