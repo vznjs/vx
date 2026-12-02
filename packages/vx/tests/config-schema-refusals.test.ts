@@ -1178,6 +1178,20 @@ describe('sandbox refusals the sweep found unheld (item 653)', () => {
       )
       expect(sandboxRefusal({ [list]: { [f]: ['~', '~/a', 'a~b', '/x/~y'] } })).toBeNull()
     })
+    // `$HOME/.npmrc` granted a project folder named `$HOME`; the denied read
+    // was reported as walled on purpose, with no grant to suggest.
+    it(`refuses a path starting at an env var in ${list}.${f}`, () => {
+      for (const [p, v] of [
+        ['$HOME/.npmrc', '$HOME'],
+        ['${XDG_CONFIG_HOME}/gh', '$XDG_CONFIG_HOME'],
+        ['$TMPDIR', '$TMPDIR'],
+      ])
+        expect(sandboxRefusal({ [list]: { [f]: ['~/a', p] } })).toBe(
+          `${W}.sandbox.${list}.${f}: ${JSON.stringify(p)} starts at ${v}, which vx does not expand — ` +
+            `write '~/…' for your own home, or an absolute path`,
+        )
+      expect(sandboxRefusal({ [list]: { [f]: ['a$b', '/x/$y', '[$]HOME/x'] } })).toBeNull()
+    })
   }
   for (const [field, sandbox, message] of CASES) {
     it(`refuses a malformed ${field}`, () => {
