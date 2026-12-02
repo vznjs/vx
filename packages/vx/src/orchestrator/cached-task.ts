@@ -23,7 +23,7 @@ import {
 import { signalExitCode, warmSpares } from '../exec/index.js'
 import { RestoreDemoted, RestoreFailed, type TaskOutcome } from '../graph/index.js'
 import { span } from '../util/index.js'
-import { warnOf } from '../report/index.js'
+import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { OutputGuard } from './attempt-outputs.js'
@@ -41,7 +41,7 @@ import { computeTaskHash, describeTaskInputs, keyOf, keyOrDescribe } from './tas
 import { type TaskPolicy, taskPolicy } from './task-policy.js'
 import { isLocalExecutor } from './local-executor.js'
 import { isAborted, taskEnv } from './task-process.js'
-import { applySave, saveVerdict, type SaveVerdict } from './task-save.js'
+import { applySave, saveVerdict } from './task-save.js'
 import { stampUndeclaredState } from './undeclared-state.js'
 import { keptOutcome } from './watch-kept.js'
 
@@ -250,7 +250,6 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   const saveBy = async (c: KeyCheck): Promise<{ saved: boolean; unsavedBytes?: number }> =>
     applySave(m, ran, await saveVerdict(m, ran, c, stamp), c, stamp)
   let save: { saved: boolean; unsavedBytes?: number }
-  let verdict: SaveVerdict
   const saves = args.run.deferredSaves
   if (
     landed === undefined &&
@@ -279,17 +278,13 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   else if (
     saves === undefined ||
     // A moved input fails the task: decided before it is done.
-    policy.stability.severity === 'error'
+    policy.stability.severity === 'error' ||
+    (await saveVerdict(sayOnce(m), ran, check, stamp)).kind !== 'save'
   ) {
-    // No one to settle it later: once its files are here.
+    // Nothing to save, or no one to settle it later: once its files are here,
+    // every check made again on them.
     await landed.catch(() => {})
-    save = await saveBy(check)
-  } else if ((verdict = await saveVerdict(m, ran, check, stamp)).kind !== 'save') {
-    // Nothing to save: carried out once its files are here, on the verdict
-    // taken, whose checks each said why already. Taken again, a worker's
-    // task that moved its input warned twice.
-    await landed.catch(() => {})
-    save = await applySave(m, ran, verdict, check, stamp)
+    save = await applySave(m, ran, await saveVerdict(sayOnce(m), ran, check, stamp), check, stamp)
   } else {
     // Its files are still on their way: it is done, its dependants on other
     // machines start (`trailingSaves`), and it is saved from this disk once
@@ -465,3 +460,27 @@ function stampState(m: MissRun): StateStamp {
       : undefined
   return { state, from }
 }
+
+/**
+ * `m` whose warnings say each line once for the task: a trailing task's save
+ * verdict is taken before its files land and again after, and each check
+ * that failed said why twice ("changed after its key was taken").
+ */
+function sayOnce(m: MissRun): MissRun {
+  const said = (saidOnce.get(m) ?? saidOnce.set(m, new Set()).get(m))!
+  const log = m.args.log
+  const warn = (line: string): void => {
+    if (said.has(line)) return
+    said.add(line)
+    warnOf(log)(line)
+  }
+  const once = new Proxy(log, {
+    get: (t, k) => {
+      if (k === 'warn') return warn
+      const v: unknown = Reflect.get(t, k)
+      return typeof v === 'function' ? v.bind(t) : v
+    },
+  }) as Logger
+  return { ...m, args: { ...m.args, log: once } }
+}
+const saidOnce = new WeakMap<MissRun, Set<string>>()
