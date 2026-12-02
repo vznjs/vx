@@ -25,27 +25,38 @@ export async function retierJit(
   compiled: boolean,
   cwd?: string,
 ): Promise<void> {
-  const tiered = process.env['VX_JIT_TIERED'] === '1'
-  if (tiered) {
+  // `1` from the npm launcher; `big` from this function's own restart, which
+  // already found the lock big.
+  const mark = process.env['VX_JIT_TIERED']
+  const tiered = mark === '1' || mark === 'big' ? mark : undefined
+  if (tiered !== undefined) {
     delete process.env['VX_JIT_TIERED']
     if (process.env['BUN_JSC_useFTLJIT'] === 'false') delete process.env['BUN_JSC_useFTLJIT']
   }
   if (!compiled || !RUN_VERBS.has(argv[0] ?? '')) return
-  if (!(await lockAtLeast(cwd, RETIER_LOCK_BYTES))) return
-  // The binary starts with a lazier JIT (`--compile-jit-policy=16`); a run
-  // this size spends long enough before its first spawn that the compiles
-  // pay back: kept lazy, 1,300 projects with nothing changed took ~5 % longer.
-  if (typeof Bun.unsafe.setJITPolicy === 'function') Bun.unsafe.setJITPolicy(1)
-  if (tiered || process.env['BUN_JSC_useFTLJIT'] !== undefined) return
-  try {
-    process.execve?.(process.execPath, [process.execPath, ...argv], {
-      ...process.env,
-      BUN_JSC_useFTLJIT: 'false',
-      VX_JIT_TIERED: '1',
-    })
-  } catch {
-    // Not restartable (the binary replaced under it): it runs as it is.
+  if (tiered !== 'big' && !(await lockAtLeast(cwd, RETIER_LOCK_BYTES))) return
+  if (tiered === undefined && process.env['BUN_JSC_useFTLJIT'] === undefined) {
+    try {
+      process.execve?.(process.execPath, [process.execPath, ...argv], {
+        ...process.env,
+        BUN_JSC_useFTLJIT: 'false',
+        VX_JIT_TIERED: 'big',
+      })
+    } catch {
+      // Not restartable (the binary replaced under it): it runs as it is.
+    }
   }
+  normalJit()
+}
+
+/**
+ * The binary starts with a lazier JIT (`--compile-jit-policy=16`); a run in a
+ * workspace of {@link RETIER_LOCK_BYTES} spends long enough before its first
+ * spawn that the compiles pay back: kept lazy, 1,300 projects with nothing
+ * changed took ~5 % longer (2026-12-02). Below the floor a Bun may lack it.
+ */
+function normalJit(): void {
+  if (typeof Bun.unsafe.setJITPolicy === 'function') Bun.unsafe.setJITPolicy(1)
 }
 
 /**

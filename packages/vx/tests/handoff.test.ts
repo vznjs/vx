@@ -470,7 +470,7 @@ describe('retierJit', () => {
   }
 
   it('restarts a compiled run with the top tier off, marked as set by vx', () => {
-    expect(restart({})).toBe('["false","1"]')
+    expect(restart({})).toBe('["false","big"]')
   })
 
   it('leaves alone one the user set, a source run and a verb that runs no tasks', () => {
@@ -521,6 +521,17 @@ describe('retierJit', () => {
       tiered()
       await retierJit(['run'], true, big)
       expect(policy.mock.calls).toEqual([[1]])
+      // Its own restart found the lock big: no second look, in any directory.
+      process.env['VX_JIT_TIERED'] = 'big'
+      await retierJit(['run'], true, small)
+      expect(policy.mock.calls).toEqual([[1], [1]])
+      // One the user set: no restart, the policy still put back.
+      delete process.env['VX_JIT_TIERED']
+      process.env['BUN_JSC_useFTLJIT'] = 'true'
+      await retierJit(['run'], true, big)
+      await retierJit(['run'], true, small)
+      expect(policy.mock.calls).toEqual([[1], [1], [1]])
+      expect(process.env['BUN_JSC_useFTLJIT']).toBe('true')
     } finally {
       policy.mockRestore()
       if (was[0] === undefined) delete process.env['BUN_JSC_useFTLJIT']
