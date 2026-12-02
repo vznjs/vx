@@ -78,6 +78,10 @@ describe('pipelines in .vx/workspace', () => {
       'ws.ts: `pipelines.pr.env.VX_RUN_RETRIES` sets what `pipelines.pr.retries` sets: drop one',
     )
     expect(refusal({ pr: { tasks: ['a'], env: { VX_RUN_RETRIES: '2' } } })).toBeUndefined()
+    // `$VX_RUN_RETRIES` set a variable vx never reads: the retries stayed off.
+    expect(refusal({ pr: { tasks: ['a'], env: { $VX_RUN_RETRIES: '2' } } })).toBe(
+      'ws.ts: `pipelines.pr.env`: "$VX_RUN_RETRIES" starts with \'$\' — an env name is written bare: "VX_RUN_RETRIES"',
+    )
     // A key that saves no flag, or a value that sets nothing, is no second say.
     expect(
       refusal({ pr: { tasks: ['a'], failFast: false, env: { VX_RUN_FAIL_FAST: 'true' } } }),

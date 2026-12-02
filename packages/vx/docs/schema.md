@@ -3457,6 +3457,7 @@ workspace's own setting (or vx's default) applies.
 - `env: { VX_DTE_RELAY: '…' }` is set before the run's plugins start, for vx and the plugins only: a plugin's on/off switch.
 - Every task reads an `env` variable as unset: in its command, its key and its `inputs.runtime` probes.
 - A variable already set in the shell beats `env`.
+- A name is written bare: `{ $VX_DTE_RELAY: '…' }` is refused.
 - A plugin reads `env` from its setup on. `.vx/workspace.ts`'s own top level ran before it was set, so a value read there misses it.
 - `env` is saved as the keys are: its `VX_CACHE_POLICY` drops no saved `noCache`.
 - `env: { VX_RUN_RETRIES: '2' }` beside `retries` is refused: an entry for a key's own setting; drop one.
