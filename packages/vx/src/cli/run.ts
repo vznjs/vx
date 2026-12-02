@@ -29,7 +29,7 @@ import {
   pickTask,
   resolveFilters,
 } from './select.js'
-import { nxTargetHint, taskNamesHere, undeclaredTasks } from './task-verb.js'
+import { nxTargetHint, projectNameHint, taskNamesHere, undeclaredTasks } from './task-verb.js'
 import { ciProvider, hasControl, parseDecimalInt, statOrAbsent, UserError } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { sayNotice, sayLine } from '../ui/index.js'
@@ -572,6 +572,8 @@ export async function resolveRunOptions(
     if (!cwdProject) {
       const nx = await nxTargetHint(tasks, cwd)
       if (nx !== null) return { error: nx }
+      const named = await projectNameHint(tasks, cwd)
+      if (named !== null) return { error: `not inside a project: ${named}${seeHelp(verb)}` }
       // `vx run app#build --profile out.json` at the root read `out.json` as
       // a bare task: name the `=` form, not only the project it lacks.
       const spaced = bareTasks.includes(parsed.spaced?.value ?? '')
