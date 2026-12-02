@@ -636,7 +636,7 @@ describe('a link into another project keys as the link', () => {
   // whole project, the commonest broad glob, refused every link into it.
   // A literal names a folder as its tree, as everywhere in inputs.files: the
   // link was refused and told to declare what `'assets'` already declared.
-  for (const declared of [`'**/*'`, `'assets/**/*'`, `'assets'`, `'./assets/'`])
+  for (const declared of [`'**/*'`, `'assets/**/*'`, `'assets'`, `'./assets/'`, `'{src,assets}/**'`])
     it(
       `takes ${declared} as declaring the linked directory`,
       async () => {

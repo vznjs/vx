@@ -188,7 +188,7 @@ const names =
 /** Whether a positive glob holds the directory `rel` whole: `**`, `**\/*`, `dir`, `dir/**`, `dir/**\/*`. */
 function holdsDir(pos: readonly string[], rel: string): boolean {
   // `**/*` holds a directory whole as `**` does: every file under it.
-  return pos.some((f) => {
+  return pos.flatMap(braceAlternatives).some((f) => {
     if (f === '**' || f === '**/*') return true
     // A literal names a folder as its tree: `src` holds `src/gen`.
     if (isLiteralPattern(f)) return within(staticPrefix(f), rel, '/')
