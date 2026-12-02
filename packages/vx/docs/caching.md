@@ -1039,8 +1039,9 @@ changed after its key was taken — …``), and the run forgets what it
 knew about the project, as after an uncached task (§ Cache key
 derivation, step 11). This covers a formatter rewriting its own input
 (turborepo#10111) and a user's edit mid-run (turborepo#1146). A file
-vx's own output goes to (`vx run build > build.log` with the log inside
-the task's inputs, or a dependency's) moves every run: the line says so,
+vx's own output goes to (`vx run build > build.log`, or on Linux
+`| tee build.log`, with the log inside the task's inputs, or a
+dependency's) moves every run: the line says so,
 and the way out is to git-ignore the log or write it outside those
 inputs. The
 empty file vx makes for a sibling task's sandbox write grant, and

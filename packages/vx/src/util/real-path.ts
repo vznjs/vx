@@ -1,5 +1,15 @@
-import { fstatSync, lstatSync, readlinkSync, realpathSync, statSync, type Stats } from 'node:fs'
+import {
+  fstatSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  type Stats,
+} from 'node:fs'
 import path from 'node:path'
+import { procfsIsOwn } from './procfs.js'
 
 /**
  * `lstat`, or undefined for a path that is not there, a parent that is a
@@ -94,29 +104,104 @@ function resolveLinks(p: string): string {
 
 /**
  * Whether `abs` is the file this process's stdout or stderr writes to
- * (`vx watch build > build.log`). Inside a watched project, each cycle's
+ * (`vx watch build > build.log`), or one a process reading them writes
+ * (`vx watch build | tee build.log`). Inside a watched project, each cycle's
  * own output was an edit, and one save ran cycles of hits forever; inside a
  * task's inputs, `vx run` withheld the save and told the task to declare
- * it. Read once, by device and inode: a path is not knowable from the fd
- * on macOS. Nothing to match on a terminal or a pipe, the usual case.
+ * it. Read by device and inode: a path is not knowable from the fd on macOS.
+ * A pipe's other end is found on Linux only (`pipeWrittenFiles`), on the
+ * first file asked about: a terminal, or a pipe no file is behind (a CI
+ * runner), matches nothing.
  */
 export function ownOutputFile(): (abs: string) => boolean {
-  const own: string[] = []
+  const own = new Set<string>()
+  const pipes = new Set<number>()
   for (const fd of [1, 2]) {
     try {
       const st = fstatSync(fd)
-      if (st.isFile()) own.push(`${st.dev}:${st.ino}`)
+      if (st.isFile()) own.add(`${st.dev}:${st.ino}`)
+      else if (st.isFIFO()) pipes.add(st.ino)
     } catch {
       // Closed: nothing written there.
     }
   }
-  if (own.length === 0) return () => false
+  let piped: ReadonlySet<string> | undefined
   return (abs) => {
+    piped ??= pipeWrittenFiles(pipes)
+    if (own.size === 0 && piped.size === 0) return false
     try {
       const st = lstatSync(abs)
-      return st.isFile() && own.includes(`${st.dev}:${st.ino}`)
+      const id = `${st.dev}:${st.ino}`
+      return st.isFile() && (own.has(id) || piped.has(id))
     } catch {
       return false
     }
   }
+}
+
+/**
+ * The files, as `dev:ino`, that the other processes of this session holding
+ * one of `pipes` have open for writing, followed through their own pipes
+ * (`vx run | grep x | tee run.log`). Not by process group: `timeout 60 vx
+ * watch | tee` puts vx in a group of its own. A file outside the workspace
+ * (a CI runner's own log) is never asked about.
+ */
+function pipeWrittenFiles(pipes: ReadonlySet<number>): ReadonlySet<string> {
+  const files = new Set<string>()
+  if (pipes.size === 0 || !procfsIsOwn()) return files
+  const session = (pid: string): string | undefined => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      // pid (comm) state ppid pgrp session: comm may hold spaces and parentheses.
+      return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[3]
+    } catch {
+      return undefined
+    }
+  }
+  const ours = session('self')
+  if (ours === undefined) return files
+  const held: { reads: Set<number>; writes: Set<number>; files: Set<string> }[] = []
+  for (const pid of readdirSync('/proc')) {
+    if (!/^\d+$/.test(pid) || pid === String(process.pid) || session(pid) !== ours) continue
+    const proc = { reads: new Set<number>(), writes: new Set<number>(), files: new Set<string>() }
+    let fds: string[]
+    try {
+      fds = readdirSync(`/proc/${pid}/fd`)
+    } catch {
+      continue
+    }
+    for (const fd of fds) {
+      try {
+        const link = readlinkSync(`/proc/${pid}/fd/${fd}`)
+        const flags = /^flags:\s+([0-7]+)$/m.exec(readFileSync(`/proc/${pid}/fdinfo/${fd}`, 'utf8'))
+        if (flags === null) continue
+        // O_WRONLY or O_RDWR. A file only read (`grep -f pats.txt`) is not output.
+        const writes = (Number.parseInt(flags[1]!, 8) & 3) !== 0
+        const pipe = /^pipe:\[(\d+)\]$/.exec(link)
+        if (pipe !== null) (writes ? proc.writes : proc.reads).add(Number(pipe[1]))
+        else if (writes) {
+          const st = statSync(`/proc/${pid}/fd/${fd}`)
+          if (st.isFile()) proc.files.add(`${st.dev}:${st.ino}`)
+        }
+      } catch {
+        // Closed meanwhile, or not ours to read.
+      }
+    }
+    held.push(proc)
+  }
+  // Readers only: a task given vx's own stdout holds the pipe's write end,
+  // and the outputs it writes are its own, not vx's log.
+  const reached = new Set(pipes)
+  const taken = new Set<(typeof held)[number]>()
+  for (let grew = true; grew;) {
+    grew = false
+    for (const proc of held) {
+      if (taken.has(proc) || ![...proc.reads].some((p) => reached.has(p))) continue
+      taken.add(proc)
+      grew = true
+      for (const p of proc.writes) reached.add(p)
+      for (const f of proc.files) files.add(f)
+    }
+  }
+  return files
 }
