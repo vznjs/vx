@@ -367,6 +367,8 @@ function validatePipelines(value: unknown, configPath: string): void {
             Object.entries(v).some(([n, x]) => !isEnvName(n) || typeof x !== 'string')
           )
             throw bad("an object of variable names to strings, like { VX_DTE_RUN: '…' }")
+          // `$VX_DTE_RELAY` set a variable no plugin reads, and the switch stayed off.
+          for (const n of Object.keys(v)) assertBareName(n, where)
           break
         case 'filter':
           if (!words(v)) throw bad("a non-empty array of filters, like ['@acme/*']")
@@ -2083,19 +2085,23 @@ function specForm(spec: string): SpecForm {
   return { form: 'cross', project: spec.slice(0, hash), task: spec.slice(hash + 1) }
 }
 
-/**
- * True when `name` is a `*` pattern, which it refuses unless sound. Every other
- * glob character stays refused: `?`, `[]` and `{}` match nothing here, and a
- * name holding one would key '' for a literal no variable has.
- */
-function assertEnvPattern(name: string, field: string): boolean {
-  // `$NODE_ENV` keyed a variable no environment sets, and NODE_ENV not at all.
+/** `$NODE_ENV` keyed a variable no environment sets, and NODE_ENV not at all. */
+function assertBareName(name: string, field: string): void {
   const bare = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*\*?))$/.exec(name)
   if (bare !== null) {
     throw new UserError(
       `${field}: ${JSON.stringify(name)} starts with '$' — an env name is written bare: ${JSON.stringify(bare[1] ?? bare[2])}`,
     )
   }
+}
+
+/**
+ * True when `name` is a `*` pattern, which it refuses unless sound. Every other
+ * glob character stays refused: `?`, `[]` and `{}` match nothing here, and a
+ * name holding one would key '' for a literal no variable has.
+ */
+function assertEnvPattern(name: string, field: string): boolean {
+  assertBareName(name, field)
   if (/[?[\]{}]/.test(name)) {
     throw new UserError(
       `${field}: ${JSON.stringify(name)} — \`*\` is the only wildcard in env names`,
