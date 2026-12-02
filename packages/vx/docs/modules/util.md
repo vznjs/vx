@@ -778,6 +778,9 @@ export const GLOB_WILDCARDS: RegExp // /[*?{}]/ — a task glob's wildcards
 // A path as a task glob names it alone, in a spelling the config check accepts: `[*]`, `[?]`,
 // `\[`, `\{`, `\\`, a leading `\!`, a space at either end `[ ]` (a sandbox fix's key entry)
 export function taskGlobOf(rel: string): string
+// A project's glob rebased to the root: its folder `rel` spelled by taskGlobOf, so `pkgs/[x]`
+// names that folder, not a class matching `pkgs/x`; a leading `!` and `./` kept in place
+export function rootedGlob(rel: string, glob: string): string
 export const BUN_GLOB_WILDCARDS: RegExp // /[*?[\]{}]/ — Bun.Glob's own
 // An extglob group, which vx's matchers do not read: refused in member and task globs (A-62).
 export const EXTGLOB: RegExp // /[!@+*?]\(/

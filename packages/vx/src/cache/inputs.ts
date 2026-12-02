@@ -37,7 +37,6 @@ import {
   literalPath,
   lstatOrAbsent,
   normalizeGlob,
-  GLOB_WILDCARDS,
   outputExcluded,
   outputMatcher,
   ownEnv,
@@ -54,6 +53,7 @@ import {
   tailText,
   taskEnvSource,
   taskGlob,
+  taskGlobOf,
   thrownMessage,
   treeRoot,
   UserError,
@@ -1222,7 +1222,6 @@ interface LinkedOutputs {
 }
 
 const linkedOutputsByRoot = new Map<string, LinkedOutputs>()
-const GLOB_ESCAPE = new RegExp(GLOB_WILDCARDS.source, 'g')
 
 /**
  * Set as a run builds its graph: every task of each project and the lock's own
@@ -1335,7 +1334,7 @@ function refuseDirLinkedOut(
       // a green run.
       if (scope === 'project') {
         const rest = tree.split('/').slice(i + 1)
-        const through = [relPosix(realRoot, real).replace(GLOB_ESCAPE, '\\$&'), ...rest].join('/')
+        const through = [taskGlobOf(relPosix(realRoot, real)), ...rest].join('/')
         const other = linkedOutputClash(root, tree, through)
         if (other !== undefined) {
           throw new UserError(

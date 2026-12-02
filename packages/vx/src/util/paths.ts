@@ -228,6 +228,17 @@ export function taskGlobOf(rel: string): string {
 }
 
 /**
+ * A project's glob as a root-relative one, for the project at `rel` (its
+ * root-relative folder): the folder names itself, so `pkgs/[x]` is not a
+ * class matching `pkgs/x`.
+ */
+export function rootedGlob(rel: string, glob: string): string {
+  if (rel === '') return glob
+  const neg = glob.startsWith('!') ? '!' : ''
+  return `${neg}${taskGlobOf(rel)}/${glob.slice(neg.length).replace(/^\.\//, '')}`
+}
+
+/**
  * `Bun.Glob`'s alphabet, for globs vx does not own: workspace members and
  * `--filter` paths follow npm/pnpm, and a grant's prefix stops where
  * `Bun.Glob`'s scan sees a wildcard.
