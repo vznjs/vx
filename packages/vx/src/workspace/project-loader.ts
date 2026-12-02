@@ -227,7 +227,7 @@ async function loadDefaultExport(
   let compiled: { default?: unknown } | null | undefined
   let loaded: Set<string> | undefined
   const unguard = guardExit()
-  const unwatch = evalStarted(kind, configPath)
+  let unwatch = () => {}
   try {
     // A bundle that throws is evaluated from source below, so the error
     // the user sees is the source's.
@@ -237,6 +237,9 @@ async function loadDefaultExport(
     // too, and passed out unawaited it reached bin.ts as a vx defect.
     if (compiled) return await withinBudget(defaultOf(compiled, kind, configPath), kind, configPath)
     if (compiled === undefined) loaded = loadedModules(compiledRoot!)
+    // Only here: a warm run's bundle was evaluated once already, so it spins
+    // only if its source did, and the watch's thread costs ~2 ms.
+    unwatch = evalStarted(kind, configPath)
     // The worker's budget, here too: a top-level await that never settled while
     // a timer kept the loop alive hung `vx run` for good, silently.
     if (!checked) await refuseUnprovidedClosure(text, configPath, kind, reads)

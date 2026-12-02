@@ -15,6 +15,7 @@ import {
   isOutOfFds,
   isUserError,
   maskedLine,
+  watchEvaluations,
   nearest,
   UserError,
   wantsJson,
@@ -71,14 +72,103 @@ export async function run(argv: readonly string[]): Promise<number> {
     command !== undefined && isCoreVerb(command) && wantsJson(argv)
       ? (await import('../workspace/index.js')).stdoutToStderr()
       : undefined
+  const unwatch = spinWatch(command ?? 'help')
   try {
     return await dispatch(command, rest)
   } catch (err) {
     throw await brokenLockNamed(err)
   } finally {
+    unwatch()
     release?.()
   }
 }
+
+/**
+ * Speaks for the verb while a config spins in a loop. The loop never yields,
+ * so the notice and the give-up (timers on the event loop) never came: vx
+ * sat at full CPU saying nothing. The main thread beats while it yields;
+ * an evaluation the beat has not moved past is named by a thread of its own,
+ * which stops vx at the budget. A stop there writes nothing. Nothing starts
+ * until a config is evaluated from source.
+ */
+function spinWatch(verb: string): () => void {
+  let beat: Int32Array | undefined
+  let pulse: ReturnType<typeof setInterval> | undefined
+  let w: Worker | undefined
+  const time = (ms: number): string => (ms < 1000 ? `${ms} ms` : `${ms / 1000} s`)
+  watchEvaluations({
+    start(kind, configPath, noticeMs, budgetMs) {
+      if (w === undefined) {
+        beat = new Int32Array(new SharedArrayBuffer(4))
+        w = new Worker(URL.createObjectURL(new Blob([SPIN_WORKER], { type: 'text/javascript' })))
+        w.unref()
+        w.postMessage(beat)
+      }
+      const b = beat!
+      pulse ??= setInterval(() => Atomics.add(b, 0, 1), SPIN_BEAT_MS)
+      pulse.unref()
+      const colors = ui.detectColors(process.stderr)
+      w.postMessage({
+        noticeMs,
+        budgetMs,
+        notice: ui.render(
+          [
+            ui.lineNotice(
+              'warn',
+              `${kind} config ${configPath} still evaluating after ${time(noticeMs)} without yielding; vx gives up at ${time(budgetMs)} (VX_CONFIG_WORKER_TIMEOUT)`,
+            ),
+          ],
+          colors,
+        ),
+        failure: ui.render(
+          [
+            refusalNotice(
+              `vx ${verb}`,
+              `${kind} config ${configPath} did not finish evaluating within ${budgetMs}ms. It never yielded, as a loop that never ends does: end the loop, or raise VX_CONFIG_WORKER_TIMEOUT`,
+              undefined,
+              verb === 'lock' ? { headline: 'lock not written' } : {},
+            ),
+          ],
+          colors,
+        ),
+      })
+    },
+    end() {
+      w?.postMessage(null)
+      clearInterval(pulse)
+      pulse = undefined
+    },
+  })
+  return () => {
+    watchEvaluations(undefined)
+    clearInterval(pulse)
+    w?.terminate()
+  }
+}
+
+const SPIN_BEAT_MS = 100
+
+// The beat it is handed first; then each evaluation (its texts and bounds),
+// or null when it ends. Idle is time since the beat last moved.
+const SPIN_WORKER = `
+import { writeSync } from 'node:fs'
+let beat, job = null, last = 0, since = 0, told = false
+onmessage = (e) => {
+  if (beat === undefined) { beat = e.data; return }
+  job = e.data
+  told = false
+  since = Date.now()
+  last = Atomics.load(beat, 0)
+}
+setInterval(() => {
+  if (job === null) return
+  const now = Atomics.load(beat, 0)
+  if (now !== last) { last = now; since = Date.now(); return }
+  const idle = Date.now() - since
+  if (!told && idle >= job.noticeMs && job.noticeMs < job.budgetMs) { told = true; writeSync(2, job.notice) }
+  if (idle >= job.budgetMs) { writeSync(2, job.failure); job = null; process.kill(process.pid, 'SIGTERM') }
+}, ${SPIN_BEAT_MS})
+`
 
 /** `VX_CACHE_POLICY`, whose grammar `checkSettingsEnv` cannot read, unless `--cache-policy` beats it. */
 function refuseCachePolicyEnv(args: readonly string[]): void {

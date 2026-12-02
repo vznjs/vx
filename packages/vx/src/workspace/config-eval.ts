@@ -35,7 +35,14 @@
 // it names with the message the first load gives.
 
 import path from 'node:path'
-import { MAX_TIMEOUT_MS, notify, parseDuration, testTimerMs, UserError } from '../util/index.js'
+import {
+  evalWatcher,
+  MAX_TIMEOUT_MS,
+  notify,
+  parseDuration,
+  testTimerMs,
+  UserError,
+} from '../util/index.js'
 import { nonJsonMessage, nonJsonPaths, type NonJsonValue } from './json-data.js'
 import { changedExports, exportState } from './module-state.js'
 
@@ -338,25 +345,9 @@ export function evalDeadline(
   return () => clearTimeout(timer)
 }
 
-/**
- * What `vx lock` hears of each in-process evaluation (`watchEvaluations`): a
- * config spinning in a loop never yields, so `evalDeadline`'s timers never
- * fire and only a thread of its own can say so.
- */
-export interface EvalWatch {
-  start(kind: string, configPath: string, noticeMs: number, budgetMs: number): void
-  end(): void
-}
-
-let evalWatch: EvalWatch | undefined
-
-export function watchEvaluations(w: EvalWatch | undefined): void {
-  evalWatch = w
-}
-
 /** Tell the watch, if any, an in-process evaluation of `configPath` starts; the answer ends it. */
 export function evalStarted(kind: string, configPath: string): () => void {
-  const w = evalWatch
+  const w = evalWatcher()
   if (w === undefined) return () => {}
   w.start(kind, configPath, testTimerMs('CONFIG_EVAL_NOTICE', EVAL_NOTICE_MS), evalBudgetMs())
   return () => w.end()

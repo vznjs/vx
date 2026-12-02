@@ -118,6 +118,35 @@ it(
 )
 
 it(
+  'a workspace config spinning in a loop stops any verb at the budget',
+  async () => {
+    // `.vx/workspace.ts` is evaluated by every verb: `vx show` sat silent at
+    // full CPU until killed.
+    const workspace = path.join(root, '.vx', 'workspace.mjs')
+    await writeFile(workspace, 'while (true) {}\nexport default {}\n')
+    const proc = Bun.spawn([process.execPath, BIN, 'show'], {
+      cwd: root,
+      env: { ...process.env, VX_CONFIG_WORKER_TIMEOUT: '1500ms' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    const killer = setTimeout(() => proc.kill('SIGKILL'), HANG_MS)
+    const [out, err, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ])
+    clearTimeout(killer)
+    expect({ code, out, err }).toEqual({
+      code: 143,
+      out: '',
+      err: `✗ vx show  Workspace config ${workspace} did not finish evaluating within 1500ms\n\n  It never yielded, as a loop that never ends does: end the loop, or raise VX_CONFIG_WORKER_TIMEOUT\n`,
+    })
+  },
+  HANG_MS + 5_000,
+)
+
+it(
   'a default export that never settles fails at the budget, in a project or the workspace config',
   async () => {
     // The deadline covered only the import: the awaited default hung

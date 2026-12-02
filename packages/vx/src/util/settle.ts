@@ -182,3 +182,23 @@ export function claimExitForSignal(): void {
 export function exitClaimedBySignal(): boolean {
   return signalOwnsExit
 }
+
+/**
+ * What hears each in-process config evaluation (`evalStarted` in
+ * config-eval.ts): one spinning in a loop never yields, so no timer on this
+ * thread can say so. The CLI sets it (cli/index.ts `spinWatch`).
+ */
+export interface EvalWatch {
+  start(kind: string, configPath: string, noticeMs: number, budgetMs: number): void
+  end(): void
+}
+
+let evalWatch: EvalWatch | undefined
+
+export function watchEvaluations(w: EvalWatch | undefined): void {
+  evalWatch = w
+}
+
+export function evalWatcher(): EvalWatch | undefined {
+  return evalWatch
+}

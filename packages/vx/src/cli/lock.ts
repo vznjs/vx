@@ -91,7 +91,6 @@ import {
   type Lockfile,
   type ProjectMeta,
   pathName,
-  watchEvaluations,
 } from '../workspace/index.js'
 import { taskEdgesFrom } from './select.js'
 import { loadCliWorkspace, warnToStderr } from './workspace-config.js'
@@ -272,96 +271,6 @@ export async function lockWorkspace(
  * `graph` stages included.
  */
 async function audit(root: string, warn: (message: string) => void): Promise<GraphCheck> {
-  const unwatch = spinWatch()
-  try {
-    return await auditOnce(root, warn)
-  } finally {
-    unwatch()
-  }
-}
-
-/**
- * Speaks for `vx lock` while a config spins in a loop. The loop never yields,
- * so the notice and the give-up (timers on the event loop) never came: vx
- * lock sat at full CPU saying nothing. The main thread beats while it yields;
- * an evaluation the beat has not moved past is named by a thread of its own,
- * which stops vx at the budget. A stop there writes nothing.
- */
-function spinWatch(): () => void {
-  const beat = new Int32Array(new SharedArrayBuffer(4))
-  const pulse = setInterval(() => Atomics.add(beat, 0, 1), SPIN_BEAT_MS)
-  pulse.unref()
-  let w: Worker | undefined
-  const time = (ms: number): string => (ms < 1000 ? `${ms} ms` : `${ms / 1000} s`)
-  watchEvaluations({
-    start(kind, configPath, noticeMs, budgetMs) {
-      if (w === undefined) {
-        w = new Worker(URL.createObjectURL(new Blob([SPIN_WORKER], { type: 'text/javascript' })))
-        w.unref()
-        w.postMessage(beat)
-      }
-      const colors = ui.detectColors(process.stderr)
-      w.postMessage({
-        noticeMs,
-        budgetMs,
-        notice: ui.render(
-          [
-            ui.lineNotice(
-              'warn',
-              `${kind} config ${configPath} still evaluating after ${time(noticeMs)} without yielding; vx gives up at ${time(budgetMs)} (VX_CONFIG_WORKER_TIMEOUT)`,
-            ),
-          ],
-          colors,
-        ),
-        failure: ui.render(
-          [
-            refusalNotice(
-              'vx lock',
-              `${kind} config ${configPath} did not finish evaluating within ${budgetMs}ms. It never yielded, as a loop that never ends does: end the loop, or raise VX_CONFIG_WORKER_TIMEOUT`,
-              undefined,
-              { headline: 'lock not written' },
-            ),
-          ],
-          colors,
-        ),
-      })
-    },
-    end() {
-      w?.postMessage(null)
-    },
-  })
-  return () => {
-    watchEvaluations(undefined)
-    clearInterval(pulse)
-    w?.terminate()
-  }
-}
-
-const SPIN_BEAT_MS = 100
-
-// The beat it is handed first; then each evaluation (its texts and bounds),
-// or null when it ends. Idle is time since the beat last moved.
-const SPIN_WORKER = `
-import { writeSync } from 'node:fs'
-let beat, job = null, last = 0, since = 0, told = false
-onmessage = (e) => {
-  if (beat === undefined) { beat = e.data; return }
-  job = e.data
-  told = false
-  since = Date.now()
-  last = Atomics.load(beat, 0)
-}
-setInterval(() => {
-  if (job === null) return
-  const now = Atomics.load(beat, 0)
-  if (now !== last) { last = now; since = Date.now(); return }
-  const idle = Date.now() - since
-  if (!told && idle >= job.noticeMs && job.noticeMs < job.budgetMs) { told = true; writeSync(2, job.notice) }
-  if (idle >= job.budgetMs) { writeSync(2, job.failure); job = null; process.kill(process.pid, 'SIGTERM') }
-}, ${SPIN_BEAT_MS})
-`
-
-async function auditOnce(root: string, warn: (message: string) => void): Promise<GraphCheck> {
   const tasked = new Set<string>()
   const resolved = new Map<string, ProjectConfig>()
   const out: GraphCheck = {
