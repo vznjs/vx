@@ -24,7 +24,7 @@ import {
   taskEntryHashes,
   writeIndexBlobs,
 } from '../cache/index.js'
-import { type OutputFileRow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
+import { LINK_MODE, type OutputFileRow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
 import { OutputsFailed, type TaskOutcome } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
 import {
@@ -263,12 +263,22 @@ export class OutputGuard {
     const left = this.leftByOwnEntries()
     const removed = 'it removed a file it found under its outputs, which no hit puts back'
     if (this.stampedBefore !== undefined) {
-      const files = await ownOutputsSince(this.cleanArgs, this.stampedBefore, left)
+      const files = await ownOutputsSince(
+        this.cleanArgs,
+        this.stampedBefore,
+        left.left,
+        left.wasLeft,
+      )
       if (files === undefined) return this.unsaved(removed)
       mine.ownOutputFiles = files
     }
     if (this.wsStampedBefore !== undefined) {
-      const files = await ownWorkspaceOutputsSince(this.wsCleanArgs, this.wsStampedBefore, left)
+      const files = await ownWorkspaceOutputsSince(
+        this.wsCleanArgs,
+        this.wsStampedBefore,
+        left.left,
+        left.wasLeft,
+      )
       if (files === undefined) return this.unsaved(removed)
       mine.ownWsOutputFiles = files
     }
@@ -303,13 +313,19 @@ export class OutputGuard {
    * restore of this task left there: the proof a hit trusts
    * (`isOutputsCurrent`) against the rows of any of its entries. Read on
    * the first such file only; the upstream's files and what nobody saved
-   * have no row of this task's and stay the upstream's.
+   * have no row of this task's and stay the upstream's. `wasLeft` asks the
+   * same of a file the run removed, by the stamp it had before the run: a
+   * hit takes such a file away too (`ownLeftovers`), so the removal is one
+   * an entry reproduces.
    */
-  private leftByOwnEntries(): (abs: string) => boolean {
+  private leftByOwnEntries(): {
+    left: (abs: string) => boolean
+    wasLeft: (abs: string, was: OutputStamp) => boolean
+  } {
     const { args } = this
     const { node } = args
     let byPath: Map<string, Array<[root: string, row: OutputFileRow]>> | undefined
-    return (abs) => {
+    const rowsAt = (abs: string): Array<[root: string, row: OutputFileRow]> => {
       if (byPath === undefined) {
         byPath = new Map()
         const hashes = taskEntryHashes(args.run.cache, node.id)
@@ -327,9 +343,24 @@ export class OutputGuard {
           }
         }
       }
-      return (byPath.get(abs) ?? []).some(([root, row]) =>
-        args.run.cache.memo.isOutputsCurrent(root, [row]),
-      )
+      return byPath.get(abs) ?? []
+    }
+    return {
+      left: (abs) =>
+        rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])),
+      wasLeft: (abs, was) =>
+        rowsAt(abs).some(([, row]) => {
+          // `isOutputsCurrent`'s proof, on the stamp: a link's row holds no mtime.
+          const stamped = (row as OutputFileRow & { stampMtimeMs?: number }).stampMtimeMs
+          return (
+            row.mode !== LINK_MODE &&
+            !row.path.endsWith('/') &&
+            was.size === row.size &&
+            Math.abs(was.mtimeMs - (stamped ?? row.mtimeMs)) < 1 &&
+            was.ino === row.ino &&
+            Math.floor(was.ctimeMs) === row.ctimeMs
+          )
+        }),
     }
   }
 

@@ -802,6 +802,95 @@ describe('overlapping outputs: a hit takes away what another entry of its own le
     },
     TIMEOUT,
   )
+
+  // Its command cleaning a file of its own from another key, as the
+  // dependant must (a run never cleans it), saved nothing: the hit takes
+  // that file away too, so the run is saved and the next one hits.
+  it(
+    'a run removing its own file from another key is saved',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-left-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/a': 'A', 'xs/m': 'M' },
+        config,
+      })
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      await rm(path.join(app, 'xs', 'm'))
+      await writeFile(path.join(app, 'xs', 'n'), 'N')
+      const want: Array<[string, string]> = [
+        ['dist/a.o', 'A'],
+        ['dist/x/n', 'N'],
+      ]
+      const miss = await run({ cwd: root, tasks: ['extra'], log: silent })
+      expect(statusOf(miss).extra).toBe('success')
+      expect(tree(app)).toEqual(want)
+      const warm = await run({ cwd: root, tasks: ['extra'], log: silent })
+      expect(statusOf(warm).extra).toBe('cache-hit')
+      expect(tree(app)).toEqual(want)
+    },
+    TIMEOUT,
+  )
+
+  // Not its own as an entry left it: a file the upstream wrote, a hit puts
+  // back, so the removal still saves nothing.
+  it(
+    'a run removing a file its entries hold but someone rewrote saves nothing',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-left-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/a': 'A', 'xs/m': 'M' },
+        config,
+      })
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      await writeFile(path.join(app, 'dist', 'x', 'm'), 'hand')
+      await rm(path.join(app, 'xs', 'm'))
+      await writeFile(path.join(app, 'xs', 'n'), 'N')
+      expect(statusOf(await run({ cwd: root, tasks: ['extra'], log: silent })).extra).toBe(
+        'success',
+      )
+      expect(statusOf(await run({ cwd: root, tasks: ['extra'], log: silent })).extra).toBe(
+        'success',
+      )
+    },
+    TIMEOUT,
+  )
+
+  // An upstream file one key rewrote in place is in that entry's rows, but
+  // the upstream restores it before the next key removes it: still the
+  // upstream's, so that removal saves nothing.
+  it(
+    "a run removing the upstream's file an earlier key rewrote saves nothing",
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-left-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/a': 'A', y: '1' },
+        config: `
+          export default {
+            tasks: {
+              build: {
+                exec: { command: 'mkdir -p dist && cp src/a dist/a.o' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/*'] }, cache: true,
+              },
+              extra: {
+                dependsOn: ['build'],
+                exec: { command: 'if [ "$(cat y)" = 1 ]; then echo d >> dist/a.o; else rm dist/a.o; fi; cp y dist/y' },
+                inputs: { files: ['y'] }, outputs: { files: ['dist/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+      })
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      await writeFile(path.join(app, 'y'), '2')
+      for (let i = 0; i < 2; i++) {
+        expect(statusOf(await run({ cwd: root, tasks: ['extra'], log: silent })).extra).toBe(
+          'success',
+        )
+        expect(tree(app)).toEqual([['dist/y', '2']])
+      }
+    },
+    TIMEOUT,
+  )
 })
 
 // The upstream run alone: its dependant is not in the graph, so nothing

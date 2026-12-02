@@ -1445,7 +1445,10 @@ With the rule off, an edge fixes the order, and the dependant is
 - a run that **removes** a file it found (a bundler deleting the
   upstream's intermediate) saves nothing: an artifact holds what a run
   wrote, never what it took away, and the upstream's restore puts the
-  file back, so the dependant runs again on every warm run. Any
+  file back, so the dependant runs again on every warm run. A file of
+  its own that another of its entries left as it lies (its command
+  cleaning an earlier key's file) is the exception: a hit takes it away
+  too, so that run is saved. Any
   task that removes a committed file under its outputs saves nothing
   the same way (Strict output ownership). Each says so in a `[vx]`
   warning, and `vx why` repeats it;

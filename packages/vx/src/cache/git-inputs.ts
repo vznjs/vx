@@ -3256,11 +3256,27 @@ export async function applyGitEnumeration(
   // first task waited the partition's ~22 ms more. The check only drops
   // OIDs, at once; one that dropped any partitions again.
   const check = checkBlobSizes(enumeration, memo)
-  const { all, trusted } = enumeration
+  const { trusted } = enumeration
+  let { all } = enumeration
+  let untracked = enumeration.untracked ?? []
+  // The listing starts before the run holds its cache folder, so git could
+  // meet `cache.lock` there before the folder's `*` .gitignore: the first
+  // run keyed it and the next one missed.
+  const vxOwn = cache.vxDirs
+    .map((d) => relPosix(workspaceRoot, d))
+    .filter((rel) => rel !== '' && !rel.startsWith('..'))
+  if (vxOwn.length > 0 && untracked.length > 0) {
+    const inVx = (rel: string): boolean => vxOwn.some((d) => rel === d || rel.startsWith(`${d}/`))
+    const dropped = new Set(untracked.filter(inVx))
+    if (dropped.size > 0) {
+      untracked = untracked.filter((rel) => !dropped.has(rel))
+      all = all.filter((rel) => !dropped.has(rel))
+    }
+  }
   cache.setWorktreeDirty(enumeration.dirty)
   cache.setGitVars(enumeration.vars)
   cache.setIgnored(workspaceRoot, enumeration.ignored)
-  cache.setUntracked(workspaceRoot, enumeration.untracked ?? [])
+  cache.setUntracked(workspaceRoot, untracked)
   cache.enumeratedAtMs = enumeration.startedAtMs
   cache.markUndecodable(enumeration.undecodable.map((rel) => path.join(workspaceRoot, rel)))
   // Sort once, then each project's files are a contiguous range found
