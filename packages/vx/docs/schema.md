@@ -1091,7 +1091,7 @@ interface ExecEnv {
   other name, so `my.var` would reach a task on macOS and never on Linux.
 - `inputs.env` takes any name an environment can hold: the key reads it
   from vx's own environment, and `sh` drops one that is no shell name.
-- `inputs.env: ['$NODE_ENV']` is refused: a name is written bare
+- `inputs.env: ['$NODE_ENV']` is refused, as is such a `passThrough` or `secret` name: a name is written bare
   (`NODE_ENV`), never with the shell's `$`.
 - `passThrough: ['VITE_*']` passes every variable whose name matches.
   `*` is the one wildcard and matches letters, digits and `_`.
