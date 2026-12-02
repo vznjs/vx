@@ -105,7 +105,8 @@ nowhere. So `vx run lint test e2e` fails on CI the day `e2e` is renamed.
 
 - `Did you mean <task>?`: a declared task within two edits, in any
   project. For `pkg#task`, a runnable one.
-- A project's name where a task goes (`vx run lib`) names its tasks:
+- A project's name where a task goes (`vx run lib`), in or outside a
+  project, names its tasks:
   `lib is a project: name one of its tasks, as lib#build, lib#test.`
 - When only projects outside the run's selection declare it, the hint
   says so and names `--all` or `--filter`.

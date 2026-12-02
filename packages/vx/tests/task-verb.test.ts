@@ -136,6 +136,32 @@ describe('a task typed as a verb', () => {
     )
   })
 
+  // `vx run app` at the root, a project's name where a task goes, said only
+  // "not inside a project": as if `app` were a task the cwd lacked.
+  it('a project typed as the task outside a project names its tasks', () => {
+    const run = (...args: string[]): [number, string] => {
+      const p = Bun.spawnSync({ cmd: [process.execPath, BIN, 'run', ...args], cwd: root })
+      return [p.exitCode, p.stderr.toString()]
+    }
+    expect(run('app')).toEqual([
+      1,
+      noticed(
+        'vx run: not inside a project: app is a project: name one of its tasks, as app#build, app#dev (see `vx run --help`)\n',
+      ),
+    ])
+    expect(run('build', 'lib')[1]).toBe(
+      noticed(
+        'vx run: not inside a project: lib is a project: name one of its tasks, as lib#build, lib#dev (see `vx run --help`)\n',
+      ),
+    )
+    // A task's name stays the plain line, though a project shares it.
+    expect(run('build')[1]).toBe(
+      noticed(
+        'vx run: not inside a project: run from a project directory, or pass --all or --filter <pattern> (see `vx run --help`)\n',
+      ),
+    )
+  })
+
   // nx-examples names `@nx-example/cart` `cart`, and its users type
   // `nx run cart:build` and `nx build cart`. And a `pkg#task` run loads
   // pkg alone, so a typo'd pkg was measured against nothing: no hint.

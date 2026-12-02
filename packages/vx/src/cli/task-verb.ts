@@ -68,6 +68,36 @@ export async function nxTargetHint(tasks: readonly string[], cwd: string): Promi
 }
 
 /**
+ * `vx run web` outside a project, a project's name where a task goes: the
+ * refusal said only "not inside a project", as if `web` were a task.
+ * Names that project's tasks, or null when no bare name is a project's that
+ * no project declares as a task.
+ */
+export async function projectNameHint(
+  tasks: readonly string[],
+  cwd: string,
+): Promise<string | null> {
+  const bare = tasks.filter((t) => !t.includes('#'))
+  if (bare.length === 0) return null
+  const projects = await workspaceProjects(cwd)
+  if (projects === null) return null
+  const declared = new Set<string>()
+  for (const p of projects.values())
+    for (const [t, task] of Object.entries(p.config.tasks ?? {}))
+      if (!isDefaultBuild(task)) declared.add(t)
+  for (const t of bare) {
+    if (declared.has(t)) continue
+    const named = projectNamed(t, projects)
+    const own = Object.entries(projects.get(named ?? '')?.config.tasks ?? {})
+      .filter(([, task]) => !isDefaultBuild(task))
+      .map(([n]) => `${named}#${n}`)
+    if (own.length > 0)
+      return `${t} is a project: name one of its tasks, as ${own.slice(0, 3).join(', ')}`
+  }
+  return null
+}
+
+/**
  * The task names `vx run <task>` can take in the asked scope (`asked`: the
  * projects `--filter` / `--affected` selected, or `all`), else the cwd
  * project's (`project`), else every project's, sorted; null when no workspace loads.
