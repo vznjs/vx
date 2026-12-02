@@ -969,6 +969,43 @@ describe('an input file added during the run', () => {
     TIMEOUT,
   )
 
+  // A directory that held no listed file is no listing's, and adding a
+  // name there moves only its own ctime: the entry was saved under the key
+  // without the file, and a run after its removal replayed it.
+  it(
+    'in a directory that was empty when the key was taken: the entry is withheld',
+    async () => {
+      await mkdir(path.join(root, 'packages', 'app', 'src', 'empty', 'deeper'), { recursive: true })
+      const app = await addedDuring('src/empty/deeper/new.txt')
+      expect(status.filter((l) => MOVED.test(l))).toEqual([
+        "[vx] app#build: `packages/app/src/empty/deeper/new.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run: if the task checks against it (a test snapshot), commit it; if the task generates it, exclude it from inputs.files ('!src/empty/deeper/new.txt') and declare it in outputs",
+      ])
+      await rm(path.join(app, 'src', 'empty', 'deeper', 'new.txt'))
+      expect(statusOf(await runTask('build'), 'app#build')).toBe('success')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'under a glob whose folder was absent when the key was taken: the entry is withheld',
+    async () => {
+      const app = await addedDuring(
+        'gen/new.txt',
+        ADDS(
+          'mkdir -p dist; cat src/* gen/* > dist/out.txt 2>/dev/null; true',
+          "['src/**', 'gen/**']",
+        ),
+      )
+      expect(status.filter((l) => MOVED.test(l))).toEqual([
+        "[vx] app#build: `packages/app/gen/new.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it appeared during the run: if the task checks against it (a test snapshot), commit it; if the task generates it, exclude it from inputs.files ('!gen/new.txt') and declare it in outputs",
+      ])
+      await rm(path.join(app, 'gen'), { recursive: true })
+      expect(statusOf(await runTask('build'), 'app#build')).toBe('success')
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('hi\n')
+    },
+    TIMEOUT,
+  )
+
   it(
     'a literal input absent when the key was taken: the entry is withheld',
     async () => {
