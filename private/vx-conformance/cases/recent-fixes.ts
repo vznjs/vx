@@ -817,4 +817,48 @@ export default [
       },
     ],
   }),
+  defineCase({
+    id: 'inputs/link-to-dependency-outputs-replays',
+    category: 'inputs',
+    kind: 'efficiency',
+    title: 'A link inside the inputs to what a dependency writes replays once that output is back',
+    why: '`src/www` is a committed link to `../gen`, which `gen` writes and `build` depends on. Switching the seed to a new value and back must replay both tasks: the second time, every input is one the tool has seen. A tool that keys the files behind the link as they stood before `gen` ran keys each build on the last run’s output, so it never saves or never hits, and builds again.',
+    from: ['linked-inputs'],
+    workspace: {
+      projects: {
+        a: {
+          tasks: {
+            gen: {
+              command: 'mkdir -p gen && cat seed.txt > gen/g.txt',
+              inputs: ['seed.txt'],
+              outputs: ['gen/**'],
+            },
+            build: {
+              command: 'mkdir -p dist && cat src/www/g.txt > dist/out.txt',
+              dependsOn: ['gen'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'seed.txt': '1\n', 'src/a.txt': 'a\n', '.gitignore': 'gen\ndist\n' },
+        },
+      },
+    },
+    steps: [
+      { link: { 'packages/a/src/www': '../gen' } },
+      { commit: 'link' },
+      { run: 'build', expect: { exit: 0, files: { 'packages/a/dist/out.txt': '1\n' } } },
+      { write: { 'packages/a/seed.txt': '2\n' } },
+      { run: 'build', expect: { exit: 0, files: { 'packages/a/dist/out.txt': '2\n' } } },
+      { write: { 'packages/a/seed.txt': '1\n' } },
+      {
+        run: 'build',
+        expect: {
+          exit: 0,
+          notRan: ['a#gen', 'a#build'],
+          files: { 'packages/a/dist/out.txt': '1\n' },
+        },
+      },
+    ],
+  }),
 ]
