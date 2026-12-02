@@ -53,6 +53,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'brace-outputs',
     'cache',
     'cache-declaration-warnings',
+    'cache-dir-in-inputs',
     'cache-dir-in-outputs',
     'cache-hygiene',
     'clean-readonly-dir',

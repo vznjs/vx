@@ -474,6 +474,10 @@ export async function holdCacheDir(
         if (mkdirSync(dir, { recursive: true }) === undefined) {
           refuseManifestDir(dir, workspaceRoot)
           refuseForeignCacheDir(dir, workspaceRoot)
+        } else {
+          // Before `cache.lock`: under a task's inputs, the first run's key
+          // read the lock as an untracked file and the next run missed.
+          writeIgnore(...ignoreFileFor(dir))
         }
       }
       if (seen === undefined) {
