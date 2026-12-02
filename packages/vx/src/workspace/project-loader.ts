@@ -17,6 +17,7 @@ import {
   CONFIG_EXIT,
   evalBudgetMs,
   evalDeadline,
+  evalStarted,
   evaluateConfigFresh,
   modulesChangedBy,
   thrownValueMessage,
@@ -226,6 +227,7 @@ async function loadDefaultExport(
   let compiled: { default?: unknown } | null | undefined
   let loaded: Set<string> | undefined
   const unguard = guardExit()
+  const unwatch = evalStarted(kind, configPath)
   try {
     // A bundle that throws is evaluated from source below, so the error
     // the user sees is the source's.
@@ -262,6 +264,7 @@ async function loadDefaultExport(
     const failure = loadFailure(err, configPath, kind)
     throw literal ? literalPathFailure(failure, configPath) : failure
   } finally {
+    unwatch()
     unguard()
     if (source !== null) releaseSource(hash, plain, configPath)
   }

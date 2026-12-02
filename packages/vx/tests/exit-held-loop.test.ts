@@ -98,6 +98,26 @@ it(
 )
 
 it(
+  'a config spinning in a loop is named at the notice mark and stops vx lock at the budget',
+  async () => {
+    // A loop never yields, so the timers above never fired: vx lock sat at
+    // full CPU, silent, until killed.
+    const r = await lock('while (true) {}\nexport default {}\n', {
+      VX_CONFIG_WORKER_TIMEOUT: '1500ms',
+      VX_TEST_CONFIG_EVAL_NOTICE: '300ms',
+    })
+    expect({ code: r.code, out: r.out, err: r.err }).toEqual({
+      code: 143,
+      out: '',
+      err:
+        `! vx  Project config ${r.file} still evaluating after 300 ms without yielding; vx gives up at 1.5 s (VX_CONFIG_WORKER_TIMEOUT)\n` +
+        `✗ vx lock  lock not written\n\n  Project config ${r.file} did not finish evaluating within 1500ms\n  It never yielded, as a loop that never ends does: end the loop, or raise VX_CONFIG_WORKER_TIMEOUT\n`,
+    })
+  },
+  HANG_MS + 5_000,
+)
+
+it(
   'a default export that never settles fails at the budget, in a project or the workspace config',
   async () => {
     // The deadline covered only the import: the awaited default hung

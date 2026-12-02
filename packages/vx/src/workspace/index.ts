@@ -47,6 +47,7 @@ export {
   dependenciesLockWrite,
   type DependenciesLock,
 } from './dependencies-lock.js'
+export { watchEvaluations, type EvalWatch } from './config-eval.js'
 export {
   loadProjectConfig,
   loadProjectConfigs,
