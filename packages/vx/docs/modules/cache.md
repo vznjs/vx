@@ -1455,6 +1455,18 @@ export async function cleanOutputs(args: {
   kept?: string[] // filled with the committed files it found and left (absolute)
 }): Promise<string[]>
 
+// Set as a run builds its graph: every task of a project with its
+// outputs.files, and the lock's overlap test. An output a link in its
+// project puts inside another task's outputs is refused by name, whether
+// or not that task is in the run.
+export function setLinkedOutputClash(
+  workspaceRoot: string,
+  outputs: {
+    tasks: (projectDir: string) => readonly { id: string; files: readonly string[] }[]
+    overlap: (a: string, b: string) => boolean
+  },
+): void
+
 // The same pair for `outputs.workspaceFiles`, anchored at the root with
 // no project-dir exclusion; the clean returns the root-relative paths
 // it removed, for `GitFilesCache.markWorkspaceOutputsChanged`.

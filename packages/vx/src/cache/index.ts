@@ -79,6 +79,7 @@ export {
   stopRuntimeProbes,
   answerRuntime,
   type OutputStamp,
+  setLinkedOutputClash,
 } from './inputs.js'
 export {
   GitFilesCache,

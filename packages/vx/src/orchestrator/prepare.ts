@@ -41,6 +41,7 @@ import {
   lazyGitEnumeration,
   DEFAULT_STORE,
   setLinkBounds,
+  setLinkedOutputClash,
 } from '../cache/index.js'
 import { clockDir, measureFsClockLag } from '../memo/index.js'
 import {
@@ -65,6 +66,7 @@ import {
   isDefaultBuild,
   isGroupTask,
   markOutsideAdditions,
+  outputsOverlap,
   refuseFiltersThroughGroups,
   type TaskNode,
   undeclaredDepsError,
@@ -322,6 +324,19 @@ export async function prepareRunLocked(
       if (deps === undefined)
         folds.set(id, (deps = foldedDeps(node, (d) => nodeOf(d)!).map((c) => c.node.id)))
       return { projectDir: node.projectDir, config: node.config, deps, order: node.deps }
+    })
+    setLinkedOutputClash(workspaceRoot, {
+      tasks: (projectDir) => {
+        for (const p of load.projects.values()) {
+          if (p.dir !== projectDir) continue
+          return Object.entries(p.config.tasks ?? {}).map(([t, c]) => ({
+            id: `${p.name}#${t}`,
+            files: c.outputs?.files ?? [],
+          }))
+        }
+        return []
+      },
+      overlap: outputsOverlap,
     })
     const git = await enumerateGit(options, ws, store, asked, graph, hashCache, countDependents)
     const keyOnly = await applyKeyStages(

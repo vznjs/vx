@@ -1938,6 +1938,9 @@ each path.
   target is cleaned, saved and restored.
 - An output folder link that resolves outside the project refuses the
   task, naming the link.
+- `www -> dist`, with `www/b` one task's output and `dist` another's,
+  refuses the task when it cleans, saves or restores, naming both: each
+  clean of `dist` would delete `www/b`, even in a run without that task.
 
 **The clean.**
 
