@@ -127,7 +127,7 @@ export function addHints(
     if (hidden.length > 0)
       violations.push(hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args)))
     const git = signs.gitNoRepo
-      ? hiddenGitHint(args.cwd, grantedRead, baselines.denyRead, args.reportWithin)
+      ? hiddenGitHint(args.cwd, grantedRead, baselines.denyRead, args.reportWithin, keyOf(args))
       : undefined
     if (git !== undefined && !hidden.some((p) => atOrUnder(p, git.dir))) violations.push(git.hint)
     if (process.platform === 'linux') {
@@ -455,6 +455,7 @@ function hiddenGitHint(
   granted: readonly string[],
   walled: readonly string[],
   within: string,
+  key: KeyScope | undefined,
 ): { dir: string; hint: SandboxViolation } | undefined {
   let dir = toRealPath(cwd)
   let st = lstatOrAbsent(path.join(dir, '.git'))
@@ -483,7 +484,7 @@ function hiddenGitHint(
       timestamp: new Date(),
       hint: true,
       line: grantable
-        ? `${said} Grant it: \`allow: { read: [${jsString(path.relative(toRealPath(within), data))}] }\`.`
+        ? `${said} Grant it: \`allow: { read: [${jsString(path.relative(toRealPath(within), data))}] }\`${key === undefined ? '' : GIT_KEY}.`
         : `${said} Its data lies outside the workspace, walled on purpose, so vx suggests no grant.`,
     },
   }
@@ -817,6 +818,9 @@ function keyEntryHint(
   const own = atOrUnder(p, project) && !key.nested.some((d) => atOrUnder(p, toRealPath(d)))
   const [field, base] = own ? ['files', project] : ['workspaceFiles', root]
   const rel = relPosix(base, p)
+  if (rel.split('/').includes('.git')) {
+    return GIT_KEY
+  }
   const dir = statOrAbsent(p)?.isDirectory() === true
   const glob = rel === '' ? '**' : dir ? `${taskGlobOf(rel)}/**` : taskGlobOf(rel)
   const entries = [jsString(glob)]
@@ -836,6 +840,13 @@ function keyEntryHint(
   }
   return `, and, if the output depends on it, key it: \`inputs: { ${field}: [${entries.join(', ')}]${through} }\``
 }
+
+/**
+ * A cached task's key entry for what it reads under .git: `vx lock` refuses
+ * a glob there (git never lists it), so a command's answer keys it.
+ */
+const GIT_KEY =
+  ", and, if the output depends on it, key what it reads there: `inputs: { runtime: ['git rev-parse HEAD'] }`"
 
 const WALK_SKIPPED = new Set(['node_modules', '.git', '.vx', '.yarn'])
 

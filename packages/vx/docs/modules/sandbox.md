@@ -1226,7 +1226,10 @@ hint naming the nearest `.git` above its cwd and its grant
 `'../../.git/modules/packages/sub'`), or, when that `.git` lies outside the workspace or is
 a worktree's file pointing outside (granted or not: its data stays
 walled), saying it is walled on purpose (`hiddenGitHint`; `sandbox-git-discovery.unsafe.test.ts`,
-`sandbox-outside-git.unsafe.test.ts`).
+`sandbox-outside-git.unsafe.test.ts`). A cached task is also told to key
+what it reads there by `inputs: { runtime: ['git rev-parse HEAD'] }`,
+here and in the hidden-reads hint: `vx lock` refuses a glob under `.git`,
+which git never lists (`sandbox-hidden-reads.unsafe.test.ts`).
 
 ### A write grant that mounts nothing
 
