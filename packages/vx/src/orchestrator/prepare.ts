@@ -13,6 +13,7 @@ import {
   owedIfStranded,
   relPosix,
   restorableOutput,
+  rootedGlob,
   type SecretBroker,
   thrownMessage,
   UserError,
@@ -325,6 +326,13 @@ export async function prepareRunLocked(
         folds.set(id, (deps = foldedDeps(node, (d) => nodeOf(d)!).map((c) => c.node.id)))
       return { projectDir: node.projectDir, config: node.config, deps, order: node.deps }
     })
+    // A root link may land a workspaceFiles output in a project this run left
+    // unloaded: only a run that writes there loads them all.
+    const everyLoaded =
+      asked.partialLoad &&
+      [...nodes.values()].some((n) => (n.config.outputs?.workspaceFiles?.length ?? 0) > 0)
+        ? (await load.everyProject()).projects
+        : load.projects
     setLinkedOutputClash(workspaceRoot, {
       tasks: (projectDir) => {
         for (const p of load.projects.values()) {
@@ -336,6 +344,17 @@ export async function prepareRunLocked(
         }
         return []
       },
+      everyTask: () =>
+        [...everyLoaded.values()].flatMap((p) => {
+          const rel = relPosix(workspaceRoot, p.dir)
+          return Object.entries(p.config.tasks ?? {}).map(([t, c]) => ({
+            id: `${p.name}#${t}`,
+            files: [
+              ...(c.outputs?.files ?? []).map((g) => rootedGlob(rel, g)),
+              ...(c.outputs?.workspaceFiles ?? []),
+            ],
+          }))
+        }),
       overlap: outputsOverlap,
     })
     const git = await enumerateGit(options, ws, store, asked, graph, hashCache, countDependents)

@@ -1463,6 +1463,8 @@ export function setLinkedOutputClash(
   workspaceRoot: string,
   outputs: {
     tasks: (projectDir: string) => readonly { id: string; files: readonly string[] }[]
+    // every task's outputs rooted at the workspace, for an outputs.workspaceFiles head link
+    everyTask: () => readonly { id: string; files: readonly string[] }[]
     overlap: (a: string, b: string) => boolean
   },
 ): void
