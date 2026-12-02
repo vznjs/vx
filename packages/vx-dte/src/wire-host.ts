@@ -58,10 +58,16 @@ self.onmessage = async (e: MessageEvent<Record<string, unknown>>) => {
       me = p
       p.resumed((peer) => post({ type: 'resumed', ...(peer === undefined ? {} : { peer }) }))
       reply({ id: p.id, heartbeatMs: p.heartbeatMs })
+      let ticks = shared[0]!
+      let tickedAt = performance.now()
       const watch = setInterval(
         () => {
           shared[1] = p.online ? 1 : 0
-          const held = Date.now() - shared[0]!
+          if (shared[0] !== ticks) {
+            ticks = shared[0]!
+            tickedAt = performance.now()
+          }
+          const held = performance.now() - tickedAt
           if (held < HELD_BEATS * p.heartbeatMs) return
           clearInterval(watch)
           post({
