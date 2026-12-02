@@ -561,6 +561,7 @@ const keyNotDerived = (r: {
 
 /** Why a row holds no key (`hash = ''`), from what the row says: one cause, not a list to guess from. */
 function noKeyCause(
+  db: Database,
   runId: string,
   taskId: string,
   r: {
@@ -573,15 +574,30 @@ function noKeyCause(
     notReady: string | null
   },
 ): string {
+  if (r.status === 'skipped' && r.blockedBy !== null) {
+    // A blocker that is itself a skip is a platform skip (as `vx last` names it).
+    const [project, task] = splitTaskId(r.blockedBy)
+    const blocker = (
+      db
+        .query('SELECT status FROM runs WHERE run_id = ? AND project = ? AND task = ?')
+        .get(runId, project, task) as { status: string } | undefined
+    )?.status
+    // One sentence a status: the docs' tables quote each (site-samples test).
+    if (blocker === 'skipped')
+      return `this task was skipped: ${r.blockedBy} needs another platform, so it recorded no cache key`
+    if (blocker === 'failed')
+      return `this task never ran: ${r.blockedBy} failed, so it recorded no cache key`
+    if (blocker === 'aborted')
+      return `this task never ran: ${r.blockedBy} was aborted, so it recorded no cache key`
+    return `this task never ran: ${r.blockedBy} did not pass, so it recorded no cache key`
+  }
   // A skip with no blocker exits 0 for another platform, 1 for --fail-fast.
   if (r.status === 'skipped')
-    return r.blockedBy !== null
-      ? `this task never ran: ${r.blockedBy} did not pass, so it recorded no cache key`
-      : r.exitCode === 0
-        ? 'this task was skipped: it needs another platform, so it recorded no cache key'
-        : r.exitCode === 1
-          ? 'this task never ran: --fail-fast stopped the run before it started, so it recorded no cache key'
-          : 'this task was skipped, so it recorded no cache key'
+    return r.exitCode === 0
+      ? 'this task was skipped: it needs another platform, so it recorded no cache key'
+      : r.exitCode === 1
+        ? 'this task never ran: --fail-fast stopped the run before it started, so it recorded no cache key'
+        : 'this task was skipped, so it recorded no cache key'
   if (keyNotDerived(r))
     return `this task's cache key could not be derived, so its command never ran (\`vx last ${runId} --log ${taskId}\` says why)`
   if (r.status === 'failed' && r.cacheHit === null)
@@ -676,7 +692,7 @@ export function whyDidThisRerun(db: Database, runId: string, taskId: string): Wh
       : null,
     hashChanged: prev && !noKey ? prev.hash !== this_.hash : null,
     note: noKey
-      ? `${noKeyCause(runId, taskId, this_)} — nothing to compare`
+      ? `${noKeyCause(db, runId, taskId, this_)} — nothing to compare`
       : this_.cached === 0
         ? // Not a cache decision at all: the task runs every time by design,
           // and its key is derived only so dependents can fold it. A keyless one's is new each run,
@@ -836,7 +852,7 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
       previousRunId: null,
       entries: [],
       unchangedCount: 0,
-      note: `${noKeyCause(runId, taskId, this_)} — nothing to diff`,
+      note: `${noKeyCause(db, runId, taskId, this_)} — nothing to diff`,
     }
   }
 

@@ -105,7 +105,7 @@ it('vx last and vx why name a key not derived, and keep the line vx said', async
   const json = JSON.parse((await vx('why', 'app#build', '--format', 'json')).out)
   expect(json.why.thisRun.cacheHit).toBeNull()
   expect((await vx('why', 'app#test')).out).toContain(
-    '  verdict   this task never ran: app#build did not pass, so it recorded no cache key — nothing to compare\n',
+    '  verdict   this task never ran: app#build failed, so it recorded no cache key — nothing to compare\n',
   )
 }, 60_000)
 
