@@ -108,6 +108,9 @@ export {
   setWorkspaceTimers,
   limitSetting,
   setWorkspaceLimits,
+  watchEvaluations,
+  evalWatcher,
+  type EvalWatch,
 } from './settle.js'
 export { diskBytes, formatBytes, parseDuration, parseSize, treeBytes } from './size.js'
 export {
