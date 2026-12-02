@@ -38,7 +38,8 @@ the `history` module's (history.md), and the tables `index-db`'s
   an `inputs.files` link into another project keys nothing behind it when
   a task its key folds there (`dependsOn` as `inputs.tasks` selects) declares the target in its
   `inputs.files` or `outputs` (a file a glob matches, a directory a
-  `dir/**` or `dir/**/*` holds whole, as `**` and `**/*` do), and is refused (`VX_E_NESTED_INPUT`) when not, by
+  `dir/**` or `dir/**/*` holds whole, as `**` and `**/*` do, with no `!` entry whose prefix and
+  depth may reach under it), and is refused (`VX_E_NESTED_INPUT`) when not, by
   what `setLinkBounds` names. Any task of the project was enough: a link
   to files only an undeclared one read replayed a stale hit.
 - `checkpointer.ts` — `WalCheckpointer`: once a run's first save commits

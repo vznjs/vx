@@ -647,6 +647,68 @@ describe('a link into another project keys as the link', () => {
       TIMEOUT,
     )
 
+  // A take-back with no fixed prefix in the linked directory
+  // (`!**/*.png`) was not seen: the directory counted as declared whole, an
+  // edit to a png behind the link moved neither key, and b replayed its old
+  // output.
+  for (const negated of [`'!**/*.png'`, `'!{assets,src}/*.png'`, `'!*/*.png'`])
+    it(
+      `is refused when a reached task takes part of it back (${negated})`,
+      async () => {
+        await assets(`'assets/**', ${negated}`)
+        const err = await all().then(
+          () => undefined,
+          (e: unknown) => e as Error & { code?: string },
+        )
+        const said_ = `${err?.message ?? ''}${said.join('')}`
+        expect(said_).toContain(
+          'b#build reads packages/b/src/assets in inputs.files, a link into the project a',
+        )
+        expect(said_).toContain(
+          `a#typecheck declares it in its inputs.files but takes back "!${negated.slice(2, -1)}", which may reach under it.`,
+        )
+      },
+      TIMEOUT,
+    )
+
+  // A link to the project itself: every take-back is under it.
+  it(
+    'is refused for a link to the whole project when a reached task takes any of it back',
+    async () => {
+      await addProject(root, 'a', {
+        config: `export default { tasks: { typecheck: { exec: { command: 'true' }, inputs: { files: ['**', '!notes/**'] }, outputs: { files: [] }, cache: true } } }`,
+        files: { 'notes/n.txt': 'N1\n' },
+      })
+      const b = await addProject(root, 'b', {
+        config: `export default { tasks: { build: { dependsOn: ['a#typecheck'], exec: { command: 'cat src/a/notes/n.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+      })
+      await mkdir(path.join(b, 'src'))
+      await symlink('../../a', path.join(b, 'src', 'a'))
+      commit('fixture')
+      const err = await all().then(
+        () => undefined,
+        (e: unknown) => e as Error & { code?: string },
+      )
+      expect(`${err?.message ?? ''}${said.join('')}`).toContain(
+        'a#typecheck declares it in its inputs.files but takes back "!notes/**"',
+      )
+    },
+    TIMEOUT,
+  )
+
+  // A take-back that reaches nothing under the directory leaves it declared.
+  it(
+    'takes the directory as declared when a take-back reaches only beside it',
+    async () => {
+      const b = await assets(`'**', '!*.md', '!src/**'`)
+      expect((await all())['b#build'], said.join('')).toBe('success')
+      await writeFile(path.join(root, 'packages', 'a', 'assets', 'logo.svg'), 'L2\n')
+      expect((await all())['b#build'], said.join('')).toBe('success')
+      expect(await readFile(path.join(b, 'out.txt'), 'utf8')).toBe('L2\n')
+    },
+    TIMEOUT,
+  )
+
   async function siblings(): Promise<string> {
     await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist/\n')
     await addProject(root, 'a', {

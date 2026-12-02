@@ -1483,6 +1483,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - A leading `**`, a sibling folder and a `!` entry over a nested project are fine.
 - `src/a -> ../../a/dist`, an input link into another project, is refused when a run finds it, unless a task its key folds there (`dependsOn`, as `inputs.tasks` selects) declares the target.
 - That task declares it in `inputs.files` or `outputs` (`dist/**`). Then the link keys its target string alone.
+- A linked folder counts as declared only whole: a `!` entry there that may take back a file under it (`!**/*.test.ts`) leaves it refused.
 
 </div>
 </details>
