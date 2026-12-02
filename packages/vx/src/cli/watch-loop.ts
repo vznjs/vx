@@ -32,11 +32,18 @@ import {
   makeWatchIgnore,
   shapesWatchedSet,
 } from './watch-filter.js'
-import { CLOSED, ownOutputFile, realDir, type WatchHandle, WatcherPool } from './watch-fs.js'
+import { CLOSED, realDir, type WatchHandle, WatcherPool } from './watch-fs.js'
 import { ChangeJudge } from './watch-judge.js'
 import type { KeptResults } from './watch-kept.js'
 import { type WatchCycle, watchCycle } from './watch-cycle.js'
-import { limitSetting, maskedLine, printable, restartTimings, untimed } from '../util/index.js'
+import {
+  limitSetting,
+  maskedLine,
+  ownOutputFile,
+  printable,
+  restartTimings,
+  untimed,
+} from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { sayNotice } from '../ui/index.js'
 import { isCacheHit, type TaskNode } from '../graph/index.js'

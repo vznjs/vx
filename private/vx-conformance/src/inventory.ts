@@ -1307,6 +1307,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'run-outcome-retry-timeout-properties',
     'run-output-coalesce',
     'run-output-paths',
+    'run-own-output-input',
     'run-record-completeness',
     'run-records',
     'run-refusal-stderr',

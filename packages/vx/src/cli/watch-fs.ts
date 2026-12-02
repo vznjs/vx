@@ -33,34 +33,6 @@ export const WATCH_PROBE = '.vx-watch-probe'
 /** How long a watcher gets to report its own probe before the loop goes on without proof. */
 export const WATCH_PROBE_TIMEOUT_MS = 2_000
 
-/**
- * Whether `abs` is the file this process's stdout or stderr writes to
- * (`vx watch build > build.log`). Inside a watched project, each cycle's
- * own output was an edit, and one save ran cycles of hits forever. Read
- * once, by device and inode: a path is not knowable from the fd on macOS.
- * Nothing to match on a terminal or a pipe, the usual case.
- */
-export function ownOutputFile(): (abs: string) => boolean {
-  const own: string[] = []
-  for (const fd of [1, 2]) {
-    try {
-      const st = fs.fstatSync(fd)
-      if (st.isFile()) own.push(`${st.dev}:${st.ino}`)
-    } catch {
-      // Closed: nothing written there.
-    }
-  }
-  if (own.length === 0) return () => false
-  return (abs) => {
-    try {
-      const st = fs.lstatSync(abs)
-      return st.isFile() && own.includes(`${st.dev}:${st.ino}`)
-    } catch {
-      return false
-    }
-  }
-}
-
 /** Anything the loop needs to shut down at exit. */
 export interface WatchHandle {
   close(): void
