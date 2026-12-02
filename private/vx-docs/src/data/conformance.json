@@ -1216,9 +1216,9 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1957,
-        "can": 1957,
-        "of": 2026
+        "pass": 1958,
+        "can": 1958,
+        "of": 2027
       },
       "correctness": {
         "pass": 1627,
@@ -1226,9 +1226,9 @@
         "of": 1688
       },
       "efficiency": {
-        "pass": 330,
-        "can": 330,
-        "of": 338
+        "pass": 331,
+        "can": 331,
+        "of": 339
       },
       "graph": {
         "pass": 287,
@@ -1251,9 +1251,9 @@
         "of": 129
       },
       "inputs": {
-        "pass": 483,
-        "can": 483,
-        "of": 496
+        "pass": 484,
+        "can": 484,
+        "of": 497
       },
       "outputs": {
         "pass": 314,
@@ -1284,8 +1284,8 @@
     "turbo": {
       "all": {
         "pass": 1322,
-        "can": 1724,
-        "of": 2026
+        "can": 1725,
+        "of": 2027
       },
       "correctness": {
         "pass": 1076,
@@ -1294,8 +1294,8 @@
       },
       "efficiency": {
         "pass": 246,
-        "can": 322,
-        "of": 338
+        "can": 323,
+        "of": 339
       },
       "graph": {
         "pass": 185,
@@ -1319,8 +1319,8 @@
       },
       "inputs": {
         "pass": 342,
-        "can": 479,
-        "of": 496
+        "can": 480,
+        "of": 497
       },
       "outputs": {
         "pass": 239,
@@ -1351,8 +1351,8 @@
     "nx": {
       "all": {
         "pass": 1345,
-        "can": 1762,
-        "of": 2026
+        "can": 1763,
+        "of": 2027
       },
       "correctness": {
         "pass": 1057,
@@ -1361,8 +1361,8 @@
       },
       "efficiency": {
         "pass": 288,
-        "can": 332,
-        "of": 338
+        "can": 333,
+        "of": 339
       },
       "graph": {
         "pass": 227,
@@ -1386,8 +1386,8 @@
       },
       "inputs": {
         "pass": 347,
-        "can": 496,
-        "of": 496
+        "can": 497,
+        "of": 497
       },
       "outputs": {
         "pass": 227,
@@ -1418,8 +1418,8 @@
     "vite-task": {
       "all": {
         "pass": 976,
-        "can": 1327,
-        "of": 2026
+        "can": 1328,
+        "of": 2027
       },
       "correctness": {
         "pass": 819,
@@ -1428,8 +1428,8 @@
       },
       "efficiency": {
         "pass": 157,
-        "can": 213,
-        "of": 338
+        "can": 214,
+        "of": 339
       },
       "graph": {
         "pass": 171,
@@ -1453,8 +1453,8 @@
       },
       "inputs": {
         "pass": 315,
-        "can": 480,
-        "of": 496
+        "can": 481,
+        "of": 497
       },
       "outputs": {
         "pass": 212,
@@ -1484,9 +1484,9 @@
     },
     "nix": {
       "all": {
-        "pass": 1054,
-        "can": 1331,
-        "of": 2026
+        "pass": 1055,
+        "can": 1332,
+        "of": 2027
       },
       "correctness": {
         "pass": 906,
@@ -1494,9 +1494,9 @@
         "of": 1688
       },
       "efficiency": {
-        "pass": 148,
-        "can": 187,
-        "of": 338
+        "pass": 149,
+        "can": 188,
+        "of": 339
       },
       "graph": {
         "pass": 100,
@@ -1519,9 +1519,9 @@
         "of": 129
       },
       "inputs": {
-        "pass": 347,
-        "can": 436,
-        "of": 496
+        "pass": 348,
+        "can": 437,
+        "of": 497
       },
       "outputs": {
         "pass": 236,
@@ -1551,9 +1551,9 @@
     },
     "moon": {
       "all": {
-        "pass": 1206,
-        "can": 1638,
-        "of": 2026
+        "pass": 1207,
+        "can": 1639,
+        "of": 2027
       },
       "correctness": {
         "pass": 964,
@@ -1561,9 +1561,9 @@
         "of": 1688
       },
       "efficiency": {
-        "pass": 242,
-        "can": 289,
-        "of": 338
+        "pass": 243,
+        "can": 290,
+        "of": 339
       },
       "graph": {
         "pass": 178,
@@ -1586,9 +1586,9 @@
         "of": 129
       },
       "inputs": {
-        "pass": 351,
-        "can": 496,
-        "of": 496
+        "pass": 352,
+        "can": 497,
+        "of": 497
       },
       "outputs": {
         "pass": 195,
@@ -36938,6 +36938,43 @@
         },
         "vite-task": {
           "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "inputs/link-to-dependency-outputs-replays",
+      "ref": "wdtx1f",
+      "category": "inputs",
+      "kind": "efficiency",
+      "title": "A link inside the inputs to what a dependency writes replays once that output is back",
+      "why": "`src/www` is a committed link to `../gen`, which `gen` writes and `build` depends on. Switching the seed to a new value and back must replay both tasks: the second time, every input is one the tool has seen. A tool that keys the files behind the link as they stood before `gen` ran keys each build on the last run’s output, so it never saves or never hits, and builds again.",
+      "from": [
+        "linked-inputs"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 7,
+          "detail": "ran a#build, expected it replayed or left out"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 5,
+          "detail": "packages/a/dist/out.txt is \"1\\n\", expected \"2\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 5,
+          "detail": "packages/a/dist/out.txt is \"1\\n\", expected \"2\\n\""
         },
         "nix": {
           "status": "pass"
