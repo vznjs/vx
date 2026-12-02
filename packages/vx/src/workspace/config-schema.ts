@@ -1087,6 +1087,16 @@ function validateLongRunning(exec: object, where: string, cache: unknown, retrie
         `${where}.exec.persistent.readyWhen is blank, which matches any line: omit it to be ready on spawn`,
       )
     }
+    // `'/Local/i'` is a JS literal written as a string: as a pattern it
+    // wants the slashes and the flag in the line, so the server never read
+    // ready and the run waited on it, saying nothing.
+    const literal = typeof readyWhen === 'string' ? /^\/(.+)\/([dgimsuvy]+)$/.exec(readyWhen) : null
+    if (literal !== null) {
+      throw new UserError(
+        `${where}.exec.persistent.readyWhen ${JSON.stringify(readyWhen)} is a regex literal written as a string, ` +
+          `so it waits for the slashes and flags in the line — write the pattern alone: ${JSON.stringify(literal[1])}`,
+      )
+    }
     // Compiled here as the runner compiles it: an unbalanced `(` loaded
     // and then failed the task as "internal error".
     if (readyWhen !== undefined) {
