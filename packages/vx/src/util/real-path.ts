@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync, realpathSync, statSync, type Stats } from 'node:fs'
+import { fstatSync, lstatSync, readlinkSync, realpathSync, statSync, type Stats } from 'node:fs'
 import path from 'node:path'
 
 /**
@@ -90,4 +90,33 @@ function resolveLinks(p: string): string {
     pending.push(...link.split('/').filter(Boolean).reverse())
   }
   return at
+}
+
+/**
+ * Whether `abs` is the file this process's stdout or stderr writes to
+ * (`vx watch build > build.log`). Inside a watched project, each cycle's
+ * own output was an edit, and one save ran cycles of hits forever; inside a
+ * task's inputs, `vx run` withheld the save and told the task to declare
+ * it. Read once, by device and inode: a path is not knowable from the fd
+ * on macOS. Nothing to match on a terminal or a pipe, the usual case.
+ */
+export function ownOutputFile(): (abs: string) => boolean {
+  const own: string[] = []
+  for (const fd of [1, 2]) {
+    try {
+      const st = fstatSync(fd)
+      if (st.isFile()) own.push(`${st.dev}:${st.ino}`)
+    } catch {
+      // Closed: nothing written there.
+    }
+  }
+  if (own.length === 0) return () => false
+  return (abs) => {
+    try {
+      const st = lstatSync(abs)
+      return st.isFile() && own.includes(`${st.dev}:${st.ino}`)
+    } catch {
+      return false
+    }
+  }
 }

@@ -1038,7 +1038,10 @@ one status line names the file (``[vx] app#format: `packages/app/a.ts`
 changed after its key was taken — …``), and the run forgets what it
 knew about the project, as after an uncached task (§ Cache key
 derivation, step 11). This covers a formatter rewriting its own input
-(turborepo#10111) and a user's edit mid-run (turborepo#1146). The
+(turborepo#10111) and a user's edit mid-run (turborepo#1146). A file
+vx's own output goes to (`vx run build > build.log` with the log inside
+the task's inputs) moves every run: the line says so, and the way out is
+to git-ignore the log or write it outside the task's inputs. The
 empty file vx makes for a sibling task's sandbox write grant, and
 removes when that task never wrote it, is vx's own: it moves nothing. A
 dependency's outputs are held the same way. The key folds a dependency's

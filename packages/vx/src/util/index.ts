@@ -168,7 +168,14 @@ export {
   awaitedStageHooks,
 } from './before-exit.js'
 export { OWN_DIR_HINT, refuseForeignCacheDir } from './foreign-cache-dir.js'
-export { lstatOrAbsent, realPath, realpathOf, sameDir, statOrAbsent } from './real-path.js'
+export {
+  lstatOrAbsent,
+  ownOutputFile,
+  realPath,
+  realpathOf,
+  sameDir,
+  statOrAbsent,
+} from './real-path.js'
 export {
   exitOnStop,
   IGNORE_ALL,

@@ -18,6 +18,7 @@ import { atOrUnder, wildcardAt, toRealPath } from '../sandbox/index.js'
 import {
   lstatOrAbsent,
   outputMatcher,
+  ownOutputFile,
   printable,
   relPosix,
   span,
@@ -118,6 +119,10 @@ export async function movedSinceKey(
   )
 }
 
+/** The file this process's stdout or stderr writes to, asked once. */
+let ownOutput: ((abs: string) => boolean) | undefined
+const isOwnOutput = (): ((abs: string) => boolean) => (ownOutput ??= ownOutputFile())
+
 /**
  * Does the key still describe the inputs the command ran over? It was taken
  * before the command, up front or before `describeTaskInputs`, and a save
@@ -217,23 +222,26 @@ export async function keyStillTrue(
       ? "; if the task hard-links it, copy it instead, or set inputs.stability: { strategy: 'mutable' }"
       : moved === null || rewroteBy !== undefined || !existsSync(moved)
         ? ''
-        : notTheTask
-          ? '; the sandbox let the task write none of it, so another process changed it during the run (an editor, a checkout)' +
-            (args.run.watch === true ? '' : '; the next run runs on it')
-          : !read
-            ? appeared(moved)
-            : isLink(moved)
-              ? // What a link reaches moved, not the link: "declare it in
-                // outputs" named the link, which the task never wrote.
-                '; it is a link, and what lies behind it changed: declare that in the outputs of the task that writes there, and depend on that task'
-              : // `jest -u`: a snapshot the task checks against is committed, as
-                // a new one is, never an output or a mutable input.
-                SNAPSHOT.test(moved)
-                ? '; it is a test snapshot the task updated: commit it'
-                : '; if the task generates it, declare it in outputs' +
-                  (stability.strategy !== 'mutable'
-                    ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
-                    : ''))
+        : isOwnOutput()(moved)
+          ? // `vx run build > build.log`: vx wrote it, not the task.
+            "; it is where vx's own output goes: git-ignore it, or write the log outside the task's inputs"
+          : notTheTask
+            ? '; the sandbox let the task write none of it, so another process changed it during the run (an editor, a checkout)' +
+              (args.run.watch === true ? '' : '; the next run runs on it')
+            : !read
+              ? appeared(moved)
+              : isLink(moved)
+                ? // What a link reaches moved, not the link: "declare it in
+                  // outputs" named the link, which the task never wrote.
+                  '; it is a link, and what lies behind it changed: declare that in the outputs of the task that writes there, and depend on that task'
+                : // `jest -u`: a snapshot the task checks against is committed, as
+                  // a new one is, never an output or a mutable input.
+                  SNAPSHOT.test(moved)
+                  ? '; it is a test snapshot the task updated: commit it'
+                  : '; if the task generates it, declare it in outputs' +
+                    (stability.strategy !== 'mutable'
+                      ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
+                      : ''))
   if (stability.severity === 'error') {
     warnOf(log)(
       `[vx] ${node.id}: ${what} — the result is not saved, ` +

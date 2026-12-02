@@ -2300,6 +2300,7 @@ export function realpathOf(p: string): string
 export function sameDir(a: string, b: string): boolean
 export function lstatOrAbsent(p: string): Stats | undefined
 export function statOrAbsent(p: string): Stats | undefined
+export function ownOutputFile(): (abs: string) => boolean
 ```
 
 - `realPath` — `realpathSync.native`: the OS's final path for `p`.
@@ -2320,6 +2321,11 @@ export function statOrAbsent(p: string): Stats | undefined
   too), so `--profile=<file>/p.json` died as a vx bug and an output
   literal under a file a past run left failed its task. Every stat in
   `src/` that may find nothing uses these (`tests/stat-or-absent.test.ts`).
+- `ownOutputFile` — whether a path is the file this process's stdout or
+  stderr writes to, by device and inode (`vx run build > build.log`).
+  Watch drops its events (`tests/watch-own-output.test.ts`); a moved
+  input that is this file is named as vx's own output, not one the task
+  should declare (`tests/run-own-output-input.test.ts`).
 
 ### Tests
 
