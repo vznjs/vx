@@ -182,9 +182,34 @@ describe('macProfileRules, capability by capability', () => {
     ]).toEqual([
       `allow.systemInfo: 'hw")(allow default)("' is not a valid name — use only letters, digits, '.', '_' and '-'`,
       `allow.machLookup: 'com.x")' is not a valid name — use only letters, digits, '.', '_' and '-'`,
-      `allow.unixSockets: '/tmp/a"b.sock' is not a valid path — use only letters, digits and . _ - / @ +, with no '..'`,
-      `allow.unixSockets: '/tmp/../etc/x.sock' is not a valid path — use only letters, digits and . _ - / @ +, with no '..'`,
+      `allow.unixSockets: '/tmp/a"b.sock' is not a valid path — it may hold no quote, backslash, control character or '..'`,
+      `allow.unixSockets: '/tmp/../etc/x.sock' is not a valid path — it may hold no quote, backslash, control character or '..'`,
     ])
+  })
+})
+
+// Docker Desktop's socket is `~/.docker/run/docker.sock`: the grant was
+// passed to seatbelt as written and refused at the run as no valid path,
+// and a project-relative socket became a rule matching nothing.
+describe('a unix socket grant is spelled as read and write are', () => {
+  it('expands ~/ to the home and resolves a relative path in the project', () => {
+    const r = resolveSandboxConfig(
+      { allow: { unixSockets: ['~/.docker/run/docker.sock', 'run/pg.sock', '/var/run/x.sock'] } },
+      '/w/app',
+    )
+    expect(r.unixSockets).toEqual([
+      path.join(os.homedir(), '.docker/run/docker.sock'),
+      '/w/app/run/pg.sock',
+      '/var/run/x.sock',
+    ])
+    expect(resolveSandboxConfig({ allow: { unixSockets: true } }, '/w/app').unixSockets).toBe(true)
+  })
+
+  it('takes a home holding a space', () => {
+    const sock = '/Users/Jane Smith/.docker/run/docker.sock'
+    expect(macProfileRules({ ...base, unixSockets: [sock] })).toContain(
+      `(allow network-outbound (remote unix-socket (subpath "${sock}")))`,
+    )
   })
 })
 
