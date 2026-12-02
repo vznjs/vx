@@ -197,6 +197,47 @@ export default [
   }),
 
   defineCase({
+    id: 'cache/file-added-to-absent-input-folder-mid-run-not-replayed',
+    category: 'cache',
+    kind: 'correctness',
+    title:
+      'A file a sibling task adds to an input folder that did not exist yet is not replayed once removed',
+    why: 'A task can declare a folder another task fills, generated code under `gen/`, before that folder exists. When a sibling task or an editor writes the first file there while the build reads it, the build holds bytes from a file its key never saw. Stored under that key, the build comes back after the file is gone: a green run that ships code nobody has on disk.',
+    from: ['inputs-moved'],
+    workspace: {
+      projects: {
+        app: {
+          tasks: {
+            build: {
+              command: `mkdir -p ../../${MEET} dist && touch ../../${MEET}/started && ${waitFor('edited')} && cat src/* gen/* > dist/o.txt 2>/dev/null; true`,
+              inputs: ['src/**', 'gen/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'x\n', '.gitignore': 'dist/\n' },
+        },
+        editor: {
+          tasks: {
+            build: {
+              command: `mkdir -p ../../${MEET} && ${waitFor('started')} && mkdir -p ../app/gen && printf 'B\\n' > ../app/gen/new.txt && touch ../../${MEET}/edited`,
+              cache: false,
+            },
+          },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [APP_OUT]: 'x\nB\n' } } },
+      { write: { 'packages/app/gen': null, 'packages/app/dist': null } },
+      {
+        run: 'build',
+        projects: ['app'],
+        expect: { exit: 0, files: { [APP_OUT]: 'x\n' } },
+      },
+    ],
+  }),
+
+  defineCase({
     id: 'outputs/write-just-after-exit-cached-whole',
     category: 'outputs',
     kind: 'correctness',
