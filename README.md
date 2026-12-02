@@ -38,7 +38,7 @@ bunx @vzn/vx init
 `init` installs vx and writes `.vx/workspace.ts`, which marks your
 workspace root. In a Turborepo or Nx workspace it converts that config too.
 
-You need [Bun](https://bun.com) 1.4.4 or later for `bunx`. vx itself is a
+You need [Bun](https://bun.com) 1.4.5 or later for `bunx`. vx itself is a
 prebuilt binary for Linux (glibc, not Alpine's musl) and macOS.
 
 ## A task is one command

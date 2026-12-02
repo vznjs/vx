@@ -23,8 +23,11 @@
  *
  * 1.4.4: vx expands a brace range (`{1..3}`) as `Bun.Glob` does from 1.4.4
  * on; an older `Bun.Glob` reads it as text, so a scan and a match disagree.
+ *
+ * 1.4.5: security fixes to `Bun.zstdDecompress`, `fetch` and TLS, which
+ * read a remote cache's bytes.
  */
-export const MIN_BUN = [1, 4, 4] as const
+export const MIN_BUN = [1, 4, 5] as const
 
 /** True when `version` is older than {@link MIN_BUN}. */
 export function isUnsupportedBun(version: string): boolean {

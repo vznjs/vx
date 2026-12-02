@@ -137,7 +137,7 @@ reapi({ endpoint: 'grpcs://cache.example.com:443', chunkBytes: 128 * 1024 })
 - That happens when a request carries more than one message and any single
   message exceeds a ceiling that **the server's flow-control behaviour
   decides**.
-- So **Bun >= 1.4.4** is required (core's own minimum, the package's
+- So **Bun >= 1.4.5** is required (core's own minimum, the package's
   `engines.bun`).
 - The plugin refuses to start on anything older, with a named error. The
   alternative is a wedged upload with nothing for you to act on.

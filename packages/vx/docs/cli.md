@@ -5373,7 +5373,7 @@ vx info
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx info[0m[4m[58;2;110;118;129m                                                                                                               [0m
   [2mvx              [0m  [38;2;203;213;225m0.0.0 (/usr/local/bin/vx)[0m
-  [2mbun             [0m  [38;2;203;213;225m1.4.4[0m
+  [2mbun             [0m  [38;2;203;213;225m1.4.5[0m
   [2mgit             [0m  [38;2;203;213;225m2.43.0[0m
   [2mgit status cache[0m  [38;2;203;213;225mcore.fsmonitor, core.untrackedCache off[0m
   [2mworkspace root  [0m  [38;2;203;213;225m/work/demo[0m
