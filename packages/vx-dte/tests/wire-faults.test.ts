@@ -563,3 +563,50 @@ for (const [how, open, heldMs, want] of [
     await o.leave().catch(() => undefined)
     await child.exited
   }, 30_000)
+
+// The wall clock stepping (NTP) is no held loop: the thread times the run's
+// loop on its own monotonic clock. On Date.now a step of a minute ended the run.
+it('an orchestrator whose wall clock steps a minute: the worker says alive', async () => {
+  const child = Bun.spawn(['bun', `${import.meta.dir}/wire-stall-fixture.ts`, R2], {
+    stdin: 'pipe',
+    stdout: 'pipe',
+    stderr: 'inherit',
+    timeout: 20_000,
+  })
+  const reader = child.stdout.getReader()
+  let buf = ''
+  const line = async (): Promise<string> => {
+    for (;;) {
+      const i = buf.indexOf('\n')
+      if (i !== -1) {
+        const l = buf.slice(0, i)
+        buf = buf.slice(i + 1)
+        return l
+      }
+      const { value, done } = await reader.read()
+      if (done) return ''
+      buf += new TextDecoder().decode(value)
+    }
+  }
+  const url = await line()
+  const o = await joinOffLoop(url, R2, null, undefined, {}, () => true)
+  void child.stdin.write('go\n')
+  void child.stdin.flush()
+  expect(await line()).toBe('joined')
+  while (!(await o.poll()).some((m) => m.from === 'relay')) {}
+  const now = Date.now
+  Date.now = () => now() - 60_000
+  let polling = true
+  const ended = (async () => {
+    while (polling) await o.poll()
+  })().catch((e: unknown) => e)
+  const got = await Promise.race([ended, Bun.sleep(1_500).then(() => 'alive')])
+  polling = false
+  Date.now = now
+  expect(got).toBe('alive')
+  void child.stdin.write('done\n')
+  void child.stdin.flush()
+  expect(await line()).toBe('alive')
+  await o.leave().catch(() => undefined)
+  await child.exited
+}, 30_000)
