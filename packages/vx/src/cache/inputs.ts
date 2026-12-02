@@ -3267,7 +3267,8 @@ function addedTo(
   for (const dir of known) {
     // The root holds every prefix: `gen/**` over a `gen/` that held no listed
     // file is reached through it.
-    if (dir !== '' && (!reaches(l.prefixes, dir) || l.nested(`${dir}/`))) continue
+    const reached = reaches(l.prefixes, dir)
+    if (dir !== '' && (!reached || l.nested(`${dir}/`))) continue
     const abs = dir === '' ? l.root : path.resolve(l.root, dir)
     let entries
     let moved
@@ -3291,7 +3292,8 @@ function addedTo(
         // or an editor wrote into).
         if (moved || unlistedMoved(l, path.resolve(abs, e.name), rel, listedAt))
           candidates.push(rel)
-      } else if (!moved) {
+      } else if (!moved || !reached) {
+        // A root no prefix reaches is read only for its folders.
         continue
       } else if (
         (l.isInput(rel) ||
