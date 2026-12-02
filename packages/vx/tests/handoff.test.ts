@@ -16,7 +16,7 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it, spyOn } from 'bun:test'
 import { localVx, RETIER_LOCK_BYTES, retierJit, upgradesOnlyItself } from '../src/handoff.js'
 
 const LAUNCHER = path.resolve(import.meta.dir, '..', 'npm-launcher.sh')
@@ -498,6 +498,35 @@ describe('retierJit', () => {
     } finally {
       if (was[0] !== undefined) process.env['BUN_JSC_useFTLJIT'] = was[0]
       if (was[1] !== undefined) process.env['VX_JIT_TIERED'] = was[1]
+    }
+  })
+
+  // The binary starts with a lazier JIT (--compile-jit-policy=16): 1,300
+  // projects with nothing changed took ~5 % longer kept lazy (2026-12-02).
+  it('puts the normal JIT policy back for a run in a workspace of the size, only there', async () => {
+    const policy = spyOn(Bun.unsafe, 'setJITPolicy')
+    const was = [process.env['BUN_JSC_useFTLJIT'], process.env['VX_JIT_TIERED']] as const
+    const tiered = () => {
+      process.env['BUN_JSC_useFTLJIT'] = 'false'
+      process.env['VX_JIT_TIERED'] = '1'
+    }
+    try {
+      tiered()
+      await retierJit(['run'], true, small)
+      tiered()
+      await retierJit(['show'], true, big)
+      tiered()
+      await retierJit(['run'], false, big)
+      expect(policy).not.toHaveBeenCalled()
+      tiered()
+      await retierJit(['run'], true, big)
+      expect(policy.mock.calls).toEqual([[1]])
+    } finally {
+      policy.mockRestore()
+      if (was[0] === undefined) delete process.env['BUN_JSC_useFTLJIT']
+      else process.env['BUN_JSC_useFTLJIT'] = was[0]
+      if (was[1] === undefined) delete process.env['VX_JIT_TIERED']
+      else process.env['VX_JIT_TIERED'] = was[1]
     }
   })
 })

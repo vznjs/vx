@@ -6,7 +6,12 @@ import { vxCompileFlags } from '../compile-entries.js'
 it("times vx compiled with the release's flags", () => {
   // The bench's own copy lacked this one: its vx loaded `.env` at start.
   expect(vxCompileFlags()).toEqual(
-    expect.arrayContaining(['--no-compile-autoload-dotenv', '--minify', '--bytecode']),
+    expect.arrayContaining([
+      '--no-compile-autoload-dotenv',
+      '--minify',
+      '--bytecode',
+      '--compile-jit-policy=16',
+    ]),
   )
   for (const file of ['compare.ts', 'pr-bench.ts', 'pr-bench-base.ts', 'real/nightly.ts']) {
     const src = readFileSync(path.join(import.meta.dir, '..', file), 'utf8')

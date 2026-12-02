@@ -25,14 +25,18 @@ export async function retierJit(
   compiled: boolean,
   cwd?: string,
 ): Promise<void> {
-  if (process.env['VX_JIT_TIERED'] === '1') {
+  const tiered = process.env['VX_JIT_TIERED'] === '1'
+  if (tiered) {
     delete process.env['VX_JIT_TIERED']
     if (process.env['BUN_JSC_useFTLJIT'] === 'false') delete process.env['BUN_JSC_useFTLJIT']
-    return
   }
-  if (!compiled || !RUN_VERBS.has(argv[0] ?? '') || process.env['BUN_JSC_useFTLJIT'] !== undefined)
-    return
+  if (!compiled || !RUN_VERBS.has(argv[0] ?? '')) return
   if (!(await lockAtLeast(cwd, RETIER_LOCK_BYTES))) return
+  // The binary starts with a lazier JIT (`--compile-jit-policy=16`); a run
+  // this size spends long enough before its first spawn that the compiles
+  // pay back: kept lazy, 1,300 projects with nothing changed took ~5 % longer.
+  if (typeof Bun.unsafe.setJITPolicy === 'function') Bun.unsafe.setJITPolicy(1)
+  if (tiered || process.env['BUN_JSC_useFTLJIT'] !== undefined) return
   try {
     process.execve?.(process.execPath, [process.execPath, ...argv], {
       ...process.env,

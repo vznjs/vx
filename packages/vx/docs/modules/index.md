@@ -126,11 +126,18 @@ compiled binary no second copy of core transpiled from `node_modules`
    TypeScript directly.
 2. **As a standalone binary** — `bun build --compile
 --no-compile-autoload-dotenv --no-compile-autoload-bunfig
---compile-autoload-package-json --compile-autoload-tsconfig --minify --bytecode --format=esm --splitting --target=bun-<target> src/bin.ts
+--compile-autoload-package-json --compile-autoload-tsconfig --minify --bytecode
+--compile-jit-policy=16 --format=esm --splitting --target=bun-<target> src/bin.ts
 --outfile dist/vx-<target>`. The cross-target binaries are published on
    each GitHub release. Split into ES chunks, the binary loads only the
    code a verb imports: one bundle loaded all of it first, ~4 ms of every
    run before `main` (2026-11-18).
+   `--compile-jit-policy=16` keeps run-once startup code in JSC's
+   interpreter; the local executor's first spawn restores the normal
+   policy (`local-executor.ts`), and a run in a workspace whose
+   `.vx/projects.lock` is 128 KiB or more restores it at start
+   (`handoff.ts`). A nothing-changed run of 200 projects spent 38 % less
+   CPU and 13 % less wall time (2026-12-02).
 
 Both switches keep Bun from loading `.env`, `.env.local` and
 `.env.<NODE_ENV>` from the working directory into vx's own environment,
