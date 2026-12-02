@@ -2539,11 +2539,22 @@ describe('drainOrAbort', () => {
       expect(await drainOrAbort(Bun.sleep(400), ac, { chars: 0 }, undefined, left)).toBe(false)
       expect(ac.signal.aborted).toBe(false)
     }))
+  // A loaded Mac fired each 40 ms timer over 60 ms late, every one judged
+  // a blocked bound, and a reader that ended at 400 ms won the race (CI,
+  // 2026-12-02). Blocked here on purpose, the streams end only at the cut.
   it('cuts all the same while a writer is left', () =>
     withBound(async () => {
       const ac = new AbortController()
       const left = async () => true
-      expect(await drainOrAbort(Bun.sleep(400), ac, { chars: 0 }, undefined, left)).toBe(true)
+      const streams = (async () => {
+        for (let i = 0; i < 3; i++) {
+          await Bun.sleep(5)
+          const t = performance.now()
+          while (performance.now() - t < 120);
+        }
+        await new Promise<void>((resolve) => ac.signal.addEventListener('abort', () => resolve()))
+      })()
+      expect(await drainOrAbort(streams, ac, { chars: 0 }, undefined, left)).toBe(true)
     }))
   it.skipIf(process.platform !== 'linux')(
     "a task's pipes say whether a writer is left",
