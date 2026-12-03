@@ -25,7 +25,7 @@ import {
   writeIndexBlobs,
 } from '../cache/index.js'
 import { LINK_MODE, type OutputFileRow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
-import { OutputsFailed, type TaskOutcome } from '../graph/index.js'
+import { isCacheHit, OutputsFailed, type TaskOutcome } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
 import {
   anyTaskGlob,
@@ -396,13 +396,7 @@ export class OutputGuard {
     args.upstream.forEach(add)
     if (deps.size !== ids.size) return undefined
     const hits = [...deps.values()]
-    if (
-      hits.some(
-        (d) =>
-          (d.status !== 'cache-hit' && d.status !== 'cache-hit-remote') || d.hash === undefined,
-      )
-    )
-      return undefined
+    if (hits.some((d) => !isCacheHit(d.status) || d.hash === undefined)) return undefined
     const read = args.run.cache.memo.loadOutputFilesBatch(hits.map((d) => d.hash!))
     const held = new Set<string>()
     const dirs: string[] = []
