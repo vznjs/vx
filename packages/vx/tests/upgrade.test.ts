@@ -27,6 +27,7 @@ import {
   NPM_SIGNING_KEY,
   npmOwnedBinary,
   relock,
+  parseUpgradeArgs,
   releaseBinary,
   replaceBinary,
   setCatalogs,
@@ -746,6 +747,14 @@ describe('binaryFromTarball', () => {
     expect(() => binaryFromTarball(new TextEncoder().encode('plain'))).toThrow(
       'vx upgrade: the release tarball is not gzip — nothing replaced; check that the registry or mirror serves npm tarballs as published',
     )
+  })
+})
+
+describe('parseUpgradeArgs', () => {
+  // The help says `TAG (default: latest)`: typed, `latest` was refused as "not a version".
+  it('reads `latest` as the default it names', () => {
+    expect(parseUpgradeArgs(['latest'])).toEqual({ global: false })
+    expect(parseUpgradeArgs(['-g', 'latest'])).toEqual({ global: true })
   })
 })
 
