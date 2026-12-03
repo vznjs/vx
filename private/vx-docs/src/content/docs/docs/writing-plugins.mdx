@@ -507,7 +507,9 @@ vx asks often, so keep it cheap and synchronous. Hits, pooled tasks and groups a
 | `running` | the tasks holding a worker here now, read-only |
 | `concurrency` | the run's worker count |
 
-**`measures(nodes)`** names work your plugin times that is no task: a map of `<plugin>#<name>` to a definition hash. vx asks before `schedule`, and only when some plugin has a `schedule` hook: with none, nothing reads them.
+**`measures(nodes)`** names work your plugin times that is no task: a map of `<plugin>#<name>` to a definition hash.
+
+vx asks before `schedule`, and only when some plugin has a `schedule` hook: with none, nothing reads them.
 
 Report each one from `setup` with `ctx.measure({ id, def, durationMs, cores? })`. `def` is its definition hash. History keeps the last of each id.
 

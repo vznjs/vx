@@ -552,9 +552,18 @@ A variable already set in the shell beats a pipeline's `env`. `-- <args>` never 
 
 ### Which value wins
 
-For a timeout, the first one set wins: a task's `exec.timeout`, then `--timeout`, then `VX_RUN_TIMEOUT`, then `run.timeout`. Only `exec.timeout` is in the cache key. Every setting follows the same order.
+For a timeout, the first one set wins:
 
-A few settings have a variable only, because a committed value would be wrong on the next branch: `VX_AFFECTED_BASE`, `VX_RUN_BRANCH`, `VX_RUN_OUTPUT_LOGS`, `VX_CACHE_SCOPE`. All of them: [the settings table](../../schema/workspace/#settings).
+1. a task's `exec.timeout`
+2. `--timeout`
+3. `VX_RUN_TIMEOUT`
+4. `run.timeout`
+
+Only `exec.timeout` is in the cache key. Every setting follows the same order.
+
+A few settings have a variable only, because a committed value would be wrong on the next branch: `VX_AFFECTED_BASE`, `VX_RUN_BRANCH`, `VX_RUN_OUTPUT_LOGS`, `VX_CACHE_SCOPE`.
+
+All of them are in [the settings table](../../schema/workspace/#settings).
 
 ### Two tasks, one output
 
