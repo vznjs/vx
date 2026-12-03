@@ -4,7 +4,6 @@
 // and the one that needs them restores them, through the workspace's own
 // cache (design packages/vx/docs/design/dte-2026-10.md, "Files").
 
-import { lstatSync } from 'node:fs'
 import path from 'node:path'
 import {
   type CacheLayer,
@@ -15,7 +14,7 @@ import {
   sayRemoteFault,
 } from '../cache/index.js'
 import type { CapturedChunk } from '../exec/index.js'
-import { secretMask, thrownMessage } from '../util/index.js'
+import { lstatOrAbsent, secretMask, thrownMessage } from '../util/index.js'
 import { LINK_MODE, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
 import { noteLaid, ownLeftovers } from './hit-restore.js'
 import { decodeOutputLog, encodeOutputLog, maskedOutputLog } from './output-log.js'
@@ -175,8 +174,7 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
             const abs = p.startsWith(WORKSPACE_OUTPUT_PREFIX)
               ? path.join(workspaceRoot, p.slice(WORKSPACE_OUTPUT_PREFIX.length))
               : path.join(task.projectDir, p)
-            // quiet: a path the restore did not lay is no link
-            return lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink() === true
+            return lstatOrAbsent(abs)?.isSymbolicLink() === true
               ? { path: p, mode: LINK_MODE }
               : { path: p }
           }),
