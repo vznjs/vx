@@ -4,6 +4,7 @@
 // run's.
 
 import path from 'node:path'
+import { shellQuote } from '../exec/index.js'
 import { settingEnv } from '../settings.js'
 import { VERSION } from '../version.js'
 import fs from 'node:fs'
@@ -1016,7 +1017,7 @@ function didYouMeanProject(
         (p) =>
           `${pre}${p.startsWith('{') && names.includes(p.slice(1, -1)) ? p.slice(1, -1) : p}${post}`,
       )
-      return `. A filter is one pattern: ${each.map((p) => `--filter ${p}`).join(' ')}`
+      return `. A filter is one pattern: ${each.map((p) => `--filter ${shellQuote(p)}`).join(' ')}`
     }
     // The pattern as typed with the name put right: `apq...` hinted `app`,
     // and the run it was copied into dropped the dependencies.

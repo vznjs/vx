@@ -134,7 +134,7 @@ export function parseWhyArgs(args: readonly string[]): WhyArgs {
   if (out.target !== undefined) {
     const error = anchoredSpecError(
       out.target,
-      (task) => `vx why ${task} finds the project that ran it`,
+      (task) => `vx why ${shellQuote(task)} finds the project that ran it`,
     )
     if (error !== undefined) return { ...out, error }
   }
@@ -688,7 +688,7 @@ function whatToDoRows(
             '`vx show <that task>`',
             `${configOf
               .slice(0, 3)
-              .map((id) => `\`vx show ${id}\``)
+              .map((id) => `\`vx show ${shellQuote(id)}\``)
               .join(', ')}${configOf.length > 3 ? ` (and ${configOf.length - 3} more)` : ''}`,
           )
         : WHAT_TO_DO[k]!,
@@ -823,15 +823,15 @@ function upstreamTodo(
     out.push(
       WHAT_TO_DO['upstream']!.replace(
         '`vx why <that task>`',
-        moved.map((n) => `\`vx why ${n}\``).join(', '),
+        moved.map((n) => `\`vx why ${shellQuote(n)}\``).join(', '),
       ),
     )
   for (const g of groups)
     out.push(
       // A no-op task's key folds its own inputs: no member may have moved.
       noops.has(upstreamTask(g))
-        ? `${g} is a no-op task and records no run; its own inputs or a dependency moved its key, \`vx show ${g}\` names them`
-        : `${g} is a group and records no run; \`vx show ${g}\` names what it gathers, \`vx why\` on the one whose key moved says why`,
+        ? `${g} is a no-op task and records no run; its own inputs or a dependency moved its key, \`vx show ${shellQuote(g)}\` names them`
+        : `${g} is a group and records no run; \`vx show ${shellQuote(g)}\` names what it gathers, \`vx why\` on the one whose key moved says why`,
     )
   const edges = upstream.filter((e) => e.change !== 'changed')
   if (edges.length > 0)
@@ -871,10 +871,14 @@ async function declares(at: VerbWorkspace, target: string, own = false): Promise
 function groupRefusal(id: string, kind: 'group' | 'no-op task'): UserError {
   const what = kind === 'group' ? 'a group' : 'a no-op task'
   return refusal(
-    { tone: 'info', headline: `${id} is ${what}, which records no run`, fix: `vx show ${id}` },
+    {
+      tone: 'info',
+      headline: `${id} is ${what}, which records no run`,
+      fix: `vx show ${shellQuote(id)}`,
+    },
     {
       code: 'VX_E_NO_HISTORY',
-      message: `vx why: ${id} is ${what}, which records no run (vx show ${id} names what it ${kind === 'group' ? 'gathers' : 'reads'})`,
+      message: `vx why: ${id} is ${what}, which records no run (vx show ${shellQuote(id)} names what it ${kind === 'group' ? 'gathers' : 'reads'})`,
     },
   )
 }

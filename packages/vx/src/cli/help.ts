@@ -7,6 +7,7 @@ import {
   UserError,
   wantsJson,
 } from '../util/index.js'
+import { shellQuote } from '../exec/index.js'
 import * as ui from '../ui/index.js'
 import { detectColors, paint, refusalNotice, type ColorSupport } from '../ui/index.js'
 
@@ -466,7 +467,7 @@ export function anchoredSpecError(
   const project = spec.slice(0, idx)
   const task = spec.slice(idx + 1)
   if (!task) {
-    const list = project ? `vx show ${project}` : 'vx show'
+    const list = project ? `vx show ${shellQuote(project)}` : 'vx show'
     return `missing task name after '#' in "${spec}" (${list} lists the tasks)`
   }
   // `##`: the rest holds a '#' no task name can, so `vx run # --all` would be no hint.
