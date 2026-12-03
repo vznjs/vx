@@ -560,3 +560,37 @@ it('share uploads nothing to a remote the run does not write', async () => {
   expect(await ro.share(KEY)).toBe(false)
   expect(remote.puts()).toBe(0)
 })
+
+// A DTE run of an additive task (its upstream's glob covers its folder)
+// whose files shrank: the run's machine laid the new entry beside the old
+// file, and saved it there with it (2026-12-03).
+it('a restore takes away a file another entry of the task left that this one does not hold', async () => {
+  const remote = memoryRemote()
+  const agent = await machine('agent', remote.layer)
+  const task = (root: string) => ({
+    id: 'app#post',
+    projectDir: path.join(root, 'app'),
+    command: 'post',
+    outputs: { files: ['dist/post/**'], workspaceFiles: [] },
+  })
+  const out = path.join(agent.root, 'app', 'dist', 'post')
+  await mkdir(out, { recursive: true })
+  await writeFile(path.join(out, 'x'), 'x')
+  await writeFile(path.join(out, 'y'), 'y1')
+  await agent.artifacts.save(KEY, task(agent.root), { output: [], durationMs: 1 })
+  await rm(path.join(out, 'x'))
+  await writeFile(path.join(out, 'y'), 'y2')
+  const K2 = 'fedcba9876543210'
+  await agent.artifacts.save(K2, task(agent.root), { output: [], durationMs: 1 })
+
+  const here = await machine('here', remote.layer)
+  const app = path.join(here.root, 'app')
+  await here.artifacts.restore(KEY, task(here.root))
+  // As the run's save of the task here stamps it.
+  here.local.memo.recordOutputStamps(KEY, app, here.root)
+  await writeFile(path.join(app, 'dist', 'post', 'z'), 'not an entry file')
+  await here.artifacts.restore(K2, task(here.root))
+  expect(await readFile(path.join(app, 'dist', 'post', 'y'), 'utf8')).toBe('y2')
+  expect(await stat(path.join(app, 'dist', 'post', 'x')).catch(() => null)).toBeNull()
+  expect(await readFile(path.join(app, 'dist', 'post', 'z'), 'utf8')).toBe('not an entry file')
+})
