@@ -28,6 +28,7 @@ reporting on [vznjs/vx](https://github.com/vznjs/vx/security) (Security
   What a config imports must already be installed: vx runs Bun with
   `--no-install`, so an import no `node_modules` provides is refused,
   never fetched from the registry (L-22).
+
 - **Your projects lock.** A run executes `.vx/projects.lock` as written
   and never re-evaluates or re-validates it, so the lock is code too.
 
@@ -38,11 +39,13 @@ reporting on [vznjs/vx](https://github.com/vznjs/vx/security) (Security
   Run `vx lock --check` in CI before anything else; it fails on any
   entry that differs from what its config evaluates to and on one with
   no config (`tests/lock.test.ts`).
+
 - **Your project's own vx.** A global vx hands every call to the
   workspace root's `node_modules/.bin/vx` (cli.md § Which vx runs), so
   even `vx --version` in a repo you do not trust runs that repo's code.
 
   One another user owns is never run.
+
 - **Your plugins.** A plugin is code you imported. It runs in vx's
   process with a config's reach; vx checks the shape of what it hands
   back and isolates a telemetry plugin's failures, nothing more.
@@ -56,9 +59,10 @@ reporting on [vznjs/vx](https://github.com/vznjs/vx/security) (Security
   A file vx generates (`vx init`, `vx lock`'s review copies,
   `@vzn/vx-migrate`, `vx dte init`) is never written through a symlink
   the repo carries: vx refuses it, naming where it points. vx runs `git
-  status`, `git ls-files` and their kin in the checkout, so a repo-local
+status`, `git ls-files` and their kin in the checkout, so a repo-local
   git config that runs code (`core.fsmonitor`, a filter) runs as it
   would for a plain `git status` there: vx adds no trigger git lacks.
+
 - **Whoever can write your remote cache.** A cache key names the inputs,
   not the bytes, so a store that answers a key with bytes of its
   choosing is trusted as a writer, as it is in every action cache.
@@ -215,7 +219,7 @@ A task with `exec.sandbox` runs where only what it declares exists:
 
   Nor may it reach its target through another link of the same outputs:
   each target is checked as text, and `up -> ..` with `esc ->
-  up/../../x` each read as inside while `esc` lands outside.
+up/../../x` each read as inside while `esc` lands outside.
 
   Another link as the target's LAST hop is no such step (a shared
   library's soname chain, `libu.so -> libu.so.1`): the kernel lands
@@ -225,6 +229,7 @@ A task with `exec.sandbox` runs where only what it declares exists:
   An output directory linked out of the project refuses the task by name
   (X-88). Linux judges making a link by the link, never its target
   (`tests/sandbox-output-link.unsafe.test.ts`).
+
 - vx's own environment, which holds the variables a task is not given
   (a token, a key), is unreadable: the task cannot see vx's
   `/proc/<pid>/environ` on Linux or read it through `ps eww` on macOS
@@ -258,12 +263,14 @@ On GitHub-hosted runners on 2026-10-13 it printed +269 ms on Linux and
   `tests/sandbox-helper-env.unsafe.test.ts`).
 
   That hides the environment only, not files.
+
 - **Reads outside the workspace root.** `~/.cache`, `/etc` and the like
   stay readable (tools need them) and fold into no key.
 
   The credential stores under home (`~/.ssh`, `~/.aws`, `~/.npmrc`,
   browser profiles and the like) are not: a task reads one only when its
   `allow.read` names it (L-41).
+
 - **Resource use.** CPU, memory and disk are bounded by timeouts and the
   artifact ceiling, not by the sandbox.
 - **A weaker sandbox where the host cannot nest one**:
