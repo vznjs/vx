@@ -805,7 +805,7 @@ describe('runGitLsFiles — a damaged index', () => {
       // One entry with an empty path and a valid checksum: git lists it as
       // `./`, which read as a nested repository at the work tree listed the
       // work tree again, without end.
-      const e = new Uint8Array(62 + 8)
+      const e = new Uint8Array(64)
       new DataView(e.buffer).setUint32(24, 0o100644)
       const body = new Uint8Array([...Buffer.from('DIRC'), 0, 0, 0, 2, 0, 0, 0, 1, ...e])
       const sum = new Bun.CryptoHasher('sha1').update(body).digest()
@@ -819,8 +819,11 @@ describe('runGitLsFiles — a damaged index', () => {
         ],
         { stdout: 'pipe', stderr: 'pipe', timeout: 15_000, killSignal: 'SIGKILL' },
       )
-      const out = await new Response(child.stdout).text()
-      expect(await child.exited).toBe(0)
+      const [out, err] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ])
+      expect({ code: await child.exited, err }).toEqual({ code: 0, err: '' })
       expect(JSON.parse(out)).toEqual(['a.txt'])
     } finally {
       await rm(root, { recursive: true, force: true })
