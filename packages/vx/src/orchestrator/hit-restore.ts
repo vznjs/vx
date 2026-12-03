@@ -30,6 +30,7 @@ import {
 import {
   asTrees,
   relPosix,
+  restorableOutput,
   maskStreams,
   secretMask,
   span,
@@ -568,14 +569,19 @@ function readUpstreamHeld(args: ExecuteArgs): ((abs: string) => boolean) | undef
   }
   args.upstream.forEach(add)
   if (ids.size === 0 || deps.size !== ids.size) return undefined
-  const hits = [...deps.values()]
-  if (hits.some((d) => !isCacheHit(d.status) || d.hash === undefined)) return undefined
+  const hits = [...deps.values()].filter((d) => isCacheHit(d.status) && d.hash !== undefined)
   const read = args.run.cache.memo.loadOutputFilesBatch(hits.map((d) => d.hash!))
   const held = new Set<string>()
   const dirs: string[] = []
-  for (const d of hits) {
-    const rows = read.get(d.hash!)
-    if (rows === undefined || rows.length === 0) return undefined
+  // An upstream with no rows to ask (uncached, or it ran this run, whose
+  // rows are saved at the run's end) holds whatever its globs name.
+  const named: ((abs: string) => boolean)[] = []
+  for (const d of deps.values()) {
+    const rows = d.hash === undefined ? undefined : read.get(d.hash)
+    if (!hits.includes(d) || rows === undefined || rows.length === 0) {
+      named.push(globsHold(d.node.projectDir, args.run.workspaceRoot, d.node.config.outputs))
+      continue
+    }
     for (const row of rows) {
       const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
       const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
@@ -588,7 +594,31 @@ function readUpstreamHeld(args: ExecuteArgs): ((abs: string) => boolean) | undef
   const projCommitted = committedFiles(args.run.gitFilesCache, node.projectDir)
   const wsCommitted = committedFiles(args.run.gitFilesCache, args.run.workspaceRoot)
   return (abs) =>
-    held.has(abs) || dirs.some((d) => abs.startsWith(d)) || projCommitted(abs) || wsCommitted(abs)
+    held.has(abs) ||
+    dirs.some((d) => abs.startsWith(d)) ||
+    named.some((n) => n(abs)) ||
+    projCommitted(abs) ||
+    wsCommitted(abs)
+}
+
+/** Whether `outputs`, a task's in `projectDir`, name a file (absolute). */
+function globsHold(
+  projectDir: string,
+  workspaceRoot: string,
+  outputs:
+    | { readonly files?: readonly string[]; readonly workspaceFiles?: readonly string[] }
+    | undefined,
+): (abs: string) => boolean {
+  const files = outputs?.files ?? []
+  const wsFiles = outputs?.workspaceFiles ?? []
+  const inProject = files.length === 0 ? undefined : restorableOutput(files, 'project')
+  const inRoot = wsFiles.length === 0 ? undefined : restorableOutput(wsFiles, 'workspace')
+  return (abs) => {
+    const rel = relPosix(projectDir, abs)
+    if (inProject !== undefined && !rel.startsWith('../') && inProject(rel)) return true
+    const wsRel = relPosix(workspaceRoot, abs)
+    return inRoot !== undefined && !wsRel.startsWith('../') && inRoot(wsRel)
+  }
 }
 
 /**

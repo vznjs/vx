@@ -1453,8 +1453,9 @@ With the rule off, an edge fixes the order, and the dependant is
   current by the same proof): an incremental emitter (`tsc`, `cmp || cp`)
   rewrites only what changed, and its entry held only those, so a hit
   over a wiped tree restored without the rest. So is a found,
-  uncommitted file no entry of an upstream it adds to holds, when each
-  of them was a hit this run: an earlier run left it unsaved
+  uncommitted file no upstream it adds to holds (a hit's entry, or the
+  outputs of one with no entry, such as an uncached one): an earlier run
+  left it unsaved
   (`--no-cache`, a distributed landing), and a hit of a key that does
   not hold it takes it away. A stale file of its own that its command
   leaves is saved too;
