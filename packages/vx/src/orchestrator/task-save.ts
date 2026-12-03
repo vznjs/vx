@@ -83,9 +83,8 @@ export async function saveVerdict(
   // a reference's newest source with its own outputs) passes next run as
   // up to date over the old bytes, and that run saves them.
   if (
-    policy.cacheable &&
-    !policy.save &&
-    !policy.remoteOnly &&
+    (policy.unkeyedUpstream !== undefined ||
+      (policy.cacheable && !policy.save && !policy.remoteOnly)) &&
     args.executor.capabilities?.remote !== true
   )
     await backdateKeptOutputs(m)
