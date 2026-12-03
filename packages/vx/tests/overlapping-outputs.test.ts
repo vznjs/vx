@@ -890,6 +890,54 @@ describe('overlapping outputs: a hit over a file an unsaved run left', () => {
   )
 })
 
+// The same stray when an upstream it adds to has no entry to hold its files
+// (uncached, so it runs each time): its files are told by its globs, and a
+// found file outside them is the dependant's own.
+describe('overlapping outputs: a hit over a stray beside an uncached upstream', () => {
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it(
+    'takes the file away',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-stray-uncached-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/x': 'X', 'src/ta': 'TA' },
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p dist/gen && cp src/x dist/gen/o' },
+                inputs: { files: ['src/x'] }, outputs: { files: ['dist/gen/**'] },
+              },
+              types: {
+                dependsOn: ['gen'],
+                exec: { command: 'mkdir -p dist/types && for f in src/t*; do cp $f dist/types/$(basename $f).d; done' },
+                inputs: { files: ['src/t*'] }, outputs: { files: ['dist/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+      })
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      await writeFile(path.join(app, 'src', 'tb'), 'TB')
+      const off = { localRead: true, localWrite: false, remoteRead: false, remoteWrite: false }
+      expect((await run({ cwd: root, tasks: ['types'], log: silent, cache: off })).ok).toBe(true)
+      expect(tree(app).map(([p]) => p)).toContain('dist/types/tb.d')
+      await rm(path.join(app, 'src', 'tb'))
+      const hit = await run({ cwd: root, tasks: ['types'], log: silent })
+      expect(statusOf(hit).types).toStartWith('cache-hit')
+      expect(tree(app)).toEqual([
+        ['dist/gen/o', 'X'],
+        ['dist/types/ta.d', 'TA'],
+      ])
+    },
+    TIMEOUT,
+  )
+})
+
 // A hit restored only its entry's rows: a file of the dependant's own that
 // a later run of another key wrote stayed, so `dist` held a file no run of
 // the restored key writes (`rm xs/o` back to the first key kept `x/o`).
