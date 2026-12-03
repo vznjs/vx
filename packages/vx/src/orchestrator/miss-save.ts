@@ -412,6 +412,19 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
             ...a.wsOutputs.map((g) => [a.workspaceRoot, g] as const),
           ]),
       )
+    } else {
+      // A look-alike beside outputs that matched: `café/**` typed composed
+      // over a decomposed folder saved without it, and a hit restored none.
+      for (const pair of [
+        ...a.outputs.map((g) => [node.projectDir, g] as const),
+        ...a.wsOutputs.map((g) => [a.workspaceRoot, g] as const),
+      ]) {
+        const hint = unicodeFormHint([pair])
+        if (hint !== '')
+          warnOf(log)(
+            `[vx] ${node.id}: outputs matched no files (${pair[1]}) — a later hit restores none of it${hint}`,
+          )
+      }
     }
   }
   const facts: SaveFacts = {}

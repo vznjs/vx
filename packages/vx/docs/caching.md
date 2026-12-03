@@ -1208,6 +1208,9 @@ remote executor that does not, or a deferred download
 deferred fetch that lands nothing
 warns `outputs matched no files … an empty artifact is saved`.
 `outputs.files: []` declares no output and checks nothing.
+A wildcard whose folder is on disk only in the other Unicode form
+(`café/**` typed composed over a decomposed folder) is said beside
+outputs that matched: the save holds none of its files.
 
 **Undeclared state is not saved** (`orchestrator/undeclared-state.ts`).
 A file in the task's project that git ignores, or a `.tsbuildinfo` it
