@@ -1507,6 +1507,10 @@ function expandNestedRepos(
       continue
     }
     out ??= files.slice(0, i)
+    // An index entry with an empty path (a damaged index git still reads)
+    // lists as `./`: the work tree itself, no nested repository. Listed
+    // again, it recursed without end, deaf to SIGTERM.
+    if (nested === '.') continue
     const abs = path.join(cwd, nested)
     if (!existsSync(path.join(abs, '.git'))) {
       // No repository answers for it: a submodule never initialised (empty)
