@@ -3155,7 +3155,8 @@ interface CacheSettings {
 - `cache: { artifactCeiling: '1GiB' }` (the default): the largest entry, unpacked, a remote stores or a hit unpacks.
 - An entry past `artifactCeiling` stays cached on this machine and is not uploaded; the run stays green and says so once.
 - A remote hit past `artifactCeiling` is a miss, so every machine sharing a remote sets the same value. It bounds what a bad remote entry can make a restore write.
-- `cache: { upload: { failures: 'ci' } }` (the default): CI runs keep a failed task's log and the files its outputs left in the remote; a link is left out, since its target may lie outside the workspace. `'local'` keeps them off CI, `'always'` both.
+- `cache: { upload: { failures: 'ci' } }` (the default): CI runs keep a failed task's log and the files its outputs left in the remote. `'local'` keeps them off CI, `'always'` both.
+- A link among those outputs is left out: its target may lie outside the workspace.
 - Only a run whose policy writes a remote keeps any, and it always keeps the log of a task that saved no entry.
 - Outputs past 8 MiB stream to the remote through a file under `.vx/tmp/`, never whole in memory. `ctx.cache.getRun` reads them (`modules/orchestrator.md` § Run report and run bytes).
 - No `cache.*` setting is in a cache key.
