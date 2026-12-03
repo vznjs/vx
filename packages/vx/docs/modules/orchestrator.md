@@ -4349,7 +4349,11 @@ export function codeIdentity(): string
   declaration reaches). A `workspaceFiles` declaration is in the files
   token (`cache.md`): refused, every key of a repo whose tasks read a
   root `tsconfig.json` derived again on every no-op (vueuse: 107 of
-  230 ms, 2026-11-10). A files token is computed and
+  230 ms, 2026-11-10). So is a task with no input glob but an output
+  one (`files: []`): a committed file under its outputs is keyed, and
+  with no files token a branch switch that changed it read back the
+  old key and restored the other branch's build (2026-12-03,
+  `tests/stale-hit-committed-output.test.ts`). A files token is computed and
   hashed once per project and declaration (inputs and outputs), and the
   declaration's text once per config object: the lock shares one among
   the tasks that declare it alike. The hash, not the ~200-character
