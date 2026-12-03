@@ -1507,13 +1507,11 @@ describe('overlapping outputs: a landing from another machine', () => {
         else process.env['VX_CACHE_DIR'] = dir
       }
       await writeLocalWorkspace(root, [pluginSource('org/far', far(path.join(root, '.worker')))])
-      await Bun.write(
-        path.join(root, '.vx/workspace.mjs'),
-        (await Bun.file(path.join(root, '.vx/workspace.mjs')).text()).replace(
-          / \}\n$/,
-          ', run: { rules: { exclusiveOutputs: false } } }\n',
-        ),
-      )
+      const config = path.join(root, '.vx/workspace.mjs')
+      const plain = await Bun.file(config).text()
+      const ruled = plain.replace(/ \}\n$/, ', run: { rules: { exclusiveOutputs: false } } }\n')
+      expect(ruled).not.toBe(plain)
+      await Bun.write(config, ruled)
       await rm(path.join(app, 'src', 'p', 'x'))
       await writeFile(path.join(app, 'src', 'm', 'q'), 'Q2')
       const landed = await run({ cwd: root, tasks: ['post'], log: silent })
