@@ -595,6 +595,129 @@ export function noteUpstreams(args: ExecuteArgs): void {
   args.upstream.forEach(add)
 }
 
+/**
+ * The files of the entry a landing last laid here for each task, by cache,
+ * then task id (`noteLaid`): the entry's key is the machine's that ran it,
+ * not the run's.
+ */
+const laidOf = new WeakMap<object, Map<string, readonly string[]>>()
+
+/** Notes the files the entry a landing laid here for `taskId` holds (`TaskArtifacts.restore`). */
+export function noteLaid(cache: CacheLayer, taskId: string, files: readonly string[]): void {
+  let laid = laidOf.get(cache)
+  if (laid === undefined) laidOf.set(cache, (laid = new Map()))
+  laid.set(taskId, files)
+}
+
+/** A landed entry's files as rows (path only): the store holds its rows at the run's end. */
+function laidRows(
+  cache: CacheLayer,
+  taskId: string,
+): { path: string; mode?: number }[] | undefined {
+  return laidOf
+    .get(cache)
+    ?.get(taskId)
+    ?.map((p) => ({ path: p }))
+}
+
+/** The tasks of a run another machine ran whose entries land here (`noteLanded`), by run. */
+const landedOf = new WeakMap<object, Set<string>>()
+
+/**
+ * Notes that another machine ran `args`'s task and its entry lands here:
+ * its files here are its entry's rows, never this disk's own writes.
+ */
+export function noteLanded(args: ExecuteArgs): void {
+  let landed = landedOf.get(args.run)
+  if (landed === undefined) landedOf.set(args.run, (landed = new Set()))
+  landed.add(args.node.id)
+}
+
+/**
+ * After an additive task's entry landed from the machine that ran
+ * it: takes away what that machine's tree never held, as a hit's restore
+ * does (`strays`). The landing spares every file an upstream's glob
+ * covers, so one an earlier unsaved run left here, whose entry this
+ * machine no longer has, stayed beside the new files (2026-12-03).
+ */
+export async function sweepLanded(args: ExecuteArgs): Promise<void> {
+  const { node } = args
+  if ((node.addsToOutputsOf?.length ?? 0) === 0) return
+  const rows = laidRows(args.run.cache, node.id)
+  if (rows === undefined) return
+  const outputs = node.config.outputs?.files ?? []
+  const wsOutputs = node.config.outputs?.workspaceFiles ?? []
+  const nested = args.outputNestedDirs ?? args.nestedProjectDirs
+  const projCommitted = committedFiles(args.run.gitFilesCache, node.projectDir)
+  const wsCommitted = committedFiles(args.run.gitFilesCache, args.run.workspaceRoot)
+  const walk = {
+    inputs: {
+      projectDir: node.projectDir,
+      workspaceRoot: args.run.workspaceRoot,
+      declared: node.config.inputs,
+    },
+    special: 'later',
+    clearing: true,
+  } as const
+  const [proj, ws] = await Promise.all([
+    outputs.length > 0
+      ? resolveOutputTree({
+          projectDir: node.projectDir,
+          outputs,
+          nestedProjectDirs: nested,
+          ...walk,
+        })
+      : undefined,
+    wsOutputs.length > 0
+      ? resolveWorkspaceOutputTree({
+          workspaceRoot: args.run.workspaceRoot,
+          outputs: wsOutputs,
+          ...walk,
+        })
+      : undefined,
+  ])
+  const prefix = WORKSPACE_OUTPUT_PREFIX
+  const left = strays(
+    args,
+    {
+      rels: (proj?.files ?? []).map((f) => relPosix(node.projectDir, f)),
+      wsRels: (ws?.files ?? []).map((f) => relPosix(args.run.workspaceRoot, f)),
+    },
+    {
+      rels: rows.filter((r) => !r.path.startsWith(prefix)).map((r) => r.path),
+      wsRels: rows.filter((r) => r.path.startsWith(prefix)).map((r) => r.path.slice(prefix.length)),
+    },
+  )
+  // The save reads each as a removal a hit makes too, not the command's.
+  const taken = new Set([
+    ...left.rels.map((r) => path.join(node.projectDir, r)),
+    ...left.wsRels.map((r) => path.join(args.run.workspaceRoot, r)),
+  ])
+  if (taken.size > 0) sweptOf.set(args, taken)
+  if (left.rels.length > 0)
+    await cleanOutputPaths({
+      projectDir: node.projectDir,
+      rels: left.rels,
+      outputs,
+      committed: projCommitted,
+    })
+  if (left.wsRels.length > 0)
+    await cleanOutputPaths({
+      projectDir: args.run.workspaceRoot,
+      rels: left.wsRels,
+      outputs: wsOutputs,
+      committed: wsCommitted,
+    })
+}
+
+/** The files `sweepLanded` took away, by task execution. */
+const sweptOf = new WeakMap<ExecuteArgs, ReadonlySet<string>>()
+
+/** Whether `sweepLanded` took `abs` away for this task execution: a hit takes it too. */
+export function sweptAway(args: ExecuteArgs, abs: string): boolean {
+  return sweptOf.get(args)?.has(abs) === true
+}
+
 /** One answer per task execution: a hit asks it from the check and the restore. */
 const heldOf = new WeakMap<ExecuteArgs, Held | undefined>()
 
@@ -626,7 +749,12 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     if (o !== undefined) deps.set(id, o)
   }
   if (ids.size === 0 || deps.size !== ids.size) return undefined
-  const hits = [...deps.values()].filter((d) => isCacheHit(d.status) && d.hash !== undefined)
+  // A hit's rows hold what it laid; so do those of one another machine ran,
+  // whose entry landed here: its worker's tree, not this disk, made them.
+  const landed = landedOf.get(args.run)
+  const hits = [...deps.values()].filter(
+    (d) => (isCacheHit(d.status) || landed?.has(d.node.id) === true) && d.hash !== undefined,
+  )
   const read = args.run.cache.memo.loadOutputFilesBatch(hits.map((d) => d.hash!))
   const held = new Set<string>()
   const dirs: string[] = []
@@ -634,7 +762,9 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   // rows are saved at the run's end) holds whatever its globs name.
   const named: { holds: (abs: string) => boolean; d: TaskOutcome }[] = []
   for (const d of deps.values()) {
-    const rows = d.hash === undefined ? undefined : read.get(d.hash)
+    // A landing's files, which the store holds as rows only at the run's end.
+    const rows =
+      d.hash === undefined ? undefined : (read.get(d.hash) ?? laidRows(args.run.cache, d.node.id))
     if (!hits.includes(d) || rows === undefined || rows.length === 0) {
       named.push({
         holds: globsHold(d.node.projectDir, args.run.workspaceRoot, d.node.config.outputs),

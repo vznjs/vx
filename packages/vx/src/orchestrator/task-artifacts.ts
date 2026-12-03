@@ -15,7 +15,7 @@ import {
 import type { CapturedChunk } from '../exec/index.js'
 import { secretMask, thrownMessage } from '../util/index.js'
 import { WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
-import { ownLeftovers } from './hit-restore.js'
+import { noteLaid, ownLeftovers } from './hit-restore.js'
 import { decodeOutputLog, encodeOutputLog, maskedOutputLog } from './output-log.js'
 
 /** The task a `TaskArtifacts` call names: where its outputs are and what ran. */
@@ -164,6 +164,7 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
       // lies. Unstamped, the orchestrator saved only what the landing
       // changed, over the worker's whole entry (2026-12-03).
       cache.memo.recordOutputStamps?.(key, task.projectDir, workspaceRoot)
+      noteLaid(cache, task.id, entry.outputFiles)
       // A restore lays files and removes none. A file another entry of the
       // task left here is not this one's: an additive task's caller spares
       // what its upstream's glob covers, so under DTE it stayed beside the

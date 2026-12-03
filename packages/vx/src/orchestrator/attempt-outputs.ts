@@ -43,7 +43,7 @@ import {
   taskGlob,
 } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { notePreRun, upstreamHeld, upstreamUnsure } from './hit-restore.js'
+import { notePreRun, sweptAway, upstreamHeld, upstreamUnsure } from './hit-restore.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -383,6 +383,7 @@ export class OutputGuard {
         rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
         noUpstreams(abs),
       wasLeft: (abs, was) =>
+        sweptAway(args, abs) ||
         rowsAt(abs).some(([, row]) => {
           // `isOutputsCurrent`'s proof, on the stamp: a link's row holds no mtime.
           const stamped = (row as OutputFileRow & { stampMtimeMs?: number }).stampMtimeMs
