@@ -308,9 +308,11 @@ Each plugin also adds a project's manifest (`package.json`, or under `pnpm()` a 
 - **yarn 1** records no workspaces, so `yarn()` reads which project depends on which from the
   workspaces' `package.json` files.
 - **pnpm `excludeLinksFromLockfile`** leaves every `link:` dependency out of the lockfile.
+
   `pnpm()` reads those from `package.json`, and every key holds every project's dependencies.
-- **A patch a `postinstall` script applies** (`patch-package`) is in no lockfile. Name the patch
-  files in the task's `inputs.workspaceFiles`, which reads from the workspace root.
+- **A patch a `postinstall` script applies** (`patch-package`) is in no lockfile.
+
+  Name the patch files in the task's `inputs.workspaceFiles`, which reads from the workspace root.
 - **Run the install after a pull that changes a patch:** vx cannot see which patch `node_modules` holds.
 
   ```js title="packages/web/vx.config.mjs"
@@ -326,8 +328,9 @@ Each plugin also adds a project's manifest (`package.json`, or under `pnpm()` a 
 - **A file an install script writes** (`prisma generate`'s client, a node-gyp addon) is in no
   lockfile, so an install that changes it re-keys nothing.
 
-  Name it as an input: in `inputs.files` under the project's own `node_modules`, in
-  `inputs.workspaceFiles` under the root's (`node_modules/.prisma/client/**`).
+  Name it as an input. Under the project's own `node_modules`, use `inputs.files`.
+
+  Under the root's, use `inputs.workspaceFiles` (`node_modules/.prisma/client/**`).
 - **A lockfile version change** (npm's `lockfileVersion` 2 to 3) re-keys every project, and
   `--affected` selects them all, though nothing installed changed.
 - **An unreadable lockfile** stops the run and names the install to re-run.

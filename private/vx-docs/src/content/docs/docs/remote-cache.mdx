@@ -371,7 +371,7 @@ In `.vx/workspace.ts`, under `cache`:
 | `concurrency.upload` | Uploads at once, per remote. `--cache-concurrency-upload`. | min(96, max(cores × 3, 64)) |
 | `download` | Which results of tasks run on other machines land here. See [Remote execution](../remote-execution/). | `'all'` |
 
-Off CI (no `CI` variable on, nor a CI's own such as `GITHUB_ACTIONS` or `JENKINS_URL`), vx never writes the remote unless `--cache-policy`, `VX_CACHE_POLICY` or `cache.policy` names it.
+Off CI, vx never writes the remote unless `--cache-policy`, `VX_CACHE_POLICY` or `cache.policy` names it. Off CI means no `CI` variable is on, nor a CI's own, such as `GITHUB_ACTIONS`.
 
 Each setting is also in the [workspace reference](../../schema/workspace/#settings).
 
@@ -388,7 +388,9 @@ On CI, `github()` or `gitlab()` ([`@vzn/vx-ci`](../../plugins/vx-ci/)) names the
 | merge queue into `main` | `refs/heads/main` |
 | laptop on `feat-x` | `refs/heads/feat-x, refs/heads/main` |
 
-`vxCache()` sends each branch as its ref, percent-encoded (`refs%2Fheads%2Fmain`); the server's bucket names it only by its hash. `turboCache()` sends them in `x-artifact-read-scopes`.
+`vxCache()` sends each branch as its ref, percent-encoded (`refs%2Fheads%2Fmain`). The server's bucket names it only by its hash.
+
+`turboCache()` sends them in `x-artifact-read-scopes`.
 
 For a server that ignores that header (Vercel), `turboCache({ scope: 'key' })` adds the branch to each key. Branches stay apart, but nothing enforces it.
 
