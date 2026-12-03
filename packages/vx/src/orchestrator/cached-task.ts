@@ -30,12 +30,7 @@ import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { runAttempts } from './attempt.js'
 import { forgetLaid, restoreHit, sweepLanded } from './hit-restore.js'
-import {
-  backdateOutputs,
-  fingerprintMoved,
-  type KeyCheck,
-  type StateStamp,
-} from './input-recheck.js'
+import { fingerprintMoved, type KeyCheck, type StateStamp } from './input-recheck.js'
 import { describeMiss, type PreDescribed } from './miss-inputs.js'
 import { missOutcome } from './miss-outcome.js'
 import { type SaveFacts, withCheckFacts } from './miss-save.js'
@@ -248,15 +243,6 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
       described === undefined ? undefined : inputs.keyed(described.facts),
       m.endedAt,
     )
-    // A dependency keeping its outputs, its source edited since its key: this
-    // command may have rebuilt them from the old bytes, dated after the edit
-    // (`tsc -b` builds its references), and the dependency's next `tsc -b`
-    // found itself up to date and saved them under the edit's key.
-    if (args.executor.capabilities?.remote !== true)
-      for (const dep of await keyedTasks.movedKeepers(args)) {
-        const p = taskPolicy(dep)
-        await backdateOutputs(dep, p.outputs, p.wsOutputs)
-      }
   }
   const landed = ran.result.outputs?.kind === 'trailing' ? ran.result.outputs.landed : undefined
   // Run on another machine, its entry laid here (now, or `landed`): what

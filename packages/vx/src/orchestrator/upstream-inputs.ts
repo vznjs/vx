@@ -256,25 +256,20 @@ export class KeyedTasks {
   }
 
   /**
-   * The tasks under `args` that keep their outputs with an input written
-   * since their key was taken. A dependant's command may rebuild such a
-   * task's outputs itself (`tsc -b` builds the projects it references) from
-   * the bytes before the write, dated after it.
+   * Once the graph is done: the tasks run or restored here that keep their
+   * outputs (`outputs.clean: false`) with an input written since their key
+   * was taken. A dependant's command may have rebuilt such a task's outputs
+   * (`tsc -b` builds the projects it references) from the bytes before the
+   * write, dated after it. Each file stat'd once a run, not once a dependant.
    */
-  async movedKeepers(args: ExecuteArgs): Promise<ExecuteArgs[]> {
-    if (this.keepers.size === 0) return []
-    const bits = this.bitsOf(args.node)
+  async movedKeepers(): Promise<ExecuteArgs[]> {
     const found: ExecuteArgs[] = []
     for (const id of this.keepers) {
-      const i = this.index.get(id)
-      if (i === undefined || (bits[i >>> 5]! & (1 << (i & 31))) === 0) continue
       const k = this.keyed.get(id)!
-      if (
-        k.args.node.config.inputs === undefined ||
-        k.args.node.config.exec?.persistent !== undefined
-      )
-        continue
-      const sweep = movedSince(k, args, ctimeNow)
+      const { node, executor } = k.args
+      if (executor.capabilities?.remote === true) continue
+      if (node.config.inputs === undefined || node.config.exec?.persistent !== undefined) continue
+      const sweep = movedSince(k, k.args, ctimeNow)
       if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) found.push(k.args)
     }
     return found
