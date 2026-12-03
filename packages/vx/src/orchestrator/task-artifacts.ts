@@ -158,6 +158,12 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
       const entry = await (cache.getSaved ? cache.getSaved(key, ctx) : cache.get(key, ctx))
       if (entry === null) return null
       await cache.restoreOutputs(key, task.projectDir, workspaceRoot, task.outputs)
+      // Stamped as a hit's restore stamps them: the run's save of an
+      // additive task saves a found file only when an entry's stamped row
+      // vouches for it, and the landing leaves one it finds current as it
+      // lies. Unstamped, the orchestrator saved only what the landing
+      // changed, over the worker's whole entry (2026-12-03).
+      cache.memo.recordOutputStamps?.(key, task.projectDir, workspaceRoot)
       // A restore lays files and removes none. A file another entry of the
       // task left here is not this one's: an additive task's caller spares
       // what its upstream's glob covers, so under DTE it stayed beside the

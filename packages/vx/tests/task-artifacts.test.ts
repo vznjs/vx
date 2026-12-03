@@ -594,3 +594,28 @@ it('a restore takes away a file another entry of the task left that this one doe
   expect(await stat(path.join(app, 'dist', 'post', 'x')).catch(() => null)).toBeNull()
   expect(await readFile(path.join(app, 'dist', 'post', 'z'), 'utf8')).toBe('not an entry file')
 })
+
+// A landing left a file it found current as it lay, and only the stamp says
+// whose it is: unstamped, the run's save of an additive task here kept only
+// what the landing changed, over the worker's whole entry (2026-12-03).
+it('a restore stamps the files it lays, as a hit does', async () => {
+  const remote = memoryRemote()
+  const agent = await machine('agent', remote.layer)
+  const task = (root: string) => ({
+    id: 'app#post',
+    projectDir: path.join(root, 'app'),
+    command: 'post',
+    outputs: { files: ['dist/post/**'], workspaceFiles: [] },
+  })
+  const out = path.join(agent.root, 'app', 'dist', 'post')
+  await mkdir(out, { recursive: true })
+  await writeFile(path.join(out, 'x'), 'x')
+  await agent.artifacts.save(KEY, task(agent.root), { output: [], durationMs: 1 })
+
+  const here = await machine('here', remote.layer)
+  const app = path.join(here.root, 'app')
+  await here.artifacts.restore(KEY, task(here.root))
+  const rows = here.local.memo.loadOutputFilesBatch([KEY]).get(KEY) ?? []
+  expect(rows.map((r) => [r.path, r.ino !== undefined])).toEqual([['dist/post/x', true]])
+  expect(here.local.memo.isOutputsCurrent(app, rows)).toBe(true)
+})
