@@ -1,7 +1,7 @@
 # Benchmarks
 
-How vx compares with Turborepo, Nx and Vite Task on one workspace, then
-how its own overhead moved over time. The head-to-head is measured again
+How vx compares with Turborepo, Nx and Vite Task on one workspace. The
+head-to-head is measured again
 on every change to vx and filled in when the site is built.
 
 ## Head to head
@@ -217,6 +217,8 @@ probes each forked task runs cost ~8 ms of it. These tables used to say
 Nx's daemon was on; `CI=1` had always turned it off, and the harness
 keeps it off on purpose: it simulates CI.
 
+<!-- site: skip -->
+
 ### Why Turborepo was slower cold on 100 layers (2026-10-04)
 
 On the earlier 1,090-package, 100-layer shape: the order it starts
@@ -232,6 +234,8 @@ schedule, against Turborepo's measured 1m 21s and nothing ranked (`private/vx-be
 
 No `turbo.json` key changes the order. vx ranks ready tasks by remaining
 critical path, Nx by how many tasks wait on each.
+
+<!-- site: end skip -->
 
 ## Reproducible head-to-head (vx vs Turborepo vs Nx vs Vite Task)
 
@@ -312,6 +316,8 @@ version and load, and the site's
 [real repos](https://vznjs.github.io/vx/compare/real-repos/) page renders
 them; the nightly waits up to two minutes for a 1-minute load under 1
 before each workspace, prints every rep and records the load in the row.
+
+<!-- site: skip -->
 
 The harness's restore follows a cold run and its "nothing new" that
 restore, and vx paid two stalls there that the run after did not. A
@@ -470,17 +476,19 @@ Node 22.22, linux x64, 4 cores, 16 GB.
 Cold is the total wall time of the build, as on every real repo;
 restore and nothing new are runner overhead: every task is a cache hit.
 
+<!-- site: end skip -->
+
 ## How the harness runs vx
 
 Every harness (`compare.ts`, `run.ts`, `ab.ts`, `real/turbo-repo.sh`,
 `real/nx-repo.sh`) runs vx from a `vx lock` snapshot, the lock taken
-once per workspace before the timed reps, as every run reads one
-(2026-09-29). A section dated before that ran vx without a lock,
-evaluating every config per run. The harness never re-locks: a config edited after the
-lock is re-locked by running `vx lock` again, and `vx lock --check` is
-what fails loudly on a stale lock (a run trusts it, 2026-06-13,
-`docs/design/config-lock-2026-06.md`); only a project the lock lacks
-fails the run itself.
+once per workspace before the timed reps, as every run reads one. The
+harness never re-locks: a config edited after the lock is re-locked by
+running `vx lock` again, and `vx lock --check` is what fails loudly on a
+stale lock (a run trusts it, `docs/design/config-lock-2026-06.md`); only
+a project the lock lacks fails the run itself.
+
+<!-- site: skip -->
 
 Only the native-config runs (each runner on the same graph from its own
 config: the head-to-head, the scaling table) measure
@@ -488,6 +496,10 @@ vx. The real-repo runs went through `turbo()` or `nx()` on the repo's
 own `turbo.json` or Nx graph, a migration bridge rather than a claim
 (2026-10-02), and are removed (§ Real repos). Those repos are to
 be rerun on the native config `bunx @vzn/vx-migrate` writes.
+
+<!-- site: end skip -->
+
+<!-- site: skip -->
 
 ## Warm-run overhead (2026-09-02)
 
@@ -892,3 +904,5 @@ the same day; it was removed on 2026-10-14, when every run moved to the
 lock and only `vx lock` evaluates.
 
 **Source vs binary.** The runner invokes `bun packages/vx/src/bin.ts` by default, which pays ~40 ms of transpile per run that the `--bytecode` release binary does not (2026-09-09: 114 vs 71 ms on a two-package workspace; 20 projects warm 109 vs 64 ms). Set `VX_BIN=<path>` to time the shipped binary instead.
+
+<!-- site: end skip -->
