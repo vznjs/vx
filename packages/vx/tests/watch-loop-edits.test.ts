@@ -72,6 +72,9 @@ describe('vx watch loop (e2e)', () => {
         // The directory is left out: macOS's temp dir is reached through a link.
         `: the OS watch limit is reached (${code}); polling every 250 ms instead — raise it (Linux: ${knob}) to watch natively\n`,
       )
+      // Once a watch: every armed folder hits the same limit, and a line each
+      // was six for one project, a screenful for a workspace.
+      expect(w.err().split('the OS watch limit is reached').length - 1).toBe(1)
       expect(w.err()).not.toContain('cannot watch')
 
       await writeFile(path.join(f.dir, 'src', 'a.txt'), 'polled\n')
