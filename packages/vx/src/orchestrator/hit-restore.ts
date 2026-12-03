@@ -543,8 +543,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
 /**
  * Whether a file is one the entries its upstreams it adds to hold, or a
  * committed one, for an additive task; undefined when the outcome of one
- * of those is unknown: neither a direct upstream nor one a task of an
- * overlapping pair between them saw end (`noteUpstreams`). One with no rows to ask (uncached, or it ran
+ * of those is unknown: neither a direct upstream nor one a task between
+ * them saw end (`noteUpstreams`). One with no rows to ask (uncached, or it ran
  * this run: a run's rows are saved only at its end) holds what its globs
  * name. A found file neither held is one an earlier
  * run of this task left with no entry to vouch for it (`--no-cache`, a DTE
@@ -577,12 +577,13 @@ function heldFor(args: ExecuteArgs): Held | undefined {
   return held
 }
 
-/** The upstream outcomes tasks of an overlapping pair saw, by run, then task id. */
+/** The upstream outcomes each task of a run with an overlapping pair saw, by run, then task id. */
 const seenOf = new WeakMap<object, Map<string, TaskOutcome>>()
 
 /**
- * Notes the upstream outcomes of a task of an overlapping pair, for a
- * dependant further down that adds to one of them (`upstreamHeld`).
+ * Notes the upstream outcomes a task saw, in a run with an overlapping
+ * pair, for a dependant further down that adds to one of them
+ * (`upstreamHeld`).
  */
 export function noteUpstreams(args: ExecuteArgs): void {
   let seen = seenOf.get(args.run)

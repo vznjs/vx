@@ -1249,6 +1249,9 @@ async function runOnBus(
       gitFilesCache,
       hashCache,
       probesAfterWrites: lateProbes,
+      ...([...nodes.values()].some((n) => n.addsToOutputsOf !== undefined)
+        ? { overlapping: true as const }
+        : {}),
       fingerprintWatch,
       keyedProjects: keyed,
       readableDeps: readable,

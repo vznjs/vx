@@ -1390,3 +1390,51 @@ describe('overlapping outputs: an incremental dependant two steps below an uncac
     TIMEOUT,
   )
 })
+
+// The middle task writes elsewhere: gen's outcome is noted all the same.
+describe('overlapping outputs: an incremental dependant past a middle task that overlaps nothing', () => {
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it(
+    'saves no entry that holds too little',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-unsure-mid-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/x': 'X', 'src/m': 'M', 'src/ta': 'TA' },
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p dist && cp src/x dist/o' },
+                inputs: { files: ['src/x'] }, outputs: { files: ['dist/**'] },
+              },
+              mid: {
+                dependsOn: ['gen'],
+                exec: { command: 'mkdir -p out && cp src/m out/m' },
+                inputs: { files: ['src/m'] }, outputs: { files: ['out/**'] }, cache: true,
+              },
+              types: {
+                dependsOn: ['mid'],
+                exec: { command: 'mkdir -p dist/m/types && for f in src/t*; do cmp -s $f dist/m/types/$(basename $f).d || cp $f dist/m/types/$(basename $f).d; done' },
+                inputs: { files: ['src/t*'] }, outputs: { files: ['dist/m/types/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+      })
+      const off = { localRead: true, localWrite: false, remoteRead: false, remoteWrite: false }
+      expect((await run({ cwd: root, tasks: ['types'], log: silent, cache: off })).ok).toBe(true)
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      await rm(path.join(app, 'dist'), { recursive: true })
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      expect(tree(app)).toEqual([
+        ['dist/m/types/ta.d', 'TA'],
+        ['dist/o', 'X'],
+      ])
+    },
+    TIMEOUT,
+  )
+})
