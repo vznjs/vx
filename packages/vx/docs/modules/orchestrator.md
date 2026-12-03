@@ -1569,8 +1569,9 @@ entry left them, replays and returns. The run's scheduler settles such a
 restore-tier hit in place through `settleProbedHit` (graph.md,
 `settleNow`), so a warm hit costs no dispatch and no promise. Anything
 else (no rows, a moved directory, a workspace output) walks. An additive
-task is current on neither path while another of its entries left a file
-this one does not hold (`leavesOwn`): the restore takes it away.
+task's walk is not current while another of its entries left a file this
+one does not hold (`ownLeftovers`): the restore takes it away, and no
+snapshot vouches for that tree.
 
 ### In place, never clean-then-restore
 

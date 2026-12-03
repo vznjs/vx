@@ -129,6 +129,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   // an `exists` + a tar read per hit — 1.7 ms each on a four-task real repo
   // whose `link` and `element` tasks declare `outputs: []` (`VX_DEBUG_TIMING`).
   let skipRestore = !anyOutputs
+  // An additive task's leftovers the current-tree check found, for its restore.
+  let found: Leftovers | undefined
   // The walk that found the tree stale, handed to the clean when nothing was
   // awaited between them: the clean's own walk would only repeat it.
   let walked: { proj: Tree; ws: Tree } | undefined
@@ -215,8 +217,27 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         const endStat = span('output stat')
         skipRestore =
           args.run.cache.memo.isOutputsCurrent(node.projectDir, projExpected) &&
-          args.run.cache.memo.isOutputsCurrent(args.run.workspaceRoot, wsExpected) &&
-          !(additive && leavesOwn(args, hash, projExpected, wsExpected))
+          args.run.cache.memo.isOutputsCurrent(args.run.workspaceRoot, wsExpected)
+        // Its rows current, an additive tree is not while a file another of
+        // its entries left lies there: the restore takes it away. The
+        // snapshot below is then not taken, so `currentHit`, which trusts
+        // it, never meets such a tree.
+        if (skipRestore && additive) {
+          const left = ownLeftovers(
+            args,
+            hash,
+            projExpected.map((e) => e.path),
+            wsExpected.map((e) => e.path),
+            {
+              rels: new Set(actualAbs.map((p) => relPosix(node.projectDir, p))),
+              wsRels: new Set(actualWsAbs.map((p) => relPosix(args.run.workspaceRoot, p))),
+            },
+          )
+          if (left.rels.length + left.wsRels.length > 0) {
+            found = left
+            skipRestore = false
+          }
+        }
         endStat()
         // The walk ran and proved the tree current (rows absent, or a
         // directory had moved — a benign touch): snapshot the directories
@@ -313,7 +334,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     // An additive task's files another of its entries left that this one
     // does not hold: a restore of this entry alone left them, so the tree
     // held a file no run of this key writes.
-    let leftovers: { rels: string[]; wsRels: string[] } | undefined
+    let leftovers: Leftovers | undefined
     // The restore writes into the tree as a command would, and a write in a
     // cycle no window covers is the user's to `vx watch` (`sawEvent`): with
     // none, a hit's restore started one more cycle whenever the next
@@ -371,7 +392,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           }
         }
       } else {
-        leftovers = ownLeftovers(args, hash, heldRels, heldWsRels)
+        leftovers = found ?? ownLeftovers(args, hash, heldRels, heldWsRels)
       }
       await args.run.cache.restoreOutputs(hash, node.projectDir, args.run.workspaceRoot, {
         files: outputs,
@@ -466,57 +487,55 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
   return hitOutcome(restore, !skipRestore && anyOutputs)
 }
 
+/** Files an additive task's other entries left, project and workspace rels. */
+interface Leftovers {
+  readonly rels: string[]
+  readonly wsRels: string[]
+}
+
 /**
  * The files an additive task's other entries hold that this entry does not,
  * where they lie as that entry left them (the proof a hit trusts): its own,
  * from an earlier run or restore. The upstream's files have no row of this
  * task's, and one it rewrote in place is current for the upstream instead.
+ * A committed file is left out: no clean deletes it, so a restore for it
+ * would leave it. `present`, from a walk, spares a stat of each path the
+ * tree does not hold.
  */
 function ownLeftovers(
   args: ExecuteArgs,
   hash: string,
   heldRels: readonly string[],
   heldWsRels: readonly string[],
-): { rels: string[]; wsRels: string[] } {
+  present?: { rels: ReadonlySet<string>; wsRels: ReadonlySet<string> },
+): Leftovers {
   const { node } = args
+  const { cache, workspaceRoot, gitFilesCache } = args.run
   const rels = new Set<string>()
   const wsRels = new Set<string>()
-  const others = taskEntryHashes(args.run.cache, node.id).filter((h) => h !== hash)
+  const others = taskEntryHashes(cache, node.id).filter((h) => h !== hash)
   if (others.length === 0) return { rels: [], wsRels: [] }
   const held = new Set(heldRels)
   const heldWs = new Set(heldWsRels)
-  for (const rows of args.run.cache.memo.loadOutputFilesBatch(others).values()) {
+  let projCommitted: ((abs: string) => boolean) | undefined
+  let wsCommitted: ((abs: string) => boolean) | undefined
+  for (const rows of cache.memo.loadOutputFilesBatch(others).values()) {
     for (const row of rows) {
       if (row.ino === undefined) continue
       const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
       const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
-      if ((ws ? heldWs : held).has(rel)) continue
-      const root = ws ? args.run.workspaceRoot : node.projectDir
-      if (args.run.cache.memo.isOutputsCurrent(root, [{ ...row, path: rel }]))
-        (ws ? wsRels : rels).add(rel)
+      const found = ws ? wsRels : rels
+      if ((ws ? heldWs : held).has(rel) || found.has(rel)) continue
+      if (present !== undefined && !(ws ? present.wsRels : present.rels).has(rel)) continue
+      const root = ws ? workspaceRoot : node.projectDir
+      const committed = ws
+        ? (wsCommitted ??= committedFiles(gitFilesCache, root))
+        : (projCommitted ??= committedFiles(gitFilesCache, root))
+      if (committed(path.join(root, rel))) continue
+      if (cache.memo.isOutputsCurrent(root, [{ ...row, path: rel }])) found.add(rel)
     }
   }
   return { rels: [...rels], wsRels: [...wsRels] }
-}
-
-/**
- * Whether another entry of an additive task left a file this one does not
- * hold: its rows current does not make the tree current, and the restore
- * takes that file away (`ownLeftovers`).
- */
-function leavesOwn(
-  args: ExecuteArgs,
-  hash: string,
-  rows: ReadonlyArray<{ path: string }>,
-  wsRows: ReadonlyArray<{ path: string }>,
-): boolean {
-  const left = ownLeftovers(
-    args,
-    hash,
-    rows.map((r) => r.path),
-    wsRows.map((r) => r.path),
-  )
-  return left.rels.length > 0 || left.wsRels.length > 0
 }
 
 /**
@@ -553,8 +572,6 @@ export function currentHit(restore: RestoreHitArgs): (() => TaskOutcome) | undef
     // lstat'ed (`OutputIndex.dirModes`).
     if (!args.run.cache.memo.outputDirsCurrent(node.projectDir, dirRows)) return undefined
     if (!args.run.cache.memo.isOutputsCurrent(node.projectDir, expected)) return undefined
-    if ((node.addsToOutputsOf?.length ?? 0) > 0 && leavesOwn(args, hash, expected, []))
-      return undefined
   }
   return () => hitOutcome(restore, false)
 }
