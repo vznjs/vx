@@ -1048,7 +1048,10 @@ the edit's key. A hit restored after one of its inputs moved is dated
 the same way (`tests/inputs-moved.test.ts`), and once the graph is done so
 are the kept outputs of any task whose input moved since its key: a
 dependant's command may have rebuilt them from the old bytes (`tsc -b` builds the projects it
-references; `tests/upstream-input-moved.test.ts`). A file
+references; `tests/upstream-input-moved.test.ts`). So are a dependant's,
+when it ran over such a task and is not saved for it: `tsc -b` judges a
+reference by its newest source, which the edit left older than the
+dependant's dist. A file
 vx's own output goes to (`vx run build > build.log`, or on Linux
 `| tee build.log`, with the log inside the task's inputs, or a
 dependency's) moves every run: the line says so,

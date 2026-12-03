@@ -291,7 +291,7 @@ export async function keyStillTrue(
  * and the old bytes were saved under the edit's key. Dated back to just
  * before the run began, they are older than any edit the re-check found.
  */
-async function backdateKeptOutputs(m: MissRun): Promise<void> {
+export async function backdateKeptOutputs(m: MissRun): Promise<void> {
   if (!m.policy.keepOutputs) return
   await backdateOutputs(m.args, m.policy.outputs, m.policy.wsOutputs)
 }
