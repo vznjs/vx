@@ -10,6 +10,8 @@
 import path from 'node:path'
 import {
   type CacheEntry,
+  type CacheLayer,
+  type GitFilesCache,
   cleanOutputPaths,
   committedFiles,
   outputWalkTakes,
@@ -224,7 +226,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         // it, never meets such a tree.
         if (skipRestore && additive) {
           const left = ownLeftovers(
-            args,
+            placeOf(args),
             hash,
             projExpected.map((e) => e.path),
             wsExpected.map((e) => e.path),
@@ -392,7 +394,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           }
         }
       } else {
-        leftovers = found ?? ownLeftovers(args, hash, heldRels, heldWsRels)
+        leftovers = found ?? ownLeftovers(placeOf(args), hash, heldRels, heldWsRels)
       }
       await args.run.cache.restoreOutputs(hash, node.projectDir, args.run.workspaceRoot, {
         files: outputs,
@@ -493,6 +495,24 @@ interface Leftovers {
   readonly wsRels: string[]
 }
 
+/** Whose leftovers `ownLeftovers` asks for, and where its outputs lie. */
+interface LeftoverPlace {
+  readonly cache: CacheLayer
+  readonly taskId: string
+  readonly projectDir: string
+  readonly workspaceRoot: string
+  readonly gitFilesCache?: GitFilesCache
+}
+
+/** `ownLeftovers` of a hit restored here. */
+const placeOf = (args: ExecuteArgs): LeftoverPlace => ({
+  cache: args.run.cache,
+  taskId: args.node.id,
+  projectDir: args.node.projectDir,
+  workspaceRoot: args.run.workspaceRoot,
+  ...(args.run.gitFilesCache !== undefined ? { gitFilesCache: args.run.gitFilesCache } : {}),
+})
+
 /**
  * The files an additive task's other entries hold that this entry does not,
  * where they lie as that entry left them (the proof a hit trusts): its own,
@@ -502,18 +522,17 @@ interface Leftovers {
  * would leave it. `present`, from a walk, spares a stat of each path the
  * tree does not hold.
  */
-function ownLeftovers(
-  args: ExecuteArgs,
+export function ownLeftovers(
+  at: LeftoverPlace,
   hash: string,
   heldRels: readonly string[],
   heldWsRels: readonly string[],
   present?: { rels: ReadonlySet<string>; wsRels: ReadonlySet<string> },
 ): Leftovers {
-  const { node } = args
-  const { cache, workspaceRoot, gitFilesCache } = args.run
+  const { cache, taskId, projectDir, workspaceRoot, gitFilesCache } = at
   const rels = new Set<string>()
   const wsRels = new Set<string>()
-  const others = taskEntryHashes(cache, node.id).filter((h) => h !== hash)
+  const others = taskEntryHashes(cache, taskId).filter((h) => h !== hash)
   if (others.length === 0) return { rels: [], wsRels: [] }
   const held = new Set(heldRels)
   const heldWs = new Set(heldWsRels)
@@ -527,7 +546,7 @@ function ownLeftovers(
       const found = ws ? wsRels : rels
       if ((ws ? heldWs : held).has(rel) || found.has(rel)) continue
       if (present !== undefined && !(ws ? present.wsRels : present.rels).has(rel)) continue
-      const root = ws ? workspaceRoot : node.projectDir
+      const root = ws ? workspaceRoot : projectDir
       const committed = ws
         ? (wsCommitted ??= committedFiles(gitFilesCache, root))
         : (projCommitted ??= committedFiles(gitFilesCache, root))

@@ -7,12 +7,15 @@
 import {
   type CacheLayer,
   type ResolvedRemote,
+  cleanOutputPaths,
   resolveOutputTree,
   resolveWorkspaceOutputTree,
   sayRemoteFault,
 } from '../cache/index.js'
 import type { CapturedChunk } from '../exec/index.js'
 import { secretMask, thrownMessage } from '../util/index.js'
+import { WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
+import { ownLeftovers } from './hit-restore.js'
 import { decodeOutputLog, encodeOutputLog, maskedOutputLog } from './output-log.js'
 
 /** The task a `TaskArtifacts` call names: where its outputs are and what ran. */
@@ -155,6 +158,29 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
       const entry = await (cache.getSaved ? cache.getSaved(key, ctx) : cache.get(key, ctx))
       if (entry === null) return null
       await cache.restoreOutputs(key, task.projectDir, workspaceRoot, task.outputs)
+      // A restore lays files and removes none. A file another entry of the
+      // task left here is not this one's: an additive task's caller spares
+      // what its upstream's glob covers, so under DTE it stayed beside the
+      // new files and the run's save kept it (2026-12-03). As a hit does.
+      const prefix = WORKSPACE_OUTPUT_PREFIX
+      const left = ownLeftovers(
+        { cache, taskId: task.id, projectDir: task.projectDir, workspaceRoot },
+        key,
+        entry.outputFiles.filter((p) => !p.startsWith(prefix)),
+        entry.outputFiles.filter((p) => p.startsWith(prefix)).map((p) => p.slice(prefix.length)),
+      )
+      if (left.rels.length > 0)
+        await cleanOutputPaths({
+          projectDir: task.projectDir,
+          rels: left.rels,
+          outputs: task.outputs.files,
+        })
+      if (left.wsRels.length > 0)
+        await cleanOutputPaths({
+          projectDir: workspaceRoot,
+          rels: left.wsRels,
+          outputs: task.outputs.workspaceFiles,
+        })
       return decodeOutputLog(entry.stdout)
     },
 
