@@ -33,7 +33,10 @@ async function lock(
   await writeFile(path.join(dir, '.env.production.local'), 'A=2\n')
   await writeFile(path.join(dir, '.env.example'), 'A=\n')
   await writeFile(path.join(dir, 'gen.local'), 'out\n')
-  for (const [f, text] of Object.entries(extra)) await writeFile(path.join(dir, f), text)
+  for (const [f, text] of Object.entries(extra)) {
+    await mkdir(path.dirname(path.join(dir, f)), { recursive: true })
+    await writeFile(path.join(dir, f), text)
+  }
   await writeFile(path.join(dir, 'vx.config.mjs'), `export default { tasks: { ${tasks} } }\n`)
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: root }).exitCode).toBe(0)
   const r = Bun.spawnSync({
@@ -246,5 +249,18 @@ describe('vx lock and what a key never sees', () => {
     expect(r.err).toContain(
       'packages/app#build: exec.env.passThrough forwards BUN_PUBLIC_API, NX_PUBLIC_SITE, which a bundler writes into its output',
     )
+  })
+
+  // A directory git ignores whole, named by a glob's own directory, is read
+  // from disk and keyed (`ignoredReach`): the note said it was left out.
+  it('names no file in an ignored directory a glob names outright', async () => {
+    const r = await lock(
+      task('build', { files: ['src/**', 'cfg.local/*.json', '.env*', '.env.production.local'] }),
+      {
+        'cfg.local/a.json': '{}\n',
+      },
+    )
+    expect(r.code).toBe(0)
+    expect(r.err).not.toContain('cfg.local/a.json')
   })
 })

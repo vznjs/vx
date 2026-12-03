@@ -36,6 +36,7 @@ import {
   DOT_VX_GITATTRIBUTES,
   fsRefusalHint,
   ignoredByGlobs,
+  listedSync,
   ignoredInputLine,
   isFsRefusal,
   isOutOfFds,
@@ -61,7 +62,7 @@ import {
   writeAllOrNone,
   writeNoFollow,
 } from '../util/index.js'
-import { answerRuntime } from '../cache/index.js'
+import { answerRuntime, namedIgnoredReach } from '../cache/index.js'
 import * as ui from '../ui/index.js'
 import { refusalNotice, sayNotice } from '../ui/index.js'
 import {
@@ -1113,14 +1114,41 @@ async function unkeyedReads(root: string, check: GraphCheck): Promise<string[]> 
         `${unread.join(', ')} beside its config ${unread.length === 1 ? 'is' : 'are'} in no input, and Vite, Next and Bun load ${unread.length === 1 ? 'it' : 'them'} on their own — add ${add.length === 1 ? add[0] : `${add.slice(0, -1).join(', ')} and ${add.at(-1)}`} to inputs.files${named.length === 0 ? '' : ` (git ignores ${named.join(', ')}, and a glob reads only what git lists)`}, or '!.env*' if the task reads none`,
       )
     }
+  const keyedDirs = outrightIgnoredDirs(
+    root,
+    found.filter((f) => ignored?.has(f.ws) === true && f.rel.includes('/')).map((f) => f.ws),
+  )
   const ignoredLines = found
-    .filter((f) => ignored?.has(f.ws) === true)
+    .filter((f) => ignored?.has(f.ws) === true && !keyedDirs.has(path.posix.dirname(f.ws)))
     .map((f) => ignoredInputLine(f.task, f.rel, f.glob))
   const lines = [...tasksOf].map(
     ([line, tasks]) =>
       `${tasks.length <= 3 ? tasks.join(', ') : `${tasks.slice(0, 2).join(', ')} and ${tasks.length - 2} more tasks`}: ${line}`,
   )
   return [...ignoredLines, ...lines]
+}
+
+/**
+ * The directories of `files` (root-relative) a glob names outright and git
+ * lists nothing in, or ignores a new file directly in (`cfg/` ignored
+ * whole): a run reads such a directory from disk and keys what the glob
+ * matches there (`ignoredReach`), so its files are not left out.
+ */
+function outrightIgnoredDirs(root: string, files: readonly string[]): Set<string> {
+  const dirs = [...new Set(files.map((f) => path.posix.dirname(f)))]
+  if (dirs.length === 0) return new Set()
+  const listed = listedSync(root, dirs)
+  if (listed === null) return new Set()
+  const held = new Set(
+    dirs.filter((d) => listed.some((p) => p.startsWith(`${d}/`))).map((d) => path.join(root, d)),
+  )
+  return new Set(
+    namedIgnoredReach(
+      root,
+      dirs.map((d) => path.join(root, d)),
+      held,
+    ).map((d) => relPosix(root, d)),
+  )
 }
 
 /**
