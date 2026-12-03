@@ -12,6 +12,7 @@ import { afterEach, expect, it, spyOn } from 'bun:test'
 import type { TaskNode } from '../src/graph/index.js'
 import { commandWindows } from '../src/orchestrator/command-windows.js'
 import type { ExecuteArgs } from '../src/orchestrator/execute-task.js'
+import { fsClockNow } from '../src/memo/index.js'
 import { KeyedTasks } from '../src/orchestrator/upstream-inputs.js'
 
 let root: string | undefined
@@ -75,4 +76,30 @@ it('a window opened while a re-check awaits keeps its project checked', async ()
   } finally {
     clock.mockRestore()
   }
+})
+
+it("a hit's input written after git listed it, before its key, has moved", async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-window-race-'))
+  const app = path.join(root, 'app')
+  await mkdir(path.join(app, 'src'), { recursive: true })
+  const file = path.join(app, 'src/a')
+  const nodes = new Map<string, TaskNode>([['app#build', node('app#build', app)]])
+  // Git vouched for the file's OID here; a `setup` hook or an editor wrote it after.
+  const enumeratedAtMs = Date.now()
+  await Bun.sleep(20)
+  writeFileSync(file, 'EDITED\n')
+  await Bun.sleep(50)
+  const keyed = new KeyedTasks(nodes, fsClockNow(root), Date.now())
+  const run = {
+    workspaceRoot: root,
+    cacheDir: root,
+    cache: { memo: { hashFile: async () => 'EDITED' } },
+    gitFilesCache: { enumeratedAtMs, oidsFor: () => undefined, identityOf: () => undefined },
+  }
+  const args = { node: nodes.get('app#build')!, run, executor: {} } as unknown as ExecuteArgs
+  keyed.dispatched(args)
+  keyed['keyed'].get('app#build')!.files = Promise.resolve([file])
+  // Before the fix: judged from the key's time, it had not moved, and the
+  // hit's restore stayed newer than the edit.
+  expect(await keyed.ownMoved(args)).toBe(file)
 })

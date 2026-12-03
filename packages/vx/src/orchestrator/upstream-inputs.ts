@@ -43,6 +43,8 @@ interface Keyed {
   facts?: readonly InputFact[]
   /** A hit's input files, listed again on the first dependant's save. */
   files?: Promise<readonly string[]>
+  /** Its command ran here: `at` is its end, and its own re-check covered the command. */
+  ran?: boolean
 }
 
 /** `lstatSync(file).ctimeMs`, or undefined when there is no file. */
@@ -159,6 +161,7 @@ export class KeyedTasks {
     if (k === undefined) return
     k.at = at
     k.atMs = Date.now()
+    k.ran = true
     if (facts !== undefined) k.facts = facts
     this.dirty.add(args.node.id)
   }
@@ -431,7 +434,14 @@ async function movedFile(
   ctimeOf: CtimeOf,
 ): Promise<string | undefined> {
   const { cache, gitFilesCache } = dependant.run
-  const at = k.at
+  // A tracked file's key folds the OID git vouched for when its enumeration
+  // began, before the key was taken: a write since then (an editor's save,
+  // a `setup` hook) moved it. A task that ran answers from its command's end.
+  const indexedAtMs = gitFilesCache?.enumeratedAtMs
+  const at =
+    k.ran !== true && indexedAtMs !== undefined && indexedAtMs < k.atMs
+      ? k.at - (k.atMs - indexedAtMs)
+      : k.at
   k.files ??= ownInputs(k.args)
   const { projectDir } = k.args.node
   for (const f of await k.files) {
