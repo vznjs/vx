@@ -1043,7 +1043,10 @@ derivation, step 11). This covers a formatter rewriting its own input
 run: left newer than the edit, a tool that judges by mtime (`tsc -b`,
 make) found itself up to date next run and saved the old bytes under
 the edit's key. A hit restored after one of its inputs moved is dated
-the same way (`tests/inputs-moved.test.ts`). A file
+the same way (`tests/inputs-moved.test.ts`), and so are a dependency's
+kept outputs once its input moved under a dependant's command, which may
+have rebuilt them from the old bytes (`tsc -b` builds the projects it
+references; `tests/upstream-input-moved.test.ts`). A file
 vx's own output goes to (`vx run build > build.log`, or on Linux
 `| tee build.log`, with the log inside the task's inputs, or a
 dependency's) moves every run: the line says so,

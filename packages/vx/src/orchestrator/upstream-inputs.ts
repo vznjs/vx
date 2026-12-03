@@ -83,6 +83,8 @@ export class KeyedTasks {
   private readonly savedHere: { args: ExecuteArgs; hash: string }[] = []
   /** Windows opened so far: a `reachedSince` answer stands until another opens. */
   private opens = 0
+  /** The tasks that keep their outputs (`outputs.clean: false`), by id. */
+  private readonly keepers = new Set<string>()
 
   constructor(
     private readonly nodes: ReadonlyMap<string, TaskNode>,
@@ -132,6 +134,12 @@ export class KeyedTasks {
     const { id, projectDir } = args.node
     this.keyed.set(id, { args, at: this.keysFrom, atMs: this.keysFromMs })
     this.dirty.add(id)
+    const { config, addsToOutputsOf } = args.node
+    if (
+      (addsToOutputsOf?.length ?? 0) === 0 &&
+      (config.outputs?.clean ?? args.run.cleanOutputs ?? true) === false
+    )
+      this.keepers.add(id)
     const ids = this.byProject.get(projectDir)
     if (ids === undefined) this.byProject.set(projectDir, new Set([id]))
     else ids.add(id)
@@ -245,6 +253,31 @@ export class KeyedTasks {
     if (k === undefined || args.node.config.inputs === undefined) return undefined
     const sweep = movedSince(k, args, ctimeNow)
     return typeof sweep === 'object' ? await sweep : sweep
+  }
+
+  /**
+   * The tasks under `args` that keep their outputs with an input written
+   * since their key was taken. A dependant's command may rebuild such a
+   * task's outputs itself (`tsc -b` builds the projects it references) from
+   * the bytes before the write, dated after it.
+   */
+  async movedKeepers(args: ExecuteArgs): Promise<ExecuteArgs[]> {
+    if (this.keepers.size === 0) return []
+    const bits = this.bitsOf(args.node)
+    const found: ExecuteArgs[] = []
+    for (const id of this.keepers) {
+      const i = this.index.get(id)
+      if (i === undefined || (bits[i >>> 5]! & (1 << (i & 31))) === 0) continue
+      const k = this.keyed.get(id)!
+      if (
+        k.args.node.config.inputs === undefined ||
+        k.args.node.config.exec?.persistent !== undefined
+      )
+        continue
+      const sweep = movedSince(k, args, ctimeNow)
+      if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) found.push(k.args)
+    }
+    return found
   }
 
   /**
