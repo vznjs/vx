@@ -25,7 +25,7 @@ import {
   writeIndexBlobs,
 } from '../cache/index.js'
 import { LINK_MODE, type OutputFileRow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
-import { OutputsFailed, type TaskOutcome } from '../graph/index.js'
+import { isCacheHit, OutputsFailed, type TaskOutcome } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
 import {
   anyTaskGlob,
@@ -312,8 +312,9 @@ export class OutputGuard {
    * Whether a file the additive run found and left alone is one a save or
    * restore of this task left there: the proof a hit trusts
    * (`isOutputsCurrent`) against the rows of any of its entries. Read on
-   * the first such file only; the upstream's files and what nobody saved
-   * have no row of this task's and stay the upstream's. `wasLeft` asks the
+   * the first such file only; the upstream's files have no row of this
+   * task's and stay the upstream's, and one no entry holds is its own
+   * (`upstreamFiles`). `wasLeft` asks the
    * same of a file the run removed, by the stamp it had before the run: a
    * hit takes such a file away too (`ownLeftovers`), so the removal is one
    * an entry reproduces.
@@ -345,9 +346,15 @@ export class OutputGuard {
       }
       return byPath.get(abs) ?? []
     }
+    let upstream: { has: ((abs: string) => boolean) | undefined } | undefined
+    const noUpstreams = (abs: string): boolean => {
+      upstream ??= { has: this.upstreamFiles() }
+      return upstream.has !== undefined && !upstream.has(abs)
+    }
     return {
       left: (abs) =>
-        rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])),
+        rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
+        noUpstreams(abs),
       wasLeft: (abs, was) =>
         rowsAt(abs).some(([, row]) => {
           // `isOutputsCurrent`'s proof, on the stamp: a link's row holds no mtime.
@@ -362,6 +369,57 @@ export class OutputGuard {
           )
         }),
     }
+  }
+
+  /**
+   * Whether a file is one of the entries its upstreams it adds to hold, or
+   * undefined when one of those is not a direct upstream restored or
+   * found current this run (a run's rows are saved only at its end) or
+   * holds no rows to ask. A found file neither held, nor committed, is one
+   * an earlier run of this task left with no entry to vouch for it
+   * (`--no-cache`, a DTE landing): its own, or the next entry held only
+   * what it rewrote and a restore over a wiped tree lost the rest
+   * (2026-12-03). Undefined too when a dependant adds to this task's
+   * outputs: its files would read as this task's. A removed such file
+   * still refuses the save (`wasLeft`): no hit takes it away.
+   */
+  private upstreamFiles(): ((abs: string) => boolean) | undefined {
+    const { args, cleanArgs, wsCleanArgs } = this
+    const { node } = args
+    if ((node.outputsAddedToBy?.length ?? 0) > 0) return undefined
+    const ids = new Set(node.addsToOutputsOf)
+    const deps = new Map<string, TaskOutcome>()
+    const add = (o: TaskOutcome): void => {
+      if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
+      else if (ids.has(o.node.id)) deps.set(o.node.id, o)
+    }
+    args.upstream.forEach(add)
+    if (deps.size !== ids.size) return undefined
+    const hits = [...deps.values()]
+    if (hits.some((d) => !isCacheHit(d.status) || d.hash === undefined)) return undefined
+    const read = args.run.cache.memo.loadOutputFilesBatch(hits.map((d) => d.hash!))
+    const held = new Set<string>()
+    const dirs: string[] = []
+    for (const d of hits) {
+      const rows = read.get(d.hash!)
+      if (rows === undefined || rows.length === 0) return undefined
+      for (const row of rows) {
+        const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+        const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
+        const at = path.join(
+          ws ? args.run.workspaceRoot : d.node.projectDir,
+          stripTrailingSlash(rel),
+        )
+        held.add(at)
+        // A directory row holds what lies under it (a linked directory).
+        if (rel.endsWith('/') || row.mode === LINK_MODE) dirs.push(at + path.sep)
+      }
+    }
+    return (abs) =>
+      held.has(abs) ||
+      dirs.some((d) => abs.startsWith(d)) ||
+      cleanArgs.committed(abs) ||
+      wsCleanArgs.committed(abs)
   }
 
   /**

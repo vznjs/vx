@@ -1452,8 +1452,11 @@ With the rule off, an edge fixes the order, and the dependant is
   restore of this task left it exactly so (a row of one of its entries,
   current by the same proof): an incremental emitter (`tsc`, `cmp || cp`)
   rewrites only what changed, and its entry held only those, so a hit
-  over a wiped tree restored without the rest. A stale file of its own
-  that its command leaves is saved too, as under Turbo;
+  over a wiped tree restored without the rest. So is a found,
+  uncommitted file no entry of an upstream it adds to holds, when each
+  of them was a hit this run: an earlier run left it unsaved
+  (`--no-cache`, a distributed landing). A
+  stale file of its own that its command leaves is saved too;
 - a run that **removes** a file it found (a bundler deleting the
   upstream's intermediate) saves nothing: an artifact holds what a run
   wrote, never what it took away, and the upstream's restore puts the
