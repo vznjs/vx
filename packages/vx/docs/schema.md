@@ -1839,9 +1839,9 @@ interface TaskOutputs {
   cached and restored on every machine.
 - `clean: false` still starts a retry clean, and a hit still restores the
   cached files bit-identically.
-- `clean: false` and an input edited while the command ran: the result is
-  not saved, and the outputs it kept are dated to just before the run, so
-  a tool that judges by mtime (`tsc -b`, make) rebuilds on the next run.
+- `clean: false` and an input edited mid-run: nothing is saved, and the
+  kept outputs are dated before the run.
+- So a tool that judges by mtime (`tsc -b`, make) rebuilds next run.
 - `clean` omitted: the workspace's `outputs.clean` decides, else `true`. A
   workspace `false` keys the task as its own `false` would.
 
