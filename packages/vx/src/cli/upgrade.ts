@@ -1346,7 +1346,8 @@ export function parseUpgradeArgs(argv: readonly string[]): UpgradeArgs {
   if (extra !== undefined) {
     return { global, error: `unexpected argument: ${extra}${seeHelp('upgrade')}` }
   }
-  return tag === undefined ? { global } : { global, tag }
+  // `latest` is the default the help names: typed, it is that default.
+  return tag === undefined || tag === 'latest' ? { global } : { global, tag }
 }
 
 export async function upgradeCmd(argv: readonly string[]): Promise<number> {
