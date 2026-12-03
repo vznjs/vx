@@ -45,16 +45,18 @@ it.skipIf(process.platform !== 'linux')(
     expect(vxAt(undefined, r, 'lock').exitCode).toBe(0)
     // Outputs on disk: the forced run's clean is the call the full table refuses.
     expect(vxAt(undefined, r, 'run', 'build', '--all').exitCode).toBe(0)
-    // Bun's own start needs a machine-dependent share of the table: at 48 a
-    // CI runner's bun died before vx ran. A sweep finds a limit vx reaches.
-    let named = 0
-    for (const limit of [48, 56, 64, 72, 80]) {
+    // Bun's own start, and each thread it starts, needs a machine-dependent
+    // share of the table: below it bun dies with its own "ProcessFdQuotaExceeded"
+    // (a Worker it cannot start, 48 to 64 here, 48 to 80 on a CI runner). A
+    // sweep up to the first limit vx reaches.
+    let named = false
+    for (let limit = 40; limit <= 160 && !named; limit += 4) {
       const p = vxAt(limit, r, 'run', 'build', '--all', '--force', '--concurrency', '24')
       const out = p.stdout.toString() + p.stderr.toString()
       expect(out).not.toContain('projects.lock is invalid')
-      if (out.includes('out of file descriptors; raise the limit (ulimit -n 4096)')) named++
+      named = out.includes('out of file descriptors; raise the limit (ulimit -n 4096)')
     }
-    expect(named).toBeGreaterThan(0)
+    expect(named).toBe(true)
   },
   120_000,
 )
