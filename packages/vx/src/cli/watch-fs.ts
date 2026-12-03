@@ -30,6 +30,18 @@ export function isIgnoredDir(segments: readonly string[]): boolean {
  */
 export const WATCH_PROBE = '.vx-watch-probe'
 
+/**
+ * The Linux knob behind a watch refusal. ENOSPC is a full inotify watch
+ * table; EMFILE is the user's inotify instances, which other watchers (an
+ * editor, dev servers) already hold, or the open-file limit: naming
+ * max_user_watches for it sent the reader to raise a limit that was not met.
+ */
+function limitKnob(code: string): string {
+  return code === 'EMFILE'
+    ? 'sysctl fs.inotify.max_user_instances, or the open-file limit (ulimit -n)'
+    : 'sysctl fs.inotify.max_user_watches'
+}
+
 /** How long a watcher gets to report its own probe before the loop goes on without proof. */
 export const WATCH_PROBE_TIMEOUT_MS = 2_000
 
@@ -409,7 +421,7 @@ function treeWatcher(
         }
         ui.say(
           'warn',
-          `vx watch: ${abs}: the OS watch limit is reached (${code}); directories made from here on are not watched — raise it (Linux: sysctl fs.inotify.max_user_watches)\n`,
+          `vx watch: ${abs}: the OS watch limit is reached (${code}); directories made from here on are not watched — raise it (Linux: ${limitKnob(code!)})\n`,
         )
       }
       return
@@ -547,7 +559,7 @@ export class WatcherPool {
       watchers[at] = this.poll(dir, recursive, onEvent)
       ui.say(
         'warn',
-        `vx watch: ${dir}: the OS watch limit is reached (${code}); polling every ${pollIntervalMs()} ms instead — raise it (Linux: sysctl fs.inotify.max_user_watches) to watch natively\n`,
+        `vx watch: ${dir}: the OS watch limit is reached (${code}); polling every ${pollIntervalMs()} ms instead — raise it (Linux: ${limitKnob(code)}) to watch natively\n`,
       )
     }
     try {
@@ -567,7 +579,7 @@ export class WatcherPool {
       watchers.push(this.poll(dir, recursive, onEvent))
       ui.say(
         'warn',
-        `vx watch: ${dir}: the OS watch limit is reached (${code}); polling every ${pollIntervalMs()} ms instead — raise it (Linux: sysctl fs.inotify.max_user_watches) to watch natively\n`,
+        `vx watch: ${dir}: the OS watch limit is reached (${code}); polling every ${pollIntervalMs()} ms instead — raise it (Linux: ${limitKnob(code)}) to watch natively\n`,
       )
       return handle
     }
