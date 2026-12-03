@@ -234,6 +234,17 @@ export class KeyedTasks {
   }
 
   /**
+   * The first of the task's own input files written since its key was
+   * taken, or undefined: asked of a hit whose restore dated its files now.
+   */
+  async ownMoved(args: ExecuteArgs): Promise<string | undefined> {
+    const k = this.keyed.get(args.node.id)
+    if (k === undefined || args.node.config.inputs === undefined) return undefined
+    const sweep = movedSince(k, args, ctimeNow)
+    return typeof sweep === 'object' ? await sweep : sweep
+  }
+
+  /**
    * Once the graph is done: every input under an entry this run saved, each
    * file stat'd once, and each entry over one written after its task's key
    * was taken removed again. Writes in contract were judged at each save;

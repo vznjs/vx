@@ -42,8 +42,10 @@ import {
   outputDirPrefixes,
 } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
+import { backdateOutputs } from './input-recheck.js'
 import { entryHolds } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
+import { taskPolicy } from './task-policy.js'
 
 export interface RestoreHitArgs {
   args: ExecuteArgs
@@ -498,6 +500,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     }
     // The tree now holds this entry's bytes: stamp them for the next hit.
     args.run.cache.memo.recordOutputStamps?.(hash, node.projectDir, args.run.workspaceRoot)
+    // Kept for the next run's command (`outputs.clean: false`), they are
+    // dated now: an input edited after the key was taken (an editor's save
+    // while this restored) is older, and a tool judging by mtime (`tsc -b`,
+    // make) found itself up to date and saved these bytes under the edit's key.
+    if (taskPolicy(args).keepOutputs && (await args.run.keyedTasks?.ownMoved(args)) !== undefined)
+      await backdateOutputs(args, outputs, wsOutputs)
     // The directory snapshot behind the NEXT hit's skip-restore, taken at run
     // end from the run's list (as the miss path does, see miss-save.ts): the
     // restore renamed into these directories microseconds ago, inside the
