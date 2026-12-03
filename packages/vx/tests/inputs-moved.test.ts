@@ -1296,3 +1296,45 @@ describe('describeTaskInputs dates each fact from where it was learned', () => {
     TIMEOUT,
   )
 })
+
+// A tool that judges by mtime (`tsc -b`, make) and keeps its last outputs
+// (`outputs.clean: false`): an edit while it ran left outputs newer than
+// the edit, so the next run did nothing, passed, and saved the old bytes
+// under the edit's key. The withheld run's kept outputs are dated back to
+// the key's moment, before the edit.
+describe('outputs.clean: false and an edit during the command', () => {
+  it(
+    'the next run of an mtime-judging tool rebuilds, and saves the edit',
+    async () => {
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                exec: { command: 'mkdir -p dist; if [ -f dist/out.js ] && [ -n "$(find dist/out.js -newer src/a.ts)" ]; then exit 0; fi; cat src/a.ts > dist/tmp; touch started; while [ ! -f go ]; do sleep 0.01; done; cp dist/tmp dist/out.js; rm dist/tmp' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nstarted\ngo\n')
+      commit()
+      const pending = runTask('build')
+      await reached(path.join(app, 'started'))
+      await writeFile(path.join(app, 'src', 'a.ts'), 'EDITED\n')
+      await writeFile(path.join(app, 'go'), '')
+      await pending
+      expect(status.filter((l) => MOVED.test(l))).toHaveLength(1)
+
+      await runTask('build')
+      // Before the fix: `X`, filed under the key of `EDITED`.
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
+      await rm(path.join(app, 'dist'), { recursive: true, force: true })
+      await runTask('build')
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
+    },
+    TIMEOUT,
+  )
+})
