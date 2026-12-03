@@ -1475,8 +1475,9 @@ With the rule off, an edge fixes the order, and the dependant is
   restore also removes a file another of its entries holds and this one
   does not, where it lies as that entry left it: its own from an earlier
   key, which no run of this key writes;
-- its "already current" check requires its rows present and current and
-  ignores everything else under the glob;
+- its "already current" check requires its rows present and current, and
+  no file another of its entries left as that entry left it (a restore
+  takes that file away), and ignores everything else under the glob;
 - it is **never restore-tier**: it restores or runs after its upstream,
   by the edge.
 

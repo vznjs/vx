@@ -893,6 +893,60 @@ describe('overlapping outputs: a hit takes away what another entry of its own le
   )
 })
 
+// The hit proved current took nothing away: after a restore of the second
+// key left `dist/x/m` as the first key's entry stamped it, the first key
+// was up to date and `dist/x/o` stayed, a file no run of that key writes.
+describe('overlapping outputs: a current hit takes away what another entry of its own left', () => {
+  const config = `
+    export default {
+      tasks: {
+        build: {
+          exec: { command: 'mkdir -p dist && cp src/a dist/a.o' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/*'] }, cache: true,
+        },
+        extra: {
+          dependsOn: ['build'],
+          exec: { command: 'mkdir -p dist/x && cp xs/* dist/x/' },
+          inputs: { files: ['xs/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+        },
+      },
+    }
+  `
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it(
+    'the first key after a restore of the second leaves no file of the second',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-cur-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/a': 'A', 'xs/m': 'M' },
+        config,
+      })
+      const want: Array<[string, string]> = [
+        ['dist/a.o', 'A'],
+        ['dist/x/m', 'M'],
+      ]
+      const o = path.join(app, 'xs', 'o')
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      await writeFile(o, 'O')
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      await rm(o)
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      expect(tree(app)).toEqual(want)
+      await writeFile(o, 'O')
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      expect(tree(app)).toEqual([...want, ['dist/x/o', 'O']])
+      await rm(o)
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      expect(tree(app)).toEqual(want)
+    },
+    TIMEOUT,
+  )
+})
+
 // The upstream run alone: its dependant is not in the graph, so nothing
 // told it which globs add to its tree, its current-check counted the
 // dependant's files as strays, and every warm `build` restored, wiping
