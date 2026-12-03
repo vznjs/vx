@@ -122,6 +122,27 @@ describe('a program a hermetic sandbox hides', () => {
     ).toBe(`${line('ls')}\n${line('head')}`)
   })
 
+  // `tsc -b && vite build`: each is a `#!/usr/bin/env node` script, and
+  // `env` said it found no `node`. The verdict said "install it in this
+  // package" of a node the host has where the wall hides it.
+  it("names the program env's own line says it found missing", () => {
+    const nodePath = Bun.which('sh')!
+    const said = (stderr: string) =>
+      shellVerdict({
+        code: 127,
+        command: 'tsc -b && vite build',
+        cwd: dir,
+        bins: [],
+        hidden,
+        stderr,
+      })
+    const want = `[vx] exit 127 is the shell's "command not found": sh is ${nodePath} on the host, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
+    expect([
+      said("/usr/bin/env: 'sh': No such file or directory\n"),
+      said('env: ‘sh’: No such file or directory\n'),
+    ]).toEqual([want, want])
+  })
+
   it('reads only what a grant holds, outside every denial too', () => {
     expect([
       sandboxReads(hermetic(), path.join(dir, 'build.sh')),

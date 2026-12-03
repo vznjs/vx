@@ -2313,7 +2313,8 @@ The credential stores:
 - `exit 127`: a command the host has but no grant reads exits 127, and
   vx names its host path and the grant.
 - `#!/usr/bin/env node`: so does a command whose runtime is hidden, or a
-  library that runtime links.
+  library that runtime links, in `tsc -b && vite build` too.
+- A program the wall lets through (`env`) is never named as hidden.
 - `cat: /etc/hostname: No such file or directory`: on Linux a failed task
   whose output names a host file the wall hides is told the file and the
   grant, `allow: { read: ['/etc/hostname'] }`.

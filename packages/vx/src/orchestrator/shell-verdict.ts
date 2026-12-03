@@ -100,8 +100,9 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
 
 /**
  * The words the shell's "not found" lines name, each once, in order: dash's `sh: 1: cat:
- * not found`, bash's `bash: line 1: cat: command not found`, or the
- * loader's `python3: error while loading shared libraries: …`. A command with
+ * not found`, bash's `bash: line 1: cat: command not found`, the
+ * loader's `python3: error while loading shared libraries: …`, or env's
+ * `/usr/bin/env: 'node': No such file or directory`. A command with
  * a redirect or a `&&` has no one word to read from the command itself, and
  * a hermetic task's hidden `cat` was told to be installed (almost every
  * real command has one).
@@ -113,7 +114,10 @@ function notFoundWords(stderr: string | undefined): string[] {
     // The loader's own line names the program that ran and lacked a library.
     const word =
       /: ([^:]+): (?:command )?not found$/.exec(line)?.[1] ??
-      /^([^:\s]+): error while loading shared libraries: /.exec(line)?.[1]
+      /^([^:\s]+): error while loading shared libraries: /.exec(line)?.[1] ??
+      // A `#!/usr/bin/env node` script with no `node`: env names it, quoted
+      // as its locale quotes.
+      /^(?:\S*\/)?env: ['‘]([^'’/]+)['’]: No such file or directory$/.exec(line)?.[1]
     if (word !== undefined && !words.includes(word)) words.push(word)
   }
   return words
