@@ -535,6 +535,8 @@ export function taskLog(): VxPlugin {
 }
 ```
 
+Don't write a task's inputs in `setup`: vx read them before it ran, so this run may restore outputs of the old file. Generate a source in a task its readers depend on.
+
 A throw in `setup` stops the run before any task starts. A throw in `teardown` leaves the run's result as it was. Release in `teardown` what `setup` holds: a function `setup` returns is refused, not called.
 
 <Takeaway>do something before the first task, on every task and after the last one.</Takeaway>
