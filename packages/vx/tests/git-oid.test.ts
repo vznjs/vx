@@ -795,3 +795,38 @@ describe('GitFilesCache — one path string per file', () => {
     expect(paths[snapshot.indexOf('src/b.ts')]).toBe(path.join(pkgDir, 'src', 'b.ts'))
   })
 })
+
+describe('runGitLsFiles — a damaged index', () => {
+  it('lists the work tree once when an index entry has an empty path', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'vx-oid-empty-'))
+    try {
+      initRepo(root)
+      await writeFile(path.join(root, 'a.txt'), 'a\n')
+      // One entry with an empty path and a valid checksum: git lists it as
+      // `./`, which read as a nested repository at the work tree listed the
+      // work tree again, without end.
+      const e = new Uint8Array(64)
+      new DataView(e.buffer).setUint32(24, 0o100644)
+      const body = new Uint8Array([...Buffer.from('DIRC'), 0, 0, 0, 2, 0, 0, 0, 1, ...e])
+      const sum = new Bun.CryptoHasher('sha1').update(body).digest()
+      await writeFile(path.join(root, '.git', 'index'), new Uint8Array([...body, ...sum]))
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          '-e',
+          `const { runGitLsFiles } = await import(${JSON.stringify(path.join(import.meta.dir, '../src/cache/git-inputs.ts'))}); console.log(JSON.stringify(runGitLsFiles(process.argv[1]).files))`,
+          root,
+        ],
+        { stdout: 'pipe', stderr: 'pipe', timeout: 15_000, killSignal: 'SIGKILL' },
+      )
+      const [out, err] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ])
+      expect({ code: await child.exited, err }).toEqual({ code: 0, err: '' })
+      expect(JSON.parse(out)).toEqual(['a.txt'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+})
