@@ -5,7 +5,7 @@
 // working tree already hold them. No size cap. Plugins
 // read them by name (`ctx.cache.getRun`).
 
-import { stat, unlink } from 'node:fs/promises'
+import { lstat, unlink } from 'node:fs/promises'
 import { xxh3hex } from '../util/index.js'
 import { copyStaging } from './archive.js'
 import { sayRemoteFault, type ResolvedRemote } from './remote-lane.js'
@@ -72,8 +72,8 @@ export async function putRunEntry(
 const SPOOL_FROM = 8 * 1024 * 1024
 
 /**
- * The files at `paths` (workspace-relative) as a plain ustar archive, names
- * as given, so any `tar` reads it; null when none is left to read or a file
+ * The regular files at `paths` (workspace-relative; a link is left out) as a
+ * plain ustar archive, names as given, so any `tar` reads it; null when none is left to read or a file
  * changed under the read. Read now, whole: a big one spools under `.vx/tmp/`
  * until `release`.
  */
@@ -85,7 +85,8 @@ export async function packRunOutputs(
   let total = 0
   for (const name of paths) {
     const file = `${workspaceRoot}/${name}`
-    const st = await stat(file).catch(() => undefined)
+    // lstat: a link's target may lie outside the workspace (a token file); its bytes are not the task's
+    const st = await lstat(file).catch(() => undefined)
     // gone since the glob: nothing to keep
     if (st === undefined || !st.isFile()) continue
     inputs.push({ name, size: st.size, body: Bun.file(file) })
