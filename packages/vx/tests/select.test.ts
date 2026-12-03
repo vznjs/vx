@@ -335,7 +335,7 @@ describe('resolveFilters', () => {
     const { value } = await quiet(() => resolveFilters(root, ['{packages/app,packages/lib}']))
     expect(value).toEqual({
       error:
-        'no projects matched filter(s): "{packages/app,packages/lib}". A filter is one pattern: --filter \'{packages/app}\' --filter \'{packages/lib}\'',
+        "no projects matched filter(s): \"{packages/app,packages/lib}\". A filter is one pattern: --filter '{packages/app}' --filter '{packages/lib}'",
     })
     // Braced project names: `--filter {app}` is the directory app, refused again.
     const named = await quiet(() => resolveFilters(root, ['{app,packages/lib}']))
