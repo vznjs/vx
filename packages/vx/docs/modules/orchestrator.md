@@ -1568,7 +1568,9 @@ or whose recorded output directories and stamped files are all as the
 entry left them, replays and returns. The run's scheduler settles such a
 restore-tier hit in place through `settleProbedHit` (graph.md,
 `settleNow`), so a warm hit costs no dispatch and no promise. Anything
-else (no rows, a moved directory, a workspace output) walks.
+else (no rows, a moved directory, a workspace output) walks. An additive
+task is current on neither path while another of its entries left a file
+this one does not hold (`leavesOwn`): the restore takes it away.
 
 ### In place, never clean-then-restore
 

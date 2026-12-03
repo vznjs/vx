@@ -215,7 +215,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         const endStat = span('output stat')
         skipRestore =
           args.run.cache.memo.isOutputsCurrent(node.projectDir, projExpected) &&
-          args.run.cache.memo.isOutputsCurrent(args.run.workspaceRoot, wsExpected)
+          args.run.cache.memo.isOutputsCurrent(args.run.workspaceRoot, wsExpected) &&
+          !(additive && leavesOwn(args, hash, projExpected, wsExpected))
         endStat()
         // The walk ran and proved the tree current (rows absent, or a
         // directory had moved — a benign touch): snapshot the directories
@@ -499,6 +500,26 @@ function ownLeftovers(
 }
 
 /**
+ * Whether another entry of an additive task left a file this one does not
+ * hold: its rows current does not make the tree current, and the restore
+ * takes that file away (`ownLeftovers`).
+ */
+function leavesOwn(
+  args: ExecuteArgs,
+  hash: string,
+  rows: ReadonlyArray<{ path: string }>,
+  wsRows: ReadonlyArray<{ path: string }>,
+): boolean {
+  const left = ownLeftovers(
+    args,
+    hash,
+    rows.map((r) => r.path),
+    wsRows.map((r) => r.path),
+  )
+  return left.rels.length > 0 || left.wsRels.length > 0
+}
+
+/**
  * The hit's outcome now, when its tree is provably current without a walk
  * or an await: it declares no outputs, or every directory the entry
  * recorded and every file it holds are as the entry left them (the
@@ -532,6 +553,8 @@ export function currentHit(restore: RestoreHitArgs): (() => TaskOutcome) | undef
     // lstat'ed (`OutputIndex.dirModes`).
     if (!args.run.cache.memo.outputDirsCurrent(node.projectDir, dirRows)) return undefined
     if (!args.run.cache.memo.isOutputsCurrent(node.projectDir, expected)) return undefined
+    if ((node.addsToOutputsOf?.length ?? 0) > 0 && leavesOwn(args, hash, expected, []))
+      return undefined
   }
   return () => hitOutcome(restore, false)
 }
