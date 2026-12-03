@@ -1174,6 +1174,10 @@ task, right after `describeTaskInputs` and before the command, whether
 or not it saves. It is said too when every wildcard glob matched nothing
 and only literal files did (`scr/**` beside the `package.json` a
 lockfile plugin appends), naming the wildcard globs.
+One entry whose path is on disk only in the other Unicode form (`café`
+typed composed, the file decomposed, as macOS names files) is said
+alone beside inputs that matched: it keyed nothing, so an edit of that
+file was a hit.
 
 **A literal output is required, and a task writes at least one**
 (`orchestrator/attempt-outputs.ts`, `missingOutputs`). Once the command

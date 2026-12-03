@@ -327,6 +327,8 @@ describe('cache declarations that match nothing', () => {
       `export default { tasks: {
         uni: { exec: { command: 'true' },
           inputs: { files: ['caf\u00e9/x.txt'] }, outputs: { files: [] }, cache: true },
+        unipart: { exec: { command: 'true' },
+          inputs: { files: ['caf\u00e9/x.txt', 'src/**'] }, outputs: { files: [] }, cache: true },
         unout: { exec: { command: "mkdir -p 'o\u0301ut' && echo x > 'o\u0301ut/a'" },
           inputs: { files: [] }, outputs: { files: ['\u00f3ut/a'] }, cache: true },
       } }\n`,
@@ -337,6 +339,12 @@ describe('cache declarations that match nothing', () => {
     expect(await runTask('uni', false)).toEqual([
       "[vx] app#uni: inputs matched no files (caf\u00e9/x.txt) — the key will not change when this project's source does — " +
         'caf\u00e9/x.txt is on disk in the other Unicode form (NFD), which looks the same: retype it so both match',
+    ])
+    // Beside an input that matched, the look-alike went unsaid, and an edit
+    // of that file was a hit.
+    expect(await runTask('unipart', false)).toEqual([
+      '[vx] app#unipart: inputs matched no files (café/x.txt) — the key will not change when that file does — ' +
+        'café/x.txt is on disk in the other Unicode form (NFD), which looks the same: retype it so both match',
     ])
     expect((await runTask('unout', false)).filter((l) => l.includes('outputs'))).toEqual([
       '[vx] app#unout: outputs matched no files (\u00f3ut/a) — the command exited 0 but never wrote it, so the task fails and nothing is cached: write it, or fix the pattern — ' +

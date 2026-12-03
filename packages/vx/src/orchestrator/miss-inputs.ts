@@ -145,11 +145,22 @@ export async function describeMiss(
             args.run.workspaceRoot,
             relPosix(args.run.workspaceRoot, node.projectDir),
           )
+  const declared = [
+    ...(cfg.inputs?.files ?? []).map((g) => [node.projectDir, g] as const),
+    ...(cfg.inputs?.workspaceFiles ?? []).map((g) => [args.run.workspaceRoot, g] as const),
+  ]
+  if (unmatched.length === 0 && inputs !== undefined) {
+    // One look-alike beside inputs that matched: `café/x.txt` typed NFC over
+    // an NFD file keyed nothing, and an edit of that file was a hit.
+    for (const pair of declared) {
+      const hint = unicodeFormHint([pair])
+      if (hint !== '')
+        warnOf(log)(
+          `[vx] ${node.id}: inputs matched no files (${pair[1]}) — the key will not change when that file does${hint}`,
+        )
+    }
+  }
   if (unmatched.length > 0) {
-    const declared = [
-      ...(cfg.inputs?.files ?? []).map((g) => [node.projectDir, g] as const),
-      ...(cfg.inputs?.workspaceFiles ?? []).map((g) => [args.run.workspaceRoot, g] as const),
-    ]
     warnOf(log)(
       `[vx] ${node.id}: inputs matched no files (${unmatched.join(', ')}) — ` +
         `the key will not change when this project's source does` +
