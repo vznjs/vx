@@ -919,7 +919,7 @@ describe('vx why of a task whose runs were pruned', () => {
       })
       expect(clean.code).toBe(0)
       const why =
-        'its cache entry is stored: its runs were pruned (VX_HISTORY_RETENTION, 30 days by default) or ran in another worktree'
+        'its cache entry is stored: its runs were pruned by vx cache clean (history.retention, 30 days by default) or ran in another worktree'
       const app = path.join(root, 'packages', 'app')
       for (const [cwd, target] of [
         [root, 'app#build'],

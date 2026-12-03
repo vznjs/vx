@@ -179,7 +179,7 @@ function suggest(query: string, ids: readonly string[], invoked: boolean): strin
 function prunedRefusal(cache: Cache, id: string, target: string): UserError | undefined {
   if (taskEntryHashes(cache, id).length === 0) return undefined
   const why =
-    'its cache entry is stored: its runs were pruned (VX_HISTORY_RETENTION, 30 days by default) or ran in another worktree'
+    'its cache entry is stored: its runs were pruned by vx cache clean (history.retention, 30 days by default) or ran in another worktree'
   return refusal(
     { tone: 'info', headline: `no runs of ${id} recorded`, why, fix: `vx run ${target}` },
     {
