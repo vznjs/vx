@@ -542,8 +542,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
 
 /**
  * Whether a file is one the entries its upstreams it adds to hold, or a
- * committed one, for an additive task; undefined when one of those is not
- * a direct upstream this run. One with no rows to ask (uncached, or it ran
+ * committed one, for an additive task; undefined when the outcome of one
+ * of those is unknown: neither a direct upstream nor one a task of an
+ * overlapping pair between them saw end (`noteUpstreams`). One with no rows to ask (uncached, or it ran
  * this run: a run's rows are saved only at its end) holds what its globs
  * name. A found file neither held is one an earlier
  * run of this task left with no entry to vouch for it (`--no-cache`, a DTE
