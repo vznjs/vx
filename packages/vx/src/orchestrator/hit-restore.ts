@@ -576,6 +576,23 @@ function heldFor(args: ExecuteArgs): Held | undefined {
   return held
 }
 
+/** The upstream outcomes tasks of an overlapping pair saw, by run, then task id. */
+const seenOf = new WeakMap<object, Map<string, TaskOutcome>>()
+
+/**
+ * Notes the upstream outcomes of a task of an overlapping pair, for a
+ * dependant further down that adds to one of them (`upstreamHeld`).
+ */
+export function noteUpstreams(args: ExecuteArgs): void {
+  let seen = seenOf.get(args.run)
+  if (seen === undefined) seenOf.set(args.run, (seen = new Map()))
+  const add = (o: TaskOutcome): void => {
+    if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
+    else seen.set(o.node.id, o)
+  }
+  args.upstream.forEach(add)
+}
+
 /** One answer per task execution: a hit asks it from the check and the restore. */
 const heldOf = new WeakMap<ExecuteArgs, Held | undefined>()
 
@@ -600,6 +617,12 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     else if (ids.has(o.node.id)) deps.set(o.node.id, o)
   }
   args.upstream.forEach(add)
+  // One it adds to beyond its direct upstreams (gen → mid → post, post's
+  // files inside gen's tree): as a task between them saw it end.
+  for (const id of ids) {
+    const o = deps.has(id) ? undefined : seenOf.get(args.run)?.get(id)
+    if (o !== undefined) deps.set(id, o)
+  }
   if (ids.size === 0 || deps.size !== ids.size) return undefined
   const hits = [...deps.values()].filter((d) => isCacheHit(d.status) && d.hash !== undefined)
   const read = args.run.cache.memo.loadOutputFilesBatch(hits.map((d) => d.hash!))
