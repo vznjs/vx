@@ -152,3 +152,37 @@ it("a dependency's kept outputs a dependant rebuilt over an edit are dated befor
   expect((await run({ cwd: root, tasks: ['lib#build'], log: logger })).ok).toBe(true)
   expect(await readFile(path.join(lib, 'dist/out'), 'utf8')).toBe('B\n')
 }, 30_000)
+
+it('a dependant that keeps its outputs over an unkeyed dependency is dated before its run', async () => {
+  // `tsc -b` in app judges lib by lib's newest source: app built over lib's
+  // dist while lib's source was edited mid-build, so lib withheld its save
+  // and app (not saved, over lib's unkeyed key) kept a dist newer than the
+  // edit. The next run rebuilt lib, app's `tsc -b` found itself up to date,
+  // and its old dist was saved under the new key.
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'cat src/a > ${marks}/read && touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cp ${marks}/read dist/out' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+    } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'if [ -f dist/o ] && [ -z "$(find ../lib/src/a src/a -newer dist/o)" ]; then exit 0; fi; mkdir -p dist && cp ../lib/dist/out dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  const running = run({ cwd: root, tasks: ['build'], log: logger })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  await writeFile(path.join(lib, 'src/a'), 'B\n')
+  await Bun.sleep(20)
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+
+  // Before the fix: `A`, as app's check found its dist newer than lib's source.
+  expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(lib, 'dist/out'), 'utf8')).toBe('B\n')
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('B\n')
+}, 30_000)

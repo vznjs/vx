@@ -6,6 +6,7 @@ import { warnOf } from '../report/index.js'
 import type { Attempts } from './attempt.js'
 import { outputsStep, type OwnOutputs } from './attempt-outputs.js'
 import {
+  backdateKeptOutputs,
   keyStillTrue,
   type KeyCheck,
   movedSinceKey,
@@ -76,6 +77,12 @@ export async function saveVerdict(
     const own = await m.guard.own()
     if (own !== undefined) return { kind: 'save', own }
   }
+  // Built over a dependency whose input moved while it ran: what it kept is
+  // newer than that edit, so a tool judging by mtime (`tsc -b` compares a
+  // reference's newest source with its own outputs) passes next run as up
+  // to date over the old bytes, and that run saves them.
+  if (policy.unkeyedUpstream !== undefined && args.executor.capabilities?.remote !== true)
+    await backdateKeptOutputs(m)
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }
 }
