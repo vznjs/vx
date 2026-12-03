@@ -246,8 +246,15 @@ export class OutputGuard {
     // What a dependant adds here survives the clean: stamped once it is
     // done, a file this run then leaves as it was is told from one it wrote
     // (`upstreamUnsure`).
-    if (attempt === 1 && outputs.length > 0 && (node.outputsAddedToBy?.length ?? 0) > 0)
-      notePreRun(args, await stampOutputs(cleanArgs))
+    if (attempt === 1 && (node.outputsAddedToBy?.length ?? 0) > 0) {
+      const proj =
+        outputs.length === 0 ? undefined : (this.stampedBefore ?? (await stampOutputs(cleanArgs)))
+      const ws =
+        wsOutputs.length === 0
+          ? undefined
+          : (this.wsStampedBefore ?? (await stampWorkspaceOutputs(wsCleanArgs)))
+      notePreRun(args, new Map([...(proj ?? []), ...(ws ?? [])]))
+    }
   }
 
   /**

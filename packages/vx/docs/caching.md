@@ -1457,9 +1457,11 @@ With the rule off, an edge fixes the order, and the dependant is
   outputs of one with no entry, such as an uncached one): an earlier run
   left it unsaved
   (`--no-cache`, a distributed landing), and a hit of a key that does
-  not hold it takes it away. A found file both it and an upstream with
-  no entry (uncached, or run with no clean) left alone could be either's:
-  the run is not saved, and says so, until the file goes. A stale file
+  not hold it takes it away. A found file both it and an upstream that
+  ran here left alone, which no entry of that upstream holds, could be
+  either's: the run is not saved, and says so, until the file goes (an
+  uncached upstream that rewrites only what changed keeps its dependant
+  unsaved; cache it). A stale file
   of its own that its command leaves is saved too;
 - a run that **removes** a file it found (a bundler deleting the
   upstream's intermediate) saves nothing: an artifact holds what a run

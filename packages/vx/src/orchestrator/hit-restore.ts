@@ -607,11 +607,14 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   const dirs: string[] = []
   // An upstream with no rows to ask (uncached, or it ran this run, whose
   // rows are saved at the run's end) holds whatever its globs name.
-  const named: ((abs: string) => boolean)[] = []
+  const named: { holds: (abs: string) => boolean; d: TaskOutcome }[] = []
   for (const d of deps.values()) {
     const rows = d.hash === undefined ? undefined : read.get(d.hash)
     if (!hits.includes(d) || rows === undefined || rows.length === 0) {
-      named.push(globsHold(d.node.projectDir, args.run.workspaceRoot, d.node.config.outputs))
+      named.push({
+        holds: globsHold(d.node.projectDir, args.run.workspaceRoot, d.node.config.outputs),
+        d,
+      })
       continue
     }
     for (const row of rows) {
@@ -631,29 +634,60 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     isAddition(abs) ||
     projCommitted(abs) ||
     wsCommitted(abs)
-  const byGlobs = (abs: string): boolean => named.some((n) => n(abs))
-  // Unsure only of a file one such upstream found before it ran here and
-  // left as it was: one it wrote this run is its own.
-  const preRuns = [...deps.values()].flatMap((d) => {
-    const pre = preRunOf.get(args.run)?.get(d.node.id)
-    return pre === undefined ? [] : [pre]
-  })
-  const leftByUpstream = (abs: string): boolean =>
-    preRuns.some((pre) => {
-      const was = pre.get(abs)
-      if (was === undefined) return false
-      const st = lstatOrAbsent(abs)
-      return (
-        st !== undefined &&
-        st.size === was.size &&
-        st.mtimeMs === was.mtimeMs &&
-        st.ino === was.ino &&
-        st.ctimeMs === was.ctimeMs
-      )
-    })
+  const byGlobs = (abs: string): boolean => named.some((n) => n.holds(abs))
+  // Unsure of a file only when every such upstream naming it ran here,
+  // found it before it ran and left it as it was, and none of its own
+  // entries holds it as it is (an incremental `tsc`'s file): one it wrote
+  // this run, or ran elsewhere, stays its own.
+  const left = new Map<string, (abs: string) => boolean>()
+  const leftBy = (d: TaskOutcome): ((abs: string) => boolean) => {
+    let f = left.get(d.node.id)
+    if (f === undefined) left.set(d.node.id, (f = leftAloneBy(args, d)))
+    return f
+  }
   return {
     held: (abs) => sure(abs) || byGlobs(abs),
-    unsure: (abs) => byGlobs(abs) && !sure(abs) && leftByUpstream(abs),
+    unsure: (abs) => {
+      if (sure(abs)) return false
+      const naming = named.filter((n) => n.holds(abs))
+      return naming.length > 0 && naming.every((n) => leftBy(n.d)(abs))
+    },
+  }
+}
+
+/** Whether `d`, which ran here, found a file before it ran and left it, with no entry of its own holding it. */
+function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolean {
+  const pre = preRunOf.get(args.run)?.get(d.node.id)
+  if (pre === undefined) return () => false
+  let own: Set<string> | undefined
+  const ownEntries = (): Set<string> => {
+    if (own !== undefined) return own
+    own = new Set()
+    const hashes = taskEntryHashes(args.run.cache, d.node.id)
+    for (const rows of args.run.cache.memo.loadOutputFilesBatch(hashes).values()) {
+      for (const row of rows) {
+        if (row.ino === undefined) continue
+        const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+        const root = ws ? args.run.workspaceRoot : d.node.projectDir
+        const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
+        if (args.run.cache.memo.isOutputsCurrent(root, [{ ...row, path: rel }]))
+          own.add(path.join(root, rel))
+      }
+    }
+    return own
+  }
+  return (abs) => {
+    const was = pre.get(abs)
+    if (was === undefined) return false
+    const st = lstatOrAbsent(abs)
+    return (
+      st !== undefined &&
+      st.size === was.size &&
+      st.mtimeMs === was.mtimeMs &&
+      st.ino === was.ino &&
+      st.ctimeMs === was.ctimeMs &&
+      !ownEntries().has(abs)
+    )
   }
 }
 
