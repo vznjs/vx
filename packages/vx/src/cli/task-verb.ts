@@ -6,9 +6,8 @@
 
 import type { TaskConfig } from '../config.js'
 import { isDefaultBuild } from '../graph/index.js'
-import { nxProjectTarget, projectNamed } from '../orchestrator/index.js'
+import { nxProjectTarget, projectNamed, shellQuote } from '../orchestrator/index.js'
 import { findWorkspaceRoot, type ProjectMeta } from '../workspace/index.js'
-import { shellQuote } from '../exec/index.js'
 import { nearest } from '../util/index.js'
 import { findCwdProject } from './select.js'
 import { discoverCliProjects, loadCliProjects } from './workspace-config.js'

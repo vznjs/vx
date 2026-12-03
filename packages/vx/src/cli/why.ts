@@ -7,7 +7,7 @@
 
 import type { Database } from 'bun:sqlite'
 import { indexDb, indexError, Cache, taskEntryHashes } from '../cache/index.js'
-import { shellQuote } from '../exec/index.js'
+import { shellQuote } from '../orchestrator/index.js'
 import { ambiguousTask, anchoredSpecError, flagHint, formatValue, seeHelp } from './help.js'
 import { buildTaskGraph, isDefaultBuild, isGroupTask } from '../graph/index.js'
 import {

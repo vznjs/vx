@@ -8,10 +8,9 @@
 
 import path from 'node:path'
 import type { ProjectConfig, TaskConfig } from '../config.js'
-import { shellQuote } from '../exec/index.js'
 import { declaredTask } from '../graph/index.js'
 import { isDefaultBuild } from '../graph/index.js'
-import { affectedTaskProjects, projectAtDir } from '../orchestrator/index.js'
+import { affectedTaskProjects, projectAtDir, shellQuote } from '../orchestrator/index.js'
 import { AFFECTED_EMPTY, flagHint, formatValue, refuse, seeHelp } from './help.js'
 import {
   listed,

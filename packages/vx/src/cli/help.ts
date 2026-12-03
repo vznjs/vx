@@ -7,7 +7,7 @@ import {
   UserError,
   wantsJson,
 } from '../util/index.js'
-import { shellQuote } from '../exec/index.js'
+import { shellQuote } from '../orchestrator/index.js'
 import * as ui from '../ui/index.js'
 import { detectColors, paint, refusalNotice, type ColorSupport } from '../ui/index.js'
 

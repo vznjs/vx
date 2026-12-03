@@ -4,7 +4,6 @@
 // run's.
 
 import path from 'node:path'
-import { shellQuote } from '../exec/index.js'
 import { settingEnv } from '../settings.js'
 import { VERSION } from '../version.js'
 import fs from 'node:fs'
@@ -49,6 +48,7 @@ import {
   fingerprintClaims,
   hashExtra,
   withExtraHashes,
+  shellQuote,
 } from '../orchestrator/index.js'
 import {
   type CliLoadOptions,
