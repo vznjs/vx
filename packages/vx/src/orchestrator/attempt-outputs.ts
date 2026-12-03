@@ -43,7 +43,7 @@ import {
   taskGlob,
 } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { upstreamHeld } from './hit-restore.js'
+import { notePreRun, upstreamHeld, upstreamUnsure } from './hit-restore.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -83,6 +83,8 @@ export class OutputGuard {
   // committed file under the outputs (no clean deletes one): no retry can
   // put it back, so no entry holds only the passing attempt's work.
   private failedTouchedFound = false
+  /** A found file only an upstream with no entry may also own (`upstreamUnsure`). */
+  private unsure: string | undefined
   // The committed files under the outputs as the first attempt found them,
   // stamped only when a retry can follow.
   private committedBefore: ReadonlyMap<string, OutputStamp> | undefined
@@ -241,6 +243,18 @@ export class OutputGuard {
         this.wsCommittedBefore,
       )
     }
+    // What a dependant adds here survives the clean: stamped once it is
+    // done, a file this run then leaves as it was is told from one it wrote
+    // (`upstreamUnsure`).
+    if (attempt === 1 && (node.outputsAddedToBy?.length ?? 0) > 0) {
+      const proj =
+        outputs.length === 0 ? undefined : (this.stampedBefore ?? (await stampOutputs(cleanArgs)))
+      const ws =
+        wsOutputs.length === 0
+          ? undefined
+          : (this.wsStampedBefore ?? (await stampWorkspaceOutputs(wsCleanArgs)))
+      notePreRun(args, new Map([...(proj ?? []), ...(ws ?? [])]))
+    }
   }
 
   /**
@@ -283,6 +297,12 @@ export class OutputGuard {
       if (files === undefined) return this.unsaved(removed)
       mine.ownWsOutputFiles = files
     }
+    // Saved without it, the entry would hold too little: a hit over a wiped
+    // tree restored none of it, green (2026-12-03).
+    if (this.unsure !== undefined)
+      return this.unsaved(
+        `it found ${relPosix(this.args.run.workspaceRoot, this.unsure)} under its outputs and left it alone, which an upstream that ran here also left alone and holds in no entry, so no entry tells whose it is: remove it to save`,
+      )
     return mine
   }
 
@@ -347,9 +367,15 @@ export class OutputGuard {
       }
       return byPath.get(abs) ?? []
     }
-    let upstream: { has: ((abs: string) => boolean) | undefined } | undefined
+    let upstream:
+      | {
+          has: ((abs: string) => boolean) | undefined
+          unsure: ((abs: string) => boolean) | undefined
+        }
+      | undefined
     const noUpstreams = (abs: string): boolean => {
-      upstream ??= { has: upstreamHeld(this.args) }
+      upstream ??= { has: upstreamHeld(this.args), unsure: upstreamUnsure(this.args) }
+      if (upstream.unsure?.(abs) === true) this.unsure ??= abs
       return upstream.has !== undefined && !upstream.has(abs)
     }
     return {

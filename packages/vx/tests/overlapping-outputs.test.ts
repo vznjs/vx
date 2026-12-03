@@ -1260,3 +1260,83 @@ describe('overlapping outputs: a hit over a stray in the middle of a chain', () 
     TIMEOUT,
   )
 })
+
+// The miss's side: an incremental dependant that found an unsaved run's
+// file beside an uncached upstream cannot tell whose it is. Saved without
+// it, the entry held nothing, and a hit over a wiped tree laid nothing,
+// green.
+describe('overlapping outputs: an incremental dependant beside an uncached upstream', () => {
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it(
+    'saves no entry that holds too little',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-unsure-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/x': 'X', 'src/ta': 'TA' },
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p dist && cp src/x dist/o' },
+                inputs: { files: ['src/x'] }, outputs: { files: ['dist/**'] },
+              },
+              types: {
+                dependsOn: ['gen'],
+                exec: { command: 'mkdir -p dist/types && for f in src/t*; do cmp -s $f dist/types/$(basename $f).d || cp $f dist/types/$(basename $f).d; done' },
+                inputs: { files: ['src/t*'] }, outputs: { files: ['dist/types/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+      })
+      const off = { localRead: true, localWrite: false, remoteRead: false, remoteWrite: false }
+      expect((await run({ cwd: root, tasks: ['types'], log: silent, cache: off })).ok).toBe(true)
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      await rm(path.join(app, 'dist'), { recursive: true })
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      expect(tree(app)).toEqual([
+        ['dist/o', 'X'],
+        ['dist/types/ta.d', 'TA'],
+      ])
+    },
+    TIMEOUT,
+  )
+
+  // An incremental upstream (tsc under clean: false) leaves its own file
+  // alone on purpose: its entry holds it, so the dependant still saves.
+  it(
+    'saves beside an incremental upstream that left its own file',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-unsure-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/x': 'X', 'src/y': 'Y', 'src/ta': 'TA' },
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p dist && for f in x y; do cmp -s src/$f dist/$f || cp src/$f dist/$f; done' },
+                inputs: { files: ['src/x', 'src/y'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+              },
+              types: {
+                dependsOn: ['gen'],
+                exec: { command: 'mkdir -p dist/types && for f in src/t*; do cmp -s $f dist/types/$(basename $f).d || cp $f dist/types/$(basename $f).d; done' },
+                inputs: { files: ['src/t*'] }, outputs: { files: ['dist/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+      })
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      await writeFile(path.join(app, 'src', 'y'), 'Y2')
+      const miss = await run({ cwd: root, tasks: ['types'], log: silent })
+      expect(statusOf(miss)).toEqual({ gen: 'success', types: 'success' })
+      const hit = await run({ cwd: root, tasks: ['types'], log: silent })
+      expect(statusOf(hit).types).toStartWith('cache-hit')
+    },
+    TIMEOUT,
+  )
+})
