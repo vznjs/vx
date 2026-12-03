@@ -6,7 +6,7 @@
 
 import type { TaskConfig } from '../config.js'
 import { isDefaultBuild } from '../graph/index.js'
-import { nxProjectTarget, projectNamed } from '../orchestrator/index.js'
+import { nxProjectTarget, projectNamed, shellQuote } from '../orchestrator/index.js'
 import { findWorkspaceRoot, type ProjectMeta } from '../workspace/index.js'
 import { nearest } from '../util/index.js'
 import { findCwdProject } from './select.js'
@@ -23,7 +23,8 @@ export async function taskVerbHint(
   cwd: string,
   typo = false,
 ): Promise<string | null> {
-  if (command.includes('#')) return `\`${command}\` is a task (did you mean vx run ${command}?)`
+  if (command.includes('#'))
+    return `\`${command}\` is a task (did you mean vx run ${shellQuote(command)}?)`
   const projects = await workspaceProjects(cwd)
   if (projects === null) return null
   const tasks = new Set<string>()
@@ -45,10 +46,10 @@ export async function taskVerbHint(
   }
   const run =
     project !== undefined
-      ? `vx run ${task} --filter ${project}`
+      ? `vx run ${shellQuote(task)} --filter ${shellQuote(project)}`
       : (await declaresHere())
-        ? `vx run ${task}`
-        : `vx run ${task} --all`
+        ? `vx run ${shellQuote(task)}`
+        : `vx run ${shellQuote(task)} --all`
   return task === command
     ? `\`${command}\` is a task here, not a command (did you mean ${run}?)`
     : `unknown command: ${command}, a typo of the task \`${task}\` (did you mean ${run}?)`
@@ -64,7 +65,7 @@ export async function nxTargetHint(tasks: readonly string[], cwd: string): Promi
   if (projects === null) return null
   const specs = tasks.map((t) => nxProjectTarget(t, projects))
   if (specs.some((s) => s === undefined)) return null
-  return `\`${tasks.join(' ')}\` is Nx's project:target (did you mean vx run ${specs.join(' ')}?)`
+  return `\`${tasks.join(' ')}\` is Nx's project:target (did you mean vx run ${specs.map((s) => shellQuote(s!)).join(' ')}?)`
 }
 
 /**

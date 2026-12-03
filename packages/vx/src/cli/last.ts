@@ -257,7 +257,7 @@ export function parseLastArgs(args: readonly string[]): LastArgs {
     const flag = out.stats === true ? '--stats' : '--log'
     const error = anchoredSpecError(
       spec,
-      (task) => `vx last ${flag} ${task} finds the project that ran it`,
+      (task) => `vx last ${flag} ${shellQuote(task)} finds the project that ran it`,
     )
     if (error !== undefined) return { ...out, error }
   }
@@ -434,7 +434,7 @@ async function printStats(
     const unran = provider.recentTaskIds().filter(matches)
     if (unran.length > 0) {
       throw new UserError(
-        `vx last: ${target} did not run in the last ${provider.recent} runs: it was skipped or aborted each time, so it has no timing (\`vx last --log ${unran[0]}\` says why)`,
+        `vx last: ${target} did not run in the last ${provider.recent} runs: it was skipped or aborted each time, so it has no timing (\`vx last --log ${shellQuote(unran[0]!)}\` says why)`,
         'VX_E_NO_HISTORY',
       )
     }
@@ -1310,7 +1310,7 @@ async function printLog(
         ? blockerStatus === 'aborted'
           ? `${log.taskId} did not run: ${blocker} was aborted before it ended`
           : blockerStatus !== undefined
-            ? `${log.taskId} did not run: ${blocker} blocked it (vx last --log ${blocker})`
+            ? `${log.taskId} did not run: ${blocker} blocked it (vx last --log ${shellQuote(blocker)})`
             : `${log.taskId} did not run: ${blocker} did not pass, and this run kept no row for it`
         : skip?.code === 0
           ? `${log.taskId} did not run: it ${OTHER_PLATFORM}`
@@ -1419,7 +1419,7 @@ function pickInvocation(
       noRuns()
         ? 'vx last: no recorded runs yet — run something first'
         : parsed.runId?.includes('#') === true
-          ? `vx last: ${parsed.runId} is a task, not a run id — \`vx last --log ${parsed.runId}\` prints its output, \`vx last --stats ${parsed.runId}\` its durations`
+          ? `vx last: ${parsed.runId} is a task, not a run id — \`vx last --log ${shellQuote(parsed.runId)}\` prints its output, \`vx last --stats ${shellQuote(parsed.runId)}\` its durations`
           : parsed.runId !== undefined
             ? `vx last: no recorded run ${parsed.runId} (vx last --list shows recent runs)`
             : 'vx last: no recorded runs yet — run something first',

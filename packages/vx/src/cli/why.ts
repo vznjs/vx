@@ -7,6 +7,7 @@
 
 import type { Database } from 'bun:sqlite'
 import { indexDb, indexError, Cache, taskEntryHashes } from '../cache/index.js'
+import { shellQuote } from '../orchestrator/index.js'
 import { ambiguousTask, anchoredSpecError, flagHint, formatValue, seeHelp } from './help.js'
 import { buildTaskGraph, isDefaultBuild, isGroupTask } from '../graph/index.js'
 import {
@@ -133,7 +134,7 @@ export function parseWhyArgs(args: readonly string[]): WhyArgs {
   if (out.target !== undefined) {
     const error = anchoredSpecError(
       out.target,
-      (task) => `vx why ${task} finds the project that ran it`,
+      (task) => `vx why ${shellQuote(task)} finds the project that ran it`,
     )
     if (error !== undefined) return { ...out, error }
   }
@@ -169,7 +170,7 @@ function suggest(query: string, ids: readonly string[], invoked: boolean): strin
   if (ids.length > 0) return '; `vx last --stats` lists the tasks that ran'
   return invoked
     ? '; no recorded run executed a task (a group or no-op task records none)'
-    : `; nothing has run here yet (vx run ${query}, then vx why)`
+    : `; nothing has run here yet (vx run ${shellQuote(query)}, then vx why)`
 }
 
 /**
@@ -181,10 +182,15 @@ function prunedRefusal(cache: Cache, id: string, target: string): UserError | un
   const why =
     'its cache entry is stored: its runs were pruned by vx cache clean (history.retention, 30 days by default) or ran in another worktree'
   return refusal(
-    { tone: 'info', headline: `no runs of ${id} recorded`, why, fix: `vx run ${target}` },
+    {
+      tone: 'info',
+      headline: `no runs of ${id} recorded`,
+      why,
+      fix: `vx run ${shellQuote(target)}`,
+    },
     {
       code: 'VX_E_NO_HISTORY',
-      message: `vx why: no runs of ${id} recorded; ${why}; vx run ${target}`,
+      message: `vx why: no runs of ${id} recorded; ${why}; vx run ${shellQuote(target)}`,
     },
   )
 }
@@ -222,7 +228,7 @@ async function resolveTarget(
     // for", the message for an id nobody declares.
     if (kind !== false)
       throw refusal(
-        { tone: 'info', headline: `no runs of ${target} yet`, fix: `vx run ${target}` },
+        { tone: 'info', headline: `no runs of ${target} yet`, fix: `vx run ${shellQuote(target)}` },
         { code: 'VX_E_NO_HISTORY', message: `vx why: no recorded runs for "${target}"` },
       )
   } else {
@@ -254,7 +260,11 @@ async function resolveTarget(
         throw (
           prunedRefusal(cache, own, target) ??
           refusal(
-            { tone: 'info', headline: `no runs of ${own} yet`, fix: `vx run ${target}` },
+            {
+              tone: 'info',
+              headline: `no runs of ${own} yet`,
+              fix: `vx run ${shellQuote(target)}`,
+            },
             { code: 'VX_E_NO_HISTORY', message: `vx why: no recorded runs for "${own}"` },
           )
         )
@@ -280,7 +290,11 @@ async function resolveTarget(
     const all = here !== null && (await declaresId(`${here}#${target}`)) === false ? ' --all' : ''
     throw refusal(
       known
-        ? { tone: 'info', headline: `no runs of ${target} yet`, fix: `vx run ${target}${all}` }
+        ? {
+            tone: 'info',
+            headline: `no runs of ${target} yet`,
+            fix: `vx run ${shellQuote(target)}${all}`,
+          }
         : {
             tone: 'info',
             headline: `no project declares ${target}`,
@@ -674,7 +688,7 @@ function whatToDoRows(
             '`vx show <that task>`',
             `${configOf
               .slice(0, 3)
-              .map((id) => `\`vx show ${id}\``)
+              .map((id) => `\`vx show ${shellQuote(id)}\``)
               .join(', ')}${configOf.length > 3 ? ` (and ${configOf.length - 3} more)` : ''}`,
           )
         : WHAT_TO_DO[k]!,
@@ -809,15 +823,15 @@ function upstreamTodo(
     out.push(
       WHAT_TO_DO['upstream']!.replace(
         '`vx why <that task>`',
-        moved.map((n) => `\`vx why ${n}\``).join(', '),
+        moved.map((n) => `\`vx why ${shellQuote(n)}\``).join(', '),
       ),
     )
   for (const g of groups)
     out.push(
       // A no-op task's key folds its own inputs: no member may have moved.
       noops.has(upstreamTask(g))
-        ? `${g} is a no-op task and records no run; its own inputs or a dependency moved its key, \`vx show ${g}\` names them`
-        : `${g} is a group and records no run; \`vx show ${g}\` names what it gathers, \`vx why\` on the one whose key moved says why`,
+        ? `${g} is a no-op task and records no run; its own inputs or a dependency moved its key, \`vx show ${shellQuote(g)}\` names them`
+        : `${g} is a group and records no run; \`vx show ${shellQuote(g)}\` names what it gathers, \`vx why\` on the one whose key moved says why`,
     )
   const edges = upstream.filter((e) => e.change !== 'changed')
   if (edges.length > 0)
@@ -857,10 +871,14 @@ async function declares(at: VerbWorkspace, target: string, own = false): Promise
 function groupRefusal(id: string, kind: 'group' | 'no-op task'): UserError {
   const what = kind === 'group' ? 'a group' : 'a no-op task'
   return refusal(
-    { tone: 'info', headline: `${id} is ${what}, which records no run`, fix: `vx show ${id}` },
+    {
+      tone: 'info',
+      headline: `${id} is ${what}, which records no run`,
+      fix: `vx show ${shellQuote(id)}`,
+    },
     {
       code: 'VX_E_NO_HISTORY',
-      message: `vx why: ${id} is ${what}, which records no run (vx show ${id} names what it ${kind === 'group' ? 'gathers' : 'reads'})`,
+      message: `vx why: ${id} is ${what}, which records no run (vx show ${shellQuote(id)} names what it ${kind === 'group' ? 'gathers' : 'reads'})`,
     },
   )
 }

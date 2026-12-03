@@ -10,7 +10,7 @@ import path from 'node:path'
 import type { ProjectConfig, TaskConfig } from '../config.js'
 import { declaredTask } from '../graph/index.js'
 import { isDefaultBuild } from '../graph/index.js'
-import { affectedTaskProjects, projectAtDir } from '../orchestrator/index.js'
+import { affectedTaskProjects, projectAtDir, shellQuote } from '../orchestrator/index.js'
 import { AFFECTED_EMPTY, flagHint, formatValue, refuse, seeHelp } from './help.js'
 import {
   listed,
@@ -79,7 +79,7 @@ export function parseShowArgs(args: readonly string[]): ShowArgs {
       return { ...out, error: `unknown flag: ${a}${flagHint('show', a)}${seeHelp('show')}` }
     else if (out.target === 'project')
       // Nx's spelling: `nx show project <name>`.
-      return { ...out, error: `\`nx show project ${a}\` is \`vx show ${a}\` here` }
+      return { ...out, error: `\`nx show project ${a}\` is \`vx show ${shellQuote(a)}\` here` }
     else if (out.target !== undefined)
       return { ...out, error: `unexpected argument: ${a}${seeHelp('show')}` }
     // An empty name is a part of every name: its "did you mean" listed the
@@ -126,12 +126,12 @@ export async function showCmd(args: readonly string[]): Promise<number> {
   const taskName = hashAt === -1 ? undefined : parsed.target!.slice(hashAt + 1)
   if (projectName === '' && taskName !== undefined && taskName !== '') {
     throw new UserError(
-      `vx show: missing project name before '#' in "${parsed.target}"${taskName.includes('#') ? '' : ` (vx show ${taskName} shows it in every project)`}`,
+      `vx show: missing project name before '#' in "${parsed.target}"${taskName.includes('#') ? '' : ` (vx show ${shellQuote(taskName)} shows it in every project)`}`,
       'VX_E_USAGE',
     )
   }
   if (taskName === '') {
-    const list = projectName === '' ? 'vx show' : `vx show ${projectName}`
+    const list = projectName === '' ? 'vx show' : `vx show ${shellQuote(projectName ?? '')}`
     throw new UserError(
       `vx show: missing task name after '#' in "${parsed.target}" (${list} lists the tasks)`,
       'VX_E_USAGE',
