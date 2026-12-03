@@ -220,6 +220,8 @@ import { commandWindows } from './command-windows.js'
 import type { CoreRunOptions, HeldPersistent, RunOptions, RunSummary } from './options.js'
 import { withRunSettings } from './run-settings.js'
 import { KeyedTasks } from './upstream-inputs.js'
+import { backdateOutputs } from './input-recheck.js'
+import { taskPolicy } from './task-policy.js'
 import { cacheFacts, taskArtifacts } from './task-artifacts.js'
 import { resolveSetting } from '../settings.js'
 
@@ -1682,6 +1684,13 @@ async function runOnBus(
       warnOf(log)(`[vx] ${l.id} ran, and its files did not come back to this machine: ${l.message}`)
     // Every save has landed: the inputs under them, once more (upstream-inputs.ts).
     await keyedTasks.sweep(scope, log)
+    // A dependency's kept outputs a dependant rebuilt over an edit (`tsc -b`
+    // builds its references) were dated after it: its next tool run judged
+    // itself up to date and saved the old bytes under the edit's key.
+    for (const dep of await keyedTasks.movedKeepers()) {
+      const p = taskPolicy(dep)
+      await backdateOutputs(dep, p.outputs, p.wsOutputs)
+    }
     stop.graphDone()
     reprioritize = undefined
     graphOver = true
