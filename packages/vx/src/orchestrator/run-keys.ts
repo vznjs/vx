@@ -165,11 +165,13 @@ export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined {
     // hash, which is also what the delta compares.
     let files = ''
     if (inputs !== undefined) {
-      // No positive entry resolves no files (`filesPlan`). The files token
-      // carries the workspace files a declaration lists as well.
+      // No positive entry resolves no files (`filesPlan`), but an output
+      // does: a committed file under it is keyed. The files token carries
+      // the workspace files a declaration lists as well.
       if (
         inputs.files === undefined ||
         inputs.files.some((e) => !e.startsWith('!')) ||
+        (cfg.outputs?.files?.some((e) => !e.startsWith('!')) ?? false) ||
         (inputs.workspaceFiles?.some((e) => !e.startsWith('!')) ?? false)
       ) {
         const declared = declarationOf(cfg)

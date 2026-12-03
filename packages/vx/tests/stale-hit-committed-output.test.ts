@@ -419,4 +419,46 @@ describe('committed outputs', () => {
     },
     TIMEOUT,
   )
+
+  it(
+    'a task with no input files still keys a committed output another branch changed',
+    async () => {
+      // `files: []` keys only the committed output, and the run key memo's
+      // token named no files for it: after a checkout to a branch whose
+      // committed `out` differs, a warm run took the old key and restored
+      // the other branch's build over it.
+      await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
+      await writeLocalWorkspace(root)
+      await Bun.write(
+        path.join(root, 'vx.config.mjs'),
+        `export default {
+           tasks: {
+             build: {
+               exec: { command: 'echo built >> out' },
+               inputs: { files: [] }, outputs: { files: ['out'] }, cache: true,
+             },
+           },
+         }`,
+      )
+      await Bun.write(path.join(root, 'out'), 'v1\n')
+      await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\n')
+      gitInit(root)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'initial')
+      git(root, 'checkout', '-q', '-b', 'other')
+      await Bun.write(path.join(root, 'out'), 'v2\n')
+      git(root, 'commit', '-q', '-am', 'v2')
+      git(root, 'checkout', '-q', '-')
+
+      await writeLocalWorkspace(root)
+      vx(root, 'run', 'build')
+      // CONTROL: the warm run that remembers the keys.
+      expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*up-to-date/)
+      git(root, 'checkout', '-q', '--', 'out')
+      git(root, 'checkout', '-q', 'other')
+      expect(vx(root, 'run', 'build')).not.toMatch(/build[^\n]*(up-to-date|restored)/)
+      expect(await readFile(path.join(root, 'out'), 'utf8')).toBe('v2\nbuilt\n')
+    },
+    TIMEOUT,
+  )
 })
