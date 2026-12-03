@@ -1051,7 +1051,9 @@ dependant's command may have rebuilt them from the old bytes (`tsc -b` builds th
 references; `tests/upstream-input-moved.test.ts`). So are a dependant's,
 when it ran over such a task and is not saved for it: `tsc -b` judges a
 reference by its newest source, which the edit left older than the
-dependant's dist. A file
+dependant's dist. A run that saves nothing at all (`--cache-policy
+local:r`, `--no-cache`) never re-checks its key, so its kept outputs are
+always dated so. A file
 vx's own output goes to (`vx run build > build.log`, or on Linux
 `| tee build.log`, with the log inside the task's inputs, or a
 dependency's) moves every run: the line says so,
