@@ -8,7 +8,7 @@
 // sources in a fresh workspace, which is the design note's acceptance:
 // whatever the cache did, the tree is what the two commands produce.
 import { rm, writeFile } from 'node:fs/promises'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { cpSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -16,6 +16,7 @@ import type { Logger } from '../src/report/index.js'
 import { planRun as planFromLock } from '../src/orchestrator/index.js'
 import { lock, prepareRun, run } from './helpers/orchestrator.js'
 import { workspaceWith, writeLocalWorkspace } from './helpers/local-workspace.js'
+import { pluginSource } from './helpers/plugin.js'
 import { startLocalShortCircuit } from '../src/orchestrator/local-shortcircuit.js'
 import { indexDb, Cache } from '../src/cache/index.js'
 import { OUTPUT_DIRS_RACY_MS } from '../src/memo/output-index.js'
@@ -1434,6 +1435,97 @@ describe('overlapping outputs: an incremental dependant past a middle task that 
         ['dist/m/types/ta.d', 'TA'],
         ['dist/o', 'X'],
       ])
+    },
+    TIMEOUT,
+  )
+})
+
+// Another machine ran post (a distributed run): its landing spares every
+// file an upstream's glob covers, and only its own entries told a stray
+// from its upstream's files. A stray an unsaved run left, which no entry
+// here holds, stayed beside the landed files, green (2026-12-03).
+describe('overlapping outputs: a landing from another machine', () => {
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  /** Runs each task in its own tree, as a worker does, saves it and lands it here. */
+  const far = (worker: string): string => `{ executor(ctx) { return {
+  name: 'far',
+  capabilities: { remote: true },
+  execute: async (req) => {
+    const { cpSync, mkdirSync } = await import('node:fs')
+    const at = ${JSON.stringify(worker)} + '/' + req.taskId.split('#')[0]
+    mkdirSync(at, { recursive: true })
+    cpSync(req.cwd + '/src', at + '/src', { recursive: true, force: true })
+    const ran = Bun.spawnSync(['sh', '-c', req.command], { cwd: at })
+    const key = crypto.randomUUID().replaceAll('-', '').slice(0, 16)
+    const task = (projectDir) => ({ id: req.taskId, projectDir, command: req.command, outputs: req.outputs })
+    await ctx.artifacts.save(key, task(at), { output: [], durationMs: 1 })
+    await ctx.artifacts.restore(key, task(req.cwd))
+    return { exitCode: ran.exitCode, durationMs: 1, stdout: '', stderr: '', violations: [] }
+  },
+} } }`
+
+  it(
+    "takes away a stray of a run this cache never saw, under an upstream's outputs",
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-landing-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/g': 'G', 'src/m/q': 'Q', 'src/p/x': 'X', 'src/p/y': 'Y' },
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p dist && cp src/g dist/g.txt' },
+                inputs: { files: ['src/g'] }, outputs: { files: ['dist'] }, cache: true,
+              },
+              mid: {
+                dependsOn: ['gen'],
+                exec: { command: 'mkdir -p dist/m && cp src/m/q dist/m/q.m' },
+                inputs: { files: ['src/m/**'] }, outputs: { files: ['dist/m'] }, cache: true,
+              },
+              post: {
+                dependsOn: ['mid'],
+                exec: { command: 'rm -rf dist/m/post; mkdir -p dist/m/post && for f in src/p/*; do cp $f dist/m/post/$(basename $f).txt; done' },
+                inputs: { files: ['src/p/**'] }, outputs: { files: ['dist/m/post'] }, cache: true,
+              },
+            },
+          }
+        `,
+      })
+      expect((await run({ cwd: root, tasks: ['gen'], log: silent })).ok).toBe(true)
+      // The rest on a copy of this cache, which keeps no entry, row or stamp of them.
+      cpSync(path.join(root, '.vx/cache'), path.join(root, '.elsewhere'), { recursive: true })
+      const dir = process.env['VX_CACHE_DIR']
+      process.env['VX_CACHE_DIR'] = path.join(root, '.elsewhere')
+      try {
+        expect((await run({ cwd: root, tasks: ['post'], log: silent })).ok).toBe(true)
+      } finally {
+        if (dir === undefined) delete process.env['VX_CACHE_DIR']
+        else process.env['VX_CACHE_DIR'] = dir
+      }
+      await writeLocalWorkspace(root, [pluginSource('org/far', far(path.join(root, '.worker')))])
+      await Bun.write(
+        path.join(root, '.vx/workspace.mjs'),
+        (await Bun.file(path.join(root, '.vx/workspace.mjs')).text()).replace(
+          / \}\n$/,
+          ', run: { rules: { exclusiveOutputs: false } } }\n',
+        ),
+      )
+      await rm(path.join(app, 'src', 'p', 'x'))
+      await writeFile(path.join(app, 'src', 'm', 'q'), 'Q2')
+      const landed = await run({ cwd: root, tasks: ['post'], log: silent })
+      expect(statusOf(landed)).toEqual({ gen: 'cache-hit', mid: 'success', post: 'success' })
+      expect(tree(app)).toEqual([
+        ['dist/g.txt', 'G'],
+        ['dist/m/post/y.txt', 'Y'],
+        ['dist/m/q.m', 'Q2'],
+      ])
+      // Saved: a hit of the same key lays the same tree.
+      const hit = await run({ cwd: root, tasks: ['post'], log: silent })
+      expect(statusOf(hit).post).toStartWith('cache-hit')
     },
     TIMEOUT,
   )

@@ -29,7 +29,7 @@ import type { ExecuteArgs } from './execute-task.js'
 import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { runAttempts } from './attempt.js'
-import { restoreHit } from './hit-restore.js'
+import { noteLanded, restoreHit, sweepLanded } from './hit-restore.js'
 import { fingerprintMoved, type KeyCheck, type StateStamp } from './input-recheck.js'
 import { describeMiss, type PreDescribed } from './miss-inputs.js'
 import { missOutcome } from './miss-outcome.js'
@@ -247,8 +247,18 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   if (landed !== undefined) args.run.trailing?.add(node.id, landed)
   const wallclockEndNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const check: KeyCheck = { unkeyed: false }
-  const saveBy = async (c: KeyCheck): Promise<{ saved: boolean; unsavedBytes?: number }> =>
-    applySave(m, ran, await saveVerdict(m, ran, c, stamp), c, stamp)
+  // Run on another machine, its entry laid here (now, or `landed`): what
+  // that machine's tree never held goes before the save reads this disk.
+  const landsHere =
+    args.executor.capabilities?.remote === true &&
+    ran.exitCode === 0 &&
+    ran.result.outputs?.kind !== 'deferred'
+  if (landsHere) noteLanded(args)
+  const sweep = (): Promise<void> => (landsHere ? sweepLanded(args) : Promise.resolve())
+  const saveBy = async (c: KeyCheck): Promise<{ saved: boolean; unsavedBytes?: number }> => {
+    await sweep()
+    return applySave(m, ran, await saveVerdict(m, ran, c, stamp), c, stamp)
+  }
   let save: { saved: boolean; unsavedBytes?: number }
   const saves = args.run.deferredSaves
   if (
@@ -283,7 +293,13 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   ) {
     // Nothing to save, or no one to settle it later: once its files are here,
     // every check made again on them.
-    await landed.catch(() => {})
+    if (
+      await landed.then(
+        () => true,
+        () => false,
+      )
+    )
+      await sweep()
     save = await applySave(m, ran, await saveVerdict(sayOnce(m), ran, check, stamp), check, stamp)
   } else {
     // Its files are still on their way: it is done, its dependants on other
