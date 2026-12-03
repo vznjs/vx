@@ -195,8 +195,12 @@ Full breakdown + methodology in [`benchmarks.md`](./benchmarks.md).
 
 ## Where the lineage diverges
 
+<!-- site: skip -->
+
 For features Turbo or Nx have that vx **lacks**, see
 [`comparison.md` § Gaps](./comparison.md#gaps-for-vznvx-the-running-list).
+
+<!-- site: end skip -->
 
 For places vx made a deliberately different call (TypeScript config,
 resolved-config hash, strict output ownership, no daemon, no TUI), see

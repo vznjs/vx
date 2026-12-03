@@ -205,6 +205,25 @@ export function deriveDescription(lines: string[]): string {
   return ''
 }
 
+/** Opens a span of a source page the site leaves out: maintainers' notes (an audit, a decision log) beside public reference. */
+export const SITE_SKIP_OPEN = '<!-- site: skip -->'
+export const SITE_SKIP_CLOSE = '<!-- site: end skip -->'
+
+/** `content` with every skip span, its markers included, cut out. An unclosed span runs to the end. */
+function withoutSiteSkips(content: string): string {
+  let out = ''
+  let at = 0
+  for (;;) {
+    const open = content.indexOf(SITE_SKIP_OPEN, at)
+    if (open === -1) return out + content.slice(at)
+    out += content.slice(at, open)
+    const close = content.indexOf(SITE_SKIP_CLOSE, open)
+    if (close === -1) return out
+    at = close + SITE_SKIP_CLOSE.length
+    if (content[at] === '\n') at++
+  }
+}
+
 /** `url` serves the page somewhere other than srcRel's own URL (a CLI command's page). */
 export function transformFile(
   srcRel: string,
@@ -217,7 +236,7 @@ export function transformFile(
   const prefix = '../'.repeat(depth)
   const sourceDir = srcRel.includes('/') ? srcRel.slice(0, srcRel.lastIndexOf('/')) : ''
 
-  const lines = content.replace(/\r\n/g, '\n').split('\n')
+  const lines = withoutSiteSkips(content.replace(/\r\n/g, '\n')).split('\n')
 
   // Pull the first H1 as the page title and drop it (Starlight renders the
   // frontmatter title as the page heading).

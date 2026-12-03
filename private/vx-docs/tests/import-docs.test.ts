@@ -9,6 +9,8 @@ import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import {
   GENERATED_MARK,
+  SITE_SKIP_CLOSE,
+  SITE_SKIP_OPEN,
   buildLinkMap,
   cleanUrlFor,
   deriveDescription,
@@ -93,6 +95,16 @@ describe('prose', () => {
   it('an unterminated code span is prose; a fence closes only on its own marker', () => {
     expect(body('architecture.md', 'a ` then <rel>')).toBe('a ` then &lt;rel&gt;')
     expect(body('architecture.md', '~~~\n```\n<x>\n~~~\n<y>')).toBe('~~~\n```\n<x>\n~~~\n&lt;y&gt;')
+  })
+})
+
+describe('a span the site skips', () => {
+  // comparison.md keeps its gap audit (dates, item numbers, rejected ideas)
+  // for maintainers; the public page shows only the reference around it.
+  it('is cut with its markers, and an unclosed one runs to the end', () => {
+    const page = `before\n\n${SITE_SKIP_OPEN}\n## Audit\n\nitem 9\n${SITE_SKIP_CLOSE}\n\nafter`
+    expect(body('architecture.md', page)).toBe('before\n\n\nafter')
+    expect(body('architecture.md', `kept\n${SITE_SKIP_OPEN}\ngone`)).toBe('kept')
   })
 })
 
