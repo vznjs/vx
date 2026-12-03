@@ -81,6 +81,7 @@ const SIDEBAR_GROUPS: Record<'Docs', SidebarItem[]> = {
       label: 'Cache results',
       items: [
         { label: 'Caching', link: '/docs/caching/' },
+        { label: 'Caching in depth', link: '/docs/caching/in-depth/' },
         { label: 'Find why a task missed the cache', link: '/docs/caching/why-a-task-missed/' },
         { label: 'Sandboxing', link: '/docs/sandboxing/' },
       ],
@@ -168,7 +169,7 @@ const SIDEBAR_GROUPS: Record<'Docs', SidebarItem[]> = {
         { label: 'outputs', link: '/schema/outputs/' },
         { label: 'cache', link: '/schema/cache/' },
         { label: '.vx/workspace.ts', link: '/schema/workspace/' },
-        { label: 'Caching in depth', link: '/caching/' },
+        { label: 'Cache internals', link: '/caching/' },
         { label: '@vzn/vx API', link: '/api/' },
         { label: 'Security model', link: '/security/' },
       ],
