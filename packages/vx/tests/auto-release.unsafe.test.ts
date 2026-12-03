@@ -47,13 +47,18 @@ const job = auto.jobs?.['release']
 const runs = (job?.steps ?? []).filter((s) => s.run !== undefined)
 
 describe('auto-release.yml', () => {
-  it('runs on a dispatch alone, with an optional commit', () => {
+  it('runs on a dispatch alone, with an optional commit and version', () => {
     expect(triggers(auto)).toEqual({
       workflow_dispatch: {
         inputs: {
           sha: {
             description:
               'Commit on main to release; empty releases the newest one whose CI went green.',
+            required: false,
+            default: '',
+          },
+          version: {
+            description: 'Version to release as (0.1.0); empty derives it from the commits.',
             required: false,
             default: '',
           },
@@ -71,6 +76,7 @@ describe('auto-release.yml', () => {
         'bun packages/vx/src/bin.ts run release.github.tag --filter @vzn/vx',
         {
           VX_RELEASE_SHA: '${{ inputs.sha }}',
+          VX_RELEASE_AS: '${{ inputs.version }}',
           GH_TOKEN: '${{ github.token }}',
         },
       ],

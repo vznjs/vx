@@ -21,7 +21,8 @@ git log --oneline "$last..origin/main"
 
 No commits: stop, nothing to release. Below 0.1.0 the next version is
 always a patch: `v0.0.N` → `v0.0.N+1` (`scripts/release-notes.ts`,
-`nextVersion`). From 0.1.0 read `nextVersion` for the rule.
+`nextVersion`). 0.1.0 ships only on M's go: dispatch with
+`version: 0.1.0`. From 0.1.0 read `nextVersion` for the rule.
 
 ## 2. Write the post
 

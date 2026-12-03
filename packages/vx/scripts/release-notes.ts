@@ -34,11 +34,25 @@ export function isBreaking({ subject, body }: Commit): boolean {
  * minor, anything else a patch. Before 1.0 the API promises nothing, so a
  * breaking change or a `feat` is a minor and the rest a patch. Below 0.1.0
  * every release is a patch: cutting 0.1.0 is the owner's (roadmap-1.0.md,
- * item 1.4), by hand, and the rule applies from there.
+ * item 1.4), named as `asked`, and the rule applies from there. An asked
+ * version must be above `last`: a release never reuses or lowers one.
  */
-export function nextVersion(last: string, commits: readonly Commit[]): string {
+export function nextVersion(last: string, commits: readonly Commit[], asked = ''): string {
+  const parts = (v: string): number[] => v.replace(/^v/, '').split('.').map(Number)
+  if (asked !== '') {
+    if (!/^v?\d+\.\d+\.\d+$/.test(asked)) {
+      throw new Error(`version '${asked}' is not MAJOR.MINOR.PATCH; not releasing`)
+    }
+    const want = parts(asked)
+    const have = last === '' ? [0, 0, 0] : parts(last)
+    const above = want.findIndex((n, i) => n !== have[i])
+    if (above === -1 || want[above]! < have[above]!) {
+      throw new Error(`version ${asked} is not above ${last || 'v0.0.0'}; not releasing`)
+    }
+    return asked.replace(/^v/, '')
+  }
   if (last === '') return '0.0.1'
-  const [major = 0, minor = 0, patch = 0] = last.replace(/^v/, '').split('.').map(Number)
+  const [major = 0, minor = 0, patch = 0] = parts(last)
   if (major === 0 && minor === 0) return `0.0.${patch + 1}`
   const breaking = commits.some(isBreaking)
   const feature = commits.some((c) => HEADER.exec(c.subject)?.[1] === 'feat')
