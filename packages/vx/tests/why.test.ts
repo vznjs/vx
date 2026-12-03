@@ -907,6 +907,27 @@ describe('vx why in a workspace that never ran (E-39)', () => {
   }, 30_000)
 })
 
+// A project named with a space: the fix line split it into two words.
+describe('vx why of a never-run task in a spaced project', () => {
+  it('quotes the id in its fix, so the line pastes', async () => {
+    const root = await makeWorkspace()
+    try {
+      await writeFile(
+        path.join(root, 'packages', 'app', 'package.json'),
+        JSON.stringify({ name: 'my app' }),
+      )
+      expect((await vx(root, ['lock'])).code).toBe(0)
+      const r = await vx(root, ['why', 'my app#build'])
+      expect({ code: r.code, err: r.err }).toEqual({
+        code: 1,
+        err: "› vx why  no runs of my app#build yet\n\n  fix  vx run 'my app#build'\n",
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+})
+
 // Its runs pruned, a task that ran read "no runs of app#build yet", and
 // --format json "nothing has run here yet": its entry said otherwise.
 describe('vx why of a task whose runs were pruned', () => {

@@ -89,6 +89,33 @@ describe('a task typed as a verb', () => {
     }
   })
 
+  it('quotes a project name the shell would split, so the hint pastes', async () => {
+    const spaced = await addProject(root, 'my app', TASKS)
+    const lock = (): void => {
+      Bun.spawnSync({
+        cmd: [process.execPath, path.resolve(import.meta.dir, '..', 'src', 'bin.ts'), 'lock'],
+        cwd: root,
+        env: { ...process.env, VX_LOCK_REVIEW_FILES: 'false' },
+      })
+    }
+    lock()
+    try {
+      expect(vx(root, 'build', 'my app')).toEqual([
+        1,
+        noticed(
+          "vx: `build` is a task here, not a command (did you mean vx run build --filter 'my app'?)\n",
+        ),
+      ])
+      expect(vx(root, 'my app#build')).toEqual([
+        1,
+        noticed("vx: `my app#build` is a task (did you mean vx run 'my app#build'?)\n"),
+      ])
+    } finally {
+      await rm(spaced, { recursive: true, force: true })
+      lock()
+    }
+  })
+
   it('a `dev` task beats the no-service note; a name no project declares stays unknown', () => {
     expect(vx(root, 'dev')).toEqual([
       1,

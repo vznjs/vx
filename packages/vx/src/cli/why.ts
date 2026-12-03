@@ -7,6 +7,7 @@
 
 import type { Database } from 'bun:sqlite'
 import { indexDb, indexError, Cache, taskEntryHashes } from '../cache/index.js'
+import { shellQuote } from '../exec/index.js'
 import { ambiguousTask, anchoredSpecError, flagHint, formatValue, seeHelp } from './help.js'
 import { buildTaskGraph, isDefaultBuild, isGroupTask } from '../graph/index.js'
 import {
@@ -169,7 +170,7 @@ function suggest(query: string, ids: readonly string[], invoked: boolean): strin
   if (ids.length > 0) return '; `vx last --stats` lists the tasks that ran'
   return invoked
     ? '; no recorded run executed a task (a group or no-op task records none)'
-    : `; nothing has run here yet (vx run ${query}, then vx why)`
+    : `; nothing has run here yet (vx run ${shellQuote(query)}, then vx why)`
 }
 
 /**
@@ -181,10 +182,15 @@ function prunedRefusal(cache: Cache, id: string, target: string): UserError | un
   const why =
     'its cache entry is stored: its runs were pruned by vx cache clean (history.retention, 30 days by default) or ran in another worktree'
   return refusal(
-    { tone: 'info', headline: `no runs of ${id} recorded`, why, fix: `vx run ${target}` },
+    {
+      tone: 'info',
+      headline: `no runs of ${id} recorded`,
+      why,
+      fix: `vx run ${shellQuote(target)}`,
+    },
     {
       code: 'VX_E_NO_HISTORY',
-      message: `vx why: no runs of ${id} recorded; ${why}; vx run ${target}`,
+      message: `vx why: no runs of ${id} recorded; ${why}; vx run ${shellQuote(target)}`,
     },
   )
 }
@@ -222,7 +228,7 @@ async function resolveTarget(
     // for", the message for an id nobody declares.
     if (kind !== false)
       throw refusal(
-        { tone: 'info', headline: `no runs of ${target} yet`, fix: `vx run ${target}` },
+        { tone: 'info', headline: `no runs of ${target} yet`, fix: `vx run ${shellQuote(target)}` },
         { code: 'VX_E_NO_HISTORY', message: `vx why: no recorded runs for "${target}"` },
       )
   } else {
@@ -254,7 +260,11 @@ async function resolveTarget(
         throw (
           prunedRefusal(cache, own, target) ??
           refusal(
-            { tone: 'info', headline: `no runs of ${own} yet`, fix: `vx run ${target}` },
+            {
+              tone: 'info',
+              headline: `no runs of ${own} yet`,
+              fix: `vx run ${shellQuote(target)}`,
+            },
             { code: 'VX_E_NO_HISTORY', message: `vx why: no recorded runs for "${own}"` },
           )
         )
@@ -280,7 +290,11 @@ async function resolveTarget(
     const all = here !== null && (await declaresId(`${here}#${target}`)) === false ? ' --all' : ''
     throw refusal(
       known
-        ? { tone: 'info', headline: `no runs of ${target} yet`, fix: `vx run ${target}${all}` }
+        ? {
+            tone: 'info',
+            headline: `no runs of ${target} yet`,
+            fix: `vx run ${shellQuote(target)}${all}`,
+          }
         : {
             tone: 'info',
             headline: `no project declares ${target}`,
