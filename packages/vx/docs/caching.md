@@ -1174,6 +1174,10 @@ task, right after `describeTaskInputs` and before the command, whether
 or not it saves. It is said too when every wildcard glob matched nothing
 and only literal files did (`scr/**` beside the `package.json` a
 lockfile plugin appends), naming the wildcard globs.
+One entry whose path is on disk only in the other Unicode form (`café`
+typed composed, the file decomposed, as macOS names files) is said
+alone beside inputs that matched: it keyed nothing, so an edit of that
+file was a hit.
 
 **A literal output is required, and a task writes at least one**
 (`orchestrator/attempt-outputs.ts`, `missingOutputs`). Once the command
@@ -1204,6 +1208,9 @@ remote executor that does not, or a deferred download
 deferred fetch that lands nothing
 warns `outputs matched no files … an empty artifact is saved`.
 `outputs.files: []` declares no output and checks nothing.
+A wildcard whose folder is on disk only in the other Unicode form
+(`café/**` typed composed over a decomposed folder) is said beside
+outputs that matched: the save holds none of its files.
 
 **Undeclared state is not saved** (`orchestrator/undeclared-state.ts`).
 A file in the task's project that git ignores, or a `.tsbuildinfo` it
