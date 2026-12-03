@@ -813,6 +813,83 @@ describe('overlapping outputs: an incremental dependant whose earlier run was no
   )
 })
 
+// The hit's side of the same: a file an unsaved run of the dependant left
+// is in no entry of its own, so a hit of another key kept it beside the
+// files that key writes.
+describe('overlapping outputs: a hit over a file an unsaved run left', () => {
+  const config = `
+    export default {
+      tasks: {
+        build: {
+          exec: { command: 'mkdir -p dist && cp src/x dist/o' },
+          inputs: { files: ['src/x'] }, outputs: { files: ['dist/**'] }, cache: true,
+        },
+        types: {
+          dependsOn: ['build'],
+          exec: { command: 'rm -rf dist/types && mkdir -p dist/types && for f in src/t*; do cp $f dist/types/$(basename $f).d; done' },
+          inputs: { files: ['src/t*'] }, outputs: { files: ['dist/types/**'] }, cache: true,
+        },
+      },
+    }
+  `
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it(
+    'takes the file away',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-stray-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/x': 'X', 'src/ta': 'TA' },
+        config,
+      })
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      await writeFile(path.join(app, 'src', 'tb'), 'TB')
+      const off = { localRead: true, localWrite: false, remoteRead: false, remoteWrite: false }
+      expect((await run({ cwd: root, tasks: ['types'], log: silent, cache: off })).ok).toBe(true)
+      expect(tree(app).map(([p]) => p)).toContain('dist/types/tb.d')
+      await rm(path.join(app, 'src', 'tb'))
+      const hit = await run({ cwd: root, tasks: ['types'], log: silent })
+      expect(statusOf(hit)).toEqual({ build: 'cache-hit', types: 'cache-hit+restored' })
+      expect(tree(app)).toEqual([
+        ['dist/o', 'X'],
+        ['dist/types/ta.d', 'TA'],
+      ])
+    },
+    TIMEOUT,
+  )
+
+  // The held files untouched, the tree reads current by its rows: the
+  // check itself finds the stray and the hit restores.
+  it(
+    'takes the file away when the held files are current',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-stray-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/x': 'X', 'src/ta': 'TA' },
+        config: config.replace(
+          'rm -rf dist/types && mkdir -p dist/types && for f in src/t*; do cp $f dist/types/$(basename $f).d; done',
+          'mkdir -p dist/types && for f in src/t*; do cmp -s $f dist/types/$(basename $f).d || cp $f dist/types/$(basename $f).d; done',
+        ),
+      })
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      await writeFile(path.join(app, 'src', 'tb'), 'TB')
+      const off = { localRead: true, localWrite: false, remoteRead: false, remoteWrite: false }
+      expect((await run({ cwd: root, tasks: ['types'], log: silent, cache: off })).ok).toBe(true)
+      await rm(path.join(app, 'src', 'tb'))
+      const hit = await run({ cwd: root, tasks: ['types'], log: silent })
+      expect(statusOf(hit)).toEqual({ build: 'cache-hit', types: 'cache-hit+restored' })
+      expect(tree(app)).toEqual([
+        ['dist/o', 'X'],
+        ['dist/types/ta.d', 'TA'],
+      ])
+    },
+    TIMEOUT,
+  )
+})
+
 // A hit restored only its entry's rows: a file of the dependant's own that
 // a later run of another key wrote stayed, so `dist` held a file no run of
 // the restored key writes (`rm xs/o` back to the first key kept `x/o`).
