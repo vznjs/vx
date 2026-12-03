@@ -20,8 +20,13 @@ import {
   sweepRestoreTemps,
   taskEntryHashes,
 } from '../cache/index.js'
-import { OUTPUT_DIRS_OVER_CAP, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
-import type { OutcomeCache, OutcomeTiming, TaskOutcome } from '../graph/index.js'
+import { LINK_MODE, OUTPUT_DIRS_OVER_CAP, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
+import {
+  isCacheHit,
+  type OutcomeCache,
+  type OutcomeTiming,
+  type TaskOutcome,
+} from '../graph/index.js'
 import {
   asTrees,
   relPosix,
@@ -29,6 +34,7 @@ import {
   secretMask,
   span,
   splitNegations,
+  stripTrailingSlash,
   taskGlob,
   outputDirPrefixes,
 } from '../util/index.js'
@@ -214,7 +220,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         ? rowsPresent(actualRels, projExpected) && rowsPresent(actualWsRels, wsExpected)
         : setsMatch([...actualRels, ...actualDirRels], projExpected) &&
           setsMatch([...actualWsRels, ...actualWsDirRels], wsExpected)
-      if (!treeMatches) walked = { proj: projTree, ws: wsTree }
+      if (!treeMatches || additive) walked = { proj: projTree, ws: wsTree }
       if (treeMatches) {
         const endStat = span('output stat')
         skipRestore =
@@ -235,8 +241,22 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
               wsRels: new Set(actualWsAbs.map((p) => relPosix(args.run.workspaceRoot, p))),
             },
           )
-          if (left.rels.length + left.wsRels.length > 0) {
-            found = left
+          const all = joined(
+            left,
+            strays(
+              args,
+              {
+                rels: actualAbs.map((p) => relPosix(node.projectDir, p)),
+                wsRels: actualWsAbs.map((p) => relPosix(args.run.workspaceRoot, p)),
+              },
+              {
+                rels: projExpected.map((e) => e.path),
+                wsRels: wsExpected.map((e) => e.path),
+              },
+            ),
+          )
+          if (all.rels.length + all.wsRels.length > 0) {
+            found = all
             skipRestore = false
           }
         }
@@ -395,6 +415,29 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         }
       } else {
         leftovers = found ?? ownLeftovers(placeOf(args), hash, heldRels, heldWsRels)
+        if (found === undefined && upstreamHeld(args) !== undefined) {
+          const proj =
+            walked?.proj ??
+            (outputs.length > 0
+              ? await resolveOutputTree({ ...walkArgs, ...cleanArgs })
+              : undefined)
+          const ws =
+            walked?.ws ??
+            (wsOutputs.length > 0
+              ? await resolveWorkspaceOutputTree({ ...walkArgs, ...wsCleanArgs })
+              : undefined)
+          leftovers = joined(
+            leftovers,
+            strays(
+              args,
+              {
+                rels: (proj?.files ?? []).map((f) => relPosix(node.projectDir, f)),
+                wsRels: (ws?.files ?? []).map((f) => relPosix(args.run.workspaceRoot, f)),
+              },
+              { rels: heldRels, wsRels: heldWsRels },
+            ),
+          )
+        }
       }
       await args.run.cache.restoreOutputs(hash, node.projectDir, args.run.workspaceRoot, {
         files: outputs,
@@ -477,17 +520,105 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     // unconditional drop (an executed task may write undeclared
     // files only git can see).
     if (outputs.length > 0) {
-      args.run.gitFilesCache?.markOutputsChanged(node.projectDir, [...foundRels, ...heldRels])
+      args.run.gitFilesCache?.markOutputsChanged(node.projectDir, [
+        ...foundRels,
+        ...heldRels,
+        ...(leftovers?.rels ?? []),
+      ])
     }
     if (wsOutputs.length > 0) {
       args.run.gitFilesCache?.markWorkspaceOutputsChanged(args.run.workspaceRoot, [
         ...foundWsRels,
         ...heldWsRels,
+        ...(leftovers?.wsRels ?? []),
       ])
     }
   }
   return hitOutcome(restore, !skipRestore && anyOutputs)
 }
+
+/**
+ * Whether a file is one the entries its upstreams it adds to hold, or a
+ * committed one, for an additive task; undefined when one of those is not
+ * a direct upstream that hit this run (a run's rows are saved only at its
+ * end) or holds no rows to ask. A found file neither held is one an earlier
+ * run of this task left with no entry to vouch for it (`--no-cache`, a DTE
+ * landing): its own, so a miss saves it and a hit of another key takes it
+ * away (2026-12-03). Undefined too when a dependant adds to this task's
+ * outputs: its files would read as this task's.
+ */
+export function upstreamHeld(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  if (heldOf.has(args)) return heldOf.get(args)
+  const held = readUpstreamHeld(args)
+  heldOf.set(args, held)
+  return held
+}
+
+/** One answer per task execution: a hit asks it from the check and the restore. */
+const heldOf = new WeakMap<ExecuteArgs, ((abs: string) => boolean) | undefined>()
+
+function readUpstreamHeld(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  const { node } = args
+  if ((node.outputsAddedToBy?.length ?? 0) > 0) return undefined
+  const ids = new Set(node.addsToOutputsOf)
+  const deps = new Map<string, TaskOutcome>()
+  const add = (o: TaskOutcome): void => {
+    if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
+    else if (ids.has(o.node.id)) deps.set(o.node.id, o)
+  }
+  args.upstream.forEach(add)
+  if (ids.size === 0 || deps.size !== ids.size) return undefined
+  const hits = [...deps.values()]
+  if (hits.some((d) => !isCacheHit(d.status) || d.hash === undefined)) return undefined
+  const read = args.run.cache.memo.loadOutputFilesBatch(hits.map((d) => d.hash!))
+  const held = new Set<string>()
+  const dirs: string[] = []
+  for (const d of hits) {
+    const rows = read.get(d.hash!)
+    if (rows === undefined || rows.length === 0) return undefined
+    for (const row of rows) {
+      const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+      const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
+      const at = path.join(ws ? args.run.workspaceRoot : d.node.projectDir, stripTrailingSlash(rel))
+      held.add(at)
+      // A directory row holds what lies under it (a linked directory).
+      if (rel.endsWith('/') || row.mode === LINK_MODE) dirs.push(at + path.sep)
+    }
+  }
+  const projCommitted = committedFiles(args.run.gitFilesCache, node.projectDir)
+  const wsCommitted = committedFiles(args.run.gitFilesCache, args.run.workspaceRoot)
+  return (abs) =>
+    held.has(abs) || dirs.some((d) => abs.startsWith(d)) || projCommitted(abs) || wsCommitted(abs)
+}
+
+/**
+ * An additive hit's found files that neither this entry nor an upstream
+ * holds (`upstreamHeld`): an unsaved earlier run's, which no run of this
+ * key writes. Empty when the upstreams' files cannot be told.
+ */
+function strays(
+  args: ExecuteArgs,
+  found: { rels: readonly string[]; wsRels: readonly string[] },
+  held: { rels: readonly string[]; wsRels: readonly string[] },
+): Leftovers {
+  const none = { rels: [], wsRels: [] }
+  if (found.rels.length + found.wsRels.length === 0) return none
+  const upstream = upstreamHeld(args)
+  if (upstream === undefined) return none
+  const pick = (rels: readonly string[], heldRels: readonly string[], root: string): string[] => {
+    const own = new Set(heldRels)
+    return rels.filter((r) => !own.has(r) && !upstream(path.join(root, r)))
+  }
+  return {
+    rels: pick(found.rels, held.rels, args.node.projectDir),
+    wsRels: pick(found.wsRels, held.wsRels, args.run.workspaceRoot),
+  }
+}
+
+const joined = (a: Leftovers, b: Leftovers): Leftovers => ({
+  rels: [...new Set([...a.rels, ...b.rels])],
+  wsRels: [...new Set([...a.wsRels, ...b.wsRels])],
+})
 
 /** Files an additive task's other entries left, project and workspace rels. */
 interface Leftovers {
