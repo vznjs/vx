@@ -3,8 +3,15 @@
 // Either withholds the save; the result stands.
 
 import { existsSync, lstatSync } from 'node:fs'
+import { lutimes } from 'node:fs/promises'
 import path from 'node:path'
-import { ABSENT_INPUT, type CacheLayer, declaresInput } from '../cache/index.js'
+import {
+  ABSENT_INPUT,
+  type CacheLayer,
+  declaresInput,
+  resolveOutputs,
+  resolveWorkspaceOutputs,
+} from '../cache/index.js'
 import {
   LINK_MODE,
   type OutputFileRow,
@@ -273,7 +280,50 @@ export async function keyStillTrue(
   )
   check.unkeyed = true
   check.drifted = moved
+  await backdateKeptOutputs(m)
   return false
+}
+
+/**
+ * Under `outputs.clean: false` the next run starts from what this one left,
+ * built from bytes an edit has since replaced yet newer than the edit: a
+ * tool judging by mtime (`tsc -b`, make) found itself up to date, passed,
+ * and the old bytes were saved under the edit's key. Dated back to just
+ * before the run began, they are older than any edit the re-check found.
+ */
+async function backdateKeptOutputs(m: MissRun): Promise<void> {
+  const { args, policy } = m
+  if (!policy.keepOutputs) return
+  const { node } = args
+  const inputs = {
+    projectDir: node.projectDir,
+    workspaceRoot: args.run.workspaceRoot,
+    declared: node.config.inputs,
+  }
+  const files = [
+    ...(policy.outputs.length === 0
+      ? []
+      : await resolveOutputs({
+          projectDir: node.projectDir,
+          outputs: policy.outputs,
+          nestedProjectDirs: args.outputNestedDirs ?? args.nestedProjectDirs,
+          inputs,
+        })),
+    ...(policy.wsOutputs.length === 0
+      ? []
+      : await resolveWorkspaceOutputs({
+          workspaceRoot: args.run.workspaceRoot,
+          outputs: policy.wsOutputs,
+          inputs,
+        })),
+  ]
+  // Just before the run, never further: a make-style dependant keeping its
+  // own outputs would take a date before its last build as older and skip
+  // (a watch cycle starts soon after the last).
+  const startedMs =
+    Date.now() - Number(process.hrtime.bigint() - args.run.runStartHrTimeNs) / 1e6 - 1
+  const at = new Date(startedMs)
+  await Promise.all(files.map((f) => lutimes(f, at, at).catch(() => {})))
 }
 
 /**
@@ -480,6 +530,7 @@ export async function upstreamInputsHeld(m: MissRun, check: KeyCheck): Promise<b
   // Its key folds one that no longer describes its bytes: nothing built on it saves either.
   check.unkeyed = true
   check.drifted = moved.file
+  await backdateKeptOutputs(m)
   return false
 }
 
