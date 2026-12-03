@@ -13,6 +13,7 @@ import {
   type CacheLayer,
   type GitFilesCache,
   cleanOutputPaths,
+  type OutputStamp,
   committedFiles,
   outputWalkTakes,
   resolveOutputTree,
@@ -29,6 +30,7 @@ import {
 } from '../graph/index.js'
 import {
   asTrees,
+  lstatOrAbsent,
   relPosix,
   restorableOutput,
   maskStreams,
@@ -550,6 +552,24 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
  * held too, by its globs.
  */
 export function upstreamHeld(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  return heldFor(args)?.held
+}
+
+/**
+ * Of the files `upstreamHeld` holds, whether one is held only by the globs
+ * of an upstream with no rows to ask: its file, or one an earlier run of
+ * this task left, and no entry can tell which.
+ */
+export function upstreamUnsure(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  return heldFor(args)?.unsure
+}
+
+interface Held {
+  readonly held: (abs: string) => boolean
+  readonly unsure: (abs: string) => boolean
+}
+
+function heldFor(args: ExecuteArgs): Held | undefined {
   if (heldOf.has(args)) return heldOf.get(args)
   const held = readUpstreamHeld(args)
   heldOf.set(args, held)
@@ -557,9 +577,9 @@ export function upstreamHeld(args: ExecuteArgs): ((abs: string) => boolean) | un
 }
 
 /** One answer per task execution: a hit asks it from the check and the restore. */
-const heldOf = new WeakMap<ExecuteArgs, ((abs: string) => boolean) | undefined>()
+const heldOf = new WeakMap<ExecuteArgs, Held | undefined>()
 
-function readUpstreamHeld(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   const { node } = args
   // A dependant's additions are told by its globs, read from either root:
   // the globs of a workspace-wide side are rebased to it.
@@ -605,13 +625,50 @@ function readUpstreamHeld(args: ExecuteArgs): ((abs: string) => boolean) | undef
   }
   const projCommitted = committedFiles(args.run.gitFilesCache, node.projectDir)
   const wsCommitted = committedFiles(args.run.gitFilesCache, args.run.workspaceRoot)
-  return (abs) =>
+  const sure = (abs: string): boolean =>
     held.has(abs) ||
     dirs.some((d) => abs.startsWith(d)) ||
-    named.some((n) => n(abs)) ||
     isAddition(abs) ||
     projCommitted(abs) ||
     wsCommitted(abs)
+  const byGlobs = (abs: string): boolean => named.some((n) => n(abs))
+  // Unsure only of a file one such upstream found before it ran here and
+  // left as it was: one it wrote this run is its own.
+  const preRuns = [...deps.values()].flatMap((d) => {
+    const pre = preRunOf.get(args.run)?.get(d.node.id)
+    return pre === undefined ? [] : [pre]
+  })
+  const leftByUpstream = (abs: string): boolean =>
+    preRuns.some((pre) => {
+      const was = pre.get(abs)
+      if (was === undefined) return false
+      const st = lstatOrAbsent(abs)
+      return (
+        st !== undefined &&
+        st.size === was.size &&
+        st.mtimeMs === was.mtimeMs &&
+        st.ino === was.ino &&
+        st.ctimeMs === was.ctimeMs
+      )
+    })
+  return {
+    held: (abs) => sure(abs) || byGlobs(abs),
+    unsure: (abs) => byGlobs(abs) && !sure(abs) && leftByUpstream(abs),
+  }
+}
+
+/**
+ * The stamps of the files under a task's outputs before it ran here with no
+ * clean (uncached, `--no-cache`, `clean: false`), when a dependant adds to
+ * them: what its run left alone is told from what it wrote. By run, then
+ * task id.
+ */
+const preRunOf = new WeakMap<object, Map<string, ReadonlyMap<string, OutputStamp>>>()
+
+export function notePreRun(args: ExecuteArgs, stamps: ReadonlyMap<string, OutputStamp>): void {
+  let byTask = preRunOf.get(args.run)
+  if (byTask === undefined) preRunOf.set(args.run, (byTask = new Map()))
+  byTask.set(args.node.id, stamps)
 }
 
 /** Whether `outputs`, a task's in `projectDir`, name a file (absolute). */
