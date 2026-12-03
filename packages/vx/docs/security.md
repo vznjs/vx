@@ -58,8 +58,8 @@ reporting on [vznjs/vx](https://github.com/vznjs/vx/security) (Security
 
   A file vx generates (`vx init`, `vx lock`'s review copies,
   `@vzn/vx-migrate`, `vx dte init`) is never written through a symlink
-  the repo carries: vx refuses it, naming where it points. vx runs `git
-status`, `git ls-files` and their kin in the checkout, so a repo-local
+  the repo carries: vx refuses it, naming where it points. vx runs
+  `git status`, `git ls-files` and their kin in the checkout, so a repo-local
   git config that runs code (`core.fsmonitor`, a filter) runs as it
   would for a plain `git status` there: vx adds no trigger git lacks.
 
@@ -218,8 +218,8 @@ A task with `exec.sandbox` runs where only what it declares exists:
   again on restore, where a link out of it fails the whole restore.
 
   Nor may it reach its target through another link of the same outputs:
-  each target is checked as text, and `up -> ..` with `esc ->
-up/../../x` each read as inside while `esc` lands outside.
+  each target is checked as text, and `up -> ..` with
+  `esc -> up/../../x` each read as inside while `esc` lands outside.
 
   Another link as the target's LAST hop is no such step (a shared
   library's soname chain, `libu.so -> libu.so.1`): the kernel lands
@@ -307,9 +307,9 @@ the remote stores in its CAS, as Bazel's `--action_env` does, so a
 secret a remote task needs is trusted to that remote. `vx lock` refuses
 to write a lock holding a secret value, or any piece of one the output
 masks (a URL's password, a key's line), including a secret-named
-`define` read from a variable of any name (`API_TOKEN:
-process.env.MY_CREDS`): the lock is committed (L-42), and `vx lock
---check` fails such a lock.
+`define` read from a variable of any name (
+`API_TOKEN: process.env.MY_CREDS`): the lock is committed (L-42), and
+`vx lock --check` fails such a lock.
 
 A value the config's own text spells, in the config, a local module it
 imports (not one under `node_modules`) or a file a `project` plugin
@@ -328,8 +328,8 @@ public `*_KEY` values too.
 
 ## Releases
 
-Release binaries carry a build-provenance attestation (`gh attestation
-verify vx-<target> --repo vznjs/vx`); `vx upgrade` installs a binary
+Release binaries carry a build-provenance attestation (
+`gh attestation verify vx-<target> --repo vznjs/vx`); `vx upgrade` installs a binary
 only after npm's registry signature over the platform package's
 `name@version:integrity` verifies against npm's key, pinned in vx, and
 the tarball matches that integrity: the host that serves the bytes
