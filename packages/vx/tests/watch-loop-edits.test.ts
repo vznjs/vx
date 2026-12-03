@@ -51,9 +51,16 @@ describe('vx watch loop (e2e)', () => {
     return shim
   }
 
-  it.each(['ENOSPC', 'EMFILE'])(
+  // Each code its own knob: a full inotify table is max_user_watches; EMFILE
+  // is the user's inotify instances (other watchers already hold them) or the
+  // open-file limit, and naming max_user_watches for it sent the reader to
+  // raise a limit that was not met.
+  it.each([
+    ['ENOSPC', 'sysctl fs.inotify.max_user_watches'],
+    ['EMFILE', 'sysctl fs.inotify.max_user_instances, or the open-file limit (ulimit -n)'],
+  ])(
     'an OS watch limit (%s) falls back to polling and says how to raise it',
-    async (code) => {
+    async (code, knob) => {
       // Before, each arm printed "cannot watch", the loop said "watching",
       // and no edit ever re-ran.
       const shim = await refusingWatch(code)
@@ -63,7 +70,7 @@ describe('vx watch loop (e2e)', () => {
       await initialOnly(w, f.log)
       expect(w.err()).toContain(
         // The directory is left out: macOS's temp dir is reached through a link.
-        `: the OS watch limit is reached (${code}); polling every 250 ms instead — raise it (Linux: sysctl fs.inotify.max_user_watches) to watch natively\n`,
+        `: the OS watch limit is reached (${code}); polling every 250 ms instead — raise it (Linux: ${knob}) to watch natively\n`,
       )
       expect(w.err()).not.toContain('cannot watch')
 
