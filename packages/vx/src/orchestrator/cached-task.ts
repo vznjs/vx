@@ -29,7 +29,7 @@ import type { ExecuteArgs } from './execute-task.js'
 import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { runAttempts } from './attempt.js'
-import { noteLanded, restoreHit, sweepLanded } from './hit-restore.js'
+import { forgetLaid, restoreHit, sweepLanded } from './hit-restore.js'
 import { fingerprintMoved, type KeyCheck, type StateStamp } from './input-recheck.js'
 import { describeMiss, type PreDescribed } from './miss-inputs.js'
 import { missOutcome } from './miss-outcome.js'
@@ -231,6 +231,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   }
   const stamp = stampState(m)
   m.state = stamp.state
+  forgetLaid(args)
   const ran = await runAttempts(m, wallclockStartNs)
   if ('outcome' in ran) return ran.outcome
   const keyedTasks = args.run.keyedTasks
@@ -244,17 +245,31 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     )
   }
   const landed = ran.result.outputs?.kind === 'trailing' ? ran.result.outputs.landed : undefined
-  if (landed !== undefined) args.run.trailing?.add(node.id, landed)
-  const wallclockEndNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
-  const check: KeyCheck = { unkeyed: false }
   // Run on another machine, its entry laid here (now, or `landed`): what
   // that machine's tree never held goes before the save reads this disk.
-  const landsHere =
+  const sweeps =
+    (node.addsToOutputsOf?.length ?? 0) > 0 &&
     args.executor.capabilities?.remote === true &&
     ran.exitCode === 0 &&
     ran.result.outputs?.kind !== 'deferred'
-  if (landsHere) noteLanded(args)
-  const sweep = (): Promise<void> => (landsHere ? sweepLanded(args) : Promise.resolve())
+  // Unsaved, it sweeps as its files come, its dependants not held for them.
+  const sweepsTrailing = sweeps && landed !== undefined && !policy.save
+  if (landed !== undefined)
+    args.run.trailing?.add(node.id, sweepsTrailing ? landed.then(() => sweepLanded(args)) : landed)
+  const wallclockEndNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
+  const check: KeyCheck = { unkeyed: false }
+  // Swept once its files are here; a landing that never came lays nothing.
+  const sweep = async (): Promise<void> => {
+    if (!sweeps || sweepsTrailing) return
+    if (
+      landed === undefined ||
+      (await landed.then(
+        () => true,
+        () => false,
+      ))
+    )
+      await sweepLanded(args)
+  }
   const saveBy = async (c: KeyCheck): Promise<{ saved: boolean; unsavedBytes?: number }> => {
     await sweep()
     return applySave(m, ran, await saveVerdict(m, ran, c, stamp), c, stamp)
@@ -293,13 +308,8 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   ) {
     // Nothing to save, or no one to settle it later: once its files are here,
     // every check made again on them.
-    if (
-      await landed.then(
-        () => true,
-        () => false,
-      )
-    )
-      await sweep()
+    await landed.catch(() => {})
+    await sweep()
     save = await applySave(m, ran, await saveVerdict(sayOnce(m), ran, check, stamp), check, stamp)
   } else {
     // Its files are still on their way: it is done, its dependants on other

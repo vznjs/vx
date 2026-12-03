@@ -596,41 +596,36 @@ export function noteUpstreams(args: ExecuteArgs): void {
 }
 
 /**
- * The files of the entry a landing last laid here for each task, by cache,
- * then task id (`noteLaid`): the entry's key is the machine's that ran it,
- * not the run's.
+ * The rows of the entry a landing laid here this run, by cache, then task
+ * id (`noteLaid`): the entry's key is the machine's that ran it, not the
+ * run's, and the store holds its rows only at the run's end.
  */
-const laidOf = new WeakMap<object, Map<string, readonly string[]>>()
+const laidOf = new WeakMap<object, Map<string, readonly { path: string; mode?: number }[]>>()
 
-/** Notes the files the entry a landing laid here for `taskId` holds (`TaskArtifacts.restore`). */
-export function noteLaid(cache: CacheLayer, taskId: string, files: readonly string[]): void {
+/** Notes the rows of the entry a landing laid here for `taskId` (`TaskArtifacts.restore`). */
+export function noteLaid(
+  cache: CacheLayer,
+  taskId: string,
+  rows: readonly { path: string; mode?: number }[],
+): void {
   let laid = laidOf.get(cache)
   if (laid === undefined) laidOf.set(cache, (laid = new Map()))
-  laid.set(taskId, files)
+  laid.set(taskId, rows)
 }
 
-/** A landed entry's files as rows (path only): the store holds its rows at the run's end. */
+/**
+ * Forgets what an earlier landing laid for `args`'s task, before it runs:
+ * an earlier run's (a watch cycle) is not this one's.
+ */
+export function forgetLaid(args: ExecuteArgs): void {
+  laidOf.get(args.run.cache)?.delete(args.node.id)
+}
+
 function laidRows(
   cache: CacheLayer,
   taskId: string,
-): { path: string; mode?: number }[] | undefined {
-  return laidOf
-    .get(cache)
-    ?.get(taskId)
-    ?.map((p) => ({ path: p }))
-}
-
-/** The tasks of a run another machine ran whose entries land here (`noteLanded`), by run. */
-const landedOf = new WeakMap<object, Set<string>>()
-
-/**
- * Notes that another machine ran `args`'s task and its entry lands here:
- * its files here are its entry's rows, never this disk's own writes.
- */
-export function noteLanded(args: ExecuteArgs): void {
-  let landed = landedOf.get(args.run)
-  if (landed === undefined) landedOf.set(args.run, (landed = new Set()))
-  landed.add(args.node.id)
+): readonly { path: string; mode?: number }[] | undefined {
+  return laidOf.get(cache)?.get(taskId)
 }
 
 /**
@@ -750,10 +745,11 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   }
   if (ids.size === 0 || deps.size !== ids.size) return undefined
   // A hit's rows hold what it laid; so do those of one another machine ran,
-  // whose entry landed here: its worker's tree, not this disk, made them.
-  const landed = landedOf.get(args.run)
+  // whose entry landed here this run: its worker's tree, not this disk, made them.
+  const laid = (d: TaskOutcome) =>
+    isCacheHit(d.status) ? undefined : laidRows(args.run.cache, d.node.id)
   const hits = [...deps.values()].filter(
-    (d) => (isCacheHit(d.status) || landed?.has(d.node.id) === true) && d.hash !== undefined,
+    (d) => (isCacheHit(d.status) || laid(d) !== undefined) && d.hash !== undefined,
   )
   const read = args.run.cache.memo.loadOutputFilesBatch(hits.map((d) => d.hash!))
   const held = new Set<string>()
@@ -762,9 +758,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   // rows are saved at the run's end) holds whatever its globs name.
   const named: { holds: (abs: string) => boolean; d: TaskOutcome }[] = []
   for (const d of deps.values()) {
-    // A landing's files, which the store holds as rows only at the run's end.
-    const rows =
-      d.hash === undefined ? undefined : (read.get(d.hash) ?? laidRows(args.run.cache, d.node.id))
+    const rows = d.hash === undefined ? undefined : (laid(d) ?? read.get(d.hash))
     if (!hits.includes(d) || rows === undefined || rows.length === 0) {
       named.push({
         holds: globsHold(d.node.projectDir, args.run.workspaceRoot, d.node.config.outputs),

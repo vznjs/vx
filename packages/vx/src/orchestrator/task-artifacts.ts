@@ -4,6 +4,7 @@
 // and the one that needs them restores them, through the workspace's own
 // cache (design packages/vx/docs/design/dte-2026-10.md, "Files").
 
+import path from 'node:path'
 import {
   type CacheLayer,
   type ResolvedRemote,
@@ -13,8 +14,8 @@ import {
   sayRemoteFault,
 } from '../cache/index.js'
 import type { CapturedChunk } from '../exec/index.js'
-import { secretMask, thrownMessage } from '../util/index.js'
-import { WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
+import { lstatOrAbsent, secretMask, thrownMessage } from '../util/index.js'
+import { LINK_MODE, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
 import { noteLaid, ownLeftovers } from './hit-restore.js'
 import { decodeOutputLog, encodeOutputLog, maskedOutputLog } from './output-log.js'
 
@@ -164,7 +165,20 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
       // lies. Unstamped, the orchestrator saved only what the landing
       // changed, over the worker's whole entry (2026-12-03).
       cache.memo.recordOutputStamps?.(key, task.projectDir, workspaceRoot)
-      noteLaid(cache, task.id, entry.outputFiles)
+      noteLaid(
+        cache,
+        task.id,
+        entry.outputRows ??
+          // A remote entry names paths only: a linked directory holds what lies under it.
+          entry.outputFiles.map((p) => {
+            const abs = p.startsWith(WORKSPACE_OUTPUT_PREFIX)
+              ? path.join(workspaceRoot, p.slice(WORKSPACE_OUTPUT_PREFIX.length))
+              : path.join(task.projectDir, p)
+            return lstatOrAbsent(abs)?.isSymbolicLink() === true
+              ? { path: p, mode: LINK_MODE }
+              : { path: p }
+          }),
+      )
       // A restore lays files and removes none. A file another entry of the
       // task left here is not this one's: an additive task's caller spares
       // what its upstream's glob covers, so under DTE it stayed beside the
