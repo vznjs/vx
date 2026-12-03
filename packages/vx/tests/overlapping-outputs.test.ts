@@ -1206,3 +1206,57 @@ describe('overlapping outputs: the upstream run without its dependant', () => {
     TIMEOUT,
   )
 })
+
+// The middle of a chain: a task that adds to one upstream and is added to
+// by a dependant. Its dependant's files are told by their globs, so a stray
+// an unsaved run of it left is still its own.
+describe('overlapping outputs: a hit over a stray in the middle of a chain', () => {
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it(
+    'takes the file away',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-stray-chain-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/x': 'X', 'src/mq': 'MQ', 'src/p': 'P' },
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p dist && cp src/x dist/o' },
+                inputs: { files: ['src/x'] }, outputs: { files: ['dist/**'] }, cache: true,
+              },
+              mid: {
+                dependsOn: ['gen'],
+                exec: { command: 'mkdir -p dist/m && for f in src/m*; do cp $f dist/m/$(basename $f).m; done' },
+                inputs: { files: ['src/m*'] }, outputs: { files: ['dist/m/**'] }, cache: true,
+              },
+              post: {
+                dependsOn: ['mid'],
+                exec: { command: 'mkdir -p dist/m/post && cp src/p dist/m/post/p' },
+                inputs: { files: ['src/p'] }, outputs: { files: ['dist/m/post/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+      })
+      expect((await run({ cwd: root, tasks: ['post'], log: silent })).ok).toBe(true)
+      await writeFile(path.join(app, 'src', 'mr'), 'MR')
+      const off = { localRead: true, localWrite: false, remoteRead: false, remoteWrite: false }
+      expect((await run({ cwd: root, tasks: ['post'], log: silent, cache: off })).ok).toBe(true)
+      expect(tree(app).map(([p]) => p)).toContain('dist/m/mr.m')
+      await rm(path.join(app, 'src', 'mr'))
+      const hit = await run({ cwd: root, tasks: ['post'], log: silent })
+      expect(statusOf(hit).mid).toStartWith('cache-hit')
+      expect(tree(app)).toEqual([
+        ['dist/m/mq.m', 'MQ'],
+        ['dist/m/post/p', 'P'],
+        ['dist/o', 'X'],
+      ])
+    },
+    TIMEOUT,
+  )
+})
