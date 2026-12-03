@@ -1,0 +1,157 @@
+---
+title: Caching in depth
+description: Every part of a task's cache key, what moves it, what a hit and a save do, and when vx saves nothing.
+---
+
+import { Aside } from '@astrojs/starlight/components'
+import { Levels, Deeper, Concept, Takeaway, NextStep } from '../../../../components/learn'
+
+A task's cache key is one short hash of everything that can change its result. Same key, same result:
+
+```ts title="packages/web/vx.config.ts" mark={4-5}
+build: {
+  exec: { command: 'vite build' },
+  dependsOn: ['^build'],
+  inputs: { files: ['src/**', 'index.html', 'vite.config.ts'], env: ['VITE_API_URL'] },
+  outputs: { files: ['dist/**'] },
+  cache: true,
+},
+```
+
+This page lists every part of that key, then what a hit and a save do. Start with [Caching](../) if you have not turned it on yet.
+
+<Levels />
+
+## What the key holds
+
+<Concept term="Cache key">
+  A 16-character hash of a task's inputs. vx stores a result under it and replays it when the key comes back.
+</Concept>
+
+vx hashes these parts, in this order:
+
+| Part | From the task above |
+| --- | --- |
+| vx's cache format and the vx version | a new vx release misses once |
+| The task's name | `@demo/web#build` |
+| The task's config, as `vx lock` saved it | the command, globs, `dependsOn`, `cache` |
+| Arguments after `--` | `vx run build -- --mode staging` |
+| Each `inputs.env` value | `VITE_API_URL` |
+| The output of `inputs.runtime` and `inputs.workspaceRuntime` commands | `node -v` |
+| The keys of the tasks it depends on | `@demo/ui#build` |
+| What a plugin adds | a lockfile plugin's dependency list |
+| The platform, only when `exec.platforms` is set | `linux-x64` |
+| The contents of every file `inputs.files` and `inputs.workspaceFiles` match | `packages/web/src/main.ts` |
+
+A file counts by its contents, as git stores them, never by its date. A `touch` moves no key.
+
+<Takeaway>name every part of a task's key, and which line of your config feeds it.</Takeaway>
+
+## One edit re-runs what is built on it
+
+A task's key holds the keys of the tasks it depends on. Edit `packages/ui/src/button.ts`:
+
+1. `@demo/ui#build` gets a new key, so it runs.
+2. `@demo/web#build` holds that key, so its key moves too, and it runs.
+3. A task with no path to `@demo/ui` keeps its key and stays cached.
+
+To depend on a task only for order, set `inputs.tasks: []`. Its key then leaves yours out.
+
+<Takeaway>predict which tasks one edit re-runs: the edited one and everything built on it.</Takeaway>
+
+## What moves no key
+
+| Change | Why it is out |
+| --- | --- |
+| A file no input glob matches | inputs are explicit: name it to key it |
+| A file git ignores, matched by a broad glob | `src/**` skips ignored files; name the file (`.env.local`) to key it |
+| An `exec.env.passThrough` value | it differs per machine; its name is in the key |
+| A file in a nested project | globs stop at a project's edge |
+| `package.json` or a lockfile, with no lockfile plugin | core reads no package file; add one from [Lockfiles](../../lockfiles/) |
+| An edit to `vx.config.ts` before `vx lock` | runs read the lock, never the config |
+
+<Aside type="caution" title="An ignored .env file">
+Vite reads `.env.local` and `.env.production.local`, and git ignores them. `src/**` and `.env*` skip them, so an edit replays the old build. Name each one in `inputs.files`.
+</Aside>
+
+<Takeaway>find a file vx is not watching before it replays a stale result.</Takeaway>
+
+## What a hit does
+
+A hit leaves the disk as the real run would:
+
+- vx empties the task's declared outputs, then lays down the files it stored.
+- A file the entry does not hold is removed, so `dist/` ends as cached.
+- When `dist/` already matches, vx writes nothing and prints **up-to-date**.
+- The task's output replays in your terminal.
+
+<Takeaway>trust a hit: the outputs on disk are the ones the real run wrote.</Takeaway>
+
+## What a save stores
+
+A task that passes is saved under its key: its declared outputs, each file's mode, and its terminal output. A task that fails is never saved.
+
+vx saves nothing, and says so on the status line, when:
+
+- an input changed while the task ran, so the key no longer matches what it read;
+- a task it depends on was kept from running (`--exclude-dependencies`), so its outputs are unproven;
+- it depends on a task with no `inputs`, whose key is unknown;
+- the cache folder is read-only: vx serves hits from it and saves nothing.
+
+<Takeaway>tell why a task that passed was not saved.</Takeaway>
+
+<Deeper level="patterns" title="Read the cache, write it, or neither">
+
+### Run again and save the new result
+
+```sh
+vx run build --force
+```
+
+### Skip the cache for one run
+
+```sh
+vx run build --no-cache
+```
+
+### Read the remote, never upload
+
+```sh
+vx run build --cache-policy=remote:r
+```
+
+`--cache-policy` takes `local` and `remote`, each with `r`, `w`, both or none. A layer you leave out keeps its setting. Every flag: [`vx run`](../../../cli/run/#cache-control---cache-policy---no-cache---force).
+
+Off CI, vx never uploads unless you name the remote. A laptop's untracked tool could otherwise reach CI. See [Remote cache](../../remote-cache/).
+
+</Deeper>
+
+<Deeper level="details" title="Where the cache lives">
+
+Every checkout of one repository shares a store in `~/.vx/<id>/cache`. A second clone or a git worktree hits what the first saved. Each checkout keeps its own run history in `.vx/cache`.
+
+An output that holds its checkout's absolute path breaks in another checkout. Give that workspace its own folder with `cache: { dir }`: see [Workspace](../../workspace/).
+
+Two vx runs on one workspace take turns. The second waits and names the first by its process id.
+
+</Deeper>
+
+<Deeper level="details" title="Two tasks, one output folder">
+
+`vx lock` refuses two tasks whose outputs overlap. One could replay the other's files.
+
+With `run.rules.exclusiveOutputs` off, a task may add files to its dependency's folder, such as a docs step writing into `dist/`.
+
+It then saves only what it added or changed.
+
+</Deeper>
+
+<Deeper level="details" title="Every rule, with its source">
+
+The engineering reference holds each rule with the code and tests behind it: [Cache internals](../../../caching/).
+
+</Deeper>
+
+<NextStep href="../why-a-task-missed/" title="Find why a task missed the cache">
+  Ask vx which part of the key moved.
+</NextStep>
