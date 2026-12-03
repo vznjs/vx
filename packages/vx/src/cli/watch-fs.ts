@@ -519,6 +519,7 @@ export class WatcherPool {
   // after it, or a proof that fails because it closed the watcher, would
   // leave a live watcher or poller nothing ever closes.
   private closed = false
+  private limitSaid = false
 
   // `forcePoll` skips the OS watcher entirely. Where it is known not to
   // work — a sandbox with no `machLookup` for `com.apple.FSEvents`, a
@@ -529,6 +530,19 @@ export class WatcherPool {
     private readonly forcePoll = false,
   ) {
     if (forcePoll) ui.say('info', `vx watch: polling every ${pollIntervalMs()} ms (watch.poll)\n`)
+  }
+
+  /**
+   * Once a watch: every folder armed after the first meets the same limit,
+   * and a line each was six for one project, a screenful for a workspace.
+   */
+  private sayLimit(dir: string, code: string): void {
+    if (this.limitSaid) return
+    this.limitSaid = true
+    ui.say(
+      'warn',
+      `vx watch: ${dir}: the OS watch limit is reached (${code}); polling every ${pollIntervalMs()} ms instead — raise it (Linux: ${limitKnob(code)}) to watch natively\n`,
+    )
   }
 
   private poll(dir: string, recursive: boolean, onEvent: (filename: string) => void): WatchHandle {
@@ -557,10 +571,7 @@ export class WatcherPool {
       if (this.closed || armed === undefined || watchers[at] !== armed.watcher) return
       armed.watcher.close()
       watchers[at] = this.poll(dir, recursive, onEvent)
-      ui.say(
-        'warn',
-        `vx watch: ${dir}: the OS watch limit is reached (${code}); polling every ${pollIntervalMs()} ms instead — raise it (Linux: ${limitKnob(code)}) to watch natively\n`,
-      )
+      this.sayLimit(dir, code)
     }
     try {
       armed = armWatcher(
@@ -577,10 +588,7 @@ export class WatcherPool {
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'ENOSPC' && code !== 'EMFILE') throw err
       watchers.push(this.poll(dir, recursive, onEvent))
-      ui.say(
-        'warn',
-        `vx watch: ${dir}: the OS watch limit is reached (${code}); polling every ${pollIntervalMs()} ms instead — raise it (Linux: ${limitKnob(code)}) to watch natively\n`,
-      )
+      this.sayLimit(dir, code)
       return handle
     }
     watchers.push(armed.watcher)
