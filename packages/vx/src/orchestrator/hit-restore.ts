@@ -541,12 +541,13 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
 /**
  * Whether a file is one the entries its upstreams it adds to hold, or a
  * committed one, for an additive task; undefined when one of those is not
- * a direct upstream that hit this run (a run's rows are saved only at its
- * end) or holds no rows to ask. A found file neither held is one an earlier
+ * a direct upstream this run. One with no rows to ask (uncached, or it ran
+ * this run: a run's rows are saved only at its end) holds what its globs
+ * name. A found file neither held is one an earlier
  * run of this task left with no entry to vouch for it (`--no-cache`, a DTE
  * landing): its own, so a miss saves it and a hit of another key takes it
- * away (2026-12-03). Undefined too when a dependant adds to this task's
- * outputs: its files would read as this task's.
+ * away (2026-12-03). A dependant's additions to this task's outputs are
+ * held too, by its globs.
  */
 export function upstreamHeld(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
   if (heldOf.has(args)) return heldOf.get(args)
@@ -560,7 +561,18 @@ const heldOf = new WeakMap<ExecuteArgs, ((abs: string) => boolean) | undefined>(
 
 function readUpstreamHeld(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
   const { node } = args
-  if ((node.outputsAddedToBy?.length ?? 0) > 0) return undefined
+  // A dependant's additions are told by its globs, read from either root:
+  // the globs of a workspace-wide side are rebased to it.
+  const added = (node.outputsAddedToBy ?? []).flatMap((g) => asTrees([g])).map((g) => taskGlob(g))
+  const isAddition = (abs: string): boolean => {
+    if (added.length === 0) return false
+    const rel = relPosix(node.projectDir, abs)
+    const wsRel = relPosix(args.run.workspaceRoot, abs)
+    return added.some(
+      (g) =>
+        (!rel.startsWith('../') && g.match(rel)) || (!wsRel.startsWith('../') && g.match(wsRel)),
+    )
+  }
   const ids = new Set(node.addsToOutputsOf)
   const deps = new Map<string, TaskOutcome>()
   const add = (o: TaskOutcome): void => {
@@ -597,6 +609,7 @@ function readUpstreamHeld(args: ExecuteArgs): ((abs: string) => boolean) | undef
     held.has(abs) ||
     dirs.some((d) => abs.startsWith(d)) ||
     named.some((n) => n(abs)) ||
+    isAddition(abs) ||
     projCommitted(abs) ||
     wsCommitted(abs)
 }
