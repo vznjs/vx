@@ -360,13 +360,18 @@ async function runAttempt(
           outsideProject(described.inputs.files, relPosix(args.run.workspaceRoot, node.projectDir)),
         )
       : []
+  // Its declared workspace outputs land outside its project: without the
+  // wide reach, `vx watch` took each run's own write there for the user's
+  // and ran one more cycle after every edit.
   const closeWindow =
     unseen.length > 0
       ? () => {}
       : (args.run.commandWindows?.open(
           node.id,
           node.projectDir,
-          commandWriteReach(node, args.run.workspaceRoot),
+          (cfg.outputs?.workspaceFiles?.length ?? 0) > 0
+            ? 'workspace'
+            : commandWriteReach(node, args.run.workspaceRoot),
         ) ?? (() => {}))
   if (unseen.length === 0) args.run.executing?.(node.id)
   try {
