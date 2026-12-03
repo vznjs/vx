@@ -118,6 +118,8 @@ single run move it by seconds. Nx's is one run: its overhead is minutes,
 so seconds move no comparison. It
 uploads `measured/bench.json` as the `bench-data` artifact.
 
+<!-- site: skip -->
+
 Main's DTE run deploys the site (`@vzn/vx-docs#deploy.pages`, part of
 the `main` pipeline). `deploy.pages.build` fetches the newest `bench-data` from main and
 builds the site with it while the tests run, so it never waits on Bench
@@ -140,8 +142,12 @@ The tasks run outside the sandbox, which on Linux traces every process
 they start: under it vx's cold overhead read 55.61 s against 7.01 s
 outside (2026-10-29).
 
+<!-- site: end skip -->
+
 A rival measured once keeps its row until its key changes, so the rows
 in one table can come from different runners of one machine class.
+
+<!-- site: skip -->
 
 ### Why Nx is slower
 
@@ -216,8 +222,6 @@ the fixed harness read Nx cold at 12.25 s over the ideal with
 probes each forked task runs cost ~8 ms of it. These tables used to say
 Nx's daemon was on; `CI=1` had always turned it off, and the harness
 keeps it off on purpose: it simulates CI.
-
-<!-- site: skip -->
 
 ### Why Turborepo was slower cold on 100 layers (2026-10-04)
 
