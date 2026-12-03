@@ -292,8 +292,20 @@ export async function keyStillTrue(
  * before the run began, they are older than any edit the re-check found.
  */
 async function backdateKeptOutputs(m: MissRun): Promise<void> {
-  const { args, policy } = m
-  if (!policy.keepOutputs) return
+  if (!m.policy.keepOutputs) return
+  await backdateOutputs(m.args, m.policy.outputs, m.policy.wsOutputs)
+}
+
+/**
+ * Dates `args`'s task's outputs to just before the run began (see
+ * `backdateKeptOutputs`): a hit restored after an input moved is dated now,
+ * newer than the edit, the same trap.
+ */
+export async function backdateOutputs(
+  args: ExecuteArgs,
+  outputs: readonly string[],
+  wsOutputs: readonly string[],
+): Promise<void> {
   const { node } = args
   const inputs = {
     projectDir: node.projectDir,
@@ -301,19 +313,19 @@ async function backdateKeptOutputs(m: MissRun): Promise<void> {
     declared: node.config.inputs,
   }
   const files = [
-    ...(policy.outputs.length === 0
+    ...(outputs.length === 0
       ? []
       : await resolveOutputs({
           projectDir: node.projectDir,
-          outputs: policy.outputs,
+          outputs,
           nestedProjectDirs: args.outputNestedDirs ?? args.nestedProjectDirs,
           inputs,
         })),
-    ...(policy.wsOutputs.length === 0
+    ...(wsOutputs.length === 0
       ? []
       : await resolveWorkspaceOutputs({
           workspaceRoot: args.run.workspaceRoot,
-          outputs: policy.wsOutputs,
+          outputs: wsOutputs,
           inputs,
         })),
   ]

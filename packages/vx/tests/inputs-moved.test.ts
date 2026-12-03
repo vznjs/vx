@@ -15,6 +15,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
   Cache,
   type CacheLayer,
+  parseCachePolicy,
+  type RemoteCacheLayer,
   GitFilesCache,
   applyGitEnumeration,
   startGitEnumeration,
@@ -1333,6 +1335,66 @@ describe('outputs.clean: false and an edit during the command', () => {
       expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
       await rm(path.join(app, 'dist'), { recursive: true, force: true })
       await runTask('build')
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'an input edited while a hit restores leaves the restored files older than the edit',
+    async () => {
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                exec: { command: 'mkdir -p dist; if [ -f dist/out.js ] && [ -n "$(find dist/out.js -newer src/a.ts)" ]; then exit 0; fi; cat src/a.ts > dist/out.js' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+      commit()
+      const store = new Map<string, Uint8Array>()
+      // The editor's save lands while the hit's artifact is on its way.
+      let editOnGet: string | undefined
+      const remoteCache: RemoteCacheLayer = {
+        has: async (h) => (store.has(h) ? {} : null),
+        get: async (h) => {
+          if (editOnGet !== undefined) {
+            await writeFile(path.join(app, 'src', 'a.ts'), editOnGet)
+            editOnGet = undefined
+          }
+          const b = store.get(h)
+          return b === undefined ? null : { body: new Blob([b]), durationMs: undefined }
+        },
+        put: async (h, body) => void store.set(h, new Uint8Array(await body.arrayBuffer())),
+      }
+      const remoteRun = async (): Promise<RunSummary> => {
+        status = []
+        const r = await run({
+          cwd: root,
+          tasks: ['build'],
+          log: logger,
+          remoteCache,
+          cache: parseCachePolicy('local:,remote:rw'),
+        })
+        expect(r.ok).toBe(true)
+        return r
+      }
+      await remoteRun()
+      await writeFile(path.join(app, 'src', 'a.ts'), 'Y\n')
+      await remoteRun()
+      await writeFile(path.join(app, 'src', 'a.ts'), 'X\n')
+      editOnGet = 'EDITED\n'
+      expect(statusOf(await remoteRun(), 'app#build')).toBe('cache-hit-remote')
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('X\n')
+
+      await remoteRun()
+      // Before the fix: `X`, the restored file newer than the edit, saved under its key.
       expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
     },
     TIMEOUT,
