@@ -94,6 +94,15 @@ describe('nextVersion', () => {
     // Cutting 0.1.0 is the owner's (roadmap-1.0.md, item 1.4).
     expect(nextVersion('v0.0.100', [c('feat!: a')])).toBe('0.0.101')
   })
+
+  it('an asked version wins when it is above the last one, and is refused otherwise', () => {
+    expect(nextVersion('v0.0.665', [c('fix: a')], '0.1.0')).toBe('0.1.0')
+    expect(nextVersion('v0.0.665', [], 'v1.0.0')).toBe('1.0.0')
+    expect(nextVersion('', [], '0.1.0')).toBe('0.1.0')
+    expect(() => nextVersion('v0.1.0', [], '0.1.0')).toThrow('not above v0.1.0')
+    expect(() => nextVersion('v0.2.0', [], '0.1.9')).toThrow('not above v0.2.0')
+    expect(() => nextVersion('v0.0.665', [], '0.1')).toThrow('not MAJOR.MINOR.PATCH')
+  })
 })
 
 describe('postNotes', () => {

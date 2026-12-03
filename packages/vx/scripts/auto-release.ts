@@ -10,9 +10,10 @@
 //
 // A commit is released only when the last release is its ancestor, so a
 // slow run can never publish an older tree under a higher version; one
-// already tagged is skipped.
+// already tagged is skipped. VX_RELEASE_AS names the version instead of
+// deriving it: how the owner cuts 0.1.0 (nextVersion).
 //
-//   [VX_RELEASE_SHA=<sha>] GH_TOKEN=… GITHUB_REPOSITORY=owner/repo bun scripts/auto-release.ts
+//   [VX_RELEASE_SHA=<sha>] [VX_RELEASE_AS=0.1.0] GH_TOKEN=… GITHUB_REPOSITORY=owner/repo bun scripts/auto-release.ts
 
 import { github } from './github.ts'
 import { commitsBetween, nextVersion, postNotes, postPath, releaseNotes } from './release-notes.ts'
@@ -124,7 +125,7 @@ async function main(): Promise<void> {
   }
   const { last } = decision
   const commits = commitsBetween(last, sha)
-  const version = nextVersion(last, commits)
+  const version = nextVersion(last, commits, process.env['VX_RELEASE_AS'] ?? '')
   const api = (route: string, body: unknown) =>
     gh(route, { method: 'POST', body: JSON.stringify(body) })
   const post = git(['show', `${sha}:${postPath(version)}`])
