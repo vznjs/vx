@@ -85,6 +85,8 @@ export class KeyedTasks {
   private opens = 0
   /** The tasks that keep their outputs (`outputs.clean: false`), by id. */
   private readonly keepers = new Set<string>()
+  /** The tasks whose command ran here, while some task keeps its outputs. */
+  private readonly ranHere: TaskNode[] = []
 
   constructor(
     private readonly nodes: ReadonlyMap<string, TaskNode>,
@@ -165,6 +167,8 @@ export class KeyedTasks {
 
   /** A miss's command ended: its facts answer for its inputs from here. */
   ran(args: ExecuteArgs, facts: readonly InputFact[] | undefined, at: number): void {
+    if (this.keepers.size > 0 && args.executor.capabilities?.remote !== true)
+      this.ranHere.push(args.node)
     const k = this.keyed.get(args.node.id)
     if (k === undefined) return
     k.at = at
@@ -260,11 +264,20 @@ export class KeyedTasks {
    * outputs (`outputs.clean: false`) with an input written since their key
    * was taken. A dependant's command may have rebuilt such a task's outputs
    * (`tsc -b` builds the projects it references) from the bytes before the
-   * write, dated after it. Each file stat'd once a run, not once a dependant.
+   * write, dated after it. Each file stat'd once a run, not once a dependant,
+   * and only under a command that ran: a run of hits stats none.
    */
   async movedKeepers(): Promise<ExecuteArgs[]> {
+    if (this.ranHere.length === 0) return []
+    const under = new Uint32Array((this.index.size + 31) >>> 5)
+    for (const node of this.ranHere) {
+      const b = this.bitsOf(node)
+      for (let w = 0; w < under.length; w++) under[w]! |= b[w]!
+    }
     const found: ExecuteArgs[] = []
     for (const id of this.keepers) {
+      const i = this.index.get(id)
+      if (i === undefined || (under[i >>> 5]! & (1 << (i & 31))) === 0) continue
       const k = this.keyed.get(id)!
       const { node, executor } = k.args
       if (executor.capabilities?.remote === true) continue
