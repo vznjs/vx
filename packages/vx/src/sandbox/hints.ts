@@ -25,6 +25,7 @@ export function addHints(
   denials: Denials,
   baselines: Wrap['baselines'],
   hermetic: Wrap['hermetic'] = [],
+  hermeticAllow: Wrap['hermeticAllow'] = [],
 ): void {
   const { exitCode, signs, outTail, errTail } = ended
   const { recorded, violations, grantedRead } = denials
@@ -138,7 +139,9 @@ export function addHints(
           .filter((l) => NOT_FOUND.test(l))
           .slice(-64),
         args.cwd,
-        [...grantedRead, ...args.config.allowWrite],
+        // What the hermetic wall lets through is readable: `/usr/bin/env`
+        // ran, then named itself beside the tool it could not find.
+        [...grantedRead, ...args.config.allowWrite, ...hermeticAllow],
         args.config.allowRead,
         baselines.denyRead,
         args.reportWithin,

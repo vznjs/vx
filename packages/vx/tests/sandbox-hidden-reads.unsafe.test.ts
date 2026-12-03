@@ -427,6 +427,19 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     )
   })
 
+  // `env` is a program the hermetic wall lets through: it ran, then named
+  // itself beside the tool it could not find, and the hint called
+  // `/usr/bin/env` hidden and told the task to grant it.
+  it('CONTROL: a host program the hermetic wall lets through is not named', async () => {
+    const env = realpathSync(Bun.which('env')!)
+    const [status, lines] = await outcome(
+      `${env} vx-no-such-tool-xyz`,
+      "{ hermetic: true, allow: { read: ['src/'] } }",
+    )
+    expect(status).toBe('failed')
+    expect((lines as string[]).filter((l) => l.includes(env))).toEqual([])
+  })
+
   it('CONTROL: a path the host lacks too is not named', async () => {
     // Only the note on what the cwd lists, which names no path of the task's.
     expect(await outcome(tsc('tsconfig.other.json'))).toEqual([
