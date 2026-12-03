@@ -2,7 +2,7 @@
 // run writes with a plain `put`: core asks no `has` first (2026-10-15),
 // since an entry is immutable and the remote keeps what it holds.
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
@@ -122,6 +122,24 @@ describe('packRunOutputs', () => {
       expect(await Bun.file(spool).exists()).toBe(false)
     } finally {
       await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps no link: a link to a file outside the workspace sends nothing of it', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'vx-run-pack-'))
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'vx-run-outside-'))
+    try {
+      await mkdir(path.join(root, 'dist'))
+      await writeFile(path.join(outside, 'token'), 'SECRET')
+      await symlink(path.join(outside, 'token'), path.join(root, 'dist/cfg'))
+      await writeFile(path.join(root, 'dist/s'), 'small')
+      const out = await packRunOutputs(root, ['dist/cfg', 'dist/s'])
+      const entries = [...tarEntriesSync(await out!.body.bytes())]
+      expect(entries.map((e) => e.name)).toEqual(['dist/s'])
+      expect(await packRunOutputs(root, ['dist/cfg'])).toBeNull()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
     }
   })
 })
