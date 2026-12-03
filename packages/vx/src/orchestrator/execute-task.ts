@@ -176,6 +176,12 @@ export interface RunContext {
   fingerprintWatch?: FingerprintWatch
   /** When each command of the run ran and where it may write (command-windows.ts). */
   commandWindows?: CommandWindows
+  /**
+   * The graph holds an overlapping pair (`addsToOutputsOf`): each task notes
+   * the upstream outcomes it saw, for an additive task whose upstream is not
+   * a direct one (`noteUpstreams`). Absent: none, and nothing is noted.
+   */
+  overlapping?: true
   /** `vx watch`: each task's last result an unchanged key keeps (watch-kept.ts). */
   kept?: ReadonlyMap<string, TaskOutcome>
   /** Every task of the project at a directory, as its config declares them (undeclared-state.ts). Absent: none. */
@@ -312,8 +318,7 @@ export interface ExecuteArgs {
 export async function executeTask(args: ExecuteArgs): Promise<TaskOutcome> {
   if (isGroupTask(args.node)) return executeGroupTask(args)
   if (args.node.config.exec?.persistent !== undefined) return executePersistentTask(args)
-  if (args.node.addsToOutputsOf !== undefined || args.node.outputsAddedToBy !== undefined)
-    noteUpstreams(args)
+  if (args.run.overlapping === true) noteUpstreams(args)
   // A probed hit needs none of the run path's set-up: the upstream folding,
   // timers and closures `executeCachedTask` builds on entry were ~15 µs of
   // each of a warm run's hits. The same branch there handles it
