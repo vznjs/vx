@@ -754,6 +754,65 @@ describe("overlapping outputs: an incremental dependant keeps what it didn't rew
   )
 })
 
+// Its first run unsaved (--no-cache, or a DTE landing never saved here), an
+// incremental dependant's next run found its earlier files untouched, saved
+// only what it rewrote, and a hit over a wiped tree restored that alone.
+describe('overlapping outputs: an incremental dependant whose earlier run was not saved', () => {
+  const config = `
+    export default {
+      tasks: {
+        build: {
+          exec: { command: 'mkdir -p dist && cp src/x dist/o' },
+          inputs: { files: ['src/x'] }, outputs: { files: ['dist/**'] }, cache: true,
+        },
+        types: {
+          dependsOn: ['build'],
+          exec: { command: 'mkdir -p dist/types && for f in src/t*; do b=$(basename $f); cmp -s $f dist/types/$b.d || cp $f dist/types/$b.d; done' },
+          inputs: { files: ['src/t*'] }, outputs: { files: ['dist/types/**'] }, cache: true,
+        },
+      },
+    }
+  `
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it(
+    'a hit over a wiped tree restores the files the unsaved run wrote',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-unsaved-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/x': 'X', 'src/ta': 'TA', 'src/tb': 'TB' },
+        config,
+      })
+      expect((await run({ cwd: root, tasks: ['build'], log: silent })).ok).toBe(true)
+      const unsaved = await run({
+        cwd: root,
+        tasks: ['types'],
+        log: silent,
+        cache: { localRead: true, localWrite: false, remoteRead: false, remoteWrite: false },
+      })
+      expect(unsaved.ok).toBe(true)
+      await writeFile(path.join(app, 'src', 'tc'), 'TC')
+      const miss = await run({ cwd: root, tasks: ['types'], log: silent })
+      expect(statusOf(miss).types).toBe('success')
+      const want: Array<[string, string]> = [
+        ['dist/o', 'X'],
+        ['dist/types/ta.d', 'TA'],
+        ['dist/types/tb.d', 'TB'],
+        ['dist/types/tc.d', 'TC'],
+      ]
+      expect(tree(app)).toEqual(want)
+      await rm(path.join(app, 'dist'), { recursive: true, force: true })
+      const hit = await run({ cwd: root, tasks: ['types'], log: silent })
+      expect(statusOf(hit)).toEqual({ build: 'cache-hit+restored', types: 'cache-hit+restored' })
+      expect(tree(app)).toEqual(want)
+    },
+    TIMEOUT,
+  )
+})
+
 // A hit restored only its entry's rows: a file of the dependant's own that
 // a later run of another key wrote stayed, so `dist` held a file no run of
 // the restored key writes (`rm xs/o` back to the first key kept `x/o`).
