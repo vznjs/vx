@@ -142,3 +142,38 @@ it("a hit's restore is a writer of the run's command windows", async () => {
     'app#build',
   ])
 })
+
+// A command's write to its own `outputs.workspaceFiles` lands outside its
+// project, where its command window did not reach: the dependant reading it
+// through `inputs.workspaceFiles` took it for the user's edit, and every
+// edit ran one more cycle (`changed root gen/out.txt`, 2026-12-03).
+it("a task's write to its workspace outputs starts no cycle", async () => {
+  root = await makeWorkspace({ prefix: 'vx-watch-ws-output-' })
+  outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-ws-output-count-'))
+  const log = path.join(outside, 'runs.log')
+  await writeFile(path.join(root, '.gitignore'), 'gen/\n')
+  const dir = await addProject(root, 'p', {
+    config: `export default { tasks: {
+      build: { exec: { command: 'mkdir -p ../../gen && cp src/a.txt ../../gen/out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['gen/out.txt'] }, cache: true },
+    } }\n`,
+    files: { 'src/a.txt': 'a1\n' },
+  })
+  await addProject(root, 'q', {
+    config: `export default { tasks: {
+      check: { dependsOn: ['p#build'], exec: { command: 'true' }, inputs: { files: [], workspaceFiles: ['gen/**'], tasks: [] }, outputs: { files: [] }, cache: true },
+      types: { dependsOn: ['check'], exec: { command: 'echo run >> ${log}' } },
+    } }\n`,
+  })
+  await writeFile(path.join(root, '.vx/workspace.mjs'), localWorkspaceSource())
+  w = startWatch(root, ['--all'], {}, 'types')
+  const watch = w
+  await until(() => watch.out().includes('watching '), 'the watching marker')
+  await initialOnly(watch, log)
+  await writeFile(path.join(dir, 'src', 'a.txt'), 'a2\n')
+  await until(async () => (await executions(log)) === 2, 'the edit cycle')
+  await Bun.sleep(SETTLE_MS * 3)
+  expect({ runs: await executions(log), out: watch.out() }).toEqual({
+    runs: 2,
+    out: expect.not.stringContaining('gen/out.txt'),
+  })
+}, 40_000)
