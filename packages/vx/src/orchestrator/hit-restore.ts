@@ -660,6 +660,7 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
   const pre = preRunOf.get(args.run)?.get(d.node.id)
   if (pre === undefined) return () => false
   let own: Set<string> | undefined
+  const ownDirs: string[] = []
   const ownEntries = (): Set<string> => {
     if (own !== undefined) return own
     own = new Set()
@@ -670,8 +671,11 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
         const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
         const root = ws ? args.run.workspaceRoot : d.node.projectDir
         const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
-        if (args.run.cache.memo.isOutputsCurrent(root, [{ ...row, path: rel }]))
-          own.add(path.join(root, rel))
+        if (!args.run.cache.memo.isOutputsCurrent(root, [{ ...row, path: rel }])) continue
+        const at = path.join(root, stripTrailingSlash(rel))
+        own.add(at)
+        // A directory row holds what lies under it (a linked directory).
+        if (rel.endsWith('/') || row.mode === LINK_MODE) ownDirs.push(at + path.sep)
       }
     }
     return own
@@ -686,15 +690,16 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
       st.mtimeMs === was.mtimeMs &&
       st.ino === was.ino &&
       st.ctimeMs === was.ctimeMs &&
-      !ownEntries().has(abs)
+      !ownEntries().has(abs) &&
+      !ownDirs.some((dir) => abs.startsWith(dir))
     )
   }
 }
 
 /**
- * The stamps of the files under a task's outputs before it ran here with no
- * clean (uncached, `--no-cache`, `clean: false`), when a dependant adds to
- * them: what its run left alone is told from what it wrote. By run, then
+ * The stamps of the files under a task's outputs once it is cleaned, before
+ * it runs here, when a dependant adds to them (its additions survive the
+ * clean): what its run left alone is told from what it wrote. By run, then
  * task id.
  */
 const preRunOf = new WeakMap<object, Map<string, ReadonlyMap<string, OutputStamp>>>()
