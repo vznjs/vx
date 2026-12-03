@@ -10,7 +10,7 @@ import { isGroupTask, type TaskNode, type TaskOutcome } from '../graph/index.js'
 import type { CommandWindows } from './command-windows.js'
 import { type OutputDirSnapshot, type SaveFacts } from './miss-save.js'
 import type { FingerprintWatch } from './fingerprint-watch.js'
-import { currentHit } from './hit-restore.js'
+import { currentHit, noteUpstreams } from './hit-restore.js'
 import type { MissExplainer } from '../history/index.js'
 import type { DeferredOutputs } from './deferred-outputs.js'
 import type { TrailingOutputs } from './trailing-outputs.js'
@@ -312,6 +312,8 @@ export interface ExecuteArgs {
 export async function executeTask(args: ExecuteArgs): Promise<TaskOutcome> {
   if (isGroupTask(args.node)) return executeGroupTask(args)
   if (args.node.config.exec?.persistent !== undefined) return executePersistentTask(args)
+  if (args.node.addsToOutputsOf !== undefined || args.node.outputsAddedToBy !== undefined)
+    noteUpstreams(args)
   // A probed hit needs none of the run path's set-up: the upstream folding,
   // timers and closures `executeCachedTask` builds on entry were ~15 µs of
   // each of a warm run's hits. The same branch there handles it

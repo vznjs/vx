@@ -1340,3 +1340,53 @@ describe('overlapping outputs: an incremental dependant beside an uncached upstr
     TIMEOUT,
   )
 })
+
+// The same through a chain: post adds inside gen's tree too, beyond its
+// direct upstream mid, so gen's outcome is the one mid saw end.
+describe('overlapping outputs: an incremental dependant two steps below an uncached upstream', () => {
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it(
+    'saves no entry that holds too little',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-unsure-chain-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/x': 'X', 'src/m': 'M', 'src/ta': 'TA' },
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p dist && cp src/x dist/o' },
+                inputs: { files: ['src/x'] }, outputs: { files: ['dist/**'] },
+              },
+              mid: {
+                dependsOn: ['gen'],
+                exec: { command: 'mkdir -p dist/m && cp src/m dist/m/m' },
+                inputs: { files: ['src/m'] }, outputs: { files: ['dist/m/**'] }, cache: true,
+              },
+              types: {
+                dependsOn: ['mid'],
+                exec: { command: 'mkdir -p dist/m/types && for f in src/t*; do cmp -s $f dist/m/types/$(basename $f).d || cp $f dist/m/types/$(basename $f).d; done' },
+                inputs: { files: ['src/t*'] }, outputs: { files: ['dist/m/types/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+      })
+      const off = { localRead: true, localWrite: false, remoteRead: false, remoteWrite: false }
+      expect((await run({ cwd: root, tasks: ['types'], log: silent, cache: off })).ok).toBe(true)
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      await rm(path.join(app, 'dist'), { recursive: true })
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      expect(tree(app)).toEqual([
+        ['dist/m/m', 'M'],
+        ['dist/m/types/ta.d', 'TA'],
+        ['dist/o', 'X'],
+      ])
+    },
+    TIMEOUT,
+  )
+})
