@@ -56,7 +56,7 @@ it('a window opened while a re-check awaits keeps its project checked', async ()
   keyed.dispatched(args('lib#build'))
   const ctime = lstatSync(file).ctimeMs
   // Read in its own tick: judged by its bytes, so the check awaits a hash.
-  keyed.ran(args('lib#build'), [{ path: file, digest: 'A', since: ctime }], ctime + 1)
+  keyed.ran(args('lib#build'), { facts: [{ path: file, digest: 'A', since: ctime }] }, ctime + 1)
 
   let now = 1_000
   const clock = spyOn(Date, 'now').mockImplementation(() => now)

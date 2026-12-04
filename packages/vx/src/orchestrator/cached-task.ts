@@ -23,6 +23,7 @@ import {
 import { signalExitCode, warmSpares } from '../exec/index.js'
 import { RestoreDemoted, RestoreFailed, type TaskOutcome } from '../graph/index.js'
 import { span } from '../util/index.js'
+import { isPlaceholder } from '../sandbox/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -245,7 +246,10 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
           ...hashArgsOf(args),
           probesAfterWrites: args.run.probesAfterWrites,
         }).then(
-          (d) => (d.hash === hash ? inputs.keyed(d.facts) : undefined),
+          (d) =>
+            d.hash === hash
+              ? { facts: inputs.keyed(d.facts), added: () => d.added(isPlaceholder) }
+              : undefined,
           () => undefined,
         )
       : undefined
@@ -259,7 +263,9 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     const described = inputs.described
     keyedTasks.ran(
       args,
-      described === undefined ? unsavedFacts : inputs.keyed(described.facts),
+      described === undefined
+        ? unsavedFacts
+        : { facts: inputs.keyed(described.facts), added: () => described.added(isPlaceholder) },
       policy.save ? m.endedAt : undefined,
     )
   }
