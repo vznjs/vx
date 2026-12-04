@@ -1138,7 +1138,7 @@ interface OutsideGit {
 
 /**
  * What of the repository lies outside the workspace. A workspace below
- * the git top-level, or in a linked worktree (vx-dte's `local()` workers),
+ * the git top-level, or in a linked worktree (a git worktree),
  * keeps its git dirs there, and only `<workspaceRoot>/.git` was walled: a
  * task read any project's committed bytes with `git --git-dir`, and a
  * worktree's main checkout directly, into an output no key answered for.

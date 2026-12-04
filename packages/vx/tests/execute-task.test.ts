@@ -505,7 +505,7 @@ describe('execute-task — what the outcome and the request carry', () => {
       const layered = (p: typeof NO_CACHE) => layeredOver(b.cache, remote, { policy: p })
       for (const p of [at(true, true), at(true, false), at(false, true), at(false, false)])
         await run(p, layered(p))
-      // No remote layer: the axes read off and say nothing (`local()` workers share this store).
+      // No remote layer: the axes read off and say nothing (`docker()` workers share this store).
       await run(at(false, false), b.cache)
       expect(seen).toEqual([
         [undefined, undefined],

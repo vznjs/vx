@@ -16,7 +16,7 @@ import {
   type TaskResources,
 } from '@vzn/vx'
 import type { DteInit, DteSetup } from './init.js'
-import { repoEnv } from './local.js'
+import { repoEnv } from './host.js'
 import type { Need } from './plan/index.js'
 // Not the index: a config load never reads the planner.
 import { bookedCores } from './plan/model.js'
@@ -244,7 +244,7 @@ export function dte(options: DteOptions = {}) {
   // `workers.relay`, naming neither the mistake nor the field.
   if (typeof (options.workers as { spawn?: unknown } | undefined)?.spawn === 'function')
     throw new UserError(
-      `dte() option "workers" got an adapter: pass it as adapter, as in dte({ adapter: local(), workers: ${SIZES_EXAMPLE} })`,
+      `dte() option "workers" got an adapter: pass it as adapter, as in dte({ adapter: github(), workers: ${SIZES_EXAMPLE} })`,
     )
   const headers = proxyHeaders(options.headers)
   const declared = Object.entries(options.workers ?? {}).flatMap(([type, t]) => {
@@ -340,7 +340,7 @@ export function dte(options: DteOptions = {}) {
       : (made ??=
           adapter?.keyless === true && onGitHub() ? crypto.randomUUID() : adapter?.runId?.()))
   if (adapter !== undefined && typeof adapter.spawn !== 'function') {
-    throw new UserError('dte(): adapter is an adapter, such as local()')
+    throw new UserError('dte(): adapter is an adapter, such as github()')
   }
   // With none, no worker was ever asked for and the run waited until killed.
   if (adapter !== undefined && !sizes.some((s) => s.max > 0)) {

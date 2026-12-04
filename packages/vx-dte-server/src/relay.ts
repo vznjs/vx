@@ -12,7 +12,7 @@ import { importKey, PROOF_HEADER, proofText, verifyProof } from './proof.js'
 export interface RelayOptions {
   /**
    * Checks a request's bearer token; `undefined` admits every request
-   * (`--no-auth`, loopback only: tests and the `local()` adapter). It gets
+   * (`--no-auth`, loopback only: tests and the `docker()` adapter). It gets
    * the request too, for a relay whose audience is the URL it is reached at.
    */
   verify?: ((token: string, req: Request) => Promise<VerifiedToken>) | undefined

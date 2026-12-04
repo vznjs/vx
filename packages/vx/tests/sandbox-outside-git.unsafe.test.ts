@@ -1,5 +1,5 @@
 // The wall denied only `<workspaceRoot>/.git`. A workspace below the git
-// top-level, or a linked worktree (vx-dte's `local()` workers), keeps its
+// top-level, or a linked worktree (a git worktree), keeps its
 // git dir outside the workspace, and a sandboxed task read any project's
 // committed bytes through it — the main checkout's working tree too — into
 // an output no key answered for: a stale hit.

@@ -29,7 +29,7 @@
   },
   "//": [
     "@vzn/vx-devtools: checks the GitHub OIDC token that proves a participant of the run, the check vx's servers share.",
-    "@vzn/vx-dte-server: the relay's prover, and the relay the local() adapter serves."
+    "@vzn/vx-dte-server: the relay's prover, and the relay the docker() adapter serves."
   ],
   "dependencies": {
     "@vzn/vx-devtools": "workspace:*",

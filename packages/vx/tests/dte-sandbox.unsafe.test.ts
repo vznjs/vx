@@ -13,6 +13,7 @@ import { BIN } from './helpers/vx.js'
 
 const available = await sandboxAvailable('dte sandbox test')
 const DTE = path.resolve(import.meta.dir, '../../vx-dte/src/index.ts')
+const LOCAL = path.resolve(import.meta.dir, '../../vx-dte/tests/local-adapter.ts')
 const RELAY = path.resolve(import.meta.dir, '../../vx-dte-server/src/index.ts')
 
 describe.skipIf(!available)('a sandboxed task on a worker', () => {
@@ -22,7 +23,8 @@ describe.skipIf(!available)('a sandboxed task on a worker', () => {
     const files: Record<string, string> = {
       'package.json': JSON.stringify({ name: 'ws', private: true }),
       '.gitignore': 'out\nstamp\nraw.txt\nstray.txt\nres.txt\nfolder\n.vx/cache\n',
-      '.vx/workspace.mjs': `import { dte, local } from ${JSON.stringify(DTE)}
+      '.vx/workspace.mjs': `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1, cpu: 2, memory: '1GB' } } } }, adapter: local() })] }
 `,
       'secret/s.txt': 'secret\n',

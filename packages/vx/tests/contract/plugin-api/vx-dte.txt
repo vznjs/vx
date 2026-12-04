@@ -6,8 +6,6 @@ export function dte(options: DteOptions = {})
 export function github(options: GithubOptions = {}): DteAdapter
 == function gitlab (src/gitlab.ts)
 export function gitlab(options: GitlabOptions = {}): DteAdapter
-== function local (src/local.ts)
-export function local(options: LocalOptions = {}): DteAdapter
 == type DockerOptions (src/docker.ts)
 export interface DockerOptions {
   readonly image: string
@@ -73,10 +71,6 @@ export interface Handed {
   readonly run?: string
   readonly relay?: string
   readonly env: Readonly<Record<string, string>>
-}
-== type LocalOptions (src/local.ts)
-export interface LocalOptions {
-  readonly prepare?: string
 }
 == type PackageManager (src/init.ts)
 export type PackageManager = 'bun' | 'pnpm' | 'yarn' | 'npm'

@@ -6,9 +6,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, readdir } from 'node
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { local } from '../src/index.ts'
+import { local } from './local-adapter.ts'
 import { snapshot } from '../src/tree.ts'
-import { DTE, root, setup, teardown, vx } from './local-e2e-fixture.ts'
+import { DTE, LOCAL, root, setup, teardown, vx } from './local-e2e-fixture.ts'
 
 beforeEach(setup)
 afterEach(teardown)
@@ -261,7 +261,8 @@ it('local() stops a prepare’s whole process tree at close', async () => {
 it('says why a worker never joined, and fails the run when none can', async () => {
   await writeFile(
     path.join(root, '.vx/workspace.mjs'),
-    `import { dte, local } from ${JSON.stringify(DTE)}
+    `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1, cpu: 1, memory: '1GB' } } } }, adapter: local({ prepare: 'echo no bun here >&2; exit 4' }) })] }
 `,
   )
@@ -286,7 +287,8 @@ export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1
 it("says a prepare's reason it printed on stdout", async () => {
   await writeFile(
     path.join(root, '.vx/workspace.mjs'),
-    `import { dte, local } from ${JSON.stringify(DTE)}
+    `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1, cpu: 1, memory: '1GB' } } } }, adapter: local({ prepare: 'echo ERR_PNPM_NO_LOCKFILE none; exit 4' }) })] }
 `,
   )

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { CORE_BIN, CORE_INDEX, DTE, root, setup, teardown, vx } from './local-e2e-fixture.ts'
+import { CORE_BIN, CORE_INDEX, DTE, LOCAL, root, setup, teardown, vx } from './local-e2e-fixture.ts'
 
 beforeEach(setup)
 afterEach(teardown)
@@ -54,7 +54,8 @@ it('saves no entry for a task a stopped run cancelled, even on a 0 exit', async 
 it('a stopped run exits before its installed worktrees are removed', async () => {
   await writeFile(
     path.join(root, '.vx/workspace.mjs'),
-    `import { dte, local } from ${JSON.stringify(DTE)}
+    `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1, cpu: 1, memory: '1GB' } } } }, adapter: local({ prepare: 'mkdir nm && touch nm/a' }) })] }
 `,
   )
@@ -132,7 +133,8 @@ it("masks what a task's env.secret names out of the entry its worker uploads", a
     path.join(root, '.vx/workspace.mjs'),
     `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { definePlugin } from ${JSON.stringify(CORE_INDEX)}
-import { dte, local } from ${JSON.stringify(DTE)}
+import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [
   dte({ workers: { linux: { machines: { small: { max: 1, cpu: 1, memory: '1GB' } } } }, adapter: local() }),
   definePlugin({ dir: ${JSON.stringify(path.join(away, 'plugin'))} }, { cache: () => ({
@@ -179,7 +181,8 @@ export default { plugins: [
 it('times a task from its start on the worker, not from the wait for one', async () => {
   await writeFile(
     path.join(root, '.vx/workspace.mjs'),
-    `import { dte, local } from ${JSON.stringify(DTE)}
+    `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1, cpu: 1, memory: '1GB' } } } }, adapter: local({ prepare: 'sleep 3' }) })] }
 `,
   )
@@ -354,7 +357,8 @@ it('uploads each entry a worker saved once', async () => {
       path.join(root, '.vx/workspace.mjs'),
       `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { definePlugin } from ${JSON.stringify(CORE_INDEX)}
-import { dte, local } from ${JSON.stringify(DTE)}
+import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [
   dte({ workers: { linux: { machines: { small: { max: 2, cpu: 1, memory: '1GB' } } } }, adapter: local() }),
   definePlugin({ dir: ${JSON.stringify(plugin)} }, { cache: () => ({

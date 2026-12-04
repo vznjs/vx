@@ -100,10 +100,6 @@ const SIDEBAR_GROUPS: Record<'Docs', SidebarItem[]> = {
       items: [
         { label: 'Distributed task execution', link: '/docs/distributed-task-execution/' },
         {
-          label: 'Try distributed task execution on your machine',
-          link: '/docs/distributed-task-execution/try-on-your-machine/',
-        },
-        {
           label: 'Spread a CI run over several machines',
           link: '/docs/distributed-task-execution/spread-ci-over-machines/',
         },

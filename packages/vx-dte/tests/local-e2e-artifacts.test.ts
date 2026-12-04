@@ -6,7 +6,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } fro
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { CORE_BIN, CORE_INDEX, DTE, root, setup, teardown, vx } from './local-e2e-fixture.ts'
+import { CORE_BIN, CORE_INDEX, DTE, LOCAL, root, setup, teardown, vx } from './local-e2e-fixture.ts'
 
 // Every kind of file an output may be: modes, a link, empty directories and
 // a file big enough to stream in parts. Random bytes, so no part repeats;
@@ -135,7 +135,8 @@ async function remote(store: string): Promise<void> {
     path.join(root, '.vx/workspace.mjs'),
     `import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { definePlugin } from ${JSON.stringify(CORE_INDEX)}
-import { dte, local } from ${JSON.stringify(DTE)}
+import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [
   dte({ workers: { linux: { machines: { small: { max: 2, cpu: 1, memory: '1GB' } } } }, adapter: local() }),
   definePlugin({ dir: ${JSON.stringify(plugin)} }, { cache: () => ({

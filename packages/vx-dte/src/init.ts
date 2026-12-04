@@ -1,7 +1,7 @@
 // `vx dte init`: the whole CI of a DTE run, written from
 // `dte()` itself: the run's job and its workers', never copied by hand.
 // Each adapter writes its own (`DteAdapter.init`); one that starts workers
-// on this machine (`local()`, `docker()`) needs none.
+// on this machine (`docker()`) needs none.
 
 import { existsSync, lstatSync, readlinkSync } from 'node:fs'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
