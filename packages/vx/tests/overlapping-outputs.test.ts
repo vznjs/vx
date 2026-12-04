@@ -853,7 +853,8 @@ describe('overlapping outputs: a hit over a file an unsaved run left', () => {
       expect(tree(app).map(([p]) => p)).toContain('dist/types/tb.d')
       await rm(path.join(app, 'src', 'tb'))
       const hit = await run({ cwd: root, tasks: ['types'], log: silent })
-      expect(statusOf(hit)).toEqual({ build: 'cache-hit', types: 'cache-hit+restored' })
+      // No entry of `types` holds the stray: `build`'s restore takes it first.
+      expect(statusOf(hit)).toEqual({ build: 'cache-hit+restored', types: 'cache-hit+restored' })
       expect(tree(app)).toEqual([
         ['dist/o', 'X'],
         ['dist/types/ta.d', 'TA'],
@@ -881,7 +882,8 @@ describe('overlapping outputs: a hit over a file an unsaved run left', () => {
       expect((await run({ cwd: root, tasks: ['types'], log: silent, cache: off })).ok).toBe(true)
       await rm(path.join(app, 'src', 'tb'))
       const hit = await run({ cwd: root, tasks: ['types'], log: silent })
-      expect(statusOf(hit)).toEqual({ build: 'cache-hit', types: 'cache-hit+restored' })
+      // No entry of `types` holds the stray: `build`'s restore takes it first.
+      expect(statusOf(hit)).toEqual({ build: 'cache-hit+restored', types: 'cache-hit+restored' })
       expect(tree(app)).toEqual([
         ['dist/o', 'X'],
         ['dist/types/ta.d', 'TA'],
@@ -1230,6 +1232,100 @@ describe('overlapping outputs: a file a dependant only names is not taken as its
         ['dist/x/all', 'A1'],
         ['dist/x/m', 'M'],
       ])
+    },
+    TIMEOUT,
+  )
+})
+
+// A stray in a shared tree (a hand-made file, or one a run that saved
+// nothing left) matched a dependant's glob, so the upstream's hit read its
+// tree as current and the dependant's hit kept it beside its own files. A
+// dependant that ran then built over it and saved it.
+describe('overlapping outputs: a stray no entry holds is not a dependant addition', () => {
+  const tasks = (tail: boolean) => `
+    export default {
+      tasks: {
+        build: {
+          exec: { command: 'mkdir -p dist && for f in src/*; do cp $f dist/$(basename $f).o; done' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+        },
+        extra: {
+          dependsOn: ['build'],
+          exec: { command: 'mkdir -p dist/x && cp xs/* dist/x/ && cat dist/*.o > dist/x/all' },
+          inputs: { files: ['xs/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+        },${
+          tail
+            ? `
+        tail: {
+          dependsOn: ['extra'],
+          exec: { command: 'cat dist/x/all > dist/t' },
+          inputs: { files: [] }, outputs: { files: ['dist/**'] }, cache: true,
+        },`
+            : ''
+        }
+      },
+    }
+  `
+  const want: Array<[string, string]> = [
+    ['dist/c.o', 'C'],
+    ['dist/x/all', 'C'],
+    ['dist/x/m', 'M'],
+  ]
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it(
+    "a dependant's hit takes it away, though the last task's glob names it",
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-stray3-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/c': 'C', 'xs/m': 'M' },
+        config: tasks(true),
+      })
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      await writeFile(path.join(app, 'dist', 'b.o'), 'STRAY')
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      expect(tree(app)).toEqual(want)
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'the upstream takes it away before a dependant builds over it',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-stray2-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/c': 'C', 'xs/m': 'M0' },
+        config: tasks(false),
+      })
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      await writeFile(path.join(app, 'dist', 'b.o'), 'STRAY')
+      await writeFile(path.join(app, 'xs', 'm'), 'M')
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      expect(tree(app)).toEqual(want)
+      await rm(path.join(app, 'dist'), { recursive: true, force: true })
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      expect(tree(app)).toEqual(want)
+    },
+    TIMEOUT,
+  )
+
+  it(
+    "a warm dependant run without the last task keeps that task's file",
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-stray3-alone-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/c': 'C', 'xs/m': 'M' },
+        config: tasks(true),
+      })
+      expect((await run({ cwd: root, tasks: ['tail'], log: silent })).ok).toBe(true)
+      for (let i = 0; i < 2; i++) {
+        const alone = await run({ cwd: root, tasks: ['extra'], log: silent })
+        expect(statusOf(alone)).toEqual({ build: 'cache-hit', extra: 'cache-hit' })
+        expect(tree(app)).toEqual([['dist/c.o', 'C'], ['dist/t', 'C'], ...want.slice(1)])
+      }
     },
     TIMEOUT,
   )
@@ -1618,7 +1714,12 @@ describe('overlapping outputs: a landing from another machine', () => {
       await rm(path.join(app, 'src', 'p', 'x'))
       await writeFile(path.join(app, 'src', 'm', 'q'), 'Q2')
       const landed = await run({ cwd: root, tasks: ['post'], log: silent })
-      expect(statusOf(landed)).toEqual({ gen: 'cache-hit', mid: 'success', post: 'success' })
+      // No entry here holds the far runs' files: `gen`'s restore takes them.
+      expect(statusOf(landed)).toEqual({
+        gen: 'cache-hit+restored',
+        mid: 'success',
+        post: 'success',
+      })
       expect(tree(app)).toEqual([
         ['dist/g.txt', 'G'],
         ['dist/m/post/y.txt', 'Y'],

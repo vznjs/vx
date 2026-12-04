@@ -91,6 +91,11 @@ export interface TaskNode {
    */
   outputsAddedToBy?: string[]
   /**
+   * Dependants outside the run that add into this task's tree
+   * (`markOutsideAdditions`): their entries tell an addition from a stray.
+   */
+  outsideAdders?: TaskNode[]
+  /**
    * The dependencies `--exclude-dependencies` took out of the schedule, as
    * outcomes carrying the key each would have. The key folds them beside
    * `deps`, so a key is the same whatever the selection.
@@ -1125,6 +1130,7 @@ export function checkGraph(
     }
     delete node.addsToOutputsOf
     delete node.outputsAddedToBy
+    delete node.outsideAdders
   }
   for (const node of nodes.values()) refuseSelfClean(node, workspaceRoot)
   detectCycle(nodes)
@@ -1165,7 +1171,15 @@ export function markOutsideAdditions(
       })
     }
   }
-  if (outside.size > 0) detectOutputCollisions(all, workspaceRoot, false, outside)
+  if (outside.size === 0) return
+  detectOutputCollisions(all, workspaceRoot, false, outside)
+  for (const id of outside) {
+    const adder = all.get(id)!
+    for (const up of adder.addsToOutputsOf ?? []) {
+      const node = nodes.get(up)
+      if (node !== undefined) (node.outsideAdders ??= []).push(adder)
+    }
+  }
 }
 
 /**

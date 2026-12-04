@@ -21,7 +21,12 @@ import {
   sweepRestoreTemps,
   taskEntryHashes,
 } from '../cache/index.js'
-import { LINK_MODE, OUTPUT_DIRS_OVER_CAP, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
+import {
+  LINK_MODE,
+  OUTPUT_DIRS_OVER_CAP,
+  type OutputFileRow,
+  WORKSPACE_OUTPUT_PREFIX,
+} from '../memo/index.js'
 import {
   isCacheHit,
   type OutcomeCache,
@@ -250,6 +255,18 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
               { rels, wsRels },
             )
             if (left.rels.length + left.wsRels.length > 0) skipRestore = false
+            // Nor a file a dependant's glob names that no entry of it holds:
+            // a stray an unsaved run left, which the restore takes away.
+            if (skipRestore) {
+              // By path alone: a warm hit asks this of every addition it
+              // finds, and a stat each took a warm run over 2,000 of them
+              // from 189 to 214 ms (by path, 191).
+              const added = addedByEntries(args, true, false)
+              const stray = (set: ReadonlySet<string>, root: string) =>
+                [...set].some((r) => !added(path.join(root, r)))
+              if (stray(rels, node.projectDir) || stray(wsRels, args.run.workspaceRoot))
+                skipRestore = false
+            }
           }
         }
         // Its rows current, an additive tree is not while a file another of
@@ -597,6 +614,8 @@ export function upstreamUnsure(args: ExecuteArgs): ((abs: string) => boolean) | 
 interface Held {
   readonly held: (abs: string) => boolean
   readonly unsure: (abs: string) => boolean
+  /** Held by an upstream, or by an entry of a dependant that adds to this task: never a stray. */
+  readonly kept: (abs: string) => boolean
 }
 
 function heldFor(args: ExecuteArgs): Held | undefined {
@@ -812,13 +831,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   // that dependant holds it as it is: else it may be one an earlier run of
   // this task left (the store that held its rows lost them). An uncached
   // dependant has no entries; its globs alone say.
-  const adders = args.run.overlapping?.get(node.id) ?? []
-  const addersHold = adders.some((a) => a.config.cache !== true)
-    ? () => true
-    : (() => {
-        const holds = adders.map((a) => entriesHold(args, a))
-        return (abs: string) => holds.some((h) => h(abs))
-      })()
+  const addersHold = addedByEntries(args, false)
   const byGlobs = (abs: string): boolean => named.some((n) => n.holds(abs))
   // Unsure of a file only when every such upstream naming it ran here,
   // found it before it ran and left it as it was, and none of its own
@@ -832,6 +845,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   }
   return {
     held: (abs) => sure(abs) || isAddition(abs) || byGlobs(abs),
+    kept: (abs) => sure(abs) || byGlobs(abs) || (isAddition(abs) && addersHold(abs)),
     unsure: (abs) => {
       if (sure(abs)) return false
       const naming = named.filter((n) => n.holds(abs))
@@ -862,30 +876,60 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
   }
 }
 
-/** Whether an entry of `task` holds a file as it is now; its rows are read on the first ask. */
-function entriesHold(args: ExecuteArgs, task: TaskNode): (abs: string) => boolean {
-  let own: Set<string> | undefined
-  const ownDirs: string[] = []
-  const ownEntries = (): Set<string> => {
-    if (own !== undefined) return own
-    own = new Set()
+/**
+ * Whether an entry of `task` holds a file as it is now. Its rows are read on
+ * the first ask, and only the rows of an asked path are stat'ed: an upstream's
+ * warm hit asks this of each dependant's addition it finds.
+ */
+function entriesHold(args: ExecuteArgs, task: TaskNode, asIs = true): (abs: string) => boolean {
+  type HeldRow = { root: string; row: OutputFileRow; rel: string }
+  let byPath: Map<string, HeldRow[]> | undefined
+  const dirs: { at: string; held: HeldRow }[] = []
+  const rows = (): Map<string, HeldRow[]> => {
+    if (byPath !== undefined) return byPath
+    byPath = new Map()
     const hashes = taskEntryHashes(args.run.cache, task.id)
-    for (const rows of args.run.cache.memo.loadOutputFilesBatch(hashes).values()) {
-      for (const row of rows) {
+    for (const entryRows of args.run.cache.memo.loadOutputFilesBatch(hashes).values()) {
+      for (const row of entryRows) {
         if (row.ino === undefined) continue
         const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
         const root = ws ? args.run.workspaceRoot : task.projectDir
         const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
-        if (!args.run.cache.memo.isOutputsCurrent(root, [{ ...row, path: rel }])) continue
         const at = path.join(root, stripTrailingSlash(rel))
-        own.add(at)
+        const held = { root, row, rel }
+        const list = byPath.get(at)
+        if (list === undefined) byPath.set(at, [held])
+        else list.push(held)
         // A directory row holds what lies under it (a linked directory).
-        if (rel.endsWith('/') || row.mode === LINK_MODE) ownDirs.push(at + path.sep)
+        if (rel.endsWith('/') || row.mode === LINK_MODE) dirs.push({ at: at + path.sep, held })
       }
     }
-    return own
+    return byPath
   }
-  return (abs) => ownEntries().has(abs) || ownDirs.some((dir) => abs.startsWith(dir))
+  const current = (h: HeldRow): boolean =>
+    !asIs || args.run.cache.memo.isOutputsCurrent(h.root, [{ ...h.row, path: h.rel }])
+  return (abs) =>
+    (rows().get(abs) ?? []).some(current) ||
+    dirs.some((d) => abs.startsWith(d.at) && current(d.held))
+}
+
+/**
+ * Whether a file a dependant's globs name is that dependant's addition: an
+ * entry of one holds it as it is. An uncached dependant has no entries; its
+ * globs alone say. Else the file may be one an earlier run left (an unsaved
+ * run's, a store that lost its rows): a stray.
+ */
+function addedByEntries(
+  args: ExecuteArgs,
+  unknown: boolean,
+  asIs = true,
+): (abs: string) => boolean {
+  const adders = args.run.overlapping?.get(args.node.id) ?? []
+  // None known (outside the run and unmarked): `unknown` says.
+  if (adders.length === 0) return () => unknown
+  if (adders.some((a) => a.config.cache !== true)) return () => true
+  const holds = adders.map((a) => entriesHold(args, a, asIs))
+  return (abs) => holds.some((h) => h(abs))
 }
 
 /**
@@ -934,7 +978,7 @@ function strays(
 ): Leftovers {
   const none = { rels: [], wsRels: [] }
   if (found.rels.length + found.wsRels.length === 0) return none
-  const upstream = upstreamHeld(args)
+  const upstream = heldFor(args)?.kept
   if (upstream === undefined) return none
   const pick = (rels: readonly string[], heldRels: readonly string[], root: string): string[] => {
     const own = new Set(heldRels)
