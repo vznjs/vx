@@ -308,12 +308,16 @@ export function sandboxFix(
       // target alone stays unreachable, and the fix named it again forever.
       if (v.via !== undefined) fix.read.add(grantFor(v.via, dirs, 'read'))
       if (keyed === undefined) continue
-      // The repository is no input: git lists nothing in it, so no glob keys it.
-      if (atOrUnder(v.path, path.join(dirs.root, '.git'))) continue
+      // A repository is no input: git lists nothing in one, so no glob keys
+      // it, and `vx lock` refuses a `.git` segment at any depth (Next probes
+      // the project's own `.git`).
+      if (relPosix(dirs.root, v.path).split('/').includes('.git')) continue
       if (inProject(rel) && !nested.some((d) => atOrUnder(v.path!, toRealPath(d)))) {
+        // The project itself as an entry is refused by `vx lock`: its
+        // listing is keyed by everything under it.
         if (!keyed.files(rel) && !keysContents(keyed.files, rel, v, entryOf))
-          fix.inputs.add(taskGlobOf(rel))
-      } else if (atOrUnder(v.path, dirs.root)) {
+          fix.inputs.add(rel === '.' ? '**' : taskGlobOf(rel))
+      } else if (atOrUnder(v.path, dirs.root) && v.path !== dirs.root) {
         const wsRel = relPosix(dirs.root, v.path)
         if (!keyed.workspaceFiles(wsRel)) fix.workspaceFiles.add(taskGlobOf(wsRel))
       }
