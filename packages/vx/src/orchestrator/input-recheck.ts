@@ -3,7 +3,7 @@
 // Either withholds the save; the result stands.
 
 import { existsSync, lstatSync } from 'node:fs'
-import { lutimes } from 'node:fs/promises'
+import { lstat, lutimes } from 'node:fs/promises'
 import path from 'node:path'
 import {
   ABSENT_INPUT,
@@ -335,7 +335,15 @@ export async function backdateOutputs(
   const startedMs =
     Date.now() - Number(process.hrtime.bigint() - args.run.runStartHrTimeNs) / 1e6 - 1
   const at = new Date(startedMs)
-  await Promise.all(files.map((f) => lutimes(f, at, at).catch(() => {})))
+  // Back, never forward: a file the command left alone (it failed first) is
+  // older than an edit made before the run, and dated later it read as
+  // built from it.
+  await Promise.all(
+    files.map(async (f) => {
+      const st = await lstat(f).catch(() => undefined)
+      if (st !== undefined && st.mtimeMs > startedMs) await lutimes(f, at, at).catch(() => {})
+    }),
+  )
 }
 
 /**

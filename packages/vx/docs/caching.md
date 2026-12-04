@@ -1054,7 +1054,10 @@ reference by its newest source, which the edit left older than the
 dependant's dist. A run that saves nothing (`--cache-policy
 local:r`, `--no-cache`, a failed command, or a check before the key's)
 may never re-check its key, so its kept outputs are always dated so:
-make leaves what a failing recipe wrote. A file
+make leaves what a failing recipe wrote. So are a task's that
+`--fail-fast` or Ctrl-C killed. Dating only moves a file back: one the
+command never rewrote keeps its older date, or an edit made before the
+run would read as built in. A file
 vx's own output goes to (`vx run build > build.log`, or on Linux
 `| tee build.log`, with the log inside the task's inputs, or a
 dependency's) moves every run: the line says so,
