@@ -1187,7 +1187,8 @@ goes back to the scheduler and runs once its deps are done. Earlier,
 that hit restored the old install's bytes. One rewritten by a writer
 outside the run (`bun install` in another terminal) is caught at the
 run's end: every entry the run saved is dropped, since any command may
-have read the new install.
+have read the new install. So is a file the lockfile names but does not
+pin (a patch) edited and installed during the run.
 
 A miss that ran here and saves **nothing** — it failed, the cache
 policy writes nothing (`--cache-policy=local:r,remote:r`), it built on a

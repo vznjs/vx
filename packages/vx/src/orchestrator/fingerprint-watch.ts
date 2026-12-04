@@ -13,6 +13,7 @@ import { readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { FILE_HASH_RACY_MS, racyWindowMs } from '../memo/index.js'
 import { type Logger, warnOf } from '../report/index.js'
+import { hashExtra } from './lockfile-claim.js'
 
 export class FingerprintWatch {
   private pending = false
@@ -28,6 +29,8 @@ export class FingerprintWatch {
     readonly names: readonly string[],
     private readonly read: ReadonlyMap<string, Uint8Array>,
     private readonly at: number,
+    /** The extra files keys folded (a patch a lockfile names), root-relative, with their hashes. */
+    private readonly extras: ReadonlyMap<string, string> = new Map(),
   ) {}
 
   /** A task that may rewrite a claimed file (`mayWriteFingerprint`) ran a command. */
@@ -90,6 +93,34 @@ export class FingerprintWatch {
     this.pending = true
     const moved = this.moved()
     if (moved !== undefined) this.said = true
+    return moved
+  }
+
+  /**
+   * The extra files keys folded (a patch a lockfile names) that moved since:
+   * edited and installed with the lockfile's bytes left as they were.
+   * Re-hashed only when written since the read, or a directory. Asked at the
+   * run's end after `movedOutside`.
+   */
+  async movedExtras(): Promise<readonly string[] | undefined> {
+    if (this.movedFiles !== undefined) return undefined
+    const moved: string[] = []
+    for (const [rel, hash] of this.extras) {
+      const abs = path.resolve(this.workspaceRoot, rel)
+      let st
+      try {
+        st = statSync(abs)
+      } catch {
+        if (hash !== '') moved.push(rel)
+        continue
+      }
+      if (st.isFile() && st.ctimeMs < this.at - racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS))
+        continue
+      if ((await hashExtra(this.workspaceRoot, rel).catch(() => '')) !== hash) moved.push(rel)
+    }
+    if (moved.length === 0) return undefined
+    this.movedFiles = moved
+    this.said = true
     return moved
   }
 

@@ -1135,6 +1135,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'exclude-dependencies-properties',
     'exec-word-quotes',
     'execute-task',
+    'extra-moved-mid-run',
     'exit-before-stop.unsafe',
     'footer-time-lock-wait',
     'exit-codes-complete',

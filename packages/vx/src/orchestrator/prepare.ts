@@ -266,6 +266,7 @@ export async function prepareRunLocked(
       store.claimed,
       store.claimedBytes,
       store.fingerprintsAt,
+      store.keyedExtras,
     )
     // What a run holds whether or not it has tasks: an empty run still
     // carries the cache and watch, so the caller closes them uniformly.
@@ -609,7 +610,18 @@ async function openStore(
     git.started.then((e) => checkBlobSizes(e, localCache.memo)).catch(() => {})
   }
   mark('open cache')
-  return { localCache, policy, fingerprintsAt, claimed, claimedBytes, dependenciesLock }
+  // The extra files (a patch a lockfile names) keys folded, with their hashes:
+  // filled when the key stage reads them, checked again at the run's end.
+  const keyedExtras = new Map<string, string>()
+  return {
+    localCache,
+    policy,
+    fingerprintsAt,
+    claimed,
+    claimedBytes,
+    dependenciesLock,
+    keyedExtras,
+  }
 }
 type Store = Awaited<ReturnType<typeof openStore>>
 
@@ -1145,7 +1157,11 @@ async function applyKeyStages(
       store.claimedBytes,
       await store.dependenciesLock,
       projectMetas,
-      (file) => claimedDigests(claims.get(file)!, file, claimCtx),
+      async (file) => {
+        const live = await claimedDigests(claims.get(file)!, file, claimCtx)
+        for (const [rel, h] of Object.entries(live?.extras ?? {})) store.keyedExtras.set(rel, h)
+        return live
+      },
     )
     await applyKeyHooks(
       plugins,
