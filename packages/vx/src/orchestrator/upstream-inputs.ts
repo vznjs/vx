@@ -43,7 +43,7 @@ interface Keyed {
   facts?: readonly InputFact[]
   /** A hit's input files, listed again on the first dependant's save. */
   files?: Promise<readonly string[]>
-  /** Its command ran here: `at` is its end, and its own re-check covered the command. */
+  /** Its command ran here: `at` is its end and its own re-check covered the command, unless `unchecked`. */
   ran?: boolean
   /**
    * Its command ran here and nothing re-checked it: `at` is still its key,
@@ -525,10 +525,10 @@ async function movedFile(
   const { cache, gitFilesCache } = dependant.run
   // A tracked file's key folds the OID git vouched for when its enumeration
   // began, before the key was taken: a write since then (an editor's save,
-  // a `setup` hook) moved it. A task that ran answers from its command's end.
+  // a `setup` hook) moved it. A task that ran and re-checked answers from its command's end.
   const indexedAtMs = gitFilesCache?.enumeratedAtMs
   const at =
-    k.ran !== true && indexedAtMs !== undefined && indexedAtMs < k.atMs
+    (k.ran !== true || k.unchecked === true) && indexedAtMs !== undefined && indexedAtMs < k.atMs
       ? k.at - (k.atMs - indexedAtMs)
       : k.at
   k.files ??= ownInputs(k.args)

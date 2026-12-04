@@ -233,13 +233,21 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   // An uncached task describes no inputs, yet a dependant's key may fold
   // its key, and nothing re-checks it: its inputs' bytes before its command
   // let that dependant's save judge an edit made while it ran, and pass over
-  // the command's own rewrite of the same bytes.
+  // the command's own rewrite of the same bytes. A describe that keys
+  // otherwise (bytes moved since its key) or fails leaves it to its ctimes.
   const unsavedFacts =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
+    node.config.exec?.persistent === undefined &&
     keyedTasks?.isFolded(node.id) === true &&
     args.executor.capabilities?.remote !== true
-      ? (await describeTaskInputs(hashArgsOf(args))).facts
+      ? await describeTaskInputs({
+          ...hashArgsOf(args),
+          probesAfterWrites: args.run.probesAfterWrites,
+        }).then(
+          (d) => (d.hash === hash ? inputs.keyed(d.facts) : undefined),
+          () => undefined,
+        )
       : undefined
   const stamp = stampState(m)
   m.state = stamp.state
