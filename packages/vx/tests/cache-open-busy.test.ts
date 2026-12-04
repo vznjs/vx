@@ -9,7 +9,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { Database } from 'bun:sqlite'
 import { Cache } from '../src/cache/cache.js'
+import { indexDb } from '../src/cache/index.js'
+import { FILE_HASH_RACY_MS } from '../src/memo/index.js'
 
 const TIMEOUT = 30_000
 
@@ -91,4 +94,30 @@ describe('opening the cache under another process’s lock', () => {
     },
     TIMEOUT,
   )
+
+  // A tool holding `cache.db` in a transaction past the busy timeout: the
+  // memo row's write threw `database is locked`, and the task failed as
+  // "internal error … cache key not derived". The memo gives way instead.
+  it('a file-hash memo write the holder blocks is skipped: the digest stands', async () => {
+    const cacheDir = path.join(dir, 'cache')
+    const cache = new Cache(cacheDir)
+    const other = new Database(path.join(cacheDir, 'cache.db'))
+    try {
+      indexDb(cache).exec('PRAGMA busy_timeout = 0')
+      const a = path.join(dir, 'a.txt')
+      const b = path.join(dir, 'b.txt')
+      await Bun.write(a, 'alpha')
+      await Bun.write(b, 'beta')
+      await Bun.sleep(FILE_HASH_RACY_MS + 20) // past the racy window: a row would be written
+      other.exec('BEGIN EXCLUSIVE')
+      expect(await cache.memo.hashFile(a)).toMatch(/^[0-9a-f]{40}$/)
+      expect((await cache.memo.hashFiles([b])).get(b)).toMatch(/^[0-9a-f]{40}$/)
+      other.exec('COMMIT')
+      const rows = indexDb(cache).query('SELECT COUNT(*) AS n FROM file_hashes').get()
+      expect(rows).toEqual({ n: 0 })
+    } finally {
+      other.close()
+      cache.close()
+    }
+  })
 })
