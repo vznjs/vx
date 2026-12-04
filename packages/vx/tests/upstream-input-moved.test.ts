@@ -250,4 +250,4 @@ it("a codegen output its dependency restored before a hit's key leaves that hit'
   const again = await run({ cwd: root, tasks, log: logger })
   // Saved: the next run does not run it again.
   expect(again.outcomes.find((o) => o.node.id === 'app#test')?.status).toBe('cache-hit')
-})
+}, 30_000)

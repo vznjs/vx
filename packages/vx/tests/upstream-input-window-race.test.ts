@@ -94,7 +94,12 @@ it("a hit's input written after git listed it, before its key, has moved", async
     workspaceRoot: root,
     cacheDir: root,
     cache: { memo: { hashFile: async () => 'EDITED' } },
-    gitFilesCache: { enumeratedAtMs, oidsFor: () => undefined, identityOf: () => undefined },
+    gitFilesCache: {
+      enumeratedAtMs,
+      oidsFor: () => undefined,
+      identityOf: () => undefined,
+      writtenAtMs: () => undefined,
+    },
   }
   const args = { node: nodes.get('app#build')!, run, executor: {} } as unknown as ExecuteArgs
   keyed.dispatched(args)
@@ -104,7 +109,7 @@ it("a hit's input written after git listed it, before its key, has moved", async
   expect(await keyed.ownMoved(args)).toBe(file)
 })
 
-function hitOver(root: string, file: string, memo: string) {
+function hitOver(root: string, memo: string, writtenAtMs: () => number | undefined) {
   return {
     workspaceRoot: root,
     cacheDir: root,
@@ -113,6 +118,7 @@ function hitOver(root: string, file: string, memo: string) {
       enumeratedAtMs: Date.now(),
       oidsFor: () => undefined,
       identityOf: () => undefined,
+      writtenAtMs,
     },
   }
 }
@@ -122,30 +128,22 @@ it("a dependency's output its restore wrote after git's listing, before a hit's 
   const app = path.join(root, 'app')
   await mkdir(path.join(app, 'gen'), { recursive: true })
   const file = path.join(app, 'gen/g')
-  const gen = node('app#gen', app)
-  ;(gen.config as { outputs: { files: string[] } }).outputs.files = ['gen/']
   const nodes = new Map<string, TaskNode>([
-    ['app#gen', gen],
-    ['app#build', node('app#build', app, ['app#gen'])],
+    ['app#build', node('app#build', app)],
     ['app#test', node('app#test', app, ['app#build'])],
   ])
-  const run = hitOver(root, file, 'GEN')
-  const windows = commandWindows()
+  let marked: number | undefined
+  const run = hitOver(root, 'GEN', () => marked)
   const keysFrom = fsClockNow(root)
   const keysFromMs = Date.now()
   await Bun.sleep(20)
-  // app#gen's hit restores gen/g; app#build's key then hashes those bytes.
-  const close = windows.open('app#gen', app, 'project')
+  // app#gen's hit restores gen/g and marks it; app#build's key then hashes those bytes.
   writeFileSync(file, 'GEN\n')
-  close()
+  marked = Date.now()
   await Bun.sleep(20)
-  const keyed = new KeyedTasks(nodes, keysFrom, keysFromMs, windows)
+  const keyed = new KeyedTasks(nodes, keysFrom, keysFromMs)
   const args = (id: string) =>
-    ({
-      node: nodes.get(id)!,
-      run: { ...run, commandWindows: windows },
-      executor: {},
-    }) as unknown as ExecuteArgs
+    ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
   keyed.dispatched(args('app#build'))
   keyed.keyedNow(args('app#build'))
   keyed['keyed'].get('app#build')!.files = Promise.resolve([file])
@@ -153,30 +151,25 @@ it("a dependency's output its restore wrote after git's listing, before a hit's 
   expect(await keyed.moved(args('app#test'))).toBeUndefined()
 })
 
-it("an untracked input no dependency writes, edited after git's listing, before a hit's key, has moved", async () => {
+it("an untracked input no run wrote, edited after git's listing, before a hit's key, has moved", async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'vx-window-race-'))
   const app = path.join(root, 'app')
-  await mkdir(path.join(app, 'src'), { recursive: true })
-  const file = path.join(app, 'src/notes')
+  await mkdir(path.join(app, 'gen'), { recursive: true })
+  const file = path.join(app, 'gen/g')
   const nodes = new Map<string, TaskNode>([
     ['app#build', node('app#build', app)],
     ['app#test', node('app#test', app, ['app#build'])],
   ])
-  const run = hitOver(root, file, 'EDITED')
-  const windows = commandWindows()
+  const run = hitOver(root, 'EDITED', () => undefined)
   const keysFrom = fsClockNow(root)
   const keysFromMs = Date.now()
   await Bun.sleep(20)
   // An editor; another task's key may have hashed it before, and this key reused that.
   writeFileSync(file, 'EDITED\n')
   await Bun.sleep(20)
-  const keyed = new KeyedTasks(nodes, keysFrom, keysFromMs, windows)
+  const keyed = new KeyedTasks(nodes, keysFrom, keysFromMs)
   const args = (id: string) =>
-    ({
-      node: nodes.get(id)!,
-      run: { ...run, commandWindows: windows },
-      executor: {},
-    }) as unknown as ExecuteArgs
+    ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
   keyed.dispatched(args('app#build'))
   keyed.keyedNow(args('app#build'))
   keyed['keyed'].get('app#build')!.files = Promise.resolve([file])

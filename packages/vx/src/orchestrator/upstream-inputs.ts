@@ -59,11 +59,6 @@ interface Keyed {
   unchecked?: boolean
   /** An unchecked task's file new to its globs since its key, which its command may have read. */
   added?: () => string | undefined
-  /**
-   * When the last of its dependencies that declares `file` an output closed
-   * its window (ms epoch), or undefined: a write in contract, before the key.
-   */
-  wroteBy?: (file: string) => number | undefined
 }
 
 /**
@@ -160,54 +155,6 @@ export class KeyedTasks {
     return dirs
   }
 
-  /** Each task's dependencies, however far, by id. */
-  private readonly depsOf = new Map<string, readonly TaskNode[]>()
-  /** Whether a dependency declares a file (absolute) its output, by its id. */
-  private readonly declares = new Map<string, (file: string) => boolean>()
-
-  /** When a dependency of `args`' task that declares `file` an output last closed its window. */
-  private dependencyWrote(args: ExecuteArgs, file: string): number | undefined {
-    const windows = this.windows
-    if (windows === undefined) return undefined
-    const { node, run } = args
-    let deps = this.depsOf.get(node.id)
-    if (deps === undefined) {
-      const seen = new Set<string>()
-      const found: TaskNode[] = []
-      const stack = [...node.deps]
-      while (stack.length > 0) {
-        const id = stack.pop()!
-        if (seen.has(id)) continue
-        seen.add(id)
-        const dep = this.nodes.get(id)
-        if (dep === undefined) continue
-        found.push(dep)
-        stack.push(...dep.deps)
-      }
-      this.depsOf.set(node.id, (deps = found))
-    }
-    let end: number | undefined
-    for (const dep of deps) {
-      let declares = this.declares.get(dep.id)
-      if (declares === undefined) {
-        const own = dep.config.outputs?.files ?? []
-        const ws = dep.config.outputs?.workspaceFiles ?? []
-        const ownOut = outputMatcher(own)
-        const wsOut = outputMatcher(ws)
-        declares = (f) =>
-          (own.length > 0 &&
-            f.startsWith(dep.projectDir + path.sep) &&
-            ownOut(relPosix(dep.projectDir, f))) ||
-          (ws.length > 0 && wsOut(relPosix(run.workspaceRoot, f)))
-        this.declares.set(dep.id, declares)
-      }
-      if (!declares(file)) continue
-      const closed = windows.endedAt(dep.id)
-      if (closed !== undefined && (end === undefined || closed > end)) end = closed
-    }
-    return end
-  }
-
   /** Whether any task's key folds task `id`'s. */
   isFolded(id: string): boolean {
     return (this.foldedAny ??= this.foldedByAny()).has(id)
@@ -216,12 +163,7 @@ export class KeyedTasks {
   /** A task dispatched: its key is the up-front one until `keyedNow` says otherwise. */
   dispatched(args: ExecuteArgs): void {
     const { id, projectDir } = args.node
-    this.keyed.set(id, {
-      args,
-      at: this.keysFrom,
-      atMs: this.keysFromMs,
-      wroteBy: (file) => this.dependencyWrote(args, file),
-    })
+    this.keyed.set(id, { args, at: this.keysFrom, atMs: this.keysFromMs })
     this.dirty.add(id)
     const { config, addsToOutputsOf } = args.node
     if (
@@ -679,16 +621,15 @@ async function movedFile(
     (gitFilesCache?.oidsFor(projectDir)?.get(f) ??
       gitFilesCache?.oidsFor(dependant.run.workspaceRoot)?.get(f)) !== undefined
   for (const f of await k.files) {
-    // A dependency's output, written by its run after the listing and before
-    // the key (a codegen's `gen/` restored): judged from the listing, every
-    // dependant's save was withheld. Judged from that write's end instead,
-    // read on the file system's clock within its tick; an earlier watch
-    // cycle's write ended before the listing and excuses nothing.
+    // An output the run wrote (a codegen's `gen/` restored, a save's
+    // files), after the listing and before the key: its mark took the run's
+    // identity of it, so the key read it. Judged from the listing, every
+    // dependant's save was withheld; judged from the mark instead, read on
+    // the file system's clock within its tick.
     let from = at
     if (at < k.at && indexedAtMs !== undefined && !listed(f)) {
-      const wrote = k.wroteBy?.(f)
-      // A window's end is stamped a millisecond late (command-windows.ts).
-      if (wrote !== undefined && wrote > indexedAtMs && wrote - 1 <= k.atMs)
+      const wrote = gitFilesCache?.writtenAtMs(f)
+      if (wrote !== undefined && wrote > indexedAtMs && wrote <= k.atMs)
         from = Math.min(k.at, Math.max(at, k.at - (k.atMs - wrote) + FS_CLOCK_TICK_MS))
     }
     const ctimeMs = ctimeOf(f)

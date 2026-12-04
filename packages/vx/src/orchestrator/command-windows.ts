@@ -30,8 +30,6 @@ export interface CommandWindows {
   reachedSince(dir: string, from: number, to: number): boolean
   /** Told of each window as it opens, before its command may write. */
   onOpen(listener: (projectDir: string, reach: WriteReach) => void): void
-  /** When task `id`'s last window closed, or undefined while one is open or none was. */
-  endedAt(id: string): number | undefined
 }
 
 /**
@@ -70,17 +68,12 @@ export function commandWindows(): CommandWindows {
   // and counting more only re-checks more.
   const overlaps = (r: Reach | undefined, from: number): boolean =>
     r !== undefined && (r.open > 0 || r.closedTo > from)
-  // By task: how many of its windows are open, and when the last closed.
-  const ends = new Map<string, { open: number; to: number }>()
   return {
     open(id, projectDir, reach) {
       if (reach === 'none') return () => {}
       for (const l of listeners) l(projectDir, reach)
       const w: Window = { id, projectDir, reach, from: Date.now(), to: Infinity }
       windows.push(w)
-      let end = ends.get(id)
-      if (end === undefined) ends.set(id, (end = { open: 0, to: -Infinity }))
-      end.open++
       let r = reach === 'workspace' ? wide : byDir.get(projectDir)
       if (r === undefined) byDir.set(projectDir, (r = { open: 0, closedTo: -Infinity }))
       r.open++
@@ -91,8 +84,6 @@ export function commandWindows(): CommandWindows {
         w.to = Date.now() + 1
         r.open--
         r.closedTo = Math.max(r.closedTo, w.to)
-        end.open--
-        end.to = Math.max(end.to, w.to)
       }
     },
     writerDuring(self, file, from, to) {
@@ -109,10 +100,6 @@ export function commandWindows(): CommandWindows {
     },
     onOpen(listener) {
       listeners.push(listener)
-    },
-    endedAt(id) {
-      const end = ends.get(id)
-      return end === undefined || end.open > 0 ? undefined : end.to
     },
   }
 }

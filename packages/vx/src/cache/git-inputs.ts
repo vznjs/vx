@@ -1080,6 +1080,16 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   private readonly identities = new Map<string, string>()
+
+  /**
+   * When the run last marked `abs` written (ms epoch: a restore's or a save's
+   * outputs), dropping its identity: a key taken since read its bytes.
+   */
+  writtenAtMs(abs: string): number | undefined {
+    return this.writtenAt.get(abs)
+  }
+
+  private readonly writtenAt = new Map<string, number>()
   private epoch = 0
 
   /**
@@ -1093,8 +1103,14 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   private forgetFacts(written?: { dir: string; rels: readonly string[] } | 'listed'): void {
     this.stats?.clear()
     if (written === undefined) this.identities?.clear()
-    else if (written !== 'listed')
-      for (const rel of written.rels) this.identities.delete(path.resolve(written.dir, rel))
+    else if (written !== 'listed') {
+      const at = Date.now()
+      for (const rel of written.rels) {
+        const abs = path.resolve(written.dir, rel)
+        this.identities.delete(abs)
+        this.writtenAt.set(abs, at)
+      }
+    }
     // Undefined only under `super()`: there is no fact yet to outlive.
     if (this.epoch !== undefined) this.epoch++
   }
