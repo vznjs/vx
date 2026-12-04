@@ -554,7 +554,19 @@ export class StoreIndex {
         throw unreadableIndexError(path.join(storeDir, 'store.db'), err)
       }
     } else {
-      createTables(this.db, 'main')
+      try {
+        createTables(this.db, 'main')
+      } catch (err) {
+        // An index another user wrote, its entries in a store this run does
+        // not open: it has no tables here, and this user cannot add them.
+        if (this.writeBlocked === null || (err as { code?: unknown }).code !== 'SQLITE_READONLY')
+          throw err
+        closeDb(this.db)
+        throw new UserError(
+          `cache directory ${cacheDir} is not writable (${this.writeBlocked}) and holds no entries ` +
+            `this run reads; make it writable by this user, or pass --cache-dir <path>`,
+        )
+      }
       if (absent && existsSync(dbFile)) keepArtifacts(this, dbFile)
     }
     const foreign = storeDir === undefined ? current !== SCHEMA_VERSION : this.storeStamped
