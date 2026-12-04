@@ -1386,6 +1386,8 @@ next time (`TaskExecutor.advice`).
   machine's `PATH`.
 - A task whose `exec.env.define` sets `PATH`, or whose `inputs.env` names
   it, runs on that `PATH` as the orchestrator sent it.
+- `GIT_INDEX_FILE`: the run's snapshot sets it to a copy of the index,
+  so the snapshot never writes the index a git hook is committing.
 - `GIT_DIR`: with no `GIT_WORK_TREE`, the run's snapshot and `docker()`'s
   git drop it when git finds that repository anyway.
 - That is, when git finds it from the workspace (a linked worktree's hook

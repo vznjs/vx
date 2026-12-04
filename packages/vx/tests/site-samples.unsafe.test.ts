@@ -1409,7 +1409,7 @@ describe('the plugins guide rosters every hook a shipped plugin fills', () => {
       '@vzn/vx-dte': [
         dte['dte']!({
           relay: 'https://r.dev',
-          adapter: dte['local']!(),
+          adapter: dte['docker']!({ image: 'oven/bun:1.4' }),
           workers: { linux: { machines: { s: { cpu: 2, memory: '8GB', max: 1 } } } },
         }),
       ],

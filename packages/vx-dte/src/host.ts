@@ -66,31 +66,6 @@ export async function loopbackRelay(): Promise<{ url: string; stop(): void }> {
 }
 
 /**
- * What `git rev-parse --local-env-vars` names: variables that tie a
- * process to one repository and its index. A git hook sets
- * `GIT_INDEX_FILE` (and, in a linked worktree, `GIT_DIR`); a worktree add
- * under them wrote its checkout to the hook's index, or failed on a
- * relative one, and a worker read the hook's repository.
- */
-export const GIT_REPO_ENV = [
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'GIT_CONFIG',
-  'GIT_CONFIG_PARAMETERS',
-  'GIT_CONFIG_COUNT',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_DIR',
-  'GIT_WORK_TREE',
-  'GIT_IMPLICIT_WORK_TREE',
-  'GIT_GRAFT_FILE',
-  'GIT_INDEX_FILE',
-  'GIT_NO_REPLACE_OBJECTS',
-  'GIT_REPLACE_REF_BASE',
-  'GIT_PREFIX',
-  'GIT_SHALLOW_FILE',
-  'GIT_COMMON_DIR',
-]
-
-/**
  * The env for a git in `cwd`: a hook's `GIT_DIR` dropped when git finds that
  * repository from `cwd` anyway, as core's own git env does. A linked worktree's
  * hook exports its gitdir and no `GIT_WORK_TREE`, and git took `cwd`, a

@@ -9,7 +9,32 @@ import os from 'node:os'
 import path from 'node:path'
 import { refuseUnknownOptions, type PluginOptionKinds } from '@vzn/vx'
 import type { DteAdapter } from '../src/plugin.js'
-import { errorLine, GIT_REPO_ENV, loopbackRelay, reasons, repoEnv } from '../src/host.js'
+import { errorLine, loopbackRelay, reasons, repoEnv } from '../src/host.js'
+
+/**
+ * What `git rev-parse --local-env-vars` names: variables that tie a
+ * process to one repository and its index. A git hook sets
+ * `GIT_INDEX_FILE` (and, in a linked worktree, `GIT_DIR`); a worktree add
+ * under them wrote its checkout to the hook's index, or failed on a
+ * relative one, and a worker read the hook's repository.
+ */
+const GIT_REPO_ENV = [
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_CONFIG',
+  'GIT_CONFIG_PARAMETERS',
+  'GIT_CONFIG_COUNT',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_IMPLICIT_WORK_TREE',
+  'GIT_GRAFT_FILE',
+  'GIT_INDEX_FILE',
+  'GIT_NO_REPLACE_OBJECTS',
+  'GIT_REPLACE_REF_BASE',
+  'GIT_PREFIX',
+  'GIT_SHALLOW_FILE',
+  'GIT_COMMON_DIR',
+]
 
 export interface LocalOptions {
   /** A shell line each worktree runs before its worker starts, such as `bun install`. */
