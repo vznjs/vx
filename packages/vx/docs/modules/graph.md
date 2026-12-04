@@ -27,6 +27,7 @@ export interface TaskNode {
   worker?: string // the worker type its executor runs it on (`TaskExecutor.workers`): set by placement, unkeyed
   addsToOutputsOf?: string[] // upstream ids whose output trees this task adds to (item 588)
   outputsAddedToBy?: string[] // dependants' output globs that add into this task's tree, those outside the run too
+  outsideAdders?: TaskNode[] // those dependants outside the run (`markOutsideAdditions`): their entries tell an addition from a stray
   excludedUpstream?: TaskOutcome[] // dependencies --exclude-dependencies dropped, with their keys
 }
 
@@ -123,7 +124,7 @@ export function unresolvedRequests(
   unselected?: (task: TaskConfig) => boolean,
 ): string[]
 
-// With `run.rules.exclusiveOutputs: false`: marks `outputsAddedToBy` on
+// With `run.rules.exclusiveOutputs: false`: marks `outputsAddedToBy` and `outsideAdders` on
 // `nodes` for every task in `projects` outside the run whose outputs
 // overlap one in it. Such a task is a dependant (an upstream would be in
 // the run, and `vx lock` refuses an unordered pair), so an upstream run

@@ -3283,6 +3283,7 @@ export interface TaskNode {
   worker?: string
   addsToOutputsOf?: string[]
   outputsAddedToBy?: string[]
+  outsideAdders?: TaskNode[]
   excludedUpstream?: TaskOutcome[]
 }
 ```
