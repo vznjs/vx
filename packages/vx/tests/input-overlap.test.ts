@@ -344,8 +344,24 @@ describe('input overlaps end to end', () => {
       expect(refused.stderr.toString()).toContain(
         'git ignores that output and a glob keys no ignored file',
       )
+      expect(refused.stderr.toString()).toContain(
+        'Key it: add "src/generated.ts" to app#build\'s inputs.files, or fold app#gen into its inputs.tasks',
+      )
       const cfg = path.join(root, 'packages/app/vx.config.mjs')
       await Bun.write(cfg, reader("['src/**', 'src/generated.ts']"))
+      expect(lock().exitCode).toBe(0)
+      // A literal naming one file of an ignored folder keys only that file.
+      const folder = (files: string) =>
+        reader(files)
+          .replace(
+            'cp schema.txt src/generated.ts',
+            'mkdir -p src/gen && cp schema.txt src/gen/a.ts',
+          )
+          .replace("outputs: { files: ['src/generated.ts'] }", "outputs: { files: ['src/gen/**'] }")
+      await Bun.write(path.join(root, 'packages/app/.gitignore'), 'src/gen/\n')
+      await Bun.write(cfg, folder("['src/**', 'src/gen/a.ts']"))
+      expect(lock().exitCode).toBe(1)
+      await Bun.write(cfg, folder("['src/**', 'src/gen/**']"))
       expect(lock().exitCode).toBe(0)
       // Not ignored, the glob keys it: nothing to refuse.
       await Bun.write(cfg, reader("['src/**']"))

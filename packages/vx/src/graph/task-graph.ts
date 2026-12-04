@@ -2044,8 +2044,8 @@ interface Overlap {
   reader: TaskNode
   writer: TaskNode
   prefix: string
-  /** The fixed prefixes of the reader's other globs that match it. */
-  also: string[]
+  /** The fixed prefixes of the reader's globs that cover it whole: one in an ignored path keys it. */
+  names: string[]
   refuse: () => UserError
   /** The refusal when the reader depends on the writer unfolded, yet its glob keys none of the output. */
   unkeyed: () => UserError
@@ -2085,7 +2085,6 @@ function refuseOverlaps(
         list.filter((o) => reads(o.reader, o.writer)),
       )
   }
-  if (left.size === 0 && decoupled.size === 0) return
   if (workspaceRoot === undefined) {
     if (left.size > 0) throw left.values().next().value![0]!.refuse()
     return
@@ -2098,7 +2097,7 @@ function refuseOverlaps(
   }
   for (const list of decoupled.values()) {
     for (const o of list) {
-      for (const p of [o.prefix, ...o.also]) if (p !== '') prefixes.add(p).add(`${p}/`)
+      for (const p of o.names) if (p !== '') prefixes.add(p).add(`${p}/`)
     }
   }
   const ignored = checkIgnoreSync(workspaceRoot, [
@@ -2119,7 +2118,7 @@ function refuseOverlaps(
   }
   for (const [g, list] of decoupled) {
     for (const o of list) {
-      if (pass.has(g) && !named(o.prefix) && !o.also.some(named)) throw o.unkeyed()
+      if (pass.has(g) && !o.names.some(named)) throw o.unkeyed()
     }
   }
 }
@@ -2218,7 +2217,7 @@ function readsOutputs(
     // `src/gen`, which its `!src/gen` takes back.
     const mine = at === '' ? go : outputWithin(go, reader.rel!, reader.at!)
     if (takenBack(memo, reader, field, mine)) continue
-    for (const [k, gi] of reader.globs.entries()) {
+    for (const gi of reader.globs) {
       if (!outputsOverlap(gi, go)) continue
       const shown =
         writer.at === undefined || writer.at === '' ? go : go.slice(writer.at.length + 1)
@@ -2234,10 +2233,8 @@ function readsOutputs(
         reader: reader.node,
         writer: writer.node,
         prefix: prefix === '.' ? '' : prefix,
-        // Every later glob of the reader that reaches it: one may name it outright.
-        also: reader.globs
-          .slice(k + 1)
-          .filter((g) => outputsOverlap(g, go))
+        names: reader.globs
+          .filter((g) => g === mine || covers(g, mine))
           .map((g) => rootless(staticPrefix(readerAt + g))),
         refuse: () =>
           new UserError(
@@ -2253,15 +2250,25 @@ function readsOutputs(
                   `${reader.node.id}'s inputs.tasks, so its key hashes those bytes instead.`),
             'VX_E_INPUT_IS_OUTPUT',
           ),
-        unkeyed: () =>
-          new UserError(
+        unkeyed: () => {
+          const fixes = [
+            // A name with no folder of its own (`**/*.gen.ts`) is walked nowhere: only folding keys it.
+            ...(rootless(staticPrefix(out)) === ''
+              ? []
+              : [`add ${JSON.stringify(out)} to ${reader.node.id}'s inputs.${field}`]),
+            // inputs.tasks names direct dependencies only.
+            reader.node.deps.includes(writer.node.id)
+              ? `fold ${writer.node.id} into its inputs.tasks`
+              : `fold the dependency it reaches ${writer.node.id} through into its inputs.tasks`,
+          ]
+          return new UserError(
             `${reader.node.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
               `${writer.node.id}'s output ${JSON.stringify(shown)} — git ignores that output and a glob keys ` +
-              `no ignored file, so with ${writer.node.id} left out of its inputs.tasks, its key never sees ` +
-              `those bytes. Name it outright: add ${JSON.stringify(out)} to ${reader.node.id}'s ` +
-              `inputs.${field}, or fold ${writer.node.id} into its inputs.tasks.`,
+              `no ignored file, so with ${writer.node.id} left out of its key, its key never sees ` +
+              `those bytes. Key it: ${fixes.join(', or ')}.`,
             'VX_E_INPUT_IS_OUTPUT',
-          ),
+          )
+        },
       })
       break
     }
