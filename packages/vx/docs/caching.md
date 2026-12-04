@@ -826,8 +826,9 @@ sweep of the inputs under every save has run (see below), and are drained
 before `cache.close()`: an entry that sweep drops never reaches a remote,
 so another machine cannot replay bytes its key does not name. An
 executor that asks for its task's upload (a DTE worker) sends it at once.
-An entry packed in memory (local writes off, a `--force` re-save) goes at
-once too, since holding it would hold the run's every artifact in memory. Upload
+An entry packed with local writes off waits the same way, its bytes in a
+temp file (`$TMPDIR/vx-upload-*`, removed once sent or dropped), not in
+memory: sent at once, an entry the sweep then dropped stayed in the remote. Upload
 failures are warned once per failure class and are otherwise ignored (the task
 already succeeded; the only loss is the remote entry).
 
@@ -948,7 +949,8 @@ is the boundary; the policy and the scope are the client's half
 One subtlety: when `localWrite` is off but `remoteWrite` is on
 (`--cache-policy=local:,remote:rw`), there's no on-disk artifact for the
 `LayeredCache` to read before uploading — so it packs the tar.zst bytes
-in memory (`Cache.packArtifactBytes`) and uploads those.
+(`Cache.packArtifactBytes`) and holds them in a temp file until the run
+drains, as above.
 
 ## Cache write
 

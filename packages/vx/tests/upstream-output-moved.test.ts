@@ -269,6 +269,50 @@ it('with local writes off, a dependency output rewritten mid-run is not uploaded
   expect(store.size).toBe(1)
 }, 30_000)
 
+// With local writes off, a save packed its bytes and sent them at once: the
+// end-of-run sweep that drops an entry built over an input written after its
+// key was taken (an editor, a task writing another project) found it already
+// in the remote, and every machine replayed it.
+it('with local writes off, an entry the run-end sweep drops is never uploaded', async () => {
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../lib/src/a > dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  // Holds the run open past app's save.
+  await addProject(root, 'slow', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'while [ ! -f ${marks}/go ]; do sleep 0.01; done' },
+    } } }`,
+  })
+  const { store, remoteCache } = memoryRemote()
+  const running = run({
+    cwd: root,
+    tasks: ['build'],
+    log: logger,
+    remoteCache,
+    cache: parseCachePolicy('local:,remote:rw'),
+  })
+  while (!existsSync(path.join(app, 'dist/o'))) await Bun.sleep(5)
+  // app's save lands (its upload, before the fix).
+  await Bun.sleep(1_000)
+  await writeFile(path.join(lib, 'src/a'), 'B\n')
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(true)
+  expect(status.filter((l) => l.includes('the entries of app#build are dropped'))).toHaveLength(1)
+  // lib's entry holds what its key names; app's is gone everywhere.
+  expect(store.size).toBe(1)
+}, 30_000)
+
 function memoryRemote(): { store: Map<string, Uint8Array>; remoteCache: RemoteCacheLayer } {
   const store = new Map<string, Uint8Array>()
   const remoteCache: RemoteCacheLayer = {
