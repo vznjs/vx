@@ -1740,7 +1740,8 @@ where a file costs one `lstat`. A run that saved asks the commands its
 saved tasks (and the tasks their keys fold) took once more at its end,
 each once (`movedProbes`): an answer that moved since, a tool upgraded
 from another terminal, drops every entry whose key took the old one,
-with a warning. A run of hits asks nothing more. A command that reads another task's
+with a warning. No second answer within four times the first's time
+(at least 10 s) counts as moved. A run of hits asks nothing more. A command that reads another task's
 OUTPUT reads whatever is on disk when it is asked. When the reader's key
 folds that task's key and that task is cached, the upstream key covers
 it: an answer taken before the upstream ran costs a spurious miss on the

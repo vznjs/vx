@@ -624,6 +624,41 @@ describe('a tool another terminal upgrades while the run uses it', () => {
   )
 
   it(
+    'a probe slow every time keeps its entry: the bound is four times its first answer',
+    async () => {
+      // `docker version` on a busy daemon: the bound (here 100 ms) is shorter
+      // than the probe; a fixed bound read every run's entries as moved.
+      process.env['VX_TEST_PROBE_AGAIN'] = '100ms'
+      try {
+        await writeFile(path.join(root, 'tool.ver'), '1')
+        await addProject(root, 'app', {
+          config: `
+            export default {
+              tasks: {
+                build: {
+                  exec: { command: 'mkdir -p dist && cat ../../tool.ver > dist/out.txt' },
+                  inputs: { files: ['src/**'], runtime: ['sleep 0.3; cat ../../tool.ver'] },
+                  outputs: { files: ['dist/**'] },
+                  cache: true,
+                },
+              },
+            }
+          `,
+          files: { 'src/a.ts': 'a' },
+        })
+        await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\ntool.ver\n')
+        commit()
+        await runTask('app#build')
+        expect(status.filter((l) => l.includes('tool.ver'))).toEqual([])
+        expect(statusOf(await runTask('app#build'), 'app#build')).toBe('cache-hit')
+      } finally {
+        delete process.env['VX_TEST_PROBE_AGAIN']
+      }
+    },
+    TIMEOUT,
+  )
+
+  it(
     'control: with no upgrade, the next run hits',
     async () => {
       const app = await fixture()

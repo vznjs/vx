@@ -55,6 +55,7 @@ import {
   taskEnvSource,
   taskGlob,
   taskGlobOf,
+  testTimerMs,
   thrownMessage,
   treeRoot,
   UserError,
@@ -1020,7 +1021,13 @@ async function resolveRuntimeValues(
       let p = memo?.get(key)
       if (p === undefined) {
         p = runRuntimeCommand(cmd, cwd, binDirs, workspaceRoot, memo, field, definedPath)
-        probeStarts.set(p, performance.now())
+        const started = performance.now()
+        probeStarts.set(p, started)
+        const answered = p
+        void p.then(
+          () => probeTook.set(answered, performance.now() - started),
+          () => {},
+        )
         if (memo !== undefined) {
           memo.set(key, p)
           let asked = askedOf.get(memo)
@@ -1053,8 +1060,17 @@ interface Asked {
 }
 const askedOf = new WeakMap<RuntimeMemo, Map<string, Asked>>()
 
-/** How long the run's end waits for a probe's second answer; none in time counts as moved. */
-const PROBE_AGAIN_MS = 5000
+/**
+ * How long the run's end waits for a probe's second answer: four times its
+ * first, and never under ten seconds. A fixed bound under a probe that is slow
+ * every time (`docker version` on a busy daemon) dropped every entry of every
+ * run. None in time counts as moved.
+ */
+function againWithinMs(first: Promise<string>): number {
+  return Math.max(testTimerMs('PROBE_AGAIN', 10_000), 4 * (probeTook.get(first) ?? 0))
+}
+/** How long each probe's first answer took. */
+const probeTook = new WeakMap<Promise<string>, number>()
 
 /**
  * The probes the tasks `askers` took an answer from, asked once more at the
@@ -1082,7 +1098,7 @@ export async function movedProbes(
       const again = a.again().catch(() => undefined)
       let timer: ReturnType<typeof setTimeout> | undefined
       const late = new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), PROBE_AGAIN_MS)
+        timer = setTimeout(() => resolve(undefined), againWithinMs(a.first))
       })
       const now = await Promise.race([again, late])
       clearTimeout(timer)
