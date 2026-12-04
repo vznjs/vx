@@ -220,3 +220,34 @@ it('a dependant that keeps its outputs over an unkeyed dependency is dated befor
   expect(await readFile(path.join(lib, 'dist/out'), 'utf8')).toBe('B\n')
   expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('B\n')
 }, 30_000)
+
+it("a codegen output its dependency restored before a hit's key leaves that hit's dependant saved", async () => {
+  // gen -> build (keys gen's bytes, `inputs.tasks: []`) -> test. Back on a
+  // cached source, gen and build restore: gen/g was written after git's
+  // listing, before build's key, and build's key hashed those bytes.
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: {
+      gen: { exec: { command: 'mkdir -p gen && cat src/a > gen/g' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['gen/'] }, cache: true },
+      build: { exec: { command: 'mkdir -p out && cat gen/g > out/o' }, dependsOn: ['gen'],
+        inputs: { files: ['gen/**'], tasks: [] }, outputs: { files: ['out/'] }, cache: true },
+      test: { exec: { command: 'cat t > r' }, dependsOn: ['build'],
+        inputs: { files: ['t'] }, outputs: { files: ['r'] }, cache: true },
+    } }`,
+    files: { 'src/a': '0\n', t: 't0\n' },
+  })
+  const tasks = ['app#test']
+  expect((await run({ cwd: root, tasks, log: logger })).ok).toBe(true)
+  await writeFile(path.join(app, 'src/a'), '1\n')
+  expect((await run({ cwd: root, tasks, log: logger })).ok).toBe(true)
+  await writeFile(path.join(app, 'src/a'), '0\n')
+  await writeFile(path.join(app, 't'), 't1\n')
+  status = []
+  expect((await run({ cwd: root, tasks, log: logger })).ok).toBe(true)
+  // Before the fix: "`packages/app/gen/g`, an input of app#build, changed after
+  // that task's key was taken while app#test ran", and test was not saved.
+  expect(status.filter((l) => l.includes('changed after'))).toEqual([])
+  const again = await run({ cwd: root, tasks, log: logger })
+  // Saved: the next run does not run it again.
+  expect(again.outcomes.find((o) => o.node.id === 'app#test')?.status).toBe('cache-hit')
+}, 30_000)

@@ -169,6 +169,11 @@ How far the workspace's file system clock runs behind this process's, measured o
 // by the file-hash memo, and by the pre-save input re-check (task-hash.md).
 export const FILE_HASH_RACY_MS = 50
 
+// The kernel's coarse tick, which may stamp a write up to ~10 ms behind
+// `Date.now()`: a lag at or under it is not measured as one, and a moment
+// on `Date.now()`'s clock is read on the file system's within it.
+export const FS_CLOCK_TICK_MS = 20
+
 // The window for one stamp: `windowMs`, plus a second when the stamp has no
 // sub-second part (a file system that keeps whole seconds), two on an even
 // second (FAT32) — the file hasher, the output-directory snapshot and the

@@ -2006,6 +2006,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   identityOf(abs: string): string | undefined // a file's key identity (`hashFile`'s answer), once until the run marks a write to it
   get factsEpoch(): number // moves with every write the run marks
   learnIdentities(ids: ReadonlyMap<string, string>, epoch: number): void // kept only if no write since `epoch`
+  writtenAtMs(abs: string): number | undefined // when the run last marked it written (a restore, a save, a clean)
   noteFilesDigest(
     projectDir: string,
     snapshot: readonly string[],

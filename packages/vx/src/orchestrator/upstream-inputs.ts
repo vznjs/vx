@@ -19,7 +19,13 @@ import { lstat, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { foldedDeps, type TaskNode } from '../graph/index.js'
 import { ABSENT_INPUT } from '../cache/index.js'
-import { FILE_HASH_RACY_MS, fsClockNow, racyWindowMs, stampGrainMs } from '../memo/index.js'
+import {
+  FILE_HASH_RACY_MS,
+  FS_CLOCK_TICK_MS,
+  fsClockNow,
+  racyWindowMs,
+  stampGrainMs,
+} from '../memo/index.js'
 import { outputMatcher, printable, relPosix, span } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
@@ -611,15 +617,30 @@ async function movedFile(
       : k.at
   k.files ??= ownInputs(k.args)
   const { projectDir } = k.args.node
+  const listed = (f: string): boolean =>
+    (gitFilesCache?.oidsFor(projectDir)?.get(f) ??
+      gitFilesCache?.oidsFor(dependant.run.workspaceRoot)?.get(f)) !== undefined
   for (const f of await k.files) {
+    // An output the run wrote (a codegen's `gen/` restored, a save's
+    // files), after the listing and before the key: its mark took the run's
+    // identity of it, so the key read it. Judged from the listing, every
+    // dependant's save was withheld; judged from the mark instead, read on
+    // the file system's clock within its tick (a write that close after the
+    // mark passes). A mark before the write (a clean) reads the write as moved.
+    let from = at
+    if (at < k.at && indexedAtMs !== undefined) {
+      const wrote = gitFilesCache?.writtenAtMs(f)
+      if (wrote !== undefined && wrote > indexedAtMs && wrote <= k.atMs && !listed(f))
+        from = Math.min(k.at, Math.max(at, k.at - (k.atMs - wrote) + FS_CLOCK_TICK_MS))
+    }
     const ctimeMs = ctimeOf(f)
     if (ctimeMs === undefined) {
-      // Gone: since `at` only if its directory changed since.
-      if (changedAfter(path.dirname(f), at)) return f
+      // Gone: since `from` only if its directory changed since.
+      if (changedAfter(path.dirname(f), from)) return f
       continue
     }
-    if (ctimeMs > at) return f
-    if (ctimeMs < at - stampGrainMs(ctimeMs)) continue
+    if (ctimeMs > from) return f
+    if (ctimeMs < from - stampGrainMs(ctimeMs)) continue
     // Its tick: the identity the run learned for it, if it learned one.
     const known =
       gitFilesCache?.oidsFor(projectDir)?.get(f) ??
