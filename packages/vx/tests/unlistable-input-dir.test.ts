@@ -129,3 +129,27 @@ it.skipIf(skip)(
   },
   60_000,
 )
+
+// A TRACKED input under a directory this user may not enter kept its index
+// OID: `git status` cannot stat it, says "<path>: Permission denied" on
+// stderr and lists it as unchanged, so an edit made before the lock-out was
+// a green hit replaying the old output.
+it.skipIf(skip)(
+  'a tracked input under a directory this user may not enter refuses the key, by name',
+  async () => {
+    const { root, app } = await workspace(['src/**'], 'dist/\n', 'src/a')
+    const f = await lockedFile(path.join(app, 'src/locked'), 0o755)
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'locked')
+    const cold = await vx(root)
+    expect(`${cold.code}\n${cold.text}`).toStartWith('0\n')
+    await writeFile(f, 'v2\n')
+    chmodSync(path.join(app, 'src/locked'), 0o000)
+    const r = await vx(root)
+    expect(r.code).toBe(1)
+    expect(r.text).toContain(
+      `EACCES: permission denied, lstat '${f}' — a path vx must read is not readable by this user`,
+    )
+  },
+  60_000,
+)

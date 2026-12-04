@@ -1917,6 +1917,10 @@ run. One it may enter but not list (`chmod 111`) is refused, `git could
 not list the directory <dir>: it can be entered but not read …`: a task
 reads a file there by name, and an edit to it was a stale hit
 (`tests/unlistable-input-dir.test.ts`).
+A tracked file under a directory this user may not enter is not left
+out: `git status` cannot stat it, names it on stderr (`<path>: Permission
+denied`) and calls it unchanged, so its index OID is dropped and the key
+hashes it from disk, which fails the task by name.
 A directory gone before git opened it (a run lock's staging directory in a
 TMPDIR inside the workspace) holds no file to miss, so it is skipped too,
 and so is one git's reason says was gone (`No such file or directory`,
