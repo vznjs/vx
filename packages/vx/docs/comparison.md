@@ -1,10 +1,12 @@
 # Compared to Turborepo, Nx, vite-task
 
-A side-by-side reference for what each of the four tools does, plus an
-explicit list of gaps `@vzn/vx` has against the other three. What vx
+A side-by-side reference for what each of the four tools does. What vx
 shares with them is in [`patterns.md`](./patterns.md).
 
-This is a living document; every claim cites a source file or reference
+<!-- site: skip -->
+
+It also keeps an explicit list of gaps `@vzn/vx` has against the other
+three. This is a living document; every claim cites a source file or reference
 page in the upstream repo so future revisions can be diffed against
 reality. Last verified 2026-09-03 against `turbo@2.10.12`, `nx@23.2.0`
 and `voidzero-dev/vite-task` `main` (now the engine behind Vite+'s
@@ -12,6 +14,8 @@ and `voidzero-dev/vite-task` `main` (now the engine behind Vite+'s
 daemon, the plugin surface, Nx's language plugins) were corrected on
 2026-09-24 against the tools' docs sources, for the choosing page (item
 689).
+
+<!-- site: end skip -->
 
 ## Positioning in one paragraph each
 
@@ -38,14 +42,14 @@ daemon, the plugin surface, Nx's language plugins) were corrected on
   config, opt-in caching, Turbo-shape cache key with one extension
   (resolved-config hash captures TS imports); package files key a task
   only through a plugin (`@vzn/vx-lockfile`). One self-contained binary per platform (Linux and macOS,
-  x64 and arm64; Windows under WSL) — no Node or Bun to run it.
+  x64 and arm64) — no Node or Bun to run it.
   Smallest CLI surface; deliberately no daemon, no cloud, no account
   and no JS-function tasks. The core is a Vite-style pipeline: plugins
   hook each stage (`config` → `discover` → `project` → `graph` → `key` →
   `fingerprint` → `measures` → `schedule` → `admit`), supply the executor (WHERE a command
   runs, never what it is), the cache layers and the telemetry sinks,
   and add verbs — core applies none of them by default and names none.
-  Strict output ownership. What Nx would be if it were not a product.
+  Strict output ownership.
 
 Every row a Turbo or Nx user would look for, spelled in vx and pinned by
 a test that runs the real CLI, is [`parity.md`](./parity.md); this page
@@ -161,6 +165,8 @@ vite-task `/crates/vite_task/src/cli/mod.rs`; vx `src/cli/run.ts`.
 | Daemon / persistent project-graph process | not for `turbo run` since 2.8.11        | yes (on by default locally)             | —          | — **out of scope**                                     |
 | Watch mode                                | `turbo watch`                           | `nx watch`                              | —          | `vx watch <task>`                                      |
 | Prune workspace (Docker subset)           | `turbo prune`                           | —                                       | —          | — **gap**                                              |
+
+<!-- site: skip -->
 
 ## Gap audit 2026-09-04 — what a developer would miss, core or plugin
 
@@ -380,6 +386,8 @@ deliberate design pass.
   linux/darwin × x64/arm64, and Windows runs the Linux one under WSL2;
   there is no native Windows build, by decision (2026-10-09).
 
+<!-- site: end skip -->
+
 ## Where vx is ahead
 
 Things `@vzn/vx` does that the others don't:
@@ -406,7 +414,7 @@ Things `@vzn/vx` does that the others don't:
   serialize. Turbo and Nx hash the static JSON file and miss anything
   computed at config-load time.
 - **Project `package.json` as a plugin's input.** Core keys no package
-  file (2026-10-14); `@vzn/vx-lockfile` adds each project's
+  file; `@vzn/vx-lockfile` adds each project's
   `package.json` to its cached tasks' inputs, so narrow `inputs.files`
   like `['src/**']` doesn't miss dep / version-bump invalidation.
 - **Lockfile-aware invalidation as a plugin.** `@vzn/vx-lockfile` claims
