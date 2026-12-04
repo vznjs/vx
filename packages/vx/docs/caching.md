@@ -1057,7 +1057,9 @@ dependant's dist. A run that saves nothing (`--cache-policy
 local:r`, `--no-cache`, a failed command, or a check before the key's)
 may never re-check its key, so its kept outputs are always dated so:
 make leaves what a failing recipe wrote. So are a task's that
-`--fail-fast` or Ctrl-C killed. Dating only moves a file back: one the
+`--fail-fast` or Ctrl-C killed, and an uncached task's declared outputs,
+which vx never cleans whatever `outputs.clean` says: a cached dependant
+folds its key. Dating only moves a file back: one the
 command never rewrote keeps its older date, or an edit made before the
 run would read as built in. A file
 vx's own output goes to (`vx run build > build.log`, or on Linux
@@ -1090,7 +1092,11 @@ only when a command, restore or fetch that may write its project ran
 since its inputs were last found unmoved, so a file is `lstat`ed a few
 times a run, not once per task above it (that took a 9,603-task cold run
 from 120 s to 288 s). One written since that task's key was taken (a
-miss: its command's end; a hit: its key) withholds the entry:
+miss: its command's end; a hit: its key), or a link whose target was,
+withholds the entry. A miss that saves nothing, such as an uncached task,
+has no re-check of its own: its inputs' bytes before its command stand,
+so an edit while it ran withholds the entry, and its own identical
+rewrite of a file its glob covers does not:
 ``[vx] app#build: `packages/lib/src/a.ts`, an input of lib#build, changed
 after that task's key was taken — …``, naming the run's task that may
 have written it. A write in that moment's own tick is judged by its

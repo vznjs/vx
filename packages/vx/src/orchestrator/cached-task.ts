@@ -229,19 +229,38 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
       },
     }
   }
+  const keyedTasks = args.run.keyedTasks
+  // An uncached task describes no inputs, yet a dependant's key may fold
+  // its key, and nothing re-checks it: its inputs' bytes before its command
+  // let that dependant's save judge an edit made while it ran, and pass over
+  // the command's own rewrite of the same bytes. A describe that keys
+  // otherwise (bytes moved since its key) or fails leaves it to its ctimes.
+  const unsavedFacts =
+    inputs.described === undefined &&
+    node.config.inputs !== undefined &&
+    node.config.exec?.persistent === undefined &&
+    keyedTasks?.isFolded(node.id) === true &&
+    args.executor.capabilities?.remote !== true
+      ? await describeTaskInputs({
+          ...hashArgsOf(args),
+          probesAfterWrites: args.run.probesAfterWrites,
+        }).then(
+          (d) => (d.hash === hash ? inputs.keyed(d.facts) : undefined),
+          () => undefined,
+        )
+      : undefined
   const stamp = stampState(m)
   m.state = stamp.state
   forgetLaid(args)
   const ran = await runAttempts(m, wallclockStartNs)
   if ('outcome' in ran) return ran.outcome
-  const keyedTasks = args.run.keyedTasks
   if (keyedTasks !== undefined) {
     m.endedAt = fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
     const described = inputs.described
     keyedTasks.ran(
       args,
-      described === undefined ? undefined : inputs.keyed(described.facts),
-      m.endedAt,
+      described === undefined ? unsavedFacts : inputs.keyed(described.facts),
+      policy.save ? m.endedAt : undefined,
     )
   }
   const landed = ran.result.outputs?.kind === 'trailing' ? ran.result.outputs.landed : undefined

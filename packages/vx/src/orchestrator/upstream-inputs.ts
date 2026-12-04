@@ -14,8 +14,8 @@
 // one sweep stats every input under a save again and drops each entry built
 // over one that moved.
 
-import { lstatSync } from 'node:fs'
-import { lstat } from 'node:fs/promises'
+import { lstatSync, statSync } from 'node:fs'
+import { lstat, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { foldedDeps, type TaskNode } from '../graph/index.js'
 import { ABSENT_INPUT } from '../cache/index.js'
@@ -43,18 +43,34 @@ interface Keyed {
   facts?: readonly InputFact[]
   /** A hit's input files, listed again on the first dependant's save. */
   files?: Promise<readonly string[]>
-  /** Its command ran here: `at` is its end, and its own re-check covered the command. */
+  /** Its command ran here: `at` is its end and its own re-check covered the command, unless `unchecked`. */
   ran?: boolean
+  /**
+   * Its command ran here and nothing re-checked it: `at` is still its key,
+   * and a write since is judged by its bytes (its command's own identical
+   * rewrite of an input its glob covers moves nothing).
+   */
+  unchecked?: boolean
 }
 
-/** `lstatSync(file).ctimeMs`, or undefined when there is no file. */
+/**
+ * `lstatSync(file).ctimeMs`, or undefined when there is no file. A link
+ * answers for what lies behind it too: the key folds the content it reaches.
+ */
 type CtimeOf = (file: string) => number | undefined
 
 const ctimeNow: CtimeOf = (file) => {
+  let st
   try {
-    return lstatSync(file).ctimeMs
+    st = lstatSync(file)
   } catch {
     return undefined
+  }
+  if (!st.isSymbolicLink()) return st.ctimeMs
+  try {
+    return Math.max(st.ctimeMs, statSync(file).ctimeMs)
+  } catch {
+    return st.ctimeMs
   }
 }
 
@@ -131,6 +147,11 @@ export class KeyedTasks {
     return dirs
   }
 
+  /** Whether any task's key folds task `id`'s. */
+  isFolded(id: string): boolean {
+    return (this.foldedAny ??= this.foldedByAny()).has(id)
+  }
+
   /** A task dispatched: its key is the up-front one until `keyedNow` says otherwise. */
   dispatched(args: ExecuteArgs): void {
     const { id, projectDir } = args.node
@@ -174,14 +195,21 @@ export class KeyedTasks {
       this.ranHere.push(args.node)
   }
 
-  /** A miss's command ended: its facts answer for its inputs from here. */
-  ran(args: ExecuteArgs, facts: readonly InputFact[] | undefined, at: number): void {
+  /**
+   * A miss's command ended: its facts answer for its inputs from `at`, or,
+   * with no `at`, still from its key by their bytes (nothing re-checks a
+   * task that never saves, so an edit made while it ran is its dependants'
+   * to see).
+   */
+  ran(args: ExecuteArgs, facts: readonly InputFact[] | undefined, at?: number): void {
     if (this.keepers.size > 0 && args.executor.capabilities?.remote !== true)
       this.ranHere.push(args.node)
     const k = this.keyed.get(args.node.id)
     if (k === undefined) return
-    k.at = at
-    k.atMs = Date.now()
+    if (at !== undefined) {
+      k.at = at
+      k.atMs = Date.now()
+    } else k.unchecked = true
     k.ran = true
     if (facts !== undefined) k.facts = facts
     this.dirty.add(args.node.id)
@@ -413,7 +441,7 @@ export class KeyedTasks {
 }
 
 /**
- * Every file the sweep reads, each lstat'd once, on the thread pool: one
+ * Every file the sweep reads, each lstat'd once (a link's target stat'd too), on the thread pool: one
  * at a time on the main thread, the site's 32,000 inputs held a cold run's
  * end ~70 ms. A file found absent maps to undefined, as `ctimeNow` says.
  */
@@ -427,7 +455,13 @@ async function ctimesOf(swept: readonly Keyed[]): Promise<Map<string, number | u
   const found = await Promise.all(
     list.map((f) =>
       lstat(f).then(
-        (st) => st.ctimeMs,
+        (st) =>
+          st.isSymbolicLink()
+            ? stat(f).then(
+                (t) => Math.max(st.ctimeMs, t.ctimeMs),
+                () => st.ctimeMs,
+              )
+            : st.ctimeMs,
         () => undefined,
       ),
     ),
@@ -454,7 +488,12 @@ function movedSince(
   if (k.facts !== undefined)
     return unwritten(k.facts, at, ctimeOf)
       ? undefined
-      : movedInput(k.facts, dependant.run.cache, at, (_, ctimeMs) => ctimeMs <= at)
+      : movedInput(
+          k.facts,
+          dependant.run.cache,
+          at,
+          (_, ctimeMs) => k.unchecked === true || ctimeMs <= at,
+        )
   return movedFile(k, dependant, ctimeOf)
 }
 
@@ -486,10 +525,10 @@ async function movedFile(
   const { cache, gitFilesCache } = dependant.run
   // A tracked file's key folds the OID git vouched for when its enumeration
   // began, before the key was taken: a write since then (an editor's save,
-  // a `setup` hook) moved it. A task that ran answers from its command's end.
+  // a `setup` hook) moved it. A task that ran and re-checked answers from its command's end.
   const indexedAtMs = gitFilesCache?.enumeratedAtMs
   const at =
-    k.ran !== true && indexedAtMs !== undefined && indexedAtMs < k.atMs
+    (k.ran !== true || k.unchecked === true) && indexedAtMs !== undefined && indexedAtMs < k.atMs
       ? k.at - (k.atMs - indexedAtMs)
       : k.at
   k.files ??= ownInputs(k.args)

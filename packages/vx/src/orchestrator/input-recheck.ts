@@ -290,22 +290,26 @@ export async function keyStillTrue(
  * tool judging by mtime (`tsc -b`, make) found itself up to date, passed,
  * and the old bytes were saved under the edit's key. Dated back to just
  * before the run began, they are older than any edit made while it ran.
+ * An uncached task's outputs are never cleaned, so they are kept whatever
+ * `outputs.clean` says: its next run passed over the old bytes, and a
+ * cached dependant saved them under the edit's key.
  */
 async function backdateKeptOutputs(m: MissRun): Promise<void> {
-  if (!m.policy.keepOutputs) return
+  const { policy } = m
+  if (!policy.keepOutputs && (policy.cacheable || policy.additive)) return
   await backdateOutputs(m.args, m.policy.outputs, m.policy.wsOutputs)
 }
 
 /**
  * A run that saves nothing (no save planned, a failure, a kill, an earlier
- * check) may never have re-checked its key, so its kept outputs are dated
- * back whether or not an input moved: a local run of a cacheable task, or
- * one built over an unkeyed upstream.
+ * check, an uncached task) may never have re-checked its key, so its kept
+ * outputs are dated back whether or not an input moved: a local run, or one
+ * built over an unkeyed upstream.
  */
 export async function backdateUnsaved(m: MissRun): Promise<void> {
   const { policy, args } = m
   if (
-    (policy.unkeyedUpstream !== undefined || (policy.cacheable && !policy.remoteOnly)) &&
+    (policy.unkeyedUpstream !== undefined || !policy.remoteOnly) &&
     args.executor.capabilities?.remote !== true
   )
     await backdateKeptOutputs(m)
