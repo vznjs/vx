@@ -394,4 +394,50 @@ export default [
       },
     ],
   }),
+  defineCase({
+    id: 'cache/restored-codegen-keeps-dependant-cached',
+    category: 'cache',
+    kind: 'correctness',
+    title: 'A build over restored generated code leaves the task after it cached',
+    why: 'Generated code is a common first step: `gen` writes `gen/`, `build` reads it. Back on a source the cache has seen, `gen` and `build` come back from the cache, and the task after `build` runs on a new input. It must be saved: a tool that takes the restored `gen/` for an edit made during the run runs that task again on every later run, for nothing.',
+    from: ['upstream-input-moved'],
+    workspace: {
+      projects: {
+        app: {
+          tasks: {
+            gen: {
+              command: 'mkdir -p gen && cat src/a.txt > gen/g.txt',
+              inputs: ['src/**'],
+              outputs: ['gen/**'],
+            },
+            build: {
+              command: 'mkdir -p out && cat gen/g.txt > out/o.txt',
+              dependsOn: ['gen'],
+              inputs: ['gen/**'],
+              dependencyInputs: false,
+              outputs: ['out/**'],
+            },
+            test: {
+              command: 'mkdir -p res && cat t.txt out/o.txt > res/r.txt',
+              dependsOn: ['build'],
+              inputs: ['t.txt'],
+              outputs: ['res/**'],
+            },
+          },
+          files: { 'src/a.txt': '0\n', 't.txt': 't0\n', '.gitignore': 'gen/\nout/\nres/\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'test', expect: { exit: 0 } },
+      { write: { 'packages/app/src/a.txt': '1\n' } },
+      { run: 'test', expect: { exit: 0 } },
+      { write: { 'packages/app/src/a.txt': '0\n', 'packages/app/t.txt': 't1\n' } },
+      { run: 'test', expect: { exit: 0, files: { 'packages/app/res/r.txt': 't1\n0\n' } } },
+      {
+        run: 'test',
+        expect: { exit: 0, notRan: ['app#test'], files: { 'packages/app/res/r.txt': 't1\n0\n' } },
+      },
+    ],
+  }),
 ]

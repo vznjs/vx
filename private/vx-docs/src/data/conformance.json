@@ -1236,14 +1236,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1961,
-        "can": 1961,
-        "of": 2030
+        "pass": 1962,
+        "can": 1962,
+        "of": 2031
       },
       "correctness": {
-        "pass": 1630,
-        "can": 1630,
-        "of": 1691
+        "pass": 1631,
+        "can": 1631,
+        "of": 1692
       },
       "efficiency": {
         "pass": 331,
@@ -1266,9 +1266,9 @@
         "of": 194
       },
       "cache": {
-        "pass": 109,
-        "can": 109,
-        "of": 132
+        "pass": 110,
+        "can": 110,
+        "of": 133
       },
       "inputs": {
         "pass": 484,
@@ -1304,13 +1304,13 @@
     "turbo": {
       "all": {
         "pass": 1322,
-        "can": 1727,
-        "of": 2030
+        "can": 1728,
+        "of": 2031
       },
       "correctness": {
         "pass": 1076,
-        "can": 1404,
-        "of": 1691
+        "can": 1405,
+        "of": 1692
       },
       "efficiency": {
         "pass": 246,
@@ -1334,8 +1334,8 @@
       },
       "cache": {
         "pass": 88,
-        "can": 107,
-        "of": 132
+        "can": 108,
+        "of": 133
       },
       "inputs": {
         "pass": 342,
@@ -1370,14 +1370,14 @@
     },
     "nx": {
       "all": {
-        "pass": 1345,
-        "can": 1766,
-        "of": 2030
+        "pass": 1346,
+        "can": 1767,
+        "of": 2031
       },
       "correctness": {
-        "pass": 1057,
-        "can": 1433,
-        "of": 1691
+        "pass": 1058,
+        "can": 1434,
+        "of": 1692
       },
       "efficiency": {
         "pass": 288,
@@ -1400,9 +1400,9 @@
         "of": 194
       },
       "cache": {
-        "pass": 81,
-        "can": 100,
-        "of": 132
+        "pass": 82,
+        "can": 101,
+        "of": 133
       },
       "inputs": {
         "pass": 347,
@@ -1437,14 +1437,14 @@
     },
     "vite-task": {
       "all": {
-        "pass": 976,
-        "can": 1330,
-        "of": 2030
+        "pass": 977,
+        "can": 1331,
+        "of": 2031
       },
       "correctness": {
-        "pass": 819,
-        "can": 1116,
-        "of": 1691
+        "pass": 820,
+        "can": 1117,
+        "of": 1692
       },
       "efficiency": {
         "pass": 157,
@@ -1467,9 +1467,9 @@
         "of": 194
       },
       "cache": {
-        "pass": 72,
-        "can": 86,
-        "of": 132
+        "pass": 73,
+        "can": 87,
+        "of": 133
       },
       "inputs": {
         "pass": 315,
@@ -1505,13 +1505,13 @@
     "nix": {
       "all": {
         "pass": 1055,
-        "can": 1334,
-        "of": 2030
+        "can": 1335,
+        "of": 2031
       },
       "correctness": {
         "pass": 906,
-        "can": 1146,
-        "of": 1691
+        "can": 1147,
+        "of": 1692
       },
       "efficiency": {
         "pass": 149,
@@ -1535,8 +1535,8 @@
       },
       "cache": {
         "pass": 86,
-        "can": 104,
-        "of": 132
+        "can": 105,
+        "of": 133
       },
       "inputs": {
         "pass": 348,
@@ -1571,14 +1571,14 @@
     },
     "moon": {
       "all": {
-        "pass": 1207,
-        "can": 1642,
-        "of": 2030
+        "pass": 1208,
+        "can": 1643,
+        "of": 2031
       },
       "correctness": {
-        "pass": 964,
-        "can": 1352,
-        "of": 1691
+        "pass": 965,
+        "can": 1353,
+        "of": 1692
       },
       "efficiency": {
         "pass": 243,
@@ -1601,9 +1601,9 @@
         "of": 194
       },
       "cache": {
-        "pass": 85,
-        "can": 106,
-        "of": 132
+        "pass": 86,
+        "can": 107,
+        "of": 133
       },
       "inputs": {
         "pass": 352,
@@ -37347,6 +37347,41 @@
           "status": "fail",
           "step": 3,
           "detail": "packages/lib/dist/out.txt is \"v2\\n\", expected \"v1\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/restored-codegen-keeps-dependant-cached",
+      "ref": "7h53qd",
+      "category": "cache",
+      "kind": "correctness",
+      "title": "A build over restored generated code leaves the task after it cached",
+      "why": "Generated code is a common first step: `gen` writes `gen/`, `build` reads it. Back on a source the cache has seen, `gen` and `build` come back from the cache, and the task after `build` runs on a new input. It must be saved: a tool that takes the restored `gen/` for an edit made during the run runs that task again on every later run, for nothing.",
+      "from": [
+        "upstream-input-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 6,
+          "detail": "ran app#test, expected it replayed or left out"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "fail",
+          "step": 5,
+          "detail": "packages/app/res/r.txt is \"t1\\n1\\n\", expected \"t1\\n0\\n\""
+        },
+        "moon": {
+          "status": "pass"
         }
       }
     },
