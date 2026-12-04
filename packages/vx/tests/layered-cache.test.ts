@@ -593,6 +593,38 @@ describe('LayeredCache', () => {
       ])
     })
 
+    // The pace floor breaks a body off only once its window passed, 30 s,
+    // as long as the whole budget: the one ask spent it and none followed
+    // (CI, 2026-12-04, on the fix above).
+    it('getSaved() asks again past a body that broke off after the budget', async () => {
+      await saveSample(makeLayered(), 'h-late-break')
+      const whole = remote.store.get('h-late-break')!
+      await wipeLocal()
+      let gets = 0
+      const broken = (): Response =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async start(c) {
+              c.enqueue(whole.slice(0, 8))
+              // Past the budget of ten 20 ms bounds; bytes keep it off a stall.
+              for (let i = 0; i < 25; i++) {
+                await Bun.sleep(10)
+                c.enqueue(new Uint8Array(0))
+              }
+              c.error(new Error('8 bytes in 250 ms, under 1 MiB a second'))
+            },
+          }),
+        )
+      const flaky: RemoteCacheLayer = {
+        ...remote.layer,
+        get: async (hash) =>
+          ++gets === 1 ? { body: broken(), durationMs: 1 } : remote.layer.get(hash),
+      }
+      const layered = layeredOver(local, flaky, { onRemoteError: () => {} })
+      const entry = await withTimeout('20ms', () => layered.getSaved('h-late-break'))
+      expect([entry?.stdout, gets]).toEqual(['compiling…', 2])
+    })
+
     it('getSaved() asks again past a get that does not answer', async () => {
       await saveSample(makeLayered(), 'h-quiet')
       await wipeLocal()

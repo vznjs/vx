@@ -1154,7 +1154,7 @@ local concerns.
   must come home, so a download of it that stalled (`Stalled`: no answer,
   or no bytes, within `run.pluginTimeout`) or whose body broke off (a
   reset, a plugin's pace floor) is asked again, backing off,
-  while ten of those bounds have not passed (30 s by default; an ask that
+  while ten of those bounds since the first ask ended have not passed (30 s by default; an ask that
   goes quiet ends one bound later, one that streams is never cut), and a
   remote that holds none is asked once more, since a CDN may serve a 404
   from before the upload. A refusal, a malformed answer or bad bytes

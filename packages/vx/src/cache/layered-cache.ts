@@ -390,11 +390,13 @@ export class LayeredCache implements CacheLayer {
     // (2026-11-25). So a remote that stalled is asked again, backing off,
     // until the budget; one that holds none once more, a CDN's 404 may
     // predate the upload. A refusal, a bad answer or bad bytes would come
-    // back the same, and are not asked again. The budget bounds when an ask
-    // starts; each ask is bounded by its own stall bound, so a body that
-    // keeps streaming is never cut.
+    // back the same, and are not asked again. The budget, counted from the
+    // first ask's end, bounds when a later ask starts: from the call, a body
+    // a pace floor broke off at 30 s had spent it, and was never asked
+    // again (CI, 2026-12-04). Each ask is bounded by its own stall bound,
+    // so a body that keeps streaming is never cut.
     const budget = savedDownloadBudgetMs()
-    const until = performance.now() + budget
+    let until = Number.POSITIVE_INFINITY
     const stopped = Promise.race(this.lanes.map((l) => l.whenStopped)).then(() => true)
     const nonePast = new Set<RemoteLane>()
     let asking: readonly RemoteLane[] = this.lanes
@@ -409,6 +411,7 @@ export class LayeredCache implements CacheLayer {
         if (got === 'stalled' || (got === 'none' && !nonePast.has(lane))) again.push(lane)
         if (got === 'none') nonePast.add(lane)
       }
+      if (until === Number.POSITIVE_INFINITY) until = performance.now() + budget
       if (again.length === 0 || performance.now() + wait > until) return null
       if (await Promise.race([stopped, Bun.sleep(wait).then(() => false)])) return null
       asking = again
