@@ -1092,7 +1092,8 @@ only when a command, restore or fetch that may write its project ran
 since its inputs were last found unmoved, so a file is `lstat`ed a few
 times a run, not once per task above it (that took a 9,603-task cold run
 from 120 s to 288 s). One written since that task's key was taken (a
-miss: its command's end; a hit: its key) withholds the entry:
+miss: its command's end; a hit, or a miss that saves nothing, such as an
+uncached task, so nothing re-checks it: its key) withholds the entry:
 ``[vx] app#build: `packages/lib/src/a.ts`, an input of lib#build, changed
 after that task's key was taken — …``, naming the run's task that may
 have written it. A write in that moment's own tick is judged by its

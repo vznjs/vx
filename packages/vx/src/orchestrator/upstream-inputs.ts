@@ -174,14 +174,20 @@ export class KeyedTasks {
       this.ranHere.push(args.node)
   }
 
-  /** A miss's command ended: its facts answer for its inputs from here. */
-  ran(args: ExecuteArgs, facts: readonly InputFact[] | undefined, at: number): void {
+  /**
+   * A miss's command ended: its facts answer for its inputs from `at`, or,
+   * with no `at`, still from its key (nothing rechecks a task that never
+   * saves, so an edit made while it ran is its dependants' to see).
+   */
+  ran(args: ExecuteArgs, facts: readonly InputFact[] | undefined, at?: number): void {
     if (this.keepers.size > 0 && args.executor.capabilities?.remote !== true)
       this.ranHere.push(args.node)
     const k = this.keyed.get(args.node.id)
     if (k === undefined) return
-    k.at = at
-    k.atMs = Date.now()
+    if (at !== undefined) {
+      k.at = at
+      k.atMs = Date.now()
+    }
     k.ran = true
     if (facts !== undefined) k.facts = facts
     this.dirty.add(args.node.id)

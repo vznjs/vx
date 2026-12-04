@@ -241,7 +241,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     keyedTasks.ran(
       args,
       described === undefined ? undefined : inputs.keyed(described.facts),
-      m.endedAt,
+      policy.save ? m.endedAt : undefined,
     )
   }
   const landed = ran.result.outputs?.kind === 'trailing' ? ran.result.outputs.landed : undefined
