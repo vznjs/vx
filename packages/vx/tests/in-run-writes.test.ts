@@ -440,6 +440,87 @@ describe('a task that rewrites the lockfile a plugin folds', () => {
   )
 })
 
+describe('a lockfile a writer outside the run rewrites while it runs', () => {
+  // `bun install` in another terminal while `app#build` reads the installed
+  // tree: no task announces the write, so no save asked the watch again.
+  // Before the fix the entry, built against install B, was kept under
+  // lockfile A's key and replayed once the tree went back to A.
+  async function fixture(): Promise<string> {
+    await writeLockClaim(root)
+    await writeFile(path.join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n')
+    await writeFile(path.join(root, 'pnpm-lock.yaml'), 'A')
+    await mkdir(path.join(root, 'node_modules'))
+    await writeFile(path.join(root, 'node_modules', '.dep'), 'A')
+    const app = await addProject(root, 'app', {
+      config: `
+        export default {
+          tasks: {
+            build: {
+              exec: { command: 'touch ../../waiting; while [ ! -f ../../go ]; do sleep 0.02; done; mkdir -p dist && cat ../../node_modules/.dep > dist/out.txt' },
+              inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+            },
+          },
+        }
+      `,
+      files: { 'src/a.ts': 'a' },
+    })
+    await writeFile(
+      path.join(root, '.gitignore'),
+      '.vx/cache/\ndist/\nnode_modules/\nwaiting\ngo\n',
+    )
+    commit()
+    return app
+  }
+
+  async function install(seed: string): Promise<void> {
+    await writeFile(path.join(root, 'pnpm-lock.yaml'), seed)
+    await writeFile(path.join(root, 'node_modules', '.dep'), seed)
+  }
+
+  /** A run of `app#build` with `during` done while its command waits. */
+  async function build(during?: () => Promise<void>): Promise<RunSummary> {
+    await rm(path.join(root, 'waiting'), { force: true })
+    await rm(path.join(root, 'go'), { force: true })
+    const r = runTask('app#build')
+    if (during !== undefined) {
+      while (!(await stat(path.join(root, 'waiting')).catch(() => undefined))) await Bun.sleep(10)
+      await during()
+    }
+    await writeFile(path.join(root, 'go'), '')
+    return r
+  }
+
+  it(
+    'drops the entry: the run after the tree goes back builds A',
+    async () => {
+      const app = await fixture()
+      await build(() => install('B'))
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('B')
+      expect(status.filter((l) => l.includes('pnpm-lock.yaml'))).toEqual([
+        '[vx] `pnpm-lock.yaml` changed during the run, which a plugin puts into every key — the results stand, but the 1 entries this run saved are dropped: their keys do not name the install they were built against',
+      ])
+      await install('A')
+      const r = await build()
+      expect(statusOf(r, 'app#build')).toBe('success')
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('A')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'control: with no write outside, the next run hits',
+    async () => {
+      const app = await fixture()
+      await build()
+      const r = await build()
+      expect(statusOf(r, 'app#build')).toBe('cache-hit')
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('A')
+      expect(status.filter((l) => l.includes('pnpm-lock.yaml'))).toEqual([])
+    },
+    TIMEOUT,
+  )
+})
+
 describe('the contract for `inputs.runtime`: an answer about the environment, taken once', () => {
   it(
     'is asked once, after an upstream its key does not fold has written',
