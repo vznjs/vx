@@ -83,10 +83,11 @@ export class FingerprintWatch {
     readonly names: readonly string[],
     private readonly read: ReadonlyMap<string, Uint8Array>,
     private readonly at: number,
+    private readonly extras: ReadonlyMap<string, string> = new Map(),
   ) {}
   wrote(): void
   moved(): readonly string[] | undefined
-  movedOutside(): readonly string[] | undefined
+  async movedOutside(): Promise<readonly string[] | undefined>
   say(log: Logger): void
 }
 == class GitFilesCache (src/cache/git-inputs.ts)
