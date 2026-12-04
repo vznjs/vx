@@ -298,4 +298,58 @@ export default [
       },
     ],
   }),
+
+  defineCase({
+    id: 'cache/file-added-under-uncached-dependency-mid-run-not-replayed',
+    category: 'cache',
+    kind: 'correctness',
+    title:
+      'A file created in an uncached dependency’s source while it builds is not replayed once it is deleted',
+    why: 'A code generator that is never cached reads every file in its folder, and an editor or a sibling task can add one while it runs. Its dependant then builds from a file the run never keyed. Stored under the key without it, that build comes back after the file is deleted: a green run that ships code nobody has on disk.',
+    from: ['inputs-moved'],
+    workspace: {
+      projects: {
+        lib: {
+          tasks: {
+            build: {
+              command: `mkdir -p ../../${MEET} dist && touch ../../${MEET}/started && ${waitFor('created')} && cat src/*.txt > dist/out.txt`,
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+              cache: false,
+            },
+          },
+          files: { 'src/a.txt': 'A\n', '.gitignore': 'dist/\n' },
+        },
+        app: {
+          deps: ['lib'],
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat ../lib/dist/out.txt > dist/o.txt',
+              dependsOn: ['^build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'x\n', '.gitignore': 'dist/\n' },
+        },
+        editor: {
+          tasks: {
+            build: {
+              command: `mkdir -p ../../${MEET} && ${waitFor('started')} && printf 'N\\n' > ../lib/src/new.txt && touch ../../${MEET}/created`,
+              cache: false,
+            },
+          },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [APP_OUT]: 'A\nN\n' } } },
+      { write: { 'packages/lib/src/new.txt': null, 'packages/app/dist': null } },
+      {
+        run: 'build',
+        projects: ['app'],
+        expect: { exit: 0, files: { [APP_OUT]: 'A\n' } },
+      },
+    ],
+  }),
 ]

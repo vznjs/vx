@@ -1231,14 +1231,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1959,
-        "can": 1959,
-        "of": 2028
+        "pass": 1960,
+        "can": 1960,
+        "of": 2029
       },
       "correctness": {
-        "pass": 1628,
-        "can": 1628,
-        "of": 1689
+        "pass": 1629,
+        "can": 1629,
+        "of": 1690
       },
       "efficiency": {
         "pass": 331,
@@ -1261,9 +1261,9 @@
         "of": 194
       },
       "cache": {
-        "pass": 107,
-        "can": 107,
-        "of": 130
+        "pass": 108,
+        "can": 108,
+        "of": 131
       },
       "inputs": {
         "pass": 484,
@@ -1299,13 +1299,13 @@
     "turbo": {
       "all": {
         "pass": 1322,
-        "can": 1726,
-        "of": 2028
+        "can": 1727,
+        "of": 2029
       },
       "correctness": {
         "pass": 1076,
-        "can": 1403,
-        "of": 1689
+        "can": 1404,
+        "of": 1690
       },
       "efficiency": {
         "pass": 246,
@@ -1329,8 +1329,8 @@
       },
       "cache": {
         "pass": 88,
-        "can": 106,
-        "of": 130
+        "can": 107,
+        "of": 131
       },
       "inputs": {
         "pass": 342,
@@ -1366,13 +1366,13 @@
     "nx": {
       "all": {
         "pass": 1345,
-        "can": 1764,
-        "of": 2028
+        "can": 1765,
+        "of": 2029
       },
       "correctness": {
         "pass": 1057,
-        "can": 1431,
-        "of": 1689
+        "can": 1432,
+        "of": 1690
       },
       "efficiency": {
         "pass": 288,
@@ -1396,8 +1396,8 @@
       },
       "cache": {
         "pass": 81,
-        "can": 98,
-        "of": 130
+        "can": 99,
+        "of": 131
       },
       "inputs": {
         "pass": 347,
@@ -1433,13 +1433,13 @@
     "vite-task": {
       "all": {
         "pass": 976,
-        "can": 1329,
-        "of": 2028
+        "can": 1330,
+        "of": 2029
       },
       "correctness": {
         "pass": 819,
-        "can": 1115,
-        "of": 1689
+        "can": 1116,
+        "of": 1690
       },
       "efficiency": {
         "pass": 157,
@@ -1463,8 +1463,8 @@
       },
       "cache": {
         "pass": 72,
-        "can": 85,
-        "of": 130
+        "can": 86,
+        "of": 131
       },
       "inputs": {
         "pass": 315,
@@ -1500,13 +1500,13 @@
     "nix": {
       "all": {
         "pass": 1055,
-        "can": 1333,
-        "of": 2028
+        "can": 1334,
+        "of": 2029
       },
       "correctness": {
         "pass": 906,
-        "can": 1145,
-        "of": 1689
+        "can": 1146,
+        "of": 1690
       },
       "efficiency": {
         "pass": 149,
@@ -1530,8 +1530,8 @@
       },
       "cache": {
         "pass": 86,
-        "can": 103,
-        "of": 130
+        "can": 104,
+        "of": 131
       },
       "inputs": {
         "pass": 348,
@@ -1567,13 +1567,13 @@
     "moon": {
       "all": {
         "pass": 1207,
-        "can": 1640,
-        "of": 2028
+        "can": 1641,
+        "of": 2029
       },
       "correctness": {
         "pass": 964,
-        "can": 1350,
-        "of": 1689
+        "can": 1351,
+        "of": 1690
       },
       "efficiency": {
         "pass": 243,
@@ -1597,8 +1597,8 @@
       },
       "cache": {
         "pass": 85,
-        "can": 104,
-        "of": 130
+        "can": 105,
+        "of": 131
       },
       "inputs": {
         "pass": 352,
@@ -37263,6 +37263,47 @@
         },
         "moon": {
           "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/file-added-under-uncached-dependency-mid-run-not-replayed",
+      "ref": "a519fw",
+      "category": "cache",
+      "kind": "correctness",
+      "title": "A file created in an uncached dependency’s source while it builds is not replayed once it is deleted",
+      "why": "A code generator that is never cached reads every file in its folder, and an editor or a sibling task can add one while it runs. Its dependant then builds from a file the run never keyed. Stored under the key without it, that build comes back after the file is deleted: a green run that ships code nobody has on disk.",
+      "from": [
+        "inputs-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"A\\nN\\n\", expected \"A\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"A\\nN\\n\", expected \"A\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"A\\nN\\n\", expected \"A\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"A\\nN\\n\", expected \"A\\n\""
         }
       }
     },
