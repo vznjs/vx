@@ -94,7 +94,11 @@ it("a hit's input written after git listed it, before its key, has moved", async
     workspaceRoot: root,
     cacheDir: root,
     cache: { memo: { hashFile: async () => 'EDITED' } },
-    gitFilesCache: { enumeratedAtMs, oidsFor: () => undefined, identityOf: () => undefined },
+    gitFilesCache: {
+      enumeratedAtMs,
+      oidsFor: () => new Map([[file, 'LISTED']]),
+      identityOf: () => undefined,
+    },
   }
   const args = { node: nodes.get('app#build')!, run, executor: {} } as unknown as ExecuteArgs
   keyed.dispatched(args)
@@ -102,4 +106,33 @@ it("a hit's input written after git listed it, before its key, has moved", async
   // Before the fix: judged from the key's time, it had not moved, and the
   // hit's restore stayed newer than the edit.
   expect(await keyed.ownMoved(args)).toBe(file)
+})
+
+it("a hit's untracked input written after git listed it, before its key, has not moved", async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-window-race-'))
+  const app = path.join(root, 'app')
+  await mkdir(path.join(app, 'gen'), { recursive: true })
+  const file = path.join(app, 'gen/g')
+  const nodes = new Map<string, TaskNode>([
+    ['app#build', node('app#build', app)],
+    ['app#test', node('app#test', app, ['app#build'])],
+  ])
+  const enumeratedAtMs = Date.now()
+  await Bun.sleep(20)
+  // app#gen's restore, which app#build depends on: its key hashed these bytes.
+  writeFileSync(file, 'GEN\n')
+  await Bun.sleep(50)
+  const keyed = new KeyedTasks(nodes, fsClockNow(root), Date.now())
+  const run = {
+    workspaceRoot: root,
+    cacheDir: root,
+    cache: { memo: { hashFile: async () => 'GEN' } },
+    gitFilesCache: { enumeratedAtMs, oidsFor: () => undefined, identityOf: () => undefined },
+  }
+  const args = (id: string) =>
+    ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
+  keyed.dispatched(args('app#build'))
+  keyed['keyed'].get('app#build')!.files = Promise.resolve([file])
+  // Before the fix: judged from git's listing, app#test's save was withheld.
+  expect(await keyed.moved(args('app#test'))).toBeUndefined()
 })

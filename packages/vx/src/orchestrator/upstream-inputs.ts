@@ -618,13 +618,18 @@ async function movedFile(
       if (changedAfter(path.dirname(f), at)) return f
       continue
     }
-    if (ctimeMs > at) return f
-    if (ctimeMs < at - stampGrainMs(ctimeMs)) continue
-    // Its tick: the identity the run learned for it, if it learned one.
-    const known =
+    // Only an OID git vouched for is as old as its listing: any other file
+    // the key hashed when it was taken. A dependency's restore before the key
+    // (a codegen's `gen/`), judged from the listing, withheld every
+    // dependant's save.
+    const oid =
       gitFilesCache?.oidsFor(projectDir)?.get(f) ??
-      gitFilesCache?.oidsFor(dependant.run.workspaceRoot)?.get(f) ??
-      gitFilesCache?.identityOf(f)
+      gitFilesCache?.oidsFor(dependant.run.workspaceRoot)?.get(f)
+    const from = oid === undefined ? k.at : at
+    if (ctimeMs > from) return f
+    if (ctimeMs < from - stampGrainMs(ctimeMs)) continue
+    // Its tick: the identity the run learned for it, if it learned one.
+    const known = oid ?? gitFilesCache?.identityOf(f)
     if (known === undefined) continue
     if ((await cache.memo.hashFile(f).catch(() => undefined)) !== known) return f
   }
