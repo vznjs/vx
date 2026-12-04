@@ -134,6 +134,26 @@ describe('a whole-second stamp', () => {
     expect(await movedInput([fact], cache, SECOND + 307)).toBeUndefined()
   })
 
+  // That file system stamps the command's start in whole seconds too: a
+  // stamp a whole second before it is an edit that ended before the command,
+  // which withheld the save of every run started a second after an edit.
+  it('trusts a file stamped a whole second before the command began', async () => {
+    const f = path.join(root, 'in.txt')
+    writeFileSync(f, 'AAAA')
+    stamp = SECOND - 1000
+    setSystemTime(new Date(SECOND + 200))
+    const fact = { path: f, digest: await cache.memo.hashFile(f), since: SECOND + 200 }
+    setSystemTime(new Date(SECOND + 900))
+    expect(await movedInput([fact], cache, SECOND)).toBeUndefined()
+    // A command started on a finer clock: the second ended at its start.
+    expect(await movedInput([fact], cache, SECOND + 1)).toBeUndefined()
+    // Control: stamped in the command's own second, it may have been written
+    // while the command ran.
+    stamp = SECOND
+    expect(await movedInput([fact], cache, SECOND)).toBe(f)
+    expect(await movedInput([fact], cache, SECOND + 999)).toBe(f)
+  })
+
   it('refuses a directory snapshot whose mtime is in the current second', async () => {
     const proj = path.join(root, 'proj')
     mkdirSync(path.join(proj, 'dist'), { recursive: true })
