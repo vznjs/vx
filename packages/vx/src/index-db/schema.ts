@@ -621,3 +621,12 @@ export function closeDb(db: Database): void {
 export function isIndexFull(err: unknown): boolean {
   return (err as { code?: unknown } | null)?.code === 'SQLITE_FULL'
 }
+
+/**
+ * SQLite's answer when another connection held the index past the busy
+ * timeout (`SQLITE_BUSY`, "database is locked"): a process with `cache.db`
+ * open in a transaction. A memo write skips it as it skips a full disk.
+ */
+export function isIndexLocked(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'SQLITE_BUSY'
+}

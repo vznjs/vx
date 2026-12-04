@@ -7,7 +7,7 @@
 // the store's handle; `Cache` delegates.
 
 import type { Database } from 'bun:sqlite'
-import { lazyStatement, isIndexFull } from '../index-db/index.js'
+import { lazyStatement, isIndexFull, isIndexLocked } from '../index-db/index.js'
 import { lstatSync, readlinkSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import path from 'node:path'
@@ -30,6 +30,12 @@ export class FileHashStore {
   private readonly selectFileHash: ReturnType<Database['prepare']>
   private readonly upsertFileHash: ReturnType<Database['prepare']>
   private objectFormat: 'sha1' | 'sha256' | null = null
+  /**
+   * Another process held the index past its busy timeout (a tool with
+   * `cache.db` open in a transaction): the memo is skipped from then on, so
+   * each later write does not wait that timeout out again.
+   */
+  private locked = false
 
   constructor(
     private readonly db: Database,
@@ -102,7 +108,7 @@ export class FileHashStore {
 
   /** Store blob sizes in one transaction; a memo, so a full disk skips it. */
   rememberBlobSizes(sizes: ReadonlyMap<string, number>): void {
-    if (!this.write || sizes.size === 0) return
+    if (!this.write || this.locked || sizes.size === 0) return
     const now = Date.now()
     const insert = this.db.prepare(
       'INSERT OR REPLACE INTO blob_sizes(oid, size, seen_at) VALUES (?, ?, ?)',
@@ -112,8 +118,14 @@ export class FileHashStore {
         for (const [oid, size] of sizes) insert.run(oid, size, now)
       })()
     } catch (err) {
-      if (!isIndexFull(err)) throw err
+      this.skipped(err)
     }
+  }
+
+  /** A memo write that failed: a full disk or a held lock skips it, the answer stands. */
+  private skipped(err: unknown): void {
+    if (isIndexLocked(err)) this.locked = true
+    else if (!isIndexFull(err)) throw err
   }
 
   /** The paths a stored verdict distrusts, or undefined when none is stored for `digest`. */
@@ -126,13 +138,13 @@ export class FileHashStore {
 
   /** Store a verdict; a memo, so a full disk skips it. */
   rememberBlobVerdict(digest: string, paths: readonly string[]): void {
-    if (!this.write) return
+    if (!this.write || this.locked) return
     try {
       this.db
         .query('INSERT OR REPLACE INTO blob_verdicts(digest, paths, seen_at) VALUES (?, ?, ?)')
         .run(digest, JSON.stringify(paths), Date.now())
     } catch (err) {
-      if (!isIndexFull(err)) throw err
+      this.skipped(err)
     }
   }
 
@@ -224,12 +236,16 @@ export class FileHashStore {
     // changed within the window is hashed again on its next call rather
     // than memoised; the warm path never meets it (keys are derived long
     // after the files were written).
-    if (this.write && Date.now() - ctimeMs >= racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS)) {
+    if (
+      this.write &&
+      !this.locked &&
+      Date.now() - ctimeMs >= racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS)
+    ) {
       // A memo: on a full disk the digest stands and the row is skipped.
       try {
         this.upsertFileHash.run(filePath, mtimeMs, size, ctimeMs, ino, ch, Date.now())
       } catch (err) {
-        if (!isIndexFull(err)) throw err
+        this.skipped(err)
       }
     }
     return fileIdentity(mode, ch)
@@ -342,7 +358,11 @@ export class FileHashStore {
       out.set(p, fileIdentity(st.mode, digest))
       // The same racy-clean rule as `hashFile`: a stat taken within the
       // window of the file's last change is not memoised.
-      if (this.write && now - st.ctimeMs >= racyWindowMs(st.ctimeRaw, FILE_HASH_RACY_MS)) {
+      if (
+        this.write &&
+        !this.locked &&
+        now - st.ctimeMs >= racyWindowMs(st.ctimeRaw, FILE_HASH_RACY_MS)
+      ) {
         rows.push([p, st, digest])
       }
     }
@@ -355,7 +375,7 @@ export class FileHashStore {
         }
       })()
     } catch (err) {
-      if (!isIndexFull(err)) throw err
+      this.skipped(err)
     }
     return out
   }

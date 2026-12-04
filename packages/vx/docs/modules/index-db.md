@@ -39,9 +39,11 @@ export function recordEntryPasses(db: Database, hashes: readonly string[]): void
 // A statement prepared on its first run or get.
 export function lazyStatement(db: Database, sql: string): ReturnType<Database['prepare']>
 export function closeDb(db: Database): void
-// A page SQLite cannot read, and an index on a full disk (SQLITE_FULL).
+// A page SQLite cannot read, an index on a full disk (SQLITE_FULL), and one
+// another connection held past the busy timeout (SQLITE_BUSY): a memo skips both.
 export function unreadableIndex(err: unknown): boolean
 export function isIndexFull(err: unknown): boolean
+export function isIndexLocked(err: unknown): boolean
 export const SQLITE_FCNTL_PERSIST_WAL = 10
 ```
 

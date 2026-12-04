@@ -8,6 +8,7 @@ export {
   EXECUTED_RUNS_SQL,
   inHashes,
   isIndexFull,
+  isIndexLocked,
   KEYED_RUNS_SQL,
   lazyStatement,
   pruneHistoryRows,
