@@ -1083,7 +1083,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /**
    * When the run last marked `abs` written (ms epoch: a restore's or a save's
-   * outputs), dropping its identity: a key taken since read its bytes.
+   * outputs, a clean), dropping its identity: a key taken since read its bytes.
    */
   writtenAtMs(abs: string): number | undefined {
     return this.writtenAt.get(abs)

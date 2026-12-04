@@ -625,11 +625,12 @@ async function movedFile(
     // files), after the listing and before the key: its mark took the run's
     // identity of it, so the key read it. Judged from the listing, every
     // dependant's save was withheld; judged from the mark instead, read on
-    // the file system's clock within its tick.
+    // the file system's clock within its tick (a write that close after the
+    // mark passes). A mark before the write (a clean) reads the write as moved.
     let from = at
-    if (at < k.at && indexedAtMs !== undefined && !listed(f)) {
+    if (at < k.at && indexedAtMs !== undefined) {
       const wrote = gitFilesCache?.writtenAtMs(f)
-      if (wrote !== undefined && wrote > indexedAtMs && wrote <= k.atMs)
+      if (wrote !== undefined && wrote > indexedAtMs && wrote <= k.atMs && !listed(f))
         from = Math.min(k.at, Math.max(at, k.at - (k.atMs - wrote) + FS_CLOCK_TICK_MS))
     }
     const ctimeMs = ctimeOf(f)
