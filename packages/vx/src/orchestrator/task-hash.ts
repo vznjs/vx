@@ -600,6 +600,7 @@ function inputsArgs(args: ComputeHashArgs): ResolveInputsArgs {
     nestedProjectDirs: args.nestedProjectDirs,
     ...(args.gitFilesCache !== undefined ? { gitFilesCache: args.gitFilesCache } : {}),
     ...(args.probesAfterWrites?.has(args.node.id) === true ? { runtimeScope: args.node.id } : {}),
+    runtimeAsker: args.node.id,
     probeTimeout: probeTimeoutOf(cfg, args.hashCache),
     ...(args.hashCache !== undefined
       ? {

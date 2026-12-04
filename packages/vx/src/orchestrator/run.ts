@@ -22,6 +22,7 @@ import {
   formatCachePolicy,
   holdCacheDir,
   networkConcurrency,
+  movedProbes,
   stopRuntimeProbes,
   sweepStaging,
 } from '../cache/index.js'
@@ -1681,7 +1682,9 @@ async function runOnBus(
     for (const l of trailing.lost)
       warnOf(log)(`[vx] ${l.id} ran, and its files did not come back to this machine: ${l.message}`)
     // Every save has landed: the inputs under them, once more (upstream-inputs.ts).
-    await keyedTasks.sweep(scope, log)
+    await keyedTasks.sweep(scope, log, (askers) =>
+      movedProbes([hashCache.runtime, hashCache.workspaceRuntime], askers),
+    )
     // A dependency's kept outputs a dependant rebuilt over an edit (`tsc -b`
     // builds its references) were dated after it: its next tool run judged
     // itself up to date and saved the old bytes under the edit's key.

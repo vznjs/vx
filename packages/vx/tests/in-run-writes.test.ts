@@ -529,7 +529,8 @@ describe('the contract for `inputs.runtime`: an answer about the environment, ta
       // and `build` folds no key of it. Until X-34 the answer was taken up
       // front, before `bump` ran: the entry built against 2 was filed under
       // 1, and a run that started from 1 hit it. Now the probe waits for
-      // `bump` and is still asked once.
+      // `bump`, is asked once for the key, and once more at the end of a
+      // run that saved (`movedProbes`).
       const app = await addProject(root, 'app', {
         config: `
           export default {
@@ -554,14 +555,83 @@ describe('the contract for `inputs.runtime`: an answer about the environment, ta
       await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nspawns.log\n')
       commit()
       await runTask('build')
-      expect(await readFile(path.join(root, 'spawns.log'), 'utf8')).toBe('x\n')
+      expect(await readFile(path.join(root, 'spawns.log'), 'utf8')).toBe('x\nx\n')
       expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('2')
       await writeFile(path.join(app, 'ver.txt'), '1')
       await writeFile(path.join(app, 'next.txt'), '1')
       const r = await runTask('build')
       expect(statusOf(r, 'app#build')).toBe('success')
       expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('1')
-      expect(await readFile(path.join(root, 'spawns.log'), 'utf8')).toBe('x\nx\n')
+      expect(await readFile(path.join(root, 'spawns.log'), 'utf8')).toBe('x\nx\nx\nx\n')
+    },
+    TIMEOUT,
+  )
+})
+
+describe('a tool another terminal upgrades while the run uses it', () => {
+  // `rustup update` or `nvm install` mid-run: the runtime probe answered 1
+  // when the key was taken, the command ran 2. Before the fix the entry
+  // built with 2 was kept under 1's key and replayed once the tool went back.
+  async function fixture(): Promise<string> {
+    await writeFile(path.join(root, 'tool.ver'), '1')
+    const app = await addProject(root, 'app', {
+      config: `
+        export default {
+          tasks: {
+            build: {
+              exec: { command: 'touch ../../waiting; while [ ! -f ../../go ]; do sleep 0.02; done; mkdir -p dist && cat ../../tool.ver > dist/out.txt' },
+              inputs: { files: ['src/**'], runtime: ['cat ../../tool.ver'] },
+              outputs: { files: ['dist/**'] },
+              cache: true,
+            },
+          },
+        }
+      `,
+      files: { 'src/a.ts': 'a' },
+    })
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nwaiting\ngo\ntool.ver\n')
+    commit()
+    return app
+  }
+
+  async function build(during?: () => Promise<void>): Promise<RunSummary> {
+    await rm(path.join(root, 'waiting'), { force: true })
+    await rm(path.join(root, 'go'), { force: true })
+    const r = runTask('app#build')
+    if (during !== undefined) {
+      while (!(await stat(path.join(root, 'waiting')).catch(() => undefined))) await Bun.sleep(10)
+      await during()
+    }
+    await writeFile(path.join(root, 'go'), '')
+    return r
+  }
+
+  it(
+    'drops the entry: the run after the tool goes back builds with it',
+    async () => {
+      const app = await fixture()
+      await build(() => writeFile(path.join(root, 'tool.ver'), '2'))
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('2')
+      expect(status.filter((l) => l.includes('tool.ver'))).toEqual([
+        "[vx] the probe `cat ../../tool.ver` answered otherwise at the run's end than when keys were taken — the results stand, but the entries of app#build are dropped: their keys do not name what they were built with",
+      ])
+      await writeFile(path.join(root, 'tool.ver'), '1')
+      const r = await build()
+      expect(statusOf(r, 'app#build')).toBe('success')
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('1')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'control: with no upgrade, the next run hits',
+    async () => {
+      const app = await fixture()
+      await build()
+      const r = await build()
+      expect(statusOf(r, 'app#build')).toBe('cache-hit')
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('1')
+      expect(status.filter((l) => l.includes('tool.ver'))).toEqual([])
     },
     TIMEOUT,
   )
@@ -1222,10 +1292,11 @@ describe('a runtime probe that reads an upstream output', () => {
   )
 
   it(
-    'with sibling dedup on, a probe behind a writer still spawns once per run',
+    'with sibling dedup on, a probe behind a writer still spawns once for its keys',
     async () => {
       // Admission keys the task before it runs; that key and the task's own
-      // share the one answer, taken after `lib#gen`.
+      // share the one answer, taken after `lib#gen`. The run saved, so its
+      // end asks once more (`movedProbes`).
       const { libDir, appDir } = await fixture(
         app("runtime: ['echo x >> ../../spawns.log; cat ../lib/out.txt 2>/dev/null || true']"),
       )
@@ -1233,7 +1304,7 @@ describe('a runtime probe that reads an upstream output', () => {
       const r = await run({ cwd: root, tasks: ['build'], log: logger, inflight: new Map() })
       expect(r.ok).toBe(true)
       expect(await readFile(path.join(appDir, 'dist', 'out.txt'), 'utf8')).toBe('A')
-      expect(await readFile(path.join(root, 'spawns.log'), 'utf8')).toBe('x\n')
+      expect(await readFile(path.join(root, 'spawns.log'), 'utf8')).toBe('x\nx\n')
     },
     TIMEOUT,
   )

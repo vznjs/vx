@@ -155,7 +155,7 @@ describe('runtime inputs — e2e', () => {
     expect(`${r.out}${r.err}`).not.toMatch(/internal error/)
   })
 
-  it('workspaceRuntime shared by two projects spawns once', async () => {
+  it('workspaceRuntime shared by two projects spawns once for both keys', async () => {
     const counter = path.join(root, 'spawncount')
     const cfg = (n: string) => `export default {
       tasks: {
@@ -175,8 +175,9 @@ describe('runtime inputs — e2e', () => {
     const r = await vx(root, ['run', 'build', '--all'])
     expect(r.code).toBe(0)
     // Both projects declare the identical workspaceRuntime command →
-    // global dedup → exactly one spawn for the whole run.
-    expect((await readFile(counter, 'utf8')).length).toBe(1)
+    // global dedup → one spawn for both keys, and one more at the end of
+    // the run that saved them (`movedProbes`).
+    expect((await readFile(counter, 'utf8')).length).toBe(2)
   })
 
   it("the probe reads vx's essentials only, never a task's exec.env — which is what makes the memo sound", async () => {

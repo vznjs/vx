@@ -1589,9 +1589,10 @@ Default: `[]`, no commands.
 
 - `rustc --version` prints to stdout, some tools to stderr: both are trimmed, kept apart, and added to the key.
 - `node -v | cut -d. -f1` works: each command runs through `sh -c` in the project folder.
-- `build` and `test` of one project sharing `vite --version` spawn it once per run.
+- `build` and `test` of one project sharing `vite --version` spawn it once to take their keys.
 - The command runs every time the key is needed: every run, warm ones too, `vx run --dry` and `vx run --no-cache`. Keep it free of side effects.
 - `vx lock` locks the command text, not its output: a changed output still changes the key.
+- A run that saved asks the probes of the tasks it saved once more at its end. An answer that moved since (a tool upgraded from another terminal) drops those entries with a warning; the results stand.
 - A non-zero exit fails the task before its command runs, and `--dry` exits 1. A flaky probe never turns into a stale hit.
 - The failure reads `[vx] app#build: cache key not derived: inputs.runtime probe exited 7: <command> (cwd: …)`, then the probe's last 64 KiB of output.
 - A longer output is cut with `… N earlier characters dropped` above it.
