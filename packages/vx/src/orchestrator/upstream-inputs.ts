@@ -45,6 +45,12 @@ interface Keyed {
   files?: Promise<readonly string[]>
   /** Its command ran here: `at` is its end, and its own re-check covered the command. */
   ran?: boolean
+  /**
+   * Its command ran here and nothing re-checked it: `at` is still its key,
+   * and a write since is judged by its bytes (its command's own identical
+   * rewrite of an input its glob covers moves nothing).
+   */
+  unchecked?: boolean
 }
 
 /**
@@ -141,6 +147,11 @@ export class KeyedTasks {
     return dirs
   }
 
+  /** Whether any task's key folds task `id`'s. */
+  isFolded(id: string): boolean {
+    return (this.foldedAny ??= this.foldedByAny()).has(id)
+  }
+
   /** A task dispatched: its key is the up-front one until `keyedNow` says otherwise. */
   dispatched(args: ExecuteArgs): void {
     const { id, projectDir } = args.node
@@ -186,8 +197,9 @@ export class KeyedTasks {
 
   /**
    * A miss's command ended: its facts answer for its inputs from `at`, or,
-   * with no `at`, still from its key (nothing rechecks a task that never
-   * saves, so an edit made while it ran is its dependants' to see).
+   * with no `at`, still from its key by their bytes (nothing re-checks a
+   * task that never saves, so an edit made while it ran is its dependants'
+   * to see).
    */
   ran(args: ExecuteArgs, facts: readonly InputFact[] | undefined, at?: number): void {
     if (this.keepers.size > 0 && args.executor.capabilities?.remote !== true)
@@ -197,7 +209,7 @@ export class KeyedTasks {
     if (at !== undefined) {
       k.at = at
       k.atMs = Date.now()
-    }
+    } else k.unchecked = true
     k.ran = true
     if (facts !== undefined) k.facts = facts
     this.dirty.add(args.node.id)
@@ -476,7 +488,12 @@ function movedSince(
   if (k.facts !== undefined)
     return unwritten(k.facts, at, ctimeOf)
       ? undefined
-      : movedInput(k.facts, dependant.run.cache, at, (_, ctimeMs) => ctimeMs <= at)
+      : movedInput(
+          k.facts,
+          dependant.run.cache,
+          at,
+          (_, ctimeMs) => k.unchecked === true || ctimeMs <= at,
+        )
   return movedFile(k, dependant, ctimeOf)
 }
 
