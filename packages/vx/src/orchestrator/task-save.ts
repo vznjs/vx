@@ -77,14 +77,15 @@ export async function saveVerdict(
     const own = await m.guard.own()
     if (own !== undefined) return { kind: 'save', own }
   }
-  // A run that planned no save never re-checked its key: an input edited
-  // while it ran (its own, or a dependency's input it was built over) is
-  // older than what it kept, so a tool judging by mtime (`tsc -b` compares
-  // a reference's newest source with its own outputs) passes next run as
-  // up to date over the old bytes, and that run saves them.
+  // A run that saves nothing may never have re-checked its key (no save
+  // planned, a failure, an earlier check): an input edited while it ran
+  // (its own, or a dependency's input it was built over) is older than what
+  // it kept, so a tool judging by mtime (`tsc -b` compares a reference's
+  // newest source with its own outputs, make a target with its sources)
+  // passes next run as up to date over the old bytes, and that run saves
+  // them.
   if (
-    (policy.unkeyedUpstream !== undefined ||
-      (policy.cacheable && !policy.save && !policy.remoteOnly)) &&
+    (policy.unkeyedUpstream !== undefined || (policy.cacheable && !policy.remoteOnly)) &&
     args.executor.capabilities?.remote !== true
   )
     await backdateKeptOutputs(m)

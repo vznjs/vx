@@ -1377,6 +1377,40 @@ describe('outputs.clean: false and an edit during the command', () => {
   )
 
   it(
+    'a failed run dates its kept outputs before an edit made while it ran',
+    async () => {
+      // make's way: a target newer than its sources is up to date, and a
+      // failing recipe leaves what it wrote. The fix and the edit land mid-run.
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                exec: { command: 'ok=$(cat src/ok); mkdir -p dist; if [ -f dist/out.js ] && [ -n "$(find dist/out.js -newer src/a.ts)" ]; then exit 0; fi; cat src/a.ts > dist/tmp; touch started; while [ ! -f go ]; do sleep 0.01; done; cp dist/tmp dist/out.js; rm dist/tmp; [ "$ok" = yes ]' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n', 'src/ok': 'no\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nstarted\ngo\n')
+      commit()
+      const pending = run({ cwd: root, tasks: ['build'], log: logger })
+      await reached(path.join(app, 'started'))
+      await writeFile(path.join(app, 'src', 'a.ts'), 'EDITED\n')
+      await writeFile(path.join(app, 'src', 'ok'), 'yes\n')
+      await writeFile(path.join(app, 'go'), '')
+      expect((await pending).ok).toBe(false)
+
+      await runTask('build')
+      // Before the fix: `X`, saved under the key of `EDITED`.
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
     'an input edited while a hit restores leaves the restored files older than the edit',
     async () => {
       const app = await addProject(root, 'app', {
