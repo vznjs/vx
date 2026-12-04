@@ -87,7 +87,8 @@ export class FingerprintWatch {
   ) {}
   wrote(): void
   moved(): readonly string[] | undefined
-  async movedOutside(): Promise<readonly string[] | undefined>
+  movedOutside(): readonly string[] | undefined
+  async movedExtras(): Promise<readonly string[] | undefined>
   say(log: Logger): void
 }
 == class GitFilesCache (src/cache/git-inputs.ts)

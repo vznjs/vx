@@ -88,12 +88,23 @@ export class FingerprintWatch {
    * no task's command announces. Undefined when it had moved before (the
    * run already withheld what followed) or has not moved.
    */
-  async movedOutside(): Promise<readonly string[] | undefined> {
+  movedOutside(): readonly string[] | undefined {
     if (this.movedFiles !== undefined) return undefined
     this.pending = true
-    const moved = [...(this.moved() ?? [])]
-    // An extra file edited and installed with the lockfile left as it was
-    // (a patch): re-hashed only when written since the read, or a directory.
+    const moved = this.moved()
+    if (moved !== undefined) this.said = true
+    return moved
+  }
+
+  /**
+   * The extra files keys folded (a patch a lockfile names) that moved since:
+   * edited and installed with the lockfile's bytes left as they were.
+   * Re-hashed only when written since the read, or a directory. Asked at the
+   * run's end after `movedOutside`.
+   */
+  async movedExtras(): Promise<readonly string[] | undefined> {
+    if (this.movedFiles !== undefined) return undefined
+    const moved: string[] = []
     for (const [rel, hash] of this.extras) {
       const abs = path.resolve(this.workspaceRoot, rel)
       let st
