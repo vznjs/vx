@@ -1479,6 +1479,7 @@ setWorkspaceLimits(values): void                  // set once per workspace load
 teardownTimeoutMs(): number                       // default 3000, run.pluginTimeout
 savedDownloadBudgetMs(): number                   // 10 × run.pluginTimeout (10 × 3000 when 0): getSaved's asks again
 settleWithin(p: Promise<unknown>, ms): Promise<boolean>
+settleEach(items, fn, limit = 256): Promise<R[]>  // fn over items in order, at most limit at once (save, restore copies)
 killGraceMs(defaultMs: number): number            // run.killGrace, else defaultMs
 POST_EXIT_DRAIN_MS                                // 250: the drain after a shell exits
 claimExitForSignal(): void                        // a signal's handler will end the process
@@ -1515,6 +1516,11 @@ evalWatcher(): EvalWatch | undefined              // read by config-eval.ts eval
   it throws, so the caller reports the failure rather than a hang. One
   landing after the deadline won is swallowed rather than surfacing as
   an unhandled-rejection crash.
+
+- `settleEach` settles every call it started before it throws the first
+  failure, and starts none after it: `Promise.allSettled`'s contract
+  without every call in flight at once (a 100,000-file restore held
+  ~4 KB a file).
 
 - `killGraceMs` is the SIGTERM→SIGKILL grace a run grants a child that
   ignores SIGTERM — the one-shot timeout escalation (`exec/runner.ts`),
