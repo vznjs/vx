@@ -8,6 +8,9 @@
 // remote share the same `<hash>.tar.zst` bytes; metadata travels apart (`ctx`,
 // the remote's `durationMs`).
 
+import { unlink } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import {
   type Cache,
   type CacheEntry,
@@ -27,6 +30,9 @@ import { RemoteLane, Stalled, type ResolvedRemote } from './remote-lane.js'
 import { savedDownloadBudgetMs, teardownTimeoutMs, type PluginSecrets } from '../util/index.js'
 
 const STOPPED: unique symbol = Symbol('stopped')
+
+/** Names each packed upload's spill file apart (a key saved twice in a run). */
+let spills = 0
 
 /**
  * A body that errors once the run stops, so the ingest reading it fails at
@@ -610,21 +616,37 @@ export class LayeredCache implements CacheLayer {
         return
       }
     }
+    // Held as a stored entry's upload is (below), so the bytes wait on disk:
+    // held in memory, a run's every artifact would sit there until its end.
+    let spilled: string | undefined
+    if (packed !== undefined) {
+      const file = path.join(os.tmpdir(), `vx-upload-${process.pid}-${++spills}.tar.zst`)
+      try {
+        await Bun.write(file, packed)
+        spilled = file
+        packed = undefined
+      } catch {
+        // quiet: a local temp, no remote: none writable holds the bytes in memory.
+      }
+    }
+    const spill = spilled
+    // quiet: removing a local temp, no remote; a leftover is the OS temp's.
+    const unspill = (): void => {
+      if (spill !== undefined) void unlink(spill).catch(() => undefined)
+    }
+    const kept = packed
     const body = (): Promise<{ body: Blob; release?: () => Promise<void> }> =>
-      packed !== undefined
-        ? Promise.resolve({ body: new Blob([packed]) })
-        : this.local.pinArtifact(hash)
+      kept !== undefined
+        ? Promise.resolve({ body: new Blob([kept]) })
+        : spill !== undefined
+          ? Promise.resolve({ body: Bun.file(spill) })
+          : this.local.pinArtifact(hash)
     const send = (): Promise<boolean> =>
       Promise.all(
         writable.map((lane) =>
           lane.upload(hash, durationMs, body, this.local.uploads, args.absent === true),
         ),
       ).then((held) => held.includes(true))
-    // Packed bytes go now: held, a run's every artifact would sit in memory.
-    if (packed !== undefined) {
-      this.sent.set(hash, send())
-      return
-    }
     // Held until the run drains: the sweep once its graph is done may find an
     // input under this entry written after its key was taken (a task writing
     // into another project, an editor) and `discard` it, and another machine
@@ -632,7 +654,17 @@ export class LayeredCache implements CacheLayer {
     this.release(hash, false)
     let settle!: (sent: Promise<boolean>) => void
     this.sent.set(hash, new Promise<boolean>((resolve) => (settle = resolve)))
-    this.held.set(hash, (go) => settle(go ? send() : Promise.resolve(false)))
+    this.held.set(hash, (go) => {
+      if (!go) {
+        unspill()
+        settle(Promise.resolve(false))
+        return
+      }
+      const sent = send()
+      // quiet: each lane reports its own upload fault; `settle` hands the same promise on.
+      void sent.finally(unspill).catch(() => undefined)
+      settle(sent)
+    })
   }
 
   /** Send the held upload of `hash` (`go`), or drop it. */

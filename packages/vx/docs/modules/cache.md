@@ -1016,7 +1016,8 @@ renames others over the live name, and a body opened by that name read
 them mid-upload. A plugin that must digest first reads `body.stream()`
 twice. The one
 exception is `--cache-policy=local:,remote:rw`: with no local artifact the bytes
-are packed in memory during `save` and sent as `new Blob([bytes])`.
+are packed during `save`, held in a temp file until the run drains, and sent as
+`Bun.file(temp)` (in memory as `new Blob([bytes])` where no temp is writable).
 
 ### Opening a remote
 
