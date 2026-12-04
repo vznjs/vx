@@ -14,8 +14,8 @@
 // one sweep stats every input under a save again and drops each entry built
 // over one that moved.
 
-import { lstatSync } from 'node:fs'
-import { lstat } from 'node:fs/promises'
+import { lstatSync, statSync } from 'node:fs'
+import { lstat, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { foldedDeps, type TaskNode } from '../graph/index.js'
 import { ABSENT_INPUT } from '../cache/index.js'
@@ -47,14 +47,24 @@ interface Keyed {
   ran?: boolean
 }
 
-/** `lstatSync(file).ctimeMs`, or undefined when there is no file. */
+/**
+ * `lstatSync(file).ctimeMs`, or undefined when there is no file. A link
+ * answers for what lies behind it too: the key folds the content it reaches.
+ */
 type CtimeOf = (file: string) => number | undefined
 
 const ctimeNow: CtimeOf = (file) => {
+  let st
   try {
-    return lstatSync(file).ctimeMs
+    st = lstatSync(file)
   } catch {
     return undefined
+  }
+  if (!st.isSymbolicLink()) return st.ctimeMs
+  try {
+    return Math.max(st.ctimeMs, statSync(file).ctimeMs)
+  } catch {
+    return st.ctimeMs
   }
 }
 
@@ -419,7 +429,7 @@ export class KeyedTasks {
 }
 
 /**
- * Every file the sweep reads, each lstat'd once, on the thread pool: one
+ * Every file the sweep reads, each lstat'd once (a link's target stat'd too), on the thread pool: one
  * at a time on the main thread, the site's 32,000 inputs held a cold run's
  * end ~70 ms. A file found absent maps to undefined, as `ctimeNow` says.
  */
@@ -433,7 +443,13 @@ async function ctimesOf(swept: readonly Keyed[]): Promise<Map<string, number | u
   const found = await Promise.all(
     list.map((f) =>
       lstat(f).then(
-        (st) => st.ctimeMs,
+        (st) =>
+          st.isSymbolicLink()
+            ? stat(f).then(
+                (t) => Math.max(st.ctimeMs, t.ctimeMs),
+                () => st.ctimeMs,
+              )
+            : st.ctimeMs,
         () => undefined,
       ),
     ),
