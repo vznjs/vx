@@ -231,6 +231,26 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         skipRestore =
           args.run.cache.memo.isOutputsCurrent(node.projectDir, projExpected) &&
           args.run.cache.memo.isOutputsCurrent(args.run.workspaceRoot, wsExpected)
+        // An upstream excuses what its dependants' globs add, but not a file
+        // another of its own entries left there (that entry's restore laid
+        // it): current by its rows, the tree still held it, and the dependant
+        // built over it and saved the result under a key without it.
+        if (skipRestore && !additive && addedGlobs.length > 0) {
+          const excused = (abs: readonly string[], root: string, held: ReadonlySet<string>) =>
+            new Set(abs.map((p) => relPosix(root, p)).filter((r) => !held.has(r)))
+          const rels = excused(actualAbs, node.projectDir, expectedRels)
+          const wsRels = excused(actualWsAbs, args.run.workspaceRoot, expectedWsRels)
+          if (rels.size + wsRels.size > 0) {
+            const left = ownLeftovers(
+              placeOf(args),
+              hash,
+              projExpected.map((e) => e.path),
+              wsExpected.map((e) => e.path),
+              { rels, wsRels },
+            )
+            if (left.rels.length + left.wsRels.length > 0) skipRestore = false
+          }
+        }
         // Its rows current, an additive tree is not while a file another of
         // its entries left lies there: the restore takes it away. The
         // snapshot below is then not taken, so `currentHit`, which trusts

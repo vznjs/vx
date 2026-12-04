@@ -1514,8 +1514,9 @@ With the rule off, an edge fixes the order, and the dependant is
 The upstream keeps strict ownership of its glob — a miss or a restore
 wipes the whole tree, the dependant's additions included, and the
 dependant restores or runs after — and its "already current" check
-ignores strays a dependant's glob could have added, so a warm run stays
-a no-op for both — a run of the upstream alone too: every task in the
+ignores strays a dependant's glob could have added, except a file
+another of its own entries left as that entry left it, so a warm run
+stays a no-op for both — a run of the upstream alone too: every task in the
 workspace outside the run whose outputs overlap the upstream's is a
 dependant (an upstream would be in the run, and `vx lock` refuses an
 unordered pair), so the run loads every project's config to find them. A file the dependant rewrites in place (refine's

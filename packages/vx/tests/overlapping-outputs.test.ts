@@ -1132,6 +1132,56 @@ describe('overlapping outputs: a current hit takes away what another entry of it
   )
 })
 
+// The upstream's current-check excuses a file its dependant's glob could
+// add. One its own other entry laid (a restore of src a+b, then b deleted
+// again) was excused too: the upstream stood current over its old file,
+// and the dependant built over it and saved under the a-only key.
+describe('overlapping outputs: a current upstream takes away what another entry of its own left', () => {
+  const config = `
+    export default {
+      tasks: {
+        build: {
+          exec: { command: 'mkdir -p dist && for f in src/*; do cp $f dist/$(basename $f).o; done' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist'] }, cache: true,
+        },
+        extra: {
+          dependsOn: ['build'],
+          exec: { command: 'rm -rf dist/x && mkdir -p dist/x && cat dist/*.o > dist/x/all' },
+          inputs: { files: ['xs/**'] }, outputs: { files: ['dist'] }, cache: true,
+        },
+      },
+    }
+  `
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it(
+    "a key whose restore left the other key's file is not current",
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-up-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/a': 'A', 'src/b': 'B', 'xs/m': 'M' },
+        config,
+      })
+      const b = path.join(app, 'src', 'b')
+      expect((await run({ cwd: root, tasks: ['build'], log: silent })).ok).toBe(true)
+      await rm(b)
+      expect((await run({ cwd: root, tasks: ['build'], log: silent })).ok).toBe(true)
+      await writeFile(b, 'B')
+      expect((await run({ cwd: root, tasks: ['build'], log: silent })).ok).toBe(true)
+      await rm(b)
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      expect(tree(app)).toEqual([
+        ['dist/a.o', 'A'],
+        ['dist/x/all', 'A'],
+      ])
+    },
+    TIMEOUT,
+  )
+})
+
 // The upstream run alone: its dependant is not in the graph, so nothing
 // told it which globs add to its tree, its current-check counted the
 // dependant's files as strays, and every warm `build` restored, wiping
