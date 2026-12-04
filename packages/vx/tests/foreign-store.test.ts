@@ -170,6 +170,38 @@ describe('a store vx run will not use', () => {
     TIMEOUT,
   )
 
+  it.skipIf(skip)(
+    'an entry this user cannot remove is kept and the clean takes the rest',
+    async () => {
+      // Past the inline ceiling, so the entry is a tree of plain files.
+      await writeFile(
+        path.join(app, 'vx.config.ts'),
+        `export default { tasks: { build: {
+          exec: { command: 'mkdir -p dist && cat src/i.txt > dist/out.txt && head -c 40000 /dev/zero > dist/big' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+        } } }\n`,
+      )
+      await build('a\n')
+      const [tree] = readdirSync(store()).filter((f) => f.endsWith('.tree'))
+      const foreign = path.join(store(), tree!)
+      // Another user's tree: this user may not remove what it holds.
+      lock(path.join(foreign, 'dist'), 0o555)
+      lock(foreign, 0o555)
+      await build('b\n')
+      const wet = await vx(['cache', 'clean', '--max-size', '1B', '--format', 'json'])
+      expect(wet.code).toBe(0)
+      expect(JSON.parse(wet.out)).toMatchObject({ evicted: 1 })
+      expect(wet.err).toContain(
+        `kept 1 entry this user cannot remove (another user's files): ${foreign}`,
+      )
+      // The kept entry still restores whole.
+      await rm(path.join(app, 'dist'), { recursive: true, force: true })
+      await build('a\n')
+      expect(readdirSync(path.join(app, 'dist')).sort()).toEqual(['big', 'out.txt'])
+    },
+    TIMEOUT,
+  )
+
   it.skipIf(skip)('treeBytes counts a directory this user cannot list as 0', async () => {
     const dir = path.join(home, 'tree')
     mkdirSync(path.join(dir, 'shut'), { recursive: true })

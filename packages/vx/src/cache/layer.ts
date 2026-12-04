@@ -182,6 +182,11 @@ export interface PruneResult {
   historyRows?: number
   /** Bytes the index files shrank by once those rows' pages were given back. */
   historyBytes?: number
+  /**
+   * Artifacts the policy took that this user could not remove (another
+   * user's files): their entries stay. Absent when there were none.
+   */
+  unremovable?: string[]
 }
 
 /**

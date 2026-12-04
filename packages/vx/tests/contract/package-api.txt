@@ -1684,6 +1684,7 @@ export interface PruneResult {
   orphanBytes: number
   historyRows?: number
   historyBytes?: number
+  unremovable?: string[]
 }
 == type RawExpr (src/workspace/migration.ts)
 export interface RawExpr {

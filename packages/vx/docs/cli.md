@@ -3088,6 +3088,7 @@ Default: no bound, which clears the whole cache. No run ever evicts anything: to
 - Sizes are on disk, as `du` counts them. A 5 KB file holds a whole block, so a store of small files is bigger than their lengths.
 - The store keeps each output whole: a sparse file at its full length, and hard-linked files as separate copies. A restore writes them back the same way.
 - Both flags take either form: `--older-than 30d` or `--older-than=30d`.
+- An entry another user's run saved (a run as root in a container) that this user cannot remove is kept, and the rest is cleaned. A warning names its folder: remove it as its owner.
 
 **History**
 

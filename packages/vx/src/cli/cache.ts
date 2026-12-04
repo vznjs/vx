@@ -321,7 +321,13 @@ function printPruned(
   dry: boolean,
   json: boolean,
 ): void {
-  const { historyRows = 0, historyBytes = 0 } = result
+  const { historyRows = 0, historyBytes = 0, unremovable = [] } = result
+  if (unremovable.length > 0) {
+    const n = unremovable.length
+    warnToStderr(
+      `kept ${n} ${n === 1 ? 'entry' : 'entries'} this user cannot remove (another user's files): ${unremovable.join(', ')} — remove ${n === 1 ? 'it' : 'them'} as ${n === 1 ? 'its' : 'their'} owner`,
+    )
+  }
   if (json) {
     const { evicted, bytesFreed, orphans, orphanBytes } = result
     const history = dry || historyRows === 0 ? {} : { historyRows, historyBytes }
