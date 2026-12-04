@@ -1482,7 +1482,10 @@ With the rule off, an edge fixes the order, and the dependant is
   ran here left alone, which no entry of that upstream holds, could be
   either's: the run is not saved, and says so, until the file goes (an
   uncached upstream that rewrites only what changed keeps its dependant
-  unsaved; cache it). A stale file
+  unsaved; cache it). So is a found file it left alone that the
+  outputs of a task adding to its own tree name, when no entry of that
+  task holds it: its own, from a run whose rows the store lost, or that
+  task's (an uncached one is taken at its globs). A stale file
   of its own that its command leaves is saved too;
 - a run that **removes** a file it found (a bundler deleting the
   upstream's intermediate) saves nothing: an artifact holds what a run

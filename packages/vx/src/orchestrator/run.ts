@@ -1251,9 +1251,7 @@ async function runOnBus(
       gitFilesCache,
       hashCache,
       probesAfterWrites: lateProbes,
-      ...([...nodes.values()].some((n) => n.addsToOutputsOf !== undefined)
-        ? { overlapping: true as const }
-        : {}),
+      ...overlappingOf(nodes),
       fingerprintWatch,
       keyedProjects: keyed,
       readableDeps: readable,
@@ -2898,4 +2896,18 @@ export function ownRunTask(workspaceRoot: string): string | undefined {
   const outerRoot = process.env[VX_RUN_WORKSPACE_ENV] || undefined
   if (outerRoot === undefined || canonical(outerRoot) !== canonical(workspaceRoot)) return undefined
   return process.env[VX_RUN_TASK_ENV] || '<unknown>'
+}
+
+/** By task id, the dependants that add into its outputs; nothing when no pair overlaps. */
+function overlappingOf(nodes: ReadonlyMap<string, TaskNode>): {
+  overlapping?: ReadonlyMap<string, readonly TaskNode[]>
+} {
+  const adders = new Map<string, TaskNode[]>()
+  for (const n of nodes.values())
+    for (const up of n.addsToOutputsOf ?? []) {
+      const list = adders.get(up)
+      if (list === undefined) adders.set(up, [n])
+      else list.push(n)
+    }
+  return adders.size === 0 ? {} : { overlapping: adders }
 }
