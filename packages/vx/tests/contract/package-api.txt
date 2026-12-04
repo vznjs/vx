@@ -86,6 +86,7 @@ export class FingerprintWatch {
   ) {}
   wrote(): void
   moved(): readonly string[] | undefined
+  movedOutside(): readonly string[] | undefined
   say(log: Logger): void
 }
 == class GitFilesCache (src/cache/git-inputs.ts)
