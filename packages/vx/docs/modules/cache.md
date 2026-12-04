@@ -266,6 +266,7 @@ export interface PruneResult {
   orphanBytes: number
   historyRows?: number // run history and memo rows past 30 days dropped; absent when none went
   historyBytes?: number // bytes the index files shrank by once those rows' pages went back
+  unremovable?: string[] // entries kept: this user cannot remove them (another user's files)
 }
 
 export interface CacheKeyInput {

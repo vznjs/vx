@@ -206,6 +206,7 @@ async function pruneIndex(
   // them and evict real entries for them. Past the grace window they are
   // dropped.
   const { phantoms, stale, rows, inline } = await phantomRows(ix)
+  const sizes = new Map(rows.map((r) => [r.hash, r.size_bytes]))
   const picked = pickVictims(
     rows.filter((r) => !phantoms.has(r.hash)),
     await scanOrphans(ix),
@@ -215,7 +216,7 @@ async function pruneIndex(
     },
   )
   const victims = picked.hashes
-  const { bytesFreed } = picked
+  let { bytesFreed } = picked
   let orphanBytes = 0
   for (const o of picked.files) orphanBytes += o.size
 
@@ -225,20 +226,25 @@ async function pruneIndex(
   if (dry) {
     return { evicted: victims.size, bytesFreed, orphans: picked.files.length, orphanBytes }
   }
+  const unremovable: string[] = []
   if (victims.size > 0 || stale.length > 0) {
-    const hashes = [...victims]
-    const rows = [...hashes, ...stale]
     // Artifacts first: a row without its artifact reads as a miss, and on a
     // full disk the delete's journal needs the space the unlinks free. An
     // inline artifact goes with its rows.
-    await Promise.all(
-      hashes
-        .filter((h) => !inline.has(h))
-        .flatMap((h) => [
-          rm(tarPath(ix, h), { force: true }),
-          rm(treePathOf(ix, h), { recursive: true, force: true }),
-        ]),
+    const failed = await unlinkArtifacts(
+      ix,
+      [...victims].filter((h) => !inline.has(h)),
     )
+    // Another user's artifact (a run as root in a container): it keeps its
+    // row, and a part of its tree the unlink took fails the restore's check,
+    // which runs the task. One such entry failed the whole clean, every time.
+    for (const [h, file] of failed) {
+      victims.delete(h)
+      bytesFreed -= sizes.get(h) ?? 0
+      unremovable.push(file)
+    }
+    const hashes = [...victims]
+    const rows = [...hashes, ...stale]
     const { test, params } = inHashes(rows)
     const deleteRows = ix.db.transaction(() => {
       ix.db.prepare(`DELETE FROM artifacts WHERE hash ${test}`).run(...params)
@@ -276,7 +282,12 @@ async function pruneIndex(
   const cutoff = now - historyRetentionMs()
   const historyRows =
     pruneHistoryRows(ix.db, cutoff) + ix.files.pruneOlderThan(cutoff) + ix.folds.prune(cutoff)
-  const result = { evicted: victims.size, bytesFreed, ...orphans }
+  const result = {
+    evicted: victims.size,
+    bytesFreed,
+    ...orphans,
+    ...(unremovable.length > 0 ? { unremovable } : {}),
+  }
   if (historyRows === 0) return result
   const files = [
     ix.dbFile,
@@ -286,6 +297,24 @@ async function pruneIndex(
   releaseFreePages(ix, 'main')
   if (ix.storeDir !== undefined) releaseFreePages(ix, 'store')
   return { ...result, historyRows, historyBytes: Math.max(0, before - sizeOf(files)) }
+}
+
+/** Each hash whose artifact this user could not remove, with its path. */
+async function unlinkArtifacts(
+  ix: StoreIndex,
+  hashes: readonly string[],
+): Promise<Map<string, string>> {
+  const failed = new Map<string, string>()
+  await Promise.all(
+    hashes.flatMap((h) =>
+      [tarPath(ix, h), treePathOf(ix, h)].map((file) =>
+        rm(file, { recursive: true, force: true }).catch(() => {
+          failed.set(h, file)
+        }),
+      ),
+    ),
+  )
+  return failed
 }
 
 /**
