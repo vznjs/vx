@@ -1736,7 +1736,11 @@ up-front classify/prefetch pass, is before any task runs. It is a
 run-level reading of the ENVIRONMENT (toolchain versions, resolved
 config), not a per-task probe: it is not asked again before a save, as
 input files are, because that would be one spawn per command per miss
-where a file costs one `lstat`. A command that reads another task's
+where a file costs one `lstat`. A run that saved asks the commands its
+saved tasks (and the tasks their keys fold) took once more at its end,
+each once (`movedProbes`): an answer that moved since, a tool upgraded
+from another terminal, drops every entry whose key took the old one,
+with a warning. A run of hits asks nothing more. A command that reads another task's
 OUTPUT reads whatever is on disk when it is asked. When the reader's key
 folds that task's key and that task is cached, the upstream key covers
 it: an answer taken before the upstream ran costs a spurious miss on the

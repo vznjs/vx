@@ -44,6 +44,7 @@ import {
   realpathOf,
   relPosix,
   restorableOutput,
+  settleEach,
   shellArgv,
   slashBraceExpansions,
   splitNegations,
@@ -157,6 +158,8 @@ export interface ResolveInputsArgs {
    * upstream wrote this run. The task id.
    */
   runtimeScope?: string
+  /** The task asking, so the run's end asks its probes again (`movedProbes`). */
+  runtimeAsker?: string
   /**
    * Run-scoped memo of `inputs.workspaceFiles` by declaration, valid for one
    * enumeration snapshot: a Turbo-mapped workspace gives every task the same
@@ -371,6 +374,7 @@ export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedIn
             'runtime',
             definedPath,
             args.probeTimeout,
+            args.runtimeAsker,
           ),
           resolveRuntimeValues(
             wsRuntimeDecl,
@@ -382,6 +386,7 @@ export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedIn
             'workspaceRuntime',
             definedPath,
             args.probeTimeout,
+            args.runtimeAsker,
           ),
         ])
   return {
@@ -1005,6 +1010,7 @@ async function resolveRuntimeValues(
   field: RuntimeField,
   definedPath: string | undefined,
   timeout?: ProbeTimeout,
+  asker?: string,
 ): Promise<Array<[string, string]>> {
   if (commands.length === 0) return []
   const unique = [...new Set(commands)].sort()
@@ -1015,14 +1021,77 @@ async function resolveRuntimeValues(
       if (p === undefined) {
         p = runRuntimeCommand(cmd, cwd, binDirs, workspaceRoot, memo, field, definedPath)
         probeStarts.set(p, performance.now())
-        memo?.set(key, p)
+        if (memo !== undefined) {
+          memo.set(key, p)
+          let asked = askedOf.get(memo)
+          if (asked === undefined) askedOf.set(memo, (asked = new Map()))
+          asked.set(key, {
+            command: cmd,
+            first: p,
+            again: () =>
+              runRuntimeCommand(cmd, cwd, binDirs, workspaceRoot, memo, field, definedPath),
+            askers: new Set(),
+          })
+        }
       }
+      if (asker !== undefined && memo !== undefined) askedOf.get(memo)?.get(key)?.askers.add(asker)
       return [cmd, timeout === undefined ? await p : await within(p, timeout, field, cmd, cwd)] as [
         string,
         string,
       ]
     }),
   )
+}
+
+/** A probe a run asked, to ask again at its end (`movedProbes`). */
+interface Asked {
+  readonly command: string
+  readonly first: Promise<string>
+  readonly again: () => Promise<string>
+  /** The tasks whose keys took its answer. */
+  readonly askers: Set<string>
+}
+const askedOf = new WeakMap<RuntimeMemo, Map<string, Asked>>()
+
+/** How long the run's end waits for a probe's second answer; none in time counts as moved. */
+const PROBE_AGAIN_MS = 5000
+
+/**
+ * The probes the tasks `askers` took an answer from, asked once more at the
+ * run's end: an answer is learned once a run, so a tool another terminal
+ * upgraded mid-run (`rustup update`, `nvm install`) built under the old
+ * answer's key. Returns each asker of a moved probe with its command. A probe
+ * that failed the first time is skipped (its tasks failed); one that fails or
+ * hangs now counts as moved.
+ */
+export async function movedProbes(
+  memos: readonly RuntimeMemo[],
+  askers: ReadonlySet<string>,
+): Promise<Map<string, string>> {
+  const asked: Asked[] = []
+  for (const memo of memos)
+    for (const a of askedOf.get(memo)?.values() ?? [])
+      if ([...a.askers].some((id) => askers.has(id))) asked.push(a)
+  const moved = new Map<string, string>()
+  if (asked.length === 0) return moved
+  await settleEach(
+    asked,
+    async (a) => {
+      const first = await a.first.catch(() => undefined)
+      if (first === undefined) return
+      const again = a.again().catch(() => undefined)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), PROBE_AGAIN_MS)
+      })
+      const now = await Promise.race([again, late])
+      clearTimeout(timer)
+      if (now === first) return
+      for (const id of a.askers) if (askers.has(id)) moved.set(id, a.command)
+    },
+    32,
+  )
+  return moved
 }
 
 /** A task's limit on its probes' answers: `whose` follows the failure. */

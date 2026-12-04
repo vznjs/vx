@@ -76,6 +76,7 @@ export {
   stampCommitted,
   committedMoved,
   stampWorkspaceOutputs,
+  movedProbes,
   stopRuntimeProbes,
   answerRuntime,
   type OutputStamp,

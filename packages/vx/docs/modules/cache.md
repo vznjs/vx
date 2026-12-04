@@ -1349,6 +1349,7 @@ export interface ResolveInputsArgs {
   workspaceRuntimeCache?: Map<string, Promise<string>> // per-run memo of `workspaceRuntime`, keyed by command
   probeTimeout?: ProbeTimeout | undefined // the task's timeout ({ ms, whose }): a probe with no answer by then fails the key
   runtimeScope?: string // a task id: both memos above answer this task's probes apart from every other's (X-34)
+  runtimeAsker?: string // the task asking: the run's end asks its probes again (`movedProbes`)
   workspaceFilesCache?: WorkspaceFilesCache // per-run memo of `inputs.workspaceFiles` per declaration
   projectFilesCache?: ProjectFilesCache // per-run memo of `inputs.files` per project + declaration
   skipFiles?: boolean // resolve no files: the caller folds them from a `filesToken` memo
@@ -1610,6 +1611,15 @@ export function sweepStaging(workspaceRoot: string): void
 // stop calls it, so a Ctrl-C does not wait a probe out, and another run in
 // the process keeps its own (C-65).
 export function stopRuntimeProbes(...memos: readonly Map<string, Promise<string>>[]): void
+
+// At a saving run's end: the probes `askers` (task ids) took an answer
+// from, asked once more; each asker of one whose answer moved, with its
+// command. A tool upgraded from another terminal mid-run built under the
+// old answer's key (upstream-inputs.ts drops those entries).
+export function movedProbes(
+  memos: readonly Map<string, Promise<string>>[],
+  askers: ReadonlySet<string>,
+): Promise<Map<string, string>>
 ```
 
 `filesToken` names what `resolveFiles` would resolve and the key would

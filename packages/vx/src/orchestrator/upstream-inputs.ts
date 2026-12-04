@@ -340,7 +340,11 @@ export class KeyedTasks {
    * was taken removed again. Writes in contract were judged at each save;
    * this catches the rest (a task writing into another project, an editor).
    */
-  async sweep(run: RunContext, log: Logger): Promise<void> {
+  async sweep(
+    run: RunContext,
+    log: Logger,
+    probesMoved?: (askers: ReadonlySet<string>) => Promise<ReadonlyMap<string, string>>,
+  ): Promise<void> {
     if (this.savedHere.length === 0) return
     const discard = run.cache.discard
     if (discard === undefined) return
@@ -369,6 +373,51 @@ export class KeyedTasks {
       const node = this.nodes.get(id)
       if (node !== undefined) stack.push(...this.folded(node))
     }
+    // A probe's answer is taken once a run: one that moves by the end (a tool
+    // upgraded from another terminal) may have built any entry whose key
+    // took the old answer, its own or a folded task's.
+    const gone = new Set<string>()
+    if (probesMoved !== undefined) {
+      const askers = new Set(under)
+      for (const { args } of this.savedHere) askers.add(args.node.id)
+      const probed = await probesMoved(askers)
+      if (probed.size > 0) {
+        const by = new Map<string, string[]>()
+        for (const { args, hash } of this.savedHere) {
+          const id = args.node.id
+          let hit = probed.has(id) ? id : undefined
+          if (hit === undefined) {
+            const seen = new Set<string>()
+            const todo = [...this.folded(args.node)]
+            while (todo.length > 0 && hit === undefined) {
+              const up = todo.pop()!
+              if (seen.has(up)) continue
+              seen.add(up)
+              if (probed.has(up)) hit = up
+              else {
+                const node = this.nodes.get(up)
+                if (node !== undefined) todo.push(...this.folded(node))
+              }
+            }
+          }
+          if (hit === undefined) continue
+          gone.add(hash)
+          await discard.call(run.cache, hash).catch(() => {})
+          const command = probed.get(hit)!
+          const list = by.get(command)
+          if (list === undefined) by.set(command, [id])
+          else list.push(id)
+        }
+        for (const [command, ids] of by) {
+          const named =
+            ids.slice(0, 3).join(', ') + (ids.length > 3 ? ` and ${ids.length - 3} more` : '')
+          warnOf(log)(
+            `[vx] the probe \`${command}\` answered otherwise at the run's end than when keys were taken` +
+              ` — the results stand, but the entries of ${named} are dropped: their keys do not name what they were built with`,
+          )
+        }
+      }
+    }
     const swept: Keyed[] = []
     for (const id of under) {
       const k = this.keyed.get(id)
@@ -395,6 +444,7 @@ export class KeyedTasks {
     if (moved.size === 0) return
     const dropped = new Map<string, string[]>()
     for (const { args, hash } of this.savedHere) {
+      if (gone.has(hash)) continue
       const seen = new Set<string>()
       const todo = [...this.folded(args.node)]
       let hit: string | undefined
