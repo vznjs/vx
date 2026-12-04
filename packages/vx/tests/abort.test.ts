@@ -283,6 +283,36 @@ describe('RunOptions.signal aborts a run in flight', () => {
     expect(await waitForDead(pid, 1_000)).toBe(true)
   }, 30_000)
 
+  // The run-end ask of a probe (`movedProbes`) is the run's too: a stop
+  // while it hung waited out its bound (~7 s of a Ctrl-C) and left the probe
+  // running after vx died of the signal.
+  it("the stop kills a probe the run's end asks again, at once", async () => {
+    const dir = await addProject(
+      root,
+      'app',
+      `export default { tasks: { t: {
+        exec: { command: 'true' },
+        inputs: { files: ['package.json'], runtime: ['if [ -e asked ]; then echo $$ > probe.pid; exec sleep 30; fi; touch asked; echo v1'] },
+        outputs: { files: [] }, cache: true,
+      } } }`,
+    )
+    const ac = new AbortController()
+    const running = run({
+      cwd: root,
+      tasks: ['t'],
+      projects: ['app'],
+      log: silent,
+      handleSignals: false,
+      signal: ac.signal,
+    })
+    const pid = await waitForPid(path.join(dir, 'probe.pid'), 10_000)
+    const stopped = performance.now()
+    ac.abort()
+    await running
+    expect(performance.now() - stopped).toBeLessThan(2_000)
+    expect(await waitForDead(pid, 1_000)).toBe(true)
+  }, 30_000)
+
   // C-62: a server the stop killed while it started read `failed (never
   // ready: exited)` with a recap, where every other task the stop kills
   // is aborted.

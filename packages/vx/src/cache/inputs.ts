@@ -809,6 +809,7 @@ async function runRuntimeCommand(
   owner: RuntimeMemo | undefined,
   field: RuntimeField,
   definedPath: string | undefined,
+  spawned?: (pid: number) => void,
 ): Promise<string> {
   const probe = `inputs.${field} probe`
   const source = taskEnvSource()
@@ -846,6 +847,7 @@ async function runRuntimeCommand(
     )
   }
   liveProbes.add(proc)
+  spawned?.(proc.pid)
   let mine: Set<ReturnType<typeof Bun.spawn>> | undefined
   if (owner !== undefined) {
     mine = probesOf.get(owner) ?? new Set()
@@ -1035,8 +1037,17 @@ async function resolveRuntimeValues(
           asked.set(key, {
             command: cmd,
             first: p,
-            again: (owner) =>
-              runRuntimeCommand(cmd, cwd, binDirs, workspaceRoot, owner, field, definedPath),
+            again: (spawned) =>
+              runRuntimeCommand(
+                cmd,
+                cwd,
+                binDirs,
+                workspaceRoot,
+                memo,
+                field,
+                definedPath,
+                spawned,
+              ),
             askers: new Set(),
           })
         }
@@ -1054,8 +1065,11 @@ async function resolveRuntimeValues(
 interface Asked {
   readonly command: string
   readonly first: Promise<string>
-  /** Asks it once more, the spawn listed under `owner` (`stopRuntimeProbes`). */
-  readonly again: (owner: RuntimeMemo) => Promise<string>
+  /**
+   * Asks it once more, listed under the run's memo as the first ask was, so
+   * the run's stop kills it (`stopRuntimeProbes`); `spawned` gets its group.
+   */
+  readonly again: (spawned: (pid: number) => void) => Promise<string>
   /** The tasks whose keys took its answer. */
   readonly askers: Set<string>
 }
@@ -1096,8 +1110,8 @@ export async function movedProbes(
     async (a) => {
       const first = await a.first.catch(() => undefined)
       if (first === undefined) return
-      const owner: RuntimeMemo = new Map()
-      const again = a.again(owner).catch(() => undefined)
+      let group: number | undefined
+      const again = a.again((pid) => (group = pid)).catch(() => undefined)
       let timer: ReturnType<typeof setTimeout> | undefined
       let lateFired = false
       const late = new Promise<undefined>((resolve) => {
@@ -1109,7 +1123,7 @@ export async function movedProbes(
       const now = await Promise.race([again, late])
       clearTimeout(timer)
       // A watch runs on for hours: a probe given up on goes, not one per cycle.
-      if (lateFired) stopRuntimeProbes(owner)
+      if (lateFired && group !== undefined) killGroup(group)
       if (now === first) return
       for (const id of a.askers) if (askers.has(id)) moved.set(id, a.command)
     },
