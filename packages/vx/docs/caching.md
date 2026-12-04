@@ -1890,7 +1890,8 @@ take it out of inputs.files.` An input directory this user may
 enter but not list (`chmod 111`) refuses the run by name: git cannot
 list it, so the files a task reads there by name were in no key, and an
 edit to one was a stale hit. One it may not enter is left out, as no task
-of its reads under it.
+of its reads under it, unless git tracks a file under it: that file
+fails its task as unreadable, as git cannot say whether it changed.
 
 By default the entries and their artifacts live in a **shared store**
 in `~/.vx/<id>/cache`, and each workspace keeps only its own index in

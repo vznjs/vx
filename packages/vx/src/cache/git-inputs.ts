@@ -1379,6 +1379,18 @@ function refuseUnopenedDirs(cwd: string, stderr: string): void {
   }
 }
 
+/** The workspace-relative paths `git status` named on stderr as `<path>: <reason>`. */
+function unstatted(stderr: string, prefix: string): string[] {
+  const out: string[] = []
+  for (const line of stderr.split('\n')) {
+    const at = line.lastIndexOf(': ')
+    if (at <= 0 || line.startsWith('warning: ') || line.startsWith('error: ')) continue
+    const rel = line.slice(0, at)
+    if (rel.startsWith(prefix)) out.push(rel.slice(prefix.length))
+  }
+  return out
+}
+
 /** False only when `p` refuses this user `mode` (EACCES); any other error is no answer. */
 function canAccess(p: string, mode: number): boolean {
   try {
@@ -2962,6 +2974,11 @@ export async function startGitEnumeration(
   // Dropping the OID sends these back through the probe, where they correctly
   // fall out of the input set while unmaterialized.
   for (const rel of flagged) trusted.delete(rel)
+  // A tracked file git could not stat (`<path>: Permission denied`, under a
+  // directory this user may not enter) is reported unchanged: its index OID
+  // says nothing of today's bytes. Hashing it from disk refuses it by name.
+  if (status !== null && status.exitCode === 0 && trusted.size > 0)
+    for (const rel of unstatted(status.stderr, gitPrefix)) trusted.delete(rel)
   // Under a weakened stat, `git status` vouches for nothing a same-size,
   // time-keeping rewrite made: every file is hashed from disk instead.
   if (vars !== null && vars.exitCode === 0 && gitStatWeakened(vars.stdout)) trusted.clear()
