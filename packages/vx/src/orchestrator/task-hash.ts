@@ -513,12 +513,17 @@ export async function movedInput(
     if (f.digest === ABSENT_INPUT) return f.path
     // A whole-second stamp may stand for any write in its second (two for
     // an even one, FAT's tick), one during the command included. No lag
-    // widens it: `commandFrom` is on the file system's clock already.
+    // widens it: `commandFrom` is on the file system's clock already. A
+    // stamp a whole grain before it ended before the command: that file
+    // system stamps the command's start a whole second too, and an edit a
+    // second before a run was withheld as moved (ext2, 2026-12-04).
     const grainMs = stampGrainMs(ctimeMs)
     if (
       commandFrom !== undefined &&
       (ctimeMs > commandFrom ||
-        (ctimeMs >= commandFrom - grainMs && (grainMs > 0 || f.ctimeMs !== ctimeMs)))
+        (grainMs > 0
+          ? ctimeMs > commandFrom - grainMs
+          : ctimeMs === commandFrom && f.ctimeMs !== ctimeMs))
     ) {
       if (byBytes?.(f.path, ctimeMs) !== true) return f.path
       suspects.push(f)
