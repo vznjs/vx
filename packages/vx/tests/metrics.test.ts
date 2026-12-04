@@ -1244,6 +1244,28 @@ describe('whyDidThisRerunQuery', () => {
     ).toBe(
       'cache key unchanged — the previous run on this key did not save its result (its key folds pkg#srv, which declares no `inputs`, so no later run derives it), so there was nothing to hit',
     )
+    // The run's end dropped the entry it had saved (an input, a lockfile or a
+    // probe moved while it ran) and said so: this named a prune too.
+    const probe =
+      "[vx] the probe `tool --version` answered otherwise at the run's end than when keys were taken — the results stand, but the entries of pkg#test are dropped: their keys do not name what they were built with"
+    const dropped =
+      "cache key unchanged — the previous run on this key did not save its result (the probe `tool --version` answered otherwise at the run's end than when keys were taken), so there was nothing to hit"
+    expect(verdict({ prevWarning: probe })).toBe(dropped)
+    expect(
+      verdict({ prevWarning: probe.replace('of pkg#test', 'of a#x, b#x, c#x and 2 more') }),
+    ).toBe(dropped)
+    expect(
+      verdict({
+        prevWarning:
+          '[vx] `bun.lock` changed during the run, which a plugin puts into every key — the results stand, but the 4 entries this run saved are dropped: their keys do not name the install they were built against',
+      }),
+    ).toBe(
+      'cache key unchanged — the previous run on this key did not save its result (`bun.lock` changed during the run, which a plugin puts into every key), so there was nothing to hit',
+    )
+    // CONTROL: a drop that names only other tasks.
+    expect(verdict({ prevWarning: probe.replace('of pkg#test', 'of pkg#build, pkg#lint') })).toBe(
+      'cache key unchanged — the previous run on this key executed but no entry for it is in the cache (its save failed, or it was pruned since), so there was nothing to hit',
+    )
     // CONTROL: another task's warning explains nothing here.
     expect(verdict({ entryAt: 2500, prevWarning: moved.replace('pkg#test', 'pkg#build') })).toBe(
       'cache key unchanged — no entry for this key was in the cache when it ran (pruned or evicted), so it executed and saved one',
