@@ -60,6 +60,7 @@ import {
   readUmask,
   renameNew,
   restoredMode,
+  settleEach,
   statOrAbsent,
   UserError,
   writableUnder,
@@ -331,76 +332,74 @@ export async function planArtifact(args: PackArgs): Promise<ArtifactPlan> {
   if (args.dirs !== undefined && args.dirs.length > 0) meta.dirs = [...args.dirs]
   const exec = usageOf(args.exec)
   if (exec !== undefined) meta.exec = exec
-  const files = await Promise.all(
-    [...args.outputs].map(async ([name, abs]) => {
-      // The path as the config spells it: a root-anchored output's entry name
-      // is `workspace-outputs/…`.
-      const shown = name.startsWith('outputs/')
-        ? `output ${name.slice('outputs/'.length)}`
-        : name.startsWith(WORKSPACE_OUTPUT_PREFIX)
-          ? `workspaceFiles output ${name.slice(WORKSPACE_OUTPUT_PREFIX.length)}`
-          : `output ${name}`
-      // The index reads a row under `workspace-outputs/` as a workspace output,
-      // so a project output by that name would miss on every hit. The loader
-      // refuses such a glob; one that reaches it anyway (`**/*.js`) is refused
-      // here, where names are known.
-      if (name.startsWith(`outputs/${WORKSPACE_OUTPUT_PREFIX}`)) {
+  const files = await settleEach([...args.outputs], async ([name, abs]) => {
+    // The path as the config spells it: a root-anchored output's entry name
+    // is `workspace-outputs/…`.
+    const shown = name.startsWith('outputs/')
+      ? `output ${name.slice('outputs/'.length)}`
+      : name.startsWith(WORKSPACE_OUTPUT_PREFIX)
+        ? `workspaceFiles output ${name.slice(WORKSPACE_OUTPUT_PREFIX.length)}`
+        : `output ${name}`
+    // The index reads a row under `workspace-outputs/` as a workspace output,
+    // so a project output by that name would miss on every hit. The loader
+    // refuses such a glob; one that reaches it anyway (`**/*.js`) is refused
+    // here, where names are known.
+    if (name.startsWith(`outputs/${WORKSPACE_OUTPUT_PREFIX}`)) {
+      throw new UserError(
+        `${shown} is under workspace-outputs/, a name vx's artifacts reserve for outputs.workspaceFiles — write the task's files to another directory, or take them back with a '!' entry`,
+      )
+    }
+    const st = await lstatOf(abs)
+    if (st.isSymbolicLink()) {
+      // Kept as the link, never read through: no byte of its target enters
+      // the artifact.
+      const to = await readlinkOf(abs)
+      // A venv's `bin/python -> /usr/local/bin/python3` names no checkout, so
+      // "make it relative" is no fix to suggest.
+      if (path.isAbsolute(to) && args.root !== undefined && !inside(to, args.root)) {
         throw new UserError(
-          `${shown} is under workspace-outputs/, a name vx's artifacts reserve for outputs.workspaceFiles — write the task's files to another directory, or take them back with a '!' entry`,
+          `${shown} is a symlink to ${to}, an absolute path outside the workspace: vx restores a link as written, and a project's outputs stay in its workspace — emit a file there (a copy, e.g. \`python -m venv --copies\`), or take it back with a '!' entry`,
         )
       }
-      const st = await lstatOf(abs)
-      if (st.isSymbolicLink()) {
-        // Kept as the link, never read through: no byte of its target enters
-        // the artifact.
-        const to = await readlinkOf(abs)
-        // A venv's `bin/python -> /usr/local/bin/python3` names no checkout, so
-        // "make it relative" is no fix to suggest.
-        if (path.isAbsolute(to) && args.root !== undefined && !inside(to, args.root)) {
-          throw new UserError(
-            `${shown} is a symlink to ${to}, an absolute path outside the workspace: vx restores a link as written, and a project's outputs stay in its workspace — emit a file there (a copy, e.g. \`python -m venv --copies\`), or take it back with a '!' entry`,
-          )
-        }
-        // One into the workspace is kept as the relative link that lands on the
-        // same path: Next 16 copies a server external package into
-        // `.next/node_modules` with its bin link absolute, and an absolute link
-        // named this checkout on every other (resend/react-email never cached
-        // 3 of 7 builds; Turbo hit). The disk takes the same link below.
-        const rel = path.isAbsolute(to) ? path.relative(path.dirname(abs), to) || '.' : undefined
-        const link = rel ?? to
-        const refused =
-          args.root === undefined ? 'out' : linkRefused(path.dirname(abs), link, args.root)
-        if (refused === 'out') {
-          throw new UserError(
-            `${shown} is a symlink to ${to}, outside the workspace: vx restores a link as written, and a project's outputs stay in its workspace — emit a file there, or take it back with a '!' entry`,
-          )
-        }
-        if (refused === '.git') {
-          throw new UserError(
-            `${shown} is a symlink to ${to}, inside .git: vx never restores into Git's metadata — emit a file there, or take it back with a '!' entry`,
-          )
-        }
-        return { name, link, abs, shown, absolute: rel !== undefined }
-      }
-      if (!st.isFile()) {
+      // One into the workspace is kept as the relative link that lands on the
+      // same path: Next 16 copies a server external package into
+      // `.next/node_modules` with its bin link absolute, and an absolute link
+      // named this checkout on every other (resend/react-email never cached
+      // 3 of 7 builds; Turbo hit). The disk takes the same link below.
+      const rel = path.isAbsolute(to) ? path.relative(path.dirname(abs), to) || '.' : undefined
+      const link = rel ?? to
+      const refused =
+        args.root === undefined ? 'out' : linkRefused(path.dirname(abs), link, args.root)
+      if (refused === 'out') {
         throw new UserError(
-          `${shown} is not a regular file: vx stores regular files and symlinks only — emit a file there, or narrow outputs.files to the files the task produces, or take it back with a '!' entry`,
+          `${shown} is a symlink to ${to}, outside the workspace: vx restores a link as written, and a project's outputs stay in its workspace — emit a file there, or take it back with a '!' entry`,
         )
       }
-      const mode = st.mode & 0o777
-      return {
-        name,
-        abs,
-        ino: st.ino,
-        size: st.size,
-        mode,
-        mtimeMs: Math.floor(st.mtimeMs),
-        // ustar's octal field holds no sign and 11 digits: an mtime before 1970
-        // or past 2242 breaks the header. The sidecar carries the real value.
-        mtime: Math.min(USTAR_MTIME_MAX, Math.max(0, Math.floor(st.mtimeMs / 1000))),
+      if (refused === '.git') {
+        throw new UserError(
+          `${shown} is a symlink to ${to}, inside .git: vx never restores into Git's metadata — emit a file there, or take it back with a '!' entry`,
+        )
       }
-    }),
-  )
+      return { name, link, abs, shown, absolute: rel !== undefined }
+    }
+    if (!st.isFile()) {
+      throw new UserError(
+        `${shown} is not a regular file: vx stores regular files and symlinks only — emit a file there, or narrow outputs.files to the files the task produces, or take it back with a '!' entry`,
+      )
+    }
+    const mode = st.mode & 0o777
+    return {
+      name,
+      abs,
+      ino: st.ino,
+      size: st.size,
+      mode,
+      mtimeMs: Math.floor(st.mtimeMs),
+      // ustar's octal field holds no sign and 11 digits: an mtime before 1970
+      // or past 2242 breaks the header. The sidecar carries the real value.
+      mtime: Math.min(USTAR_MTIME_MAX, Math.max(0, Math.floor(st.mtimeMs / 1000))),
+    }
+  })
   const shownOf = new Map<string, string>()
   const linked = new Map<string, string>()
   const symlinks = files.filter(
@@ -647,26 +646,22 @@ export async function writeTree(plan: ArtifactPlan, dir: string): Promise<Artifa
   await mkdir(dir, { recursive: true })
   // Every write settles before a failure is thrown: the caller removes `dir`,
   // and a write in flight would make its parents again.
-  const settled = await Promise.allSettled([
-    ...plan.inputs.map(async (i) => {
-      if (!(i.body instanceof Blob)) return
-      const to = path.join(dir, treeRel(i.name))
-      // The tar form's refusal: an output that changed size since the plan's
-      // stat is not the file its row describes.
-      const n = await Bun.write(to, i.body)
-      if (n !== i.size) throw new TarFormatError(`${i.name}: ${n} bytes, ${i.size} declared`)
-      const at = new Date(times[i.name]![1])
-      await utimes(to, at, at)
-    }),
-    // Its row holds only the target's length and CRC: the link is the target's record.
-    ...Object.entries(parsed.links ?? {}).map(async ([name, to]) => {
-      const at = path.join(dir, treeRel(name))
-      await mkdir(path.dirname(at), { recursive: true })
-      await symlink(to, at)
-    }),
-  ])
-  const failed = settled.find((s) => s.status === 'rejected')
-  if (failed !== undefined) throw failed.reason
+  await settleEach(plan.inputs, async (i) => {
+    if (!(i.body instanceof Blob)) return
+    const to = path.join(dir, treeRel(i.name))
+    // The tar form's refusal: an output that changed size since the plan's
+    // stat is not the file its row describes.
+    const n = await Bun.write(to, i.body)
+    if (n !== i.size) throw new TarFormatError(`${i.name}: ${n} bytes, ${i.size} declared`)
+    const at = new Date(times[i.name]![1])
+    await utimes(to, at, at)
+  })
+  // Its row holds only the target's length and CRC: the link is the target's record.
+  await settleEach(Object.entries(parsed.links ?? {}), async ([name, to]) => {
+    const at = path.join(dir, treeRel(name))
+    await mkdir(path.dirname(at), { recursive: true })
+    await symlink(to, at)
+  })
   await assertHeld(plan.held)
   return fold.result()
 }

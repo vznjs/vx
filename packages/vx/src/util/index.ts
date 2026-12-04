@@ -102,6 +102,7 @@ export {
   killGraceMs,
   POST_EXIT_DRAIN_MS,
   settleWithin,
+  settleEach,
   teardownTimeoutMs,
   savedDownloadBudgetMs,
   testTimerMs,

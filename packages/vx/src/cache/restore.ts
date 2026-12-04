@@ -25,6 +25,7 @@ import {
   restorableOutput,
   restorableOutputDir,
   restoredMode,
+  settleEach,
   span,
   statOrAbsent,
   UserError,
@@ -637,26 +638,23 @@ async function copyTree(
     else await Promise.all(leaves.map((d) => mkdir(d, { recursive: true })))
     // Every copy settles before a failure is handled, or one would write again
     // after the cleanup. A link is undated, as the extractor lays it.
-    const copied = await Promise.allSettled([
-      ...files.map(async (r) => {
-        if (replaced.has(r.path) && keptAsIs(r)) return
-        const to = target(r.path)
-        const n = await copy(to, r.path)
-        if (n !== r.size)
-          throw new CorruptArtifactError(hash, `${r.path} holds ${n} bytes, recorded ${r.size}`)
-        const mode = restoredMode(r.mode)
-        if (mode !== plain) await chmod(to, mode)
-        if (src.writesNow) {
-          dated.set(`outputs/${r.path}`, Math.floor(lstatSync(to).mtimeMs))
-          return
-        }
-        await utimes(to, nowDate, nowDate)
-        dated.set(`outputs/${r.path}`, now)
-      }),
-      ...links.map(([rel, to]) => symlink(to, target(rel))),
-    ])
-    const failed = copied.find((c) => c.status === 'rejected')
-    if (failed !== undefined) throw failed.reason
+    const copyOne = async (r: OutputFileRow): Promise<void> => {
+      if (replaced.has(r.path) && keptAsIs(r)) return
+      const to = target(r.path)
+      const n = await copy(to, r.path)
+      if (n !== r.size)
+        throw new CorruptArtifactError(hash, `${r.path} holds ${n} bytes, recorded ${r.size}`)
+      const mode = restoredMode(r.mode)
+      if (mode !== plain) await chmod(to, mode)
+      if (src.writesNow) {
+        dated.set(`outputs/${r.path}`, Math.floor(lstatSync(to).mtimeMs))
+        return
+      }
+      await utimes(to, nowDate, nowDate)
+      dated.set(`outputs/${r.path}`, now)
+    }
+    await settleEach(files, copyOne)
+    await settleEach(links, ([rel, to]) => symlink(to, target(rel)))
     if (src.swapped()) throw new ArtifactVanishedError(hash)
     landing = true
     // At once, every one settled before a failure is handled, as the

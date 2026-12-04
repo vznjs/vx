@@ -28,7 +28,7 @@
 
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test'
-import { killGraceMs, settleWithin, teardownTimeoutMs } from '../src/util/settle.js'
+import { killGraceMs, settleEach, settleWithin, teardownTimeoutMs } from '../src/util/settle.js'
 import { MAX_TIMEOUT_MS } from '../src/util/num.js'
 
 /** The documented fallback, restated here so a change to it fails loudly. */
@@ -639,5 +639,44 @@ describe('killGraceMs — the SIGTERM→SIGKILL grace knob', () => {
       process.env['VX_RUN_KILL_GRACE'] = raw
       expect(killGraceMs(2000)).toBe(2000)
     }
+  })
+})
+
+// A save or restore copies every output file; at once, a 100,000-file
+// output held ~4 KB per file in flight (restore peak 370 MB, 260 MB bounded).
+describe('settleEach — a bounded pool that settles before it throws', () => {
+  it('never more than the limit in flight, results in order', async () => {
+    let inFlight = 0
+    let most = 0
+    const out = await settleEach(
+      Array.from({ length: 1000 }, (_, i) => i),
+      async (i) => {
+        most = Math.max(most, ++inFlight)
+        await Bun.sleep(0)
+        inFlight--
+        return i * 2
+      },
+      16,
+    )
+    expect(most).toBe(16)
+    expect(out).toEqual(Array.from({ length: 1000 }, (_, i) => i * 2))
+  })
+
+  it('a failure waits for the calls in flight and starts no more', async () => {
+    const started: number[] = []
+    const ended: number[] = []
+    const run = settleEach(
+      Array.from({ length: 100 }, (_, i) => i),
+      async (i) => {
+        started.push(i)
+        if (i === 3) throw new Error('boom')
+        await Bun.sleep(5)
+        ended.push(i)
+      },
+      4,
+    )
+    await expect(run).rejects.toThrow('boom')
+    expect(started).toEqual([0, 1, 2, 3])
+    expect(ended.toSorted((a, b) => a - b)).toEqual([0, 1, 2])
   })
 })
