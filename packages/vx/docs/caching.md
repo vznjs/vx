@@ -1184,7 +1184,10 @@ A claimed root file a task rewrote since the run read it (§ Cache key
 derivation, step 9) withholds the save the same way, and no key
 taken before it is probed or restored: a hit the up-front probe found
 goes back to the scheduler and runs once its deps are done. Earlier,
-that hit restored the old install's bytes.
+that hit restored the old install's bytes. One rewritten by a writer
+outside the run (`bun install` in another terminal) is caught at the
+run's end: every entry the run saved is dropped, since any command may
+have read the new install.
 
 A miss that ran here and saves **nothing** — it failed, the cache
 policy writes nothing (`--cache-policy=local:r,remote:r`), it built on a

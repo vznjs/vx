@@ -79,6 +79,20 @@ export class FingerprintWatch {
     return this.movedFiles
   }
 
+  /**
+   * `moved`, asked once more whether or not a task wrote: at the run's end,
+   * for a writer outside the run (`bun install` in another terminal), which
+   * no task's command announces. Undefined when it had moved before (the
+   * run already withheld what followed) or has not moved.
+   */
+  movedOutside(): readonly string[] | undefined {
+    if (this.movedFiles !== undefined) return undefined
+    this.pending = true
+    const moved = this.moved()
+    if (moved !== undefined) this.said = true
+    return moved
+  }
+
   /** The run's one line about it, however many tasks it withholds. */
   say(log: Logger): void {
     if (this.said || this.movedFiles === undefined) return

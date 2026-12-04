@@ -344,6 +344,19 @@ export class KeyedTasks {
     if (this.savedHere.length === 0) return
     const discard = run.cache.discard
     if (discard === undefined) return
+    // A claimed file (a lockfile) a writer outside the run rewrote: every key
+    // here folded its old bytes, and any command since may have read the new
+    // install. Its time is unknown, so no entry this run saved stands.
+    const claimed = run.fingerprintWatch?.movedOutside()
+    if (claimed !== undefined) {
+      for (const { hash } of this.savedHere) await discard.call(run.cache, hash).catch(() => {})
+      warnOf(log)(
+        `[vx] \`${claimed.join('`, `')}\` changed during the run, which a plugin puts into every key` +
+          ` — the results stand, but the ${this.savedHere.length} entries this run saved are dropped:` +
+          ` their keys do not name the install they were built against`,
+      )
+      return
+    }
     const end = span('upstream inputs sweep')
     const under = new Set<string>()
     const stack: string[] = []
