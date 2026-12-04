@@ -1182,6 +1182,59 @@ describe('overlapping outputs: a current upstream takes away what another entry 
   )
 })
 
+// Three tasks on one tree: the middle one keeps a file it finds as it is
+// (an incremental copy). With the store's rows lost, that file matched the
+// last task's glob, so the middle one counted it as the last one's and saved
+// an entry without it: a restore over a wiped tree then dropped it, green.
+describe('overlapping outputs: a file a dependant only names is not taken as its addition', () => {
+  let root: string
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it(
+    'with the rows gone, the middle task saves no entry that misses its own file',
+    async () => {
+      root = await additive({ prefix: 'vx-ovl-three-' })
+      const app = await addProject(root, 'app', {
+        files: { 'src/a': 'A0', 'xs/m': 'M' },
+        config: `
+          export default {
+            tasks: {
+              build: {
+                exec: { command: 'mkdir -p dist && for f in src/*; do cp $f dist/$(basename $f).o; done' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/*'] }, cache: true,
+              },
+              extra: {
+                dependsOn: ['build'],
+                exec: { command: 'mkdir -p dist/x && for f in xs/*; do t=dist/x/$(basename $f); cmp -s $f $t || cp $f $t; done; cat dist/*.o > dist/x/all' },
+                inputs: { files: ['xs/**'] }, outputs: { files: ['dist'] }, cache: true,
+              },
+              tail: {
+                dependsOn: ['extra'],
+                exec: { command: 'cat dist/x/all > dist/t' },
+                inputs: { files: [] }, outputs: { files: ['dist'] }, cache: true,
+              },
+            },
+          }
+        `,
+      })
+      expect((await run({ cwd: root, tasks: ['tail'], log: silent })).ok).toBe(true)
+      await rm(path.join(root, '.vx/cache'), { recursive: true, force: true })
+      await writeFile(path.join(app, 'src', 'a'), 'A1')
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      await rm(path.join(app, 'dist'), { recursive: true, force: true })
+      expect((await run({ cwd: root, tasks: ['extra'], log: silent })).ok).toBe(true)
+      expect(tree(app)).toEqual([
+        ['dist/a.o', 'A1'],
+        ['dist/x/all', 'A1'],
+        ['dist/x/m', 'M'],
+      ])
+    },
+    TIMEOUT,
+  )
+})
+
 // The upstream run alone: its dependant is not in the graph, so nothing
 // told it which globs add to its tree, its current-check counted the
 // dependant's files as strays, and every warm `build` restored, wiping

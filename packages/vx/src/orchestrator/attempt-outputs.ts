@@ -301,7 +301,7 @@ export class OutputGuard {
     // tree restored none of it, green (2026-12-03).
     if (this.unsure !== undefined)
       return this.unsaved(
-        `it found ${relPosix(this.args.run.workspaceRoot, this.unsure)} under its outputs and left it alone, which an upstream that ran here also left alone and holds in no entry, so no entry tells whose it is: remove it to save`,
+        `it found ${relPosix(this.args.run.workspaceRoot, this.unsure)} under its outputs and left it alone, and no entry tells whose it is (its own, an upstream's that ran here and left it too, or a dependant's): remove it to save`,
       )
     return mine
   }

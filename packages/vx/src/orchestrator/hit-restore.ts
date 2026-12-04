@@ -27,6 +27,7 @@ import {
   type OutcomeCache,
   type OutcomeTiming,
   type TaskOutcome,
+  type TaskNode,
 } from '../graph/index.js'
 import {
   asTrees,
@@ -806,11 +807,18 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   const projCommitted = committedFiles(args.run.gitFilesCache, node.projectDir)
   const wsCommitted = committedFiles(args.run.gitFilesCache, args.run.workspaceRoot)
   const sure = (abs: string): boolean =>
-    held.has(abs) ||
-    dirs.some((d) => abs.startsWith(d)) ||
-    isAddition(abs) ||
-    projCommitted(abs) ||
-    wsCommitted(abs)
+    held.has(abs) || dirs.some((d) => abs.startsWith(d)) || projCommitted(abs) || wsCommitted(abs)
+  // A file a dependant's globs name is its addition only when an entry of
+  // that dependant holds it as it is: else it may be one an earlier run of
+  // this task left (the store that held its rows lost them). An uncached
+  // dependant has no entries; its globs alone say.
+  const adders = args.run.overlapping?.get(node.id) ?? []
+  const addersHold = adders.some((a) => a.config.cache !== true)
+    ? () => true
+    : (() => {
+        const holds = adders.map((a) => entriesHold(args, a))
+        return (abs: string) => holds.some((h) => h(abs))
+      })()
   const byGlobs = (abs: string): boolean => named.some((n) => n.holds(abs))
   // Unsure of a file only when every such upstream naming it ran here,
   // found it before it ran and left it as it was, and none of its own
@@ -823,11 +831,13 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     return f
   }
   return {
-    held: (abs) => sure(abs) || byGlobs(abs),
+    held: (abs) => sure(abs) || isAddition(abs) || byGlobs(abs),
     unsure: (abs) => {
       if (sure(abs)) return false
       const naming = named.filter((n) => n.holds(abs))
-      return naming.length > 0 && naming.every((n) => leftBy(n.d)(abs))
+      if (naming.length > 0 && !naming.every((n) => leftBy(n.d)(abs))) return false
+      if (isAddition(abs)) return !addersHold(abs)
+      return naming.length > 0
     },
   }
 }
@@ -836,27 +846,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
 function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolean {
   const pre = preRunOf.get(args.run)?.get(d.node.id)
   if (pre === undefined) return () => false
-  let own: Set<string> | undefined
-  const ownDirs: string[] = []
-  const ownEntries = (): Set<string> => {
-    if (own !== undefined) return own
-    own = new Set()
-    const hashes = taskEntryHashes(args.run.cache, d.node.id)
-    for (const rows of args.run.cache.memo.loadOutputFilesBatch(hashes).values()) {
-      for (const row of rows) {
-        if (row.ino === undefined) continue
-        const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
-        const root = ws ? args.run.workspaceRoot : d.node.projectDir
-        const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
-        if (!args.run.cache.memo.isOutputsCurrent(root, [{ ...row, path: rel }])) continue
-        const at = path.join(root, stripTrailingSlash(rel))
-        own.add(at)
-        // A directory row holds what lies under it (a linked directory).
-        if (rel.endsWith('/') || row.mode === LINK_MODE) ownDirs.push(at + path.sep)
-      }
-    }
-    return own
-  }
+  const own = entriesHold(args, d.node)
   return (abs) => {
     const was = pre.get(abs)
     if (was === undefined) return false
@@ -867,10 +857,35 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
       st.mtimeMs === was.mtimeMs &&
       st.ino === was.ino &&
       st.ctimeMs === was.ctimeMs &&
-      !ownEntries().has(abs) &&
-      !ownDirs.some((dir) => abs.startsWith(dir))
+      !own(abs)
     )
   }
+}
+
+/** Whether an entry of `task` holds a file as it is now; its rows are read on the first ask. */
+function entriesHold(args: ExecuteArgs, task: TaskNode): (abs: string) => boolean {
+  let own: Set<string> | undefined
+  const ownDirs: string[] = []
+  const ownEntries = (): Set<string> => {
+    if (own !== undefined) return own
+    own = new Set()
+    const hashes = taskEntryHashes(args.run.cache, task.id)
+    for (const rows of args.run.cache.memo.loadOutputFilesBatch(hashes).values()) {
+      for (const row of rows) {
+        if (row.ino === undefined) continue
+        const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+        const root = ws ? args.run.workspaceRoot : task.projectDir
+        const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
+        if (!args.run.cache.memo.isOutputsCurrent(root, [{ ...row, path: rel }])) continue
+        const at = path.join(root, stripTrailingSlash(rel))
+        own.add(at)
+        // A directory row holds what lies under it (a linked directory).
+        if (rel.endsWith('/') || row.mode === LINK_MODE) ownDirs.push(at + path.sep)
+      }
+    }
+    return own
+  }
+  return (abs) => ownEntries().has(abs) || ownDirs.some((dir) => abs.startsWith(dir))
 }
 
 /**
