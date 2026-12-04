@@ -171,6 +171,28 @@ describe('a store vx run will not use', () => {
   )
 
   it.skipIf(skip)(
+    "a clear takes the rest of a cache directory past another user's tree in it",
+    async () => {
+      // A `sudo vx run` leaves root's `trash/` in `.vx/cache`: the whole
+      // delete failed midway on it, after the store was gone, every time.
+      await build('a\n')
+      const s = store()
+      const own = path.join(root, '.vx', 'cache')
+      const foreign = path.join(own, 'trash')
+      mkdirSync(foreign, { recursive: true })
+      writeFileSync(path.join(foreign, 'f'), 'x')
+      lock(foreign, 0o555)
+      const wet = await vx(['cache', 'clean', '--format', 'json'])
+      expect([wet.code, JSON.parse(wet.out).cleared]).toEqual([0, ['.vx/cache', s]])
+      expect(wet.err).toContain(
+        `left a path this user cannot remove (another user's files, as a \`sudo vx run\` leaves): ${foreign} — remove it as its owner`,
+      )
+      expect([readdirSync(own), existsSync(s)]).toEqual([['trash'], false])
+    },
+    TIMEOUT,
+  )
+
+  it.skipIf(skip)(
     'an entry this user cannot remove is kept and the clean takes the rest',
     async () => {
       // Past the inline ceiling, so the entry is a tree of plain files.

@@ -523,6 +523,7 @@ async function clearHeld(
   // A clear measures once it holds every target: what a run in another
   // checkout saved while it waited goes too, and is counted.
   let bytes = dry ? measure() : 0
+  const kept: string[] = []
   if (!dry) {
     // A run in another checkout of the repository holds no lock of this
     // one's: each store is deleted once no process has it open, and held
@@ -546,7 +547,7 @@ async function clearHeld(
           // took, with the entry the run saved.
           const aside = e === t && t !== self ? moveAside(t) : undefined
           if (aside !== undefined) asides.push(aside)
-          else rmSync(e, { recursive: true, force: true })
+          else kept.push(...removeWhatCan(e))
         }
         // Never recursive: a run that waited on this clear makes its lock
         // here the moment the old one is gone, and holds it.
@@ -561,7 +562,11 @@ async function clearHeld(
     } finally {
       for (const release of holds) release()
     }
-    for (const aside of asides) rmSync(aside, { recursive: true, force: true })
+    for (const aside of asides) kept.push(...removeWhatCan(aside))
+    if (kept.length > 0)
+      warnToStderr(
+        `left ${kept.length === 1 ? 'a path' : `${kept.length} paths`} this user cannot remove (another user's files, as a \`sudo vx run\` leaves): ${kept.join(', ')} — remove ${kept.length === 1 ? 'it' : 'them'} as ${kept.length === 1 ? 'its' : 'their'} owner`,
+      )
   }
   const shown = doomed.map((t) => (path.relative(root, t).startsWith('..') ? t : relPosix(root, t)))
   if (parsed.format === 'json') {
@@ -589,6 +594,37 @@ function moveAside(dir: string): string | undefined {
     return aside
   } catch {
     return undefined
+  }
+}
+
+/**
+ * Removes `p` and what is under it, leaving only what this user may not
+ * remove: another user's tree inside (a root run's `trash/`) failed the whole
+ * delete midway, the rest of the clean untouched. Returns the paths left.
+ */
+function removeWhatCan(p: string): string[] {
+  try {
+    rmSync(p, { recursive: true, force: true })
+    return []
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw err
+  }
+  let left: string[] = []
+  try {
+    if (!lstatSync(p).isDirectory()) return [p]
+    // Not this user's to empty: named whole, not file by file.
+    accessSync(p, constants.W_OK | constants.X_OK)
+    for (const n of readdirSync(p)) left = left.concat(removeWhatCan(path.join(p, n)))
+  } catch {
+    return [p]
+  }
+  if (left.length > 0) return left
+  try {
+    rmSync(p, { recursive: true, force: true })
+    return []
+  } catch {
+    return [p]
   }
 }
 
