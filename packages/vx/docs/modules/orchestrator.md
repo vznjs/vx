@@ -1571,7 +1571,8 @@ restore-tier hit in place through `settleProbedHit` (graph.md,
 else (no rows, a moved directory, a workspace output) walks. An additive
 task's walk is not current while another of its entries left a file this
 one does not hold (`ownLeftovers`): the restore takes it away, and no
-snapshot vouches for that tree.
+snapshot vouches for that tree. Nor is an upstream's, when a file its
+dependant's glob would excuse is one another of its own entries left.
 
 ### In place, never clean-then-restore
 
