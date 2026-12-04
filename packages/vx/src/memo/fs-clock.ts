@@ -24,7 +24,7 @@ import path from 'node:path'
  * up to ~10 ms behind `Date.now()` on every box and which each window
  * already holds; widening by it withheld saves after a fast upstream.
  */
-const FS_CLOCK_TICK_MS = 20
+export const FS_CLOCK_TICK_MS = 20
 
 let lagMs = 0
 

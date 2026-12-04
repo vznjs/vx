@@ -249,5 +249,5 @@ it("a codegen output its dependency restored before a hit's key leaves that hit'
   expect(status.filter((l) => l.includes('changed after'))).toEqual([])
   const again = await run({ cwd: root, tasks, log: logger })
   // Saved: the next run does not run it again.
-  expect(again.outcomes.find((o) => o.node.id === 'app#test')?.status).not.toBe('success')
+  expect(again.outcomes.find((o) => o.node.id === 'app#test')?.status).toBe('cache-hit')
 })

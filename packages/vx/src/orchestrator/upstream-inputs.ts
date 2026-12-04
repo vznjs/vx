@@ -19,7 +19,13 @@ import { lstat, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { foldedDeps, type TaskNode } from '../graph/index.js'
 import { ABSENT_INPUT } from '../cache/index.js'
-import { FILE_HASH_RACY_MS, fsClockNow, racyWindowMs, stampGrainMs } from '../memo/index.js'
+import {
+  FILE_HASH_RACY_MS,
+  FS_CLOCK_TICK_MS,
+  fsClockNow,
+  racyWindowMs,
+  stampGrainMs,
+} from '../memo/index.js'
 import { outputMatcher, printable, relPosix, span } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
@@ -673,15 +679,17 @@ async function movedFile(
     (gitFilesCache?.oidsFor(projectDir)?.get(f) ??
       gitFilesCache?.oidsFor(dependant.run.workspaceRoot)?.get(f)) !== undefined
   for (const f of await k.files) {
-    // A dependency's output, written by its run before the key (a codegen's
-    // `gen/` restored), was read by the key, not listed by git: judged from
-    // the listing, every dependant's save was withheld. From the key, as the
-    // file system stamps it: a write can share its tick.
+    // A dependency's output, written by its run after the listing and before
+    // the key (a codegen's `gen/` restored): judged from the listing, every
+    // dependant's save was withheld. Judged from that write's end instead,
+    // read on the file system's clock within its tick; an earlier watch
+    // cycle's write ended before the listing and excuses nothing.
     let from = at
-    if (at < k.at && !listed(f)) {
+    if (at < k.at && indexedAtMs !== undefined && !listed(f)) {
       const wrote = k.wroteBy?.(f)
       // A window's end is stamped a millisecond late (command-windows.ts).
-      if (wrote !== undefined && wrote - 1 <= k.atMs) from = k.at
+      if (wrote !== undefined && wrote > indexedAtMs && wrote - 1 <= k.atMs)
+        from = Math.min(k.at, Math.max(at, k.at - (k.atMs - wrote) + FS_CLOCK_TICK_MS))
     }
     const ctimeMs = ctimeOf(f)
     if (ctimeMs === undefined) {
