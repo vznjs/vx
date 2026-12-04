@@ -5,7 +5,7 @@
 // one that never leaves, as a stopped or wedged worker.
 
 import { writeFileSync } from 'node:fs'
-import { local } from '../src/local.js'
+import { local } from './local-adapter.ts'
 
 if (process.argv[2] === 'dte') {
   writeFileSync(process.env['PIDFILE']!, String(process.pid))

@@ -493,7 +493,7 @@ From `@vzn/vx-dte`. Spreads one run over workers: [Distributed task execution](.
 | Option | What it does | Default |
 | --- | --- | --- |
 | `workers` | Worker types by name, each with its `machines`. A task with `exec.worker` runs only on its type. | none: only workers that join |
-| `adapter` | What starts workers: `github()`, `gitlab()`, `docker()` or `local()`. | none |
+| `adapter` | What starts workers: `github()`, `gitlab()` or `docker()`. | none |
 | `relay` | The relay's URL. `VX_DTE_RELAY` beats it. | the adapter's own |
 | `token` | A function returning the relay token: `() => process.env.RELAY_TOKEN`. | `VX_DTE_TOKEN`, else GitHub's OIDC token |
 | `unmeasured` | What a task with no history counts for when planning workers. | `{ cpu: 2, memory: '4GB' }` |
@@ -517,7 +517,7 @@ The adapters, each with its own options:
 | `env` | `github()`: variables the run hands its workers. | `{}` |
 | `tags` | `gitlab()`: runner tags for each machine size. | none |
 | `image` | `docker()`: an image with Bun and git. | required |
-| `prepare` | `docker()` and `local()`: a shell line before the worker starts, such as `bun install`. | none |
+| `prepare` | `docker()`: a shell line before the worker starts, such as `bun install`. | none |
 
 ### `github()` and `gitlab()` from `@vzn/vx-ci`
 

@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
-import { vxArgv } from '../src/local.js'
+import { vxArgv } from './local-adapter.ts'
 
 let dir = ''
 afterEach(() => rm(dir, { recursive: true, force: true }))

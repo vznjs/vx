@@ -67,7 +67,7 @@ The relay reads nothing they say. Each worker and the orchestrator run a
   its id it is dropped, under another it is refused.
 - The key never encrypts a message, so a leaked key opens no past run.
 
-You start workers with `local()`, `docker()`, `github()` and `gitlab()`.
+You start workers with `docker()`, `github()` and `gitlab()`.
 
 ## Bodies
 
@@ -153,13 +153,13 @@ bun add -d @vzn/vx-dte
 ```ts
 // .vx/workspace.ts
 import { defineWorkspace } from '@vzn/vx/config'
-import { dte, local } from '@vzn/vx-dte'
+import { docker, dte } from '@vzn/vx-dte'
 
 export default defineWorkspace({
   plugins: [
     dte({
-      workers: { linux: { machines: { small: { max: 4, cpu: 2, memory: '8GB' } } } },
-      adapter: local({ prepare: 'bun install' }),
+      workers: { linux: { machines: { small: { max: 4, cpu: 2, memory: '4GB' } } } },
+      adapter: docker({ image: 'my/bun-git', prepare: 'bun install' }),
     }),
   ],
 })
@@ -177,50 +177,8 @@ On GitHub Actions, `github()` with a relay names the run itself.
 The run id is a random UUID, so no one can guess a run to open it first or
 join it. vx and the relay refuse any other id.
 
-`local()` starts each worker as a process in its own git worktree, at the
-workspace's place in it:
-
-- The worktree holds the tracked files as they are, uncommitted changes
-  included.
-- A file mid-merge, or flagged `assume-unchanged` or `skip-worktree`, is
-  taken as it is on disk.
-- Untracked files are not taken: a task that keys one fails until you
-  `git add` it.
-- A workspace in a subdirectory of its repository works too.
-- Workers save to the run's store, a relative `cache.dir` or `--cache-dir`
-  too.
-
-<details><summary>Details</summary>
-
-- A run from a git hook works too. The worktree and its worker drop the
-  hook's repository variables (`git rev-parse --local-env-vars`).
-- So the index being committed is left as it is.
-- A linked worktree's hook `GIT_DIR` is dropped where git finds that
-  repository anyway, as core does.
-- So a workspace in a subdirectory is found there.
-- When a worker fails, or cannot start, its row names the error line and
-  the log that holds its whole stderr and all `prepare` printed.
-- When that log cannot be written, the row names the error line alone.
-- At the run's end, or on Ctrl-C, vx exits without waiting for the
-  worktrees to be removed.
-- A detached shell waits up to 5 s for the workers to leave, kills any still
-  running, removes the worktrees and prunes git's records.
-- A run whose vx was killed (`kill -9`) removes none.
-- The next `local()` run on the machine that starts a worker removes them,
-  once their run's process is gone. A run of cache hits starts none and
-  leaves them.
-
-</details>
-
 `docker()` starts each worker as a container held to its size: `--cpus`
 and `--memory` come from `cpu` and `memory`.
-
-```ts
-dte({
-  workers: { linux: { machines: { small: { max: 4, cpu: 2, memory: '4GB' } } } },
-  adapter: docker({ image: 'my/bun-git', prepare: 'bun install' }),
-})
-```
 
 - The container clones this checkout (mounted read-only) into its own
   filesystem, at its tracked files as they are, uncommitted changes too.
@@ -231,7 +189,7 @@ dte({
 - So is a cache dir the workspace names (`cache.dir`, `VX_CACHE_DIR`,
   `--cache-dir`).
 - The clone keeps this checkout's `origin`, so the workers save where the
-  run reads, as `local()`'s do. No remote is needed.
+  run reads. No remote is needed.
 - On Linux a container runs as your user (its home is `/tmp`, where the
   store is mounted).
 - So what it writes is yours, and git trusts the mounted checkout.
@@ -578,8 +536,8 @@ one of its cores is free and the task's memory fits.
 
 - A worker reports the cores and memory its machine has when it joins.
 - A worker the run started is held to the size it was started as.
-- So `local()` workers sharing a host split it, rather than each take all
-  of it.
+- So `docker()` workers sharing a host split it, rather than each take
+  all of it.
 - Every task sent begins at once; none waits in a worker's queue.
 
 <details><summary>Details</summary>
@@ -763,8 +721,8 @@ a plugin changes where a command runs, never what it is.
 
 - A path under this machine's checkout in the environment is moved to the
   worker's.
-- A path written into the command is not. So a `local()` worker would read
-  and write this checkout through it.
+- A path written into the command is not. So a worker on this machine would
+  read and write this checkout through it.
 - Name a file relative to the task's directory, or through `$PWD`.
 
 <details><summary>Details</summary>
@@ -915,7 +873,7 @@ is refused. The orchestrator says so as it happens:
   file: no worker has it.
 - Such a file is untracked, gitignored and named outright, or inside a
   submodule, whose files the commit holds only as a gitlink.
-- `git add` puts it in the tree `local()` and `docker()` workers check out.
+- `git add` puts it in the tree `docker()` workers check out.
 - Workers on CI check out the pushed commit, so there it must be committed.
 - A dependency's declared output is not such a file: its worker restores it
   first, or, uncached, ran it there.
@@ -1428,10 +1386,10 @@ next time (`TaskExecutor.advice`).
   machine's `PATH`.
 - A task whose `exec.env.define` sets `PATH`, or whose `inputs.env` names
   it, runs on that `PATH` as the orchestrator sent it.
-- `GIT_INDEX_FILE`: `local()` clears it before `git worktree add`. So a run
-  started from a git hook checks out the run's commit, not the hook's index.
-- `GIT_DIR`: with no `GIT_WORK_TREE`, the run's snapshot and `local()`'s
-  and `docker()`'s git drop it when git finds that repository anyway.
+- `GIT_INDEX_FILE`: the run's snapshot sets it to a copy of the index,
+  so the snapshot never writes the index a git hook is committing.
+- `GIT_DIR`: with no `GIT_WORK_TREE`, the run's snapshot and `docker()`'s
+  git drop it when git finds that repository anyway.
 - That is, when git finds it from the workspace (a linked worktree's hook
   sets it), as core does.
 
@@ -1681,10 +1639,5 @@ platform has no task left.
   `.gitlab-ci.yml` per wave and size, with `CI_JOB_TOKEN`.
 - `GitlabOptions` is `{ tags? }`: runner tags by size, which `vx dte init`
   writes. See [On GitLab](#on-gitlab).
-- `local(options?: LocalOptions)` starts workers on this machine, and a
-  relay of its own on loopback.
-- `LocalOptions` is `{ prepare? }`: a shell line each worktree runs before
-  its worker starts.
 
-`@vzn/vx-dte-server` is a dependency for the relay of `local()` and
-`docker()`, loaded only when a DTE run starts.
+`@vzn/vx-dte-server` is a dependency for the relay of `docker()`, loaded only when a DTE run starts.

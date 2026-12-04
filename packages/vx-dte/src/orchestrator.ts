@@ -47,7 +47,7 @@ import { leaves, MIN_CORES, Planner, wholeCores, type Need } from './plan/index.
 import { RelayError, unsent, type Participant } from './wire.js'
 import { ORCHESTRATOR, Trace } from './trace.js'
 import { leftUnder, names, outputFiles, trackedPastLinks } from './outputs.js'
-import { repoEnv } from './local.js'
+import { repoEnv } from './host.js'
 import { type Declared, LEARN_MS, type RecordedWorker, RunReport } from './report.js'
 
 interface Job {
@@ -2074,7 +2074,7 @@ export class Orchestrator extends RunReport<Worker> {
       const taken = this.joinedLabels()
       let label = asked === undefined ? undefined : info.id
       while (label === undefined || taken.has(label)) label = `worker#${++this.joined}`
-      // Workers of one host (local()) each report the host: the size it
+      // Workers of one host (docker()) each report the host: the size it
       // was started as is its share (Growth, 2026-10-21: 16 wide on 4 cores).
       const cores = Math.min(Number(info.cores), spawn?.declared.cpu ?? Infinity)
       const memory = Math.min(Number(info.memory), spawn?.declared.memory ?? Infinity)

@@ -10,6 +10,7 @@ import path from 'node:path'
 import { expect } from 'bun:test'
 
 export const DTE = path.resolve(import.meta.dir, '..', 'src', 'index.ts')
+export const LOCAL = path.resolve(import.meta.dir, 'local-adapter.ts')
 export const CORE_BIN = path.resolve(import.meta.dir, '../node_modules/.bin/vx')
 export const CORE_INDEX = Bun.fileURLToPath(import.meta.resolve('@vzn/vx'))
 // Relative, as this package's test task sets it: each worker's worktree
@@ -23,7 +24,8 @@ export async function setup(): Promise<void> {
   const files: Record<string, string> = {
     'package.json': JSON.stringify({ name: 'ws', private: true }),
     '.gitignore': 'out\n.vx/cache\n',
-    '.vx/workspace.mjs': `import { dte, local } from ${JSON.stringify(DTE)}
+    '.vx/workspace.mjs': `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 2, cpu: 1, memory: '1GB' } } } }, adapter: local() })] }
 `,
     'a/vx.config.mjs': `export default { name: 'a', tasks: { gen: {

@@ -21,7 +21,7 @@ specifier — enforced by `tests/package-boundaries.unsafe.test.ts`):
 | `packages/vx-migrate`        | `@vzn/vx-migrate` — adoption: `turbo()` / `nx()` project-stage plugins, `nx-exec` (one Nx executor per process), `turboCache()` / `nxCache()` cache plugins, the migrate CLI     |
 | `packages/vx-lockfile`       | `@vzn/vx-lockfile` — `bun()` `pnpm()` `npm()` `yarn()`: each claims its lockfile and keys each task on its project's own dependency closure; parsers over core's `lockfileClaim` |
 | `private/vx-docs`            | Astro Starlight docs site; imports `packages/vx/docs/**` at build time (private)                                                                                                 |
-| `packages/vx-dte`            | `@vzn/vx-dte` — distributed task execution: one run spread over workers the CI starts, through a relay; `local()` adapter                                                        |
+| `packages/vx-dte`            | `@vzn/vx-dte` — distributed task execution: one run spread over workers the CI starts, through a relay; `docker()` adapter                                                       |
 | `packages/vx-dte-server`     | `@vzn/vx-dte-server` — the reference relay of `@vzn/vx-dte`: passes a run's messages between sockets behind CI OIDC tokens, storing none (`PROTOCOL.md`)                         |
 | `packages/vx-cache-server`   | `@vzn/vx-cache-server` — a cache server anyone hosts (`PROTOCOL.md`, `/v1`): one bucket, no database; Bun or Docker + S3, or Workers + R2                                        |
 | `packages/vx-devtools`       | `@vzn/vx-devtools` — code vx's servers and plugins share, never core: first the CI OIDC token check (`ALLOW`, `oidcAuth`); imports only jose                                     |

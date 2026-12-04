@@ -6,10 +6,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import type { CommandContext } from '@vzn/vx'
-import { dte, github, gitlab, local } from '../src/index.js'
+import { dte, github, gitlab } from '../src/index.js'
+import { local } from './local-adapter.ts'
 import { askTasks } from '../src/init.js'
 
 const DTE = path.resolve(import.meta.dir, '..', 'src', 'index.ts')
+const LOCAL = path.resolve(import.meta.dir, 'local-adapter.ts')
 const CORE_BIN = path.resolve(import.meta.dir, '../node_modules/.bin/vx')
 
 let root: string
@@ -567,7 +569,8 @@ it('vx dte --help prints the usage and exits 0', async () => {
   await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'ws', private: true }))
   await writeFile(
     path.join(root, '.vx/workspace.mjs'),
-    `import { dte, local } from ${JSON.stringify(DTE)}
+    `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [dte({ workers: { linux: { machines: { small: { cpu: 2, memory: '8GB' } } } }, adapter: local() })] }
 `,
   )
@@ -606,7 +609,8 @@ it('vx dte says what is wrong with the line typed', async () => {
   await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'ws', private: true }))
   await writeFile(
     path.join(root, '.vx/workspace.mjs'),
-    `import { dte, local } from ${JSON.stringify(DTE)}
+    `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [dte({ workers: { linux: { machines: { small: { cpu: 2, memory: '8GB' } } } }, adapter: local() })] }
 `,
   )
@@ -655,7 +659,8 @@ it('a relay URL with no http(s) scheme is refused, named', async () => {
   const workspace = (relay: string) =>
     writeFile(
       path.join(root, '.vx/workspace.mjs'),
-      `import { dte, local } from ${JSON.stringify(DTE)}
+      `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [dte({ relay: ${JSON.stringify(relay)}, workers: { linux: { machines: { small: { cpu: 2, memory: '8GB' } } } }, adapter: local() })] }
 `,
     )
@@ -714,7 +719,8 @@ it('vx dte worker names only what it lacks', async () => {
   await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'ws', private: true }))
   await writeFile(
     path.join(root, '.vx/workspace.mjs'),
-    `import { dte, local } from ${JSON.stringify(DTE)}
+    `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [dte({ workers: { linux: { machines: { small: { cpu: 2, memory: '8GB' } } } }, adapter: local() })] }
 `,
   )

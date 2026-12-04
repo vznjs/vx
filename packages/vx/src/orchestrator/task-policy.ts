@@ -113,7 +113,7 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   // An executor's own record of executions is a remote store: a run whose
   // policy turns the remote's read or write off keeps it off that record
   // too. Only with a remote layer: a worker that shares this machine's
-  // store (`@vzn/vx-dte`'s `local()`) is no remote.
+  // store (`@vzn/vx-dte`'s `docker()`) is no remote.
   const remoteOff = (axis: 'remoteRead' | 'remoteWrite'): boolean =>
     cache.hasRemote === true && !policy[axis]
   const additive = (node.addsToOutputsOf?.length ?? 0) > 0

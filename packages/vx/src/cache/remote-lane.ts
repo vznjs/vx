@@ -376,7 +376,7 @@ export class RemoteLane {
 
   /**
    * Another machine of the run saved `hash` where this one reads (a store
-   * `local()` workers share), and uploaded it: an upload asks first, past the
+   * `docker()` workers share), and uploaded it: an upload asks first, past the
    * run's probe, which ran before that save. Asked by its `restore`, a
    * worker's entry went up twice, from it and from here.
    */

@@ -1,5 +1,5 @@
 // The data behind <DteSpread>: nine real runs of the demo workspace's
-// `vx run build test lint --all` over local() workers (2-core machines,
+// `vx run build test lint --all` over workers (2-core machines,
 // 2026-11-23), one per push (every task changed, an edit in packages/web,
 // nothing changed) and per `max` (1 to 3). Each bar is a task's command on
 // the worker that ran it, ending when the run heard it end; a worker's

@@ -1,13 +1,13 @@
 // What a worker must have checked out: the tracked files as the run sees
 // them. Workers compare trees, not commits, so a run on uncommitted changes
-// still matches the worktrees `local()` makes from them.
+// still matches the trees a worker checks out from them.
 
 import { existsSync, lstatSync, rmSync } from 'node:fs'
 import { copyFile, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { PROJECT_CONFIG_FILENAMES, UserError } from '@vzn/vx'
-import { repoEnv } from './local.js'
+import { repoEnv } from './host.js'
 import { CHANGED_NAMED } from './messages.js'
 
 /**

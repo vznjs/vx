@@ -99,7 +99,6 @@ Read the `worker` column: worker `#1` of the `linux.cpu2` machines ran four task
 Each path is one short page, with a real run to compare against.
 
 <CardGrid>
-  <LinkCard title="Try it on your machine" href="try-on-your-machine/" description="local() starts workers as processes. No CI, nothing to host." />
   <LinkCard title="Spread CI over machines" href="spread-ci-over-machines/" description="GitHub Actions workers, written for you by vx dte init." />
   <LinkCard title="Run one task on another machine" href="run-a-task-on-its-own-machine/" description="Playwright on Ubuntu, the rest on Alpine: exec.worker." />
   <LinkCard title="Give heavy tasks a bigger machine" href="add-bigger-machines/" description="Two sizes; vx learns which task needs the big one." />
@@ -219,8 +218,8 @@ dte({ workers, adapter, relay, token, unmeasured, headers })
 | Option | What it does | Default |
 | --- | --- | --- |
 | `workers` | the worker types, in order of preference. Each is `{ machines }` | none: only workers that join on their own |
-| `adapter` | how workers start: `github()`, `gitlab()`, `local()`, `docker()` | none: vx starts no worker |
-| `relay` | the relay's base URL, `http(s)`, without `/v1`. `VX_DTE_RELAY` beats it | the adapter's own (`local()`, `docker()`) |
+| `adapter` | how workers start: `github()`, `gitlab()`, `docker()` | none: vx starts no worker |
+| `relay` | the relay's base URL, `http(s)`, without `/v1`. `VX_DTE_RELAY` beats it | the adapter's own (`docker()`) |
 | `token` | the relay's bearer token. Asked again a minute before it expires | `VX_DTE_TOKEN`, else on GitHub Actions an OIDC token |
 | `unmeasured` | `{ cpu, memory }`: what a task with no history uses. On a worker it takes any free core | 2 cores, 4 GB when vx picks workers to ask for |
 | `headers` | headers on every call to the relay, for a proxy in front of it | none |
@@ -245,8 +244,7 @@ Names use letters, digits, `_` and `-`.
 | --- | --- | --- |
 | `github()` | a job of `vx-worker.yml`, dispatched by the run (up to 256) | `workflow`: the worker file in `.github/workflows` (default `vx-worker.yml`); `env`: variables every worker gets, no secrets |
 | `gitlab()` | a job of a pipeline of `.gitlab-ci.yml` (up to 200) | `tags`: runner tags by machine, `{ 'linux.small': ['…'] }` |
-| `local()` | a process in its own git worktree | `prepare`: a shell line each worktree runs first, such as `bun install` |
-| `docker()` | a container held to the machine's `cpu` and `memory` | `image` (required): one with Bun and git; `prepare` |
+| `docker()` | a container held to the machine's `cpu` and `memory` | `image` (required): one with Bun and git; `prepare`: a shell line each container runs first, such as `bun install` |
 
 `github()` needs `GITHUB_TOKEN` with `actions: write`, and `id-token: write` for its workers.
 
@@ -337,6 +335,6 @@ Names use letters, digits, `_` and `-`.
 
 vx can also send tasks to a Bazel REAPI worker pool you already run: [Remote execution](../remote-execution/).
 
-<NextStep href="try-on-your-machine/" title="Try distributed task execution on your machine">
-  Start workers on your laptop and watch your own tasks spread. No CI, nothing to host.
+<NextStep href="spread-ci-over-machines/" title="Spread a CI run over several machines">
+  GitHub Actions workers, written for you by vx dte init.
 </NextStep>

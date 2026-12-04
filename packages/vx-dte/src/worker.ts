@@ -213,9 +213,8 @@ async function serve(
   const present = new Map<string, Promise<void>>()
   /** Of `present`, which files each holds: a task that clears one makes it absent. */
   const holds = new Map<string, (file: string) => boolean>()
-  // Each task runs in a process group of its own, which a Ctrl-C (local()
-  // starts this worker in the terminal's group) or a CI job's stop never
-  // reaches: a worker that died of the signal left its tasks running. So
+  // Each task runs in a process group of its own, which a Ctrl-C or a CI
+  // job's stop never reaches: a worker that died of the signal left its tasks running. So
   // it stops them, as `vx run` stops its own, and leaves. Once: a second
   // signal is the default's, the user saying "now".
   const quit = new AbortController()

@@ -2280,8 +2280,8 @@ The credential stores:
 - `write: ['~/.vx/']`: a write grant at or inside one is refused, as one
   inside `.vx/cache` is: a task could plant outputs a later run restores.
   A grant above one (`~/`) stays, the store denied around it.
-- A workspace below the git top-level, or a linked worktree
-  (`@vzn/vx-dte`'s `local()` workers): its git dir lies outside the
+- A workspace below the git top-level, or in a linked git worktree:
+  its git dir lies outside the
   workspace, and `git --git-dir` there would read any project's bytes.
 - `write: ['../../.git/x']` reaching that git dir or common dir is
   refused: both are denied and sealed like the workspace's own `.git`.

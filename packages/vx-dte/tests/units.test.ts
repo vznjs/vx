@@ -24,8 +24,9 @@ import {
   trackedFiles,
   treeMeter,
 } from '../src/worker.js'
-import { docker, dte, local } from '../src/index.js'
-import { errorLine } from '../src/local.js'
+import { docker, dte } from '../src/index.js'
+import { errorLine } from '../src/host.js'
+import { local } from './local-adapter.ts'
 import { bytes, changedSinceParent, homeOf, needOf, pace, serversOf } from '../src/plugin.js'
 import { isUserError, type Platform, UserError, workerRuntime } from '@vzn/vx'
 import {
@@ -5397,7 +5398,7 @@ it('refuses options it does not read and workers it cannot start', () => {
   // An adapter passed as workers was walked as worker types:
   // `dte() option "workers.relay": options must be an object …; got a function`.
   expect(refusal(() => dte({ workers: local() as never }))).toBe(
-    'dte() option "workers" got an adapter: pass it as adapter, as in dte({ adapter: local(), workers: { linux: { machines: { small: { cpu: 2, memory: \'8GB\' } } } } })',
+    'dte() option "workers" got an adapter: pass it as adapter, as in dte({ adapter: github(), workers: { linux: { machines: { small: { cpu: 2, memory: \'8GB\' } } } } })',
   )
   expect(refusal(() => local({ prepar: 'x' } as never))).toContain(
     'local() has unknown option "prepar"',
@@ -5578,7 +5579,7 @@ it('local() runs a worker at the workspace’s place in its worktree under a lin
     [
       process.execPath,
       '-e',
-      `const { local } = await import(${JSON.stringify(path.join(import.meta.dir, '../src/index.js'))})
+      `const { local } = await import(${JSON.stringify(path.join(import.meta.dir, 'local-adapter.ts'))})
 const adapter = local({ prepare: ${JSON.stringify(`pwd > ${JSON.stringify(seen)}; exit 1`)} })
 try {
   await adapter.spawn({ run: ${JSON.stringify(R)}, relay: 'http://127.0.0.1:9', size: 's', max: 1, cpu: 1, memory: 1e9, index: 1, id: 's#1', workspaceRoot: ${JSON.stringify(path.join(wt, 'ws'))}, commit: ${JSON.stringify(git('rev-parse', 'HEAD'))}, env: {}, exited() {} })
@@ -5608,7 +5609,7 @@ try {
 // rejected the exit path: the run never heard the worker end and waited
 // for good, and a failed prepare said ENOENT, not why it failed.
 it('a worker’s end is reported with its own error line when its log cannot be written', async () => {
-  const { reasons } = await import('../src/local.js')
+  const { reasons } = await import('../src/host.js')
   expect(await reasons()('exited 1', 'no/such/dir', 'error: boom\n')).toBe('exited 1: error: boom')
   const { repo, git } = await committed({ 'a.txt': 'a' })
   const adapter = local({ prepare: 'echo "error: no install" >&2; exit 3' })
@@ -5766,7 +5767,7 @@ Bun.plugin({ name: 'seen', setup(b) {
   })
 } })
 const m = await import(process.argv[1])
-m.dte({ workers: { linux: { machines: { s: { cpu: 1, memory: '1GB' } } } }, adapter: m.local() })
+m.dte({ workers: { linux: { machines: { s: { cpu: 1, memory: '1GB' } } } }, adapter: m.docker({ image: 'oven/bun:1.4' }) })
 console.log(JSON.stringify(seen.sort()))
 `
   const p = Bun.spawnSync([
@@ -5779,8 +5780,8 @@ console.log(JSON.stringify(seen.sort()))
     'vx-dte/src/docker.ts',
     'vx-dte/src/github.ts',
     'vx-dte/src/gitlab.ts',
+    'vx-dte/src/host.ts',
     'vx-dte/src/index.ts',
-    'vx-dte/src/local.ts',
     'vx-dte/src/plan/model.ts',
     'vx-dte/src/plugin.ts',
     'vx-dte/src/printable.ts',

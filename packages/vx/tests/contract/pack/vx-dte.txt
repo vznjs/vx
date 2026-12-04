@@ -7,9 +7,9 @@ src/docker.ts
 src/forecast.ts
 src/github.ts
 src/gitlab.ts
+src/host.ts
 src/index.ts
 src/init.ts
-src/local.ts
 src/measures.ts
 src/messages.ts
 src/noise.ts

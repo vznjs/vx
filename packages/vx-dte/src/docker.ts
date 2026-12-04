@@ -8,7 +8,7 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { refuseUnknownOptions, UserError, type PluginOptionKinds } from '@vzn/vx'
-import { loopbackRelay, reasons, repoEnv } from './local.js'
+import { loopbackRelay, reasons, repoEnv } from './host.js'
 import type { DteAdapter } from './plugin.js'
 
 export interface DockerOptions {
@@ -84,8 +84,8 @@ export function docker(options: DockerOptions): DteAdapter {
         ...(options.prepare === undefined ? [] : ['{', options.prepare, '} >&2']),
         'exec ./node_modules/.bin/vx dte worker',
       ].join('\n')
-      // This machine's store and cache dir at their own paths, as local()'s
-      // workers share them: what a worker saves, the run reads.
+      // This machine's store and cache dir at their own paths, shared by
+      // every worker: what a worker saves, the run reads.
       const home = process.env['HOME'] || homedir()
       const store = path.join(home, '.vx')
       mkdirSync(store, { recursive: true })

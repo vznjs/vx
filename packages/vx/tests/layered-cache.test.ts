@@ -988,7 +988,7 @@ describe('LayeredCache', () => {
     expect(await forced.getSaved('h-agent')).not.toBeNull()
   })
 
-  // local() workers share the run's store: the run restored a worker's
+  // docker() workers share the run's store: the run restored a worker's
   // entry from it, then saved and uploaded it again (2026-11-25).
   it('a save of an entry getSaved() found here asks the remote before an upload', async () => {
     const layered = makeLayered()

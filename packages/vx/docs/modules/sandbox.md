@@ -1837,7 +1837,7 @@ node_modules`, `-> ../b`) is judged by its target the same way: bound
   `a.txt/x/*.js`) refuses the task with the grant and the file named, its
   placeholders taken back; it was an internal error (X-81).
 - **The repository outside the workspace is walled.** A workspace below
-  the git top-level, or in a linked worktree (vx-dte's `local()`), keeps
+  the git top-level, or in a linked git worktree, keeps
   its git dir outside, and `git --git-dir` read any project's committed
   bytes into an output no key answered for. The git dir and common dir
   (`repoFacts`, the memo the run's enumeration filled: no spawn of its

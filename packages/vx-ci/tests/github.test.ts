@@ -308,7 +308,7 @@ describe('renderJobSummary', () => {
   })
 
   it('a worker machine busy with other work is not read as its tasks using every core', () => {
-    // Seen on a local() run: `0.0 of 4` used beside `100%` "used of all
+    // Seen on a DTE run on one host: `0.0 of 4` used beside `100%` "used of all
     // cores". The last column is the machine's busy time, any process's.
     const md = renderJobSummary(
       summary([task({ where: 'w' })], {

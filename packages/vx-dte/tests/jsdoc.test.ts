@@ -43,7 +43,6 @@ it('documents every config property', () => {
     'DteOptions',
     'GithubOptions',
     'GitlabOptions',
-    'LocalOptions',
     'WorkerSize',
     'WorkerType',
   ])

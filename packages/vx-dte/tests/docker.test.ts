@@ -1,5 +1,5 @@
 // `docker()`: a container's clone checks out the tracked files as the run
-// sees them, as `local()`'s worktrees do. A `docker` on PATH runs the
+// sees them. A `docker` on PATH runs the
 // container's script here, with its mounts as directories.
 
 import { afterAll, expect, it } from 'bun:test'
