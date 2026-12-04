@@ -772,11 +772,13 @@ describe('runPersistent', () => {
   // a longer one froze vx (a 600 KB line held it past a SIGTERM for minutes).
   it('tests a long open line once, when its break arrives', async () => {
     // Against the same writes under a pattern that fails at once: the
-    // writes' own sleeps vary with the machine's load. Tested whole on
-    // every write, `.*up` took 7x the cheap pattern's time here.
+    // writes' own sleeps vary with the machine's load. `.*up` is quadratic
+    // in the line: tested once on 32 KB it costs ~0.5 s, tested whole on
+    // each of the 160 writes ~25 s. A 64 KB line cost ~2 s once, and a
+    // loaded CI runner took it past the bound.
     const timeTo = async (readyWhen: string): Promise<number> => {
       const spawn = runPersistent({
-        command: `i=0; while [ $i -lt 160 ]; do printf '%0400d' 0; sleep 0.01; i=$((i+1)); done; printf '\\nup\\n'; exec sleep 30`,
+        command: `i=0; while [ $i -lt 160 ]; do printf '%0200d' 0; sleep 0.01; i=$((i+1)); done; printf '\\nup\\n'; exec sleep 30`,
         cwd,
         env: { PATH: process.env.PATH ?? '' },
         readyWhen,
