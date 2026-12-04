@@ -3277,6 +3277,7 @@ With `--format json` it prints `{ dry, cleared, bytesFreed }` (`schemas/cache.js
 - A store this user cannot remove (another user's, after one `sudo vx run`) stays, as runs leave it for `.vx/cache`.
 - stderr then says `cache store <dir> left as is: this user cannot remove it (EACCES)`.
 - A cache folder it cannot remove refuses the clear, exit 1, with nothing deleted.
+- Another user's folder inside one (the `trash/` a `sudo vx run` leaves) is left, and the rest is cleared: stderr says `left a path this user cannot remove … <path> — remove it as its owner`.
 - A workspace that never ran says `› vx cache clean  nothing to free`.
 
 **Links**
