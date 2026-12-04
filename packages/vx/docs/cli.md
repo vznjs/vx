@@ -5023,6 +5023,9 @@ Or declare no outputs for a task that rewrites files in place.
 - `files` and `workspaceFiles` are compared across, read from the root.
 - Another task's outputs: its key must not read them, and `dependsOn`
   already cascades.
+- A dependency's output read with that task left out of `inputs.tasks`:
+  it stands only where the key hashes it. One git ignores, reached only
+  through a glob, is refused: name it outright, or fold the task.
 - `vx lock` refuses it, not a run: a run trusts the graph the lock
   holds.
 - A run refuses the one shape the lock cannot see: an output directory

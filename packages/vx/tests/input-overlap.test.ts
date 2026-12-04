@@ -311,6 +311,51 @@ describe('input overlaps end to end', () => {
     }
   }, 30_000)
 
+  it('`vx lock` refuses a dependency output git ignores that a decoupled glob never keys', async () => {
+    // gen writes an ignored src/generated.ts; build reads src/** with gen left
+    // out of its key. A glob keys no ignored file, so a schema edit re-ran gen
+    // and build hit on its old key: the old generated code, replayed.
+    const root = await makeWorkspace({ prefix: 'vx-upfront-ignored-' })
+    try {
+      const reader = (files: string) => `export default { tasks: {
+        gen: {
+          exec: { command: 'cp schema.txt src/generated.ts' },
+          inputs: { files: ['schema.txt'] }, outputs: { files: ['src/generated.ts'] }, cache: true,
+        },
+        build: {
+          dependsOn: ['gen'],
+          exec: { command: 'mkdir -p dist && cat src/* > dist/a.txt' },
+          inputs: { files: ${files}, tasks: [] }, outputs: { files: ['dist/**'] }, cache: true,
+        },
+      } }`
+      await addProject(root, 'app', {
+        files: { 'schema.txt': 'A1', 'src/a.ts': 'a', '.gitignore': 'src/generated.ts\n' },
+        config: reader("['src/**']"),
+      })
+      const lock = () =>
+        Bun.spawnSync({
+          cmd: [process.execPath, path.join(import.meta.dir, '..', 'src', 'bin.ts'), 'lock'],
+          cwd: root,
+          stderr: 'pipe',
+          env: { ...process.env, VX_LOCK_REVIEW_FILES: 'false' },
+        })
+      const refused = lock()
+      expect(refused.exitCode).toBe(1)
+      expect(refused.stderr.toString()).toContain(
+        'git ignores that output and a glob keys no ignored file',
+      )
+      const cfg = path.join(root, 'packages/app/vx.config.mjs')
+      await Bun.write(cfg, reader("['src/**', 'src/generated.ts']"))
+      expect(lock().exitCode).toBe(0)
+      // Not ignored, the glob keys it: nothing to refuse.
+      await Bun.write(cfg, reader("['src/**']"))
+      await Bun.write(path.join(root, 'packages/app/.gitignore'), '')
+      expect(lock().exitCode).toBe(0)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it("the default build a config's project gets reads `**` beside its tasks' outputs and loads", async () => {
     const root = await makeWorkspace({ prefix: 'vx-upfront-default-', edges: { app: ['lib'] } })
     try {
