@@ -53,6 +53,11 @@ interface Keyed {
   unchecked?: boolean
   /** An unchecked task's file new to its globs since its key, which its command may have read. */
   added?: () => string | undefined
+  /**
+   * When the last of its dependencies that declares `file` an output closed
+   * its window (ms epoch), or undefined: a write in contract, before the key.
+   */
+  wroteBy?: (file: string) => number | undefined
 }
 
 /**
@@ -149,6 +154,54 @@ export class KeyedTasks {
     return dirs
   }
 
+  /** Each task's dependencies, however far, by id. */
+  private readonly depsOf = new Map<string, readonly TaskNode[]>()
+  /** Whether a dependency declares a file (absolute) its output, by its id. */
+  private readonly declares = new Map<string, (file: string) => boolean>()
+
+  /** When a dependency of `args`' task that declares `file` an output last closed its window. */
+  private dependencyWrote(args: ExecuteArgs, file: string): number | undefined {
+    const windows = this.windows
+    if (windows === undefined) return undefined
+    const { node, run } = args
+    let deps = this.depsOf.get(node.id)
+    if (deps === undefined) {
+      const seen = new Set<string>()
+      const found: TaskNode[] = []
+      const stack = [...node.deps]
+      while (stack.length > 0) {
+        const id = stack.pop()!
+        if (seen.has(id)) continue
+        seen.add(id)
+        const dep = this.nodes.get(id)
+        if (dep === undefined) continue
+        found.push(dep)
+        stack.push(...dep.deps)
+      }
+      this.depsOf.set(node.id, (deps = found))
+    }
+    let end: number | undefined
+    for (const dep of deps) {
+      let declares = this.declares.get(dep.id)
+      if (declares === undefined) {
+        const own = dep.config.outputs?.files ?? []
+        const ws = dep.config.outputs?.workspaceFiles ?? []
+        const ownOut = outputMatcher(own)
+        const wsOut = outputMatcher(ws)
+        declares = (f) =>
+          (own.length > 0 &&
+            f.startsWith(dep.projectDir + path.sep) &&
+            ownOut(relPosix(dep.projectDir, f))) ||
+          (ws.length > 0 && wsOut(relPosix(run.workspaceRoot, f)))
+        this.declares.set(dep.id, declares)
+      }
+      if (!declares(file)) continue
+      const closed = windows.endedAt(dep.id)
+      if (closed !== undefined && (end === undefined || closed > end)) end = closed
+    }
+    return end
+  }
+
   /** Whether any task's key folds task `id`'s. */
   isFolded(id: string): boolean {
     return (this.foldedAny ??= this.foldedByAny()).has(id)
@@ -157,7 +210,12 @@ export class KeyedTasks {
   /** A task dispatched: its key is the up-front one until `keyedNow` says otherwise. */
   dispatched(args: ExecuteArgs): void {
     const { id, projectDir } = args.node
-    this.keyed.set(id, { args, at: this.keysFrom, atMs: this.keysFromMs })
+    this.keyed.set(id, {
+      args,
+      at: this.keysFrom,
+      atMs: this.keysFromMs,
+      wroteBy: (file) => this.dependencyWrote(args, file),
+    })
     this.dirty.add(id)
     const { config, addsToOutputsOf } = args.node
     if (
@@ -610,23 +668,21 @@ async function movedFile(
       ? k.at - (k.atMs - indexedAtMs)
       : k.at
   k.files ??= ownInputs(k.args)
-  const { projectDir, id } = k.args.node
-  const reusedMs = gitFilesCache?.reusedSinceMs(id)
+  const { projectDir } = k.args.node
+  const listed = (f: string): boolean =>
+    (gitFilesCache?.oidsFor(projectDir)?.get(f) ??
+      gitFilesCache?.oidsFor(dependant.run.workspaceRoot)?.get(f)) !== undefined
   for (const f of await k.files) {
-    // An OID git vouched for is as old as its listing; a hash the key took
-    // from another task's as old as that one (`reusedSinceMs`). Any other
-    // file the key hashed when it was taken: a dependency's restore before
-    // the key (a codegen's `gen/`), judged from the listing, withheld every
-    // dependant's save.
-    const oid =
-      gitFilesCache?.oidsFor(projectDir)?.get(f) ??
-      gitFilesCache?.oidsFor(dependant.run.workspaceRoot)?.get(f)
-    const from =
-      oid !== undefined
-        ? at
-        : reusedMs !== undefined && reusedMs < k.atMs
-          ? Math.max(at, k.at - (k.atMs - reusedMs))
-          : k.at
+    // A dependency's output, written by its run before the key (a codegen's
+    // `gen/` restored), was read by the key, not listed by git: judged from
+    // the listing, every dependant's save was withheld. From the key, as the
+    // file system stamps it: a write can share its tick.
+    let from = at
+    if (at < k.at && !listed(f)) {
+      const wrote = k.wroteBy?.(f)
+      // A window's end is stamped a millisecond late (command-windows.ts).
+      if (wrote !== undefined && wrote - 1 <= k.atMs) from = k.at
+    }
     const ctimeMs = ctimeOf(f)
     if (ctimeMs === undefined) {
       // Gone: since `from` only if its directory changed since.
@@ -636,7 +692,10 @@ async function movedFile(
     if (ctimeMs > from) return f
     if (ctimeMs < from - stampGrainMs(ctimeMs)) continue
     // Its tick: the identity the run learned for it, if it learned one.
-    const known = oid ?? gitFilesCache?.identityOf(f)
+    const known =
+      gitFilesCache?.oidsFor(projectDir)?.get(f) ??
+      gitFilesCache?.oidsFor(dependant.run.workspaceRoot)?.get(f) ??
+      gitFilesCache?.identityOf(f)
     if (known === undefined) continue
     if ((await cache.memo.hashFile(f).catch(() => undefined)) !== known) return f
   }

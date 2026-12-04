@@ -28,7 +28,7 @@ it('keeps a file identity until a write to it, and none hashed before one', () =
   const cache = new GitFilesCache()
   cache.set('/p', ['a.txt'])
   const at = cache.factsEpoch
-  cache.learnIdentities(new Map([['/p/a.txt', '100644:aa']]), at, 0)
+  cache.learnIdentities(new Map([['/p/a.txt', '100644:aa']]), at)
   expect(cache.identityOf('/p/a.txt')).toBe('100644:aa')
   // A marked write takes its own paths' identities, not the others'.
   cache.markOutputsChanged('/p', ['out/x'])
@@ -37,16 +37,16 @@ it('keeps a file identity until a write to it, and none hashed before one', () =
   expect(cache.identityOf('/p/a.txt')).toBeUndefined()
   // Hashed while the facts stood at `at`, learned after the write: the
   // bytes it names may be gone.
-  cache.learnIdentities(new Map([['/p/a.txt', '100644:aa']]), at, 0)
+  cache.learnIdentities(new Map([['/p/a.txt', '100644:aa']]), at)
   expect(cache.identityOf('/p/a.txt')).toBeUndefined()
-  cache.learnIdentities(new Map([['/p/a.txt', '100644:bb']]), cache.factsEpoch, 0)
+  cache.learnIdentities(new Map([['/p/a.txt', '100644:bb']]), cache.factsEpoch)
   expect(cache.identityOf('/p/a.txt')).toBe('100644:bb')
   // A listing again writes nothing; an undeclared write may have moved anything.
   cache.set('/p', ['a.txt'])
   expect(cache.identityOf('/p/a.txt')).toBe('100644:bb')
   cache.delete('/p')
   expect(cache.identityOf('/p/a.txt')).toBeUndefined()
-  cache.learnIdentities(new Map([['/p/a.txt', '100644:bb']]), cache.factsEpoch, 0)
+  cache.learnIdentities(new Map([['/p/a.txt', '100644:bb']]), cache.factsEpoch)
   cache.clear()
   expect(cache.identityOf('/p/a.txt')).toBeUndefined()
 })

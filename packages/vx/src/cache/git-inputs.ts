@@ -1062,30 +1062,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * up once per task that reads it, 7,000 times a run (2026-11-11).
    */
   identityOf(abs: string): string | undefined {
-    return this.identities.get(abs)?.id
+    return this.identities.get(abs)
   }
-
-  /** When `identityOf(abs)` was hashed (ms since the epoch). */
-  identityLearnedAtMs(abs: string): number | undefined {
-    return this.identities.get(abs)?.atMs
-  }
-
-  /**
-   * The oldest hash a task's last key reused from another task's (`identityOf`),
-   * ms since the epoch: an edit the run never marked after it, and before the
-   * key, is one the key did not fold (upstream-inputs.ts `movedFile`).
-   */
-  reusedSinceMs(taskId: string): number | undefined {
-    return this.reused.get(taskId)
-  }
-
-  /** A task's key took these hashes from `identityOf`: the oldest is `reusedSinceMs`. */
-  noteReused(taskId: string, oldestMs: number | undefined): void {
-    if (oldestMs === undefined) this.reused.delete(taskId)
-    else this.reused.set(taskId, oldestMs)
-  }
-
-  private readonly reused = new Map<string, number>()
 
   /** Which facts `learnIdentities` may keep: a write since moves it. */
   get factsEpoch(): number {
@@ -1096,12 +1074,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * Keep identities hashed while the facts stood at `epoch`. Hashed before
    * a write and kept after it, one would outlive the bytes it names.
    */
-  learnIdentities(ids: ReadonlyMap<string, string>, epoch: number, hashedAtMs: number): void {
+  learnIdentities(ids: ReadonlyMap<string, string>, epoch: number): void {
     if (epoch !== this.epoch) return
-    for (const [abs, id] of ids) this.identities.set(abs, { id, atMs: hashedAtMs })
+    for (const [abs, id] of ids) this.identities.set(abs, id)
   }
 
-  private readonly identities = new Map<string, { id: string; atMs: number }>()
+  private readonly identities = new Map<string, string>()
   private epoch = 0
 
   /**

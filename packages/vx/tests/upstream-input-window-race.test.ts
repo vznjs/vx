@@ -94,12 +94,7 @@ it("a hit's input written after git listed it, before its key, has moved", async
     workspaceRoot: root,
     cacheDir: root,
     cache: { memo: { hashFile: async () => 'EDITED' } },
-    gitFilesCache: {
-      enumeratedAtMs,
-      oidsFor: () => new Map([[file, 'LISTED']]),
-      identityOf: () => undefined,
-      reusedSinceMs: () => undefined,
-    },
+    gitFilesCache: { enumeratedAtMs, oidsFor: () => undefined, identityOf: () => undefined },
   }
   const args = { node: nodes.get('app#build')!, run, executor: {} } as unknown as ExecuteArgs
   keyed.dispatched(args)
@@ -109,72 +104,81 @@ it("a hit's input written after git listed it, before its key, has moved", async
   expect(await keyed.ownMoved(args)).toBe(file)
 })
 
-it("a hit's untracked input written after git listed it, before its key, has not moved", async () => {
+function hitOver(root: string, file: string, memo: string) {
+  return {
+    workspaceRoot: root,
+    cacheDir: root,
+    cache: { memo: { hashFile: async () => memo } },
+    gitFilesCache: {
+      enumeratedAtMs: Date.now(),
+      oidsFor: () => undefined,
+      identityOf: () => undefined,
+    },
+  }
+}
+
+it("a dependency's output its restore wrote after git's listing, before a hit's key, has not moved", async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'vx-window-race-'))
   const app = path.join(root, 'app')
   await mkdir(path.join(app, 'gen'), { recursive: true })
   const file = path.join(app, 'gen/g')
+  const gen = node('app#gen', app)
+  ;(gen.config as { outputs: { files: string[] } }).outputs.files = ['gen/']
   const nodes = new Map<string, TaskNode>([
-    ['app#build', node('app#build', app)],
+    ['app#gen', gen],
+    ['app#build', node('app#build', app, ['app#gen'])],
     ['app#test', node('app#test', app, ['app#build'])],
   ])
-  const enumeratedAtMs = Date.now()
+  const run = hitOver(root, file, 'GEN')
+  const windows = commandWindows()
+  const keysFrom = fsClockNow(root)
+  const keysFromMs = Date.now()
   await Bun.sleep(20)
-  // app#gen's restore, which app#build depends on: its key hashed these bytes.
+  // app#gen's hit restores gen/g; app#build's key then hashes those bytes.
+  const close = windows.open('app#gen', app, 'project')
   writeFileSync(file, 'GEN\n')
-  await Bun.sleep(50)
-  const keyed = new KeyedTasks(nodes, fsClockNow(root), Date.now())
-  const run = {
-    workspaceRoot: root,
-    cacheDir: root,
-    cache: { memo: { hashFile: async () => 'GEN' } },
-    gitFilesCache: {
-      enumeratedAtMs,
-      oidsFor: () => undefined,
-      identityOf: () => 'GEN',
-      reusedSinceMs: () => undefined,
-    },
-  }
+  close()
+  await Bun.sleep(20)
+  const keyed = new KeyedTasks(nodes, keysFrom, keysFromMs, windows)
   const args = (id: string) =>
-    ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
+    ({
+      node: nodes.get(id)!,
+      run: { ...run, commandWindows: windows },
+      executor: {},
+    }) as unknown as ExecuteArgs
   keyed.dispatched(args('app#build'))
+  keyed.keyedNow(args('app#build'))
   keyed['keyed'].get('app#build')!.files = Promise.resolve([file])
   // Before the fix: judged from git's listing, app#test's save was withheld.
   expect(await keyed.moved(args('app#test'))).toBeUndefined()
 })
 
-it("a hit's untracked input edited after a hash its key reused, before its key, has moved", async () => {
+it("an untracked input no dependency writes, edited after git's listing, before a hit's key, has moved", async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'vx-window-race-'))
   const app = path.join(root, 'app')
   await mkdir(path.join(app, 'src'), { recursive: true })
-  const file = path.join(app, 'src/shared')
-  writeFileSync(file, 'OLD\n')
+  const file = path.join(app, 'src/notes')
   const nodes = new Map<string, TaskNode>([
     ['app#build', node('app#build', app)],
     ['app#test', node('app#test', app, ['app#build'])],
   ])
-  const enumeratedAtMs = Date.now()
+  const run = hitOver(root, file, 'EDITED')
+  const windows = commandWindows()
+  const keysFrom = fsClockNow(root)
+  const keysFromMs = Date.now()
   await Bun.sleep(20)
-  // Another task's key hashed it; an editor wrote it after; app#build's key reused that hash.
-  const learnedAtMs = Date.now()
-  await Bun.sleep(20)
+  // An editor; another task's key may have hashed it before, and this key reused that.
   writeFileSync(file, 'EDITED\n')
-  await Bun.sleep(50)
-  const keyed = new KeyedTasks(nodes, fsClockNow(root), Date.now())
-  const run = {
-    workspaceRoot: root,
-    cacheDir: root,
-    cache: { memo: { hashFile: async () => 'EDITED' } },
-    gitFilesCache: {
-      enumeratedAtMs,
-      oidsFor: () => undefined,
-      identityOf: () => 'OLD',
-      reusedSinceMs: () => learnedAtMs,
-    },
-  }
+  await Bun.sleep(20)
+  const keyed = new KeyedTasks(nodes, keysFrom, keysFromMs, windows)
   const args = (id: string) =>
-    ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
+    ({
+      node: nodes.get(id)!,
+      run: { ...run, commandWindows: windows },
+      executor: {},
+    }) as unknown as ExecuteArgs
   keyed.dispatched(args('app#build'))
+  keyed.keyedNow(args('app#build'))
   keyed['keyed'].get('app#build')!.files = Promise.resolve([file])
   expect((await keyed.moved(args('app#test')))?.file).toBe(file)
 })

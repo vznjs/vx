@@ -261,24 +261,14 @@ async function knownIdentities(
   if (!missing) return input
   const known = new Map<string, string>()
   const ask: string[] = []
-  let reusedSince: number | undefined
   for (const f of input.inputFiles) {
-    let id = provided?.get(f)
-    if (id === undefined) {
-      id = run.identityOf(f)
-      if (id !== undefined) {
-        const at = run.identityLearnedAtMs(f)!
-        if (reusedSince === undefined || at < reusedSince) reusedSince = at
-      }
-    }
+    const id = provided?.get(f) ?? run.identityOf(f)
     if (id !== undefined) known.set(f, id)
     else ask.push(f)
   }
-  run.noteReused(args.node.id, reusedSince)
   const epoch = run.factsEpoch
-  const hashedAtMs = Date.now()
   const learned = await hashFilesOf(args.cache.memo, ask)
-  run.learnIdentities(learned, epoch, hashedAtMs)
+  run.learnIdentities(learned, epoch)
   for (const [f, id] of learned) known.set(f, id)
   return { ...input, fileHashes: known }
 }

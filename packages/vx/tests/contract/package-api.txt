@@ -129,11 +129,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   >()
   statOf(abs: string): Stats | undefined
   identityOf(abs: string): string | undefined
-  identityLearnedAtMs(abs: string): number | undefined
-  reusedSinceMs(taskId: string): number | undefined
-  noteReused(taskId: string, oldestMs: number | undefined): void
   get factsEpoch(): number
-  learnIdentities(ids: ReadonlyMap<string, string>, epoch: number, hashedAtMs: number): void
+  learnIdentities(ids: ReadonlyMap<string, string>, epoch: number): void
   noteFilesDigest(
     projectDir: string,
     snapshot: readonly string[],
