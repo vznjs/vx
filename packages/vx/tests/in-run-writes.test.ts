@@ -659,6 +659,57 @@ describe('a tool another terminal upgrades while the run uses it', () => {
   )
 
   it(
+    'a second answer given up on is killed, not left running',
+    async () => {
+      // The first answer comes at once; the second hangs. A watch would
+      // leave one such probe behind per saving cycle.
+      process.env['VX_TEST_PROBE_AGAIN'] = '100ms'
+      try {
+        await writeFile(path.join(root, 'tool.ver'), '1')
+        await addProject(root, 'app', {
+          config: `
+            export default {
+              tasks: {
+                build: {
+                  exec: { command: 'mkdir -p dist && cat ../../tool.ver > dist/out.txt' },
+                  inputs: {
+                    files: ['src/**'],
+                    runtime: ['if [ -e ../../asked ]; then echo $$ > ../../hung.pid; exec sleep 30; fi; touch ../../asked; cat ../../tool.ver'],
+                  },
+                  outputs: { files: ['dist/**'] },
+                  cache: true,
+                },
+              },
+            }
+          `,
+          files: { 'src/a.ts': 'a' },
+        })
+        await writeFile(
+          path.join(root, '.gitignore'),
+          '.vx/cache/\ndist/\ntool.ver\nasked\nhung.pid\n',
+        )
+        commit()
+        await runTask('app#build')
+        expect(status.some((l) => l.includes('answered otherwise'))).toBe(true)
+        const pid = Number(await readFile(path.join(root, 'hung.pid'), 'utf8'))
+        let alive = true
+        for (let i = 0; i < 50 && alive; i++) {
+          try {
+            process.kill(pid, 0)
+            await Bun.sleep(20)
+          } catch {
+            alive = false
+          }
+        }
+        expect(alive).toBe(false)
+      } finally {
+        delete process.env['VX_TEST_PROBE_AGAIN']
+      }
+    },
+    TIMEOUT,
+  )
+
+  it(
     'control: with no upgrade, the next run hits',
     async () => {
       const app = await fixture()
