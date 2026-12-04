@@ -1341,6 +1341,57 @@ describe('outputs.clean: false and an edit during the command', () => {
   )
 
   it(
+    "an uncached dependency's outputs are dated before an edit made while it ran",
+    async () => {
+      // vx never cleans an uncached task's outputs, so a make-style one
+      // keeps them whatever outputs.clean says, and its cached dependant
+      // folds its key.
+      const lib = await addProject(root, 'lib', {
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p dist; if [ -f dist/out.js ] && [ -n "$(find dist/out.js -newer src/a.ts)" ]; then exit 0; fi; cat src/a.ts > dist/tmp; touch started; while [ ! -f go ]; do sleep 0.01; done; cp dist/tmp dist/out.js; rm dist/tmp' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] },
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n' },
+      })
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                dependsOn: ['^gen'],
+                exec: { command: 'mkdir -p dist; cat ../lib/dist/out.js > dist/out.js' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/b.ts': 'B\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nstarted\ngo\n')
+      commit()
+      const pending = runTask('build')
+      await reached(path.join(lib, 'started'))
+      await writeFile(path.join(lib, 'src', 'a.ts'), 'EDITED\n')
+      await writeFile(path.join(lib, 'go'), '')
+      await pending
+
+      await runTask('build')
+      await rm(path.join(app, 'dist'), { recursive: true, force: true })
+      await rm(path.join(lib, 'dist'), { recursive: true, force: true })
+      await runTask('build')
+      // Before the fix: `X`, saved under the key of `EDITED`.
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a run that saves nothing still dates its kept outputs before an edit made while it ran',
     async () => {
       const app = await addProject(root, 'app', {
