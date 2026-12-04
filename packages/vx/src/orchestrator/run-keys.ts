@@ -76,6 +76,7 @@ const NODE_PARTS = memoParts<TaskNode, HashCache>({
   platform: (platform) => platform ?? '',
   addsToOutputsOf: (ids) => JSON.stringify(ids ?? []),
   outputsAddedToBy: (globs) => JSON.stringify(globs ?? []),
+  outsideAdders: unread('restore only: whose entries hold an addition'),
   taskName: unread('part of `id`'),
   surfaced: unread('display only'),
   worker: unread('placement only, as `exec.worker` in the config hash'),

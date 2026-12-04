@@ -2898,16 +2898,19 @@ export function ownRunTask(workspaceRoot: string): string | undefined {
   return process.env[VX_RUN_TASK_ENV] || '<unknown>'
 }
 
-/** By task id, the dependants that add into its outputs; nothing when no pair overlaps. */
+/** By task id, the dependants that add into its outputs, in the run or not; nothing when no pair overlaps. */
 function overlappingOf(nodes: ReadonlyMap<string, TaskNode>): {
   overlapping?: ReadonlyMap<string, readonly TaskNode[]>
 } {
   const adders = new Map<string, TaskNode[]>()
-  for (const n of nodes.values())
-    for (const up of n.addsToOutputsOf ?? []) {
-      const list = adders.get(up)
-      if (list === undefined) adders.set(up, [n])
-      else list.push(n)
-    }
+  const add = (up: string, n: TaskNode): void => {
+    const list = adders.get(up)
+    if (list === undefined) adders.set(up, [n])
+    else list.push(n)
+  }
+  for (const n of nodes.values()) {
+    for (const up of n.addsToOutputsOf ?? []) add(up, n)
+    for (const outside of n.outsideAdders ?? []) add(n.id, outside)
+  }
   return adders.size === 0 ? {} : { overlapping: adders }
 }
