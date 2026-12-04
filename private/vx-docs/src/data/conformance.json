@@ -6,6 +6,7 @@
         "affected-config-tasks",
         "affected-diff-early",
         "affected-workspace-plugin",
+        "cache-dir-in-inputs",
         "clean-readonly-dir",
         "compiled-bunfig",
         "compiled-tsconfig-paths",
@@ -806,6 +807,7 @@
         "events",
         "exec-word-quotes",
         "execute-task",
+        "extra-moved-mid-run",
         "exit-before-stop.unsafe",
         "footer-time-lock-wait",
         "exit-codes-complete",
@@ -851,6 +853,7 @@
         "kill-tree-hold",
         "kill-tree-proc.unsafe",
         "load-reads",
+        "local-executor-jit-policy",
         "local-shortcircuit",
         "lock-files-paired",
         "log-spacing",
@@ -941,6 +944,7 @@
         "run-lock-recycled.unsafe",
         "run-out-of-fds",
         "run-output-coalesce",
+        "run-own-output-input",
         "run-record-completeness",
         "run-records",
         "run-refusal-stderr",
@@ -989,6 +993,7 @@
         "telemetry-print-region.unsafe",
         "terminal-output",
         "terminal.unsafe",
+        "tmpdir-in-inputs",
         "tool-not-on-path",
         "trailing-outputs",
         "tracked-strays.unsafe",
@@ -1231,14 +1236,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1960,
-        "can": 1960,
-        "of": 2029
+        "pass": 1961,
+        "can": 1961,
+        "of": 2030
       },
       "correctness": {
-        "pass": 1629,
-        "can": 1629,
-        "of": 1690
+        "pass": 1630,
+        "can": 1630,
+        "of": 1691
       },
       "efficiency": {
         "pass": 331,
@@ -1261,9 +1266,9 @@
         "of": 194
       },
       "cache": {
-        "pass": 108,
-        "can": 108,
-        "of": 131
+        "pass": 109,
+        "can": 109,
+        "of": 132
       },
       "inputs": {
         "pass": 484,
@@ -1300,12 +1305,12 @@
       "all": {
         "pass": 1322,
         "can": 1727,
-        "of": 2029
+        "of": 2030
       },
       "correctness": {
         "pass": 1076,
         "can": 1404,
-        "of": 1690
+        "of": 1691
       },
       "efficiency": {
         "pass": 246,
@@ -1330,7 +1335,7 @@
       "cache": {
         "pass": 88,
         "can": 107,
-        "of": 131
+        "of": 132
       },
       "inputs": {
         "pass": 342,
@@ -1366,13 +1371,13 @@
     "nx": {
       "all": {
         "pass": 1345,
-        "can": 1765,
-        "of": 2029
+        "can": 1766,
+        "of": 2030
       },
       "correctness": {
         "pass": 1057,
-        "can": 1432,
-        "of": 1690
+        "can": 1433,
+        "of": 1691
       },
       "efficiency": {
         "pass": 288,
@@ -1396,8 +1401,8 @@
       },
       "cache": {
         "pass": 81,
-        "can": 99,
-        "of": 131
+        "can": 100,
+        "of": 132
       },
       "inputs": {
         "pass": 347,
@@ -1434,12 +1439,12 @@
       "all": {
         "pass": 976,
         "can": 1330,
-        "of": 2029
+        "of": 2030
       },
       "correctness": {
         "pass": 819,
         "can": 1116,
-        "of": 1690
+        "of": 1691
       },
       "efficiency": {
         "pass": 157,
@@ -1464,7 +1469,7 @@
       "cache": {
         "pass": 72,
         "can": 86,
-        "of": 131
+        "of": 132
       },
       "inputs": {
         "pass": 315,
@@ -1501,12 +1506,12 @@
       "all": {
         "pass": 1055,
         "can": 1334,
-        "of": 2029
+        "of": 2030
       },
       "correctness": {
         "pass": 906,
         "can": 1146,
-        "of": 1690
+        "of": 1691
       },
       "efficiency": {
         "pass": 149,
@@ -1531,7 +1536,7 @@
       "cache": {
         "pass": 86,
         "can": 104,
-        "of": 131
+        "of": 132
       },
       "inputs": {
         "pass": 348,
@@ -1567,13 +1572,13 @@
     "moon": {
       "all": {
         "pass": 1207,
-        "can": 1641,
-        "of": 2029
+        "can": 1642,
+        "of": 2030
       },
       "correctness": {
         "pass": 964,
-        "can": 1351,
-        "of": 1690
+        "can": 1352,
+        "of": 1691
       },
       "efficiency": {
         "pass": 243,
@@ -1597,8 +1602,8 @@
       },
       "cache": {
         "pass": 85,
-        "can": 105,
-        "of": 131
+        "can": 106,
+        "of": 132
       },
       "inputs": {
         "pass": 352,
@@ -37304,6 +37309,44 @@
           "status": "fail",
           "step": 3,
           "detail": "packages/app/dist/o.txt is \"A\\nN\\n\", expected \"A\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/runtime-input-changed-mid-run-not-replayed",
+      "ref": "v92daa",
+      "category": "cache",
+      "kind": "correctness",
+      "title": "A tool upgraded while a task builds with it is not replayed once the tool goes back",
+      "why": "A key command such as a version check is asked once, and a tool can be upgraded from another terminal while the task runs. The task then builds with the new tool under the old version’s key. Once the tool goes back, that key replays the new tool’s output: a green run built by a tool nobody has installed.",
+      "from": [
+        "in-run-writes"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo inputs are files and variables, never a command’s output."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/lib/dist/out.txt is \"v2\\n\", expected \"v1\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task inputs are files and variables, never a command’s output."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Evaluation reads files and variables, never a command’s output."
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/lib/dist/out.txt is \"v2\\n\", expected \"v1\\n\""
         }
       }
     },

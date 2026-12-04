@@ -352,4 +352,46 @@ export default [
       },
     ],
   }),
+  defineCase({
+    id: 'cache/runtime-input-changed-mid-run-not-replayed',
+    category: 'cache',
+    kind: 'correctness',
+    title: 'A tool upgraded while a task builds with it is not replayed once the tool goes back',
+    why: 'A key command such as a version check is asked once, and a tool can be upgraded from another terminal while the task runs. The task then builds with the new tool under the old version’s key. Once the tool goes back, that key replays the new tool’s output: a green run built by a tool nobody has installed.',
+    from: ['in-run-writes'],
+    needs: ['runtime-inputs'],
+    workspace: {
+      files: { 'tool.txt': 'v1\n', '.gitignore': 'tool.txt\n' },
+      projects: {
+        lib: {
+          tasks: {
+            build: {
+              command: `mkdir -p ../../${MEET} dist && touch ../../${MEET}/started && ${waitFor('upgraded')} && cat ../../tool.txt > dist/out.txt`,
+              inputs: ['src/**'],
+              runtime: ['cat tool.txt'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'A\n', '.gitignore': 'dist/\n' },
+        },
+        upgrader: {
+          tasks: {
+            build: {
+              command: `mkdir -p ../../${MEET} && ${waitFor('started')} && printf 'v2\\n' > ../../tool.txt && touch ../../${MEET}/upgraded`,
+              cache: false,
+            },
+          },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [LIB_OUT]: 'v2\n' } } },
+      { write: { 'tool.txt': 'v1\n', 'packages/lib/dist': null } },
+      {
+        run: 'build',
+        projects: ['lib'],
+        expect: { exit: 0, files: { [LIB_OUT]: 'v1\n' } },
+      },
+    ],
+  }),
 ]
