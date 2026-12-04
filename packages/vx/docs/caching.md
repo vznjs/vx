@@ -1846,7 +1846,9 @@ from it; this run saves nothing and records no history` once, before
 any task, then restores what it holds and runs the rest without saving
 it. As with `--no-cache`, a miss's outputs are not cleaned before it runs. An empty one has nothing to serve and fails the run before any task:
 `cache directory <path> is not writable (EACCES: …)`, with
-`--cache-dir <path>` as the way out. `vx cache clean` is refused the
+`--cache-dir <path>` as the way out. So does one whose entries live in
+the shared store a run with no `VX_CACHE_DIR` filled: `… and holds no
+entries this run reads`. `vx cache clean` is refused the
 same way (its `--dry` only reads, and reads). The readers (`vx show`, `why`,
 `last`, `info`) open such a directory read-only and go on.
 Where the directory cannot be created at all (a read-only checkout with

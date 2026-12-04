@@ -130,9 +130,16 @@ export function expandHits(db: Database): number {
   if (expanded.has(db)) return 0
   expanded.add(db)
   if (db.query('SELECT 1 FROM main.run_hits LIMIT 1').get() === null) return 0
-  return new RunHistory(db, () => {
-    throw new Error('a hit has no value to digest')
-  }).expandHits()
+  try {
+    return new RunHistory(db, () => {
+      throw new Error('a hit has no value to digest')
+    }).expandHits()
+  } catch (err) {
+    // An index this user cannot write (another user's, a read-only
+    // mount): its packed hits stay packed, and the reader shows the rest.
+    if ((err as { code?: unknown }).code === 'SQLITE_READONLY') return 0
+    throw err
+  }
 }
 /**
  * The connections with no kept hits to write out, as far as this process

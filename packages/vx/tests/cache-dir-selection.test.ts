@@ -169,6 +169,63 @@ describe.skipIf(skipAsRoot('a cache directory this user cannot write into'))(
     )
 
     it(
+      'an index whose entries are in the shared store is refused by name, and read verbs read it',
+      async () => {
+        // Runs with a home keep their entries in the shared store, so the
+        // workspace index holds no entry tables. Read-only (another user's
+        // `.vx`), a run told it by VX_CACHE_DIR opens no store and tried to
+        // add them: `attempt to write a readonly database`, as a bug in vx.
+        // `vx last` wrote its packed hits out and failed the same.
+        const local = path.join(root, '.vx', 'cache')
+        const home = await mkdtemp(path.join(os.tmpdir(), 'vx-ro-home-'))
+        const run = async (args: string[], cacheDir?: string) => {
+          const env: Record<string, string | undefined> = {
+            ...process.env,
+            NO_COLOR: '1',
+            HOME: home,
+          }
+          delete env['VX_CACHE_DIR']
+          if (cacheDir !== undefined) env['VX_CACHE_DIR'] = cacheDir
+          const proc = Bun.spawn([process.execPath, BIN, ...args], {
+            cwd: root,
+            stdout: 'pipe',
+            stderr: 'pipe',
+            env,
+          })
+          const [out, err, code] = await Promise.all([
+            new Response(proc.stdout).text(),
+            new Response(proc.stderr).text(),
+            proc.exited,
+          ])
+          return { code, out, err }
+        }
+        const { chmod, readdir } = await import('node:fs/promises')
+        let names: string[] = []
+        try {
+          expect((await run(['run', 'build', '--all'])).code).toBe(0)
+          expect((await run(['run', 'build', '--all'])).code).toBe(0)
+          names = await readdir(local)
+          for (const f of names) await chmod(path.join(local, f), 0o555)
+          await chmod(local, 0o555)
+          const refused = await run(['run', 'build', '--all'], local)
+          expect(refused.code).toBe(1)
+          expect(refused.err).toContain(
+            `cache directory ${local} is not writable (EACCES: permission denied, access '${local}') and holds no entries this run reads; make it writable by this user, or pass --cache-dir <path>`,
+          )
+          expect(refused.err).not.toContain('SQLite')
+          const last = await run(['last'])
+          expect(`${last.code}\n${last.err}`).toStartWith('0\n')
+          expect(last.out + last.err).not.toContain('SQLite')
+        } finally {
+          await chmod(local, 0o755)
+          for (const f of names) await chmod(path.join(local, f), 0o755)
+          await rm(home, { recursive: true, force: true })
+        }
+      },
+      TIMEOUT,
+    )
+
+    it(
       'an empty one is refused the same way, with no SQLite stack',
       async () => {
         // No index yet: bun:sqlite threw `unable to open database file`
