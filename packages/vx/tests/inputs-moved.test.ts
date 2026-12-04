@@ -1485,7 +1485,10 @@ describe('outputs.clean: false and an edit during the command', () => {
         `,
         files: { 'src/a.ts': 'X\n', hold: '' },
       })
-      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nstarted\ngo\nwritten\nhold\n')
+      await writeFile(
+        path.join(root, '.gitignore'),
+        '.vx/cache/\ndist/\nstarted\ngo\nwritten\nhold\n',
+      )
       commit()
       const pending = run({ cwd: root, tasks: ['build', 'fail'], log: logger, failFast: true })
       await reached(path.join(app, 'started'))
