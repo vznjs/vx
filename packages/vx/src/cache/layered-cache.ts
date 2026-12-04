@@ -626,10 +626,11 @@ export class LayeredCache implements CacheLayer {
         spilled = file
         packed = undefined
       } catch {
-        // No writable temp directory: held in memory instead.
+        // quiet: a local temp, no remote: none writable holds the bytes in memory.
       }
     }
     const spill = spilled
+    // quiet: removing a local temp, no remote; a leftover is the OS temp's.
     const unspill = (): void => {
       if (spill !== undefined) void unlink(spill).catch(() => undefined)
     }
@@ -660,6 +661,7 @@ export class LayeredCache implements CacheLayer {
         return
       }
       const sent = send()
+      // quiet: each lane reports its own upload fault; `settle` hands the same promise on.
       void sent.finally(unspill).catch(() => undefined)
       settle(sent)
     })
