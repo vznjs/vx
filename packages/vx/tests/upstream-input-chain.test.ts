@@ -59,7 +59,7 @@ it('a save stats a file its tasks share once, however many read it', async () =>
       // The task's command: a window over the project, as each task's is.
       const close = windows.open(`a#t${i}`, dir, 'project')
       keyed.dispatched(args(i))
-      keyed.ran(args(i), [{ path: file, digest: 'A', since }], since)
+      keyed.ran(args(i), { facts: [{ path: file, digest: 'A', since }] }, since)
       close()
       if (i > 0) {
         expect(await keyed.moved(args(i))).toBeUndefined()

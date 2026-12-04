@@ -51,6 +51,8 @@ interface Keyed {
    * rewrite of an input its glob covers moves nothing).
    */
   unchecked?: boolean
+  /** An unchecked task's file new to its globs since its key, which its command may have read. */
+  added?: () => string | undefined
 }
 
 /**
@@ -201,7 +203,11 @@ export class KeyedTasks {
    * task that never saves, so an edit made while it ran is its dependants'
    * to see).
    */
-  ran(args: ExecuteArgs, facts: readonly InputFact[] | undefined, at?: number): void {
+  ran(
+    args: ExecuteArgs,
+    described: { facts: readonly InputFact[]; added?: () => string | undefined } | undefined,
+    at?: number,
+  ): void {
     if (this.keepers.size > 0 && args.executor.capabilities?.remote !== true)
       this.ranHere.push(args.node)
     const k = this.keyed.get(args.node.id)
@@ -211,7 +217,10 @@ export class KeyedTasks {
       k.atMs = Date.now()
     } else k.unchecked = true
     k.ran = true
-    if (facts !== undefined) k.facts = facts
+    if (described !== undefined) {
+      k.facts = described.facts
+      if (at === undefined && described.added !== undefined) k.added = described.added
+    }
     this.dirty.add(args.node.id)
   }
 
@@ -485,7 +494,11 @@ function movedSince(
   // A write stamped in the tick `at` was read in may be the task's own last
   // one (tsdown's package.json): judged by its bytes. Any later one moved
   // the file whatever it holds.
-  if (k.facts !== undefined)
+  if (k.facts !== undefined) {
+    // A file new to an unchecked task's globs since its key: its command
+    // may have read it (`cat src/*`), and its key never folded it.
+    const added = k.added?.()
+    if (added !== undefined) return added
     return unwritten(k.facts, at, ctimeOf)
       ? undefined
       : movedInput(
@@ -494,6 +507,7 @@ function movedSince(
           at,
           (_, ctimeMs) => k.unchecked === true || ctimeMs <= at,
         )
+  }
   return movedFile(k, dependant, ctimeOf)
 }
 

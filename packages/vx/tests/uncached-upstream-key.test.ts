@@ -73,13 +73,14 @@ describe('an uncached upstream that writes an un-ignored file', () => {
       expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
       expect(await upstreamKeyMoved(root)).toBe(true)
       expect(await thisRun(root, 'web#build')).toContain('· success · executed')
-      // The dependent's why names the upstream as the moved component.
+      // The first run saved nothing: it read a file the upstream's key never
+      // folded, and its why says so.
       const why = await vx(root, ['why', 'web#build'])
       // The previous row reads as this run's does: it ran too.
       expect(why.out.split('\n').find((l) => l.startsWith('  previous'))).toContain(
         '· success · executed',
       )
-      expect(why.out).toMatch(/changed\s+upstream\s+lib#build/)
+      expect(why.out).toMatch(/packages\/lib\/dist\.txt`, an input of lib#build, changed/)
 
       expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
       expect(await upstreamKeyMoved(root)).toBe(false)

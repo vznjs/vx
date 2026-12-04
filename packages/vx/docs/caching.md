@@ -1095,7 +1095,8 @@ from 120 s to 288 s). One written since that task's key was taken (a
 miss: its command's end; a hit: its key), or a link whose target was,
 withholds the entry. A miss that saves nothing, such as an uncached task,
 has no re-check of its own: its inputs' bytes before its command stand,
-so an edit while it ran withholds the entry, and its own identical
+so an edit while it ran withholds the entry, as does a file new to its
+globs (its command may have read it), and its own identical
 rewrite of a file its glob covers does not:
 ``[vx] app#build: `packages/lib/src/a.ts`, an input of lib#build, changed
 after that task's key was taken — …``, naming the run's task that may

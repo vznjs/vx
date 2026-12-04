@@ -1439,6 +1439,53 @@ describe('outputs.clean: false and an edit during the command', () => {
   )
 
   it(
+    "a cached dependant saves nothing over a file added to an uncached dependency's inputs while it ran",
+    async () => {
+      const lib = await addProject(root, 'lib', {
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p dist; touch started; while [ ! -f go ]; do sleep 0.01; done; cat src/* > dist/out.js' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] },
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n' },
+      })
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                dependsOn: ['^gen'],
+                exec: { command: 'mkdir -p dist; cat ../lib/dist/out.js > dist/out.js' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/b.ts': 'B\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nstarted\ngo\n')
+      commit()
+      const pending = runTask('build')
+      await reached(path.join(lib, 'started'))
+      await writeFile(path.join(lib, 'src', 'new.ts'), 'NEW\n')
+      await writeFile(path.join(lib, 'go'), '')
+      await pending
+
+      await rm(path.join(lib, 'src', 'new.ts'))
+      await rm(path.join(app, 'dist'), { recursive: true, force: true })
+      await runTask('build')
+      // Before the fix: `X NEW`, saved under the key of `X` alone.
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('X\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
     "a cached dependant saves nothing over what an uncached dependency's input link reaches, edited while it ran",
     async () => {
       const lib = await addProject(root, 'lib', {
