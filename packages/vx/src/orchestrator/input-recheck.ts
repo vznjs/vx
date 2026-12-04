@@ -289,7 +289,7 @@ export async function keyStillTrue(
  * built from bytes an edit has since replaced yet newer than the edit: a
  * tool judging by mtime (`tsc -b`, make) found itself up to date, passed,
  * and the old bytes were saved under the edit's key. Dated back to just
- * before the run began, they are older than any edit the re-check found.
+ * before the run began, they are older than any edit made while it ran.
  */
 export async function backdateKeptOutputs(m: MissRun): Promise<void> {
   if (!m.policy.keepOutputs) return
@@ -297,9 +297,25 @@ export async function backdateKeptOutputs(m: MissRun): Promise<void> {
 }
 
 /**
- * Dates `args`'s task's outputs to just before the run began (see
- * `backdateKeptOutputs`): a hit restored after an input moved is dated now,
- * newer than the edit, the same trap.
+ * A run that saves nothing (no save planned, a failure, a kill, an earlier
+ * check) may never have re-checked its key, so its kept outputs are dated
+ * back whether or not an input moved: a local run of a cacheable task, or
+ * one built over an unkeyed upstream.
+ */
+export async function backdateUnsaved(m: MissRun): Promise<void> {
+  const { policy, args } = m
+  if (
+    (policy.unkeyedUpstream !== undefined || (policy.cacheable && !policy.remoteOnly)) &&
+    args.executor.capabilities?.remote !== true
+  )
+    await backdateKeptOutputs(m)
+}
+
+/**
+ * Dates `args`'s task's outputs newer than the run's start back to just
+ * before it (see `backdateKeptOutputs`): a hit restored after an input moved
+ * is dated now, newer than the edit, the same trap. An older file keeps its
+ * date. Dating never changes an outcome: an output it cannot list is left.
  */
 export async function backdateOutputs(
   args: ExecuteArgs,
@@ -312,23 +328,30 @@ export async function backdateOutputs(
     workspaceRoot: args.run.workspaceRoot,
     declared: node.config.inputs,
   }
-  const files = [
-    ...(outputs.length === 0
-      ? []
-      : await resolveOutputs({
-          projectDir: node.projectDir,
-          outputs,
-          nestedProjectDirs: args.outputNestedDirs ?? args.nestedProjectDirs,
-          inputs,
-        })),
-    ...(wsOutputs.length === 0
-      ? []
-      : await resolveWorkspaceOutputs({
-          workspaceRoot: args.run.workspaceRoot,
-          outputs: wsOutputs,
-          inputs,
-        })),
-  ]
+  let files: string[]
+  try {
+    files = [
+      ...(outputs.length === 0
+        ? []
+        : await resolveOutputs({
+            projectDir: node.projectDir,
+            outputs,
+            nestedProjectDirs: args.outputNestedDirs ?? args.nestedProjectDirs,
+            inputs,
+          })),
+      ...(wsOutputs.length === 0
+        ? []
+        : await resolveWorkspaceOutputs({
+            workspaceRoot: args.run.workspaceRoot,
+            outputs: wsOutputs,
+            inputs,
+          })),
+    ]
+  } catch {
+    // A refused output (a link out of the project) is the save's to say;
+    // a failed or killed run reports its own outcome.
+    return
+  }
   // Just before the run, never further: a make-style dependant keeping its
   // own outputs would take a date before its last build as older and skip
   // (a watch cycle starts soon after the last).

@@ -1444,6 +1444,31 @@ describe('outputs.clean: false and an edit during the command', () => {
   )
 
   it(
+    'a failed run whose output is a link out of its project still fails as itself',
+    async () => {
+      await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                exec: { command: 'ln -s .. dist; exit 3' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist\n')
+      commit()
+      const r = await run({ cwd: root, tasks: ['build'], log: logger })
+      expect(statusOf(r, 'app#build')).toBe('failed')
+      expect(r.outcomes[0]?.exitCode).toBe(3)
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a task fail-fast killed dates its kept outputs before an edit made while it ran',
     async () => {
       const app = await addProject(root, 'app', {

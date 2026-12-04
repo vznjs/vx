@@ -30,7 +30,7 @@ import {
   unsavedOutputMatches,
 } from './attempt-outputs.js'
 import { buildRequest } from './attempt-request.js'
-import { backdateKeptOutputs } from './input-recheck.js'
+import { backdateUnsaved } from './input-recheck.js'
 import { bracketLiteralHint, unicodeFormHint } from './miss-save.js'
 import { declareStateHint, stateLeft } from './undeclared-state.js'
 import type { MissRun, PriorAttempt } from './miss-run.js'
@@ -213,8 +213,7 @@ export async function runAttempts(
     if (shutdown) {
       // Killed mid-command (`--fail-fast`, Ctrl-C), it kept what it wrote,
       // maybe from bytes an edit has since replaced (task-save.ts).
-      if (policy.cacheable && !policy.remoteOnly && args.executor.capabilities?.remote !== true)
-        await backdateKeptOutputs(m)
+      await backdateUnsaved(m)
       const outcome: TaskOutcome = {
         node,
         status: 'aborted',
