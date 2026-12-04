@@ -67,7 +67,17 @@ function endsOnStop(
               void reader.cancel().catch(() => undefined)
             }, idleMs)
           : undefined
-      const next = await reader.read().finally(() => clearTimeout(timer))
+      // A body that broke off (a reset, a plugin's pace floor) is the
+      // remote's transfer, not its answer: asked again by `getSaved`, as a
+      // stall is. Bad bytes stay what they are.
+      const next = await reader
+        .read()
+        .catch((err: unknown) => {
+          throw stop || isCorruptArtifact(err) || !(err instanceof Error)
+            ? err
+            : new Stalled(err.message, { cause: err })
+        })
+        .finally(() => clearTimeout(timer))
       if (stop) controller.error(new Error('the run was stopped'))
       else if (idle)
         controller.error(

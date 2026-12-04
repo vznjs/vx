@@ -1152,7 +1152,8 @@ local concerns.
 - No write-batching or retry on transient errors. Fire-and-forget. The
   one retry is `getSaved`'s: an entry another machine of the run saved
   must come home, so a download of it that stalled (`Stalled`: no answer,
-  or no bytes, within `run.pluginTimeout`) is asked again, backing off,
+  or no bytes, within `run.pluginTimeout`) or whose body broke off (a
+  reset, a plugin's pace floor) is asked again, backing off,
   while ten of those bounds have not passed (30 s by default; an ask that
   goes quiet ends one bound later, one that streams is never cut), and a
   remote that holds none is asked once more, since a CDN may serve a 404
@@ -1161,7 +1162,8 @@ local concerns.
   one request in "N more requests failed", and one that lands drops its
   download failures from the task's row. A `getSaved` pull stays out of
   `downloads`, so a `get` beside it that gives up its slow body gives up
-  only its own (2026-11-25: two stalled downloads failed a green DTE run).
+  only its own (2026-11-25: two stalled downloads failed a green DTE run;
+  2026-12-04: one under `@vzn/vx-cache`'s 1 MiB/s floor did).
 - One bound, on waiting, never on working: a `get` that has not
   answered within `run.pluginTimeout` (3 s), or a body that sends no
   bytes for as long (`endsOnStop`), is a miss, warned by plugin, and the

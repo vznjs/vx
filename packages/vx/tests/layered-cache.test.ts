@@ -562,6 +562,37 @@ describe('LayeredCache', () => {
       ])
     })
 
+    // A body that broke off midway (a reset, the plugin's own pace floor)
+    // failed a DTE run whose task passed on its worker (CI, 2026-12-04:
+    // "3473408 bytes in 30000 ms, under 1 MiB a second").
+    it('getSaved() asks again past a download that broke off', async () => {
+      await saveSample(makeLayered(), 'h-broke')
+      const whole = remote.store.get('h-broke')!
+      await wipeLocal()
+      let gets = 0
+      const broken = (): Response =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(whole.slice(0, 8))
+              c.error(new Error('8 bytes in 30000 ms, under 1 MiB a second'))
+            },
+          }),
+        )
+      const flaky: RemoteCacheLayer = {
+        ...remote.layer,
+        get: async (hash) =>
+          ++gets === 1 ? { body: broken(), durationMs: 1 } : remote.layer.get(hash),
+      }
+      const errors: Error[] = []
+      const layered = layeredOver(local, flaky, { onRemoteError: (e) => errors.push(e) })
+      const entry = await withTimeout('20ms', () => layered.getSaved('h-broke'))
+      expect([entry?.stdout, gets]).toEqual(['compiling…', 2])
+      expect(errors.map((e) => e.message)).toEqual([
+        'download h-broke failed: 8 bytes in 30000 ms, under 1 MiB a second',
+      ])
+    })
+
     it('getSaved() asks again past a get that does not answer', async () => {
       await saveSample(makeLayered(), 'h-quiet')
       await wipeLocal()
