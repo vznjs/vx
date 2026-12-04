@@ -610,22 +610,29 @@ async function movedFile(
       ? k.at - (k.atMs - indexedAtMs)
       : k.at
   k.files ??= ownInputs(k.args)
-  const { projectDir } = k.args.node
+  const { projectDir, id } = k.args.node
+  const reusedMs = gitFilesCache?.reusedSinceMs(id)
   for (const f of await k.files) {
-    const ctimeMs = ctimeOf(f)
-    if (ctimeMs === undefined) {
-      // Gone: since `at` only if its directory changed since.
-      if (changedAfter(path.dirname(f), at)) return f
-      continue
-    }
-    // Only an OID git vouched for is as old as its listing: any other file
-    // the key hashed when it was taken. A dependency's restore before the key
-    // (a codegen's `gen/`), judged from the listing, withheld every
+    // An OID git vouched for is as old as its listing; a hash the key took
+    // from another task's as old as that one (`reusedSinceMs`). Any other
+    // file the key hashed when it was taken: a dependency's restore before
+    // the key (a codegen's `gen/`), judged from the listing, withheld every
     // dependant's save.
     const oid =
       gitFilesCache?.oidsFor(projectDir)?.get(f) ??
       gitFilesCache?.oidsFor(dependant.run.workspaceRoot)?.get(f)
-    const from = oid === undefined ? k.at : at
+    const from =
+      oid !== undefined
+        ? at
+        : reusedMs !== undefined && reusedMs < k.atMs
+          ? Math.max(at, k.at - (k.atMs - reusedMs))
+          : k.at
+    const ctimeMs = ctimeOf(f)
+    if (ctimeMs === undefined) {
+      // Gone: since `from` only if its directory changed since.
+      if (changedAfter(path.dirname(f), from)) return f
+      continue
+    }
     if (ctimeMs > from) return f
     if (ctimeMs < from - stampGrainMs(ctimeMs)) continue
     // Its tick: the identity the run learned for it, if it learned one.

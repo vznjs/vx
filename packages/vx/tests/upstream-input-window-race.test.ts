@@ -98,6 +98,7 @@ it("a hit's input written after git listed it, before its key, has moved", async
       enumeratedAtMs,
       oidsFor: () => new Map([[file, 'LISTED']]),
       identityOf: () => undefined,
+      reusedSinceMs: () => undefined,
     },
   }
   const args = { node: nodes.get('app#build')!, run, executor: {} } as unknown as ExecuteArgs
@@ -127,7 +128,12 @@ it("a hit's untracked input written after git listed it, before its key, has not
     workspaceRoot: root,
     cacheDir: root,
     cache: { memo: { hashFile: async () => 'GEN' } },
-    gitFilesCache: { enumeratedAtMs, oidsFor: () => undefined, identityOf: () => undefined },
+    gitFilesCache: {
+      enumeratedAtMs,
+      oidsFor: () => undefined,
+      identityOf: () => 'GEN',
+      reusedSinceMs: () => undefined,
+    },
   }
   const args = (id: string) =>
     ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
@@ -135,4 +141,40 @@ it("a hit's untracked input written after git listed it, before its key, has not
   keyed['keyed'].get('app#build')!.files = Promise.resolve([file])
   // Before the fix: judged from git's listing, app#test's save was withheld.
   expect(await keyed.moved(args('app#test'))).toBeUndefined()
+})
+
+it("a hit's untracked input edited after a hash its key reused, before its key, has moved", async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-window-race-'))
+  const app = path.join(root, 'app')
+  await mkdir(path.join(app, 'src'), { recursive: true })
+  const file = path.join(app, 'src/shared')
+  writeFileSync(file, 'OLD\n')
+  const nodes = new Map<string, TaskNode>([
+    ['app#build', node('app#build', app)],
+    ['app#test', node('app#test', app, ['app#build'])],
+  ])
+  const enumeratedAtMs = Date.now()
+  await Bun.sleep(20)
+  // Another task's key hashed it; an editor wrote it after; app#build's key reused that hash.
+  const learnedAtMs = Date.now()
+  await Bun.sleep(20)
+  writeFileSync(file, 'EDITED\n')
+  await Bun.sleep(50)
+  const keyed = new KeyedTasks(nodes, fsClockNow(root), Date.now())
+  const run = {
+    workspaceRoot: root,
+    cacheDir: root,
+    cache: { memo: { hashFile: async () => 'EDITED' } },
+    gitFilesCache: {
+      enumeratedAtMs,
+      oidsFor: () => undefined,
+      identityOf: () => 'OLD',
+      reusedSinceMs: () => learnedAtMs,
+    },
+  }
+  const args = (id: string) =>
+    ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
+  keyed.dispatched(args('app#build'))
+  keyed['keyed'].get('app#build')!.files = Promise.resolve([file])
+  expect((await keyed.moved(args('app#test')))?.file).toBe(file)
 })
