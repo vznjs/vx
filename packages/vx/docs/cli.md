@@ -5024,9 +5024,10 @@ Or declare no outputs for a task that rewrites files in place.
 - Another task's outputs: its key must not read them, and `dependsOn`
   already cascades.
 - A dependency's output read with that task left out of `inputs.tasks`:
-  it stands only where the key hashes it. One git ignores, reached only
-  through a glob, is refused: name it outright, or fold the task.
-  `vx lock --check` asks git again, so a `.gitignore` edit after the
+  it stands only where the key hashes it.
+- One git ignores, reached only through a glob, is refused: name it
+  outright, or fold the task.
+- `vx lock --check` asks git again, so a `.gitignore` edit after the
   lock fails it.
 - `vx lock` refuses it, not a run: a run trusts the graph the lock
   holds.

@@ -2044,11 +2044,14 @@ interface Overlap {
   reader: TaskNode
   writer: TaskNode
   prefix: string
-  /** The fixed prefixes of the reader's globs that cover it whole: one in an ignored path keys it. */
-  names: string[]
+  /**
+   * Each of the reader's globs that reaches it, with its fixed prefix (one in an
+   * ignored path is walked, so keys what it matches) and whether it covers it whole.
+   */
+  reach: { glob: string; prefix: string; covers: boolean }[]
   refuse: () => UserError
-  /** The refusal when the reader depends on the writer unfolded, yet its glob keys none of the output. */
-  unkeyed: () => UserError
+  /** The refusal when the reader depends on the writer unfolded, yet `glob` keys none of the output. */
+  unkeyed: (glob: string) => UserError
 }
 
 /** Each overlapped output, root-relative, and every reader of it. */
@@ -2097,7 +2100,7 @@ function refuseOverlaps(
   }
   for (const list of decoupled.values()) {
     for (const o of list) {
-      for (const p of o.names) if (p !== '') prefixes.add(p).add(`${p}/`)
+      for (const { prefix: p } of o.reach) if (p !== '') prefixes.add(p).add(`${p}/`)
     }
   }
   const ignored = checkIgnoreSync(workspaceRoot, [
@@ -2118,7 +2121,12 @@ function refuseOverlaps(
   }
   for (const [g, list] of decoupled) {
     for (const o of list) {
-      if (pass.has(g) && !o.names.some(named)) throw o.unkeyed()
+      if (!pass.has(g)) continue
+      // A glob in an ignored path keys what it matches; one that is not keys
+      // none of it, unless a keying glob covers the whole output.
+      const blind = o.reach.find((r) => !named(r.prefix))
+      if (blind !== undefined && !o.reach.some((r) => r.covers && named(r.prefix)))
+        throw o.unkeyed(blind.glob)
     }
   }
 }
@@ -2233,9 +2241,13 @@ function readsOutputs(
         reader: reader.node,
         writer: writer.node,
         prefix: prefix === '.' ? '' : prefix,
-        names: reader.globs
-          .filter((g) => g === mine || covers(g, mine))
-          .map((g) => rootless(staticPrefix(readerAt + g))),
+        reach: reader.globs
+          .filter((g) => outputsOverlap(g, go))
+          .map((glob) => ({
+            glob,
+            prefix: rootless(staticPrefix(readerAt + glob)),
+            covers: glob === mine || covers(glob, mine),
+          })),
         refuse: () =>
           new UserError(
             `${reader.node.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
@@ -2250,7 +2262,7 @@ function readsOutputs(
                   `${reader.node.id}'s inputs.tasks, so its key hashes those bytes instead.`),
             'VX_E_INPUT_IS_OUTPUT',
           ),
-        unkeyed: () => {
+        unkeyed: (glob) => {
           const fixes = [
             // A name with no folder of its own (`**/*.gen.ts`) is walked nowhere: only folding keys it.
             ...(rootless(staticPrefix(out)) === ''
@@ -2262,7 +2274,7 @@ function readsOutputs(
               : `fold the dependency it reaches ${writer.node.id} through into its inputs.tasks`,
           ]
           return new UserError(
-            `${reader.node.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
+            `${reader.node.id} reads ${JSON.stringify(glob.slice(at.length))} in inputs.${field}, which matches ` +
               `${writer.node.id}'s output ${JSON.stringify(shown)} — git ignores that output and a glob keys ` +
               `no ignored file, so with ${writer.node.id} left out of its key, its key never sees ` +
               `those bytes. Key it: ${fixes.join(', or ')}.`,
