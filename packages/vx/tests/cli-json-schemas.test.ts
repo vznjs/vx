@@ -826,7 +826,7 @@ describe('each schema object is its source type', () => {
 
   it('cache', () => {
     expect(def('cache', 'prune')).toEqual(
-      keys<PruneResult & { dry: boolean }>({
+      keys<Omit<PruneResult, 'unremovable'> & { dry: boolean }>({
         dry: true,
         evicted: true,
         bytesFreed: true,
