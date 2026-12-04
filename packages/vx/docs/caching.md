@@ -1994,7 +1994,10 @@ keeps each output at its row's path and nothing else (v53). A
 `.vx-meta.json` and an `outputs/` level once took a 4 KiB block each,
 ~8 of the ~16 KiB a small entry spent on the file system beyond its
 files (217 against 225 KiB an entry on the 500-task bench; a tree save
-16 to 26 % faster, a restore unchanged). An upload rebuilds the archive's sidecar from the rows,
+16 to 26 % faster, a restore unchanged). A save stats and writes, and a
+restore copies, at most 256 files at once: all at once, a 100,000-file
+output held ~4 KB a file in flight (a restore peaked at 370 MB, now
+265 MB, as fast). An upload rebuilds the archive's sidecar from the rows,
 each link held to its row's length and CRC-32. With
 `cache.store.decompress: false` an artifact is instead one `<hash>.tar.zst`
 holding `stdout`, `outputs/`, `workspace-outputs/`, `.vx-meta.json` and

@@ -202,3 +202,34 @@ export function watchEvaluations(w: EvalWatch | undefined): void {
 export function evalWatcher(): EvalWatch | undefined {
   return evalWatch
 }
+
+/**
+ * `fn` over every item in order, at most `limit` at once, every started call
+ * settled before the first failure is thrown and none started after it. At
+ * once, a 100,000-file output held ~4 KB per file in flight: its save peaked
+ * ~450 MB.
+ */
+export async function settleEach<T, R>(
+  items: readonly T[],
+  fn: (item: T) => Promise<R>,
+  limit = SETTLE_EACH_LIMIT,
+): Promise<R[]> {
+  const out: R[] = Array.from({ length: items.length })
+  let next = 0
+  let failed: { reason: unknown } | undefined
+  const worker = async (): Promise<void> => {
+    while (failed === undefined && next < items.length) {
+      const i = next++
+      try {
+        out[i] = await fn(items[i]!)
+      } catch (reason) {
+        failed ??= { reason }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  if (failed !== undefined) throw failed.reason
+  return out
+}
+
+const SETTLE_EACH_LIMIT = 256
