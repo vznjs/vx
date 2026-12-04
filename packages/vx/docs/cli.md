@@ -6643,8 +6643,9 @@ reads why without the terminal.
   or a store under home the sandbox denies (`security.md`).
 - `inputs`, cached tasks: the reads of its project no `inputs.files` glob
   matches. A directory whose contents a glob keys, such as `public` under
-  `public/**`, is not named. A read of the project itself is named `**`,
-  and nothing under a `.git` is named.
+  `public/**`, is not named.
+- A read of the project itself is named `**`. Nothing under a `.git` is
+  named.
 - `workspaceFiles`: its reads elsewhere in the workspace no
   `inputs.workspaceFiles` glob matches.
 - Those two are the terminal's `and, if the output depends on them, …`
