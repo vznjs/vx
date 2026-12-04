@@ -771,34 +771,46 @@ describe('runPersistent', () => {
   // written in 120 pieces cost `.*up` the whole growing line 120 times, and
   // a longer one froze vx (a 600 KB line held it past a SIGTERM for minutes).
   it('tests a long open line once, when its break arrives', async () => {
-    // Against the same writes under a pattern that fails at once: the
-    // writes' own sleeps vary with the machine's load. `.*up` is quadratic
-    // in the line: tested once on 32 KB it costs ~0.5 s, tested whole on
-    // each of the 160 writes ~25 s. A 64 KB line cost ~2 s once, and a
-    // loaded CI runner took it past the bound.
-    const timeTo = async (readyWhen: string): Promise<number> => {
-      const spawn = runPersistent({
-        command: `i=0; while [ $i -lt 160 ]; do printf '%0200d' 0; sleep 0.01; i=$((i+1)); done; printf '\\nup\\n'; exec sleep 30`,
-        cwd,
-        env: { PATH: process.env.PATH ?? '' },
-        readyWhen,
-      })
-      try {
-        const t = performance.now()
-        await spawn.ready
-        return performance.now() - t
-      } finally {
-        spawn.child!.kill('SIGKILL')
-        await spawn.child!.exited
+    // Counted, not timed: a timed arm flaked on loaded CI, and writes that
+    // coalesce under a slow pattern hid the bug. Each test of the pattern is
+    // tallied by the characters it scans; tested whole on each write, an open
+    // line of L scans ~L/2 per write.
+    const source = '^ready-mark'
+    const real = RegExp.prototype.test
+    let scanned = 0
+    let tests = 0
+    RegExp.prototype.test = function (this: RegExp, str: string): boolean {
+      if (this.source === source) {
+        tests++
+        scanned += str.length - (this.global ? this.lastIndex : 0)
       }
+      return real.call(this, str)
     }
-    const cheap = await timeTo('^up')
-    // Asked again once past the bound: a 6.9 s stall of a CI runner (its
-    // event loop held, nothing of vx's running) failed one arm alone.
-    const costly = await timeTo('.*up')
-    const bound = cheap * 3 + 2_000
-    expect(costly < bound ? costly : await timeTo('.*up')).toBeLessThan(bound)
-  }, 120_000)
+    const chunks: number[] = []
+    const spawn = runPersistent({
+      command: `i=0; while [ $i -lt 80 ]; do printf '%0400d' 0; sleep 0.01; i=$((i+1)); done; printf '\\nready-mark\\n'; exec sleep 30`,
+      cwd,
+      env: { PATH: process.env.PATH ?? '' },
+      readyWhen: source,
+      onStdout: (text) => chunks.push(text.length),
+    })
+    try {
+      await spawn.ready
+    } finally {
+      RegExp.prototype.test = real
+      spawn.child!.kill('SIGKILL')
+      await spawn.child!.exited
+    }
+    const line = 80 * 400
+    // Fewer tests and the writes coalesced: the whole-line bug would scan
+    // little more than the line and pass unseen.
+    expect(tests).toBeGreaterThanOrEqual(8)
+    // Each test scans its chunk and the 1 KB before it, plus the line once
+    // at its break and the marker's own line.
+    expect(scanned).toBeLessThanOrEqual(
+      tests * 1024 + chunks.reduce((n, c) => n + c, 0) + line + 64,
+    )
+  }, 60_000)
 
   it('does not read a long open line searched from a write as starting there', async () => {
     // Searched from 1 KB before the last write, a slice of the line would
