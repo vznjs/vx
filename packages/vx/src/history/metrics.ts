@@ -415,14 +415,38 @@ function runWritesCache(db: Database, id: string | null, writes = writesCache): 
 function withheldSave(db: Database, runId: string | null, taskId: string): string | undefined {
   if (runId === null) return undefined
   const head = `[vx] ${taskId}: `
-  const said = keptWarnings(db, runId).find((w) => w.startsWith(head) && w.includes('not saved'))
-  if (said === undefined) return undefined
+  const kept = keptWarnings(db, runId)
+  const said = kept.find((w) => w.startsWith(head) && w.includes('not saved'))
+  if (said === undefined) return droppedAtEnd(kept, taskId)
   const what = said.slice(head.length)
   const dash = what.indexOf(' — ')
   if (dash === -1) return what
   // `not saved — <why>; <fix>`: the reason follows the dash.
   if (what.startsWith('not saved — ')) return what.slice(dash + 3).split('; ')[0]
   return what.slice(0, dash)
+}
+
+/**
+ * Why the run's end dropped `taskId`'s saved entry, as its warning said it, up
+ * to the dash: an input, a lockfile or a probe that moved during the run
+ * (`KeyedTasks.sweep`). Its entry is gone, which read as a prune. The warning
+ * names every entry it drops, or the first three and a count.
+ */
+function droppedAtEnd(kept: readonly string[], taskId: string): string | undefined {
+  for (const w of kept) {
+    const dash = w.indexOf(' — ')
+    if (!w.startsWith('[vx] ') || dash === -1) continue
+    const tail = w.slice(dash)
+    const all = tail.includes(' entries this run saved are dropped')
+    const of = /the entries of (.+?) are dropped/.exec(tail)?.[1]
+    if (!all && of === undefined) continue
+    if (of !== undefined) {
+      const more = / and \d+ more$/
+      if (!more.test(of) && !of.split(', ').includes(taskId)) continue
+    }
+    return w.slice('[vx] '.length, dash)
+  }
+  return undefined
 }
 
 /**
