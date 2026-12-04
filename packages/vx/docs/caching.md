@@ -1047,7 +1047,7 @@ make) found itself up to date next run and saved the old bytes under
 the edit's key. A hit restored after one of its inputs moved is dated
 the same way (`tests/inputs-moved.test.ts`), and once the graph is done so
 are the kept outputs of any task whose input moved since its key: a
-dependant's command may have rebuilt them from the old bytes (`tsc -b` builds the projects it
+dependant's command, even one killed mid-run, may have rebuilt them from the old bytes (`tsc -b` builds the projects it
 references; `tests/upstream-input-moved.test.ts`). So are a dependant's,
 when it ran over such a task and is not saved for it: `tsc -b` judges a
 reference by its newest source, which the edit left older than the

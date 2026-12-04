@@ -165,6 +165,15 @@ export class KeyedTasks {
     this.dirty.add(args.node.id)
   }
 
+  /**
+   * A miss's command killed mid-run (`--fail-fast`, Ctrl-C): it saves
+   * nothing, yet may have rebuilt a keeper's outputs (`movedKeepers`).
+   */
+  killed(args: ExecuteArgs): void {
+    if (this.keepers.size > 0 && args.executor.capabilities?.remote !== true)
+      this.ranHere.push(args.node)
+  }
+
   /** A miss's command ended: its facts answer for its inputs from here. */
   ran(args: ExecuteArgs, facts: readonly InputFact[] | undefined, at: number): void {
     if (this.keepers.size > 0 && args.executor.capabilities?.remote !== true)

@@ -214,6 +214,7 @@ export async function runAttempts(
       // Killed mid-command (`--fail-fast`, Ctrl-C), it kept what it wrote,
       // maybe from bytes an edit has since replaced (task-save.ts).
       await backdateUnsaved(m)
+      args.run.keyedTasks?.killed(args)
       const outcome: TaskOutcome = {
         node,
         status: 'aborted',
