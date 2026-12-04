@@ -153,6 +153,40 @@ it("a dependency's kept outputs a dependant rebuilt over an edit are dated befor
   expect(await readFile(path.join(lib, 'dist/out'), 'utf8')).toBe('B\n')
 }, 30_000)
 
+it("a dependency's kept outputs a killed dependant rebuilt over an edit are dated before it", async () => {
+  // As above, but `--fail-fast` kills app once it has rewritten lib's dist.
+  const build =
+    'if [ -f dist/out ] && [ -n "$(find dist/out -newer src/a)" ]; then exit 0; fi; mkdir -p dist; cat src/a > dist/out'
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: { build: {
+      exec: { command: '${build}' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+    } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'cat ../lib/src/a > ${marks}/read && touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && cp ${marks}/read ../lib/dist/out && touch ${marks}/written && sleep 30' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  await addProject(root, 'z', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'while [ ! -f ${marks}/written ]; do sleep 0.01; done; exit 1' },
+    } } }`,
+  })
+  const running = run({ cwd: root, tasks: ['build'], log: logger, failFast: true })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  await writeFile(path.join(lib, 'src/a'), 'B\n')
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(false)
+
+  // Before the fix: `A`, saved under the key of `B`.
+  expect((await run({ cwd: root, tasks: ['lib#build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(lib, 'dist/out'), 'utf8')).toBe('B\n')
+}, 30_000)
+
 it('a dependant that keeps its outputs over an unkeyed dependency is dated before its run', async () => {
   // `tsc -b` in app judges lib by lib's newest source: app built over lib's
   // dist while lib's source was edited mid-build, so lib withheld its save

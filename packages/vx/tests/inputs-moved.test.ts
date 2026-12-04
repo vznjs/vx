@@ -8,7 +8,7 @@
 // before the fix.
 
 import { existsSync, lstatSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -1368,6 +1368,134 @@ describe('outputs.clean: false and an edit during the command', () => {
       await writeFile(path.join(app, 'src', 'a.ts'), 'EDITED\n')
       await writeFile(path.join(app, 'go'), '')
       expect((await pending).ok).toBe(true)
+
+      await runTask('build')
+      // Before the fix: `X`, saved under the key of `EDITED`.
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a failed run dates its kept outputs before an edit made while it ran',
+    async () => {
+      // make's way: a target newer than its sources is up to date, and a
+      // failing recipe leaves what it wrote. The fix and the edit land mid-run.
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                exec: { command: 'ok=$(cat src/ok); mkdir -p dist; if [ -f dist/out.js ] && [ -n "$(find dist/out.js -newer src/a.ts)" ]; then exit 0; fi; cat src/a.ts > dist/tmp; touch started; while [ ! -f go ]; do sleep 0.01; done; cp dist/tmp dist/out.js; rm dist/tmp; [ "$ok" = yes ]' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n', 'src/ok': 'no\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nstarted\ngo\n')
+      commit()
+      const pending = run({ cwd: root, tasks: ['build'], log: logger })
+      await reached(path.join(app, 'started'))
+      await writeFile(path.join(app, 'src', 'a.ts'), 'EDITED\n')
+      await writeFile(path.join(app, 'src', 'ok'), 'yes\n')
+      await writeFile(path.join(app, 'go'), '')
+      expect((await pending).ok).toBe(false)
+
+      await runTask('build')
+      // Before the fix: `X`, saved under the key of `EDITED`.
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a failed run never dates a kept output it left alone after an edit made before it',
+    async () => {
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                exec: { command: 'grep -q yes src/ok || exit 1; mkdir -p dist; if [ -f dist/out.js ] && [ -n "$(find dist/out.js -newer src/a.ts)" ]; then exit 0; fi; cat src/a.ts > dist/out.js' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n', 'src/ok': 'yes\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+      commit()
+      await runTask('build')
+      const old = new Date(Date.now() - 60_000)
+      await utimes(path.join(app, 'dist', 'out.js'), old, old)
+      await writeFile(path.join(app, 'src', 'a.ts'), 'EDITED\n')
+      await writeFile(path.join(app, 'src', 'ok'), 'no\n')
+      expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(false)
+      await writeFile(path.join(app, 'src', 'ok'), 'yes\n')
+
+      await runTask('build')
+      // Dated to the failed run's start, `X` read as newer than `EDITED`.
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a failed run whose output is a link out of its project still fails as itself',
+    async () => {
+      await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                exec: { command: 'ln -s .. dist; exit 3' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist\n')
+      commit()
+      const r = await run({ cwd: root, tasks: ['build'], log: logger })
+      expect(statusOf(r, 'app#build')).toBe('failed')
+      expect(r.outcomes[0]?.exitCode).toBe(3)
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a task fail-fast killed dates its kept outputs before an edit made while it ran',
+    async () => {
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                exec: { command: 'mkdir -p dist; if [ -f dist/out.js ] && [ -n "$(find dist/out.js -newer src/a.ts)" ]; then exit 0; fi; cat src/a.ts > dist/tmp; touch started; while [ ! -f go ]; do sleep 0.01; done; cp dist/tmp dist/out.js; touch written; if [ -f hold ]; then sleep 30; fi' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+              },
+              fail: { exec: { command: 'while [ ! -f written ]; do sleep 0.01; done; exit 1' } },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n', hold: '' },
+      })
+      await writeFile(
+        path.join(root, '.gitignore'),
+        '.vx/cache/\ndist/\nstarted\ngo\nwritten\nhold\n',
+      )
+      commit()
+      const pending = run({ cwd: root, tasks: ['build', 'fail'], log: logger, failFast: true })
+      await reached(path.join(app, 'started'))
+      await writeFile(path.join(app, 'src', 'a.ts'), 'EDITED\n')
+      await writeFile(path.join(app, 'go'), '')
+      expect((await pending).ok).toBe(false)
+      await rm(path.join(app, 'hold'))
 
       await runTask('build')
       // Before the fix: `X`, saved under the key of `EDITED`.

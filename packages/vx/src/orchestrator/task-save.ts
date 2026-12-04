@@ -6,7 +6,7 @@ import { warnOf } from '../report/index.js'
 import type { Attempts } from './attempt.js'
 import { outputsStep, type OwnOutputs } from './attempt-outputs.js'
 import {
-  backdateKeptOutputs,
+  backdateUnsaved,
   keyStillTrue,
   type KeyCheck,
   movedSinceKey,
@@ -77,17 +77,13 @@ export async function saveVerdict(
     const own = await m.guard.own()
     if (own !== undefined) return { kind: 'save', own }
   }
-  // A run that planned no save never re-checked its key: an input edited
-  // while it ran (its own, or a dependency's input it was built over) is
-  // older than what it kept, so a tool judging by mtime (`tsc -b` compares
-  // a reference's newest source with its own outputs) passes next run as
-  // up to date over the old bytes, and that run saves them.
-  if (
-    (policy.unkeyedUpstream !== undefined ||
-      (policy.cacheable && !policy.save && !policy.remoteOnly)) &&
-    args.executor.capabilities?.remote !== true
-  )
-    await backdateKeptOutputs(m)
+  // An input edited while it ran (its own, or a dependency's input it was
+  // built over) is older than what it kept, so a tool judging by mtime
+  // (`tsc -b` compares a reference's newest source with its own outputs,
+  // make a target with its sources) passes next run as up to date over the
+  // old bytes, and that run saves them. A re-check that found one dated
+  // them already.
+  if (!check.unkeyed) await backdateUnsaved(m)
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }
 }

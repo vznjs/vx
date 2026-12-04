@@ -1047,13 +1047,17 @@ make) found itself up to date next run and saved the old bytes under
 the edit's key. A hit restored after one of its inputs moved is dated
 the same way (`tests/inputs-moved.test.ts`), and once the graph is done so
 are the kept outputs of any task whose input moved since its key: a
-dependant's command may have rebuilt them from the old bytes (`tsc -b` builds the projects it
+dependant's command, even one killed mid-run, may have rebuilt them from the old bytes (`tsc -b` builds the projects it
 references; `tests/upstream-input-moved.test.ts`). So are a dependant's,
 when it ran over such a task and is not saved for it: `tsc -b` judges a
 reference by its newest source, which the edit left older than the
-dependant's dist. A run that saves nothing at all (`--cache-policy
-local:r`, `--no-cache`) never re-checks its key, so its kept outputs are
-always dated so. A file
+dependant's dist. A run that saves nothing (`--cache-policy
+local:r`, `--no-cache`, a failed command, or a check before the key's)
+may never re-check its key, so its kept outputs are always dated so:
+make leaves what a failing recipe wrote. So are a task's that
+`--fail-fast` or Ctrl-C killed. Dating only moves a file back: one the
+command never rewrote keeps its older date, or an edit made before the
+run would read as built in. A file
 vx's own output goes to (`vx run build > build.log`, or on Linux
 `| tee build.log`, with the log inside the task's inputs, or a
 dependency's) moves every run: the line says so,
