@@ -297,6 +297,73 @@ describe('vx watch loop (e2e)', () => {
     expect(await readFile(path.join(f.dir, 'shown.txt'), 'utf8')).toBe('A=3\n')
   }, 40_000)
 
+  // turbo()'s `.env` probe keys a git-ignored `.env.local` by printing it,
+  // yet the filter's "no cache key can see it" dropped its edit: a migrated
+  // Next app's `vx watch build` never rebuilt for it.
+  it('a cached task re-runs on a git-ignored file its runtime probe reads', async () => {
+    await writeFile(path.join(f.dir, '.gitignore'), '.env.local\n')
+    await writeFile(path.join(f.dir, '.env.local'), 'A=1\n')
+    await writeFile(
+      path.join(f.dir, 'vx.config.mjs'),
+      `export default { tasks: {
+        show: { exec: { command: 'echo run >> ${f.log}' }, inputs: { files: ['src/**'], runtime: ['cat .env.local'] }, outputs: { files: [] }, cache: true },
+      } }\n`,
+    )
+    f.watch = startWatch(f.root, ['--all'], {}, 'show')
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+
+    await writeFile(path.join(f.dir, '.env.local'), 'A=2\n')
+    await until(async () => (await executions(f.log)) === 2, 'the re-run after the ignored edit')
+  }, 40_000)
+
+  it('a cached task re-runs on a git-ignored file its workspace runtime probe reads', async () => {
+    // turbo()'s root `.env` probe is an `inputs.workspaceRuntime` line.
+    await writeFile(path.join(f.root, '.gitignore'), '.env.local\n')
+    await writeFile(path.join(f.root, '.env.local'), 'A=1\n')
+    await writeFile(
+      path.join(f.dir, 'vx.config.mjs'),
+      `export default { tasks: {
+        show: { exec: { command: 'echo run >> ${f.log}' }, inputs: { files: ['src/**'], workspaceRuntime: ['cat .env.local'] }, outputs: { files: [] }, cache: true },
+      } }\n`,
+    )
+    f.watch = startWatch(f.root, ['--all'], {}, 'show')
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+
+    await writeFile(path.join(f.root, '.env.local'), 'A=2\n')
+    await until(async () => (await executions(f.log)) === 2, 'the re-run after the ignored edit')
+    // CONTROL: an install at the root is no edit.
+    await mkdir(path.join(f.root, 'node_modules'), { recursive: true })
+    await Bun.sleep(SETTLE_MS)
+    expect(w.cycles()).toBe(1)
+  }, 40_000)
+
+  it('a cached task re-runs on a git-ignored file its workspace runtime probe reads, the whole workspace watched', async () => {
+    // A workspaceFiles glob arms one recursive root watch instead.
+    await writeFile(path.join(f.root, '.gitignore'), '.env.local\n')
+    await writeFile(path.join(f.root, '.env.local'), 'A=1\n')
+    await writeFile(
+      path.join(f.dir, 'vx.config.mjs'),
+      `export default { tasks: {
+        show: { exec: { command: 'echo run >> ${f.log}' }, inputs: { files: ['src/**'], workspaceFiles: ['shared/**'], workspaceRuntime: ['cat .env.local'] }, outputs: { files: [] }, cache: true },
+      } }\n`,
+    )
+    f.watch = startWatch(f.root, ['--all'], {}, 'show')
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+
+    await writeFile(path.join(f.root, '.env.local'), 'A=2\n')
+    await until(async () => (await executions(f.log)) === 2, 'the re-run after the ignored edit')
+    // CONTROL: an install at the root is no edit.
+    await mkdir(path.join(f.root, 'node_modules'), { recursive: true })
+    await Bun.sleep(SETTLE_MS)
+    expect(w.cycles()).toBe(1)
+  }, 40_000)
+
   it('a cached task re-runs on a git-ignored file its inputs name outright', async () => {
     await writeFile(path.join(f.dir, '.gitignore'), '.env.local\nother.local\n')
     await writeFile(path.join(f.dir, '.env.local'), 'A=1\n')

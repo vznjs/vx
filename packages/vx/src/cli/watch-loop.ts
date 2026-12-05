@@ -162,7 +162,7 @@ interface WatchLoopArgs {
   outputs: ReadonlyMap<string, readonly string[]>
   /** Declared input globs per directory: never ignored as another task's output. */
   inputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>
-  /** Projects whose uncached task may read a git-ignored file: such a path there is still an edit. */
+  /** Dirs a task may read any file in (`ConfigSweep.uncached`): a git-ignored path there is still an edit. */
   uncached: ReadonlySet<string>
   /** Paths a task's inputs name outright: a git-ignored one there is still an edit. */
   namedIgnored: readonly string[]
@@ -845,7 +845,14 @@ class WatchLoop {
   private rootFileEvent(filename: string): void {
     if (filename === '.vx') return this.dotVxReplaced()
     const claimed = this.claimedRootFiles
-    if (!isWorkspaceConfigFile(filename) && filename !== '.gitignore' && !claimed.has(filename))
+    // A task's `inputs.workspaceRuntime` probe may read a root file no glob
+    // names (turbo()'s root `.env` probe).
+    if (
+      !isWorkspaceConfigFile(filename) &&
+      filename !== '.gitignore' &&
+      !claimed.has(filename) &&
+      (!this.uncached.has(this.workspaceRoot) || this.isIgnoredPath(this.workspaceRoot, filename))
+    )
       return
     if (shapesWatchedSet(filename) || filename === LOCKFILE_NAME || claimed.has(filename))
       this.reread = true
@@ -905,7 +912,13 @@ class WatchLoop {
   }
 
   private wideEvent(filename: string): void {
-    if (!this.matters(filename) || this.isIgnoredPath(this.workspaceRoot, filename)) return
+    // A root file a workspace probe may read matters too (`rootFileEvent`).
+    const probedRoot = this.uncached.has(this.workspaceRoot) && !filename.includes(path.sep)
+    if (
+      (!this.matters(filename) && !probedRoot) ||
+      this.isIgnoredPath(this.workspaceRoot, filename)
+    )
+      return
     const abs = path.join(this.workspaceRoot, filename)
     if (
       shapesWatchedSet(filename) ||
