@@ -1098,8 +1098,9 @@ has no re-check of its own: any write to its inputs while it ran
 withholds the entry, an edit put back by its end too (its command read
 the edit), as does a file new to its globs (its command may have read
 it). Its own identical rewrite of a file its glob covers counts as well,
-unless it declares the file in its outputs or sets `inputs.stability:
-{ strategy: 'mutable' }`, which judges such a write by its bytes:
+unless it declares the file in its outputs or sets an `inputs.stability`
+strategy other than `'immutable'` (`'mutable'`), which judges such a
+write by its bytes:
 ``[vx] app#build: `packages/lib/src/a.ts`, an input of lib#build, changed
 after that task's key was taken — …``, naming the run's task that may
 have written it. A write in that moment's own tick is judged by its
