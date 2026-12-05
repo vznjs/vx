@@ -87,3 +87,35 @@ it('a package with no build gets the default build written with the link taken b
   // No link out: core's default build stays.
   expect(build('p')).toBeUndefined()
 })
+
+// turbo.json naming the link itself (`inputs: ['src/**', 'root.cfg']`): a `!`
+// beside it is refused by `vx lock`, so the name goes and the target is keyed.
+it('a link named by itself is replaced by its target, not negated', async () => {
+  await writeFile(
+    path.join(root, 'turbo.json'),
+    JSON.stringify({ tasks: { build: { inputs: ['src/**', 'root.cfg'] } } }),
+  )
+  await writeFile(path.join(root, 'cfg.txt'), 'c\n')
+  const dir = path.join(root, 'packages', 'a')
+  await mkdir(path.join(dir, 'src'), { recursive: true })
+  await writeFile(path.join(dir, 'src', 'x.ts'), 'x\n')
+  await symlink('../../cfg.txt', path.join(dir, 'root.cfg'))
+  const git = (...args: string[]) => Bun.spawnSync({ cmd: ['git', ...args], cwd: root })
+  git('init', '-q')
+  git('add', '-A')
+  const metas: PackageMeta[] = [
+    {
+      name: 'a',
+      dir,
+      packageJson: { name: 'a', scripts: { build: 'cat root.cfg' } } as never,
+      configPath: null,
+    },
+  ]
+  const build = (await migrateTurbo(root, metas)).projects[0]!.tasks.find(
+    (t) => t.name === 'build',
+  )!
+  const inputs = (build.task as { inputs: Record<string, string[]> }).inputs
+  expect(inputs['files']).not.toContain('root.cfg')
+  expect(inputs['files']).not.toContain('!root.cfg')
+  expect(inputs['workspaceFiles']).toContain('cfg.txt')
+})
