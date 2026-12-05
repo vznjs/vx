@@ -98,3 +98,31 @@ it('names a run-s / run-p / npm-run-all part by every task it runs (M-48)', () =
   // The controls are tasks, so their silence is the rule's, not a gap.
   for (const n of ['dev', 'other', 'plain']) expect(a.tasks.some((t) => t.name === n)).toBe(true)
 })
+
+// `prebuild: npm run clean` rides inside build's command, and ran clean
+// again there with no word: only the script's own text was read.
+it('names a folded hook that runs an own task', () => {
+  const scripts: Record<string, string> = {
+    clean: 'rm -rf dist',
+    prebuild: 'npm run clean',
+    build: 'tsc',
+    // CONTROL: a hook that runs no task of this package.
+    pretest: 'echo hi',
+    test: 'vitest',
+  }
+  const plan = migrateScripts([
+    {
+      name: 'a',
+      dir: '/w/packages/a',
+      packageJson: { name: 'a', scripts } as never,
+      configPath: null,
+    },
+  ])
+  const a = plan.projects.find((p) => p.name === 'a')!
+  const own = (n: string) =>
+    a.tasks.find((t) => t.name === n)!.todos.filter((s) => s.includes("this package's own task"))
+  expect(own('build')).toEqual([
+    "`npm run clean` runs this package's own task again inside the command, beside that task: name it under dependsOn and drop it from the command",
+  ])
+  expect(own('test')).toEqual([])
+})
