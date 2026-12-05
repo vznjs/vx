@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 390,
+    "ported": 391,
     "rest": {
       "pending": [
         "affected-config-tasks",
@@ -814,7 +814,6 @@
         "footer-time-lock-wait",
         "exit-codes-complete",
         "exit-held-loop",
-        "failed-default-build",
         "link-named-hint",
         "file-url-paths",
         "fixture-helpers",
@@ -1239,14 +1238,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1964,
-        "can": 1964,
-        "of": 2033
+        "pass": 1965,
+        "can": 1965,
+        "of": 2034
       },
       "correctness": {
-        "pass": 1633,
-        "can": 1633,
-        "of": 1694
+        "pass": 1634,
+        "can": 1634,
+        "of": 1695
       },
       "efficiency": {
         "pass": 331,
@@ -1269,9 +1268,9 @@
         "of": 194
       },
       "cache": {
-        "pass": 112,
-        "can": 112,
-        "of": 135
+        "pass": 113,
+        "can": 113,
+        "of": 136
       },
       "inputs": {
         "pass": 484,
@@ -1306,14 +1305,14 @@
     },
     "turbo": {
       "all": {
-        "pass": 1323,
-        "can": 1729,
-        "of": 2033
+        "pass": 1324,
+        "can": 1730,
+        "of": 2034
       },
       "correctness": {
-        "pass": 1077,
-        "can": 1406,
-        "of": 1694
+        "pass": 1078,
+        "can": 1407,
+        "of": 1695
       },
       "efficiency": {
         "pass": 246,
@@ -1336,9 +1335,9 @@
         "of": 194
       },
       "cache": {
-        "pass": 89,
-        "can": 109,
-        "of": 135
+        "pass": 90,
+        "can": 110,
+        "of": 136
       },
       "inputs": {
         "pass": 342,
@@ -1374,13 +1373,13 @@
     "nx": {
       "all": {
         "pass": 1346,
-        "can": 1769,
-        "of": 2033
+        "can": 1770,
+        "of": 2034
       },
       "correctness": {
         "pass": 1058,
-        "can": 1436,
-        "of": 1694
+        "can": 1437,
+        "of": 1695
       },
       "efficiency": {
         "pass": 288,
@@ -1404,8 +1403,8 @@
       },
       "cache": {
         "pass": 82,
-        "can": 103,
-        "of": 135
+        "can": 104,
+        "of": 136
       },
       "inputs": {
         "pass": 347,
@@ -1441,13 +1440,13 @@
     "vite-task": {
       "all": {
         "pass": 978,
-        "can": 1333,
-        "of": 2033
+        "can": 1334,
+        "of": 2034
       },
       "correctness": {
         "pass": 821,
-        "can": 1119,
-        "of": 1694
+        "can": 1120,
+        "of": 1695
       },
       "efficiency": {
         "pass": 157,
@@ -1471,8 +1470,8 @@
       },
       "cache": {
         "pass": 74,
-        "can": 89,
-        "of": 135
+        "can": 90,
+        "of": 136
       },
       "inputs": {
         "pass": 315,
@@ -1508,13 +1507,13 @@
     "nix": {
       "all": {
         "pass": 1055,
-        "can": 1336,
-        "of": 2033
+        "can": 1337,
+        "of": 2034
       },
       "correctness": {
         "pass": 906,
-        "can": 1148,
-        "of": 1694
+        "can": 1149,
+        "of": 1695
       },
       "efficiency": {
         "pass": 149,
@@ -1538,8 +1537,8 @@
       },
       "cache": {
         "pass": 86,
-        "can": 106,
-        "of": 135
+        "can": 107,
+        "of": 136
       },
       "inputs": {
         "pass": 348,
@@ -1575,13 +1574,13 @@
     "moon": {
       "all": {
         "pass": 1209,
-        "can": 1645,
-        "of": 2033
+        "can": 1646,
+        "of": 2034
       },
       "correctness": {
         "pass": 966,
-        "can": 1355,
-        "of": 1694
+        "can": 1356,
+        "of": 1695
       },
       "efficiency": {
         "pass": 243,
@@ -1605,8 +1604,8 @@
       },
       "cache": {
         "pass": 87,
-        "can": 109,
-        "of": 135
+        "can": 110,
+        "of": 136
       },
       "inputs": {
         "pass": 352,
@@ -37460,6 +37459,45 @@
         },
         "moon": {
           "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/link-in-a-package-with-no-build-reruns-dependant",
+      "ref": "dmmp3x",
+      "category": "cache",
+      "kind": "correctness",
+      "title": "A dependant reading a link in a package with no build reruns when the link’s target changes",
+      "why": "A package with no build of its own often links a file to another package’s, such as a README.md pointing at the main one. A dependant that copies that file reads it through the link. An edit to the target must run the dependant again with the new bytes; a replay hands back output made from the old ones, and a runner that cannot key the link must not fail the build.",
+      "from": [
+        "failed-default-build"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run q#build"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run q#build"
+        },
+        "nix": {
+          "status": "fail",
+          "step": 3,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run q#build"
         }
       }
     },
