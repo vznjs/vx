@@ -68,6 +68,7 @@ export interface ConfigSweep {
   /**
    * Projects with a task that has a command and no cache, or an
    * `inputs.runtime` probe: it reads what it likes, git-ignored files included.
+   * The workspace root is one when a task has an `inputs.workspaceRuntime` probe.
    */
   uncached: Set<string>
   /** Paths a task's inputs name outright (`namedOutright`), absolute: a git-ignored one is an input. */
@@ -157,6 +158,9 @@ export async function sweepConfigs(
         (task.inputs === undefined || (task.inputs.runtime?.length ?? 0) > 0)
       )
         uncached.add(dir)
+      // Its workspace-root twin reads from the root: turbo()'s root `.env` probe.
+      if (task.exec !== undefined && (task.inputs?.workspaceRuntime?.length ?? 0) > 0)
+        uncached.add(workspaceRoot)
       if (task.inputs !== undefined && task.exec !== undefined) {
         const named = namedOutright(task)
         for (const rel of named.files) namedIgnored.add(path.join(dir, rel))

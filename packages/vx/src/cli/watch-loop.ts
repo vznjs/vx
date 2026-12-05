@@ -845,7 +845,14 @@ class WatchLoop {
   private rootFileEvent(filename: string): void {
     if (filename === '.vx') return this.dotVxReplaced()
     const claimed = this.claimedRootFiles
-    if (!isWorkspaceConfigFile(filename) && filename !== '.gitignore' && !claimed.has(filename))
+    // A task's `inputs.workspaceRuntime` probe reads root files no glob names
+    // (turbo()'s root `.env` probe): every root file may be its input.
+    if (
+      !isWorkspaceConfigFile(filename) &&
+      filename !== '.gitignore' &&
+      !claimed.has(filename) &&
+      (!this.uncached.has(this.workspaceRoot) || this.isIgnoredPath(this.workspaceRoot, filename))
+    )
       return
     if (shapesWatchedSet(filename) || filename === LOCKFILE_NAME || claimed.has(filename))
       this.reread = true
@@ -905,7 +912,13 @@ class WatchLoop {
   }
 
   private wideEvent(filename: string): void {
-    if (!this.matters(filename) || this.isIgnoredPath(this.workspaceRoot, filename)) return
+    // A root file a workspace probe may read matters too (`rootFileEvent`).
+    const probedRoot = this.uncached.has(this.workspaceRoot) && !filename.includes(path.sep)
+    if (
+      (!this.matters(filename) && !probedRoot) ||
+      this.isIgnoredPath(this.workspaceRoot, filename)
+    )
+      return
     const abs = path.join(this.workspaceRoot, filename)
     if (
       shapesWatchedSet(filename) ||

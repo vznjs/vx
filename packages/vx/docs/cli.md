@@ -2751,7 +2751,9 @@ Some paths never start a cycle. Everything else does, and the cache keys decide 
 
 - git is asked (`git check-ignore`) once per debounce window, never per event.
 - `.env.local` or `dist/**` named outright in a task's inputs is watched, by the rule the key reads them (schema.md § gitignore filter).
-- So is an ignored path in the project of a task with an `inputs.runtime` probe, or with a command and no cache: either reads what it likes (turbo()'s `.env` probe keys `.env.local`). One the last cycle wrote is its own, not an edit.
+- So is an ignored path in the project of a task with an `inputs.runtime` probe, or a command and no cache: either reads what it likes.
+- With an `inputs.workspaceRuntime` probe, so is any root file (turbo()'s root `.env` probe).
+- One the last cycle wrote is its own, not an edit.
 - `src/**` over a listed `src` names no ignored `src/dev.log`, so a dev server writing one starts no cycle.
 - Any other ignored path is invisible to every cache key (inputs are tracked plus untracked-not-ignored), so it never names a cycle.
 - A tracked file that matches an ignore pattern is not ignored, by git's own rule. Outside a repository nothing is ignored.
