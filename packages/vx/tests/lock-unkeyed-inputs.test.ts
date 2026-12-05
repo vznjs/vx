@@ -1,4 +1,4 @@
-// What a cached task reads that its key never sees, named at `vx lock`:
+// What a task, cached or not, reads that its key never sees, named at `vx lock`:
 // a glob is a filter over what git lists, so `.env*` leaves out an ignored
 // `.env.production.local` (Vite and Next load it for a production build),
 // and a run named it only on a miss, which a stale hit never brings. A
@@ -123,7 +123,7 @@ describe('vx lock and what a key never sees', () => {
     )
   })
 
-  it('says nothing once the file is named, the name is keyed, or the task is not cached', async () => {
+  it('says nothing once the file is named or the name is keyed', async () => {
     const r = await lock(
       [
         task(
@@ -137,10 +137,28 @@ describe('vx lock and what a key never sees', () => {
           { passThrough: ['VITE_DSN'], secret: ['VITE_DSN'] },
         ),
         task('excluded', { files: ['src/**', '.env*', '!.env.production.local'] }),
-        task('dev', { files: ['src/**'] }, { passThrough: ['VITE_API_URL'] }, false),
       ].join(', '),
     )
     expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: '' })
+  })
+
+  // Inputs are a task's own, not the cache's (M 2026-12-05): an uncached
+  // `gen` reading `**` keys no ignored `.env`, and a cached `build` folding
+  // its key stayed up to date over the output `gen` wrote from the new one.
+  it('names the same for a task with no cache', async () => {
+    const all = await lock(task('all', { files: ['**'] }, {}, false))
+    expect(all.code).toBe(0)
+    expect(all.err).toContain(
+      "packages/app#all: inputs leave out git-ignored .env.production.local (matched by **) — a glob reads only what git lists; name it as a literal input ('.env.production.local') to key on it",
+    )
+    const build = await lock(
+      task('build', { files: ['src/**'] }, { passThrough: ['VITE_API_URL'] }, false),
+    )
+    expect(build.code).toBe(0)
+    expect(build.err).toContain(
+      'packages/app#build: .env, .env.production.local beside its config are in no input',
+    )
+    expect(build.err).toContain('exec.env.passThrough forwards VITE_API_URL')
   })
 
   // `['**']` keys every file git lists, and `.env.production.local` is not one.
