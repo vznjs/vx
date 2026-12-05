@@ -752,6 +752,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-migrate/mapping-cache',
     'vx-migrate/migrate',
     'vx-migrate/migrate-keep-nofollow',
+    'vx-migrate/migrate-link-out',
     'vx-migrate/migrate-nx-adopted-notes',
     'vx-migrate/migrate-nx-npm-env',
     'vx-migrate/migrate-nx-workspace',
