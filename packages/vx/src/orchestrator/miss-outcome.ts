@@ -20,6 +20,7 @@ import {
   rootFileWriteHint,
   sandboxFix,
 } from '../sandbox/index.js'
+import { checkIgnoreSync } from '../util/index.js'
 
 export function missOutcome(
   m: MissRun,
@@ -147,11 +148,28 @@ export function missOutcome(
       node.config.outputs,
       args.nestedProjectDirs,
       node.config.exec?.sandbox?.allow?.read,
+      ignoredIn(node.projectDir),
     )
     if (fix !== undefined) sandbox.fix = fix
     outcome.sandbox = sandbox
   }
   return outcome
+}
+
+/**
+ * Whether git ignores a directory of the project, asked once each and only
+ * for a failed sandboxed task's fix line. Undecided (no git) is not ignored.
+ */
+function ignoredIn(projectDir: string): (dir: string) => boolean {
+  const asked = new Map<string, boolean>()
+  return (dir) => {
+    let ignored = asked.get(dir)
+    if (ignored === undefined) {
+      ignored = checkIgnoreSync(projectDir, [`${dir}/`])?.has(`${dir}/`) === true
+      asked.set(dir, ignored)
+    }
+    return ignored
+  }
 }
 
 /** The keyless tasks a run has named, so each is said once. */

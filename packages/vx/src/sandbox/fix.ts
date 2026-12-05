@@ -80,14 +80,14 @@ function spell(raw: string, kind: 'read' | 'write'): string {
  * `.cache/storybook/`, `.prisma/`): node_modules whole made every
  * installed package writable. Else it is the top directory, and outside
  * the project, where the top is a `..`, the path alone. Not when the task
- * reads that directory as an input: the grant would let it write its own
- * inputs, so it names the path alone.
+ * reads that directory as an input (`readsInput`): the grant would let it
+ * write its own inputs, so it names the path alone.
  */
 function writeGrant(
   abs: string,
   dirs: Dirs,
   isDir: boolean,
-  inputs: readonly string[],
+  readsInput: (dir: string) => boolean,
   outDirs: readonly string[],
 ): string {
   const raw = grantPath(abs, dirs)
@@ -103,9 +103,7 @@ function writeGrant(
   const depth = Math.max(...depths)
   if (depth === 0 || depth >= parts.length) return exact
   const dir = parts.slice(0, depth).join('/')
-  const read =
-    inProject(dir) && inputs.some((g) => readsDir(g, dir)) && !inputs.some((g) => dropsDir(g, dir))
-  return read ? exact : spell(`${dir}/`, 'write')
+  return inProject(dir) && readsInput(dir) ? exact : spell(`${dir}/`, 'write')
 }
 
 /** The directories a task's declared outputs name, spelled as a grant names a path. */
@@ -135,6 +133,16 @@ function readsDir(g: string, dir: string): boolean {
     if (isLiteralPattern(seg) ? seg !== at[i] : !new Bun.Glob(seg).match(at[i]!)) return false
   }
   return true
+}
+
+/**
+ * Whether input glob `g` names `dir` by its literal head (`dist/**`, `dist`):
+ * an entry that names a git-ignored directory keys what is in it, where a
+ * wildcard (`**`) reaches no ignored file.
+ */
+function namesDir(g: string, dir: string): boolean {
+  const segs = g.replace(/^\.\//, '').split('/')
+  return dir.split('/').every((at, i) => segs[i] === at && isLiteralPattern(segs[i]!))
 }
 
 /** Whether input glob `g` is a `!dir/**` that takes back all of `dir`. */
@@ -264,6 +272,13 @@ export function sandboxFix(
   nested: readonly string[] = [],
   /** The task's `allow.read` grants, as written: whether it may list its project (`placeheld`). */
   reads: readonly string[] = [],
+  /**
+   * Whether git ignores a project-relative directory. A glob reaches no
+   * ignored file, so `**` keys nothing in an ignored `dist` or
+   * `node_modules`, and a write there is granted its directory. Undefined:
+   * git lists everything, as for a committed output.
+   */
+  ignored?: (dir: string) => boolean,
 ): SandboxFix | undefined {
   const fix: Record<Kind | 'withheld' | 'inputs' | 'workspaceFiles', Set<string>> = {
     read: new Set(),
@@ -277,6 +292,10 @@ export function sandboxFix(
   // Canonical, as a violation's path is: macOS holds `/var` for `/private/var`.
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
   const outDirs = outputDirs(outputs, dirs)
+  const files = inputs?.files ?? []
+  const readsInput = (dir: string): boolean =>
+    files.some((g) => readsDir(g, dir) && (namesDir(g, dir) || ignored?.(dir) !== true)) &&
+    !files.some((g) => dropsDir(g, dir))
   const listsProject = reads.some((g) => readsWhole(g, dirs.project))
   const output = keyedBy(outputs?.files ?? [])
   let markers: string[] | undefined
@@ -335,7 +354,7 @@ export function sandboxFix(
       }
     } else if (rootFile(v, dirs)) continue
     else if (isTimeNamed(v.path)) {
-      const grant = writeGrant(path.dirname(v.path), dirs, true, inputs?.files ?? [], outDirs)
+      const grant = writeGrant(path.dirname(v.path), dirs, true, readsInput, outDirs)
       fix.write.add(grant === './' ? (timeGlob(path.basename(v.path)) ?? grant) : grant)
     } else if (
       (/^(?:symlink|link|mknod)/.test(v.line) && entryOf(v) === 'missing') ||
@@ -347,12 +366,10 @@ export function sandboxFix(
       // directory is the grant, the project as `.`. So is where a move or
       // link lands: a file bound in place is no name a rename can replace.
       const dir = path.dirname(v.path)
-      fix.write.add(
-        dir === dirs.project ? '.' : writeGrant(dir, dirs, true, inputs?.files ?? [], outDirs),
-      )
+      fix.write.add(dir === dirs.project ? '.' : writeGrant(dir, dirs, true, readsInput, outDirs))
     } else {
       const isDir = v.line.startsWith('mkdir') || entryOf(v) === 'dir'
-      const grant = writeGrant(v.path, dirs, isDir, inputs?.files ?? [], outDirs)
+      const grant = writeGrant(v.path, dirs, isDir, readsInput, outDirs)
       fix.write.add(
         !isDir &&
           listsProject &&

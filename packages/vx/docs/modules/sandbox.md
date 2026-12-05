@@ -1881,6 +1881,7 @@ export function sandboxFix(
   outputs?: Partial<TaskOutputs>, // a write under one is granted its directory
   nested?: readonly string[], // projects nested in this one: a read there is named for inputs.workspaceFiles
   reads?: readonly string[], // its allow.read as written
+  ignored?: (dir: string) => boolean, // whether git ignores a project directory (miss-outcome asks git, once each)
 ): NonNullable<TaskOutcome['sandboxFix']> | undefined
 // a refused write of a per-run name (`*.bun-build`): an ignore glob, not a grant
 export function perRunWriteHint(violations, projectDir, workspaceRoot): SandboxViolation | undefined
@@ -1913,6 +1914,15 @@ For the same reason a literal beside its own directory grant is dropped:
 `rm -rf dist; mkdir dist` named `['dist', 'dist/']`, which `vx lock`
 refuses; `dist/` alone then meets the in-place mount's hint (empty it,
 `rm -rf dist/*`).
+A write is granted its directory (a declared output's, a tool's own in
+`node_modules`) unless the inputs key that directory: then the file alone,
+so the task cannot rewrite its own inputs. A glob reaches no git-ignored
+file, so `inputs: { files: ['**'] }` (vx-migrate's suggestion) keys nothing
+in an ignored `dist` or `node_modules`; only an entry naming the directory
+(`dist/**`) does. Taken for an input there, create-vite's build was named
+each file: vite's per-run lock temp (`.vite/lock/<hash>.json.<pid>.<hex>.tmp`)
+failed the next run on the next name, and `dist/assets/` mounted alone
+failed vite's emptyOutDir.
 A read of the project itself (`git status` lists it) names `.`, which
 covers every other read grant in the project, so the fix names `.` alone,
 as it does for a write.

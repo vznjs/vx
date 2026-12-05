@@ -758,6 +758,39 @@ describe('sandboxFix', () => {
     ])
   })
 
+  // create-vite adopted by vx-migrate keys `inputs: { files: ['**'] }`: a
+  // glob reaches no git-ignored file, so it keys nothing in an ignored
+  // `dist` or `node_modules`. Taken for an input there, every write was
+  // granted by name: vite's per-run lock temp failed the next run on the
+  // next name, and `dist/assets/` mounted alone failed vite's emptyOutDir
+  // (EBUSY on its rmdir).
+  it('takes a glob for no input in a directory git ignores', () => {
+    const write = (p: string) => v(`openat(${p}) = -1 EROFS`, ['write'], path.join(dir, p))
+    const denied = [
+      'dist/index.html',
+      'dist/assets/index-C1aSjDV5.js',
+      'node_modules/.vite/lock/51f492c3b879d12a.json.33.2d6e8f7cd0235.tmp',
+    ].map(write)
+    const ignored = (d: string) => d === 'dist' || d.startsWith('node_modules')
+    const fix = (files: string[], ign?: (d: string) => boolean) =>
+      sandboxFix(denied, dir, dir, undefined, { files }, [], { files: ['dist/**'] }, [], [], ign)
+        ?.write
+    expect(fix(['**'], ignored)).toEqual(['dist/', 'node_modules/.vite/'])
+    // CONTROL: git lists what is there (a committed output, a tracked
+    // install), so the glob keys it and the file alone is the grant.
+    expect(fix(['**'])).toEqual([
+      'dist/assets/index-C1aSjDV5.js',
+      'dist/index.html',
+      'node_modules/.vite/lock/51f492c3b879d12a.json.33.2d6e8f7cd0235.tmp',
+    ])
+    // CONTROL: an entry that names the ignored directory keys it.
+    expect(fix(['src/**', 'dist/**'], ignored)).toEqual([
+      'dist/assets/index-C1aSjDV5.js',
+      'dist/index.html',
+      'node_modules/.vite/',
+    ])
+  })
+
   // Prisma writes the client beside `@prisma/client` in the workspace's
   // install, here bun's store: its declared output's directory is the
   // store whole, the tool's own directory is narrower.
