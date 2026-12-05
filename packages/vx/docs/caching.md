@@ -473,10 +473,10 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     directory's walk skips that project: what the task reads there
     reaches its key as that task's input keys. Otherwise the run
     refuses it (`VX_E_NESTED_INPUT`), as it refuses a glob into another
-    project. A project with no build of its own refuses it in its
-    default `build` too, whose `**` is core's: the refusal asks for a
-    declared `build` that takes the link back and names its target in
-    `inputs.workspaceFiles`. Followed, `b/src/a -> ../../a` keyed `a`'s git-ignored
+    project. A project with no build of its own keys what the link
+    shows in its default `build`, whose `**` is core's: no user wrote it
+    (a package `README.md -> ../../README.md`). A file there that a task
+    its key folds declares is skipped: that task's key holds it. Followed, `b/src/a -> ../../a` keyed `a`'s git-ignored
     `dist`, so `a`'s restore re-keyed `b`, which was never saved
     (2026-11-24). A link in the project to an output of the task, or of
     a task there its key folds (`www -> dist`), keys its target string

@@ -275,6 +275,23 @@ function takenBackUnder(neg: readonly string[], rel: string): string | undefined
  * keyed by its target string alone, an edit to an undeclared file behind it
  * replayed the old output.
  */
+/**
+ * A file behind a walked link in another project that a task the key folds
+ * declares: that task's key holds it. Walked, the default build keyed
+ * `lib`'s own output, and `lib`'s restore re-keyed every dependant.
+ */
+function foldedDeclares(bounds: LinkBounds | undefined, real: string): boolean {
+  if (bounds === undefined || bounds.anywhere) return false
+  const owner = bounds.projects.find((p) => within(p.dir, real))
+  if (owner === undefined || owner.dir === bounds.own) return false
+  const rel = relPosix(owner.dir, real)
+  return (
+    reachOf(bounds.run, bounds.taskId)
+      .get(owner.dir)
+      ?.some((d) => covers(d, rel, false)) === true
+  )
+}
+
 function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
   if (bounds === undefined || bounds.anywhere) return false
   const owner = bounds.projects.find((p) => within(p.dir, real))
@@ -288,6 +305,11 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
     isDir = false
   }
   if (declared?.some((d) => covers(d, rel, isDir)) === true) return true
+  // The default build is core's: no user wrote its `**`, so it keys what the
+  // link shows (a package's README.md -> ../../README.md, with the root a
+  // project, refused every `^build` through it). What a task its key folds
+  // declares there is still skipped (above).
+  if (bounds.run.task(bounds.taskId)?.defaultBuild === true) return false
   const cut = cutDeclaring(bounds, owner.dir, rel, isDir)
   const link = relPosix(bounds.root, bounds.link)
   const own = relPosix(
@@ -299,20 +321,6 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
   const root = owner.name === '//'
   const into = root ? 'the workspace root' : `the project ${owner.name}`
   const of = root ? 'a root task (//#<task>)' : `a task of ${owner.name}`
-  // The default build's `**` is core's: "take the link back" named an inputs
-  // list its project never wrote, and "Depend on" an edge it cannot add.
-  if (bounds.run.task(bounds.taskId)?.defaultBuild === true) {
-    const project = bounds.taskId.slice(0, bounds.taskId.lastIndexOf('#'))
-    throw new UserError(
-      `${project} declares no build, so its default build keys every file of the project: ` +
-        `${link} is a link into ${into} (${target}), and a project's inputs never reach ` +
-        `another project's files, so an edit there would replay a stale hit. Declare build ` +
-        `in ${project}'s vx.config with dependsOn ['^build'], as the default has, inputs.files ` +
-        `that take the link back with "!${own}", and inputs.workspaceFiles that name ` +
-        `${JSON.stringify(target)}.`,
-      'VX_E_NESTED_INPUT',
-    )
-  }
   const named = (bounds.run.task(bounds.taskId)?.config.inputs?.files ?? []).some(
     (g) => g.replace(/^(\.\/)+/, '') === own,
   )
@@ -474,8 +482,9 @@ function walkBehind(dir: string, bounds: LinkBounds | undefined): Behind {
         const child = path.join(abs, e.name)
         if (!skipped(childRel) && !otherProject(bounds, child)) walk(child, childRel)
       } else if (e.isFile() || e.isSymbolicLink()) {
-        if (ownOutput(bounds, path.join(abs, e.name))) outputs = true
-        else files.push(childRel)
+        const child = path.join(abs, e.name)
+        if (ownOutput(bounds, child)) outputs = true
+        else if (!foldedDeclares(bounds, child)) files.push(childRel)
       }
     }
   }
