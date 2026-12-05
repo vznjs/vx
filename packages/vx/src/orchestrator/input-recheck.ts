@@ -294,12 +294,26 @@ export async function keyStillTrue(
  */
 export async function uncachedInputHeld(
   m: MissRun,
-  facts: { facts: readonly InputFact[]; added: () => string | undefined; describedAt: number },
+  facts:
+    | { facts: readonly InputFact[]; added: () => string | undefined; describedAt: number }
+    | undefined,
   commandFrom: number,
   check: KeyCheck,
 ): Promise<void> {
   const { args, policy } = m
   const { node } = args
+  // The describe before the command already disagreed with the key, or
+  // failed: the command never ran over the bytes the key names.
+  if (facts === undefined) {
+    warnOf(args.log)(
+      `[vx] ${node.id}: its inputs changed after its key was taken, ` +
+        "and inputs.stability.severity is 'error', so the task fails",
+    )
+    check.movedFails = ''
+    check.unkeyed = true
+    await backdateKeptOutputs(m)
+    return
+  }
   const ownRewrite = (file: string, ctimeMs: number): boolean =>
     args.run.commandWindows?.writerDuring(
       node.id,
@@ -319,13 +333,18 @@ export async function uncachedInputHeld(
   warnOf(args.log)(
     `[vx] ${node.id}: \`${name}\` changed while the task ran, ` +
       "and inputs.stability.severity is 'error', so the task fails" +
-      (ownOutputHint(moved) ??
-        (policy.stability.strategy !== 'mutable' && facts.facts.some((f) => f.path === moved)
-          ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
-          : '')),
+      // Under watch the edit is the user's, and the next cycle runs on it.
+      (args.run.watch === true
+        ? '; the next cycle runs on it'
+        : (ownOutputHint(moved) ??
+          (policy.stability.strategy !== 'mutable' && facts.facts.some((f) => f.path === moved)
+            ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
+            : ''))),
   )
   check.movedFails = name
   check.unkeyed = true
+  // `unkeyed` skips the save's own backdate: kept outputs are dated here.
+  await backdateKeptOutputs(m)
 }
 
 /**

@@ -619,6 +619,7 @@ const ownRewrite = (k: Keyed, dependant: ExecuteArgs, file: string, ctimeMs: num
     file,
     k.atMs,
     ctimeMs + racyWindowMs(ctimeMs, 0),
+    dependant.node.id,
   ) === undefined
 
 /**
