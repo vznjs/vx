@@ -2628,6 +2628,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - A folder whose entries (names and sizes) did not change is no edit, nor is a path that stayed gone.
 - A symlink is its target string and what it points to, as the key folds them. A retarget is an edit.
 - So is an edit behind a link: watch arms each link's target, wherever it lies, and names the link.
+- A file behind a directory link is judged by its bytes and mode too, so a save there with no change starts no cycle.
 - A path the loop has never judged is an edit only if it was modified after the watchers went live.
 - macOS delivers the initial run's own writes after the arm. The later of the path's mtime and ctime says which side it is on.
 - So a file moved in with an old mtime by `mv`, `cp -p` or `tar x` still counts. A symlink's own times are read, never its target's.
