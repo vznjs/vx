@@ -31,7 +31,12 @@ import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { runAttempts } from './attempt.js'
 import { forgetLaid, restoreHit, sweepLanded } from './hit-restore.js'
-import { fingerprintMoved, type KeyCheck, type StateStamp } from './input-recheck.js'
+import {
+  fingerprintMoved,
+  type KeyCheck,
+  type StateStamp,
+  uncachedInputHeld,
+} from './input-recheck.js'
 import { describeMiss, type PreDescribed } from './miss-inputs.js'
 import { missOutcome } from './miss-outcome.js'
 import { type SaveFacts, withCheckFacts } from './miss-save.js'
@@ -237,11 +242,15 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   // under a strategy other than 'immutable', which then passes over the
   // command's own rewrite of the same bytes). A describe that keys
   // otherwise (bytes moved since its key) or fails leaves it to its ctimes.
+  // Under `severity: 'error'` it needs them for itself too: a write to its
+  // inputs while it ran fails it, as it fails a cached task.
+  const failsOnMove =
+    policy.stability.severity === 'error' && policy.stability.strategy !== 'unchecked'
   const unsavedFacts =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
-    keyedTasks?.isFolded(node.id) === true &&
+    (keyedTasks?.isFolded(node.id) === true || failsOnMove) &&
     args.executor.capabilities?.remote !== true
       ? await describeTaskInputs({
           ...hashArgsOf(args),
@@ -249,10 +258,18 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
         }).then(
           (d) =>
             d.hash === hash
-              ? { facts: inputs.keyed(d.facts), added: () => d.added(isPlaceholder) }
+              ? {
+                  facts: inputs.keyed(d.facts),
+                  added: () => d.added(isPlaceholder),
+                  describedAt: d.describedAt,
+                }
               : undefined,
           () => undefined,
         )
+      : undefined
+  const unsavedFrom =
+    unsavedFacts !== undefined && failsOnMove
+      ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
       : undefined
   const stamp = stampState(m)
   m.state = stamp.state
@@ -284,6 +301,8 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     args.run.trailing?.add(node.id, sweepsTrailing ? landed.then(() => sweepLanded(args)) : landed)
   const wallclockEndNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const check: KeyCheck = { unkeyed: false }
+  if (unsavedFrom !== undefined && ran.exitCode === 0)
+    await uncachedInputHeld(m, unsavedFacts!, unsavedFrom, check)
   // Swept once its files are here; a landing that never came lays nothing.
   const sweep = async (): Promise<void> => {
     if (!sweeps || sweepsTrailing) return

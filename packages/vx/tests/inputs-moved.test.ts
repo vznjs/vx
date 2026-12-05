@@ -525,6 +525,56 @@ describe('inputs.stability: what a write during the command means', () => {
     },
     TIMEOUT,
   )
+
+  // Inputs are a task property (M, 2026-12-05): `severity: 'error'` fails an
+  // uncached task whose input was written while it ran, as it fails a cached
+  // one, and its strategy judges the write the same way. It passed green.
+  it(
+    "severity 'error' fails an uncached task whose input moved, judged by its strategy",
+    async () => {
+      const uncached = (from: string, stability: object) => {
+        const p = formatter(from, stability)
+        return { ...p, config: p.config.replace('cache: true,', '') }
+      }
+      const outcome = async (from: string, stability: object) => {
+        await addProject(root, 'app', uncached(from, stability))
+        await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n')
+        commit()
+        status = []
+        const r = await run({ cwd: root, tasks: ['format'], log: logger })
+        return { ok: r.ok, moved: status.filter((l) => l.includes('packages/app/a.ts')) }
+      }
+      const FAILS =
+        "[vx] app#format: `packages/app/a.ts` changed while the task ran, and inputs.stability.severity is 'error', so the task fails"
+      expect(await outcome('unformatted', { severity: 'error' })).toEqual({
+        ok: false,
+        moved: [
+          `${FAILS}; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }`,
+        ],
+      })
+      expect(await outcome('formatted', { severity: 'error' })).toEqual({
+        ok: false,
+        moved: [
+          `${FAILS}; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }`,
+        ],
+      })
+      expect(await outcome('unformatted', { strategy: 'mutable', severity: 'error' })).toEqual({
+        ok: false,
+        moved: [FAILS],
+      })
+      expect(await outcome('formatted', { strategy: 'mutable', severity: 'error' })).toEqual({
+        ok: true,
+        moved: [],
+      })
+      expect(await outcome('unformatted', { strategy: 'unchecked', severity: 'error' })).toEqual({
+        ok: true,
+        moved: [],
+      })
+      // Nothing to withhold: 'warn' says nothing of a task that saves nothing.
+      expect(await outcome('unformatted', {})).toEqual({ ok: true, moved: [] })
+    },
+    TIMEOUT,
+  )
 })
 
 describe('the other moves', () => {
