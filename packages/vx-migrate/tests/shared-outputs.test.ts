@@ -338,12 +338,29 @@ describe('excludeSiblingOutputs — no key reads a sibling output (X-54)', () =>
       ...reader('only', []),
       task: { ...reader('only', []).task, dependsOn: ['gen'], inputs: { files: ['out/**'] } },
     }
-    const [, b, o] = excludeSiblingOutputs([gen, build, only], true)
-    expect([inputsOf(b!)?.['files'], b!.todos, inputsOf(o!)?.['files']]).toEqual([
-      ['**/*', '!out/**'],
-      [],
-      [],
-    ])
+    // Its negation alone left `['!**/*.md']`, which `vx lock` refused (Nx fuzz).
+    const negated = {
+      ...reader('negated', []),
+      task: {
+        ...reader('negated', []).task,
+        dependsOn: ['gen'],
+        inputs: { files: ['out/**', '!**/*.md'] },
+      },
+    }
+    // A no-op left with no input to key is refused: it becomes its group.
+    const noop = {
+      name: 'noop',
+      todos: [],
+      task: { dependsOn: ['gen'], inputs: { files: ['out/**'] } },
+    }
+    const [, b, o, n, g] = excludeSiblingOutputs([gen, build, only, negated, noop], true)
+    expect([
+      inputsOf(b!)?.['files'],
+      b!.todos,
+      inputsOf(o!)?.['files'],
+      inputsOf(n!)?.['files'],
+      g!.task,
+    ]).toEqual([['**/*', '!out/**'], [], [], [], { dependsOn: ['gen'] }])
   })
 
   // Dropped whole, `{src,dist}/**` took `src/**` out of the key with it.
@@ -425,13 +442,14 @@ describe('excludeSiblingOutputs — no key reads a sibling output (X-54)', () =>
           'files no other task writes, so it runs uncached; add the edge or read the source ' +
           'instead in a vx.config to cache it',
       ],
-      // `!gen/**` beside it, vx lock refused: the glob goes, mid's key folds gen's.
-      [],
+      // `!gen/**` beside it, vx lock refused: the glob goes, mid's key folds
+      // gen's, and the no-op left keying nothing is its group.
+      undefined,
       ['**/*.ts', '!gen/**'],
     ])
-    // CONTROL: with no edge the glob stays for the tracked pass to judge.
+    // Not walking (Nx), with no edge: the `!gen/**` beside it was refused.
     const nx = excludeSiblingOutputs([task('gen', ['gen/**']), reader('build', ['gen/**'])])
-    expect(inputsOf(nx[1]!)?.['files']).toEqual(['gen/**', '!gen/**'])
+    expect([inputsOf(nx[1]!), nx[1]!.todos]).toEqual([undefined, tasks[2]!.todos])
   })
 })
 

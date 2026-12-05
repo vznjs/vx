@@ -473,19 +473,17 @@ export function excludeSiblingOutputs(
           : undefined
         if (named !== undefined && !isKeyedGroup(t) && !reaches(tasks, index, w.index)) {
           unkey(t.task!)
-          t.todos.push(
-            `reads ${JSON.stringify(named)}, which ${JSON.stringify(w.name)} writes and no ` +
-              'dependsOn reaches — vx keys a task only on files no other task writes, so it runs ' +
-              'uncached; add the edge or read the source instead in a vx.config to cache it',
-          )
+          t.todos.push(noEdgeTodo(named, w.name))
           return
         }
         // A glob wholly inside the output of a task `dependsOn` reaches
         // (Turbo's jit `out/**`, supabase's kb) goes rather than meet a `!`
         // that cancels it, which `vx lock` refuses: the writer's key already
-        // folds into this one. With no edge it stays for the tracked pass;
+        // folds into this one.
         // a no-op runs nothing, so core lets it read the output, as it does
-        // a literal above.
+        // a literal above. With no edge a `!` would cancel the glob, a `!`
+        // the user never wrote that `vx lock` refuses (Nx, an output git
+        // does not ignore): the reader runs uncached.
         const inside = positive(inputs.files).filter((g) => globTakenBack(g, [out]) !== null)
         // `{src,dist}/**` beside `dist/**`: dropped whole, src left the key.
         const part = inside.find((g) => globTakenBack(g, [out]) === 'part')
@@ -500,13 +498,38 @@ export function excludeSiblingOutputs(
           )
           return
         }
-        if (inside.length > 0 && reached)
+        if (inside.length > 0 && !reached) {
+          unkey(t.task!)
+          t.todos.push(noEdgeTodo(inside[0]!, w.name))
+          return
+        }
+        if (inside.length > 0) {
           inputs.files = inputs.files.filter((g) => !inside.includes(g))
+          // Its `!` entries alone select nothing, which `vx lock` refuses.
+          if (positive(inputs.files).length === 0) inputs.files = []
+          // A no-op with nothing left to key is a group: its dependsOn.
+          const rest = inputs as Record<string, unknown>
+          const material = ['workspaceFiles', 'env', 'runtime', 'workspaceRuntime']
+          if (
+            isKeyedGroup(t) &&
+            inputs.files.length === 0 &&
+            material.every((f) => !Array.isArray(rest[f]) || (rest[f] as unknown[]).length === 0)
+          )
+            unkey(t.task!)
+        }
         if (positive(inputs.files).length > 0) inputs.files.push(`!${out}`)
       }
     }
   })
   return tasks
+}
+
+function noEdgeTodo(glob: string, writer: string): string {
+  return (
+    `reads ${JSON.stringify(glob)}, which ${JSON.stringify(writer)} writes and no ` +
+    'dependsOn reaches — vx keys a task only on files no other task writes, so it runs ' +
+    'uncached; add the edge or read the source instead in a vx.config to cache it'
+  )
 }
 
 /** Is project-relative `path` a file in `dir`? */
