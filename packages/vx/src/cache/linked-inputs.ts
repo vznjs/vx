@@ -61,7 +61,10 @@ interface RunBounds {
         /** The `build` core gave a project that declares none: its user wrote no inputs to edit. */
         readonly defaultBuild: boolean
         readonly config: {
-          readonly inputs?: { readonly files: readonly string[] }
+          readonly inputs?: {
+            readonly files: readonly string[]
+            readonly workspaceFiles?: readonly string[]
+          }
           readonly outputs?: { readonly files: readonly string[] }
         }
       }
@@ -132,6 +135,28 @@ function boundsOf(link: string, taskId: string | undefined): LinkBounds | undefi
     const own = realOr(node.projectDir)
     // Outside its project: an `inputs.workspaceFiles` link, which has no boundary.
     if (!within(own, at)) return undefined
+    // Inside it, one only `inputs.workspaceFiles` names is that too: the root
+    // project holds every path, and vercel/ai's root `check` (workspaceFiles
+    // `**/*`) was refused for its README.md -> packages/ai/README.md.
+    const inputs = node.config.inputs
+    const name = path.join(at, path.basename(link))
+    const viaFiles =
+      (inputs?.files ?? []).length > 0 &&
+      covers(
+        { task: taskId, field: 'inputs.files', files: inputs!.files },
+        relPosix(own, name),
+        false,
+      )
+    if (
+      !viaFiles &&
+      inputs?.workspaceFiles !== undefined &&
+      covers(
+        { task: taskId, field: 'inputs.files', files: inputs.workspaceFiles },
+        relPosix(realOr(root), name),
+        false,
+      )
+    )
+      return undefined
     const projects = (run.real ??= run.projects
       .map((p) => ({ name: p.name, dir: realOr(p.dir) }))
       .sort((a, b) => b.dir.length - a.dir.length))

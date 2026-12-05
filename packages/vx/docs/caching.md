@@ -483,7 +483,8 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     alone too: the build writes it, and the key already holds that task.
     A directory those outputs fill only in part keys its other files, and
     keys as unbuilt while it holds none. An `inputs.workspaceFiles` link has no boundary and
-    is followed anywhere. Retargeting a link
+    is followed anywhere, a root task's included (a root `README.md` linked
+    into a member). Retargeting a link
     changes the key, to equal bytes too; an edit behind it changes the
     key. A dangling link, or a loop of links, keys its target string
     alone. `--affected` selects a link whose target changed (a file
