@@ -1,6 +1,7 @@
 // A miss's outcome: what its attempts, its re-check and its save add up to,
 // and the lines that say why a pass was not saved.
 
+import path from 'node:path'
 import type {
   OutcomeAttempts,
   OutcomeCache,
@@ -148,7 +149,7 @@ export function missOutcome(
       node.config.outputs,
       args.nestedProjectDirs,
       node.config.exec?.sandbox?.allow?.read,
-      ignoredIn(node.projectDir),
+      ignoredIn(args.run, node.projectDir),
     )
     if (fix !== undefined) sandbox.fix = fix
     outcome.sandbox = sandbox
@@ -157,16 +158,21 @@ export function missOutcome(
 }
 
 /**
- * Whether git ignores a directory of the project, asked once each and only
- * for a failed sandboxed task's fix line. Undecided (no git) is not ignored.
+ * Whether git ignores a directory of the project, asked once a run each and
+ * only for a failed sandboxed task's fix line. Undecided (no git) is not ignored.
  */
-function ignoredIn(projectDir: string): (dir: string) => boolean {
-  const asked = new Map<string, boolean>()
+const ignoredAsked = new WeakMap<object, Map<string, boolean>>()
+
+function ignoredIn(run: object, projectDir: string): (dir: string) => boolean {
+  let asked = ignoredAsked.get(run)
+  if (asked === undefined) ignoredAsked.set(run, (asked = new Map()))
+  const memo = asked
   return (dir) => {
-    let ignored = asked.get(dir)
+    const at = path.join(projectDir, dir)
+    let ignored = memo.get(at)
     if (ignored === undefined) {
       ignored = checkIgnoreSync(projectDir, [`${dir}/`])?.has(`${dir}/`) === true
-      asked.set(dir, ignored)
+      memo.set(at, ignored)
     }
     return ignored
   }

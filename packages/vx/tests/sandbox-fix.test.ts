@@ -783,11 +783,21 @@ describe('sandboxFix', () => {
       'dist/index.html',
       'node_modules/.vite/lock/51f492c3b879d12a.json.33.2d6e8f7cd0235.tmp',
     ])
-    // CONTROL: an entry that names the ignored directory keys it.
+    // CONTROL: an entry whose fixed prefix reaches the ignored directory
+    // (at it, above it, through a brace) keys it, as the key reads it.
     expect(fix(['src/**', 'dist/**'], ignored)).toEqual([
       'dist/assets/index-C1aSjDV5.js',
       'dist/index.html',
       'node_modules/.vite/',
+    ])
+    expect(fix(['{src,dist}/**'], ignored)).toEqual([
+      'dist/assets/index-C1aSjDV5.js',
+      'dist/index.html',
+      'node_modules/.vite/',
+    ])
+    expect(fix(['node_modules/**'], ignored)).toEqual([
+      'dist/',
+      'node_modules/.vite/lock/51f492c3b879d12a.json.33.2d6e8f7cd0235.tmp',
     ])
   })
 

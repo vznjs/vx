@@ -10,10 +10,12 @@ import type { SandboxViolation } from '../exec/index.js'
 import { atOrUnder, MOUNT_WILDCARDS, toRealPath } from './paths.js'
 import type { SandboxFix } from '../graph/index.js'
 import {
+  braceAlternatives,
   grantPrefix,
   isLiteralPattern,
   lstatOrAbsent,
   relPosix,
+  staticPrefix,
   taskGlobOf,
 } from '../util/index.js'
 import { credentialStorePaths } from './request.js'
@@ -136,13 +138,19 @@ function readsDir(g: string, dir: string): boolean {
 }
 
 /**
- * Whether input glob `g` names `dir` by its literal head (`dist/**`, `dist`):
- * an entry that names a git-ignored directory keys what is in it, where a
- * wildcard (`**`) reaches no ignored file.
+ * Whether input glob `g` reaches `dir` through its fixed prefix, as the key
+ * does (`reachOf`, cache/inputs.ts): an entry whose prefix lies at, above or
+ * in a git-ignored directory (`dist/**`, `node_modules/**`, `{src,dist}/**`)
+ * keys what is in it, where a glob with no fixed prefix (`**`) reaches no
+ * ignored file.
  */
 function namesDir(g: string, dir: string): boolean {
-  const segs = g.replace(/^\.\//, '').split('/')
-  return dir.split('/').every((at, i) => segs[i] === at && isLiteralPattern(segs[i]!))
+  if (g.startsWith('!')) return false
+  return braceAlternatives(g).some((alt) => {
+    const a = alt.replace(/^\.\//, '').replace(/\/+$/, '')
+    const p = isLiteralPattern(a) ? a : staticPrefix(a).replace(/^\.$/, '')
+    return p !== '' && (p === dir || dir.startsWith(`${p}/`) || p.startsWith(`${dir}/`))
+  })
 }
 
 /** Whether input glob `g` is a `!dir/**` that takes back all of `dir`. */
