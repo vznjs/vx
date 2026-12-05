@@ -273,6 +273,64 @@ describe('inputs.stability: what a write during the command means', () => {
     TIMEOUT,
   )
 
+  // An uncached dependency under 'mutable' is judged by its bytes at a
+  // cached dependant's save, as a saving task's re-check is: only while no
+  // other command that may write there ran. `meddle` put the bytes back, so
+  // the bytes alone passed and `app#build` saved BAD under the key of X.
+  it(
+    "'mutable': another task that edits an uncached dependency's input and puts it back withholds a dependant's save",
+    async () => {
+      const signals = await mkdtemp(path.join(os.tmpdir(), 'vx-moved-signals-'))
+      const waitFor = (file: string) =>
+        `i=0; while [ ! -f ${signals}/${file} ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done`
+      const lib = await addProject(root, 'lib', {
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: ${JSON.stringify(`mkdir -p dist; touch ${signals}/started; ${waitFor('edited')}; cat src/a.ts > dist/out.js; touch ${signals}/read; ${waitFor('restored')}`)} },
+                inputs: { files: ['src/**'], stability: { strategy: 'mutable' } },
+                outputs: { files: ['dist/**'] },
+              },
+              meddle: {
+                exec: { command: ${JSON.stringify(`${waitFor('started')}; cp src/a.ts a.keep; printf 'BAD\\n' > src/a.ts; touch ${signals}/edited; ${waitFor('read')}; cat a.keep > src/a.ts; rm a.keep; touch ${signals}/restored`)} },
+                inputs: { files: [] },
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n' },
+      })
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                dependsOn: ['^gen'],
+                exec: { command: 'mkdir -p dist; cat ../lib/dist/out.js > dist/out.js' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/b.ts': 'B\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+      commit()
+      status = []
+      const r = await run({ cwd: root, tasks: ['build', 'meddle'], log: logger })
+      expect(r.ok).toBe(true)
+      expect(await readFile(path.join(lib, 'dist', 'out.js'), 'utf8')).toBe('BAD\n')
+      expect(await readFile(path.join(lib, 'src', 'a.ts'), 'utf8')).toBe('X\n')
+
+      await rm(path.join(app, 'dist'), { recursive: true, force: true })
+      await runTask('build')
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('X\n')
+      await rm(signals, { recursive: true, force: true })
+    },
+    TIMEOUT,
+  )
+
   it(
     "'mutable': a server held from an earlier run that writes an input and puts it back withholds the save",
     async () => {
@@ -464,6 +522,56 @@ describe('inputs.stability: what a write during the command means', () => {
       await expect(run({ cwd: root, tasks: ['format'], log: logger })).rejects.toThrow(
         "VX_INPUTS_STABILITY_SEVERITY must be one of 'warn', 'error' (got fail)",
       )
+    },
+    TIMEOUT,
+  )
+
+  // Inputs are a task property (M, 2026-12-05): `severity: 'error'` fails an
+  // uncached task whose input was written while it ran, as it fails a cached
+  // one, and its strategy judges the write the same way. It passed green.
+  it(
+    "severity 'error' fails an uncached task whose input moved, judged by its strategy",
+    async () => {
+      const uncached = (from: string, stability: object) => {
+        const p = formatter(from, stability)
+        return { ...p, config: p.config.replace('cache: true,', '') }
+      }
+      const outcome = async (from: string, stability: object) => {
+        await addProject(root, 'app', uncached(from, stability))
+        await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n')
+        commit()
+        status = []
+        const r = await run({ cwd: root, tasks: ['format'], log: logger })
+        return { ok: r.ok, moved: status.filter((l) => l.includes('packages/app/a.ts')) }
+      }
+      const FAILS =
+        "[vx] app#format: `packages/app/a.ts` changed while the task ran, and inputs.stability.severity is 'error', so the task fails"
+      expect(await outcome('unformatted', { severity: 'error' })).toEqual({
+        ok: false,
+        moved: [
+          `${FAILS}; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }`,
+        ],
+      })
+      expect(await outcome('formatted', { severity: 'error' })).toEqual({
+        ok: false,
+        moved: [
+          `${FAILS}; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }`,
+        ],
+      })
+      expect(await outcome('unformatted', { strategy: 'mutable', severity: 'error' })).toEqual({
+        ok: false,
+        moved: [FAILS],
+      })
+      expect(await outcome('formatted', { strategy: 'mutable', severity: 'error' })).toEqual({
+        ok: true,
+        moved: [],
+      })
+      expect(await outcome('unformatted', { strategy: 'unchecked', severity: 'error' })).toEqual({
+        ok: true,
+        moved: [],
+      })
+      // Nothing to withhold: 'warn' says nothing of a task that saves nothing.
+      expect(await outcome('unformatted', {})).toEqual({ ok: true, moved: [] })
     },
     TIMEOUT,
   )
@@ -1335,6 +1443,39 @@ describe('outputs.clean: false and an edit during the command', () => {
       expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
       await rm(path.join(app, 'dist'), { recursive: true, force: true })
       await runTask('build')
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
+    },
+    TIMEOUT,
+  )
+
+  // Failed by severity 'error', its kept outputs were dated now: newer than
+  // the edit, so the next run's tool judged itself up to date over `X`.
+  it(
+    "an uncached task failed by severity 'error' dates its kept outputs before the edit",
+    async () => {
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p dist; if [ -f dist/out.js ] && [ -n "$(find dist/out.js -newer src/a.ts)" ]; then exit 0; fi; cat src/a.ts > dist/tmp; touch started; while [ ! -f go ]; do sleep 0.01; done; cp dist/tmp dist/out.js; rm dist/tmp' },
+                inputs: { files: ['src/**'], stability: { severity: 'error' } },
+                outputs: { files: ['dist/**'], clean: false },
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nstarted\ngo\n')
+      commit()
+      const pending = run({ cwd: root, tasks: ['gen'], log: logger })
+      await reached(path.join(app, 'started'))
+      await writeFile(path.join(app, 'src', 'a.ts'), 'EDITED\n')
+      await writeFile(path.join(app, 'go'), '')
+      expect((await pending).ok).toBe(false)
+
+      await runTask('gen')
       expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('EDITED\n')
     },
     TIMEOUT,

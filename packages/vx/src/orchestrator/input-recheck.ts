@@ -285,6 +285,69 @@ export async function keyStillTrue(
 }
 
 /**
+ * An uncached task under `inputs.stability.severity: 'error'`: an input
+ * written while its command ran fails it, as it fails a cached task (its
+ * strategy judging the write the same way). It saves nothing, so a
+ * `'warn'` says nothing here; the cached tasks after it judge it
+ * (`upstreamInputsHeld`). `facts` were described before the command, at
+ * `commandFrom` on the file system's clock.
+ */
+export async function uncachedInputHeld(
+  m: MissRun,
+  facts:
+    | { facts: readonly InputFact[]; added: () => string | undefined; describedAt: number }
+    | undefined,
+  commandFrom: number,
+  check: KeyCheck,
+): Promise<void> {
+  const { args, policy } = m
+  const { node } = args
+  // The describe before the command already disagreed with the key, or
+  // failed: the command never ran over the bytes the key names.
+  if (facts === undefined) {
+    warnOf(args.log)(
+      `[vx] ${node.id}: its inputs changed after its key was taken, ` +
+        "and inputs.stability.severity is 'error', so the task fails",
+    )
+    check.movedFails = ''
+    check.unkeyed = true
+    await backdateKeptOutputs(m)
+    return
+  }
+  const ownRewrite = (file: string, ctimeMs: number): boolean =>
+    args.run.commandWindows?.writerDuring(
+      node.id,
+      file,
+      facts.describedAt,
+      ctimeMs + racyWindowMs(ctimeMs, 0),
+    ) === undefined
+  const moved =
+    (await movedInput(
+      facts.facts.filter((f) => !isPlaceholder(f.path)),
+      args.run.cache,
+      commandFrom,
+      policy.stability.strategy === 'mutable' ? ownRewrite : undefined,
+    )) ?? facts.added()
+  if (moved === undefined) return
+  const name = printable(relPosix(args.run.workspaceRoot, moved))
+  warnOf(args.log)(
+    `[vx] ${node.id}: \`${name}\` changed while the task ran, ` +
+      "and inputs.stability.severity is 'error', so the task fails" +
+      // Under watch the edit is the user's, and the next cycle runs on it.
+      (args.run.watch === true
+        ? '; the next cycle runs on it'
+        : (ownOutputHint(moved) ??
+          (policy.stability.strategy !== 'mutable' && facts.facts.some((f) => f.path === moved)
+            ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
+            : ''))),
+  )
+  check.movedFails = name
+  check.unkeyed = true
+  // `unkeyed` skips the save's own backdate: kept outputs are dated here.
+  await backdateKeptOutputs(m)
+}
+
+/**
  * Under `outputs.clean: false` the next run starts from what this one left,
  * built from bytes an edit has since replaced yet newer than the edit: a
  * tool judging by mtime (`tsc -b`, make) found itself up to date, passed,

@@ -588,7 +588,9 @@ function movedSince(
           k.facts,
           dependant.run.cache,
           at,
-          (_, ctimeMs) => ctimeMs <= at || (k.unchecked === true && bytesJudge(k)),
+          (file, ctimeMs) =>
+            ctimeMs <= at ||
+            (k.unchecked === true && bytesJudge(k) && ownRewrite(k, dependant, file, ctimeMs)),
         )
   }
   return movedFile(k, dependant, ctimeOf)
@@ -603,6 +605,22 @@ function movedSince(
  */
 const bytesJudge = (k: Keyed): boolean =>
   inputStabilityOf(k.args.node.config.inputs, k.args.run.inputStability).strategy !== 'immutable'
+
+/**
+ * Under a bytes judge, a write that left the key's bytes is the unchecked
+ * task's own identical rewrite only if no other command that may write the
+ * file ran between its key and that write, as its own re-check would judge
+ * it (input-recheck.ts `ownRewrite`): one that did may have changed it and
+ * put it back while the command read it.
+ */
+const ownRewrite = (k: Keyed, dependant: ExecuteArgs, file: string, ctimeMs: number): boolean =>
+  dependant.run.commandWindows?.writerDuring(
+    k.args.node.id,
+    file,
+    k.atMs,
+    ctimeMs + racyWindowMs(ctimeMs, 0),
+    dependant.node.id,
+  ) === undefined
 
 /**
  * Every fact's file written before both its digest was learned and `at`,

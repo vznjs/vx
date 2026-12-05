@@ -31,7 +31,12 @@ import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { runAttempts } from './attempt.js'
 import { forgetLaid, restoreHit, sweepLanded } from './hit-restore.js'
-import { fingerprintMoved, type KeyCheck, type StateStamp } from './input-recheck.js'
+import {
+  fingerprintMoved,
+  type KeyCheck,
+  type StateStamp,
+  uncachedInputHeld,
+} from './input-recheck.js'
 import { describeMiss, markSecretRows, type PreDescribed } from './miss-inputs.js'
 import { missOutcome } from './miss-outcome.js'
 import { type SaveFacts, withCheckFacts } from './miss-save.js'
@@ -240,15 +245,19 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   // Its rows are kept too, so `vx why` names the input that moved its key
   // (inputs are a task's own, cached or not, M 2026-12-05): described for
   // them only when the history holds no rows for this key yet, so a run
-  // whose uncached keys did not move describes nothing more.
+  // whose uncached keys did not move describes nothing more. Under
+  // `severity: 'error'` it needs its facts for itself too: a write to its
+  // inputs while it ran fails it, as it fails a cached task.
   const keyRows: TaskInputComponent[] = []
-  const folded = keyedTasks?.isFolded(node.id) === true
+  const failsOnMove =
+    policy.stability.severity === 'error' && policy.stability.strategy !== 'unchecked'
+  const wantsFacts = keyedTasks?.isFolded(node.id) === true || failsOnMove
   const unsavedFacts =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
     args.executor.capabilities?.remote !== true &&
-    (folded || args.run.keyRowsKept?.(hash) === false)
+    (wantsFacts || args.run.keyRowsKept?.(hash) === false)
       ? await describeTaskInputs({
           ...hashArgsOf(args),
           probesAfterWrites: args.run.probesAfterWrites,
@@ -258,12 +267,24 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
             if (d.hash !== hash) return undefined
             markSecretRows(keyRows, node.config.exec?.env?.secret, secrets)
             args.run.keepKeyRows?.(hash, keyRows)
-            return folded
-              ? { facts: inputs.keyed(d.facts), added: () => d.added(isPlaceholder) }
+            return wantsFacts
+              ? {
+                  facts: inputs.keyed(d.facts),
+                  added: () => d.added(isPlaceholder),
+                  describedAt: d.describedAt,
+                }
               : undefined
           },
           () => undefined,
         )
+      : undefined
+  const unsavedFrom =
+    failsOnMove &&
+    node.config.inputs !== undefined &&
+    node.config.exec?.persistent === undefined &&
+    args.executor.capabilities?.remote !== true &&
+    inputs.described === undefined
+      ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
       : undefined
   const stamp = stampState(m)
   m.state = stamp.state
@@ -295,6 +316,8 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     args.run.trailing?.add(node.id, sweepsTrailing ? landed.then(() => sweepLanded(args)) : landed)
   const wallclockEndNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const check: KeyCheck = { unkeyed: false }
+  if (unsavedFrom !== undefined && ran.exitCode === 0)
+    await uncachedInputHeld(m, unsavedFacts, unsavedFrom, check)
   // Swept once its files are here; a landing that never came lays nothing.
   const sweep = async (): Promise<void> => {
     if (!sweeps || sweepsTrailing) return

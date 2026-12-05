@@ -19,7 +19,14 @@ export interface CommandWindows {
   /** A command, a hit's restore or a deferred fetch starts; the returned function marks its end. A server never calls it. */
   open(id: string, projectDir: string, reach: WriteReach): () => void
   /** Another command that may write `file` and ran at some point in [from, to]. */
-  writerDuring(self: string, file: string, from: number, to: number): string | undefined
+  writerDuring(
+    self: string,
+    file: string,
+    from: number,
+    to: number,
+    /** A second task whose own window is no writer of interest (the asking dependant). */
+    asker?: string,
+  ): string | undefined
   /**
    * Whether any command, restore or fetch whose reach covers `dir` (one in
    * `dir` or a directory above it, or one reaching the workspace) was
@@ -86,9 +93,9 @@ export function commandWindows(): CommandWindows {
         r.closedTo = Math.max(r.closedTo, w.to)
       }
     },
-    writerDuring(self, file, from, to) {
+    writerDuring(self, file, from, to, asker) {
       for (const w of windows) {
-        if (w.id === self || w.from > to || w.to < from) continue
+        if (w.id === self || w.id === asker || w.from > to || w.to < from) continue
         if (w.reach === 'workspace' || file.startsWith(w.projectDir + path.sep)) return w.id
       }
       return undefined
