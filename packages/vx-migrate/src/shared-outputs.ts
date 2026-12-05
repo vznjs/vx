@@ -652,7 +652,10 @@ export function excludeWorkspaceOutputs(
           if (files.includes(`!${out}`)) continue
           const read = reads.filter((g) => outputsOverlap(g, out))
           if (read.length === 0) continue
-          const literal = read.find((g) => isLiteralPattern(g))
+          // A glob wholly inside the output is a literal here: its `!` would
+          // cancel it, which `vx lock` refuses.
+          const literal =
+            read.find((g) => isLiteralPattern(g)) ?? read.find((g) => outputTakenBack(g, [out]))
           if (literal !== undefined && isKeyedGroup(t)) continue
           if (literal !== undefined) {
             unkey(t.task!)
@@ -687,7 +690,9 @@ export function excludeWorkspaceOutputs(
           if (read.length === 0) continue
           // An output that reaches in from above (`**/gen/**`) has no
           // project-relative `!` that takes it back.
-          const literal = out.startsWith(at) ? read.find((g) => isLiteralPattern(g)) : read[0]
+          const literal = out.startsWith(at)
+            ? (read.find((g) => isLiteralPattern(g)) ?? read.find((g) => outputTakenBack(g, [out])))
+            : read[0]
           if (literal !== undefined && isKeyedGroup(t)) continue
           if (literal !== undefined) {
             unkey(t.task!)
