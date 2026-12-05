@@ -131,3 +131,26 @@ it('a link an inputs.files glob reaches from above keeps the boundary', async ()
   expect(r.code).toBe(1)
   expect(r.text).toContain('a link into the project ai')
 }, 30_000)
+
+// A top-level glob in inputs.files (`*.json`) cannot reach under `docs`:
+// the directory link stays the workspaceFiles one, with no boundary.
+it('a shallow inputs.files glob leaves a directory link to workspaceFiles', async () => {
+  const ws = await makeWorkspace({ prefix: 'vx-root-shallow-glob-' })
+  roots.push(ws)
+  await writeFile(path.join(ws, '.gitignore'), '.vx/cache/\ncheck.txt\n')
+  await addProject(ws, 'ai', { files: { 'docs/a.md': 'D1\n' } })
+  await symlink('packages/ai/docs', path.join(ws, 'docs'))
+  await writeFile(
+    path.join(ws, 'vx.config.mjs'),
+    `export default { tasks: { check: { exec: { command: 'cat docs/a.md > check.txt' }, inputs: { files: ['*.json'], workspaceFiles: ['docs'] }, outputs: { files: [], workspaceFiles: ['check.txt'] }, cache: true } } }\n`,
+  )
+  git(ws, 'add', '-A')
+  git(ws, 'commit', '-q', '-m', 'init')
+
+  const first = await vx(ws, ['run', '//#check'])
+  expect(first.code, first.text).toBe(0)
+  await writeFile(path.join(ws, 'packages', 'ai', 'docs', 'a.md'), 'D2\n')
+  const second = await vx(ws, ['run', '//#check'])
+  expect(second.code, second.text).toBe(0)
+  expect(await readFile(path.join(ws, 'check.txt'), 'utf8')).toBe('D2\n')
+}, 30_000)
