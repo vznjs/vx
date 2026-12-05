@@ -1016,12 +1016,13 @@ export interface GitContext {
 
 function · `src/workspace/config-schema.ts`
 
-Would `!` entries `negatives` (written without their `!`) take back `glob`
-as a config refuses (`assertNoLiteralTakenBack`)? On the façade so
+Do `!` entries `negatives` (written without their `!`) take back `glob` as
+a config refuses (`assertNoLiteralTakenBack`): every brace alternative
+(`'whole'`), only some (`'part'`), or none (null)? On the façade so
 `@vzn/vx-migrate` writes no `!` beside a glob it cancels.
 
 ```ts
-export function globTakenBack(glob: string, negatives: readonly string[]): boolean
+export function globTakenBack(glob: string, negatives: readonly string[]): 'whole' | 'part' | null
 ```
 
 ## `GraphHookContext`

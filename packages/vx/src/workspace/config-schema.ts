@@ -2329,12 +2329,17 @@ function assertNoLiteralTakenBack(
 }
 
 /**
- * Would `!` entries `negatives` (written without their `!`) take back `glob`
- * as a config refuses (`assertNoLiteralTakenBack`)? On the façade so
+ * Do `!` entries `negatives` (written without their `!`) take back `glob` as
+ * a config refuses (`assertNoLiteralTakenBack`): every brace alternative
+ * (`'whole'`), only some (`'part'`), or none (null)? On the façade so
  * `@vzn/vx-migrate` writes no `!` beside a glob it cancels.
  */
-export function globTakenBack(glob: string, negatives: readonly string[]): boolean {
-  return negatives.length > 0 && takenBackBy(negatives)(glob) !== undefined
+export function globTakenBack(glob: string, negatives: readonly string[]): 'whole' | 'part' | null {
+  if (negatives.length === 0) return null
+  const takenBy = takenBackBy(negatives)
+  const alts = glob.includes('{') ? braceAlternatives(glob) : [glob]
+  const taken = alts.filter((a) => takenBy(a) !== undefined).length
+  return taken === 0 ? null : taken === alts.length ? 'whole' : 'part'
 }
 
 /** The negation taking back a positive glob (or one of its brace alternatives). */

@@ -345,6 +345,20 @@ describe('excludeSiblingOutputs — no key reads a sibling output (X-54)', () =>
     ])
   })
 
+  // Dropped whole, `{src,dist}/**` took `src/**` out of the key with it.
+  it('uncaches a reader whose brace glob lies only partly inside a reached output', () => {
+    const build = {
+      ...reader('build', []),
+      task: {
+        exec: { command: 'build' },
+        dependsOn: ['gen'],
+        inputs: { files: ['{src,dist}/**'] },
+      },
+    }
+    const [, b] = excludeSiblingOutputs([task('gen', ['dist/**']), build], true)
+    expect([inputsOf(b!), b!.todos.length]).toEqual([undefined, 1])
+  })
+
   // A no-op (inputs, no command) runs nothing and core exempts it from the
   // overlap check: its glob inside a sibling's output stays, with no `!`
   // that vx lock refuses beside it.
