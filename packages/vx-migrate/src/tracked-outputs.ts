@@ -418,8 +418,10 @@ export function spareTrackedOutputs(
  * key the link, and a `**` input took it in, which core refuses for a
  * target in another project (an edit there would replay a stale hit). Each
  * input glob over it takes the link back and keys the target as a
- * workspace file, what the refusal asks a user to write. A directory
- * target is left to that refusal: it may hold another project's outputs.
+ * workspace file, what the refusal asks a user to write. A project with
+ * no build gets the default build's no-op written out the same way. A
+ * directory target is left to that refusal: it may hold another project's
+ * outputs.
  */
 function takeBackLinksOut(
   root: string,
@@ -435,6 +437,7 @@ function takeBackLinksOut(
     // The root project's links stay its own: every path is under it.
     if (rel === '') continue
     const ownReal = realOr(p.dir)
+    const out: [local: string, target: string][] = []
     for (const link of filesUnder(links, rel)) {
       const real = realOr(path.join(root, link))
       if (!within(rootReal, real) || within(ownReal, real)) continue
@@ -446,6 +449,7 @@ function takeBackLinksOut(
         continue
       }
       const local = link.slice(rel.length + 1)
+      out.push([local, target])
       for (const t of p.tasks) {
         const inputs = t.task?.['inputs'] as Outputs | undefined
         if (inputs === undefined || !Array.isArray(inputs.files)) continue
@@ -458,6 +462,20 @@ function takeBackLinksOut(
         if (!ws.includes(target)) inputs.workspaceFiles = [...ws, target]
       }
     }
+    // With no build, core's default one keys `**` and would refuse the link:
+    // the same no-op, written with the link taken back.
+    if (out.length === 0 || p.tasks.some((t) => t.name === 'build' && t.task !== null)) continue
+    ;(p.tasks as { name: string; task: Record<string, unknown> | null; todos: string[] }[]).push({
+      name: 'build',
+      task: {
+        dependsOn: ['^build'],
+        inputs: {
+          files: ['**', ...out.map(([local]) => `!${local}`)],
+          workspaceFiles: [...new Set(out.map(([, target]) => target))],
+        },
+      },
+      todos: [],
+    })
   }
 }
 

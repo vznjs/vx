@@ -56,3 +56,37 @@ it('a link to a committed file outside the project is taken back and keyed as a 
   expect(inputs('lint')['files']).not.toContain('!root.oxlint.config.ts')
   expect(inputs('lint')['workspaceFiles']).toBeUndefined()
 })
+
+// With no build, core's default build keys `**` and refuses the link (TanStack's
+// query-test-utils): the translation writes that no-op with the link taken back.
+it('a package with no build gets the default build written with the link taken back', async () => {
+  await writeFile(
+    path.join(root, 'turbo.json'),
+    JSON.stringify({ tasks: { lint: {} } }),
+  )
+  await writeFile(path.join(root, 'oxlint.config.ts'), 'export default {}\n')
+  const dir = path.join(root, 'packages', 'u')
+  await mkdir(dir, { recursive: true })
+  await symlink('../../oxlint.config.ts', path.join(dir, 'root.oxlint.config.ts'))
+  const plain = path.join(root, 'packages', 'p')
+  await mkdir(plain, { recursive: true })
+  await writeFile(path.join(plain, 'a.txt'), 'a\n')
+  const git = (...args: string[]) => Bun.spawnSync({ cmd: ['git', ...args], cwd: root })
+  git('init', '-q')
+  git('add', '-A')
+  const meta = (name: string, d: string): PackageMeta => ({
+    name,
+    dir: d,
+    packageJson: { name, scripts: { lint: 'oxlint' } } as never,
+    configPath: null,
+  })
+  const projects = (await migrateTurbo(root, [meta('u', dir), meta('p', plain)])).projects
+  const build = (name: string) =>
+    projects.find((p) => p.name === name)!.tasks.find((t) => t.name === 'build')?.task
+  expect(build('u')).toEqual({
+    dependsOn: ['^build'],
+    inputs: { files: ['**', '!root.oxlint.config.ts'], workspaceFiles: ['oxlint.config.ts'] },
+  })
+  // No link out: core's default build stays.
+  expect(build('p')).toBeUndefined()
+})
