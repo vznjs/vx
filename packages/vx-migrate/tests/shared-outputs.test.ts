@@ -8,6 +8,7 @@ import {
   excludeWorkspaceOutputs,
   resolveSharedOutputs,
   resolveSharedWorkspaceOutputs,
+  unkey,
 } from '../src/shared-outputs.js'
 
 function task(name: string, outputs: string[], dependsOn: string[] = []): GeneratedTask {
@@ -576,4 +577,17 @@ describe('resolveSharedOutputs — a keeper that depends on the task it cleans',
     const apart = resolveSharedOutputs([task('build:lib', ['dist/**']), task('build', ['dist/**'])])
     expect(apart[1]!.todos).toEqual([])
   })
+})
+
+// turbo.json fuzz seed 610: a package with no `gen` script (a no-op) whose
+// turbo `dependencyOutputs` came from an uncached ^build was unkeyed to `{}`,
+// a task vx lock refuses.
+it('unkeying a no-op leaves a group, not an empty task', () => {
+  const noop: Record<string, unknown> = { inputs: { files: ['dist/**'] } }
+  unkey(noop)
+  expect(noop).toEqual({ dependsOn: [] })
+  // CONTROL: a task with a command keeps no made-up edge.
+  const t: Record<string, unknown> = { exec: { command: 'x' }, inputs: { files: [] }, cache: true }
+  unkey(t)
+  expect(t).toEqual({ exec: { command: 'x' } })
 })

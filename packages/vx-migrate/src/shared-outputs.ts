@@ -389,6 +389,8 @@ export const isKeyedGroup = (t: { readonly task: Record<string, unknown> | null 
 export function unkey(task: Record<string, unknown>): void {
   uncache(task)
   delete task['inputs']
+  // A no-op left with neither inputs nor edges is no task: a group of none.
+  if (task['exec'] === undefined && task['dependsOn'] === undefined) task['dependsOn'] = []
 }
 
 /** No cache: `outputs` and `inputs.stability` go with it, as they mean nothing without. */
