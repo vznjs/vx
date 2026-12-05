@@ -2617,6 +2617,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - So a cycle that writes `dist/` is not an edit, nor is `dist` itself coming and going. A literal entry covers its whole tree.
 - The exception: some task reads the path as an input. A formatter's `src/**` output still leaves a `build` reading `src/**` watching it.
 - A task's own outputs are no input of it, so a task reading `**/*` does not re-run on its own `dist/`.
+- An output folder that is a link (`dist -> out`) is followed, as the clean and the save follow it: a write in `out/` is the task's own too.
 - Only the tasks the run reaches through `dependsOn` are asked. An unwatched `lint` reading `**/*` beside `vx watch build` asks nothing.
 - `node_modules`, `.git` and the cache folder never trigger a run either (see Path filtering for the exceptions).
 
