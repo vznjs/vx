@@ -138,6 +138,7 @@ vx lock --check  # name each package the mapping now says otherwise for
 - A committed link to a committed file outside the package is taken back from each input glob over it.
 - Its target is keyed as a `workspaceFiles` entry instead (TanStack Query's `root.oxlint.config.ts`).
 - Why: core refuses an input link into another project's files.
+- A package with no build gets core's default build written out, with the link taken back the same way.
 - A directory target is left to that refusal: it may hold another project's outputs.
 - A negated output under a literal-rooted one (`dist/**` minus `!dist/**/*.map`) takes its paths back (see `outputs` below).
 - One against a wildcard-rooted output (`*/**` minus `!src/**`) keeps what it names (see `outputs` below).
