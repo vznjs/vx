@@ -959,7 +959,17 @@ async function restoreOutputsOnce(
     // not.
     if (isFsRefusal(err)) {
       const top = workspaceRoot === undefined ? undefined : stagingRoot(workspaceRoot)
-      if (top !== undefined && code !== 'ENOSPC' && code !== 'EDQUOT' && inTree(err.path, top)) {
+      // A rename out of staging into a directory this user cannot write names
+      // the staged path first; staging took that file, so the refusal is the
+      // destination's.
+      const dest = (err as { dest?: unknown }).dest
+      if (
+        top !== undefined &&
+        code !== 'ENOSPC' &&
+        code !== 'EDQUOT' &&
+        inTree(err.path, top) &&
+        !(typeof dest === 'string' && !inTree(dest, top))
+      ) {
         throw new UserError(
           `restore of ${hash} into ${projectDir} could not stage its outputs: restores stage in ${top}, ` +
             `which is not writable (${codeFirst(code, err.message)}). ` +
