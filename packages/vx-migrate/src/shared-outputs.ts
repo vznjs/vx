@@ -507,6 +507,15 @@ export function excludeSiblingOutputs(
           inputs.files = inputs.files.filter((g) => !inside.includes(g))
           // Its `!` entries alone select nothing, which `vx lock` refuses.
           if (positive(inputs.files).length === 0) inputs.files = []
+          // A no-op with nothing left to key is a group: its dependsOn.
+          const rest = inputs as Record<string, unknown>
+          const material = ['workspaceFiles', 'env', 'runtime', 'workspaceRuntime']
+          if (
+            isKeyedGroup(t) &&
+            inputs.files.length === 0 &&
+            material.every((f) => !Array.isArray(rest[f]) || (rest[f] as unknown[]).length === 0)
+          )
+            unkey(t.task!)
         }
         if (positive(inputs.files).length > 0) inputs.files.push(`!${out}`)
       }
