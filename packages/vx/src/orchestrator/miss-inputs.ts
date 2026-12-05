@@ -125,8 +125,6 @@ export function sayInputDeclarations(
 ): void {
   const { node, log } = args
   const cfg = node.config
-  const ownOutput = policy.outputs.length === 0 ? undefined : outputMatcher(policy.outputs)
-  const ownWsOutput = policy.wsOutputs.length === 0 ? undefined : outputMatcher(policy.wsOutputs)
   // A declared input set that resolves to NOTHING is the quiet stale hit:
   // the key stops moving with this project's source and every later run
   // is a hit. Almost always a glob written against the wrong directory
@@ -169,9 +167,20 @@ export function sayInputDeclarations(
   }
 
   {
-    const isOwnOutput = (abs: string): boolean =>
-      ownOutput?.(relPosix(node.projectDir, abs)) === true ||
-      ownWsOutput?.(relPosix(args.run.workspaceRoot, abs)) === true
+    // Built only for an ignored input to judge: most misses have none.
+    let own:
+      | [((p: string) => boolean) | undefined, ((p: string) => boolean) | undefined]
+      | undefined
+    const isOwnOutput = (abs: string): boolean => {
+      own ??= [
+        policy.outputs.length === 0 ? undefined : outputMatcher(policy.outputs),
+        policy.wsOutputs.length === 0 ? undefined : outputMatcher(policy.wsOutputs),
+      ]
+      return (
+        own[0]?.(relPosix(node.projectDir, abs)) === true ||
+        own[1]?.(relPosix(args.run.workspaceRoot, abs)) === true
+      )
+    }
     // A probe that prints the file's path keys it (turbo()'s `.env` probe),
     // as `vx lock`'s note already knows: the line was noise on every miss.
     let probedPaths: Set<string> | undefined

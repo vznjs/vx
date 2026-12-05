@@ -1396,7 +1396,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - Unlike an output, an input need not exist. `nope.txt` that is not there is keyed as absent, and the task runs again once the file appears.
 - `gen/**` matching nothing keys nothing, and the next file in `gen/` moves the key.
 - A list where nothing matched at all is said on every miss: `inputs matched no files (lib/**)`. So is one whose every wildcard matched nothing beside a literal file that did.
-- An uncached task says it once per new key: its inputs still decide `--affected`, watch and `vx why`.
+- An uncached task run on this machine says it once per new key, except a server: its inputs still decide `--affected`, watch and `vx why`.
 - An entry whose path is on disk only in the other Unicode form (`café` composed, the file decomposed) is said on every miss too, beside inputs that matched.
 
 **Wildcards**

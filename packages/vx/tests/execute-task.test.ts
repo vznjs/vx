@@ -592,6 +592,17 @@ describe('execute-task — what the outcome and the request carry', () => {
         "`proj/src/a.ts` changed while the task ran, and inputs.stability.severity is 'error', so the task fails",
       )
       expect((await run(['proj/other.txt'])).status).toBe('success')
+      // A committed file it regenerates as its own output is none of its inputs.
+      const gen = node(b, {
+        exec: { command: 'true' },
+        inputs: { files: ['src/**'], stability: { severity: 'error' } },
+        outputs: { files: ['src/gen.ts'] },
+      })
+      const regen = await executeTask({
+        ...baseArgs(b, gen, log),
+        executor: elsewhere(['proj/src/gen.ts']),
+      })
+      expect(regen.status).toBe('success')
     } finally {
       await closeBench(b)
     }

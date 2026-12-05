@@ -260,6 +260,8 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   const newKey =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
+    node.config.exec?.persistent === undefined &&
+    args.executor.capabilities?.remote !== true &&
     args.run.keyRowsKept?.(hash) === false
   const unsavedFacts =
     inputs.described === undefined &&
