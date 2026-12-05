@@ -1,6 +1,6 @@
 // The projects a task's cache key answers for: K(T) in
 // docs/design/linked-sibling-reads-2026-09.md. A sandboxed task that
-// declares `cache` is granted a sibling's `node_modules` link only when its
+// declares `inputs`, cached or not, is granted a sibling's `node_modules` link only when its
 // key already moves with that sibling's files, and this is where "already"
 // is decided — on the graph, before any hash exists, through the same
 // selection the hash path applies (`selectFoldedDeps`).

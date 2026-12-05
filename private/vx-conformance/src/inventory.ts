@@ -562,6 +562,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'sandbox-timeout-clock.unsafe',
     'sandbox-trace-exit.unsafe',
     'sandbox-tracer-retry.unsafe',
+    'sandbox-uncached-link.unsafe',
     'sandbox-unchecked-rewriter.unsafe',
     'sandbox-unix-socket-hint.unsafe',
     'sandbox-usage.unsafe',
