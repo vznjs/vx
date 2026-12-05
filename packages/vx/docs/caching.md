@@ -1627,7 +1627,12 @@ they change.
 The coverage is per package, not per file: an edge to `ui#build`
 (inputs `src/**`) also admits a read of `ui/README.md`, whose edit moves
 no key — the same limit a grant wider than a task's own inputs already
-has. A task with no `cache` keeps every link, having no key to be stale.
+has. The rule holds a task with `inputs` whether it is cached or not:
+a cached dependant folds an uncached task's key, so a sibling that
+task read unkeyed was a stale hit there (a persistent server with
+`inputs` too, under a cached e2e)
+(`tests/sandbox-uncached-link.unsafe.test.ts`). A task with no `inputs`
+keeps every link, having no key to be stale.
 
 **Exception:** `inputs.workspaceFiles` /
 `outputs.workspaceFiles` are workspace-root-anchored and apply

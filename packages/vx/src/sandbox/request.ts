@@ -202,10 +202,11 @@ export function prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | n
  * own PATH gets its `.bin` entries, and denying it made the sandbox
  * unusable for anything that imports a dependency (`bun build --compile`
  * died with only `error: An unknown error occurred (Unexpected)`; owner
- * call 2026-09-04). Declaring `cache` may NARROW that grant, never widen
+ * call 2026-09-04). Declaring `inputs` may NARROW that grant, never widen
  * anyone's (2026-09-24): `keyed` is the set of project directories the
- * task's key answers for (keyed-projects.ts), and `undefined` for a task
- * with no `cache`, which has no key to be stale.
+ * task's key answers for (keyed-projects.ts), cached or not (a cached
+ * dependant folds an uncached key), and `undefined` for a task with no
+ * `inputs`, which has no key to be stale.
  *
  * The other is the outputs of the tasks its key folds
  * (`dependencyOutputs`, 2026-11-06): an edge the user drew, whose files
@@ -568,7 +569,7 @@ export interface WithheldLink {
  * project back whole whatever its `allow.read` said — an undeclared read
  * of its own file ran unreported, and an edit to it was a stale hit.
  *
- * With `keyed` given (a cached task), a target inside the workspace root
+ * With `keyed` given (a task with inputs, cached or not), a target inside the workspace root
  * is granted only when it IS a keyed project's directory; every other one
  * is withheld, since an edit there would not move the key. A target
  * outside the root lies outside the deny anchor, so granting it is a no-op

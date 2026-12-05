@@ -1633,7 +1633,7 @@ export async function sandboxRequestFor(
   node: Pick<TaskNode, 'projectDir'>,
   sandbox: NonNullable<ExecConfig['sandbox']>,
   workspaceRoot: string,
-  keyed: ReadonlySet<string> | undefined, // keyed-projects.ts's set; undefined for a task with no `cache`
+  keyed: ReadonlySet<string> | undefined, // keyed-projects.ts's set; undefined for a task with no `inputs`
   nested?: readonly string[], // dirs of the projects nested in this one: a wall its grants do not reach
   cacheDir?: string, // the run's cache dir, walled wherever it is
   dependencyOutputs?: readonly string[], // dependencyReads().reads: the dependencies' outputs it may read

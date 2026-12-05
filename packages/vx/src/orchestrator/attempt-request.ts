@@ -87,7 +87,9 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     node,
     exec.sandbox!,
     args.run.workspaceRoot,
-    policy.cacheable ? args.run.keyedProjects(node) : undefined,
+    // A task with inputs is held to its key cached or not: a cached
+    // dependant folds an uncached one's (outputs are a task's own, M 12-05).
+    policy.cacheable || node.config.inputs !== undefined ? args.run.keyedProjects(node) : undefined,
     args.nestedProjectDirs,
     args.run.cacheDir,
     deps.reads,

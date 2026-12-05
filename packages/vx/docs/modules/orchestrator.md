@@ -836,9 +836,9 @@ The `sandbox` half of the `ExecuteRequest` (grants, denials, the paths a
 bind needs pre-created) is built by
 [`sandbox.md`](./sandbox.md#srcsandboxrequestts--the-sandbox-half-of-a-request); `execute-task.ts` only
 asks for it when the task declares `exec.sandbox`, passing the run's
-keyed set for the task when it declares `cache`
+keyed set for the task when it declares `inputs`, cached or not
 ([`orchestrator.md`](#srcorchestratorkeyed-projectsts--the-projects-a-key-answers-for)) and nothing otherwise (the
-persistent path never does). A reported denial under a linked package
+persistent path too: a server with inputs is keyed, and an e2e folds it). A reported denial under a linked package
 the request withheld gets one more line beside it
 (`withheldLinkLine`): the package, where it is linked, and the ways to
 key it (a `dependsOn` edge names the project id at the target, `projectAt`;
@@ -993,7 +993,8 @@ extensions:
 
 K(T) in `docs/design/linked-sibling-reads-2026-09.md`: for a task, the
 directories of every project whose files its cache key already moves
-with. A sandboxed task that declares `cache` is granted a linked
+with. A sandboxed task that declares `inputs`, cached or not (a cached
+dependant folds an uncached key), is granted a linked
 workspace package through `node_modules` only when that package is in
 this set (`sandbox/request.ts`); every other link inside the workspace
 root is withheld, since an edit there would not re-run the task.
@@ -1039,7 +1040,7 @@ dropped members differed shared one, and a keyed sibling was withheld.
 
 `run.ts` builds one lookup per run and hands it to every task
 (`RunContext.keyedProjects`); execute-task asks it only on the miss path
-of a sandboxed task that declares `cache`.
+of a sandboxed task that declares `inputs`.
 
 ### Rules
 

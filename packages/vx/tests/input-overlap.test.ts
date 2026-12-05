@@ -260,7 +260,7 @@ describe('vx lock passes what reads no other task’s outputs', () => {
     expect(refusal({ a: { build }, b: { test: task(['**'], []) } })).toBeNull()
   })
 
-  it('an uncached task and a keyed group read nothing the rule checks', () => {
+  it('a task with no inputs and a keyed group read nothing the rule checks', () => {
     const group = {
       dependsOn: ['^build'],
       inputs: { files: ['**'] },
@@ -268,6 +268,12 @@ describe('vx lock passes what reads no other task’s outputs', () => {
       cache: true,
     } as unknown as TaskConfig
     expect(refusal(app({ build, dev: { exec: { command: 'dev' } }, bundle: group }))).toBeNull()
+  })
+
+  it('an uncached task with inputs is held to it: its inputs key its dependants', () => {
+    expect(refusal(app({ build, dev: task(['**'], [], { cache: false }) }))).toMatch(
+      /^app#dev reads "\*\*"/,
+    )
   })
 })
 
