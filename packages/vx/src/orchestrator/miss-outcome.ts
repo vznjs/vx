@@ -1,6 +1,7 @@
 // A miss's outcome: what its attempts, its re-check and its save add up to,
 // and the lines that say why a pass was not saved.
 
+import path from 'node:path'
 import type {
   OutcomeAttempts,
   OutcomeCache,
@@ -20,6 +21,7 @@ import {
   rootFileWriteHint,
   sandboxFix,
 } from '../sandbox/index.js'
+import { newFilesIgnoredSync } from '../util/index.js'
 
 export function missOutcome(
   m: MissRun,
@@ -147,11 +149,33 @@ export function missOutcome(
       node.config.outputs,
       args.nestedProjectDirs,
       node.config.exec?.sandbox?.allow?.read,
+      ignoredIn(args.run, node.projectDir),
     )
     if (fix !== undefined) sandbox.fix = fix
     outcome.sandbox = sandbox
   }
   return outcome
+}
+
+/**
+ * Whether git ignores a directory of the project, asked once a run each and
+ * only for a failed sandboxed task's fix line. Undecided (no git) is not ignored.
+ */
+const ignoredAsked = new WeakMap<object, Map<string, boolean>>()
+
+function ignoredIn(run: object, projectDir: string): (dir: string) => boolean {
+  let asked = ignoredAsked.get(run)
+  if (asked === undefined) ignoredAsked.set(run, (asked = new Map()))
+  const memo = asked
+  return (dir) => {
+    const at = path.join(projectDir, dir)
+    let ignored = memo.get(at)
+    if (ignored === undefined) {
+      ignored = newFilesIgnoredSync(projectDir, dir)
+      memo.set(at, ignored)
+    }
+    return ignored
+  }
 }
 
 /** The keyless tasks a run has named, so each is said once. */

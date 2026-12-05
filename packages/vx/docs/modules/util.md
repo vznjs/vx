@@ -2187,6 +2187,7 @@ export function checkIgnoreSync(
   paths: readonly string[],
   byRules?: boolean,
 ): Set<string> | null
+export function newFilesIgnoredSync(cwd: string, dir: string): boolean
 export function listedSync(cwd: string, dirs: readonly string[]): string[] | null
 export function skipWorktreeSync(cwd: string, rel: string): string | null
 export function sparseCheckoutSet(cwd: string): boolean
@@ -2227,6 +2228,9 @@ export function ignoredInputLine(task: string, rel: string, glob: string): strin
   `top/dist/` (the command refuses `:(literal)`). `migration.ts` asks
   through `checkIgnoreSync` too, with `byRules` (`--no-index`) for a
   directory: git skips one holding a file added with `-f`.
+- `newFilesIgnoredSync`: whether git ignores a fresh `__vx_probe__` in a
+  directory, so its own `.gitignore` (`*`) counts, which the directory asked
+  whole skips. For a failed sandboxed task's fix line (`miss-outcome.ts`).
 - `listedSync`: `git ls-files --cached --others --exclude-standard` under
   `dirs`, for `vx lock`; a run reads its own enumeration instead.
 - `skipWorktreeSync`: `git ls-files -t --full-name` of one path: its
