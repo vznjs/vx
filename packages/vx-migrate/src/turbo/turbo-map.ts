@@ -1488,7 +1488,7 @@ export async function mapTurboWorkspace(
         npmScriptEnv(mapped.task, name, command === script, meta, opts)
       tasks.push(mapped)
     }
-    excludeSiblingOutputs(resolveSharedOutputs(tasks), true)
+    excludeSiblingOutputs(resolveSharedOutputs(tasks), true, meta.dir)
     const tags = packageTags(meta === rootMeta ? rootCfg : files.get(meta.name))
     projects.push({ name: meta.name, dir: meta.dir, ...(tags.length > 0 ? { tags } : {}), tasks })
   }

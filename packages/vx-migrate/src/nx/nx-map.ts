@@ -686,7 +686,7 @@ export async function mapNxWorkspace(
       dir: meta.dir,
       importLines: [],
       ...(tags.length > 0 ? { tags } : {}),
-      tasks: excludeSiblingOutputs(resolveSharedOutputs(tasks)),
+      tasks: excludeSiblingOutputs(resolveSharedOutputs(tasks), false, meta.dir),
     })
   }
 

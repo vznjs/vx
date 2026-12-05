@@ -15,7 +15,9 @@
 // façade: a copy drifted from the loader and reported clean on a config core
 // would not load.
 
-import { isLiteralPattern, outputsOverlap, type GeneratedTask } from '@vzn/vx'
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
+import { isLiteralPattern, outputCovers, outputsOverlap, type GeneratedTask } from '@vzn/vx'
 import { relPosix } from './paths.js'
 import type { TrackedKinds } from './tracked-outputs.js'
 
@@ -418,8 +420,17 @@ function inputsOf(t: GeneratedTask): { files: string[]; workspaceFiles?: unknown
  * `!`. Nx hashes no gitignored file, and its mapper drops an input under
  * an untracked output before this pass. A reader whose `!` hides a
  * committed file is the tracked pass's (`spareTrackedOutputs`).
+ *
+ * `outputsOverlap` reads a literal as a folder an output may write in, so
+ * `tsconfig.json` met a `**\/dist` output (langchainjs' google package,
+ * 12-05). A literal that is a file in `dir` is read only when the output
+ * covers the file itself.
  */
-export function excludeSiblingOutputs(tasks: GeneratedTask[], walksGlobs = false): GeneratedTask[] {
+export function excludeSiblingOutputs(
+  tasks: GeneratedTask[],
+  walksGlobs = false,
+  dir?: string,
+): GeneratedTask[] {
   const writers = tasks.flatMap((t, index) => {
     const c = cachedOutputs(t, index)
     return c === null ? [] : [c]
@@ -433,7 +444,11 @@ export function excludeSiblingOutputs(tasks: GeneratedTask[], walksGlobs = false
       if (w.index === index) continue
       for (const out of w.files) {
         if (inputs.files.includes(`!${out}`)) continue
-        const read = reads.filter((g) => outputsOverlap(g, out))
+        const read = reads.filter(
+          (g) =>
+            outputsOverlap(g, out) &&
+            (!isLiteralPattern(g) || !isFile(dir, g) || outputCovers(out, g)),
+        )
         if (read.length === 0) continue
         const literal = read.find((g) => isLiteralPattern(g))
         if (literal !== undefined && isKeyedGroup(t)) continue
@@ -463,6 +478,16 @@ export function excludeSiblingOutputs(tasks: GeneratedTask[], walksGlobs = false
     }
   })
   return tasks
+}
+
+/** Is project-relative `path` a file in `dir`? */
+function isFile(dir: string | undefined, path: string): boolean {
+  if (dir === undefined) return false
+  try {
+    return statSync(join(dir, path)).isFile()
+  } catch {
+    return false
+  }
 }
 
 /** Does a same-project `dependsOn` path lead from task `from` to task `to`? */
