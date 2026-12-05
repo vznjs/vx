@@ -325,7 +325,13 @@ export async function prepareRunLocked(
       let deps = folds.get(id)
       if (deps === undefined)
         folds.set(id, (deps = foldedDeps(node, (d) => nodeOf(d)!).map((c) => c.node.id)))
-      return { projectDir: node.projectDir, config: node.config, deps, order: node.deps }
+      return {
+        projectDir: node.projectDir,
+        config: node.config,
+        deps,
+        order: node.deps,
+        defaultBuild: isDefaultBuild(node.config),
+      }
     })
     // A root link may land a workspaceFiles output in a project this run left
     // unloaded: only a run that writes there loads them all.
