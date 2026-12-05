@@ -838,7 +838,7 @@ bind needs pre-created) is built by
 asks for it when the task declares `exec.sandbox`, passing the run's
 keyed set for the task when it declares `inputs`, cached or not
 ([`orchestrator.md`](#srcorchestratorkeyed-projectsts--the-projects-a-key-answers-for)) and nothing otherwise (the
-persistent path never does). A reported denial under a linked package
+persistent path too: a server with inputs is keyed, and an e2e folds it). A reported denial under a linked package
 the request withheld gets one more line beside it
 (`withheldLinkLine`): the package, where it is linked, and the ways to
 key it (a `dependsOn` edge names the project id at the target, `projectAt`;

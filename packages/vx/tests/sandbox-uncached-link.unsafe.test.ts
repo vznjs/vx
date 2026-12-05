@@ -91,6 +91,49 @@ describe.skipIf(!available || process.platform !== 'linux')(
     )
 
     it(
+      'a persistent server with inputs is held the same: a cached e2e folds its key',
+      async () => {
+        const b = await addProject(fixture.root, '@x/b', {
+          files: { 'secret.txt': 'secret 1\n', 'src/index.js': '' },
+          config: `export default { tasks: { source: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }`,
+        })
+        const app = await addProject(fixture.root, '@x/app', {
+          deps: { '@x/b': 'workspace:*' },
+          files: { 'src/index.js': '' },
+          config: `export default { tasks: {
+            serve: {
+              exec: {
+                command: 'cat < node_modules/@x/b/secret.txt > srv.txt && echo READY && sleep 30',
+                persistent: { readyWhen: 'READY' },
+                sandbox: { allow: { read: ['src/**'], write: ['srv.txt'] } },
+              },
+              inputs: { files: ['src/**'] },
+            },
+            e2e: {
+              dependsOn: ['serve'],
+              exec: {
+                command: 'mkdir -p dist && cat < srv.txt > dist/out.txt',
+                sandbox: { allow: { read: ['src/**', 'srv.txt'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+            },
+          } }`,
+        })
+        await mkdir(path.join(app, 'node_modules', '@x'), { recursive: true })
+        await symlink('../../../x-b', path.join(app, 'node_modules', '@x', 'b'))
+        const e2e = () =>
+          run({ cwd: fixture.root, tasks: ['@x/app#e2e'], log: collectingLogger(fixture) })
+        await e2e()
+        await writeFile(path.join(b, 'secret.txt'), 'secret 2\n')
+        const second = await e2e()
+        const out = await readFile(path.join(app, 'dist', 'out.txt'), 'utf8').catch(() => '')
+        const status = second.outcomes.find((o) => o.node.id === '@x/app#e2e')?.status
+        expect([status, out]).not.toEqual(['cache-hit', 'secret 1\n'])
+      },
+      TIMEOUT,
+    )
+
+    it(
       'CONTROL: a task with no inputs is keyless and keeps the link',
       async () => {
         await setup('')

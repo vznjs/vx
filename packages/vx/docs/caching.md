@@ -1629,7 +1629,8 @@ The coverage is per package, not per file: an edge to `ui#build`
 no key — the same limit a grant wider than a task's own inputs already
 has. The rule holds a task with `inputs` whether it is cached or not:
 a cached dependant folds an uncached task's key, so a sibling that
-task read unkeyed was a stale hit there
+task read unkeyed was a stale hit there (a persistent server with
+`inputs` too, under a cached e2e)
 (`tests/sandbox-uncached-link.unsafe.test.ts`). A task with no `inputs`
 keeps every link, having no key to be stale.
 

@@ -137,18 +137,19 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   let serverSandbox: Awaited<ReturnType<typeof sandboxRequestFor>>['sandbox'] | undefined
   if (step.sandbox !== undefined) {
     await args.run.armSandbox?.()
-    // A persistent task never declares `cache` (the loader refuses it), so
-    // it keeps the whole linked grant: no key of its can be stale.
+    // A persistent task never declares `cache`, but one with inputs is keyed:
+    // a cached dependant (an e2e) folds that key, so it is held to it.
     const deps = await dependencyReads(args.run.readableDeps?.(node) ?? [], args.run.workspaceRoot)
     const sb = await sandboxRequestFor(
       node,
       step.sandbox,
       args.run.workspaceRoot,
-      undefined,
+      node.config.inputs !== undefined ? args.run.keyedProjects(node) : undefined,
       args.nestedProjectDirs,
       args.run.cacheDir,
       deps.reads,
       deps.reported,
+      args.run.nestedDirsOf,
     )
     placeholders = sb.placeholders
     serverSandbox = sb.sandbox
