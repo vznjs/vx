@@ -1834,7 +1834,7 @@ interface TaskOutputs {
   same, and vx cleans them before each run as for a cached task
   (`clean: false` opts out; `--no-cache` leaves them). Nothing is saved or
   restored.
-- `clean: false` keeps the outputs on a miss instead of deleting them first,
+- `clean: false` keeps the outputs on a miss (or any run of an uncached task) instead of deleting them first,
   for a tool that reads its own last output (an incremental build's state
   file).
 - `clean: false` gives up the clean tree: the save stores every file the

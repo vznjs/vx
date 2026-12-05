@@ -578,7 +578,7 @@ Click any field to read what it does:
 | `inputs.stability.severity`<br/><small>`'warn'`, `'error'`</small> | what that write does to the run. Default: `'warn'` |
 | `outputs.files`<br/><small>string[]</small> | files saved and restored; `[]` for none. Required once `outputs` is set |
 | `outputs.workspaceFiles`<br/><small>string[]</small> | root-relative outputs. Default: none |
-| `outputs.clean`<br/><small>boolean</small> | remove old outputs before a miss runs. Default: `true` |
+| `outputs.clean`<br/><small>boolean</small> | remove old outputs before the command runs, cached or not. Default: `true` |
 | `cache`<br/><small>boolean</small> | save and reuse; needs `exec`, `inputs` and `outputs`, which a task without `cache` may leave out. Default: `false` |
 
 One task with every field set, to copy from:
