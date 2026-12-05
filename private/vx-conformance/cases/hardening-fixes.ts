@@ -482,4 +482,41 @@ export default [
       },
     ],
   }),
+  defineCase({
+    id: 'cache/root-link-into-member-reruns-on-edit',
+    category: 'cache',
+    kind: 'correctness',
+    title: 'A root task reading a link into a member reruns when the member’s file changes',
+    why: 'A workspace root often links a file to one inside a member, such as a README.md that points at the main package’s own. A root task that names that file in its inputs reads it through the link. An edit to the member’s file must run it again with the new bytes; a replay hands back output made from the old ones.',
+    from: ['root-workspace-link', 'root-project'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            check: {
+              command: 'mkdir -p out && cat README.md > out/check.txt',
+              inputs: [],
+              rootInputs: ['README.md'],
+              outputs: ['out/**'],
+            },
+          },
+        },
+        ai: { files: { 'README.md': 'R1\n' } },
+      },
+    },
+    steps: [
+      { link: { 'README.md': 'packages/ai/README.md' } },
+      { commit: 'link the readme' },
+      {
+        run: 'check',
+        expect: { exit: 0, ran: ['root#check'], files: { 'out/check.txt': 'R1\n' } },
+      },
+      { write: { 'packages/ai/README.md': 'R2\n' } },
+      {
+        run: 'check',
+        expect: { exit: 0, ran: ['root#check'], files: { 'out/check.txt': 'R2\n' } },
+      },
+    ],
+  }),
 ]
