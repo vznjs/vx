@@ -519,4 +519,44 @@ export default [
       },
     ],
   }),
+  defineCase({
+    id: 'cache/link-in-a-package-with-no-build-reruns-dependant',
+    category: 'cache',
+    kind: 'correctness',
+    title:
+      'A dependant reading a link in a package with no build reruns when the link’s target changes',
+    why: 'A package with no build of its own often links a file to another package’s, such as a README.md pointing at the main one. A dependant that copies that file reads it through the link. An edit to the target must run the dependant again with the new bytes; a replay hands back output made from the old ones, and a runner that cannot key the link must not fail the build.',
+    from: ['failed-default-build'],
+    workspace: {
+      projects: {
+        lib: { files: { 'README.md': 'R1\n' } },
+        p: { files: { 'src/a.txt': 'p\n' } },
+        q: {
+          deps: ['p'],
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat ../p/README.md > dist/o.txt',
+              dependsOn: ['^build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'q\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      { link: { 'packages/p/README.md': '../lib/README.md' } },
+      { commit: 'link the readme' },
+      {
+        run: 'build',
+        expect: { exit: 0, ran: ['q#build'], files: { 'packages/q/dist/o.txt': 'R1\n' } },
+      },
+      { write: { 'packages/lib/README.md': 'R2\n' } },
+      {
+        run: 'build',
+        expect: { exit: 0, ran: ['q#build'], files: { 'packages/q/dist/o.txt': 'R2\n' } },
+      },
+    ],
+  }),
 ]
