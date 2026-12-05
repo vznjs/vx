@@ -109,7 +109,11 @@ describe('vx init with no package.json', () => {
     ])
     expect(r.out).toContain('added the config to "exclude" in tsconfig.json')
     expect(r.out).not.toContain('add "vx.config.ts" to "exclude"')
-    expect(r.out).toContain("biome checks vx's locks")
+    // biome skips `.vx/*.lock`; `.vx/*.lock.json` named files vx never writes.
+    expect(r.out).toContain(
+      `biome checks vx's lock copies: add "!**/vx.lock.json" to files.includes`,
+    )
+    expect(r.out).not.toContain('.vx/*.lock')
   })
 
   // A `.vx/` line hid the workspace file init wrote: the first clone had no

@@ -855,14 +855,15 @@ function rootDeclared(root: string): Set<string> {
 /**
  * biome reads no `.prettierignore`, and `biome check` failed on every lock
  * (prisma). Its config is the user's JSONC, maybe one per package, so the
- * lines are named, not written.
+ * lines are named, not written. Only `vx.lock.json`: biome skips the `.lock`
+ * files under `.vx`, and `.vx/*.lock.json` named files no vx writes.
  */
 function biomeNote(root: string): string[] {
   const config = ['biome.json', 'biome.jsonc'].find((n) => existsSync(path.join(root, n)))
   if (config === undefined) return []
   if (readFileSync(path.join(root, config), 'utf8').includes('vx.lock.json')) return []
   return [
-    `biome checks vx's locks: add "!**/vx.lock.json", "!**/.vx/*.lock.json" to files.includes in ${config} (files.ignore before biome 2), and in any package's own biome config that sets its files`,
+    `biome checks vx's lock copies: add "!**/vx.lock.json" to files.includes in ${config} (files.ignore before biome 2), and in any package's own biome config that sets its files`,
   ]
 }
 
