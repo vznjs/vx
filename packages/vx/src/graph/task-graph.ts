@@ -1810,7 +1810,8 @@ function collide(
 /**
  * Does `negatives` take back every path `output` can select? Each `asTrees`
  * form must be a negative's form, sit inside a negative subtree, or as a
- * literal be matched by one. A partial take-back answers false.
+ * literal be matched by one. A partial take-back answers false. On the
+ * façade since 2026-12-05.
  */
 export function outputTakenBack(output: string, negatives: readonly string[]): boolean {
   if (negatives.length === 0) return false
