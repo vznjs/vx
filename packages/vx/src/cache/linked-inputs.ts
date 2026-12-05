@@ -269,6 +269,9 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
       'VX_E_NESTED_INPUT',
     )
   }
+  const named = (bounds.run.task(bounds.taskId)?.config.inputs?.files ?? []).some(
+    (g) => g.replace(/^(\.\/)+/, '') === own,
+  )
   throw new UserError(
     `${bounds.taskId} reads ${link} in inputs.files, a link into ${into} ` +
       `(${target}): a project's inputs never reach another project's files, so an edit there ` +
@@ -279,8 +282,11 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
         : declared === undefined
           ? `Depend on ${of}`
           : `${takenBack(declared, rel, isDir)}Depend on ${of} that declares ${rel === '' ? "'**'" : rel} in its inputs.files or outputs`) +
-      `, or take the link back ` +
-      `with "!${own}" and name the files in inputs.workspaceFiles (${JSON.stringify(target)}).`,
+      // A `!` beside the link's own name is refused by `vx lock`.
+      (named
+        ? `, or drop ${JSON.stringify(own)} from inputs.files`
+        : `, or take the link back with "!${own}"`) +
+      ` and name the files in inputs.workspaceFiles (${JSON.stringify(target)}).`,
     'VX_E_NESTED_INPUT',
   )
 }
