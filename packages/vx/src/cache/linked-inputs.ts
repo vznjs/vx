@@ -58,6 +58,8 @@ interface RunBounds {
         readonly deps: readonly string[]
         /** Every `dependsOn` edge, folded or not: only to name a cut one. */
         readonly order: readonly string[]
+        /** The `build` core gave a project that declares none: its user wrote no inputs to edit. */
+        readonly defaultBuild: boolean
         readonly config: {
           readonly inputs?: { readonly files: readonly string[] }
           readonly outputs?: { readonly files: readonly string[] }
@@ -253,6 +255,20 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
   const root = owner.name === '//'
   const into = root ? 'the workspace root' : `the project ${owner.name}`
   const of = root ? 'a root task (//#<task>)' : `a task of ${owner.name}`
+  // The default build's `**` is core's: "take the link back" named an inputs
+  // list its project never wrote, and "Depend on" an edge it cannot add.
+  if (bounds.run.task(bounds.taskId)?.defaultBuild === true) {
+    const project = bounds.taskId.slice(0, bounds.taskId.lastIndexOf('#'))
+    throw new UserError(
+      `${project} declares no build, so its default build keys every file of the project: ` +
+        `${link} is a link into ${into} (${target}), and a project's inputs never reach ` +
+        `another project's files, so an edit there would replay a stale hit. Declare build ` +
+        `in ${project}'s vx.config with dependsOn ['^build'], as the default has, inputs.files ` +
+        `that take the link back with "!${own}", and inputs.workspaceFiles that name ` +
+        `${JSON.stringify(target)}.`,
+      'VX_E_NESTED_INPUT',
+    )
+  }
   throw new UserError(
     `${bounds.taskId} reads ${link} in inputs.files, a link into ${into} ` +
       `(${target}): a project's inputs never reach another project's files, so an edit there ` +
