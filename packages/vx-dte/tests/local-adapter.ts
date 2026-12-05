@@ -134,7 +134,10 @@ export function local(options: LocalOptions = {}): DteAdapter {
         // Added beside another worker's, git read that one's record half
         // written and refused before making anything ("failed to read
         // .git/worktrees/1/commondir: Success"): that worker never joined
-        // (2026-11-24). Asked again, it reads the record whole.
+        // (2026-11-24). Asked again, it reads the record whole. So did the
+        // reclaim's `git worktree prune`, run beside the first add: it took
+        // the record git had just made ("could not open
+        // '.git/worktrees/12/locked' for writing", CI 2026-12-05).
         for (let i = 1; i <= 3 && add.code !== 0 && OTHER_RECORD.test(add.err); i++) {
           if (existsSync(dir) || closed) break
           await Bun.sleep(50 * i)
@@ -240,7 +243,7 @@ rm -rf "$d"; for r; do git -C "$r" worktree prune; done`
 const BASE_PREFIX = 'vx-dte-'
 const OWNER = 'owner'
 /** Git's refusal over another worktree's record, as one being added leaves it. */
-const OTHER_RECORD = /failed to read \S*worktrees\//
+const OTHER_RECORD = /failed to read \S*worktrees\/|could not open '\S*worktrees\/\S*' for writing/
 /** `mkdtemp`'s name: the prefix and six characters. */
 const OWN_BASE = new RegExp(`^${BASE_PREFIX}[A-Za-z0-9]{6}$`)
 
