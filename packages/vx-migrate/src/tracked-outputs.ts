@@ -437,7 +437,6 @@ function takeBackLinksOut(
     // The root project's links stay its own: every path is under it.
     if (rel === '') continue
     const ownReal = realOr(p.dir)
-    const out: [local: string, target: string][] = []
     for (const link of filesUnder(links, rel)) {
       const real = realOr(path.join(root, link))
       if (!within(rootReal, real) || within(ownReal, real)) continue
@@ -449,7 +448,6 @@ function takeBackLinksOut(
         continue
       }
       const local = link.slice(rel.length + 1)
-      out.push([local, target])
       for (const t of p.tasks) {
         const inputs = t.task?.['inputs'] as Outputs | undefined
         if (inputs === undefined || !Array.isArray(inputs.files)) continue
@@ -466,21 +464,6 @@ function takeBackLinksOut(
         if (!ws.includes(target)) inputs.workspaceFiles = [...ws, target]
       }
     }
-    // With no build, core's default one keys `**` and would refuse the link:
-    // the same no-op, written with the link taken back.
-    // A `task: null` build keeps its todo, and core's refusal names the fix.
-    if (out.length === 0 || p.tasks.some((t) => t.name === 'build')) continue
-    ;(p.tasks as { name: string; task: Record<string, unknown> | null; todos: string[] }[]).push({
-      name: 'build',
-      task: {
-        dependsOn: ['^build'],
-        inputs: {
-          files: ['**', ...out.map(([local]) => `!${local}`)],
-          workspaceFiles: [...new Set(out.map(([, target]) => target))],
-        },
-      },
-      todos: [],
-    })
   }
 }
 
