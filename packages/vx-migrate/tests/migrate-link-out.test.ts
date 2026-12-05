@@ -57,9 +57,9 @@ it('a link to a committed file outside the project is taken back and keyed as a 
   expect(inputs('lint')['workspaceFiles']).toBeUndefined()
 })
 
-// With no build, core's default build keys `**` and refuses the link (TanStack's
-// query-test-utils): the translation writes that no-op with the link taken back.
-it('a package with no build gets the default build written with the link taken back', async () => {
+// With no build, core's default build keys the file a link shows (TanStack's
+// query-test-utils): the translation writes no build for it.
+it('a package with no build keeps core default build over a link', async () => {
   await writeFile(path.join(root, 'turbo.json'), JSON.stringify({ tasks: { lint: {} } }))
   await writeFile(path.join(root, 'oxlint.config.ts'), 'export default {}\n')
   const dir = path.join(root, 'packages', 'u')
@@ -80,11 +80,7 @@ it('a package with no build gets the default build written with the link taken b
   const projects = (await migrateTurbo(root, [meta('u', dir), meta('p', plain)])).projects
   const build = (name: string) =>
     projects.find((p) => p.name === name)!.tasks.find((t) => t.name === 'build')?.task
-  expect(build('u')).toEqual({
-    dependsOn: ['^build'],
-    inputs: { files: ['**', '!root.oxlint.config.ts'], workspaceFiles: ['oxlint.config.ts'] },
-  })
-  // No link out: core's default build stays.
+  expect(build('u')).toBeUndefined()
   expect(build('p')).toBeUndefined()
 })
 
