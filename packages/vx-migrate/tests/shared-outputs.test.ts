@@ -429,9 +429,9 @@ describe('excludeSiblingOutputs — no key reads a sibling output (X-54)', () =>
       [],
       ['**/*.ts', '!gen/**'],
     ])
-    // CONTROL: with no edge the glob stays for the tracked pass to judge.
+    // Not walking (Nx), with no edge: the `!gen/**` beside it was refused.
     const nx = excludeSiblingOutputs([task('gen', ['gen/**']), reader('build', ['gen/**'])])
-    expect(inputsOf(nx[1]!)?.['files']).toEqual(['gen/**', '!gen/**'])
+    expect([inputsOf(nx[1]!), nx[1]!.todos]).toEqual([undefined, tasks[2]!.todos])
   })
 })
 

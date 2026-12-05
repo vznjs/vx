@@ -54,16 +54,21 @@ async function inputsOfBuild(
     },
   )
   const build = m.projects[0]!.tasks.find((t) => t.name === 'build')!
-  return (build.task!['inputs'] as { files: unknown }).files
+  const inputs = build.task!['inputs'] as { files: unknown } | undefined
+  return inputs === undefined ? build.todos : inputs.files
 }
 
-// Kept, the input meets gen's output in the sibling and tracked passes,
-// which leave `build` uncached with a todo rather than keyed on nothing.
+// Kept, the input meets gen's output, which no dependsOn reaches: `build`
+// runs uncached with a todo rather than keyed on nothing, or on
+// `['src/**/*', '!src']`, which `vx lock` refused.
 it('an input under a tracked or unignored output stays an input; under an ignored one it is dropped', async () => {
-  expect(await inputsOfBuild(['packages/a/package.json', 'packages/a/src/i.ts'])).toContain(
-    'src/**/*',
-  )
-  expect(await inputsOfBuild(['packages/a/package.json'])).toContain('src/**/*')
+  const uncached = [
+    'reads "src/**/*", which "gen" writes and no dependsOn reaches — vx keys a task only on ' +
+      'files no other task writes, so it runs uncached; add the edge or read the source ' +
+      'instead in a vx.config to cache it',
+  ]
+  expect(await inputsOfBuild(['packages/a/package.json', 'packages/a/src/i.ts'])).toEqual(uncached)
+  expect(await inputsOfBuild(['packages/a/package.json'])).toEqual(uncached)
   expect(await inputsOfBuild(['packages/a/package.json'], 'src/\n')).toEqual([])
   expect(await inputsOfBuild(['packages/a/package.json'], 'packages/a/src\n')).toEqual([])
 })
