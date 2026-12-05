@@ -503,7 +503,11 @@ export function excludeSiblingOutputs(
           t.todos.push(noEdgeTodo(inside[0]!, w.name))
           return
         }
-        if (inside.length > 0) inputs.files = inputs.files.filter((g) => !inside.includes(g))
+        if (inside.length > 0) {
+          inputs.files = inputs.files.filter((g) => !inside.includes(g))
+          // Its `!` entries alone select nothing, which `vx lock` refuses.
+          if (positive(inputs.files).length === 0) inputs.files = []
+        }
         if (positive(inputs.files).length > 0) inputs.files.push(`!${out}`)
       }
     }

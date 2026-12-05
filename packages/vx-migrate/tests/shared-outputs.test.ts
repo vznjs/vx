@@ -338,12 +338,22 @@ describe('excludeSiblingOutputs — no key reads a sibling output (X-54)', () =>
       ...reader('only', []),
       task: { ...reader('only', []).task, dependsOn: ['gen'], inputs: { files: ['out/**'] } },
     }
-    const [, b, o] = excludeSiblingOutputs([gen, build, only], true)
-    expect([inputsOf(b!)?.['files'], b!.todos, inputsOf(o!)?.['files']]).toEqual([
-      ['**/*', '!out/**'],
-      [],
-      [],
-    ])
+    // Its negation alone left `['!**/*.md']`, which `vx lock` refused (Nx fuzz).
+    const negated = {
+      ...reader('negated', []),
+      task: {
+        ...reader('negated', []).task,
+        dependsOn: ['gen'],
+        inputs: { files: ['out/**', '!**/*.md'] },
+      },
+    }
+    const [, b, o, n] = excludeSiblingOutputs([gen, build, only, negated], true)
+    expect([
+      inputsOf(b!)?.['files'],
+      b!.todos,
+      inputsOf(o!)?.['files'],
+      inputsOf(n!)?.['files'],
+    ]).toEqual([['**/*', '!out/**'], [], [], []])
   })
 
   // Dropped whole, `{src,dist}/**` took `src/**` out of the key with it.
