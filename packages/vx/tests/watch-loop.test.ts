@@ -297,6 +297,27 @@ describe('vx watch loop (e2e)', () => {
     expect(await readFile(path.join(f.dir, 'shown.txt'), 'utf8')).toBe('A=3\n')
   }, 40_000)
 
+  // turbo()'s `.env` probe keys a git-ignored `.env.local` by printing it,
+  // yet the filter's "no cache key can see it" dropped its edit: a migrated
+  // Next app's `vx watch build` never rebuilt for it.
+  it('a cached task re-runs on a git-ignored file its runtime probe reads', async () => {
+    await writeFile(path.join(f.dir, '.gitignore'), '.env.local\n')
+    await writeFile(path.join(f.dir, '.env.local'), 'A=1\n')
+    await writeFile(
+      path.join(f.dir, 'vx.config.mjs'),
+      `export default { tasks: {
+        show: { exec: { command: 'echo run >> ${f.log}' }, inputs: { files: ['src/**'], runtime: ['cat .env.local'] }, outputs: { files: [] }, cache: true },
+      } }\n`,
+    )
+    f.watch = startWatch(f.root, ['--all'], {}, 'show')
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+
+    await writeFile(path.join(f.dir, '.env.local'), 'A=2\n')
+    await until(async () => (await executions(f.log)) === 2, 'the re-run after the ignored edit')
+  }, 40_000)
+
   it('a cached task re-runs on a git-ignored file its inputs name outright', async () => {
     await writeFile(path.join(f.dir, '.gitignore'), '.env.local\nother.local\n')
     await writeFile(path.join(f.dir, '.env.local'), 'A=1\n')

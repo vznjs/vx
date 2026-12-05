@@ -65,7 +65,10 @@ export interface ConfigSweep {
    * entries, as its key leaves them out.
    */
   inputs: Map<string, string[][]>
-  /** Projects with a task that has a command and no cache: it reads what it likes, git-ignored files included. */
+  /**
+   * Projects with a task that has a command and no cache, or an
+   * `inputs.runtime` probe: it reads what it likes, git-ignored files included.
+   */
   uncached: Set<string>
   /** Paths a task's inputs name outright (`namedOutright`), absolute: a git-ignored one is an input. */
   namedIgnored: string[]
@@ -146,10 +149,12 @@ export async function sweepConfigs(
       add(dir, task.outputs?.files)
       add(workspaceRoot, task.outputs?.workspaceFiles)
       if (names !== null && !names.has(name)) continue
+      // A runtime probe reads what it likes too, git-ignored files included:
+      // turbo()'s `.env` probe keys `.env.local`, and its edit re-ran nothing.
       if (
-        task.inputs === undefined &&
         task.exec !== undefined &&
-        task.exec.persistent === undefined
+        task.exec.persistent === undefined &&
+        (task.inputs === undefined || (task.inputs.runtime?.length ?? 0) > 0)
       )
         uncached.add(dir)
       if (task.inputs !== undefined && task.exec !== undefined) {
