@@ -434,16 +434,6 @@ export class RunHistory {
       // `query` caches by text: one statement for every full block.
       this.db.query(insertRunsSql(kept, block.length, ids)).run(...params)
     }
-    // An uncached run's key rows: one per key, as an entry keeps them, so
-    // `vx why` diffs two runs of a task that saves nothing.
-    for (const r of runs)
-      if (r.keyRows !== undefined && r.hash !== undefined)
-        this.db
-          .query(
-            `INSERT INTO main.key_inputs(hash, components, recorded_at) VALUES (?, ?, ?)
-             ON CONFLICT(hash) DO UPDATE SET recorded_at = excluded.recorded_at`,
-          )
-          .run(r.hash, encodeEntryInputs(r.keyRows), r.startedAt)
   }
 
   /** A run's row in `run_ids`, made on its first rows; inside their transaction. */
@@ -526,6 +516,23 @@ export class RunHistory {
 /** Whether `main.key_inputs` holds `hash`'s rows: an uncached run then keeps none again. */
 export function keyRowsKept(db: Database, hash: string): boolean {
   return db.query('SELECT 1 FROM main.key_inputs WHERE hash = ?').get(hash) !== null
+}
+
+/**
+ * An uncached run's key rows, one row per key as an entry keeps them, so
+ * `vx why` diffs two runs of a task that saves nothing. Written as its
+ * command starts, a key at a time: only a key the history lacks is described.
+ */
+export function keepKeyRows(
+  db: Database,
+  hash: string,
+  rows: readonly { kind: string; name: string; hash: string }[],
+  at: number,
+): void {
+  db.query(
+    `INSERT INTO main.key_inputs(hash, components, recorded_at) VALUES (?, ?, ?)
+     ON CONFLICT(hash) DO UPDATE SET recorded_at = excluded.recorded_at`,
+  ).run(hash, encodeEntryInputs(rows), at)
 }
 
 /** A RunRecord as one value per `RUN_COLUMNS` entry, in its order. */
@@ -681,8 +688,6 @@ export interface RunRecord {
   placement?: string
   /** The task with no `inputs` its key folded, so it never read or saved. */
   keylessBy?: string
-  /** An uncached task's key rows (`main.key_inputs`), for `vx why`. */
-  keyRows?: readonly { kind: string; name: string; hash: string }[]
   /** The task's definition (`taskDefinition`): what its history is kept under. */
   def?: string
   /** That machine's cores and memory. */

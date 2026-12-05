@@ -146,11 +146,6 @@ export interface OutcomeCache {
   restored?: boolean
   /** The task ran here and its result went to the cache. The footer's `↑`. */
   saved?: true
-  /**
-   * On an uncached task that ran: its key's rows (`[kind, name, hash]`), which
-   * the run history keeps so `vx why` names what moved it.
-   */
-  keyRows?: readonly { kind: string; name: string; hash: string }[]
   /** On a cacheable task that ran: how many files its key read. */
   inputFiles?: number
   /** The artifact's compressed size: on a hit the entry's, on a miss its save's (a sink listening). */

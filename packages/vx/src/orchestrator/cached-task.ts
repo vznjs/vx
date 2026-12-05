@@ -257,7 +257,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
           (d) => {
             if (d.hash !== hash) return undefined
             markSecretRows(keyRows, node.config.exec?.env?.secret, secrets)
-            m.keyRows = keyRows
+            args.run.keepKeyRows?.(hash, keyRows)
             return folded
               ? { facts: inputs.keyed(d.facts), added: () => d.added(isPlaceholder) }
               : undefined

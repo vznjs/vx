@@ -4,6 +4,7 @@ import {
   type CacheLayer,
   type CachePolicy,
   type GitFilesCache,
+  type TaskInputComponent,
 } from '../cache/index.js'
 import { type TaskExecutor } from '../exec/index.js'
 import { isGroupTask, type TaskNode, type TaskOutcome } from '../graph/index.js'
@@ -100,6 +101,8 @@ export interface RunContext {
    * (`main.key_inputs`): its inputs are described for them only when not.
    */
   keyRowsKept?: (hash: string) => boolean
+  /** Keeps an uncached task's key rows for `vx why` (`main.key_inputs`). */
+  keepKeyRows?: (hash: string, rows: readonly TaskInputComponent[]) => void
   /**
    * `run.timeout` (ms), already resolved from flag, variable and
    * workspace. Per-task `exec.timeout` wins. Never hashed.

@@ -7,6 +7,7 @@ import { indexDb, Cache } from '../src/cache/index.js'
 import {
   type InvocationRecord,
   type RunRecord,
+  keepKeyRows,
   runHistory,
   cacheKeyDiff,
   type CacheKeyDiff,
@@ -47,7 +48,6 @@ function mkRun(
     ...(args.sandboxViolations !== undefined ? { sandboxViolations: args.sandboxViolations } : {}),
     ...(args.notReady !== undefined ? { notReady: args.notReady } : {}),
     ...(args.cached !== undefined ? { cached: args.cached } : {}),
-    ...(args.keyRows !== undefined ? { keyRows: args.keyRows } : {}),
   }
 }
 
@@ -653,9 +653,9 @@ describe('cacheKeyDiff', () => {
           runId: 'r-1',
           startedAt: 1000,
           cached: false,
-          keyRows: rows('a1'),
         }),
       )
+      keepKeyRows(indexDb(cache), 'hU1', rows('a1'), 1000)
       runHistory(cache).recordRun(
         mkRun({
           hash: 'hU2',
@@ -664,9 +664,9 @@ describe('cacheKeyDiff', () => {
           runId: 'r-2',
           startedAt: 2000,
           cached: false,
-          keyRows: rows('a2'),
         }),
       )
+      keepKeyRows(indexDb(cache), 'hU2', rows('a2'), 2000)
       const diff = cacheKeyDiff(indexDb(cache), 'r-2', 'pkg#gen')
       expect(diff.entries.map((e) => [e.change, e.kind, e.name])).toEqual([
         ['changed', 'file', 'src/a.ts'],

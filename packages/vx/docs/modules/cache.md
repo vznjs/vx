@@ -362,6 +362,9 @@ export function indexDb(cache: Cache): Database
 // it cannot write keeps no history).
 export function valueDigest(cache: Cache): (value: string) => string
 export function indexWritable(cache: Cache): boolean
+// An entry's key rows as its one `entry_inputs` row; the history keeps an
+// uncached run's the same way (`key_inputs`).
+export function encodeEntryInputs(components: readonly TaskInputComponent[]): string
 // What such a reader throws for `err`: a page SQLite cannot read is the
 // open's own refusal, naming the file (`vx last`, `vx why`).
 export function indexError(cache: Cache, err: unknown): unknown

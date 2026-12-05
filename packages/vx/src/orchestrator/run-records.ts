@@ -261,7 +261,6 @@ export function runRecordOf(o: RecordedOutcome, input: RunRecordContext): RunRec
   if (o.notReady !== undefined) r.notReady = o.notReady
   if (remoteError !== undefined) r.remoteError = remoteError
   if (o.cache?.keylessBy !== undefined) r.keylessBy = o.cache.keylessBy
-  if (o.cache?.keyRows !== undefined && r.hash !== undefined) r.keyRows = o.cache.keyRows
   const def = taskDefinition(o.node)
   if (def !== undefined) r.def = def
   return r
