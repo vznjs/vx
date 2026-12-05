@@ -42,11 +42,38 @@ it('a root task whose inputs.files names the link is still refused', async () =>
   await writeFile(path.join(ws, '.gitignore'), '.vx/cache/\ncheck.txt\n')
   await addProject(ws, 'ai', { files: { 'README.md': 'R1\n' } })
   await symlink('packages/ai/README.md', path.join(ws, 'README.md'))
-  await writeFile(path.join(ws, 'vx.config.mjs'), root(`{ files: ['README.md'] }`))
+  // `./README.md` names it as `README.md` does.
+  await writeFile(
+    path.join(ws, 'vx.config.mjs'),
+    root(`{ files: ['./README.md'], workspaceFiles: ['**/*'] }`),
+  )
   git(ws, 'add', '-A')
   git(ws, 'commit', '-q', '-m', 'init')
 
   const r = await vx(ws, ['run', '//#check'])
   expect(r.code).toBe(1)
   expect(r.text).toContain('a link into the project ai (packages/ai/README.md)')
+}, 30_000)
+
+// The boundary goes, not the rule for its own outputs: a link to the task's
+// own output keys its target string, so the task's write does not re-key it.
+it('a root workspaceFiles link to its own output still keys only its target', async () => {
+  const ws = await makeWorkspace({ prefix: 'vx-root-ws-own-out-' })
+  roots.push(ws)
+  await writeFile(path.join(ws, '.gitignore'), '.vx/cache/\ndist/\n')
+  await writeFile(path.join(ws, 'a.txt'), 'A\n')
+  await symlink('dist', path.join(ws, 'www'))
+  await writeFile(
+    path.join(ws, 'vx.config.mjs'),
+    `export default { tasks: { b: { exec: { command: 'mkdir -p dist && date +%N > dist/x' }, inputs: { files: [], workspaceFiles: ['**/*'] }, outputs: { files: [], workspaceFiles: ['dist/**'] }, cache: true } } }\n`,
+  )
+  git(ws, 'add', '-A')
+  git(ws, 'commit', '-q', '-m', 'init')
+
+  const first = await vx(ws, ['run', '//#b'])
+  expect(first.code, first.text).toBe(0)
+  expect(first.text).not.toContain('not saved')
+  const second = await vx(ws, ['run', '//#b'])
+  expect(second.code, second.text).toBe(0)
+  expect(second.text).toMatch(/local 1✓/)
 }, 30_000)

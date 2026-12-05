@@ -65,7 +65,10 @@ interface RunBounds {
             readonly files: readonly string[]
             readonly workspaceFiles?: readonly string[]
           }
-          readonly outputs?: { readonly files: readonly string[] }
+          readonly outputs?: {
+            readonly files: readonly string[]
+            readonly workspaceFiles?: readonly string[]
+          }
         }
       }
     | undefined
@@ -123,6 +126,8 @@ interface LinkBounds {
   readonly own: string
   readonly run: RunBounds
   readonly projects: readonly ProjectAt[]
+  /** Only `inputs.workspaceFiles` names it: no project boundary, own outputs still apply. */
+  readonly anywhere: boolean
 }
 
 function boundsOf(link: string, taskId: string | undefined): LinkBounds | undefined {
@@ -137,32 +142,46 @@ function boundsOf(link: string, taskId: string | undefined): LinkBounds | undefi
     if (!within(own, at)) return undefined
     // Inside it, one only `inputs.workspaceFiles` names is that too: the root
     // project holds every path, and vercel/ai's root `check` (workspaceFiles
-    // `**/*`) was refused for its README.md -> packages/ai/README.md.
+    // `**/*`) was refused for its README.md -> packages/ai/README.md. Its own
+    // outputs still key as the link's target (`ownOutput`).
     const inputs = node.config.inputs
     const name = path.join(at, path.basename(link))
-    const viaFiles =
-      (inputs?.files ?? []).length > 0 &&
-      covers(
-        { task: taskId, field: 'inputs.files', files: inputs!.files },
-        relPosix(own, name),
-        false,
-      )
-    if (
-      !viaFiles &&
-      inputs?.workspaceFiles !== undefined &&
-      covers(
-        { task: taskId, field: 'inputs.files', files: inputs.workspaceFiles },
-        relPosix(realOr(root), name),
-        false,
-      )
-    )
-      return undefined
+    let isDir = false
+    try {
+      isDir = statSync(name).isDirectory()
+    } catch {
+      isDir = false
+    }
+    const anywhere =
+      !takesIn(inputs?.files, relPosix(own, name), isDir) &&
+      takesIn(inputs?.workspaceFiles, relPosix(realOr(root), name), isDir)
     const projects = (run.real ??= run.projects
       .map((p) => ({ name: p.name, dir: realOr(p.dir) }))
       .sort((a, b) => b.dir.length - a.dir.length))
-    return { root, link, taskId, own, run, projects }
+    return { root, link, taskId, own, run, projects, anywhere }
   }
   return undefined
+}
+
+/**
+ * Whether `globs` take in the link `rel`: name it, or, for a directory link,
+ * reach a file under it (`docs/**\/*.md` over `docs -> ...`).
+ */
+function takesIn(globs: readonly string[] | undefined, rel: string, isDir: boolean): boolean {
+  if (globs === undefined || globs.length === 0) return false
+  const bare = globs.map((g) =>
+    g.startsWith('!') ? `!${g.slice(1).replace(/^(\.\/)+/, '')}` : g.replace(/^(\.\/)+/, ''),
+  )
+  const pos = bare.filter((g) => !g.startsWith('!'))
+  const neg = bare.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
+  if (neg.some(names(rel))) return false
+  if (pos.some(names(rel))) return true
+  return (
+    isDir &&
+    pos
+      .flatMap(braceAlternatives)
+      .some((g) => g.startsWith('**') || within(rel, staticPrefix(g), '/'))
+  )
 }
 
 /**
@@ -257,7 +276,7 @@ function takenBackUnder(neg: readonly string[], rel: string): string | undefined
  * replayed the old output.
  */
 function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
-  if (bounds === undefined) return false
+  if (bounds === undefined || bounds.anywhere) return false
   const owner = bounds.projects.find((p) => within(p.dir, real))
   if (owner === undefined || owner.dir === bounds.own) return false
   const declared = reachOf(bounds.run, bounds.taskId).get(owner.dir)
@@ -378,8 +397,13 @@ function outputsHere(bounds: LinkBounds): readonly OutputList[] {
     seen.add(id)
     const node = bounds.run.task(id)
     if (node === undefined) continue
-    const files = node.config.outputs?.files ?? []
-    if (files.length > 0 && realOr(node.projectDir) === bounds.own) {
+    // The root project's `outputs.workspaceFiles` are its own outputs too.
+    const dir = realOr(node.projectDir)
+    const files = [
+      ...(node.config.outputs?.files ?? []),
+      ...(dir === realOr(bounds.root) ? (node.config.outputs?.workspaceFiles ?? []) : []),
+    ]
+    if (files.length > 0 && dir === bounds.own) {
       const { positive, negative } = splitNegations(files)
       const trees = anyTaskGlob(asTrees(positive))
       out.push({ matches: outputMatcher(files), trees: (rel) => trees(`${rel}/\0`), negative })
