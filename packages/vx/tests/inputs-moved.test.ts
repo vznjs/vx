@@ -1438,6 +1438,58 @@ describe('outputs.clean: false and an edit during the command', () => {
     TIMEOUT,
   )
 
+  // The edit its command read was put back before it ended (`git stash`,
+  // then `pop`, mid-build): the bytes match the key again, yet the
+  // dependant built from the edit. Judged by bytes, it was saved under
+  // the key of `X` and replayed `EDITED` on every later run.
+  it(
+    "a cached dependant saves nothing over an uncached dependency's input edited and put back while it ran",
+    async () => {
+      const lib = await addProject(root, 'lib', {
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p dist; touch started; while [ ! -f go ]; do sleep 0.01; done; cat src/a.ts > dist/out.js; touch read; while [ ! -f done ]; do sleep 0.01; done' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] },
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n' },
+      })
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                dependsOn: ['^gen'],
+                exec: { command: 'mkdir -p dist; cat ../lib/dist/out.js > dist/out.js' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/b.ts': 'B\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nstarted\ngo\nread\ndone\n')
+      commit()
+      const pending = runTask('build')
+      await reached(path.join(lib, 'started'))
+      await writeFile(path.join(lib, 'src', 'a.ts'), 'EDITED\n')
+      await writeFile(path.join(lib, 'go'), '')
+      await reached(path.join(lib, 'read'))
+      await writeFile(path.join(lib, 'src', 'a.ts'), 'X\n')
+      await writeFile(path.join(lib, 'done'), '')
+      await pending
+
+      await rm(path.join(app, 'dist'), { recursive: true, force: true })
+      await runTask('build')
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('X\n')
+    },
+    TIMEOUT,
+  )
+
   it(
     "a cached dependant saves nothing over a file added to an uncached dependency's inputs while it ran",
     async () => {

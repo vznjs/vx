@@ -232,9 +232,10 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   }
   const keyedTasks = args.run.keyedTasks
   // An uncached task describes no inputs, yet a dependant's key may fold
-  // its key, and nothing re-checks it: its inputs' bytes before its command
-  // let that dependant's save judge an edit made while it ran, and pass over
-  // the command's own rewrite of the same bytes. A describe that keys
+  // its key, and nothing re-checks it: its inputs' facts before its command
+  // let that dependant's save judge an edit made while it ran (by bytes only
+  // under a strategy other than 'immutable', which then passes over the
+  // command's own rewrite of the same bytes). A describe that keys
   // otherwise (bytes moved since its key) or fails leaves it to its ctimes.
   const unsavedFacts =
     inputs.described === undefined &&

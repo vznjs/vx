@@ -33,6 +33,7 @@ import type { ExecuteArgs, RunContext } from './execute-task.js'
 import type { CommandWindows } from './command-windows.js'
 import { ownOutputHint } from './input-recheck.js'
 import { type InputFact, inputFilesOf, movedInput } from './task-hash.js'
+import { inputStabilityOf } from './task-policy.js'
 
 /** What a dependant's save asks of one task under it. */
 interface Keyed {
@@ -52,9 +53,9 @@ interface Keyed {
   /** Its command ran here: `at` is its end and its own re-check covered the command, unless `unchecked`. */
   ran?: boolean
   /**
-   * Its command ran here and nothing re-checked it: `at` is still its key,
-   * and a write since is judged by its bytes (its command's own identical
-   * rewrite of an input its glob covers moves nothing).
+   * Its command ran here and nothing re-checked it: `at` is still its key.
+   * A write since moved the file, unless its `inputs.stability` is not
+   * `'immutable'`: then it is judged by its bytes (`bytesJudge`).
    */
   unchecked?: boolean
   /** An unchecked task's file new to its globs since its key, which its command may have read. */
@@ -205,9 +206,8 @@ export class KeyedTasks {
 
   /**
    * A miss's command ended: its facts answer for its inputs from `at`, or,
-   * with no `at`, still from its key by their bytes (nothing re-checks a
-   * task that never saves, so an edit made while it ran is its dependants'
-   * to see).
+   * with no `at`, still from its key (nothing re-checks a task that never
+   * saves, so an edit made while it ran is its dependants' to see).
    */
   ran(
     args: ExecuteArgs,
@@ -244,7 +244,7 @@ export class KeyedTasks {
    */
   async moved(
     args: ExecuteArgs,
-  ): Promise<{ task: string; file: string; sinceMs: number } | undefined> {
+  ): Promise<{ task: string; file: string; sinceMs: number; ownWrite: boolean } | undefined> {
     const bits = this.bitsOf(args.node)
     const folded = (this.foldedAny ??= this.foldedByAny())
     // Each file stat'd once per save, not once per task reading it: on a
@@ -290,7 +290,20 @@ export class KeyedTasks {
       }
       const sweep = movedSince(k, args, ctimeOf)
       const file = typeof sweep === 'object' ? await sweep : sweep
-      if (file !== undefined) return { task: id, file, sinceMs: k.atMs }
+      // `ownWrite`: an unchecked task's command may have rewritten a fact's
+      // file, which its strategy (`bytesJudge`) would let pass. Not a file new
+      // to its globs (`added`), or one judged with no facts: no strategy does.
+      if (file !== undefined)
+        return {
+          task: id,
+          file,
+          sinceMs: k.atMs,
+          ownWrite:
+            k.unchecked === true &&
+            k.facts !== undefined &&
+            !bytesJudge(k) &&
+            k.added?.() === undefined,
+        }
       // Unmoved as of `from`, and nothing that may write there opened since,
       // the awaits included (a window opening then marked it before this
       // drop): the next write in contract opens a window, which marks it again.
@@ -575,11 +588,21 @@ function movedSince(
           k.facts,
           dependant.run.cache,
           at,
-          (_, ctimeMs) => k.unchecked === true || ctimeMs <= at,
+          (_, ctimeMs) => ctimeMs <= at || (k.unchecked === true && bytesJudge(k)),
         )
   }
   return movedFile(k, dependant, ctimeOf)
 }
+
+/**
+ * Whether an unchecked task's write since its key is judged by its bytes:
+ * its own `inputs.stability`, as a saving task's re-check reads it. Under
+ * `'immutable'` any write counts: an edit its command read and put back by
+ * the end left the bytes the key folded, and a cached dependant saved the
+ * edit's output under that key (a stale hit on every later run).
+ */
+const bytesJudge = (k: Keyed): boolean =>
+  inputStabilityOf(k.args.node.config.inputs, k.args.run.inputStability).strategy !== 'immutable'
 
 /**
  * Every fact's file written before both its digest was learned and `at`,
