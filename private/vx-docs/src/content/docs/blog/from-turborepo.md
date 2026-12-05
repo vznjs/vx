@@ -129,7 +129,7 @@ Both use the same mapper.
 | `tasks` / `pipeline`                           | `tasks`                                                 |
 | `dependsOn`                                    | `dependsOn`, identical syntax                           |
 | `inputs` / `outputs`                           | `inputs.files` / `outputs.files`            |
-| `env`                                          | `inputs.env` **and** `exec.env.passThrough`       |
+| `env`                                          | `inputs.env`, which passes the variable and keys it       |
 | `passThroughEnv`                               | `exec.env.passThrough`                                  |
 | `cache: false`                                 | omit `cache: true`                                  |
 | `persistent: true`                             | `exec.persistent: {}`, with a TODO to set `readyWhen` when a task depends on it |

@@ -353,7 +353,7 @@ Where the workspace uses a Turbo remote cache, the file declares
 | `dependsOn`                                                 | `dependsOn`, the same `'build'`, `'^build'`, `'pkg#build'` syntax        |
 | `inputs`                                                    | `inputs.files`; a glob that reaches a nested workspace package also in `inputs.workspaceFiles` |
 | `outputs`                                                   | `outputs.files`, plus the `.tsbuildinfo` a `tsc -b` writes outside them; a path, or every output of a task, that matches no file yet is named |
-| `env`                                                       | `inputs.env` **and** `exec.env.passThrough`                        |
+| `env`                                                       | `inputs.env`, which passes the variable and keys it                        |
 | `passThroughEnv`                                            | `exec.env.passThrough`                                                   |
 | `cache: false`                                              | leave out `cache`: the task runs every time                              |
 | `persistent: true`                                          | `exec.persistent: { … }`                                                 |
@@ -532,7 +532,7 @@ Module-boundary tags become `run.rules.dependencies`, checked by
 | `configurations`                     | one task per configuration: `build`, `build:ci`           |
 | `inputs` / `namedInputs`             | `inputs.files`                                      |
 | `{workspaceRoot}/file`               | `inputs.workspaceFiles`                             |
-| `{ "env": "VAR" }`                   | `inputs.env` **and** `exec.env.passThrough`         |
+| `{ "env": "VAR" }`                   | `inputs.env`, which passes the variable and keys it         |
 | `{ "runtime": "<cmd>" }`             | `inputs.workspaceRuntime`: it runs at the workspace root, as Nx's does |
 | `{ "json": "<file>", "fields": … }`  | the whole file in `files` / `workspaceFiles`: a superset of the fields |
 | `outputs`                            | `outputs.files` (or `workspaceFiles` for `dist/<project>`) |
