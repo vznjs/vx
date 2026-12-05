@@ -1143,6 +1143,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'exit-codes-complete',
     'exit-held-loop',
     'failed-default-build',
+    'link-named-hint',
     'failure-cache-properties',
     'file-url-paths',
     'filter-properties',
