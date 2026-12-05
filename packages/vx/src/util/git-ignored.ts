@@ -194,6 +194,16 @@ export function checkIgnoreSync(
 }
 
 /**
+ * Whether git ignores a new file in `dir` (relative to `cwd`): asked of a
+ * fresh name inside it, so a directory's own `.gitignore` (`*`, as tool
+ * caches write) counts, which `dir/` asked whole skips. Undecided is false.
+ */
+export function newFilesIgnoredSync(cwd: string, dir: string): boolean {
+  const probe = `${dir}/${FRESH}`
+  return checkIgnoreSync(cwd, [probe])?.has(probe) === true
+}
+
+/**
  * What git lists under `dirs` (relative to `cwd`): tracked files and the
  * untracked ones it does not ignore, the set a key filters. Null when git
  * cannot say. A run has it from its enumeration; this is `vx lock`'s.

@@ -21,7 +21,7 @@ import {
   rootFileWriteHint,
   sandboxFix,
 } from '../sandbox/index.js'
-import { checkIgnoreSync } from '../util/index.js'
+import { newFilesIgnoredSync } from '../util/index.js'
 
 export function missOutcome(
   m: MissRun,
@@ -171,7 +171,7 @@ function ignoredIn(run: object, projectDir: string): (dir: string) => boolean {
     const at = path.join(projectDir, dir)
     let ignored = memo.get(at)
     if (ignored === undefined) {
-      ignored = checkIgnoreSync(projectDir, [`${dir}/`])?.has(`${dir}/`) === true
+      ignored = newFilesIgnoredSync(projectDir, dir)
       memo.set(at, ignored)
     }
     return ignored

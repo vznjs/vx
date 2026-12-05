@@ -152,6 +152,7 @@ export {
   ignoredInputLine,
   ignoreProbes,
   listedSync,
+  newFilesIgnoredSync,
   skipWorktreeSync,
   sparseCheckoutSet,
   sparseLeftDirsSync,

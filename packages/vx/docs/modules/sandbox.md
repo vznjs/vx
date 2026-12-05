@@ -1881,7 +1881,7 @@ export function sandboxFix(
   outputs?: Partial<TaskOutputs>, // a write under one is granted its directory
   nested?: readonly string[], // projects nested in this one: a read there is named for inputs.workspaceFiles
   reads?: readonly string[], // its allow.read as written
-  ignored?: (dir: string) => boolean, // whether git ignores a project directory (miss-outcome asks git, once a run each)
+  ignored?: (dir: string) => boolean, // whether git ignores new files in a project directory (miss-outcome asks git, once a run each)
 ): NonNullable<TaskOutcome['sandboxFix']> | undefined
 // a refused write of a per-run name (`*.bun-build`): an ignore glob, not a grant
 export function perRunWriteHint(violations, projectDir, workspaceRoot): SandboxViolation | undefined

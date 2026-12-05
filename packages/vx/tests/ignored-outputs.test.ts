@@ -13,7 +13,7 @@ import { describe, expect, it } from 'bun:test'
 import type { Logger } from '../src/report/index.js'
 import { deriveStableKeys } from '../src/orchestrator/stable-keys.js'
 import { prepareRun, run } from './helpers/orchestrator.js'
-import { checkIgnore, checkIgnoreSync } from '../src/util/index.js'
+import { checkIgnore, checkIgnoreSync, newFilesIgnoredSync } from '../src/util/index.js'
 import { addProject, gitIn, gitInit, makeWorkspace } from './helpers/workspace.js'
 
 const silent = new Proxy({}, { get: () => () => undefined }) as Logger
@@ -244,6 +244,26 @@ describe('a path that reads as pathspec magic', () => {
       const want = new Set([':x/dist/', 'top/dist/'])
       expect(checkIgnoreSync(root, asked)).toEqual(want)
       expect(await checkIgnore(root, asked)).toEqual(want)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+// A sandbox fix line grants a write its directory when git ignores what a
+// task writes there: a tool cache ignored only by its own `.gitignore`
+// (`*`) was taken for listed, and the fix named a per-run temp file.
+describe('a new file git ignores', () => {
+  it('counts a directory ignored by its own .gitignore', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'vx-ignored-new-'))
+    try {
+      gitInit(root)
+      await mkdir(path.join(root, 'cache'))
+      await writeFile(path.join(root, '.gitignore'), 'dist\n')
+      await writeFile(path.join(root, 'cache', '.gitignore'), '*\n')
+      expect(newFilesIgnoredSync(root, 'dist')).toBe(true)
+      expect(newFilesIgnoredSync(root, 'cache')).toBe(true)
+      expect(newFilesIgnoredSync(root, 'src')).toBe(false)
     } finally {
       await rm(root, { recursive: true, force: true })
     }
