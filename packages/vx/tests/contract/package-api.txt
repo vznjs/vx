@@ -304,6 +304,8 @@ export async function findWorkspaceRoot(
 export function fix(action: Inline): Block
 == function gap (src/ui/components.ts)
 export function gap(): Block
+== function globTakenBack (src/workspace/config-schema.ts)
+export function globTakenBack(glob: string, negatives: readonly string[]): boolean
 == function hostPlatform (src/exec/executor.ts)
 export function hostPlatform(): string
 == function inline (src/ui/components.ts)
@@ -365,8 +367,6 @@ export function outputsMissingFacts(
 ): OutputsMissingFacts
 == function outputsOverlap (src/graph/task-graph.ts)
 export function outputsOverlap(rawA: string, rawB: string): boolean
-== function outputTakenBack (src/graph/task-graph.ts)
-export function outputTakenBack(output: string, negatives: readonly string[]): boolean
 == function planRun (src/orchestrator/run.ts)
 export async function planRun(options: RunOptions): Promise<RunPlan>
 == function prepareRun (src/orchestrator/prepare.ts)

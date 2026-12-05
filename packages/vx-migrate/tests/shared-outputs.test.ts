@@ -345,6 +345,15 @@ describe('excludeSiblingOutputs — no key reads a sibling output (X-54)', () =>
     ])
   })
 
+  // A no-op (inputs, no command) runs nothing and core exempts it from the
+  // overlap check: its glob inside a sibling's output stays, with no `!`
+  // that vx lock refuses beside it.
+  it('leaves a no-op reading inside a sibling output alone', () => {
+    const noop: GeneratedTask = { name: 'gen', todos: [], task: { inputs: { files: ['dist/**'] } } }
+    const [, n] = excludeSiblingOutputs([task('test', ['dist/**']), noop], true)
+    expect(inputsOf(n!)?.['files']).toEqual(['dist/**'])
+  })
+
   // langchainjs 12-05: google's `build` outputs `**/dist`; `outputsOverlap`
   // reads `tsconfig.json` as a folder holding a `dist`, which a file is not.
   it('keeps a literal file reader keyed beside a dir-at-any-depth output', () => {
@@ -438,6 +447,18 @@ describe('excludeWorkspaceOutputs — workspace inputs against every output (X-5
     const r = reader('test', ['src/**'], ['packages/a/dist/index.js'])
     excludeWorkspaceOutputs('/w', [
       { name: 'a', dir: '/w/packages/a', tasks: [task('build', ['dist/**'])] },
+      { name: 'b', dir: '/w/packages/b', tasks: [r] },
+    ])
+    expect([inputsOf(r), r.todos.length]).toEqual([undefined, 1])
+  })
+
+  // A `**/dist/**` output at its workspace path (`packages/a/**/dist/**`)
+  // takes `packages/a/dist/**` back as vx lock reads it, which a
+  // prefix-only check missed: the `!` went in and vx lock refused it.
+  it('uncaches a workspace reader inside a dir-at-any-depth output', () => {
+    const r = reader('lint', ['src/**'], ['packages/a/dist/**'])
+    excludeWorkspaceOutputs('/w', [
+      { name: 'a', dir: '/w/packages/a', tasks: [task('test', ['**/dist/**'])] },
       { name: 'b', dir: '/w/packages/b', tasks: [r] },
     ])
     expect([inputsOf(r), r.todos.length]).toEqual([undefined, 1])

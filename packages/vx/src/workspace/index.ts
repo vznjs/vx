@@ -59,6 +59,7 @@ export {
   cacheScopeEnvError,
   cacheScopeError,
   configuredBaseBranch,
+  globTakenBack,
   inputStabilityEnv,
   isCacheScope,
   taskNameProblem,

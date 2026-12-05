@@ -61,7 +61,7 @@ export type {
 } from './config.js'
 export { defineProject, defineWorkspace, PLATFORMS } from './config.js'
 export { definePlugin, refuseUnknownOptions } from './orchestrator/index.js'
-export { branchCacheScope } from './workspace/index.js'
+export { branchCacheScope, globTakenBack } from './workspace/index.js'
 // A plugin reading the base branch's history: a shallow clone fetches it.
 export { mergeBaseWith } from './workspace/index.js'
 
@@ -104,13 +104,7 @@ export type { Logger, OutputView, RunContext } from './report/index.js'
 // with only `taskId()` to JOIN an id and nothing exported to SPLIT one,
 // consumers roll their own `split('#', 2)` and drift from the graph, which
 // splits on the FIRST '#'.
-export {
-  criticalPath,
-  outputCovers,
-  outputsOverlap,
-  outputTakenBack,
-  taskDefinitions,
-} from './graph/index.js'
+export { criticalPath, outputCovers, outputsOverlap, taskDefinitions } from './graph/index.js'
 export { splitTaskId } from './util/index.js'
 // TaskOutcome is a union by status; its facts are grouped by concern.
 export type {

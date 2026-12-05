@@ -2310,27 +2310,13 @@ function assertNoLiteralTakenBack(
 ): void {
   const negative = globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
   if (negative.length === 0) return
-  const taken = anyTaskGlob(asTrees(negative))
-  const segs = (g: string) => (g === '' ? [] : g.split('/'))
-  const back = negative.map((n) => ({ n, trees: asTrees([n]).map((t) => tailAsTree(segs(t))) }))
-  const takenBy = (p: string[]) => back.find((b) => b.trees.some((t) => coversAll(t, p)))?.n
+  const takenBy = takenBackBy(negative)
   for (const g of globs) {
     if (g.startsWith('!')) continue
+    const found = takenBy(g)
+    if (found === undefined) continue
+    const { by, part } = found
     const whole = isLiteralPattern(normalizeGlob(g).replace(/\/+$/, ''))
-    let by: string | undefined
-    let part = g
-    for (const alt of g.includes('{') ? braceAlternatives(g) : [g]) {
-      const lit = normalizeGlob(alt).replace(/\/+$/, '')
-      if (lit === '') continue
-      by = isLiteralPattern(lit)
-        ? taken(lit)
-          ? negative.find((n) => anyTaskGlob(asTrees([n]))(lit))
-          : takenBy([...segs(lit), '**'])
-        : takenBy(segs(lit))
-      part = alt
-      if (by !== undefined) break
-    }
-    if (by === undefined) continue
     const what = whole ? lost : lost.replace('the file', 'a file it matches')
     // One alternative of a brace is named: the rest of the glob is keyed,
     // and "leave the glob" read as if all of it were taken back.
@@ -2339,6 +2325,38 @@ function assertNoLiteralTakenBack(
       `${where}: "${g}" is taken back by "!${by}"${alone} — a \`!\` entry subtracts wherever it sits in ` +
         `the list, so ${what}. Narrow the negation so it leaves "${part}"${alone === '' ? '' : ', or drop that alternative'}.`,
     )
+  }
+}
+
+/**
+ * Would `!` entries `negatives` (written without their `!`) take back `glob`
+ * as a config refuses (`assertNoLiteralTakenBack`)? On the façade so
+ * `@vzn/vx-migrate` writes no `!` beside a glob it cancels.
+ */
+export function globTakenBack(glob: string, negatives: readonly string[]): boolean {
+  return negatives.length > 0 && takenBackBy(negatives)(glob) !== undefined
+}
+
+/** The negation taking back a positive glob (or one of its brace alternatives). */
+function takenBackBy(
+  negative: readonly string[],
+): (g: string) => { by: string; part: string } | undefined {
+  const taken = anyTaskGlob(asTrees(negative))
+  const segs = (g: string) => (g === '' ? [] : g.split('/'))
+  const back = negative.map((n) => ({ n, trees: asTrees([n]).map((t) => tailAsTree(segs(t))) }))
+  const takenBy = (p: string[]) => back.find((b) => b.trees.some((t) => coversAll(t, p)))?.n
+  return (g) => {
+    for (const alt of g.includes('{') ? braceAlternatives(g) : [g]) {
+      const lit = normalizeGlob(alt).replace(/\/+$/, '')
+      if (lit === '') continue
+      const by = isLiteralPattern(lit)
+        ? taken(lit)
+          ? negative.find((n) => anyTaskGlob(asTrees([n]))(lit))
+          : takenBy([...segs(lit), '**'])
+        : takenBy(segs(lit))
+      if (by !== undefined) return { by, part: alt }
+    }
+    return undefined
   }
 }
 
