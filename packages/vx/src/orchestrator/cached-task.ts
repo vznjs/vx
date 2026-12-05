@@ -37,7 +37,12 @@ import {
   type StateStamp,
   uncachedInputHeld,
 } from './input-recheck.js'
-import { describeMiss, markSecretRows, type PreDescribed } from './miss-inputs.js'
+import {
+  describeMiss,
+  markSecretRows,
+  type PreDescribed,
+  sayInputDeclarations,
+} from './miss-inputs.js'
 import { missOutcome } from './miss-outcome.js'
 import { type SaveFacts, withCheckFacts } from './miss-save.js'
 import { AttemptSignal, AttemptStream, type MissRun } from './miss-run.js'
@@ -252,12 +257,18 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   const failsOnMove =
     policy.stability.severity === 'error' && policy.stability.strategy !== 'unchecked'
   const wantsFacts = keyedTasks?.isFolded(node.id) === true || failsOnMove
+  const newKey =
+    inputs.described === undefined &&
+    node.config.inputs !== undefined &&
+    node.config.exec?.persistent === undefined &&
+    args.executor.capabilities?.remote !== true &&
+    args.run.keyRowsKept?.(hash) === false
   const unsavedFacts =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
     args.executor.capabilities?.remote !== true &&
-    (wantsFacts || args.run.keyRowsKept?.(hash) === false)
+    (wantsFacts || newKey)
       ? await describeTaskInputs({
           ...hashArgsOf(args),
           probesAfterWrites: args.run.probesAfterWrites,
@@ -267,12 +278,10 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
             if (d.hash !== hash) return undefined
             markSecretRows(keyRows, node.config.exec?.env?.secret, secrets)
             args.run.keepKeyRows?.(hash, keyRows)
+            // Said once per key, as a cached task's are once per miss.
+            if (newKey) sayInputDeclarations(args, policy, d.inputs)
             return wantsFacts
-              ? {
-                  facts: inputs.keyed(d.facts),
-                  added: () => d.added(isPlaceholder),
-                  describedAt: d.describedAt,
-                }
+              ? { facts: inputs.keyed(d.facts), added: () => d.added(isPlaceholder), described: d }
               : undefined
           },
           () => undefined,
@@ -282,7 +291,6 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     failsOnMove &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
-    args.executor.capabilities?.remote !== true &&
     inputs.described === undefined
       ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
       : undefined
@@ -317,7 +325,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   const wallclockEndNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const check: KeyCheck = { unkeyed: false }
   if (unsavedFrom !== undefined && ran.exitCode === 0)
-    await uncachedInputHeld(m, unsavedFacts, unsavedFrom, check)
+    await uncachedInputHeld(m, ran.result, unsavedFacts?.described, unsavedFrom, check)
   // Swept once its files are here; a landing that never came lays nothing.
   const sweep = async (): Promise<void> => {
     if (!sweeps || sweepsTrailing) return

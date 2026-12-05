@@ -1206,7 +1206,9 @@ An input set that resolves to **nothing** is said on the run's
 status line. `inputs matched no files (lib/**)` — the key would
 not change when the source does — is said on every miss of a cacheable
 task, right after `describeTaskInputs` and before the command, whether
-or not it saves. It is said too when every wildcard glob matched nothing
+or not it saves, and once per new key of an uncached task with inputs
+run on this machine, servers aside (they decide `--affected`, watch and
+`vx why` for it). It is said too when every wildcard glob matched nothing
 and only literal files did (`scr/**` beside the `package.json` a
 lockfile plugin appends), naming the wildcard globs.
 One entry whose path is on disk only in the other Unicode form (`café`
@@ -2711,7 +2713,7 @@ CREATE TABLE entry_inputs (
 
 -- v60: an uncached run's key components, encoded as entry_inputs'. No
 -- entry holds them, so they live beside the run history and go with it
--- (pruned by recorded_at, the last run that took the key).
+-- (pruned by recorded_at, the run that kept them; a later run keeps them anew).
 CREATE TABLE key_inputs (
   hash        TEXT PRIMARY KEY,      -- == runs.hash of an uncached run
   components  TEXT NOT NULL,         -- as entry_inputs.components

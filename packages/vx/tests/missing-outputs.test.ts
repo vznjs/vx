@@ -125,6 +125,8 @@ describe('a declared literal output that matches no files', () => {
     const r = await runTask('uncached')
     expect(r.status).toBe('failed')
     expect(r.lines).toHaveLength(1)
+    // It caches nothing in any run: the line never says a cache was skipped.
+    expect(r.lines[0]).toContain('so the task fails: write it')
   })
 
   // Nx and Turbo cache whichever outputs exist; vx fails a task that wrote

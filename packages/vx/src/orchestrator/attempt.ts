@@ -722,7 +722,7 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
       ]
   const line =
     `[vx] ${node.id}: outputs matched no files (${missing.join(', ')}) — the command exited 0 ` +
-    `but never wrote ${missing.length === 1 ? 'it' : 'them'}, so the task fails and nothing is cached: ` +
+    `but never wrote ${missing.length === 1 ? 'it' : 'them'}, so the task fails${policy.cacheable ? ' and nothing is cached' : ''}: ` +
     `write ${missing.length === 1 ? 'it' : 'them'}, or fix the pattern` +
     (noWrite
       ? ` — the task is sandboxed and declares no exec.sandbox.allow.write, so its writes never reached disk`

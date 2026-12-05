@@ -1396,6 +1396,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - Unlike an output, an input need not exist. `nope.txt` that is not there is keyed as absent, and the task runs again once the file appears.
 - `gen/**` matching nothing keys nothing, and the next file in `gen/` moves the key.
 - A list where nothing matched at all is said on every miss: `inputs matched no files (lib/**)`. So is one whose every wildcard matched nothing beside a literal file that did.
+- An uncached task run on this machine says it once per new key, except a server: its inputs still decide `--affected`, watch and `vx why`.
 - An entry whose path is on disk only in the other Unicode form (`café` composed, the file decomposed) is said on every miss too, beside inputs that matched.
 
 **Wildcards**
@@ -1742,7 +1743,7 @@ Default: `'immutable'` and `'warn'`, on CI too.
 **Strategy**
 
 - An uncached task saves nothing, but its strategy decides for a cached task after it.
-- Under `severity: 'error'`, a write that counts fails an uncached task too, one that ran on this machine and ends (not a server).
+- Under `severity: 'error'`, a write that counts fails an uncached task too, except a server. Run elsewhere, it fails on an input its executor says it changed.
 - Under `'immutable'`, any write to its inputs while it ran withholds that task's save. `'mutable'` and `'unchecked'` judge the write by its bytes.
 - `inputs.stability` on a task with no `exec` is refused: no command runs that could write its inputs.
 - `'immutable'`: any write counts. An edit undone mid-run, or another task changing the file and putting it back, cannot be told from no edit.
