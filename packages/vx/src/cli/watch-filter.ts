@@ -204,32 +204,46 @@ export function makeWatchIgnore(
     // `dist -> out` under `dist/**`: the clean, save and restore follow the
     // link, so a write in `out/` is the task's own. Heard there, or by the
     // link's arm at its target, it started one more cycle per build.
-    for (const [, isOutput, , linked] of declared)
-      for (const [target, c] of linked) {
+    for (const [, isOutput, containers, linked] of declared)
+      for (const [target, link] of linked) {
         if (abs !== target && !abs.startsWith(target + path.sep)) continue
         const rest = abs
           .slice(target.length + 1)
           .split(path.sep)
           .join('/')
-        if (rest === '' || isOutput(`${c}/${rest}`)) return true
+        const rel = rest === '' ? link : `${link}/${rest}`
+        if (isOutput(rel) || containers.some((c) => c === rel || c.startsWith(`${rel}/`)))
+          return true
       }
     return false
   }
 }
 
-/** Each output container that is a link to a directory, by its target: as named and real. */
+/**
+ * Each link to a directory on the way to an output container (`dist` for
+ * `dist/**` or `dist/assets/**`), by its target: as named and real.
+ */
 function linkedContainers(dir: string, containers: readonly string[]): [string, string][] {
   const out: [string, string][] = []
+  const seen = new Set<string>()
   for (const c of containers) {
-    const at = path.join(dir, c)
-    try {
-      if (!fs.lstatSync(at).isSymbolicLink() || !fs.statSync(at).isDirectory()) continue
-      const named = path.resolve(path.dirname(at), fs.readlinkSync(at))
-      const real = realPath(at)
-      out.push([named, c])
-      if (real !== named) out.push([real, c])
-    } catch {
-      // Dangling or gone: nothing is written through it.
+    const segs = c.split('/')
+    for (let i = 1; i <= segs.length; i++) {
+      const link = segs.slice(0, i).join('/')
+      if (seen.has(link)) continue
+      seen.add(link)
+      const at = path.join(dir, link)
+      try {
+        if (!fs.lstatSync(at).isSymbolicLink()) continue
+        if (!fs.statSync(at).isDirectory()) break
+        const named = path.resolve(path.dirname(at), fs.readlinkSync(at))
+        const real = realPath(at)
+        out.push([named, link])
+        if (real !== named) out.push([real, link])
+      } catch {
+        // Missing or dangling: nothing is written through it.
+        break
+      }
     }
   }
   return out

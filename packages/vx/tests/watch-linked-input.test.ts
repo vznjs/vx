@@ -91,6 +91,28 @@ describe('vx watch and a symlinked input', () => {
       expect(w.cycles(), w.out()).toBe(1)
     }, 40_000)
 
+  // `dist -> out` under `dist/assets/**`: the link is above the glob's folder.
+  it('an output folder below a link: its write starts nothing', async () => {
+    await writeFile(
+      path.join(f.dir, 'vx.config.mjs'),
+      `export default { tasks: { build: {
+        exec: { command: 'mkdir -p dist/assets && cat src/*.txt > dist/assets/out.txt && echo run >> ${f.log}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/assets/**'] }, cache: true } } }\n`,
+    )
+    await mkdir(path.join(f.dir, 'out'))
+    await symlink('out', path.join(f.dir, 'dist'))
+    await writeFile(path.join(f.root, '.gitignore'), 'out/\n')
+    gitIn(f.root)('add', '-A')
+    f.watch = startWatch(f.root)
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+    await writeFile(path.join(f.dir, 'src', 'a.txt'), 'a2\n')
+    await until(async () => (await executions(f.log)) === 2, 'the rebuild')
+    await Bun.sleep(SETTLE_MS * 2)
+    expect(w.cycles(), w.out()).toBe(1)
+  }, 40_000)
+
   // Control: the target rewritten with its own bytes is no change.
   it('the target rewritten with the same bytes starts nothing', async () => {
     await writeFile(path.join(outside, 'o.txt'), 'o1\n')
