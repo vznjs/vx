@@ -162,7 +162,7 @@ interface WatchLoopArgs {
   outputs: ReadonlyMap<string, readonly string[]>
   /** Declared input globs per directory: never ignored as another task's output. */
   inputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>
-  /** Projects whose uncached task may read a git-ignored file: such a path there is still an edit. */
+  /** Dirs a task may read any file in (`ConfigSweep.uncached`): a git-ignored path there is still an edit. */
   uncached: ReadonlySet<string>
   /** Paths a task's inputs name outright: a git-ignored one there is still an edit. */
   namedIgnored: readonly string[]
@@ -845,8 +845,8 @@ class WatchLoop {
   private rootFileEvent(filename: string): void {
     if (filename === '.vx') return this.dotVxReplaced()
     const claimed = this.claimedRootFiles
-    // A task's `inputs.workspaceRuntime` probe reads root files no glob names
-    // (turbo()'s root `.env` probe): every root file may be its input.
+    // A task's `inputs.workspaceRuntime` probe may read a root file no glob
+    // names (turbo()'s root `.env` probe).
     if (
       !isWorkspaceConfigFile(filename) &&
       filename !== '.gitignore' &&

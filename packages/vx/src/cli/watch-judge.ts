@@ -130,7 +130,7 @@ export interface JudgeContext {
   held(): boolean
   /** The project directories of the servers `held` says run; absent, a server may write anywhere. */
   serverDirs?(): readonly string[]
-  /** Projects whose uncached task may read a git-ignored file. */
+  /** Dirs a task may read any file in (`ConfigSweep.uncached`), git-ignored ones included. */
   uncached(): ReadonlySet<string>
   /** Paths a task's inputs name outright: a git-ignored file at or under one is an input. */
   namedIgnored?(): readonly string[]

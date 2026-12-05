@@ -159,7 +159,11 @@ export async function sweepConfigs(
       )
         uncached.add(dir)
       // Its workspace-root twin reads from the root: turbo()'s root `.env` probe.
-      if (task.exec !== undefined && (task.inputs?.workspaceRuntime?.length ?? 0) > 0)
+      if (
+        task.exec !== undefined &&
+        task.exec.persistent === undefined &&
+        (task.inputs?.workspaceRuntime?.length ?? 0) > 0
+      )
         uncached.add(workspaceRoot)
       if (task.inputs !== undefined && task.exec !== undefined) {
         const named = namedOutright(task)
