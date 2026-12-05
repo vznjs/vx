@@ -978,11 +978,12 @@ function dotenvFiles(dir: string): string[] {
  * What a task reads that its key never sees, said where the lock evaluates
  * every task: an ignored file a glob's last segment matches (a run names it
  * only on a miss, which a stale hit never brings, and Vite loads an ignored
- * `.env.production.local`), and, for a cached task, a `passThrough` name a
- * bundler inlines that `inputs.env` does not key, or one `inputs.env` keys
+ * `.env.production.local`), and a `passThrough` name a bundler inlines that `inputs.env` does not key, or one `inputs.env` keys
  * that the command never gets. One git spawn at most, and a task's runtime
  * probes only for a file it would name: a probe that prints the file's path
- * keys it (turbo()'s `.env` probe), so that file is not named.
+ * keys it (turbo()'s `.env` probe), so that file is not named. A task with
+ * no `cache` is told the same: its key still decides for a cached task that
+ * folds it, and inputs are a task's own (M 2026-12-05).
  */
 async function unkeyedReads(root: string, check: GraphCheck): Promise<string[]> {
   // One line per finding, naming every task it holds for: a migrated Turbo
@@ -1008,6 +1009,8 @@ async function unkeyedReads(root: string, check: GraphCheck): Promise<string[]> 
   const steps = check.all.flatMap((m) =>
     Object.entries(check.resolved.get(m.name)?.tasks ?? {}).map(async ([name, t]) => {
       const task = `${m.name}#${name}`
+      // A task with no command reads nothing (a project's default `build`).
+      if (t.exec === undefined) return { task, lines: [], found: [] }
       // A dotenv note waits for the one git spawn below: it names the files git ignores.
       const lines: (string | { dotenv: string[]; ws: string[] })[] = []
       const taskFound: Found[] = []
@@ -1054,13 +1057,10 @@ async function unkeyedReads(root: string, check: GraphCheck): Promise<string[]> 
         ...ignoredByGlobs(t.inputs?.workspaceFiles, root, root, literals),
       ]) {
         const ws = relPosix(root, abs)
-        // A `**` reader with no cache has no key to go stale.
-        if (glob.includes('**') && t.cache !== true) continue
         if (own(relPosix(m.dir, abs)) || ownWs(ws)) continue
         if (hasProbes && (await probed()).has(ws)) continue
         taskFound.push({ task, ws, rel, glob })
       }
-      if (t.cache !== true) return { task, lines, found: taskFound }
       // A build that leaves a `.env` beside its config out of its inputs
       // replays the old bundle after an edit to it: Vite inlines its values.
       const outputs = (t.outputs?.files?.length ?? 0) + (t.outputs?.workspaceFiles?.length ?? 0)

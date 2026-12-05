@@ -352,7 +352,7 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     `**` glob is asked only for the `.env*` files where its `**` starts
     (beside the config for `**`, in `env/` for `env/**`), so an ignored
     `.env.local` is named and an ignored `node_modules` is not.
-    A cached task with outputs that no input points at a `.env`,
+    A task with a command and outputs, cached or not, that no input points at a `.env`,
     `.env.local`, `.env.<mode>` or `.env.<mode>.local` beside its config
     gets a `vx lock` note too: Vite, Next and Bun load those on their own.
     Its fix is `'.env*'` plus each one git ignores by name (`'.env.local'`):
