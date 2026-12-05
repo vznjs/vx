@@ -464,7 +464,8 @@ function takeBackLinksOut(
     }
     // With no build, core's default one keys `**` and would refuse the link:
     // the same no-op, written with the link taken back.
-    if (out.length === 0 || p.tasks.some((t) => t.name === 'build' && t.task !== null)) continue
+    // A `task: null` build keeps its todo, and core's refusal names the fix.
+    if (out.length === 0 || p.tasks.some((t) => t.name === 'build')) continue
     ;(p.tasks as { name: string; task: Record<string, unknown> | null; todos: string[] }[]).push({
       name: 'build',
       task: {
