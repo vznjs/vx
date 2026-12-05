@@ -2623,7 +2623,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 
 **What counts as an edit**
 
-- A write the task did not declare is judged by state, once its bytes have settled. A task with no `cache: true` declares nothing.
+- A write the task did not declare is judged by state, once its bytes have settled. A task with no `outputs` declares nothing; one with no `cache` declares its outputs all the same.
 - A file whose bytes and mode did not change since the loop last saw it is no edit. A `chmod` is one: the key reads the executable bit.
 - A folder whose entries (names and sizes) did not change is no edit, nor is a path that stayed gone.
 - A symlink is its target string and what it points to, as the key folds them. A retarget is an edit.

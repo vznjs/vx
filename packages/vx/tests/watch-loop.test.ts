@@ -89,6 +89,27 @@ describe('vx watch loop (e2e)', () => {
     expect(w.cycles()).toBe(2)
   }, 40_000)
 
+  // Outputs are a task property (M 2026-12-05): a task with no `cache`
+  // declares its outputs as any task does, so its write there, new bytes
+  // every run, is no edit.
+  it('a task with no cache: its write to its declared outputs starts nothing', async () => {
+    await writeFile(
+      path.join(f.dir, 'vx.config.mjs'),
+      `export default { tasks: { build: {
+        exec: { command: 'mkdir -p dist && cat src/*.txt > dist/out.txt && date +%N > dist/stamp && echo run >> ${f.log}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } } } }\n`,
+    )
+    f.watch = startWatch(f.root)
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+    await writeFile(path.join(f.dir, 'src', 'a.txt'), 'a2\n')
+    await until(async () => (await executions(f.log)) === 2, 'the re-run after an edit')
+    await Bun.sleep(SETTLE_MS * 2)
+    expect(w.cycles(), w.out()).toBe(1)
+    expect(await executions(f.log)).toBe(2)
+  }, 40_000)
+
   it('says one opening line, then each cycle as its change and its rows, no footer', async () => {
     const w = (f.watch = startWatch(f.root))
     await until(() => w.out().includes('watching '), 'the watching marker')
