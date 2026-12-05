@@ -17,7 +17,13 @@
 
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { isLiteralPattern, outputCovers, outputsOverlap, type GeneratedTask } from '@vzn/vx'
+import {
+  isLiteralPattern,
+  outputCovers,
+  outputsOverlap,
+  outputTakenBack,
+  type GeneratedTask,
+} from '@vzn/vx'
 import { relPosix } from './paths.js'
 import type { TrackedKinds } from './tracked-outputs.js'
 
@@ -439,12 +445,11 @@ export function excludeSiblingOutputs(
   tasks.forEach((t, index) => {
     const inputs = inputsOf(t)
     if (inputs === undefined) return
-    const reads = positive(inputs.files)
     for (const w of writers) {
       if (w.index === index) continue
       for (const out of w.files) {
         if (inputs.files.includes(`!${out}`)) continue
-        const read = reads.filter(
+        const read = positive(inputs.files).filter(
           (g) =>
             outputsOverlap(g, out) &&
             (!isLiteralPattern(g) || !isFile(dir, g) || outputCovers(out, g)),
@@ -473,7 +478,15 @@ export function excludeSiblingOutputs(
           )
           return
         }
-        inputs.files.push(`!${out}`)
+        // A glob wholly inside the output of a task `dependsOn` reaches
+        // (Turbo's jit `out/**`, supabase's kb) goes rather than meet a `!`
+        // that cancels it, which `vx lock` refuses: the writer's key already
+        // folds into this one. With no edge it stays for the tracked pass.
+        if (reaches(tasks, index, w.index)) {
+          const inside = positive(inputs.files).filter((g) => outputTakenBack(g, [out]))
+          inputs.files = inputs.files.filter((g) => !inside.includes(g))
+        }
+        if (positive(inputs.files).length > 0) inputs.files.push(`!${out}`)
       }
     }
   })

@@ -365,6 +365,8 @@ export function outputsMissingFacts(
 ): OutputsMissingFacts
 == function outputsOverlap (src/graph/task-graph.ts)
 export function outputsOverlap(rawA: string, rawB: string): boolean
+== function outputTakenBack (src/graph/task-graph.ts)
+export function outputTakenBack(output: string, negatives: readonly string[]): boolean
 == function planRun (src/orchestrator/run.ts)
 export async function planRun(options: RunOptions): Promise<RunPlan>
 == function prepareRun (src/orchestrator/prepare.ts)

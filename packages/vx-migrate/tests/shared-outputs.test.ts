@@ -321,6 +321,30 @@ describe('excludeSiblingOutputs — no key reads a sibling output (X-54)', () =>
     expect(inputsOf(tasks[1]!)?.['files']).toEqual(['**/*', '!dist/**'])
   })
 
+  // supabase's kb 12-05: build depends on generate:markdown and names its
+  // output in a jit input; `!public/markdown/**` beside it, vx lock refused.
+  it('drops a glob wholly inside a sibling output instead of cancelling it', () => {
+    const gen = task('gen', ['out/**'])
+    const build = {
+      ...reader('build', ['**/*', 'out/**']),
+      task: {
+        ...reader('build', []).task,
+        dependsOn: ['gen'],
+        inputs: { files: ['**/*', 'out/**'] },
+      },
+    }
+    const only = {
+      ...reader('only', []),
+      task: { ...reader('only', []).task, dependsOn: ['gen'], inputs: { files: ['out/**'] } },
+    }
+    const [, b, o] = excludeSiblingOutputs([gen, build, only], true)
+    expect([inputsOf(b!)?.['files'], b!.todos, inputsOf(o!)?.['files']]).toEqual([
+      ['**/*', '!out/**'],
+      [],
+      [],
+    ])
+  })
+
   // langchainjs 12-05: google's `build` outputs `**/dist`; `outputsOverlap`
   // reads `tsconfig.json` as a folder holding a `dist`, which a file is not.
   it('keeps a literal file reader keyed beside a dir-at-any-depth output', () => {
@@ -377,10 +401,11 @@ describe('excludeSiblingOutputs — no key reads a sibling output (X-54)', () =>
           'files no other task writes, so it runs uncached; add the edge or read the source ' +
           'instead in a vx.config to cache it',
       ],
-      ['gen/**', '!gen/**'],
+      // `!gen/**` beside it, vx lock refused: the glob goes, mid's key folds gen's.
+      [],
       ['**/*.ts', '!gen/**'],
     ])
-    // CONTROL: Nx hashes no gitignored file, so its mapping keeps the `!`.
+    // CONTROL: with no edge the glob stays for the tracked pass to judge.
     const nx = excludeSiblingOutputs([task('gen', ['gen/**']), reader('build', ['gen/**'])])
     expect(inputsOf(nx[1]!)?.['files']).toEqual(['gen/**', '!gen/**'])
   })
