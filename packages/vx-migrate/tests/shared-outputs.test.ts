@@ -443,6 +443,31 @@ describe('excludeWorkspaceOutputs — workspace inputs against every output (X-5
     expect([inputsOf(r), r.todos.length]).toEqual([undefined, 1])
   })
 
+  // `$TURBO_ROOT$/packages/a/dist/**` beside a's `dist/**` became the glob
+  // and its `!`, which vx lock refuses.
+  it('uncaches a workspace reader whose glob lies wholly inside an output', () => {
+    const r = reader('test', ['src/**'], ['packages/a/dist/**', 'tsconfig.json'])
+    excludeWorkspaceOutputs('/w', [
+      { name: 'a', dir: '/w/packages/a', tasks: [task('build', ['dist/**'])] },
+      { name: 'b', dir: '/w/packages/b', tasks: [r] },
+    ])
+    expect([inputsOf(r), r.todos]).toEqual([
+      undefined,
+      [
+        'reads "packages/a/dist/**", which a#build writes — vx keys a task only on files no ' +
+          'other task writes, so it runs uncached; read the source instead in a vx.config to ' +
+          'cache it',
+      ],
+    ])
+    // CONTROL: a reader over more than the output keeps it, taken back.
+    const wide = reader('test', ['src/**'], ['packages/a/**'])
+    excludeWorkspaceOutputs('/w', [
+      { name: 'a', dir: '/w/packages/a', tasks: [task('build', ['dist/**'])] },
+      { name: 'b', dir: '/w/packages/b', tasks: [wide] },
+    ])
+    expect(inputsOf(wide)?.['workspaceFiles']).toEqual(['packages/a/**', '!packages/a/dist/**'])
+  })
+
   // Core refuses a project's `inputs.files` over another task's workspace
   // output inside it (X-135): Turbo's `**/*` beside a codegen writing
   // `packages/lib/generated/**` from another package.
