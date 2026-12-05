@@ -2374,7 +2374,7 @@ keep). The artifacts stay: each is indexed again from its own bytes
 when its task next asks for its key (below).
 
 ```sql
--- src/index-db/schema.ts (SCHEMA_VERSION = 'v59')
+-- src/index-db/schema.ts (SCHEMA_VERSION = 'v60')
 -- With a shared store, entries, entry_stdout, output_files, entry_inputs,
 -- store_meta, task_durations, task_outcomes, blob_sizes, plugin_blobs and remote_hits live in its store.db, attached as `store`; the rest is
 -- the workspace's cache.db. A named cache dir holds all of them.
@@ -2709,6 +2709,15 @@ CREATE TABLE entry_inputs (
 -- name: file: workspace-rel path; env: var name; upstream: task id; …
 -- hash: env|runtime|ws-runtime|forward|plugin: xxh3hex(salt + value); an unset env var: 'unset'
 
+-- v60: an uncached run's key components, encoded as entry_inputs'. No
+-- entry holds them, so they live beside the run history and go with it
+-- (pruned by recorded_at, the last run that took the key).
+CREATE TABLE key_inputs (
+  hash        TEXT PRIMARY KEY,      -- == runs.hash of an uncached run
+  components  TEXT NOT NULL,         -- as entry_inputs.components
+  recorded_at INTEGER NOT NULL
+);
+
 -- v32: what belongs to the entries, not to one workspace: 'value_salt',
 -- the salt entry_inputs digests are taken under, so they compare with
 -- another workspace's run. Entries a workspace held before its first
@@ -3000,6 +3009,10 @@ breaking footer).
 
 ### History
 
+- **`SCHEMA_VERSION` v59 → v60** (2026-12-05), `CACHE_VERSION` unmoved:
+  the index gained `key_inputs`, an uncached run's key rows, so `vx why`
+  names the input that moved the key of a task that saves no entry. The
+  index resets once.
 - **`SCHEMA_VERSION` v58 → v59** (2026-11-24), `CACHE_VERSION` unmoved:
   `invocations` gained `aborted_count`, the tasks `--fail-fast` killed,
   which have no `runs` row: `vx last` read such a run as fewer tasks than

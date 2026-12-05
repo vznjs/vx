@@ -46,6 +46,8 @@ function mkRun(
     ...(args.timedOut !== undefined ? { timedOut: args.timedOut } : {}),
     ...(args.sandboxViolations !== undefined ? { sandboxViolations: args.sandboxViolations } : {}),
     ...(args.notReady !== undefined ? { notReady: args.notReady } : {}),
+    ...(args.cached !== undefined ? { cached: args.cached } : {}),
+    ...(args.keyRows !== undefined ? { keyRows: args.keyRows } : {}),
   }
 }
 
@@ -630,8 +632,46 @@ describe('cacheKeyDiff', () => {
       const diff = cacheKeyDiff(indexDb(cache), 'r-2', 'pkg#test')
       expect(diff.entries).toEqual([])
       expect(diff.note).toBe(
-        'without `cache: true` vx saves nothing for it, so it cannot say which of its `inputs` changed; with no `inputs`, it counts as changed on every run',
+        'without `cache: true` vx saves no entry for it; its key rows were not kept (a run before v60, pruned, or run on another machine), so only the key change is known',
       )
+    })
+  })
+
+  // Inputs are a task's own, cached or not (M 2026-12-05): an uncached run
+  // keeps its key rows, and `vx why` names the input that moved its key.
+  it('names the changed input of an uncached task from its kept key rows', () => {
+    withCache((cache) => {
+      const rows = (h: string) => [
+        { kind: 'file', name: 'src/a.ts', hash: h },
+        { kind: 'file', name: 'src/b.ts', hash: 'b' },
+      ]
+      runHistory(cache).recordRun(
+        mkRun({
+          hash: 'hU1',
+          project: 'pkg',
+          task: 'gen',
+          runId: 'r-1',
+          startedAt: 1000,
+          cached: false,
+          keyRows: rows('a1'),
+        }),
+      )
+      runHistory(cache).recordRun(
+        mkRun({
+          hash: 'hU2',
+          project: 'pkg',
+          task: 'gen',
+          runId: 'r-2',
+          startedAt: 2000,
+          cached: false,
+          keyRows: rows('a2'),
+        }),
+      )
+      const diff = cacheKeyDiff(indexDb(cache), 'r-2', 'pkg#gen')
+      expect(diff.entries.map((e) => [e.change, e.kind, e.name])).toEqual([
+        ['changed', 'file', 'src/a.ts'],
+      ])
+      expect(diff.unchangedCount).toBe(1)
     })
   })
 

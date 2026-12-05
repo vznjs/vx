@@ -8,7 +8,14 @@ import { lazyStatement, recordEntryPasses } from '../index-db/index.js'
 import { decodeHits, hitRecords, type PackedHits } from './hit-rows.js'
 
 import { isMeasure, splitTaskId } from '../util/index.js'
-import { type Cache, indexDb, indexError, indexWritable, valueDigest } from '../cache/index.js'
+import {
+  type Cache,
+  encodeEntryInputs,
+  indexDb,
+  indexError,
+  indexWritable,
+  valueDigest,
+} from '../cache/index.js'
 
 /** The `main.runs` columns `bindRun` fills, in its order. */
 const RUN_COLUMNS = [
@@ -427,6 +434,16 @@ export class RunHistory {
       // `query` caches by text: one statement for every full block.
       this.db.query(insertRunsSql(kept, block.length, ids)).run(...params)
     }
+    // An uncached run's key rows: one per key, as an entry keeps them, so
+    // `vx why` diffs two runs of a task that saves nothing.
+    for (const r of runs)
+      if (r.keyRows !== undefined && r.hash !== undefined)
+        this.db
+          .query(
+            `INSERT INTO main.key_inputs(hash, components, recorded_at) VALUES (?, ?, ?)
+             ON CONFLICT(hash) DO UPDATE SET recorded_at = excluded.recorded_at`,
+          )
+          .run(r.hash, encodeEntryInputs(r.keyRows), r.startedAt)
   }
 
   /** A run's row in `run_ids`, made on its first rows; inside their transaction. */
@@ -659,6 +676,8 @@ export interface RunRecord {
   placement?: string
   /** The task with no `inputs` its key folded, so it never read or saved. */
   keylessBy?: string
+  /** An uncached task's key rows (`main.key_inputs`), for `vx why`. */
+  keyRows?: readonly { kind: string; name: string; hash: string }[]
   /** The task's definition (`taskDefinition`): what its history is kept under. */
   def?: string
   /** That machine's cores and memory. */

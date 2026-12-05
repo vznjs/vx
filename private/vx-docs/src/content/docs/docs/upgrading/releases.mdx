@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Name an uncached task's changed input in vx why
+
+Nothing to do. The local index resets once (schema v60), so `vx last` and `vx why` start over and the next run misses every task once.
+
 ### Remove the local() adapter
 
 `local()` and `LocalOptions` are gone from `@vzn/vx-dte`. To start workers on your machine, use `docker()`; on CI, use `github()` or `gitlab()`.

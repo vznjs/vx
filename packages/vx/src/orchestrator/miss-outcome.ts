@@ -95,6 +95,7 @@ export function missOutcome(
   const cache: OutcomeCache = {}
   if (m.inputs.described !== undefined)
     cache.inputFiles = m.inputs.captured.reduce((n, c) => (c.kind === 'file' ? n + 1 : n), 0)
+  if (m.keyRows !== undefined) cache.keyRows = m.keyRows
   if (m.inputs.inputChanges !== undefined) cache.inputChanges = m.inputs.inputChanges
   if (unkeyed) cache.unkeyed = true
   if (check.drifted !== undefined) cache.driftedInput = check.drifted

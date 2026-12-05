@@ -3,6 +3,7 @@
 // the save gate read: its secrets, its output stream and its abort signal.
 
 import type { ExecConfig } from '../config.js'
+import type { TaskInputComponent } from '../cache/index.js'
 import {
   BoundedCapture,
   type ExecuteResult,
@@ -73,6 +74,8 @@ export interface MissRun {
   endedAt?: number
   /** The undeclared state stamped before the command: a missing output's line names what survived. */
   state?: StateStamps | undefined
+  /** An uncached task's key rows, as its key was taken: the history keeps them for `vx why`. */
+  keyRows?: readonly TaskInputComponent[] | undefined
   /** The output globs the last attempt's exit 0 left matching nothing, which failed it. */
   outputsMissing?: readonly string[] | undefined
 }

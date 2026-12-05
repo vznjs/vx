@@ -1,6 +1,6 @@
 {
   "index": {
-    "version": "v59",
+    "version": "v60",
     "layout": [
       "CREATE INDEX invocations_branch  ON invocations(branch)",
       "",
@@ -132,6 +132,12 @@
       "os                TEXT,",
       "arch              TEXT,",
       "vx_version        TEXT NOT NULL",
+      ")",
+      "",
+      "CREATE TABLE key_inputs (",
+      "hash        TEXT PRIMARY KEY,",
+      "components  TEXT NOT NULL,",
+      "recorded_at INTEGER NOT NULL",
       ")",
       "",
       "CREATE TABLE lockfile_memos (",

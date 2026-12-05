@@ -32,7 +32,7 @@ import { upstreamOutputsHere } from './attempt-request.js'
 import { runAttempts } from './attempt.js'
 import { forgetLaid, restoreHit, sweepLanded } from './hit-restore.js'
 import { fingerprintMoved, type KeyCheck, type StateStamp } from './input-recheck.js'
-import { describeMiss, type PreDescribed } from './miss-inputs.js'
+import { describeMiss, markSecretRows, type PreDescribed } from './miss-inputs.js'
 import { missOutcome } from './miss-outcome.js'
 import { type SaveFacts, withCheckFacts } from './miss-save.js'
 import { AttemptSignal, AttemptStream, type MissRun } from './miss-run.js'
@@ -237,20 +237,27 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   // under a strategy other than 'immutable', which then passes over the
   // command's own rewrite of the same bytes). A describe that keys
   // otherwise (bytes moved since its key) or fails leaves it to its ctimes.
+  // Its rows are kept too, so `vx why` names the input that moved its key:
+  // inputs are a task's own, cached or not (M 2026-12-05).
+  const keyRows: TaskInputComponent[] = []
   const unsavedFacts =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
-    keyedTasks?.isFolded(node.id) === true &&
     args.executor.capabilities?.remote !== true
       ? await describeTaskInputs({
           ...hashArgsOf(args),
           probesAfterWrites: args.run.probesAfterWrites,
+          captureInto: keyRows,
         }).then(
-          (d) =>
-            d.hash === hash
+          (d) => {
+            if (d.hash !== hash) return undefined
+            markSecretRows(keyRows, node.config.exec?.env?.secret, secrets)
+            m.keyRows = keyRows
+            return keyedTasks?.isFolded(node.id) === true
               ? { facts: inputs.keyed(d.facts), added: () => d.added(isPlaceholder) }
-              : undefined,
+              : undefined
+          },
           () => undefined,
         )
       : undefined

@@ -62,7 +62,7 @@ const WAL_AUTOCHECKPOINT = 1000
  * An entry's key components as its one `entry_inputs` row: JSON `[kind, name,
  * hash]` triples in (kind, name) order, the first of a repeat kept.
  */
-function encodeEntryInputs(components: readonly TaskInputComponent[]): string {
+export function encodeEntryInputs(components: readonly TaskInputComponent[]): string {
   const byId = new Map<string, TaskInputComponent>()
   for (const c of components) {
     const id = `${c.kind}\0${c.name}`

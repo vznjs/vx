@@ -370,6 +370,38 @@ describe('parseWhyArgs', () => {
     TIMEOUT,
   )
 
+  // Inputs are a task's own, cached or not (M 2026-12-05): an uncached task
+  // with inputs said only that it "cannot say which of its inputs changed".
+  it(
+    'an uncached task with inputs names the input that moved its key',
+    async () => {
+      const root = await makeWorkspace()
+      try {
+        const libDir = path.join(root, 'packages', 'lib')
+        await mkdir(path.join(libDir, 'src'), { recursive: true })
+        await writeFile(path.join(libDir, 'package.json'), JSON.stringify({ name: 'lib' }))
+        await writeFile(path.join(libDir, 'src', 'schema.txt'), 'v1\n')
+        await writeFile(path.join(libDir, 'src', 'other.txt'), 'o\n')
+        await writeFile(
+          path.join(libDir, 'vx.config.mjs'),
+          `export default { tasks: { gen: { exec: { command: 'true' }, inputs: { files: ['src/**'] } } } }`,
+        )
+        gitIn(root)('add', '-A')
+        expect((await vx(root, ['run', 'gen', '--all'])).code).toBe(0)
+        await writeFile(path.join(libDir, 'src', 'schema.txt'), 'v2\n')
+        expect((await vx(root, ['run', 'gen', '--all'])).code).toBe(0)
+        const why = await vx(root, ['why', 'lib#gen'])
+        expect(why.code).toBe(0)
+        expect(why.out).toMatch(/changed\s+file\s+\S*schema\.txt/)
+        expect(why.out).not.toContain('other.txt')
+        expect(why.out).not.toContain('only the key change is known')
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
   it('parses target, --run and --format in both forms', () => {
     expect(parseWhyArgs(['app#build'])).toEqual({ target: 'app#build', format: 'pretty' })
     expect(parseWhyArgs(['build', '--run', 'r1'])).toEqual({

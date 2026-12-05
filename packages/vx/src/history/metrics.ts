@@ -768,11 +768,17 @@ export interface CacheKeyDiff {
   note: string
 }
 
-/** An entry's key components, from its one `entry_inputs` row (v34); none when it has none. */
+/**
+ * A key's components: its entry's one `entry_inputs` row (v34), else an
+ * uncached run's `key_inputs` row (v60); none when neither holds it.
+ */
 function loadEntryInputs(db: Database, entryHash: string): TaskInputComponent[] {
-  const row = db
+  const row = (db
     .query('SELECT components FROM entry_inputs WHERE entry_hash = ?')
-    .get(entryHash) as { components: string } | null
+    .get(entryHash) ??
+    db.query('SELECT components FROM main.key_inputs WHERE hash = ?').get(entryHash)) as {
+    components: string
+  } | null
   if (row === null) return []
   return (JSON.parse(row.components) as [string, string, string][]).map(([kind, name, hash]) => ({
     kind,
@@ -1024,7 +1030,7 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
         this_.cached === 0
           ? // The verdict already says the task is uncached; this line says
             // why no input can be named.
-            'without `cache: true` vx saves nothing for it, so it cannot say which of its `inputs` changed; with no `inputs`, it counts as changed on every run'
+            'without `cache: true` vx saves no entry for it; its key rows were not kept (a run before v60, pruned, or run on another machine), so only the key change is known'
           : unsaved !== null
             ? `cache key changed but input fingerprints are unavailable — ${unsaved} and saved no entry; only the key change is known`
             : built !== undefined
