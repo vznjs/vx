@@ -1741,7 +1741,8 @@ Default: `'immutable'` and `'warn'`, on CI too.
 
 **Strategy**
 
-- An uncached task saves nothing, but its strategy decides for a cached task after it: under `'immutable'` any write to its inputs while it ran withholds that task's save; `'mutable'` and `'unchecked'` judge the write by its bytes.
+- An uncached task saves nothing, but its strategy decides for a cached task after it.
+- Under `'immutable'`, any write to its inputs while it ran withholds that task's save. `'mutable'` and `'unchecked'` judge the write by its bytes.
 - `inputs.stability` on a task with no `exec` is refused: no command runs that could write its inputs.
 - `'immutable'`: any write counts. An edit undone mid-run, or another task changing the file and putting it back, cannot be told from no edit.
 - `'mutable'`: a file rewritten to the bytes the key read counts as unchanged, for a task that rewrites its own input identically (tsdown's `package.json`).
