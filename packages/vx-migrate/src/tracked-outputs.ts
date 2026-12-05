@@ -457,7 +457,11 @@ function takeBackLinksOut(
         const pos = globs.filter((g) => !g.startsWith('!'))
         const neg = globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
         if (!pos.some(names(local)) || neg.some(names(local))) continue
-        inputs.files = [...inputs.files, `!${local}`]
+        // The link named by itself goes, not taken back: `vx lock` refuses a
+        // `!` that cancels a named file.
+        const bare = (g: unknown) => typeof g === 'string' && g.replace(/^(\.\/)+/, '') === local
+        const kept = inputs.files.filter((g) => !bare(g))
+        inputs.files = pos.some((g) => !bare(g) && names(local)(g)) ? [...kept, `!${local}`] : kept
         const ws = Array.isArray(inputs.workspaceFiles) ? inputs.workspaceFiles : []
         if (!ws.includes(target)) inputs.workspaceFiles = [...ws, target]
       }
