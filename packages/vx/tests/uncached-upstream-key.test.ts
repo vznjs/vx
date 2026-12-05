@@ -4,7 +4,10 @@
 // does not ignore, its key moves after its first run and a cached
 // dependent misses once more; ignored outputs keep the key still. Found
 // on a first-run walk (2026-09-15): the migrated build had no block yet,
-// and its cached dependent missed twice before it hit.
+// and its cached dependent missed twice before it hit. Its command rewrites
+// that file with the same bytes on every run: only `strategy: 'mutable'`
+// lets a dependant judge that write by its bytes (an edit put back while
+// it ran reads the same, and was saved stale under the default).
 
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -14,13 +17,14 @@ import { vx } from './helpers/vx.js'
 
 const TIMEOUT = 30_000
 
-const LIB = `
+const lib = (stability: string) => `
   export default {
     tasks: {
-      build: { exec: { command: 'echo lib > dist.txt' }, inputs: { files: ['**'] } },
+      build: { exec: { command: 'echo lib > dist.txt' }, inputs: { files: ['**']${stability} } },
     },
   }
 `
+const MUTABLE = `, stability: { strategy: 'mutable' }`
 const WEB = `
   export default {
     tasks: {
@@ -33,9 +37,9 @@ const WEB = `
   }
 `
 
-async function fixture(ignoreOutput: boolean): Promise<string> {
+async function fixture(ignoreOutput: boolean, stability = MUTABLE): Promise<string> {
   const root = await makeWorkspace({ prefix: 'vx-uncached-upstream-', edges: { web: ['lib'] } })
-  await addProject(root, 'lib', LIB)
+  await addProject(root, 'lib', lib(stability))
   await addProject(root, 'web', WEB)
   if (ignoreOutput) await writeFile(path.join(root, '.gitignore'), 'packages/lib/dist.txt\n')
   const git = gitIn(root)
@@ -85,6 +89,22 @@ describe('an uncached upstream that writes an un-ignored file', () => {
       expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
       expect(await upstreamKeyMoved(root)).toBe(false)
       expect(await thisRun(root, 'web#build')).toContain('· cache-hit ·')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    "under the default 'immutable' its own rewrite counts: the dependent never saves, and is told why",
+    async () => {
+      root = await fixture(false, '')
+      expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+      const r = await vx(root, ['run', 'build', '--all'])
+      expect(r.code).toBe(0)
+      expect(r.out + r.err).toContain(
+        "if lib#build writes it itself, declare it in its outputs, or set its inputs.stability: { strategy: 'mutable' } when it rewrites the same bytes",
+      )
+      expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+      expect(await thisRun(root, 'web#build')).toContain('· success · executed')
     },
     TIMEOUT,
   )

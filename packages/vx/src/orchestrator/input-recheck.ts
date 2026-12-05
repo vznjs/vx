@@ -569,9 +569,11 @@ export async function upstreamInputsHeld(m: MissRun, check: KeyCheck): Promise<b
       (by === undefined ? '' : ` while ${by} ran`) +
       ' — the result stands, but is not saved under a key that names the bytes it was built from' +
       (ownOutputHint(moved.file, `${moved.task}'s`) ??
-        (by === undefined
-          ? ''
-          : `; if ${by} writes it, exclude it from ${moved.task}'s inputs or move the write into a task ${moved.task} depends on`)),
+        (by !== undefined
+          ? `; if ${by} writes it, exclude it from ${moved.task}'s inputs or move the write into a task ${moved.task} depends on`
+          : moved.ownWrite
+            ? `; if ${moved.task} writes it itself, declare it in its outputs, or set its inputs.stability: { strategy: 'mutable' } when it rewrites the same bytes`
+            : '')),
   )
   forgetUndeclaredWrites(args.node, args.run.gitFilesCache, 'workspace')
   // Its key folds one that no longer describes its bytes: nothing built on it saves either.
