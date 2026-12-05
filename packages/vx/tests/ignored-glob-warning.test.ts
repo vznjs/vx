@@ -58,9 +58,9 @@ describe('a glob input that matches a git-ignored file', () => {
     await mkdir(path.join(app, 'env'))
     await writeFile(path.join(app, 'env', '.env'), 'C=0\n')
     await writeFile(path.join(app, 'env', '.env.local'), 'C=1\n')
-    const task = (out: string, inputs: string[]) =>
+    const task = (out: string, inputs: string[], probes = '') =>
       `{ exec: { command: 'mkdir -p ${out} && cat .env* > ${out}/out.js' },
-        inputs: { files: ${JSON.stringify(inputs)} }, outputs: { files: ['${out}/**'] }, cache: true }`
+        inputs: { files: ${JSON.stringify(inputs)}${probes} }, outputs: { files: ['${out}/**'] }, cache: true }`
     await writeFile(
       path.join(app, 'vx.config.mjs'),
       `export default { tasks: {
@@ -70,6 +70,8 @@ describe('a glob input that matches a git-ignored file', () => {
         deep: ${task('deep-out', ['src/**'])},
         own: ${task('own-out', ['src/**', '*.json', 'vx.lock.json*'])},
         envdir: ${task('envdir-out', ['src/**', 'env/**'])},
+        probed: ${task('probed-out', ['src/**', '.env*'], `, runtime: ['for f in .env*; do echo "$f"; cat "$f"; done']`)},
+        wsprobed: ${task('wsprobed-out', ['src/**', '.env*'], `, workspaceRuntime: ['cat packages/app/.env.local; echo packages/app/.env.local']`)},
       } }\n`,
     )
     // A `**` reader, one per project: it may not read another task's outputs.
@@ -121,6 +123,14 @@ describe('a glob input that matches a git-ignored file', () => {
     expect(await runTask('envdir')).toEqual([
       "[vx] app#envdir: inputs leave out git-ignored env/.env.local (matched by env/**) — a glob reads only what git lists; name it as a literal input ('env/.env.local') to key on it",
     ])
+  })
+
+  // turbo()'s `.env` probe prints each file's path and bytes, so the key
+  // moves with .env.local: the line was noise on every miss of a migrated
+  // Next app, though `vx lock` already left it out.
+  it('says nothing of a file a runtime probe names', async () => {
+    expect(await runTask('probed')).toEqual([])
+    expect(await runTask('wsprobed')).toEqual([])
   })
 
   // vx leaves its own review copy out of every key, ignored by git or not:

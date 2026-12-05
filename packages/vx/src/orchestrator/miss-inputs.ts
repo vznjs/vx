@@ -173,6 +173,20 @@ export async function describeMiss(
     const isOwnOutput = (abs: string): boolean =>
       ownOutput?.(relPosix(node.projectDir, abs)) === true ||
       ownWsOutput?.(relPosix(args.run.workspaceRoot, abs)) === true
+    // A probe that prints the file's path keys it (turbo()'s `.env` probe),
+    // as `vx lock`'s note already knows: the line was noise on every miss.
+    let probedPaths: Set<string> | undefined
+    const probed = (abs: string): boolean => {
+      probedPaths ??= new Set([
+        ...inputs.runtime.flatMap((r) =>
+          r.output.split('\n').map((l) => path.resolve(node.projectDir, l)),
+        ),
+        ...inputs.workspaceRuntime.flatMap((r) =>
+          r.output.split('\n').map((l) => path.resolve(args.run.workspaceRoot, l)),
+        ),
+      ])
+      return probedPaths.has(abs)
+    }
     const left = [
       ...ignoredByGlobs(cfg.inputs?.files, node.projectDir, args.run.workspaceRoot, inputs.files),
       ...ignoredByGlobs(
@@ -181,7 +195,7 @@ export async function describeMiss(
         args.run.workspaceRoot,
         inputs.files,
       ),
-    ].filter(([abs]) => !isOwnOutput(abs))
+    ].filter(([abs]) => !isOwnOutput(abs) && !probed(abs))
     for (const [, rel, glob] of left) warnOf(log)(`[vx] ${ignoredInputLine(node.id, rel, glob)}`)
   }
 
