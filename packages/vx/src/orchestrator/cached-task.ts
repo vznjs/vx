@@ -281,11 +281,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
             // Said once per key, as a cached task's are once per miss.
             if (newKey) sayInputDeclarations(args, policy, d.inputs)
             return wantsFacts
-              ? {
-                  facts: inputs.keyed(d.facts),
-                  added: () => d.added(isPlaceholder),
-                  describedAt: d.describedAt,
-                }
+              ? { facts: inputs.keyed(d.facts), added: () => d.added(isPlaceholder), described: d }
               : undefined
           },
           () => undefined,
@@ -329,7 +325,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   const wallclockEndNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const check: KeyCheck = { unkeyed: false }
   if (unsavedFrom !== undefined && ran.exitCode === 0)
-    await uncachedInputHeld(m, ran.result, unsavedFacts, unsavedFrom, check)
+    await uncachedInputHeld(m, ran.result, unsavedFacts?.described, unsavedFrom, check)
   // Swept once its files are here; a landing that never came lays nothing.
   const sweep = async (): Promise<void> => {
     if (!sweeps || sweepsTrailing) return

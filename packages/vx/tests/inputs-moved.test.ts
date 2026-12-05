@@ -544,19 +544,17 @@ describe('inputs.stability: what a write during the command means', () => {
         const r = await run({ cwd: root, tasks: ['format'], log: logger })
         return { ok: r.ok, moved: status.filter((l) => l.includes('packages/app/a.ts')) }
       }
+      // The cached task's line, but nothing was going to be saved.
       const FAILS =
-        "[vx] app#format: `packages/app/a.ts` changed while the task ran, and inputs.stability.severity is 'error', so the task fails"
+        "[vx] app#format: `packages/app/a.ts` changed after its key was taken — inputs.stability.severity is 'error', so the task fails; if the task generates it, declare it in outputs"
+      const MUTABLE = "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
       expect(await outcome('unformatted', { severity: 'error' })).toEqual({
         ok: false,
-        moved: [
-          `${FAILS}; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }`,
-        ],
+        moved: [`${FAILS}${MUTABLE}`],
       })
       expect(await outcome('formatted', { severity: 'error' })).toEqual({
         ok: false,
-        moved: [
-          `${FAILS}; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }`,
-        ],
+        moved: [`${FAILS}${MUTABLE}`],
       })
       expect(await outcome('unformatted', { strategy: 'mutable', severity: 'error' })).toEqual({
         ok: false,

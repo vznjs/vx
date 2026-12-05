@@ -33,6 +33,7 @@ import {
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import type { ExecuteArgs } from './execute-task.js'
+import type { Described } from './miss-inputs.js'
 import type { MissRun } from './miss-run.js'
 import { commandWriteReach, isPlaceholder } from '../sandbox/index.js'
 import { type InputFact, movedInput } from './task-hash.js'
@@ -260,8 +261,9 @@ export async function keyStillTrue(
                       : ''))
   if (stability.severity === 'error') {
     warnOf(log)(
-      `[vx] ${node.id}: ${what} — the result is not saved, ` +
-        `and inputs.stability.severity is 'error', so the task fails${hint}`,
+      `[vx] ${node.id}: ${what} — ` +
+        (policy.cacheable ? 'the result is not saved, and ' : '') +
+        `inputs.stability.severity is 'error', so the task fails${hint}`,
     )
     check.movedFails = moved === null ? '' : printable(relPosix(args.run.workspaceRoot, moved))
   } else {
@@ -295,13 +297,11 @@ export async function keyStillTrue(
 export async function uncachedInputHeld(
   m: MissRun,
   result: ExecuteResult,
-  facts:
-    | { facts: readonly InputFact[]; added: () => string | undefined; describedAt: number }
-    | undefined,
+  facts: Described | undefined,
   commandFrom: number,
   check: KeyCheck,
 ): Promise<void> {
-  const { args, policy } = m
+  const { args } = m
   const { node } = args
   // Run on another machine: this disk never shows its writes, only what its
   // executor reported it changed there (`movedSinceKey` reads the same).
@@ -332,37 +332,13 @@ export async function uncachedInputHeld(
     await backdateKeptOutputs(m)
     return
   }
-  const ownRewrite = (file: string, ctimeMs: number): boolean =>
-    args.run.commandWindows?.writerDuring(
-      node.id,
-      file,
-      facts.describedAt,
-      ctimeMs + racyWindowMs(ctimeMs, 0),
-    ) === undefined
-  const moved =
-    (await movedInput(
-      facts.facts.filter((f) => !isPlaceholder(f.path)),
-      args.run.cache,
-      commandFrom,
-      policy.stability.strategy === 'mutable' ? ownRewrite : undefined,
-    )) ?? facts.added()
-  if (moved === undefined) return
-  const name = printable(relPosix(args.run.workspaceRoot, moved))
-  warnOf(args.log)(
-    `[vx] ${node.id}: \`${name}\` changed while the task ran, ` +
-      "and inputs.stability.severity is 'error', so the task fails" +
-      // Under watch the edit is the user's, and the next cycle runs on it.
-      (args.run.watch === true
-        ? '; the next cycle runs on it'
-        : (ownOutputHint(moved) ??
-          (policy.stability.strategy !== 'mutable' && facts.facts.some((f) => f.path === moved)
-            ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
-            : ''))),
+  // Judged as a cached miss's re-check judges it, the hints included: the
+  // description before the command stands in for the miss's.
+  await keyStillTrue(
+    { ...m, inputs: { ...m.inputs, described: facts, commandFrom } },
+    result,
+    check,
   )
-  check.movedFails = name
-  check.unkeyed = true
-  // `unkeyed` skips the save's own backdate: kept outputs are dated here.
-  await backdateKeptOutputs(m)
 }
 
 /**
