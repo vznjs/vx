@@ -559,6 +559,44 @@ describe('execute-task — what the outcome and the request carry', () => {
     }
   })
 
+  it("severity 'error' fails an uncached task whose executor says it changed an input", async () => {
+    // Inputs are a task property (M, 2026-12-05): run on another machine, an
+    // uncached task's moved input is known only from what its executor
+    // reported, and it passed green.
+    const b = await bench()
+    try {
+      const f = { root: '', out: [] as string[], err: [] as string[] }
+      const log: Logger = { ...capturingLogger(f), warn: (line) => f.err.push(line) }
+      const elsewhere = (changed: string[]) =>
+        ({
+          name: 'org/elsewhere',
+          capabilities: { remote: true },
+          execute: async () => ({
+            exitCode: 0,
+            durationMs: 1,
+            stdout: '',
+            stderr: '',
+            violations: [],
+            changed,
+          }),
+        }) as never
+      const uncached = node(b, {
+        exec: { command: 'true' },
+        inputs: { files: ['src/**'], stability: { severity: 'error' } },
+      })
+      const run = (changed: string[]) =>
+        executeTask({ ...baseArgs(b, uncached, log), executor: elsewhere(changed) })
+      const moved = await run(['proj/src/a.ts'])
+      expect([moved.status, moved.exitCode]).toEqual(['failed', 1])
+      expect(f.err.join('')).toContain(
+        "`proj/src/a.ts` changed while the task ran, and inputs.stability.severity is 'error', so the task fails",
+      )
+      expect((await run(['proj/other.txt'])).status).toBe('success')
+    } finally {
+      await closeBench(b)
+    }
+  })
+
   it('saves nothing under the key when the executor found a declared input this disk lacks', async () => {
     // A distributed run's worker held an untracked file under the task's
     // input glob: the key never folded it, the command read it, and the

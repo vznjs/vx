@@ -282,7 +282,6 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     failsOnMove &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
-    args.executor.capabilities?.remote !== true &&
     inputs.described === undefined
       ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
       : undefined
@@ -317,7 +316,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   const wallclockEndNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const check: KeyCheck = { unkeyed: false }
   if (unsavedFrom !== undefined && ran.exitCode === 0)
-    await uncachedInputHeld(m, unsavedFacts, unsavedFrom, check)
+    await uncachedInputHeld(m, ran.result, unsavedFacts, unsavedFrom, check)
   // Swept once its files are here; a landing that never came lays nothing.
   const sweep = async (): Promise<void> => {
     if (!sweeps || sweepsTrailing) return

@@ -1742,7 +1742,7 @@ Default: `'immutable'` and `'warn'`, on CI too.
 **Strategy**
 
 - An uncached task saves nothing, but its strategy decides for a cached task after it.
-- Under `severity: 'error'`, a write that counts fails an uncached task too, one that ran on this machine and ends (not a server).
+- Under `severity: 'error'`, a write that counts fails an uncached task too, except a server. Run elsewhere, it fails on an input its executor says it changed.
 - Under `'immutable'`, any write to its inputs while it ran withholds that task's save. `'mutable'` and `'unchecked'` judge the write by its bytes.
 - `inputs.stability` on a task with no `exec` is refused: no command runs that could write its inputs.
 - `'immutable'`: any write counts. An edit undone mid-run, or another task changing the file and putting it back, cannot be told from no edit.

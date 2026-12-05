@@ -294,6 +294,7 @@ export async function keyStillTrue(
  */
 export async function uncachedInputHeld(
   m: MissRun,
+  result: ExecuteResult,
   facts:
     | { facts: readonly InputFact[]; added: () => string | undefined; describedAt: number }
     | undefined,
@@ -302,6 +303,23 @@ export async function uncachedInputHeld(
 ): Promise<void> {
   const { args, policy } = m
   const { node } = args
+  // Run on another machine: this disk never shows its writes, only what its
+  // executor reported it changed there (`movedSinceKey` reads the same).
+  if (args.executor.capabilities?.remote === true) {
+    const dir = relPosix(args.run.workspaceRoot, node.projectDir)
+    const changed = result.changed?.find((f) => {
+      const own = relPosix(node.projectDir, path.join(args.run.workspaceRoot, f))
+      return declaresInput(node.config, own.startsWith('../') ? null : own, f, false, true, dir)
+    })
+    if (changed === undefined) return
+    warnOf(args.log)(
+      `[vx] ${node.id}: \`${printable(changed)}\` changed while the task ran, ` +
+        "and inputs.stability.severity is 'error', so the task fails",
+    )
+    check.movedFails = printable(changed)
+    check.unkeyed = true
+    return
+  }
   // The describe before the command already disagreed with the key, or
   // failed: the command never ran over the bytes the key names.
   if (facts === undefined) {
