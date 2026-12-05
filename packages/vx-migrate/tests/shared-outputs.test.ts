@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { GeneratedTask } from '@vzn/vx'
 import {
   excludeSiblingOutputs,
@@ -316,6 +319,32 @@ describe('excludeSiblingOutputs — no key reads a sibling output (X-54)', () =>
   it('a reader over the whole package gains the sibling output', () => {
     const tasks = excludeSiblingOutputs([task('build', ['dist/**']), reader('test', ['**/*'])])
     expect(inputsOf(tasks[1]!)?.['files']).toEqual(['**/*', '!dist/**'])
+  })
+
+  // langchainjs 12-05: google's `build` outputs `**/dist`; `outputsOverlap`
+  // reads `tsconfig.json` as a folder holding a `dist`, which a file is not.
+  it('keeps a literal file reader keyed beside a dir-at-any-depth output', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vx-sibling-'))
+    writeFileSync(join(dir, 'tsconfig.json'), '{}')
+    mkdirSync(join(dir, 'dist'))
+    writeFileSync(join(dir, 'dist/index.js'), '')
+    const run = (at: string | undefined) =>
+      excludeSiblingOutputs(
+        [
+          task('build', ['**/dist', '**/dist/**']),
+          reader('check', ['tsconfig.json']),
+          reader('lint', ['dist/index.js']),
+        ],
+        true,
+        at,
+      )
+    const [, check, lint] = run(dir)
+    expect([inputsOf(check!)?.['files'], check!.todos]).toEqual([['tsconfig.json'], []])
+    // CONTROL: a file the output covers still uncaches its reader.
+    expect(inputsOf(lint!)).toBeUndefined()
+    // CONTROL: with no folder to look in, a literal may be a folder.
+    expect(inputsOf(run(undefined)[1]!)).toBeUndefined()
+    rmSync(dir, { recursive: true })
   })
 
   // Turbo walks an explicit glob on disk: taken back, `gen/**` left build

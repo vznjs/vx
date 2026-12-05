@@ -428,7 +428,7 @@ export async function mapViteTaskWorkspace(
     for (const t of tasks) inlineRuns(t, meta)
     // Vite Task runs two tasks over one output, or a reader of another's
     // output with no edge to it; core refuses both, as it does for Turbo.
-    excludeSiblingOutputs(resolveSharedOutputs(tasks), true)
+    excludeSiblingOutputs(resolveSharedOutputs(tasks), true, meta.dir)
     if (tasks.length > 0) projects.push({ name: meta.name, dir: meta.dir, importLines: [], tasks })
   }
   resolveSharedWorkspaceOutputs(root, projects)
