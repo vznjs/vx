@@ -273,6 +273,64 @@ describe('inputs.stability: what a write during the command means', () => {
     TIMEOUT,
   )
 
+  // An uncached dependency under 'mutable' is judged by its bytes at a
+  // cached dependant's save, as a saving task's re-check is: only while no
+  // other command that may write there ran. `meddle` put the bytes back, so
+  // the bytes alone passed and `app#build` saved BAD under the key of X.
+  it(
+    "'mutable': another task that edits an uncached dependency's input and puts it back withholds a dependant's save",
+    async () => {
+      const signals = await mkdtemp(path.join(os.tmpdir(), 'vx-moved-signals-'))
+      const waitFor = (file: string) =>
+        `i=0; while [ ! -f ${signals}/${file} ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done`
+      const lib = await addProject(root, 'lib', {
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: ${JSON.stringify(`mkdir -p dist; touch ${signals}/started; ${waitFor('edited')}; cat src/a.ts > dist/out.js; touch ${signals}/read; ${waitFor('restored')}`)} },
+                inputs: { files: ['src/**'], stability: { strategy: 'mutable' } },
+                outputs: { files: ['dist/**'] },
+              },
+              meddle: {
+                exec: { command: ${JSON.stringify(`${waitFor('started')}; cp src/a.ts a.keep; printf 'BAD\\n' > src/a.ts; touch ${signals}/edited; ${waitFor('read')}; cat a.keep > src/a.ts; rm a.keep; touch ${signals}/restored`)} },
+                inputs: { files: [] },
+              },
+            },
+          }
+        `,
+        files: { 'src/a.ts': 'X\n' },
+      })
+      const app = await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              build: {
+                dependsOn: ['^gen'],
+                exec: { command: 'mkdir -p dist; cat ../lib/dist/out.js > dist/out.js' },
+                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+              },
+            },
+          }
+        `,
+        files: { 'src/b.ts': 'B\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+      commit()
+      status = []
+      const r = await run({ cwd: root, tasks: ['build', 'meddle'], log: logger })
+      expect(r.ok).toBe(true)
+      expect(await readFile(path.join(lib, 'dist', 'out.js'), 'utf8')).toBe('BAD\n')
+      expect(await readFile(path.join(lib, 'src', 'a.ts'), 'utf8')).toBe('X\n')
+
+      await rm(path.join(app, 'dist'), { recursive: true, force: true })
+      await runTask('build')
+      expect(await readFile(path.join(app, 'dist', 'out.js'), 'utf8')).toBe('X\n')
+      await rm(signals, { recursive: true, force: true })
+    },
+    TIMEOUT,
+  )
+
   it(
     "'mutable': a server held from an earlier run that writes an input and puts it back withholds the save",
     async () => {
