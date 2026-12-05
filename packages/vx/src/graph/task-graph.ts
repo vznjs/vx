@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { ProjectConfig, TaskConfig, WorkspaceRules } from '../config.js'
 import {
@@ -2058,6 +2058,14 @@ interface Overlap {
 /** Each overlapped output, root-relative, and every reader of it. */
 type Found = Map<string, Overlap[]>
 
+function isFile(p: string): boolean {
+  try {
+    return statSync(p).isFile()
+  } catch {
+    return false
+  }
+}
+
 /**
  * Which overlaps stand. A reader may read outputs of a task in its `dependsOn`
  * closure its key does not fold: its key waits and hashes the bytes, unless git
@@ -2226,8 +2234,19 @@ function readsOutputs(
     // `src/gen`, which its `!src/gen` takes back.
     const mine = at === '' ? go : outputWithin(go, reader.rel!, reader.at!)
     if (takenBack(memo, reader, field, mine)) continue
+    // `outputsOverlap` reads a literal as a folder an output may write in:
+    // `tsconfig.json` met `**\/dist`. A literal that is a file in the
+    // reader's own project meets an output only where the output covers it.
+    const meets = (g: string): boolean =>
+      outputsOverlap(g, go) &&
+      (field !== 'files' ||
+        at !== '' ||
+        (writer.at ?? '') !== '' ||
+        !isLiteralPattern(g) ||
+        outputCovers(go, g) ||
+        !isFile(path.join(reader.node.projectDir, g)))
     for (const gi of reader.globs) {
-      if (!outputsOverlap(gi, go)) continue
+      if (!meets(gi)) continue
       const shown =
         writer.at === undefined || writer.at === '' ? go : go.slice(writer.at.length + 1)
       const out = at !== '' && mine.startsWith(at) ? mine.slice(at.length) : mine
@@ -2242,13 +2261,11 @@ function readsOutputs(
         reader: reader.node,
         writer: writer.node,
         prefix: prefix === '.' ? '' : prefix,
-        reach: reader.globs
-          .filter((g) => outputsOverlap(g, go))
-          .map((glob) => ({
-            glob,
-            prefix: rootless(staticPrefix(readerAt + glob)),
-            covers: glob === mine || covers(glob, mine),
-          })),
+        reach: reader.globs.filter(meets).map((glob) => ({
+          glob,
+          prefix: rootless(staticPrefix(readerAt + glob)),
+          covers: glob === mine || covers(glob, mine),
+        })),
         refuse: () =>
           new UserError(
             `${reader.node.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +

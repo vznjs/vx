@@ -49,7 +49,7 @@ function refusal(
   for (const [name, tasks] of Object.entries(projects)) {
     entries.set(name, {
       name,
-      dir: `/w/${dirs[name] ?? name}`,
+      dir: dirs[name]?.startsWith('/') === true ? dirs[name]! : `/w/${dirs[name] ?? name}`,
       configPath: `/w/${name}/vx.config.ts`,
       config: { tasks } as ProjectConfig,
     } as ProjectEntry)
@@ -104,6 +104,21 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
       expect(refusal(graph)).toMatch(/^app#test reads .* inputs\.tasks, so its key hashes/)
     })
   }
+
+  // `outputsOverlap` reads a literal as a folder: `tsconfig.json` met
+  // `**/dist`, and a committed `dist` (no ignore to pass it) was refused.
+  it('passes a literal that is a file the output does not cover', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-literal-file-'))
+    await writeFile(path.join(dir, 'tsconfig.json'), '{}')
+    const graph = app({
+      build: task(['src/**'], ['**/dist']),
+      check: task(['tsconfig.json'], []),
+    })
+    expect(refusal(graph, undefined, { app: dir })).toBeNull()
+    // CONTROL: with no such file the literal may be a folder holding a dist.
+    expect(refusal(graph)).toMatch(/^app#check reads "tsconfig\.json"/)
+    await rm(dir, { recursive: true })
+  })
 
   // "or depend on app#build" was said to a task that already did.
   it('says a reader that depends on the writer does, and only the fix left', () => {
