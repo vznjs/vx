@@ -48,3 +48,38 @@ it('a link named by itself is dropped from inputs.files, not taken back', async 
   expect(second.code, second.text).toBe(0)
   expect(await readFile(path.join(dir, 'out.txt'), 'utf8')).toBe('C2\n')
 }, 30_000)
+
+// A link named `c[1].txt` was told to take itself back with "!c[1].txt",
+// whose `[1]` is a class: it never matched the link, and `vx lock` refused it.
+it('a link whose name holds glob characters is taken back as a glob naming it', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-link-named-glob-' })
+  roots.push(root)
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\n')
+  await addProject(root, 'lib', { files: { 'c.txt': 'C1\n' } })
+  const read = (inputs: string): string =>
+    `export default { tasks: { build: { exec: { command: 'cat "c[1].txt" > out.txt' }, inputs: ${inputs}, outputs: { files: ['out.txt'] }, cache: true } } }\n`
+  const dir = await addProject(root, 'app', {
+    config: read(`{ files: ['**'] }`),
+    files: { 'src/a.txt': 'a\n' },
+  })
+  await symlink('../lib/c.txt', path.join(dir, 'c[1].txt'))
+  git(root, 'add', '-A')
+  git(root, 'commit', '-q', '-m', 'init')
+
+  const r = await vx(root, ['run', 'app#build'])
+  expect(r.code).toBe(1)
+  expect(r.text).toContain('or take the link back with "!c\\\\[1\\\\].txt" and name')
+
+  await writeFile(
+    path.join(dir, 'vx.config.mjs'),
+    read(`{ files: ['**', '!c\\\\[1\\\\].txt'], workspaceFiles: ['packages/lib/c.txt'] }`),
+  )
+  const lock = await vx(root, ['lock'])
+  expect(lock.code, lock.text).toBe(0)
+  const first = await vx(root, ['run', 'app#build'])
+  expect(first.code, first.text).toBe(0)
+  await writeFile(path.join(root, 'packages', 'lib', 'c.txt'), 'C2\n')
+  const second = await vx(root, ['run', 'app#build'])
+  expect(second.code, second.text).toBe(0)
+  expect(await readFile(path.join(dir, 'out.txt'), 'utf8')).toBe('C2\n')
+}, 30_000)

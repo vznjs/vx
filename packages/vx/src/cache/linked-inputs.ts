@@ -27,6 +27,7 @@ import {
   relPosix,
   splitNegations,
   staticPrefix,
+  taskGlobOf,
   UserError,
   xxh3hex,
 } from '../util/index.js'
@@ -338,14 +339,18 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
         `${link} is a link into ${into} (${target}), a directory that may hold another ` +
         `project's outputs, so an edit there would replay a stale hit. Declare build ` +
         `in ${project}'s vx.config with dependsOn ['^build'], as the default has, inputs.files ` +
-        `that take the link back with "!${own}", and inputs.workspaceFiles that name ` +
-        `${JSON.stringify(target)}.`,
+        `that take the link back with ${JSON.stringify(`!${taskGlobOf(own)}`)}, and inputs.workspaceFiles ` +
+        `that name ${JSON.stringify(taskGlobOf(target))}.`,
       'VX_E_NESTED_INPUT',
     )
   }
-  const named = (bounds.run.task(bounds.taskId)?.config.inputs?.files ?? []).some(
-    (g) => g.replace(/^(\.\/)+/, '') === own,
-  )
+  // Spelled as a glob: `[1]` in a name is a class, and `!a[1].md` would not
+  // match the link (`vx lock` refuses it).
+  const ownGlob = taskGlobOf(own)
+  const named = (bounds.run.task(bounds.taskId)?.config.inputs?.files ?? []).find((g) => {
+    const bare = g.replace(/^(\.\/)+/, '')
+    return bare === own || bare === ownGlob
+  })
   throw new UserError(
     `${bounds.taskId} reads ${link} in inputs.files, a link into ${into} ` +
       `(${target}): a project's inputs never reach another project's files, so an edit there ` +
@@ -357,10 +362,10 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
           ? `Depend on ${of}`
           : `${takenBack(declared, rel, isDir)}Depend on ${of} that declares ${rel === '' ? "'**'" : rel} in its inputs.files or outputs`) +
       // A `!` beside the link's own name is refused by `vx lock`.
-      (named
-        ? `, or drop ${JSON.stringify(own)} from inputs.files`
-        : `, or take the link back with "!${own}"`) +
-      ` and name the files in inputs.workspaceFiles (${JSON.stringify(target)}).`,
+      (named !== undefined
+        ? `, or drop ${JSON.stringify(named)} from inputs.files`
+        : `, or take the link back with ${JSON.stringify(`!${ownGlob}`)}`) +
+      ` and name the files in inputs.workspaceFiles (${JSON.stringify(taskGlobOf(target))}).`,
     'VX_E_NESTED_INPUT',
   )
 }

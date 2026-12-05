@@ -5065,7 +5065,8 @@ A run refuses an `inputs.files` link into another project too, say
 task fails with its key not derived.
 
 Depend on a task of that project, or take the link back (`!src/a`)
-and name its files in `inputs.workspaceFiles`.
+and name its files in `inputs.workspaceFiles`. A link named
+`c[1].txt` is taken back as `!c\[1\].txt`: `[1]` alone is a class.
 
 Where `inputs.files` names the link itself, drop that name instead. With a `dependsOn` path, the
 link keys its target string alone.
