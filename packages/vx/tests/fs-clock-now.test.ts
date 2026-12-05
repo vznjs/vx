@@ -18,6 +18,7 @@ afterAll(() => rmSync(base, { recursive: true, force: true }))
 describe('fsClockNow', () => {
   it('dates a write made before its first call in a directory before it', () => {
     const late: string[] = []
+    let ties = 0
     // Each directory is a first call. Unfixed, 49 of 50 tight pairs tied on 6.18.
     for (let i = 0; i < 200; i++) {
       const dir = path.join(base, `d${i}`)
@@ -28,8 +29,12 @@ describe('fsClockNow', () => {
       const from = fsClockNow(dir)
       const st = statSync(lock)
       const written = Math.max(st.mtimeMs, st.ctimeMs)
-      if (written >= from) late.push(`${written} >= ${from}`)
+      if (written > from) late.push(`${written} > ${from}`)
+      else if (written === from) ties++
     }
     expect(late).toEqual([])
+    // A tie reads as after (an extra cycle, never a missed edit). A loaded
+    // CI worker tied 1 of 200 where this host ties none; unfixed, 49 of 50.
+    expect(ties).toBeLessThan(10)
   })
 })
