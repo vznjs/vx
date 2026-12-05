@@ -2711,7 +2711,7 @@ CREATE TABLE entry_inputs (
 
 -- v60: an uncached run's key components, encoded as entry_inputs'. No
 -- entry holds them, so they live beside the run history and go with it
--- (pruned by recorded_at, the last run that took the key).
+-- (pruned by recorded_at, the run that kept them; a later run keeps them anew).
 CREATE TABLE key_inputs (
   hash        TEXT PRIMARY KEY,      -- == runs.hash of an uncached run
   components  TEXT NOT NULL,         -- as entry_inputs.components
