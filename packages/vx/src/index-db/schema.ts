@@ -92,6 +92,14 @@ export function createTables(db: Database, store: 'main' | 'store' = 'main'): vo
       stdout BLOB NOT NULL,
       FOREIGN KEY (hash) REFERENCES entries(hash) ON DELETE CASCADE
     );
+    -- An uncached run's key components, as entry_inputs keeps a saved
+    -- entry's (same encoding), so \`vx why\` names what moved a key no entry
+    -- holds. One row per key; pruned with the run history.
+    CREATE TABLE IF NOT EXISTS main.key_inputs (
+      hash        TEXT PRIMARY KEY,
+      components  TEXT NOT NULL,
+      recorded_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS main.runs (
       id                  INTEGER PRIMARY KEY AUTOINCREMENT,
       -- '' when the outcome derived no cache key (skipped / persistent).
@@ -561,12 +569,13 @@ export function pruneHistoryRows(db: Database, cutoff: number): number {
   dropped += db.prepare('DELETE FROM task_outcomes WHERE recorded_at < ?').run(cutoff).changes
   dropped += db.prepare('DELETE FROM plugin_blobs WHERE at < ?').run(cutoff).changes
   dropped += db.prepare('DELETE FROM remote_hits WHERE seen_at < ?').run(cutoff).changes
+  dropped += db.prepare('DELETE FROM main.key_inputs WHERE recorded_at < ?').run(cutoff).changes
   return dropped
 }
 
 // The index's schema. A mismatch drops and recreates the index: no
 // migrations, so any change to what it stores bumps this.
-export const SCHEMA_VERSION = 'v59'
+export const SCHEMA_VERSION = 'v60'
 
 /**
  * SQL predicate selecting `runs` rows that record an EXECUTION.
