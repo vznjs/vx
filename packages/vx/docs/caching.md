@@ -1206,7 +1206,8 @@ An input set that resolves to **nothing** is said on the run's
 status line. `inputs matched no files (lib/**)` — the key would
 not change when the source does — is said on every miss of a cacheable
 task, right after `describeTaskInputs` and before the command, whether
-or not it saves. It is said too when every wildcard glob matched nothing
+or not it saves, and once per new key of an uncached task with inputs
+(they decide `--affected`, watch and `vx why` for it). It is said too when every wildcard glob matched nothing
 and only literal files did (`scr/**` beside the `package.json` a
 lockfile plugin appends), naming the wildcard globs.
 One entry whose path is on disk only in the other Unicode form (`café`

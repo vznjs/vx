@@ -64,7 +64,7 @@ export async function describeMiss(
   env: NodeJS.ProcessEnv,
   pre?: PreDescribed,
 ): Promise<{ inputs: MissInputs; secrets: TaskSecrets }> {
-  const { node, log } = args
+  const { node } = args
   const cfg = node.config
   // A non-cacheable task folds nothing and ships no inputs. The HashCache
   // memos and the gitFilesCache OID map make this a fold, no I/O.
@@ -105,6 +105,28 @@ export async function describeMiss(
   // A plugin may keep the request past the run (the cache closed): it gets
   // the upstream outputs read now. Only the local floor leaves them unread.
   if (inputs !== undefined && !isLocalExecutor(args.executor)) await described!.readUpstream()
+  if (inputs !== undefined) sayInputDeclarations(args, policy, inputs)
+
+  return {
+    inputs: { captured, described, inputs, inputChanges, commandFrom, keyed },
+    secrets,
+  }
+}
+
+/**
+ * What a description says of the declaration: inputs that matched nothing,
+ * and ones git ignores. Said on a miss, and for an uncached task once per
+ * new key: its inputs are its own too (affected, watch, `vx why`).
+ */
+export function sayInputDeclarations(
+  args: ExecuteArgs,
+  policy: TaskPolicy,
+  inputs: TaskInputs,
+): void {
+  const { node, log } = args
+  const cfg = node.config
+  const ownOutput = policy.outputs.length === 0 ? undefined : outputMatcher(policy.outputs)
+  const ownWsOutput = policy.wsOutputs.length === 0 ? undefined : outputMatcher(policy.wsOutputs)
   // A declared input set that resolves to NOTHING is the quiet stale hit:
   // the key stops moving with this project's source and every later run
   // is a hit. Almost always a glob written against the wrong directory
@@ -112,7 +134,7 @@ export async function describeMiss(
   // task itself succeeds.
   const declaredInputs = [...(cfg.inputs?.files ?? []), ...(cfg.inputs?.workspaceFiles ?? [])]
   const unmatched =
-    inputs === undefined || declaredInputs.length === 0
+    declaredInputs.length === 0
       ? []
       : inputs.files.length === 0
         ? declaredInputs
@@ -126,7 +148,7 @@ export async function describeMiss(
     ...(cfg.inputs?.files ?? []).map((g) => [node.projectDir, g] as const),
     ...(cfg.inputs?.workspaceFiles ?? []).map((g) => [args.run.workspaceRoot, g] as const),
   ]
-  if (unmatched.length === 0 && inputs !== undefined) {
+  if (unmatched.length === 0) {
     // One look-alike beside inputs that matched: `café/x.txt` typed NFC over
     // an NFD file keyed nothing, and an edit of that file was a hit.
     for (const pair of declared) {
@@ -146,7 +168,7 @@ export async function describeMiss(
     )
   }
 
-  if (inputs !== undefined) {
+  {
     const isOwnOutput = (abs: string): boolean =>
       ownOutput?.(relPosix(node.projectDir, abs)) === true ||
       ownWsOutput?.(relPosix(args.run.workspaceRoot, abs)) === true
@@ -174,11 +196,6 @@ export async function describeMiss(
       ),
     ].filter(([abs]) => !isOwnOutput(abs) && !probed(abs))
     for (const [, rel, glob] of left) warnOf(log)(`[vx] ${ignoredInputLine(node.id, rel, glob)}`)
-  }
-
-  return {
-    inputs: { captured, described, inputs, inputChanges, commandFrom, keyed },
-    secrets,
   }
 }
 

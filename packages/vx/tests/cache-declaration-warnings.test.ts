@@ -81,6 +81,8 @@ describe('cache declarations that match nothing', () => {
         // Only empty directories: the artifact holds them and a hit makes them.
         dirsonly: { exec: { command: 'mkdir -p gen/a/b' },
           inputs: { files: ['src/**'] }, outputs: { files: ['gen/**'] }, cache: true },
+        // Uncached: its inputs still decide --affected, watch and vx why.
+        uncachedlost: { exec: { command: 'true' }, inputs: { files: ['lib/**'] } },
         // A deliberate cached no-op: empty outputs say nothing.
         noop: { exec: { command: 'true' },
           inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
@@ -145,6 +147,16 @@ describe('cache declarations that match nothing', () => {
     ])
     // Nothing was saved, so the next run runs and fails again.
     expect(await runTask('lost')).toEqual(first)
+  })
+
+  // Inputs are a task's own, cached or not (M, 2026-12-05): an uncached
+  // task's glob that matched nothing was never named, though no edit then
+  // made it affected. Said once per key, as a cached task's once per miss.
+  it('an uncached task names its input glob that matches nothing, once per key', async () => {
+    expect(await runTask('uncachedlost')).toEqual([
+      "[vx] app#uncachedlost: inputs matched no files (lib/**) — the key will not change when this project's source does",
+    ])
+    expect(await runTask('uncachedlost')).toEqual([])
   })
 
   // The warning said a hit restores nothing, yet the hit made the directories.

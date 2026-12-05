@@ -37,7 +37,12 @@ import {
   type StateStamp,
   uncachedInputHeld,
 } from './input-recheck.js'
-import { describeMiss, markSecretRows, type PreDescribed } from './miss-inputs.js'
+import {
+  describeMiss,
+  markSecretRows,
+  type PreDescribed,
+  sayInputDeclarations,
+} from './miss-inputs.js'
 import { missOutcome } from './miss-outcome.js'
 import { type SaveFacts, withCheckFacts } from './miss-save.js'
 import { AttemptSignal, AttemptStream, type MissRun } from './miss-run.js'
@@ -252,12 +257,16 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   const failsOnMove =
     policy.stability.severity === 'error' && policy.stability.strategy !== 'unchecked'
   const wantsFacts = keyedTasks?.isFolded(node.id) === true || failsOnMove
+  const newKey =
+    inputs.described === undefined &&
+    node.config.inputs !== undefined &&
+    args.run.keyRowsKept?.(hash) === false
   const unsavedFacts =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
     args.executor.capabilities?.remote !== true &&
-    (wantsFacts || args.run.keyRowsKept?.(hash) === false)
+    (wantsFacts || newKey)
       ? await describeTaskInputs({
           ...hashArgsOf(args),
           probesAfterWrites: args.run.probesAfterWrites,
@@ -267,6 +276,8 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
             if (d.hash !== hash) return undefined
             markSecretRows(keyRows, node.config.exec?.env?.secret, secrets)
             args.run.keepKeyRows?.(hash, keyRows)
+            // Said once per key, as a cached task's are once per miss.
+            if (newKey) sayInputDeclarations(args, policy, d.inputs)
             return wantsFacts
               ? {
                   facts: inputs.keyed(d.facts),
