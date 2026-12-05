@@ -1007,8 +1007,9 @@ export function migrateScripts(
       // task it runs. A persistent one has PERSISTENT_TODO.
       const persistent = isPersistent(name, scripts)
       let ranTasks = 0
-      const ownRuns = own
-        .split(/&&|\|\||;/)
+      // The folded hooks too: `prebuild: npm run clean` ran clean again inside build.
+      const ownRuns = [...hooks.map((h) => scripts[h] as string), own]
+        .flatMap((c) => c.split(/&&|\|\||;/))
         .map((part) => part.trim())
         .filter((part) => {
           const d = delegatedScript(part)
