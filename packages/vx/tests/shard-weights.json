@@ -720,7 +720,7 @@
   "watch-label-live-path.test.ts": 46,
   "watch-label-workspace-wide.test.ts": 2097,
   "watch-late-batch.test.ts": 23,
-  "watch-linked-input.test.ts": 3435,
+  "watch-linked-input.test.ts": 10100,
   "watch-loop-dump.test.ts": 203,
   "watch-loop-edit-undone.test.ts": 1075,
   "watch-loop-edits.test.ts": 20730,
