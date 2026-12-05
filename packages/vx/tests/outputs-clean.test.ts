@@ -44,6 +44,40 @@ describe('outputs.clean', () => {
     for (const [rel, body] of Object.entries(files)) await writeFile(path.join(dir, rel), body)
   }
 
+  // Outputs are a task's own, not the cache's (M 2026-12-05, card "Yes,
+  // clear for every task"): an uncached build left an older run's file in
+  // `dist/` beside the new one.
+  it(
+    'a task with no cache cleans its outputs before it runs; clean: false and --no-cache keep them',
+    async () => {
+      const uncached = (extra: string) =>
+        task('mkdir -p dist && cp src/a.txt dist/a.txt', extra).replace(', cache: true', '')
+      const dir = await addProject(f.root, 'app', {
+        files: { 'src/a.txt': 'v1' },
+        config: uncached(''),
+      })
+      await seed(dir, { 'dist/old.txt': 'stale' })
+      expect(await build()).toBe('success')
+      expect(existsSync(path.join(dir, 'dist/old.txt'))).toBe(false)
+      expect(await readFile(path.join(dir, 'dist/a.txt'), 'utf8')).toBe('v1')
+      // --no-cache leaves the tree alone, as for a cached task.
+      await seed(dir, { 'dist/old.txt': 'stale' })
+      const off = await run({
+        cwd: f.root,
+        tasks: ['build'],
+        log: silentLogger(f),
+        cacheFlags: { noCache: true },
+      })
+      expect(off.outcomes[0]?.status).toBe('success')
+      expect(existsSync(path.join(dir, 'dist/old.txt'))).toBe(true)
+      // clean: false keeps them.
+      await writeFile(path.join(dir, 'vx.config.mjs'), uncached(', clean: false'))
+      expect(await build()).toBe('success')
+      expect(existsSync(path.join(dir, 'dist/old.txt'))).toBe(true)
+    },
+    TIMEOUT,
+  )
+
   it(
     'false: a miss keeps what the outputs held, and saves all of it, a leftover included',
     async () => {

@@ -128,14 +128,17 @@ export class OutputGuard {
   async prepare(attempt: number, held?: ReadonlyMap<string, string>): Promise<void> {
     const { args, policy, cleanArgs, wsCleanArgs } = this
     const { node } = args
-    const { outputs, wsOutputs, additive, write, deferred, keepOutputs, retryCanFollow } = policy
+    const { outputs, wsOutputs, additive, write, cleans, deferred, keepOutputs, retryCanFollow } =
+      policy
     // A deferred task's outputs are deliberately NOT coming, so wiping the
     // tree would replace a stale build with nothing at all. The eligibility
     // gate guarantees no key in this run can see what stays behind, and the
     // summary names every deferred task so `dist/` is not silently stale.
     // The first attempt under `clean: false` finds its last outputs (tsc's
     // `.tsbuildinfo`).
-    const clean = write && !deferred && !(keepOutputs && attempt === 1)
+    // An uncached task cleans too: its outputs are its own, not the cache's.
+    // An additive one never cleans by glob (its upstream's files are there).
+    const clean = cleans && !(additive && !write) && !deferred && !(keepOutputs && attempt === 1)
     this.committedKept = []
     if (write && !deferred && held !== undefined) {
       // The key folded what git holds for these, not the bytes an earlier

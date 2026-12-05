@@ -22,8 +22,14 @@ export interface TaskPolicy {
   readonly unkeyedUpstream: TaskOutcome | undefined
   /** Probe the cache before running. */
   readonly read: boolean
-  /** Manage outputs (clean before exec): a write axis is on. */
+  /** A cached task's outputs are managed for the cache: a write axis is on. */
   readonly write: boolean
+  /**
+   * Clean the declared outputs before each attempt, cached or not (outputs
+   * are a task's own, M 2026-12-05): a write axis is on, so a `--no-cache`
+   * run leaves the tree alone.
+   */
+  readonly cleans: boolean
   /** A passing run is planned to be saved; the save gate decides after it. */
   readonly save: boolean
   /** `--cache-download` deferred this task: no clean, no save here. */
@@ -128,6 +134,7 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
     unkeyedUpstream,
     read: willRead,
     write: willWrite,
+    cleans: !remoteOnly && (policy.localWrite || policy.remoteWrite),
     save: willSave,
     deferred: args.download === 'deferred',
     outputs: cfgOut?.files ?? [],
