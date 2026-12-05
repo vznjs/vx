@@ -3269,7 +3269,7 @@ interface CacheSettings {
 - No tracked or listed file may match the output, so a tracked output is still refused.
 - `'*.js'`, a glob no few paths stand for, is refused as before.
 - `vx lock` asks git once for every overlapped output. A run asks once beside its git walk, so a rule changed after the lock keys the reader late until the next `vx lock` refuses it.
-- Exempt: a task's own outputs, a task with no `cache`, and a group.
+- Exempt: a task's own outputs, a task with no `inputs`, and a group. An uncached task with inputs is held to it: its inputs key its dependants.
 
 </div>
 </details>
