@@ -8,7 +8,14 @@ import { lazyStatement, recordEntryPasses } from '../index-db/index.js'
 import { decodeHits, hitRecords, type PackedHits } from './hit-rows.js'
 
 import { isMeasure, splitTaskId } from '../util/index.js'
-import { type Cache, indexDb, indexError, indexWritable, valueDigest } from '../cache/index.js'
+import {
+  type Cache,
+  encodeEntryInputs,
+  indexDb,
+  indexError,
+  indexWritable,
+  valueDigest,
+} from '../cache/index.js'
 
 /** The `main.runs` columns `bindRun` fills, in its order. */
 const RUN_COLUMNS = [
@@ -504,6 +511,28 @@ export class RunHistory {
       .query('UPDATE main.invocations SET ended_at = ?, total_duration_ms = ? WHERE run_id = ?')
       .run(endedAt, totalDurationMs, runId)
   }
+}
+
+/** Whether `main.key_inputs` holds `hash`'s rows: an uncached run then keeps none again. */
+export function keyRowsKept(db: Database, hash: string): boolean {
+  return db.query('SELECT 1 FROM main.key_inputs WHERE hash = ?').get(hash) !== null
+}
+
+/**
+ * An uncached run's key rows, one row per key as an entry keeps them, so
+ * `vx why` diffs two runs of a task that saves nothing. Written as its
+ * command starts, a key at a time: only a key the history lacks is described.
+ */
+export function keepKeyRows(
+  db: Database,
+  hash: string,
+  rows: readonly { kind: string; name: string; hash: string }[],
+  at: number,
+): void {
+  db.query(
+    `INSERT INTO main.key_inputs(hash, components, recorded_at) VALUES (?, ?, ?)
+     ON CONFLICT(hash) DO UPDATE SET recorded_at = excluded.recorded_at`,
+  ).run(hash, encodeEntryInputs(rows), at)
 }
 
 /** A RunRecord as one value per `RUN_COLUMNS` entry, in its order. */

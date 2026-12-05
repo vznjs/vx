@@ -97,31 +97,8 @@ export async function describeMiss(
             ownWsOutput?.(relPosix(args.run.workspaceRoot, f.path)) !== true,
         )
 
-  // A name only `exec.env.secret` makes secret is not one the name rule
-  // sees later: its row carries the mark, so `vx why` hides its hash.
-  const named = cfg.exec?.env?.secret
-  if (named !== undefined)
-    for (const c of captured)
-      if (c.kind === 'env' && named.includes(c.name) && !secretNamed(c.name))
-        c.hash = MASKED + c.hash
   const secrets = new TaskSecrets(env, policy.exec)
-  // A runtime probe's row is named by its command, which a TS config may
-  // build from `process.env`: the run history stored it and `vx why`
-  // printed it.
-  const nameSecrets = captured.length > 0 ? secrets.mask : null
-  if (nameSecrets !== null) {
-    // Two probes that differ only by a secret mask to one name, and a row
-    // is stored once per name: numbered, the second's change still shows.
-    const seen = new Set(captured.map((c) => `${c.kind}\0${c.name}`))
-    for (const c of captured) {
-      const masked = nameSecrets.mask(c.name)
-      if (masked === c.name) continue
-      let name = masked
-      for (let n = 2; seen.has(`${c.kind}\0${name}`); n++) name = `${masked} (${n})`
-      seen.add(`${c.kind}\0${name}`)
-      c.name = name
-    }
-  }
+  markSecretRows(captured, cfg.exec?.env?.secret, secrets)
   const inputs = described?.inputs
   const inputChanges =
     described !== undefined ? args.run.explainMiss?.(node.id, captured) : undefined
@@ -249,4 +226,38 @@ function deadSourceGlobs(
   // though an edit through it moved the key.
   for (const { path: p } of files) if (linksToDir(path.join(root, p))) return []
   return [...own, ...ws]
+}
+
+/**
+ * Hides what a key row's name or hash would tell of a secret, before the
+ * history keeps it: `vx why` prints both.
+ */
+export function markSecretRows(
+  captured: TaskInputComponent[],
+  named: readonly string[] | undefined,
+  secrets: TaskSecrets,
+): void {
+  // A name only `exec.env.secret` makes secret is not one the name rule
+  // sees later: its row carries the mark, so `vx why` hides its hash.
+  if (named !== undefined)
+    for (const c of captured)
+      if (c.kind === 'env' && named.includes(c.name) && !secretNamed(c.name))
+        c.hash = MASKED + c.hash
+  // A runtime probe's row is named by its command, which a TS config may
+  // build from `process.env`: the run history stored it and `vx why`
+  // printed it.
+  const nameSecrets = captured.length > 0 ? secrets.mask : null
+  if (nameSecrets !== null) {
+    // Two probes that differ only by a secret mask to one name, and a row
+    // is stored once per name: numbered, the second's change still shows.
+    const seen = new Set(captured.map((c) => `${c.kind}\0${c.name}`))
+    for (const c of captured) {
+      const masked = nameSecrets.mask(c.name)
+      if (masked === c.name) continue
+      let name = masked
+      for (let n = 2; seen.has(`${c.kind}\0${name}`); n++) name = `${masked} (${n})`
+      seen.add(`${c.kind}\0${name}`)
+      c.name = name
+    }
+  }
 }

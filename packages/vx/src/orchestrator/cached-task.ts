@@ -37,7 +37,7 @@ import {
   type StateStamp,
   uncachedInputHeld,
 } from './input-recheck.js'
-import { describeMiss, type PreDescribed } from './miss-inputs.js'
+import { describeMiss, markSecretRows, type PreDescribed } from './miss-inputs.js'
 import { missOutcome } from './miss-outcome.js'
 import { type SaveFacts, withCheckFacts } from './miss-save.js'
 import { AttemptSignal, AttemptStream, type MissRun } from './miss-run.js'
@@ -242,28 +242,39 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   // under a strategy other than 'immutable', which then passes over the
   // command's own rewrite of the same bytes). A describe that keys
   // otherwise (bytes moved since its key) or fails leaves it to its ctimes.
-  // Under `severity: 'error'` it needs them for itself too: a write to its
+  // Its rows are kept too, so `vx why` names the input that moved its key
+  // (inputs are a task's own, cached or not, M 2026-12-05): described for
+  // them only when the history holds no rows for this key yet, so a run
+  // whose uncached keys did not move describes nothing more. Under
+  // `severity: 'error'` it needs its facts for itself too: a write to its
   // inputs while it ran fails it, as it fails a cached task.
+  const keyRows: TaskInputComponent[] = []
   const failsOnMove =
     policy.stability.severity === 'error' && policy.stability.strategy !== 'unchecked'
+  const wantsFacts = keyedTasks?.isFolded(node.id) === true || failsOnMove
   const unsavedFacts =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
-    (keyedTasks?.isFolded(node.id) === true || failsOnMove) &&
-    args.executor.capabilities?.remote !== true
+    args.executor.capabilities?.remote !== true &&
+    (wantsFacts || args.run.keyRowsKept?.(hash) === false)
       ? await describeTaskInputs({
           ...hashArgsOf(args),
           probesAfterWrites: args.run.probesAfterWrites,
+          captureInto: keyRows,
         }).then(
-          (d) =>
-            d.hash === hash
+          (d) => {
+            if (d.hash !== hash) return undefined
+            markSecretRows(keyRows, node.config.exec?.env?.secret, secrets)
+            args.run.keepKeyRows?.(hash, keyRows)
+            return wantsFacts
               ? {
                   facts: inputs.keyed(d.facts),
                   added: () => d.added(isPlaceholder),
                   describedAt: d.describedAt,
                 }
-              : undefined,
+              : undefined
+          },
           () => undefined,
         )
       : undefined

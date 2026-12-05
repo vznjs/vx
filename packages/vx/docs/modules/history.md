@@ -551,6 +551,15 @@ export interface HistoryWrites {
   recordRunEnd(runId: string, endedAt: number, totalDurationMs: number): void
 }
 export function runHistory(cache: Cache): HistoryWrites
+// An uncached run's key rows (`main.key_inputs`), so `vx why` names what
+// moved its key: asked before its command, kept only for a key the index lacks.
+export function keyRowsKept(db: Database, hash: string): boolean
+export function keepKeyRows(
+  db: Database,
+  hash: string,
+  rows: readonly { kind: string; name: string; hash: string }[],
+  at: number,
+): void
 
 // (Tier 3) One header row per `vx run` invocation — see the
 // `invocations` table in docs/caching.md.

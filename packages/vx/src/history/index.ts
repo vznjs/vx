@@ -65,6 +65,8 @@ export {
   expandHits,
   type HistoryWrites,
   type InvocationRecord,
+  keepKeyRows,
+  keyRowsKept,
   type MeasureRecord,
   type RunHits,
   type RunRecord,

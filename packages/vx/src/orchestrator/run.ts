@@ -32,6 +32,8 @@ import {
   createMissExplainer,
   detectFlaky,
   type FlakyCandidate,
+  keepKeyRows,
+  keyRowsKept,
   knownFlaky,
   LocalHistoryProvider,
 } from '../history/index.js'
@@ -1315,6 +1317,21 @@ async function runOnBus(
       } catch {
         // History is observability: an unreadable one retries nothing.
         return false
+      }
+    }
+    scope.keyRowsKept = (hash) => {
+      try {
+        return keyRowsKept(indexDb(prepared.localCache), hash)
+      } catch {
+        // History is observability: an unreadable one describes nothing more.
+        return true
+      }
+    }
+    scope.keepKeyRows = (hash, rows) => {
+      try {
+        keepKeyRows(indexDb(prepared.localCache), hash, rows, Date.now())
+      } catch {
+        // History is observability: a read-only or full index keeps none.
       }
     }
     if (taskTimeoutDefault !== undefined) scope.timeout = taskTimeoutDefault
