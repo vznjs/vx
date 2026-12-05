@@ -55,7 +55,9 @@ it('maps the same with or without uncommitted ignore rules', async () => {
   git('init', '-q')
   git('add', '-A')
   const clone = await mapped()
-  expect(clone).toContain('gen/**/*')
+  // build depends on codegen: its key folds codegen's, so `gen/**/*` goes
+  // rather than meet the `!gen` vx lock refuses beside it.
+  expect(clone).toContain('"!gen"')
   await writeFile(path.join(root, '.git', 'info', 'exclude'), 'gen\n')
   expect(await mapped()).toBe(clone)
   await writeFile(path.join(root, '.git', 'info', 'exclude'), '')
@@ -66,7 +68,7 @@ it('maps the same with or without uncommitted ignore rules', async () => {
   await writeFile(path.join(root, 'packages', 'lib', '.gitignore'), 'gen/\n')
   git('add', '-A')
   const ignored = await mapped()
-  expect(ignored).not.toContain('gen/**/*')
+  expect(ignored).not.toContain('"!gen"')
   await writeFile(path.join(root, 'packages', 'lib', 'gen'), '')
   expect(await mapped()).toBe(ignored)
 })

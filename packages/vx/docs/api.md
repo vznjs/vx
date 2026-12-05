@@ -1855,6 +1855,19 @@ On the façade so `@vzn/vx-migrate` asks the same question at migration time.
 export function outputsOverlap(rawA: string, rawB: string): boolean
 ```
 
+## `outputTakenBack`
+
+function · `src/graph/task-graph.ts`
+
+Does `negatives` take back every path `output` can select? Each `asTrees`
+form must be a negative's form, sit inside a negative subtree, or as a
+literal be matched by one. A partial take-back answers false. On the
+façade for `@vzn/vx-migrate`'s sibling outputs.
+
+```ts
+export function outputTakenBack(output: string, negatives: readonly string[]): boolean
+```
+
 ## `OutputView`
 
 type · `src/report/logger.ts`
