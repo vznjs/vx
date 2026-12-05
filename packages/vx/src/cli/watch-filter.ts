@@ -96,14 +96,11 @@ export function makeWatchIgnore(
   // never count as edits. A `!` entry takes its paths back, so an edit there is
   // an edit; compiled as a glob it would be `Bun.Glob`'s own negation and hide
   // every other path.
-  const declared = [...outputs].map(
-    ([dir, globs]) =>
-      [
-        path.resolve(dir),
-        outputMatcher(globs),
-        globs.map(outputContainer).filter((c) => c !== ''),
-      ] as const,
-  )
+  const declared = [...outputs].map(([dir, globs]) => {
+    const abs = path.resolve(dir)
+    const containers = globs.map(outputContainer).filter((c) => c !== '')
+    return [abs, outputMatcher(globs), containers, linkedContainers(abs, containers)] as const
+  })
   // A path some task takes as an INPUT is never an output to ignore, even when
   // another task declares it one: an in-place formatter declaring `src/**` hid
   // every `src` edit from a `build` watched beside it, and no cycle ran.
@@ -204,8 +201,38 @@ export function makeWatchIgnore(
       if (isOutput(rel)) return true
       if (containers.some((c) => c === rel || c.startsWith(`${rel}/`))) return true
     }
+    // `dist -> out` under `dist/**`: the clean, save and restore follow the
+    // link, so a write in `out/` is the task's own. Heard there, or by the
+    // link's arm at its target, it started one more cycle per build.
+    for (const [, isOutput, , linked] of declared)
+      for (const [target, c] of linked) {
+        if (abs !== target && !abs.startsWith(target + path.sep)) continue
+        const rest = abs
+          .slice(target.length + 1)
+          .split(path.sep)
+          .join('/')
+        if (rest === '' || isOutput(`${c}/${rest}`)) return true
+      }
     return false
   }
+}
+
+/** Each output container that is a link to a directory, by its target: as named and real. */
+function linkedContainers(dir: string, containers: readonly string[]): [string, string][] {
+  const out: [string, string][] = []
+  for (const c of containers) {
+    const at = path.join(dir, c)
+    try {
+      if (!fs.lstatSync(at).isSymbolicLink() || !fs.statSync(at).isDirectory()) continue
+      const named = path.resolve(path.dirname(at), fs.readlinkSync(at))
+      const real = realPath(at)
+      out.push([named, c])
+      if (real !== named) out.push([real, c])
+    } catch {
+      // Dangling or gone: nothing is written through it.
+    }
+  }
+  return out
 }
 
 // Each task's inputs, judged on their own, less their `!` entries (its own
