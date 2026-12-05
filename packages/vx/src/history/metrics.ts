@@ -1030,7 +1030,7 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
         this_.cached === 0
           ? // The verdict already says the task is uncached; this line says
             // why no input can be named.
-            'without `cache: true` vx saves no entry for it; its key rows were not kept (a run before v60, pruned, or run on another machine), so only the key change is known'
+            'without `cache: true` vx saves no entry for it, and its key rows were not kept (pruned, run on another machine, or an input moved before they were read), so only the key change is known'
           : unsaved !== null
             ? `cache key changed but input fingerprints are unavailable — ${unsaved} and saved no entry; only the key change is known`
             : built !== undefined

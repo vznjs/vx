@@ -632,7 +632,7 @@ describe('cacheKeyDiff', () => {
       const diff = cacheKeyDiff(indexDb(cache), 'r-2', 'pkg#test')
       expect(diff.entries).toEqual([])
       expect(diff.note).toBe(
-        'without `cache: true` vx saves no entry for it; its key rows were not kept (a run before v60, pruned, or run on another machine), so only the key change is known',
+        'without `cache: true` vx saves no entry for it, and its key rows were not kept (pruned, run on another machine, or an input moved before they were read), so only the key change is known',
       )
     })
   })

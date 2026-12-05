@@ -523,6 +523,11 @@ export class RunHistory {
   }
 }
 
+/** Whether `main.key_inputs` holds `hash`'s rows: an uncached run then keeps none again. */
+export function keyRowsKept(db: Database, hash: string): boolean {
+  return db.query('SELECT 1 FROM main.key_inputs WHERE hash = ?').get(hash) !== null
+}
+
 /** A RunRecord as one value per `RUN_COLUMNS` entry, in its order. */
 function bindRun(
   run: RunRecord,

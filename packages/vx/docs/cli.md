@@ -5659,8 +5659,9 @@ It reads the local `cache.db` and hashes nothing again.
 - Configs are evaluated only when a dependency that moved is a group or
   a no-op task, which records no run of its own.
 - A task with no `cache: true` but with `inputs` is answered the same
-  way: each run keeps its key's rows in the run history, so `vx why`
-  names the input that changed.
+  way: each new key's rows go into the run history, so `vx why` names
+  the input that changed. Not for a persistent task, or one a remote
+  executor ran: only the key change is known there.
 
 </div>
 </details>

@@ -237,14 +237,18 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   // under a strategy other than 'immutable', which then passes over the
   // command's own rewrite of the same bytes). A describe that keys
   // otherwise (bytes moved since its key) or fails leaves it to its ctimes.
-  // Its rows are kept too, so `vx why` names the input that moved its key:
-  // inputs are a task's own, cached or not (M 2026-12-05).
+  // Its rows are kept too, so `vx why` names the input that moved its key
+  // (inputs are a task's own, cached or not, M 2026-12-05): described for
+  // them only when the history holds no rows for this key yet, so a run
+  // whose uncached keys did not move describes nothing more.
   const keyRows: TaskInputComponent[] = []
+  const folded = keyedTasks?.isFolded(node.id) === true
   const unsavedFacts =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
-    args.executor.capabilities?.remote !== true
+    args.executor.capabilities?.remote !== true &&
+    (folded || args.run.keyRowsKept?.(hash) === false)
       ? await describeTaskInputs({
           ...hashArgsOf(args),
           probesAfterWrites: args.run.probesAfterWrites,
@@ -254,7 +258,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
             if (d.hash !== hash) return undefined
             markSecretRows(keyRows, node.config.exec?.env?.secret, secrets)
             m.keyRows = keyRows
-            return keyedTasks?.isFolded(node.id) === true
+            return folded
               ? { facts: inputs.keyed(d.facts), added: () => d.added(isPlaceholder) }
               : undefined
           },

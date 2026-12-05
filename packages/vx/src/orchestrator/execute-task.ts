@@ -96,6 +96,11 @@ export interface RunContext {
    */
   knownFlaky?: (node: TaskNode, hash: string) => boolean
   /**
+   * Whether the run history already holds an uncached task's key rows
+   * (`main.key_inputs`): its inputs are described for them only when not.
+   */
+  keyRowsKept?: (hash: string) => boolean
+  /**
    * `run.timeout` (ms), already resolved from flag, variable and
    * workspace. Per-task `exec.timeout` wins. Never hashed.
    */
