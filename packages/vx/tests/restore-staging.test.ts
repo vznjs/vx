@@ -23,6 +23,7 @@ import { afterEach, expect, it, spyOn } from 'bun:test'
 import { extractArtifactStream } from '../src/cache/archive.js'
 import { Cache } from '../src/cache/index.js'
 import { tarPack } from '../src/cache/tar-stream.js'
+import * as writeFile from '../src/util/write-file.js'
 import { withSum } from './helpers/artifact-sum.js'
 import { vx } from './helpers/parity.js'
 import { streamOf } from './helpers/stream.js'
@@ -362,6 +363,54 @@ for (const [form, store] of [
       )
     } finally {
       spy.mockRestore()
+      cache.close()
+    }
+  })
+}
+
+// A project directory this user cannot write, with `.vx/tmp/` writable: the
+// rename out of staging is refused at its destination, and the restore told
+// the user to make `.vx/tmp` writable (2026-12-05). Root ignores permission
+// bits, so the refusal is the rename's, as Bun reports it (path and dest).
+for (const [form, store] of [
+  ['tree', undefined],
+  ['archive', TAR_STORE],
+] as const) {
+  it(`a restore (${form} form) refused at the output's directory names the outputs, not .vx/tmp`, async () => {
+    const ws = dir('vx-staging-dest-')
+    const proj = path.join(ws, 'app')
+    const out = path.join(proj, 'dist', 'a.js')
+    mkdirSync(path.dirname(out), { recursive: true })
+    writeFileSync(out, 'a\n')
+    const cacheDir = dir('vx-staging-dest-cache-')
+    const cache = new Cache(cacheDir, undefined, undefined, undefined, undefined, undefined, store)
+    const refuse = (from: fs.PathLike, to: fs.PathLike): never => {
+      throw Object.assign(
+        new Error(`EACCES: permission denied, rename '${String(from)}' -> '${String(to)}'`),
+        { code: 'EACCES', path: String(from), dest: String(to) },
+      )
+    }
+    const spies = [
+      spyOn(writeFile, 'renameNew').mockImplementation(async (f, t) => refuse(f, t)),
+      spyOn(fs.promises, 'rename').mockImplementation(async (f, t) => refuse(f, t)),
+    ]
+    try {
+      await cache.save({
+        hash: 'h-dest',
+        projectDir: proj,
+        outputFiles: [out],
+        entry: { taskId: 'app#build', command: 'c', durationMs: 1, stdout: '' },
+      })
+      rmSync(path.join(proj, 'dist'), { recursive: true })
+      const err = await cache.restoreOutputs('h-dest', proj, ws).then(
+        () => null,
+        (e: unknown) => e as Error,
+      )
+      expect(err?.message).toMatch(
+        /^restore of h-dest into .*app could not write its outputs \(EACCES: .*\)\. Make the declared output paths writable by this user, or stop declaring them as outputs\.$/,
+      )
+    } finally {
+      for (const s of spies) s.mockRestore()
       cache.close()
     }
   })
