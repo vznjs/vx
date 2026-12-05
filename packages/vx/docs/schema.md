@@ -1831,9 +1831,10 @@ interface TaskOutputs {
 ```
 
 - `outputs` on a task with no `cache`: dependants' sandbox reads work the
-  same. Nothing is saved, restored or cleaned: there is no snapshot to keep
-  exact.
-- `clean: false` keeps the outputs on a miss instead of deleting them first,
+  same. Nothing is saved or restored.
+- vx cleans them before each run, as for a cached task. `clean: false`
+  opts out, and `--no-cache` leaves them.
+- `clean: false` keeps the outputs on a miss (or any run of an uncached task) instead of deleting them first,
   for a tool that reads its own last output (an incremental build's state
   file).
 - `clean: false` gives up the clean tree: the save stores every file the

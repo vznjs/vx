@@ -1057,8 +1057,8 @@ dependant's dist. A run that saves nothing (`--cache-policy
 local:r`, `--no-cache`, a failed command, or a check before the key's)
 may never re-check its key, so its kept outputs are always dated so:
 make leaves what a failing recipe wrote. So are a task's that
-`--fail-fast` or Ctrl-C killed, and an uncached task's declared outputs,
-which vx never cleans whatever `outputs.clean` says: a cached dependant
+`--fail-fast` or Ctrl-C killed, and an uncached task's declared outputs
+it kept (`outputs.clean: false`, or `--no-cache`): a cached dependant
 folds its key. Dating only moves a file back: one the
 command never rewrote keeps its older date, or an edit made before the
 run would read as built in. A file
