@@ -10,7 +10,7 @@ import { commandWindows, isPlaceholder, type CommandWindows } from '../orchestra
 import { printable, xxh3 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { gitIgnored, gitSpeller, gitTracks } from './watch-filter.js'
-import { modifiedBefore } from './watch-fs.js'
+import { WATCH_PROBE, modifiedBefore } from './watch-fs.js'
 
 const ABSENT = -1n
 /** A state no judgement saw (`unseen`): equal to none, since a digest is never negative. */
@@ -95,7 +95,7 @@ function isDirectory(abs: string): boolean {
 
 /**
  * What a link points to, as change detection reads it: a file's bytes and
- * mode, a directory's files by size and times (cache/linked-inputs.ts keys
+ * mode, a directory's files by bytes and mode (cache/linked-inputs.ts keys
  * their bytes), nothing for a dangling link.
  */
 function behindState(link: string): string {
@@ -109,16 +109,40 @@ function behindState(link: string): string {
   }
   if (st.isFile()) return `${contentState(real)}:${st.mode & 0o7777}`
   if (!st.isDirectory()) return ''
+  // The watch's own probe lands there while the link's arm goes live: seeded
+  // with it, the first save behind the link read as a change.
   return filesBehind(real)
+    .filter((rel) => path.basename(rel) !== WATCH_PROBE)
     .map((rel) => {
       try {
-        const f = fs.statSync(path.join(real, rel))
-        return `${rel}\0${f.size}\0${f.mtimeMs}\0${f.ctimeMs}`
+        return `${rel}\0${fileBehindState(path.join(real, rel))}`
       } catch {
         return rel
       }
     })
     .join('\n')
+}
+
+/** Each file behind a directory link: its digest, by the stat that saw it. */
+const behind = new Map<string, { stat: string; state: bigint }>()
+
+/**
+ * A file behind a directory link by its bytes and mode, as a file in a
+ * project is judged: by size and times, a save with no change (or a touch)
+ * started an "up-to-date" cycle. A digest is reused only for the same stat,
+ * and only once its write is past the racy window.
+ */
+function fileBehindState(abs: string): string {
+  const f = fs.statSync(abs, { bigint: true })
+  const stat = `${f.ino}:${f.size}:${f.mtimeNs}:${f.ctimeNs}`
+  const mode = Number(f.mode) & 0o7777
+  const seen = behind.get(abs)
+  if (seen?.stat === stat) return `${seen.state}:${mode}`
+  const state = contentState(abs)
+  const ms = Number(f.mtimeNs / 1_000_000n)
+  if (Date.now() - ms > racyWindowMs(ms, FILE_HASH_RACY_MS)) behind.set(abs, { stat, state })
+  else behind.delete(abs)
+  return `${state}:${mode}`
 }
 
 /** What the judgement reads from the loop, which owns it and may replace it. */

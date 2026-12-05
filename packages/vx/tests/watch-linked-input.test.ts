@@ -113,6 +113,27 @@ describe('vx watch and a symlinked input', () => {
     expect(w.cycles(), w.out()).toBe(1)
   }, 40_000)
 
+  // A file behind a directory link judged by its bytes, as one in the
+  // project is: read by size and times, a save with no change (or a touch)
+  // started an "up-to-date" cycle (2026-12-05).
+  it('a file behind a directory link rewritten with the same bytes starts nothing', async () => {
+    await mkdir(path.join(f.root, 'shared', 'd'), { recursive: true })
+    await writeFile(path.join(f.root, 'shared', 'd', 'x.txt'), 'x1\n')
+    await symlink('../../../shared/d', path.join(f.dir, 'src', 'd'))
+    gitIn(f.root)('add', '-A')
+    f.watch = startWatch(f.root)
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+    await Bun.sleep(200)
+    await writeFile(path.join(f.root, 'shared', 'd', 'x.txt'), 'x1\n')
+    await Bun.sleep(SETTLE_MS)
+    expect(w.cycles(), w.out()).toBe(0)
+    // Control: new bytes there are an edit.
+    await writeFile(path.join(f.root, 'shared', 'd', 'x.txt'), 'x2\n')
+    await until(() => w.cycles() === 1, 'the cycle for the edit behind the link')
+  }, 40_000)
+
   // Control: the target rewritten with its own bytes is no change.
   it('the target rewritten with the same bytes starts nothing', async () => {
     await writeFile(path.join(outside, 'o.txt'), 'o1\n')
