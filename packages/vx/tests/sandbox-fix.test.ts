@@ -224,6 +224,19 @@ describe('sandboxFix', () => {
     })
   })
 
+  // Next probes the member project's own `.git` and lists the project: the
+  // fix named `inputs.files: ['.', '.git']`, two entries `vx lock` refuses.
+  it('names the project as ** and no nested .git for the key', () => {
+    const project = path.join(dir, 'packages/web')
+    mkdirSync(path.join(project, 'app'), { recursive: true })
+    const read = (p: string) => v('deny(1) file-read-data', ['read'], path.join(project, p))
+    const denials = [read('.'), read('.git'), read('.git/HEAD'), read('app/page.tsx')]
+    expect(sandboxFix(denials, project, dir, undefined, { files: ['src/**'] })).toEqual({
+      read: ['.'],
+      inputs: ['**', 'app/page.tsx'],
+    })
+  })
+
   // `eslint --cache` in a single-package workspace: the fix named
   // `write: ['.']`, a grant vx refuses (it would bind `.git` writable).
   it.skipIf(process.platform !== 'linux')(
