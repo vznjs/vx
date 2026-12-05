@@ -1,6 +1,6 @@
 // An uncached task declares outputs too: `cache` only switches the save.
-// With nothing saved there is no snapshot to keep exact, so its outputs are
-// never cleaned before it runs.
+// Outputs are the task's own, not the cache's (M 2026-12-05), so they are
+// cleaned before it runs as a cached task's are.
 import { readFile, rm, writeFile, mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -24,7 +24,7 @@ describe('an uncached task’s outputs', () => {
   })
 
   it(
-    'are not cleaned before it runs',
+    'are cleaned before it runs',
     async () => {
       const dir = await addProject(fixture.root, 'gen', {
         config: `
@@ -43,7 +43,7 @@ describe('an uncached task’s outputs', () => {
       await writeFile(path.join(out, 'old.txt'), 'OLD\n')
       const r = await run({ cwd: fixture.root, tasks: ['gen'], log: collectingLogger(fixture) })
       expect(r.ok).toBe(true)
-      expect(await readFile(path.join(out, 'old.txt'), 'utf8')).toBe('OLD\n')
+      expect(await readFile(path.join(out, 'old.txt'), 'utf8').catch(() => 'gone')).toBe('gone')
       expect(await readFile(path.join(out, 'new.txt'), 'utf8')).toBe('NEW\n')
     },
     TIMEOUT,
