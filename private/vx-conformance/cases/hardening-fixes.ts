@@ -487,7 +487,7 @@ export default [
     category: 'cache',
     kind: 'correctness',
     title: 'A root task reading a link into a member reruns when the member’s file changes',
-    why: 'A workspace root often links a file to one inside a member, such as a README.md that points at the main package’s own. A root task whose inputs cover the whole workspace reads that file through the link. An edit to the member’s file must run it again with the new bytes; a replay hands back output made from the old ones.',
+    why: 'A workspace root often links a file to one inside a member, such as a README.md that points at the main package’s own. A root task that names that file in its inputs reads it through the link. An edit to the member’s file must run it again with the new bytes; a replay hands back output made from the old ones.',
     from: ['root-workspace-link', 'root-project'],
     workspace: {
       projects: {
@@ -497,7 +497,7 @@ export default [
             check: {
               command: 'mkdir -p out && cat README.md > out/check.txt',
               inputs: [],
-              rootInputs: ['**/*'],
+              rootInputs: ['README.md'],
               outputs: ['out/**'],
             },
           },

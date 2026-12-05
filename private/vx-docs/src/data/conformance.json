@@ -1373,12 +1373,12 @@
     },
     "nx": {
       "all": {
-        "pass": 1347,
+        "pass": 1346,
         "can": 1769,
         "of": 2033
       },
       "correctness": {
-        "pass": 1059,
+        "pass": 1058,
         "can": 1436,
         "of": 1694
       },
@@ -1403,7 +1403,7 @@
         "of": 194
       },
       "cache": {
-        "pass": 83,
+        "pass": 82,
         "can": 103,
         "of": 135
       },
@@ -1440,12 +1440,12 @@
     },
     "vite-task": {
       "all": {
-        "pass": 979,
+        "pass": 978,
         "can": 1333,
         "of": 2033
       },
       "correctness": {
-        "pass": 822,
+        "pass": 821,
         "can": 1119,
         "of": 1694
       },
@@ -1470,7 +1470,7 @@
         "of": 194
       },
       "cache": {
-        "pass": 75,
+        "pass": 74,
         "can": 89,
         "of": 135
       },
@@ -1507,12 +1507,12 @@
     },
     "nix": {
       "all": {
-        "pass": 1056,
+        "pass": 1055,
         "can": 1336,
         "of": 2033
       },
       "correctness": {
-        "pass": 907,
+        "pass": 906,
         "can": 1148,
         "of": 1694
       },
@@ -1537,7 +1537,7 @@
         "of": 194
       },
       "cache": {
-        "pass": 87,
+        "pass": 86,
         "can": 106,
         "of": 135
       },
@@ -37431,7 +37431,7 @@
       "category": "cache",
       "kind": "correctness",
       "title": "A root task reading a link into a member reruns when the member’s file changes",
-      "why": "A workspace root often links a file to one inside a member, such as a README.md that points at the main package’s own. A root task whose inputs cover the whole workspace reads that file through the link. An edit to the member’s file must run it again with the new bytes; a replay hands back output made from the old ones.",
+      "why": "A workspace root often links a file to one inside a member, such as a README.md that points at the main package’s own. A root task that names that file in its inputs reads it through the link. An edit to the member’s file must run it again with the new bytes; a replay hands back output made from the old ones.",
       "from": [
         "root-workspace-link",
         "root-project"
@@ -37444,13 +37444,19 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run root#check"
         },
         "vite-task": {
-          "status": "pass"
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run root#check"
         },
         "nix": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "exited 100, expected success"
         },
         "moon": {
           "status": "pass"
