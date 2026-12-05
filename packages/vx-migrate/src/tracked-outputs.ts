@@ -7,6 +7,7 @@
 // cleaned, not saved, not restored, still an input. The task keeps
 // its cache.
 
+import { realpathSync, statSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -17,14 +18,34 @@ import type * as SharedOutputs from './shared-outputs.js'
 /** The files git tracks under `root`, root-relative; null outside a repo or without git. */
 export async function trackedFiles(root: string): Promise<string[] | null> {
   try {
-    const p = Bun.spawn(['git', 'ls-files', '-z'], { cwd: root, stdout: 'pipe', stderr: 'ignore' })
+    // `-s` for the mode in the same spawn: a link is mode 120000.
+    const p = Bun.spawn(['git', 'ls-files', '-s', '-z'], {
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
     const out = await new Response(p.stdout).text()
     if ((await p.exited) !== 0) return null
-    return out.split('\0').filter((f) => f !== '')
+    const files: string[] = []
+    const links: string[] = []
+    // `<mode> <oid> <stage>\t<path>`; a conflicted path is listed once a stage.
+    for (const entry of out.split('\0')) {
+      const tab = entry.indexOf('\t')
+      if (tab === -1) continue
+      const file = entry.slice(tab + 1)
+      if (files.at(-1) === file) continue
+      files.push(file)
+      if (entry.startsWith('120000 ')) links.push(file)
+    }
+    linksMemo.set(files, links)
+    return files
   } catch {
     return null
   }
 }
+
+/** The links among a `trackedFiles` list, root-relative. */
+const linksMemo = new WeakMap<readonly string[], readonly string[]>()
 
 const sortedMemo = new WeakMap<readonly string[], readonly string[]>()
 
@@ -314,6 +335,7 @@ export function spareTrackedOutputs(
 ): [string, string][] {
   // Loaded here, on a remap only: a kept mapping's run never reads it.
   const { isKeyedGroup, unkey } = require('./shared-outputs.js') as typeof SharedOutputs
+  takeBackLinksOut(root, projects, tracked)
   const todos: [string, string][] = []
   for (const p of projects) {
     const rel = relPosix(root, p.dir)
@@ -389,6 +411,76 @@ export function spareTrackedOutputs(
   }
   return todos
 }
+
+/**
+ * A committed link in a project to a committed file outside it (TanStack
+ * Query's `root.oxlint.config.ts -> ../../oxlint.config.ts`): Turbo and Nx
+ * key the link, and a `**` input took it in, which core refuses for a
+ * target in another project (an edit there would replay a stale hit). Each
+ * input glob over it takes the link back and keys the target as a
+ * workspace file, what the refusal asks a user to write. A directory
+ * target is left to that refusal: it may hold another project's outputs.
+ */
+function takeBackLinksOut(
+  root: string,
+  projects: Parameters<typeof spareTrackedOutputs>[1],
+  tracked: readonly string[],
+): void {
+  const links = linksMemo.get(tracked)
+  if (links === undefined || links.length === 0) return
+  const files = new Set(tracked)
+  const rootReal = realOr(root)
+  for (const p of projects) {
+    const rel = relPosix(root, p.dir)
+    // The root project's links stay its own: every path is under it.
+    if (rel === '') continue
+    const ownReal = realOr(p.dir)
+    for (const link of filesUnder(links, rel)) {
+      const real = realOr(path.join(root, link))
+      if (!within(rootReal, real) || within(ownReal, real)) continue
+      const target = relPosix(rootReal, real)
+      if (!files.has(target)) continue
+      try {
+        if (!statSync(real).isFile()) continue
+      } catch {
+        continue
+      }
+      const local = link.slice(rel.length + 1)
+      for (const t of p.tasks) {
+        const inputs = t.task?.['inputs'] as Outputs | undefined
+        if (inputs === undefined || !Array.isArray(inputs.files)) continue
+        const globs = inputs.files.filter((g): g is string => typeof g === 'string')
+        const pos = globs.filter((g) => !g.startsWith('!'))
+        const neg = globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
+        if (!pos.some(names(local)) || neg.some(names(local))) continue
+        inputs.files = [...inputs.files, `!${local}`]
+        const ws = Array.isArray(inputs.workspaceFiles) ? inputs.workspaceFiles : []
+        if (!ws.includes(target)) inputs.workspaceFiles = [...ws, target]
+      }
+    }
+  }
+}
+
+function realOr(p: string): string {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
+
+const within = (dir: string, p: string): boolean => p === dir || p.startsWith(dir + path.sep)
+
+/** Whether glob `g` (project-relative) names `rel`: a match, or a literal folder over it. */
+const names =
+  (rel: string) =>
+  (g: string): boolean => {
+    const bare = g.replace(/^(\.\/)+/, '')
+    return (
+      new Bun.Glob(bare).match(rel) ||
+      (!/[*?[{]/.test(bare) && (rel === bare || rel.startsWith(`${bare.replace(/\/$/, '')}/`)))
+    )
+  }
 
 /** `spareTrackedOutputs` over a migration plan's projects, each TODO on its task. */
 export function spareTrackedTodos(

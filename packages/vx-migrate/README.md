@@ -135,6 +135,10 @@ vx lock --check  # name each package the mapping now says otherwise for
 - A glob that climbs out of the package (`../../packages/app-store/*.generated.ts`) is re-anchored on the workspace root as a `workspaceFiles` glob.
 - A glob's `.` and `..` segments are cleaned first, as Turbo cleans them. `./src/**` is `src/**`.
 - Likewise `./../shared/**` and `src/../../shared/**` are `../shared/**`.
+- A committed link to a committed file outside the package is taken back from each input glob over it.
+- Its target is keyed as a `workspaceFiles` entry instead (TanStack Query's `root.oxlint.config.ts`).
+- Why: core refuses an input link into another project's files.
+- A directory target is left to that refusal: it may hold another project's outputs.
 - A negated output under a literal-rooted one (`dist/**` minus `!dist/**/*.map`) takes its paths back (see `outputs` below).
 - One against a wildcard-rooted output (`*/**` minus `!src/**`) keeps what it names (see `outputs` below).
 - `vx lock` keeps the mapping in `<cache dir>/vx-migrate-turbo-mapping.json`. No run reads or writes it.
@@ -618,6 +622,7 @@ With this file, `vx run build --all` maps every project's `build` target the way
 - A project fileset of negations alone (nx-recipes' `noMarkdown`) starts from every project file, as Nx reads it.
 - A `{workspaceRoot}` fileset of negations alone starts from every workspace file, as Nx 24 reads it.
 - When its positive globs all lie in the project, its negations are dropped.
+- A committed link out of the project to a committed file is keyed by its target, as under `turbo()`.
 - A `!` acts only inside its own set. Nx hashes the `{projectRoot}` and `{workspaceRoot}` filesets apart, and vx subtracts each `!` from its whole list.
 - So a `!` that may reach another set's files is dropped, which keys more, never a stale hit.
 - Example: production's `!{projectRoot}/jest.config.[jt]s` beside a `{workspaceRoot}/libs/a/jest.config.ts` input keeps the file.
