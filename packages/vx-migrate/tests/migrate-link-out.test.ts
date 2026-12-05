@@ -60,10 +60,7 @@ it('a link to a committed file outside the project is taken back and keyed as a 
 // With no build, core's default build keys `**` and refuses the link (TanStack's
 // query-test-utils): the translation writes that no-op with the link taken back.
 it('a package with no build gets the default build written with the link taken back', async () => {
-  await writeFile(
-    path.join(root, 'turbo.json'),
-    JSON.stringify({ tasks: { lint: {} } }),
-  )
+  await writeFile(path.join(root, 'turbo.json'), JSON.stringify({ tasks: { lint: {} } }))
   await writeFile(path.join(root, 'oxlint.config.ts'), 'export default {}\n')
   const dir = path.join(root, 'packages', 'u')
   await mkdir(dir, { recursive: true })
