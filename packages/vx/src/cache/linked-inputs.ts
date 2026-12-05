@@ -176,11 +176,14 @@ function takesIn(globs: readonly string[] | undefined, rel: string, isDir: boole
   const neg = bare.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
   if (neg.some(names(rel))) return false
   if (pos.some(names(rel))) return true
+  // A glob whose fixed part lies above the link (`src/*/x.ts` over `src/gen`)
+  // may match under it too.
   return (
     isDir &&
-    pos
-      .flatMap(braceAlternatives)
-      .some((g) => g.startsWith('**') || within(rel, staticPrefix(g), '/'))
+    pos.flatMap(braceAlternatives).some((g) => {
+      const fixed = staticPrefix(g)
+      return fixed === '.' || within(rel, fixed, '/') || within(fixed, rel, '/')
+    })
   )
 }
 
@@ -281,7 +284,7 @@ function takenBackUnder(neg: readonly string[], rel: string): string | undefined
  * `lib`'s own output, and `lib`'s restore re-keyed every dependant.
  */
 function foldedDeclares(bounds: LinkBounds | undefined, real: string): boolean {
-  if (bounds === undefined || bounds.anywhere) return false
+  if (bounds === undefined) return false
   const owner = bounds.projects.find((p) => within(p.dir, real))
   if (owner === undefined || owner.dir === bounds.own) return false
   const rel = relPosix(owner.dir, real)
@@ -293,7 +296,7 @@ function foldedDeclares(bounds: LinkBounds | undefined, real: string): boolean {
 }
 
 function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
-  if (bounds === undefined || bounds.anywhere) return false
+  if (bounds === undefined) return false
   const owner = bounds.projects.find((p) => within(p.dir, real))
   if (owner === undefined || owner.dir === bounds.own) return false
   const declared = reachOf(bounds.run, bounds.taskId).get(owner.dir)
@@ -305,6 +308,8 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
     isDir = false
   }
   if (declared?.some((d) => covers(d, rel, isDir)) === true) return true
+  // Only `inputs.workspaceFiles` names it: no boundary to refuse.
+  if (bounds.anywhere) return false
   // The default build is core's: no user wrote its `**`, so it keys what the
   // link shows (a package's README.md -> ../../README.md, with the root a
   // project, refused every `^build` through it). What a task its key folds
