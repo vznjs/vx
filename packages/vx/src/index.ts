@@ -61,7 +61,7 @@ export type {
 } from './config.js'
 export { defineProject, defineWorkspace, PLATFORMS } from './config.js'
 export { definePlugin, refuseUnknownOptions } from './orchestrator/index.js'
-export { branchCacheScope } from './workspace/index.js'
+export { branchCacheScope, globTakenBack } from './workspace/index.js'
 // A plugin reading the base branch's history: a shallow clone fetches it.
 export { mergeBaseWith } from './workspace/index.js'
 

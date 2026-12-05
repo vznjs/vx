@@ -21,7 +21,7 @@ import {
   isLiteralPattern,
   outputCovers,
   outputsOverlap,
-  outputTakenBack,
+  globTakenBack,
   type GeneratedTask,
 } from '@vzn/vx'
 import { relPosix } from './paths.js'
@@ -481,11 +481,25 @@ export function excludeSiblingOutputs(
         // A glob wholly inside the output of a task `dependsOn` reaches
         // (Turbo's jit `out/**`, supabase's kb) goes rather than meet a `!`
         // that cancels it, which `vx lock` refuses: the writer's key already
-        // folds into this one. With no edge it stays for the tracked pass.
-        if (reaches(tasks, index, w.index)) {
-          const inside = positive(inputs.files).filter((g) => outputTakenBack(g, [out]))
-          inputs.files = inputs.files.filter((g) => !inside.includes(g))
+        // folds into this one. With no edge it stays for the tracked pass;
+        // a no-op runs nothing, so core lets it read the output, as it does
+        // a literal above.
+        const inside = positive(inputs.files).filter((g) => globTakenBack(g, [out]) !== null)
+        // `{src,dist}/**` beside `dist/**`: dropped whole, src left the key.
+        const part = inside.find((g) => globTakenBack(g, [out]) === 'part')
+        const reached = reaches(tasks, index, w.index)
+        if (inside.length > 0 && isKeyedGroup(t) && (part !== undefined || !reached)) continue
+        if (part !== undefined) {
+          unkey(t.task!)
+          t.todos.push(
+            `reads ${JSON.stringify(part)}, part of which ${JSON.stringify(w.name)} writes — vx keys ` +
+              'a task only on files no other task writes, so it runs uncached; split the glob ' +
+              'in a vx.config to cache it',
+          )
+          return
         }
+        if (inside.length > 0 && reached)
+          inputs.files = inputs.files.filter((g) => !inside.includes(g))
         if (positive(inputs.files).length > 0) inputs.files.push(`!${out}`)
       }
     }
@@ -655,7 +669,8 @@ export function excludeWorkspaceOutputs(
           // A glob wholly inside the output is a literal here: its `!` would
           // cancel it, which `vx lock` refuses.
           const literal =
-            read.find((g) => isLiteralPattern(g)) ?? read.find((g) => outputTakenBack(g, [out]))
+            read.find((g) => isLiteralPattern(g)) ??
+            read.find((g) => globTakenBack(g, [out]) !== null)
           if (literal !== undefined && isKeyedGroup(t)) continue
           if (literal !== undefined) {
             unkey(t.task!)
@@ -691,7 +706,8 @@ export function excludeWorkspaceOutputs(
           // An output that reaches in from above (`**/gen/**`) has no
           // project-relative `!` that takes it back.
           const literal = out.startsWith(at)
-            ? (read.find((g) => isLiteralPattern(g)) ?? read.find((g) => outputTakenBack(g, [out])))
+            ? (read.find((g) => isLiteralPattern(g)) ??
+              read.find((g) => globTakenBack(g, [out]) !== null))
             : read[0]
           if (literal !== undefined && isKeyedGroup(t)) continue
           if (literal !== undefined) {

@@ -169,6 +169,9 @@ describe('package boundaries', () => {
       'executorFallback',
       'exitSignal',
       'findWorkspaceRoot',
+      // Widened 2026-12-05: vx-migrate writes no `!` beside a glob it cancels,
+      // asking vx lock's own rule.
+      'globTakenBack',
       'hostPlatform',
       'isCacheHit',
       // Widened 2026-09-23 (item 667): `@vzn/vx-reapi` maps declared output
@@ -208,8 +211,7 @@ describe('package boundaries', () => {
       // Widened 2026-10-25: a DTE worker walks only the trees a task's
       // outputs reach, as core's save does.
       'outputDirPrefixes',
-      // Widened 2026-12-05: a migrated glob wholly inside a sibling's output
-      // goes rather than meet the `!` vx lock refuses beside it.
+      // Widened 2026-12-05: vx-migrate's sibling outputs, before globTakenBack.
       'outputTakenBack',
       // Widened 2026-11-24: the worker says why outputs matched nothing,
       // from its disk, which the orchestrator's lacks.

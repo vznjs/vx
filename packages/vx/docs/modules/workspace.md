@@ -836,6 +836,8 @@ export function configuredBaseBranch(workspace: WorkspaceConfig | null): string 
 export function inputStabilityEnv(): InputStability
 // Why `name` cannot be a task name (empty, padded, holds `#`, …), or null; `vx init` skips such a script
 export function taskNameProblem(name: string): string | null
+// Do these `!` entries (written bare) take back all, some or none of `glob`'s brace alternatives, as a config refuses? vx-migrate asks before writing one
+export function globTakenBack(glob: string, negatives: readonly string[]): 'whole' | 'part' | null
 
 // json-data.ts: the JSON-data rule (item 701)
 export interface NonJsonValue {

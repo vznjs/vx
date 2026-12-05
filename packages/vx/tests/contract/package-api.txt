@@ -304,6 +304,8 @@ export async function findWorkspaceRoot(
 export function fix(action: Inline): Block
 == function gap (src/ui/components.ts)
 export function gap(): Block
+== function globTakenBack (src/workspace/config-schema.ts)
+export function globTakenBack(glob: string, negatives: readonly string[]): 'whole' | 'part' | null
 == function hostPlatform (src/exec/executor.ts)
 export function hostPlatform(): string
 == function inline (src/ui/components.ts)
