@@ -7,7 +7,15 @@
 // search stops and says so.
 
 import { kindsOf, platformOf, revive, runs, type Scenario, type SimTask } from './scenario.ts'
-import { coresOf, fitRows, type Lane, type Rows, type Schedule, type Slot } from './schedule.ts'
+import {
+  coresOf,
+  fitRows,
+  metrics,
+  type Lane,
+  type Rows,
+  type Schedule,
+  type Slot,
+} from './schedule.ts'
 
 export interface Solution {
   readonly schedule: Schedule
@@ -37,7 +45,12 @@ interface Best {
 
 const EPS = 1e-6
 
-export function solve(json: Scenario, budget = 2_000_000): Solution {
+/** `seeds`: runs already known (the planner's, one drawn by hand): the best is never worse than any. */
+export function solve(
+  json: Scenario,
+  budget = 2_000_000,
+  seeds: readonly Schedule[] = [],
+): Solution {
   const s = revive(json)
   const tasks = s.tasks
   const byId = new Map(tasks.map((t) => [t.id, t]))
@@ -119,9 +132,13 @@ export function solve(json: Scenario, budget = 2_000_000): Solution {
       )
     })
 
+  // The latest end a run may have: first the line no run beats, then any.
+  let deadline = Infinity
+
   const record = (): void => {
     if (!withinMax()) return
     const wall = Math.max(0, ...end.values())
+    if (wall > deadline + EPS) return
     const h = held()
     if (
       best !== undefined &&
@@ -147,17 +164,23 @@ export function solve(json: Scenario, budget = 2_000_000): Solution {
     }
   }
 
+  /** No run from here ends sooner than each task's chain from its earliest start. */
+  const wallBound = (todo: readonly SimTask[]): number => {
+    let lb = Math.max(0, ...end.values())
+    for (const t of todo) {
+      const known = deps.get(t.id)!.filter((d) => end.has(d))
+      const from = Math.max(quickest.get(platformOf(s, t)) ?? 0, ...known.map((d) => end.get(d)!))
+      lb = Math.max(lb, from + tailOf(t.id))
+    }
+    return lb
+  }
+
   const search = (): void => {
     if (++moves > budget) return
     const todo = tasks.filter((t) => runs(t) && !end.has(t.id))
     if (todo.length === 0) return record()
-    // No run from here ends sooner than each task's chain from its earliest start.
-    let wallLb = Math.max(0, ...end.values())
-    for (const t of todo) {
-      const known = deps.get(t.id)!.filter((d) => end.has(d))
-      const from = Math.max(quickest.get(platformOf(s, t)) ?? 0, ...known.map((d) => end.get(d)!))
-      wallLb = Math.max(wallLb, from + tailOf(t.id))
-    }
+    const wallLb = wallBound(todo)
+    if (wallLb > deadline + EPS) return
     if (best !== undefined && wallLb > best.wall + EPS) return
     // Nor holds less than the work left beside the workers asked so far.
     const heldLb = Math.max(held(), left + workers.reduce((n, w) => n + w.cores * w.startup, 0))
@@ -264,8 +287,30 @@ export function solve(json: Scenario, budget = 2_000_000): Solution {
     }
   }
 
+  for (const seed of seeds) {
+    if (seed.slots.length === 0) continue
+    const m = metrics(s, seed)
+    if (m.violations.length > 0) continue
+    const used = seed.lanes.filter((l) => seed.slots.some((x) => x.worker === l.id))
+    const wall = Math.max(...seed.slots.map((x) => x.end))
+    const better =
+      best === undefined ||
+      wall < best.wall - EPS ||
+      (wall < best.wall + EPS &&
+        (m.heldCoreMs < best.held - EPS ||
+          (m.heldCoreMs < best.held + EPS && used.length < best.workers)))
+    if (better)
+      best = { wall, held: m.heldCoreMs, workers: used.length, slots: [...seed.slots], lanes: used }
+  }
   settleHits()
+  // Wall first: a run ending on the line no run beats is searched alone, so every branch
+  // past the line is cut at once. Only when none fits there is every end tried.
+  deadline = wallBound(tasks.filter((t) => runs(t) && !end.has(t.id)))
   search()
+  if ((best === undefined || best.wall > deadline + EPS) && moves <= budget) {
+    deadline = Infinity
+    search()
+  }
   const b = best
   return {
     schedule:

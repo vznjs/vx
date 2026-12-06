@@ -220,3 +220,27 @@ it('finds the best run by trying every move: on the line, then least CPU', () =>
   const planner = play(any)
   expect(planner.endMs).toBeGreaterThanOrEqual(schedule.endMs)
 })
+
+it('finds a run on the line even when the first runs tried end far past it', () => {
+  const base = starter()
+  const s: Scenario = {
+    ...base,
+    anyKind: true,
+    sizes: [
+      { ...base.sizes[0]!, name: 'w2', cpu: 2 },
+      base.sizes[0]!,
+      { ...base.sizes[0]!, name: 'w3', cpu: 2 },
+    ],
+    tasks: base.tasks.map((t) =>
+      t.id === 'web#test'
+        ? { ...t, deps: ['ui#build'] }
+        : t.id === 'web#lint'
+          ? { ...t, deps: ['web#build'] }
+          : t,
+    ),
+  }
+  const { schedule, exhaustive } = solve(s, 1_500_000)
+  expect(exhaustive).toBe(true)
+  expect(schedule.endMs).toBe(100_000)
+  expect(metrics(s, schedule).heldCoreMs).toBe(315_000)
+})

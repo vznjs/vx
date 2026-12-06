@@ -239,7 +239,8 @@ async function plan(): Promise<void> {
 
 /** The best run for the scenario now, unless an edit came since (`at`, the play it follows). */
 async function solveNow(at: number): Promise<void> {
-  const solved = await fetch('/api/solve', { method: 'POST', body: JSON.stringify(st.scenario) })
+  const body = { ...st.scenario, ...(st.mine === undefined ? {} : { expected: st.mine }) }
+  const solved = await fetch('/api/solve', { method: 'POST', body: JSON.stringify(body) })
   if (at !== seq || !solved.ok) return
   st.best = (await solved.json()) as State['best']
   drawRun()
@@ -404,13 +405,27 @@ function drawRun(): void {
     },
   })
   const best = st.best
+  // A drawn run better than the best found is the best found: search again from it.
+  if (best !== undefined && !best.exhaustive && st.mine !== undefined) {
+    const mm = metrics(st.scenario, st.mine)
+    const bm = metrics(st.scenario, best.schedule)
+    const mineEnd = Math.max(0, ...st.mine.slots.map((x) => x.end))
+    if (
+      mm.violations.length === 0 &&
+      (mineEnd < best.schedule.endMs - 1e-6 ||
+        (mineEnd < best.schedule.endMs + 1e-6 && mm.heldCoreMs < bm.heldCoreMs - 1e-6))
+    ) {
+      st.best = undefined
+      void solveNow(seq)
+    }
+  }
   if (best === undefined || best.schedule.lanes.length === 0) {
     $('best-numbers').innerHTML = best === undefined ? '<span>trying every move…</span>' : ''
     $('best').innerHTML = ''
   } else {
     const bm = metrics(st.scenario, best.schedule)
     $('best-numbers').innerHTML =
-      `<span title="${best.moves.toLocaleString()} moves tried">${best.exhaustive ? 'every move tried' : '<b class="bad">best found, not every move tried</b>'}</span><span>Wall <b>${num(best.schedule.endMs)} s</b>${vsIdeal(best.schedule.endMs)}</span><span>CPU <b>${num(bm.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, bm.heldCoreMs, 'core·s')}</span>`
+      `<span title="${best.moves.toLocaleString()} moves tried">${best.exhaustive ? 'every move tried' : '<b class="bad">search stopped: best found so far</b>'}</span><span>Wall <b>${num(best.schedule.endMs)} s</b>${vsIdeal(best.schedule.endMs)}</span><span>CPU <b>${num(bm.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, bm.heldCoreMs, 'core·s')}</span>`
     renderTimeline($('best'), st.scenario, best.schedule, bm, {
       widthPx,
       spanMs,

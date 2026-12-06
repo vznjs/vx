@@ -24,6 +24,8 @@ const { values, positionals } = parseArgs({
 /** A case proves one thing, it does not bench: one with more projects or tasks is not listed. */
 const MAX_PROJECTS = 3
 const MAX_TASKS = 10
+/** Moves the lab's solver may try: a few seconds; the lane says when it stopped short. */
+const SOLVE_BUDGET = 1_500_000
 const CASES = path.resolve(import.meta.dir, '../.cases')
 let cases: Scenario[] = []
 let state: { phase: 'loading' | 'ready' | 'error'; error?: string } = { phase: 'ready' }
@@ -94,7 +96,11 @@ const server = Bun.serve({
         const bad = problems(scenario)
         if (bad.length > 0) return Response.json({ problems: bad }, { status: 400 })
         // A page waits for it: past this many moves it shows the best found so far.
-        return Response.json(solve(scenario, 400_000))
+        const { expected, ...rest } = scenario
+        // Never worse than the planner's run or the one drawn by hand (`expected`).
+        return Response.json(
+          solve(rest, SOLVE_BUDGET, [play(rest), ...(expected === undefined ? [] : [expected])]),
+        )
       },
     },
     '/api/stress': {
