@@ -87,7 +87,11 @@ const INSTALL = /^npm install -D((?: @vzn\/[\w-]+)+)$/
 
 /** Runs one documented line in `root`; the install line links what it names. */
 function step(root: string, line: string): { code: number | null; out: string } {
-  const command = line.replace(/\s+#.*$/, '').trim()
+  // The guide's bare `vx` is the one this checkout installs, never one on this machine's PATH.
+  const command = line
+    .replace(/\s+#.*$/, '')
+    .trim()
+    .replace(/^vx /, 'bunx @vzn/vx ')
   const install = INSTALL.exec(command)
   if (install !== null) {
     installFromCheckout(root, install[1]!.trim().split(' '))
@@ -304,8 +308,8 @@ function versionless(out: string): string {
 // The migrate guide shows what `vx init` writes and prints in a Turbo and an
 // Nx repo, both ways (`--native`, and `--keep` then vx-migrate); each sample
 // is held to a run.
-const INIT_NATIVE = 'bunx @vzn/vx init --native'
-const INIT_KEEP = 'bunx @vzn/vx init --keep'
+const INIT_NATIVE = 'vx init --native'
+const INIT_KEEP = 'vx init --keep'
 
 /** The block's ts fence that declares `type`: the workspace file or a project's. */
 function tsFence(block: string, type: 'WorkspaceConfig' | 'ProjectConfig'): string {

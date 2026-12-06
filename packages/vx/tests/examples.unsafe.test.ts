@@ -256,7 +256,7 @@ describe('examples/ci', () => {
 
   it('runs the lines the workflow runs', () => {
     expect(
-      [...workflow.matchAll(/^\s+- run: >?\s*bun (vx \w+(?: --[\w-]+)?)/gm)].map((m) => m[1]),
+      [...workflow.matchAll(/^\s+- run: >?\s*(vx \w+(?: --[\w-]+)?)/gm)].map((m) => m[1]),
     ).toEqual(['vx lock --check', 'vx pipeline'])
     expect(workflow).toContain("github.event_name == 'pull_request' && 'pr' || 'main' }}")
   })
@@ -266,12 +266,18 @@ describe('examples/ci', () => {
       path.join(PACKAGES, '..', 'private', 'vx-docs', 'src', 'content', 'docs', 'docs', 'ci.mdx'),
       'utf8',
     )
-    const fence = (title: string): string | undefined =>
+    const fence = (text: string, title: string): string | undefined =>
       new RegExp(
         '```\\w+ title="' + title.replace(/\./g, '\\.') + '"[^\\n]*\\n([\\s\\S]*?)```',
-      ).exec(guide)?.[1]
-    expect(fence('.github/workflows/ci.yml')).toBe(workflow)
-    expect(fence('.vx/workspace.ts')).toBe(
+      ).exec(text)?.[1]
+    // One workflow per package manager, each in its tab; this example is the Bun one.
+    const bunTab = guide.split('<TabItem label="Bun">')[1]?.split('</TabItem>')[0] ?? ''
+    const dedented = fence(bunTab, '.github/workflows/ci.yml')
+      ?.replace(/^ {4}/gm, '')
+      .replace(/ +$/, '')
+    expect(dedented).toBe(workflow)
+    // The guide's sample names npm(); this example's lockfile is Bun's.
+    expect(fence(guide, '.vx/workspace.ts')?.replaceAll('npm', 'bun')).toBe(
       readFileSync(path.join(root, '.vx/workspace.ts'), 'utf8'),
     )
   })
