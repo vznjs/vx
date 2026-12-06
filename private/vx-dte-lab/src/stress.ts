@@ -20,7 +20,20 @@ export interface Row {
   readonly lineMs: number
   readonly planner: { readonly endMs: number; readonly heldCoreMs: number }
   readonly mine: { readonly endMs: number; readonly heldCoreMs: number }
+  /** For a mix either run fails: its task times and both runs, to draw. */
+  readonly drawn?: {
+    readonly tasks: Scenario['tasks']
+    readonly planner: Schedule
+    readonly mine: Schedule
+  }
 }
+
+/** Past the line, beyond the sim's own message latency of a few ms. */
+const over = (endMs: number, lineMs: number): boolean => endMs > lineMs + 0.5
+/** The planner's run beats yours: sooner, or as soon with less CPU. */
+const beats = (p: Row['planner'], m: Row['mine']): boolean =>
+  p.endMs < m.endMs - 0.5 ||
+  (Math.abs(p.endMs - m.endMs) < 0.5 && p.heldCoreMs < m.heldCoreMs - 0.5)
 
 function variations(ids: readonly string[]): number[][] {
   const n = ids.length
@@ -69,12 +82,16 @@ export function stress(json: Scenario, mine: Schedule): Row[] {
       const pm = metrics(v, p)
       const m = place(v, mine)
       const mm = metrics(v, used(m))
+      const planner = { endMs: p.endMs, heldCoreMs: pm.heldCoreMs }
+      const mineM = { endMs: m.endMs, heldCoreMs: mm.heldCoreMs }
+      const fails = over(m.endMs, pm.lineMs) || over(p.endMs, pm.lineMs) || beats(planner, mineM)
       rows.push({
         change,
         history,
         lineMs: pm.lineMs,
-        planner: { endMs: p.endMs, heldCoreMs: pm.heldCoreMs },
-        mine: { endMs: m.endMs, heldCoreMs: mm.heldCoreMs },
+        planner,
+        mine: mineM,
+        ...(fails ? { drawn: { tasks: v.tasks, planner: p, mine: m } } : {}),
       })
     }
   }

@@ -455,14 +455,18 @@ interface StressRow {
   lineMs: number
   planner: { endMs: number; heldCoreMs: number }
   mine: { endMs: number; heldCoreMs: number }
+  drawn?: { tasks: SimTask[]; planner: Schedule; mine: Schedule }
 }
 
-/**
- * Your run and the planner's on every mix of task times. Yours fails a mix when it ends past
- * the line, or when the planner ends sooner or, as soon, with less CPU.
- */
 let tested = ''
+/** How many mixes the test draws; the rest it counts. */
+const DRAWN_MIXES = 30
 
+/**
+ * Your run and the planner's on every mix of task times, drawn: each mix either run fails,
+ * the planner's timeline above yours, all on one time scale. Yours fails a mix when it ends
+ * past the line, or when the planner ends sooner or, as soon, with less CPU.
+ */
 async function stressTest(mine: Schedule): Promise<void> {
   tested = JSON.stringify([st.scenario, st.mine])
   const out = $('stress')
@@ -485,32 +489,51 @@ async function stressTest(mine: Schedule): Promise<void> {
   const rows = body.rows
   const mineFail = rows.filter(fails)
   const plannerOver = rows.filter((r) => over(r, r.planner))
-  const verdict = (r: StressRow): string =>
-    [
-      over(r, r.mine) ? `yours over the line by ${num(r.mine.endMs - r.lineMs)} s` : '',
-      loses(r) ? 'the planner is better' : '',
-      over(r, r.planner) ? `planner over the line by ${num(r.planner.endMs - r.lineMs)} s` : '',
-    ]
-      .filter((v) => v !== '')
-      .join(' · ')
   const shown = rows
-    .filter((r) => fails(r) || over(r, r.planner))
+    .filter((r) => r.drawn !== undefined)
     .sort((a, b) => Number(fails(b)) - Number(fails(a)) || a.change.length - b.change.length)
   out.innerHTML = `<h2>Test: ${rows.length} mixes of task times (each ×0.5, ×1, ×1.5; with history and without)</h2>
     <p class="numbers"><span>Yours fails <b class="${mineFail.length > 0 ? 'bad' : 'good'}">${mineFail.length}</b></span><span>Planner over the line <b class="${plannerOver.length > 0 ? 'bad' : 'good'}">${plannerOver.length}</b></span></p>
-    ${
-      shown.length === 0
-        ? '<p class="hint">Yours holds the line and beats or ties the planner on every mix.</p>'
-        : `<table><thead><tr><th>Task times</th><th>History</th><th>Line</th><th>Planner wall · CPU</th><th>Yours wall · CPU</th><th></th></tr></thead><tbody>${shown
-            .slice(0, 200)
-            .map(
-              (r) =>
-                `<tr class="${fails(r) ? 'fail' : ''}"><td>${esc(r.change || 'as drawn')}</td><td>${r.history ? 'yes' : 'none'}</td><td>${num(r.lineMs)} s</td><td>${num(r.planner.endMs)} s · ${num(r.planner.heldCoreMs)}</td><td>${num(r.mine.endMs)} s · ${num(r.mine.heldCoreMs)}</td><td>${esc(verdict(r))}</td></tr>`,
-            )
-            .join(
-              '',
-            )}</tbody></table>${shown.length > 200 ? `<p class="hint">First 200 of ${shown.length}.</p>` : ''}`
-    }`
+    ${shown.length === 0 ? '<p class="hint">Yours holds the line and beats or ties the planner on every mix.</p>' : ''}`
+  const drawn = shown.slice(0, DRAWN_MIXES)
+  const spanMs =
+    Math.max(1, ...drawn.flatMap((r) => [r.planner.endMs, r.mine.endMs, r.lineMs])) * 1.04
+  const widthPx = Math.max(600, $('run').clientWidth - 230)
+  const lane = (lane: Lane, ran: number): HTMLElement => {
+    const el = document.createElement('div')
+    el.innerHTML = `<span${ran === 0 ? ' class="bad"' : ''}>${esc(lane.id)}</span><small>${lane.cores} cores</small>`
+    return el
+  }
+  for (const r of drawn) {
+    const s = { ...st.scenario, tasks: r.drawn!.tasks }
+    const card = document.createElement('div')
+    card.className = `mix${fails(r) ? ' fail' : ''}`
+    const why = [
+      over(r, r.mine) ? `yours over the line by ${num(r.mine.endMs - r.lineMs)} s` : '',
+      loses(r) ? 'the planner is better' : '',
+      over(r, r.planner) ? `planner over the line by ${num(r.planner.endMs - r.lineMs)} s` : '',
+    ].filter((v) => v !== '')
+    card.innerHTML = `<h3>${esc(r.change || 'as drawn')} · ${r.history ? 'with history' : 'no history'} <em>${esc(why.join(' · '))}</em></h3>
+      <div class="bar"><b>Planner</b><span>Wall ${num(r.planner.endMs)} s · CPU ${num(r.planner.heldCoreMs)} core·s</span></div><div class="tl"></div>
+      <div class="bar"><b>Yours</b><span>Wall ${num(r.mine.endMs)} s · CPU ${num(r.mine.heldCoreMs)} core·s</span></div><div class="tl"></div>`
+    const [pt, mt] = card.querySelectorAll<HTMLElement>('.tl')
+    const view = { widthPx, spanMs, colors: colors(s), header: lane }
+    renderTimeline(pt!, s, r.drawn!.planner, metrics(s, r.drawn!.planner), {
+      ...view,
+      asked: () => true,
+    })
+    renderTimeline(mt!, s, r.drawn!.mine, metrics(s, r.drawn!.mine), {
+      ...view,
+      asked: (l) => r.drawn!.mine.slots.some((x) => x.worker === l.id),
+    })
+    out.appendChild(card)
+  }
+  if (shown.length > drawn.length) {
+    const more = document.createElement('p')
+    more.className = 'hint'
+    more.textContent = `${shown.length - drawn.length} more failing mixes not drawn.`
+    out.appendChild(more)
+  }
 }
 
 function editMine(f: (r: Schedule) => Schedule): void {

@@ -603,3 +603,28 @@ label.check {
 #stress .good {
   color: #34d399;
 }
+#stress .mix {
+  margin: 14px 0;
+  padding: 10px 12px;
+  border: 1px solid #2a2f36;
+  border-radius: 6px;
+}
+#stress .mix.fail {
+  border-color: #ff6b6b;
+}
+#stress .mix h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-family: var(--mono);
+}
+#stress .mix h3 em {
+  color: #ff6b6b;
+  font-style: normal;
+  margin-left: 8px;
+}
+#stress .mix .bar {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+  margin: 6px 0 2px;
+}
