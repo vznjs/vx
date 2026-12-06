@@ -3,7 +3,7 @@
 // 2026-11-23), one per push (every task changed, an edit in packages/web,
 // nothing changed) and per `max` (1 to 3). Each bar is a task's command on
 // the worker that ran it, ending when the run heard it end; a worker's
-// warm-up runs from when the run asked for it. Recorded from `vx last
+// warm-up runs from when the run asked for it to its first task. Recorded from `vx last
 // --format json` and the run's workers lines, never modelled.
 
 export type Push = 'all' | 'web' | 'none'
@@ -29,7 +29,7 @@ const NEEDS: Record<string, string[]> = {
   '@demo/web#test': ['@demo/ui#build'],
 }
 
-export const RUNS: Record<`${Push}-${1 | 2 | 3}`, Run> = {
+const RECORDED: Record<`${Push}-${1 | 2 | 3}`, Run> = {
   'all-1': {
     bars: [
       {
@@ -567,6 +567,23 @@ export const RUNS: Record<`${Push}-${1 | 2 | 3}`, Run> = {
     end: 24,
   },
 }
+
+// A worker is starting until it runs its first task: its join and its
+// first spawn are one wait, never a blank on the chart (M 12-06).
+const warmToFirstTask = (run: Run): Run => ({
+  ...run,
+  bars: run.bars.map((b) => {
+    if (b.kind !== 'warm') return b
+    const first = Math.min(
+      ...run.bars.filter((t) => t.kind !== 'warm' && t.lane === b.lane).map((t) => t.start),
+    )
+    return Number.isFinite(first) ? { ...b, end: first } : b
+  }),
+})
+
+export const RUNS = Object.fromEntries(
+  Object.entries(RECORDED).map(([k, run]) => [k, warmToFirstTask(run)]),
+) as typeof RECORDED
 
 export const project = (id: string): string =>
   id.startsWith('@demo/ui') ? 'ui' : id.startsWith('@demo/web') ? 'web' : ''
