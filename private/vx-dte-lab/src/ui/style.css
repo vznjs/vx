@@ -82,7 +82,7 @@ button.danger {
 main {
   display: grid;
   grid-template-columns: 1fr 330px;
-  grid-template-areas: 'graph inspector' 'run run';
+  grid-template-areas: 'graph task' 'workers workers';
   gap: 12px;
   padding: 12px 16px;
 }
@@ -90,8 +90,8 @@ main {
   grid-area: graph;
   min-width: 0;
 }
-#inspector {
-  grid-area: inspector;
+#task {
+  grid-area: task;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -99,8 +99,8 @@ main {
   max-height: 520px;
   overflow: auto;
 }
-.run {
-  grid-area: run;
+.workers {
+  grid-area: workers;
   min-width: 0;
 }
 .bar {
@@ -208,7 +208,7 @@ h3 {
 .axis {
   position: relative;
   height: 18px;
-  margin-left: 130px;
+  margin-left: 210px;
   font-family: var(--mono);
   font-size: 10px;
   color: var(--muted);
@@ -223,7 +223,7 @@ h3 {
   margin: 4px 0;
 }
 .lane .label {
-  width: 130px;
+  width: 210px;
   flex: none;
   font-family: var(--mono);
   font-size: 12px;
@@ -259,9 +259,6 @@ h3 {
   bottom: 0;
   background: repeating-linear-gradient(135deg, #2c333b 0 6px, transparent 6px 12px);
   border-radius: 3px;
-}
-.editable .startup {
-  cursor: ew-resize;
 }
 .online {
   position: absolute;
@@ -312,12 +309,6 @@ h3 {
   opacity: 0.8;
   z-index: 3;
   cursor: grabbing;
-}
-.wait {
-  position: absolute;
-  height: 2px;
-  background: var(--warn);
-  margin-top: 7px;
 }
 .marker {
   position: absolute;
@@ -372,39 +363,12 @@ td.worse {
 td small {
   color: var(--muted);
 }
-.legend {
-  display: flex;
-  gap: 14px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  color: var(--muted);
-  margin: 8px 0;
-}
-.legend i {
-  display: inline-block;
-  width: 14px;
-  height: 10px;
-  margin-right: 5px;
-  border-radius: 2px;
-  vertical-align: middle;
-}
-.lists {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-.lists ul {
-  margin: 0;
-  padding-left: 18px;
-  font-family: var(--mono);
-  font-size: 12px;
-}
 .problems {
   color: var(--danger);
   font-family: var(--mono);
   font-size: 12px;
 }
-#inspector label {
+#task label {
   display: grid;
   grid-template-columns: 110px 1fr;
   align-items: center;
@@ -412,18 +376,18 @@ td small {
   margin: 6px 0;
   font-size: 13px;
 }
-#inspector input[type='number'],
-#inspector input[type='text'] {
+#task input[type='number'],
+#task input[type='text'] {
   width: 100%;
 }
-#inspector h3:first-child {
+#task h3:first-child {
   margin-top: 0;
 }
-#inspector table input {
+#task table input {
   width: 64px;
   padding: 2px 4px;
 }
-#inspector table td {
+#task table td {
   padding: 2px 3px;
 }
 .row {
@@ -449,4 +413,300 @@ dialog menu {
   justify-content: flex-end;
   gap: 8px;
   padding: 0;
+}
+
+.ghost {
+  position: absolute;
+  height: 16px;
+  border: 1.5px dashed var(--accent);
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--accent);
+  padding: 0 4px;
+  white-space: nowrap;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+}
+.task.dragging {
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 60%);
+}
+.node.dragging {
+  cursor: grabbing;
+}
+.node.target rect.box {
+  stroke: var(--accent) !important;
+  stroke-width: 3;
+}
+.canvas svg path.edge.selected:not(.hit) {
+  pointer-events: none;
+}
+.canvas svg {
+  touch-action: none;
+  user-select: none;
+}
+.timeline {
+  user-select: none;
+}
+.ghost.no {
+  border-color: #ff6b6b;
+  color: #ff6b6b;
+}
+label.check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.lane .label input.cores {
+  width: 44px;
+  padding: 1px 3px;
+  font-size: 12px;
+}
+.core {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 16px;
+  border: 1px dashed rgb(255 255 255 / 14%);
+  box-sizing: border-box;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.task.over {
+  outline: 2px solid #ff6b6b;
+}
+.startup.idle {
+  opacity: 0.45;
+}
+.startup.movable {
+  cursor: ew-resize;
+  touch-action: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--fg);
+  white-space: nowrap;
+  z-index: 2;
+}
+.startup.snapped {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+#task label.check {
+  display: flex;
+}
+
+.lane .label .cores {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.lane .label .cores select {
+  padding: 1px 2px;
+  font-size: 12px;
+}
+.lane .label .cores input {
+  width: 52px;
+  padding: 1px 3px;
+  font-size: 12px;
+}
+.numbers {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  margin-left: auto;
+  font-size: 14px;
+}
+.numbers em {
+  font-style: normal;
+}
+.numbers .better {
+  color: var(--ok);
+}
+.numbers .worse {
+  color: var(--danger);
+}
+.switch {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.closed {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  background: rgba(0, 0, 0, 0.55);
+  border-left: 1px solid #3a414a;
+  pointer-events: none;
+}
+.idle-tail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(255, 107, 107, 0.35) 0 6px,
+    transparent 6px 12px
+  );
+  border: 1px solid #ff6b6b;
+  border-radius: 3px;
+  color: #ff6b6b;
+  font-family: var(--mono);
+  font-size: 10px;
+  padding-left: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+.lost-tail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(251, 191, 36, 0.3) 0 6px,
+    transparent 6px 12px
+  );
+  border: 1px solid #fbbf24;
+  border-radius: 3px;
+  color: #fbbf24;
+  font-family: var(--mono);
+  font-size: 10px;
+  padding-left: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+#stress {
+  margin-top: 12px;
+}
+#stress h2 {
+  font-size: 14px;
+}
+#stress table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+#stress th,
+#stress td {
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid #2a2f36;
+}
+#stress tr.fail td {
+  color: #ff6b6b;
+}
+#stress .good {
+  color: #34d399;
+}
+#stress .mix {
+  margin: 14px 0;
+  padding: 10px 12px;
+  border: 1px solid #2a2f36;
+  border-radius: 6px;
+}
+#stress .mix.fail {
+  border-color: #ff6b6b;
+}
+#stress .mix h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-family: var(--mono);
+}
+#stress .mix h3 em {
+  color: #ff6b6b;
+  font-style: normal;
+  margin-left: 8px;
+}
+#stress .mix .bar {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+  margin: 6px 0 2px;
+}
+
+.compute {
+  display: grid;
+  /* Fixed side columns: every track starts and ends at the same x, cards included. */
+  grid-template-columns: 110px 1fr 430px;
+  gap: 6px 12px;
+  align-items: center;
+  margin: 10px 0 14px;
+  font-size: 13px;
+}
+.compute .track {
+  position: relative;
+  height: 18px;
+  background: #ffffff10;
+  border-radius: 3px;
+}
+/* The bar is CPU time, faint; the strip inside it is wall time, solid. One colour per run:
+   planner blue, best possible lime, yours violet. */
+.compute .fill,
+.compute .wall {
+  position: absolute;
+  left: 0;
+  border-radius: 3px;
+}
+.compute .fill {
+  top: 0;
+  height: 100%;
+  opacity: 0.35;
+}
+.compute .wall {
+  top: 5px;
+  height: 8px;
+}
+.compute .planner {
+  background: #60a5fa;
+}
+.compute .best {
+  background: var(--accent);
+}
+.compute .mine {
+  background: #c084fc;
+}
+.compute .name.planner {
+  background: none;
+  color: #60a5fa;
+}
+.compute .name.best {
+  background: none;
+  color: var(--accent);
+}
+.compute .name.mine {
+  background: none;
+  color: #c084fc;
+}
+.compute .val {
+  font-variant-numeric: tabular-nums;
+}
+.compute .worse {
+  color: var(--danger);
+  font-style: normal;
+}
+#stress .mix summary {
+  cursor: pointer;
+  list-style: none;
+}
+#stress .mix summary::-webkit-details-marker {
+  display: none;
+}
+#stress .mix summary h3::before {
+  content: '▸ ';
+}
+#stress .mix[open] summary h3::before {
+  content: '▾ ';
+}
+.track.unasked {
+  border: 1px dashed var(--border);
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 18px;
+  padding-left: 8px;
 }

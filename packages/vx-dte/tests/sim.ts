@@ -159,7 +159,9 @@ function record(
   endMs: number,
 ): void {
   const frames = (new Error().stack ?? '').split('\n')
-  const at = frames.map((f) => /([^/\s(]+\.test\.ts):(\d+)/.exec(f)).find((m) => m !== null)
+  // The outermost test-file frame is the test itself; an inner one can be a helper
+  // between tests, whose line would name the test above it.
+  const at = frames.map((f) => /([^/\s(]+\.test\.ts):(\d+)/.exec(f)).findLast((m) => m !== null)
   const map = (m: ReadonlyMap<string, number> | undefined) =>
     m === undefined ? undefined : Object.fromEntries(m)
   const { warmUpMs: _w, lostAfterMs: _l, ...plain } = options
