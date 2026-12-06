@@ -177,15 +177,25 @@ export function renderTimeline(
       // Ask the worker sooner or later: it follows the pointer, its tasks are placed on drop.
       up.classList.add('movable')
       const startup = lane.joinAt - lane.spawnAt
-      const ends = sched.slots.filter((o) => o.worker !== lane.id).flatMap((o) => [o.free, o.end])
+      // Asks the magnet pulls to: the join on another worker's task end, so the first task
+      // starts as that one ends; and the whole worker shifted so its last task ends on the
+      // line or the run's end.
+      const last = lane.leaveAt
+      const asks = [
+        ...sched.slots
+          .filter((o) => o.worker !== lane.id)
+          .flatMap((o) => [o.free - startup, o.end - startup]),
+        ...(byLane.get(lane.id)?.length
+          ? [m.lineMs, sched.endMs].map((e) => lane.spawnAt + e - last)
+          : []),
+      ].filter((a) => a >= 0)
       drag(up, (dx, _dy, _y, done) => {
-        // The join snaps to a task's end on another worker when near it, so its first
-        // task can start the moment that one ends; elsewhere it lands where dropped.
+        // Within MAGNET_PX of one of `asks` it snaps there; elsewhere it lands where dropped.
         const free = Math.max(0, lane.spawnAt + dx / px)
-        const near = ends
-          .filter((e) => e - startup >= 0 && Math.abs(e - startup - free) * px <= MAGNET_PX)
-          .sort((a, b) => Math.abs(a - startup - free) - Math.abs(b - startup - free))[0]
-        const at = near === undefined ? free : near - startup
+        const near = asks
+          .filter((a) => Math.abs(a - free) * px <= MAGNET_PX)
+          .sort((a, b) => Math.abs(a - free) - Math.abs(b - free))[0]
+        const at = near ?? free
         up.classList.toggle('snapped', !done && near !== undefined)
         up.style.left = `${x(at)}px`
         up.textContent = done ? '' : `ask ${sec(at)} · join ${sec(at + startup)}`
