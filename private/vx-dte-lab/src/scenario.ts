@@ -128,7 +128,8 @@ export function problems(v: unknown): string[] {
   if (o === null || typeof o !== 'object') return ['not an object']
   if (o.format !== FORMAT) out.push(`format must be "${FORMAT}"`)
   if (typeof o.name !== 'string') out.push('name must be a string')
-  if (!Array.isArray(o.sizes) || o.sizes.length === 0) out.push('sizes must name a worker kind')
+  if (!Array.isArray(o.sizes) || (o.sizes.length === 0 && o.anyKind !== true))
+    out.push('sizes must name a worker kind, or anyKind be on')
   else
     for (const z of o.sizes)
       if (

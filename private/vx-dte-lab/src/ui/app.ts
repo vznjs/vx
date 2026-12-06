@@ -445,6 +445,12 @@ function removeWorker(lane: Lane, size: string | undefined): void {
   })
   if (moved.includes(undefined))
     return status(`no other worker can run ${lane.id}'s tasks: resize one or add one first`)
+  if (
+    size !== undefined &&
+    st.scenario.anyKind !== true &&
+    st.scenario.sizes.every((z) => z.name === size)
+  )
+    return status(`${lane.id} is the last worker kind: add one first, or turn on Any size workers`)
   st.removed.add(lane.id)
   st.mine = place(st.scenario, { ...run, lanes: rest, slots: moved as Schedule['slots'] })
   if (size !== undefined)
@@ -577,8 +583,14 @@ $('export').onclick = () => {
   a.click()
   status(`saved ${a.download}`)
 }
-$<HTMLInputElement>('any').onchange = () =>
-  set({ ...st.scenario, anyKind: $<HTMLInputElement>('any').checked })
+$<HTMLInputElement>('any').onchange = () => {
+  const on = $<HTMLInputElement>('any').checked
+  if (!on && st.scenario.sizes.length === 0) {
+    $<HTMLInputElement>('any').checked = true
+    return status('no worker is declared: add one before turning Any size workers off')
+  }
+  set({ ...st.scenario, anyKind: on })
+}
 $('add-worker').onclick = addWorker
 $('add-task').onclick = () => {
   const sel = st.selected
