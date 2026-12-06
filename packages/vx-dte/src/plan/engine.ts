@@ -2463,6 +2463,8 @@ export class Engine {
       big ? this.plan4(t, D, fits, Dv) : this.plan3(t, D, fits, extra, eager, soon, Dv)
     const better = (o: Plan, b: Plan): boolean =>
       o.end < b.end - 1e-6 || (o.end <= b.end + 1e-6 && o.held < b.held - 1e-6)
+    const same = (o: Plan, b: Plan): boolean =>
+      Math.abs(o.end - b.end) <= 1e-6 && Math.abs(o.held - b.held) <= 1e-6
     const best = (): { p: Plan; extra: number[]; now: number[] } => {
       let p = P()
       const extra = Array.from({ length: this.sizes.length }, () => 0)
@@ -2475,8 +2477,6 @@ export class Engine {
       // its end bound by the Macs, asked 1 small of 9 at its start, as 2 more held less, and 7 30 s late)
       const cnt = Array.from({ length: this.sizes.length }, () => 0)
       for (const w of this.live()) cnt[w.size]!++
-      const same = (o: Plan, b: Plan): boolean =>
-        Math.abs(o.end - b.end) <= 1e-6 && Math.abs(o.held - b.held) <= 1e-6
       for (;;) {
         let bz = -1
         let bk = 1
@@ -2553,6 +2553,33 @@ export class Engine {
         const o = this.plan3(t, D, fits, r.extra, false, soon, Dv, key)
         if (better(o, r.p)) {
           r = { p: o, extra: r.extra, now: r.now }
+          this.kept = key
+        }
+      }
+      // most slack first, on the workers judged and on one more of each size: the long task placed first takes the
+      // wide worker the short ones share, and a small one of its own holds as much (lab "wide or many")
+      // never before an upstream's
+      const key = new Float64Array(n)
+      for (let x = 0; x < n; x++) {
+        const i = this.order[x]!
+        if (state[i] === DONE) continue
+        let k = this.tail[i]! - D
+        for (let q = this.dOff[i]!; q < this.dOff[i + 1]!; q++) k = Math.max(k, key[this.dArr[q]!]!)
+        key[i] = k
+      }
+      const workers = (p: Plan, x: readonly number[]): number =>
+        x.reduce((a, v) => a + v, 0) + p.asks.length
+      for (let z = -1; z < this.sizes.length; z++) {
+        const x = r.extra.slice()
+        if (z >= 0) {
+          let c = 0
+          for (const w of this.live()) if (w.size === z) c++
+          if (c + x[z]! + 1 > this.sizes[z]!.max) continue
+          x[z]!++
+        }
+        const o = this.plan3(t, D, fits, x, false, soon, Dv, key)
+        if (better(o, r.p) || (same(o, r.p) && workers(o, x) < workers(r.p, r.extra))) {
+          r = { p: o, extra: x, now: r.now }
           this.kept = key
         }
       }

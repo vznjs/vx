@@ -63,7 +63,11 @@ all, no idle worker leaves: the forecast has nothing to judge by.
 end, then the core-time workers are held (warm-ups included), then fewer
 workers: workers asked at the start are judged one more at a time, and one
 that ends as soon and holds as much on fewer workers wins (five 1-core
-workers or one 4-core and one 1-core, 250 core·s each: the two). Lateness is `E[max(path, end)] − E[end]`, so a choice that only
+workers or one 4-core and one 1-core, 250 core·s each: the two). When every
+time left is a fact, the plan is also made most slack first, on the workers
+judged and on one more of each size: least slack first gives a long task
+the wide worker the short ones would share (one 45 s task and four 30 s:
+a 4-core worker for the four and a 1-core for the long one, not five). Lateness is `E[max(path, end)] − E[end]`, so a choice that only
 spends slack costs nothing.
 
 **The plan** (`plan3`). Each task, least slack first, is inserted where

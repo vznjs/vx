@@ -201,6 +201,39 @@ it('asks one wide worker, not many small ones, when they hold the same', () => {
   expect(r.workers.length).toBe(2)
 })
 
+// The same with one task 45 s: placed first it took the wide worker the
+// others share, and each of them a small one of its own. Five workers held
+// what two do: the wide one for the four, a small one for the long task.
+it('gives the long task a small worker when the short ones share a wide one', () => {
+  const r = simulate(
+    ['a', 'b', 'c', 'd', 'e'].map((id): SimTask => {
+      const ms = id === 'a' ? 45e3 : 30e3
+      return {
+        id,
+        deps: [],
+        exec: true,
+        cache: true,
+        ran: { ms, cores: 1, memory: 5e8 },
+        known: { ms, cores: 1, memory: 5e8 },
+      }
+    }),
+    {
+      sizes: [
+        { name: 'xs', max: Infinity, cpu: 1, memory: 64e9 },
+        { name: 'md', max: Infinity, cpu: 4, memory: 64e9 },
+      ],
+      warmUpMs: () => 20e3,
+      warmUpsMs: new Map([
+        ['xs', 20e3],
+        ['md', 20e3],
+      ]),
+    },
+  )
+  expect(r.endMs).toBe(65e3)
+  expect(r.heldMs).toBe(265e3)
+  expect(r.workers.length).toBe(2)
+})
+
 // The lab's fan-out shape with these times as history: after a 5 s build, a
 // 20 s lint and four 10 s tasks, 1-core workers, 20 s startup. Two 10 s
 // tasks one after the other end on the 45 s line: three workers, not five.
