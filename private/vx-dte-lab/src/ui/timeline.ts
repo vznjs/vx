@@ -19,6 +19,8 @@ export interface TimelineView {
 const ROW = 18
 const SNAP_MS = 100
 
+const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+
 export const sec = (ms: number): string => `${+(ms / 1000).toFixed(1)} s`
 
 /** Each slot's row in its lane: the first row free by its start. */
@@ -76,7 +78,7 @@ export function renderTimeline(
     const label = document.createElement('div')
     label.className = 'label'
     const empty = lane.joinAt !== undefined && mine.length === 0
-    label.innerHTML = `<span${empty ? ' class="bad"' : ''}>${lane.id}</span><small>${lane.cores} cores${
+    label.innerHTML = `<span${empty ? ' class="bad"' : ''}>${esc(lane.id)}</span><small>${lane.cores} cores${
       lane.cancelled === true
         ? ' · cancelled'
         : lane.lost === true

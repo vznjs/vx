@@ -174,12 +174,11 @@ async function plan(): Promise<void> {
   st.problems = []
   st.planner = body.schedule
   st.plannerM = metrics(st.scenario, st.planner)
-  st.mine = st.edited && st.mine !== undefined ? merge(st.mine, st.planner) : st.planner
-  if (st.scenario.expected !== undefined && !st.edited) {
-    st.mine = merge(st.scenario.expected, st.planner)
-    st.edited = true
-  }
-  st.mine = settle(st.scenario, st.mine)
+  if (st.scenario.expected !== undefined && !st.edited) st.edited = true
+  const drawn = st.mine ?? st.scenario.expected
+  // Untouched, M's run is the planner's as the sim played it; settled only once he moves something.
+  st.mine =
+    st.edited && drawn !== undefined ? settle(st.scenario, merge(drawn, st.planner)) : st.planner
   st.mineM = metrics(st.scenario, st.mine)
   status(`planned in ${Math.round(performance.now() - started)} ms`)
   drawRun()
@@ -566,6 +565,11 @@ $('new').onclick = () =>
     'an empty scenario',
   )
 $('import').onclick = () => $('file').click()
+$('rerecord').onclick = async () => {
+  await fetch('/api/cases/refresh', { method: 'POST' })
+  status('recording the sim tests…')
+  void fillPicker()
+}
 $<HTMLInputElement>('file').onchange = async () => {
   const f = $<HTMLInputElement>('file').files?.[0]
   if (f !== undefined) loadText(await f.text(), f.name)

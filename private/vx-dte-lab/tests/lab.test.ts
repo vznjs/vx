@@ -33,7 +33,7 @@ it('replays every sim test case to the end the suite saw', async () => {
       endMs: play(JSON.parse(JSON.stringify(c))).endMs,
       want: c.source?.endMs,
     }))
-    .filter((r) => Math.abs(r.endMs - r.want!) > 1e-6)
+    .filter((r) => r.want === undefined || Math.abs(r.endMs - r.want) > 1e-6)
   expect(off).toEqual([])
 }, 300_000)
 

@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import page from './ui/index.html'
-import { capture } from './cases.ts'
+import { capture, sourcesKey } from './cases.ts'
 import { play } from './play.ts'
 import { problems, type Scenario } from './scenario.ts'
 
@@ -19,7 +19,7 @@ const { values, positionals } = parseArgs({
 
 const CASES = path.resolve(import.meta.dir, '../.cases')
 let cases: Scenario[] = []
-let state: { phase: 'loading' | 'ready' | 'error'; error?: string } = { phase: 'loading' }
+let state: { phase: 'loading' | 'ready' | 'error'; error?: string } = { phase: 'ready' }
 
 async function load(): Promise<void> {
   state = { phase: 'loading' }
@@ -30,8 +30,14 @@ async function load(): Promise<void> {
     state = { phase: 'error', error: (e as Error).message }
   }
 }
+// Recorded from the planner and tests as they are now, or again.
 try {
-  cases = JSON.parse(readFileSync(path.join(CASES, 'cases.json'), 'utf8')) as Scenario[]
+  const saved = JSON.parse(readFileSync(path.join(CASES, 'cases.json'), 'utf8')) as {
+    key: string
+    cases: Scenario[]
+  }
+  if (saved.key !== (await sourcesKey())) throw new Error('stale')
+  cases = saved.cases
   state = { phase: 'ready' }
 } catch {
   void load()
@@ -59,7 +65,7 @@ const server = Bun.serve({
     },
     '/api/cases/refresh': {
       POST: () => {
-        void load()
+        if (state.phase !== 'loading') void load()
         return Response.json({ phase: 'loading' })
       },
     },

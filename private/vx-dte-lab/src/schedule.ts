@@ -112,9 +112,9 @@ function ordered(tasks: readonly SimTask[]): SimTask[] {
   return out
 }
 
-/** A hit's end after its dependencies: its restore. */
+/** A hit's end after its dependencies: its restore, as the sim's `ready` waits it. */
 const hitMs = (s: Scenario, t: SimTask): number =>
-  t.exec && t.cache && t.ran === undefined ? (s.options.restoreMs ?? 0) : 0
+  t.cache && t.ran === undefined ? (s.options.restoreMs ?? 0) : 0
 
 /** The line, the chain and its tasks. */
 export function line(s: Scenario): { lineMs: number; criticalPathMs: number; path: string[] } {

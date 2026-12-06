@@ -30,7 +30,7 @@ export interface Recorded {
 export function titleAt(source: string, line: number): string {
   const lines = source.split('\n')
   for (let i = Math.min(line, lines.length) - 1; i >= 0; i--) {
-    if (!/\b(?:it|test|describe)\b[.\w]*\(/.test(lines[i]!)) continue
+    if (!/^\s*(?:it|test|describe)\b[.\w]*\(/.test(lines[i]!)) continue
     const text = lines.slice(i, i + 3).join(' ')
     const call = /\b(?:it|test|describe)\b[.\w]*\((?:\[[^\]]*\]\)\()?\s*/.exec(text)!
     const rest = text.slice(call.index + call[0].length)
@@ -84,8 +84,21 @@ export function scenarios(
   return out
 }
 
-/** Runs vx-dte's sim tests, recording every play, into `dir`/cases.json. */
+/** What the recorded cases were played from: vx-dte's planner, sim and tests. */
+export async function sourcesKey(): Promise<string> {
+  const files: string[] = []
+  for (const dir of ['src', 'tests', 'scripts'])
+    for await (const f of new Bun.Glob(`${dir}/**`).scan({ cwd: DTE })) files.push(f)
+  files.sort()
+  let h = 0n
+  for (const f of files)
+    h = Bun.hash.xxHash64(`${f}\0${readFileSync(path.join(DTE, f), 'utf8')}`, h)
+  return h.toString(16)
+}
+
+/** Runs vx-dte's sim tests, recording every play, into `dir`/cases.json, keyed by `sourcesKey`. */
 export async function capture(dir: string): Promise<Scenario[]> {
+  const key = await sourcesKey()
   mkdirSync(dir, { recursive: true })
   const file = path.join(dir, 'records.jsonl')
   rmSync(file, { force: true })
@@ -96,7 +109,7 @@ export async function capture(dir: string): Promise<Scenario[]> {
     stderr: 'pipe',
   })
   const err = await new Response(proc.stderr).text()
-  await proc.exited
+  if ((await proc.exited) !== 0) throw new Error(`the sim tests failed:\n${err.slice(-2000)}`)
   let text = ''
   try {
     text = readFileSync(file, 'utf8')
@@ -108,6 +121,6 @@ export async function capture(dir: string): Promise<Scenario[]> {
     .filter((l) => l !== '')
     .map((l) => JSON.parse(l) as Recorded)
   const out = scenarios(records, (f) => readFileSync(path.join(DTE, 'tests', f), 'utf8'))
-  await Bun.write(path.join(dir, 'cases.json'), JSON.stringify(out))
+  await Bun.write(path.join(dir, 'cases.json'), JSON.stringify({ key, cases: out }))
   return out
 }
