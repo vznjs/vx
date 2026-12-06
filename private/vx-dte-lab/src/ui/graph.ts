@@ -38,7 +38,7 @@ export function colors(s: Scenario): Map<string, string> {
  * (a few sweeps both ways, which removes most crossings), then each box
  * nudged level with its links without overlapping the one above.
  */
-export function autoLayout(s: Scenario): Record<string, { x: number; y: number }> {
+function autoLayout(s: Scenario): Record<string, { x: number; y: number }> {
   const ids = new Set(s.tasks.map((t) => t.id))
   const ups = new Map(s.tasks.map((t) => [t.id, t.deps.filter((d) => ids.has(d))]))
   const downs = new Map<string, string[]>(s.tasks.map((t) => [t.id, []]))
