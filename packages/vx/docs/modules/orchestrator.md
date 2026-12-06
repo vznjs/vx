@@ -60,7 +60,7 @@ export interface LiveSnapshot {
 export function acquireRunLock(
   workspaceRoot: string,
   opts: { log: (line: string) => void; signal?: AbortSignal; dir?: string; of?: 'lock' },
-): Promise<() => Promise<void>>
+): Promise<(() => Promise<void>) & { path: string; waited?: boolean }> // waited: another process held it; run() then loads again
 // SQLite's lock on `<run lock>-files`: `vx lock` holds it exclusive while it
 // renames projects.lock and dependencies.lock, a run shared while it reads
 // both (`lockReader`), so no run pairs one new file with one old.

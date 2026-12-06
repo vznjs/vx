@@ -341,6 +341,46 @@ describe('two runs on one workspace', () => {
     },
     TIMEOUT,
   )
+
+  it(
+    'a run that waited lists the files saved during its wait',
+    async () => {
+      // Held until the test writes `release`, as SLOW is.
+      const HOLD = `export default { tasks: { hold: { exec: { command: 'touch started && while [ ! -f release ]; do sleep 0.05; done' } } } }`
+      const CAT = `export default { tasks: { build: { exec: { command: 'mkdir -p dist && cat src/*.txt > dist/o.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`
+      await addProject(root, 'held', { config: HOLD })
+      await addProject(root, 'app', { config: CAT, files: { 'src/a.txt': 'v1\n' } })
+      const git = gitIn(root)
+      git('add', '-A')
+      git('commit', '-q', '-m', 'init')
+      const app = path.join(root, 'packages', 'app')
+      expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+      const first = vx(root, ['run', 'held#hold'])
+      const started = path.join(root, 'packages', 'held', 'started')
+      const deadline = Date.now() + 10_000
+      while (!existsSync(started)) {
+        if (Date.now() > deadline) throw new Error('the first run never started its task')
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      let heard = ''
+      const second = vx(root, ['run', 'build', '--all'], (chunk) => (heard += chunk))
+      const until = Date.now() + 10_000
+      while (!heard.includes('waiting for another vx run') && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      // Saved while the second run waits: a tracked file's edit and a new file.
+      await writeFile(path.join(app, 'src', 'a.txt'), 'v2\n')
+      await writeFile(path.join(app, 'src', 'b.txt'), 'new\n')
+      await writeFile(path.join(root, 'packages', 'held', 'release'), '')
+      const [a, b] = await Promise.all([first, second])
+      expect(`${a.code}\n${a.err}`).toStartWith('0\n')
+      expect(`${b.code}\n${b.err}`).toStartWith('0\n')
+      expect(heard).toContain('waiting for another vx run')
+      // It was "up-to-date" over v1: the file list was taken before the wait.
+      expect(await Bun.file(path.join(app, 'dist', 'o.txt')).text()).toBe('v2\nnew\n')
+    },
+    TIMEOUT,
+  )
 })
 
 describe('taking turns', () => {

@@ -482,6 +482,9 @@ function detachOnStop(held: HeldPersistent, detach: () => void): HeldPersistent 
   }
 }
 
+/** Thrown out of a load that waited for the run lock, to load again holding it. */
+const LOADED_BEFORE_WAIT = new Error('loaded before the run lock was free')
+
 async function runOnBus(
   options: CoreRunOptions,
   bus: EventBus,
@@ -507,6 +510,8 @@ async function runOnBus(
    */
   let lockAskedAt: { ns: bigint; ms: number } | undefined
   const takeRunLock = async (root: string, sharedCacheDir: string | undefined): Promise<void> => {
+    // The load after a wait, below: this run already holds its turn.
+    if (heldLock !== undefined) return
     // A nested run is refused below with its own reason, holding nothing.
     const outer = process.env[VX_RUN_WORKSPACE_ENV] || undefined
     if (outer !== undefined && canonical(outer) === canonical(root)) return
@@ -546,10 +551,25 @@ async function runOnBus(
     // A wait the signal ended holds no lock: opening the store now could
     // meet a `vx cache clean` deleting it. run() exits of the signal.
     if (held?.aborted === true) throw new Error(`stopped by ${String(held.reason)}`)
+    if (lock.waited === true) throw LOADED_BEFORE_WAIT
   }
   let prepared: PreparedRun
   try {
-    prepared = await step('vx:load', () => prepareRunLocked(options, log, takeRunLock, true))
+    prepared = await step('vx:load', () => prepareRunLocked(options, log, takeRunLock, true)).catch(
+      (err: unknown) => {
+        // The load before the lock (the worktree's file list, the lock files,
+        // the configs, the CLI's own discovery among them) is as old as the
+        // wait: a file saved while another run held the turn was not in it,
+        // and this run called its task up to date over the old output. Loaded
+        // again, holding the turn; what the user selected stands.
+        if (err !== LOADED_BEFORE_WAIT) throw err
+        if (options.handoff !== undefined) {
+          const { discovered: _, staged: __, ...handoff } = options.handoff
+          options = { ...options, handoff }
+        }
+        return step('vx:load', () => prepareRunLocked(options, log, takeRunLock, true))
+      },
+    )
   } catch (err) {
     await heldLock?.()
     throw err
