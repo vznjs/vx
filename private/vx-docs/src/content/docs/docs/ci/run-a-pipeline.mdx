@@ -23,10 +23,10 @@ vx pipeline pr
 ```ts title=".vx/workspace.ts" mark={7-10}
 import { defineWorkspace } from '@vzn/vx/config'
 import { github } from '@vzn/vx-ci'
-import { bun } from '@vzn/vx-lockfile'
+import { npm } from '@vzn/vx-lockfile'
 
 export default defineWorkspace({
-  plugins: [bun(), github()],
+  plugins: [npm(), github()],
   pipelines: {
     pr: { tasks: ['lint', 'test', 'build'], affected: true },
     main: { tasks: ['lint', 'test', 'build'] },
@@ -84,9 +84,9 @@ Only `packages/web` changed. `@demo/ui#build` is listed because web's build and 
 ## Call it on CI
 
 ```yaml title=".github/workflows/ci.yml"
-- run: bun vx lock --check
+- run: vx lock --check
 - run: >
-    bun vx pipeline ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
+    vx pipeline ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
 ```
 
 The same two steps as the [CI page](../#github-actions): `pr` on a pull request, `main` on a push or merge queue. `vx lock --check` fails the job when a config changed without `vx lock` ([Keep the lock fresh](../#keep-the-lock-fresh)).

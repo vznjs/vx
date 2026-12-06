@@ -7,6 +7,7 @@ import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { remoteExecution } from '../../../components/docs/pictures/remote-execution.js'
 import { Aside } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Compare, Takeaway, NextStep } from '../../../components/learn'
+import PmAdd from '../../../components/docs/PmAdd.astro'
 
 Already run a Bazel worker pool? Point vx at it, and your builds run there instead of on your laptop.
 
@@ -79,9 +80,7 @@ vx warns once and runs everything here. Nothing breaks.
 
 Install the plugin and add it to `.vx/workspace.ts`, as in step 1 above.
 
-```sh
-bun add -d @vzn/vx-reapi
-```
+<PmAdd pkgs="@vzn/vx-reapi" dev />
 
 <Diagram {...remoteExecution} />
 
@@ -151,7 +150,7 @@ A worker starts empty: no `node_modules`. Make the install a task that runs **on
 
 ```ts title="vx.config.ts" mark={3}
 install: {
-  exec: { command: 'bun install --frozen-lockfile', remote: 'only' },
+  exec: { command: 'npm ci', remote: 'only' },
   inputs: { files: ['package.json', 'bun.lock', 'packages/*/package.json'] },
   outputs: { files: ['node_modules/**'] },
   cache: true,

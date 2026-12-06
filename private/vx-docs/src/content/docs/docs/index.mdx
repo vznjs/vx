@@ -6,13 +6,18 @@ description: vx is a task orchestrator. It runs your tasks in the right order an
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { learningPath } from '../../../components/docs/pictures/start.js'
 import { Levels, Deeper, Concept, Walkthrough, Frame, Quiz, Takeaway, NextStep } from '../../../components/learn'
+import InstallVx from '../../../components/docs/InstallVx.astro'
 
 vx is a **task orchestrator**. It runs your tasks in the right order, many at once, and never does the same work twice.
 
 vx is not tied to one language. JavaScript support comes from plugins, and any other system can hook in the same way.
 
+Install `vx`, then run `vx init` in your git checkout:
+
+<InstallVx />
+
 ```sh
-bunx @vzn/vx init
+vx init
 ```
 
 <Levels />
@@ -120,7 +125,7 @@ export default {
 - **Wrap other runners.** A task calls the tool itself (`vite build`, `vitest run`, `oxlint`), never a package script.
 - **Need an account.** Everything runs on your machines and your CI. There is no cloud.
 
-vx runs on [Bun](https://bun.com) 1.4.5 or later, on macOS and Linux (glibc).
+vx is one binary for macOS and Linux (glibc). It needs no runtime of its own.
 
 </Deeper>
 

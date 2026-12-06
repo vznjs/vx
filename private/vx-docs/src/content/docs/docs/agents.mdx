@@ -7,11 +7,11 @@ import { Aside, Steps } from '@astrojs/starlight/components'
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { agentLoop } from '../../../components/docs/pictures/agents.js'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
+import PmExec from '../../../components/docs/PmExec.astro'
 
 Your coding agent runs the same commands you do. Add `--format json` and every answer comes back as data it can read.
 
 ```sh
-bunx skills add vznjs/vx
 vx last --failed --format json
 ```
 
@@ -32,9 +32,7 @@ No MCP server, no plugin: any agent that can run a shell command can drive vx.
 
 1. **Install the skill** in your workspace:
 
-   ```sh
-   bunx skills add vznjs/vx
-   ```
+   <PmExec pkg="skills" args="add vznjs/vx" />
 
 2. **Point it at the docs.** [llms.txt](https://vznjs.github.io/vx/llms.txt) lists every page as markdown. [llms-full.txt](https://vznjs.github.io/vx/llms-full.txt) holds them all in one file.
 
@@ -284,7 +282,7 @@ Each of `problems` is `{code, message}`. `VX_E_LOCK` means `vx lock` fixes it.
 
 ### Keep the skill in step with your vx
 
-`bunx skills add` installs the latest skill. To match the vx your workspace has installed, copy it from there:
+`skills add` installs the latest skill. To match the vx your workspace has installed, copy it from there:
 
 ```sh
 mkdir -p .claude/skills/vx

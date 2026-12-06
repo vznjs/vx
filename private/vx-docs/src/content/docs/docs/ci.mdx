@@ -9,8 +9,9 @@ tableOfContents: false
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { ciPipelines, lockCheck } from '../../../components/docs/pictures/ci.ts'
 import AffectedPicker from '../../../components/docs/ci/AffectedPicker.astro'
-import { Aside, Steps } from '@astrojs/starlight/components'
+import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
+import PmAdd from '../../../components/docs/PmAdd.astro'
 
 On CI, a pull request runs only the projects it changed. A push to `main` runs every project. Each is one command:
 
@@ -114,19 +115,17 @@ A fresh runner has an empty cache, so all six ran. The failure comes first; the 
 
 Add the CI plugin:
 
-```sh
-bun add -d @vzn/vx-ci
-```
+<PmAdd pkgs="@vzn/vx-ci" dev />
 
 Then declare it and two pipelines:
 
 ```ts title=".vx/workspace.ts" ins={2,6,7-10}
 import { defineWorkspace } from '@vzn/vx/config'
 import { github } from '@vzn/vx-ci'
-import { bun } from '@vzn/vx-lockfile'
+import { npm } from '@vzn/vx-lockfile'
 
 export default defineWorkspace({
-  plugins: [bun(), github()],
+  plugins: [npm(), github()],
   pipelines: {
     pr: { tasks: ['lint', 'test', 'build'], affected: true },
     main: { tasks: ['lint', 'test', 'build'] },
@@ -148,26 +147,101 @@ git commit -m "ci: run vx on GitHub Actions"
 
 ## GitHub Actions
 
-```yaml title=".github/workflows/ci.yml" mark={17-18}
-name: ci
-on:
-  pull_request:
-  merge_group:
-  push:
-    branches: [main]
-jobs:
-  ci:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bun vx lock --check
-      - run: >
-          bun vx pipeline ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
-```
+<Tabs syncKey="pm">
+  <TabItem label="npm">
+    ```yaml title=".github/workflows/ci.yml" mark={17-19}
+    name: ci
+    on:
+      pull_request:
+      merge_group:
+      push:
+        branches: [main]
+    jobs:
+      ci:
+        runs-on: ubuntu-latest
+        permissions:
+          contents: read
+        steps:
+          - uses: actions/checkout@v4
+          - uses: actions/setup-node@v4
+          - run: npm ci
+          - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
+          - run: vx lock --check
+          - run: >
+              vx pipeline ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
+    ```
+  </TabItem>
+  <TabItem label="pnpm">
+    ```yaml title=".github/workflows/ci.yml" mark={17-19}
+    name: ci
+    on:
+      pull_request:
+      merge_group:
+      push:
+        branches: [main]
+    jobs:
+      ci:
+        runs-on: ubuntu-latest
+        permissions:
+          contents: read
+        steps:
+          - uses: actions/checkout@v4
+          - uses: pnpm/action-setup@v4
+          - run: pnpm install --frozen-lockfile
+          - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
+          - run: vx lock --check
+          - run: >
+              vx pipeline ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
+    ```
+  </TabItem>
+  <TabItem label="Yarn">
+    ```yaml title=".github/workflows/ci.yml" mark={16-18}
+    name: ci
+    on:
+      pull_request:
+      merge_group:
+      push:
+        branches: [main]
+    jobs:
+      ci:
+        runs-on: ubuntu-latest
+        permissions:
+          contents: read
+        steps:
+          - uses: actions/checkout@v4
+          - run: corepack enable && yarn install --immutable
+          - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
+          - run: vx lock --check
+          - run: >
+              vx pipeline ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
+    ```
+  </TabItem>
+  <TabItem label="Bun">
+    ```yaml title=".github/workflows/ci.yml" mark={17-19}
+    name: ci
+    on:
+      pull_request:
+      merge_group:
+      push:
+        branches: [main]
+    jobs:
+      ci:
+        runs-on: ubuntu-latest
+        permissions:
+          contents: read
+        steps:
+          - uses: actions/checkout@v4
+          - uses: oven-sh/setup-bun@v2
+          - run: bun install --frozen-lockfile
+          - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
+          - run: vx lock --check
+          - run: >
+              vx pipeline ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
+    ```
+  </TabItem>
+</Tabs>
+
+Pick your package manager. Each tab installs the workspace and puts `vx` on the job's `PATH`.
 
 `vx lock --check` fails the job when a config changed without `vx lock`. The last step picks `pr` on a pull request, `main` everywhere else.
 
@@ -268,7 +342,7 @@ Without it, a failure skips only the tasks that depend on it, and the rest still
 nightly: { tasks: ['test', 'e2e'], retries: 1, timeout: '30m', force: true },
 ```
 
-`force: true` runs every task again, ignoring the cache. Call it from a scheduled workflow: `bun vx pipeline nightly`.
+`force: true` runs every task again, ignoring the cache. Call it from a scheduled workflow: `vx pipeline nightly`.
 
 ### Check a plan in a script
 
@@ -285,10 +359,10 @@ Declare `gitlab()` from the same package. In a merge request it gives `--affecte
 ```ts title=".vx/workspace.ts"
 import { defineWorkspace } from '@vzn/vx/config'
 import { gitlab } from '@vzn/vx-ci'
-import { bun } from '@vzn/vx-lockfile'
+import { npm } from '@vzn/vx-lockfile'
 
 export default defineWorkspace({
-  plugins: [bun(), gitlab()],
+  plugins: [npm(), gitlab()],
   pipelines: {
     pr: { tasks: ['lint', 'test', 'build'], affected: true },
     main: { tasks: ['lint', 'test', 'build'] },
@@ -296,11 +370,11 @@ export default defineWorkspace({
 })
 ```
 
-Run `bun vx lock --check`, then `bun vx pipeline pr` in a merge request and `main` on the default branch. Each plugin does nothing outside its own CI, so you can declare both.
+Run `vx lock --check`, then `vx pipeline pr` in a merge request and `main` on the default branch. Each plugin does nothing outside its own CI, so you can declare both.
 
 ### Sandboxed tasks
 
-A task with [`exec.sandbox`](../sandboxing/) needs the OS sandbox on the runner. Add `bun vx setup github` (or `gitlab`) after `bun install` ([vx-ci](../../plugins/vx-ci/#the-sandbox-runtime-vx-setup)).
+A task with [`exec.sandbox`](../sandboxing/) needs the OS sandbox on the runner. Add `vx setup github` (or `gitlab`) after your install step ([vx-ci](../../plugins/vx-ci/#the-sandbox-runtime-vx-setup)).
 
 ### Flaky tasks
 

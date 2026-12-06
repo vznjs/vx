@@ -42,16 +42,56 @@ flowchart LR
 An arrow reads "is used by". From the workspace root, add Vite, Vitest
 and the two projects:
 
-```sh
-bun add -d vite vitest
-for p in admin api; do
-  mkdir -p packages/$p/src
-  cp packages/ui/vite.config.ts packages/$p/
-  echo "{ \"name\": \"@demo/$p\", \"type\": \"module\" }" > packages/$p/package.json
-  echo "export const name = '$p'" > packages/$p/src/index.ts
-done
-(cd packages/admin && bun add @demo/ui@workspace:*)
-```
+<Tabs syncKey="pm">
+  <TabItem label="npm">
+    ```sh
+    npm install -D vite vitest
+    for p in admin api; do
+      mkdir -p packages/$p/src
+      cp packages/ui/vite.config.ts packages/$p/
+      echo "{ \"name\": \"@demo/$p\", \"version\": \"0.0.0\", \"type\": \"module\" }" > packages/$p/package.json
+      echo "export const name = '$p'" > packages/$p/src/index.ts
+    done
+    (cd packages/admin && npm pkg set dependencies.@demo/ui='*') && npm install
+    ```
+  </TabItem>
+  <TabItem label="pnpm">
+    ```sh
+    pnpm add -Dw vite vitest
+    for p in admin api; do
+      mkdir -p packages/$p/src
+      cp packages/ui/vite.config.ts packages/$p/
+      echo "{ \"name\": \"@demo/$p\", \"version\": \"0.0.0\", \"type\": \"module\" }" > packages/$p/package.json
+      echo "export const name = '$p'" > packages/$p/src/index.ts
+    done
+    (cd packages/admin && pnpm pkg set dependencies.@demo/ui='workspace:*') && pnpm install
+    ```
+  </TabItem>
+  <TabItem label="Yarn">
+    ```sh
+    yarn add -D -W vite vitest
+    for p in admin api; do
+      mkdir -p packages/$p/src
+      cp packages/ui/vite.config.ts packages/$p/
+      echo "{ \"name\": \"@demo/$p\", \"version\": \"0.0.0\", \"type\": \"module\" }" > packages/$p/package.json
+      echo "export const name = '$p'" > packages/$p/src/index.ts
+    done
+    (cd packages/admin && npm pkg set dependencies.@demo/ui='*') && yarn
+    ```
+  </TabItem>
+  <TabItem label="Bun">
+    ```sh
+    bun add -d vite vitest
+    for p in admin api; do
+      mkdir -p packages/$p/src
+      cp packages/ui/vite.config.ts packages/$p/
+      echo "{ \"name\": \"@demo/$p\", \"version\": \"0.0.0\", \"type\": \"module\" }" > packages/$p/package.json
+      echo "export const name = '$p'" > packages/$p/src/index.ts
+    done
+    (cd packages/admin && bun add @demo/ui@workspace:*)
+    ```
+  </TabItem>
+</Tabs>
 
 Give every project a test. This replaces `web`'s `API_URL` test:
 
@@ -1057,7 +1097,7 @@ vx run build --filter @demo/wbe
 - **`waiting for another vx run (pid …)`.** One run per workspace at a time. It starts when that one ends.
 
   `a vx watch cycle` or `a vx cache clean` in its place names what holds it.
-- **`vx: command not found`.** vx is not installed: `bunx @vzn/vx init` installs it, or `bun add -g @vzn/vx`.
+- **`vx: command not found`.** vx is not installed. See [What is vx?](../).
 
 - **Only one package ran.** With no flag, `vx run build` runs the
   package you are in, plus what it depends on. Add `--all` for every
