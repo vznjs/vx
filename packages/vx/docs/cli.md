@@ -3,9 +3,10 @@
 Every `vx` command, flag and output. Each command has its own section below.
 
 ```sh
-# The prebuilt standalone binary; inside a project
-# that installs @vzn/vx, it runs that one (§ Which vx runs):
-bun add -g @vzn/vx
+# The prebuilt standalone binary, with your package manager
+# (npm, pnpm, Yarn or Bun); inside a project that installs
+# @vzn/vx, it runs that one (§ Which vx runs):
+npm install -g @vzn/vx
 
 # From source (Bun ≥ 1.4.4):
 bun src/bin.ts --version

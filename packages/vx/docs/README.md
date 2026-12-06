@@ -104,12 +104,11 @@ each is recorded in [optimizations.md](./optimizations.md).
 ## Adopt it in two minutes
 
 ```bash
-bunx @vzn/vx init   # installs vx, writes .vx/workspace.ts and a root vx.config.ts
-# …or globally, as the prebuilt standalone binary:
-bun add -g @vzn/vx
+npm install -g @vzn/vx   # or pnpm, Yarn, Bun: the prebuilt standalone binary
+vx init                  # adds vx to the project, writes .vx/workspace.ts and a root vx.config.ts
 ```
 
-A local install's `vx` is not on PATH: run it as `bunx @vzn/vx` (or `npx @vzn/vx`).
+A local install's `vx` is not on PATH: run it through your package manager (`npx @vzn/vx`, `pnpm exec vx`).
 A global vx run inside a project that installs `@vzn/vx` hands the call
 to that project's own, so the lockfile's version runs.
 
