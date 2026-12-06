@@ -342,7 +342,9 @@ it("the run's stop ends a task its executor holds unstarted not run, one begun a
   })
   expect(
     r.outcomes
-      .map((o) => [o.node.id, o.status, o.timing === undefined])
+      // Never started, so no start or end; a queue wait before dispatch
+      // (`queuedMs`, 1 ms or more on a loaded machine) is real and stays.
+      .map((o) => [o.node.id, o.status, o.timing?.startNs === undefined])
       .toSorted((a, b) => String(a[0]).localeCompare(String(b[0]))),
   ).toEqual([
     ['app#begun', 'aborted', false],
