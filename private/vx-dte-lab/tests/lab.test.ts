@@ -6,15 +6,7 @@ import { capture, titleAt } from '../src/cases.ts'
 import { play } from '../src/play.ts'
 import { read, report } from '../src/report.ts'
 import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
-import {
-  compact,
-  dependants,
-  earliestOn,
-  metrics,
-  place,
-  settle,
-  type Schedule,
-} from '../src/schedule.ts'
+import { canRun, metrics, place, settle, type Schedule } from '../src/schedule.ts'
 
 const t = (id: string, deps: string[], s: number, cores = 1): SimTask => ({
   id,
@@ -90,7 +82,7 @@ it('pulls each task to its earliest start on its own worker', () => {
     ],
     endMs: 0,
   }
-  const c = compact(two, sched)
+  const c = place(two, sched)
   expect(c.slots.map((x) => [x.id, x.start])).toEqual([
     ['a#build', 10_000],
     ['a#test', 20_000],
@@ -99,43 +91,40 @@ it('pulls each task to its earliest start on its own worker', () => {
   expect(metrics(two, c).violations).toEqual([])
 })
 
-it('lets a dragged task land only where the graph allows, and moves what waits on it', () => {
+it('lands a dropped task the moment the graph lets it, never later', () => {
   const lane = (id: string, cores: number) =>
     ({ id, size: 'w', cores, platform: '', spawnAt: 0, joinAt: 10_000, leaveAt: 0 }) as const
-  const sched = place(
-    two,
-    {
-      lanes: [lane('w#1', 1), lane('w#2', 1)],
-      slots: [
-        { id: 'a#build', worker: 'w#1', start: 0, free: 0, end: 0 },
-        { id: 'a#test', worker: 'w#1', start: 0, free: 0, end: 0 },
-        { id: 'b#lint', worker: 'w#2', start: 0, free: 0, end: 0 },
-      ],
-      endMs: 0,
-    },
-    () => true,
-  )
-  // a#test asked for 5 s on w#2: its dependency ends at 20 s.
-  expect(earliestOn(two, sched, 'a#test', 'w#2', 5_000)).toBe(20_000)
-  // b#lint asked for 15 s on w#1: a#build then a#test hold its one core until 40 s.
-  expect(earliestOn(two, sched, 'b#lint', 'w#1', 15_000)).toBe(40_000)
-  // a#build dropped at 30 s: a#test moves after it, never before.
-  const moved = place(
-    two,
-    { ...sched, slots: sched.slots.map((x) => (x.id === 'a#build' ? { ...x, start: 30_000 } : x)) },
-    (id) => !dependants(two, 'a#build').has(id),
-  )
-  const at = new Map(moved.slots.map((x) => [x.id, x.start]))
-  expect(at.get('a#build')).toBe(30_000)
-  expect(at.get('a#test')).toBe(40_000)
-  expect(metrics(two, moved).violations).toEqual([])
-  // Back to 10 s: a#test follows it back to 20 s.
-  const back = place(
-    two,
-    { ...moved, slots: moved.slots.map((x) => (x.id === 'a#build' ? { ...x, start: 10_000 } : x)) },
-    (id) => !dependants(two, 'a#build').has(id),
-  )
-  expect(back.slots.find((x) => x.id === 'a#test')!.start).toBe(20_000)
+  const at = (sched: Schedule) => Object.fromEntries(sched.slots.map((x) => [x.id, x.start]))
+  const base: Schedule = {
+    lanes: [lane('w#1', 1), lane('w#2', 1)],
+    slots: [
+      { id: 'a#build', worker: 'w#1', start: 0, free: 0, end: 0 },
+      { id: 'a#test', worker: 'w#1', start: 0, free: 0, end: 0 },
+      { id: 'b#lint', worker: 'w#2', start: 0, free: 0, end: 0 },
+    ],
+    endMs: 0,
+  }
+  const drop = (sched: Schedule, id: string, worker: string, ms: number) =>
+    place(two, {
+      ...sched,
+      slots: sched.slots.map((x) => (x.id === id ? { ...x, worker, start: ms } : x)),
+    })
+  const run = place(two, base)
+  expect(at(run)).toEqual({ 'a#build': 10_000, 'a#test': 20_000, 'b#lint': 10_000 })
+  // Dropped at 5 s on w#2: it waits for a#build, then starts at once (b#lint is done by 15 s).
+  expect(at(drop(run, 'a#test', 'w#2', 5_000))['a#test']).toBe(20_000)
+  // Dropped at 90 s: no delay, it still starts when a#build ends.
+  expect(at(drop(run, 'a#test', 'w#1', 90_000))['a#test']).toBe(20_000)
+  // Dropped at 15 s on w#1, ahead of a#test: it takes the core first, a#test follows.
+  expect(at(drop(run, 'b#lint', 'w#1', 15_000))).toEqual({
+    'a#build': 10_000,
+    'b#lint': 20_000,
+    'a#test': 25_000,
+  })
+  expect(metrics(two, drop(run, 'b#lint', 'w#1', 15_000)).violations).toEqual([])
+  expect(canRun(two, { ...lane('m#1', 1), platform: 'mac' }, 'a#test')).toBe(false)
+  const { joinAt: _never, ...cancelled } = lane('w#3', 1)
+  expect(canRun(two, cancelled, 'a#test')).toBe(false)
 })
 
 it('exports a report that imports back as the same scenario and run', () => {

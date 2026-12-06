@@ -6,7 +6,8 @@
 import { projectOf, type Scenario } from '../scenario.ts'
 import {
   coresOf,
-  earliestOn,
+  canRun,
+  place,
   type Lane,
   type Metrics,
   type Schedule,
@@ -18,8 +19,8 @@ export interface TimelineView {
   readonly spanMs: number
   readonly widthPx: number
   readonly colors: ReadonlyMap<string, string>
-  /** Drag to change: called with the task's new start and worker, always one the graph allows. */
-  readonly onMove?: (id: string, worker: string, start: number) => void
+  /** Drag to change: the task's new worker, and the time dropped at, which orders it among the rest. */
+  readonly onMove?: (id: string, worker: string, at: number) => void
   readonly onRemoveLane?: (id: string) => void
   /** Set the cores of a worker's kind (`size`), every worker of it. */
   readonly onLaneCores?: (size: string, cores: number) => void
@@ -206,30 +207,49 @@ export function renderTimeline(
         `history: ${known === undefined ? 'none' : sec(known)} · ${t?.ran?.cores ?? 1} cores`,
       ].join('\n')
       track.appendChild(bar)
-      if (editable)
+      if (editable) {
+        // Where the drop lands: the whole run placed again with this task on the worker
+        // under the pointer, every task at its earliest. The pointer's time only says
+        // who goes first; nothing waits that could start.
+        let last = ''
+        let at: number | undefined
+        const land = (lane2: Lane, hint: number): number | undefined => {
+          const key = `${lane2.id}:${hint}`
+          if (key === last) return at
+          last = key
+          at = !canRun(s, lane2, sl.id)
+            ? undefined
+            : place(s, {
+                ...sched,
+                slots: sched.slots.map((o) =>
+                  o.id === sl.id ? { ...o, worker: lane2.id, start: hint } : o,
+                ),
+              }).slots.find((o) => o.id === sl.id)!.start
+          return at
+        }
         drag(bar, (dx, dy, y, done) => {
-          // The bar follows the pointer; the ghost shows where the graph lets it land:
-          // after its dependencies, once the worker joined, where its cores are free.
           bar.style.transform = done ? '' : `translate(${dx}px, ${dy}px)`
           bar.classList.toggle('dragging', !done)
           const over = trackAt(tracks, y) ?? track
           const lane2 = tracks.get(over)!
-          const at = earliestOn(s, sched, sl.id, lane2.id, Math.max(0, snap(sl.start + dx / px)))
+          const hint = Math.max(0, snap(sl.start + dx / px))
+          const to = land(lane2, hint)
           for (const tr of tracks.keys()) tr.classList.toggle('drop', !done && tr === over)
           ghost.remove()
           if (!done) {
-            ghost.classList.toggle('no', at === undefined)
-            ghost.style.left = `${x(at ?? lane2.spawnAt)}px`
+            ghost.classList.toggle('no', to === undefined)
+            ghost.style.left = `${x(to ?? lane2.spawnAt)}px`
             ghost.style.width = bar.style.width
             ghost.style.top = over === track ? bar.style.top : '2px'
             ghost.style.height = bar.style.height
             ghost.textContent =
-              at === undefined ? `can't run on ${lane2.id}` : `${sec(at)} · ${lane2.id}`
+              to === undefined ? `can't run on ${lane2.id}` : `${sec(to)} · ${lane2.id}`
             over.appendChild(ghost)
             return
           }
-          if (at !== undefined) view.onMove!(sl.id, lane2.id, at)
+          if (to !== undefined) view.onMove!(sl.id, lane2.id, hint)
         })
+      }
     }
     el.appendChild(track)
     tl.appendChild(el)

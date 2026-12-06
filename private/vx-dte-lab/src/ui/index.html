@@ -40,13 +40,12 @@
         <h2>
           Yours
           <small
-            >drag a task to another time or worker: it lands at the first spot its dependencies and
-            the worker's cores allow, and what waits on it moves along</small
+            >drag a task to another worker or ahead of others: every task starts the moment its
+            dependencies are done and a core is free, never later</small
           >
         </h2>
         <div class="bar">
           <button id="reset" type="button">Copy the planner's</button>
-          <button id="compact" type="button">Pull every task earlier</button>
           <button id="add-worker" type="button">+ Worker</button>
         </div>
         <div id="mine" class="timeline"></div>

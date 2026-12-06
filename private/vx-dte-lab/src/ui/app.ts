@@ -11,7 +11,7 @@ import {
   type SimTask,
   type WorkerSpec,
 } from '../scenario.ts'
-import { compact, dependants, metrics, place, type Metrics, type Schedule } from '../schedule.ts'
+import { metrics, place, type Metrics, type Schedule } from '../schedule.ts'
 import { autoLayout, colors, H, renderGraph, W, type Selection } from './graph.ts'
 import { renderTimeline, sec } from './timeline.ts'
 
@@ -177,9 +177,7 @@ async function plan(): Promise<void> {
   const drawn = st.mine ?? st.scenario.expected
   // Untouched, the drawn run is the planner's as the sim played it; settled only once moved.
   st.mine =
-    st.edited && drawn !== undefined
-      ? place(st.scenario, merge(drawn, st.planner), () => true)
-      : st.planner
+    st.edited && drawn !== undefined ? place(st.scenario, merge(drawn, st.planner)) : st.planner
   st.mineM = metrics(st.scenario, st.mine)
   status(`planned in ${Math.round(performance.now() - started)} ms`)
   drawRun()
@@ -202,11 +200,9 @@ function merge(mine: Schedule, planner: Schedule): Schedule {
 }
 
 /** `next` placed so the graph holds: a task never starts before its dependencies end or where its cores are taken. */
-function changeMine(next: Schedule, moved?: string): void {
+function changeMine(next: Schedule): void {
   st.edited = true
-  // What waits on a moved task follows it, earlier too; every other task keeps its start where it can.
-  const loose = moved === undefined ? new Set<string>() : dependants(st.scenario, moved)
-  st.mine = place(st.scenario, next, (id) => !loose.has(id))
+  st.mine = place(st.scenario, next)
   st.mineM = metrics(st.scenario, st.mine)
   set({ ...st.scenario, expected: st.mine }, false)
   drawRun()
@@ -251,13 +247,10 @@ function drawRun(): void {
   renderTimeline($('mine'), st.scenario, st.mine, st.mineM, {
     ...view,
     onMove: (id, worker, start) =>
-      changeMine(
-        {
-          ...st.mine!,
-          slots: st.mine!.slots.map((x) => (x.id === id ? { ...x, worker, start } : x)),
-        },
-        id,
-      ),
+      changeMine({
+        ...st.mine!,
+        slots: st.mine!.slots.map((x) => (x.id === id ? { ...x, worker, start } : x)),
+      }),
     // A worker's cores are its kind's, so the planner plays the same workers yours do.
     onLaneCores: (size, cpu) =>
       set({
@@ -566,7 +559,6 @@ $('reset').onclick = () => {
   set(rest as Scenario, false)
   drawRun()
 }
-$('compact').onclick = () => st.mine && changeMine(compact(st.scenario, st.mine))
 $('add-kind').onclick = addSize
 $('add-worker').onclick = () => {
   if (st.mine === undefined) return
