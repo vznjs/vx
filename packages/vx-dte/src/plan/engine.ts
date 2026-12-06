@@ -826,6 +826,12 @@ export class Engine {
     const sp = this.sizes[z]!.spreadMs
     return sp === undefined || sp > 0 ? t : Math.max(t, r - this.lead(z))
   }
+  /** Whether a task not done yet waits for `i`. */
+  private waitedOn(i: number): boolean {
+    for (let q = this.kOff[i]!; q < this.kOff[i + 1]!; q++)
+      if (this.state[this.kArr[q]!] !== DONE) return true
+    return false
+  }
   /** How long before a worker is needed to ask for it: the slowest join this run has seen, else history's warm-up. */
   private lead(z: number): number {
     const j = this.joins[z]!
@@ -2574,7 +2580,7 @@ export class Engine {
           // past its time with dependants to come: when they are ready is not known either
           (state[i] === RUNNING &&
             this.kms[i] != null &&
-            this.kOff[i + 1]! > this.kOff[i]! &&
+            this.waitedOn(i) &&
             this.progress[i]! > OVERRUN * this.est(i))
         )
           unknownOn[plat[i]!] = 1
