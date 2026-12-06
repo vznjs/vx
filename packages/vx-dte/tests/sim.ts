@@ -6,6 +6,7 @@
 // plays in milliseconds. What the summary's Workers table would say
 // comes back with it.
 
+import { appendFileSync } from 'node:fs'
 import type { TaskNode } from '@vzn/vx'
 import type { Size } from '../src/plan/model.js'
 import { Planner, type PlannerSize } from '../src/plan/planner.js'
@@ -143,8 +144,53 @@ interface Live extends SimWorker {
 
 const DEFAULT_WARM_UP_MS = 20_000
 
+/**
+ * `VX_DTE_SIM_RECORD=<file>`: each play appends one JSON line, its graph,
+ * options (functions as the values it asked of them), end and the test
+ * line that played it, so private/vx-dte-lab can replay every case.
+ */
+const RECORD = process.env.VX_DTE_SIM_RECORD
+
+function record(
+  graph: readonly SimTask[],
+  options: SimOptions,
+  warmUps: readonly { n: number; size: string; k: number; ms: number }[],
+  lost: Record<string, number>,
+  endMs: number,
+): void {
+  const frames = (new Error().stack ?? '').split('\n')
+  const at = frames.map((f) => /([^/\s(]+\.test\.ts):(\d+)/.exec(f)).find((m) => m !== null)
+  const map = (m: ReadonlyMap<string, number> | undefined) =>
+    m === undefined ? undefined : Object.fromEntries(m)
+  const { warmUpMs: _w, lostAfterMs: _l, ...plain } = options
+  appendFileSync(
+    RECORD!,
+    `${JSON.stringify({
+      at: at === undefined ? undefined : { file: at[1], line: Number(at[2]) },
+      graph,
+      options: {
+        ...plain,
+        warmUpsMs: map(options.warmUpsMs),
+        spreadsMs: map(options.spreadsMs),
+        paces: map(options.paces),
+        paceSpreads: map(options.paceSpreads),
+        likely: options.likely === undefined ? undefined : [...options.likely],
+      },
+      warmUps,
+      lost,
+      endMs,
+    })}\n`,
+  )
+}
+
 export function simulate(graph: readonly SimTask[], options: SimOptions): SimResult {
-  const warmUpOf = options.warmUpMs ?? (() => DEFAULT_WARM_UP_MS)
+  const asked: { n: number; size: string; k: number; ms: number }[] = []
+  const lostAsked: Record<string, number> = {}
+  const warmUpOf = (n: number, size: string, k: number): number => {
+    const ms = options.warmUpMs?.(n, size, k) ?? DEFAULT_WARM_UP_MS
+    if (RECORD !== undefined) asked.push({ n, size, k, ms })
+    return ms
+  }
   const home = options.home ?? options.sizes[0]?.platform ?? ''
   const byId = new Map(graph.map((t) => [t.id, t]))
   const platformOf = (t: SimTask): string => t.platform ?? home
@@ -412,7 +458,10 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
         w.joinedAt = now
         planner.joined(w.id, now)
         const after = options.lostAfterMs?.(w.id)
-        if (after !== undefined) w.loseAt = now + after
+        if (after !== undefined) {
+          w.loseAt = now + after
+          if (RECORD !== undefined) lostAsked[w.id] = after
+        }
       }
       if (w.loseAt !== undefined && w.loseAt <= now) {
         // Lost: what it ran goes back to the queue, and its files with it.
@@ -453,6 +502,7 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
   }
   const online = workers.reduce((a, w) => a + w.cores * w.onlineMs, 0)
   const cpu = workers.reduce((a, w) => a + w.cpuMs, 0)
+  if (RECORD !== undefined) record(graph, options, asked, lostAsked, now)
   return {
     endMs: now,
     workers: workers.map(({ running: _r, size: _s, joinAt: _j, loseAt: _l, ...w }) => w),

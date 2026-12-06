@@ -74,6 +74,13 @@ export default defineProject({
       inputs: { files: ['README.md', 'package.json'] },
     },
 
+    // What @vzn/vx-dte-lab plays through its node_modules: the planner,
+    // the sim and the sim tests it records. Never run; its key reaches the lab's tasks.
+    sim: {
+      description: 'the planner and sim tests the DTE lab replays',
+      inputs: { files: ['src/**', 'tests/**', 'scripts/**', 'package.json'] },
+    },
+
     lint: {
       dependsOn: ['lint.*'],
     },
