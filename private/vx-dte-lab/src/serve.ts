@@ -10,13 +10,15 @@ import { parseArgs } from 'node:util'
 import page from './ui/index.html'
 import { capture, sourcesKey } from './cases.ts'
 import { play } from './play.ts'
-import { problems, type Scenario } from './scenario.ts'
+import { problems, projectOf, type Scenario } from './scenario.ts'
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: { port: { type: 'string', default: '4747' } },
 })
 
+/** A case to look at stays small: one with more projects is not listed. */
+const MAX_PROJECTS = 3
 const CASES = path.resolve(import.meta.dir, '../.cases')
 let cases: Scenario[] = []
 let state: { phase: 'loading' | 'ready' | 'error'; error?: string } = { phase: 'ready' }
@@ -57,7 +59,10 @@ const server = Bun.serve({
     '/api/cases': () =>
       Response.json({
         ...state,
-        cases: cases.map((c, i) => ({ i, name: c.name, source: c.source })),
+        cases: cases
+          .map((c, i) => ({ i, name: c.name, source: c.source, c }))
+          .filter(({ c }) => new Set(c.tasks.map((t) => projectOf(t.id))).size <= MAX_PROJECTS)
+          .map(({ c: _c, ...row }) => row),
       }),
     '/api/cases/:i': (req) => {
       const c = cases[Number(req.params.i)]

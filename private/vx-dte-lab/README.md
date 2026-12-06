@@ -24,7 +24,8 @@ bun private/vx-dte-lab/src/serve.ts report.json other.json   # these show under 
   workers, empty workers, idle time, and impossible or over-booked starts.
 - **Sim tests**: every `simulate` call of vx-dte's sim tests, recorded
   with `VX_DTE_SIM_RECORD` the first time the server starts (about 20 s),
-  and again whenever vx-dte's sources change (cached in `.cases/`).
+  and again whenever vx-dte's sources change (cached in `.cases/`). Only
+  cases with 3 projects or fewer are listed.
 
 ## The JSON
 
