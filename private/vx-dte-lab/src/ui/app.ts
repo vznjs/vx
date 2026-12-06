@@ -283,10 +283,12 @@ function withIdle(p: Schedule): Schedule {
 function replace(mine: Schedule, planner: Schedule): Schedule {
   const base = withIdle(planner)
   const cpu = new Map(st.scenario.sizes.map((z) => [z.name, z.cpu]))
+  // A preset kind stays a kind with Any size off: a switch never takes a row from you.
+  const kinds = new Map([...SIZES.map((z) => [z.name, z.cpu] as const), ...cpu])
   const lanes = [
     ...mine.lanes
-      .filter((l) => cpu.has(l.size) || base.lanes.some((b) => b.id === l.id))
-      .map((l) => ({ ...l, cores: cpu.get(l.size) ?? l.cores })),
+      .filter((l) => kinds.has(l.size) || base.lanes.some((b) => b.id === l.id))
+      .map((l) => ({ ...l, cores: kinds.get(l.size) ?? l.cores })),
     // Your rows are yours: only a worker you declared since (+ Worker) joins them, never one
     // the planner asked, so the Any size switch changes the planner's run, not yours.
     ...base.lanes.filter(
