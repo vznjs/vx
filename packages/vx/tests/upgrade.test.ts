@@ -370,7 +370,7 @@ describe('a release from the npm registry', () => {
   it('a key id it does not pin is refused with the installer hint', async () => {
     const r = await upgradeAgainst(manifest({ keyid: 'SHA256:rotated' }), TEST_KEY)
     expect(r.outcome).toBe(
-      `vx upgrade: ${PKG}@9.9.9 is signed with an npm key this vx does not know (SHA256:rotated) — if npm rotated its signing key, this vx's installer needs updating: install the new release with bun add -g @vzn/vx@latest, or from https://github.com/vznjs/vx/releases. Nothing replaced`,
+      `vx upgrade: ${PKG}@9.9.9 is signed with an npm key this vx does not know (SHA256:rotated) — if npm rotated its signing key, this vx's installer needs updating: install the new release from https://github.com/vznjs/vx/releases, or with your package manager. Nothing replaced`,
     )
     expect([r.asked, r.dest, r.left]).toEqual([[MANIFEST_URL], 'old', ['vx']])
   })
@@ -1091,15 +1091,14 @@ describe('managedInstall', () => {
       )
   })
 
-  it('the cache refusal suggests bunx, never npx', () => {
+  it("the cache refusal names that cache's own runner", () => {
     let said = ''
     try {
       managedInstall(`/home/me/.npm/_npx/1a2b/${BIN}`, '/home/me')
     } catch (err) {
       said = (err as Error).message
     }
-    expect(said).toContain('bunx @vzn/vx@latest')
-    expect(said.replace(/\/_npx\//g, '')).not.toContain('npx')
+    expect(said).toContain('instead: npx @vzn/vx@latest')
   })
 
   it('a binary installed by hand is no package manager’s', () => {
@@ -1354,7 +1353,7 @@ describe('upgradeOnlyGlobal: `vx upgrade -g` moves only the global vx', () => {
     await mkdir(path.dirname(bin), { recursive: true })
     await writeFile(bin, '')
     await expect(upgradeOnlyGlobal(bin, '9.9.9', '0.0.1')).rejects.toThrow(
-      `vx upgrade -g: no global vx ran — ${bin} is the project's own. Install one (bun add -g @vzn/vx), or run \`vx upgrade\` to move the project's`,
+      `vx upgrade -g: no global vx ran — ${bin} is the project's own. Install one (npm install -g @vzn/vx@latest), or run \`vx upgrade\` to move the project's`,
     )
   })
 

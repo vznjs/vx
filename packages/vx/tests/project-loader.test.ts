@@ -43,7 +43,7 @@ describe('loadProjectConfig', () => {
     expect(err?.name).toBe('UserError')
     expect(err?.message).toContain(`Project config ${file}`)
     expect(err?.message).toContain("cannot find '@vzn/vx'")
-    expect(err?.message).toContain('bun add -d @vzn/vx')
+    expect(err?.message).toContain("add @vzn/vx to the workspace's devDependencies")
     expect(err?.message).not.toContain('vx-bust')
     // Any other unresolved package: same shape, no vx-specific hint.
     await writeFile(file, "import x from 'no-such-package-xyz'\nexport default { tasks: {} }\n")
@@ -1559,7 +1559,7 @@ describe('configLoadError classifies by shape, not by instanceof', () => {
     const err = { name: 'ResolveMessage', message: "Cannot find package '@vzn/vx' from '/w/p'" }
     const user = configLoadError(err, '/w/p/vx.config.ts', 'project')
     expect(user?.message).toBe(
-      "project config /w/p/vx.config.ts: cannot find '@vzn/vx'; install it in the workspace: bun add -d @vzn/vx",
+      "project config /w/p/vx.config.ts: cannot find '@vzn/vx'; add @vzn/vx to the workspace's devDependencies and install",
     )
   })
 
@@ -1571,10 +1571,10 @@ describe('configLoadError classifies by shape, not by instanceof', () => {
         'project',
       )?.message
     expect(hint('@vzn/vx-otel')).toBe(
-      "project config /w/p/vx.config.ts: cannot find '@vzn/vx-otel'; install it in the workspace: bun add -d @vzn/vx-otel",
+      "project config /w/p/vx.config.ts: cannot find '@vzn/vx-otel'; add @vzn/vx-otel to the workspace's devDependencies and install",
     )
     expect(hint('@vzn/vx-migrate/turbo')).toBe(
-      "project config /w/p/vx.config.ts: cannot find '@vzn/vx-migrate/turbo'; install it in the workspace: bun add -d @vzn/vx-migrate",
+      "project config /w/p/vx.config.ts: cannot find '@vzn/vx-migrate/turbo'; add @vzn/vx-migrate to the workspace's devDependencies and install",
     )
     // CONTROL: another scope gets no hint.
     expect(hint('@other/pkg')).toBe("project config /w/p/vx.config.ts: cannot find '@other/pkg'")

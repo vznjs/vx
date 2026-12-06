@@ -1272,7 +1272,7 @@ describe('workspace fields another runner spells elsewhere (D-38)', () => {
       return undefined
     }
     expect(where('pipeline')).toBe(
-      "vx spells it each package's `vx.config` `tasks` (`bunx @vzn/vx-migrate` writes them from turbo.json)",
+      "vx spells it each package's `vx.config` `tasks` (`vx init` writes them from turbo.json)",
     )
     expect(where('remoteCache')).toBe(
       'vx spells it a cache plugin in `plugins` (`turboCache()` or `nxCache()` from `@vzn/vx-migrate`)',

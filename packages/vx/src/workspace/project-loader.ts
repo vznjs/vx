@@ -492,7 +492,7 @@ export function configLoadError(err: unknown, configPath: string, kind: string):
     // missing plugin was told to install core.
     const hint =
       spec?.startsWith('@vzn/vx') === true
-        ? `; install it in the workspace: bun add -d ${spec.split('/').slice(0, 2).join('/')}`
+        ? `; add ${spec.split('/').slice(0, 2).join('/')} to the workspace's devDependencies and install`
         : ''
     return new UserError(`${kind} config ${configPath}: ${what}${hint}`)
   }
