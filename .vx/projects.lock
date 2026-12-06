@@ -748,9 +748,12 @@
 	lint.oxlint
 #lewu2os
 	test
-#1qf7r86
-{"cache":true,"dependsOn":["install","^sim"],"description":"bun test","exec":{"command":"bun test --only-failures --timeout=300000","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"sandbox":{"allow":{"read":["**/*"]}}},"inputs":{"files":["src/**","tests/**","package.json"]},"outputs":{"files":[]}}
-	test.bun
+#8q498s9
+{"cache":true,"dependsOn":["install","^sim"],"description":"bun test (metrics, stress, benchmark)","exec":{"command":"bun test --only-failures --timeout=300000 tests/lab.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"sandbox":{"allow":{"read":["**/*"]}}},"inputs":{"files":["src/**","tests/**","package.json"]},"outputs":{"files":[]}}
+	test.bun.lab
+#1d54ypb
+{"cache":true,"dependsOn":["install","^sim"],"description":"bun test (sim case replay)","exec":{"command":"bun test --only-failures --timeout=300000 tests/replay.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"sandbox":{"allow":{"read":["**/*"]}}},"inputs":{"files":["src/**","tests/**","package.json"]},"outputs":{"files":[]}}
+	test.bun.replay
 @vzn/vx-dte-service	{"path":"private/vx-dte-service"}
 #1o9csrk
 	install
