@@ -417,10 +417,18 @@ function fitRows(rows: Rows, row: number, n: number, ms: number, from: number): 
   return candidates.find((at) => busy.every((b) => b.to <= at + 1e-9 || at + ms <= b.from + 1e-9))!
 }
 
-/** Whether task `id` can run on worker `lane` at all: it joined, and it is of the task's platform. */
-export function canRun(s: Scenario, lane: Lane, id: string): boolean {
+/**
+ * Why task `id` can never run on worker `lane`, or undefined where it can:
+ * a worker that never joins, another platform, or fewer cores than the task
+ * books (a task never runs on a smaller worker).
+ */
+export function cannotRun(s: Scenario, lane: Lane, id: string): string | undefined {
   const t = s.tasks.find((u) => u.id === id)
-  return t !== undefined && lane.joinAt !== undefined && lane.platform === platformOf(s, t)
+  if (t === undefined) return 'no such task'
+  if (lane.joinAt === undefined) return `${lane.id} never joins`
+  if (lane.platform !== platformOf(s, t)) return `${lane.id} is another platform`
+  if (lane.cores < coresOf(t)) return `needs ${coresOf(t)} cores, ${lane.id} has ${lane.cores}`
+  return undefined
 }
 
 /**

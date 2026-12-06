@@ -57,7 +57,7 @@ export interface Scenario {
   readonly lost?: Readonly<Record<string, number>>
   /** Where each task sits in the graph editor. */
   readonly layout?: Readonly<Record<string, { x: number; y: number }>>
-  /** The planner may also ask any default kind (`SIZES`) the scenario does not declare. */
+  /** Any size workers: the planner may also ask any number of each preset kind (`SIZES`). */
   readonly anyKind?: boolean
   /** The run as it should go, drawn by hand: each worker and each task's slot on it. */
   readonly expected?: Schedule
@@ -196,7 +196,7 @@ export function revive(s: Scenario): Scenario {
 }
 
 /** A blank start: three projects, a build each, tests on the builds. */
-/** The worker kinds a new scenario offers: xs 1 core up to xxl 32. */
+/** The preset kinds: xs 1 core up to xxl 32. Any size workers lets the planner ask any number of them. */
 export const SIZES: readonly WorkerSpec[] = (
   [
     ['xs', 1],
@@ -206,7 +206,22 @@ export const SIZES: readonly WorkerSpec[] = (
     ['xl', 16],
     ['xxl', 32],
   ] as const
-).map(([name, cpu]) => ({ name, cpu, max: 4, memory: cpu * 4e9, startupMs: DEFAULT_STARTUP_MS }))
+).map(([name, cpu]) => ({
+  name,
+  cpu,
+  max: Infinity,
+  memory: cpu * 4e9,
+  startupMs: DEFAULT_STARTUP_MS,
+}))
+
+/** One worker of `cpu` cores, `w<n>`: a kind the run may ask once. */
+export const worker = (n: number, cpu: number): WorkerSpec => ({
+  name: `w${n}`,
+  cpu,
+  max: 1,
+  memory: cpu * 4e9,
+  startupMs: DEFAULT_STARTUP_MS,
+})
 
 export function starter(): Scenario {
   const t = (id: string, deps: string[], s: number, history: number | null = s): SimTask => ({
@@ -222,8 +237,7 @@ export function starter(): Scenario {
   return {
     format: FORMAT,
     name: 'Three projects',
-    sizes: SIZES.filter((z) => z.name === 'md'),
-    anyKind: true,
+    sizes: [worker(1, 4), worker(2, 4)],
     options: {},
     tasks: [
       t('ui#build', [], 30),

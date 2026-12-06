@@ -6,7 +6,7 @@ import { capture, titleAt } from '../src/cases.ts'
 import { play } from '../src/play.ts'
 import { read, report } from '../src/report.ts'
 import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
-import { canRun, metrics, place, settle, type Schedule } from '../src/schedule.ts'
+import { cannotRun, metrics, place, settle, type Schedule } from '../src/schedule.ts'
 
 const t = (id: string, deps: string[], s: number, cores = 1): SimTask => ({
   id,
@@ -122,9 +122,15 @@ it('lands a dropped task the moment the graph lets it, never later', () => {
     'a#test': 25_000,
   })
   expect(metrics(two, drop(run, 'b#lint', 'w#1', 15_000)).violations).toEqual([])
-  expect(canRun(two, { ...lane('m#1', 1), platform: 'mac' }, 'a#test')).toBe(false)
+  expect(cannotRun(two, { ...lane('m#1', 1), platform: 'mac' }, 'a#test')).toBe(
+    'm#1 is another platform',
+  )
+  expect(cannotRun(two, lane('w#1', 1), 'a#test')).toBeUndefined()
+  expect(cannotRun({ ...two, tasks: [t('a#test', [], 1, 2)] }, lane('w#1', 1), 'a#test')).toBe(
+    'needs 2 cores, w#1 has 1',
+  )
   const { joinAt: _never, ...cancelled } = lane('w#3', 1)
-  expect(canRun(two, cancelled, 'a#test')).toBe(false)
+  expect(cannotRun(two, cancelled, 'a#test')).toBe('w#3 never joins')
 })
 
 it('runs a task dropped on a core there, after what is ahead of it on that core', () => {

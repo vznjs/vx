@@ -9,70 +9,30 @@
   <body>
     <header>
       <strong class="brand">vx <span>DTE lab</span></strong>
-      <select id="pick" aria-label="Scenario"></select>
-      <button id="new" type="button">New</button>
+      <select id="pick" aria-label="Load a case"></select>
       <button id="import" type="button">Import JSON</button>
-      <button id="paste" type="button">Paste JSON</button>
-      <button id="export" type="button" class="primary">Export JSON</button>
+      <button id="export" type="button">Export JSON</button>
       <input id="file" type="file" accept=".json,application/json" hidden />
       <span id="status" aria-live="polite"></span>
     </header>
     <main>
       <section class="graph">
         <div class="bar">
-          <input id="name" aria-label="Scenario name" />
           <button id="add-project" type="button">+ Project</button>
           <button id="add-task" type="button">+ Task</button>
-          <button id="add-kind" type="button">+ Worker kind</button>
-          <button id="layout" type="button">Auto layout</button>
-          <span class="hint"
-            >Drag from a task's ● to another task: that one waits for it. Select and press Delete to
-            remove.</span
-          >
         </div>
         <div id="canvas" class="canvas"></div>
       </section>
-      <aside id="inspector"></aside>
-      <section class="run">
-        <div id="metrics"></div>
-        <h2>Planner <small>main's planner, played by vx-dte's sim</small></h2>
-        <div id="planner" class="timeline"></div>
-        <h2>
-          Yours
-          <small
-            >drag a task to another worker or ahead of others: every task starts the moment its
-            dependencies are done and a core is free, never later</small
-          >
-        </h2>
+      <aside id="task"></aside>
+      <section class="workers">
         <div class="bar">
-          <button id="reset" type="button">Copy the planner's</button>
-          <select id="worker-kind" aria-label="Kind of the worker to add"></select>
           <button id="add-worker" type="button">+ Worker</button>
+          <label class="switch"><input type="checkbox" id="any" /> Any size workers</label>
+          <div id="numbers"></div>
         </div>
-        <div id="mine" class="timeline"></div>
+        <div id="run" class="timeline"></div>
       </section>
     </main>
-    <dialog id="paste-dialog">
-      <form method="dialog">
-        <p>Paste a scenario or an exported report.</p>
-        <textarea id="paste-text" rows="16" cols="80"></textarea>
-        <menu>
-          <button value="cancel" type="submit">Cancel</button>
-          <button value="load" type="submit" class="primary">Load</button>
-        </menu>
-      </form>
-    </dialog>
-    <dialog id="export-dialog">
-      <form method="dialog">
-        <p>What is wrong, in your words (goes in the JSON as <code>note</code>):</p>
-        <textarea id="note" rows="4" cols="80"></textarea>
-        <menu>
-          <button value="cancel" type="submit">Cancel</button>
-          <button value="copy" type="submit">Copy</button>
-          <button value="save" type="submit" class="primary">Download</button>
-        </menu>
-      </form>
-    </dialog>
     <script type="module" src="./app.ts"></script>
   </body>
 </html>

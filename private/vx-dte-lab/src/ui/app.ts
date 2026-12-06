@@ -1,19 +1,9 @@
-// The page: pick or build a scenario, the planner plays it on the server,
-// you draw a better run, and the JSON carries all of it.
+// The page: tasks in a graph, workers as the rows of one timeline, the
+// planner's run drawn on them, and the JSON that carries all of it.
 
 import { read, report } from '../report.ts'
-import {
-  FORMAT,
-  kindsOf,
-  SIZES,
-  projectOf,
-  runs,
-  starter,
-  type Scenario,
-  type SimTask,
-  type WorkerSpec,
-} from '../scenario.ts'
-import { metrics, place, type Metrics, type Schedule } from '../schedule.ts'
+import { projectOf, SIZES, starter, worker, type Scenario, type SimTask } from '../scenario.ts'
+import { metrics, place, type Lane, type Metrics, type Schedule } from '../schedule.ts'
 import { autoLayout, colors, H, renderGraph, W, type Selection } from './graph.ts'
 import { renderTimeline } from './timeline.ts'
 
@@ -21,10 +11,8 @@ interface State {
   scenario: Scenario
   planner: Schedule | undefined
   plannerM: Metrics | undefined
+  /** The run as moved by hand, once a task was dragged; else the planner's is shown. */
   mine: Schedule | undefined
-  mineM: Metrics | undefined
-  /** The drawn run was moved: keep it across replans. */
-  edited: boolean
   selected: Selection | undefined
   problems: readonly string[]
 }
@@ -35,21 +23,21 @@ const st: State = {
   planner: undefined,
   plannerM: undefined,
   mine: undefined,
-  mineM: undefined,
-  edited: false,
   selected: undefined,
   problems: [],
 }
 const SAVED = 'vx-dte-lab:last'
+const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
-// ---- scenario edits -------------------------------------------------------
+// ---- edits -------------------------------------------------------------------
 
 function set(next: Scenario, replan = true): void {
   st.scenario = next
   localStorage.setItem(SAVED, JSON.stringify(next))
   if (replan) schedulePlay()
   drawGraph()
-  drawInspector()
+  drawTask()
+  $<HTMLInputElement>('any').checked = next.anyKind === true
 }
 
 const task = (id: string): SimTask | undefined => st.scenario.tasks.find((t) => t.id === id)
@@ -67,11 +55,6 @@ function renameTask(from: string, to: string): void {
     layout[to] = layout[from]!
     delete layout[from]
   }
-  if (st.mine !== undefined)
-    st.mine = {
-      ...st.mine,
-      slots: st.mine.slots.map((x) => (x.id === from ? { ...x, id: to } : x)),
-    }
   st.selected = { kind: 'task', id: to }
   set({
     ...s,
@@ -84,14 +67,14 @@ function renameTask(from: string, to: string): void {
   })
 }
 
-function addTask(project: string, at?: { x: number; y: number }): void {
+function addTask(project: string): void {
   const s = st.scenario
   let i = 1
   const id = (n: number): string => (project === '' ? `task${n}` : `${project}#task${n}`)
   while (task(id(i)) !== undefined) i++
   const layout = { ...autoLayout(s), ...s.layout }
   const same = Object.entries(layout).filter(([k]) => projectOf(k) === project)
-  const pos = at ?? {
+  const pos = {
     x: same.length > 0 ? Math.max(...same.map(([, p]) => p.x)) + W + 52 : 20,
     y:
       same.length > 0
@@ -111,18 +94,15 @@ function addTask(project: string, at?: { x: number; y: number }): void {
 
 function remove(sel: Selection): void {
   const s = st.scenario
-  if (sel.kind === 'edge') {
-    st.selected = undefined
-    set({
+  st.selected = undefined
+  if (sel.kind === 'edge')
+    return set({
       ...s,
       tasks: s.tasks.map((t) =>
         t.id === sel.to ? { ...t, deps: t.deps.filter((d) => d !== sel.from) } : t,
       ),
     })
-    return
-  }
   const { [sel.id]: _gone, ...layout } = s.layout ?? {}
-  st.selected = undefined
   set({
     ...s,
     layout,
@@ -132,87 +112,98 @@ function remove(sel: Selection): void {
   })
 }
 
-function dependsOn(a: string, b: string): boolean {
-  const seen = new Set<string>()
-  const walk = (id: string): boolean => {
-    if (id === b) return true
-    if (seen.has(id)) return false
-    seen.add(id)
-    return (task(id)?.deps ?? []).some(walk)
-  }
-  return walk(a)
-}
-
 function addEdge(from: string, to: string): void {
   if (task(to)?.deps.includes(from) === true) return
-  if (dependsOn(from, to))
-    return status(`${from} already waits on ${to}: that edge would make a cycle`)
+  const seen = new Set<string>()
+  const reaches = (id: string): boolean => {
+    if (id === to) return true
+    if (seen.has(id)) return false
+    seen.add(id)
+    return (task(id)?.deps ?? []).some(reaches)
+  }
+  if (reaches(from)) return status(`${from} already waits on ${to}: that link would make a cycle`)
   updateTask(to, (t) => ({ ...t, deps: [...t.deps, from] }))
 }
 
-// ---- the planner's play -------------------------------------------------------
+function addWorker(): void {
+  const s = st.scenario
+  let n = 1
+  while (s.sizes.some((z) => z.name === `w${n}`)) n++
+  set({ ...s, sizes: [...s.sizes, worker(n, 4)] })
+}
+
+function setCores(size: string, cpu: number): void {
+  const s = st.scenario
+  set({
+    ...s,
+    sizes: s.sizes.map((z) => (z.name === size ? { ...z, cpu, memory: cpu * 4e9 } : z)),
+  })
+}
+
+// ---- the planner's play ------------------------------------------------------
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let seq = 0
 function schedulePlay(): void {
   clearTimeout(timer)
-  timer = setTimeout(() => void plan(), 200)
+  timer = setTimeout(() => void plan(), 150)
 }
 
 async function plan(): Promise<void> {
   const mine = ++seq
-  const started = performance.now()
-  status('planning…')
   const res = await fetch('/api/play', { method: 'POST', body: JSON.stringify(st.scenario) })
   const body = (await res.json()) as { schedule?: Schedule; problems?: string[] }
   if (mine !== seq) return
-  if (body.schedule === undefined) {
-    st.problems = body.problems ?? ['the planner failed']
-    status('')
-    drawRun()
-    return
-  }
-  st.problems = []
+  st.problems = body.schedule === undefined ? (body.problems ?? ['the planner failed']) : []
   st.planner = body.schedule
-  st.plannerM = metrics(st.scenario, st.planner)
-  if (st.scenario.expected !== undefined && !st.edited) st.edited = true
-  const drawn = st.mine ?? st.scenario.expected
-  // Untouched, the drawn run is the planner's as the sim played it; settled only once moved.
-  st.mine =
-    st.edited && drawn !== undefined ? place(st.scenario, merge(drawn, st.planner)) : st.planner
-  st.mineM = metrics(st.scenario, st.mine)
-  status(`planned in ${Math.round(performance.now() - started)} ms`)
+  st.plannerM = body.schedule === undefined ? undefined : metrics(st.scenario, body.schedule)
+  if (st.mine !== undefined && st.planner !== undefined) st.mine = replace(st.mine, st.planner)
   drawRun()
 }
 
-/** The drawn run kept where its tasks still run; a task new to the graph where the planner put it. */
-function merge(mine: Schedule, planner: Schedule): Schedule {
-  const live = new Set(st.scenario.tasks.filter(runs).map((t) => t.id))
-  const slots = mine.slots.filter((x) => live.has(x.id))
-  const have = new Set(slots.map((x) => x.id))
+/** Every worker the scenario declares, asked or not, beside the planner's: what a task can be moved to. */
+function withIdle(p: Schedule): Schedule {
+  const used = new Set(p.lanes.map((l) => l.size))
+  const home = st.scenario.options.home ?? st.scenario.sizes[0]?.platform ?? ''
+  const idle: Lane[] = st.scenario.sizes
+    .filter((z) => !used.has(z.name))
+    .map((z) => ({
+      id: `${z.name}#1`,
+      size: z.name,
+      cores: z.cpu,
+      platform: z.platform ?? home,
+      spawnAt: 0,
+      joinAt: z.startupMs,
+      leaveAt: z.startupMs,
+    }))
+  return { ...p, lanes: [...p.lanes, ...idle] }
+}
+
+/** The moved run again after an edit: each task kept on its worker where it still runs, else the planner's. */
+function replace(mine: Schedule, planner: Schedule): Schedule {
+  const base = withIdle(planner)
   const cpu = new Map(st.scenario.sizes.map((z) => [z.name, z.cpu]))
-  const lanes = mine.lanes.map((l) =>
-    l.ownCores === true ? l : { ...l, cores: cpu.get(l.size) ?? l.cores },
-  )
-  for (const x of planner.slots)
-    if (!have.has(x.id)) {
-      slots.push(x)
-      if (!lanes.some((l) => l.id === x.worker))
-        lanes.push(planner.lanes.find((l) => l.id === x.worker)!)
-    }
-  return { lanes, slots, endMs: 0 }
+  const lanes = [
+    ...mine.lanes
+      .filter((l) => cpu.has(l.size) || base.lanes.some((b) => b.id === l.id))
+      .map((l) => ({ ...l, cores: cpu.get(l.size) ?? l.cores })),
+    ...base.lanes.filter((b) => !mine.lanes.some((l) => l.id === b.id)),
+  ]
+  const kept = new Map(mine.slots.map((x) => [x.id, x]))
+  const slots = planner.slots.map((x) => {
+    const k = kept.get(x.id)
+    return k !== undefined && lanes.some((l) => l.id === k.worker) ? k : x
+  })
+  return place(st.scenario, { lanes, slots, endMs: 0 })
 }
 
-/** `next` placed so the graph holds: a task never starts before its dependencies end or where its cores are taken. */
-function changeMine(next: Schedule): void {
-  st.edited = true
-  st.mine = place(st.scenario, next)
-  st.mineM = metrics(st.scenario, st.mine)
-  set({ ...st.scenario, expected: st.mine }, false)
-  drawRun()
-}
+/** A run's numbers count only the workers it asked: a declared worker with no task costs nothing. */
+const asked = (r: Schedule): Schedule => ({
+  ...r,
+  lanes: r.lanes.filter((l) => r.slots.some((x) => x.worker === l.id)),
+})
 
-// ---- drawing ---------------------------------------------------------------
+// ---- drawing -----------------------------------------------------------------
 
 function drawGraph(): void {
   renderGraph($('canvas'), st.scenario, {
@@ -221,163 +212,158 @@ function drawGraph(): void {
     onSelect: (sel) => {
       st.selected = sel
       drawGraph()
-      drawInspector()
+      drawTask()
     },
     onMove: (id, x, y) => {
       st.selected = { kind: 'task', id }
-      drawInspector()
+      drawTask()
       const layout = { ...autoLayout(st.scenario), ...st.scenario.layout, [id]: { x, y } }
       set({ ...st.scenario, layout }, false)
     },
     onEdge: addEdge,
   })
-  const name = $<HTMLInputElement>('name')
-  if (document.activeElement !== name) name.value = st.scenario.name
+}
+
+/** The seconds a run took, with digits enough for a sub-second case. */
+const num = (ms: number): string => {
+  const v = ms / 1000
+  return v.toFixed(Math.abs(v) < 10 ? 3 : 1)
 }
 
 function drawRun(): void {
   const p = st.planner
   const pm = st.plannerM
-  const box = $('metrics')
-  if (st.problems.length > 0) {
-    box.innerHTML = `<div class="problems">${st.problems.map(esc).join('<br>')}</div>`
+  if (st.problems.length > 0 || p === undefined || pm === undefined) {
+    $('numbers').innerHTML = `<div class="problems">${st.problems.map(esc).join('<br>')}</div>`
+    $('run').innerHTML = ''
     return
   }
-  if (p === undefined || pm === undefined || st.mine === undefined || st.mineM === undefined) return
-  const span = Math.max(p.endMs, st.mine.endMs, pm.lineMs, 1) * 1.04
-  const widthPx = Math.max(600, $('planner').clientWidth - 170)
-  const view = { spanMs: span, widthPx, colors: colors(st.scenario) }
-  // On the planner's run a worker's cores are its kind's: every worker of it.
-  renderTimeline($('planner'), st.scenario, p, pm, {
-    ...view,
-    // A default kind the scenario did not declare becomes one of its own.
-    onLaneCores: (lane, cpu) => {
-      const s = st.scenario
-      const own = s.sizes.some((z) => z.name === lane.size)
-      const kind = kindsOf(s).find((z) => z.name === lane.size)
-      set({
-        ...s,
-        sizes: own
-          ? s.sizes.map((z) => (z.name === lane.size ? { ...z, cpu } : z))
-          : [...s.sizes, ...(kind === undefined ? [] : [{ ...kind, cpu }])],
+  const run = st.mine ?? withIdle(p)
+  const m = st.mine === undefined ? pm : metrics(st.scenario, asked(st.mine))
+  const diff = (a: number, b: number, unit: string): string =>
+    Math.abs(b - a) < 0.5
+      ? ''
+      : ` <em class="${b < a ? 'better' : 'worse'}">${b > a ? '+' : '−'}${num(Math.abs(b - a))} ${unit}</em>`
+  $('numbers').innerHTML =
+    `<span>Planner: wall <b>${num(p.endMs)} s</b> · CPU <b>${num(pm.heldCoreMs)} core·s</b></span>${
+      st.mine === undefined
+        ? ''
+        : `<span>Moved: wall <b>${num(st.mine.endMs)} s</b>${diff(p.endMs, st.mine.endMs, 's')} · CPU <b>${num(m.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, m.heldCoreMs, 'core·s')}</span><button id="reset" type="button">Back to the planner's</button>`
+    }`
+  const reset = document.getElementById('reset')
+  if (reset !== null)
+    reset.onclick = () => {
+      st.mine = undefined
+      drawRun()
+    }
+  renderTimeline($('run'), st.scenario, run, m, {
+    widthPx: Math.max(600, $('run').clientWidth - 230),
+    colors: colors(st.scenario),
+    header,
+    asked: isAsked,
+    onMove: (id, worker, start, core) => {
+      const from = st.mine ?? withIdle(p)
+      st.mine = place(st.scenario, {
+        ...from,
+        slots: from.slots.map((x) => (x.id === id ? { ...x, worker, start, core } : x)),
       })
+      drawRun()
     },
   })
-  renderTimeline($('mine'), st.scenario, st.mine, st.mineM, {
-    ...view,
-    onMove: (id, worker, start, core) =>
-      changeMine({
-        ...st.mine!,
-        slots: st.mine!.slots.map((x) => (x.id === id ? { ...x, worker, start, core } : x)),
-      }),
-    onAsk: (lane, at) =>
-      changeMine({
-        ...st.mine!,
-        lanes: st.mine!.lanes.map((l) =>
-          l.id === lane.id ? { ...l, spawnAt: at, joinAt: at + (l.joinAt! - l.spawnAt) } : l,
-        ),
-      }),
-    // This worker alone: the planner still asks workers of the kinds it is given.
-    onLaneCores: (lane, cores) =>
-      changeMine({
-        ...st.mine!,
-        lanes: st.mine!.lanes.map((l) => (l.id === lane.id ? { ...l, cores, ownCores: true } : l)),
-      }),
-    onRemoveLane: (id) =>
-      changeMine({ ...st.mine!, lanes: st.mine!.lanes.filter((l) => l.id !== id) }),
-  })
-  box.innerHTML = metricsTable(pm, st.mineM)
-  const pick = $<HTMLSelectElement>('worker-kind')
-  const was = pick.value
-  pick.innerHTML = kindsOf(st.scenario)
-    .map((z) => `<option value="${esc(z.name)}">${esc(z.name)} · ${z.cpu} cores</option>`)
-    .join('')
-  if (kindsOf(st.scenario).some((z) => z.name === was)) pick.value = was
 }
 
-const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
-const pct = (v: number, of: number): string =>
-  of > 0 ? ` <small>${v >= 0 ? '+' : ''}${((v / of) * 100).toFixed(1)}%</small>` : ''
-
-/** Seconds with enough digits that a small run's numbers still differ. */
-const num = (ms: number): string => {
-  const v = ms / 1000
-  return v.toFixed(Math.abs(v) < 10 ? 3 : Math.abs(v) < 100 ? 2 : 1)
+/** Asked by the run shown: it ran a task there, or the planner asked it (and left it empty). */
+function isAsked(lane: Lane): boolean {
+  const run = st.mine ?? st.planner
+  if (run === undefined) return false
+  return (
+    run.slots.some((x) => x.worker === lane.id) ||
+    (st.mine === undefined && run.lanes.some((l) => l.id === lane.id))
+  )
 }
 
-function metricsTable(a: Metrics, b: Metrics): string {
-  const rows: [string, (m: Metrics) => number, string][] = [
-    ['Wall time: from the start to the end', (m) => m.endMs, 's'],
-    ["CPU time: every worker's cores, from its ask to its leave", (m) => m.heldCoreMs, 'core·s'],
-  ]
-  const body = rows
-    .map(([label, get, unit]) => {
-      const d = get(b) - get(a)
-      const same = Math.abs(d) < 0.5
-      const cls = same ? '' : d < 0 ? 'better' : 'worse'
-      const ds = same ? 'same' : `${d > 0 ? '+' : '−'}${num(Math.abs(d))} ${unit}${pct(d, get(a))}`
-      return `<tr><td>${label}</td><td>${num(get(a))} ${unit}</td><td>${num(get(b))} ${unit}</td><td class="${cls}">${ds}</td></tr>`
-    })
-    .join('')
-  return `<table><thead><tr><th></th><th>Planner</th><th>Yours</th><th>Yours − planner</th></tr></thead><tbody>${body}</tbody></table>`
+/** A worker's row header: its cores as a preset or a number, for a worker the scenario declares. */
+function header(lane: Lane, ran: number): HTMLElement {
+  const el = document.createElement('div')
+  const own = st.scenario.sizes.find((z) => z.name === lane.size)
+  const note = !isAsked(lane) ? 'not asked' : ran === 0 ? 'empty' : ''
+  if (own === undefined) {
+    el.innerHTML = `<span>${esc(lane.id)}</span><small>${lane.cores} cores · any size${note ? ` · ${note}` : ''}</small>`
+    return el
+  }
+  const preset = SIZES.find((z) => z.cpu === own.cpu)
+  el.innerHTML = `<span>${esc(lane.id)}${Number.isFinite(own.max) && own.max > 1 ? ` <small>up to ${own.max}</small>` : ''}</span>
+    <div class="cores">
+      <select aria-label="${esc(own.name)} size">${SIZES.map((z) => `<option value="${z.cpu}"${z === preset ? ' selected' : ''}>${z.name}</option>`).join('')}<option value=""${preset ? '' : ' selected'}>cores</option></select>
+      <input type="number" min="1" step="1" value="${own.cpu}" aria-label="${esc(own.name)} cores">
+      ${st.scenario.sizes.length > 1 ? '<button title="Remove this worker">×</button>' : ''}
+    </div>${note ? `<small class="${note === 'empty' ? 'bad' : ''}">${note}</small>` : ''}`
+  const select = el.querySelector('select')!
+  const input = el.querySelector('input')!
+  select.onchange = () => {
+    if (select.value !== '') setCores(own.name, Number(select.value))
+    else input.focus()
+  }
+  input.onchange = () => {
+    if (Number(input.value) >= 1) setCores(own.name, Number(input.value))
+  }
+  const rm = el.querySelector('button')
+  if (rm !== null)
+    rm.onclick = () =>
+      set({ ...st.scenario, sizes: st.scenario.sizes.filter((z) => z.name !== own.name) })
+  return el
 }
 
-function drawInspector(): void {
-  // The workers stay in view: what a selection shows goes under them.
-  $('inspector').innerHTML = '<div id="kinds"></div><div id="picked"></div>'
-  workersForm($('kinds'))
-  const box = $('picked')
+function drawTask(): void {
+  const box = $('task')
   const sel = st.selected
   if (sel?.kind === 'edge') {
-    box.innerHTML = `<h3>Edge</h3><p><code>${esc(sel.to)}</code> waits for <code>${esc(sel.from)}</code>.</p><button class="danger" id="rm">Remove edge</button>`
+    box.innerHTML = `<p><code>${esc(sel.to)}</code> waits for <code>${esc(sel.from)}</code>.</p><button class="danger" id="rm">Remove link</button>`
     $('rm').onclick = () => remove(sel)
     return
   }
   const t = sel?.kind === 'task' ? task(sel.id) : undefined
-  if (t !== undefined) taskForm(box, t)
-  else box.innerHTML = '<p class="hint">Select a task to edit it.</p>'
-}
-
-function taskForm(box: HTMLElement, t: SimTask): void {
+  if (t === undefined) {
+    box.innerHTML =
+      '<p class="hint">Select a task to edit it. Drag from its ● to another task: that one waits for it.</p>'
+    return
+  }
   const project = projectOf(t.id)
   const name = project === '' ? t.id : t.id.slice(project.length + 1)
   const ms = t.ran?.ms ?? 0
   const known = t.known === null ? undefined : (t.known?.ms ?? ms)
-  const projects = [...new Set(st.scenario.tasks.map((u) => projectOf(u.id)))]
-  box.innerHTML = `<h3>Task</h3>
-    <label>Project <input type="text" id="t-project" list="projects" value="${esc(project)}"></label>
-    <datalist id="projects">${projects.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+  box.innerHTML = `<label>Project <input type="text" id="t-project" value="${esc(project)}"></label>
     <label>Name <input type="text" id="t-name" value="${esc(name)}"></label>
     <label>Takes (s) <input type="number" id="t-ms" min="0" step="0.1" value="${ms / 1000}"></label>
     <label>Cores <input type="number" id="t-cores" min="0" step="0.25" value="${t.ran?.cores ?? 1}"></label>
-    <label class="check"><input type="checkbox" id="t-has"${known === undefined ? '' : ' checked'}> History</label>
-    <label id="t-known-row">History says (s) <input type="number" id="t-known" min="0" step="0.1" value="${(known ?? ms) / 1000}"></label>
-    <p class="source">Waits for: ${t.deps.length === 0 ? 'nothing' : t.deps.map(esc).join(', ')}</p>
-    <div class="row"><button class="danger" id="t-rm">Delete task</button></div>`
-  const has = $<HTMLInputElement>('t-has')
-  $('t-known-row').hidden = !has.checked
-  const num = (id: string): number => Number($<HTMLInputElement>(id).value)
-  // History is written only when its own fields change: untouched, it keeps meaning
-  // what it meant (the task's own time, a number, or none). A cache hit stays one
-  // until it is given a time.
+    <label>History (s) <input type="number" id="t-known" min="0" step="0.1" placeholder="none" value="${known === undefined ? '' : known / 1000}"></label>
+    <button class="danger" id="t-rm">Delete task</button>`
+  const val = (id: string): string => $<HTMLInputElement>(id).value.trim()
+  // History is written only when its own field changes: untouched, it keeps meaning what it
+  // meant (the task's own time, a number, or none). A cache hit stays one until given a time.
   const apply = (history: boolean): void => {
-    const hit = t.ran === undefined && num('t-ms') === 0
-    const ran = { ...(t.ran ?? { memory: 5e8 }), ms: num('t-ms') * 1000, cores: num('t-cores') }
+    const hit = t.ran === undefined && Number(val('t-ms')) === 0
+    const ran = {
+      ...(t.ran ?? { memory: 5e8 }),
+      ms: Number(val('t-ms')) * 1000,
+      cores: Number(val('t-cores')),
+    }
     updateTask(t.id, (u) => {
       const { ran: _r, known, ...rest } = u
       const k = !history
         ? known
-        : has.checked
-          ? { ms: num('t-known') * 1000, memory: ran.memory }
-          : null
+        : val('t-known') === ''
+          ? null
+          : { ms: Number(val('t-known')) * 1000, memory: ran.memory }
       return { ...rest, ...(hit ? {} : { ran }), ...(k === undefined ? {} : { known: k }) }
     })
   }
-  for (const id of ['t-ms', 't-cores']) $(id).onchange = () => apply(false)
-  for (const id of ['t-known', 't-has']) $(id).onchange = () => apply(true)
+  $('t-ms').onchange = () => apply(false)
+  $('t-cores').onchange = () => apply(false)
+  $('t-known').onchange = () => apply(true)
   const rename = (): void => {
-    const p = $<HTMLInputElement>('t-project').value.trim()
-    const n = $<HTMLInputElement>('t-name').value.trim()
+    const p = val('t-project')
+    const n = val('t-name')
     if (n !== '') renameTask(t.id, p === '' ? n : `${p}#${n}`)
   }
   $('t-project').onchange = rename
@@ -385,69 +371,7 @@ function taskForm(box: HTMLElement, t: SimTask): void {
   $('t-rm').onclick = () => remove({ kind: 'task', id: t.id })
 }
 
-function workersForm(box: HTMLElement): void {
-  const s = st.scenario
-  box.innerHTML = `<h3>Workers</h3>
-    <table><thead><tr><th>kind</th><th>cores</th><th>startup s</th><th>max</th><th></th></tr></thead><tbody>
-    ${s.sizes
-      .map(
-        (
-          z,
-          i,
-        ) => `<tr><td><input type="text" data-i="${i}" data-k="name" value="${esc(z.name)}"></td>
-      <td><input type="number" data-i="${i}" data-k="cpu" min="1" value="${z.cpu}"></td>
-      <td><input type="number" data-i="${i}" data-k="startupMs" min="0" step="0.5" value="${z.startupMs / 1000}"></td>
-      <td><input type="number" data-i="${i}" data-k="max" min="1" placeholder="∞" value="${Number.isFinite(z.max) ? z.max : ''}"></td>
-      <td>${s.sizes.length > 1 ? `<button data-rm="${i}">×</button>` : ''}</td></tr>`,
-      )
-      .join('')}
-    </tbody></table>
-    <label class="check"><input type="checkbox" id="any-kind"${s.anyKind === true ? ' checked' : ''}> Any kind: the planner may also ask ${
-      SIZES.filter((z) => !s.sizes.some((y) => y.name === z.name))
-        .map((z) => `${z.name} ${z.cpu}c`)
-        .join(', ') || 'nothing more'
-    }</label>
-    <p class="hint">Startup: from the ask to the join. Max: how many the run may ask.</p>
-    ${s.source === undefined ? '' : `<p class="source">From ${esc(s.source.file)}:${s.source.line}<br>${esc(s.source.title)}</p>`}`
-  for (const input of box.querySelectorAll<HTMLInputElement>('input[data-k]'))
-    input.onchange = () => {
-      const i = Number(input.dataset.i)
-      const k = input.dataset.k!
-      const z = s.sizes[i]!
-      const v = input.value.trim()
-      let next: WorkerSpec = z
-      if (k === 'name') next = { ...z, name: v }
-      if (k === 'cpu') next = { ...z, cpu: Number(v) }
-      if (k === 'startupMs') next = { ...z, startupMs: Number(v) * 1000 }
-      if (k === 'max') next = { ...z, max: v === '' ? Infinity : Number(v) }
-      // A recorded startup per worker would hide the one typed here.
-      const warmUps = k === 'startupMs' ? s.warmUps?.filter((w) => w.size !== z.name) : s.warmUps
-      set({
-        ...s,
-        sizes: s.sizes.map((y, j) => (j === i ? next : y)),
-        ...(warmUps === undefined || warmUps.length === 0 ? { warmUps: undefined } : { warmUps }),
-      } as Scenario)
-    }
-  for (const b of box.querySelectorAll<HTMLButtonElement>('button[data-rm]'))
-    b.onclick = () => set({ ...s, sizes: s.sizes.filter((_, j) => j !== Number(b.dataset.rm)) })
-  $<HTMLInputElement>('any-kind').onchange = () =>
-    set({ ...s, anyKind: $<HTMLInputElement>('any-kind').checked })
-}
-
-function addSize(): void {
-  const s = st.scenario
-  let n = s.sizes.length + 1
-  while (s.sizes.some((z) => z.name === `kind${n}`)) n++
-  // The next default kind the scenario lacks, else a copy of its first under a new name.
-  const next = SIZES.find((z) => !s.sizes.some((y) => y.name === z.name)) ?? {
-    ...s.sizes[0]!,
-    name: `kind${n}`,
-  }
-  st.selected = undefined
-  set({ ...s, sizes: [...s.sizes, next] })
-}
-
-// ---- picking, import, export ---------------------------------------------
+// ---- load and export ----------------------------------------------------------
 
 function status(text: string): void {
   $('status').textContent = text
@@ -455,8 +379,6 @@ function status(text: string): void {
 
 function load(s: Scenario, from: string): void {
   st.selected = undefined
-  st.edited = false
-  st.mine = undefined
   st.planner = undefined
   set(s)
   status(`loaded ${from}`)
@@ -472,39 +394,19 @@ function loadText(text: string, from: string): void {
   load(r.scenario, from)
 }
 
-interface CaseRow {
-  i: number
-  name: string
-  source?: { file: string; line: number }
-}
-
 async function fillPicker(): Promise<void> {
-  const pick = $<HTMLSelectElement>('pick')
   const [cases, files] = await Promise.all([
     fetch('/api/cases').then(
-      (r) => r.json() as Promise<{ phase: string; error?: string; cases: CaseRow[] }>,
+      (r) => r.json() as Promise<{ phase: string; cases: { i: number; name: string }[] }>,
     ),
     fetch('/api/files').then((r) => r.json() as Promise<{ i: number; name: string }[]>),
   ])
-  const groups = new Map<string, CaseRow[]>()
-  for (const c of cases.cases)
-    groups.set(c.source?.file ?? 'other', [...(groups.get(c.source?.file ?? 'other') ?? []), c])
-  pick.innerHTML = `<option value="">Pick a scenario…</option><option value="starter">New: three projects</option>${
-    files.length === 0
-      ? ''
-      : `<optgroup label="Files">${files.map((f) => `<option value="file:${f.i}">${esc(f.name)}</option>`).join('')}</optgroup>`
-  }${[...groups]
-    .map(
-      ([file, cs]) =>
-        `<optgroup label="${esc(file)}">${cs.map((c) => `<option value="case:${c.i}">${esc(c.name)}</option>`).join('')}</optgroup>`,
-    )
-    .join('')}${
-    cases.phase === 'loading'
-      ? '<option disabled>sim tests: recording every case…</option>'
-      : cases.phase === 'error'
-        ? `<option disabled>sim tests failed: ${esc(cases.error ?? '')}</option>`
-        : ''
-  }`
+  $('pick').innerHTML =
+    `<option value="">Load a case…</option><option value="starter">New</option>${files
+      .map((f) => `<option value="file:${f.i}">${esc(f.name)}</option>`)
+      .join(
+        '',
+      )}${cases.cases.map((c) => `<option value="case:${c.i}">${esc(c.name)}</option>`).join('')}`
   if (cases.phase === 'loading') setTimeout(() => void fillPicker(), 3000)
 }
 
@@ -515,26 +417,10 @@ $('pick').onchange = async () => {
   if (kind === 'case') loadText(await (await fetch(`/api/cases/${i}`)).text(), 'a sim test case')
   if (kind === 'file') loadText(await (await fetch(`/api/files/${i}`)).text(), 'a file')
 }
-$('new').onclick = () =>
-  load(
-    {
-      format: FORMAT,
-      name: 'New scenario',
-      sizes: starter().sizes,
-      options: starter().options,
-      tasks: [],
-    },
-    'an empty scenario',
-  )
 $('import').onclick = () => $('file').click()
 $<HTMLInputElement>('file').onchange = async () => {
   const f = $<HTMLInputElement>('file').files?.[0]
   if (f !== undefined) loadText(await f.text(), f.name)
-}
-$('paste').onclick = () => $<HTMLDialogElement>('paste-dialog').showModal()
-$<HTMLDialogElement>('paste-dialog').onclose = () => {
-  if ($<HTMLDialogElement>('paste-dialog').returnValue === 'load')
-    loadText($<HTMLTextAreaElement>('paste-text').value, 'pasted JSON')
 }
 document.addEventListener('dragover', (e) => e.preventDefault())
 document.addEventListener('drop', async (e) => {
@@ -542,74 +428,26 @@ document.addEventListener('drop', async (e) => {
   const f = e.dataTransfer?.files[0]
   if (f !== undefined) loadText(await f.text(), f.name)
 })
-$('export').onclick = () => $<HTMLDialogElement>('export-dialog').showModal()
-$<HTMLDialogElement>('export-dialog').onclose = async () => {
-  const how = $<HTMLDialogElement>('export-dialog').returnValue
-  if (how !== 'copy' && how !== 'save') return
+$('export').onclick = () => {
   if (st.planner === undefined) return status('nothing planned yet')
-  const r = report(
-    st.scenario,
-    st.planner,
-    st.edited ? st.mine : undefined,
-    $<HTMLTextAreaElement>('note').value,
-  )
-  const text = JSON.stringify(r, null, 1)
-  if (how === 'copy') {
-    await navigator.clipboard.writeText(text)
-    return status('copied the JSON')
-  }
+  const text = JSON.stringify(report(st.scenario, st.planner, undefined, ''), null, 1)
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
   a.download = `${st.scenario.name.replace(/[^\w.-]+/g, '-').slice(0, 60) || 'scenario'}.json`
   a.click()
   status(`saved ${a.download}`)
 }
-$<HTMLInputElement>('name').onchange = () =>
-  set({ ...st.scenario, name: $<HTMLInputElement>('name').value }, false)
-$('add-project').onclick = () => {
-  const name = prompt('Project name')?.trim()
-  if (name) addTask(name)
-}
+$<HTMLInputElement>('any').onchange = () =>
+  set({ ...st.scenario, anyKind: $<HTMLInputElement>('any').checked })
+$('add-worker').onclick = addWorker
 $('add-task').onclick = () => {
   const sel = st.selected
   const p = sel?.kind === 'task' ? projectOf(sel.id) : projectOf(st.scenario.tasks[0]?.id ?? '')
   addTask(p)
 }
-$('layout').onclick = () => {
-  const { layout: _l, ...rest } = st.scenario
-  set(rest as Scenario, false)
-}
-$('reset').onclick = () => {
-  if (st.planner === undefined) return
-  st.edited = false
-  const { expected: _e, ...rest } = st.scenario
-  st.mine = st.planner
-  st.mineM = st.plannerM
-  set(rest as Scenario, false)
-  drawRun()
-}
-$('add-kind').onclick = addSize
-$('add-worker').onclick = () => {
-  if (st.mine === undefined) return
-  const kinds = kindsOf(st.scenario)
-  const z = kinds.find((y) => y.name === $<HTMLSelectElement>('worker-kind').value) ?? kinds[0]!
-  let k = 1
-  while (st.mine.lanes.some((l) => l.id === `${z.name}#${k}`)) k++
-  changeMine({
-    ...st.mine,
-    lanes: [
-      ...st.mine.lanes,
-      {
-        id: `${z.name}#${k}`,
-        size: z.name,
-        cores: z.cpu,
-        platform: z.platform ?? st.scenario.options.home ?? '',
-        spawnAt: 0,
-        joinAt: z.startupMs,
-        leaveAt: z.startupMs,
-      },
-    ],
-  })
+$('add-project').onclick = () => {
+  const name = prompt('Project name')?.trim()
+  if (name) addTask(name)
 }
 document.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement).tagName
@@ -619,12 +457,9 @@ document.addEventListener('keydown', (e) => {
 })
 window.addEventListener('resize', drawRun)
 
-// ---- start -----------------------------------------------------------------
-
 const url = new URLSearchParams(location.search).get('url')
-if (url !== null) {
-  void fetch(url).then(async (r) => loadText(await r.text(), url))
-} else {
+if (url !== null) void fetch(url).then(async (r) => loadText(await r.text(), url))
+else {
   const saved = localStorage.getItem(SAVED)
   if (saved === null) load(starter(), 'a new scenario')
   else loadText(saved, 'your last scenario')

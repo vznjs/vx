@@ -82,7 +82,7 @@ button.danger {
 main {
   display: grid;
   grid-template-columns: 1fr 330px;
-  grid-template-areas: 'graph inspector' 'run run';
+  grid-template-areas: 'graph task' 'workers workers';
   gap: 12px;
   padding: 12px 16px;
 }
@@ -90,8 +90,8 @@ main {
   grid-area: graph;
   min-width: 0;
 }
-#inspector {
-  grid-area: inspector;
+#task {
+  grid-area: task;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -99,8 +99,8 @@ main {
   max-height: 520px;
   overflow: auto;
 }
-.run {
-  grid-area: run;
+.workers {
+  grid-area: workers;
   min-width: 0;
 }
 .bar {
@@ -208,7 +208,7 @@ h3 {
 .axis {
   position: relative;
   height: 18px;
-  margin-left: 130px;
+  margin-left: 210px;
   font-family: var(--mono);
   font-size: 10px;
   color: var(--muted);
@@ -223,7 +223,7 @@ h3 {
   margin: 4px 0;
 }
 .lane .label {
-  width: 130px;
+  width: 210px;
   flex: none;
   font-family: var(--mono);
   font-size: 12px;
@@ -368,7 +368,7 @@ td small {
   font-family: var(--mono);
   font-size: 12px;
 }
-#inspector label {
+#task label {
   display: grid;
   grid-template-columns: 110px 1fr;
   align-items: center;
@@ -376,18 +376,18 @@ td small {
   margin: 6px 0;
   font-size: 13px;
 }
-#inspector input[type='number'],
-#inspector input[type='text'] {
+#task input[type='number'],
+#task input[type='text'] {
   width: 100%;
 }
-#inspector h3:first-child {
+#task h3:first-child {
   margin-top: 0;
 }
-#inspector table input {
+#task table input {
   width: 64px;
   padding: 2px 4px;
 }
-#inspector table td {
+#task table td {
   padding: 2px 3px;
 }
 .row {
@@ -489,6 +489,42 @@ label.check {
 .startup.snapped {
   box-shadow: inset -2px 0 0 var(--accent);
 }
-#inspector label.check {
+#task label.check {
   display: flex;
+}
+
+.lane .label .cores {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.lane .label .cores select {
+  padding: 1px 2px;
+  font-size: 12px;
+}
+.lane .label .cores input {
+  width: 52px;
+  padding: 1px 3px;
+  font-size: 12px;
+}
+#numbers {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  margin-left: auto;
+  font-size: 14px;
+}
+#numbers em {
+  font-style: normal;
+}
+#numbers .better {
+  color: var(--ok);
+}
+#numbers .worse {
+  color: var(--danger);
+}
+.switch {
+  display: flex;
+  gap: 6px;
+  align-items: center;
 }
