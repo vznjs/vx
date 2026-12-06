@@ -46,9 +46,9 @@ export function grantAlternatives(grant: string): string[] {
  * Linux: `dir` is under `/dev`, which the sandbox mounts afresh after
  * every bind (SRT's `--dev /dev`, which also skips any grant there), so a
  * project there is gone from the task's view and bwrap fails to remount
- * it. No grant can bring it back.
+ * it. No grant can bring it back, and no deny is needed to hide it.
  */
-function replacedBySandbox(dir: string): boolean {
+export function replacedBySandbox(dir: string): boolean {
   return process.platform === 'linux' && atOrUnder(dir, '/dev')
 }
 

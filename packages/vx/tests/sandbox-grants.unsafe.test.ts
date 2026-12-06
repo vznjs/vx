@@ -1541,6 +1541,37 @@ describe.skipIf(!available)("a task's temp directory is its own", () => {
     },
     TIMEOUT,
   )
+  // A cache directory under /dev (`--cache-dir /dev/shm/c`, a CI tmpfs) is
+  // denied to tasks, and bwrap failed to remount it in the /dev it mounts
+  // afresh ("Can't remount readonly"): every sandboxed task failed. The
+  // fresh /dev already hides it (2026-12-06).
+  it.skipIf(process.platform !== 'linux' || !existsSync('/dev/shm'))(
+    'a cache directory under /dev runs a sandboxed task, out of its sight',
+    async () => {
+      const root = await makeWorkspaceRoot({ prefix: 'vx-dev-cache-' })
+      const cacheDir = await mkdtemp('/dev/shm/vx-dev-cache-')
+      try {
+        await addProject(root, 'app', {
+          files: { 'src/a.txt': 'a' },
+          config: `export default { tasks: { build: { cache: true,
+            exec: { command: 'mkdir -p dist && cp src/a.txt dist/a.txt && ls ${cacheDir} > dist/seen.txt 2>&1; true', sandbox: { allow: { read: ['.'], write: ['dist/'] } } },
+            inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } } } }`,
+        })
+        const r = await run({ cwd: root, tasks: ['build'], cacheDir })
+        expect(r.outcomes.map((o) => o.status)).toEqual(['success'])
+        expect(await readFile(path.join(root, 'packages', 'app', 'dist', 'a.txt'), 'utf8')).toBe(
+          'a',
+        )
+        expect(
+          await readFile(path.join(root, 'packages', 'app', 'dist', 'seen.txt'), 'utf8'),
+        ).toContain('No such file')
+      } finally {
+        await rm(root, { recursive: true, force: true })
+        await rm(cacheDir, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
   // The Linux trace log sat in the shared temp dir, readable by every
   // sandboxed task: a concurrent one read the paths this one opened (L-25).
   // `hold` waits for `peek` to have looked, so the log is live when it does.

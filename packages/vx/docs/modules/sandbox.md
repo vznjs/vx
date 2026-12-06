@@ -362,6 +362,10 @@ export function grantAlternatives(grant: string): string[]
 // or `/dev`, which the sandbox mounts afresh, a macOS wildcard), with the
 // rest of the message; null when it can.
 export function unmountable(dir: string): { why: string; rest: string } | null
+// Linux: `dir` is under `/dev`, which the sandbox mounts afresh. A deny
+// there is dropped (the fresh `/dev` hides it; bwrap's remount failed every
+// task), and a temp dir there refuses a sandboxed task.
+export function replacedBySandbox(dir: string): boolean
 // The one path a grant names: a literal, or one whose only brackets are
 // escaped (`out/\[id\]` names `out/[id]`); undefined for a pattern.
 export function namedPath(grant: string): string | undefined
