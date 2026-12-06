@@ -624,11 +624,8 @@ function load(s: Scenario, from: string): void {
 
 function loadText(text: string, from: string): void {
   const r = read(text)
-  if (r.scenario === undefined) {
-    st.problems = r.problems
-    drawRun()
-    return status(`${from}: ${r.problems.length} problems`)
-  }
+  // Not a case: say why and keep what is open.
+  if (r.scenario === undefined) return status(`${from} is not a lab case: ${r.problems.join('; ')}`)
   load(r.scenario, from)
 }
 
@@ -656,6 +653,23 @@ $('pick').onchange = async () => {
   if (kind === 'file') loadText(await (await fetch(`/api/files/${i}`)).text(), 'a file')
 }
 $('import').onclick = () => $('file').click()
+$('paste').onclick = async () => {
+  try {
+    loadText(await navigator.clipboard.readText(), 'the clipboard')
+  } catch {
+    status('the browser refused the clipboard: press Cmd+V instead')
+  }
+}
+// Cmd+V anywhere but a text field loads the case on the clipboard.
+window.addEventListener('paste', (e) => {
+  const at = document.activeElement
+  if (at instanceof HTMLInputElement && at.type !== 'checkbox') return
+  if (at instanceof HTMLTextAreaElement) return
+  const text = (e.clipboardData?.getData('text') ?? '').trim()
+  if (!text.startsWith('{')) return
+  e.preventDefault()
+  loadText(text, 'the clipboard')
+})
 $<HTMLInputElement>('file').onchange = async () => {
   const f = $<HTMLInputElement>('file').files?.[0]
   if (f !== undefined) loadText(await f.text(), f.name)
