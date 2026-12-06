@@ -35,7 +35,8 @@ const beats = (p: Row['planner'], m: Row['mine']): boolean =>
   p.endMs < m.endMs - 0.5 ||
   (Math.abs(p.endMs - m.endMs) < 0.5 && p.heldCoreMs < m.heldCoreMs - 0.5)
 
-function variations(ids: readonly string[]): number[][] {
+/** Every mix of task times while that stays small, else each task alone and all together. */
+export function variations(ids: readonly string[]): number[][] {
   const n = ids.length
   if (FACTORS.length ** n <= MAX_COMBINATIONS) {
     let out: number[][] = [[]]
@@ -55,6 +56,19 @@ const used = (r: Schedule): Schedule => ({
   lanes: r.lanes.filter((l) => r.slots.some((x) => x.worker === l.id)),
 })
 
+/** `s` with each task's time scaled, keeping what history said of it, or with no history. */
+export function vary(s: Scenario, scale: ReadonlyMap<string, number>, history: boolean): Scenario {
+  return {
+    ...s,
+    tasks: s.tasks.map((t) => {
+      const f = scale.get(t.id) ?? 1
+      const { known: _known, ...rest } = t
+      const ran = t.ran === undefined ? undefined : { ...t.ran, ms: t.ran.ms * f }
+      return { ...(history ? t : rest), ...(ran === undefined ? {} : { ran }) }
+    }),
+  }
+}
+
 export function stress(json: Scenario, mine: Schedule): Row[] {
   const s = revive(json)
   const ids = s.tasks.filter(runs).map((t) => t.id)
@@ -66,18 +80,7 @@ export function stress(json: Scenario, mine: Schedule): Row[] {
       .map((id) => `${id} ×${scale.get(id)}`)
       .join(', ')
     for (const history of [true, false]) {
-      const v: Scenario = {
-        ...s,
-        tasks: s.tasks.map((t) => {
-          const f = scale.get(t.id) ?? 1
-          const { known: _known, ...rest } = t
-          const ran = t.ran === undefined ? undefined : { ...t.ran, ms: t.ran.ms * f }
-          return {
-            ...(history ? t : rest),
-            ...(ran === undefined ? {} : { ran }),
-          }
-        }),
-      }
+      const v = vary(s, scale, history)
       const p = play(v)
       const pm = metrics(v, p)
       const m = place(v, mine)

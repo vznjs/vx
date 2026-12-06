@@ -1,11 +1,12 @@
 import { expect, it } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { capture, titleAt } from '../src/cases.ts'
 import { play } from '../src/play.ts'
 import { read, report } from '../src/report.ts'
-import { solve } from '../src/solve.ts'
+import { BEST, type BestCase } from '../src/benchmark.ts'
+import { score } from '../src/score.ts'
 import { stress } from '../src/stress.ts'
 import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
 import { cannotRun, metrics, place, settle, type Schedule } from '../src/schedule.ts'
@@ -210,37 +211,21 @@ it('tests a drawn run on every mix of task times while that stays small, else ea
   expect(stress(starter(), play(starter())).length).toBe((1 + 7 * 2 + 2) * 2)
 })
 
-it('finds the best run by trying every move: on the line, then least CPU', () => {
-  const any = { ...starter(), anyKind: true }
-  const { schedule, exhaustive } = solve(any, 5_000_000)
-  expect(exhaustive).toBe(true)
-  expect(schedule.endMs).toBe(120_000)
-  expect(metrics(any, schedule).heldCoreMs).toBe(295_000)
-  // The planner's run is never better than every move tried.
-  const planner = play(any)
-  expect(planner.endMs).toBeGreaterThanOrEqual(schedule.endMs)
-})
-
-it('finds a run on the line even when the first runs tried end far past it', () => {
-  const base = starter()
-  const s: Scenario = {
-    ...base,
-    anyKind: true,
-    sizes: [
-      { ...base.sizes[0]!, name: 'w2', cpu: 2 },
-      base.sizes[0]!,
-      { ...base.sizes[0]!, name: 'w3', cpu: 2 },
-    ],
-    tasks: base.tasks.map((t) =>
-      t.id === 'web#test'
-        ? { ...t, deps: ['ui#build'] }
-        : t.id === 'web#lint'
-          ? { ...t, deps: ['web#build'] }
-          : t,
-    ),
-  }
-  const { schedule, exhaustive } = solve(s, 1_500_000)
-  expect(exhaustive).toBe(true)
-  expect(schedule.endMs).toBe(100_000)
-  expect(metrics(s, schedule).heldCoreMs).toBe(315_000)
-})
+it('no planner run that keeps the rules beats a stored best run', () => {
+  // tests/best.json is written by the solver on a developer's machine (src/benchmark.ts);
+  // here only the planner plays, every case and mix, with history and with none.
+  const { cases } = JSON.parse(readFileSync(BEST, 'utf8')) as { cases: BestCase[] }
+  const rows = score(cases)
+  expect(rows.length).toBeGreaterThan(4000)
+  const beaten = rows.filter((x) => {
+    if (x.broken.length > 0) return false
+    const b = x.best
+    return (
+      x.wallMs < b.wallMs - 0.5 ||
+      (x.wallMs < b.wallMs + 0.5 &&
+        (x.heldCoreMs < b.heldCoreMs - 0.5 ||
+          (x.heldCoreMs < b.heldCoreMs + 0.5 && x.workers < b.workers)))
+    )
+  })
+  expect(beaten.map((x) => `${x.name} [${x.change}]`)).toEqual([])
+}, 60_000)

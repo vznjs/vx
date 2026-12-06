@@ -30,6 +30,13 @@ bun private/vx-dte-lab/src/serve.ts report.json other.json   # these show under 
   that lines up with another task. Best = least wall time, then least CPU,
   then fewest workers. It says when the search stopped before trying all.
   A planner run worse than it is a planner bug.
+- **Benchmark**: `bun src/benchmark.ts` (on your machine, never in CI: it
+  takes minutes) has the solver write the best run of every shape, the
+  starter and each small sim test case, under every Test mix, to
+  `tests/best.json`. `bun src/score.ts` plays the planner on all of them
+  (with history and with none) and lists every gap: wall, then CPU, then
+  workers. The lab's test fails if a planner run that keeps the rules ever
+  beats a stored best. Grow it by adding a shape and running the benchmark.
 - **Test**: shown when your run beats the planner. Plays both on every mix
   of task times (each task ×0.5, ×1, ×1.5; all combinations up to 729,
   else each task alone and all together), with history and without, and
