@@ -244,8 +244,8 @@ const num = (ms: number): string => {
 }
 
 function drawRun(): void {
-  // A test result is of the run it tested: any redraw follows an edit.
-  $('stress').innerHTML = ''
+  // A test result is of the run it tested: an edit since clears it.
+  if (tested !== JSON.stringify([st.scenario, st.mine])) $('stress').innerHTML = ''
   const p = st.planner
   const pm = st.plannerM
   if (st.problems.length > 0 || p === undefined || pm === undefined) {
@@ -372,7 +372,10 @@ interface StressRow {
  * Your run and the planner's on every mix of task times. Yours fails a mix when it ends past
  * the line, or when the planner ends sooner or, as soon, with less CPU.
  */
+let tested = ''
+
 async function stressTest(mine: Schedule): Promise<void> {
+  tested = JSON.stringify([st.scenario, st.mine])
   const out = $('stress')
   out.innerHTML = '<p class="hint">Testing…</p>'
   const res = await fetch('/api/stress', {
