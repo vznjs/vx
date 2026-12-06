@@ -73,6 +73,10 @@ tasks (11 package builds and `@vueuse/metadata#update`).
 - A build reads its workspace dependencies as sources through the root
   tsconfig's `paths`, so their directories are its inputs
   (`workspaceFiles`), not their builds; no build waits on another.
+- `@vueuse/metadata#update` writes each function's last commit time
+  (`git log -1 --format=%at`) into `index.json`: a commit alone changes
+  its output, which no file input sees. Cached as turbo.json caches it,
+  under both tools, so a hit after a commit keeps the older times.
 
 ### t3-oss/create-t3-turbo — 8f945b7bb3bfb3ca8358d48b1ff0214079bc11ee
 
