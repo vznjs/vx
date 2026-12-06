@@ -23,6 +23,7 @@ import {
   nameDir,
 } from './paths.js'
 import { initSandbox, probeSandbox, resetSandbox } from './session.js'
+import { taskTmpRoot } from './tmp.js'
 import { dependencyReadLinks, resolveSandboxConfig } from './grants.js'
 import { thrownReason } from './probe.js'
 import type { TaskNode } from '../graph/index.js'
@@ -246,15 +247,12 @@ export async function sandboxRequestFor(
   }
   const bad = unmountable(home)
   if (bad !== null) throw new UserError(`exec.sandbox: ${home} ${bad.why}${bad.rest}`)
-  // The proxy bridges' sockets and the trace sit in the temp dir: under /dev
-  // (TMPDIR=/dev/shm) the task never saw them, and waited 10 s to run with
-  // its network refused.
-  const tmp = toRealPath(tmpdir())
-  if (replacedBySandbox(tmp))
+  const devTmp = tmpUnderDev()
+  if (devTmp !== undefined)
     throw new UserError(
-      `exec.sandbox: the temp directory ${tmp} (TMPDIR) is under /dev, which the Linux sandbox ` +
-        `replaces with its own, so the task cannot reach vx's sockets there — set TMPDIR outside /dev, ` +
-        `or run the task without exec.sandbox`,
+      `exec.sandbox: the temp directory ${devTmp} is under /dev, which the Linux sandbox ` +
+        `replaces with its own, so the task cannot reach vx's sockets there — point TMPDIR ` +
+        `outside /dev, or run the task without exec.sandbox`,
     )
   // A workspace dependency is a SYMLINK in `node_modules` pointing at a
   // sibling project, so granting `node_modules` grants a link whose
@@ -1294,4 +1292,21 @@ export function mayWriteFingerprint(
     }
   }
   return false
+}
+
+let devTmpAnswer: { from: string; dir: string | undefined } | undefined
+
+/**
+ * The temp directory under /dev, if one is (the run's, from TMPDIR, TMP or
+ * TEMP, or every task's own root): the proxy bridges' sockets and each
+ * task's TMPDIR sit there, which the fresh /dev hides, so a task waited
+ * 10 s for them and ran with its network refused. Resolved once while the
+ * variables naming them stay as they are.
+ */
+function tmpUnderDev(): string | undefined {
+  const dirs = [tmpdir(), taskTmpRoot()]
+  const from = dirs.join('\0')
+  if (devTmpAnswer?.from !== from)
+    devTmpAnswer = { from, dir: dirs.map(toRealPath).find((d) => replacedBySandbox(d)) }
+  return devTmpAnswer.dir
 }

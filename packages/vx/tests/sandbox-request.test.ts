@@ -186,9 +186,9 @@ describe.skipIf(process.platform !== 'linux' || !existsSync('/dev/shm'))(
         else process.env['TMPDIR'] = was
       }
       expect([err, await kind(path.join(dir, 'dist'))]).toEqual([
-        `exec.sandbox: the temp directory ${shm} (TMPDIR) is under /dev, which the Linux sandbox ` +
-          `replaces with its own, so the task cannot reach vx's sockets there — set TMPDIR outside /dev, ` +
-          `or run the task without exec.sandbox`,
+        `exec.sandbox: the temp directory ${shm} is under /dev, which the Linux sandbox ` +
+          `replaces with its own, so the task cannot reach vx's sockets there — point TMPDIR ` +
+          `outside /dev, or run the task without exec.sandbox`,
         'none',
       ])
       // CONTROL: the same request with the temp dir back resolves.

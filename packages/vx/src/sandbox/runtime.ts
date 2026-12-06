@@ -605,10 +605,11 @@ function literalReadPaths(config: TaskSandboxConfig | undefined): SrtTaskConfig 
       // A `*` or `?` in a deny path matches its siblings too: a wider wall.
       // One under /dev (a cache directory on /dev/shm) is hidden by the fresh
       // /dev already: handed to bwrap, its remount there failed every task.
+      // So is a write deny there.
       denyRead: escape(fs.denyRead.filter((d) => !replacedBySandbox(d))),
       ...(fs.allowRead !== undefined ? { allowRead: escape(bindableReads(fs.allowRead)) } : {}),
       allowWrite: names(fs.allowWrite),
-      denyWrite: names(fs.denyWrite),
+      denyWrite: names(fs.denyWrite.filter((d) => !replacedBySandbox(d))),
     },
   }
 }
