@@ -28,6 +28,8 @@ export interface TimelineView {
 }
 
 const ROW = 18
+/** How near, on screen, a join is pulled to a task's end. */
+const MAGNET_PX = 5
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
@@ -175,8 +177,16 @@ export function renderTimeline(
       // Ask the worker sooner or later: it follows the pointer, its tasks are placed on drop.
       up.classList.add('movable')
       const startup = lane.joinAt - lane.spawnAt
+      const ends = sched.slots.filter((o) => o.worker !== lane.id).flatMap((o) => [o.free, o.end])
       drag(up, (dx, _dy, _y, done) => {
-        const at = Math.max(0, lane.spawnAt + dx / px)
+        // The join snaps to a task's end on another worker when near it, so its first
+        // task can start the moment that one ends; elsewhere it lands where dropped.
+        const free = Math.max(0, lane.spawnAt + dx / px)
+        const near = ends
+          .filter((e) => e - startup >= 0 && Math.abs(e - startup - free) * px <= MAGNET_PX)
+          .sort((a, b) => Math.abs(a - startup - free) - Math.abs(b - startup - free))[0]
+        const at = near === undefined ? free : near - startup
+        up.classList.toggle('snapped', !done && near !== undefined)
         up.style.left = `${x(at)}px`
         up.textContent = done ? '' : `ask ${sec(at)} · join ${sec(at + startup)}`
         if (done) view.onAsk!(lane, at)

@@ -486,3 +486,6 @@ label.check {
   white-space: nowrap;
   z-index: 2;
 }
+.startup.snapped {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
