@@ -123,3 +123,50 @@ it("ends M's three-project run on the line, holding less than M drew", () => {
   expect(r.endMs).toBeLessThanOrEqual(100e3)
   expect(r.heldMs).toBeLessThan(320e3)
 })
+
+// Two chains on 2-core workers, 20 s startup, every time as history: d has
+// more slack than its own time. Main asked d a worker of its own (380 core-s);
+// waiting for a core on the first holds 300 on the same 150 s line.
+it('lets a known task with slack wait instead of asking a worker', () => {
+  const r = check(
+    [
+      ['a', [], 30e3, 30e3],
+      ['b', ['a'], 100e3, 100e3],
+      ['c', [], 20e3, 20e3],
+      ['d', ['c'], 20e3, 20e3],
+      ['e', ['c'], 40e3, 40e3],
+    ],
+    true,
+    2,
+    20e3,
+  )
+  expect(r.endMs).toBe(150e3)
+  expect(r.workers.length).toBe(1)
+  expect(r.heldMs).toBe(300e3)
+})
+
+// The lab's no-history shape: a#test has no history, a#build and b#lint do,
+// 1-core workers with a 20 s startup. b#lint has more slack than its time, so
+// its worker is asked late enough for a#test to take it after: 120 core-s, not
+// the 160 of a worker asked for b#lint at the start.
+it("asks a slack task's worker late enough for a later task to share it", () => {
+  const t = (id: string, deps: string[], ms: number, known: number | null = ms): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores: 1, memory: 5e8 },
+    known: known === null ? null : { ms: known, cores: 1, memory: 5e8 },
+  })
+  const r = simulate(
+    [t('a#build', [], 30e3), t('a#test', ['a#build'], 30e3, null), t('b#lint', [], 20e3)],
+    {
+      sizes: [{ name: 'xs', max: Infinity, cpu: 1, memory: 64e9 }],
+      warmUpMs: () => 20e3,
+      warmUpsMs: new Map([['xs', 20e3]]),
+    },
+  )
+  expect(r.workers.filter((w) => w.tasks === 0)).toEqual([])
+  expect(r.endMs).toBe(80e3)
+  expect(r.heldMs).toBe(120e3)
+})

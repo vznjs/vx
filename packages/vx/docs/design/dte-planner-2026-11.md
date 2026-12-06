@@ -70,7 +70,14 @@ free the moment it is ready, or a new worker asked one warm-up before it
 is ready (now, for a size whose joins spread or whose spread no run
 has learned: when it joins is not known). It waits for room behind
 an unrelated task only when no new worker can join by then: a wait there
-is a dependency the graph does not have (M 2026-12-06). While no measured task has spread, the same
+is a dependency the graph does not have (M 2026-12-06). The one
+exception is a task whose time history keeps exactly (no spread, its
+platform not running slower than 5% past history) and whose slack is more
+than its own time: it may wait, since twice as long it still does not end
+the run, and its worker is asked once it keeps just that much slack, so a
+worker asked later for another task can take it too. Without it a sim of
+generated graphs held 15 to 20% more core-time than main on the same
+line. While no measured task has spread, the same
 tasks inserted in the order they can start are planned too, and the
 better plan kept: least slack first gave M's lab case's ui#test the worker
 api#test was ready on. Two prices keep it honest under spread:
@@ -95,8 +102,10 @@ them, and they doubled advice's time for ends within its margin.
 Idle workers no forecast task needs leave. Leaving is judged by the same
 objective: the plan without the worker against the plan with it. A
 joined worker stays while its platform has a task whose end no forecast
-knows: one history never measured, or a running one 5% past its time
-with dependants to come (M 2026-12-06: "more than 5%").
+knows: one history never measured, or a running one at or past its time
+with dependants to come: a worker asked for them would otherwise join for
+nothing. A running task 5% past its time makes the plan again then
+(M 2026-12-06: "more than 5%").
 
 **Big graphs** (`plan4`). Past 10,000 open tasks one forward, event-driven
 list schedule with backfill plans instead: each worker's next task the

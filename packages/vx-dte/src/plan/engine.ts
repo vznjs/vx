@@ -1521,8 +1521,17 @@ export class Engine {
       const pathV = sdi * sdi + Math.max(0, this.tv[i]! - sdi * sdi)
       const lf = D - tail[i]! + e
       // only a worker free when it is ready: waiting behind an unrelated task is a dependency the graph does not
-      // have (M, 2026-12-06: "we create fake blockers"); relaxed below when no worker can be had by then
-      let strict = true
+      // have (M, 2026-12-06: "we create fake blockers"); relaxed below when no worker can be had by then. A task
+      // with a time history keeps exactly (no spread, its platform not slower), and more slack than its own time,
+      // may wait: were it to run twice as long it would still not end the run
+      let strict =
+        this.kms[i] == null ||
+        pathV > 0 ||
+        this.speedOf(i) > OVERRUN ||
+        this.efs[i]! - E[i]! - this.aft[i]! + tail[i]! + e >= D - 1e-6
+      // when its worker is asked for: by its ready time, else, for one that may wait, by when it keeps as much
+      // slack as its own time, so a worker the plan asks later for another task can take it too
+      const askBy = strict ? r : Math.max(r, lf - 2 * e)
       const lateBy = (F: number): number =>
         pathV > 0 || Dv > 0
           ? Math.max(0, clarkMean(F + tail[i]! - e, pathV, D, Dv) - D)
@@ -1646,7 +1655,7 @@ export class Engine {
           if (this.sizePlat[z] !== p || count[z]! >= this.sizes[z]!.max) continue
           if (fits.size !== undefined && !fits.size(i, z)) continue
           const ez = e * Math.max(1, c / this.sizes[z]!.cores)
-          const a = this.askAt(z, t, r)
+          const a = this.askAt(z, t, askBy)
           const F = Math.max(r, q.at(z, a)) + ez
           const cc = this.sizes[z]!.cores * (this.warm(z) + ez)
           if (F < zF - 1e-6 || (F <= zF + 1e-6 && cc < zC)) {
@@ -1660,7 +1669,7 @@ export class Engine {
           (lateBy(zF) < bL - 1e-6 || (lateBy(zF) <= bL + 1e-6 && zF < bF - 1e-6 && eager))
         ) {
           const ez = e * Math.max(1, c / this.sizes[bz]!.cores)
-          const ask = this.askAt(bz, t, r)
+          const ask = this.askAt(bz, t, askBy)
           const joinAt = q.join(bz, ask)
           const s = add({
             plat: p,
@@ -2576,11 +2585,12 @@ export class Engine {
         openOn[plat[i]!]!++
         if (
           (this.kms[i] == null && state[i] !== RUNNING) ||
-          // past its time with dependants to come: when they are ready is not known either
+          // at or past its time with dependants to come: when they are ready is not known either, and a worker
+          // asked for them that left now would have joined for nothing
           (state[i] === RUNNING &&
             this.kms[i] != null &&
             this.waitedOn(i) &&
-            this.progress[i]! > OVERRUN * this.est(i))
+            this.progress[i]! >= this.est(i))
         )
           unknownOn[plat[i]!] = 1
       }
@@ -2671,9 +2681,21 @@ export class Engine {
         const g = tags[i]!
         this.planned[i] = Number.isNaN(g) ? -1 : g >= 0 ? g : (tagIx.get(g) ?? -1)
       }
+    // a running task 5% past its time: its end is no longer known, so the plan is made again then (M, 2026-12-06)
+    let over = Infinity
+    for (const w of this.live())
+      if (w.run.size > 0) {
+        const sl = Math.max(1, this.loadEst(w) / w.cores)
+        for (const j of w.run)
+          if (this.kms[j] != null) {
+            const left = OVERRUN * this.est(j) - this.progress[j]!
+            if (left > 1e-6) over = Math.min(over, t + left * sl)
+          }
+      }
     const due = Math.min(
       nextAsk > t + 1e-6 ? nextAsk : Infinity,
       keepUntil > t + 1e-6 ? keepUntil : Infinity,
+      over,
     )
     return { start, ask: asked, leave, due, end: p.end }
   }
