@@ -2612,11 +2612,62 @@ export class Engine {
     // could use it). Only while every time left is known: a task with none may need the room a late ask spends
     let known = !big && noSpread
     for (let i = 0; i < n && known; i++) if (state[i] !== DONE && this.kms[i] == null) known = false
-    if (known)
-      for (const x of [r.extra, r.extra.map(() => 0)]) {
-        const o = this.plan3(t, D, fits, x, false, soon, Dv, this.kept, true)
-        if (better(o, r.p)) r = { p: o, extra: x, now: r.now }
+    if (known) {
+      const xs = [r.extra, r.extra.map(() => 0)]
+      const keys: (Float64Array | undefined)[] = [this.kept]
+      // few enough open tasks: every order the graph allows, as which task a worker asked late is shared with
+      // depends on which is placed first (lab "startups differ": the build's worker took the other task, and the
+      // test the late worker)
+      const todo: number[] = []
+      for (let i = 0; i < n; i++) if (state[i] === READY || state[i] === BLOCKED) todo.push(i)
+      // within the restarts' budget of tasks planned
+      let perms = xs.length
+      for (let k = 2; k <= todo.length && perms <= RESTART_BUDGET; k++) perms *= k
+      if (perms * todo.length <= RESTART_BUDGET) {
+        // twins (the same time, cores, platform, state, upstreams and dependants) in one order only
+        const sig = (i: number): string =>
+          `${this.E[i]}\0${this.cEst[i]}\0${plat[i]}\0${state[i]}\0${this.dArr.subarray(this.dOff[i]!, this.dOff[i + 1]!).join()}\0${this.kArr.subarray(this.kOff[i]!, this.kOff[i + 1]!).join()}`
+        const twin = new Int32Array(n).fill(-1)
+        const seen = new Map<string, number>()
+        for (const i of todo) {
+          const g = sig(i)
+          twin[i] = seen.get(g) ?? -1
+          seen.set(g, i)
+        }
+        const placed = new Uint8Array(n)
+        const key = new Float64Array(n)
+        const walk = (k: number): void => {
+          if (k === todo.length) {
+            keys.push(key.slice())
+            return
+          }
+          for (const i of todo) {
+            if (placed[i] === 1 || (twin[i]! >= 0 && placed[twin[i]!] === 0)) continue
+            let free = true
+            for (let q = this.dOff[i]!; q < this.dOff[i + 1]! && free; q++)
+              if (
+                placed[this.dArr[q]!] === 0 &&
+                (state[this.dArr[q]!] === READY || state[this.dArr[q]!] === BLOCKED)
+              )
+                free = false
+            if (!free) continue
+            placed[i] = 1
+            key[i] = k
+            walk(k + 1)
+            placed[i] = 0
+          }
+        }
+        walk(0)
       }
+      for (const key of keys)
+        for (const x of xs) {
+          const o = this.plan3(t, D, fits, x, false, soon, Dv, key, true)
+          if (better(o, r.p)) {
+            r = { p: o, extra: x, now: r.now }
+            if (key !== undefined) this.kept = key
+          }
+        }
+    }
     if (!big) {
       // the same with each task at its soonest end: whichever holds less
       soon = true

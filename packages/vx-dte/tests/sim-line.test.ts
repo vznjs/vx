@@ -271,6 +271,42 @@ it('asks a ready task its own worker by its latest start when that holds less', 
   expect(r.workers.length).toBe(2)
 })
 
+// The same with a 45 s test and a 45 s task: the build's worker takes the
+// 30 s task, and the late worker both 45 s ones. Placed least slack first,
+// the test took the build's worker and kept it to the end.
+it('pairs the tasks a late worker shares in whichever order holds least', () => {
+  const task = (id: string, deps: string[], ms: number): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores: 1, memory: 5e8 },
+    known: { ms, cores: 1, memory: 5e8 },
+  })
+  const r = simulate(
+    [
+      task('a#build', [], 15e3),
+      task('a#test', ['a#build'], 45e3),
+      task('b', [], 30e3),
+      task('c', [], 45e3),
+    ],
+    {
+      sizes: [
+        { name: 'sm', max: Infinity, cpu: 2, memory: 64e9 },
+        { name: 'md', max: Infinity, cpu: 4, memory: 64e9 },
+      ],
+      warmUpMs: (_n, size) => (size === 'sm' ? 10e3 : 40e3),
+      warmUpsMs: new Map([
+        ['sm', 10e3],
+        ['md', 40e3],
+      ]),
+    },
+  )
+  expect(r.endMs).toBe(70e3)
+  expect(r.heldMs).toBe(190e3)
+  expect(r.workers.length).toBe(2)
+})
+
 // The lab's fan-out shape with these times as history: after a 5 s build, a
 // 20 s lint and four 10 s tasks, 1-core workers, 20 s startup. Two 10 s
 // tasks one after the other end on the 45 s line: three workers, not five.
