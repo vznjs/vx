@@ -341,24 +341,21 @@ const num = (ms: number): string => {
 /** Each run's wall time and CPU as bars, each on one scale: the difference at a glance. */
 function computeBars(
   runs: readonly { name: string; heldCoreMs: number; endMs: number; workers: number }[],
+  scaleMs = Math.max(1, ...runs.map((r) => r.heldCoreMs)),
 ): string {
-  const row = (label: string, v: number, most: number, least: number, text: string): string =>
-    `<span class="name">${label}</span><span class="track"><span class="fill${v > least + 0.5 ? ' more' : ''}" style="width:${(100 * v) / Math.max(1, most)}%"></span></span><span class="val">${text}</span>`
-  const most = (f: (r: (typeof runs)[number]) => number) => Math.max(...runs.map(f))
-  const least = (f: (r: (typeof runs)[number]) => number) => Math.min(...runs.map(f))
-  const wall = (r: (typeof runs)[number]) => r.endMs
-  const cpu = (r: (typeof runs)[number]) => r.heldCoreMs
+  // One bar per run, one colour per run everywhere: its length is CPU time, and the strip
+  // inside it is wall time, on the same scale (a second is a core·second), so wall always
+  // sits inside CPU. `scaleMs` is shared by every bar compared. The numbers say how far from the least.
+  const kind = (name: string): string =>
+    name === 'Planner' ? 'planner' : name === 'Yours' ? 'mine' : 'best'
+  const leastCpu = Math.min(...runs.map((r) => r.heldCoreMs))
+  const leastWall = Math.min(...runs.map((r) => r.endMs))
+  const vs = (v: number, least: number, unit: string): string =>
+    v > least + 0.5 ? ` <em class="worse">+${num(v - least)} ${unit}</em>` : ''
   return `<div class="compute">${runs
     .map(
       (r) =>
-        row(`${esc(r.name)} wall`, r.endMs, most(wall), least(wall), `<b>${num(r.endMs)} s</b>`) +
-        row(
-          `${esc(r.name)} CPU`,
-          r.heldCoreMs,
-          most(cpu),
-          least(cpu),
-          `<b>${num(r.heldCoreMs)} core·s</b> · ${r.workers} worker${r.workers === 1 ? '' : 's'}`,
-        ),
+        `<span class="name ${kind(r.name)}">${esc(r.name)}</span><span class="track"><span class="fill ${kind(r.name)}" style="width:${(100 * r.heldCoreMs) / scaleMs}%"></span><span class="wall ${kind(r.name)}" style="width:${(100 * r.endMs) / scaleMs}%"></span></span><span class="val">CPU <b>${num(r.heldCoreMs)} core·s</b>${vs(r.heldCoreMs, leastCpu, 'core·s')} · wall <b>${num(r.endMs)} s</b>${vs(r.endMs, leastWall, 's')} · ${r.workers} worker${r.workers === 1 ? '' : 's'}</span>`,
     )
     .join('')}</div>`
 }
@@ -608,6 +605,8 @@ async function stressTest(mine: Schedule): Promise<void> {
   const spanMs =
     Math.max(1, ...drawn.flatMap((r) => [r.planner.endMs, r.mine.endMs, r.lineMs])) * 1.04
   const widthPx = Math.max(600, $('run').clientWidth - 230)
+  // Every card's bars on one scale: lengths compare across cards too.
+  const cpuScale = Math.max(1, ...drawn.flatMap((r) => [r.planner.heldCoreMs, r.mine.heldCoreMs]))
   const lane = (lane: Lane, ran: number): HTMLElement => {
     const el = document.createElement('div')
     el.innerHTML = `<span${ran === 0 ? ' class="bad"' : ''}>${esc(lane.id)}</span><small>${lane.cores} cores</small>`
@@ -628,10 +627,13 @@ async function stressTest(mine: Schedule): Promise<void> {
       over(r, r.planner) ? `planner past the ideal by ${num(r.planner.endMs - r.lineMs)} s` : '',
     ].filter((v) => v !== '')
     card.innerHTML = `<summary><h3>${esc(r.change || 'as drawn')} · ${r.history ? 'with history' : 'no history'} <em>${esc(why.join(' · '))}</em></h3>
-      ${computeBars([
-        { name: 'Planner', ...r.planner, workers: used(r.drawn!.planner) },
-        { name: 'Yours', ...r.mine, workers: used(r.drawn!.mine) },
-      ])}</summary>
+      ${computeBars(
+        [
+          { name: 'Planner', ...r.planner, workers: used(r.drawn!.planner) },
+          { name: 'Yours', ...r.mine, workers: used(r.drawn!.mine) },
+        ],
+        cpuScale,
+      )}</summary>
       <div class="bar"><b>Planner</b></div><div class="tl"></div>
       <div class="bar"><b>Yours</b></div><div class="tl"></div>`
     const [pt, mt] = card.querySelectorAll<HTMLElement>('.tl')

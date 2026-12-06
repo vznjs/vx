@@ -631,28 +631,63 @@ label.check {
 
 .compute {
   display: grid;
-  grid-template-columns: max-content 1fr max-content;
-  gap: 4px 12px;
+  /* Fixed side columns: every track starts and ends at the same x, cards included. */
+  grid-template-columns: 110px 1fr 430px;
+  gap: 6px 12px;
   align-items: center;
-  margin: 10px 0 4px;
+  margin: 10px 0 14px;
   font-size: 13px;
 }
 .compute .track {
-  height: 12px;
+  position: relative;
+  height: 18px;
   background: #ffffff10;
   border-radius: 3px;
 }
-.compute .fill {
-  display: block;
-  height: 100%;
+/* The bar is CPU time, faint; the strip inside it is wall time, solid. One colour per run:
+   planner blue, best possible lime, yours violet. */
+.compute .fill,
+.compute .wall {
+  position: absolute;
+  left: 0;
   border-radius: 3px;
-  background: #4ade80;
 }
-.compute .fill.more {
-  background: #f87171;
+.compute .fill {
+  top: 0;
+  height: 100%;
+  opacity: 0.35;
+}
+.compute .wall {
+  top: 5px;
+  height: 8px;
+}
+.compute .planner {
+  background: #60a5fa;
+}
+.compute .best {
+  background: var(--accent);
+}
+.compute .mine {
+  background: #c084fc;
+}
+.compute .name.planner {
+  background: none;
+  color: #60a5fa;
+}
+.compute .name.best {
+  background: none;
+  color: var(--accent);
+}
+.compute .name.mine {
+  background: none;
+  color: #c084fc;
 }
 .compute .val {
   font-variant-numeric: tabular-nums;
+}
+.compute .worse {
+  color: var(--danger);
+  font-style: normal;
 }
 #stress .mix summary {
   cursor: pointer;
