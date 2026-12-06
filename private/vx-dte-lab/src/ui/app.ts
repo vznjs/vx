@@ -3,7 +3,7 @@
 
 import { read, report } from '../report.ts'
 import { projectOf, SIZES, starter, worker, type Scenario, type SimTask } from '../scenario.ts'
-import { metrics, place, type Lane, type Metrics, type Schedule } from '../schedule.ts'
+import { cannotRun, metrics, place, type Lane, type Metrics, type Schedule } from '../schedule.ts'
 import { autoLayout, colors, H, renderGraph, W, type Selection } from './graph.ts'
 import { renderTimeline } from './timeline.ts'
 
@@ -13,6 +13,8 @@ interface State {
   plannerM: Metrics | undefined
   /** The run as moved by hand, once a task was dragged; else the planner's is shown. */
   mine: Schedule | undefined
+  /** Workers removed from your run: a replan does not bring them back. */
+  removed: Set<string>
   selected: Selection | undefined
   problems: readonly string[]
 }
@@ -23,6 +25,7 @@ const st: State = {
   planner: undefined,
   plannerM: undefined,
   mine: undefined,
+  removed: new Set(),
   selected: undefined,
   problems: [],
 }
@@ -187,12 +190,16 @@ function replace(mine: Schedule, planner: Schedule): Schedule {
     ...mine.lanes
       .filter((l) => cpu.has(l.size) || base.lanes.some((b) => b.id === l.id))
       .map((l) => ({ ...l, cores: cpu.get(l.size) ?? l.cores })),
-    ...base.lanes.filter((b) => !mine.lanes.some((l) => l.id === b.id)),
+    ...base.lanes.filter((b) => !st.removed.has(b.id) && !mine.lanes.some((l) => l.id === b.id)),
   ]
   const kept = new Map(mine.slots.map((x) => [x.id, x]))
   const slots = planner.slots.map((x) => {
     const k = kept.get(x.id)
-    return k !== undefined && lanes.some((l) => l.id === k.worker) ? k : x
+    if (k !== undefined && lanes.some((l) => l.id === k.worker)) return k
+    if (lanes.some((l) => l.id === x.worker)) return x
+    // On a worker you removed: the first that can run it.
+    const to = lanes.find((l) => cannotRun(st.scenario, l, x.id) === undefined)
+    return to === undefined ? x : { ...x, worker: to.id }
   })
   return place(st.scenario, { lanes, slots, endMs: 0 })
 }
@@ -258,6 +265,7 @@ function drawRun(): void {
   if (reset !== null)
     reset.onclick = () => {
       st.mine = undefined
+      st.removed.clear()
       drawRun()
     }
   const widthPx = Math.max(600, $('run').clientWidth - 230)
@@ -302,32 +310,63 @@ function isAsked(lane: Lane): boolean {
 function header(lane: Lane, ran: number): HTMLElement {
   const el = document.createElement('div')
   const own = st.scenario.sizes.find((z) => z.name === lane.size)
-  const note = !isAsked(lane) ? 'not asked' : ran === 0 ? 'empty' : ''
-  if (own === undefined) {
-    el.innerHTML = `<span>${esc(lane.id)}</span><small>${lane.cores} cores · any size${note ? ` · ${note}` : ''}</small>`
-    return el
-  }
-  const preset = SIZES.find((z) => z.cpu === own.cpu)
-  el.innerHTML = `<span>${esc(lane.id)}${Number.isFinite(own.max) && own.max > 1 ? ` <small>up to ${own.max}</small>` : ''}</span>
+  const note = !isAsked(lane) ? 'not asked' : ran === 0 ? 'empty' : own ? '' : 'any size'
+  const preset = SIZES.find((z) => z.cpu === lane.cores)
+  el.innerHTML = `<span>${esc(lane.id)}</span>
     <div class="cores">
-      <select aria-label="${esc(own.name)} size">${SIZES.map((z) => `<option value="${z.cpu}"${z === preset ? ' selected' : ''}>${z.name}</option>`).join('')}<option value=""${preset ? '' : ' selected'}>cores</option></select>
-      <input type="number" min="1" step="1" value="${own.cpu}" aria-label="${esc(own.name)} cores">
-      ${st.scenario.sizes.length > 1 ? '<button title="Remove this worker">×</button>' : ''}
+      <select aria-label="${esc(lane.id)} size">${SIZES.map((z) => `<option value="${z.cpu}"${z === preset ? ' selected' : ''}>${z.name}</option>`).join('')}<option value=""${preset ? '' : ' selected'}>cores</option></select>
+      <input type="number" min="1" step="1" value="${lane.cores}" aria-label="${esc(lane.id)} cores">
+      <button title="Remove this worker">×</button>
     </div>${note ? `<small class="${note === 'empty' ? 'bad' : ''}">${note}</small>` : ''}`
   const select = el.querySelector('select')!
   const input = el.querySelector('input')!
+  // A worker the scenario declares changes for the planner too; one the planner picked
+  // changes in your run alone.
+  const resize = (cpu: number): void => {
+    if (own !== undefined) return setCores(own.name, cpu)
+    editMine((r) => ({
+      ...r,
+      lanes: r.lanes.map((l) => (l.id === lane.id ? { ...l, cores: cpu } : l)),
+    }))
+  }
   select.onchange = () => {
-    if (select.value !== '') setCores(own.name, Number(select.value))
+    if (select.value !== '') resize(Number(select.value))
     else input.focus()
   }
   input.onchange = () => {
-    if (Number(input.value) >= 1) setCores(own.name, Number(input.value))
+    if (Number(input.value) >= 1) resize(Number(input.value))
   }
-  const rm = el.querySelector('button')
-  if (rm !== null)
-    rm.onclick = () =>
-      set({ ...st.scenario, sizes: st.scenario.sizes.filter((z) => z.name !== own.name) })
+  el.querySelector('button')!.onclick = () => removeWorker(lane, own?.name)
   return el
+}
+
+/** Your run changed by `f`, every task placed again at its earliest. */
+function editMine(f: (r: Schedule) => Schedule): void {
+  if (st.planner === undefined) return
+  st.mine = place(st.scenario, f(st.mine ?? withIdle(st.planner)))
+  drawRun()
+}
+
+/**
+ * Worker `lane` gone from your run; its tasks move to the first worker that can run them.
+ * A worker the scenario declares is gone for the planner too.
+ */
+function removeWorker(lane: Lane, size: string | undefined): void {
+  const run = st.mine ?? (st.planner === undefined ? undefined : withIdle(st.planner))
+  if (run === undefined) return
+  const rest = run.lanes.filter((l) => l.id !== lane.id)
+  const moved = run.slots.map((x) => {
+    if (x.worker !== lane.id) return x
+    const to = rest.find((l) => cannotRun(st.scenario, l, x.id) === undefined)
+    return to === undefined ? undefined : { ...x, worker: to.id }
+  })
+  if (moved.includes(undefined))
+    return status(`no other worker can run ${lane.id}'s tasks: resize one or add one first`)
+  st.removed.add(lane.id)
+  st.mine = place(st.scenario, { ...run, lanes: rest, slots: moved as Schedule['slots'] })
+  if (size !== undefined)
+    set({ ...st.scenario, sizes: st.scenario.sizes.filter((z) => z.name !== size) })
+  drawRun()
 }
 
 function drawTask(): void {
@@ -396,6 +435,8 @@ function status(text: string): void {
 function load(s: Scenario, from: string): void {
   st.selected = undefined
   st.planner = undefined
+  st.mine = undefined
+  st.removed.clear()
   set(s)
   status(`loaded ${from}`)
 }
