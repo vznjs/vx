@@ -450,3 +450,40 @@ dialog menu {
   gap: 8px;
   padding: 0;
 }
+
+.ghost {
+  position: absolute;
+  height: 16px;
+  border: 1.5px dashed var(--accent);
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--accent);
+  padding: 0 4px;
+  white-space: nowrap;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+}
+.task.dragging {
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 60%);
+}
+.node.dragging {
+  cursor: grabbing;
+}
+.node.target rect.box {
+  stroke: var(--accent) !important;
+  stroke-width: 3;
+}
+.canvas svg path.edge.selected:not(.hit) {
+  pointer-events: none;
+}
+.canvas svg {
+  touch-action: none;
+  user-select: none;
+}
+.timeline {
+  user-select: none;
+}

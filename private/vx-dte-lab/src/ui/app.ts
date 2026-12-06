@@ -219,6 +219,8 @@ function drawGraph(): void {
       drawInspector()
     },
     onMove: (id, x, y) => {
+      st.selected = { kind: 'task', id }
+      drawInspector()
       const layout = { ...autoLayout(st.scenario), ...st.scenario.layout, [id]: { x, y } }
       set({ ...st.scenario, layout }, false)
     },

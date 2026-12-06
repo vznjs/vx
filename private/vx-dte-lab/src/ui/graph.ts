@@ -137,6 +137,8 @@ export function renderGraph(host: HTMLElement, s: Scenario, view: GraphView): vo
     return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`
   }
   const edges = el('g', {}, svg)
+  // Each edge's two paths by its ends: a dragged node redraws its own live.
+  const lines: { from: string; to: string; paths: SVGPathElement[] }[] = []
   for (const t of s.tasks)
     for (const d of t.deps) {
       const a = layout[d]
@@ -145,7 +147,7 @@ export function renderGraph(host: HTMLElement, s: Scenario, view: GraphView): vo
       const sel =
         view.selected?.kind === 'edge' && view.selected.from === d && view.selected.to === t.id
       const crit = view.critical.has(d) && view.critical.has(t.id)
-      el(
+      const line = el(
         'path',
         {
           d: path(a, b),
@@ -155,6 +157,7 @@ export function renderGraph(host: HTMLElement, s: Scenario, view: GraphView): vo
         edges,
       )
       const hit = el('path', { d: path(a, b), class: 'edge hit' }, edges)
+      lines.push({ from: d, to: t.id, paths: [line, hit] })
       el('title', {}, hit).textContent = `${t.id} depends on ${d}`
       hit.addEventListener('pointerdown', (e) => {
         e.stopPropagation()
@@ -173,6 +176,7 @@ export function renderGraph(host: HTMLElement, s: Scenario, view: GraphView): vo
       return p.x >= q.x && p.x <= q.x + W && p.y >= q.y && p.y <= q.y + H
     })?.id
 
+  const nodes = new Map<string, SVGGElement>()
   for (const t of s.tasks) {
     const p = layout[t.id]!
     const sel = view.selected?.kind === 'task' && view.selected.id === t.id
@@ -204,11 +208,16 @@ export function renderGraph(host: HTMLElement, s: Scenario, view: GraphView): vo
     el('text', { x: 11, y: 31, class: 'sub' }, g).textContent = label(t)
     el('title', {}, g).textContent = t.id
     const handle = el('circle', { class: 'handle', cx: W, cy: H / 2, r: 5 }, g)
+    nodes.set(t.id, g)
 
     g.addEventListener('pointerdown', (e) => {
       if (e.target === handle) return
       e.stopPropagation()
-      view.onSelect({ kind: 'task', id: t.id })
+      e.preventDefault()
+      // Selected in place: a redraw now would leave the drag moving a detached node.
+      for (const n of svg.querySelectorAll('.node.selected')) n.classList.remove('selected')
+      g.classList.add('selected', 'dragging')
+      svg.appendChild(g)
       const start = point(e)
       const from = { ...p }
       let moved = false
@@ -216,29 +225,50 @@ export function renderGraph(host: HTMLElement, s: Scenario, view: GraphView): vo
         const q = point(ev)
         const x = Math.max(0, from.x + q.x - start.x)
         const y = Math.max(0, from.y + q.y - start.y)
-        moved = true
+        moved ||= Math.abs(q.x - start.x) + Math.abs(q.y - start.y) > 2
         g.setAttribute('transform', `translate(${x},${y})`)
         p.x = x
         p.y = y
+        // The canvas grows under a node dragged past its edge, and follows it.
+        if (x + W + 40 > Number(svg.getAttribute('width')))
+          svg.setAttribute('width', String(x + W + 40))
+        if (y + H + 40 > Number(svg.getAttribute('height')))
+          svg.setAttribute('height', String(y + H + 40))
+        g.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+        for (const l of lines)
+          if (l.from === t.id || l.to === t.id)
+            for (const el of l.paths) el.setAttribute('d', path(layout[l.from]!, layout[l.to]!))
       }
       const up = (): void => {
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', up)
+        g.classList.remove('dragging')
         if (moved) view.onMove(t.id, Math.round(p.x), Math.round(p.y))
+        else view.onSelect({ kind: 'task', id: t.id })
       }
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
     })
     handle.addEventListener('pointerdown', (e) => {
       e.stopPropagation()
+      e.preventDefault()
       const a = { x: p.x + W, y: p.y + H / 2 }
+      let over: SVGGElement | undefined
       const move = (ev: PointerEvent): void => {
         const q = point(ev)
         rubber.setAttribute('d', `M${a.x},${a.y} L${q.x},${q.y}`)
+        const id = at(q)
+        const next = id === undefined || id === t.id ? undefined : nodes.get(id)
+        if (next !== over) {
+          over?.classList.remove('target')
+          next?.classList.add('target')
+          over = next
+        }
       }
       const up = (ev: PointerEvent): void => {
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', up)
+        over?.classList.remove('target')
         rubber.setAttribute('d', '')
         const to = at(point(ev))
         if (to !== undefined && to !== t.id) view.onEdge(t.id, to)

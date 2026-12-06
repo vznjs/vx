@@ -68,6 +68,8 @@ export function renderTimeline(
   const byLane = new Map<string, Slot[]>()
   for (const sl of sched.slots) byLane.set(sl.worker, [...(byLane.get(sl.worker) ?? []), sl])
   const tracks = new Map<HTMLElement, Lane>()
+  const ghost = document.createElement('div')
+  ghost.className = 'ghost'
 
   for (const lane of sched.lanes) {
     const mine = byLane.get(lane.id) ?? []
@@ -128,7 +130,7 @@ export function renderTimeline(
     }, left at ${sec(lane.leaveAt)}`
     track.appendChild(up)
     if (editable && lane.joinAt !== undefined)
-      drag(up, (dx, _y, done) => {
+      drag(up, (dx, _dy, _y, done) => {
         const d = snap(dx / px)
         const spawnAt = Math.max(0, lane.spawnAt + d)
         up.style.left = `${x(spawnAt)}px`
@@ -178,15 +180,23 @@ export function renderTimeline(
       ].join('\n')
       track.appendChild(bar)
       if (editable)
-        drag(bar, (dx, y, done) => {
+        drag(bar, (dx, dy, y, done) => {
           const start = Math.max(0, snap(sl.start + dx / px))
-          bar.style.left = `${x(start)}px`
+          // The bar follows the pointer; a ghost shows where it lands, snapped.
+          bar.style.transform = done ? '' : `translate(${dx}px, ${dy}px)`
           bar.classList.toggle('dragging', !done)
-          const over = trackAt(tracks, y)
-          for (const tr of tracks.keys())
-            tr.classList.toggle('drop', !done && tr === over && tr !== track)
-          if (!done) return
-          const lane2 = over === undefined ? lane : tracks.get(over)!
+          const over = trackAt(tracks, y) ?? track
+          for (const tr of tracks.keys()) tr.classList.toggle('drop', !done && tr === over)
+          ghost.remove()
+          if (!done) {
+            ghost.style.left = `${x(start)}px`
+            ghost.style.width = bar.style.width
+            ghost.style.top = over === track ? bar.style.top : '2px'
+            ghost.textContent = `${sec(start)} · ${tracks.get(over)!.id}`
+            over.appendChild(ghost)
+            return
+          }
+          const lane2 = tracks.get(over)!
           view.onChange!({
             ...sched,
             slots: sched.slots.map((o) => (o.id === sl.id ? { ...o, start, worker: lane2.id } : o)),
@@ -226,19 +236,23 @@ function niceStep(raw: number): number {
 }
 
 /** Calls `on` with the pointer's x offset and y while it drags `el`, then once more with done. */
-function drag(el: HTMLElement, on: (dx: number, y: number, done: boolean) => void): void {
+function drag(
+  el: HTMLElement,
+  on: (dx: number, dy: number, y: number, done: boolean) => void,
+): void {
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault()
     const x0 = e.clientX
+    const y0 = e.clientY
     let moved = false
     const move = (ev: PointerEvent): void => {
       moved = true
-      on(ev.clientX - x0, ev.clientY, false)
+      on(ev.clientX - x0, ev.clientY - y0, ev.clientY, false)
     }
     const up = (ev: PointerEvent): void => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
-      if (moved) on(ev.clientX - x0, ev.clientY, true)
+      if (moved) on(ev.clientX - x0, ev.clientY - y0, ev.clientY, true)
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
