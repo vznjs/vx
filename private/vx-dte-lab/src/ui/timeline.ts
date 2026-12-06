@@ -4,7 +4,14 @@
 // orange line before a bar: it waited while a worker had its cores free.
 
 import { projectOf, type Scenario } from '../scenario.ts'
-import { earliestOn, type Lane, type Metrics, type Schedule, type Slot } from '../schedule.ts'
+import {
+  coresOf,
+  earliestOn,
+  type Lane,
+  type Metrics,
+  type Schedule,
+  type Slot,
+} from '../schedule.ts'
 
 export interface TimelineView {
   /** The ms the width stands for, the same for every timeline on the page. */
@@ -25,15 +32,25 @@ const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt
 
 export const sec = (ms: number): string => `${+(ms / 1000).toFixed(1)} s`
 
-/** Each slot's row in its lane: the first row free by its start. */
-function rows(slots: readonly Slot[]): Map<string, number> {
-  const ends: number[] = []
-  const out = new Map<string, number>()
+/**
+ * Where each slot sits among its worker's cores: `at`, the first core it
+ * takes, and `n`, how many it books, the lowest spot free for its whole
+ * span. One booked beyond the worker's cores sits below them.
+ */
+function seats(
+  slots: readonly Slot[],
+  need: (id: string) => number,
+  cores: number,
+): Map<string, { at: number; n: number }> {
+  const out = new Map<string, { at: number; n: number; start: number; end: number }>()
   for (const x of [...slots].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id))) {
-    let r = ends.findIndex((e) => e <= x.start + 1e-6)
-    if (r < 0) r = ends.length
-    ends[r] = x.end
-    out.set(x.id, r)
+    const n = need(x.id)
+    const beside = [...out.values()].filter((o) => o.start < x.end - 1e-6 && x.start < o.end - 1e-6)
+    const free = (at: number): boolean =>
+      beside.every((o) => o.at + o.n <= at + 1e-9 || at + n <= o.at + 1e-9)
+    const spots = [0, ...beside.map((o) => o.at + o.n)].sort((a, b) => a - b)
+    const at = spots.find((a) => a + n <= cores + 1e-9 && free(a)) ?? spots.find(free)!
+    out.set(x.id, { at, n, start: x.start, end: x.end })
   }
   return out
 }
@@ -75,8 +92,12 @@ export function renderTimeline(
 
   for (const lane of sched.lanes) {
     const mine = byLane.get(lane.id) ?? []
-    const row = rows(mine)
-    const n = Math.max(1, ...[...row.values()].map((r) => r + 1))
+    const need = (id: string): number => {
+      const t = s.tasks.find((u) => u.id === id)
+      return t === undefined ? 1 : coresOf(t)
+    }
+    const seat = seats(mine, need, lane.cores)
+    const n = Math.max(lane.cores, ...[...seat.values()].map((v) => v.at + v.n))
     const el = document.createElement('div')
     el.className = 'lane'
     const label = document.createElement('div')
@@ -141,10 +162,17 @@ export function renderTimeline(
         : `joined at ${sec(lane.joinAt)}`
     }, left at ${sec(lane.leaveAt)}`
     track.appendChild(up)
+    // Every core drawn, busy or not, so a free core shows.
+    for (let c = 0; c < lane.cores; c++) {
+      const core = document.createElement('div')
+      core.className = 'core'
+      core.style.top = `${2 + c * ROW}px`
+      track.appendChild(core)
+    }
 
     for (const sl of mine) {
       const t = s.tasks.find((u) => u.id === sl.id)
-      const r = row.get(sl.id)!
+      const { at: r, n: k } = seat.get(sl.id)!
       const w = waits.get(sl.id)
       if (w !== undefined) {
         const line = document.createElement('div')
@@ -160,6 +188,8 @@ export function renderTimeline(
       bar.style.left = `${x(sl.start)}px`
       bar.style.width = `${Math.max(3, x(sl.end - sl.start))}px`
       bar.style.top = `${2 + r * ROW}px`
+      bar.style.height = `${k * ROW - 2}px`
+      if (r + k > lane.cores + 1e-9) bar.classList.add('over')
       bar.style.background = view.colors.get(projectOf(sl.id)) ?? '#888'
       bar.textContent = sl.id
       if (sl.end > sl.free) {
@@ -192,6 +222,7 @@ export function renderTimeline(
             ghost.style.left = `${x(at ?? lane2.spawnAt)}px`
             ghost.style.width = bar.style.width
             ghost.style.top = over === track ? bar.style.top : '2px'
+            ghost.style.height = bar.style.height
             ghost.textContent =
               at === undefined ? `can't run on ${lane2.id}` : `${sec(at)} · ${lane2.id}`
             over.appendChild(ghost)

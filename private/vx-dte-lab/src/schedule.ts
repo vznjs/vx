@@ -82,7 +82,7 @@ export interface Metrics {
 const msOf = (t: SimTask): number => t.ran?.ms ?? 0
 const afterOf = (t: SimTask): number => t.ran?.afterMs ?? 0
 /** The cores a task books, as the planner books them: a whole core at least. */
-const coresOf = (t: SimTask): number => bookedCores(t.ran?.cores ?? 1)
+export const coresOf = (t: SimTask): number => bookedCores(t.ran?.cores ?? 1)
 
 /** Each platform's earliest startup: the first worker of its quickest size. */
 function startups(s: Scenario): Map<string, number> {

@@ -471,3 +471,16 @@ label.check {
   padding: 1px 3px;
   font-size: 12px;
 }
+.core {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 16px;
+  border: 1px dashed rgb(255 255 255 / 14%);
+  box-sizing: border-box;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.task.over {
+  outline: 2px solid #ff6b6b;
+}
