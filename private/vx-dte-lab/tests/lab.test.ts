@@ -5,6 +5,7 @@ import path from 'node:path'
 import { capture, titleAt } from '../src/cases.ts'
 import { play } from '../src/play.ts'
 import { read, report } from '../src/report.ts'
+import { solve } from '../src/solve.ts'
 import { stress } from '../src/stress.ts'
 import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
 import { cannotRun, metrics, place, settle, type Schedule } from '../src/schedule.ts'
@@ -207,4 +208,15 @@ it('tests a drawn run on every mix of task times while that stays small, else ea
   expect(slower.mine.endMs).toBeGreaterThan(asDrawn.mine.endMs)
   // 7 tasks: as drawn, each faster and slower alone, all faster, all slower.
   expect(stress(starter(), play(starter())).length).toBe((1 + 7 * 2 + 2) * 2)
+})
+
+it('finds the best run by trying every move: on the line, then least CPU', () => {
+  const any = { ...starter(), anyKind: true }
+  const { schedule, exhaustive } = solve(any, 5_000_000)
+  expect(exhaustive).toBe(true)
+  expect(schedule.endMs).toBe(120_000)
+  expect(metrics(any, schedule).heldCoreMs).toBe(295_000)
+  // The planner's run is never better than every move tried.
+  const planner = play(any)
+  expect(planner.endMs).toBeGreaterThanOrEqual(schedule.endMs)
 })

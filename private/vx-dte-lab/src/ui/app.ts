@@ -11,6 +11,8 @@ interface State {
   scenario: Scenario
   planner: Schedule | undefined
   plannerM: Metrics | undefined
+  /** The best run the scenario allows, by trying every move. */
+  best: { schedule: Schedule; exhaustive: boolean; moves: number } | undefined
   /** The run as moved by hand, once a task was dragged; else the planner's is shown. */
   mine: Schedule | undefined
   /** Workers removed from your run: a replan does not bring them back. */
@@ -24,6 +26,7 @@ const st: State = {
   scenario: starter(),
   planner: undefined,
   plannerM: undefined,
+  best: undefined,
   mine: undefined,
   removed: new Set(),
   selected: undefined,
@@ -85,7 +88,9 @@ function restore(from: string[], to: string[]): void {
   localStorage.setItem(SAVED, JSON.stringify(st.scenario))
   $<HTMLInputElement>('any').checked = st.scenario.anyKind === true
   if (st.selected?.kind === 'task' && task(st.selected.id) === undefined) st.selected = undefined
+  st.best = undefined
   if (st.planner === undefined) schedulePlay()
+  else void solveNow(seq)
   drawGraph()
   drawTask()
   drawRun()
@@ -227,6 +232,16 @@ async function plan(): Promise<void> {
   st.planner = body.schedule
   st.plannerM = body.schedule === undefined ? undefined : metrics(st.scenario, body.schedule)
   if (st.mine !== undefined && st.planner !== undefined) st.mine = replace(st.mine, st.planner)
+  st.best = undefined
+  drawRun()
+  await solveNow(mine)
+}
+
+/** The best run for the scenario now, unless an edit came since (`at`, the play it follows). */
+async function solveNow(at: number): Promise<void> {
+  const solved = await fetch('/api/solve', { method: 'POST', body: JSON.stringify(st.scenario) })
+  if (at !== seq || !solved.ok) return
+  st.best = (await solved.json()) as State['best']
   drawRun()
 }
 
@@ -335,6 +350,8 @@ function drawRun(): void {
     $('numbers').innerHTML = `<div class="problems">${st.problems.map(esc).join('<br>')}</div>`
     $('planner-numbers').innerHTML = ''
     $('planner').innerHTML = ''
+    $('best-numbers').innerHTML = ''
+    $('best').innerHTML = ''
     $('run').innerHTML = ''
     return
   }
@@ -373,7 +390,7 @@ function drawRun(): void {
     }
   const widthPx = Math.max(600, $('run').clientWidth - 230)
   // One scale for both: the planner's run and yours, end against end.
-  const spanMs = Math.max(p.endMs, run.endMs, pm.lineMs, 1) * 1.04
+  const spanMs = Math.max(p.endMs, run.endMs, st.best?.schedule.endMs ?? 0, pm.lineMs, 1) * 1.04
   // The planner's own run: only the workers it asked, as it asked them.
   renderTimeline($('planner'), st.scenario, p, pm, {
     widthPx,
@@ -386,6 +403,26 @@ function drawRun(): void {
       return el
     },
   })
+  const best = st.best
+  if (best === undefined || best.schedule.lanes.length === 0) {
+    $('best-numbers').innerHTML = best === undefined ? '<span>trying every move…</span>' : ''
+    $('best').innerHTML = ''
+  } else {
+    const bm = metrics(st.scenario, best.schedule)
+    $('best-numbers').innerHTML =
+      `<span title="${best.moves.toLocaleString()} moves tried">${best.exhaustive ? 'every move tried' : '<b class="bad">best found, not every move tried</b>'}</span><span>Wall <b>${num(best.schedule.endMs)} s</b>${vsIdeal(best.schedule.endMs)}</span><span>CPU <b>${num(bm.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, bm.heldCoreMs, 'core·s')}</span>`
+    renderTimeline($('best'), st.scenario, best.schedule, bm, {
+      widthPx,
+      spanMs,
+      colors: colors(st.scenario),
+      asked: () => true,
+      header: (lane) => {
+        const el = document.createElement('div')
+        el.innerHTML = `<span>${esc(lane.id)}</span><small>${lane.cores} cores</small>`
+        return el
+      },
+    })
+  }
   renderTimeline($('run'), st.scenario, run, m, {
     widthPx,
     spanMs,

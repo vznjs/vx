@@ -405,13 +405,13 @@ export function settle(s: Scenario, sched: Schedule): Schedule {
 }
 
 /** Each core's busy spans on a worker, from a command's start to its free. */
-type Rows = { from: number; to: number }[][]
+export type Rows = { from: number; to: number }[][]
 
 /**
  * The earliest start at or after `from` where cores `row`..`row + n` are
  * all free for `ms`.
  */
-function fitRows(rows: Rows, row: number, n: number, ms: number, from: number): number {
+export function fitRows(rows: Rows, row: number, n: number, ms: number, from: number): number {
   const busy = rows.slice(row, row + n).flat()
   const candidates = [from, ...busy.map((b) => b.to).filter((t) => t > from)].sort((a, b) => a - b)
   return candidates.find((at) => busy.every((b) => b.to <= at + 1e-9 || at + ms <= b.from + 1e-9))!

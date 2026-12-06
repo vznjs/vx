@@ -25,6 +25,11 @@ bun private/vx-dte-lab/src/serve.ts report.json other.json   # these show under 
   beside the planner's. A worker closes once its last task is done.
 - **Ideal**: the wall time no run can beat: the graph's longest chain after
   the first startup. Both runs show their wall time against it.
+- **Best possible**: the best run found by trying every move (`src/solve.ts`):
+  every task order the graph allows, on every worker and core, at every start
+  that lines up with another task. Best = least wall time, then least CPU,
+  then fewest workers. It says when the search stopped before trying all.
+  A planner run worse than it is a planner bug.
 - **Test**: shown when your run beats the planner. Plays both on every mix
   of task times (each task ×0.5, ×1, ×1.5; all combinations up to 729,
   else each task alone and all together), with history and without, and

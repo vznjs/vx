@@ -11,6 +11,7 @@ import page from './ui/index.html'
 import { capture, sourcesKey } from './cases.ts'
 import { play } from './play.ts'
 import type { Schedule } from './schedule.ts'
+import { solve } from './solve.ts'
 import { stress } from './stress.ts'
 import { problems, projectOf, type Scenario } from './scenario.ts'
 
@@ -82,6 +83,15 @@ const server = Bun.serve({
       return new Response(readFileSync(f.file, 'utf8'), {
         headers: { 'content-type': 'application/json' },
       })
+    },
+    '/api/solve': {
+      POST: async (req) => {
+        const scenario = (await req.json()) as Scenario
+        const bad = problems(scenario)
+        if (bad.length > 0) return Response.json({ problems: bad }, { status: 400 })
+        // A page waits for it: past this many moves it shows the best found so far.
+        return Response.json(solve(scenario, 400_000))
+      },
     },
     '/api/stress': {
       POST: async (req) => {
