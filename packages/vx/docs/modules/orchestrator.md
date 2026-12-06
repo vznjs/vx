@@ -1104,7 +1104,7 @@ and for at least them on the classify path.
 
 Once a cached task's command exited 0 and the task will save, one call
 does everything a later hit depends on: resolve the declared outputs,
-say so if they matched nothing, save the artifact with its output rows
+say so if they matched nothing (and save nothing when none did), save the artifact with its output rows
 and input-fingerprint rows in one transaction, record the whole-subtree
 output prefixes the next hit's skip-restore reads, and mark the exact
 written paths against the git snapshot so a same-project consumer
@@ -4655,7 +4655,7 @@ export class DeferredOutputs {
   `markOutputsChanged` → ordinary `cache.save`, mirroring `restoreHit`'s sequence
   so the two cannot drift. Afterwards the machine is indistinguishable
   from a `--cache-download=all` run, so no third storage state persists.
-  A fetch that lands nothing under declared outputs gets the eager save's
+  A fetch that lands nothing under declared outputs gets the
   `outputs matched no files … an empty artifact is saved` warning.
 - A failed fetch is the CONSUMER's failure, named with the producer and
   the remedy — executing against a half-materialised tree is the

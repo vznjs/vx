@@ -1250,6 +1250,10 @@ remote executor that does not, or a deferred download
 (`--cache-download=none`), lands elsewhere are not checked here; a
 deferred fetch that lands nothing
 warns `outputs matched no files … an empty artifact is saved`.
+Outputs that matched nothing by the save (that executor landed none, or
+the folder was deleted as the task ended) are not saved: `the result
+stands, but is not saved`, so no later hit restores nothing
+(`tests/execute-task.test.ts`).
 `outputs.files: []` declares no output and checks nothing.
 A wildcard whose folder is on disk only in the other Unicode form
 (`café/**` typed composed over a decomposed folder) is said beside

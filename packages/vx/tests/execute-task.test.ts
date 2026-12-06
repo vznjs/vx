@@ -559,6 +559,39 @@ describe('execute-task — what the outcome and the request carry', () => {
     }
   })
 
+  it('saves nothing when outputs that passed the check are gone before the save', async () => {
+    // A project folder deleted as its task ended (a watch fuzz, 12-06), or an
+    // executor that checks no outputs and landed none: the empty artifact
+    // saved here was every later hit, up to date with nothing restored.
+    const b = await bench()
+    try {
+      const f = { root: '', out: [] as string[], err: [] as string[] }
+      const log: Logger = { ...capturingLogger(f), warn: (line) => f.err.push(line) }
+      const landsNothing = {
+        name: 'org/lands-nothing',
+        capabilities: { remote: true },
+        execute: async () => ({
+          exitCode: 0,
+          durationMs: 1,
+          stdout: '',
+          stderr: '',
+          violations: [],
+        }),
+      } as never
+      const cached = node(b, {
+        exec: { command: 'true' },
+        inputs: { files: ['package.json'] },
+        outputs: { files: ['dist/out.txt'] },
+        cache: true,
+      })
+      const r = await executeTask({ ...baseArgs(b, cached, log), executor: landsNothing })
+      expect([r.status, r.cache?.saved]).toEqual(['success', undefined])
+      expect(f.err.join('')).toContain('the result stands, but is not saved')
+    } finally {
+      await closeBench(b)
+    }
+  })
+
   it("severity 'error' fails an uncached task whose executor says it changed an input", async () => {
     // Inputs are a task property (M, 2026-12-05): run on another machine, an
     // uncached task's moved input is known only from what its executor
@@ -622,14 +655,11 @@ describe('execute-task — what the outcome and the request carry', () => {
           capabilities: {
             remote: true,
           },
-          execute: async () => ({
-            exitCode: 0,
-            durationMs: 1,
-            stdout: '',
-            stderr: '',
-            violations: [],
-            changed,
-          }),
+          // Lands its output here, as a worker's restore does.
+          execute: async (req: ExecuteRequest) => {
+            await Bun.write(path.join(req.workspaceRoot, 'proj/out/r.txt'), 'r\n')
+            return { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [], changed }
+          },
         }) as never
       const cached = node(b, {
         exec: { command: 'true' },

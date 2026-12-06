@@ -388,9 +388,13 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
     // `outputs` is not a write grant; `exec.sandbox.allow.write` is.
     const sandboxed = node.config.exec?.sandbox !== undefined
     const grantsWrite = (node.config.exec?.sandbox?.allow?.write?.length ?? 0) > 0
+    // The attempt fails outputs that matched nothing, so here they matched
+    // then and are gone now (a folder deleted as the task ended), or an
+    // executor that does not check them landed none. An empty artifact
+    // would make the next hit up to date with nothing restored.
     warnOf(log)(
       `[vx] ${node.id}: outputs matched no files (${[...a.outputs, ...a.wsOutputs].join(', ')}) — ` +
-        `an empty artifact is saved; a later hit restores nothing` +
+        `the result stands, but is not saved: a later hit would restore nothing` +
         (sandboxed && !grantsWrite
           ? ` — the task is sandboxed and declares no exec.sandbox.allow.write, so its writes never reached disk`
           : '') +
@@ -399,32 +403,33 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
           ...a.wsOutputs.map((g) => [a.workspaceRoot, g] as const),
         ]),
     )
+    markWritten(a, outputFiles, wsOutputFiles)
+    return { landed: Promise.resolve({}) }
+  }
+  if (dead.length > 0) {
+    const literal = [...a.outputs, ...a.wsOutputs].filter(
+      (g) => !g.startsWith('!') && isLiteralPattern(g),
+    )
+    warnOf(log)(
+      `[vx] ${node.id}: outputs matched no files (${dead.join(', ')}) — ` +
+        `a later hit restores only the literal files (${literal.join(', ')})` +
+        bracketLiteralHint([
+          ...a.outputs.map((g) => [node.projectDir, g] as const),
+          ...a.wsOutputs.map((g) => [a.workspaceRoot, g] as const),
+        ]),
+    )
   } else {
-    if (dead.length > 0) {
-      const literal = [...a.outputs, ...a.wsOutputs].filter(
-        (g) => !g.startsWith('!') && isLiteralPattern(g),
-      )
-      warnOf(log)(
-        `[vx] ${node.id}: outputs matched no files (${dead.join(', ')}) — ` +
-          `a later hit restores only the literal files (${literal.join(', ')})` +
-          bracketLiteralHint([
-            ...a.outputs.map((g) => [node.projectDir, g] as const),
-            ...a.wsOutputs.map((g) => [a.workspaceRoot, g] as const),
-          ]),
-      )
-    } else {
-      // A look-alike beside outputs that matched: `café/**` typed composed
-      // over a decomposed folder saved without it, and a hit restored none.
-      for (const pair of [
-        ...a.outputs.map((g) => [node.projectDir, g] as const),
-        ...a.wsOutputs.map((g) => [a.workspaceRoot, g] as const),
-      ]) {
-        const hint = unicodeFormHint([pair])
-        if (hint !== '')
-          warnOf(log)(
-            `[vx] ${node.id}: outputs matched no files (${pair[1]}) — a later hit restores none of it${hint}`,
-          )
-      }
+    // A look-alike beside outputs that matched: `café/**` typed composed
+    // over a decomposed folder saved without it, and a hit restored none.
+    for (const pair of [
+      ...a.outputs.map((g) => [node.projectDir, g] as const),
+      ...a.wsOutputs.map((g) => [a.workspaceRoot, g] as const),
+    ]) {
+      const hint = unicodeFormHint([pair])
+      if (hint !== '')
+        warnOf(log)(
+          `[vx] ${node.id}: outputs matched no files (${pair[1]}) — a later hit restores none of it${hint}`,
+        )
     }
   }
   const facts: SaveFacts = {}
