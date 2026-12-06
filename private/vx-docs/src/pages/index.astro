@@ -206,12 +206,15 @@ const startCommands = [
             ))
           }
         </div>
-        <p class="fine race-note">The fastest tool in each row is 1×, and a tool at 2× takes twice as long.</p>
-        <p class="fine race-note">Every tool runs the same track in real time: one lap takes the time it measured.</p>
-        <p class="fine race-note">CPU is an amount, so it fills a meter: one cell per CPU second.</p>
-        <p class="fine">{benchFormula}</p>
-        <p class="fine">{benchWorkload}</p>
-        <p class="fine">{benchRun}</p>
+        <details class="race-notes">
+          <summary>How to read this, and what was measured</summary>
+          <p class="fine race-note">The fastest tool in each row is 1×, and a tool at 2× takes twice as long.</p>
+          <p class="fine race-note">Every tool runs the same track in real time: one lap takes the time it measured.</p>
+          <p class="fine race-note">CPU is an amount, so it fills a meter: one cell per CPU second.</p>
+          <p class="fine">{benchFormula}</p>
+          <p class="fine">{benchWorkload}</p>
+          <p class="fine">{benchRun}</p>
+        </details>
         <a class="band-link" href={href('benchmarks/')}>Benchmarks: tables, method, run it yourself <span class="arr">→</span></a>
       </div>
     </section>
