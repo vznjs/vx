@@ -610,3 +610,67 @@ it('an orchestrator whose wall clock steps a minute: the worker says alive', asy
   await o.leave().catch(() => undefined)
   await child.exited
 }, 30_000)
+
+/** A relay thread that ends on its own: `answers` join first, then dies at the `die()` call. */
+function dyingThread(answers: boolean) {
+  const real = globalThis.Worker
+  let thread: EventTarget & { onmessage?: (e: { data: unknown }) => void }
+  const die = (): void => {
+    thread.dispatchEvent(
+      Object.assign(new Event('error'), { message: "Cannot find package '@vzn/vx'" }),
+    )
+    thread.dispatchEvent(Object.assign(new Event('close'), { code: 1 }))
+  }
+  globalThis.Worker = class extends EventTarget {
+    onmessage?: (e: { data: unknown }) => void
+    constructor() {
+      super()
+      // eslint-disable-next-line typescript/no-this-alias -- the test's handle on the thread
+      thread = this
+    }
+    postMessage(m: { type: string; n: number }) {
+      if (m.type !== 'join') return
+      if (answers)
+        queueMicrotask(() =>
+          this.onmessage?.({ data: { type: 'done', n: m.n, value: { id: 'o', heartbeatMs: 50 } } }),
+        )
+      else queueMicrotask(die)
+    }
+    terminate() {}
+  } as unknown as typeof Worker
+  return { die, restore: () => (globalThis.Worker = real) }
+}
+
+it('a relay thread that never loads fails the join, not waits on it', async () => {
+  const t = dyingThread(false)
+  try {
+    const got = await Promise.race([
+      joinOffLoop('http://127.0.0.1:1', R2, null, undefined).catch((e: unknown) => e),
+      Bun.sleep(2_000).then(() => 'waiting'),
+    ])
+    expect(got).toBeInstanceOf(RelayError)
+    expect((got as Error).message).toContain("relay thread ended: Cannot find package '@vzn/vx'")
+  } finally {
+    t.restore()
+  }
+})
+
+it('a relay thread that dies after the join ends the poll and every call', async () => {
+  const t = dyingThread(true)
+  try {
+    const o = await joinOffLoop('http://127.0.0.1:1', R2, null, undefined)
+    const send = o.send('w', {}).catch((e: unknown) => e)
+    t.die()
+    const polled = await Promise.race([
+      o.poll().catch((e: unknown) => e),
+      Bun.sleep(2_000).then(() => 'waiting'),
+    ])
+    expect((polled as Error).message).toContain('relay thread ended')
+    expect(await Promise.race([send, Bun.sleep(2_000).then(() => 'waiting')])).toBeInstanceOf(
+      RelayError,
+    )
+    expect(await o.remove('w').catch((e: unknown) => e)).toBeInstanceOf(RelayError)
+  } finally {
+    t.restore()
+  }
+})

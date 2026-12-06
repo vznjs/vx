@@ -63,8 +63,13 @@ export async function joinOffLoop(
   const wake = (): void => {
     for (const w of [...waiters]) w()
   }
+  /** The thread's own end, not `stop()`'s: what every call after it rejects with. */
+  let gone: RelayError | undefined
+  let stopped = false
+  let threadError: string | undefined
   const call = (msg: Record<string, unknown>): Promise<unknown> =>
     new Promise((resolve, reject) => {
+      if (gone !== undefined) return reject(gone)
       const k = ++n
       calls.set(k, { resolve, reject })
       thread.postMessage({ ...msg, n: k })
@@ -106,7 +111,25 @@ export async function joinOffLoop(
         )
     }
   }
+  // A thread that failed to load (its imports) or threw ended with every call
+  // pending: the run waited on its executor for good, saying nothing.
+  thread.addEventListener('error', (e) => {
+    threadError ??= String((e as ErrorEvent).message).replace(/^error: /, '')
+  })
+  thread.addEventListener('close', (e) => {
+    if (stopped) return
+    clearInterval(ticking)
+    gone = new RelayError(
+      500,
+      `dte: the relay thread ended: ${threadError ?? `exit ${(e as CloseEvent).code}`}`,
+    )
+    ended ??= gone
+    for (const c of calls.values()) c.reject(gone)
+    calls.clear()
+    wake()
+  })
   const stop = (): void => {
+    stopped = true
     clearInterval(ticking)
     thread.terminate()
   }
