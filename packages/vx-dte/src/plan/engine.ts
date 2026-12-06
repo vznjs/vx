@@ -2678,41 +2678,31 @@ export class Engine {
     // idle workers: one leaves when the run without it ends no later and holds no more, unless it holds what a
     // task to come reads, or the run cannot ask for its size while its platform has work left
     const openOn = new Int32Array(this.platforms)
-    // a platform with an open task whose end no forecast knows: a joined worker stays for it
-    const unknownOn = new Uint8Array(this.platforms)
-    // the cores the tasks with no time known wait for, of those a running task's end may hand over: as many joined
-    // idle workers stay for them, the rest may go (all staying held a run with a third unmeasured 2.4x main's)
-    // Only those handed over within a warm-up: one handed over later has a worker asked for it in time
+    for (let i = 0; i < n; i++) if (state[i] !== DONE) openOn[plat[i]!]!++
+    // the cores tasks wait for whose handover no forecast knows: a task history never measured, or one waiting
+    // on a running task at or past its time. As many joined idle workers stay for them as they need, counting
+    // only those handed over within a warm-up (one handed over later has a worker asked in time): all staying
+    // while any was open held a run with a third unmeasured 2.4x main's, one 30% off history 1.3x
     const lead = new Float64Array(this.platforms).fill(Infinity)
     for (let z = 0; z < this.sizes.length; z++)
       lead[sizePlat[z]!] = Math.min(lead[sizePlat[z]!]!, this.lead(z))
     const need = new Float64Array(this.platforms)
     for (let i = 0; i < n; i++) {
-      if (state[i] === DONE || state[i] === RUNNING || this.kms[i] != null) continue
+      if (state[i] === DONE || state[i] === RUNNING) continue
       let next = true
+      let unknown = this.kms[i] == null
       let at = 0
       for (let q = this.dOff[i]!; q < this.dOff[i + 1]! && next; q++) {
         const d = this.dArr[q]!
         if (state[d] !== DONE && state[d] !== RUNNING) next = false
-        else if (state[d] === RUNNING && this.kms[d] != null)
-          at = Math.max(at, this.est(d) - this.progress[d]!)
+        else if (state[d] === RUNNING && this.kms[d] != null) {
+          if (this.progress[d]! >= this.est(d)) unknown = true
+          else at = Math.max(at, this.est(d) - this.progress[d]!)
+        }
       }
-      if (next && at <= lead[plat[i]!]! + 1e-6)
+      if (next && unknown && at <= lead[plat[i]!]! + 1e-6)
         need[plat[i]!] = need[plat[i]!]! + Math.max(1, this.cEst[i]!)
     }
-    for (let i = 0; i < n; i++)
-      if (state[i] !== DONE) {
-        openOn[plat[i]!]!++
-        if (
-          // at or past its time with dependants to come: when they are ready is not known either, and a worker
-          // asked for them that left now would have joined for nothing
-          state[i] === RUNNING &&
-          this.kms[i] != null &&
-          this.waitedOn(i) &&
-          this.progress[i]! >= this.est(i)
-        )
-          unknownOn[plat[i]!] = 1
-      }
     const busy = new Set(r.p.start.map((x) => x[1]))
     let gone = false
     // no task's time known yet, measured or ended: the forecast has nothing to let a worker go by
@@ -2743,12 +2733,7 @@ export class Engine {
           need[pl] = need[pl]! - w.cores
           continue
         }
-        if (
-          w.joinedAt === undefined
-            ? left > 0
-            : (blind || unknownOn[sizePlat[w.size]!] === 1) && left > 0
-        )
-          continue
+        if (w.joinedAt === undefined ? left > 0 : blind && left > 0) continue
         w.leftAt = t
         if (nx === Infinity) {
           leave.push(w.ix)
