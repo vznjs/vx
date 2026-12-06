@@ -21,6 +21,8 @@ export interface TimelineView {
   /** Drag to change: the task's new worker, and the time dropped at, which orders it among the rest. */
   readonly onMove?: (id: string, worker: string, at: number, core: number) => void
   readonly onRemoveLane?: (id: string) => void
+  /** Ask worker `lane` at `at` instead: it joins its startup later. */
+  readonly onAsk?: (lane: Lane, at: number) => void
   /** Set the cores of a worker's kind (`size`), every worker of it. */
   readonly onLaneCores?: (lane: Lane, cores: number) => void
 }
@@ -170,6 +172,17 @@ export function renderTimeline(
         : `joined at ${sec(lane.joinAt)}`
     }, left at ${sec(lane.leaveAt)}`
     track.appendChild(up)
+    if (view.onAsk !== undefined && lane.joinAt !== undefined) {
+      // Ask the worker sooner or later: it follows the pointer, its tasks are placed on drop.
+      up.classList.add('movable')
+      const startup = lane.joinAt - lane.spawnAt
+      drag(up, (dx, _dy, _y, done) => {
+        const at = Math.max(0, snap(lane.spawnAt + dx / px))
+        up.style.left = `${x(at)}px`
+        up.textContent = done ? '' : `ask ${sec(at)} · join ${sec(at + startup)}`
+        if (done) view.onAsk!(lane, at)
+      })
+    }
     // Every core drawn, busy or not, so a free core shows.
     for (let c = 0; c < lane.cores; c++) {
       const core = document.createElement('div')

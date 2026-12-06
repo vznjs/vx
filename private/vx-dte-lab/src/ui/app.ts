@@ -261,6 +261,13 @@ function drawRun(): void {
         ...st.mine!,
         slots: st.mine!.slots.map((x) => (x.id === id ? { ...x, worker, start, core } : x)),
       }),
+    onAsk: (lane, at) =>
+      changeMine({
+        ...st.mine!,
+        lanes: st.mine!.lanes.map((l) =>
+          l.id === lane.id ? { ...l, spawnAt: at, joinAt: at + (l.joinAt! - l.spawnAt) } : l,
+        ),
+      }),
     // This worker alone: the planner still asks workers of the kinds it is given.
     onLaneCores: (lane, cores) =>
       changeMine({

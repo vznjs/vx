@@ -478,3 +478,11 @@ label.check {
 .task.over {
   outline: 2px solid #ff6b6b;
 }
+.startup.movable {
+  cursor: ew-resize;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--fg);
+  white-space: nowrap;
+  z-index: 2;
+}
