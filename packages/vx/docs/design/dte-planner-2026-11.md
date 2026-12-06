@@ -74,12 +74,14 @@ has learned: when it joins is not known). It waits for room behind
 an unrelated task only when no new worker can join by then: a wait there
 is a dependency the graph does not have (M 2026-12-06). The one
 exception is a task whose time history keeps exactly (no spread, its
-platform not running slower than 5% past history) and whose slack is more
-than its own time: it may wait, since twice as long it still does not end
-the run, and its worker is asked once it keeps just that much slack, so a
-worker asked later for another task can take it too. Without it a sim of
-generated graphs held 15 to 20% more core-time than main on the same
-line. While no measured task has spread, the same
+platform not running slower than 5% past history) and whose slack is at
+least its own time: it may wait, since twice as long it still does not
+end the run. Its worker is asked by its latest start, so a worker asked
+later for another task can take it too; with just its own time of slack,
+by its ready time, as a late ask would spend that slack. Without the
+exception a sim of generated graphs held 15 to 20% more core-time than
+main on the same line; the lab's benchmark of best possible runs scores
+3,856 of 4,538 runs at the best, main 3,785. While no measured task has spread, the same
 tasks inserted in the order they can start are planned too, and the
 better plan kept: least slack first gave M's lab case's ui#test the worker
 api#test was ready on. Two prices keep it honest under spread:

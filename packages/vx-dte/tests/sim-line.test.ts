@@ -200,3 +200,32 @@ it('asks one wide worker, not many small ones, when they hold the same', () => {
   expect(r.heldMs).toBe(250e3)
   expect(r.workers.length).toBe(2)
 })
+
+// The lab's fan-out shape with these times as history: after a 5 s build, a
+// 20 s lint and four 10 s tasks, 1-core workers, 20 s startup. Two 10 s
+// tasks one after the other end on the 45 s line: three workers, not five.
+it('runs two tasks with exactly their time of slack one after the other', () => {
+  const t = (id: string, deps: string[], ms: number): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores: 1, memory: 5e8 },
+    known: { ms, cores: 1, memory: 5e8 },
+  })
+  const r = simulate(
+    [
+      t('build', [], 5e3),
+      t('lint', ['build'], 20e3),
+      ...['a', 'b', 'c', 'd'].map((id) => t(id, ['build'], 10e3)),
+    ],
+    {
+      sizes: [{ name: 'xs', max: Infinity, cpu: 1, memory: 64e9 }],
+      warmUpMs: () => 20e3,
+      warmUpsMs: new Map([['xs', 20e3]]),
+    },
+  )
+  expect(r.workers.filter((w) => w.tasks === 0)).toEqual([])
+  expect(r.endMs).toBe(45e3)
+  expect(r.workers.length).toBe(3)
+})

@@ -1524,16 +1524,14 @@ export class Engine {
       const lf = D - tail[i]! + e
       // only a worker free when it is ready: waiting behind an unrelated task is a dependency the graph does not
       // have (M, 2026-12-06: "we create fake blockers"); relaxed below when no worker can be had by then. A task
-      // with a time history keeps exactly (no spread, its platform not slower), and more slack than its own time,
-      // may wait: were it to run twice as long it would still not end the run
-      let strict =
-        this.kms[i] == null ||
-        pathV > 0 ||
-        this.speedOf(i) > OVERRUN ||
-        this.efs[i]! - E[i]! - this.aft[i]! + tail[i]! + e >= D - 1e-6
-      // when its worker is asked for: by its ready time, else, for one that may wait, by when it keeps as much
-      // slack as its own time, so a worker the plan asks later for another task can take it too
-      const askBy = strict ? r : Math.max(r, lf - 2 * e)
+      // whose history keeps exactly (no spread, its platform not slower) with at least its own time of slack may
+      // wait: twice as long it still does not end the run
+      const exact = this.kms[i] != null && pathV <= 0 && this.speedOf(i) <= OVERRUN
+      const slack = D - (this.efs[i]! - E[i]! - this.aft[i]! + tail[i]!)
+      let strict = !exact || slack < e - 1e-6
+      // its worker asked by its ready time, else by its latest start, so a worker the plan asks later for another
+      // task can take it too; with just its own time of slack, by its ready time: a late ask spends that slack
+      const askBy = !exact || slack <= e + 1e-6 ? r : Math.max(r, lf - e)
       const lateBy = (F: number): number =>
         pathV > 0 || Dv > 0
           ? Math.max(0, clarkMean(F + tail[i]! - e, pathV, D, Dv) - D)
