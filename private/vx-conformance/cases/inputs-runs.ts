@@ -280,7 +280,7 @@ export default [
     kind: 'efficiency',
     needs: ['runtime-inputs'],
     title: 'A key command two projects share is run once per run',
-    why: 'A key command reads the state of the machine, which does not change during a run. When two projects declare the same command, its answer is the same for both, so running it twice only costs time. A slow command, such as asking a toolchain for its version, would otherwise be paid once per project on every run.',
+    why: 'A key command reads the state of the machine, which does not change during a run. When two projects declare the same command, its answer is the same for both, so running it twice only costs time. A slow command, such as asking a toolchain for its version, would otherwise be paid once per project on every run. A run that saves may ask it once more at its end, to check the answer held while its tasks ran, so a run that replays everything is the one counted.',
     from: ['runtime-inputs', 'inputs-resolution'],
     workspace: {
       projects: Object.fromEntries(
@@ -300,7 +300,14 @@ export default [
         ]),
       ),
     },
-    steps: [{ run: 'build', expect: { exit: 0, files: { 'dist/count': 'x' } } }],
+    steps: [
+      { run: 'build', expect: { exit: 0 } },
+      { write: { 'dist/count': null } },
+      {
+        run: 'build',
+        expect: { exit: 0, notRan: ['a#build', 'b#build'], files: { 'dist/count': 'x' } },
+      },
+    ],
   }),
 
   defineCase({
