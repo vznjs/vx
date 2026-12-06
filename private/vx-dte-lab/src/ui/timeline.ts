@@ -20,12 +20,16 @@ export interface TimelineView {
   readonly header: (lane: Lane, ran: number) => HTMLElement
   /** Whether the run asked `lane`: a worker it never asked draws no startup. */
   readonly asked: (lane: Lane) => boolean
+  /** Ask worker `lane` at `at`: it joins its startup later. */
+  readonly onAsk?: (lane: Lane, at: number) => void
   /** A task dropped on core `core` of worker `lane`; `at`, the time dropped at, orders it there. */
   readonly onMove?: (id: string, lane: string, at: number, core: number) => void
 }
 
 const ROW = 18
 const LABEL_PX = 210
+/** How near, on screen, a startup is pulled to a snap point. */
+const MAGNET_PX = 5
 
 const sec = (ms: number): string => `${+(ms / 1000).toFixed(3)} s`
 
@@ -114,6 +118,32 @@ export function renderTimeline(
       up.style.width = `${Math.max(2, x(joined - lane.spawnAt))}px`
       up.title = `${lane.id}: asked at ${sec(lane.spawnAt)}, joined at ${sec(joined)}, left at ${sec(lane.leaveAt)}`
       track.appendChild(up)
+      if (view.onAsk !== undefined && lane.joinAt !== undefined) {
+        // Asked sooner or later: the startup follows the pointer, free to land anywhere
+        // from 0; within MAGNET_PX it snaps so the worker joins as another worker's task
+        // ends, or its last task ends on the line or the run's end.
+        up.classList.add('movable')
+        const startup = lane.joinAt - lane.spawnAt
+        const asks = [
+          ...sched.slots
+            .filter((o) => o.worker !== lane.id)
+            .flatMap((o) => [o.free - startup, o.end - startup]),
+          ...(mine.length > 0
+            ? [m.lineMs, sched.endMs].map((e) => lane.spawnAt + e - lane.leaveAt)
+            : []),
+        ].filter((a) => a >= 0)
+        drag(up, (dx, _dy, _y, done) => {
+          const free = Math.max(0, lane.spawnAt + dx / px)
+          const near = asks
+            .filter((a) => Math.abs(a - free) * px <= MAGNET_PX)
+            .sort((a, b) => Math.abs(a - free) - Math.abs(b - free))[0]
+          const at = near ?? free
+          up.classList.toggle('snapped', !done && near !== undefined)
+          up.style.left = `${x(at)}px`
+          up.textContent = done ? '' : `ask ${sec(at)} · join ${sec(at + startup)}`
+          if (done) view.onAsk!(lane, at)
+        })
+      }
     }
     for (let c = 0; c < lane.cores; c++) {
       const core = document.createElement('div')

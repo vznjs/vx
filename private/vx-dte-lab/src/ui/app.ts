@@ -285,6 +285,13 @@ function drawRun(): void {
     colors: colors(st.scenario),
     header,
     asked: isAsked,
+    onAsk: (lane, at) =>
+      editMine((r) => ({
+        ...r,
+        lanes: r.lanes.map((l) =>
+          l.id === lane.id ? { ...l, spawnAt: at, joinAt: at + (l.joinAt! - l.spawnAt) } : l,
+        ),
+      })),
     onMove: (id, worker, start, core) => {
       const from = st.mine ?? withIdle(p)
       st.mine = place(st.scenario, {
