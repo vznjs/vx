@@ -11,7 +11,7 @@ import {
   type SimTask,
   type WorkerSpec,
 } from '../scenario.ts'
-import { compact, metrics, place, type Metrics, type Schedule } from '../schedule.ts'
+import { compact, dependants, metrics, place, type Metrics, type Schedule } from '../schedule.ts'
 import { autoLayout, colors, H, renderGraph, W, type Selection } from './graph.ts'
 import { renderTimeline, sec } from './timeline.ts'
 
@@ -178,7 +178,7 @@ async function plan(): Promise<void> {
   // Untouched, the drawn run is the planner's as the sim played it; settled only once moved.
   st.mine =
     st.edited && drawn !== undefined
-      ? place(st.scenario, merge(drawn, st.planner), true)
+      ? place(st.scenario, merge(drawn, st.planner), () => true)
       : st.planner
   st.mineM = metrics(st.scenario, st.mine)
   status(`planned in ${Math.round(performance.now() - started)} ms`)
@@ -190,7 +190,8 @@ function merge(mine: Schedule, planner: Schedule): Schedule {
   const live = new Set(st.scenario.tasks.filter(runs).map((t) => t.id))
   const slots = mine.slots.filter((x) => live.has(x.id))
   const have = new Set(slots.map((x) => x.id))
-  const lanes = [...mine.lanes]
+  const cpu = new Map(st.scenario.sizes.map((z) => [z.name, z.cpu]))
+  const lanes = mine.lanes.map((l) => ({ ...l, cores: cpu.get(l.size) ?? l.cores }))
   for (const x of planner.slots)
     if (!have.has(x.id)) {
       slots.push(x)
@@ -201,9 +202,11 @@ function merge(mine: Schedule, planner: Schedule): Schedule {
 }
 
 /** `next` placed so the graph holds: a task never starts before its dependencies end or where its cores are taken. */
-function changeMine(next: Schedule): void {
+function changeMine(next: Schedule, moved?: string): void {
   st.edited = true
-  st.mine = place(st.scenario, next, true)
+  // What waits on a moved task follows it, earlier too; every other task keeps its start where it can.
+  const loose = moved === undefined ? new Set<string>() : dependants(st.scenario, moved)
+  st.mine = place(st.scenario, next, (id) => !loose.has(id))
   st.mineM = metrics(st.scenario, st.mine)
   set({ ...st.scenario, expected: st.mine }, false)
   drawRun()
@@ -248,9 +251,18 @@ function drawRun(): void {
   renderTimeline($('mine'), st.scenario, st.mine, st.mineM, {
     ...view,
     onMove: (id, worker, start) =>
-      changeMine({
-        ...st.mine!,
-        slots: st.mine!.slots.map((x) => (x.id === id ? { ...x, worker, start } : x)),
+      changeMine(
+        {
+          ...st.mine!,
+          slots: st.mine!.slots.map((x) => (x.id === id ? { ...x, worker, start } : x)),
+        },
+        id,
+      ),
+    // A worker's cores are its kind's, so the planner plays the same workers yours do.
+    onLaneCores: (size, cpu) =>
+      set({
+        ...st.scenario,
+        sizes: st.scenario.sizes.map((z) => (z.name === size ? { ...z, cpu } : z)),
       }),
     onRemoveLane: (id) =>
       changeMine({ ...st.mine!, lanes: st.mine!.lanes.filter((l) => l.id !== id) }),
@@ -279,6 +291,12 @@ function metricsTable(a: Metrics, b: Metrics): string {
     ['Workers', (m) => m.workers, (v, m) => `${v} <small>fewest ${m.minWorkers}</small>`],
     ['Empty workers', (m) => m.empty.length, (v) => String(v)],
     ['Idle on a worker', (m) => m.gapMs, (v) => sec(v)],
+    [
+      'Impossible: before its dependencies, wrong worker',
+      (m) => m.violations.length,
+      (v) => String(v),
+    ],
+    ['Workers over-booked', (m) => m.overbooked.length, (v) => String(v)],
   ]
   const body = rows
     .map(([label, get, fmt, lower = true]) => {
@@ -295,7 +313,10 @@ function metricsTable(a: Metrics, b: Metrics): string {
 }
 
 function drawInspector(): void {
-  const box = $('inspector')
+  // The workers stay in view: what a selection shows goes under them.
+  $('inspector').innerHTML = '<div id="kinds"></div><div id="picked"></div>'
+  workersForm($('kinds'))
+  const box = $('picked')
   const sel = st.selected
   if (sel?.kind === 'edge') {
     box.innerHTML = `<h3>Edge</h3><p><code>${esc(sel.to)}</code> waits for <code>${esc(sel.from)}</code>.</p><button class="danger" id="rm">Remove edge</button>`
@@ -303,8 +324,8 @@ function drawInspector(): void {
     return
   }
   const t = sel?.kind === 'task' ? task(sel.id) : undefined
-  if (t !== undefined) return taskForm(box, t)
-  workersForm(box)
+  if (t !== undefined) taskForm(box, t)
+  else box.innerHTML = '<p class="hint">Select a task to edit it.</p>'
 }
 
 function taskForm(box: HTMLElement, t: SimTask): void {
@@ -318,7 +339,7 @@ function taskForm(box: HTMLElement, t: SimTask): void {
     <datalist id="projects">${projects.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
     <label>Name <input type="text" id="t-name" value="${esc(name)}"></label>
     <label>Takes (s) <input type="number" id="t-ms" min="0" step="0.1" value="${ms / 1000}"></label>
-    <label>Cores <input type="number" id="t-cores" min="0" step="1" value="${t.ran?.cores ?? 1}"></label>
+    <label>Cores <input type="number" id="t-cores" min="0" step="0.25" value="${t.ran?.cores ?? 1}"></label>
     <label class="check"><input type="checkbox" id="t-has"${known === undefined ? '' : ' checked'}> History</label>
     <label id="t-known-row">History says (s) <input type="number" id="t-known" min="0" step="0.1" value="${(known ?? ms) / 1000}"></label>
     <p class="source">Waits for: ${t.deps.length === 0 ? 'nothing' : t.deps.map(esc).join(', ')}</p>
@@ -326,15 +347,24 @@ function taskForm(box: HTMLElement, t: SimTask): void {
   const has = $<HTMLInputElement>('t-has')
   $('t-known-row').hidden = !has.checked
   const num = (id: string): number => Number($<HTMLInputElement>(id).value)
-  const apply = (): void => {
+  // History is written only when its own fields change: untouched, it keeps meaning
+  // what it meant (the task's own time, a number, or none). A cache hit stays one
+  // until it is given a time.
+  const apply = (history: boolean): void => {
+    const hit = t.ran === undefined && num('t-ms') === 0
     const ran = { ...(t.ran ?? { memory: 5e8 }), ms: num('t-ms') * 1000, cores: num('t-cores') }
-    updateTask(t.id, (u) => ({
-      ...u,
-      ran,
-      known: has.checked ? { ms: num('t-known') * 1000, memory: ran.memory } : null,
-    }))
+    updateTask(t.id, (u) => {
+      const { ran: _r, known, ...rest } = u
+      const k = !history
+        ? known
+        : has.checked
+          ? { ms: num('t-known') * 1000, memory: ran.memory }
+          : null
+      return { ...rest, ...(hit ? {} : { ran }), ...(k === undefined ? {} : { known: k }) }
+    })
   }
-  for (const id of ['t-ms', 't-cores', 't-known', 't-has']) $(id).onchange = apply
+  for (const id of ['t-ms', 't-cores']) $(id).onchange = () => apply(false)
+  for (const id of ['t-known', 't-has']) $(id).onchange = () => apply(true)
   const rename = (): void => {
     const p = $<HTMLInputElement>('t-project').value.trim()
     const n = $<HTMLInputElement>('t-name').value.trim()
@@ -363,8 +393,7 @@ function workersForm(box: HTMLElement): void {
       .join('')}
     </tbody></table>
     <p class="hint">Startup: from the ask to the join. Max: how many the run may ask.</p>
-    ${s.source === undefined ? '' : `<p class="source">From ${esc(s.source.file)}:${s.source.line}<br>${esc(s.source.title)}</p>`}
-    <p class="hint">Select a task to edit it.</p>`
+    ${s.source === undefined ? '' : `<p class="source">From ${esc(s.source.file)}:${s.source.line}<br>${esc(s.source.title)}</p>`}`
   for (const input of box.querySelectorAll<HTMLInputElement>('input[data-k]'))
     input.onchange = () => {
       const i = Number(input.dataset.i)

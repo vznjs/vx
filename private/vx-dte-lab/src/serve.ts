@@ -63,12 +63,6 @@ const server = Bun.serve({
       const c = cases[Number(req.params.i)]
       return c === undefined ? new Response('no such case', { status: 404 }) : Response.json(c)
     },
-    '/api/cases/refresh': {
-      POST: () => {
-        if (state.phase !== 'loading') void load()
-        return Response.json({ phase: 'loading' })
-      },
-    },
     '/api/files': () => Response.json(files.map((f, i) => ({ i, name: f.name, file: f.file }))),
     '/api/files/:i': (req) => {
       const f = files[Number(req.params.i)]

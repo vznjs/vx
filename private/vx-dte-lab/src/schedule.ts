@@ -422,7 +422,8 @@ function fitAt(
 /**
  * Where task `id` can start on worker `laneId`, at or after `from`: its
  * dependencies saved, the worker joined, its cores free for its whole
- * command beside every other task there. What a drag snaps to.
+ * command beside every other task there. What a drag snaps to; undefined
+ * where it can never run (a worker that never joined, another platform).
  */
 export function earliestOn(
   s: Scenario,
@@ -430,10 +431,11 @@ export function earliestOn(
   id: string,
   laneId: string,
   from: number,
-): number {
+): number | undefined {
   const t = s.tasks.find((u) => u.id === id)
   const l = sched.lanes.find((u) => u.id === laneId)
   if (t === undefined || l === undefined) return from
+  if (l.joinAt === undefined || l.platform !== platformOf(s, t)) return undefined
   const others = sched.slots.filter((x) => x.id !== id)
   const ready = readyTimes(s, { ...sched, slots: others }).get(id) ?? 0
   const lo = Math.max(from, ready, l.joinAt ?? l.spawnAt)
@@ -451,10 +453,10 @@ export function earliestOn(
 /**
  * Every slot placed again, dependencies first: at its own start, or later
  * where its dependencies end later, its worker joins later or its cores
- * are taken (`keep`); or at its earliest (no `keep`). A run drawn this way
- * never breaks the graph.
+ * are taken (`keep` it); or at its earliest. A run drawn this way never
+ * breaks the graph.
  */
-export function place(s: Scenario, sched: Schedule, keep: boolean): Schedule {
+export function place(s: Scenario, sched: Schedule, keep: (id: string) => boolean): Schedule {
   const byId = new Map(s.tasks.map((t) => [t.id, t]))
   const cores = new Map(s.tasks.map((t) => [t.id, coresOf(t)]))
   const lanes = new Map(sched.lanes.map((l) => [l.id, l]))
@@ -493,11 +495,12 @@ export function place(s: Scenario, sched: Schedule, keep: boolean): Schedule {
     const t = byId.get(x.id)
     const l = lanes.get(x.worker)
     if (t === undefined || l === undefined) {
+      end.set(x.id, x.end)
       out.push(x)
       continue
     }
     const mine = onLane.get(l.id) ?? []
-    const lo = Math.max(keep ? x.start : 0, ready(t), l.joinAt ?? l.spawnAt)
+    const lo = Math.max(keep(x.id) ? x.start : 0, ready(t), l.joinAt ?? l.spawnAt)
     const start = fitAt(l, mine, cores, coresOf(t), msOf(t), lo)
     const y = { ...x, start, free: start + msOf(t), end: start + msOf(t) + afterOf(t) }
     end.set(y.id, y.end)
@@ -507,7 +510,22 @@ export function place(s: Scenario, sched: Schedule, keep: boolean): Schedule {
   return settle(s, { ...sched, slots: out })
 }
 
+/** Every task that waits on `id`, directly or through others. */
+export function dependants(s: Scenario, id: string): Set<string> {
+  const out = new Set<string>()
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const t of s.tasks)
+      if (!out.has(t.id) && t.deps.some((d) => d === id || out.has(d))) {
+        out.add(t.id)
+        grew = true
+      }
+  }
+  return out
+}
+
 /** Each slot at its earliest start on its own worker, in the order they start now. */
 export function compact(s: Scenario, sched: Schedule): Schedule {
-  return place(s, sched, false)
+  return place(s, sched, () => false)
 }

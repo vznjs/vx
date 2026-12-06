@@ -466,3 +466,8 @@ label.check {
   gap: 6px;
   align-items: center;
 }
+.lane .label input.cores {
+  width: 44px;
+  padding: 1px 3px;
+  font-size: 12px;
+}

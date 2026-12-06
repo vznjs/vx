@@ -6,7 +6,15 @@ import { capture, titleAt } from '../src/cases.ts'
 import { play } from '../src/play.ts'
 import { read, report } from '../src/report.ts'
 import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
-import { compact, earliestOn, metrics, place, settle, type Schedule } from '../src/schedule.ts'
+import {
+  compact,
+  dependants,
+  earliestOn,
+  metrics,
+  place,
+  settle,
+  type Schedule,
+} from '../src/schedule.ts'
 
 const t = (id: string, deps: string[], s: number, cores = 1): SimTask => ({
   id,
@@ -105,7 +113,7 @@ it('lets a dragged task land only where the graph allows, and moves what waits o
       ],
       endMs: 0,
     },
-    true,
+    () => true,
   )
   // a#test asked for 5 s on w#2: its dependency ends at 20 s.
   expect(earliestOn(two, sched, 'a#test', 'w#2', 5_000)).toBe(20_000)
@@ -115,12 +123,19 @@ it('lets a dragged task land only where the graph allows, and moves what waits o
   const moved = place(
     two,
     { ...sched, slots: sched.slots.map((x) => (x.id === 'a#build' ? { ...x, start: 30_000 } : x)) },
-    true,
+    (id) => !dependants(two, 'a#build').has(id),
   )
   const at = new Map(moved.slots.map((x) => [x.id, x.start]))
   expect(at.get('a#build')).toBe(30_000)
   expect(at.get('a#test')).toBe(40_000)
   expect(metrics(two, moved).violations).toEqual([])
+  // Back to 10 s: a#test follows it back to 20 s.
+  const back = place(
+    two,
+    { ...moved, slots: moved.slots.map((x) => (x.id === 'a#build' ? { ...x, start: 10_000 } : x)) },
+    (id) => !dependants(two, 'a#build').has(id),
+  )
+  expect(back.slots.find((x) => x.id === 'a#test')!.start).toBe(20_000)
 })
 
 it('exports a report that imports back as the same scenario and run', () => {

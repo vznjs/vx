@@ -14,6 +14,8 @@ export interface TimelineView {
   /** Drag to change: called with the task's new start and worker, always one the graph allows. */
   readonly onMove?: (id: string, worker: string, start: number) => void
   readonly onRemoveLane?: (id: string) => void
+  /** Set the cores of a worker's kind (`size`), every worker of it. */
+  readonly onLaneCores?: (size: string, cores: number) => void
 }
 
 const ROW = 18
@@ -80,7 +82,11 @@ export function renderTimeline(
     const label = document.createElement('div')
     label.className = 'label'
     const empty = lane.joinAt !== undefined && mine.length === 0
-    label.innerHTML = `<span${empty ? ' class="bad"' : ''}>${esc(lane.id)}</span><small>${lane.cores} cores${
+    const cores =
+      view.onLaneCores === undefined
+        ? String(lane.cores)
+        : `<input type="number" class="cores" min="1" step="1" value="${lane.cores}" title="every ${esc(lane.size)} worker" aria-label="${esc(lane.size)} cores">`
+    label.innerHTML = `<span${empty ? ' class="bad"' : ''}>${esc(lane.id)}</span><small>${cores} cores${
       lane.cancelled === true
         ? ' · cancelled'
         : lane.lost === true
@@ -89,6 +95,12 @@ export function renderTimeline(
             ? ' · <b class="bad">empty</b>'
             : ''
     }</small>`
+    const input = label.querySelector<HTMLInputElement>('input.cores')
+    if (input !== null)
+      input.onchange = () => {
+        const n = Number(input.value)
+        if (n >= 1) view.onLaneCores!(lane.size, n)
+      }
     if (editable && mine.length === 0 && view.onRemoveLane !== undefined) {
       const rm = document.createElement('button')
       rm.textContent = 'remove'
@@ -172,10 +184,7 @@ export function renderTimeline(
           bar.classList.toggle('dragging', !done)
           const over = trackAt(tracks, y) ?? track
           const lane2 = tracks.get(over)!
-          const at =
-            lane2.joinAt === undefined
-              ? undefined
-              : earliestOn(s, sched, sl.id, lane2.id, Math.max(0, snap(sl.start + dx / px)))
+          const at = earliestOn(s, sched, sl.id, lane2.id, Math.max(0, snap(sl.start + dx / px)))
           for (const tr of tracks.keys()) tr.classList.toggle('drop', !done && tr === over)
           ghost.remove()
           if (!done) {
@@ -183,7 +192,8 @@ export function renderTimeline(
             ghost.style.left = `${x(at ?? lane2.spawnAt)}px`
             ghost.style.width = bar.style.width
             ghost.style.top = over === track ? bar.style.top : '2px'
-            ghost.textContent = at === undefined ? 'never joined' : `${sec(at)} · ${lane2.id}`
+            ghost.textContent =
+              at === undefined ? `can't run on ${lane2.id}` : `${sec(at)} · ${lane2.id}`
             over.appendChild(ghost)
             return
           }
