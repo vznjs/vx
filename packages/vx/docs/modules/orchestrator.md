@@ -4655,8 +4655,8 @@ export class DeferredOutputs {
   `markOutputsChanged` → ordinary `cache.save`, mirroring `restoreHit`'s sequence
   so the two cannot drift. Afterwards the machine is indistinguishable
   from a `--cache-download=all` run, so no third storage state persists.
-  A fetch that lands nothing under declared outputs gets the
-  `outputs matched no files … an empty artifact is saved` warning.
+  A fetch that lands nothing under declared outputs is not saved, said
+  as `outputs matched no files … the result stands, but is not saved`.
 - A failed fetch is the CONSUMER's failure, named with the producer and
   the remedy — executing against a half-materialised tree is the
   stale-input class with extra steps.
