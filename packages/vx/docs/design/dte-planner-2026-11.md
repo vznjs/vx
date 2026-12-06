@@ -69,9 +69,8 @@ it adds least expected lateness, then least held time: a worker's room
 free the moment it is ready, or a new worker asked one warm-up before it
 is ready (now, for a size whose joins spread or whose spread no run
 has learned: when it joins is not known). It waits for room behind
-an unrelated task only when no new worker can join by then, or the
-platform can ask no more: a wait there is a dependency the graph does
-not have (M 2026-12-06). While no measured task has spread, the same
+an unrelated task only when no new worker can join by then: a wait there
+is a dependency the graph does not have (M 2026-12-06). While no measured task has spread, the same
 tasks inserted in the order they can start are planned too, and the
 better plan kept: least slack first gave M's lab case's ui#test the worker
 api#test was ready on. Two prices keep it honest under spread:

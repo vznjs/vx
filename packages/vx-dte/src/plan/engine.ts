@@ -1521,9 +1521,8 @@ export class Engine {
       const pathV = sdi * sdi + Math.max(0, this.tv[i]! - sdi * sdi)
       const lf = D - tail[i]! + e
       // only a worker free when it is ready: waiting behind an unrelated task is a dependency the graph does not
-      // have (M, 2026-12-06: "we create fake blockers"); relaxed below when no worker can be had by then, and off
-      // once the platform can ask no more (main 4c30e53: its full fleet's tasks spread over other workers, 1 s later)
-      let strict = this.sizes.some((z, k) => this.sizePlat[k] === p && count[k]! < z.max)
+      // have (M, 2026-12-06: "we create fake blockers"); relaxed below when no worker can be had by then
+      let strict = true
       const lateBy = (F: number): number =>
         pathV > 0 || Dv > 0
           ? Math.max(0, clarkMean(F + tail[i]! - e, pathV, D, Dv) - D)
