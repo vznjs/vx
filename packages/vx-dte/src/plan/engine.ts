@@ -1083,6 +1083,7 @@ export class Engine {
     soon = false,
     Dv = 0,
     key?: Float64Array,
+    late = false,
   ): Plan {
     const { n, state, tail, E, dOff, dArr, plat, order } = this
     const cEst = this.measured(fits)
@@ -1531,7 +1532,9 @@ export class Engine {
       let strict = !exact || slack < e - 1e-6
       // its worker asked by its ready time, else by its latest start, so a worker the plan asks later for another
       // task can take it too; with just its own time of slack, by its ready time: a late ask spends that slack
-      const askBy = !exact || slack <= e + 1e-6 ? r : Math.max(r, lf - e)
+      // a late plan asks by its latest start a known task's worker whose ready time cannot move earlier
+      const askBy =
+        !exact || ((!late || state[i] !== READY) && slack <= e + 1e-6) ? r : Math.max(r, lf - e)
       const lateBy = (F: number): number =>
         pathV > 0 || Dv > 0
           ? Math.max(0, clarkMean(F + tail[i]! - e, pathV, D, Dv) - D)
@@ -1644,7 +1647,10 @@ export class Engine {
             t + this.lead(z) <= r + 1e-6
           )
             joins = true
-        if (!joins) for (const s of byPlat[p]!) consider(s)
+        // none joins by then: it waits for room behind what runs, but in a late plan a known ready task takes a
+        // worker of its own, asked by its latest start
+        if (!joins && !(late && exact && state[i] === READY))
+          for (const s of byPlat[p]!) consider(s)
       }
       if (bL > 1e-6 || (eager && bF > r + e + 1e-6)) {
         // a new worker: asked the slowest warm-up seen before it is needed, no sooner than now
@@ -2601,6 +2607,16 @@ export class Engine {
         if (better(o, r.p)) r = { p: o, extra: r.extra, now: r.now }
       }
     }
+    // each known task with no open upstream asked its worker by its latest start, on the workers judged and on
+    // none judged: taken when it holds less (lab "startups differ": a 10 s startup asked 5 s before its task
+    // could use it). Only while every time left is known: a task with none may need the room a late ask spends
+    let known = !big && noSpread
+    for (let i = 0; i < n && known; i++) if (state[i] !== DONE && this.kms[i] == null) known = false
+    if (known)
+      for (const x of [r.extra, r.extra.map(() => 0)]) {
+        const o = this.plan3(t, D, fits, x, false, soon, Dv, this.kept, true)
+        if (better(o, r.p)) r = { p: o, extra: x, now: r.now }
+      }
     if (!big) {
       // the same with each task at its soonest end: whichever holds less
       soon = true

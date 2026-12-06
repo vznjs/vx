@@ -82,10 +82,16 @@ platform not running slower than 5% past history) and whose slack is at
 least its own time: it may wait, since twice as long it still does not
 end the run. Its worker is asked by its latest start, so a worker asked
 later for another task can take it too; with just its own time of slack,
-by its ready time, as a late ask would spend that slack. Without the
+by its ready time, as a late ask would spend that slack. While every
+time left is known, a plan that asks each ready task's worker by its
+latest start, whatever its slack, is made too and kept when it holds
+less: its ready time cannot move earlier, and a 10 s startup asked 5 s
+before its task could use it held 10 core·s for nothing. A task waiting
+on an upstream keeps the ready-time ask, as a faster upstream would leave
+it late on a line that moved. Without the
 exception a sim of generated graphs held 15 to 20% more core-time than
 main on the same line; the lab's benchmark of best possible runs scores
-3,856 of 4,538 runs at the best, main 3,785. While no measured task has spread, the same
+3,892 of 4,538 runs at the best, main 3,785. While no measured task has spread, the same
 tasks inserted in the order they can start are planned too, and the
 better plan kept: least slack first gave M's lab case's ui#test the worker
 api#test was ready on. Two prices keep it honest under spread:

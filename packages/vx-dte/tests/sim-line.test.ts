@@ -234,6 +234,43 @@ it('gives the long task a small worker when the short ones share a wide one', ()
   expect(r.workers.length).toBe(2)
 })
 
+// The lab's "startups differ" with these times as history: a 2-core kind
+// starts in 10 s, a 4-core in 40 s. A 15 s build before a 30 s test, and two
+// 30 s tasks: one worker takes the build and a task, a second asked by the
+// other task's latest start (15 s) takes it and the test, not asked at 10 s.
+it('asks a ready task its own worker by its latest start when that holds less', () => {
+  const task = (id: string, deps: string[], ms: number): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores: 1, memory: 5e8 },
+    known: { ms, cores: 1, memory: 5e8 },
+  })
+  const r = simulate(
+    [
+      task('a#build', [], 15e3),
+      task('a#test', ['a#build'], 30e3),
+      task('b', [], 30e3),
+      task('c', [], 30e3),
+    ],
+    {
+      sizes: [
+        { name: 'sm', max: Infinity, cpu: 2, memory: 64e9 },
+        { name: 'md', max: Infinity, cpu: 4, memory: 64e9 },
+      ],
+      warmUpMs: (_n, size) => (size === 'sm' ? 10e3 : 40e3),
+      warmUpsMs: new Map([
+        ['sm', 10e3],
+        ['md', 40e3],
+      ]),
+    },
+  )
+  expect(r.endMs).toBe(55e3)
+  expect(r.heldMs).toBe(160e3)
+  expect(r.workers.length).toBe(2)
+})
+
 // The lab's fan-out shape with these times as history: after a 5 s build, a
 // 20 s lint and four 10 s tasks, 1-core workers, 20 s startup. Two 10 s
 // tasks one after the other end on the 45 s line: three workers, not five.
