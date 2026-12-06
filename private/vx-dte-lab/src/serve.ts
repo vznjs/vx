@@ -17,8 +17,9 @@ const { values, positionals } = parseArgs({
   options: { port: { type: 'string', default: '4747' } },
 })
 
-/** A case to look at stays small: one with more projects is not listed. */
+/** A case proves one thing, it does not bench: one with more projects or tasks is not listed. */
 const MAX_PROJECTS = 3
+const MAX_TASKS = 10
 const CASES = path.resolve(import.meta.dir, '../.cases')
 let cases: Scenario[] = []
 let state: { phase: 'loading' | 'ready' | 'error'; error?: string } = { phase: 'ready' }
@@ -61,7 +62,11 @@ const server = Bun.serve({
         ...state,
         cases: cases
           .map((c, i) => ({ i, name: c.name, source: c.source, c }))
-          .filter(({ c }) => new Set(c.tasks.map((t) => projectOf(t.id))).size <= MAX_PROJECTS)
+          .filter(
+            ({ c }) =>
+              c.tasks.length <= MAX_TASKS &&
+              new Set(c.tasks.map((t) => projectOf(t.id))).size <= MAX_PROJECTS,
+          )
           .map(({ c: _c, ...row }) => row),
       }),
     '/api/cases/:i': (req) => {
