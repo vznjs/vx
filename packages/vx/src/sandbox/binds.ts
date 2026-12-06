@@ -11,7 +11,6 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -28,7 +27,7 @@ import {
   unique,
 } from './paths.js'
 import { lstatOrAbsent, notify, statOrAbsent } from '../util/index.js'
-import { STAGE_PUT_BACK } from '../cache/index.js'
+import { removeStage, renameDirAcross, STAGE_PUT_BACK } from '../cache/index.js'
 import { shellQuote } from '../exec/index.js'
 import type { ResolvedSandboxConfig } from '../exec/index.js'
 import type { SandboxedRunArgs } from './runtime.js'
@@ -747,8 +746,7 @@ export function stagedOutputs(
     // and over anything it left at these names: a kill between the two
     // renames otherwise left it only in the stage, which the next run
     // sweeps (`sweepStaging` puts it back).
-    for (const d of dirs)
-      rmSync(path.join(stage, `.host-${path.basename(d)}`), { recursive: true, force: true })
+    for (const d of dirs) removeStage(path.join(stage, `.host-${path.basename(d)}`))
     rmSync(path.join(stage, STAGE_PUT_BACK), { recursive: true, force: true })
     writeFileSync(path.join(stage, STAGE_PUT_BACK), dirs.join('\n'))
     for (const d of dirs) {
@@ -762,7 +760,7 @@ export function stagedOutputs(
         continue
       }
       try {
-        renameSync(d, old)
+        renameDirAcross(d, old)
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
           failed.push(d)
@@ -771,17 +769,18 @@ export function stagedOutputs(
       }
       if (made === undefined) continue
       try {
-        renameSync(fresh, d)
+        renameDirAcross(fresh, d)
       } catch {
         failed.push(d)
         try {
-          renameSync(old, d)
+          renameDirAcross(old, d)
         } catch {
           // Something made it meanwhile: what the task left is lost, and said so below.
         }
       }
     }
-    rmSync(stage, { recursive: true, force: true })
+    // A directory that went neither way is still in the stage: the next sweep puts it back.
+    if (failed.length === 0) removeStage(stage)
     if (failed.length > 0)
       throw new Error(`vx: could not put the task's output back in place: ${failed.join(', ')}`)
   }

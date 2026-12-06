@@ -1182,7 +1182,13 @@ only links, is swept as a restore's is (`sweepStaging`). The restore sets
 each host directory aside in the staging (`.host-<name>`) before the
 task's takes its place, naming it first in the staging's `.vx-put-back`
 (`STAGE_PUT_BACK`): a run killed between the two renames has the sweep put
-it back where nothing took its place. Directories are
+it back where nothing took its place. A read-only directory (a task's
+`chmod 555`, or the host's from the last run) changes parent only with
+write on itself, so its owner's is opened for the rename and closed after
+(`renameDirAcross`), and the staging is removed with its read-only
+directories opened (`removeStage`): refused, a non-root run failed and
+every later run failed sweeping it. A staging where a rename failed is
+kept for the next sweep to put the host's directory back. Directories are
 not staged for a server, for a grant no output claims whole, for a
 directory the line names anywhere but its own write bind (a deny or mask
 in it is a mount that would move with it), where a mask

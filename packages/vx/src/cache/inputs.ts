@@ -1815,8 +1815,62 @@ export function sweepStaging(workspaceRoot: string): void {
     const pid = Number.parseInt(m[1]!, 36)
     if (pid === process.pid || writerAlive(pid)) continue
     putBack(path.join(top, name))
-    rmSync(path.join(top, name), { recursive: true, force: true })
+    removeStage(path.join(top, name))
   }
+}
+
+/**
+ * Move a directory to another parent. Linux asks for write on the directory
+ * itself there (its `..` moves), which a read-only one refuses even to its
+ * owner (EACCES): this user's is opened for the move and closed after.
+ */
+export function renameDirAcross(from: string, to: string): void {
+  try {
+    renameSync(from, to)
+  } catch (err) {
+    const st = denied(err) ? lstatOrAbsent(from) : undefined
+    if (st?.isDirectory() !== true || st.uid !== process.getuid?.() || (st.mode & 0o300) === 0o300)
+      throw err
+    const mode = st.mode & 0o7777
+    chmodSync(from, mode | 0o300)
+    try {
+      renameSync(from, to)
+    } catch (again) {
+      chmodSync(from, mode)
+      throw again
+    }
+    try {
+      chmodSync(to, mode)
+    } catch {
+      // Moved: a mode left open is no reason to report the move failed.
+    }
+  }
+}
+
+function denied(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException).code
+  return code === 'EACCES' || code === 'EPERM'
+}
+
+/**
+ * Remove a sandbox's stage, read-only directories of this user's in it
+ * included: a task's `chmod 555` output refuses a recursive remove.
+ */
+export function removeStage(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true })
+  } catch (err) {
+    if (!denied(err)) throw err
+    openForRemove(dir)
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function openForRemove(dir: string): void {
+  const st = lstatOrAbsent(dir)
+  if (st?.isDirectory() !== true || st.uid !== process.getuid?.()) return
+  if ((st.mode & 0o700) !== 0o700) chmodSync(dir, (st.mode & 0o7777) | 0o700)
+  for (const name of readdirSync(dir)) openForRemove(path.join(dir, name))
 }
 
 function putBack(stage: string): void {
@@ -1832,7 +1886,7 @@ function putBack(stage: string): void {
     if (lstatOrAbsent(from)?.isDirectory() !== true) continue
     if (lstatOrAbsent(to) !== undefined) continue
     try {
-      renameSync(from, to)
+      renameDirAcross(from, to)
     } catch {
       // Its directory is gone too: nothing to put it back in.
     }
