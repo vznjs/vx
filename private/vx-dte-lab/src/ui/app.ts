@@ -30,6 +30,8 @@ const st: State = {
   problems: [],
 }
 const SAVED = 'vx-dte-lab:last'
+/** Your run and the workers you removed, beside the scenario: a reload keeps what you drew. */
+const SAVED_MINE = 'vx-dte-lab:mine'
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
 // ---- edits -------------------------------------------------------------------
@@ -122,7 +124,8 @@ function addEdge(from: string, to: string): void {
 function addWorker(): void {
   const s = st.scenario
   let n = 1
-  while (s.sizes.some((z) => z.name === `w${n}`)) n++
+  // A fresh name: never one a removed worker had, which stays removed.
+  while (s.sizes.some((z) => z.name === `w${n}`) || st.removed.has(`w${n}#1`)) n++
   set({ ...s, sizes: [...s.sizes, worker(n, 4)] })
 }
 
@@ -196,7 +199,11 @@ function replace(mine: Schedule, planner: Schedule): Schedule {
     ...mine.lanes
       .filter((l) => cpu.has(l.size) || base.lanes.some((b) => b.id === l.id))
       .map((l) => ({ ...l, cores: cpu.get(l.size) ?? l.cores })),
-    ...base.lanes.filter((b) => !st.removed.has(b.id) && !mine.lanes.some((l) => l.id === b.id)),
+    // Your rows are yours: only a worker you declared since (+ Worker) joins them, never one
+    // the planner asked, so the Any size switch changes the planner's run, not yours.
+    ...base.lanes.filter(
+      (b) => !st.removed.has(b.id) && cpu.has(b.size) && !mine.lanes.some((l) => l.size === b.size),
+    ),
   ]
   const kept = new Map(mine.slots.map((x) => [x.id, x]))
   const slots = planner.slots.map((x) => {
@@ -244,6 +251,10 @@ const num = (ms: number): string => {
 }
 
 function drawRun(): void {
+  localStorage.setItem(
+    SAVED_MINE,
+    JSON.stringify(st.mine === undefined ? null : { mine: st.mine, removed: [...st.removed] }),
+  )
   // A test result is of the run it tested: an edit since clears it.
   if (tested !== JSON.stringify([st.scenario, st.mine])) $('stress').innerHTML = ''
   const p = st.planner
@@ -614,7 +625,17 @@ if (url !== null) void fetch(url).then(async (r) => loadText(await r.text(), url
 else {
   const saved = localStorage.getItem(SAVED)
   if (saved === null) load(starter(), 'a new scenario')
-  else loadText(saved, 'your last scenario')
+  else {
+    const mine = JSON.parse(localStorage.getItem(SAVED_MINE) ?? 'null') as {
+      mine: Schedule
+      removed: string[]
+    } | null
+    loadText(saved, 'your last scenario')
+    if (mine !== null) {
+      st.mine = mine.mine
+      for (const id of mine.removed) st.removed.add(id)
+    }
+  }
 }
 void fillPicker()
 $('tidy').onclick = () => {
