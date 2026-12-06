@@ -668,12 +668,14 @@ export function projectManager(dir: string, execPath: string): ManagedInstall['m
   return execPath.includes(`${path.sep}node_modules${path.sep}.pnpm${path.sep}`) ? 'pnpm' : 'npm'
 }
 
-/** The one-off runner of the manager whose cache `p` (a POSIX path) is in. */
+/** How to ask for the latest vx with the runner whose cache `p` (a POSIX path) is in. */
 function cacheRunner(p: string): string {
-  if (p.includes('/_npx/')) return 'npx'
-  if (p.includes('/pnpm/dlx/')) return 'pnpm dlx'
-  if (/\/\.?bunx-[^/]*\//.test(p)) return 'bunx'
-  return 'yarn dlx'
+  if (p.includes('/_npx/')) return 'npx @vzn/vx@latest'
+  if (p.includes('/pnpm/dlx/')) return 'pnpm dlx @vzn/vx@latest'
+  if (/\/\.?bunx-[^/]*\//.test(p)) return 'bunx @vzn/vx@latest'
+  if (/\/xfs-[^/]*\/dlx-[^/]*\//.test(p)) return 'yarn dlx @vzn/vx@latest'
+  // pnpm 8's `<tmp>/dlx-<pid>/` too: no runner to name for sure.
+  return '@vzn/vx@latest, with the runner that started this one'
 }
 
 /**
@@ -688,8 +690,8 @@ export function workspaceRunner(dir: string, execPath = process.execPath): strin
 }
 
 /**
- * The manager a global vx goes in with: `asked` (the one that started or
- * installed vx), else `dir`'s own, else any on PATH. Never one the machine lacks while
+ * The manager a global vx goes in with: `asked` (the one that started vx),
+ * else `dir`'s own, else any on PATH. Never one the machine lacks while
  * another is there (an npm workspace got `bun add -g` with no Bun), and never
  * Yarn 2+, which has no global add.
  */
@@ -709,11 +711,20 @@ export function globalManager(
   return fit.find(onPath) ?? fit[0]!
 }
 
-/** Yarn 2+ marks its workspace with `.yarnrc.yml`; Yarn 1 reads `.yarnrc`. */
+/**
+ * Yarn 2+: a `.yarnrc.yml`, a `packageManager` of yarn@2 or later (Corepack),
+ * or a lockfile in its format (`__metadata:`). Read up to the lockfile or
+ * the git top-level: a home directory's files are not the workspace's.
+ */
 export function isYarnBerry(dir: string): boolean {
   for (let d = dir; ; d = path.dirname(d)) {
     if (existsSync(path.join(d, '.yarnrc.yml'))) return true
-    if (existsSync(path.join(d, 'yarn.lock')) || path.dirname(d) === d) return false
+    const declared = declaredManager(path.join(d, 'package.json'))
+    if (typeof declared === 'string' && declared.startsWith('yarn@'))
+      return Number(/^yarn@(\d+)/.exec(declared)?.[1] ?? 1) >= 2
+    const lock = path.join(d, 'yarn.lock')
+    if (existsSync(lock)) return readFileSync(lock, 'utf8').includes('\n__metadata:')
+    if (existsSync(path.join(d, '.git')) || path.dirname(d) === d) return false
   }
 }
 
@@ -757,7 +768,7 @@ export function managedInstall(execPath: string, cwd: string): ManagedInstall | 
   // project, the cache's own package.json had the manager add there.
   if (p.includes('/_npx/') || /\/\.?bunx-[^/]*\/|\/pnpm\/dlx\/|\/dlx-[^/]*\//.test(p)) {
     throw new UserError(
-      `vx upgrade: this vx runs from a package-manager cache (${execPath}) — nothing is installed to upgrade; ask for the version you want instead: ${cacheRunner(p)} @vzn/vx@latest`,
+      `vx upgrade: this vx runs from a package-manager cache (${execPath}) — nothing is installed to upgrade; ask for the version you want instead: ${cacheRunner(p)}`,
     )
   }
   if (/\/v\d+\/links\//.test(p)) {
@@ -1352,7 +1363,7 @@ export async function upgradeOnlyGlobal(
   // Before the version check: at the version, the project's own vx was called the global.
   if (install?.scope === 'project') {
     throw new UserError(
-      `vx upgrade -g: no global vx ran — ${self} is the project's own. Install one (${upgradeArgv({ manager: globalManager(install.cwd, self, projectManager(install.cwd, self)), scope: 'global', cwd: '' }, 'latest').join(' ')}), or run \`vx upgrade\` to move the project's`,
+      `vx upgrade -g: no global vx ran — ${self} is the project's own. Install one (${upgradeArgv({ manager: globalManager(install.cwd, self), scope: 'global', cwd: '' }, 'latest').join(' ')}), or run \`vx upgrade\` to move the project's`,
     )
   }
   if (current === version) {

@@ -1457,7 +1457,7 @@ const FOREIGN_FIELDS: ReadonlyMap<ReadonlySet<string>, Readonly<Record<string, s
       // task's fields one level too high.
       scripts:
         "`tasks` (a script is a task's `exec.command`; `vx init` writes them from package.json)",
-      pipeline: '`tasks` (`vx init` writes them from turbo.json)',
+      pipeline: '`tasks` (`@vzn/vx-migrate` writes them from turbo.json)',
       namedInputs: 'a module the vx.config imports, spread into `inputs.files`',
       root: "no field: a project's directory is where its vx.config sits",
       sourceRoot: "a task's `inputs.files`",
@@ -1475,8 +1475,9 @@ const FOREIGN_FIELDS: ReadonlyMap<ReadonlySet<string>, Readonly<Record<string, s
   [
     WORKSPACE_FIELDS,
     {
-      pipeline: "each package's `vx.config` `tasks` (`vx init` writes them from turbo.json)",
-      tasks: "each package's `vx.config` `tasks` (`vx init` writes them from turbo.json)",
+      pipeline:
+        "each package's `vx.config` `tasks` (`@vzn/vx-migrate` writes them from turbo.json)",
+      tasks: "each package's `vx.config` `tasks` (`@vzn/vx-migrate` writes them from turbo.json)",
       targetDefaults:
         "each package's `vx.config` `tasks`, sharing defaults through an imported module",
       namedInputs: 'a module each `vx.config` imports, spread into `inputs.files`',

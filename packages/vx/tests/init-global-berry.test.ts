@@ -27,6 +27,16 @@ beforeAll(async () => {
     for (const f of ['package.json', ...files]) await writeFile(path.join(dir, f), '{}')
     ws[name] = dir
   }
+  // Yarn 4 with no .yarnrc.yml: pinned through Corepack, or known by its lockfile.
+  ws['corepack'] = await mkdtemp(path.join(root, 'corepack-'))
+  await writeFile(path.join(ws['corepack'], 'package.json'), '{"packageManager":"yarn@4.5.0"}')
+  await writeFile(path.join(ws['corepack'], 'yarn.lock'), '')
+  ws['berrylock'] = await mkdtemp(path.join(root, 'berrylock-'))
+  await writeFile(path.join(ws['berrylock'], 'package.json'), '{}')
+  await writeFile(
+    path.join(ws['berrylock'], 'yarn.lock'),
+    '# yarn lockfile\n\n__metadata:\n  version: 8\n',
+  )
 })
 afterAll(async () => {
   await rm(root, { recursive: true, force: true })
@@ -105,6 +115,13 @@ describe('the global install vx init runs', () => {
     expect(
       fresh('yarn/4.5.0 npm/? node/v22.0.0 linux x64', ws['berry']!, has('yarn', 'npm')),
     ).toEqual(['npm', 'install', '-g', '@vzn/vx@1.2.3'])
+    for (const w of ['corepack', 'berrylock'])
+      expect(fresh(undefined, ws[w]!, has('yarn', 'npm'))).toEqual([
+        'npm',
+        'install',
+        '-g',
+        '@vzn/vx@1.2.3',
+      ])
     expect(fresh(undefined, ws['berry']!, has('yarn', 'pnpm'))).toEqual([
       'pnpm',
       'add',
@@ -123,6 +140,8 @@ describe('the vx-migrate line', () => {
         bun: 'bunx',
         yarn1: 'npx',
         berry: 'yarn dlx',
+        corepack: 'yarn dlx',
+        berrylock: 'yarn dlx',
       },
     )
   })

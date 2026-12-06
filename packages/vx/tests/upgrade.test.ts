@@ -1099,6 +1099,13 @@ describe('managedInstall', () => {
       said = (err as Error).message
     }
     expect(said).toContain('instead: npx @vzn/vx@latest')
+    // pnpm 8 runs dlx from `<tmp>/dlx-<pid>/`: no runner to name for sure, never Yarn's.
+    try {
+      managedInstall(`/tmp/dlx-1234/${BIN}`, '/tmp')
+    } catch (err) {
+      said = (err as Error).message
+    }
+    expect(said).toContain('instead: @vzn/vx@latest, with the runner that started this one')
   })
 
   it('a binary installed by hand is no package manager’s', () => {
@@ -1352,8 +1359,12 @@ describe('upgradeOnlyGlobal: `vx upgrade -g` moves only the global vx', () => {
     const bin = path.join(project, 'node_modules/@vzn/vx-linux-x64/vx')
     await mkdir(path.dirname(bin), { recursive: true })
     await writeFile(bin, '')
+    // The project's own manager (npm, with no lockfile) where the machine has it.
+    const install = Bun.which('npm') !== null ? 'npm install -g' : '(pnpm|bun) add -g'
     await expect(upgradeOnlyGlobal(bin, '9.9.9', '0.0.1')).rejects.toThrow(
-      `vx upgrade -g: no global vx ran — ${bin} is the project's own. Install one (npm install -g @vzn/vx@latest), or run \`vx upgrade\` to move the project's`,
+      new RegExp(
+        `^vx upgrade -g: no global vx ran — .* is the project's own\\. Install one \\(${install} @vzn/vx@latest\\), or run \`vx upgrade\` to move the project's$`,
+      ),
     )
   })
 
