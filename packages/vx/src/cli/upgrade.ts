@@ -716,7 +716,7 @@ export function globalManager(
  * or a lockfile in its format (`__metadata:`). Read up to the lockfile or
  * the git top-level: a home directory's files are not the workspace's.
  */
-export function isYarnBerry(dir: string): boolean {
+function isYarnBerry(dir: string): boolean {
   for (let d = dir; ; d = path.dirname(d)) {
     if (existsSync(path.join(d, '.yarnrc.yml'))) return true
     const declared = declaredManager(path.join(d, 'package.json'))
