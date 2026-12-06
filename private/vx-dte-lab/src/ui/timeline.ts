@@ -15,6 +15,8 @@ import {
 
 export interface TimelineView {
   readonly widthPx: number
+  /** The time the width spans: one for every timeline shown together, so they share a scale. */
+  readonly spanMs: number
   readonly colors: ReadonlyMap<string, string>
   /** The header of a worker's row. */
   readonly header: (lane: Lane, ran: number) => HTMLElement
@@ -68,7 +70,7 @@ export function renderTimeline(
   m: Metrics,
   view: TimelineView,
 ): void {
-  const spanMs = Math.max(sched.endMs, m.lineMs, 1) * 1.04
+  const spanMs = view.spanMs
   const px = view.widthPx / spanMs
   const x = (ms: number): number => ms * px
   const critical = new Set(m.criticalPath)

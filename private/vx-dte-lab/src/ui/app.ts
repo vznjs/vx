@@ -34,9 +34,81 @@ const SAVED = 'vx-dte-lab:last'
 const SAVED_MINE = 'vx-dte-lab:mine'
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
+// ---- undo --------------------------------------------------------------------
+
+/** What an edit changes: the scenario, your run and the workers you removed. */
+const snapshot = (): string =>
+  JSON.stringify({
+    scenario: st.scenario,
+    mine: st.mine ?? null,
+    removed: [...st.removed],
+    planner: st.planner ?? null,
+  })
+const undo: string[] = []
+const redo: string[] = []
+let remembered = false
+
+/** Before an edit: the state to go back to. One per task, so an edit of many steps undoes at once. */
+function remember(): void {
+  if (remembered) return
+  remembered = true
+  queueMicrotask(() => (remembered = false))
+  const now = snapshot()
+  if (undo.at(-1) === now) return
+  undo.push(now)
+  if (undo.length > 200) undo.shift()
+  redo.length = 0
+}
+
+function restore(from: string[], to: string[]): void {
+  const back = from.pop()
+  if (back === undefined) return status(from === undo ? 'nothing to undo' : 'nothing to redo')
+  to.push(snapshot())
+  const s = JSON.parse(back) as {
+    scenario: Scenario
+    mine: Schedule | null
+    removed: string[]
+    planner: Schedule | null
+  }
+  // The planner's run as it was: it follows from the scenario, so nothing plays again.
+  clearTimeout(timer)
+  seq++
+  st.scenario = s.scenario
+  // A planner's run from before a replay finished may not fit the scenario: play it again then.
+  const ids = new Set(s.scenario.tasks.map((t) => t.id))
+  const fits = s.planner !== null && s.planner.slots.every((x) => ids.has(x.id))
+  st.planner = fits ? s.planner! : undefined
+  st.plannerM = st.planner === undefined ? undefined : metrics(st.scenario, st.planner)
+  st.mine = s.mine ?? undefined
+  st.removed.clear()
+  for (const id of s.removed) st.removed.add(id)
+  localStorage.setItem(SAVED, JSON.stringify(st.scenario))
+  $<HTMLInputElement>('any').checked = st.scenario.anyKind === true
+  if (st.selected?.kind === 'task' && task(st.selected.id) === undefined) st.selected = undefined
+  if (st.planner === undefined) schedulePlay()
+  drawGraph()
+  drawTask()
+  drawRun()
+  status(from === undo ? 'undone' : 'redone')
+}
+
+window.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey)) return
+  const k = e.key.toLowerCase()
+  if (k !== 'z' && k !== 'y') return
+  // A field keeps its own undo for the text in it.
+  const at = document.activeElement
+  if (at instanceof HTMLInputElement && at.type !== 'checkbox') return
+  if (at instanceof HTMLTextAreaElement) return
+  e.preventDefault()
+  if (k === 'y' || e.shiftKey) restore(redo, undo)
+  else restore(undo, redo)
+})
+
 // ---- edits -------------------------------------------------------------------
 
 function set(next: Scenario, replan = true): void {
+  remember()
   st.scenario = next
   localStorage.setItem(SAVED, JSON.stringify(next))
   if (replan) schedulePlay()
@@ -287,14 +359,18 @@ function drawRun(): void {
   const reset = document.getElementById('reset')
   if (reset !== null)
     reset.onclick = () => {
+      remember()
       st.mine = undefined
       st.removed.clear()
       drawRun()
     }
   const widthPx = Math.max(600, $('run').clientWidth - 230)
+  // One scale for both: the planner's run and yours, end against end.
+  const spanMs = Math.max(p.endMs, run.endMs, pm.lineMs, 1) * 1.04
   // The planner's own run: only the workers it asked, as it asked them.
   renderTimeline($('planner'), st.scenario, p, pm, {
     widthPx,
+    spanMs,
     colors: colors(st.scenario),
     asked: () => true,
     header: (lane, ran) => {
@@ -305,6 +381,7 @@ function drawRun(): void {
   })
   renderTimeline($('run'), st.scenario, run, m, {
     widthPx,
+    spanMs,
     colors: colors(st.scenario),
     header,
     asked: isAsked,
@@ -317,6 +394,7 @@ function drawRun(): void {
       })),
     onMove: (id, worker, start, core) => {
       const from = st.mine ?? withIdle(p)
+      remember()
       st.mine = place(st.scenario, {
         ...from,
         slots: from.slots.map((x) => (x.id === id ? { ...x, worker, start, core } : x)),
@@ -437,6 +515,7 @@ async function stressTest(mine: Schedule): Promise<void> {
 
 function editMine(f: (r: Schedule) => Schedule): void {
   if (st.planner === undefined) return
+  remember()
   st.mine = place(st.scenario, f(st.mine ?? withIdle(st.planner)))
   drawRun()
 }
@@ -462,6 +541,7 @@ function removeWorker(lane: Lane, size: string | undefined): void {
     st.scenario.sizes.every((z) => z.name === size)
   )
     return status(`${lane.id} is the last worker kind: add one first, or turn on Any size workers`)
+  remember()
   st.removed.add(lane.id)
   st.mine = place(st.scenario, { ...run, lanes: rest, slots: moved as Schedule['slots'] })
   if (size !== undefined)
@@ -533,6 +613,7 @@ function status(text: string): void {
 }
 
 function load(s: Scenario, from: string): void {
+  remember()
   st.selected = undefined
   st.planner = undefined
   st.mine = undefined
@@ -621,7 +702,11 @@ document.addEventListener('keydown', (e) => {
 window.addEventListener('resize', drawRun)
 
 const url = new URLSearchParams(location.search).get('url')
-if (url !== null) void fetch(url).then(async (r) => loadText(await r.text(), url))
+if (url !== null)
+  void fetch(url).then(async (r) => {
+    loadText(await r.text(), url)
+    undo.length = 0
+  })
 else {
   const saved = localStorage.getItem(SAVED)
   if (saved === null) load(starter(), 'a new scenario')
@@ -636,6 +721,8 @@ else {
       for (const id of mine.removed) st.removed.add(id)
     }
   }
+  // Opening the lab is not an edit to undo.
+  undo.length = 0
 }
 void fillPicker()
 $('tidy').onclick = () => {
