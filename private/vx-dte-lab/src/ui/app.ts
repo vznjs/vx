@@ -4,6 +4,8 @@
 import { read, report } from '../report.ts'
 import {
   FORMAT,
+  kindsOf,
+  SIZES,
   projectOf,
   runs,
   starter,
@@ -248,11 +250,18 @@ function drawRun(): void {
   // On the planner's run a worker's cores are its kind's: every worker of it.
   renderTimeline($('planner'), st.scenario, p, pm, {
     ...view,
-    onLaneCores: (lane, cpu) =>
+    // A default kind the scenario did not declare becomes one of its own.
+    onLaneCores: (lane, cpu) => {
+      const s = st.scenario
+      const own = s.sizes.some((z) => z.name === lane.size)
+      const kind = kindsOf(s).find((z) => z.name === lane.size)
       set({
-        ...st.scenario,
-        sizes: st.scenario.sizes.map((z) => (z.name === lane.size ? { ...z, cpu } : z)),
-      }),
+        ...s,
+        sizes: own
+          ? s.sizes.map((z) => (z.name === lane.size ? { ...z, cpu } : z))
+          : [...s.sizes, ...(kind === undefined ? [] : [{ ...kind, cpu }])],
+      })
+    },
   })
   renderTimeline($('mine'), st.scenario, st.mine, st.mineM, {
     ...view,
@@ -278,6 +287,12 @@ function drawRun(): void {
       changeMine({ ...st.mine!, lanes: st.mine!.lanes.filter((l) => l.id !== id) }),
   })
   box.innerHTML = metricsTable(pm, st.mineM)
+  const pick = $<HTMLSelectElement>('worker-kind')
+  const was = pick.value
+  pick.innerHTML = kindsOf(st.scenario)
+    .map((z) => `<option value="${esc(z.name)}">${esc(z.name)} · ${z.cpu} cores</option>`)
+    .join('')
+  if (kindsOf(st.scenario).some((z) => z.name === was)) pick.value = was
 }
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -387,6 +402,11 @@ function workersForm(box: HTMLElement): void {
       )
       .join('')}
     </tbody></table>
+    <label class="check"><input type="checkbox" id="any-kind"${s.anyKind === true ? ' checked' : ''}> Any kind: the planner may also ask ${
+      SIZES.filter((z) => !s.sizes.some((y) => y.name === z.name))
+        .map((z) => `${z.name} ${z.cpu}c`)
+        .join(', ') || 'nothing more'
+    }</label>
     <p class="hint">Startup: from the ask to the join. Max: how many the run may ask.</p>
     ${s.source === undefined ? '' : `<p class="source">From ${esc(s.source.file)}:${s.source.line}<br>${esc(s.source.title)}</p>`}`
   for (const input of box.querySelectorAll<HTMLInputElement>('input[data-k]'))
@@ -410,14 +430,21 @@ function workersForm(box: HTMLElement): void {
     }
   for (const b of box.querySelectorAll<HTMLButtonElement>('button[data-rm]'))
     b.onclick = () => set({ ...s, sizes: s.sizes.filter((_, j) => j !== Number(b.dataset.rm)) })
+  $<HTMLInputElement>('any-kind').onchange = () =>
+    set({ ...s, anyKind: $<HTMLInputElement>('any-kind').checked })
 }
 
 function addSize(): void {
   const s = st.scenario
   let n = s.sizes.length + 1
   while (s.sizes.some((z) => z.name === `kind${n}`)) n++
+  // The next default kind the scenario lacks, else a copy of its first under a new name.
+  const next = SIZES.find((z) => !s.sizes.some((y) => y.name === z.name)) ?? {
+    ...s.sizes[0]!,
+    name: `kind${n}`,
+  }
   st.selected = undefined
-  set({ ...s, sizes: [...s.sizes, { ...s.sizes[0]!, name: `kind${n}` }] })
+  set({ ...s, sizes: [...s.sizes, next] })
 }
 
 // ---- picking, import, export ---------------------------------------------
@@ -564,7 +591,8 @@ $('reset').onclick = () => {
 $('add-kind').onclick = addSize
 $('add-worker').onclick = () => {
   if (st.mine === undefined) return
-  const z = st.scenario.sizes[0]!
+  const kinds = kindsOf(st.scenario)
+  const z = kinds.find((y) => y.name === $<HTMLSelectElement>('worker-kind').value) ?? kinds[0]!
   let k = 1
   while (st.mine.lanes.some((l) => l.id === `${z.name}#${k}`)) k++
   changeMine({

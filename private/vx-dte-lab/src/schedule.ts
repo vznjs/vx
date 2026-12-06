@@ -2,7 +2,7 @@
 // planner's or one drawn by hand. Pure, so the browser and the tests share it.
 
 import { bookedCores } from '../node_modules/@vzn/vx-dte/src/plan/model.ts'
-import { firstStartup, platformOf, runs, type Scenario, type SimTask } from './scenario.ts'
+import { firstStartup, kindsOf, platformOf, runs, type Scenario, type SimTask } from './scenario.ts'
 
 export interface Lane {
   readonly id: string
@@ -93,7 +93,7 @@ export const coresOf = (t: SimTask): number => bookedCores(t.ran?.cores ?? 1)
 /** Each platform's earliest startup: the first worker of its quickest size. */
 function startups(s: Scenario): Map<string, number> {
   const out = new Map<string, number>()
-  for (const z of s.sizes) {
+  for (const z of kindsOf(s)) {
     const p = z.platform ?? s.options.home ?? s.sizes[0]?.platform ?? ''
     out.set(p, Math.min(out.get(p) ?? Infinity, firstStartup(s, z)))
   }
@@ -230,7 +230,7 @@ export function metrics(s: Scenario, sched: Schedule): Metrics {
     if (runs(t))
       work.set(platformOf(s, t), (work.get(platformOf(s, t)) ?? 0) + msOf(t) * coresOf(t))
   for (const [p, w] of work) {
-    const of = s.sizes.filter(
+    const of = kindsOf(s).filter(
       (z) => (z.platform ?? s.options.home ?? s.sizes[0]?.platform ?? '') === p,
     )
     const cpu = Math.max(0, ...of.map((z) => z.cpu))
