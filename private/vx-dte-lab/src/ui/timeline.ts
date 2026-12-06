@@ -18,7 +18,7 @@ export interface TimelineView {
   readonly colors: ReadonlyMap<string, string>
   /** The header of a worker's row. */
   readonly header: (lane: Lane, ran: number) => HTMLElement
-  /** Whether the run asked `lane`: a worker it never asked draws no startup. */
+  /** Whether the run asked `lane`: without onAsk, a worker it never asked draws no startup. */
   readonly asked: (lane: Lane) => boolean
   /** Ask worker `lane` at `at`: it joins its startup later. */
   readonly onAsk?: (lane: Lane, at: number) => void
@@ -110,9 +110,10 @@ export function renderTimeline(
     track.style.width = `${view.widthPx}px`
     track.style.height = `${rows * ROW + 4}px`
     tracks.set(track, lane)
-    if (view.asked(lane)) {
+    // Yours draws every worker's startup, asked or not, so any of them can be moved.
+    if (view.asked(lane) || view.onAsk !== undefined) {
       const up = document.createElement('div')
-      up.className = 'startup'
+      up.className = view.asked(lane) ? 'startup' : 'startup idle'
       const joined = lane.joinAt ?? lane.leaveAt
       up.style.left = `${x(lane.spawnAt)}px`
       up.style.width = `${Math.max(2, x(joined - lane.spawnAt))}px`
@@ -241,6 +242,7 @@ function drag(
 ): void {
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault()
+    el.setPointerCapture(e.pointerId)
     const x0 = e.clientX
     const y0 = e.clientY
     let moved = false

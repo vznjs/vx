@@ -478,8 +478,12 @@ label.check {
 .task.over {
   outline: 2px solid #ff6b6b;
 }
+.startup.idle {
+  opacity: 0.45;
+}
 .startup.movable {
   cursor: ew-resize;
+  touch-action: none;
   font-family: var(--mono);
   font-size: 10px;
   color: var(--fg);
