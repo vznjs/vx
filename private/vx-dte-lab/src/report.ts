@@ -1,5 +1,5 @@
 // The lab's one JSON: a scenario, and what the lab saw of it. A thread
-// writes one for M to load, M exports one as a bug report; `report` is
+// writes one to load, the lab exports one as a bug report; `report` is
 // output only, and an import reads the rest.
 
 import { problems, revive, type Scenario } from './scenario.ts'
@@ -9,7 +9,7 @@ export interface Report extends Scenario {
   readonly report: {
     readonly planner: { readonly schedule: Schedule; readonly metrics: Metrics }
     readonly expected?: { readonly schedule: Schedule; readonly metrics: Metrics }
-    /** Expected less the planner's: below zero, M's run does better. */
+    /** Expected less the planner's: below zero, the drawn run does better. */
     readonly delta?: Readonly<Record<DeltaKey, number>>
   }
 }

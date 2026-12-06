@@ -43,7 +43,7 @@ try {
   void load()
 }
 
-/** Scenarios named on the command line: what a thread wrote for M. */
+/** Scenarios named on the command line: what a thread wrote for someone to load. */
 const files = positionals.map((f) => {
   const file = path.resolve(f)
   return { file, name: path.basename(file) }

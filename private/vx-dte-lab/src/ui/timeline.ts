@@ -11,7 +11,7 @@ export interface TimelineView {
   readonly spanMs: number
   readonly widthPx: number
   readonly colors: ReadonlyMap<string, string>
-  /** Drag to change: called with the schedule M drew, before it settles. */
+  /** Drag to change: called with the drawn schedule, before it settles. */
   readonly onChange?: (next: Schedule) => void
   readonly onRemoveLane?: (id: string) => void
 }

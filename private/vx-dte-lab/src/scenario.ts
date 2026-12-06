@@ -1,6 +1,6 @@
 // What the lab plays: a graph, how each task ran and what history said of
 // it, and the workers a run may ask. The same shape is what the lab
-// exports and imports, so a thread can write one and M can load it.
+// exports and imports, so a thread can write one and anyone can load it.
 
 import type { SimOptions, SimTask } from '../node_modules/@vzn/vx-dte/tests/sim.ts'
 import type { Size } from '../node_modules/@vzn/vx-dte/src/plan/model.ts'
@@ -57,7 +57,7 @@ export interface Scenario {
   readonly lost?: Readonly<Record<string, number>>
   /** Where each task sits in the graph editor. */
   readonly layout?: Readonly<Record<string, { x: number; y: number }>>
-  /** The run as M says it should go: each worker and each task's slot on it. */
+  /** The run as it should go, drawn by hand: each worker and each task's slot on it. */
   readonly expected?: Schedule
 }
 

@@ -33,7 +33,7 @@ One shape for a scenario, an import and an export (`src/scenario.ts`,
 `src/report.ts`): `format: "vx-dte-lab/1"`, `name`, `sizes` (each with
 `startupMs`), `tasks` (the sim's `SimTask`: `ran` is how it ran, `known`
 what history said, `null` for none), `options` (the sim's options),
-optional `layout`, `note` and `expected` (the run M drew). An export adds
+optional `layout`, `note` and `expected` (the run drawn by hand). An export adds
 `report`: the planner's schedule and metrics, the expected ones, and the
 delta (expected less planner). An import ignores `report`. `null` stands
 for Infinity (a size with no max).

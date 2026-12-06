@@ -1,5 +1,5 @@
 // A run as a timeline: each worker's lane and each task's slot on it, the
-// planner's or one M drew. Pure, so the browser and the tests share it.
+// planner's or one drawn by hand. Pure, so the browser and the tests share it.
 
 import { bookedCores } from '../node_modules/@vzn/vx-dte/src/plan/model.ts'
 import { firstStartup, platformOf, runs, type Scenario, type SimTask } from './scenario.ts'
@@ -373,7 +373,7 @@ const sec = (ms: number): string => `${(ms / 1000).toFixed(1)} s`
 /**
  * `sched` with each slot's command and save from its start, each lane's
  * join from its spawn and startup, and each lane leaving once its last
- * task is saved: what M's drawn run takes.
+ * task is saved: what a drawn run takes.
  */
 export function settle(s: Scenario, sched: Schedule): Schedule {
   const byId = new Map(s.tasks.map((t) => [t.id, t]))

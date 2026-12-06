@@ -1,5 +1,5 @@
 // The page: pick or build a scenario, the planner plays it on the server,
-// M draws a better run, and the JSON carries all of it.
+// you draw a better run, and the JSON carries all of it.
 
 import { read, report } from '../report.ts'
 import {
@@ -22,7 +22,7 @@ interface State {
   plannerM: Metrics | undefined
   mine: Schedule | undefined
   mineM: Metrics | undefined
-  /** M moved something in his run: keep it across replans. */
+  /** The drawn run was moved: keep it across replans. */
   edited: boolean
   selected: Selection | undefined
   problems: readonly string[]
@@ -176,7 +176,7 @@ async function plan(): Promise<void> {
   st.plannerM = metrics(st.scenario, st.planner)
   if (st.scenario.expected !== undefined && !st.edited) st.edited = true
   const drawn = st.mine ?? st.scenario.expected
-  // Untouched, M's run is the planner's as the sim played it; settled only once he moves something.
+  // Untouched, the drawn run is the planner's as the sim played it; settled only once moved.
   st.mine =
     st.edited && drawn !== undefined ? settle(st.scenario, merge(drawn, st.planner)) : st.planner
   st.mineM = metrics(st.scenario, st.mine)
@@ -184,7 +184,7 @@ async function plan(): Promise<void> {
   drawRun()
 }
 
-/** M's run kept where its tasks still run; a task new to the graph where the planner put it. */
+/** The drawn run kept where its tasks still run; a task new to the graph where the planner put it. */
 function merge(mine: Schedule, planner: Schedule): Schedule {
   const live = new Set(st.scenario.tasks.filter(runs).map((t) => t.id))
   const slots = mine.slots.filter((x) => live.has(x.id))
