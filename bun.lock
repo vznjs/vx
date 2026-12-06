@@ -274,6 +274,15 @@
         "oxlint-tsgolint": "7.0.2001",
       },
     },
+    "private/vx-dte-lab": {
+      "name": "@vzn/vx-dte-lab",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@types/bun": "^1.4.0",
+        "@vzn/vx": "workspace:*",
+        "@vzn/vx-dte": "workspace:*",
+      },
+    },
     "private/vx-dte-service": {
       "name": "@vzn/vx-dte-service",
       "version": "0.0.0",
@@ -1031,6 +1040,8 @@
     "@vzn/vx-docs": ["@vzn/vx-docs@workspace:private/vx-docs"],
 
     "@vzn/vx-dte": ["@vzn/vx-dte@workspace:packages/vx-dte"],
+
+    "@vzn/vx-dte-lab": ["@vzn/vx-dte-lab@workspace:private/vx-dte-lab"],
 
     "@vzn/vx-dte-server": ["@vzn/vx-dte-server@workspace:packages/vx-dte-server"],
 

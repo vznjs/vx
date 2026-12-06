@@ -1,0 +1,20 @@
+{
+  "name": "@vzn/vx-dte-lab",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "A local app to build a graph, play the DTE planner on it, and hand back what it should have done.",
+  "type": "module",
+  "engines": {
+    "bun": ">=1.4.5"
+  },
+  "//": [
+    "@vzn/vx-dte: the planner and the sim it plays (tests/sim.ts), the same code the orchestrator and the sim tests run.",
+    "@vzn/vx: vx.config.ts; @types/bun: the server and its tests."
+  ],
+  "devDependencies": {
+    "@types/bun": "^1.4.0",
+    "@vzn/vx": "workspace:*",
+    "@vzn/vx-dte": "workspace:*"
+  }
+}

@@ -1,0 +1,130 @@
+import { expect, it } from 'bun:test'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { capture, titleAt } from '../src/cases.ts'
+import { play } from '../src/play.ts'
+import { read, report } from '../src/report.ts'
+import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
+import { compact, metrics, settle, type Schedule } from '../src/schedule.ts'
+
+const t = (id: string, deps: string[], s: number, cores = 1): SimTask => ({
+  id,
+  deps,
+  exec: true,
+  cache: true,
+  ran: { ms: s * 1000, cores, memory: 5e8 },
+})
+
+const two: Scenario = {
+  format: FORMAT,
+  name: 'two',
+  sizes: [{ name: 'w', max: 4, cpu: 2, memory: 16e9, startupMs: 10_000 }],
+  options: {},
+  tasks: [t('a#build', [], 10), t('a#test', ['a#build'], 20), t('b#lint', [], 5)],
+}
+
+it('replays every sim test case to the end the suite saw', async () => {
+  const cases = await capture(mkdtempSync(path.join(tmpdir(), 'vx-dte-lab-')))
+  expect(cases.length).toBeGreaterThan(100)
+  const off = cases
+    .map((c) => ({
+      name: c.name,
+      endMs: play(JSON.parse(JSON.stringify(c))).endMs,
+      want: c.source?.endMs,
+    }))
+    .filter((r) => Math.abs(r.endMs - r.want!) > 1e-6)
+  expect(off).toEqual([])
+}, 300_000)
+
+it('measures a run against its line and its floor', () => {
+  const m = metrics(two, play(two))
+  // First startup 10 s, then a#build and a#test: 30 s.
+  expect(m.lineMs).toBe(40_000)
+  expect(m.criticalPath).toEqual(['a#build', 'a#test'])
+  // 35 core·s of work fits one 2-core worker by the line: one startup of 2 cores.
+  expect(m.floorCoreMs).toBe(35_000 + 10_000 * 2)
+  expect(m.minWorkers).toBe(1)
+})
+
+it('names empty workers, idle gaps, fake waits and an impossible start', () => {
+  const sched: Schedule = {
+    lanes: [
+      { id: 'w#1', size: 'w', cores: 2, platform: '', spawnAt: 0, joinAt: 10_000, leaveAt: 0 },
+      { id: 'w#2', size: 'w', cores: 2, platform: '', spawnAt: 0, joinAt: 10_000, leaveAt: 0 },
+    ],
+    slots: [
+      { id: 'a#build', worker: 'w#1', start: 10_000, free: 0, end: 0 },
+      // Ready at 20 s with a core free on w#1: 5 s of a fake wait, then a gap before it.
+      { id: 'a#test', worker: 'w#1', start: 25_000, free: 0, end: 0 },
+      // Before its worker joins.
+      { id: 'b#lint', worker: 'w#1', start: 5_000, free: 0, end: 0 },
+    ],
+    endMs: 0,
+  }
+  const m = metrics(two, settle(two, sched))
+  expect(m.endMs).toBe(45_000)
+  expect(m.empty).toEqual(['w#2'])
+  expect(m.fakeWaits).toEqual([{ task: 'a#test', readyAt: 20_000, startAt: 25_000, freeMs: 5_000 }])
+  expect(m.gaps).toEqual([{ worker: 'w#1', from: 20_000, to: 25_000 }])
+  expect(m.violations).toEqual(['b#lint starts at 5.0 s, before w#1 joins at 10.0 s'])
+})
+
+it('pulls each task to its earliest start on its own worker', () => {
+  const sched: Schedule = {
+    lanes: [
+      { id: 'w#1', size: 'w', cores: 1, platform: '', spawnAt: 0, joinAt: 10_000, leaveAt: 0 },
+    ],
+    slots: [
+      { id: 'b#lint', worker: 'w#1', start: 60_000, free: 0, end: 0 },
+      { id: 'a#build', worker: 'w#1', start: 12_000, free: 0, end: 0 },
+      { id: 'a#test', worker: 'w#1', start: 50_000, free: 0, end: 0 },
+    ],
+    endMs: 0,
+  }
+  const c = compact(two, sched)
+  expect(c.slots.map((x) => [x.id, x.start])).toEqual([
+    ['a#build', 10_000],
+    ['a#test', 20_000],
+    ['b#lint', 40_000],
+  ])
+  expect(metrics(two, c).violations).toEqual([])
+})
+
+it('exports a report that imports back as the same scenario and run', () => {
+  const s: Scenario = { ...starter(), sizes: [{ ...starter().sizes[0]!, max: Infinity }] }
+  const planner = play(s)
+  const mine = { ...planner, slots: planner.slots.map((x) => ({ ...x, start: x.start + 1_000 })) }
+  const r = report(s, planner, mine, ' too late ')
+  expect(r.note).toBe('too late')
+  expect(r.report.delta!.endMs).toBe(1_000)
+  const back = read(JSON.stringify(r))
+  expect(back.problems).toEqual([])
+  expect(back.scenario!.sizes[0]!.max).toBe(Infinity)
+  expect(back.scenario!.expected).toEqual(r.expected!)
+  expect('report' in back.scenario!).toBe(false)
+})
+
+it('refuses JSON that is no scenario, naming what is wrong', () => {
+  expect(read('{').problems[0]).toStartWith('not JSON')
+  expect(read(JSON.stringify({ ...two, tasks: [t('x', ['y'], 1)] })).problems).toEqual([
+    'task x: no task y',
+  ])
+  expect(
+    read(JSON.stringify({ ...two, tasks: [t('x', ['y'], 1), t('y', ['x'], 1)] })).problems,
+  ).toEqual(['a cycle through x'])
+})
+
+it('names a play by the test around it, a computed title as its expression', () => {
+  const src = [
+    "it('plain', () => {",
+    '  run()',
+    '})',
+    'for (const c of cases)',
+    '  describe(c.name, () => {',
+    '    run()',
+  ]
+  expect(titleAt(src.join('\n'), 2)).toBe('plain')
+  expect(titleAt(src.join('\n'), 6)).toBe('c.name')
+  expect(titleAt("it.each([1, 2])(\n  'seed %d',\n  (s) => run(s),", 3)).toBe('seed %d')
+})

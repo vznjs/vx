@@ -1,0 +1,89 @@
+#!/usr/bin/env bun
+// The lab on localhost: the page, the planner's play of a scenario, and
+// every sim test's play as a scenario to load.
+//
+//   bun src/serve.ts [scenario.json ...] [--port 4747]
+
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import page from './ui/index.html'
+import { capture } from './cases.ts'
+import { play } from './play.ts'
+import { problems, type Scenario } from './scenario.ts'
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { port: { type: 'string', default: '4747' } },
+})
+
+const CASES = path.resolve(import.meta.dir, '../.cases')
+let cases: Scenario[] = []
+let state: { phase: 'loading' | 'ready' | 'error'; error?: string } = { phase: 'loading' }
+
+async function load(): Promise<void> {
+  state = { phase: 'loading' }
+  try {
+    cases = await capture(CASES)
+    state = { phase: 'ready' }
+  } catch (e) {
+    state = { phase: 'error', error: (e as Error).message }
+  }
+}
+try {
+  cases = JSON.parse(readFileSync(path.join(CASES, 'cases.json'), 'utf8')) as Scenario[]
+  state = { phase: 'ready' }
+} catch {
+  void load()
+}
+
+/** Scenarios named on the command line: what a thread wrote for M. */
+const files = positionals.map((f) => {
+  const file = path.resolve(f)
+  return { file, name: path.basename(file) }
+})
+
+const server = Bun.serve({
+  port: Number(values.port),
+  development: true,
+  routes: {
+    '/': page,
+    '/api/cases': () =>
+      Response.json({
+        ...state,
+        cases: cases.map((c, i) => ({ i, name: c.name, source: c.source })),
+      }),
+    '/api/cases/:i': (req) => {
+      const c = cases[Number(req.params.i)]
+      return c === undefined ? new Response('no such case', { status: 404 }) : Response.json(c)
+    },
+    '/api/cases/refresh': {
+      POST: () => {
+        void load()
+        return Response.json({ phase: 'loading' })
+      },
+    },
+    '/api/files': () => Response.json(files.map((f, i) => ({ i, name: f.name, file: f.file }))),
+    '/api/files/:i': (req) => {
+      const f = files[Number(req.params.i)]
+      if (f === undefined) return new Response('no such file', { status: 404 })
+      return new Response(readFileSync(f.file, 'utf8'), {
+        headers: { 'content-type': 'application/json' },
+      })
+    },
+    '/api/play': {
+      POST: async (req) => {
+        const s = (await req.json()) as Scenario
+        const bad = problems(s)
+        if (bad.length > 0) return Response.json({ problems: bad }, { status: 400 })
+        try {
+          return Response.json({ schedule: play(s) })
+        } catch (e) {
+          return Response.json({ problems: [(e as Error).message] }, { status: 400 })
+        }
+      },
+    },
+  },
+})
+
+console.log(`vx DTE lab: ${server.url}`)

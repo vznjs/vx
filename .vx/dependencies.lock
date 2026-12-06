@@ -33,6 +33,9 @@
 @vzn/vx-plugin-examples
 @vzn/vx		7nEMmqJh4RQ
 
+@vzn/vx-dte-lab
+@vzn/vx,@vzn/vx-dte		IqN1OtCLrW0
+
 @vzn/vx-dte-service
 @vzn/vx,@vzn/vx-dte-server		8bpyadv19zA
 
