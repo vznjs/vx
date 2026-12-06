@@ -86,7 +86,9 @@ pnpm 10.19, Turbo 2.5.8. Benched: `build` over `./packages/*`, 3 tasks
   interactive tasks (`dev`, `clean`, `push`, `studio`, `ui-add`).
 - `turbo.json` gives `build` and `typecheck` one output,
   `.cache/tsbuildinfo.json`; vx refuses two tasks on one path, so
-  where a package has a build, the build owns it.
+  where a package has a build, the build owns it, and that package's
+  typecheck writes `--tsBuildInfoFile .cache/typecheck.tsbuildinfo.json`,
+  declared as its own output.
 - Only `build` is benched: `@acme/auth` and `tooling/*` typecheck,
   lint and format every `.ts` in the package, the overlay's
   `vx.config.ts` among them, which imports `@vzn/vx/config` the repo
