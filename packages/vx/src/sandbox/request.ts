@@ -5,7 +5,7 @@
 
 import { existsSync, readdirSync } from 'node:fs'
 import { lstat, mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { repoFacts, repoRootOf } from '../cache/index.js'
 import type { ExecConfig } from '../config.js'
@@ -17,6 +17,7 @@ import {
   isMountableLiteral,
   namesDirectory,
   loopbackPorts,
+  replacedBySandbox,
   unmountable,
   toRealPath,
   nameDir,
@@ -245,6 +246,16 @@ export async function sandboxRequestFor(
   }
   const bad = unmountable(home)
   if (bad !== null) throw new UserError(`exec.sandbox: ${home} ${bad.why}${bad.rest}`)
+  // The proxy bridges' sockets and the trace sit in the temp dir: under /dev
+  // (TMPDIR=/dev/shm) the task never saw them, and waited 10 s to run with
+  // its network refused.
+  const tmp = toRealPath(tmpdir())
+  if (replacedBySandbox(tmp))
+    throw new UserError(
+      `exec.sandbox: the temp directory ${tmp} (TMPDIR) is under /dev, which the Linux sandbox ` +
+        `replaces with its own, so the task cannot reach vx's sockets there — set TMPDIR outside /dev, ` +
+        `or run the task without exec.sandbox`,
+    )
   // A workspace dependency is a SYMLINK in `node_modules` pointing at a
   // sibling project, so granting `node_modules` grants a link whose
   // target is outside it. That target is a dependency, not a reach-out:

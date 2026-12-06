@@ -84,7 +84,13 @@ import {
   withLinkedWrites,
   stagedOutputs,
 } from './binds.js'
-import { atOrUnder, loopbackPorts, MOUNT_WILDCARDS, toRealPath } from './paths.js'
+import {
+  atOrUnder,
+  loopbackPorts,
+  MOUNT_WILDCARDS,
+  replacedBySandbox,
+  toRealPath,
+} from './paths.js'
 import { scopedMandatoryDenies, srtDefaultWritePaths } from './deny-scan.js'
 import {
   observedWrites,
@@ -597,7 +603,9 @@ function literalReadPaths(config: TaskSandboxConfig | undefined): SrtTaskConfig 
     filesystem: {
       ...fs,
       // A `*` or `?` in a deny path matches its siblings too: a wider wall.
-      denyRead: escape(fs.denyRead),
+      // One under /dev (a cache directory on /dev/shm) is hidden by the fresh
+      // /dev already: handed to bwrap, its remount there failed every task.
+      denyRead: escape(fs.denyRead.filter((d) => !replacedBySandbox(d))),
       ...(fs.allowRead !== undefined ? { allowRead: escape(bindableReads(fs.allowRead)) } : {}),
       allowWrite: names(fs.allowWrite),
       denyWrite: names(fs.denyWrite),

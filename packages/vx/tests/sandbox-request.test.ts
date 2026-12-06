@@ -167,6 +167,35 @@ describe.skipIf(process.platform !== 'linux' || !existsSync('/dev/shm'))(
         'none',
       ])
     })
+    // Its proxy bridges' sockets sit in the temp dir: with TMPDIR on /dev/shm
+    // a sandboxed task waited 10 s for them, then ran with its network refused.
+    it('refuses a temp directory under /dev, before anything is created', async () => {
+      shm = await mkdtemp('/dev/shm/vx-sandbox-tmp-')
+      dir = path.join(root, 'proj')
+      await mkdir(dir, { recursive: true })
+      const was = process.env['TMPDIR']
+      process.env['TMPDIR'] = shm
+      let err: string | undefined
+      try {
+        err = await requestFor(['dist/']).then(
+          () => undefined,
+          (e: unknown) => (e as Error).message,
+        )
+      } finally {
+        if (was === undefined) delete process.env['TMPDIR']
+        else process.env['TMPDIR'] = was
+      }
+      expect([err, await kind(path.join(dir, 'dist'))]).toEqual([
+        `exec.sandbox: the temp directory ${shm} (TMPDIR) is under /dev, which the Linux sandbox ` +
+          `replaces with its own, so the task cannot reach vx's sockets there — set TMPDIR outside /dev, ` +
+          `or run the task without exec.sandbox`,
+        'none',
+      ])
+      // CONTROL: the same request with the temp dir back resolves.
+      expect((await requestFor(['dist/'])).sandbox.config.allowWrite).toEqual([
+        path.join(dir, 'dist'),
+      ])
+    })
   },
 )
 

@@ -2764,6 +2764,9 @@ pack: {
   platform, since a refused touch is reported one line per record.
 - `/dev/shm/ws`: on Linux a project under `/dev` is refused (the sandbox
   mounts a fresh `/dev`), and `vx info` calls the sandbox unavailable.
+  So is a sandboxed task while `TMPDIR` is under `/dev`: the task could not
+  reach vx's sockets there. A cache directory there (`--cache-dir
+/dev/shm/c`) is fine, and out of the task's sight.
 - A user with no home directory (no `HOME`, no passwd entry, as a
   container's arbitrary uid runs): the sandbox is unavailable, so a
   sandboxed task fails by name. Set `HOME`.
