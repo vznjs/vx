@@ -5,6 +5,7 @@ import path from 'node:path'
 import { capture, titleAt } from '../src/cases.ts'
 import { play } from '../src/play.ts'
 import { read, report } from '../src/report.ts'
+import { stress } from '../src/stress.ts'
 import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
 import { cannotRun, metrics, place, settle, type Schedule } from '../src/schedule.ts'
 
@@ -193,4 +194,17 @@ it('names a play by the test around it, a computed title as its expression', () 
   expect(titleAt(src.join('\n'), 2)).toBe('plain')
   expect(titleAt(src.join('\n'), 6)).toBe('c.name')
   expect(titleAt("it.each([1, 2])(\n  'seed %d',\n  (s) => run(s),", 3)).toBe('seed %d')
+})
+
+it('tests a drawn run on every mix of task times while that stays small, else each task alone', () => {
+  const two: Scenario = { ...starter(), tasks: starter().tasks.slice(0, 2) }
+  const rows = stress(two, play(two))
+  // 3 times for each of 2 tasks, with history and without.
+  expect(rows.length).toBe(3 ** 2 * 2)
+  const asDrawn = rows.find((r) => r.change === '' && r.history)!
+  expect(asDrawn.mine.endMs).toBe(asDrawn.planner.endMs)
+  const slower = rows.find((r) => r.change === `${two.tasks[0]!.id} ×1.5` && r.history)!
+  expect(slower.mine.endMs).toBeGreaterThan(asDrawn.mine.endMs)
+  // 7 tasks: as drawn, each faster and slower alone, all faster, all slower.
+  expect(stress(starter(), play(starter())).length).toBe((1 + 7 * 2 + 2) * 2)
 })

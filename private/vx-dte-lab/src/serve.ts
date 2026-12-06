@@ -10,6 +10,8 @@ import { parseArgs } from 'node:util'
 import page from './ui/index.html'
 import { capture, sourcesKey } from './cases.ts'
 import { play } from './play.ts'
+import type { Schedule } from './schedule.ts'
+import { stress } from './stress.ts'
 import { problems, projectOf, type Scenario } from './scenario.ts'
 
 const { values, positionals } = parseArgs({
@@ -80,6 +82,18 @@ const server = Bun.serve({
       return new Response(readFileSync(f.file, 'utf8'), {
         headers: { 'content-type': 'application/json' },
       })
+    },
+    '/api/stress': {
+      POST: async (req) => {
+        const { scenario, mine } = (await req.json()) as { scenario: Scenario; mine: Schedule }
+        const bad = problems(scenario)
+        if (bad.length > 0) return Response.json({ problems: bad }, { status: 400 })
+        try {
+          return Response.json({ rows: stress(scenario, mine) })
+        } catch (e) {
+          return Response.json({ problems: [(e as Error).message] }, { status: 400 })
+        }
+      },
     },
     '/api/play': {
       POST: async (req) => {

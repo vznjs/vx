@@ -579,3 +579,27 @@ label.check {
   overflow: hidden;
   pointer-events: none;
 }
+#stress {
+  margin-top: 12px;
+}
+#stress h2 {
+  font-size: 14px;
+}
+#stress table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+#stress th,
+#stress td {
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid #2a2f36;
+}
+#stress tr.fail td {
+  color: #ff6b6b;
+}
+#stress .good {
+  color: #34d399;
+}

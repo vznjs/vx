@@ -244,6 +244,8 @@ const num = (ms: number): string => {
 }
 
 function drawRun(): void {
+  // A test result is of the run it tested: any redraw follows an edit.
+  $('stress').innerHTML = ''
   const p = st.planner
   const pm = st.plannerM
   if (st.problems.length > 0 || p === undefined || pm === undefined) {
@@ -253,7 +255,8 @@ function drawRun(): void {
     $('run').innerHTML = ''
     return
   }
-  const run = st.mine ?? withIdle(p)
+  // Placed by the lab's rules (whole cores, earliest start), as every edit and the test place it.
+  const run = st.mine ?? place(st.scenario, withIdle(p))
   const m = metrics(st.scenario, asked(run))
   const diff = (a: number, b: number, unit: string): string =>
     Math.abs(b - a) < 0.5
@@ -263,10 +266,13 @@ function drawRun(): void {
     `<span>Wall <b>${num(p.endMs)} s</b></span><span>CPU <b>${num(pm.heldCoreMs)} core·s</b></span>`
   $('numbers').innerHTML =
     `<span>Wall <b>${num(run.endMs)} s</b>${diff(p.endMs, run.endMs, 's')}</span><span>CPU <b>${num(m.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, m.heldCoreMs, 'core·s')}</span>${
-      st.mine === undefined
-        ? ''
-        : '<button id="reset" type="button">Back to the planner\'s</button>'
-    }`
+      run.endMs < p.endMs - 0.5 ||
+      (Math.abs(run.endMs - p.endMs) < 0.5 && m.heldCoreMs < pm.heldCoreMs - 0.5)
+        ? '<button id="test" type="button" title="Play your run and the planner on every mix of task times: each faster, as history, slower">Test</button>'
+        : ''
+    }${st.mine === undefined ? '' : '<button id="reset" type="button">Back to the planner\'s</button>'}`
+  const test = document.getElementById('test')
+  if (test !== null) test.onclick = () => void stressTest(run)
   const reset = document.getElementById('reset')
   if (reset !== null)
     reset.onclick = () => {
@@ -354,6 +360,67 @@ function header(lane: Lane, ran: number): HTMLElement {
 }
 
 /** Your run changed by `f`, every task placed again at its earliest. */
+interface StressRow {
+  change: string
+  history: boolean
+  lineMs: number
+  planner: { endMs: number; heldCoreMs: number }
+  mine: { endMs: number; heldCoreMs: number }
+}
+
+/**
+ * Your run and the planner's on every mix of task times. Yours fails a mix when it ends past
+ * the line, or when the planner ends sooner or, as soon, with less CPU.
+ */
+async function stressTest(mine: Schedule): Promise<void> {
+  const out = $('stress')
+  out.innerHTML = '<p class="hint">Testing…</p>'
+  const res = await fetch('/api/stress', {
+    method: 'POST',
+    body: JSON.stringify({ scenario: st.scenario, mine }),
+  })
+  const body = (await res.json()) as { rows?: StressRow[]; problems?: string[] }
+  if (body.rows === undefined) {
+    out.innerHTML = `<p class="bad">${esc((body.problems ?? ['failed']).join('; '))}</p>`
+    return
+  }
+  const over = (r: StressRow, x: { endMs: number }): boolean => x.endMs > r.lineMs + 0.5
+  const loses = (r: StressRow): boolean =>
+    r.planner.endMs < r.mine.endMs - 0.5 ||
+    (Math.abs(r.planner.endMs - r.mine.endMs) < 0.5 &&
+      r.planner.heldCoreMs < r.mine.heldCoreMs - 0.5)
+  const fails = (r: StressRow): boolean => over(r, r.mine) || loses(r)
+  const rows = body.rows
+  const mineFail = rows.filter(fails)
+  const plannerOver = rows.filter((r) => over(r, r.planner))
+  const verdict = (r: StressRow): string =>
+    [
+      over(r, r.mine) ? `yours over the line by ${num(r.mine.endMs - r.lineMs)} s` : '',
+      loses(r) ? 'the planner is better' : '',
+      over(r, r.planner) ? `planner over the line by ${num(r.planner.endMs - r.lineMs)} s` : '',
+    ]
+      .filter((v) => v !== '')
+      .join(' · ')
+  const shown = rows
+    .filter((r) => fails(r) || over(r, r.planner))
+    .sort((a, b) => Number(fails(b)) - Number(fails(a)) || a.change.length - b.change.length)
+  out.innerHTML = `<h2>Test: ${rows.length} mixes of task times (each ×0.5, ×1, ×1.5; with history and without)</h2>
+    <p class="numbers"><span>Yours fails <b class="${mineFail.length > 0 ? 'bad' : 'good'}">${mineFail.length}</b></span><span>Planner over the line <b class="${plannerOver.length > 0 ? 'bad' : 'good'}">${plannerOver.length}</b></span></p>
+    ${
+      shown.length === 0
+        ? '<p class="hint">Yours holds the line and beats or ties the planner on every mix.</p>'
+        : `<table><thead><tr><th>Task times</th><th>History</th><th>Line</th><th>Planner wall · CPU</th><th>Yours wall · CPU</th><th></th></tr></thead><tbody>${shown
+            .slice(0, 200)
+            .map(
+              (r) =>
+                `<tr class="${fails(r) ? 'fail' : ''}"><td>${esc(r.change || 'as drawn')}</td><td>${r.history ? 'yes' : 'none'}</td><td>${num(r.lineMs)} s</td><td>${num(r.planner.endMs)} s · ${num(r.planner.heldCoreMs)}</td><td>${num(r.mine.endMs)} s · ${num(r.mine.heldCoreMs)}</td><td>${esc(verdict(r))}</td></tr>`,
+            )
+            .join(
+              '',
+            )}</tbody></table>${shown.length > 200 ? `<p class="hint">First 200 of ${shown.length}.</p>` : ''}`
+    }`
+}
+
 function editMine(f: (r: Schedule) => Schedule): void {
   if (st.planner === undefined) return
   st.mine = place(st.scenario, f(st.mine ?? withIdle(st.planner)))
