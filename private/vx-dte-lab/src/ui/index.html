@@ -14,13 +14,6 @@
       <button id="import" type="button">Import JSON</button>
       <button id="paste" type="button">Paste JSON</button>
       <button id="export" type="button" class="primary">Export JSON</button>
-      <button
-        id="rerecord"
-        type="button"
-        title="Run vx-dte's sim tests again and record every case"
-      >
-        Re-record cases
-      </button>
       <input id="file" type="file" accept=".json,application/json" hidden />
       <span id="status" aria-live="polite"></span>
     </header>
@@ -30,10 +23,11 @@
           <input id="name" aria-label="Scenario name" />
           <button id="add-project" type="button">+ Project</button>
           <button id="add-task" type="button">+ Task</button>
+          <button id="add-kind" type="button">+ Worker kind</button>
           <button id="layout" type="button">Auto layout</button>
           <span class="hint"
-            >Drag a task to move it. Drag from its ● to another task to make that one depend on it.
-            Select and press Delete to remove.</span
+            >Drag from a task's ● to another task: that one waits for it. Select and press Delete to
+            remove.</span
           >
         </div>
         <div id="canvas" class="canvas"></div>
@@ -41,22 +35,21 @@
       <aside id="inspector"></aside>
       <section class="run">
         <div id="metrics"></div>
-        <h2>Planner <small>what main's planner does, played by vx-dte's sim</small></h2>
+        <h2>Planner <small>main's planner, played by vx-dte's sim</small></h2>
         <div id="planner" class="timeline"></div>
         <h2>
           Yours
           <small
-            >drag a task to another time or worker; drag a worker's startup to ask it sooner or
-            later</small
+            >drag a task to another time or worker: it lands at the first spot its dependencies and
+            the worker's cores allow, and what waits on it moves along</small
           >
         </h2>
         <div class="bar">
           <button id="reset" type="button">Copy the planner's</button>
-          <button id="compact" type="button">Pull every task to its earliest start</button>
+          <button id="compact" type="button">Pull every task earlier</button>
           <button id="add-worker" type="button">+ Worker</button>
         </div>
         <div id="mine" class="timeline"></div>
-        <div id="details"></div>
       </section>
     </main>
     <dialog id="paste-dialog">

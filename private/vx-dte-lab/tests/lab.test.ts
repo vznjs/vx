@@ -6,7 +6,7 @@ import { capture, titleAt } from '../src/cases.ts'
 import { play } from '../src/play.ts'
 import { read, report } from '../src/report.ts'
 import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
-import { compact, metrics, settle, type Schedule } from '../src/schedule.ts'
+import { compact, earliestOn, metrics, place, settle, type Schedule } from '../src/schedule.ts'
 
 const t = (id: string, deps: string[], s: number, cores = 1): SimTask => ({
   id,
@@ -89,6 +89,38 @@ it('pulls each task to its earliest start on its own worker', () => {
     ['b#lint', 40_000],
   ])
   expect(metrics(two, c).violations).toEqual([])
+})
+
+it('lets a dragged task land only where the graph allows, and moves what waits on it', () => {
+  const lane = (id: string, cores: number) =>
+    ({ id, size: 'w', cores, platform: '', spawnAt: 0, joinAt: 10_000, leaveAt: 0 }) as const
+  const sched = place(
+    two,
+    {
+      lanes: [lane('w#1', 1), lane('w#2', 1)],
+      slots: [
+        { id: 'a#build', worker: 'w#1', start: 0, free: 0, end: 0 },
+        { id: 'a#test', worker: 'w#1', start: 0, free: 0, end: 0 },
+        { id: 'b#lint', worker: 'w#2', start: 0, free: 0, end: 0 },
+      ],
+      endMs: 0,
+    },
+    true,
+  )
+  // a#test asked for 5 s on w#2: its dependency ends at 20 s.
+  expect(earliestOn(two, sched, 'a#test', 'w#2', 5_000)).toBe(20_000)
+  // b#lint asked for 15 s on w#1: a#build then a#test hold its one core until 40 s.
+  expect(earliestOn(two, sched, 'b#lint', 'w#1', 15_000)).toBe(40_000)
+  // a#build dropped at 30 s: a#test moves after it, never before.
+  const moved = place(
+    two,
+    { ...sched, slots: sched.slots.map((x) => (x.id === 'a#build' ? { ...x, start: 30_000 } : x)) },
+    true,
+  )
+  const at = new Map(moved.slots.map((x) => [x.id, x.start]))
+  expect(at.get('a#build')).toBe(30_000)
+  expect(at.get('a#test')).toBe(40_000)
+  expect(metrics(two, moved).violations).toEqual([])
 })
 
 it('exports a report that imports back as the same scenario and run', () => {

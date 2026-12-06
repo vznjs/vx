@@ -4,15 +4,15 @@
 // orange line before a bar: it waited while a worker had its cores free.
 
 import { projectOf, type Scenario } from '../scenario.ts'
-import type { Lane, Metrics, Schedule, Slot } from '../schedule.ts'
+import { earliestOn, type Lane, type Metrics, type Schedule, type Slot } from '../schedule.ts'
 
 export interface TimelineView {
   /** The ms the width stands for, the same for every timeline on the page. */
   readonly spanMs: number
   readonly widthPx: number
   readonly colors: ReadonlyMap<string, string>
-  /** Drag to change: called with the drawn schedule, before it settles. */
-  readonly onChange?: (next: Schedule) => void
+  /** Drag to change: called with the task's new start and worker, always one the graph allows. */
+  readonly onMove?: (id: string, worker: string, start: number) => void
   readonly onRemoveLane?: (id: string) => void
 }
 
@@ -45,7 +45,7 @@ export function renderTimeline(
 ): void {
   const px = view.widthPx / view.spanMs
   const x = (ms: number): number => ms * px
-  const editable = view.onChange !== undefined
+  const editable = view.onMove !== undefined
   const critical = new Set(m.criticalPath)
   const waits = new Map(m.fakeWaits.map((w) => [w.task, w]))
   host.innerHTML = ''
@@ -129,21 +129,6 @@ export function renderTimeline(
         : `joined at ${sec(lane.joinAt)}`
     }, left at ${sec(lane.leaveAt)}`
     track.appendChild(up)
-    if (editable && lane.joinAt !== undefined)
-      drag(up, (dx, _dy, _y, done) => {
-        const d = snap(dx / px)
-        const spawnAt = Math.max(0, lane.spawnAt + d)
-        up.style.left = `${x(spawnAt)}px`
-        if (done)
-          view.onChange!({
-            ...sched,
-            lanes: sched.lanes.map((l) =>
-              l.id === lane.id
-                ? { ...l, spawnAt, joinAt: spawnAt + (lane.joinAt! - lane.spawnAt) }
-                : l,
-            ),
-          })
-      })
 
     for (const sl of mine) {
       const t = s.tasks.find((u) => u.id === sl.id)
@@ -181,26 +166,28 @@ export function renderTimeline(
       track.appendChild(bar)
       if (editable)
         drag(bar, (dx, dy, y, done) => {
-          const start = Math.max(0, snap(sl.start + dx / px))
-          // The bar follows the pointer; a ghost shows where it lands, snapped.
+          // The bar follows the pointer; the ghost shows where the graph lets it land:
+          // after its dependencies, once the worker joined, where its cores are free.
           bar.style.transform = done ? '' : `translate(${dx}px, ${dy}px)`
           bar.classList.toggle('dragging', !done)
           const over = trackAt(tracks, y) ?? track
+          const lane2 = tracks.get(over)!
+          const at =
+            lane2.joinAt === undefined
+              ? undefined
+              : earliestOn(s, sched, sl.id, lane2.id, Math.max(0, snap(sl.start + dx / px)))
           for (const tr of tracks.keys()) tr.classList.toggle('drop', !done && tr === over)
           ghost.remove()
           if (!done) {
-            ghost.style.left = `${x(start)}px`
+            ghost.classList.toggle('no', at === undefined)
+            ghost.style.left = `${x(at ?? lane2.spawnAt)}px`
             ghost.style.width = bar.style.width
             ghost.style.top = over === track ? bar.style.top : '2px'
-            ghost.textContent = `${sec(start)} · ${tracks.get(over)!.id}`
+            ghost.textContent = at === undefined ? 'never joined' : `${sec(at)} · ${lane2.id}`
             over.appendChild(ghost)
             return
           }
-          const lane2 = tracks.get(over)!
-          view.onChange!({
-            ...sched,
-            slots: sched.slots.map((o) => (o.id === sl.id ? { ...o, start, worker: lane2.id } : o)),
-          })
+          if (at !== undefined) view.onMove!(sl.id, lane2.id, at)
         })
     }
     el.appendChild(track)

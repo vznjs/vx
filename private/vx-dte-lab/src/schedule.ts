@@ -398,51 +398,116 @@ export function settle(s: Scenario, sched: Schedule): Schedule {
   return { lanes, slots, endMs }
 }
 
-/**
- * Each slot moved to its earliest start on its own worker, in the order
- * they start now: its dependencies saved, the worker joined, the cores
- * free for its whole command.
- */
-export function compact(s: Scenario, sched: Schedule): Schedule {
-  const byId = new Map(s.tasks.map((t) => [t.id, t]))
-  const lanes = new Map(sched.lanes.map((l) => [l.id, l]))
-  const placed = new Map<string, Slot>()
-  const onLane = new Map<string, Slot[]>()
-  const todo = [...sched.slots].sort((a, b) => a.start - b.start)
-  // Dependencies first: a slot waits for its dependencies' place.
-  const done = new Set<string>()
-  const out: Slot[] = []
-  let guard = 0
-  while (todo.length > 0 && guard++ < 1e6) {
-    const i = todo.findIndex((x) =>
-      (byId.get(x.id)?.deps ?? []).every((d) => done.has(d) || !todo.some((y) => y.id === d)),
+/** The earliest start at or after `from` on `lane` for a task of `ms` and `need` cores beside `others`. */
+function fitAt(
+  lane: Lane,
+  others: readonly Slot[],
+  cores: ReadonlyMap<string, number>,
+  need: number,
+  ms: number,
+  from: number,
+): number {
+  const load = loadOf(others, cores, lane.cores)
+  const n = Math.min(lane.cores, need)
+  const fits = (at: number): boolean =>
+    [at, ...load.at.filter((p) => p > at && p < at + ms)].every(
+      (p) => load.get(p) + n <= lane.cores + 1e-9,
     )
-    const x = todo.splice(i < 0 ? 0 : i, 1)[0]!
+  const candidates = [from, ...others.map((y) => y.free).filter((f) => f > from)].sort(
+    (a, b) => a - b,
+  )
+  return candidates.find(fits) ?? candidates[candidates.length - 1]!
+}
+
+/**
+ * Where task `id` can start on worker `laneId`, at or after `from`: its
+ * dependencies saved, the worker joined, its cores free for its whole
+ * command beside every other task there. What a drag snaps to.
+ */
+export function earliestOn(
+  s: Scenario,
+  sched: Schedule,
+  id: string,
+  laneId: string,
+  from: number,
+): number {
+  const t = s.tasks.find((u) => u.id === id)
+  const l = sched.lanes.find((u) => u.id === laneId)
+  if (t === undefined || l === undefined) return from
+  const others = sched.slots.filter((x) => x.id !== id)
+  const ready = readyTimes(s, { ...sched, slots: others }).get(id) ?? 0
+  const lo = Math.max(from, ready, l.joinAt ?? l.spawnAt)
+  const cores = new Map(s.tasks.map((u) => [u.id, coresOf(u)]))
+  return fitAt(
+    l,
+    others.filter((x) => x.worker === l.id),
+    cores,
+    coresOf(t),
+    msOf(t),
+    lo,
+  )
+}
+
+/**
+ * Every slot placed again, dependencies first: at its own start, or later
+ * where its dependencies end later, its worker joins later or its cores
+ * are taken (`keep`); or at its earliest (no `keep`). A run drawn this way
+ * never breaks the graph.
+ */
+export function place(s: Scenario, sched: Schedule, keep: boolean): Schedule {
+  const byId = new Map(s.tasks.map((t) => [t.id, t]))
+  const cores = new Map(s.tasks.map((t) => [t.id, coresOf(t)]))
+  const lanes = new Map(sched.lanes.map((l) => [l.id, l]))
+  const onLane = new Map<string, Slot[]>()
+  const end = new Map<string, number>()
+  const todo = [...sched.slots].sort((a, b) => a.start - b.start)
+  const waiting = new Set(todo.map((x) => x.id))
+  const out: Slot[] = []
+  // Ends of tasks that run on no worker (hits, groups), as their dependencies end.
+  const ready = (t: SimTask): number => {
+    let r = 0
+    for (const d of t.deps) r = Math.max(r, endOf(d))
+    return r
+  }
+  const memo = new Map<string, number>()
+  const endOf = (id: string): number => {
+    if (end.has(id)) return end.get(id)!
+    if (memo.has(id)) return memo.get(id)!
+    const t = byId.get(id)
+    const v = t === undefined ? 0 : ready(t) + hitMs(s, t)
+    memo.set(id, v)
+    return v
+  }
+  const upstream = (id: string, seen = new Set<string>()): boolean =>
+    (byId.get(id)?.deps ?? []).some((d) => {
+      if (seen.has(d)) return false
+      seen.add(d)
+      return waiting.has(d) || upstream(d, seen)
+    })
+  while (todo.length > 0) {
+    let i = todo.findIndex((x) => !upstream(x.id))
+    if (i < 0) i = 0
+    const x = todo.splice(i, 1)[0]!
+    waiting.delete(x.id)
+    memo.clear()
     const t = byId.get(x.id)
     const l = lanes.get(x.worker)
     if (t === undefined || l === undefined) {
       out.push(x)
-      done.add(x.id)
       continue
     }
-    const ready =
-      readyTimes(s, { lanes: sched.lanes, slots: [...placed.values()], endMs: 0 }).get(x.id) ?? 0
-    const lo = Math.max(ready, l.joinAt ?? l.spawnAt)
     const mine = onLane.get(l.id) ?? []
-    const need = Math.min(l.cores, coresOf(t))
-    const ms = msOf(t)
-    const fits = (at: number): boolean => {
-      const load = loadOf(mine, new Map(mine.map((y) => [y.id, coresOf(byId.get(y.id)!)])), l.cores)
-      const pts = [at, ...load.at.filter((p) => p > at && p < at + ms)]
-      return pts.every((p) => load.get(p) + need <= l.cores + 1e-9)
-    }
-    const candidates = [lo, ...mine.map((y) => y.free).filter((f) => f > lo)].sort((a, b) => a - b)
-    const start = candidates.find(fits) ?? candidates[candidates.length - 1]!
-    const y = { ...x, start, free: start + ms, end: start + ms + afterOf(t) }
-    placed.set(y.id, y)
+    const lo = Math.max(keep ? x.start : 0, ready(t), l.joinAt ?? l.spawnAt)
+    const start = fitAt(l, mine, cores, coresOf(t), msOf(t), lo)
+    const y = { ...x, start, free: start + msOf(t), end: start + msOf(t) + afterOf(t) }
+    end.set(y.id, y.end)
     onLane.set(l.id, [...mine, y])
     out.push(y)
-    done.add(y.id)
   }
   return settle(s, { ...sched, slots: out })
+}
+
+/** Each slot at its earliest start on its own worker, in the order they start now. */
+export function compact(s: Scenario, sched: Schedule): Schedule {
+  return place(s, sched, false)
 }

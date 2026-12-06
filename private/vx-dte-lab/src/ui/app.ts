@@ -3,7 +3,6 @@
 
 import { read, report } from '../report.ts'
 import {
-  DEFAULT_STARTUP_MS,
   FORMAT,
   projectOf,
   runs,
@@ -12,7 +11,7 @@ import {
   type SimTask,
   type WorkerSpec,
 } from '../scenario.ts'
-import { compact, metrics, settle, type Metrics, type Schedule } from '../schedule.ts'
+import { compact, metrics, place, type Metrics, type Schedule } from '../schedule.ts'
 import { autoLayout, colors, H, renderGraph, W, type Selection } from './graph.ts'
 import { renderTimeline, sec } from './timeline.ts'
 
@@ -178,7 +177,9 @@ async function plan(): Promise<void> {
   const drawn = st.mine ?? st.scenario.expected
   // Untouched, the drawn run is the planner's as the sim played it; settled only once moved.
   st.mine =
-    st.edited && drawn !== undefined ? settle(st.scenario, merge(drawn, st.planner)) : st.planner
+    st.edited && drawn !== undefined
+      ? place(st.scenario, merge(drawn, st.planner), true)
+      : st.planner
   st.mineM = metrics(st.scenario, st.mine)
   status(`planned in ${Math.round(performance.now() - started)} ms`)
   drawRun()
@@ -199,9 +200,10 @@ function merge(mine: Schedule, planner: Schedule): Schedule {
   return { lanes, slots, endMs: 0 }
 }
 
+/** `next` placed so the graph holds: a task never starts before its dependencies end or where its cores are taken. */
 function changeMine(next: Schedule): void {
   st.edited = true
-  st.mine = settle(st.scenario, next)
+  st.mine = place(st.scenario, next, true)
   st.mineM = metrics(st.scenario, st.mine)
   set({ ...st.scenario, expected: st.mine }, false)
   drawRun()
@@ -245,13 +247,15 @@ function drawRun(): void {
   renderTimeline($('planner'), st.scenario, p, pm, view)
   renderTimeline($('mine'), st.scenario, st.mine, st.mineM, {
     ...view,
-    onChange: changeMine,
+    onMove: (id, worker, start) =>
+      changeMine({
+        ...st.mine!,
+        slots: st.mine!.slots.map((x) => (x.id === id ? { ...x, worker, start } : x)),
+      }),
     onRemoveLane: (id) =>
       changeMine({ ...st.mine!, lanes: st.mine!.lanes.filter((l) => l.id !== id) }),
   })
-  box.innerHTML = metricsTable(pm, st.mineM) + legend()
-  $('details').innerHTML =
-    `<div class="lists">${details('Planner', pm)}${details('Yours', st.mineM)}</div>`
+  box.innerHTML = metricsTable(pm, st.mineM)
 }
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -270,29 +274,11 @@ function metricsTable(a: Metrics, b: Metrics): string {
     ['Run ends', (m) => m.endMs, (v) => sec(v)],
     ['Line: first startup + critical path', (m) => m.lineMs, (v) => sec(v), false],
     ['Over the line', (m) => m.overLineMs, (v, m) => sec(v) + pct(v, m.lineMs)],
-    ['Compute held', (m) => m.heldCoreMs, (v) => cs(v)],
-    ['Compute floor: task core time + fewest startups', (m) => m.floorCoreMs, (v) => cs(v), false],
-    ['Over the floor', (m) => m.overFloorCoreMs, (v, m) => cs(v) + pct(v, m.floorCoreMs)],
-    [
-      'Workers joined (fewest that fit the line)',
-      (m) => m.workers,
-      (v, m) => `${v} <small>(${m.minWorkers})</small>`,
-    ],
+    ['Compute: cores held, startups included', (m) => m.heldCoreMs, (v) => cs(v)],
+    ['Over the compute floor', (m) => m.overFloorCoreMs, (v, m) => cs(v) + pct(v, m.floorCoreMs)],
+    ['Workers', (m) => m.workers, (v, m) => `${v} <small>fewest ${m.minWorkers}</small>`],
     ['Empty workers', (m) => m.empty.length, (v) => String(v)],
-    ['Asked, cancelled before joining', (m) => m.cancelled.length, (v) => String(v)],
-    [
-      'Idle gaps: online, nothing running',
-      (m) => m.gapMs,
-      (v, m) => `${sec(v)} <small>in ${m.gaps.length}</small>`,
-    ],
-    ['Idle cores while online', (m) => m.idleCoreMs, (v) => cs(v)],
-    [
-      'Fake waits: ready, cores free, not started',
-      (m) => m.fakeWaitMs,
-      (v, m) => `${sec(v)} <small>over ${m.fakeWaits.length} tasks</small>`,
-    ],
-    ['Workers over-booked: a task slowed', (m) => m.overbooked.length, (v) => String(v)],
-    ['Impossible: before its dependencies or worker', (m) => m.violations.length, (v) => String(v)],
+    ['Idle on a worker', (m) => m.gapMs, (v) => sec(v)],
   ]
   const body = rows
     .map(([label, get, fmt, lower = true]) => {
@@ -306,29 +292,6 @@ function metricsTable(a: Metrics, b: Metrics): string {
     })
     .join('')
   return `<table><thead><tr><th></th><th>Planner</th><th>Yours</th><th>Yours − planner</th></tr></thead><tbody>${body}</tbody></table>`
-}
-
-function legend(): string {
-  const projects = [...colors(st.scenario)]
-    .slice(0, 12)
-    .map(
-      ([p, c]) =>
-        `<span><i style="background:${c}"></i>${esc(p === '' ? '(no project)' : p)}</span>`,
-    )
-    .join('')
-  return `<div class="legend"><span><i style="background:repeating-linear-gradient(135deg,#2c333b 0 3px,transparent 3px 6px)"></i>worker starting</span>${projects}<span><i style="outline:2px solid #f2f5ef;outline-offset:-2px"></i>critical path</span><span><i style="background:rgb(255 107 107 / 30%)"></i>idle gap</span><span><i style="background:#ff9d42;height:2px"></i>fake wait</span><span><i style="background:rgb(0 0 0 / 50%)"></i>check and save</span></div>`
-}
-
-function details(title: string, m: Metrics): string {
-  const li = (xs: readonly string[]): string =>
-    xs.length === 0 ? '<li>none</li>' : xs.map((x) => `<li>${esc(x)}</li>`).join('')
-  const gaps = [...m.gaps].sort((a, b) => b.to - b.from - (a.to - a.from)).slice(0, 8)
-  return `<div><h3>${title}</h3>
-    <b>Empty workers</b><ul>${li(m.empty)}</ul>
-    <b>Fake waits</b><ul>${li(m.fakeWaits.slice(0, 8).map((w) => `${w.task}: ready ${sec(w.readyAt)}, started ${sec(w.startAt)}, ${sec(w.freeMs)} with cores free`))}</ul>
-    <b>Longest idle gaps</b><ul>${li(gaps.map((g) => `${g.worker}: ${sec(g.from)} to ${sec(g.to)}`))}</ul>
-    <b>Impossible</b><ul>${li(m.violations.slice(0, 12))}</ul>
-    <b>Over-booked</b><ul>${li(m.overbooked.slice(0, 8))}</ul></div>`
 }
 
 function drawInspector(): void {
@@ -347,57 +310,31 @@ function drawInspector(): void {
 function taskForm(box: HTMLElement, t: SimTask): void {
   const project = projectOf(t.id)
   const name = project === '' ? t.id : t.id.slice(project.length + 1)
-  const mode = t.known === null ? 'none' : t.known === undefined ? 'same' : 'number'
+  const ms = t.ran?.ms ?? 0
+  const known = t.known === null ? undefined : (t.known?.ms ?? ms)
   const projects = [...new Set(st.scenario.tasks.map((u) => projectOf(u.id)))]
   box.innerHTML = `<h3>Task</h3>
     <label>Project <input type="text" id="t-project" list="projects" value="${esc(project)}"></label>
     <datalist id="projects">${projects.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
     <label>Name <input type="text" id="t-name" value="${esc(name)}"></label>
-    <label>Runs <select id="t-runs"><option value="miss">missed: runs on a worker</option><option value="hit">cache hit: restored</option></select></label>
-    <div id="t-ran">
-      <label>Takes (s) <input type="number" id="t-ms" min="0" step="0.1" value="${(t.ran?.ms ?? 30_000) / 1000}"></label>
-      <label>Cores <input type="number" id="t-cores" min="0.1" step="0.25" value="${t.ran?.cores ?? 1}"></label>
-      <label>Save after (s) <input type="number" id="t-after" min="0" step="0.1" value="${(t.ran?.afterMs ?? 0) / 1000}"></label>
-      <label>History <select id="t-mode"><option value="same">same as it takes</option><option value="none">none (unknown)</option><option value="number">a number</option></select></label>
-      <label id="t-known-row">History (s) <input type="number" id="t-known" min="0" step="0.1" value="${t.known ? t.known.ms / 1000 : (t.ran?.ms ?? 0) / 1000}"></label>
-    </div>
+    <label>Takes (s) <input type="number" id="t-ms" min="0" step="0.1" value="${ms / 1000}"></label>
+    <label>Cores <input type="number" id="t-cores" min="0" step="1" value="${t.ran?.cores ?? 1}"></label>
+    <label class="check"><input type="checkbox" id="t-has"${known === undefined ? '' : ' checked'}> History</label>
+    <label id="t-known-row">History says (s) <input type="number" id="t-known" min="0" step="0.1" value="${(known ?? ms) / 1000}"></label>
     <p class="source">Waits for: ${t.deps.length === 0 ? 'nothing' : t.deps.map(esc).join(', ')}</p>
     <div class="row"><button class="danger" id="t-rm">Delete task</button></div>`
-  const runsSel = $<HTMLSelectElement>('t-runs')
-  runsSel.value = t.ran === undefined ? 'hit' : 'miss'
-  $('t-ran').hidden = t.ran === undefined
-  const modeSel = $<HTMLSelectElement>('t-mode')
-  modeSel.value = mode
-  $('t-known-row').hidden = mode !== 'number'
+  const has = $<HTMLInputElement>('t-has')
+  $('t-known-row').hidden = !has.checked
   const num = (id: string): number => Number($<HTMLInputElement>(id).value)
   const apply = (): void => {
-    const ran =
-      runsSel.value === 'hit'
-        ? undefined
-        : {
-            ...(t.ran ?? { memory: 5e8 }),
-            ms: num('t-ms') * 1000,
-            cores: num('t-cores'),
-            ...(num('t-after') > 0 ? { afterMs: num('t-after') * 1000 } : {}),
-          }
-    if (ran !== undefined && num('t-after') <= 0) delete (ran as { afterMs?: number }).afterMs
-    const m = modeSel.value
-    updateTask(t.id, (u) => {
-      const { ran: _r, known: _k, ...rest } = u
-      return {
-        ...rest,
-        ...(ran === undefined ? {} : { ran }),
-        ...(m === 'none'
-          ? { known: null }
-          : m === 'number'
-            ? { known: { ms: num('t-known') * 1000, memory: ran?.memory ?? 5e8 } }
-            : {}),
-      }
-    })
+    const ran = { ...(t.ran ?? { memory: 5e8 }), ms: num('t-ms') * 1000, cores: num('t-cores') }
+    updateTask(t.id, (u) => ({
+      ...u,
+      ran,
+      known: has.checked ? { ms: num('t-known') * 1000, memory: ran.memory } : null,
+    }))
   }
-  for (const id of ['t-ms', 't-cores', 't-after', 't-known']) $(id).onchange = apply
-  runsSel.onchange = apply
-  modeSel.onchange = apply
+  for (const id of ['t-ms', 't-cores', 't-known', 't-has']) $(id).onchange = apply
   const rename = (): void => {
     const p = $<HTMLInputElement>('t-project').value.trim()
     const n = $<HTMLInputElement>('t-name').value.trim()
@@ -410,10 +347,8 @@ function taskForm(box: HTMLElement, t: SimTask): void {
 
 function workersForm(box: HTMLElement): void {
   const s = st.scenario
-  const expects = s.options.warmUpsMs ?? {}
-  const src = s.source
   box.innerHTML = `<h3>Workers</h3>
-    <table><thead><tr><th>kind</th><th>cores</th><th>startup s</th><th>planner expects s</th><th>max</th><th></th></tr></thead><tbody>
+    <table><thead><tr><th>kind</th><th>cores</th><th>startup s</th><th>max</th><th></th></tr></thead><tbody>
     ${s.sizes
       .map(
         (
@@ -422,37 +357,26 @@ function workersForm(box: HTMLElement): void {
         ) => `<tr><td><input type="text" data-i="${i}" data-k="name" value="${esc(z.name)}"></td>
       <td><input type="number" data-i="${i}" data-k="cpu" min="1" value="${z.cpu}"></td>
       <td><input type="number" data-i="${i}" data-k="startupMs" min="0" step="0.5" value="${z.startupMs / 1000}"></td>
-      <td><input type="number" data-i="${i}" data-k="expects" min="0" step="0.5" placeholder="20" value="${expects[z.name] === undefined ? '' : expects[z.name]! / 1000}"></td>
       <td><input type="number" data-i="${i}" data-k="max" min="1" placeholder="∞" value="${Number.isFinite(z.max) ? z.max : ''}"></td>
       <td>${s.sizes.length > 1 ? `<button data-rm="${i}">×</button>` : ''}</td></tr>`,
       )
       .join('')}
     </tbody></table>
-    <div class="row"><button id="add-size">+ Worker kind</button></div>
-    ${s.warmUps === undefined ? '' : '<p class="hint">This case recorded each worker\'s own startup; changing a kind\'s startup drops that record for it.</p>'}
-    <p class="hint">Startup: from the ask to the join. Planner expects: the warm-up it learned from earlier runs (empty: its 20 s default).</p>
-    <h3>Run options <small>the sim's, as JSON</small></h3>
-    <textarea id="opts" rows="8">${esc(JSON.stringify({ options: s.options, ...(s.lost ? { lost: s.lost } : {}), ...(s.warmUps ? { warmUps: s.warmUps } : {}) }, null, 1))}</textarea>
-    <div class="row"><button id="opts-apply">Apply options</button></div>
-    ${src === undefined ? '' : `<h3>From the suite</h3><p class="source">${esc(src.file)}:${src.line}<br>${esc(src.title)}${src.endMs === undefined ? '' : `<br>ended at ${sec(src.endMs)} there`}</p>`}
-    <p class="hint">Select a task to edit it. ${s.tasks.length} tasks.</p>`
+    <p class="hint">Startup: from the ask to the join. Max: how many the run may ask.</p>
+    ${s.source === undefined ? '' : `<p class="source">From ${esc(s.source.file)}:${s.source.line}<br>${esc(s.source.title)}</p>`}
+    <p class="hint">Select a task to edit it.</p>`
   for (const input of box.querySelectorAll<HTMLInputElement>('input[data-k]'))
     input.onchange = () => {
       const i = Number(input.dataset.i)
       const k = input.dataset.k!
       const z = s.sizes[i]!
       const v = input.value.trim()
-      if (k === 'expects') {
-        const w = { ...expects }
-        if (v === '') delete w[z.name]
-        else w[z.name] = Number(v) * 1000
-        return set({ ...s, options: { ...s.options, warmUpsMs: w } })
-      }
       let next: WorkerSpec = z
       if (k === 'name') next = { ...z, name: v }
       if (k === 'cpu') next = { ...z, cpu: Number(v) }
       if (k === 'startupMs') next = { ...z, startupMs: Number(v) * 1000 }
       if (k === 'max') next = { ...z, max: v === '' ? Infinity : Number(v) }
+      // A recorded startup per worker would hide the one typed here.
       const warmUps = k === 'startupMs' ? s.warmUps?.filter((w) => w.size !== z.name) : s.warmUps
       set({
         ...s,
@@ -462,29 +386,14 @@ function workersForm(box: HTMLElement): void {
     }
   for (const b of box.querySelectorAll<HTMLButtonElement>('button[data-rm]'))
     b.onclick = () => set({ ...s, sizes: s.sizes.filter((_, j) => j !== Number(b.dataset.rm)) })
-  $('add-size').onclick = () => {
-    let n = s.sizes.length + 1
-    while (s.sizes.some((z) => z.name === `kind${n}`)) n++
-    const base = s.sizes[0]!
-    set({ ...s, sizes: [...s.sizes, { ...base, name: `kind${n}`, startupMs: DEFAULT_STARTUP_MS }] })
-  }
-  $('opts-apply').onclick = () => {
-    try {
-      const v = JSON.parse($<HTMLTextAreaElement>('opts').value) as Pick<
-        Scenario,
-        'options' | 'lost' | 'warmUps'
-      >
-      const { lost: _l, warmUps: _w, ...rest } = s
-      set({
-        ...rest,
-        options: v.options ?? {},
-        ...(v.lost ? { lost: v.lost } : {}),
-        ...(v.warmUps ? { warmUps: v.warmUps } : {}),
-      })
-    } catch (e) {
-      status(`options: ${(e as Error).message}`)
-    }
-  }
+}
+
+function addSize(): void {
+  const s = st.scenario
+  let n = s.sizes.length + 1
+  while (s.sizes.some((z) => z.name === `kind${n}`)) n++
+  st.selected = undefined
+  set({ ...s, sizes: [...s.sizes, { ...s.sizes[0]!, name: `kind${n}` }] })
 }
 
 // ---- picking, import, export ---------------------------------------------
@@ -567,11 +476,6 @@ $('new').onclick = () =>
     'an empty scenario',
   )
 $('import').onclick = () => $('file').click()
-$('rerecord').onclick = async () => {
-  await fetch('/api/cases/refresh', { method: 'POST' })
-  status('recording the sim tests…')
-  void fillPicker()
-}
 $<HTMLInputElement>('file').onchange = async () => {
   const f = $<HTMLInputElement>('file').files?.[0]
   if (f !== undefined) loadText(await f.text(), f.name)
@@ -634,6 +538,7 @@ $('reset').onclick = () => {
   drawRun()
 }
 $('compact').onclick = () => st.mine && changeMine(compact(st.scenario, st.mine))
+$('add-kind').onclick = addSize
 $('add-worker').onclick = () => {
   if (st.mine === undefined) return
   const z = st.scenario.sizes[0]!
