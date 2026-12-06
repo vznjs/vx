@@ -140,8 +140,8 @@ const HOLDER_PHRASE: Record<string, string> = {
   'cache clean': 'a vx cache clean',
 }
 
-/** Releases a taken run lock; `path` is its directory (`runLockPath`). */
 /**
+ * Releases a taken run lock; `path` is its directory (`runLockPath`).
  * `waited`: another process held the lock when it was asked for, so what the
  * caller read before asking may be older than the turn it now has.
  */
