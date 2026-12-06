@@ -190,6 +190,25 @@ export const SHAPES: readonly Scenario[] = [
     true,
   ),
   shape(
+    'three projects, one 4-core and two 2-core kinds',
+    'A run drawn by hand ended on the line where the planner did not: one 2-core worker takes both chains.',
+    [
+      { ...kind('sm', 1), name: 'w2' },
+      { ...kind('md', 1), name: 'w1' },
+      { ...kind('sm', 1), name: 'w3' },
+    ],
+    [
+      'ui#build 30',
+      'ui#test 45 <ui#build',
+      'api#build 20',
+      'api#test 60 <api#build h40',
+      'web#build 40 <ui#build <api#build',
+      'web#test 30 <ui#build h-',
+      'web#lint 10 <web#build',
+    ],
+    true,
+  ),
+  shape(
     'any size chain',
     'A build and two tests, any size allowed.',
     [kind('md')],

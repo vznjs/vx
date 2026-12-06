@@ -13218,6 +13218,204 @@
     {
       "scenario": {
         "format": "vx-dte-lab/1",
+        "name": "Shape: three projects, one 4-core and two 2-core kinds",
+        "note": "A run drawn by hand ended on the line where the planner did not: one 2-core worker takes both chains.",
+        "sizes": [
+          { "name": "w2", "cpu": 2, "max": 1, "memory": 8000000000, "startupMs": 20000 },
+          { "name": "w1", "cpu": 4, "max": 1, "memory": 16000000000, "startupMs": 20000 },
+          { "name": "w3", "cpu": 2, "max": 1, "memory": 8000000000, "startupMs": 20000 }
+        ],
+        "options": {},
+        "tasks": [
+          {
+            "id": "ui#build",
+            "deps": [],
+            "exec": true,
+            "cache": true,
+            "ran": { "ms": 30000, "cores": 1, "memory": 500000000 }
+          },
+          {
+            "id": "ui#test",
+            "deps": ["ui#build"],
+            "exec": true,
+            "cache": true,
+            "ran": { "ms": 45000, "cores": 1, "memory": 500000000 }
+          },
+          {
+            "id": "api#build",
+            "deps": [],
+            "exec": true,
+            "cache": true,
+            "ran": { "ms": 20000, "cores": 1, "memory": 500000000 }
+          },
+          {
+            "id": "api#test",
+            "deps": ["api#build"],
+            "exec": true,
+            "cache": true,
+            "ran": { "ms": 60000, "cores": 1, "memory": 500000000 },
+            "known": { "ms": 40000, "cores": 1, "memory": 500000000 }
+          },
+          {
+            "id": "web#build",
+            "deps": ["ui#build", "api#build"],
+            "exec": true,
+            "cache": true,
+            "ran": { "ms": 40000, "cores": 1, "memory": 500000000 }
+          },
+          {
+            "id": "web#test",
+            "deps": ["ui#build"],
+            "exec": true,
+            "cache": true,
+            "ran": { "ms": 30000, "cores": 1, "memory": 500000000 },
+            "known": null
+          },
+          {
+            "id": "web#lint",
+            "deps": ["web#build"],
+            "exec": true,
+            "cache": true,
+            "ran": { "ms": 10000, "cores": 1, "memory": 500000000 }
+          }
+        ],
+        "anyKind": true
+      },
+      "mixes": [
+        { "change": {}, "lineMs": 100000, "wallMs": 100000, "heldCoreMs": 315000, "workers": 3 },
+        {
+          "change": { "ui#build": 0.5 },
+          "lineMs": 100000,
+          "wallMs": 100000,
+          "heldCoreMs": 300000,
+          "workers": 3
+        },
+        {
+          "change": { "ui#build": 1.5 },
+          "lineMs": 115000,
+          "wallMs": 115000,
+          "heldCoreMs": 330000,
+          "workers": 4
+        },
+        {
+          "change": { "ui#test": 0.5 },
+          "lineMs": 100000,
+          "wallMs": 100000,
+          "heldCoreMs": 292500,
+          "workers": 3
+        },
+        {
+          "change": { "ui#test": 1.5 },
+          "lineMs": 117500,
+          "wallMs": 117500,
+          "heldCoreMs": 337500,
+          "workers": 3
+        },
+        {
+          "change": { "api#build": 0.5 },
+          "lineMs": 100000,
+          "wallMs": 100000,
+          "heldCoreMs": 305000,
+          "workers": 3
+        },
+        {
+          "change": { "api#build": 1.5 },
+          "lineMs": 110000,
+          "wallMs": 110000,
+          "heldCoreMs": 325000,
+          "workers": 4
+        },
+        {
+          "change": { "api#test": 0.5 },
+          "lineMs": 100000,
+          "wallMs": 100000,
+          "heldCoreMs": 265000,
+          "workers": 2
+        },
+        {
+          "change": { "api#test": 1.5 },
+          "lineMs": 130000,
+          "wallMs": 130000,
+          "heldCoreMs": 325000,
+          "workers": 2
+        },
+        {
+          "change": { "web#build": 0.5 },
+          "lineMs": 100000,
+          "wallMs": 100000,
+          "heldCoreMs": 295000,
+          "workers": 3
+        },
+        {
+          "change": { "web#build": 1.5 },
+          "lineMs": 120000,
+          "wallMs": 120000,
+          "heldCoreMs": 335000,
+          "workers": 4
+        },
+        {
+          "change": { "web#test": 0.5 },
+          "lineMs": 100000,
+          "wallMs": 100000,
+          "heldCoreMs": 300000,
+          "workers": 3
+        },
+        {
+          "change": { "web#test": 1.5 },
+          "lineMs": 100000,
+          "wallMs": 100000,
+          "heldCoreMs": 330000,
+          "workers": 2
+        },
+        {
+          "change": { "web#lint": 0.5 },
+          "lineMs": 100000,
+          "wallMs": 100000,
+          "heldCoreMs": 310000,
+          "workers": 3
+        },
+        {
+          "change": { "web#lint": 1.5 },
+          "lineMs": 105000,
+          "wallMs": 105000,
+          "heldCoreMs": 320000,
+          "workers": 3
+        },
+        {
+          "change": {
+            "ui#build": 0.5,
+            "ui#test": 0.5,
+            "api#build": 0.5,
+            "api#test": 0.5,
+            "web#build": 0.5,
+            "web#test": 0.5,
+            "web#lint": 0.5
+          },
+          "lineMs": 60000,
+          "wallMs": 60000,
+          "heldCoreMs": 197500,
+          "workers": 3
+        },
+        {
+          "change": {
+            "ui#build": 1.5,
+            "ui#test": 1.5,
+            "api#build": 1.5,
+            "api#test": 1.5,
+            "web#build": 1.5,
+            "web#test": 1.5,
+            "web#lint": 1.5
+          },
+          "lineMs": 140000,
+          "wallMs": 140000,
+          "heldCoreMs": 432500,
+          "workers": 3
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "format": "vx-dte-lab/1",
         "name": "Shape: any size chain",
         "note": "A build and two tests, any size allowed.",
         "sizes": [
