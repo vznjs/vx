@@ -257,6 +257,12 @@ export function metrics(s: Scenario, sched: Schedule): Metrics {
     }
     if (platformOf(s, t) !== l.platform)
       violations.push(`${x.id} runs on ${platformOf(s, t)}, not ${l.id}'s ${l.platform}`)
+    // A task never runs on fewer cores than it books, unless no kind has that many.
+    if (
+      l.cores < coresOf(t) &&
+      kindsOf(s).some((z) => (z.platform ?? l.platform) === l.platform && z.cpu >= coresOf(t))
+    )
+      violations.push(`${x.id} needs ${coresOf(t)} cores, runs on ${l.id}'s ${l.cores}`)
     if (l.joinAt === undefined) violations.push(`${x.id} is on ${l.id}, which never joins`)
     else if (x.start < l.joinAt - 0.5)
       violations.push(`${x.id} starts at ${sec(x.start)}, before ${l.id} joins at ${sec(l.joinAt)}`)

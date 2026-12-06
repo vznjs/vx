@@ -338,6 +338,39 @@ const num = (ms: number): string => {
   return v.toFixed(Math.abs(v) < 10 ? 3 : 1)
 }
 
+/** Each run's wall time and CPU as bars, each on one scale: the difference at a glance. */
+function computeBars(
+  runs: readonly { name: string; heldCoreMs: number; endMs: number; workers: number }[],
+): string {
+  const row = (label: string, v: number, most: number, least: number, text: string): string =>
+    `<span class="name">${label}</span><span class="track"><span class="fill${v > least + 0.5 ? ' more' : ''}" style="width:${(100 * v) / Math.max(1, most)}%"></span></span><span class="val">${text}</span>`
+  const most = (f: (r: (typeof runs)[number]) => number) => Math.max(...runs.map(f))
+  const least = (f: (r: (typeof runs)[number]) => number) => Math.min(...runs.map(f))
+  const wall = (r: (typeof runs)[number]) => r.endMs
+  const cpu = (r: (typeof runs)[number]) => r.heldCoreMs
+  return `<div class="compute">${runs
+    .map(
+      (r) =>
+        row(`${esc(r.name)} wall`, r.endMs, most(wall), least(wall), `<b>${num(r.endMs)} s</b>`) +
+        row(
+          `${esc(r.name)} CPU`,
+          r.heldCoreMs,
+          most(cpu),
+          least(cpu),
+          `<b>${num(r.heldCoreMs)} core·s</b> · ${r.workers} worker${r.workers === 1 ? '' : 's'}`,
+        ),
+    )
+    .join('')}</div>`
+}
+
+/** A run's broken rules, named: such a run is no answer to beat. */
+const broken = (v: readonly string[]): string =>
+  v.length === 0
+    ? ''
+    : `<span class="bad" title="${esc(v.join('\n'))}">breaks ${v.length} rule${v.length === 1 ? '' : 's'}</span>`
+
+const used = (x: Schedule): number => new Set(x.slots.map((sl) => sl.worker)).size
+
 function drawRun(): void {
   localStorage.setItem(
     SAVED_MINE,
@@ -354,6 +387,7 @@ function drawRun(): void {
     $('best-numbers').innerHTML = ''
     $('best').innerHTML = ''
     $('run').innerHTML = ''
+    $('compute').innerHTML = ''
     return
   }
   // Placed by the lab's rules (whole cores, earliest start), as every edit and the test place it.
@@ -371,14 +405,30 @@ function drawRun(): void {
       : ' <em class="better">ideal</em>'
   const idealTitle = `the longest chain, ${pm.criticalPath.join(' → ')}: ${num(pm.criticalPathMs)} s, after the first startup`
   $('planner-numbers').innerHTML =
-    `<span title="${esc(idealTitle)}">Ideal <b>${num(ideal)} s</b></span><span>Wall <b>${num(p.endMs)} s</b>${vsIdeal(p.endMs)}</span><span>CPU <b>${num(pm.heldCoreMs)} core·s</b></span>`
+    `<span title="${esc(idealTitle)}">Ideal <b>${num(ideal)} s</b></span><span>Wall <b>${num(p.endMs)} s</b>${vsIdeal(p.endMs)}</span><span>CPU <b>${num(pm.heldCoreMs)} core·s</b></span>${broken(pm.violations)}`
   $('numbers').innerHTML =
-    `<span title="${esc(idealTitle)}">Ideal <b>${num(ideal)} s</b></span><span>Wall <b>${num(run.endMs)} s</b>${vsIdeal(run.endMs)}</span><span>CPU <b>${num(m.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, m.heldCoreMs, 'core·s')}</span>${
-      run.endMs < p.endMs - 0.5 ||
-      (Math.abs(run.endMs - p.endMs) < 0.5 && m.heldCoreMs < pm.heldCoreMs - 0.5)
+    `<span title="${esc(idealTitle)}">Ideal <b>${num(ideal)} s</b></span><span>Wall <b>${num(run.endMs)} s</b>${vsIdeal(run.endMs)}</span><span>CPU <b>${num(m.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, m.heldCoreMs, 'core·s')}</span>${broken(m.violations)}${
+      m.violations.length === 0 &&
+      (run.endMs < p.endMs - 0.5 ||
+        (Math.abs(run.endMs - p.endMs) < 0.5 && m.heldCoreMs < pm.heldCoreMs - 0.5))
         ? '<button id="test" type="button" title="Play your run and the planner on every mix of task times: each faster, as history, slower">Test</button>'
         : ''
     }${st.mine === undefined ? '' : '<button id="reset" type="button">Back to the planner\'s</button>'}`
+  const bestRun = st.best?.schedule.lanes.length ? st.best.schedule : undefined
+  $('compute').innerHTML = computeBars([
+    { name: 'Planner', heldCoreMs: pm.heldCoreMs, endMs: p.endMs, workers: used(p) },
+    ...(bestRun === undefined
+      ? []
+      : [
+          {
+            name: 'Best possible',
+            heldCoreMs: metrics(st.scenario, bestRun).heldCoreMs,
+            endMs: bestRun.endMs,
+            workers: used(bestRun),
+          },
+        ]),
+    { name: 'Yours', heldCoreMs: m.heldCoreMs, endMs: run.endMs, workers: used(run) },
+  ])
   const test = document.getElementById('test')
   if (test !== null) test.onclick = () => void stressTest(run)
   const reset = document.getElementById('reset')
@@ -565,16 +615,25 @@ async function stressTest(mine: Schedule): Promise<void> {
   }
   for (const r of drawn) {
     const s = { ...st.scenario, tasks: r.drawn!.tasks }
-    const card = document.createElement('div')
+    // Collapsed: the title and each run's wall and CPU bars; open it for the timelines.
+    const card = document.createElement('details')
     card.className = `mix${fails(r) ? ' fail' : ''}`
     const why = [
       over(r, r.mine) ? `yours past the ideal by ${num(r.mine.endMs - r.lineMs)} s` : '',
-      loses(r) ? 'the planner is better' : '',
+      loses(r)
+        ? r.planner.endMs < r.mine.endMs - 0.5
+          ? `planner ends sooner: ${num(r.planner.endMs)} s vs yours ${num(r.mine.endMs)} s`
+          : `same wall ${num(r.mine.endMs)} s, planner less CPU: ${num(r.planner.heldCoreMs)} vs yours ${num(r.mine.heldCoreMs)} core·s`
+        : '',
       over(r, r.planner) ? `planner past the ideal by ${num(r.planner.endMs - r.lineMs)} s` : '',
     ].filter((v) => v !== '')
-    card.innerHTML = `<h3>${esc(r.change || 'as drawn')} · ${r.history ? 'with history' : 'no history'} <em>${esc(why.join(' · '))}</em></h3>
-      <div class="bar"><b>Planner</b><span>Wall ${num(r.planner.endMs)} s · CPU ${num(r.planner.heldCoreMs)} core·s</span></div><div class="tl"></div>
-      <div class="bar"><b>Yours</b><span>Wall ${num(r.mine.endMs)} s · CPU ${num(r.mine.heldCoreMs)} core·s</span></div><div class="tl"></div>`
+    card.innerHTML = `<summary><h3>${esc(r.change || 'as drawn')} · ${r.history ? 'with history' : 'no history'} <em>${esc(why.join(' · '))}</em></h3>
+      ${computeBars([
+        { name: 'Planner', ...r.planner, workers: used(r.drawn!.planner) },
+        { name: 'Yours', ...r.mine, workers: used(r.drawn!.mine) },
+      ])}</summary>
+      <div class="bar"><b>Planner</b></div><div class="tl"></div>
+      <div class="bar"><b>Yours</b></div><div class="tl"></div>`
     const [pt, mt] = card.querySelectorAll<HTMLElement>('.tl')
     const view = { widthPx, spanMs, colors: colors(s), header: lane }
     renderTimeline(pt!, s, r.drawn!.planner, metrics(s, r.drawn!.planner), {

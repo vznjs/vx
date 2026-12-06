@@ -628,3 +628,42 @@ label.check {
   font-size: 12px;
   margin: 6px 0 2px;
 }
+
+.compute {
+  display: grid;
+  grid-template-columns: max-content 1fr max-content;
+  gap: 4px 12px;
+  align-items: center;
+  margin: 10px 0 4px;
+  font-size: 13px;
+}
+.compute .track {
+  height: 12px;
+  background: #ffffff10;
+  border-radius: 3px;
+}
+.compute .fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: #4ade80;
+}
+.compute .fill.more {
+  background: #f87171;
+}
+.compute .val {
+  font-variant-numeric: tabular-nums;
+}
+#stress .mix summary {
+  cursor: pointer;
+  list-style: none;
+}
+#stress .mix summary::-webkit-details-marker {
+  display: none;
+}
+#stress .mix summary h3::before {
+  content: '▸ ';
+}
+#stress .mix[open] summary h3::before {
+  content: '▾ ';
+}
