@@ -1670,6 +1670,11 @@ export async function dependencyReads(
   workspaceRoot: string,
 ): Promise<DependencyReads>
 
+// The run's temp dir or every task's own temp root, where one is under /dev
+// (Linux): a sandboxed task is refused, and `vx info` calls the sandbox
+// unavailable. Resolved once while the variables naming them stay.
+export function tmpUnderDev(): string | undefined
+
 export async function sweepPlaceholders(placeholders: readonly Placeholder[]): Promise<string[]>
 // One shared sweep: every caller gets the same answer, whoever asked first
 export function placeholderSweeper(placeholders: readonly Placeholder[]): () => Promise<string[]>

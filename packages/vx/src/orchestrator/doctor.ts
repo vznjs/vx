@@ -33,6 +33,7 @@ import { vxPath } from '../handoff.js'
 import { VERSION } from '../version.js'
 import {
   probeSandbox,
+  tmpUnderDev,
   unmountable,
   resetSandbox,
   toRealPath,
@@ -367,14 +368,16 @@ async function collectWorkspaceInfo(
   // The host's runtime may start, but no sandboxed task runs here (a run
   // refuses each one, sandbox/request.ts).
   const bad = unmountable(toRealPath(root))
-  const sandbox =
+  const devTmp = tmpUnderDev()
+  const reason =
     bad !== null
-      ? {
-          available: false,
-          reason: `the workspace${bad.why.startsWith('is ') ? '' : ' path'} ${bad.why}`,
-          untraced: null,
-          declared: sandboxed,
-        }
+      ? `the workspace${bad.why.startsWith('is ') ? '' : ' path'} ${bad.why}`
+      : devTmp !== undefined
+        ? `the temp directory ${devTmp} is under /dev, which the Linux sandbox replaces with its own`
+        : undefined
+  const sandbox =
+    reason !== undefined
+      ? { available: false, reason, untraced: null, declared: sandboxed }
       : { ...probed, declared: sandboxed }
   // A home the store cannot live in leaves the entries in the cache dir
   // (store-index.ts): no store, not one shared by the checkouts.

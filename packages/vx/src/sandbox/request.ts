@@ -1303,7 +1303,7 @@ let devTmpAnswer: { from: string; dir: string | undefined } | undefined
  * 10 s for them and ran with its network refused. Resolved once while the
  * variables naming them stay as they are.
  */
-function tmpUnderDev(): string | undefined {
+export function tmpUnderDev(): string | undefined {
   const dirs = [tmpdir(), taskTmpRoot()]
   const from = dirs.join('\0')
   if (devTmpAnswer?.from !== from)

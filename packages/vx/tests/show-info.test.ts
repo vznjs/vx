@@ -884,6 +884,34 @@ describe.skipIf(process.platform !== 'linux' || !existsSync('/dev/shm'))(
       },
       TIMEOUT,
     )
+    // A run refuses every sandboxed task while the temp directory is under
+    // /dev (TMPDIR=/dev/shm); the doctor called the sandbox available.
+    it(
+      'calls the sandbox unavailable with the temp directory under /dev',
+      async () => {
+        const ws = await mkdtemp(path.join(os.tmpdir(), 'vx-show-tmp-'))
+        const shm = await mkdtemp('/dev/shm/vx-show-tmp-')
+        await Bun.write(path.join(ws, '.vx/workspace.mjs'), 'export default {}\n')
+        Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: ws })
+        const was = process.env['TMPDIR']
+        process.env['TMPDIR'] = shm
+        try {
+          const facts = await collectInfo(ws, { warn: () => {} })
+          expect(facts.sandbox).toEqual({
+            available: false,
+            reason: `the temp directory ${shm} is under /dev, which the Linux sandbox replaces with its own`,
+            declared: 0,
+            untraced: null,
+          })
+        } finally {
+          if (was === undefined) delete process.env['TMPDIR']
+          else process.env['TMPDIR'] = was
+          await rm(ws, { recursive: true, force: true })
+          await rm(shm, { recursive: true, force: true })
+        }
+      },
+      TIMEOUT,
+    )
   },
 )
 

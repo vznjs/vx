@@ -25,6 +25,7 @@ export {
   reachedWithheld,
   sandboxRequestFor,
   sweepPlaceholders,
+  tmpUnderDev,
   undeclaredWriteReach,
   untouchedPlaceholderLine,
   withheldLinkLine,
