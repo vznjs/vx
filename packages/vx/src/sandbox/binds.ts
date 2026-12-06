@@ -779,7 +779,8 @@ export function stagedOutputs(
         }
       }
     }
-    removeStage(stage)
+    // A directory that went neither way is still in the stage: the next sweep puts it back.
+    if (failed.length === 0) removeStage(stage)
     if (failed.length > 0)
       throw new Error(`vx: could not put the task's output back in place: ${failed.join(', ')}`)
   }

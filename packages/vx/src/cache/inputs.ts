@@ -1828,19 +1828,28 @@ export function renameDirAcross(from: string, to: string): void {
   try {
     renameSync(from, to)
   } catch (err) {
-    const st = (err as NodeJS.ErrnoException).code === 'EACCES' ? lstatOrAbsent(from) : undefined
-    if (st?.isDirectory() !== true || st.uid !== process.getuid?.() || (st.mode & 0o200) !== 0)
+    const st = denied(err) ? lstatOrAbsent(from) : undefined
+    if (st?.isDirectory() !== true || st.uid !== process.getuid?.() || (st.mode & 0o300) === 0o300)
       throw err
     const mode = st.mode & 0o7777
-    chmodSync(from, mode | 0o200)
+    chmodSync(from, mode | 0o300)
     try {
       renameSync(from, to)
     } catch (again) {
       chmodSync(from, mode)
       throw again
     }
-    chmodSync(to, mode)
+    try {
+      chmodSync(to, mode)
+    } catch {
+      // Moved: a mode left open is no reason to report the move failed.
+    }
   }
+}
+
+function denied(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException).code
+  return code === 'EACCES' || code === 'EPERM'
 }
 
 /**
@@ -1851,7 +1860,7 @@ export function removeStage(dir: string): void {
   try {
     rmSync(dir, { recursive: true, force: true })
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EACCES') throw err
+    if (!denied(err)) throw err
     openForRemove(dir)
     rmSync(dir, { recursive: true, force: true })
   }

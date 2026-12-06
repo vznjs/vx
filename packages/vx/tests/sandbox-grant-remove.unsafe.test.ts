@@ -189,17 +189,19 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
   it('sets a read-only host directory aside and sweeps a stage that holds one', async () => {
     readOnly(dist())
     const s = stage('')
+    let left = ''
     try {
       s!.restore()
       expect(readdirSync(dist()).sort()).toEqual(['.mcp.json', 'sub'])
       const dead = Bun.spawn(['true'])
       await dead.exited
-      const left = path.join(dir, '.vx', 'tmp', `${dead.pid.toString(36)}-0123456789abcdef`)
+      left = path.join(dir, '.vx', 'tmp', `${dead.pid.toString(36)}-0123456789abcdef`)
       readOnly(path.join(left, 'dist'))
       sweepStaging(dir)
       expect(readdirSync(path.join(dir, '.vx', 'tmp'))).toEqual([])
     } finally {
       reopen(dist())
+      if (left !== '') reopen(path.join(left, 'dist'))
     }
   })
 
