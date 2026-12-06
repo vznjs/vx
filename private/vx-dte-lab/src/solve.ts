@@ -3,8 +3,8 @@
 // every task order the graph allows, on every worker (one asked, or a new one of each
 // kind) and every distinct set of its cores, is tried; the best holds the least CPU
 // (cores from ask to leave), then the fewest workers. A task starts as soon as its
-// dependencies and cores let it: a later start is no better, except for a new worker of
-// a kind with a max or its own startups, where when it is asked can matter. Only when no
+// dependencies and cores let it, except a new worker's first task, which may wait so the
+// worker joins later. Only when no
 // run ends on the ideal is every end tried. Past `budget` moves the search stops and says so.
 
 import { kindsOf, platformOf, revive, runs, type Scenario, type SimTask } from './scenario.ts'
@@ -27,8 +27,6 @@ export interface Solution {
 
 interface Worker {
   readonly kind: string
-  /** Its kind has a max or startups of its own: when it is asked can matter. */
-  readonly delays: boolean
   readonly k: number
   readonly cores: number
   readonly platform: string
@@ -189,6 +187,26 @@ export function solve(
     const heldLb = Math.max(held(), left + workers.reduce((n, w) => n + w.cores * w.startup, 0))
     if (best !== undefined && wallLb > best.wall - EPS && heldLb > best.held + EPS) return
 
+    // Each task not placed yet: its soonest start and end, from what is placed (once per move).
+    let headsMemo: Map<string, [number, number]> | undefined
+    const heads = (): Map<string, [number, number]> => {
+      if (headsMemo !== undefined) return headsMemo
+      const memo = new Map<string, [number, number]>()
+      const of = (id: string): number => {
+        const e = end.get(id)
+        if (e !== undefined) return e
+        const known = memo.get(id)
+        if (known !== undefined) return known[1]
+        const u = byId.get(id)!
+        const start = Math.max(quickest.get(platformOf(s, u)) ?? 0, ...deps.get(id)!.map(of))
+        const fin = start + (runs(u) ? ms(u) + after(u) : hit(u))
+        memo.set(id, [start, fin])
+        return fin
+      }
+      for (const u of todo) of(u.id)
+      headsMemo = memo
+      return memo
+    }
     const eligible = todo
       .filter((t) => deps.get(t.id)!.every((d) => end.has(d)))
       // Sooner ready first, in the order a tie is placed: the first runs tried start every task
@@ -214,10 +232,10 @@ export function solve(
         }
         choices.sort((x, y) => x.earliest - y.earliest)
         for (const { r, earliest } of choices) {
-          // Its earliest start, or later to end with or start beside a task already placed:
-          // a later start can share a worker that a sooner one would have to ask.
-          // Ready times of tasks not placed yet count too: a task may wait to start with one.
-          const soon = eligible.filter((u) => u !== t).map(ready)
+          // Its earliest start, or later to end with or start beside a task already placed,
+          // or with the soonest start or end of one not placed yet: a new worker that joins
+          // later can end with work beside it instead of alone.
+          const soon = fresh ? [...heads()].filter(([id]) => id !== t.id).flatMap(([, v]) => v) : []
           const marks = [...end.values(), ...slots.map((x) => x.start), ...soon]
           const starts = [
             ...new Set([earliest, ...marks, ...marks.map((e) => e - ms(t) - after(t))]),
@@ -227,9 +245,10 @@ export function solve(
           for (const start of starts) {
             // Past its latest start the task ends past the deadline.
             if (start + tailOf(t.id) > deadline + EPS) break
-            // A later start than the earliest only helps a new worker of a kind with a max
-            // or its own startups: anywhere else the same run with the task sooner is no worse.
-            if (start > earliest + EPS && !(fresh && w.delays)) break
+            // A later start than the earliest only helps a new worker's first task (it joins
+            // later, so it can end with work beside it): on a worker already asked the same run
+            // with the task sooner is no worse.
+            if (start > earliest + EPS && !fresh) break
             if (fitRows(w.rows, r, n, ms(t), start) > start + EPS) continue
             // A worker joins as its first task starts: one that would join sooner moves later.
             if (!fresh && start < w.first - EPS) continue
@@ -279,7 +298,6 @@ export function solve(
         if (same.filter((w) => w.last > from - z.startup(k) + EPS).length >= z.max) continue
         const w: Worker = {
           kind: z.name,
-          delays: z.max !== Infinity || (s.warmUps ?? []).some((x) => x.size === z.name),
           k,
           cores: z.cores,
           platform: z.platform,

@@ -304,7 +304,7 @@ function replace(mine: Schedule, planner: Schedule): Schedule {
     const to = lanes.find((l) => cannotRun(st.scenario, l, x.id) === undefined)
     return to === undefined ? x : { ...x, worker: to.id }
   })
-  return place(st.scenario, { lanes, slots, endMs: 0 })
+  return noEmpty(place(st.scenario, { lanes, slots, endMs: 0 }))
 }
 
 /** A run's numbers count only the workers it asked: a declared worker with no task costs nothing. */
@@ -503,10 +503,12 @@ function drawRun(): void {
     onMove: (id, worker, start, core) => {
       const from = st.mine ?? withIdle(p)
       remember()
-      st.mine = place(st.scenario, {
-        ...from,
-        slots: from.slots.map((x) => (x.id === id ? { ...x, worker, start, core } : x)),
-      })
+      st.mine = noEmpty(
+        place(st.scenario, {
+          ...from,
+          slots: from.slots.map((x) => (x.id === id ? { ...x, worker, start, core } : x)),
+        }),
+      )
       drawRun()
     },
   })
@@ -658,10 +660,22 @@ async function stressTest(mine: Schedule): Promise<void> {
   }
 }
 
+/**
+ * Your run without a worker that runs nothing: one of a kind you did not declare leaves the
+ * moment its last task moves off it (a declared kind stays as a row to drop on, never asked).
+ */
+function noEmpty(r: Schedule): Schedule {
+  const declared = new Set(st.scenario.sizes.map((z) => z.name))
+  return {
+    ...r,
+    lanes: r.lanes.filter((l) => declared.has(l.size) || r.slots.some((x) => x.worker === l.id)),
+  }
+}
+
 function editMine(f: (r: Schedule) => Schedule): void {
   if (st.planner === undefined) return
   remember()
-  st.mine = place(st.scenario, f(st.mine ?? withIdle(st.planner)))
+  st.mine = noEmpty(place(st.scenario, f(st.mine ?? withIdle(st.planner))))
   drawRun()
 }
 

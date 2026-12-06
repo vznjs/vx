@@ -702,3 +702,11 @@ label.check {
 #stress .mix[open] summary h3::before {
   content: '▾ ';
 }
+.track.unasked {
+  border: 1px dashed var(--border);
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 18px;
+  padding-left: 8px;
+}

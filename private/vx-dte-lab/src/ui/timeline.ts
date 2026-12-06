@@ -101,7 +101,9 @@ export function renderTimeline(
   for (const lane of sched.lanes) {
     const mine = sched.slots.filter((sl) => sl.worker === lane.id)
     const seat = seats(mine, need, lane.cores)
-    const rows = Math.max(lane.cores, ...[...seat.values()].map((v) => v.at + v.n))
+    // A worker no task runs on is no worker yet: one thin row to drop a task on, no startup.
+    const unasked = !view.asked(lane)
+    const rows = unasked ? 1 : Math.max(lane.cores, ...[...seat.values()].map((v) => v.at + v.n))
     const el = document.createElement('div')
     el.className = 'lane'
     const head = view.header(lane, mine.length)
@@ -113,9 +115,12 @@ export function renderTimeline(
     track.style.height = `${rows * ROW + 4}px`
     tracks.set(track, lane)
     // Yours draws every worker's startup, asked or not, so any of them can be moved.
-    if (view.asked(lane) || view.onAsk !== undefined) {
+    if (unasked) {
+      track.classList.add('unasked')
+      track.textContent = 'not asked: drop a task here to ask it'
+    } else {
       const up = document.createElement('div')
-      up.className = view.asked(lane) ? 'startup' : 'startup idle'
+      up.className = 'startup'
       const joined = lane.joinAt ?? lane.leaveAt
       up.style.left = `${x(lane.spawnAt)}px`
       up.style.width = `${Math.max(2, x(joined - lane.spawnAt))}px`
@@ -148,7 +153,7 @@ export function renderTimeline(
         })
       }
     }
-    for (let c = 0; c < lane.cores; c++) {
+    for (let c = 0; c < (unasked ? 0 : lane.cores); c++) {
       const core = document.createElement('div')
       core.className = 'core'
       core.style.top = `${2 + c * ROW}px`
