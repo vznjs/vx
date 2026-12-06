@@ -21,7 +21,7 @@ export interface TimelineView {
   /** Whether the run asked `lane`: a worker it never asked draws no startup. */
   readonly asked: (lane: Lane) => boolean
   /** A task dropped on core `core` of worker `lane`; `at`, the time dropped at, orders it there. */
-  readonly onMove: (id: string, lane: string, at: number, core: number) => void
+  readonly onMove?: (id: string, lane: string, at: number, core: number) => void
 }
 
 const ROW = 18
@@ -136,6 +136,7 @@ export function renderTimeline(
       // The bar follows the pointer; the ghost shows where it lands: the run placed again
       // with it on the core under the bar, every task at its earliest. A worker it can
       // never run on (too few cores, never joins) refuses it.
+      if (view.onMove === undefined) continue
       let last = ''
       let landed: number | string = 0
       const land = (to: Lane, at: number, core: number): number | string => {
@@ -176,7 +177,7 @@ export function renderTimeline(
           over.appendChild(ghost)
           return
         }
-        if (typeof where === 'number') view.onMove(sl.id, to.id, at, core)
+        if (typeof where === 'number') view.onMove!(sl.id, to.id, at, core)
       })
     }
     el.appendChild(track)

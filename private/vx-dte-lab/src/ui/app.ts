@@ -235,6 +235,8 @@ function drawRun(): void {
   const pm = st.plannerM
   if (st.problems.length > 0 || p === undefined || pm === undefined) {
     $('numbers').innerHTML = `<div class="problems">${st.problems.map(esc).join('<br>')}</div>`
+    $('planner-numbers').innerHTML = ''
+    $('planner').innerHTML = ''
     $('run').innerHTML = ''
     return
   }
@@ -244,11 +246,13 @@ function drawRun(): void {
     Math.abs(b - a) < 0.5
       ? ''
       : ` <em class="${b < a ? 'better' : 'worse'}">${b > a ? '+' : '−'}${num(Math.abs(b - a))} ${unit}</em>`
+  $('planner-numbers').innerHTML =
+    `<span>Wall <b>${num(p.endMs)} s</b></span><span>CPU <b>${num(pm.heldCoreMs)} core·s</b></span>`
   $('numbers').innerHTML =
-    `<span>Planner: wall <b>${num(p.endMs)} s</b> · CPU <b>${num(pm.heldCoreMs)} core·s</b></span>${
+    `<span>Wall <b>${num(run.endMs)} s</b>${diff(p.endMs, run.endMs, 's')}</span><span>CPU <b>${num(m.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, m.heldCoreMs, 'core·s')}</span>${
       st.mine === undefined
         ? ''
-        : `<span>Moved: wall <b>${num(st.mine.endMs)} s</b>${diff(p.endMs, st.mine.endMs, 's')} · CPU <b>${num(m.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, m.heldCoreMs, 'core·s')}</span><button id="reset" type="button">Back to the planner's</button>`
+        : '<button id="reset" type="button">Back to the planner\'s</button>'
     }`
   const reset = document.getElementById('reset')
   if (reset !== null)
@@ -256,8 +260,20 @@ function drawRun(): void {
       st.mine = undefined
       drawRun()
     }
+  const widthPx = Math.max(600, $('run').clientWidth - 230)
+  // The planner's own run: only the workers it asked, as it asked them.
+  renderTimeline($('planner'), st.scenario, p, pm, {
+    widthPx,
+    colors: colors(st.scenario),
+    asked: () => true,
+    header: (lane, ran) => {
+      const el = document.createElement('div')
+      el.innerHTML = `<span${ran === 0 ? ' class="bad"' : ''}>${esc(lane.id)}</span><small>${lane.cores} cores${ran === 0 ? ' · <b class="bad">empty</b>' : ''}</small>`
+      return el
+    },
+  })
   renderTimeline($('run'), st.scenario, run, m, {
-    widthPx: Math.max(600, $('run').clientWidth - 230),
+    widthPx,
     colors: colors(st.scenario),
     header,
     asked: isAsked,

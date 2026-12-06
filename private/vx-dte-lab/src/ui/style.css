@@ -507,20 +507,20 @@ label.check {
   padding: 1px 3px;
   font-size: 12px;
 }
-#numbers {
+.numbers {
   display: flex;
   gap: 18px;
   align-items: center;
   margin-left: auto;
   font-size: 14px;
 }
-#numbers em {
+.numbers em {
   font-style: normal;
 }
-#numbers .better {
+.numbers .better {
   color: var(--ok);
 }
-#numbers .worse {
+.numbers .worse {
   color: var(--danger);
 }
 .switch {
