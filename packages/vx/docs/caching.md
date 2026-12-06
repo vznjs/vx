@@ -1247,9 +1247,11 @@ rule, and names what matched nothing (`ExecuteResult.outputsMissing`;
 `@vzn/vx-dte`'s workers and `@vzn/vx-reapi` do): the task fails the same
 way. Outputs a
 remote executor that does not, or a deferred download
-(`--cache-download=none`), lands elsewhere are not checked here; a
-deferred fetch that lands nothing
-warns `outputs matched no files … an empty artifact is saved`.
+(`--cache-download=none`), lands elsewhere are not checked here.
+Outputs that matched nothing by the save (that executor or a deferred
+fetch landed none, or the folder was deleted as the task ended) are not
+saved: `the result stands, but is not saved`, so no later hit restores
+nothing (`tests/execute-task.test.ts`, `tests/deferred-output-empty.test.ts`).
 `outputs.files: []` declares no output and checks nothing.
 A wildcard whose folder is on disk only in the other Unicode form
 (`café/**` typed composed over a decomposed folder) is said beside

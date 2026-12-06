@@ -172,14 +172,16 @@ export class DeferredOutputs {
     // and nothing downstream learns a second shape. Policy still governs —
     // a run that writes no local entries writes none here either.
     if (this.args.localWrite && entry.hash !== undefined) {
-      // The eager save's warning: a fetch that landed nothing under the
-      // declared outputs saves an empty artifact the next run replays.
-      if (outputs.length > 0 && outputFiles.length === 0) {
+      // As the eager save: a fetch that landed nothing under the declared
+      // outputs is not saved, or the next run's hit restores nothing.
+      if (outputs.length > 0 && outputFiles.length === 0 && emptyDirs.length === 0) {
         warnOf(this.args.log)(
           `[vx] ${taskId}: outputs matched no files (${outputs.join(', ')}) — ` +
-            `an empty artifact is saved; a later hit restores nothing` +
+            `the result stands, but is not saved: a later hit would restore nothing` +
             bracketLiteralHint(outputs.map((g) => [producer.projectDir, g] as const)),
         )
+        this.entries.delete(taskId)
+        return
       }
       await this.args.cache.save({
         hash: entry.hash,

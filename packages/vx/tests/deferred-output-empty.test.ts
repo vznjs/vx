@@ -1,6 +1,6 @@
 // A deferred producer whose fetch put nothing under its declared outputs
-// was saved as an empty artifact in silence, so the next run "restored" 0 B
-// as a hit; the eager save warns on the same tree.
+// was saved as an empty artifact, so the next run "restored" 0 B as a hit;
+// like the eager save, it now warns and saves nothing.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,7 +10,10 @@ import { Cache } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
 import { DeferredOutputs } from '../src/orchestrator/deferred-outputs.js'
 
-async function fetchDeferred(write: (projectDir: string) => void): Promise<string[]> {
+async function fetchDeferred(
+  write: (projectDir: string) => void,
+  saved: boolean,
+): Promise<string[]> {
   const ws = mkdtempSync(path.join(tmpdir(), 'vx-deferred-empty-'))
   try {
     const projectDir = path.join(ws, 'app')
@@ -43,7 +46,7 @@ async function fetchDeferred(write: (projectDir: string) => void): Promise<strin
       entry: { taskId: producer.id, command: 'true', durationMs: 1, stdout: '' },
     })
     await deferred.materializeFor(consumer)
-    expect(await cache.get('deferred')).not.toBeNull()
+    expect((await cache.get('deferred')) !== null).toBe(saved)
     cache.close()
     return warnings
   } finally {
@@ -51,9 +54,9 @@ async function fetchDeferred(write: (projectDir: string) => void): Promise<strin
   }
 }
 
-it('a deferred fetch that lands no output warns as the eager save does', async () => {
-  expect(await fetchDeferred(() => {})).toEqual([
-    '[vx] app#build: outputs matched no files (dist/**) — an empty artifact is saved; a later hit restores nothing',
+it('a deferred fetch that lands no output warns and saves nothing, as the eager save', async () => {
+  expect(await fetchDeferred(() => {}, false)).toEqual([
+    '[vx] app#build: outputs matched no files (dist/**) — the result stands, but is not saved: a later hit would restore nothing',
   ])
 })
 
@@ -62,5 +65,5 @@ it('a deferred fetch that lands its outputs says nothing', async () => {
     mkdirSync(path.join(projectDir, 'dist'), { recursive: true })
     writeFileSync(path.join(projectDir, 'dist', 'out.txt'), 'x')
   }
-  expect(await fetchDeferred(write)).toEqual([])
+  expect(await fetchDeferred(write, true)).toEqual([])
 })
