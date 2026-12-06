@@ -156,7 +156,16 @@ export function renderTimeline(
     // any time it stayed with no task left is marked idle (held, so counted in CPU).
     if (view.asked(lane)) {
       const lastEnd = Math.max(lane.joinAt ?? lane.spawnAt, ...mine.map((sl) => sl.end))
-      if (lane.leaveAt - lastEnd > 1) {
+      if (lane.lost === true) {
+        // Lost mid-task: its task ran again on another worker, so the time here was work, not idle.
+        const lost = document.createElement('div')
+        lost.className = 'lost-tail'
+        lost.style.left = `${x(lastEnd)}px`
+        lost.style.width = `${x(lane.leaveAt - lastEnd)}px`
+        lost.textContent = `lost at ${sec(lane.leaveAt)}`
+        lost.title = `${lane.id} was lost at ${sec(lane.leaveAt)}; what it ran then ran again on another worker`
+        track.appendChild(lost)
+      } else if (lane.leaveAt - lastEnd > 1) {
         const idle = document.createElement('div')
         idle.className = 'idle-tail'
         idle.style.left = `${x(lastEnd)}px`

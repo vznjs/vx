@@ -173,13 +173,18 @@ function withIdle(p: Schedule): Schedule {
       joinAt: z.startupMs,
       leaveAt: z.startupMs,
     }))
-  const closed = p.lanes.map((l) => ({
-    ...l,
-    leaveAt: Math.max(
-      l.joinAt ?? l.spawnAt,
-      ...p.slots.filter((x) => x.worker === l.id).map((x) => x.end),
-    ),
-  }))
+  // A lost worker held its cores until it was lost, working: it keeps its leave.
+  const closed = p.lanes.map((l) =>
+    l.lost === true
+      ? l
+      : {
+          ...l,
+          leaveAt: Math.max(
+            l.joinAt ?? l.spawnAt,
+            ...p.slots.filter((x) => x.worker === l.id).map((x) => x.end),
+          ),
+        },
+  )
   return { ...p, lanes: [...closed, ...idle] }
 }
 

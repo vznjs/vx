@@ -560,3 +560,22 @@ label.check {
   overflow: hidden;
   pointer-events: none;
 }
+.lost-tail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(251, 191, 36, 0.3) 0 6px,
+    transparent 6px 12px
+  );
+  border: 1px solid #fbbf24;
+  border-radius: 3px;
+  color: #fbbf24;
+  font-family: var(--mono);
+  font-size: 10px;
+  padding-left: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
