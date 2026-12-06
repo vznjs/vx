@@ -345,10 +345,17 @@ function drawRun(): void {
     Math.abs(b - a) < 0.5
       ? ''
       : ` <em class="${b < a ? 'better' : 'worse'}">${b > a ? '+' : '−'}${num(Math.abs(b - a))} ${unit}</em>`
+  // The benchmark: no run can end sooner than its longest chain after the first startup.
+  const ideal = pm.lineMs
+  const vsIdeal = (end: number): string =>
+    end - ideal > 0.5
+      ? ` <em class="worse" title="past the ideal">+${num(end - ideal)} s</em>`
+      : ' <em class="better">ideal</em>'
+  const idealTitle = `the longest chain, ${pm.criticalPath.join(' → ')}: ${num(pm.criticalPathMs)} s, after the first startup`
   $('planner-numbers').innerHTML =
-    `<span>Wall <b>${num(p.endMs)} s</b></span><span>CPU <b>${num(pm.heldCoreMs)} core·s</b></span>`
+    `<span title="${esc(idealTitle)}">Ideal <b>${num(ideal)} s</b></span><span>Wall <b>${num(p.endMs)} s</b>${vsIdeal(p.endMs)}</span><span>CPU <b>${num(pm.heldCoreMs)} core·s</b></span>`
   $('numbers').innerHTML =
-    `<span>Wall <b>${num(run.endMs)} s</b>${diff(p.endMs, run.endMs, 's')}</span><span>CPU <b>${num(m.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, m.heldCoreMs, 'core·s')}</span>${
+    `<span title="${esc(idealTitle)}">Ideal <b>${num(ideal)} s</b></span><span>Wall <b>${num(run.endMs)} s</b>${vsIdeal(run.endMs)}</span><span>CPU <b>${num(m.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, m.heldCoreMs, 'core·s')}</span>${
       run.endMs < p.endMs - 0.5 ||
       (Math.abs(run.endMs - p.endMs) < 0.5 && m.heldCoreMs < pm.heldCoreMs - 0.5)
         ? '<button id="test" type="button" title="Play your run and the planner on every mix of task times: each faster, as history, slower">Test</button>'
@@ -465,7 +472,7 @@ const DRAWN_MIXES = 30
 /**
  * Your run and the planner's on every mix of task times, drawn: each mix either run fails,
  * the planner's timeline above yours, all on one time scale. Yours fails a mix when it ends
- * past the line, or when the planner ends sooner or, as soon, with less CPU.
+ * past the ideal (the longest chain after the first startup), or when the planner ends sooner or, as soon, with less CPU.
  */
 async function stressTest(mine: Schedule): Promise<void> {
   tested = JSON.stringify([st.scenario, st.mine])
@@ -493,8 +500,8 @@ async function stressTest(mine: Schedule): Promise<void> {
     .filter((r) => r.drawn !== undefined)
     .sort((a, b) => Number(fails(b)) - Number(fails(a)) || a.change.length - b.change.length)
   out.innerHTML = `<h2>Test: ${rows.length} mixes of task times (each ×0.5, ×1, ×1.5; with history and without)</h2>
-    <p class="numbers"><span>Yours fails <b class="${mineFail.length > 0 ? 'bad' : 'good'}">${mineFail.length}</b></span><span>Planner over the line <b class="${plannerOver.length > 0 ? 'bad' : 'good'}">${plannerOver.length}</b></span></p>
-    ${shown.length === 0 ? '<p class="hint">Yours holds the line and beats or ties the planner on every mix.</p>' : ''}`
+    <p class="numbers"><span>Yours fails <b class="${mineFail.length > 0 ? 'bad' : 'good'}">${mineFail.length}</b></span><span>Planner past the ideal <b class="${plannerOver.length > 0 ? 'bad' : 'good'}">${plannerOver.length}</b></span></p>
+    ${shown.length === 0 ? '<p class="hint">Yours ends at the ideal and beats or ties the planner on every mix.</p>' : ''}`
   const drawn = shown.slice(0, DRAWN_MIXES)
   const spanMs =
     Math.max(1, ...drawn.flatMap((r) => [r.planner.endMs, r.mine.endMs, r.lineMs])) * 1.04
@@ -509,9 +516,9 @@ async function stressTest(mine: Schedule): Promise<void> {
     const card = document.createElement('div')
     card.className = `mix${fails(r) ? ' fail' : ''}`
     const why = [
-      over(r, r.mine) ? `yours over the line by ${num(r.mine.endMs - r.lineMs)} s` : '',
+      over(r, r.mine) ? `yours past the ideal by ${num(r.mine.endMs - r.lineMs)} s` : '',
       loses(r) ? 'the planner is better' : '',
-      over(r, r.planner) ? `planner over the line by ${num(r.planner.endMs - r.lineMs)} s` : '',
+      over(r, r.planner) ? `planner past the ideal by ${num(r.planner.endMs - r.lineMs)} s` : '',
     ].filter((v) => v !== '')
     card.innerHTML = `<h3>${esc(r.change || 'as drawn')} · ${r.history ? 'with history' : 'no history'} <em>${esc(why.join(' · '))}</em></h3>
       <div class="bar"><b>Planner</b><span>Wall ${num(r.planner.endMs)} s · CPU ${num(r.planner.heldCoreMs)} core·s</span></div><div class="tl"></div>

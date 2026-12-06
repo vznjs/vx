@@ -23,10 +23,12 @@ bun private/vx-dte-lab/src/serve.ts report.json other.json   # these show under 
   its dependencies are done and its core is free; a worker with fewer
   cores than the task books refuses it. The moved run's numbers show
   beside the planner's. A worker closes once its last task is done.
+- **Ideal**: the wall time no run can beat: the graph's longest chain after
+  the first startup. Both runs show their wall time against it.
 - **Test**: shown when your run beats the planner. Plays both on every mix
   of task times (each task ×0.5, ×1, ×1.5; all combinations up to 729,
   else each task alone and all together), with history and without, and
-  lists each mix your run fails (past the line, or the planner better).
+  lists each mix your run fails (past the ideal wall time, or the planner better).
 - **Sim tests**: every `simulate` call of vx-dte's sim tests, recorded
   with `VX_DTE_SIM_RECORD` the first time the server starts (about 20 s),
   and again whenever vx-dte's sources change (cached in `.cases/`). Only

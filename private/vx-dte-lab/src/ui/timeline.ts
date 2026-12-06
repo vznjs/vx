@@ -253,7 +253,7 @@ export function renderTimeline(
     mk.innerHTML = `<span>${text}</span>`
     tl.appendChild(mk)
   }
-  marker(m.lineMs, 'line', `line ${sec(m.lineMs)}`)
+  marker(m.lineMs, 'line', `ideal ${sec(m.lineMs)}`)
   marker(sched.endMs, 'end', `end ${sec(sched.endMs)}`)
 }
 
