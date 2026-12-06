@@ -106,7 +106,9 @@ objective: the plan without the worker against the plan with it. A
 joined worker stays while its platform has a task whose end no forecast
 knows: one history never measured, or a running one at or past its time
 with dependants to come: a worker asked for them would otherwise join for
-nothing. A running task 5% past its time makes the plan again then
+nothing. A joined worker that has run no task yet stays for the work the
+plan gives it: leaving would make it a worker that joined for nothing.
+A running task 5% past its time makes the plan again then
 (M 2026-12-06: "more than 5%").
 
 **Big graphs** (`plan4`). Past 10,000 open tasks one forward, event-driven

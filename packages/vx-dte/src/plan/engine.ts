@@ -167,6 +167,8 @@ interface Worker {
   reserved: number[]
   /** The task the plan asked it for: room kept for it until it starts. */
   for?: number
+  /** It has run a task. */
+  used?: true
 }
 
 const push = (h: [number, number][], x: [number, number]): void => {
@@ -2616,6 +2618,12 @@ export class Engine {
         !(this.sizes[w.size]!.max <= 0 && openOn[sizePlat[w.size]!]! > 0)
       ) {
         const nx = r.p.next.get(w) ?? Infinity
+        // joined and run nothing yet, with work planned: leaving would make it a worker that joined for nothing
+        // (M, 2026-12-06: "EMPTY WORKERS SHOULD NEVER EVER HAPPEN")
+        if (w.joinedAt !== undefined && w.used !== true && nx < Infinity) {
+          keepUntil = Math.min(keepUntil, nx)
+          continue
+        }
         // one asked and not joined goes once its platform has no task left: before, only estimates say it is
         // not needed, and a sim of CI-shaped runs ended 11 s later cancelling on them; a joined one, not blind
         const left = openOn[sizePlat[w.size]!]!
@@ -2667,6 +2675,7 @@ export class Engine {
       this.progress[i] = 0
       this.startedAt[i] = t
       x.run.add(i)
+      x.used = true
       start.push([i, w])
     }
     p.asks.forEach(([z, at], k) => {
