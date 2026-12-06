@@ -98,7 +98,7 @@ Old key **801fcbed** on 0.0.663. One real build on 0.0.664, then a hit under the
 
 <Quiz q="A teammate on 0.0.663 pulls your commit but does not install. What happens on their next vx run?">
   If the release changed the lock's format, their vx refuses it: `.vx/projects.lock was written by a
-  newer vx … upgrade vx`. One `bun install` gives them the pinned vx, and the run works.
+  newer vx … upgrade vx`. One install gives them the pinned vx, and the run works.
 </Quiz>
 
 <Takeaway>move a workspace to a new vx and keep the whole team on it.</Takeaway>
@@ -165,7 +165,7 @@ CI installs what the lockfile pins, so a commit from step 3 is the whole CI upgr
 
 | Your vx was installed…  | `vx upgrade` runs                                        |
 | ----------------------- | -------------------------------------------------------- |
-| in a project            | its package manager's add, same field: `bun add @vzn/vx@<v> --dev` |
+| in a project            | its package manager's add, same field: `npm install @vzn/vx@<v> --save-dev` |
 | with `bun add -g`       | `bun add -g @vzn/vx@<v>`                                 |
 | with `pnpm add -g`      | `pnpm add -g @vzn/vx@<v>`                                |
 | with `npm install -g`   | `npm install -g --prefix <prefix> @vzn/vx@<v>`           |

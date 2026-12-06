@@ -195,7 +195,7 @@ dte({
 ```
 
 ```sh
-export VX_DTE_RUN=$(bun -e 'console.log(crypto.randomUUID())')
+export VX_DTE_RUN=$(uuidgen)
 export VX_DTE_SECRET=$(openssl rand -base64 32)
 vx run build --all   # on the machine that starts the run
 vx dte worker        # on each worker, with the same two variables
@@ -244,7 +244,7 @@ Names use letters, digits, `_` and `-`.
 | --- | --- | --- |
 | `github()` | a job of `vx-worker.yml`, dispatched by the run (up to 256) | `workflow`: the worker file in `.github/workflows` (default `vx-worker.yml`); `env`: variables every worker gets, no secrets |
 | `gitlab()` | a job of a pipeline of `.gitlab-ci.yml` (up to 200) | `tags`: runner tags by machine, `{ 'linux.small': ['…'] }` |
-| `docker()` | a container held to the machine's `cpu` and `memory` | `image` (required): one with Bun and git; `prepare`: a shell line each container runs first, such as `bun install` |
+| `docker()` | a container held to the machine's `cpu` and `memory` | `image` (required): one with git and your toolchain; `prepare`: a shell line each container runs first, such as your install command |
 
 `github()` needs `GITHUB_TOKEN` with `actions: write`, and `id-token: write` for its workers.
 
@@ -252,7 +252,7 @@ Names use letters, digits, `_` and `-`.
 
 | Variable | Read by | Means |
 | --- | --- | --- |
-| `VX_DTE_RUN` | run, worker | the run's id, a random UUID (`bun -e 'console.log(crypto.randomUUID())'`). Set, it turns distribution on. GitHub and GitLab name the run themselves |
+| `VX_DTE_RUN` | run, worker | the run's id, a random UUID (`uuidgen`). Set, it turns distribution on. GitHub and GitLab name the run themselves |
 | `VX_DTE_RELAY` | run, worker | the relay URL; beats `relay` |
 | `VX_DTE_SECRET` | run, worker | the run's shared key. Needed with no adapter and no GitHub |
 | `VX_DTE_TOKEN` | run, worker | the relay's bearer token, when `token` is unset |

@@ -1,0 +1,24 @@
+---
+// Adding packages to a JS workspace, in each package manager's own words.
+import { Tabs, TabItem, Code } from '@astrojs/starlight/components'
+
+interface Props {
+  pkgs: string
+  dev?: boolean
+}
+const { pkgs, dev = false } = Astro.props
+const lines: Array<[string, string]> = [
+  ['npm', `npm install ${dev ? '-D ' : ''}${pkgs}`],
+  ['pnpm', `pnpm add ${dev ? '-D ' : ''}${pkgs}`],
+  ['Yarn', `yarn add ${dev ? '-D ' : ''}${pkgs}`],
+  ['Bun', `bun add ${dev ? '-d ' : ''}${pkgs}`],
+]
+---
+
+<Tabs syncKey="pm">
+  {lines.map(([label, line]) => (
+    <TabItem label={label}>
+      <Code code={line} lang="sh" />
+    </TabItem>
+  ))}
+</Tabs>
