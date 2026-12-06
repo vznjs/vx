@@ -5,7 +5,7 @@
 // planner plays each variation itself.
 
 import { play } from './play.ts'
-import { revive, runs, type Scenario } from './scenario.ts'
+import { firstStartup, kindsOf, revive, runs, type Scenario } from './scenario.ts'
 import { metrics, place, type Schedule } from './schedule.ts'
 
 /** How a variation scales a task's time: faster, as history, slower. */
@@ -60,6 +60,18 @@ const used = (r: Schedule): Schedule => ({
 export function vary(s: Scenario, scale: ReadonlyMap<string, number>, history: boolean): Scenario {
   return {
     ...s,
+    // A history run knows each kind's startup, as a real run does from its last one.
+    ...(history
+      ? {
+          options: {
+            ...s.options,
+            warmUpsMs: {
+              ...Object.fromEntries(kindsOf(s).map((z) => [z.name, firstStartup(s, z)])),
+              ...s.options.warmUpsMs,
+            },
+          },
+        }
+      : {}),
     tasks: s.tasks.map((t) => {
       const f = scale.get(t.id) ?? 1
       const { known: _known, ...rest } = t
