@@ -2,7 +2,7 @@
 // planner's or one drawn by hand. Pure, so the browser and the tests share it.
 
 import { bookedCores } from '../node_modules/@vzn/vx-dte/src/plan/model.ts'
-import { firstStartup, platformOf, runs, type Scenario, type SimTask } from './scenario.ts'
+import { firstStartup, kindsOf, platformOf, runs, type Scenario, type SimTask } from './scenario.ts'
 
 export interface Lane {
   readonly id: string
@@ -15,6 +15,8 @@ export interface Lane {
   readonly leaveAt: number
   readonly cancelled?: boolean
   readonly lost?: boolean
+  /** Its cores were set on this worker alone, not taken from its kind. */
+  readonly ownCores?: boolean
 }
 
 export interface Slot {
@@ -25,6 +27,10 @@ export interface Slot {
   readonly free: number
   /** Checked and saved: its dependants may start. */
   readonly end: number
+  /** The first core it was dropped on, from 0: it runs there, after what is ahead of it on that core. */
+  readonly core?: number
+  /** The first core it runs on, as `place` put it: where it is drawn. */
+  readonly row?: number
 }
 
 export interface Schedule {
@@ -82,12 +88,12 @@ export interface Metrics {
 const msOf = (t: SimTask): number => t.ran?.ms ?? 0
 const afterOf = (t: SimTask): number => t.ran?.afterMs ?? 0
 /** The cores a task books, as the planner books them: a whole core at least. */
-const coresOf = (t: SimTask): number => bookedCores(t.ran?.cores ?? 1)
+export const coresOf = (t: SimTask): number => bookedCores(t.ran?.cores ?? 1)
 
 /** Each platform's earliest startup: the first worker of its quickest size. */
 function startups(s: Scenario): Map<string, number> {
   const out = new Map<string, number>()
-  for (const z of s.sizes) {
+  for (const z of kindsOf(s)) {
     const p = z.platform ?? s.options.home ?? s.sizes[0]?.platform ?? ''
     out.set(p, Math.min(out.get(p) ?? Infinity, firstStartup(s, z)))
   }
@@ -224,7 +230,7 @@ export function metrics(s: Scenario, sched: Schedule): Metrics {
     if (runs(t))
       work.set(platformOf(s, t), (work.get(platformOf(s, t)) ?? 0) + msOf(t) * coresOf(t))
   for (const [p, w] of work) {
-    const of = s.sizes.filter(
+    const of = kindsOf(s).filter(
       (z) => (z.platform ?? s.options.home ?? s.sizes[0]?.platform ?? '') === p,
     )
     const cpu = Math.max(0, ...of.map((z) => z.cpu))
@@ -398,51 +404,102 @@ export function settle(s: Scenario, sched: Schedule): Schedule {
   return { lanes, slots, endMs }
 }
 
+/** Each core's busy spans on a worker, from a command's start to its free. */
+type Rows = { from: number; to: number }[][]
+
 /**
- * Each slot moved to its earliest start on its own worker, in the order
- * they start now: its dependencies saved, the worker joined, the cores
- * free for its whole command.
+ * The earliest start at or after `from` where cores `row`..`row + n` are
+ * all free for `ms`.
  */
-export function compact(s: Scenario, sched: Schedule): Schedule {
+function fitRows(rows: Rows, row: number, n: number, ms: number, from: number): number {
+  const busy = rows.slice(row, row + n).flat()
+  const candidates = [from, ...busy.map((b) => b.to).filter((t) => t > from)].sort((a, b) => a - b)
+  return candidates.find((at) => busy.every((b) => b.to <= at + 1e-9 || at + ms <= b.from + 1e-9))!
+}
+
+/**
+ * Why task `id` can never run on worker `lane`, or undefined where it can:
+ * a worker that never joins, another platform, or fewer cores than the task
+ * books (a task never runs on a smaller worker).
+ */
+export function cannotRun(s: Scenario, lane: Lane, id: string): string | undefined {
+  const t = s.tasks.find((u) => u.id === id)
+  if (t === undefined) return 'no such task'
+  if (lane.joinAt === undefined) return `${lane.id} never joins`
+  if (lane.platform !== platformOf(s, t)) return `${lane.id} is another platform`
+  if (lane.cores < coresOf(t)) return `needs ${coresOf(t)} cores, ${lane.id} has ${lane.cores}`
+  return undefined
+}
+
+/**
+ * Every slot placed again on its own worker at the earliest start there:
+ * its dependencies saved, the worker joined, its cores free (the core it
+ * was dropped on, where it was). The order they start in now decides who
+ * gets a core first. A run drawn this way never breaks the graph and
+ * never holds a task back while its core is free.
+ */
+export function place(s: Scenario, sched: Schedule): Schedule {
   const byId = new Map(s.tasks.map((t) => [t.id, t]))
   const lanes = new Map(sched.lanes.map((l) => [l.id, l]))
-  const placed = new Map<string, Slot>()
-  const onLane = new Map<string, Slot[]>()
+  const onLane = new Map<string, Rows>()
+  const end = new Map<string, number>()
   const todo = [...sched.slots].sort((a, b) => a.start - b.start)
-  // Dependencies first: a slot waits for its dependencies' place.
-  const done = new Set<string>()
+  const waiting = new Set(todo.map((x) => x.id))
   const out: Slot[] = []
-  let guard = 0
-  while (todo.length > 0 && guard++ < 1e6) {
-    const i = todo.findIndex((x) =>
-      (byId.get(x.id)?.deps ?? []).every((d) => done.has(d) || !todo.some((y) => y.id === d)),
-    )
-    const x = todo.splice(i < 0 ? 0 : i, 1)[0]!
+  // Ends of tasks that run on no worker (hits, groups), as their dependencies end.
+  const ready = (t: SimTask): number => {
+    let r = 0
+    for (const d of t.deps) r = Math.max(r, endOf(d))
+    return r
+  }
+  const memo = new Map<string, number>()
+  const endOf = (id: string): number => {
+    if (end.has(id)) return end.get(id)!
+    if (memo.has(id)) return memo.get(id)!
+    const t = byId.get(id)
+    const v = t === undefined ? 0 : ready(t) + hitMs(s, t)
+    memo.set(id, v)
+    return v
+  }
+  const upstream = (id: string, seen = new Set<string>()): boolean =>
+    (byId.get(id)?.deps ?? []).some((d) => {
+      if (seen.has(d)) return false
+      seen.add(d)
+      return waiting.has(d) || upstream(d, seen)
+    })
+  while (todo.length > 0) {
+    let i = todo.findIndex((x) => !upstream(x.id))
+    if (i < 0) i = 0
+    const x = todo.splice(i, 1)[0]!
+    waiting.delete(x.id)
+    memo.clear()
     const t = byId.get(x.id)
     const l = lanes.get(x.worker)
     if (t === undefined || l === undefined) {
+      end.set(x.id, x.end)
       out.push(x)
-      done.add(x.id)
       continue
     }
-    const ready =
-      readyTimes(s, { lanes: sched.lanes, slots: [...placed.values()], endMs: 0 }).get(x.id) ?? 0
-    const lo = Math.max(ready, l.joinAt ?? l.spawnAt)
-    const mine = onLane.get(l.id) ?? []
-    const need = Math.min(l.cores, coresOf(t))
+    const rows = onLane.get(l.id) ?? Array.from({ length: l.cores }, () => [])
+    const lo = Math.max(ready(t), l.joinAt ?? l.spawnAt)
+    // A task books whole cores here: the ones it is drawn on.
+    const n = Math.min(l.cores, Math.ceil(coresOf(t) - 1e-9))
     const ms = msOf(t)
-    const fits = (at: number): boolean => {
-      const load = loadOf(mine, new Map(mine.map((y) => [y.id, coresOf(byId.get(y.id)!)])), l.cores)
-      const pts = [at, ...load.at.filter((p) => p > at && p < at + ms)]
-      return pts.every((p) => load.get(p) + need <= l.cores + 1e-9)
+    const choices =
+      x.core === undefined
+        ? Array.from({ length: l.cores - n + 1 }, (_, r) => r)
+        : [Math.min(x.core, l.cores - n)]
+    let row = choices[0]!
+    let start = Infinity
+    for (const r of choices) {
+      const at = fitRows(rows, r, n, ms, lo)
+      if (at < start - 1e-9) [row, start] = [r, at]
     }
-    const candidates = [lo, ...mine.map((y) => y.free).filter((f) => f > lo)].sort((a, b) => a - b)
-    const start = candidates.find(fits) ?? candidates[candidates.length - 1]!
-    const y = { ...x, start, free: start + ms, end: start + ms + afterOf(t) }
-    placed.set(y.id, y)
-    onLane.set(l.id, [...mine, y])
+    for (let r = row; r < row + n; r++) rows[r]!.push({ from: start, to: start + ms })
+    const y = { ...x, start, row, free: start + ms, end: start + ms + afterOf(t) }
+    end.set(y.id, y.end)
+    onLane.set(l.id, rows)
     out.push(y)
-    done.add(y.id)
   }
   return settle(s, { ...sched, slots: out })
 }

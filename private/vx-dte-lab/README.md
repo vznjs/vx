@@ -9,23 +9,28 @@ vx run @vzn/vx-dte-lab#dev        # or: bun private/vx-dte-lab/src/serve.ts
 bun private/vx-dte-lab/src/serve.ts report.json other.json   # these show under "Files"
 ```
 
-- **Graph**: add projects and tasks, drag from a task's ● to another to
-  make it wait for the first. Per task: how long it takes, its cores, its
-  history (same, none, or a number), or a cache hit.
-- **Workers**: each kind's cores, startup, max, and the warm-up the
-  planner expects.
+- **Graph**: projects, tasks and links. Drag from a task's ● to another
+  to make it wait for the first. Per task: its time, cores and history
+  (empty: none).
+- **Workers**: one timeline, a row per worker, each with its cores as a
+  preset (xs 1 to xxl 32) or a number. **Any size workers** lets the
+  planner also ask any number of each preset.
 - **Planner**: vx-dte's own sim (`packages/vx-dte/tests/sim.ts`) over its
-  own `Planner`, the code the orchestrator runs. Never a copy.
-- **Yours**: drag a task to another time or worker, a worker's startup to
-  ask it sooner. The metrics redo at once.
-- **Metrics**: the end against the line (each platform's first startup
-  plus the critical path), compute held against the floor (every task's
-  core time plus the startups of the fewest workers that end by the line),
-  empty workers, idle gaps, fake waits (ready, a worker of its platform
-  with the cores free, not started), and over-booked or impossible starts.
+  own `Planner`, the code the orchestrator runs. Never a copy. Its run is
+  drawn on the rows, with its wall time and CPU time (every worker's cores
+  from its ask to its leave).
+- **Moving**: drag a task to another worker or core. It starts as soon as
+  its dependencies are done and its core is free; a worker with fewer
+  cores than the task books refuses it. The moved run's numbers show
+  beside the planner's. A worker closes once its last task is done.
+- **Test**: shown when your run beats the planner. Plays both on every mix
+  of task times (each task ×0.5, ×1, ×1.5; all combinations up to 729,
+  else each task alone and all together), with history and without, and
+  lists each mix your run fails (past the line, or the planner better).
 - **Sim tests**: every `simulate` call of vx-dte's sim tests, recorded
-  with `VX_DTE_SIM_RECORD` the first time the server starts (about 20 s;
-  cached in `.cases/`, delete it to record again).
+  with `VX_DTE_SIM_RECORD` the first time the server starts (about 20 s),
+  and again whenever vx-dte's sources change (cached in `.cases/`). Only
+  small cases are listed: 3 projects and 10 tasks at most.
 
 ## The JSON
 

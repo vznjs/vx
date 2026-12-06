@@ -1,29 +1,20 @@
-// The page: pick or build a scenario, the planner plays it on the server,
-// you draw a better run, and the JSON carries all of it.
+// The page: tasks in a graph, workers as the rows of one timeline, the
+// planner's run drawn on them, and the JSON that carries all of it.
 
 import { read, report } from '../report.ts'
-import {
-  DEFAULT_STARTUP_MS,
-  FORMAT,
-  projectOf,
-  runs,
-  starter,
-  type Scenario,
-  type SimTask,
-  type WorkerSpec,
-} from '../scenario.ts'
-import { compact, metrics, settle, type Metrics, type Schedule } from '../schedule.ts'
-import { autoLayout, colors, H, renderGraph, W, type Selection } from './graph.ts'
-import { renderTimeline, sec } from './timeline.ts'
+import { projectOf, SIZES, starter, worker, type Scenario, type SimTask } from '../scenario.ts'
+import { cannotRun, metrics, place, type Lane, type Metrics, type Schedule } from '../schedule.ts'
+import { colors, renderGraph, type Selection } from './graph.ts'
+import { renderTimeline } from './timeline.ts'
 
 interface State {
   scenario: Scenario
   planner: Schedule | undefined
   plannerM: Metrics | undefined
+  /** The run as moved by hand, once a task was dragged; else the planner's is shown. */
   mine: Schedule | undefined
-  mineM: Metrics | undefined
-  /** The drawn run was moved: keep it across replans. */
-  edited: boolean
+  /** Workers removed from your run: a replan does not bring them back. */
+  removed: Set<string>
   selected: Selection | undefined
   problems: readonly string[]
 }
@@ -34,21 +25,96 @@ const st: State = {
   planner: undefined,
   plannerM: undefined,
   mine: undefined,
-  mineM: undefined,
-  edited: false,
+  removed: new Set(),
   selected: undefined,
   problems: [],
 }
 const SAVED = 'vx-dte-lab:last'
+/** Your run and the workers you removed, beside the scenario: a reload keeps what you drew. */
+const SAVED_MINE = 'vx-dte-lab:mine'
+const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
-// ---- scenario edits -------------------------------------------------------
+// ---- undo --------------------------------------------------------------------
+
+/** What an edit changes: the scenario, your run and the workers you removed. */
+const snapshot = (): string =>
+  JSON.stringify({
+    scenario: st.scenario,
+    mine: st.mine ?? null,
+    removed: [...st.removed],
+    planner: st.planner ?? null,
+  })
+const undo: string[] = []
+const redo: string[] = []
+let remembered = false
+
+/** Before an edit: the state to go back to. One per task, so an edit of many steps undoes at once. */
+function remember(): void {
+  if (remembered) return
+  remembered = true
+  queueMicrotask(() => (remembered = false))
+  const now = snapshot()
+  if (undo.at(-1) === now) return
+  undo.push(now)
+  if (undo.length > 200) undo.shift()
+  redo.length = 0
+}
+
+function restore(from: string[], to: string[]): void {
+  const back = from.pop()
+  if (back === undefined) return status(from === undo ? 'nothing to undo' : 'nothing to redo')
+  to.push(snapshot())
+  const s = JSON.parse(back) as {
+    scenario: Scenario
+    mine: Schedule | null
+    removed: string[]
+    planner: Schedule | null
+  }
+  // The planner's run as it was: it follows from the scenario, so nothing plays again.
+  clearTimeout(timer)
+  seq++
+  st.scenario = s.scenario
+  // A planner's run from before a replay finished may not fit the scenario: play it again then.
+  const ids = new Set(s.scenario.tasks.map((t) => t.id))
+  const fits = s.planner !== null && s.planner.slots.every((x) => ids.has(x.id))
+  st.planner = fits ? s.planner! : undefined
+  st.plannerM = st.planner === undefined ? undefined : metrics(st.scenario, st.planner)
+  st.mine = s.mine ?? undefined
+  st.removed.clear()
+  for (const id of s.removed) st.removed.add(id)
+  localStorage.setItem(SAVED, JSON.stringify(st.scenario))
+  $<HTMLInputElement>('any').checked = st.scenario.anyKind === true
+  if (st.selected?.kind === 'task' && task(st.selected.id) === undefined) st.selected = undefined
+  if (st.planner === undefined) schedulePlay()
+  drawGraph()
+  drawTask()
+  drawRun()
+  status(from === undo ? 'undone' : 'redone')
+}
+
+window.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey)) return
+  const k = e.key.toLowerCase()
+  if (k !== 'z' && k !== 'y') return
+  // A field keeps its own undo for the text in it.
+  const at = document.activeElement
+  if (at instanceof HTMLInputElement && at.type !== 'checkbox') return
+  if (at instanceof HTMLTextAreaElement) return
+  e.preventDefault()
+  if (k === 'y' || e.shiftKey) restore(redo, undo)
+  else restore(undo, redo)
+})
+
+// ---- edits -------------------------------------------------------------------
 
 function set(next: Scenario, replan = true): void {
+  remember()
   st.scenario = next
   localStorage.setItem(SAVED, JSON.stringify(next))
   if (replan) schedulePlay()
   drawGraph()
-  drawInspector()
+  drawTask()
+  $<HTMLInputElement>('any').checked = next.anyKind === true
 }
 
 const task = (id: string): SimTask | undefined => st.scenario.tasks.find((t) => t.id === id)
@@ -66,11 +132,6 @@ function renameTask(from: string, to: string): void {
     layout[to] = layout[from]!
     delete layout[from]
   }
-  if (st.mine !== undefined)
-    st.mine = {
-      ...st.mine,
-      slots: st.mine.slots.map((x) => (x.id === from ? { ...x, id: to } : x)),
-    }
   st.selected = { kind: 'task', id: to }
   set({
     ...s,
@@ -83,20 +144,11 @@ function renameTask(from: string, to: string): void {
   })
 }
 
-function addTask(project: string, at?: { x: number; y: number }): void {
+function addTask(project: string): void {
   const s = st.scenario
   let i = 1
   const id = (n: number): string => (project === '' ? `task${n}` : `${project}#task${n}`)
   while (task(id(i)) !== undefined) i++
-  const layout = { ...autoLayout(s), ...s.layout }
-  const same = Object.entries(layout).filter(([k]) => projectOf(k) === project)
-  const pos = at ?? {
-    x: same.length > 0 ? Math.max(...same.map(([, p]) => p.x)) + W + 52 : 20,
-    y:
-      same.length > 0
-        ? same[0]![1].y
-        : Math.max(20, ...Object.values(layout).map((p) => p.y + H + 14)),
-  }
   const t: SimTask = {
     id: id(i),
     deps: [],
@@ -105,23 +157,20 @@ function addTask(project: string, at?: { x: number; y: number }): void {
     ran: { ms: 30_000, cores: 1, memory: 5e8 },
   }
   st.selected = { kind: 'task', id: t.id }
-  set({ ...s, tasks: [...s.tasks, t], layout: { ...layout, [t.id]: pos } })
+  set({ ...s, tasks: [...s.tasks, t] })
 }
 
 function remove(sel: Selection): void {
   const s = st.scenario
-  if (sel.kind === 'edge') {
-    st.selected = undefined
-    set({
+  st.selected = undefined
+  if (sel.kind === 'edge')
+    return set({
       ...s,
       tasks: s.tasks.map((t) =>
         t.id === sel.to ? { ...t, deps: t.deps.filter((d) => d !== sel.from) } : t,
       ),
     })
-    return
-  }
   const { [sel.id]: _gone, ...layout } = s.layout ?? {}
-  st.selected = undefined
   set({
     ...s,
     layout,
@@ -131,83 +180,122 @@ function remove(sel: Selection): void {
   })
 }
 
-function dependsOn(a: string, b: string): boolean {
-  const seen = new Set<string>()
-  const walk = (id: string): boolean => {
-    if (id === b) return true
-    if (seen.has(id)) return false
-    seen.add(id)
-    return (task(id)?.deps ?? []).some(walk)
-  }
-  return walk(a)
-}
-
 function addEdge(from: string, to: string): void {
   if (task(to)?.deps.includes(from) === true) return
-  if (dependsOn(from, to))
-    return status(`${from} already waits on ${to}: that edge would make a cycle`)
+  const seen = new Set<string>()
+  const reaches = (id: string): boolean => {
+    if (id === to) return true
+    if (seen.has(id)) return false
+    seen.add(id)
+    return (task(id)?.deps ?? []).some(reaches)
+  }
+  if (reaches(from)) return status(`${from} already waits on ${to}: that link would make a cycle`)
   updateTask(to, (t) => ({ ...t, deps: [...t.deps, from] }))
 }
 
-// ---- the planner's play -------------------------------------------------------
+function addWorker(): void {
+  const s = st.scenario
+  let n = 1
+  // A fresh name: never one a removed worker had, which stays removed.
+  while (s.sizes.some((z) => z.name === `w${n}`) || st.removed.has(`w${n}#1`)) n++
+  set({ ...s, sizes: [...s.sizes, worker(n, 4)] })
+}
+
+function setCores(size: string, cpu: number): void {
+  const s = st.scenario
+  set({
+    ...s,
+    sizes: s.sizes.map((z) => (z.name === size ? { ...z, cpu, memory: cpu * 4e9 } : z)),
+  })
+}
+
+// ---- the planner's play ------------------------------------------------------
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let seq = 0
 function schedulePlay(): void {
   clearTimeout(timer)
-  timer = setTimeout(() => void plan(), 200)
+  timer = setTimeout(() => void plan(), 150)
 }
 
 async function plan(): Promise<void> {
   const mine = ++seq
-  const started = performance.now()
-  status('planning…')
   const res = await fetch('/api/play', { method: 'POST', body: JSON.stringify(st.scenario) })
   const body = (await res.json()) as { schedule?: Schedule; problems?: string[] }
   if (mine !== seq) return
-  if (body.schedule === undefined) {
-    st.problems = body.problems ?? ['the planner failed']
-    status('')
-    drawRun()
-    return
-  }
-  st.problems = []
+  st.problems = body.schedule === undefined ? (body.problems ?? ['the planner failed']) : []
   st.planner = body.schedule
-  st.plannerM = metrics(st.scenario, st.planner)
-  if (st.scenario.expected !== undefined && !st.edited) st.edited = true
-  const drawn = st.mine ?? st.scenario.expected
-  // Untouched, the drawn run is the planner's as the sim played it; settled only once moved.
-  st.mine =
-    st.edited && drawn !== undefined ? settle(st.scenario, merge(drawn, st.planner)) : st.planner
-  st.mineM = metrics(st.scenario, st.mine)
-  status(`planned in ${Math.round(performance.now() - started)} ms`)
+  st.plannerM = body.schedule === undefined ? undefined : metrics(st.scenario, body.schedule)
+  if (st.mine !== undefined && st.planner !== undefined) st.mine = replace(st.mine, st.planner)
   drawRun()
 }
 
-/** The drawn run kept where its tasks still run; a task new to the graph where the planner put it. */
-function merge(mine: Schedule, planner: Schedule): Schedule {
-  const live = new Set(st.scenario.tasks.filter(runs).map((t) => t.id))
-  const slots = mine.slots.filter((x) => live.has(x.id))
-  const have = new Set(slots.map((x) => x.id))
-  const lanes = [...mine.lanes]
-  for (const x of planner.slots)
-    if (!have.has(x.id)) {
-      slots.push(x)
-      if (!lanes.some((l) => l.id === x.worker))
-        lanes.push(planner.lanes.find((l) => l.id === x.worker)!)
-    }
-  return { lanes, slots, endMs: 0 }
+/**
+ * Every worker the scenario declares, asked or not, beside the planner's: what a task can be
+ * moved to. Each planner worker closes once its last task is done, never idling to a later leave.
+ */
+function withIdle(p: Schedule): Schedule {
+  const used = new Set(p.lanes.map((l) => l.size))
+  const home = st.scenario.options.home ?? st.scenario.sizes[0]?.platform ?? ''
+  const idle: Lane[] = st.scenario.sizes
+    .filter((z) => !used.has(z.name))
+    .map((z) => ({
+      id: `${z.name}#1`,
+      size: z.name,
+      cores: z.cpu,
+      platform: z.platform ?? home,
+      spawnAt: 0,
+      joinAt: z.startupMs,
+      leaveAt: z.startupMs,
+    }))
+  // A lost worker held its cores until it was lost, working: it keeps its leave.
+  const closed = p.lanes.map((l) =>
+    l.lost === true
+      ? l
+      : {
+          ...l,
+          leaveAt: Math.max(
+            l.joinAt ?? l.spawnAt,
+            ...p.slots.filter((x) => x.worker === l.id).map((x) => x.end),
+          ),
+        },
+  )
+  return { ...p, lanes: [...closed, ...idle] }
 }
 
-function changeMine(next: Schedule): void {
-  st.edited = true
-  st.mine = settle(st.scenario, next)
-  st.mineM = metrics(st.scenario, st.mine)
-  set({ ...st.scenario, expected: st.mine }, false)
-  drawRun()
+/** The moved run again after an edit: each task kept on its worker where it still runs, else the planner's. */
+function replace(mine: Schedule, planner: Schedule): Schedule {
+  const base = withIdle(planner)
+  const cpu = new Map(st.scenario.sizes.map((z) => [z.name, z.cpu]))
+  const lanes = [
+    ...mine.lanes
+      .filter((l) => cpu.has(l.size) || base.lanes.some((b) => b.id === l.id))
+      .map((l) => ({ ...l, cores: cpu.get(l.size) ?? l.cores })),
+    // Your rows are yours: only a worker you declared since (+ Worker) joins them, never one
+    // the planner asked, so the Any size switch changes the planner's run, not yours.
+    ...base.lanes.filter(
+      (b) => !st.removed.has(b.id) && cpu.has(b.size) && !mine.lanes.some((l) => l.size === b.size),
+    ),
+  ]
+  const kept = new Map(mine.slots.map((x) => [x.id, x]))
+  const slots = planner.slots.map((x) => {
+    const k = kept.get(x.id)
+    if (k !== undefined && lanes.some((l) => l.id === k.worker)) return k
+    if (lanes.some((l) => l.id === x.worker)) return x
+    // On a worker you removed: the first that can run it.
+    const to = lanes.find((l) => cannotRun(st.scenario, l, x.id) === undefined)
+    return to === undefined ? x : { ...x, worker: to.id }
+  })
+  return place(st.scenario, { lanes, slots, endMs: 0 })
 }
 
-// ---- drawing ---------------------------------------------------------------
+/** A run's numbers count only the workers it asked: a declared worker with no task costs nothing. */
+const asked = (r: Schedule): Schedule => ({
+  ...r,
+  lanes: r.lanes.filter((l) => r.slots.some((x) => x.worker === l.id)),
+})
+
+// ---- drawing -----------------------------------------------------------------
 
 function drawGraph(): void {
   renderGraph($('canvas'), st.scenario, {
@@ -216,189 +304,324 @@ function drawGraph(): void {
     onSelect: (sel) => {
       st.selected = sel
       drawGraph()
-      drawInspector()
+      drawTask()
     },
     onMove: (id, x, y) => {
-      const layout = { ...autoLayout(st.scenario), ...st.scenario.layout, [id]: { x, y } }
+      st.selected = { kind: 'task', id }
+      drawTask()
+      const layout = { ...st.scenario.layout, [id]: { x, y } }
       set({ ...st.scenario, layout }, false)
     },
     onEdge: addEdge,
   })
-  const name = $<HTMLInputElement>('name')
-  if (document.activeElement !== name) name.value = st.scenario.name
+}
+
+/** The seconds a run took, with digits enough for a sub-second case. */
+const num = (ms: number): string => {
+  const v = ms / 1000
+  return v.toFixed(Math.abs(v) < 10 ? 3 : 1)
 }
 
 function drawRun(): void {
+  localStorage.setItem(
+    SAVED_MINE,
+    JSON.stringify(st.mine === undefined ? null : { mine: st.mine, removed: [...st.removed] }),
+  )
+  // A test result is of the run it tested: an edit since clears it.
+  if (tested !== JSON.stringify([st.scenario, st.mine])) $('stress').innerHTML = ''
   const p = st.planner
   const pm = st.plannerM
-  const box = $('metrics')
-  if (st.problems.length > 0) {
-    box.innerHTML = `<div class="problems">${st.problems.map(esc).join('<br>')}</div>`
+  if (st.problems.length > 0 || p === undefined || pm === undefined) {
+    $('numbers').innerHTML = `<div class="problems">${st.problems.map(esc).join('<br>')}</div>`
+    $('planner-numbers').innerHTML = ''
+    $('planner').innerHTML = ''
+    $('run').innerHTML = ''
     return
   }
-  if (p === undefined || pm === undefined || st.mine === undefined || st.mineM === undefined) return
-  const span = Math.max(p.endMs, st.mine.endMs, pm.lineMs, 1) * 1.04
-  const widthPx = Math.max(600, $('planner').clientWidth - 170)
-  const view = { spanMs: span, widthPx, colors: colors(st.scenario) }
-  renderTimeline($('planner'), st.scenario, p, pm, view)
-  renderTimeline($('mine'), st.scenario, st.mine, st.mineM, {
-    ...view,
-    onChange: changeMine,
-    onRemoveLane: (id) =>
-      changeMine({ ...st.mine!, lanes: st.mine!.lanes.filter((l) => l.id !== id) }),
+  // Placed by the lab's rules (whole cores, earliest start), as every edit and the test place it.
+  const run = st.mine ?? place(st.scenario, withIdle(p))
+  const m = metrics(st.scenario, asked(run))
+  const diff = (a: number, b: number, unit: string): string =>
+    Math.abs(b - a) < 0.5
+      ? ''
+      : ` <em class="${b < a ? 'better' : 'worse'}">${b > a ? '+' : '−'}${num(Math.abs(b - a))} ${unit}</em>`
+  $('planner-numbers').innerHTML =
+    `<span>Wall <b>${num(p.endMs)} s</b></span><span>CPU <b>${num(pm.heldCoreMs)} core·s</b></span>`
+  $('numbers').innerHTML =
+    `<span>Wall <b>${num(run.endMs)} s</b>${diff(p.endMs, run.endMs, 's')}</span><span>CPU <b>${num(m.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, m.heldCoreMs, 'core·s')}</span>${
+      run.endMs < p.endMs - 0.5 ||
+      (Math.abs(run.endMs - p.endMs) < 0.5 && m.heldCoreMs < pm.heldCoreMs - 0.5)
+        ? '<button id="test" type="button" title="Play your run and the planner on every mix of task times: each faster, as history, slower">Test</button>'
+        : ''
+    }${st.mine === undefined ? '' : '<button id="reset" type="button">Back to the planner\'s</button>'}`
+  const test = document.getElementById('test')
+  if (test !== null) test.onclick = () => void stressTest(run)
+  const reset = document.getElementById('reset')
+  if (reset !== null)
+    reset.onclick = () => {
+      remember()
+      st.mine = undefined
+      st.removed.clear()
+      drawRun()
+    }
+  const widthPx = Math.max(600, $('run').clientWidth - 230)
+  // One scale for both: the planner's run and yours, end against end.
+  const spanMs = Math.max(p.endMs, run.endMs, pm.lineMs, 1) * 1.04
+  // The planner's own run: only the workers it asked, as it asked them.
+  renderTimeline($('planner'), st.scenario, p, pm, {
+    widthPx,
+    spanMs,
+    colors: colors(st.scenario),
+    asked: () => true,
+    header: (lane, ran) => {
+      const el = document.createElement('div')
+      el.innerHTML = `<span${ran === 0 ? ' class="bad"' : ''}>${esc(lane.id)}</span><small>${lane.cores} cores${ran === 0 ? ' · <b class="bad">empty</b>' : ''}</small>`
+      return el
+    },
   })
-  box.innerHTML = metricsTable(pm, st.mineM) + legend()
-  $('details').innerHTML =
-    `<div class="lists">${details('Planner', pm)}${details('Yours', st.mineM)}</div>`
+  renderTimeline($('run'), st.scenario, run, m, {
+    widthPx,
+    spanMs,
+    colors: colors(st.scenario),
+    header,
+    asked: isAsked,
+    onAsk: (lane, at) =>
+      editMine((r) => ({
+        ...r,
+        lanes: r.lanes.map((l) =>
+          l.id === lane.id ? { ...l, spawnAt: at, joinAt: at + (l.joinAt! - l.spawnAt) } : l,
+        ),
+      })),
+    onMove: (id, worker, start, core) => {
+      const from = st.mine ?? withIdle(p)
+      remember()
+      st.mine = place(st.scenario, {
+        ...from,
+        slots: from.slots.map((x) => (x.id === id ? { ...x, worker, start, core } : x)),
+      })
+      drawRun()
+    },
+  })
 }
 
-const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
-const cs = (coreMs: number): string => `${+(coreMs / 1000).toFixed(0)} core·s`
-const pct = (v: number, of: number): string =>
-  of > 0 ? ` <small>${v >= 0 ? '+' : ''}${((v / of) * 100).toFixed(1)}%</small>` : ''
+/** Asked by the run shown: it ran a task there, or the planner asked it (and left it empty). */
+function isAsked(lane: Lane): boolean {
+  const run = st.mine ?? st.planner
+  if (run === undefined) return false
+  return (
+    run.slots.some((x) => x.worker === lane.id) ||
+    (st.mine === undefined && run.lanes.some((l) => l.id === lane.id))
+  )
+}
 
-function metricsTable(a: Metrics, b: Metrics): string {
-  type Row = [
-    label: string,
-    get: (m: Metrics) => number,
-    fmt: (v: number, m: Metrics) => string,
-    lower?: boolean,
-  ]
-  const rows: Row[] = [
-    ['Run ends', (m) => m.endMs, (v) => sec(v)],
-    ['Line: first startup + critical path', (m) => m.lineMs, (v) => sec(v), false],
-    ['Over the line', (m) => m.overLineMs, (v, m) => sec(v) + pct(v, m.lineMs)],
-    ['Compute held', (m) => m.heldCoreMs, (v) => cs(v)],
-    ['Compute floor: task core time + fewest startups', (m) => m.floorCoreMs, (v) => cs(v), false],
-    ['Over the floor', (m) => m.overFloorCoreMs, (v, m) => cs(v) + pct(v, m.floorCoreMs)],
-    [
-      'Workers joined (fewest that fit the line)',
-      (m) => m.workers,
-      (v, m) => `${v} <small>(${m.minWorkers})</small>`,
-    ],
-    ['Empty workers', (m) => m.empty.length, (v) => String(v)],
-    ['Asked, cancelled before joining', (m) => m.cancelled.length, (v) => String(v)],
-    [
-      'Idle gaps: online, nothing running',
-      (m) => m.gapMs,
-      (v, m) => `${sec(v)} <small>in ${m.gaps.length}</small>`,
-    ],
-    ['Idle cores while online', (m) => m.idleCoreMs, (v) => cs(v)],
-    [
-      'Fake waits: ready, cores free, not started',
-      (m) => m.fakeWaitMs,
-      (v, m) => `${sec(v)} <small>over ${m.fakeWaits.length} tasks</small>`,
-    ],
-    ['Workers over-booked: a task slowed', (m) => m.overbooked.length, (v) => String(v)],
-    ['Impossible: before its dependencies or worker', (m) => m.violations.length, (v) => String(v)],
-  ]
-  const body = rows
-    .map(([label, get, fmt, lower = true]) => {
-      const d = get(b) - get(a)
-      const cls = !lower || Math.abs(d) < 1e-6 ? '' : d < 0 ? 'better' : 'worse'
-      const ds =
-        Math.abs(d) < 1e-6
-          ? ''
-          : `${d > 0 ? '+' : '−'}${fmt(Math.abs(d), b).replace(/<small>.*<\/small>/, '')}`
-      return `<tr><td>${label}</td><td>${fmt(get(a), a)}</td><td>${fmt(get(b), b)}</td><td class="${cls}">${ds}</td></tr>`
+/** A worker's row header: its cores as a preset or a number, for a worker the scenario declares. */
+function header(lane: Lane, ran: number): HTMLElement {
+  const el = document.createElement('div')
+  const own = st.scenario.sizes.find((z) => z.name === lane.size)
+  const note = !isAsked(lane) ? 'not asked' : ran === 0 ? 'empty' : own ? '' : 'any size'
+  const preset = SIZES.find((z) => z.cpu === lane.cores)
+  el.innerHTML = `<span>${esc(lane.id)}</span>
+    <div class="cores">
+      <select aria-label="${esc(lane.id)} size">${SIZES.map((z) => `<option value="${z.cpu}"${z === preset ? ' selected' : ''}>${z.name}</option>`).join('')}<option value=""${preset ? '' : ' selected'}>cores</option></select>
+      <input type="number" min="1" step="1" value="${lane.cores}" aria-label="${esc(lane.id)} cores">
+      <button title="Remove this worker">×</button>
+    </div>${note ? `<small class="${note === 'empty' ? 'bad' : ''}">${note}</small>` : ''}`
+  const select = el.querySelector('select')!
+  const input = el.querySelector('input')!
+  // A worker the scenario declares changes for the planner too; one the planner picked
+  // changes in your run alone.
+  const resize = (cpu: number): void => {
+    if (own !== undefined) return setCores(own.name, cpu)
+    editMine((r) => ({
+      ...r,
+      lanes: r.lanes.map((l) => (l.id === lane.id ? { ...l, cores: cpu } : l)),
+    }))
+  }
+  select.onchange = () => {
+    if (select.value !== '') resize(Number(select.value))
+    else input.focus()
+  }
+  input.onchange = () => {
+    if (Number(input.value) >= 1) resize(Number(input.value))
+  }
+  el.querySelector('button')!.onclick = () => removeWorker(lane, own?.name)
+  return el
+}
+
+/** Your run changed by `f`, every task placed again at its earliest. */
+interface StressRow {
+  change: string
+  history: boolean
+  lineMs: number
+  planner: { endMs: number; heldCoreMs: number }
+  mine: { endMs: number; heldCoreMs: number }
+  drawn?: { tasks: SimTask[]; planner: Schedule; mine: Schedule }
+}
+
+let tested = ''
+/** How many mixes the test draws; the rest it counts. */
+const DRAWN_MIXES = 30
+
+/**
+ * Your run and the planner's on every mix of task times, drawn: each mix either run fails,
+ * the planner's timeline above yours, all on one time scale. Yours fails a mix when it ends
+ * past the line, or when the planner ends sooner or, as soon, with less CPU.
+ */
+async function stressTest(mine: Schedule): Promise<void> {
+  tested = JSON.stringify([st.scenario, st.mine])
+  const out = $('stress')
+  out.innerHTML = '<p class="hint">Testing…</p>'
+  const res = await fetch('/api/stress', {
+    method: 'POST',
+    body: JSON.stringify({ scenario: st.scenario, mine }),
+  })
+  const body = (await res.json()) as { rows?: StressRow[]; problems?: string[] }
+  if (body.rows === undefined) {
+    out.innerHTML = `<p class="bad">${esc((body.problems ?? ['failed']).join('; '))}</p>`
+    return
+  }
+  const over = (r: StressRow, x: { endMs: number }): boolean => x.endMs > r.lineMs + 0.5
+  const loses = (r: StressRow): boolean =>
+    r.planner.endMs < r.mine.endMs - 0.5 ||
+    (Math.abs(r.planner.endMs - r.mine.endMs) < 0.5 &&
+      r.planner.heldCoreMs < r.mine.heldCoreMs - 0.5)
+  const fails = (r: StressRow): boolean => over(r, r.mine) || loses(r)
+  const rows = body.rows
+  const mineFail = rows.filter(fails)
+  const plannerOver = rows.filter((r) => over(r, r.planner))
+  const shown = rows
+    .filter((r) => r.drawn !== undefined)
+    .sort((a, b) => Number(fails(b)) - Number(fails(a)) || a.change.length - b.change.length)
+  out.innerHTML = `<h2>Test: ${rows.length} mixes of task times (each ×0.5, ×1, ×1.5; with history and without)</h2>
+    <p class="numbers"><span>Yours fails <b class="${mineFail.length > 0 ? 'bad' : 'good'}">${mineFail.length}</b></span><span>Planner over the line <b class="${plannerOver.length > 0 ? 'bad' : 'good'}">${plannerOver.length}</b></span></p>
+    ${shown.length === 0 ? '<p class="hint">Yours holds the line and beats or ties the planner on every mix.</p>' : ''}`
+  const drawn = shown.slice(0, DRAWN_MIXES)
+  const spanMs =
+    Math.max(1, ...drawn.flatMap((r) => [r.planner.endMs, r.mine.endMs, r.lineMs])) * 1.04
+  const widthPx = Math.max(600, $('run').clientWidth - 230)
+  const lane = (lane: Lane, ran: number): HTMLElement => {
+    const el = document.createElement('div')
+    el.innerHTML = `<span${ran === 0 ? ' class="bad"' : ''}>${esc(lane.id)}</span><small>${lane.cores} cores</small>`
+    return el
+  }
+  for (const r of drawn) {
+    const s = { ...st.scenario, tasks: r.drawn!.tasks }
+    const card = document.createElement('div')
+    card.className = `mix${fails(r) ? ' fail' : ''}`
+    const why = [
+      over(r, r.mine) ? `yours over the line by ${num(r.mine.endMs - r.lineMs)} s` : '',
+      loses(r) ? 'the planner is better' : '',
+      over(r, r.planner) ? `planner over the line by ${num(r.planner.endMs - r.lineMs)} s` : '',
+    ].filter((v) => v !== '')
+    card.innerHTML = `<h3>${esc(r.change || 'as drawn')} · ${r.history ? 'with history' : 'no history'} <em>${esc(why.join(' · '))}</em></h3>
+      <div class="bar"><b>Planner</b><span>Wall ${num(r.planner.endMs)} s · CPU ${num(r.planner.heldCoreMs)} core·s</span></div><div class="tl"></div>
+      <div class="bar"><b>Yours</b><span>Wall ${num(r.mine.endMs)} s · CPU ${num(r.mine.heldCoreMs)} core·s</span></div><div class="tl"></div>`
+    const [pt, mt] = card.querySelectorAll<HTMLElement>('.tl')
+    const view = { widthPx, spanMs, colors: colors(s), header: lane }
+    renderTimeline(pt!, s, r.drawn!.planner, metrics(s, r.drawn!.planner), {
+      ...view,
+      asked: () => true,
     })
-    .join('')
-  return `<table><thead><tr><th></th><th>Planner</th><th>Yours</th><th>Yours − planner</th></tr></thead><tbody>${body}</tbody></table>`
+    renderTimeline(mt!, s, r.drawn!.mine, metrics(s, r.drawn!.mine), {
+      ...view,
+      asked: (l) => r.drawn!.mine.slots.some((x) => x.worker === l.id),
+    })
+    out.appendChild(card)
+  }
+  if (shown.length > drawn.length) {
+    const more = document.createElement('p')
+    more.className = 'hint'
+    more.textContent = `${shown.length - drawn.length} more failing mixes not drawn.`
+    out.appendChild(more)
+  }
 }
 
-function legend(): string {
-  const projects = [...colors(st.scenario)]
-    .slice(0, 12)
-    .map(
-      ([p, c]) =>
-        `<span><i style="background:${c}"></i>${esc(p === '' ? '(no project)' : p)}</span>`,
-    )
-    .join('')
-  return `<div class="legend"><span><i style="background:repeating-linear-gradient(135deg,#2c333b 0 3px,transparent 3px 6px)"></i>worker starting</span>${projects}<span><i style="outline:2px solid #f2f5ef;outline-offset:-2px"></i>critical path</span><span><i style="background:rgb(255 107 107 / 30%)"></i>idle gap</span><span><i style="background:#ff9d42;height:2px"></i>fake wait</span><span><i style="background:rgb(0 0 0 / 50%)"></i>check and save</span></div>`
+function editMine(f: (r: Schedule) => Schedule): void {
+  if (st.planner === undefined) return
+  remember()
+  st.mine = place(st.scenario, f(st.mine ?? withIdle(st.planner)))
+  drawRun()
 }
 
-function details(title: string, m: Metrics): string {
-  const li = (xs: readonly string[]): string =>
-    xs.length === 0 ? '<li>none</li>' : xs.map((x) => `<li>${esc(x)}</li>`).join('')
-  const gaps = [...m.gaps].sort((a, b) => b.to - b.from - (a.to - a.from)).slice(0, 8)
-  return `<div><h3>${title}</h3>
-    <b>Empty workers</b><ul>${li(m.empty)}</ul>
-    <b>Fake waits</b><ul>${li(m.fakeWaits.slice(0, 8).map((w) => `${w.task}: ready ${sec(w.readyAt)}, started ${sec(w.startAt)}, ${sec(w.freeMs)} with cores free`))}</ul>
-    <b>Longest idle gaps</b><ul>${li(gaps.map((g) => `${g.worker}: ${sec(g.from)} to ${sec(g.to)}`))}</ul>
-    <b>Impossible</b><ul>${li(m.violations.slice(0, 12))}</ul>
-    <b>Over-booked</b><ul>${li(m.overbooked.slice(0, 8))}</ul></div>`
+/**
+ * Worker `lane` gone from your run; its tasks move to the first worker that can run them.
+ * A worker the scenario declares is gone for the planner too.
+ */
+function removeWorker(lane: Lane, size: string | undefined): void {
+  const run = st.mine ?? (st.planner === undefined ? undefined : withIdle(st.planner))
+  if (run === undefined) return
+  const rest = run.lanes.filter((l) => l.id !== lane.id)
+  const moved = run.slots.map((x) => {
+    if (x.worker !== lane.id) return x
+    const to = rest.find((l) => cannotRun(st.scenario, l, x.id) === undefined)
+    return to === undefined ? undefined : { ...x, worker: to.id }
+  })
+  if (moved.includes(undefined))
+    return status(`no other worker can run ${lane.id}'s tasks: resize one or add one first`)
+  if (
+    size !== undefined &&
+    st.scenario.anyKind !== true &&
+    st.scenario.sizes.every((z) => z.name === size)
+  )
+    return status(`${lane.id} is the last worker kind: add one first, or turn on Any size workers`)
+  remember()
+  st.removed.add(lane.id)
+  st.mine = place(st.scenario, { ...run, lanes: rest, slots: moved as Schedule['slots'] })
+  if (size !== undefined)
+    set({ ...st.scenario, sizes: st.scenario.sizes.filter((z) => z.name !== size) })
+  drawRun()
 }
 
-function drawInspector(): void {
-  const box = $('inspector')
+function drawTask(): void {
+  const box = $('task')
   const sel = st.selected
   if (sel?.kind === 'edge') {
-    box.innerHTML = `<h3>Edge</h3><p><code>${esc(sel.to)}</code> waits for <code>${esc(sel.from)}</code>.</p><button class="danger" id="rm">Remove edge</button>`
+    box.innerHTML = `<p><code>${esc(sel.to)}</code> waits for <code>${esc(sel.from)}</code>.</p><button class="danger" id="rm">Remove link</button>`
     $('rm').onclick = () => remove(sel)
     return
   }
   const t = sel?.kind === 'task' ? task(sel.id) : undefined
-  if (t !== undefined) return taskForm(box, t)
-  workersForm(box)
-}
-
-function taskForm(box: HTMLElement, t: SimTask): void {
+  if (t === undefined) {
+    box.innerHTML =
+      '<p class="hint">Select a task to edit it. Drag from its ● to another task: that one waits for it.</p>'
+    return
+  }
   const project = projectOf(t.id)
   const name = project === '' ? t.id : t.id.slice(project.length + 1)
-  const mode = t.known === null ? 'none' : t.known === undefined ? 'same' : 'number'
-  const projects = [...new Set(st.scenario.tasks.map((u) => projectOf(u.id)))]
-  box.innerHTML = `<h3>Task</h3>
-    <label>Project <input type="text" id="t-project" list="projects" value="${esc(project)}"></label>
-    <datalist id="projects">${projects.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+  const ms = t.ran?.ms ?? 0
+  const known = t.known === null ? undefined : (t.known?.ms ?? ms)
+  box.innerHTML = `<label>Project <input type="text" id="t-project" value="${esc(project)}"></label>
     <label>Name <input type="text" id="t-name" value="${esc(name)}"></label>
-    <label>Runs <select id="t-runs"><option value="miss">missed: runs on a worker</option><option value="hit">cache hit: restored</option></select></label>
-    <div id="t-ran">
-      <label>Takes (s) <input type="number" id="t-ms" min="0" step="0.1" value="${(t.ran?.ms ?? 30_000) / 1000}"></label>
-      <label>Cores <input type="number" id="t-cores" min="0.1" step="0.25" value="${t.ran?.cores ?? 1}"></label>
-      <label>Save after (s) <input type="number" id="t-after" min="0" step="0.1" value="${(t.ran?.afterMs ?? 0) / 1000}"></label>
-      <label>History <select id="t-mode"><option value="same">same as it takes</option><option value="none">none (unknown)</option><option value="number">a number</option></select></label>
-      <label id="t-known-row">History (s) <input type="number" id="t-known" min="0" step="0.1" value="${t.known ? t.known.ms / 1000 : (t.ran?.ms ?? 0) / 1000}"></label>
-    </div>
-    <p class="source">Waits for: ${t.deps.length === 0 ? 'nothing' : t.deps.map(esc).join(', ')}</p>
-    <div class="row"><button class="danger" id="t-rm">Delete task</button></div>`
-  const runsSel = $<HTMLSelectElement>('t-runs')
-  runsSel.value = t.ran === undefined ? 'hit' : 'miss'
-  $('t-ran').hidden = t.ran === undefined
-  const modeSel = $<HTMLSelectElement>('t-mode')
-  modeSel.value = mode
-  $('t-known-row').hidden = mode !== 'number'
-  const num = (id: string): number => Number($<HTMLInputElement>(id).value)
-  const apply = (): void => {
-    const ran =
-      runsSel.value === 'hit'
-        ? undefined
-        : {
-            ...(t.ran ?? { memory: 5e8 }),
-            ms: num('t-ms') * 1000,
-            cores: num('t-cores'),
-            ...(num('t-after') > 0 ? { afterMs: num('t-after') * 1000 } : {}),
-          }
-    if (ran !== undefined && num('t-after') <= 0) delete (ran as { afterMs?: number }).afterMs
-    const m = modeSel.value
+    <label>Takes (s) <input type="number" id="t-ms" min="0" step="0.1" value="${ms / 1000}"></label>
+    <label>Cores <input type="number" id="t-cores" min="0" step="0.25" value="${t.ran?.cores ?? 1}"></label>
+    <label>History (s) <input type="number" id="t-known" min="0" step="0.1" placeholder="none" value="${known === undefined ? '' : known / 1000}"></label>
+    <button class="danger" id="t-rm">Delete task</button>`
+  const val = (id: string): string => $<HTMLInputElement>(id).value.trim()
+  // History is written only when its own field changes: untouched, it keeps meaning what it
+  // meant (the task's own time, a number, or none). A cache hit stays one until given a time.
+  const apply = (history: boolean): void => {
+    const hit = t.ran === undefined && Number(val('t-ms')) === 0
+    const ran = {
+      ...(t.ran ?? { memory: 5e8 }),
+      ms: Number(val('t-ms')) * 1000,
+      cores: Number(val('t-cores')),
+    }
     updateTask(t.id, (u) => {
-      const { ran: _r, known: _k, ...rest } = u
-      return {
-        ...rest,
-        ...(ran === undefined ? {} : { ran }),
-        ...(m === 'none'
-          ? { known: null }
-          : m === 'number'
-            ? { known: { ms: num('t-known') * 1000, memory: ran?.memory ?? 5e8 } }
-            : {}),
-      }
+      const { ran: _r, known, ...rest } = u
+      const k = !history
+        ? known
+        : val('t-known') === ''
+          ? null
+          : { ms: Number(val('t-known')) * 1000, memory: ran.memory }
+      return { ...rest, ...(hit ? {} : { ran }), ...(k === undefined ? {} : { known: k }) }
     })
   }
-  for (const id of ['t-ms', 't-cores', 't-after', 't-known']) $(id).onchange = apply
-  runsSel.onchange = apply
-  modeSel.onchange = apply
+  $('t-ms').onchange = () => apply(false)
+  $('t-cores').onchange = () => apply(false)
+  $('t-known').onchange = () => apply(true)
   const rename = (): void => {
-    const p = $<HTMLInputElement>('t-project').value.trim()
-    const n = $<HTMLInputElement>('t-name').value.trim()
+    const p = val('t-project')
+    const n = val('t-name')
     if (n !== '') renameTask(t.id, p === '' ? n : `${p}#${n}`)
   }
   $('t-project').onchange = rename
@@ -406,143 +629,42 @@ function taskForm(box: HTMLElement, t: SimTask): void {
   $('t-rm').onclick = () => remove({ kind: 'task', id: t.id })
 }
 
-function workersForm(box: HTMLElement): void {
-  const s = st.scenario
-  const expects = s.options.warmUpsMs ?? {}
-  const src = s.source
-  box.innerHTML = `<h3>Workers</h3>
-    <table><thead><tr><th>kind</th><th>cores</th><th>startup s</th><th>planner expects s</th><th>max</th><th></th></tr></thead><tbody>
-    ${s.sizes
-      .map(
-        (
-          z,
-          i,
-        ) => `<tr><td><input type="text" data-i="${i}" data-k="name" value="${esc(z.name)}"></td>
-      <td><input type="number" data-i="${i}" data-k="cpu" min="1" value="${z.cpu}"></td>
-      <td><input type="number" data-i="${i}" data-k="startupMs" min="0" step="0.5" value="${z.startupMs / 1000}"></td>
-      <td><input type="number" data-i="${i}" data-k="expects" min="0" step="0.5" placeholder="20" value="${expects[z.name] === undefined ? '' : expects[z.name]! / 1000}"></td>
-      <td><input type="number" data-i="${i}" data-k="max" min="1" placeholder="∞" value="${Number.isFinite(z.max) ? z.max : ''}"></td>
-      <td>${s.sizes.length > 1 ? `<button data-rm="${i}">×</button>` : ''}</td></tr>`,
-      )
-      .join('')}
-    </tbody></table>
-    <div class="row"><button id="add-size">+ Worker kind</button></div>
-    ${s.warmUps === undefined ? '' : '<p class="hint">This case recorded each worker\'s own startup; changing a kind\'s startup drops that record for it.</p>'}
-    <p class="hint">Startup: from the ask to the join. Planner expects: the warm-up it learned from earlier runs (empty: its 20 s default).</p>
-    <h3>Run options <small>the sim's, as JSON</small></h3>
-    <textarea id="opts" rows="8">${esc(JSON.stringify({ options: s.options, ...(s.lost ? { lost: s.lost } : {}), ...(s.warmUps ? { warmUps: s.warmUps } : {}) }, null, 1))}</textarea>
-    <div class="row"><button id="opts-apply">Apply options</button></div>
-    ${src === undefined ? '' : `<h3>From the suite</h3><p class="source">${esc(src.file)}:${src.line}<br>${esc(src.title)}${src.endMs === undefined ? '' : `<br>ended at ${sec(src.endMs)} there`}</p>`}
-    <p class="hint">Select a task to edit it. ${s.tasks.length} tasks.</p>`
-  for (const input of box.querySelectorAll<HTMLInputElement>('input[data-k]'))
-    input.onchange = () => {
-      const i = Number(input.dataset.i)
-      const k = input.dataset.k!
-      const z = s.sizes[i]!
-      const v = input.value.trim()
-      if (k === 'expects') {
-        const w = { ...expects }
-        if (v === '') delete w[z.name]
-        else w[z.name] = Number(v) * 1000
-        return set({ ...s, options: { ...s.options, warmUpsMs: w } })
-      }
-      let next: WorkerSpec = z
-      if (k === 'name') next = { ...z, name: v }
-      if (k === 'cpu') next = { ...z, cpu: Number(v) }
-      if (k === 'startupMs') next = { ...z, startupMs: Number(v) * 1000 }
-      if (k === 'max') next = { ...z, max: v === '' ? Infinity : Number(v) }
-      const warmUps = k === 'startupMs' ? s.warmUps?.filter((w) => w.size !== z.name) : s.warmUps
-      set({
-        ...s,
-        sizes: s.sizes.map((y, j) => (j === i ? next : y)),
-        ...(warmUps === undefined || warmUps.length === 0 ? { warmUps: undefined } : { warmUps }),
-      } as Scenario)
-    }
-  for (const b of box.querySelectorAll<HTMLButtonElement>('button[data-rm]'))
-    b.onclick = () => set({ ...s, sizes: s.sizes.filter((_, j) => j !== Number(b.dataset.rm)) })
-  $('add-size').onclick = () => {
-    let n = s.sizes.length + 1
-    while (s.sizes.some((z) => z.name === `kind${n}`)) n++
-    const base = s.sizes[0]!
-    set({ ...s, sizes: [...s.sizes, { ...base, name: `kind${n}`, startupMs: DEFAULT_STARTUP_MS }] })
-  }
-  $('opts-apply').onclick = () => {
-    try {
-      const v = JSON.parse($<HTMLTextAreaElement>('opts').value) as Pick<
-        Scenario,
-        'options' | 'lost' | 'warmUps'
-      >
-      const { lost: _l, warmUps: _w, ...rest } = s
-      set({
-        ...rest,
-        options: v.options ?? {},
-        ...(v.lost ? { lost: v.lost } : {}),
-        ...(v.warmUps ? { warmUps: v.warmUps } : {}),
-      })
-    } catch (e) {
-      status(`options: ${(e as Error).message}`)
-    }
-  }
-}
-
-// ---- picking, import, export ---------------------------------------------
+// ---- load and export ----------------------------------------------------------
 
 function status(text: string): void {
   $('status').textContent = text
 }
 
 function load(s: Scenario, from: string): void {
+  remember()
   st.selected = undefined
-  st.edited = false
-  st.mine = undefined
   st.planner = undefined
+  st.mine = undefined
+  st.removed.clear()
   set(s)
   status(`loaded ${from}`)
 }
 
 function loadText(text: string, from: string): void {
   const r = read(text)
-  if (r.scenario === undefined) {
-    st.problems = r.problems
-    drawRun()
-    return status(`${from}: ${r.problems.length} problems`)
-  }
+  // Not a case: say why and keep what is open.
+  if (r.scenario === undefined) return status(`${from} is not a lab case: ${r.problems.join('; ')}`)
   load(r.scenario, from)
 }
 
-interface CaseRow {
-  i: number
-  name: string
-  source?: { file: string; line: number }
-}
-
 async function fillPicker(): Promise<void> {
-  const pick = $<HTMLSelectElement>('pick')
   const [cases, files] = await Promise.all([
     fetch('/api/cases').then(
-      (r) => r.json() as Promise<{ phase: string; error?: string; cases: CaseRow[] }>,
+      (r) => r.json() as Promise<{ phase: string; cases: { i: number; name: string }[] }>,
     ),
     fetch('/api/files').then((r) => r.json() as Promise<{ i: number; name: string }[]>),
   ])
-  const groups = new Map<string, CaseRow[]>()
-  for (const c of cases.cases)
-    groups.set(c.source?.file ?? 'other', [...(groups.get(c.source?.file ?? 'other') ?? []), c])
-  pick.innerHTML = `<option value="">Pick a scenario…</option><option value="starter">New: three projects</option>${
-    files.length === 0
-      ? ''
-      : `<optgroup label="Files">${files.map((f) => `<option value="file:${f.i}">${esc(f.name)}</option>`).join('')}</optgroup>`
-  }${[...groups]
-    .map(
-      ([file, cs]) =>
-        `<optgroup label="${esc(file)}">${cs.map((c) => `<option value="case:${c.i}">${esc(c.name)}</option>`).join('')}</optgroup>`,
-    )
-    .join('')}${
-    cases.phase === 'loading'
-      ? '<option disabled>sim tests: recording every case…</option>'
-      : cases.phase === 'error'
-        ? `<option disabled>sim tests failed: ${esc(cases.error ?? '')}</option>`
-        : ''
-  }`
+  $('pick').innerHTML =
+    `<option value="">Load a case…</option><option value="starter">New</option>${files
+      .map((f) => `<option value="file:${f.i}">${esc(f.name)}</option>`)
+      .join(
+        '',
+      )}${cases.cases.map((c) => `<option value="case:${c.i}">${esc(c.name)}</option>`).join('')}`
   if (cases.phase === 'loading') setTimeout(() => void fillPicker(), 3000)
 }
 
@@ -553,31 +675,27 @@ $('pick').onchange = async () => {
   if (kind === 'case') loadText(await (await fetch(`/api/cases/${i}`)).text(), 'a sim test case')
   if (kind === 'file') loadText(await (await fetch(`/api/files/${i}`)).text(), 'a file')
 }
-$('new').onclick = () =>
-  load(
-    {
-      format: FORMAT,
-      name: 'New scenario',
-      sizes: starter().sizes,
-      options: starter().options,
-      tasks: [],
-    },
-    'an empty scenario',
-  )
 $('import').onclick = () => $('file').click()
-$('rerecord').onclick = async () => {
-  await fetch('/api/cases/refresh', { method: 'POST' })
-  status('recording the sim tests…')
-  void fillPicker()
+$('paste').onclick = async () => {
+  try {
+    loadText(await navigator.clipboard.readText(), 'the clipboard')
+  } catch {
+    status('the browser refused the clipboard: press Cmd+V instead')
+  }
 }
+// Cmd+V anywhere but a text field loads the case on the clipboard.
+window.addEventListener('paste', (e) => {
+  const at = document.activeElement
+  if (at instanceof HTMLInputElement && at.type !== 'checkbox') return
+  if (at instanceof HTMLTextAreaElement) return
+  const text = (e.clipboardData?.getData('text') ?? '').trim()
+  if (!text.startsWith('{')) return
+  e.preventDefault()
+  loadText(text, 'the clipboard')
+})
 $<HTMLInputElement>('file').onchange = async () => {
   const f = $<HTMLInputElement>('file').files?.[0]
   if (f !== undefined) loadText(await f.text(), f.name)
-}
-$('paste').onclick = () => $<HTMLDialogElement>('paste-dialog').showModal()
-$<HTMLDialogElement>('paste-dialog').onclose = () => {
-  if ($<HTMLDialogElement>('paste-dialog').returnValue === 'load')
-    loadText($<HTMLTextAreaElement>('paste-text').value, 'pasted JSON')
 }
 document.addEventListener('dragover', (e) => e.preventDefault())
 document.addEventListener('drop', async (e) => {
@@ -585,73 +703,32 @@ document.addEventListener('drop', async (e) => {
   const f = e.dataTransfer?.files[0]
   if (f !== undefined) loadText(await f.text(), f.name)
 })
-$('export').onclick = () => $<HTMLDialogElement>('export-dialog').showModal()
-$<HTMLDialogElement>('export-dialog').onclose = async () => {
-  const how = $<HTMLDialogElement>('export-dialog').returnValue
-  if (how !== 'copy' && how !== 'save') return
+$('export').onclick = () => {
   if (st.planner === undefined) return status('nothing planned yet')
-  const r = report(
-    st.scenario,
-    st.planner,
-    st.edited ? st.mine : undefined,
-    $<HTMLTextAreaElement>('note').value,
-  )
-  const text = JSON.stringify(r, null, 1)
-  if (how === 'copy') {
-    await navigator.clipboard.writeText(text)
-    return status('copied the JSON')
-  }
+  const text = JSON.stringify(report(st.scenario, st.planner, undefined, ''), null, 1)
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
   a.download = `${st.scenario.name.replace(/[^\w.-]+/g, '-').slice(0, 60) || 'scenario'}.json`
   a.click()
   status(`saved ${a.download}`)
 }
-$<HTMLInputElement>('name').onchange = () =>
-  set({ ...st.scenario, name: $<HTMLInputElement>('name').value }, false)
-$('add-project').onclick = () => {
-  const name = prompt('Project name')?.trim()
-  if (name) addTask(name)
+$<HTMLInputElement>('any').onchange = () => {
+  const on = $<HTMLInputElement>('any').checked
+  if (!on && st.scenario.sizes.length === 0) {
+    $<HTMLInputElement>('any').checked = true
+    return status('no worker is declared: add one before turning Any size workers off')
+  }
+  set({ ...st.scenario, anyKind: on })
 }
+$('add-worker').onclick = addWorker
 $('add-task').onclick = () => {
   const sel = st.selected
   const p = sel?.kind === 'task' ? projectOf(sel.id) : projectOf(st.scenario.tasks[0]?.id ?? '')
   addTask(p)
 }
-$('layout').onclick = () => {
-  const { layout: _l, ...rest } = st.scenario
-  set(rest as Scenario, false)
-}
-$('reset').onclick = () => {
-  if (st.planner === undefined) return
-  st.edited = false
-  const { expected: _e, ...rest } = st.scenario
-  st.mine = st.planner
-  st.mineM = st.plannerM
-  set(rest as Scenario, false)
-  drawRun()
-}
-$('compact').onclick = () => st.mine && changeMine(compact(st.scenario, st.mine))
-$('add-worker').onclick = () => {
-  if (st.mine === undefined) return
-  const z = st.scenario.sizes[0]!
-  let k = 1
-  while (st.mine.lanes.some((l) => l.id === `${z.name}#${k}`)) k++
-  changeMine({
-    ...st.mine,
-    lanes: [
-      ...st.mine.lanes,
-      {
-        id: `${z.name}#${k}`,
-        size: z.name,
-        cores: z.cpu,
-        platform: z.platform ?? st.scenario.options.home ?? '',
-        spawnAt: 0,
-        joinAt: z.startupMs,
-        leaveAt: z.startupMs,
-      },
-    ],
-  })
+$('add-project').onclick = () => {
+  const name = prompt('Project name')?.trim()
+  if (name) addTask(name)
 }
 document.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement).tagName
@@ -661,14 +738,31 @@ document.addEventListener('keydown', (e) => {
 })
 window.addEventListener('resize', drawRun)
 
-// ---- start -----------------------------------------------------------------
-
 const url = new URLSearchParams(location.search).get('url')
-if (url !== null) {
-  void fetch(url).then(async (r) => loadText(await r.text(), url))
-} else {
+if (url !== null)
+  void fetch(url).then(async (r) => {
+    loadText(await r.text(), url)
+    undo.length = 0
+  })
+else {
   const saved = localStorage.getItem(SAVED)
   if (saved === null) load(starter(), 'a new scenario')
-  else loadText(saved, 'your last scenario')
+  else {
+    const mine = JSON.parse(localStorage.getItem(SAVED_MINE) ?? 'null') as {
+      mine: Schedule
+      removed: string[]
+    } | null
+    loadText(saved, 'your last scenario')
+    if (mine !== null) {
+      st.mine = mine.mine
+      for (const id of mine.removed) st.removed.add(id)
+    }
+  }
+  // Opening the lab is not an edit to undo.
+  undo.length = 0
 }
 void fillPicker()
+$('tidy').onclick = () => {
+  const { layout: _drawn, ...s } = st.scenario
+  set(s, false)
+}

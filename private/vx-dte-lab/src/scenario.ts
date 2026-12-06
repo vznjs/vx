@@ -57,6 +57,8 @@ export interface Scenario {
   readonly lost?: Readonly<Record<string, number>>
   /** Where each task sits in the graph editor. */
   readonly layout?: Readonly<Record<string, { x: number; y: number }>>
+  /** Any size workers: the planner may also ask any number of each preset kind (`SIZES`). */
+  readonly anyKind?: boolean
   /** The run as it should go, drawn by hand: each worker and each task's slot on it. */
   readonly expected?: Schedule
 }
@@ -64,15 +66,22 @@ export interface Scenario {
 const map = (r: Record<string, number> | undefined) =>
   r === undefined ? undefined : new Map(Object.entries(r))
 
+/** The kinds a run may ask: the scenario's, and with `anyKind` every default it lacks. */
+export function kindsOf(s: Scenario): readonly WorkerSpec[] {
+  if (s.anyKind !== true) return s.sizes
+  return [...s.sizes, ...SIZES.filter((z) => !s.sizes.some((y) => y.name === z.name))]
+}
+
 /** The sim's graph and options for `s`. */
 export function toSim(s: Scenario): { graph: SimTask[]; options: SimOptions } {
   const { warmUpsMs, spreadsMs, paces, paceSpreads, likely, ...rest } = s.options
-  const startup = new Map(s.sizes.map((z) => [z.name, z.startupMs]))
+  const kinds = kindsOf(s)
+  const startup = new Map(kinds.map((z) => [z.name, z.startupMs]))
   const table = s.warmUps ?? []
   const lost = s.lost ?? {}
   const options: SimOptions = {
     ...rest,
-    sizes: s.sizes.map(({ startupMs: _s, ...z }) => z),
+    sizes: kinds.map(({ startupMs: _s, ...z }) => z),
     warmUpMs: (n, size, k) =>
       table.find((w) => w.n === n && w.size === size)?.ms ??
       table.find((w) => w.size === size && w.k === k)?.ms ??
@@ -119,7 +128,8 @@ export function problems(v: unknown): string[] {
   if (o === null || typeof o !== 'object') return ['not an object']
   if (o.format !== FORMAT) out.push(`format must be "${FORMAT}"`)
   if (typeof o.name !== 'string') out.push('name must be a string')
-  if (!Array.isArray(o.sizes) || o.sizes.length === 0) out.push('sizes must name a worker kind')
+  if (!Array.isArray(o.sizes) || (o.sizes.length === 0 && o.anyKind !== true))
+    out.push('sizes must name a worker kind, or anyKind be on')
   else
     for (const z of o.sizes)
       if (
@@ -187,6 +197,33 @@ export function revive(s: Scenario): Scenario {
 }
 
 /** A blank start: three projects, a build each, tests on the builds. */
+/** The preset kinds: xs 1 core up to xxl 32. Any size workers lets the planner ask any number of them. */
+export const SIZES: readonly WorkerSpec[] = (
+  [
+    ['xs', 1],
+    ['sm', 2],
+    ['md', 4],
+    ['lg', 8],
+    ['xl', 16],
+    ['xxl', 32],
+  ] as const
+).map(([name, cpu]) => ({
+  name,
+  cpu,
+  max: Infinity,
+  memory: cpu * 4e9,
+  startupMs: DEFAULT_STARTUP_MS,
+}))
+
+/** One worker of `cpu` cores, `w<n>`: a kind the run may ask once. */
+export const worker = (n: number, cpu: number): WorkerSpec => ({
+  name: `w${n}`,
+  cpu,
+  max: 1,
+  memory: cpu * 4e9,
+  startupMs: DEFAULT_STARTUP_MS,
+})
+
 export function starter(): Scenario {
   const t = (id: string, deps: string[], s: number, history: number | null = s): SimTask => ({
     id,
@@ -201,8 +238,8 @@ export function starter(): Scenario {
   return {
     format: FORMAT,
     name: 'Three projects',
-    sizes: [{ name: 'small', max: 4, cpu: 4, memory: 16e9, startupMs: 20_000 }],
-    options: { warmUpsMs: { small: 20_000 } },
+    sizes: [worker(1, 4), worker(2, 4)],
+    options: {},
     tasks: [
       t('ui#build', [], 30),
       t('ui#test', ['ui#build'], 45),

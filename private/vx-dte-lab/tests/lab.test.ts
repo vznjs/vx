@@ -5,8 +5,9 @@ import path from 'node:path'
 import { capture, titleAt } from '../src/cases.ts'
 import { play } from '../src/play.ts'
 import { read, report } from '../src/report.ts'
+import { stress } from '../src/stress.ts'
 import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
-import { compact, metrics, settle, type Schedule } from '../src/schedule.ts'
+import { cannotRun, metrics, place, settle, type Schedule } from '../src/schedule.ts'
 
 const t = (id: string, deps: string[], s: number, cores = 1): SimTask => ({
   id,
@@ -82,13 +83,79 @@ it('pulls each task to its earliest start on its own worker', () => {
     ],
     endMs: 0,
   }
-  const c = compact(two, sched)
+  const c = place(two, sched)
   expect(c.slots.map((x) => [x.id, x.start])).toEqual([
     ['a#build', 10_000],
     ['a#test', 20_000],
     ['b#lint', 40_000],
   ])
   expect(metrics(two, c).violations).toEqual([])
+})
+
+it('lands a dropped task the moment the graph lets it, never later', () => {
+  const lane = (id: string, cores: number) =>
+    ({ id, size: 'w', cores, platform: '', spawnAt: 0, joinAt: 10_000, leaveAt: 0 }) as const
+  const at = (sched: Schedule) => Object.fromEntries(sched.slots.map((x) => [x.id, x.start]))
+  const base: Schedule = {
+    lanes: [lane('w#1', 1), lane('w#2', 1)],
+    slots: [
+      { id: 'a#build', worker: 'w#1', start: 0, free: 0, end: 0 },
+      { id: 'a#test', worker: 'w#1', start: 0, free: 0, end: 0 },
+      { id: 'b#lint', worker: 'w#2', start: 0, free: 0, end: 0 },
+    ],
+    endMs: 0,
+  }
+  const drop = (sched: Schedule, id: string, worker: string, ms: number) =>
+    place(two, {
+      ...sched,
+      slots: sched.slots.map((x) => (x.id === id ? { ...x, worker, start: ms } : x)),
+    })
+  const run = place(two, base)
+  expect(at(run)).toEqual({ 'a#build': 10_000, 'a#test': 20_000, 'b#lint': 10_000 })
+  // Dropped at 5 s on w#2: it waits for a#build, then starts at once (b#lint is done by 15 s).
+  expect(at(drop(run, 'a#test', 'w#2', 5_000))['a#test']).toBe(20_000)
+  // Dropped at 90 s: no delay, it still starts when a#build ends.
+  expect(at(drop(run, 'a#test', 'w#1', 90_000))['a#test']).toBe(20_000)
+  // Dropped at 15 s on w#1, ahead of a#test: it takes the core first, a#test follows.
+  expect(at(drop(run, 'b#lint', 'w#1', 15_000))).toEqual({
+    'a#build': 10_000,
+    'b#lint': 20_000,
+    'a#test': 25_000,
+  })
+  expect(metrics(two, drop(run, 'b#lint', 'w#1', 15_000)).violations).toEqual([])
+  expect(cannotRun(two, { ...lane('m#1', 1), platform: 'mac' }, 'a#test')).toBe(
+    'm#1 is another platform',
+  )
+  expect(cannotRun(two, lane('w#1', 1), 'a#test')).toBeUndefined()
+  expect(cannotRun({ ...two, tasks: [t('a#test', [], 1, 2)] }, lane('w#1', 1), 'a#test')).toBe(
+    'needs 2 cores, w#1 has 1',
+  )
+  const { joinAt: _never, ...cancelled } = lane('w#3', 1)
+  expect(cannotRun(two, cancelled, 'a#test')).toBe('w#3 never joins')
+})
+
+it('runs a task dropped on a core there, after what is ahead of it on that core', () => {
+  const lane = {
+    id: 'w#1',
+    size: 'w',
+    cores: 2,
+    platform: '',
+    spawnAt: 0,
+    joinAt: 10_000,
+    leaveAt: 0,
+  }
+  const run = place(two, {
+    lanes: [lane],
+    slots: [
+      { id: 'a#build', worker: 'w#1', start: 0, free: 0, end: 0, core: 0 },
+      { id: 'b#lint', worker: 'w#1', start: 15_000, free: 0, end: 0, core: 0 },
+      { id: 'a#test', worker: 'w#1', start: 16_000, free: 0, end: 0 },
+    ],
+    endMs: 0,
+  })
+  const got = Object.fromEntries(run.slots.map((x) => [x.id, [x.start, x.row]]))
+  // b#lint waits for its core, a#build's; a#test, on no core, takes the free one at once.
+  expect(got).toEqual({ 'a#build': [10_000, 0], 'b#lint': [20_000, 0], 'a#test': [20_000, 1] })
 })
 
 it('exports a report that imports back as the same scenario and run', () => {
@@ -127,4 +194,17 @@ it('names a play by the test around it, a computed title as its expression', () 
   expect(titleAt(src.join('\n'), 2)).toBe('plain')
   expect(titleAt(src.join('\n'), 6)).toBe('c.name')
   expect(titleAt("it.each([1, 2])(\n  'seed %d',\n  (s) => run(s),", 3)).toBe('seed %d')
+})
+
+it('tests a drawn run on every mix of task times while that stays small, else each task alone', () => {
+  const two: Scenario = { ...starter(), tasks: starter().tasks.slice(0, 2) }
+  const rows = stress(two, play(two))
+  // 3 times for each of 2 tasks, with history and without.
+  expect(rows.length).toBe(3 ** 2 * 2)
+  const asDrawn = rows.find((r) => r.change === '' && r.history)!
+  expect(asDrawn.mine.endMs).toBe(asDrawn.planner.endMs)
+  const slower = rows.find((r) => r.change === `${two.tasks[0]!.id} ×1.5` && r.history)!
+  expect(slower.mine.endMs).toBeGreaterThan(asDrawn.mine.endMs)
+  // 7 tasks: as drawn, each faster and slower alone, all faster, all slower.
+  expect(stress(starter(), play(starter())).length).toBe((1 + 7 * 2 + 2) * 2)
 })
