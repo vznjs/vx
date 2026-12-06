@@ -26,6 +26,17 @@
         ]
       }
     },
+    "sim": {
+      "description": "the planner and sim tests the DTE lab replays",
+      "inputs": {
+        "files": [
+          "src/**",
+          "tests/**",
+          "scripts/**",
+          "package.json"
+        ]
+      }
+    },
     "lint": {
       "dependsOn": [
         "lint.*"

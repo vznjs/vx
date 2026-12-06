@@ -1,0 +1,167 @@
+{
+  "tasks": {
+    "install": {
+      "dependsOn": [
+        "^build"
+      ]
+    },
+    "lint": {
+      "dependsOn": [
+        "lint.*"
+      ]
+    },
+    "lint.oxlint": {
+      "description": "oxlint with tsgolint-backed type-aware checks",
+      "exec": {
+        "command": "oxlint --type-aware --type-check --ignore-pattern node_modules",
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ]
+          }
+        }
+      },
+      "dependsOn": [
+        "install",
+        "^sim"
+      ],
+      "inputs": {
+        "files": [
+          "*.ts",
+          "src/**",
+          "tests/**",
+          "package.json",
+          ".oxlintrc.json",
+          "tsconfig.json"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "lint.oxfmt": {
+      "description": "oxfmt --check (no rewrite; CI-safe)",
+      "exec": {
+        "command": "oxfmt --check .",
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*"
+            ],
+            "systemInfo": [
+              "vfs.disk-space"
+            ]
+          }
+        }
+      },
+      "dependsOn": [
+        "install"
+      ],
+      "inputs": {
+        "files": [
+          "**/*",
+          "package.json"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test": {
+      "dependsOn": [
+        "test.*"
+      ]
+    },
+    "test.bun": {
+      "description": "bun test",
+      "exec": {
+        "command": "bun test --only-failures --timeout=300000",
+        "env": {
+          "define": {
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*"
+            ]
+          }
+        }
+      },
+      "dependsOn": [
+        "install",
+        "^sim"
+      ],
+      "inputs": {
+        "files": [
+          "src/**",
+          "tests/**",
+          "package.json"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "dev": {
+      "dependsOn": [
+        "dev.*"
+      ]
+    },
+    "dev.bun": {
+      "description": "the DTE lab server (persistent)",
+      "dependsOn": [
+        "install",
+        "^sim"
+      ],
+      "exec": {
+        "command": "bun src/serve.ts",
+        "env": {
+          "define": {
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"
+          }
+        },
+        "persistent": {
+          "readyWhen": "vx DTE lab"
+        },
+        "timeout": "2m",
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*"
+            ],
+            "write": [
+              ".cases/**"
+            ],
+            "systemInfo": [
+              "vfs.disk-space",
+              "net.link.addr"
+            ],
+            "machLookup": [
+              "com.apple.SystemConfiguration.DNSConfiguration"
+            ],
+            "localBinding": true
+          }
+        }
+      }
+    },
+    "build": {
+      "dependsOn": [
+        "^build"
+      ],
+      "inputs": {
+        "files": [
+          "**"
+        ]
+      }
+    }
+  }
+}

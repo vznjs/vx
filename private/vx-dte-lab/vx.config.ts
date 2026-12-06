@@ -1,0 +1,86 @@
+import { defineProject } from '@vzn/vx'
+
+// The planner, the sim and its tests, read through node_modules: `^sim` keys them.
+const SOURCES = ['install', '^sim'] as const
+
+export default defineProject({
+  tasks: {
+    install: {
+      dependsOn: ['^build'],
+    },
+
+    lint: {
+      dependsOn: ['lint.*'],
+    },
+
+    'lint.oxlint': {
+      description: 'oxlint with tsgolint-backed type-aware checks',
+      exec: {
+        command: 'oxlint --type-aware --type-check --ignore-pattern node_modules',
+        sandbox: { allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] } },
+      },
+      dependsOn: [...SOURCES],
+      inputs: {
+        files: ['*.ts', 'src/**', 'tests/**', 'package.json', '.oxlintrc.json', 'tsconfig.json'],
+      },
+      outputs: { files: [] },
+      cache: true,
+    },
+
+    'lint.oxfmt': {
+      description: 'oxfmt --check (no rewrite; CI-safe)',
+      exec: {
+        command: 'oxfmt --check .',
+        sandbox: { allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] } },
+      },
+      dependsOn: ['install'],
+      inputs: { files: ['**/*'] },
+      outputs: { files: [] },
+      cache: true,
+    },
+
+    test: {
+      dependsOn: ['test.*'],
+    },
+
+    // Replays every sim test case (it runs vx-dte's sim tests to record them), and the metrics.
+    'test.bun': {
+      description: 'bun test',
+      exec: {
+        command: 'bun test --only-failures --timeout=300000',
+        // Bun's transpiler cache writes under HOME, outside the sandbox's grants.
+        env: { define: { BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' } },
+        sandbox: { allow: { read: ['**/*'] } },
+      },
+      dependsOn: [...SOURCES],
+      inputs: { files: ['src/**', 'tests/**', 'package.json'] },
+      outputs: { files: [] },
+      cache: true,
+    },
+
+    dev: {
+      dependsOn: ['dev.*'],
+    },
+
+    // The lab on http://localhost:4747: `vx run @vzn/vx-dte-lab#dev`.
+    'dev.bun': {
+      description: 'the DTE lab server (persistent)',
+      dependsOn: [...SOURCES],
+      exec: {
+        command: 'bun src/serve.ts',
+        env: { define: { BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' } },
+        persistent: { readyWhen: 'vx DTE lab' },
+        timeout: '2m',
+        sandbox: {
+          allow: {
+            read: ['**/*'],
+            write: ['.cases/**'],
+            systemInfo: ['vfs.disk-space', 'net.link.addr'],
+            machLookup: ['com.apple.SystemConfiguration.DNSConfiguration'],
+            localBinding: true,
+          },
+        },
+      },
+    },
+  },
+})

@@ -731,6 +731,26 @@
 #jsxuv2b
 {"cache":true,"dependsOn":["install"],"description":"bun test","exec":{"command":"bun test --only-failures --timeout=30000","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["plugins/**","fingerprint/**","migrators/**","distribute/**","package.json"]},"outputs":{"files":[]}}
 	test.bun
+@vzn/vx-dte-lab	{"path":"private/vx-dte-lab"}
+#plvlz0v
+	dev
+#1j733fd
+{"dependsOn":["install","^sim"],"description":"the DTE lab server (persistent)","exec":{"command":"bun src/serve.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"persistent":{"readyWhen":"vx DTE lab"},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.SystemConfiguration.DNSConfiguration"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"],"write":[".cases/**"]}},"timeout":"2m"}}
+	dev.bun
+#1o9csrk
+	install
+#1dp1r5s
+	lint
+#ybn9dgi
+	lint.oxfmt
+#30y66t6
+{"cache":true,"dependsOn":["install","^sim"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]}}},"inputs":{"files":["*.ts","src/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+	lint.oxlint
+#lewu2os
+	test
+#1qf7r86
+{"cache":true,"dependsOn":["install","^sim"],"description":"bun test","exec":{"command":"bun test --only-failures --timeout=300000","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"sandbox":{"allow":{"read":["**/*"]}}},"inputs":{"files":["src/**","tests/**","package.json"]},"outputs":{"files":[]}}
+	test.bun
 @vzn/vx-dte-service	{"path":"private/vx-dte-service"}
 #1o9csrk
 	install
@@ -882,6 +902,9 @@
 #2x37nrr
 {"cache":true,"dependsOn":["install"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]}}},"inputs":{"files":["*.ts","src/**","tests/**","scripts/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
+#2iedgf6
+{"description":"the planner and sim tests the DTE lab replays","inputs":{"files":["src/**","tests/**","scripts/**","package.json"]}}
+	sim
 #2an9k9g
 	site
 #lewu2os
