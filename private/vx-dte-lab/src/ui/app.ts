@@ -4,7 +4,7 @@
 import { read, report } from '../report.ts'
 import { projectOf, SIZES, starter, worker, type Scenario, type SimTask } from '../scenario.ts'
 import { cannotRun, metrics, place, type Lane, type Metrics, type Schedule } from '../schedule.ts'
-import { autoLayout, colors, H, renderGraph, W, type Selection } from './graph.ts'
+import { colors, renderGraph, type Selection } from './graph.ts'
 import { renderTimeline } from './timeline.ts'
 
 interface State {
@@ -75,15 +75,6 @@ function addTask(project: string): void {
   let i = 1
   const id = (n: number): string => (project === '' ? `task${n}` : `${project}#task${n}`)
   while (task(id(i)) !== undefined) i++
-  const layout = { ...autoLayout(s), ...s.layout }
-  const same = Object.entries(layout).filter(([k]) => projectOf(k) === project)
-  const pos = {
-    x: same.length > 0 ? Math.max(...same.map(([, p]) => p.x)) + W + 52 : 20,
-    y:
-      same.length > 0
-        ? same[0]![1].y
-        : Math.max(20, ...Object.values(layout).map((p) => p.y + H + 14)),
-  }
   const t: SimTask = {
     id: id(i),
     deps: [],
@@ -92,7 +83,7 @@ function addTask(project: string): void {
     ran: { ms: 30_000, cores: 1, memory: 5e8 },
   }
   st.selected = { kind: 'task', id: t.id }
-  set({ ...s, tasks: [...s.tasks, t], layout: { ...layout, [t.id]: pos } })
+  set({ ...s, tasks: [...s.tasks, t] })
 }
 
 function remove(sel: Selection): void {
@@ -224,7 +215,7 @@ function drawGraph(): void {
     onMove: (id, x, y) => {
       st.selected = { kind: 'task', id }
       drawTask()
-      const layout = { ...autoLayout(st.scenario), ...st.scenario.layout, [id]: { x, y } }
+      const layout = { ...st.scenario.layout, [id]: { x, y } }
       set({ ...st.scenario, layout }, false)
     },
     onEdge: addEdge,
@@ -529,3 +520,7 @@ else {
   else loadText(saved, 'your last scenario')
 }
 void fillPicker()
+$('tidy').onclick = () => {
+  const { layout: _drawn, ...s } = st.scenario
+  set(s, false)
+}

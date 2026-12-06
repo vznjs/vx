@@ -32,9 +32,17 @@ export function colors(s: Scenario): Map<string, string> {
   return out
 }
 
-/** Columns by depth, rows by project: where each task sits when the scenario says nothing. */
+/**
+ * Where each task sits unless dragged: a column per depth (dependencies
+ * left of dependants), rows ordered by the mean row of each task's links
+ * (a few sweeps both ways, which removes most crossings), then each box
+ * nudged level with its links without overlapping the one above.
+ */
 export function autoLayout(s: Scenario): Record<string, { x: number; y: number }> {
-  const byId = new Map(s.tasks.map((t) => [t.id, t]))
+  const ids = new Set(s.tasks.map((t) => t.id))
+  const ups = new Map(s.tasks.map((t) => [t.id, t.deps.filter((d) => ids.has(d))]))
+  const downs = new Map<string, string[]>(s.tasks.map((t) => [t.id, []]))
+  for (const [id, us] of ups) for (const u of us) downs.get(u)!.push(id)
   const depth = new Map<string, number>()
   const of = (id: string, stack = new Set<string>()): number => {
     const d = depth.get(id)
@@ -42,21 +50,46 @@ export function autoLayout(s: Scenario): Record<string, { x: number; y: number }
     if (stack.has(id)) return 0
     stack.add(id)
     let v = 0
-    for (const u of byId.get(id)?.deps ?? []) if (byId.has(u)) v = Math.max(v, of(u, stack) + 1)
+    for (const u of ups.get(id)!) v = Math.max(v, of(u, stack) + 1)
     depth.set(id, v)
     return v
   }
-  const cols = new Map<number, SimTask[]>()
-  for (const t of s.tasks) cols.set(of(t.id), [...(cols.get(of(t.id)) ?? []), t])
   const order = [...new Set(s.tasks.map((t) => projectOf(t.id)))]
-  const out: Record<string, { x: number; y: number }> = {}
-  for (const [d, ts] of cols) {
-    ts.sort(
-      (a, b) =>
-        order.indexOf(projectOf(a.id)) - order.indexOf(projectOf(b.id)) || a.id.localeCompare(b.id),
+  const cols: string[][] = []
+  for (const t of s.tasks) (cols[of(t.id)] ??= []).push(t.id)
+  const layers = cols.filter((c) => c !== undefined)
+  for (const c of layers)
+    c.sort(
+      (a, b) => order.indexOf(projectOf(a)) - order.indexOf(projectOf(b)) || a.localeCompare(b),
     )
-    ts.forEach((t, i) => (out[t.id] = { x: 20 + d * (W + GAP_X), y: 20 + i * (H + GAP_Y) }))
+  const rank = new Map<string, number>()
+  const index = (): void => layers.forEach((c) => c.forEach((id, i) => rank.set(id, i)))
+  index()
+  const mean = (ns: string[]): number | undefined =>
+    ns.length === 0 ? undefined : ns.reduce((n, id) => n + rank.get(id)!, 0) / ns.length
+  const sweep = (c: string[], by: Map<string, string[]>): void => {
+    const key = new Map(c.map((id, i) => [id, mean(by.get(id)!) ?? i]))
+    c.sort((a, b) => key.get(a)! - key.get(b)! || rank.get(a)! - rank.get(b)!)
+    c.forEach((id, i) => rank.set(id, i))
   }
+  for (let i = 0; i < 4; i++) {
+    for (const c of layers.slice(1)) sweep(c, ups)
+    for (const c of layers.slice(0, -1).reverse()) sweep(c, downs)
+  }
+  const row = H + GAP_Y
+  const y = new Map<string, number>()
+  const out: Record<string, { x: number; y: number }> = {}
+  layers.forEach((c, d) => {
+    let next = 0
+    for (const id of c) {
+      const us = ups.get(id)!.filter((u) => y.has(u))
+      const want = us.length === 0 ? next : us.reduce((n, u) => n + y.get(u)!, 0) / us.length
+      const at = Math.max(next, Math.round(want))
+      y.set(id, at)
+      next = at + row
+      out[id] = { x: 20 + d * (W + GAP_X), y: 20 + at }
+    }
+  })
   return out
 }
 
