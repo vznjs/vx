@@ -34,6 +34,9 @@ bun private/vx-dte-lab/src/serve.ts report.json other.json   # these show under 
   of task times (each task ×0.5, ×1, ×1.5; all combinations up to 729,
   else each task alone and all together), with history and without, and
   lists each mix your run fails (past the ideal wall time, or the planner better).
+- **Shapes**: the smallest cases that each prove one shape (`src/shapes.ts`):
+  a chain, a fork, a join, slack that fits, no history, a wide task, any
+  size. Listed first in the picker.
 - **Sim tests**: every `simulate` call of vx-dte's sim tests, recorded
   with `VX_DTE_SIM_RECORD` the first time the server starts (about 20 s),
   and again whenever vx-dte's sources change (cached in `.cases/`). Only

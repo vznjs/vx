@@ -196,7 +196,6 @@ export function revive(s: Scenario): Scenario {
   }
 }
 
-/** A blank start: three projects, a build each, tests on the builds. */
 /** The preset kinds: xs 1 core up to xxl 32. Any size workers lets the planner ask any number of them. */
 export const SIZES: readonly WorkerSpec[] = (
   [
@@ -224,6 +223,7 @@ export const worker = (n: number, cpu: number): WorkerSpec => ({
   startupMs: DEFAULT_STARTUP_MS,
 })
 
+/** A blank start: three projects, a build each, tests on the builds. */
 export function starter(): Scenario {
   const t = (id: string, deps: string[], s: number, history: number | null = s): SimTask => ({
     id,
