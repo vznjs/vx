@@ -20,10 +20,10 @@ export interface TimelineView {
   readonly widthPx: number
   readonly colors: ReadonlyMap<string, string>
   /** Drag to change: the task's new worker, and the time dropped at, which orders it among the rest. */
-  readonly onMove?: (id: string, worker: string, at: number) => void
+  readonly onMove?: (id: string, worker: string, at: number, core: number) => void
   readonly onRemoveLane?: (id: string) => void
   /** Set the cores of a worker's kind (`size`), every worker of it. */
-  readonly onLaneCores?: (size: string, cores: number) => void
+  readonly onLaneCores?: (lane: Lane, cores: number) => void
 }
 
 const ROW = 18
@@ -35,8 +35,8 @@ export const sec = (ms: number): string => `${+(ms / 1000).toFixed(1)} s`
 
 /**
  * Where each slot sits among its worker's cores: `at`, the first core it
- * takes, and `n`, how many it books, the lowest spot free for its whole
- * span. One booked beyond the worker's cores sits below them.
+ * takes, and `n`, how many it books: the core it was dropped on where that
+ * is free for its whole span, else the lowest free one. One booked beyond the worker's cores sits below them.
  */
 function seats(
   slots: readonly Slot[],
@@ -44,13 +44,22 @@ function seats(
   cores: number,
 ): Map<string, { at: number; n: number }> {
   const out = new Map<string, { at: number; n: number; start: number; end: number }>()
-  for (const x of [...slots].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id))) {
+  // A run placed here says its rows; a run from the planner is seated around them.
+  const order = [...slots].sort(
+    (a, b) =>
+      Number(a.row === undefined) - Number(b.row === undefined) ||
+      a.start - b.start ||
+      a.id.localeCompare(b.id),
+  )
+  for (const x of order) {
     const n = need(x.id)
     const beside = [...out.values()].filter((o) => o.start < x.end - 1e-6 && x.start < o.end - 1e-6)
     const free = (at: number): boolean =>
       beside.every((o) => o.at + o.n <= at + 1e-9 || at + n <= o.at + 1e-9)
     const spots = [0, ...beside.map((o) => o.at + o.n)].sort((a, b) => a - b)
-    const at = spots.find((a) => a + n <= cores + 1e-9 && free(a)) ?? spots.find(free)!
+    const want = x.row === undefined ? [] : [x.row]
+    const at =
+      [...want, ...spots].find((a) => a + n <= cores + 1e-9 && free(a)) ?? spots.find(free)!
     out.set(x.id, { at, n, start: x.start, end: x.end })
   }
   return out
@@ -107,7 +116,7 @@ export function renderTimeline(
     const cores =
       view.onLaneCores === undefined
         ? String(lane.cores)
-        : `<input type="number" class="cores" min="1" step="1" value="${lane.cores}" title="every ${esc(lane.size)} worker" aria-label="${esc(lane.size)} cores">`
+        : `<input type="number" class="cores" min="1" step="1" value="${lane.cores}" aria-label="${esc(lane.id)} cores">`
     label.innerHTML = `<span${empty ? ' class="bad"' : ''}>${esc(lane.id)}</span><small>${cores} cores${
       lane.cancelled === true
         ? ' · cancelled'
@@ -121,7 +130,7 @@ export function renderTimeline(
     if (input !== null)
       input.onchange = () => {
         const n = Number(input.value)
-        if (n >= 1) view.onLaneCores!(lane.size, n)
+        if (n >= 1) view.onLaneCores!(lane, n)
       }
     if (editable && mine.length === 0 && view.onRemoveLane !== undefined) {
       const rm = document.createElement('button')
@@ -208,13 +217,13 @@ export function renderTimeline(
       ].join('\n')
       track.appendChild(bar)
       if (editable) {
-        // Where the drop lands: the whole run placed again with this task on the worker
+        // Where the drop lands: the whole run placed again with this task on the core
         // under the pointer, every task at its earliest. The pointer's time only says
-        // who goes first; nothing waits that could start.
+        // who goes first on that core; nothing waits while its core is free.
         let last = ''
         let at: number | undefined
-        const land = (lane2: Lane, hint: number): number | undefined => {
-          const key = `${lane2.id}:${hint}`
+        const land = (lane2: Lane, hint: number, core: number): number | undefined => {
+          const key = `${lane2.id}:${hint}:${core}`
           if (key === last) return at
           last = key
           at = !canRun(s, lane2, sl.id)
@@ -222,32 +231,39 @@ export function renderTimeline(
             : place(s, {
                 ...sched,
                 slots: sched.slots.map((o) =>
-                  o.id === sl.id ? { ...o, worker: lane2.id, start: hint } : o,
+                  o.id === sl.id ? { ...o, worker: lane2.id, start: hint, core } : o,
                 ),
               }).slots.find((o) => o.id === sl.id)!.start
           return at
         }
+        let top0 = 0
+        bar.addEventListener('pointerdown', () => {
+          top0 = bar.getBoundingClientRect().top
+        })
         drag(bar, (dx, dy, y, done) => {
           bar.style.transform = done ? '' : `translate(${dx}px, ${dy}px)`
           bar.classList.toggle('dragging', !done)
           const over = trackAt(tracks, y) ?? track
           const lane2 = tracks.get(over)!
           const hint = Math.max(0, snap(sl.start + dx / px))
-          const to = land(lane2, hint)
+          // The bar's top edge picks the core, as the bar is held.
+          const top = over.getBoundingClientRect().top + 2
+          const core = Math.max(0, Math.min(lane2.cores - k, Math.round((top0 + dy - top) / ROW)))
+          const to = land(lane2, hint, core)
           for (const tr of tracks.keys()) tr.classList.toggle('drop', !done && tr === over)
           ghost.remove()
           if (!done) {
             ghost.classList.toggle('no', to === undefined)
             ghost.style.left = `${x(to ?? lane2.spawnAt)}px`
             ghost.style.width = bar.style.width
-            ghost.style.top = over === track ? bar.style.top : '2px'
+            ghost.style.top = `${2 + core * ROW}px`
             ghost.style.height = bar.style.height
             ghost.textContent =
               to === undefined ? `can't run on ${lane2.id}` : `${sec(to)} · ${lane2.id}`
             over.appendChild(ghost)
             return
           }
-          if (to !== undefined) view.onMove!(sl.id, lane2.id, hint)
+          if (to !== undefined) view.onMove!(sl.id, lane2.id, hint, core)
         })
       }
     }

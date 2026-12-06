@@ -189,7 +189,9 @@ function merge(mine: Schedule, planner: Schedule): Schedule {
   const slots = mine.slots.filter((x) => live.has(x.id))
   const have = new Set(slots.map((x) => x.id))
   const cpu = new Map(st.scenario.sizes.map((z) => [z.name, z.cpu]))
-  const lanes = mine.lanes.map((l) => ({ ...l, cores: cpu.get(l.size) ?? l.cores }))
+  const lanes = mine.lanes.map((l) =>
+    l.ownCores === true ? l : { ...l, cores: cpu.get(l.size) ?? l.cores },
+  )
   for (const x of planner.slots)
     if (!have.has(x.id)) {
       slots.push(x)
@@ -243,19 +245,27 @@ function drawRun(): void {
   const span = Math.max(p.endMs, st.mine.endMs, pm.lineMs, 1) * 1.04
   const widthPx = Math.max(600, $('planner').clientWidth - 170)
   const view = { spanMs: span, widthPx, colors: colors(st.scenario) }
-  renderTimeline($('planner'), st.scenario, p, pm, view)
-  renderTimeline($('mine'), st.scenario, st.mine, st.mineM, {
+  // On the planner's run a worker's cores are its kind's: every worker of it.
+  renderTimeline($('planner'), st.scenario, p, pm, {
     ...view,
-    onMove: (id, worker, start) =>
-      changeMine({
-        ...st.mine!,
-        slots: st.mine!.slots.map((x) => (x.id === id ? { ...x, worker, start } : x)),
-      }),
-    // A worker's cores are its kind's, so the planner plays the same workers yours do.
-    onLaneCores: (size, cpu) =>
+    onLaneCores: (lane, cpu) =>
       set({
         ...st.scenario,
-        sizes: st.scenario.sizes.map((z) => (z.name === size ? { ...z, cpu } : z)),
+        sizes: st.scenario.sizes.map((z) => (z.name === lane.size ? { ...z, cpu } : z)),
+      }),
+  })
+  renderTimeline($('mine'), st.scenario, st.mine, st.mineM, {
+    ...view,
+    onMove: (id, worker, start, core) =>
+      changeMine({
+        ...st.mine!,
+        slots: st.mine!.slots.map((x) => (x.id === id ? { ...x, worker, start, core } : x)),
+      }),
+    // This worker alone: the planner still asks workers of the kinds it is given.
+    onLaneCores: (lane, cores) =>
+      changeMine({
+        ...st.mine!,
+        lanes: st.mine!.lanes.map((l) => (l.id === lane.id ? { ...l, cores, ownCores: true } : l)),
       }),
     onRemoveLane: (id) =>
       changeMine({ ...st.mine!, lanes: st.mine!.lanes.filter((l) => l.id !== id) }),

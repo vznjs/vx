@@ -127,6 +127,30 @@ it('lands a dropped task the moment the graph lets it, never later', () => {
   expect(canRun(two, cancelled, 'a#test')).toBe(false)
 })
 
+it('runs a task dropped on a core there, after what is ahead of it on that core', () => {
+  const lane = {
+    id: 'w#1',
+    size: 'w',
+    cores: 2,
+    platform: '',
+    spawnAt: 0,
+    joinAt: 10_000,
+    leaveAt: 0,
+  }
+  const run = place(two, {
+    lanes: [lane],
+    slots: [
+      { id: 'a#build', worker: 'w#1', start: 0, free: 0, end: 0, core: 0 },
+      { id: 'b#lint', worker: 'w#1', start: 15_000, free: 0, end: 0, core: 0 },
+      { id: 'a#test', worker: 'w#1', start: 16_000, free: 0, end: 0 },
+    ],
+    endMs: 0,
+  })
+  const got = Object.fromEntries(run.slots.map((x) => [x.id, [x.start, x.row]]))
+  // b#lint waits for its core, a#build's; a#test, on no core, takes the free one at once.
+  expect(got).toEqual({ 'a#build': [10_000, 0], 'b#lint': [20_000, 0], 'a#test': [20_000, 1] })
+})
+
 it('exports a report that imports back as the same scenario and run', () => {
   const s: Scenario = { ...starter(), sizes: [{ ...starter().sizes[0]!, max: Infinity }] }
   const planner = play(s)

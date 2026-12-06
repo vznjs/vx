@@ -15,6 +15,8 @@ export interface Lane {
   readonly leaveAt: number
   readonly cancelled?: boolean
   readonly lost?: boolean
+  /** Its cores were set on this worker alone, not taken from its kind. */
+  readonly ownCores?: boolean
 }
 
 export interface Slot {
@@ -25,6 +27,10 @@ export interface Slot {
   readonly free: number
   /** Checked and saved: its dependants may start. */
   readonly end: number
+  /** The first core it was dropped on, from 0: it runs there, after what is ahead of it on that core. */
+  readonly core?: number
+  /** The first core it runs on, as `place` put it: where it is drawn. */
+  readonly row?: number
 }
 
 export interface Schedule {
@@ -398,25 +404,17 @@ export function settle(s: Scenario, sched: Schedule): Schedule {
   return { lanes, slots, endMs }
 }
 
-/** The earliest start at or after `from` on `lane` for a task of `ms` and `need` cores beside `others`. */
-function fitAt(
-  lane: Lane,
-  others: readonly Slot[],
-  cores: ReadonlyMap<string, number>,
-  need: number,
-  ms: number,
-  from: number,
-): number {
-  const load = loadOf(others, cores, lane.cores)
-  const n = Math.min(lane.cores, need)
-  const fits = (at: number): boolean =>
-    [at, ...load.at.filter((p) => p > at && p < at + ms)].every(
-      (p) => load.get(p) + n <= lane.cores + 1e-9,
-    )
-  const candidates = [from, ...others.map((y) => y.free).filter((f) => f > from)].sort(
-    (a, b) => a - b,
-  )
-  return candidates.find(fits) ?? candidates[candidates.length - 1]!
+/** Each core's busy spans on a worker, from a command's start to its free. */
+type Rows = { from: number; to: number }[][]
+
+/**
+ * The earliest start at or after `from` where cores `row`..`row + n` are
+ * all free for `ms`.
+ */
+function fitRows(rows: Rows, row: number, n: number, ms: number, from: number): number {
+  const busy = rows.slice(row, row + n).flat()
+  const candidates = [from, ...busy.map((b) => b.to).filter((t) => t > from)].sort((a, b) => a - b)
+  return candidates.find((at) => busy.every((b) => b.to <= at + 1e-9 || at + ms <= b.from + 1e-9))!
 }
 
 /** Whether task `id` can run on worker `lane` at all: it joined, and it is of the task's platform. */
@@ -427,15 +425,15 @@ export function canRun(s: Scenario, lane: Lane, id: string): boolean {
 
 /**
  * Every slot placed again on its own worker at the earliest start there:
- * its dependencies saved, the worker joined, its cores free. The order
- * they start in now decides who gets a core first. A run drawn this way
- * never breaks the graph and never holds a task back.
+ * its dependencies saved, the worker joined, its cores free (the core it
+ * was dropped on, where it was). The order they start in now decides who
+ * gets a core first. A run drawn this way never breaks the graph and
+ * never holds a task back while its core is free.
  */
 export function place(s: Scenario, sched: Schedule): Schedule {
   const byId = new Map(s.tasks.map((t) => [t.id, t]))
-  const cores = new Map(s.tasks.map((t) => [t.id, coresOf(t)]))
   const lanes = new Map(sched.lanes.map((l) => [l.id, l]))
-  const onLane = new Map<string, Slot[]>()
+  const onLane = new Map<string, Rows>()
   const end = new Map<string, number>()
   const todo = [...sched.slots].sort((a, b) => a.start - b.start)
   const waiting = new Set(todo.map((x) => x.id))
@@ -474,12 +472,25 @@ export function place(s: Scenario, sched: Schedule): Schedule {
       out.push(x)
       continue
     }
-    const mine = onLane.get(l.id) ?? []
+    const rows = onLane.get(l.id) ?? Array.from({ length: l.cores }, () => [])
     const lo = Math.max(ready(t), l.joinAt ?? l.spawnAt)
-    const start = fitAt(l, mine, cores, coresOf(t), msOf(t), lo)
-    const y = { ...x, start, free: start + msOf(t), end: start + msOf(t) + afterOf(t) }
+    // A task books whole cores here: the ones it is drawn on.
+    const n = Math.min(l.cores, Math.ceil(coresOf(t) - 1e-9))
+    const ms = msOf(t)
+    const choices =
+      x.core === undefined
+        ? Array.from({ length: l.cores - n + 1 }, (_, r) => r)
+        : [Math.min(x.core, l.cores - n)]
+    let row = choices[0]!
+    let start = Infinity
+    for (const r of choices) {
+      const at = fitRows(rows, r, n, ms, lo)
+      if (at < start - 1e-9) [row, start] = [r, at]
+    }
+    for (let r = row; r < row + n; r++) rows[r]!.push({ from: start, to: start + ms })
+    const y = { ...x, start, row, free: start + ms, end: start + ms + afterOf(t) }
     end.set(y.id, y.end)
-    onLane.set(l.id, [...mine, y])
+    onLane.set(l.id, rows)
     out.push(y)
   }
   return settle(s, { ...sched, slots: out })
