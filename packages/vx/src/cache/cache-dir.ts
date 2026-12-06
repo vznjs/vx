@@ -449,6 +449,7 @@ export async function holdStore(
  * dies with its process. A clean deletes the file it holds, so a taker checks
  * the name is still the file it locked. A run finding no index makes the
  * directory and file first. A default directory beside its store pays nothing.
+ * `waited`: a holder kept it, so what the run read before is that old.
  */
 export async function holdCacheDir(
   dir: string,
@@ -456,10 +457,11 @@ export async function holdCacheDir(
   log: (line: string) => void,
   signal?: AbortSignal,
   workspaceRoot?: string,
-): Promise<() => void> {
+): Promise<(() => void) & { waited?: boolean }> {
   const file = path.join(dir, DIR_LOCK)
   const started = performance.now()
   let said = false
+  let waited = false
   for (;;) {
     if (signal?.aborted === true) return () => {}
     let db: Database
@@ -500,7 +502,7 @@ export async function holdCacheDir(
       }
       const now = statOrAbsent(file)
       if (now !== undefined && now.ino === before.ino && now.dev === before.dev) {
-        return () => closeDb(db)
+        return Object.assign(() => closeDb(db), { waited })
       }
       // A clean deleted it while this waited: take the one there now.
       closeDb(db)
@@ -517,6 +519,7 @@ export async function holdCacheDir(
           : `[vx] waiting for a vx cache clean of ${dir} to finish…`,
       )
     }
+    waited = true
     await Bun.sleep(50)
   }
 }

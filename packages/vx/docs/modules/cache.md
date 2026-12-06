@@ -386,7 +386,7 @@ export function holdCacheDir(
   log: (line: string) => void,
   signal?: AbortSignal,
   workspaceRoot?: string,
-): Promise<() => void>
+): Promise<(() => void) & { waited?: boolean }> // waited: a holder kept it; run() then loads again
 // The files a store keeps its history in; undefined when it keeps none on disk.
 export function historyFiles(cache: Cache): { index: string; store?: string } | undefined
 // The run's output-dir snapshots and key folds so far, written now (memos: a refused write drops them).

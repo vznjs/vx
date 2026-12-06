@@ -140,8 +140,15 @@ const HOLDER_PHRASE: Record<string, string> = {
   'cache clean': 'a vx cache clean',
 }
 
-/** Releases a taken run lock; `path` is its directory (`runLockPath`). */
-export type RunLockRelease = (() => Promise<void>) & { readonly path: string }
+/**
+ * Releases a taken run lock; `path` is its directory (`runLockPath`).
+ * `waited`: another process held the lock when it was asked for, so what the
+ * caller read before asking may be older than the turn it now has.
+ */
+export type RunLockRelease = (() => Promise<void>) & {
+  readonly path: string
+  readonly waited?: boolean
+}
 
 /**
  * The lock directory for a workspace root: stable across this user's runs,
@@ -393,13 +400,14 @@ export async function acquireRunLock(
       if (takers.get(lockDir) === taker) takers.delete(lockDir)
     }
   }
-  const held: RunLockRelease = Object.assign(release, { path: lockDir })
+  let waited = false
+  const held = (): RunLockRelease => Object.assign(release, { path: lockDir, waited })
   for (;;) {
     if (opts.signal?.aborted === true) return Object.assign(async () => {}, { path: lockDir })
     const here = heldHere.get(lockDir) ?? 0
     if (here > 0) {
       heldHere.set(lockDir, here + 1)
-      return held
+      return held()
     }
     let h: Holder | 'free' | null
     try {
@@ -409,7 +417,7 @@ export async function acquireRunLock(
       if (entry !== null) {
         heldHere.set(lockDir, 1)
         takers.set(lockDir, entry)
-        return held
+        return held()
       }
       h = await holder(lockDir)
       if (h === 'free') continue
@@ -450,6 +458,7 @@ export async function acquireRunLock(
             : `[vx] waiting for ${holder} (pid ${h.pid}) on this workspace to finish…`,
       )
     }
+    waited = true
     await Bun.sleep(POLL_MS)
   }
 }
