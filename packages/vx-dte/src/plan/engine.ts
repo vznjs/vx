@@ -731,7 +731,8 @@ export class Engine {
    */
   private speedOf(i: number): number {
     const q = this.plat[i]!
-    if (this.paceKnown[q]! > 0 && this.ratioN >= 2) return this.paceRan[q]! / this.paceKnown[q]!
+    // two of its own ended: one is that task's time, not the platform's pace
+    if (this.qN[q]! >= 2) return this.paceRan[q]! / this.paceKnown[q]!
     const p = this.pacePrior[q]!
     return p === p ? p : this.speed()
   }
@@ -814,15 +815,18 @@ export class Engine {
     return (this.warms[z] =
       j.length > 0 ? j.reduce((a, b) => a + b, 0) / j.length : this.sizes[z]!.warmUpMs)
   }
-  /** How long before a worker is needed to ask for it: the slowest join this run has seen, else history's warm-up. */
   /**
    * When to ask a worker of size `z` for a task ready at `r`: by its ready time, never its latest start, as a
    * worker asked on zero slack makes any overrun or slow join late (M, 2026-12-06: "you can do upfront if you
-   * already know you need"). A size whose joins spread is asked now: when it joins is not known.
+   * already know you need"). A size whose joins spread, or whose spread no run has learned, is asked now: when
+   * it joins is not known (main 4c30e53, no spread learned: two smalls asked one mean warm-up ahead joined 4 s
+   * late).
    */
   private askAt(z: number, t: number, r: number): number {
-    return (this.sizes[z]!.spreadMs ?? 0) > 0 ? t : Math.max(t, r - this.lead(z))
+    const sp = this.sizes[z]!.spreadMs
+    return sp === undefined || sp > 0 ? t : Math.max(t, r - this.lead(z))
   }
+  /** How long before a worker is needed to ask for it: the slowest join this run has seen, else history's warm-up. */
   private lead(z: number): number {
     const j = this.joins[z]!
     // none joined yet: the slowest join history's spread allows a full fleet of it
@@ -1511,8 +1515,9 @@ export class Engine {
       const pathV = sdi * sdi + Math.max(0, this.tv[i]! - sdi * sdi)
       const lf = D - tail[i]! + e
       // only a worker free when it is ready: waiting behind an unrelated task is a dependency the graph does not
-      // have (M, 2026-12-06: "we create fake blockers"); relaxed below when no worker can be had by then
-      let strict = true
+      // have (M, 2026-12-06: "we create fake blockers"); relaxed below when no worker can be had by then, and off
+      // once the platform can ask no more (main 4c30e53: its full fleet's tasks spread over other workers, 1 s later)
+      let strict = this.sizes.some((z, k) => this.sizePlat[k] === p && count[k]! < z.max)
       const lateBy = (F: number): number =>
         pathV > 0 || Dv > 0
           ? Math.max(0, clarkMean(F + tail[i]! - e, pathV, D, Dv) - D)
@@ -2504,6 +2509,10 @@ export class Engine {
     let certain = !big && this.restarts
     for (let i = 0; i < n && certain; i++)
       if (state[i] !== DONE && (S2[i]! > 0 || this.kms[i] == null)) certain = false
+    // as restarts: under spread a plan judged on means loses (main 4c30e53 with its pace spread, 1.5 s)
+    let noSpread = true
+    for (let i = 0; i < n && noSpread; i++)
+      if (state[i] !== DONE && this.kms[i] != null && S2[i]! > 0) noSpread = false
     if (certain) {
       plain = r.p
       // the order kept from the decide before, then the draws: the best order found carries across decides
@@ -2531,7 +2540,7 @@ export class Engine {
       this.kept = undefined
       // tasks in the order they can start, besides least slack first: least slack first gave the lab's ui#test the
       // worker api#test was ready on, and asked api#test a worker of its own (M, 2026-12-06)
-      if (!big) {
+      if (!big && noSpread) {
         const o = this.plan3(
           t,
           D,

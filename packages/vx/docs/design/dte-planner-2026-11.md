@@ -35,8 +35,9 @@ lets them in: each a spread after the one of its size asked before it
 when it was due is queued, and no more of its size is asked meanwhile.
 
 **The forecast.** A task's time is history's mean, scaled by how this
-run's finished tasks compared to history once two have ended (one task
-is its own time, not the run's pace: M 2026-12-06), with its spread: the spread of
+platform's finished tasks compared to history once two of them have
+ended (one task is its own time, not the pace: M 2026-12-06), else an
+earlier run's pace, with its spread: the spread of
 took / history over its mean, this run's once two measured tasks ended,
 before that an earlier run's (`pace-spread`, 0.22-0.25 on every main
 run). Read as 0 at the start, every time was a fact: each lane planned to
@@ -66,11 +67,13 @@ spends slack costs nothing.
 **The plan** (`plan3`). Each task, least slack first, is inserted where
 it adds least expected lateness, then least held time: a worker's room
 free the moment it is ready, or a new worker asked one warm-up before it
-is ready (now, for a size whose joins spread). It waits for room behind
-an unrelated task only when no new worker can join by then: a wait there
-is a dependency the graph does not have (M 2026-12-06). The same tasks
-inserted in the order they can start are planned too, and the better
-plan kept: least slack first gave M's lab case's ui#test the worker
+is ready (now, for a size whose joins spread or whose spread no run
+has learned: when it joins is not known). It waits for room behind
+an unrelated task only when no new worker can join by then, or the
+platform can ask no more: a wait there is a dependency the graph does
+not have (M 2026-12-06). While no measured task has spread, the same
+tasks inserted in the order they can start are planned too, and the
+better plan kept: least slack first gave M's lab case's ui#test the worker
 api#test was ready on. Two prices keep it honest under spread:
 
 - A task's expected start past running tasks of uncertain end is the

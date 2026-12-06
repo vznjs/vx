@@ -224,7 +224,12 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
     max: s.max,
     platform: s.platform ?? home,
     warmUpMs: options.warmUpsMs?.get(s.name) ?? DEFAULT_WARM_UP_MS,
-    spreadMs: options.spreadsMs?.get(s.name) ?? 0,
+    // a size the run learned no spread of has none: unknown, unlike a sim's exact joins
+    ...(options.spreadsMs === undefined
+      ? { spreadMs: 0 }
+      : options.spreadsMs.has(s.name)
+        ? { spreadMs: options.spreadsMs.get(s.name)! }
+        : {}),
     ...(options.paces?.has(s.name) ? { pace: options.paces.get(s.name)! } : {}),
     ...(options.paceSpreads?.has(s.name) ? { paceSpread: options.paceSpreads.get(s.name)! } : {}),
   }))

@@ -141,7 +141,7 @@ export class Planner {
         max: s.max,
         platform: s.platform,
         warmUpMs: s.warmUpMs,
-        spreadMs: s.spreadMs ?? 0,
+        ...(s.spreadMs === undefined ? {} : { spreadMs: s.spreadMs }),
         ...(s.pace === undefined ? {} : { pace: s.pace }),
         ...(s.paceSpread === undefined ? {} : { paceSpread: s.paceSpread }),
       })),

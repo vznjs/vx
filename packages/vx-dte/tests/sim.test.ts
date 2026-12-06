@@ -1370,6 +1370,8 @@ it.each([1.13, 1.3, 1.47])(
         home: 'linux-x64',
         warmUpMs: (_, size, k) => joins[size]![k - 1]!,
         warmUpsMs: new Map(Object.entries(m4c3.warmUps)),
+        // what it had learned: no join spread
+        spreadsMs: new Map(Object.entries(m4c3.spreads)),
         likely: misses(graph),
         ...(paces === undefined ? {} : { paces }),
       })
@@ -1377,10 +1379,11 @@ it.each([1.13, 1.3, 1.47])(
       r.workers.filter((w) => w.id.startsWith('small') && w.spawnedAt < 1_000).length
     const before = play()
     const after = play(new Map([['small', pace]]))
-    expect(smalls(before)).toBeLessThan(9)
-    expect(smalls(after)).toBe(9)
-    // 139.4 s, its join order, before; 133.9 s at each pace
-    expect(after.endMs).toBeLessThan(before.endMs - 5_000)
+    // no join spread learned: when a small joins is not known, so all 9 are asked at once, with a pace or not
+    expect([smalls(before), smalls(after)]).toEqual([9, 9])
+    // main's planner: 139.3 s before; 134.1, 133.6, 133.1 at each pace
+    expect(before.endMs).toBeLessThan(134_000)
+    expect(after.endMs).toBeLessThan(134_100)
   },
 )
 
