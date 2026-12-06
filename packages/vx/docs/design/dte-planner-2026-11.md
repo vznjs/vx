@@ -118,10 +118,13 @@ them, and they doubled advice's time for ends within its margin.
 
 Idle workers no forecast task needs leave. Leaving is judged by the same
 objective: the plan without the worker against the plan with it. A
-joined worker stays while its platform has a task whose end no forecast
-knows: one history never measured, or a running one at or past its time
-with dependants to come: a worker asked for them would otherwise join for
-nothing. A joined worker that has run no task yet stays for the work the
+joined worker stays while its platform has a running task at or past its
+time with dependants to come: a worker asked for them would otherwise join
+for nothing. For tasks history never measured, as many joined workers stay
+as their cores need, counting only those a running task's end hands over
+within a warm-up; one handed over later gets a worker asked in time. All
+staying while any such task was open held 2.2 to 3.4 times the floor on
+graphs a third unmeasured, 1.5 to 2.1 times after. A joined worker that has run no task yet stays for the work the
 plan gives it: leaving would make it a worker that joined for nothing.
 A running task 5% past its time makes the plan again then
 (M 2026-12-06: "more than 5%").

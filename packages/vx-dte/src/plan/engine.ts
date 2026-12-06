@@ -2680,17 +2680,36 @@ export class Engine {
     const openOn = new Int32Array(this.platforms)
     // a platform with an open task whose end no forecast knows: a joined worker stays for it
     const unknownOn = new Uint8Array(this.platforms)
+    // the cores the tasks with no time known wait for, of those a running task's end may hand over: as many joined
+    // idle workers stay for them, the rest may go (all staying held a run with a third unmeasured 2.4x main's)
+    // Only those handed over within a warm-up: one handed over later has a worker asked for it in time
+    const lead = new Float64Array(this.platforms).fill(Infinity)
+    for (let z = 0; z < this.sizes.length; z++)
+      lead[sizePlat[z]!] = Math.min(lead[sizePlat[z]!]!, this.lead(z))
+    const need = new Float64Array(this.platforms)
+    for (let i = 0; i < n; i++) {
+      if (state[i] === DONE || state[i] === RUNNING || this.kms[i] != null) continue
+      let next = true
+      let at = 0
+      for (let q = this.dOff[i]!; q < this.dOff[i + 1]! && next; q++) {
+        const d = this.dArr[q]!
+        if (state[d] !== DONE && state[d] !== RUNNING) next = false
+        else if (state[d] === RUNNING && this.kms[d] != null)
+          at = Math.max(at, this.est(d) - this.progress[d]!)
+      }
+      if (next && at <= lead[plat[i]!]! + 1e-6)
+        need[plat[i]!] = need[plat[i]!]! + Math.max(1, this.cEst[i]!)
+    }
     for (let i = 0; i < n; i++)
       if (state[i] !== DONE) {
         openOn[plat[i]!]!++
         if (
-          (this.kms[i] == null && state[i] !== RUNNING) ||
           // at or past its time with dependants to come: when they are ready is not known either, and a worker
           // asked for them that left now would have joined for nothing
-          (state[i] === RUNNING &&
-            this.kms[i] != null &&
-            this.waitedOn(i) &&
-            this.progress[i]! >= this.est(i))
+          state[i] === RUNNING &&
+          this.kms[i] != null &&
+          this.waitedOn(i) &&
+          this.progress[i]! >= this.est(i)
         )
           unknownOn[plat[i]!] = 1
       }
@@ -2719,6 +2738,11 @@ export class Engine {
         // one asked and not joined goes once its platform has no task left: before, only estimates say it is
         // not needed, and a sim of CI-shaped runs ended 11 s later cancelling on them; a joined one, not blind
         const left = openOn[sizePlat[w.size]!]!
+        const pl = sizePlat[w.size]!
+        if (w.joinedAt !== undefined && need[pl]! > 1e-9) {
+          need[pl] = need[pl]! - w.cores
+          continue
+        }
         if (
           w.joinedAt === undefined
             ? left > 0

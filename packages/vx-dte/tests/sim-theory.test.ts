@@ -42,11 +42,29 @@ for (const [name, cores, make, cost] of families)
 // seed 9 went from 12% to 18% with ready holds, while 30 more seeds
 // went from 9.9% to 9.5%. A big worker's last work moved to a small one
 // and the plan's own placing followed: 2.4 to 5.7%.
+// Worker time on the floor, as above: every idle joined worker kept while any
+// unmeasured task was open held 2.2 to 3.4x it; kept only for the cores the
+// unmeasured tasks a warm-up from their handover need, 1.5 to 2.1x.
+const unmeasuredCost: Record<string, number> = {
+  random: 1.6,
+  dense: 2.05,
+  layered: 1.9,
+  wide: 1.75,
+  trap: 1.55,
+}
 for (const [name, cores, make] of families)
   it(`${name} graphs a third unmeasured end within 6% of their chain`, () => {
     let late = 0
-    for (let seed = 1; seed <= 10; seed++) late += run(cores, make, seed, 0.3).late / 10
+    let spent = 0
+    let floor = 0
+    for (let seed = 1; seed <= 10; seed++) {
+      const r = run(cores, make, seed, 0.3)
+      late += r.late / 10
+      spent += r.spent
+      floor += r.floor
+    }
     expect(late).toBeLessThanOrEqual(0.06)
+    expect(spent / floor).toBeLessThanOrEqual(unmeasuredCost[name]!)
   })
 
 // Each task 30% off its history either way: placed at its latest start, a
