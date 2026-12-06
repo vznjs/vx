@@ -310,12 +310,6 @@ h3 {
   z-index: 3;
   cursor: grabbing;
 }
-.wait {
-  position: absolute;
-  height: 2px;
-  background: var(--warn);
-  margin-top: 7px;
-}
 .marker {
   position: absolute;
   top: 0;

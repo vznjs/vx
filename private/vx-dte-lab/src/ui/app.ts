@@ -13,7 +13,7 @@ import {
 } from '../scenario.ts'
 import { metrics, place, type Metrics, type Schedule } from '../schedule.ts'
 import { autoLayout, colors, H, renderGraph, W, type Selection } from './graph.ts'
-import { renderTimeline, sec } from './timeline.ts'
+import { renderTimeline } from './timeline.ts'
 
 interface State {
   scenario: Scenario
@@ -274,42 +274,27 @@ function drawRun(): void {
 }
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
-const cs = (coreMs: number): string => `${+(coreMs / 1000).toFixed(0)} core·s`
 const pct = (v: number, of: number): string =>
   of > 0 ? ` <small>${v >= 0 ? '+' : ''}${((v / of) * 100).toFixed(1)}%</small>` : ''
 
+/** Seconds with enough digits that a small run's numbers still differ. */
+const num = (ms: number): string => {
+  const v = ms / 1000
+  return v.toFixed(Math.abs(v) < 10 ? 3 : Math.abs(v) < 100 ? 2 : 1)
+}
+
 function metricsTable(a: Metrics, b: Metrics): string {
-  type Row = [
-    label: string,
-    get: (m: Metrics) => number,
-    fmt: (v: number, m: Metrics) => string,
-    lower?: boolean,
-  ]
-  const rows: Row[] = [
-    ['Run ends', (m) => m.endMs, (v) => sec(v)],
-    ['Line: first startup + critical path', (m) => m.lineMs, (v) => sec(v), false],
-    ['Over the line', (m) => m.overLineMs, (v, m) => sec(v) + pct(v, m.lineMs)],
-    ['Compute: cores held, startups included', (m) => m.heldCoreMs, (v) => cs(v)],
-    ['Over the compute floor', (m) => m.overFloorCoreMs, (v, m) => cs(v) + pct(v, m.floorCoreMs)],
-    ['Workers', (m) => m.workers, (v, m) => `${v} <small>fewest ${m.minWorkers}</small>`],
-    ['Empty workers', (m) => m.empty.length, (v) => String(v)],
-    ['Idle on a worker', (m) => m.gapMs, (v) => sec(v)],
-    [
-      'Impossible: before its dependencies, wrong worker',
-      (m) => m.violations.length,
-      (v) => String(v),
-    ],
-    ['Workers over-booked', (m) => m.overbooked.length, (v) => String(v)],
+  const rows: [string, (m: Metrics) => number, string][] = [
+    ['Wall time: from the start to the end', (m) => m.endMs, 's'],
+    ["CPU time: every worker's cores, from its ask to its leave", (m) => m.heldCoreMs, 'core·s'],
   ]
   const body = rows
-    .map(([label, get, fmt, lower = true]) => {
+    .map(([label, get, unit]) => {
       const d = get(b) - get(a)
-      const cls = !lower || Math.abs(d) < 1e-6 ? '' : d < 0 ? 'better' : 'worse'
-      const ds =
-        Math.abs(d) < 1e-6
-          ? ''
-          : `${d > 0 ? '+' : '−'}${fmt(Math.abs(d), b).replace(/<small>.*<\/small>/, '')}`
-      return `<tr><td>${label}</td><td>${fmt(get(a), a)}</td><td>${fmt(get(b), b)}</td><td class="${cls}">${ds}</td></tr>`
+      const same = Math.abs(d) < 0.5
+      const cls = same ? '' : d < 0 ? 'better' : 'worse'
+      const ds = same ? 'same' : `${d > 0 ? '+' : '−'}${num(Math.abs(d))} ${unit}${pct(d, get(a))}`
+      return `<tr><td>${label}</td><td>${num(get(a))} ${unit}</td><td>${num(get(b))} ${unit}</td><td class="${cls}">${ds}</td></tr>`
     })
     .join('')
   return `<table><thead><tr><th></th><th>Planner</th><th>Yours</th><th>Yours − planner</th></tr></thead><tbody>${body}</tbody></table>`

@@ -1,7 +1,6 @@
 // A run per worker, as the docs' DTE timeline draws one: the hatched
 // startup, then each task as a bar in its project's color, the critical
-// path outlined. Red spans: the worker online with nothing to run. An
-// orange line before a bar: it waited while a worker had its cores free.
+// path outlined, one row per core. Red spans: the worker online with nothing to run.
 
 import { projectOf, type Scenario } from '../scenario.ts'
 import {
@@ -31,7 +30,7 @@ const SNAP_MS = 100
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
-export const sec = (ms: number): string => `${+(ms / 1000).toFixed(1)} s`
+const sec = (ms: number): string => `${+(ms / 1000).toFixed(1)} s`
 
 /**
  * Where each slot sits among its worker's cores: `at`, the first core it
@@ -76,7 +75,6 @@ export function renderTimeline(
   const x = (ms: number): number => ms * px
   const editable = view.onMove !== undefined
   const critical = new Set(m.criticalPath)
-  const waits = new Map(m.fakeWaits.map((w) => [w.task, w]))
   host.innerHTML = ''
   const tl = document.createElement('div')
   tl.className = `tl${editable ? ' editable' : ''}`
@@ -183,16 +181,6 @@ export function renderTimeline(
     for (const sl of mine) {
       const t = s.tasks.find((u) => u.id === sl.id)
       const { at: r, n: k } = seat.get(sl.id)!
-      const w = waits.get(sl.id)
-      if (w !== undefined) {
-        const line = document.createElement('div')
-        line.className = 'wait'
-        line.style.left = `${x(w.readyAt)}px`
-        line.style.width = `${Math.max(1, x(sl.start - w.readyAt))}px`
-        line.style.top = `${2 + r * ROW}px`
-        line.title = `${sl.id} ready at ${sec(w.readyAt)}, started ${sec(sl.start)}: ${sec(w.freeMs)} of it with cores free`
-        track.appendChild(line)
-      }
       const bar = document.createElement('div')
       bar.className = `task${critical.has(sl.id) ? ' critical' : ''}`
       bar.style.left = `${x(sl.start)}px`
