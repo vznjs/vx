@@ -28,11 +28,10 @@ export interface TimelineView {
 }
 
 const ROW = 18
-const SNAP_MS = 100
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
-const sec = (ms: number): string => `${+(ms / 1000).toFixed(1)} s`
+const sec = (ms: number): string => `${+(ms / 1000).toFixed(3)} s`
 
 /**
  * Where each slot sits among its worker's cores: `at`, the first core it
@@ -177,7 +176,7 @@ export function renderTimeline(
       up.classList.add('movable')
       const startup = lane.joinAt - lane.spawnAt
       drag(up, (dx, _dy, _y, done) => {
-        const at = Math.max(0, snap(lane.spawnAt + dx / px))
+        const at = Math.max(0, lane.spawnAt + dx / px)
         up.style.left = `${x(at)}px`
         up.textContent = done ? '' : `ask ${sec(at)} · join ${sec(at + startup)}`
         if (done) view.onAsk!(lane, at)
@@ -246,7 +245,7 @@ export function renderTimeline(
           bar.classList.toggle('dragging', !done)
           const over = trackAt(tracks, y) ?? track
           const lane2 = tracks.get(over)!
-          const hint = Math.max(0, snap(sl.start + dx / px))
+          const hint = Math.max(0, sl.start + dx / px)
           // The bar's top edge picks the core, as the bar is held.
           const top = over.getBoundingClientRect().top + 2
           const core = Math.max(0, Math.min(lane2.cores - k, Math.round((top0 + dy - top) / ROW)))
@@ -291,8 +290,6 @@ function trackAt(tracks: Map<HTMLElement, Lane>, y: number): HTMLElement | undef
   }
   return undefined
 }
-
-const snap = (ms: number): number => Math.round(ms / SNAP_MS) * SNAP_MS
 
 function niceStep(raw: number): number {
   const p = 10 ** Math.floor(Math.log10(Math.max(1, raw)))
