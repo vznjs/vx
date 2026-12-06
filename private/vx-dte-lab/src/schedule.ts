@@ -194,7 +194,7 @@ function loadOf(slots: readonly Slot[], cores: ReadonlyMap<string, number>, cap:
 }
 
 /** When each task can start under `sched`: its dependencies saved (a hit restored). */
-export function readyTimes(s: Scenario, sched: Schedule): Map<string, number> {
+function readyTimes(s: Scenario, sched: Schedule): Map<string, number> {
   const slot = new Map(sched.slots.map((x) => [x.id, x]))
   const ready = new Map<string, number>()
   const end = new Map<string, number>()
