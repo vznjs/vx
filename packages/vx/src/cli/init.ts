@@ -17,6 +17,7 @@ import { loadCliWorkspace } from './workspace-config.js'
 import { resolveSetting } from '../settings.js'
 import { PLUGIN_TEMPLATES } from './plugin-templates.js'
 import {
+  globalManager,
   isCompiledBinary,
   projectManager,
   startedVersion,
@@ -259,13 +260,17 @@ export function initInstalls(
   globalAt: string | undefined,
   execPath = process.execPath,
   plugins: readonly string[] = [],
+  onPath?: (bin: string) => boolean,
 ): { argv: string[]; cwd: string | null }[] {
   const out: { argv: string[]; cwd: string | null }[] = []
   if (globalAt !== version) {
-    // Yarn 2+ has no `yarn global`: Bun, which vx needs anyway, as with no runner.
+    // Yarn 2+ has no `yarn global`: the workspace's own manager, as with no runner.
     const ua = /^(npm|pnpm|yarn|bun)\/(\d+)/.exec(userAgent ?? '')
-    const runner = ua === null || (ua[1] === 'yarn' && Number(ua[2]) >= 2) ? 'bun' : ua[1]!
-    const manager = runner as ManagedInstall['manager']
+    const asked =
+      ua === null || (ua[1] === 'yarn' && Number(ua[2]) >= 2)
+        ? undefined
+        : (ua[1] as ManagedInstall['manager'])
+    const manager = globalManager(pkgRoot ?? process.cwd(), execPath, asked, onPath)
     out.push({ argv: upgradeArgv({ manager, scope: 'global', cwd: '' }, version), cwd: null })
   }
   if (pkgRoot !== null) {
@@ -370,7 +375,7 @@ async function install(
       throw new UserError(
         missing === undefined
           ? `vx init: ${s.argv.join(' ')} failed (exit ${code}); its output is above — fix what it names, then run vx init again`
-          : `vx init: the npm registry does not serve ${missing} yet (404), as a release can take minutes to reach it; run bunx @vzn/vx init again`,
+          : `vx init: the npm registry does not serve ${missing} yet (404), as a release can take minutes to reach it; run the same vx init command again`,
       )
     }
   }
@@ -663,7 +668,7 @@ async function starter(
   // Run in the cwd, a git init below the root it chose hides the workspace from every verb.
   const gitInit =
     root === process.cwd() ? 'git init' : `git init ${path.relative(process.cwd(), root)}`
-  const next = `${noGit ? `${gitInit}, ` : ''}${hasScripts(pkgRoot) ? `${migrateHint(args.mjs === true)} to make package.json scripts tasks, or ${declare}` : declare}`
+  const next = `${noGit ? `${gitInit}, ` : ''}${hasScripts(pkgRoot) ? `${migrateHint(args.mjs === true, pkgRoot ?? root)} to make package.json scripts tasks, or ${declare}` : declare}`
   const written = files.map((f) => path.join(root, f.path))
   const notes = [
     ...unreadRunnerNotes(root),

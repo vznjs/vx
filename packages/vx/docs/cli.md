@@ -4369,10 +4369,11 @@ the same version: the project's dependency first, then the global vx.
   moves.
 - `-g` works wherever it runs. It never hands the call to a project's vx,
   and never touches a `package.json` or a plugin.
-- Run as the project's own vx, `-g` refuses:
+- Run as the project's own vx, `-g` refuses, naming the project's own
+  package manager:
 
 ```text
-vx upgrade -g: no global vx ran — <path> is the project's own. Install one (bun add -g @vzn/vx), or run `vx upgrade` to move the project's
+vx upgrade -g: no global vx ran — <path> is the project's own. Install one (npm install -g @vzn/vx@latest), or run `vx upgrade` to move the project's
 ```
 
 </div>
@@ -4486,8 +4487,11 @@ devDependency with your workspace's own package manager.
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
 
-- The global install uses the package manager that ran init, else Bun.
-  Under Yarn 2+, which has no `yarn global`, it uses Bun too.
+- The global install uses the package manager that ran init, else the
+  workspace's own, else one on `PATH`. It never uses Yarn 2+, which has
+  no `yarn global`. npm installs into its own global prefix.
+- A hint that names vx-migrate uses the workspace's own one-off runner:
+  `npx`, `pnpm dlx`, `yarn dlx` (Yarn 2+) or `bunx`.
 - The global install is skipped when the `vx` on `PATH` is already that
   version.
 - The devDependency goes under the topmost `package.json`.

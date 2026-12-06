@@ -573,7 +573,9 @@ describe('vx init in a repo with a package.json and no Turbo or Nx', () => {
       return (JSON.parse(r.out) as { next: string }).next
     }
     const declare = 'declare a task in vx.config.ts, then vx lock && vx run <task>'
-    const mapped = `bunx @vzn/vx-migrate to make package.json scripts tasks, or ${declare}`
+    // Named with the workspace's own runner: npm's with no lockfile, pnpm's beside pnpm-workspace.yaml.
+    const mapped = (runner: string): string =>
+      `${runner} @vzn/vx-migrate to make package.json scripts tasks, or ${declare}`
     expect([
       await next('{"name":"r","scripts":{"build":"tsc"}}'),
       await next('{"name":"r","private":true,"workspaces":["packages/*"]}'),
@@ -581,7 +583,7 @@ describe('vx init in a repo with a package.json and no Turbo or Nx', () => {
       await next('{"name":"r","scripts":{}}'),
       // A byte-order mark, which npm strips: JSON.parse threw on it.
       await next('﻿{"name":"r","scripts":{"build":"tsc"}}'),
-    ]).toEqual([mapped, mapped, mapped, declare, mapped])
+    ]).toEqual([mapped('npx'), mapped('npx'), mapped('pnpm dlx'), declare, mapped('npx')])
   })
 })
 
@@ -616,10 +618,10 @@ describe('initInstalls', () => {
 
   it('skips a global vx already at the version; no package.json, no local install', () => {
     expect(initInstalls('1.2.3', undefined, null, '1.2.3')).toEqual([])
-    // No runner started init (the compiled binary): Bun, which vx needs anyway, not npm.
-    expect(initInstalls('1.2.3', undefined, null, '1.2.2')).toEqual([
-      { argv: ['bun', 'add', '-g', '@vzn/vx@1.2.3'], cwd: null },
-    ])
+    // No runner started init (the compiled binary): a manager the machine has.
+    expect(
+      initInstalls('1.2.3', undefined, null, '1.2.2', '/bin/vx', [], (b) => b === 'npm'),
+    ).toEqual([{ argv: ['npm', 'install', '-g', '@vzn/vx@1.2.3'], cwd: null }])
   })
 })
 

@@ -60,6 +60,7 @@ import {
   workspaceOfDiscovery,
 } from './workspace-config.js'
 import type { SparseLeft } from '../orchestrator/index.js'
+import { workspaceRunner } from './upgrade.js'
 
 /**
  * The projects whose tasks declare an `inputs.workspaceFiles` glob matching a
@@ -692,9 +693,13 @@ interface PickedTask {
   description?: string
 }
 
-/** The line that sends a scripts workspace to vx-migrate, at this vx's version: `bun x` may answer a bare name from its cache. */
-export function migrateHint(mjs: boolean, running = VERSION): string {
-  return `bunx @vzn/vx-migrate${running === '0.0.0' ? '' : `@${running}`}${mjs ? ' --mjs' : ''}`
+/**
+ * The line that sends a scripts workspace to vx-migrate, with `root`'s own
+ * package manager, at this vx's version: a runner may answer a bare name from
+ * its cache.
+ */
+export function migrateHint(mjs: boolean, root: string, running = VERSION): string {
+  return `${workspaceRunner(root)} @vzn/vx-migrate${running === '0.0.0' ? '' : `@${running}`}${mjs ? ' --mjs' : ''}`
 }
 
 /**
@@ -714,7 +719,7 @@ export function noTasksDeclared(root: string): string {
         : undefined
   return from === undefined
     ? declare
-    : `${declare}; or run \`${migrateHint(false)}\` to make them from ${from}`
+    : `${declare}; or run \`${migrateHint(false, root)}\` to make them from ${from}`
 }
 
 /**
