@@ -14,6 +14,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -151,6 +152,55 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
       ['.mcp.json'],
       [],
     ])
+  })
+
+  // A directory changes parent only with write on itself (its `..` moves):
+  // a task's `chmod 555` output, or the host's from the last run, refused
+  // the restore's rename and the stage's removal (EACCES) to its non-root
+  // owner, and every later run failed sweeping that stage (2026-12-06).
+  // Root writes regardless: CI's non-root runner proves these.
+  const readOnly = (d: string) => {
+    mkdirSync(path.join(d, 'sub'), { recursive: true })
+    writeFileSync(path.join(d, 'sub', 'f'), 'new')
+    chmodSync(path.join(d, 'sub'), 0o555)
+    chmodSync(d, 0o555)
+  }
+  const reopen = (d: string) => {
+    for (const p of [d, path.join(d, 'sub')]) if (existsSync(p)) chmodSync(p, 0o755)
+  }
+
+  it("puts a task's read-only directory in place", () => {
+    const s = stage('')
+    const staged = /--bind (\S+\/\.vx\/tmp\/[^\s/]+) /.exec(s!.wrapped)![1]!
+    readOnly(path.join(staged, 'dist'))
+    try {
+      s!.restore()
+      expect([readdirSync(path.join(dist(), 'sub')), statSync(dist()).mode & 0o777]).toEqual([
+        ['f'],
+        0o555,
+      ])
+      expect(readdirSync(path.join(dir, '.vx', 'tmp'))).toEqual([])
+    } finally {
+      reopen(dist())
+      reopen(path.join(staged, 'dist'))
+    }
+  })
+
+  it('sets a read-only host directory aside and sweeps a stage that holds one', async () => {
+    readOnly(dist())
+    const s = stage('')
+    try {
+      s!.restore()
+      expect(readdirSync(dist()).sort()).toEqual(['.mcp.json', 'sub'])
+      const dead = Bun.spawn(['true'])
+      await dead.exited
+      const left = path.join(dir, '.vx', 'tmp', `${dead.pid.toString(36)}-0123456789abcdef`)
+      readOnly(path.join(left, 'dist'))
+      sweepStaging(dir)
+      expect(readdirSync(path.join(dir, '.vx', 'tmp'))).toEqual([])
+    } finally {
+      reopen(dist())
+    }
   })
 
   it.each([

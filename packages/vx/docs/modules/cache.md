@@ -1608,6 +1608,11 @@ export function sweepRestoreTemps(
 // (listed in the staging's STAGE_PUT_BACK) goes back first where nothing took its place.
 export const STAGE_PUT_BACK = '.vx-put-back'
 export function sweepStaging(workspaceRoot: string): void
+// Move a directory to another parent, opening this user's read-only one for
+// the move (Linux asks write on it: its `..` moves) and closing it after.
+export function renameDirAcross(from: string, to: string): void
+// Remove a staging, opening the read-only directories of this user's in it.
+export function removeStage(dir: string): void
 
 // Kill every runtime probe still running that these memos (one run's
 // runtimeCache and workspaceRuntimeCache) started, with its tree: a run's

@@ -67,6 +67,8 @@ export {
   resolveWorkspaceOutputTree,
   sweepRestoreTemps,
   sweepStaging,
+  removeStage,
+  renameDirAcross,
   STAGE_PUT_BACK,
   type ProjectFilesCache,
   type WorkspaceFilesCache,
