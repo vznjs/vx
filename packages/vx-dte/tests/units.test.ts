@@ -2326,7 +2326,9 @@ for (const [after, goes] of [
 
 // A task that failed or was stopped hands over none of its dependants, yet
 // the plan still counted them and asked a worker for them, which joined to
-// nothing (a Ctrl-C asked one as the run stopped).
+// nothing (a Ctrl-C asked one as the run stopped). The worker t3 needs to hold
+// the line is asked at the start (M, 2026-12-06: "you can do upfront if you
+// already know you need"); none is asked once t1 ends.
 for (const how of ['fails', 'is stopped'] as const)
   it(`asks no worker for the dependants of a task that ${how}`, async () => {
     const asked: string[] = []
@@ -2349,12 +2351,13 @@ for (const how of ['fails', 'is stopped'] as const)
       for (let i = 0; i < 40 && asked.length === 0; i++) await Bun.sleep(25)
       const a = await h.worker(1, 'small#1')
       expect(await a.batches()).toEqual([['t1']])
+      const before = [...asked]
       if (how === 'is stopped') stop.abort()
       await a.finish('t1', 'k-t1', { exitCode: how === 'fails' ? 1 : 143, durationMs: 5 })
       expect((await t1).exitCode).not.toBe(0)
       expect(await a.batches()).toEqual([['t3']])
       await Bun.sleep(100)
-      expect(asked).toEqual(['small#1'])
+      expect(asked).toEqual(before)
     } finally {
       await h.stop()
     }

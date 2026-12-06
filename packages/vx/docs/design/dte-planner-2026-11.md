@@ -35,7 +35,8 @@ lets them in: each a spread after the one of its size asked before it
 when it was due is queued, and no more of its size is asked meanwhile.
 
 **The forecast.** A task's time is history's mean, scaled by how this
-run's finished tasks compared to history, with its spread: the spread of
+run's finished tasks compared to history once two have ended (one task
+is its own time, not the run's pace: M 2026-12-06), with its spread: the spread of
 took / history over its mean, this run's once two measured tasks ended,
 before that an earlier run's (`pace-spread`, 0.22-0.25 on every main
 run). Read as 0 at the start, every time was a fact: each lane planned to
@@ -63,9 +64,14 @@ workers. Lateness is `E[max(path, end)] − E[end]`, so a choice that only
 spends slack costs nothing.
 
 **The plan** (`plan3`). Each task, least slack first, is inserted where
-it adds least expected lateness, then least held time: a joined worker's
-free room, a wait for room there, or a new worker asked one warm-up
-before the task needs it. Two prices keep it honest under spread:
+it adds least expected lateness, then least held time: a worker's room
+free the moment it is ready, or a new worker asked one warm-up before it
+is ready (now, for a size whose joins spread). It waits for room behind
+an unrelated task only when no new worker can join by then: a wait there
+is a dependency the graph does not have (M 2026-12-06). The same tasks
+inserted in the order they can start are planned too, and the better
+plan kept: least slack first gave M's lab case's ui#test the worker
+api#test was ready on. Two prices keep it honest under spread:
 
 - A task's expected start past running tasks of uncertain end is the
   Clark mean over the ones it waits for, not their means; its own
@@ -85,12 +91,15 @@ Advice's replays (`advise`) plan without restarts: a live run never has
 them, and they doubled advice's time for ends within its margin.
 
 Idle workers no forecast task needs leave. Leaving is judged by the same
-objective: the plan without the worker against the plan with it.
+objective: the plan without the worker against the plan with it. A
+joined worker stays while its platform has a task whose end no forecast
+knows: one history never measured, or a running one 5% past its time
+with dependants to come (M 2026-12-06: "more than 5%").
 
 **Big graphs** (`plan4`). Past 10,000 open tasks one forward, event-driven
 list schedule with backfill plans instead: each worker's next task the
-one with the longest tail that fits now, workers asked when a task's
-latest start comes with no room.
+one with the longest tail that fits now, workers asked one warm-up before a
+task with no room is ready.
 
 ## The constants
 

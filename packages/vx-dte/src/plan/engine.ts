@@ -145,6 +145,9 @@ const BIG = 2_000
 const RESTARTS = 16
 const RESTART_BUDGET = 1_600
 
+/** How far past its time a running task is before its end counts as unknown (M, 2026-12-06: "more than 5%"). */
+const OVERRUN = 1.05
+
 const BLOCKED = 0
 const READY = 1
 const RUNNING = 2 // or waiting for the worker asked for it
@@ -715,6 +718,9 @@ export class Engine {
 
   /** How this run's tasks took against history. */
   private speed(): number {
+    // one ended task is no pace: the demo's ui#build 1.5x long had every other task planned 1.5x and a worker
+    // asked for time that never came (M, 2026-12-06: "never shrink other estimates from one task")
+    if (this.ratioN < 2) return 1
     return this.finishedKnown > 0 ? this.finishedKnownRan / this.finishedKnown : 1
   }
   /**
@@ -725,7 +731,7 @@ export class Engine {
    */
   private speedOf(i: number): number {
     const q = this.plat[i]!
-    if (this.paceKnown[q]! > 0) return this.paceRan[q]! / this.paceKnown[q]!
+    if (this.paceKnown[q]! > 0 && this.ratioN >= 2) return this.paceRan[q]! / this.paceKnown[q]!
     const p = this.pacePrior[q]!
     return p === p ? p : this.speed()
   }
@@ -809,6 +815,14 @@ export class Engine {
       j.length > 0 ? j.reduce((a, b) => a + b, 0) / j.length : this.sizes[z]!.warmUpMs)
   }
   /** How long before a worker is needed to ask for it: the slowest join this run has seen, else history's warm-up. */
+  /**
+   * When to ask a worker of size `z` for a task ready at `r`: by its ready time, never its latest start, as a
+   * worker asked on zero slack makes any overrun or slow join late (M, 2026-12-06: "you can do upfront if you
+   * already know you need"). A size whose joins spread is asked now: when it joins is not known.
+   */
+  private askAt(z: number, t: number, r: number): number {
+    return (this.sizes[z]!.spreadMs ?? 0) > 0 ? t : Math.max(t, r - this.lead(z))
+  }
   private lead(z: number): number {
     const j = this.joins[z]!
     // none joined yet: the slowest join history's spread allows a full fleet of it
@@ -1496,6 +1510,9 @@ export class Engine {
       const sdi = this.sdOf(i)
       const pathV = sdi * sdi + Math.max(0, this.tv[i]! - sdi * sdi)
       const lf = D - tail[i]! + e
+      // only a worker free when it is ready: waiting behind an unrelated task is a dependency the graph does not
+      // have (M, 2026-12-06: "we create fake blockers"); relaxed below when no worker can be had by then
+      let strict = true
       const lateBy = (F: number): number =>
         pathV > 0 || Dv > 0
           ? Math.max(0, clarkMean(F + tail[i]! - e, pathV, D, Dv) - D)
@@ -1518,6 +1535,7 @@ export class Engine {
         if (refusedNow(s, K) && s.T[s.T.length - 1]! > t + 1e-6)
           [K, d] = soonest(s, Math.max(r, s.T[s.T.length - 1]!), c, e)
         if (K === Infinity) return
+        if (strict && K > Math.max(r, t, s.joinAt) + 1e-6) return
         const S = K
         // its expected start there: past the uncertain ends it waits for
         const xs = expStart(s, S, c, r, rsd, rd) - S
@@ -1596,6 +1614,19 @@ export class Engine {
           bL = l0
         } else for (const s of byPlat[p]!) consider(s)
       }
+      // no worker runs it the moment it is ready: a new one does when it can join by then, else it waits for room
+      if (bs === undefined) {
+        strict = false
+        let joins = false
+        for (let z = 0; z < this.sizes.length; z++)
+          if (
+            this.sizePlat[z] === p &&
+            count[z]! < this.sizes[z]!.max &&
+            t + this.lead(z) <= r + 1e-6
+          )
+            joins = true
+        if (!joins) for (const s of byPlat[p]!) consider(s)
+      }
       if (bL > 1e-6 || (eager && bF > r + e + 1e-6)) {
         // a new worker: asked the slowest warm-up seen before it is needed, no sooner than now
         let bz = -1
@@ -1605,8 +1636,7 @@ export class Engine {
           if (this.sizePlat[z] !== p || count[z]! >= this.sizes[z]!.max) continue
           if (fits.size !== undefined && !fits.size(i, z)) continue
           const ez = e * Math.max(1, c / this.sizes[z]!.cores)
-          const need = eager || pathV > 0 ? r : Math.max(r, lf - ez)
-          const a = Math.max(t, need - this.lead(z))
+          const a = this.askAt(z, t, r)
           const F = Math.max(r, q.at(z, a)) + ez
           const cc = this.sizes[z]!.cores * (this.warm(z) + ez)
           if (F < zF - 1e-6 || (F <= zF + 1e-6 && cc < zC)) {
@@ -1620,7 +1650,7 @@ export class Engine {
           (lateBy(zF) < bL - 1e-6 || (lateBy(zF) <= bL + 1e-6 && zF < bF - 1e-6 && eager))
         ) {
           const ez = e * Math.max(1, c / this.sizes[bz]!.cores)
-          const ask = Math.max(t, (eager || pathV > 0 ? r : Math.max(r, lf - ez)) - this.lead(bz))
+          const ask = this.askAt(bz, t, r)
           const joinAt = q.join(bz, ask)
           const s = add({
             plat: p,
@@ -2152,9 +2182,6 @@ export class Engine {
       const lt = lateOf(i, F)
       const r = rdy[i]!
       if (!(lt > 1e-6)) return false
-      const sdi = this.sdOf(i)
-      const varl = sdi * sdi + Math.max(0, this.tv[i]! - sdi * sdi) > 0
-      const lf = D - tail[i]! + e
       let bz = -1
       let zF = Infinity
       let zC = Infinity
@@ -2163,8 +2190,7 @@ export class Engine {
         if (this.sizePlat[z] !== p || count[z]! >= this.sizes[z]!.max) continue
         if (fits.size !== undefined && !fits.size(i, z)) continue
         const ez = e * Math.max(1, c / this.sizes[z]!.cores)
-        const need = varl ? r : Math.max(r, lf - ez)
-        const a = Math.max(t, need - this.lead(z))
+        const a = Math.max(t, r - this.lead(z))
         const Fz = Math.max(x, q.at(z, a)) + ez
         const cc = this.sizes[z]!.cores * (this.warm(z) + ez)
         if (Fz < zF - 1e-6 || (Fz <= zF + 1e-6 && cc < zC)) {
@@ -2501,7 +2527,24 @@ export class Engine {
           this.kept = key
         }
       }
-    } else this.kept = undefined
+    } else {
+      this.kept = undefined
+      // tasks in the order they can start, besides least slack first: least slack first gave the lab's ui#test the
+      // worker api#test was ready on, and asked api#test a worker of its own (M, 2026-12-06)
+      if (!big) {
+        const o = this.plan3(
+          t,
+          D,
+          fits,
+          r.extra,
+          false,
+          soon,
+          Dv,
+          this.drawKeys(new Float64Array(n), D),
+        )
+        if (better(o, r.p)) r = { p: o, extra: r.extra, now: r.now }
+      }
+    }
     if (!big) {
       // the same with each task at its soonest end: whichever holds less
       soon = true
@@ -2512,7 +2555,21 @@ export class Engine {
     // idle workers: one leaves when the run without it ends no later and holds no more, unless it holds what a
     // task to come reads, or the run cannot ask for its size while its platform has work left
     const openOn = new Int32Array(this.platforms)
-    for (let i = 0; i < n; i++) if (state[i] !== DONE) openOn[plat[i]!]!++
+    // a platform with an open task whose end no forecast knows: a joined worker stays for it
+    const unknownOn = new Uint8Array(this.platforms)
+    for (let i = 0; i < n; i++)
+      if (state[i] !== DONE) {
+        openOn[plat[i]!]!++
+        if (
+          (this.kms[i] == null && state[i] !== RUNNING) ||
+          // past its time with dependants to come: when they are ready is not known either
+          (state[i] === RUNNING &&
+            this.kms[i] != null &&
+            this.kOff[i + 1]! > this.kOff[i]! &&
+            this.progress[i]! > OVERRUN * this.est(i))
+        )
+          unknownOn[plat[i]!] = 1
+      }
     const busy = new Set(r.p.start.map((x) => x[1]))
     let gone = false
     // no task's time known yet, measured or ended: the forecast has nothing to let a worker go by
@@ -2532,7 +2589,12 @@ export class Engine {
         // one asked and not joined goes once its platform has no task left: before, only estimates say it is
         // not needed, and a sim of CI-shaped runs ended 11 s later cancelling on them; a joined one, not blind
         const left = openOn[sizePlat[w.size]!]!
-        if (w.joinedAt === undefined ? left > 0 : blind && left > 0) continue
+        if (
+          w.joinedAt === undefined
+            ? left > 0
+            : (blind || unknownOn[sizePlat[w.size]!] === 1) && left > 0
+        )
+          continue
         w.leftAt = t
         if (nx === Infinity) {
           leave.push(w.ix)

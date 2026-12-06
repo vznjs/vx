@@ -3,14 +3,13 @@
 // 2. No worker joins and runs nothing.
 // Small graphs a person can check by hand, every task as history, one task
 // at a time shorter or longer than history, and with no history at all.
-// A case main's planner still fails is `it.failing`: it errors once fixed.
 import { expect, it } from 'bun:test'
-import { simulate, type SimTask } from './sim.js'
+import { simulate, type SimResult, type SimTask } from './sim.js'
 
 type Row = readonly [id: string, deps: readonly string[], history: number, ms: number]
 
-function check(rows: readonly Row[], known: boolean, cpu: number, startup: number): void {
-  const graph = rows.map(([id, deps, h, ms]): SimTask => ({
+const graphOf = (rows: readonly Row[], known: boolean): SimTask[] =>
+  rows.map(([id, deps, h, ms]): SimTask => ({
     id,
     deps,
     exec: true,
@@ -18,7 +17,9 @@ function check(rows: readonly Row[], known: boolean, cpu: number, startup: numbe
     ran: { ms, cores: 1, memory: 1e8 },
     known: known ? { ms: h, cores: 1, memory: 1e8 } : null,
   }))
-  const r = simulate(graph, {
+
+function check(rows: readonly Row[], known: boolean, cpu: number, startup: number): SimResult {
+  const r = simulate(graphOf(rows, known), {
     sizes: [{ name: 'w', max: 4, cpu, memory: 16e9 }],
     warmUpMs: () => startup,
     warmUpsMs: new Map([['w', startup]]),
@@ -28,6 +29,7 @@ function check(rows: readonly Row[], known: boolean, cpu: number, startup: numbe
     end.set(id, Math.max(0, ...deps.map((d) => end.get(d)!)) + ms)
   expect(r.workers.filter((w) => w.tasks === 0).map((w) => w.id)).toEqual([])
   expect(r.endMs).toBeLessThanOrEqual(startup + Math.max(...end.values()) + 1e-6)
+  return r
 }
 
 // The docs demo: ui#build -> web#test is the critical path.
@@ -53,34 +55,6 @@ const GRAPHS = [
   { name: 'demo', rows: DEMO, cpu: 2, startup: 200 },
   { name: 'starter', rows: STARTER, cpu: 2, startup: 20e3 },
 ]
-// Main's planner misses these today (2026-12-06): asks a worker at the last moment, or for a short
-// task while a long one waits, and with no history asks one startup late.
-const FAILING = new Set([
-  'demo, ui#build at 0.5x history, history',
-  'demo, ui#test at 1.5x history, history',
-  'demo, ui#lint at 1.5x history, history',
-  'demo, web#build at 1.5x history, history',
-  'demo, web#test at 0.5x history, history',
-  'demo, web#lint at 1.5x history, history',
-  'demo, every task as history, no history',
-  'demo, ui#build at 0.5x history, no history',
-  'demo, ui#build at 1.5x history, no history',
-  'demo, ui#test at 1.5x history, no history',
-  'demo, ui#lint at 0.5x history, no history',
-  'demo, ui#lint at 1.5x history, no history',
-  'demo, web#build at 0.5x history, no history',
-  'demo, web#build at 1.5x history, no history',
-  'demo, web#test at 0.5x history, no history',
-  'demo, web#test at 1.5x history, no history',
-  'demo, web#lint at 0.5x history, no history',
-  'demo, web#lint at 1.5x history, no history',
-  'starter, ui#test at 0.5x history, history',
-  'starter, api#test at 1.5x history, history',
-  'starter, web#build at 0.5x history, history',
-  'starter, web#test at 0.5x history, history',
-  'starter, ui#build at 0.5x history, no history',
-])
-
 for (const g of GRAPHS)
   for (const known of [true, false])
     for (const [task, f] of [
@@ -95,5 +69,57 @@ for (const g of GRAPHS)
     ] as const) {
       const name = `${g.name}, ${task === '' ? 'every task as history' : `${task} at ${f}x history`}, ${known ? 'history' : 'no history'}`
       const rows = g.rows.map(([id, deps, h, ms]): Row => [id, deps, h, id === task ? ms * f : ms])
-      ;(FAILING.has(name) ? it.failing : it)(name, () => check(rows, known, g.cpu, g.startup))
+      it(name, () => {
+        check(rows, known, g.cpu, g.startup)
+      })
     }
+
+// Two tasks, one core a worker: c's history says 60 s, it runs 80. Main asked
+// c's worker at c's latest start (a 20 s wait for a 1-core worker), so c ended
+// 20 s past the line: a worker is asked by its task's ready time.
+it("asks a worker by its task's ready time, not its latest start", () => {
+  const r = check(
+    [
+      ['a', [], 80e3, 80e3],
+      ['c', [], 60e3, 80e3],
+    ],
+    true,
+    1,
+    20e3,
+  )
+  expect(r.endMs).toBe(100e3)
+})
+
+// M's lab case (2026-12-06): api#test runs 60 s on 40 s of history, web#test
+// has none. Main ended 110 s on 315 core-s; M drew 100 s on 320. Least slack
+// first gave ui#test the worker api#test was ready on and api#test a worker
+// of its own; in ready order the run holds less.
+it("ends M's three-project run on the line, holding less than M drew", () => {
+  const t = (id: string, deps: string[], ms: number, known: number | null = ms): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores: 1, memory: 5e8 },
+    known: known === null ? null : { ms: known, cores: 1, memory: 5e8 },
+  })
+  const r = simulate(
+    [
+      t('ui#build', [], 30e3),
+      t('ui#test', ['ui#build'], 45e3),
+      t('api#build', [], 20e3),
+      t('api#test', ['api#build'], 60e3, 40e3),
+      t('web#build', ['ui#build', 'api#build'], 40e3),
+      t('web#test', ['ui#build'], 30e3, null),
+      t('web#lint', ['web#build'], 10e3),
+    ],
+    {
+      sizes: [1, 2, 4].map((cpu) => ({ name: `c${cpu}`, max: Infinity, cpu, memory: 64e9 })),
+      warmUpMs: () => 20e3,
+      warmUpsMs: new Map(['c1', 'c2', 'c4'].map((z) => [z, 20e3])),
+    },
+  )
+  expect(r.workers.filter((w) => w.tasks === 0)).toEqual([])
+  expect(r.endMs).toBeLessThanOrEqual(100e3)
+  expect(r.heldMs).toBeLessThan(320e3)
+})

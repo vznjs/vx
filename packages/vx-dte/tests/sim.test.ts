@@ -585,8 +585,10 @@ describe('a CI that gives few of the workers asked', () => {
 // Main, 2026-11-06: the one arm worker (max 1) was let go idle, then
 // check.binary.linux-arm64, which core's probe had found held, came back
 // as a miss. No arm worker could start again, and each main run waited
-// out its 25-minute timeout.
-it('keeps the last worker a size can start while its platform has a task left', () => {
+// out its 25-minute timeout. Its size can be asked again: arm#1 leaves once
+// m0 ends (a held task holds no worker 118 s, M 2026-12-06 rule 2), and the
+// miss asks another, one startup past the line.
+it('asks a worker again for a held task that comes back a miss', () => {
   const ran = (ms: number) => ({ ms, cores: 1, memory: 1e9 })
   const graph: SimTask[] = [
     { id: 'm0', deps: [], exec: true, cache: true, ran: ran(2_000), platform: 'linux-arm64' },
@@ -609,7 +611,8 @@ it('keeps the last worker a size can start while its platform has a task left', 
     ],
     home: 'linux-x64',
   })
-  expect(r.endMs).toBeLessThan(160_000)
+  expect(r.endedAt.has('m1')).toBe(true)
+  expect(r.endMs).toBeLessThanOrEqual(20_000 + 122_000 + 20_000)
 })
 
 // PR #4989's first CI run: a plan that played a window let a Mac worker go
@@ -1134,7 +1137,8 @@ it('plays main d36eed9 sooner than it ran, asking its workers in the first secon
     spreadsMs: new Map(Object.entries(d36.spreads)),
     likely: misses(graph),
   })
-  expect(r.workers.filter((w) => w.spawnedAt < 1_000).length).toBe(12)
+  // all 13, the arm too: each is needed and asked by its task's ready time, never its latest start (2026-12-06)
+  expect(r.workers.filter((w) => w.spawnedAt < 1_000).length).toBe(13)
   expect(r.endMs).toBeLessThan(150_000)
 })
 
@@ -1284,8 +1288,10 @@ function mainPlanner(f: MainFixture, smallSpreadMs?: number, smallPace?: number)
 // one more small worker changed nothing, being the one the plan asked now
 // itself, and the search stopped there. The run asked 1 small of 9, the
 // other 7 only once it joined, 30 s later, and took 197.5 s. How many it
-// asked swung with the learned join spread (2 s: 9, 5 s: 1, 8 s: 9).
-it.each([0, 2_000, 5_000, 8_000, 13_000])(
+// asked swung with the learned join spread (2 s: 9, 5 s: 1, 8 s: 9). With
+// no spread a join is exact, and each worker is asked one warm-up before its
+// task is ready, after check.bun, not at the first decide (2026-12-06).
+it.each([2_000, 5_000, 8_000, 13_000])(
   'main a2c25b0 asks its Linux workers at its first decide (spread %d ms)',
   (spreadMs) => {
     const planner = mainPlanner(a2c, spreadMs)
@@ -1321,8 +1327,9 @@ it('main 4c30e53 reads its speed from a command time, not from when it heard the
   const heard = planner.decide(19_080, spawn).end
   expect(heard).toBeLessThan(first * 1.1)
   planner.finished('@vzn/vx#check.bun', 19_500, 1_260)
-  // told, its time counts: a command 10x its history reads the run slower
-  expect(planner.decide(19_500, spawn).end).toBeGreaterThan(heard)
+  // told, its command 10x its history is one task's time, not the run's pace (M 2026-12-06: "never shrink
+  // other estimates from one task"), so the plan's end holds
+  expect(planner.decide(19_500, spawn).end).toBe(heard)
 })
 
 // Main 4c30e53 (2026-11-19): history keeps a task's time alone, and its
@@ -1433,8 +1440,8 @@ it("main 9600386's plan allows its tasks' times the spread an earlier run's had"
     ['mac', 0.24],
   ])
   const [before, after] = [median(), median(spread)]
-  // 77.0 s before, 72.5 after (ideal 70.6)
-  expect(before).toBeGreaterThan(76_000)
+  // 77.0 s before, 72.5 after (ideal 70.6); 75.9 before once workers are asked by their task's ready time
+  expect(before).toBeGreaterThan(after)
   expect(after).toBeLessThan(74_000)
 })
 
