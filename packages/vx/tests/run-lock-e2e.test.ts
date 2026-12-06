@@ -14,6 +14,7 @@ import { acquireRunLock, runLockPath } from '../src/orchestrator/run-lock.js'
 import { resolveStoreRoot } from '../src/workspace/workspace.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
+const CACHE_DIR = path.resolve(import.meta.dir, '../src/cache/cache-dir.ts')
 const TIMEOUT = 30_000
 
 /**
@@ -378,6 +379,55 @@ describe('two runs on one workspace', () => {
       expect(heard).toContain('waiting for another vx run')
       // It was "up-to-date" over v1: the file list was taken before the wait.
       expect(await Bun.file(path.join(app, 'dist', 'o.txt')).text()).toBe('v2\nnew\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a run that waited for a shared cache directory lists the files saved meanwhile',
+    async () => {
+      const CAT = `export default { tasks: { build: { exec: { command: 'mkdir -p dist && cat src/*.txt > dist/o.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`
+      await addProject(root, 'app', { config: CAT, files: { 'src/a.txt': 'v1\n' } })
+      const git = gitIn(root)
+      git('add', '-A')
+      git('commit', '-q', '-m', 'init')
+      const app = path.join(root, 'packages', 'app')
+      const shared = `${root}-cache`
+      const args = ['run', 'build', '--all', '--cache-dir', shared]
+      try {
+        expect((await vx(root, args)).code).toBe(0)
+        // Another workspace's `vx cache clean` of the directory holds it.
+        const release = path.join(app, 'release')
+        const holder = Bun.spawn(
+          [
+            process.execPath,
+            '-e',
+            `const { holdCacheDir } = await import(${JSON.stringify(CACHE_DIR)})
+             const free = await holdCacheDir(${JSON.stringify(shared)}, 'exclusive', () => {})
+             console.log('held')
+             while (!(await Bun.file(${JSON.stringify(release)}).exists())) await Bun.sleep(20)
+             free()`,
+          ],
+          { stdout: 'pipe', stderr: 'inherit' },
+        )
+        const first = await holder.stdout.getReader().read()
+        expect(new TextDecoder().decode(first.value)).toContain('held')
+        let heard = ''
+        const second = vx(root, args, (chunk) => (heard += chunk))
+        const until = Date.now() + 10_000
+        while (!heard.includes('waiting for a vx cache clean') && Date.now() < until) {
+          await new Promise((r) => setTimeout(r, 20))
+        }
+        await writeFile(path.join(app, 'src', 'a.txt'), 'v2\n')
+        await writeFile(release, '')
+        await holder.exited
+        const b = await second
+        expect(`${b.code}\n${b.err}`).toStartWith('0\n')
+        expect(heard).toContain('waiting for a vx cache clean')
+        expect(await Bun.file(path.join(app, 'dist', 'o.txt')).text()).toBe('v2\n')
+      } finally {
+        await rm(shared, { recursive: true, force: true })
+      }
     },
     TIMEOUT,
   )

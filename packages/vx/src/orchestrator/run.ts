@@ -509,9 +509,18 @@ async function runOnBus(
    * another run (`time 33ms` after a 3 s wait), as the user's did.
    */
   let lockAskedAt: { ns: bigint; ms: number } | undefined
+  /** What `heldLock` holds: the root and shared cache directory it was taken for. */
+  let takenFor: string | undefined
   const takeRunLock = async (root: string, sharedCacheDir: string | undefined): Promise<void> => {
-    // The load after a wait, below: this run already holds its turn.
-    if (heldLock !== undefined) return
+    const wanted = `${canonical(root)}\0${sharedCacheDir ?? ''}`
+    if (heldLock !== undefined) {
+      // The load after a wait, below: this run already holds its turn,
+      // unless the wait moved the root or the cache directory it names.
+      if (wanted === takenFor) return
+      const release = heldLock
+      heldLock = undefined
+      await release()
+    }
     // A nested run is refused below with its own reason, holding nothing.
     const outer = process.env[VX_RUN_WORKSPACE_ENV] || undefined
     if (outer !== undefined && canonical(outer) === canonical(root)) return
@@ -535,11 +544,14 @@ async function runOnBus(
       }),
     )
     heldLock = lock
+    takenFor = wanted
+    let waited = lock.waited === true
     // Another workspace's clean of a shared cache directory takes no lock of
     // this one's: it waits for this hold, and this for it. Released with the
     // run lock.
     if (sharedCacheDir !== undefined) {
       const dir = await holdCacheDir(sharedCacheDir, 'shared', wait, signal, root)
+      waited ||= dir.waited === true
       heldLock = Object.assign(
         async (): Promise<void> => {
           dir()
@@ -551,12 +563,15 @@ async function runOnBus(
     // A wait the signal ended holds no lock: opening the store now could
     // meet a `vx cache clean` deleting it. run() exits of the signal.
     if (held?.aborted === true) throw new Error(`stopped by ${String(held.reason)}`)
-    if (lock.waited === true) throw LOADED_BEFORE_WAIT
+    if (waited) throw LOADED_BEFORE_WAIT
   }
   let prepared: PreparedRun
   try {
-    prepared = await step('vx:load', () => prepareRunLocked(options, log, takeRunLock, true)).catch(
-      (err: unknown) => {
+    for (;;) {
+      try {
+        prepared = await step('vx:load', () => prepareRunLocked(options, log, takeRunLock, true))
+        break
+      } catch (err) {
         // The load before the lock (the worktree's file list, the lock files,
         // the configs, the CLI's own discovery among them) is as old as the
         // wait: a file saved while another run held the turn was not in it,
@@ -567,9 +582,8 @@ async function runOnBus(
           const { discovered: _, staged: __, ...handoff } = options.handoff
           options = { ...options, handoff }
         }
-        return step('vx:load', () => prepareRunLocked(options, log, takeRunLock, true))
-      },
-    )
+      }
+    }
   } catch (err) {
     await heldLock?.()
     throw err

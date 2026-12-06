@@ -1802,11 +1802,12 @@ a persistent task's wait, so a dev server never holds it — and the
 second run waits, saying after a second whom it waits for:
 `[vx] waiting for another vx run (pid 6074) on this workspace to finish…`.
 
-A run that waited reads the workspace again once its turn comes: the
-files, the lock and the configs it read before the wait. A file saved
-while it waited is in its keys, never an old output called
-`up-to-date` (`tests/run-lock-e2e.test.ts` › "a run that waited lists
-the files saved during its wait").
+A run that waited, for that lock or for a shared cache directory's
+clean, reads the workspace again once its turn comes: the files, the
+lock and the configs. A file saved while it waited is in its keys, never
+an old output called `up-to-date`. What it was asked to run stands, an
+`--affected` selection included (`tests/run-lock-e2e.test.ts` › "a run
+that waited lists the files saved during its wait").
 
 The cache itself was always safe (SQLite waits on its lock, artifacts
 land by rename; a transaction that reads before it writes takes the
