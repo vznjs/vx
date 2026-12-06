@@ -155,7 +155,10 @@ async function plan(): Promise<void> {
   drawRun()
 }
 
-/** Every worker the scenario declares, asked or not, beside the planner's: what a task can be moved to. */
+/**
+ * Every worker the scenario declares, asked or not, beside the planner's: what a task can be
+ * moved to. Each planner worker closes once its last task is done, never idling to a later leave.
+ */
 function withIdle(p: Schedule): Schedule {
   const used = new Set(p.lanes.map((l) => l.size))
   const home = st.scenario.options.home ?? st.scenario.sizes[0]?.platform ?? ''
@@ -170,7 +173,14 @@ function withIdle(p: Schedule): Schedule {
       joinAt: z.startupMs,
       leaveAt: z.startupMs,
     }))
-  return { ...p, lanes: [...p.lanes, ...idle] }
+  const closed = p.lanes.map((l) => ({
+    ...l,
+    leaveAt: Math.max(
+      l.joinAt ?? l.spawnAt,
+      ...p.slots.filter((x) => x.worker === l.id).map((x) => x.end),
+    ),
+  }))
+  return { ...p, lanes: [...closed, ...idle] }
 }
 
 /** The moved run again after an edit: each task kept on its worker where it still runs, else the planner's. */
@@ -239,7 +249,7 @@ function drawRun(): void {
     return
   }
   const run = st.mine ?? withIdle(p)
-  const m = st.mine === undefined ? pm : metrics(st.scenario, asked(st.mine))
+  const m = metrics(st.scenario, asked(run))
   const diff = (a: number, b: number, unit: string): string =>
     Math.abs(b - a) < 0.5
       ? ''

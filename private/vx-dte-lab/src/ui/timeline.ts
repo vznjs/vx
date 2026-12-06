@@ -152,6 +152,25 @@ export function renderTimeline(
       core.style.top = `${2 + c * ROW}px`
       track.appendChild(core)
     }
+    // A worker closes once its last task is done: past its leave the row is shut, and
+    // any time it stayed with no task left is marked idle (held, so counted in CPU).
+    if (view.asked(lane)) {
+      const lastEnd = Math.max(lane.joinAt ?? lane.spawnAt, ...mine.map((sl) => sl.end))
+      if (lane.leaveAt - lastEnd > 1) {
+        const idle = document.createElement('div')
+        idle.className = 'idle-tail'
+        idle.style.left = `${x(lastEnd)}px`
+        idle.style.width = `${x(lane.leaveAt - lastEnd)}px`
+        idle.title = `${lane.id} stayed ${sec(lane.leaveAt - lastEnd)} with no task left`
+        idle.textContent = `idle ${sec(lane.leaveAt - lastEnd)}`
+        track.appendChild(idle)
+      }
+      const off = document.createElement('div')
+      off.className = 'closed'
+      off.style.left = `${x(lane.leaveAt)}px`
+      off.title = `${lane.id} closed at ${sec(lane.leaveAt)}`
+      track.appendChild(off)
+    }
     for (const sl of mine) {
       const { at: row, n } = seat.get(sl.id)!
       const bar = document.createElement('div')
