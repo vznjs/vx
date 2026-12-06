@@ -508,7 +508,9 @@ const BUILT_64K = 'built\n'.repeat(10922) + 'buil'
 const uncachedUpstream = (ignored: boolean): WorkspaceSpec => ({
   projects: {
     lib: {
-      tasks: { build: { command: 'echo lib > dist.txt', inputs: ['**'], cache: false } },
+      tasks: {
+        build: { command: '[ -f dist.txt ] || echo lib > dist.txt', inputs: ['**'], cache: false },
+      },
       files: { 'src/a.txt': 'lib\n' },
     },
     web: {
