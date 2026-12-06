@@ -226,6 +226,8 @@ export function renderGraph(host: HTMLElement, s: Scenario, view: GraphView): vo
         const x = Math.max(0, from.x + q.x - start.x)
         const y = Math.max(0, from.y + q.y - start.y)
         moved ||= Math.abs(q.x - start.x) + Math.abs(q.y - start.y) > 2
+        // A press that wobbles under 2 px is a click: the node stays.
+        if (!moved) return
         g.setAttribute('transform', `translate(${x},${y})`)
         p.x = x
         p.y = y
