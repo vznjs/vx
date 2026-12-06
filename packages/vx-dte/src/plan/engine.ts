@@ -2481,6 +2481,9 @@ export class Engine {
         let bz = -1
         let bk = 1
         let bp: Plan | undefined
+        // workers a plan has: those judged now, and those it asks itself
+        const X = extra.reduce((a, x) => a + x, 0)
+        let bw = X + p.asks.length
         // the workers the plan itself asks now, of each size; none while no task's time is known, measured
         // or ended: then no count is judged better than another but by chance
         const own = Array.from({ length: this.sizes.length }, () => 0)
@@ -2491,10 +2494,13 @@ export class Engine {
             extra[z]! += k
             const r = P(extra)
             extra[z]! -= k
-            if (better(r, bp ?? p)) {
+            // as soon and holding as much on fewer workers is better too (M, 2026-12-06: the workers' amount third)
+            const w = X + k + r.asks.length
+            if (better(r, bp ?? p) || (same(r, bp ?? p) && w < bw)) {
               bz = z
               bk = k
               bp = r
+              bw = w
             }
             if (k > own[z]! || !same(r, p)) break
           }

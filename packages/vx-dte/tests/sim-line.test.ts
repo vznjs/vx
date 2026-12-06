@@ -170,3 +170,33 @@ it("asks a slack task's worker late enough for a later task to share it", () => 
   expect(r.endMs).toBe(80e3)
   expect(r.heldMs).toBe(120e3)
 })
+
+// The lab's wide-or-many shape: five 30 s tasks, 1-core and 4-core workers,
+// 20 s startup. Five 1-core workers and one of each hold the same 250 core-s
+// on the same 50 s: the fewer workers win.
+it('asks one wide worker, not many small ones, when they hold the same', () => {
+  const r = simulate(
+    ['a', 'b', 'c', 'd', 'e'].map((id): SimTask => ({
+      id,
+      deps: [],
+      exec: true,
+      cache: true,
+      ran: { ms: 30e3, cores: 1, memory: 5e8 },
+      known: { ms: 30e3, cores: 1, memory: 5e8 },
+    })),
+    {
+      sizes: [
+        { name: 'xs', max: Infinity, cpu: 1, memory: 64e9 },
+        { name: 'md', max: Infinity, cpu: 4, memory: 64e9 },
+      ],
+      warmUpMs: () => 20e3,
+      warmUpsMs: new Map([
+        ['xs', 20e3],
+        ['md', 20e3],
+      ]),
+    },
+  )
+  expect(r.endMs).toBe(50e3)
+  expect(r.heldMs).toBe(250e3)
+  expect(r.workers.length).toBe(2)
+})
