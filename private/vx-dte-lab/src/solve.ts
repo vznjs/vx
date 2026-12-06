@@ -1,10 +1,11 @@
-// The best run a scenario allows, found by trying every move, not by an algorithm:
-// each task, in every order its dependencies allow, on every worker that can run it
-// (one already asked, or a new one of each kind), on every distinct set of its cores,
-// at every start that lines up with another task. Every worker joins as its first task
-// starts. Best = least wall time, then least CPU (cores from ask to leave), then fewest
-// workers. A branch that cannot beat the best found is cut; past `budget` moves the
-// search stops and says so.
+// The best run a scenario allows, found by trying every move, not by an algorithm.
+// Wall is known: the ideal (first startup + longest chain). Among runs that end there,
+// every task order the graph allows, on every worker (one asked, or a new one of each
+// kind) and every distinct set of its cores, is tried; the best holds the least CPU
+// (cores from ask to leave), then the fewest workers. A task starts as soon as its
+// dependencies and cores let it: a later start is no better, except for a new worker of
+// a kind with a max or its own startups, where when it is asked can matter. Only when no
+// run ends on the ideal is every end tried. Past `budget` moves the search stops and says so.
 
 import { kindsOf, platformOf, revive, runs, type Scenario, type SimTask } from './scenario.ts'
 import {
@@ -26,6 +27,8 @@ export interface Solution {
 
 interface Worker {
   readonly kind: string
+  /** Its kind has a max or startups of its own: when it is asked can matter. */
+  readonly delays: boolean
   readonly k: number
   readonly cores: number
   readonly platform: string
@@ -222,6 +225,11 @@ export function solve(
             .filter((at) => at >= earliest - EPS)
             .sort((x, y) => x - y)
           for (const start of starts) {
+            // Past its latest start the task ends past the deadline.
+            if (start + tailOf(t.id) > deadline + EPS) break
+            // A later start than the earliest only helps a new worker of a kind with a max
+            // or its own startups: anywhere else the same run with the task sooner is no worse.
+            if (start > earliest + EPS && !(fresh && w.delays)) break
             if (fitRows(w.rows, r, n, ms(t), start) > start + EPS) continue
             // A worker joins as its first task starts: one that would join sooner moves later.
             if (!fresh && start < w.first - EPS) continue
@@ -271,6 +279,7 @@ export function solve(
         if (same.filter((w) => w.last > from - z.startup(k) + EPS).length >= z.max) continue
         const w: Worker = {
           kind: z.name,
+          delays: z.max !== Infinity || (s.warmUps ?? []).some((x) => x.size === z.name),
           k,
           cores: z.cores,
           platform: z.platform,
