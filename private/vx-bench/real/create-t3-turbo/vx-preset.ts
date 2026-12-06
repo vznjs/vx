@@ -42,11 +42,15 @@ export const topo: TaskConfig = { dependsOn: ['^topo'], inputs: { files: ['**/*'
 
 // turbo.json gives `build` and `typecheck` the same output,
 // `.cache/tsbuildinfo.json`; vx refuses two tasks on one path (a run cleans
-// a task's outputs first), so where a package has a build, the build owns it.
+// a task's outputs first), so where a package has a build, the build owns it
+// and typecheck writes its incremental state to a file of its own, declared:
+// left on the shared path it rewrote build's output, and a cached run
+// restored build's bytes where a forced one kept typecheck's.
+const TYPECHECK_STATE = '.cache/typecheck.tsbuildinfo.json'
 export const typecheck = (command: string, built = false): TaskConfig =>
-  task(command, 'tsc', {
+  task(built ? `${command} --tsBuildInfoFile ${TYPECHECK_STATE}` : command, 'tsc', {
     dependsOn: ['^topo', '^build'],
-    outputs: built ? [] : ['.cache/tsbuildinfo.json'],
+    outputs: [built ? TYPECHECK_STATE : '.cache/tsbuildinfo.json'],
   })
 
 export const lint: TaskConfig = task('eslint --flag unstable_native_nodejs_ts_config', 'eslint', {
