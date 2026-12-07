@@ -1116,6 +1116,8 @@ export class Engine {
        * for that load skips a run in one step. Made on first use, kept as tasks are taken. */
       runs?: Map<number, [number[], number[]]>
       first: number
+      /** How much later its first task may be ready: the spread of a guessed ready time (asked by it, as `askAt`). */
+      guess?: number
       /** Its place in byPlat, which runs from the latest profile end to the soonest. */
       o?: number
       readonly w?: Worker
@@ -1475,10 +1477,13 @@ export class Engine {
           wait[a]! - wait[b]! || key[a]! - key[b]! || tail[b]! - tail[a]! || pos[a]! - pos[b]!,
       )
     const asks: [number, number][] = []
+    const askFor: number[] = []
     for (const i of todo) if (E[i]! < gapMin) gapMin = E[i]!
-    // the run's lateness a filler on s ending at F adds by delaying a task placed after it whose ready time is uncertain
-    const risk = (s: Slot, S: number, F: number, c: number, sj = 0): number => {
-      if (s.res === undefined) return 0
+    // the run's lateness a filler on s ending at F adds by delaying a task placed after it whose ready time is uncertain.
+    // None on the worker asked for the task itself: what the plan placed there since waits for its room (a run a
+    // third unmeasured asked a new worker each decide for one ready task, 1 to 3 ms of risk on each worker it had)
+    const risk = (s: Slot, S: number, F: number, c: number, sj = 0, i = -1): number => {
+      if (s.res === undefined || (i >= 0 && s.w?.for === i)) return 0
       let p = 0
       for (const q of s.res) {
         if (q.K < F - 1e-6) continue
@@ -1607,6 +1612,11 @@ export class Engine {
       // a late plan asks by its latest start a known task's worker whose ready time cannot move earlier
       const askBy =
         !exact || ((!late || state[i] !== READY) && slack <= e + 1e-6) ? r : Math.max(r, lf - e)
+      // ready on an upstream no history measured: its end a guess, as likely a spread later as sooner. Asked by
+      // its ready time, a worker that joins on the guess waits joined, held whole, while the guess moves (a run a
+      // third unmeasured held up to 4.1% more than main); a spread later when its slack covers that, which only slack pays
+      const guess = rd >= 0 && this.kms[rd] == null && rsd > 0 && lf - e - r >= rsd ? rsd : 0
+      const later = askBy === r ? guess : 0
       const lateBy = (F: number): number =>
         pathV > 0 || Dv > 0
           ? Math.max(0, clarkMean(F + tail[i]! - e, pathV, D, Dv) - D)
@@ -1637,7 +1647,7 @@ export class Engine {
         const F = K + d + xs
         // in time: the one it adds least held time to, then the soonest end; late: the soonest end
         const sc = co(s, S, F, c)
-        const lt = lateBy(F) + risk(s, S, F, c, sdi) + sc
+        const lt = lateBy(F) + risk(s, S, F, c, sdi, i) + sc
         const X = !soon ? (lt <= 1e-6 ? addedHold(s, S, F, c) : Infinity) : 0
         const bOn = bL <= 1e-6
         const on = lt <= 1e-6
@@ -1685,7 +1695,7 @@ export class Engine {
             if (!fits1(s, L[k]!, c)) return false
         if (!allowed(s) || refusedNow(s, r)) return false
         if (ext0 && addedHold(s, r, end, c) > 1e-6) return false
-        if (risk(s, r, end, c, sdi) > 1e-6) return false
+        if (risk(s, r, end, c, sdi, i) > 1e-6) return false
         if (expStart(s, r, c, r, rsd, rd) > r + 1e-6) return false
         return true
       }
@@ -1742,7 +1752,7 @@ export class Engine {
           if (fits.size !== undefined && !fits.size(i, z)) continue
           if (!wide(this.sizes[z]!.cores)) continue
           const ez = e * Math.max(1, c / this.sizes[z]!.cores)
-          const a = this.askAt(z, t, r, askBy, lf - e)
+          const a = this.askAt(z, t, r + later, askBy + later, lf - e)
           const F = Math.max(r, q.at(z, a)) + ez
           const cc = this.sizes[z]!.cores * (this.warm(z) + ez)
           if (F < zF - 1e-6 || (F <= zF + 1e-6 && cc < zC)) {
@@ -1756,7 +1766,7 @@ export class Engine {
           (lateBy(zF) < bL - 1e-6 || (lateBy(zF) <= bL + 1e-6 && zF < bF - 1e-6 && eager))
         ) {
           const ez = e * Math.max(1, c / this.sizes[bz]!.cores)
-          const ask = this.askAt(bz, t, r, askBy, lf - e)
+          const ask = this.askAt(bz, t, r + later, askBy + later, lf - e)
           const joinAt = q.join(bz, ask)
           const s = add({
             plat: p,
@@ -1770,6 +1780,7 @@ export class Engine {
             tag: -1e6 - asks.length,
           })
           asks.push([bz, ask])
+          askFor.push(i)
           bs = s
           bS = Math.max(r, joinAt)
           bK = Infinity
@@ -1808,7 +1819,10 @@ export class Engine {
       }
       take(bs, bK < Infinity ? bK : bS, bF, c)
       ;(bs.mem ??= []).push(i)
-      if (bS < bs.first) bs.first = bS
+      if (bS < bs.first) {
+        bs.first = bS
+        bs.guess = guess
+      }
       fin[i] = bF
       st[i] = bS
       on[i] = bs
@@ -1834,8 +1848,9 @@ export class Engine {
     for (const i of todo) if (on[i] !== undefined) tags[i] = on[i]!.tag!
     const firstX: number[] = []
     for (const s of slots)
-      if (s.tag !== undefined && s.tag < 0 && s.tag > -1e5) firstX[-1 - s.tag] = s.first
-    return { asks, start, next, end: open > 0 ? Infinity : end, held, tags, firstX }
+      if (s.tag !== undefined && s.tag < 0 && s.tag > -1e5)
+        firstX[-1 - s.tag] = s.first + (s.guess ?? 0)
+    return { asks, start, next, end: open > 0 ? Infinity : end, held, tags, firstX, askFor }
   }
 
   /**

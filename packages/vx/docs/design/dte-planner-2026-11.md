@@ -93,7 +93,15 @@ spread, then the slowest join seen) before the task is ready, or a
 warm-up before when the task's slack covers that spread: a late join eats
 slack, not the run's end. Asked now, its worker joined and waited held
 (learned spread 15% of each warm-up: 6.5% more core-time than main, 0.5%
-to 1.5% after). It waits for room behind
+to 1.5% after). A task ready on an upstream with no history is ready on a
+guess: asked a spread of that guess later when its slack covers it, and so
+is one more worker whose first task is such a task; asked on the guess, a
+worker that cannot be cancelled joined and waited for it (a third
+unmeasured: up to 0.4% less core-time, no sim run ending later). A worker
+asked for a task keeps its room for it: the risk to a task the plan placed
+there since does not keep it from it (a ready task asked a new worker each
+decide for 1 to 3 ms of such risk: 0.5 to 3.2 points less core-time against
+main for both guessed families under every join). It waits for room behind
 an unrelated task only when no new worker can join by then: a wait there
 is a dependency the graph does not have (M 2026-12-06). The one
 exception is a task whose time history keeps exactly (no spread; a pace

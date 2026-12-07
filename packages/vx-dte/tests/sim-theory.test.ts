@@ -95,3 +95,14 @@ it('plans no order on a guess a task waits on', () => {
   expect(r.lateMs).toBeLessThanOrEqual(15_077.21)
   expect(r.spent).toBeLessThan(6.7e6)
 })
+
+// Random seed 168 of 12 tasks, a third unmeasured: `t1`, no history, asked a
+// worker at 0 s; at its join the plan had placed a task of guessed ready time
+// there, 1 to 3 ms of risk that `t1` delays it, and asked `t1` another worker,
+// which then waited joined for later work: 1.142 M worker-ms (main 0.900 M). The
+// worker asked for a task keeps its room for it.
+it('gives the worker asked for a task to it, not to a task placed after it', () => {
+  const r = run(4, (r) => random(r, 12, 0.15, 4), 168, 0.3)
+  expect(r.lateMs).toBeLessThanOrEqual(0)
+  expect(r.spent).toBeLessThan(900_000)
+})

@@ -1118,6 +1118,64 @@ it('lets an idle worker go when a busy one has the free cores its tasks wait for
   expect(r.workers.reduce((s, w) => s + w.cores * (w.leftAt! - w.spawnedAt), 0)).toBe(440_000)
 })
 
+// `u` has no history: guessed at the mean of the rest, 26 s of spread. Past its guess at 230 s, `d` (4 cores)
+// asked its worker a warm-up before the guessed end; it joined at 250 s and waited 10 s for `u`. Its slack
+// covers the spread: asked a spread later, it starts 11 s after `u` ends and the run still ends on its chain.
+it('asks for a task ready on a guess a spread later when its slack covers it', () => {
+  const t = (id: string, ms: number, deps: string[], cores: number, known: boolean): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores, memory: 1e8 },
+    ...(known ? {} : { known: null }),
+  })
+  const graph = [
+    t('a', 100_000, [], 1, true),
+    t('b', 110_000, ['a'], 1, true),
+    t('c', 120_000, ['b'], 1, true),
+    t('u', 240_000, [], 1, false),
+    t('d', 60_000, ['u'], 4, true),
+  ]
+  const r = simulate(graph, {
+    sizes: [{ name: 'w', max: 1000, cpu: 4, memory: 64e9 }],
+    warmUpMs: () => 20_000,
+    likely: new Set(graph.map((x) => x.id)),
+  })
+  expect(r.endMs).toBe(20_000 + 330_000)
+  expect(r.heldMs).toBeLessThan(4 * 350_000 + 4 * 90_000)
+})
+
+// `t2` (4 cores) waits on `t0`, which has no history. At 23 s the plan's first
+// task for one more worker was `t2` at its join, on `t0`'s guessed end: asked
+// then, it joined at 43 s and waited 13 s for `t0`. Its slack covers the guess's
+// spread: asked once that has passed, the run ends on its chain all the same.
+it('asks one more worker a spread later when its first task is ready on a guess', () => {
+  const t = (id: string, ms: number, deps: string[], cores: number, known = true): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores, memory: 1e8 },
+    ...(known ? {} : { known: null }),
+  })
+  const graph = [
+    t('t0', 36_000, [], 1, false),
+    t('t1', 30_000, ['t0'], 1),
+    t('t2', 3_000, ['t0'], 4),
+    t('t3', 3_000, ['t2'], 3),
+    t('t4', 3_000, [], 1),
+    t('t5', 3_000, ['t1'], 3),
+  ]
+  const r = simulate(graph, {
+    sizes: [{ name: 'w', max: 1000, cpu: 4, memory: 64e9 }],
+    warmUpMs: () => 20_000,
+    likely: new Set(graph.map((x) => x.id)),
+  })
+  expect(r.endMs).toBe(20_000 + 36_000 + 30_000 + 3_000)
+  expect(r.heldMs).toBeLessThan(4 * 89_000 + 4 * 36_000)
+})
+
 // Main's deploy (2026-11-11) read the files its uncached build left on
 // its worker; the plan let that worker go, and the deploy ran the 25 s
 // build again on the run's last worker, past the chain. Planned with the
