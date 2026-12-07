@@ -515,6 +515,35 @@ it('a task past its time keeps the room its dependant needs', () => {
   expect(r.endMs).toBe(bestMs(graph, small))
 })
 
+// Every task twice its history: once two ended, the run's pace is known and
+// each task's time with it. y and z wait on m with 52 s of slack past the
+// chain; the no-wait rule read a task on a slower platform as uncertain and
+// asked z a worker of its own for 10 s, though z after y still ends long
+// before the chain (2026-12-07).
+it('a run slower than its history lets a task with slack wait at its pace', () => {
+  const t = (id: string, deps: string[], s: number): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    known: { ms: s * 1_000, cores: 1, memory: 1e8 },
+    ran: { ms: s * 2_000, cores: 1, memory: 1e8 },
+  })
+  const r = simulate(
+    [
+      t('a', [], 1),
+      t('b', [], 1),
+      t('long', ['a'], 50),
+      t('m', ['b'], 20),
+      t('y', ['m'], 5),
+      t('z', ['m'], 5),
+    ],
+    { sizes: [{ name: 'small', max: 2, cpu: 2, memory: 16e9 }] },
+  )
+  expect(r.endMs).toBe(122_000)
+  expect(r.workers.map((w) => w.id)).toEqual(['small#1'])
+})
+
 // Cold main bcc84f1: no task had a measured need, so the plan counted each
 // as `unmeasured` (2 cores) while it waited and as the one core it held
 // once it ran. Each start freed a core the plan then found spare, and 11
@@ -1325,6 +1354,33 @@ for (const [plan, max, fill] of [
     // before with room takes the next
     expect(r.workers.filter((w) => w.tasks === 0).map((w) => w.id)).toEqual([])
   })
+
+// A large plan asks a worker at a task's latest start to join by its ready
+// time, so it is free from its join to that latest start, and the run starts
+// a task on it the moment it joins. Planned from the latest start alone, 45
+// lints of 0.1 s with 0.1 s of slack asked 10 workers, each running 4 once; a
+// worker asked for a lint later in order kept its room from lints before it,
+// and the run ended 0.1 s late (2026-12-07).
+it('a large plan fills the room a worker it asks has before the latest start', () => {
+  const job = (id: string, deps: string[], ms: number): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: false,
+    ran: { ms, cores: 1, memory: 1e6 },
+  })
+  const r = simulate(
+    [
+      job('build', [], 60_000),
+      job('pack', ['build'], 200),
+      ...Array.from({ length: 45 }, (_, k) => job(`lint-${k}`, ['build'], 100)),
+    ],
+    { sizes: [{ name: 'small', max: Infinity, cpu: 4, memory: 16e9 }] },
+  )
+  expect(r.endMs).toBe(80_200)
+  expect(r.workers.filter((w) => w.tasks === 0).map((w) => w.id)).toEqual([])
+  expect(r.workers.length).toBe(6)
+})
 
 // Files left on a worker of another platform pin nothing: the run makes
 // them again where the dependant goes (`Orchestrator.pinUp`). The sim

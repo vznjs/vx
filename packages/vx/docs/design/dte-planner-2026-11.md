@@ -91,10 +91,12 @@ is ready (now, for a size whose joins spread or whose spread no run
 has learned: when it joins is not known). It waits for room behind
 an unrelated task only when no new worker can join by then: a wait there
 is a dependency the graph does not have (M 2026-12-06). The one
-exception is a task whose time history keeps exactly (no spread, its
-platform not running slower than 5% past history) and whose slack is at
-least its own time: it may wait, since twice as long it still does not
-end the run. Its worker is asked by its latest start, so a worker asked
+exception is a task whose time history keeps exactly (no spread; a pace
+the run learned is in its time) and whose slack is at least its own time:
+it may wait, since twice as long it still does not end the run. Read as
+uncertain on a slower platform, a run twice its history asked a worker
+for a task with 52 s of slack, and the sim's runs slower than history
+held 7.6% more core-time than main. Its worker is asked by its latest start, so a worker asked
 later for another task can take it too; with just its own time of slack,
 by its ready time, as a late ask would spend that slack. While every
 time left is known, a plan that asks each ready task's worker by its
@@ -171,6 +173,10 @@ first task at 676 s). Both took the sim families a third unmeasured from
 A big plan asks a
 worker for a task at its latest start only if no worker it asked a moment
 before has room: 50 lints due together once asked 43, 31 joining to none.
+One it asks joins by the task's ready time, so it takes waiting tasks from
+its join to that latest start too, and a worker's room kept for the task it
+was asked for goes to a ready task before it in order: 45 lints of 0.1 s
+with 0.1 s of slack asked 10 workers running 4 each, now 5 running 8.
 A running task 5% past its time makes the plan again then
 (M 2026-12-06: "more than 5%").
 

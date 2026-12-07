@@ -1589,9 +1589,9 @@ export class Engine {
       const lf = D - tail[i]! + e
       // only a worker free when it is ready: waiting behind an unrelated task is a dependency the graph does not
       // have (M, 2026-12-06: "we create fake blockers"); relaxed below when no worker can be had by then. A task
-      // whose history keeps exactly (no spread, its platform not slower) with at least its own time of slack may
+      // whose history keeps exactly (no spread; a pace learned is in its time) with at least its own time of slack may
       // wait: twice as long it still does not end the run
-      const exact = this.kms[i] != null && pathV <= 0 && this.speedOf(i) <= OVERRUN
+      const exact = this.kms[i] != null && pathV <= 0
       const slack = D - (this.efs[i]! - E[i]! - this.aft[i]! + tail[i]!)
       let strict = !exact || slack < e - 1e-6
       // its worker asked by its ready time, else by its latest start, so a worker the plan asks later for another
@@ -2054,6 +2054,7 @@ export class Engine {
       s.busyFrom = x
     }
     const take = (i: number, s: Slot, x: number, d: number): void => {
+      lanes.delete(s)
       busy(s, x)
       if (s.resv === i) s.resv = -1
       s.load += cEst[i]!
@@ -2280,7 +2281,13 @@ export class Engine {
           )
             continue
         }
-        if (s.resv >= 0 && s.resv !== i && !fitsOn(s, s.load + c, cEst[s.resv]!)) {
+        // a task ready before it in the plan's order takes the room first: it waits its turn as any other
+        if (
+          s.resv >= 0 &&
+          s.resv !== i &&
+          !(deps[s.resv] === 0 && before(i, s.resv)) &&
+          !fitsOn(s, s.load + c, cEst[s.resv]!)
+        ) {
           // the task it was asked for: in a gap only if it ends before that can start
           const v = s.resv
           let r = 0
@@ -2319,12 +2326,57 @@ export class Engine {
     const wSlot: (Slot | undefined)[] = Array.from({ length: P })
     const wS = new Float64Array(P)
     const wL = new Float64Array(P)
+    // a worker the plan asks at a task's latest start joins by its ready time: until that latest start it is free,
+    // and the run starts a waiting task on a worker the moment it joins. Its cores' free times from its join, while
+    // the plan has started nothing on it at or after the latest start (a large plan asked 11 smalls for 47 lints of
+    // 0.1 s, each running 4 at their latest start and none in the 0.1 s it had joined before)
+    const lanes = new Map<Slot, Float64Array>()
+    const early = (i: number, x: number): boolean => {
+      const k = Math.max(1, Math.ceil(cEst[i]! - 1e-9))
+      for (const [s, L] of lanes) {
+        if (s.plat !== plat[i] || k > L.length || !okOn(i, s, x)) continue
+        L.sort()
+        const S = Math.max(L[k - 1]!, rdy[i]!)
+        const F = S + E[i]!
+        if (F > x + 1e-6) continue
+        L.fill(F, 0, k)
+        st[i] = S
+        fin[i] = F
+        on[i] = s
+        if (S < s.first) s.first = S
+        s.worked = true
+        s.held += Math.max(0, F - s.idleFrom)
+        s.idleFrom = Math.max(s.idleFrom, F)
+        // ended before now: what waits on it is ready at its end
+        if (F + this.aft[i]! > end) end = F + this.aft[i]!
+        open--
+        const up = [i]
+        while (up.length > 0) {
+          const u = up.pop()!
+          for (let q = kOff[u]!; q < kOff[u + 1]!; q++) {
+            const d = kArr[q]!
+            deps[d] = deps[d]! - 1
+            if (deps[d] !== 0) continue
+            if (state[d] === DONE) {
+              if (wait[d] === 1) up.push(d)
+              continue
+            }
+            rdy[d] = F
+            enqueue(d, F)
+          }
+        }
+        if (wHead[plat[i]!] === i) wHead[plat[i]!] = -1
+        return true
+      }
+      return false
+    }
     // a task at its latest start with no room: a new worker, asked the slowest warm-up seen before it is needed
     // (one still waiting after a dispatch has no room now: what fits started in order of latest start)
     const due = (i: number, x: number): boolean => {
       const p = plat[i]!
       const c = cEst[i]!
       const e = E[i]!
+      if (early(i, x)) return true
       if (!askable(p)) return false
       // room now on a worker the plan asked a moment ago (its latest start the same as others'): dispatched there,
       // not one more asked (a large plan asked 43 workers for 50 lints, 31 joined to none)
@@ -2371,6 +2423,10 @@ export class Engine {
         const k = pd.indexOf(s2)
         if (k >= 0) pd.splice(k, 1)
         openAdd(s2)
+        if (s2.joinAt < x - 1e-6) {
+          lanes.set(s2, new Float64Array(Math.max(1, Math.floor(s2.cores + 1e-9))).fill(s2.joinAt))
+          if (early(i, x)) return true
+        }
         take(i, s2, x, e * Math.max(1, c / s2.cores))
         if (wHead[p] === i) wHead[p] = -1
       } else {
