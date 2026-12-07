@@ -163,8 +163,9 @@ export class Planner {
       const k = this.input.known(id)
       ms.push(k?.ms ?? null)
       after.push(k?.afterMs ?? 0)
-      // a task keeps at least the one core it is given busy
-      cores.push(Math.max(1, k?.cores ?? 1))
+      // the cores it kept busy, as measured: a task that used 0.7 of a core is booked 0.7, so a 4-core worker
+      // takes five of them (M, 2026-12-07: "we should book 0.7"; one core each left a real run's smalls 70% busy)
+      cores.push(k?.cores ?? 1)
     }
     return { ms, cores, after }
   }

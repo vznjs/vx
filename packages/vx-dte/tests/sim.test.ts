@@ -102,7 +102,6 @@ const cases: Case[] = [
     graph: load(a09),
     measured: true,
     likely: misses(load(a09)),
-    failing: ['utilization'],
   },
   // The probe said a remote held these two; each GET then 404'd and core
   // ran them as misses (2026-10-23). They must join the queue and run
@@ -112,20 +111,16 @@ const cases: Case[] = [
     graph: load(a09),
     measured: true,
     likely: new Set([...misses(load(a09))].filter((id) => !LATE.includes(id))),
-    failing: ['utilization'],
   },
-  // Utilization since each task books a whole core (`MIN_CORES`, 0.73).
   {
     name: 'main a09b987 (65 misses)',
     graph: load(a09),
     measured: true,
-    failing: ['utilization'],
   },
   {
     name: 'main 2163fff (23 misses)',
     graph: load(f2163),
     measured: true,
-    failing: ['utilization'],
   },
   {
     name: 'a growing graph',
@@ -140,7 +135,6 @@ const cases: Case[] = [
     name: 'main a09b987, history 40% high on cores',
     graph: load(a09, (r) => ({ ...r, cores: r.cores * 1.4 })),
     measured: true,
-    failing: ['utilization'],
   },
   // Each unmeasured task on a free core, the run sized as if each held 2
   // (2026-10-23): it ends at 174 s where a whole worker each took 350 s.
@@ -170,7 +164,6 @@ const cases: Case[] = [
     measured: true,
     likely: forecastAll(),
     restoreMs: 1_000,
-    failing: ['utilization'],
   },
   {
     name: 'main a09b987, all forecast, no probe answer',
@@ -179,16 +172,13 @@ const cases: Case[] = [
     likely: forecastAll(),
     probe: false,
     restoreMs: 1_000,
-    failing: ['utilization'],
   },
-  // The forecast knows some keys: half its misses. All 12 workers busy, a
-  // whole core a task (`MIN_CORES`) ends it at 134 s, its bound 120 s.
+  // The forecast knows some keys: half its misses.
   {
     name: 'main a09b987, half its misses forecast',
     graph: load(a09),
     measured: true,
     likely: new Set([...misses(load(a09))].filter((_, i) => i % 2 === 0)),
-    failing: ['utilization'],
   },
   // Short tasks: the work is gone before a worker started for it joins.
   { name: 'forty short tasks', graph: short(40, 400), measured: false },
@@ -1417,53 +1407,52 @@ it('main 4c30e53 reads its speed from a command time, not from when it heard the
 // earlier run's pace it asks all 9 at once. At the run's own pace, its first
 // plan, late, judged the Macs and not the smalls, and left them to come one
 // by one over 43 s.
-it.each([1.13, 1.3, 1.47])(
-  'main 4c30e53 asks its 9 smalls at its start at a pace of %d',
-  (pace) => {
-    const graph = load(m4c3).map((t) => {
-      const k = (m4c3.known as Record<string, number[] | null>)[t.id]
-      return k === undefined
-        ? t
-        : {
-            ...t,
-            known:
-              k === null
-                ? null
-                : {
-                    ms: k[0]!,
-                    cores: k[1]!,
-                    memory: k[2]! * 1e6,
-                    ...(k[3] === undefined ? {} : { afterMs: k[3] }),
-                  },
-          }
+it.each([1.13, 1.3, 1.47])('main 4c30e53 asks its smalls at its start at a pace of %d', (pace) => {
+  const graph = load(m4c3).map((t) => {
+    const k = (m4c3.known as Record<string, number[] | null>)[t.id]
+    return k === undefined
+      ? t
+      : {
+          ...t,
+          known:
+            k === null
+              ? null
+              : {
+                  ms: k[0]!,
+                  cores: k[1]!,
+                  memory: k[2]! * 1e6,
+                  ...(k[3] === undefined ? {} : { afterMs: k[3] }),
+                },
+        }
+  })
+  const joins = m4c3.joins as Record<string, number[]>
+  const play = (paces?: Map<string, number>) =>
+    simulate(graph, {
+      sizes: [
+        { name: 'small', max: 9, cpu: 4, memory: 16e9, platform: 'linux-x64' },
+        { name: 'mac', max: 3, cpu: 2, memory: 7e9, platform: 'darwin-arm64' },
+        { name: 'arm', max: 1, cpu: 4, memory: 16e9, platform: 'linux-arm64' },
+      ],
+      home: 'linux-x64',
+      warmUpMs: (_, size, k) => joins[size]![k - 1]!,
+      warmUpsMs: new Map(Object.entries(m4c3.warmUps)),
+      // what it had learned: no join spread
+      spreadsMs: new Map(Object.entries(m4c3.spreads)),
+      likely: misses(graph),
+      ...(paces === undefined ? {} : { paces }),
     })
-    const joins = m4c3.joins as Record<string, number[]>
-    const play = (paces?: Map<string, number>) =>
-      simulate(graph, {
-        sizes: [
-          { name: 'small', max: 9, cpu: 4, memory: 16e9, platform: 'linux-x64' },
-          { name: 'mac', max: 3, cpu: 2, memory: 7e9, platform: 'darwin-arm64' },
-          { name: 'arm', max: 1, cpu: 4, memory: 16e9, platform: 'linux-arm64' },
-        ],
-        home: 'linux-x64',
-        warmUpMs: (_, size, k) => joins[size]![k - 1]!,
-        warmUpsMs: new Map(Object.entries(m4c3.warmUps)),
-        // what it had learned: no join spread
-        spreadsMs: new Map(Object.entries(m4c3.spreads)),
-        likely: misses(graph),
-        ...(paces === undefined ? {} : { paces }),
-      })
-    const smalls = (r: SimResult): number =>
-      r.workers.filter((w) => w.id.startsWith('small') && w.spawnedAt < 1_000).length
-    const before = play()
-    const after = play(new Map([['small', pace]]))
-    // no join spread learned: when a small joins is not known, so all 9 are asked at once, with a pace or not
-    expect([smalls(before), smalls(after)]).toEqual([9, 9])
-    // main's planner: 139.3 s before; 134.1, 133.6, 133.1 at each pace (this: 136.0; 133.8, 132.8, 133.9)
-    expect(before.endMs).toBeLessThan(139_300)
-    expect(after.endMs).toBeLessThan(134_000)
-  },
-)
+  const smalls = (r: SimResult): number =>
+    r.workers.filter((w) => w.id.startsWith('small') && w.spawnedAt < 1_000).length
+  const before = play()
+  const after = play(new Map([['small', pace]]))
+  // no join spread learned: when a small joins is not known, so the smalls its first plan needs are asked at
+  // once, with a pace or not (7 and 8, 9, 9: tasks booked by the cores they use pack tighter)
+  expect([smalls(before), smalls(after)]).toEqual([7, pace === 1.13 ? 8 : 9])
+  // main's planner: 139.3 s before; 134.1, 133.6, 133.1 at each pace. Each task booked the cores it used,
+  // not a whole one (2026-12-07): 123.6 s on 7 smalls; 118.6, 115.8, 116.7
+  expect(before.endMs).toBeLessThan(124_000)
+  expect(after.endMs).toBeLessThan(119_000)
+})
 
 // Main 9600386 (2026-11-19): 98 s, its ideal 70.6. At its start no task had
 // ended, so its plan took every history time as a fact: each lane planned to
