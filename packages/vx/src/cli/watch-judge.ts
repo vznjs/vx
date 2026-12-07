@@ -93,12 +93,17 @@ function isDirectory(abs: string): boolean {
   }
 }
 
+/** Whether `p` is one of `roots` or lies under one. */
+function isUnder(roots: readonly string[], p: string): boolean {
+  return roots.some((n) => p === n || p.startsWith(n + path.sep))
+}
+
 /**
  * What a link points to, as change detection reads it: a file's bytes and
  * mode, a directory's files by bytes and mode (cache/linked-inputs.ts keys
  * their bytes), nothing for a dangling link.
  */
-function behindState(link: string): string {
+function behindState(link: string, seen?: Map<string, string>): string {
   let real: string
   let st: fs.Stats
   try {
@@ -109,9 +114,11 @@ function behindState(link: string): string {
   }
   if (st.isFile()) return `${contentState(real)}:${st.mode & 0o7777}`
   if (!st.isDirectory()) return ''
+  const known = seen?.get(real)
+  if (known !== undefined) return known
   // The watch's own probe lands there while the link's arm goes live: seeded
   // with it, the first save behind the link read as a change.
-  return filesBehind(real)
+  const state = filesBehind(real)
     .filter((rel) => path.basename(rel) !== WATCH_PROBE)
     .map((rel) => {
       try {
@@ -121,6 +128,8 @@ function behindState(link: string): string {
       }
     })
     .join('\n')
+  seen?.set(real, state)
+  return state
 }
 
 /** Each file behind a directory link: its digest, by the stat that saw it. */
@@ -451,13 +460,11 @@ export class ChangeJudge {
   private resettle(): void {
     const extras = this.ctx.extras?.() ?? []
     if (extras.length === 0) return
-    for (const p of extras) this.lastState.set(p, this.stateOf(p))
+    // A link and its target are both recorded: their tree is walked once.
+    const seen = new Map<string, string>()
+    for (const p of extras) this.lastState.set(p, this.stateOf(p, extras, seen))
     for (const p of this.lastState.keys())
-      if (this.isExtra(p)) this.lastState.set(p, this.stateOf(p))
-  }
-
-  private isExtra(p: string): boolean {
-    return (this.ctx.extras?.() ?? []).some((n) => p === n || p.startsWith(n + path.sep))
+      if (isUnder(extras, p)) this.lastState.set(p, this.stateOf(p, extras, seen))
   }
 
   /**
@@ -466,11 +473,23 @@ export class ChangeJudge {
    * watcher reports only the directory (macOS, polling, a re-arm after the
    * install) a same-size edit in the copy settled to "the same".
    */
-  private stateOf(abs: string): bigint {
-    const state = settledState(abs)
-    if (state === ABSENT || state === EMPTY_DIR || !this.isExtra(abs) || !isDirectory(abs))
-      return state
-    return xxh3(`dir\0${behindState(abs)}`)
+  private stateOf(
+    abs: string,
+    extras: readonly string[] = this.ctx.extras?.() ?? [],
+    seen?: Map<string, string>,
+  ): bigint {
+    if (!isUnder(extras, abs)) return settledState(abs)
+    let link: string | undefined
+    try {
+      if (!fs.statSync(abs).isDirectory()) return settledState(abs)
+      // The target string too, as `settledState` folds it: an install that
+      // points the link at a copy with equal bytes still re-keys the task.
+      if (fs.lstatSync(abs).isSymbolicLink()) link = fs.readlinkSync(abs)
+      else if (fs.readdirSync(abs).length === 0) return EMPTY_DIR
+    } catch {
+      return settledState(abs)
+    }
+    return xxh3(`dir\0${link ?? ''}\0${behindState(abs, seen)}`)
   }
 
   judge(): string | undefined {
@@ -496,13 +515,14 @@ export class ChangeJudge {
     // `dist/**`). A write `sawEvent` found no command of the cycle could have
     // made is the user's though it lies in the cycle: taken for the run's own,
     // an edit to `node_modules/.gen/**` after its task ran never re-ran.
+    const extras = this.ctx.extras?.() ?? []
     const editForUncached = (p: string): boolean =>
       ([...this.ctx.uncached()].some(
         (dir) => p.startsWith(dir + path.sep) && this.ctx.fenced?.(dir, p) !== true,
       ) ||
         (this.ctx.namedIgnored?.() ?? []).some((n) => p === n || p.startsWith(n + path.sep))) &&
       // No task writes a dependency copy: an install mid-cycle is judged by state.
-      (this.lastState.get(p) === UNSEEN || this.isExtra(p) || !this.writtenDuringLastCycle(p))
+      (this.lastState.get(p) === UNSEEN || isUnder(extras, p) || !this.writtenDuringLastCycle(p))
     // A path still there names the cycle before a gone one: an editor or
     // `sed -i` saving through a temporary file fires that file first, and
     // the cycle was announced by a name already renamed away.
