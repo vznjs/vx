@@ -71,6 +71,22 @@ describe('vx watch and the files a claimed file names', () => {
     await until(() => w.cycles() === 3, 'the cycle for an edit in it')
   }, 40_000)
 
+  it('an edit under a recorded directory git ignores is a cycle', async () => {
+    // Yarn 1's copy of a `file:` dependency: an install rewrites it under
+    // `node_modules`, and the keys that read it move.
+    await seed(['node_modules/left'])
+    await writeFile(path.join(f.root, '.gitignore'), 'node_modules\n')
+    await mkdir(path.join(f.root, 'node_modules/left'), { recursive: true })
+    await writeFile(path.join(f.root, 'node_modules/left/index.js'), 'C1\n')
+    f.watch = startWatch(f.root)
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+    await writeFile(path.join(f.root, 'node_modules/left/index.js'), 'C2\n')
+    await until(() => w.cycles() === 1, 'the cycle for the ignored copy')
+    expect(w.out()).toContain('changed root node_modules/left/index.js')
+  }, 40_000)
+
   it('an edit to a recorded patch file is a cycle', async () => {
     await seed(['patches/left.patch'])
     f.watch = startWatch(f.root)
