@@ -453,6 +453,25 @@ for (const row of [
         expect(moved(before, await hashes())).toEqual([...reaches])
       })
 
+    // A workspace's own copy is its own: on the dependency's shared node,
+    // another project that added the dependency re-keyed this one too.
+    if (row === 'bun')
+      it('another project adding the dependency re-keys that project alone', async () => {
+        await mkdir(path.join(root, copy!), { recursive: true })
+        await writeFile(path.join(root, copy!, 'index.js'), '// dep v1\n')
+        const before = await hashes()
+        await writeFile(
+          path.join(root, 'bun.lock'),
+          lock.text.replace(
+            '"name": "other",\n      "version": "1.0.0",',
+            '"name": "other",\n      "version": "1.0.0",\n      "dependencies": {\n        "dep": "file:../../vendor/dep",\n      },',
+          ),
+        )
+        await mkdir(path.join(root, 'packages/other/node_modules/dep'), { recursive: true })
+        await writeFile(path.join(root, 'packages/other/node_modules/dep/index.js'), '// dep v1\n')
+        expect(moved(before, await hashes())).toEqual(['other#build'])
+      })
+
     it("the directory's own node_modules is not its content", async () => {
       const before = await hashes()
       await mkdir(path.join(root, 'vendor/dep/node_modules/x'), { recursive: true })
@@ -527,8 +546,11 @@ describe('bun: a local tarball dependency', () => {
       const plan = await planRun({ cwd: root, tasks: ['build'], log: silent() })
       return Object.fromEntries(plan.tasks.map((t) => [t.node.id, t.hash]))
     }
-    // The id spells the path as packages/lib wrote it; both reach its one node.
-    for (const at of ['packages/lib', 'apps/web/app']) {
+    // The id spells the path as packages/lib wrote it; each copy is its own workspace's.
+    for (const [at, id] of [
+      ['packages/lib', 'lib#build'],
+      ['apps/web/app', 'app#build'],
+    ] as const) {
       const copy = path.join(root, at, 'node_modules/dep')
       await mkdir(copy, { recursive: true })
       await writeFile(path.join(copy, 'index.js'), '// dep v1\n')
@@ -536,7 +558,7 @@ describe('bun: a local tarball dependency', () => {
       // CONTROL: nothing changed, nothing moves.
       expect(moved(before, await hashes())).toEqual([])
       await writeFile(path.join(copy, 'index.js'), '// dep v2\n')
-      expect(moved(before, await hashes())).toEqual(['app#build', 'lib#build'])
+      expect(moved(before, await hashes())).toEqual([id])
     }
   })
 })

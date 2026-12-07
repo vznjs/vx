@@ -516,9 +516,15 @@ function buildGraph(
   // reaching it with the same bytes installed. Where it sits still decides what
   // it resolves; that is the edges.
   for (const [p, e] of lock.packages) node(p, `${installName(p)}\0${e.id}\0${e.resolution}`)
+  const ownCopies: string[] = []
   for (const [p, e] of lock.packages) {
-    for (const dir of fileDirs(lock, p, e.id))
-      material[index.get(p)!] += `\nfile\0${files.get(dir) ?? ''}`
+    for (const dir of fileDirs(lock, p, e.id)) {
+      // A workspace's own copy is that workspace's: on the shared node, a
+      // project that added the dependency re-keyed every project with it.
+      const at = dir.indexOf('/node_modules/')
+      if (at !== -1 && lock.workspaces.has(dir.slice(0, at))) ownCopies.push(dir)
+      else material[index.get(p)!] += `\nfile\0${files.get(dir) ?? ''}`
+    }
   }
   // A patch is part of the package it patches: an edit to one only `b` reaches
   // re-keyed every workspace while it was install-wide. One that names no entry
@@ -577,6 +583,10 @@ function buildGraph(
       else material[own] += `\nunresolved\0${name}\0${spec}`
     }
     peerCopies(own, lock.workspacePeers.get(dir)!)
+  }
+  for (const rel of [...new Set(ownCopies)].sort()) {
+    const dir = rel.slice(0, rel.indexOf('/node_modules/'))
+    material[importers.get(dir)!] += `\ncopy\0${rel}\0${files.get(rel) ?? ''}`
   }
   // A workspace package's node carries no dependencies of its own — they
   // live on its importer — so the node points at the importer: what a
