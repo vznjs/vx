@@ -283,6 +283,8 @@ export class Engine {
   private readonly ksd: (number | null)[]
   private readonly kcores: Float64Array
   private readonly cEst: Float64Array
+  /** A running task's cores as its worker last measured them, NaN unmeasured: what its pace is read from. */
+  private readonly cUse: Float64Array
   private meanKnown = 0
   /** The order a fact-only run's restarts chose last, while it still beats the plain order: tried first next decide. */
   private kept: Float64Array | undefined
@@ -443,6 +445,7 @@ export class Engine {
     this.ksd = Array.from(g.sd)
     this.kcores = Float64Array.from(g.cores)
     this.cEst = new Float64Array(n)
+    this.cUse = new Float64Array(n).fill(NaN)
     this.pool()
     this.state = new Uint8Array(n)
     if (!this.gated) for (let i = 0; i < n; i++) if (this.left[i] === 0) this.state[i] = READY
@@ -608,6 +611,7 @@ export class Engine {
     if (q !== undefined) this.plat[i] = q
     this.unplace(i)
     this.progress[i] = 0
+    this.cUse[i] = NaN
     this.timed[i] = 0
     this.state[i] = READY
   }
@@ -618,7 +622,7 @@ export class Engine {
     if (dt > 0)
       for (const w of this.workers) {
         if (w.leftAt !== undefined || w.run.size === 0) continue
-        const s = Math.max(1, this.loadEst(w) / w.cores)
+        const s = Math.max(1, this.loadUse(w) / w.cores)
         for (const j of w.run) this.progress[j]! += dt / s
       }
     this.t = Math.max(this.t, t)
@@ -902,6 +906,13 @@ export class Engine {
         return j
       },
     }
+  }
+  /** What `w`'s tasks use: as measured where it was, else as planned. A task's pace is its worker's. */
+  private loadUse(w: Worker): number {
+    let s = 0
+    for (const j of w.run) s += Number.isNaN(this.cUse[j]!) ? this.cEst[j]! : this.cUse[j]!
+    for (const j of w.reserved) s += this.cEst[j]!
+    return s
   }
   private loadEst(w: Worker, extra = 0): number {
     let s = extra
@@ -1413,7 +1424,7 @@ export class Engine {
       open++
       if (state[i] === RUNNING && this.onWorker[i]! >= 0) {
         const w = this.workers[this.onWorker[i]!]!
-        const f = t + this.rem(i) * Math.max(1, this.loadEst(w) / w.cores)
+        const f = t + this.rem(i) * Math.max(1, this.loadUse(w) / w.cores)
         fin[i] = f
         const s = slotOf.get(w)
         if (s !== undefined) take(s, t, f, cEst[i]!)
@@ -1483,9 +1494,13 @@ export class Engine {
     }
     // the run's lateness c more cores on [S, F) add by stretching the tasks already on s: past its cores, every
     // task there runs slower (the sim's and a machine's sharing), and one on the critical path ends the run later.
-    // Only one running or started now: one the plan starts later is planned again then, beside what runs
+    // Only one running or started now: one the plan starts later is planned again then, beside what runs. On a
+    // worker asked now, a task starting as it joins counts those starting with it: the ask is made now, and
+    // two that fit on one by history's cores but stretch each other's run past its end need two (blog's vx PR:
+    // 93.0 s on two smalls, 90.1 s asking the third at once)
     const co = (s: Slot, S: number, F: number, c: number): number => {
       if (s.mem === undefined) return 0
+      const from = s.w === undefined && S <= s.joinAt + 1e-6 ? s.joinAt : t
       const { T, L } = s
       let over = false
       for (let k = at(T, S); k < T.length - 1 && T[k]! < F && !over; k++)
@@ -1493,7 +1508,7 @@ export class Engine {
       if (!over) return 0
       let p = 0
       for (const j of s.mem) {
-        if (st[j]! > t + 1e-6) continue
+        if (st[j]! > from + 1e-6) continue
         const a = Math.max(S, st[j]!)
         const b = Math.min(F, fin[j]!)
         if (b <= a + 1e-6) continue
@@ -2070,7 +2085,7 @@ export class Engine {
       if (state[i] === RUNNING && this.onWorker[i]! >= 0) {
         const w = this.workers[this.onWorker[i]!]!
         const s = slotOf.get(w)
-        fin[i] = t + this.rem(i) * Math.max(1, this.loadEst(w) / w.cores)
+        fin[i] = t + this.rem(i) * Math.max(1, this.loadUse(w) / w.cores)
         if (s !== undefined) {
           if (s.load <= 1e-9) {
             s.worked = true
@@ -2550,6 +2565,17 @@ export class Engine {
   /** What to do now, at `t`: it takes effect in the engine as it returns. */
   decide(t: number, fits: Fits = {}): Decision {
     this.advance(t)
+    // what each running task uses, its share of its worker's measured use: history's cores paced 1.14 + 1.46 on
+    // a 2-core Mac at 1/1.3 while it ran at full speed, and every forecast of their ends came late
+    if (fits.load !== undefined)
+      for (const w of this.live()) {
+        if (w.joinedAt === undefined || w.run.size === 0) continue
+        let S = 0
+        for (const j of w.run) S += this.cEst[j]!
+        if (S <= 1e-9) continue
+        const m = fits.load(w.ix)
+        for (const j of w.run) this.cUse[j] = (this.cEst[j]! * m) / S
+      }
     // what waits for a worker not yet joined is decided again: another may take it sooner
     for (const w of this.workers)
       if (w.joinedAt === undefined && w.leftAt === undefined && w.reserved.length > 0) {
@@ -2956,7 +2982,7 @@ export class Engine {
     let over = Infinity
     for (const w of this.live())
       if (w.run.size > 0) {
-        const sl = Math.max(1, this.loadEst(w) / w.cores)
+        const sl = Math.max(1, this.loadUse(w) / w.cores)
         for (const j of w.run)
           if (this.kms[j] != null) {
             const left = OVERRUN * this.est(j) - this.progress[j]!

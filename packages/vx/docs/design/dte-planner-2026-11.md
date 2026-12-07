@@ -26,7 +26,9 @@ two small tasks share a busy one rather than pay a warm-up. A task wider
 than every worker, ready now, may run on the whole cores free now, as
 many times as long as it is short of its cores, when that ends sooner
 than the worker whole later. A worker measuring more load than its tasks'
-history says spreads the excess over its unmeasured tasks, else over all.
+history says spreads the excess over its unmeasured tasks, else over all. A
+running task's pace is read from what its worker measures, more or less
+than history's cores: its share of that load.
 
 **Joins.** A size's warm-up is the mean of this run's joins, else
 history's. Workers asked together join one after another, as a CI queue
@@ -79,9 +81,10 @@ a worker that holds the files it reads runs there.
 it adds least expected lateness, then least held time: a worker's room
 free the moment it is ready (a task may overshoot a worker's cores by
 under one, every task there then running that much slower: what that
-stretch adds past the run's end through the tasks running there, or
-started now, counts as its lateness, so a 2.25-core task goes beside a
-2-core chain on a 4-core worker only when nothing else ends sooner, a
+stretch adds past the run's end through the tasks running there,
+started now or, on a worker asked now, starting as it joins, counts as
+its lateness, so a 2.25-core task goes beside a 2-core chain on a 4-core
+worker only when nothing else ends sooner, a
 worker with room soon after included; a task the plan starts later is
 planned again then, beside what runs), or a new worker asked one warm-up before it
 is ready (now, for a size whose joins spread or whose spread no run

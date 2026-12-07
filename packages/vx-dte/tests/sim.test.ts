@@ -724,6 +724,59 @@ it('puts no task where it stretches the chain past its end', () => {
   expect(r.endMs).toBe(20_000 + 100_000)
 })
 
+// The stretch counted only tasks running or started now, so a first plan, before any worker joined, put the
+// chain and a 2.25-core task on one worker as it joins; at the join the stretch showed, and the second worker
+// it asked joined too late (125.6 s; the blog's vx PR 93.0 s for 90.1). Tasks a worker asked now starts with as
+// it joins stretch each other there.
+it('asks the second worker at once when two starting together on one stretch the chain', () => {
+  const task = (id: string, ms: number, cores: number): SimTask => ({
+    id,
+    deps: [],
+    exec: true,
+    cache: true,
+    ran: { ms, cores, memory: 1e9 },
+    known: { ms, cores, memory: 1e9 },
+  })
+  const r = simulate([task('chain', 100_000, 2), task('other', 90_000, 2.25)], {
+    sizes: [{ name: 's', max: 2, cpu: 4, memory: 16e9 }],
+    warmUpMs: () => 20_000,
+  })
+  expect(r.endMs).toBe(20_000 + 100_000)
+})
+
+// A running task's pace was read from history's cores: two tasks history booked 1.2 cores each, using 0.6, ran
+// at full speed on a 2-core worker while the plan paced them at 1/1.2. Their end forecast 12 s late, the task
+// waiting for that worker asked a third, which joined to an empty queue (main 4c30e53's Macs: 1.14 + 1.46).
+it("paces a running task by its worker's measured use", () => {
+  const task = (
+    id: string,
+    ms: number,
+    cores: number,
+    deps: string[] = [],
+    used = cores,
+  ): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores: used, memory: 1e9 },
+    known: { ms, cores, memory: 1e9 },
+  })
+  const r = simulate(
+    [
+      task('chain', 100_000, 2),
+      task('x', 60_000, 1.2, [], 0.6),
+      task('y', 60_000, 1.2, [], 0.6),
+      task('q', 25_000, 0.1),
+      task('w', 35_000, 1, ['q']),
+    ],
+    { sizes: [{ name: 's', max: 3, cpu: 2, memory: 16e9 }], warmUpMs: () => 20_000 },
+  )
+  expect(r.endMs).toBe(20_000 + 100_000)
+  expect(r.workers.every((w) => w.tasks > 0)).toBe(true)
+  expect(r.workers).toHaveLength(2)
+})
+
 // Main 1c91c9d (2026-11-07): the roots joined the queue 0.7 s in, before
 // the default branch's timings landed, each ranked as an unknown task's
 // 30 s; the 46 shards ready after check.bun ranked by history and went
@@ -1514,10 +1567,12 @@ it.each([1.13, 1.3, 1.47])('main 4c30e53 asks its smalls at its start at a pace 
   const before = play()
   const after = play(new Map([['small', pace]]))
   // no join spread learned: when a small joins is not known, so the smalls its first plan needs are asked at
-  // once, with a pace or not (7 and 8, 9, 9: tasks booked by the cores they use pack tighter)
-  expect([smalls(before), smalls(after)]).toEqual([7, pace === 1.13 ? 8 : 9])
+  // once, with a pace or not (8 and 9: tasks booked by the cores they use pack tighter, and those a first plan
+  // starts together on one stretch each other)
+  expect([smalls(before), smalls(after)]).toEqual([8, 9])
   // main's planner: 139.3 s before; 134.1, 133.6, 133.1 at each pace. Each task booked the cores it used,
-  // not a whole one (2026-12-07): 123.6 s on 7 smalls; 118.6, 115.8, 116.7
+  // not a whole one (2026-12-07): 123.6 s on 7 smalls; 118.6, 115.8, 116.7. Counting the stretch of those
+  // started together, each paced by what its worker measures: 119.8 s on 8; 118.5, 116.8, 118.6
   expect(before.endMs).toBeLessThan(124_000)
   expect(after.endMs).toBeLessThan(119_000)
 })
