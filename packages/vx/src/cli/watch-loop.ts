@@ -421,6 +421,7 @@ class WatchLoop {
           ? this.reach
           : [...this.reach, ...this.extraFiles, ...this.extraTargets]
       },
+      extras: () => (this.extraFiles.size === 0 ? [] : [...this.extraFiles, ...this.extraTargets]),
       fenced: (ownDir, abs) => this.fenced(ownDir, abs),
       awaited: (abs) => this.ancestorNames.get(path.dirname(abs))?.has(path.basename(abs)) === true,
       ...(this.atArm !== undefined
@@ -1146,10 +1147,16 @@ class WatchLoop {
         this.streamedExtras.set(abs, dir)
         want.delete(abs)
       }
+    // A folder replaced again before its new arm went live (an install still
+    // writing while the cycle its first change started ran): a poller or a
+    // stream takes the new folder as it finds it and reported nothing, so
+    // the folder is judged by its state once armed.
+    const replaced: string[] = []
     for (const [abs, armed] of this.extraArms) {
       if (want.get(abs)?.at === armed.at && !this.stale(armed.at)) continue
       armed.handle.close()
       this.extraArms.delete(abs)
+      if (want.get(abs)?.dir === true) replaced.push(abs)
     }
     for (const [abs, { at, dir }] of want) {
       if (this.extraArms.has(abs) || inodeOf(at) === undefined) continue
@@ -1165,6 +1172,9 @@ class WatchLoop {
         sayCannot(`cannot watch ${at}`, err)
       }
     }
+    for (const abs of replaced)
+      if (this.extraArms.has(abs))
+        this.trigger(`root ${path.relative(this.workspaceRoot, abs)}`, abs)
   }
 
   private extraEvent(extra: string, changed: string): void {
@@ -1309,12 +1319,22 @@ class WatchLoop {
     const below = [...new Set([...this.projectDirs, ...extraDirs, ...this.extraTargets])].filter(
       (d) => path.resolve(d) !== rootDir,
     )
+    const before = this.heldDirs
     this.heldDirs = new Map(
       below.flatMap((d) => {
         const id = inodeOf(d)
         return id === undefined ? [] : [[d, id]]
       }),
     )
+    // A recorded folder replaced again since it was held (an install still
+    // writing while the cycle its first change started ran): the folder's
+    // event can come after this, and against the folder held now it read as
+    // no change (macOS's stream delivers late). Judged by its state instead.
+    for (const d of [...extraDirs, ...this.extraTargets]) {
+      const was = before.get(d)
+      if (was !== undefined && was !== this.heldDirs.get(d))
+        this.trigger(`root ${path.relative(workspaceRoot, d)}`, d)
+    }
     for (const base of [...below, ...this.importNames.keys()]) {
       let dir = path.dirname(base)
       let name = path.basename(base)
