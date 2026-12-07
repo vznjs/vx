@@ -242,6 +242,8 @@ class WatchLoop {
   private namedIgnored: readonly string[]
   private claimedRootFiles: ReadonlySet<string>
   private extraFiles: ReadonlySet<string>
+  /** Where a recorded folder reached through a link lies (`armAncestors`), under the root. */
+  private extraTargets: readonly string[] = []
   private configImportFiles: readonly string[]
   private wsConfigImportFiles: readonly string[]
   // A dev server stays up while the loop idles and across cycles; a cycle that
@@ -415,7 +417,9 @@ class WatchLoop {
         // A recorded extra is keyed though git ignores it: the copy an
         // install makes in `node_modules` (`yarn install` after a `file:`
         // edit) re-keys its readers, and dropped as ignored it built nothing.
-        return this.extraFiles.size === 0 ? this.reach : [...this.reach, ...this.extraFiles]
+        return this.extraFiles.size === 0
+          ? this.reach
+          : [...this.reach, ...this.extraFiles, ...this.extraTargets]
       },
       fenced: (ownDir, abs) => this.fenced(ownDir, abs),
       awaited: (abs) => this.ancestorNames.get(path.dirname(abs))?.has(path.basename(abs)) === true,
@@ -1290,7 +1294,19 @@ class WatchLoop {
     // A recorded `file:` folder or a patch's folder is armed as a project is,
     // by inode: removed and put back (a checkout), it is heard from above.
     const extraDirs = [...this.extraFiles].map((abs) => (isFile(abs) ? path.dirname(abs) : abs))
-    const below = [...new Set([...this.projectDirs, ...extraDirs])].filter(
+    // A recorded folder that is a link (pnpm's `node_modules/dep` into
+    // `.pnpm`): an install replaces the folder it points to, not the link,
+    // so its arm held the old one and heard nothing after. Its target is
+    // held from above as well.
+    this.extraTargets = extraDirs.flatMap((d) => {
+      const real = realDir(d)
+      if (real === undefined) return []
+      const rel = path.relative(this.realRoot, real)
+      if (rel.startsWith('..') || path.isAbsolute(rel)) return []
+      const target = path.join(workspaceRoot, rel)
+      return target === path.resolve(d) ? [] : [target]
+    })
+    const below = [...new Set([...this.projectDirs, ...extraDirs, ...this.extraTargets])].filter(
       (d) => path.resolve(d) !== rootDir,
     )
     this.heldDirs = new Map(

@@ -4,7 +4,7 @@
 // heard none of them: it idled over outputs built from the old bytes.
 // So did an edit to `.git/info/exclude`, which keys read as a `.gitignore`.
 
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -85,6 +85,31 @@ describe('vx watch and the files a claimed file names', () => {
     await writeFile(path.join(f.root, 'node_modules/left/index.js'), 'C2\n')
     await until(() => w.cycles() === 1, 'the cycle for the ignored copy')
     expect(w.out()).toContain('changed root node_modules/left/index.js')
+  }, 40_000)
+
+  it('a recorded link whose target folder an install replaces is heard', async () => {
+    // pnpm's `node_modules/dep` links into `.pnpm`, and an install renames
+    // a new copy over the folder there: the link never moves.
+    await seed(['node_modules/left'])
+    await writeFile(path.join(f.root, '.gitignore'), 'node_modules\n')
+    const store = path.join(f.root, 'node_modules/.store')
+    await mkdir(path.join(store, 'left'), { recursive: true })
+    await writeFile(path.join(store, 'left/index.js'), 'C1\n')
+    await symlink('.store/left', path.join(f.root, 'node_modules/left'))
+    f.watch = startWatch(f.root)
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+    for (const [n, text] of [
+      [1, 'C2\n'],
+      [2, 'C3\n'],
+    ] as const) {
+      await mkdir(path.join(store, 'left_tmp'))
+      await writeFile(path.join(store, 'left_tmp/index.js'), text)
+      await rm(path.join(store, 'left'), { recursive: true })
+      await rename(path.join(store, 'left_tmp'), path.join(store, 'left'))
+      await until(() => w.cycles() === n, `the cycle for install ${n}`)
+    }
   }, 40_000)
 
   it('an edit to a recorded patch file is a cycle', async () => {
