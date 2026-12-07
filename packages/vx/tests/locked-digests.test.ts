@@ -161,6 +161,19 @@ it(
       'deps.lock changed since `vx lock`: run `vx lock`',
     )
     expect(r.exitCode).not.toBe(0)
+    // Committed, it moves nothing --affected diffs; an extra moved then,
+    // which keys no project, selects nothing: the record still refuses.
+    git('commit', '-qam', 'bump')
+    await writeFile(path.join(root, 'patches', 'p.patch'), 'two')
+    const moved = affected()
+    expect(new TextDecoder().decode(moved.stderr)).toContain(
+      'deps.lock changed since `vx lock`: run `vx lock`',
+    )
+    expect(moved.exitCode).not.toBe(0)
+    // CONTROL: the extra alone moved, the file as locked.
+    await claimed('packages/a=a1\nextra:patches/p.patch\n')
+    git('commit', '-qam', 'back')
+    expect(affected().exitCode).toBe(0)
   },
   TIMEOUT,
 )
