@@ -102,7 +102,9 @@ main on the same line; the lab's benchmark of best possible runs scores
 3,897 of 4,538 runs at the best (3,927 with each kind's startup as history), main 3,785. While no measured task has spread, the same
 tasks inserted in the order they can start are planned too, and the
 better plan kept: least slack first gave M's lab case's ui#test the worker
-api#test was ready on. Two prices keep it honest under spread:
+api#test was ready on. Not while a task waits on an unmeasured task's
+guessed time: which order holds less is then the guess's, and with a
+third unmeasured 10 more sim runs ended later than main. Two prices keep it honest under spread:
 
 - A task's expected start past running tasks of uncertain end is the
   Clark mean over the ones it waits for, not their means; its own

@@ -44,11 +44,13 @@ for (const [name, cores, make, cost] of families)
 // and the plan's own placing followed: 2.4 to 5.7%.
 // Worker time on the floor, as above: every idle joined worker kept while any
 // unmeasured task was open held 2.2 to 3.4x it; kept only for the cores the
-// unmeasured tasks a warm-up from their handover need, 1.5 to 2.1x.
+// unmeasured tasks a warm-up from their handover need, 1.5 to 2.1x. No
+// ready-order plan while a task waits on a guessed time: dense 2.05 to 1.94,
+// layered 1.88 to 2.12, and 10 fewer sim runs ending later than main.
 const unmeasuredCost: Record<string, number> = {
   random: 1.6,
   dense: 2.05,
-  layered: 1.9,
+  layered: 2.15,
   wide: 1.75,
   trap: 1.55,
 }
@@ -83,3 +85,13 @@ for (const [name, cores, make] of families)
     }
     expect((100 * late) / chain).toBeLessThanOrEqual(hedged[name]!)
   })
+
+// Dense seed 2, a third unmeasured: planned in ready order too, the order
+// that held less on the guessed times ended 61.5 s past the chain and a
+// warm-up on 8.3 M worker-ms; main ended 15 s past it. An order is judged
+// on a guess only where no task waits on the guess.
+it('plans no order on a guess a task waits on', () => {
+  const r = run(4, (r) => random(r, 80, 0.15, 4), 2, 0.3)
+  expect(r.lateMs).toBeLessThanOrEqual(15_000)
+  expect(r.spent).toBeLessThan(6.7e6)
+})

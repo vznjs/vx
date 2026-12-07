@@ -2598,8 +2598,15 @@ export class Engine {
     } else {
       this.kept = undefined
       // tasks in the order they can start, besides least slack first: least slack first gave the lab's ui#test the
-      // worker api#test was ready on, and asked api#test a worker of its own (M, 2026-12-06)
-      if (!big && noSpread) {
+      // worker api#test was ready on, and asked api#test a worker of its own (M, 2026-12-06). Not while a task waits
+      // on a time no history gave: then which order holds less is the guess's, not the run's (a third unmeasured:
+      // 14 runs ended later)
+      let guessed = false
+      for (let i = 0; i < n && !guessed; i++)
+        if (state[i] !== DONE && this.kms[i] == null)
+          for (let q = this.kOff[i]!; q < this.kOff[i + 1]! && !guessed; q++)
+            if (state[this.kArr[q]!] !== DONE) guessed = true
+      if (!big && noSpread && !guessed) {
         const o = this.plan3(
           t,
           D,
