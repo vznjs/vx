@@ -733,8 +733,7 @@ export class Engine {
    */
   private speedOf(i: number): number {
     const q = this.plat[i]!
-    // two of its own ended: one is that task's time, not the platform's pace
-    if (this.qN[q]! >= 2) return this.paceRan[q]! / this.paceKnown[q]!
+    if (this.paceKnown[q]! > 0 && this.ratioN >= 2) return this.paceRan[q]! / this.paceKnown[q]!
     const p = this.pacePrior[q]!
     return p === p ? p : this.speed()
   }

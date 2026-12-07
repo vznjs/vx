@@ -1143,7 +1143,9 @@ it('plays main d36eed9 sooner than it ran, asking its workers in the first secon
   })
   // the arm's task has more slack than its time: its worker is asked once it keeps just that much
   expect(r.workers.filter((w) => w.spawnedAt < 1_000).length).toBe(12)
-  expect(r.endMs).toBeLessThan(150_000)
+  // main 136.2 s. Each platform's pace read from two of its own ended tasks put the mac chain behind two
+  // unsafe shards: 145.7 s. A pace from two ratios of any platform keeps it first
+  expect(r.endMs).toBeLessThan(137_000)
 })
 
 // Main 4c30e53 (2026-11-19): the reapi live test starts its two services for
