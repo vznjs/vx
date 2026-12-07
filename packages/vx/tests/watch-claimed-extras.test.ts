@@ -26,6 +26,12 @@ const claimant = (extras: readonly string[]): string =>
     `{ fingerprint: { files: ['custom.lock'], affected: () => undefined, digests: () => ({ hash: 'h', projects: {}, extras: ${JSON.stringify(extras)} }) } }`,
   )}] }\n`
 
+// Polling reports a folder renamed in, never the files in it, as macOS's stream may.
+const MODES: [string, Record<string, string>][] = [
+  ['events', {}],
+  ['polling', { VX_WATCH_POLL: '1' }],
+]
+
 describe('vx watch and the files a claimed file names', () => {
   const f = useWatchFixture()
   let outside = ''
@@ -87,7 +93,7 @@ describe('vx watch and the files a claimed file names', () => {
     expect(w.out()).toContain('changed root node_modules/left/index.js')
   }, 40_000)
 
-  it('a hardlinked copy an install puts back after a source save is a cycle', async () => {
+  it.each(MODES)('a hardlinked copy an install puts back after a source save is a cycle (%s)', async (_mode, env) => {
     // pnpm hardlinks a `file:` dependency's files into its copy: a save to
     // the source rewrites the copy with no event on the copy's path. After
     // a checkout, the install that put the copy back to bytes this loop had
@@ -105,7 +111,7 @@ describe('vx watch and the files a claimed file names', () => {
       await rm(copy, { recursive: true })
       await rename(tmp, copy)
     }
-    f.watch = startWatch(f.root)
+    f.watch = startWatch(f.root, ['--all'], env)
     const w = f.watch
     await until(() => w.out().includes('watching '), 'the watching marker')
     await initialOnly(w, f.log)
@@ -119,7 +125,7 @@ describe('vx watch and the files a claimed file names', () => {
     await until(() => w.cycles() === 3, 'the cycle for the copy put back')
   }, 40_000)
 
-  it('a recorded link whose target folder an install replaces is heard', async () => {
+  it.each(MODES)('a recorded link whose target folder an install replaces is heard (%s)', async (_mode, env) => {
     // pnpm's `node_modules/dep` links into `.pnpm`, and an install renames
     // a new copy over the folder there: the link never moves.
     await seed(['node_modules/left'])
@@ -128,7 +134,7 @@ describe('vx watch and the files a claimed file names', () => {
     await mkdir(path.join(store, 'left'), { recursive: true })
     await writeFile(path.join(store, 'left/index.js'), 'C1\n')
     await symlink('.store/left', path.join(f.root, 'node_modules/left'))
-    f.watch = startWatch(f.root)
+    f.watch = startWatch(f.root, ['--all'], env)
     const w = f.watch
     await until(() => w.out().includes('watching '), 'the watching marker')
     await initialOnly(w, f.log)

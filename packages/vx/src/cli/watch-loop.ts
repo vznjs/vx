@@ -421,6 +421,7 @@ class WatchLoop {
           ? this.reach
           : [...this.reach, ...this.extraFiles, ...this.extraTargets]
       },
+      extras: () => (this.extraFiles.size === 0 ? [] : [...this.extraFiles, ...this.extraTargets]),
       fenced: (ownDir, abs) => this.fenced(ownDir, abs),
       awaited: (abs) => this.ancestorNames.get(path.dirname(abs))?.has(path.basename(abs)) === true,
       ...(this.atArm !== undefined
@@ -1146,10 +1147,16 @@ class WatchLoop {
         this.streamedExtras.set(abs, dir)
         want.delete(abs)
       }
+    // A folder replaced again before its new arm went live (an install still
+    // writing while the cycle its first change started ran): a poller or a
+    // stream takes the new folder as it finds it and reported nothing, so
+    // the folder is judged by its state once armed.
+    const replaced: string[] = []
     for (const [abs, armed] of this.extraArms) {
       if (want.get(abs)?.at === armed.at && !this.stale(armed.at)) continue
       armed.handle.close()
       this.extraArms.delete(abs)
+      if (want.get(abs)?.dir === true) replaced.push(abs)
     }
     for (const [abs, { at, dir }] of want) {
       if (this.extraArms.has(abs) || inodeOf(at) === undefined) continue
@@ -1165,6 +1172,9 @@ class WatchLoop {
         sayCannot(`cannot watch ${at}`, err)
       }
     }
+    for (const abs of replaced)
+      if (this.extraArms.has(abs))
+        this.trigger(`root ${path.relative(this.workspaceRoot, abs)}`, abs)
   }
 
   private extraEvent(extra: string, changed: string): void {

@@ -158,6 +158,8 @@ export interface JudgeContext {
   uncached(): ReadonlySet<string>
   /** Paths a task's inputs name outright: a git-ignored file at or under one is an input. */
   namedIgnored?(): readonly string[]
+  /** The dependency copies and folders `.vx/dependencies.lock` records, each as a path and as its link's target. */
+  extras?(): readonly string[]
   /** Whether `abs`, under the project at `ownDir`, lies in a project nested there (`makeFence`). */
   fenced?(ownDir: string, abs: string): boolean
   /** Whether a watch waits on `abs` itself: a project's directory, or one above it. */
@@ -338,7 +340,7 @@ export class ChangeJudge {
   // before its event is read, which has no time to judge by. Git lists no
   // ignored path, so one of those is a deletion as before.
   private sameState(abs: string, ignored: boolean, spell: (p: string) => string): boolean {
-    const state = settledState(abs)
+    const state = this.stateOf(abs)
     const prev = this.lastState.get(abs)
     this.lastState.set(abs, state)
     // A name not valid UTF-8 reaches a watcher with U+FFFD for its bad
@@ -439,18 +441,35 @@ export class ChangeJudge {
   }
 
   /**
-   * Record the named ignored paths as the cycle about to run reads them.
-   * pnpm hardlinks a `file:` dependency's files into its copy, so a save to
-   * the source rewrites the copy with no event on the copy's path: its
-   * recorded state stayed the old bytes, and the install that put them back
-   * after a checkout settled to "the same" though the run had read others.
+   * Record the recorded dependency copies as the cycle about to run reads
+   * them. pnpm and Bun hardlink a `file:` dependency's files into its copy,
+   * so a save to the source rewrites the copy with no event on the copy's
+   * path: its recorded state stayed the old bytes, and the install that put
+   * them back after a checkout settled to "the same" though the run had read
+   * others.
    */
   private resettle(): void {
-    const named = this.ctx.namedIgnored?.() ?? []
-    if (named.length === 0) return
-    for (const p of this.lastState.keys())
-      if (named.some((n) => p === n || p.startsWith(n + path.sep)))
-        this.lastState.set(p, settledState(p))
+    const extras = this.ctx.extras?.() ?? []
+    if (extras.length === 0) return
+    for (const p of extras) this.lastState.set(p, this.stateOf(p))
+    for (const p of this.lastState.keys()) if (this.isExtra(p)) this.lastState.set(p, this.stateOf(p))
+  }
+
+  private isExtra(p: string): boolean {
+    return (this.ctx.extras?.() ?? []).some((n) => p === n || p.startsWith(n + path.sep))
+  }
+
+  /**
+   * A directory in a recorded copy is its files' bytes, not its entries'
+   * names and sizes: an install renames a new copy over it, and where the
+   * watcher reports only the directory (macOS, polling, a re-arm after the
+   * install) a same-size edit in the copy settled to "the same".
+   */
+  private stateOf(abs: string): bigint {
+    const state = settledState(abs)
+    if (state === ABSENT || state === EMPTY_DIR || !this.isExtra(abs) || !isDirectory(abs))
+      return state
+    return xxh3(`dir\0${behindState(abs)}`)
   }
 
   judge(): string | undefined {
@@ -481,7 +500,8 @@ export class ChangeJudge {
         (dir) => p.startsWith(dir + path.sep) && this.ctx.fenced?.(dir, p) !== true,
       ) ||
         (this.ctx.namedIgnored?.() ?? []).some((n) => p === n || p.startsWith(n + path.sep))) &&
-      (this.lastState.get(p) === UNSEEN || !this.writtenDuringLastCycle(p))
+      // No task writes a dependency copy: an install mid-cycle is judged by state.
+      (this.lastState.get(p) === UNSEEN || this.isExtra(p) || !this.writtenDuringLastCycle(p))
     // A path still there names the cycle before a gone one: an editor or
     // `sed -i` saving through a temporary file fires that file first, and
     // the cycle was announced by a name already renamed away.
