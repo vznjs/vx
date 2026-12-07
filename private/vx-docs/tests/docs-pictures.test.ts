@@ -17,7 +17,7 @@ import {
 const NARROW = 360
 const DIST = path.resolve(import.meta.dir, '../dist')
 const PAGES: Record<string, string> = {
-  'docs/caching/': 'cache-key',
+  'docs/caching/': 'cache-home',
   'docs/writing-plugins/': 'plugin-stages',
   'docs/distributed-task-execution/': 'dte-run',
   'docs/tasks/': 'task-graph',

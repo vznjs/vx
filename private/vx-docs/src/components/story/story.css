@@ -1,0 +1,305 @@
+/* The look of every story (Story.astro): the widget frame (demos/widget.css),
+   a head with the title, the steps as numbered pills and Replay, then the
+   scene. Parts a scene composes: chips (`.st-chip`), the say line
+   (`.st-say`), lanes of bars (`.st-lanes`) and the legend. Tones are the
+   pictures' tones. Motion is transitions only, and none for a reader who asks
+   for reduced motion. */
+
+.vx-story {
+  --st-pace: 2400ms;
+  --st-ui: #c084fc;
+  --st-web: #f472b6;
+  --st-admin: #60a5fa;
+  --st-api: #818cf8;
+}
+
+.st-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0 0 1rem;
+}
+.st-title {
+  flex: 1 1 auto;
+  font-weight: 600;
+  color: var(--vx-fg);
+}
+.st-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.st-steps li {
+  margin: 0;
+}
+.vx-demo .st-steps button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.55rem 0.2rem 0.25rem;
+  border-color: transparent;
+  background: none;
+  color: var(--vx-muted);
+  font-family: var(--vx-font-body);
+}
+.st-n {
+  display: inline-grid;
+  place-items: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  border-radius: 50%;
+  background: var(--vx-surface-2);
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  transition:
+    background 0.3s ease,
+    color 0.3s ease;
+}
+.vx-demo .st-steps button[aria-current='step'] {
+  color: var(--vx-fg);
+}
+.st-steps button[aria-current='step'] .st-n {
+  background: var(--vx-accent);
+  color: var(--vx-on-accent);
+}
+.vx-demo .st-replay {
+  font-family: var(--vx-font-body);
+}
+.st-choices {
+  margin-bottom: 1rem;
+}
+.st-scenes [data-choice][hidden] {
+  display: none;
+}
+
+/* The one sentence under a scene: what this step shows. */
+.vx-story .st-say {
+  min-height: 3em;
+  margin: 1rem 0 0;
+  color: var(--vx-fg);
+  text-align: center;
+  line-height: 1.5;
+}
+.vx-story .st-say[hidden] {
+  display: none;
+}
+
+/* A chip: a file, a task, a key. */
+.st-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.6rem;
+  border: 1.5px solid var(--vx-border);
+  border-radius: 8px;
+  background: var(--vx-surface-2);
+  font-family: var(--vx-mono);
+  font-size: 13px;
+  color: var(--vx-fg);
+  white-space: nowrap;
+  transition:
+    opacity 0.4s ease,
+    border-color 0.4s ease,
+    background 0.4s ease,
+    color 0.4s ease,
+    transform 0.4s ease;
+}
+.st-chip small {
+  font-size: 11px;
+  color: var(--vx-muted);
+}
+.st-chip.on {
+  border-color: var(--vx-accent);
+  background: color-mix(in srgb, var(--vx-accent) 12%, var(--vx-surface-2));
+}
+.st-chip.ok {
+  border-color: var(--vx-ok);
+  background: color-mix(in srgb, var(--vx-ok) 14%, var(--vx-surface-2));
+}
+.st-chip.hot {
+  border-color: var(--vx-warn);
+  background: color-mix(in srgb, var(--vx-warn) 14%, var(--vx-surface-2));
+}
+.st-chip.bad {
+  border-color: var(--vx-danger);
+  background: color-mix(in srgb, var(--vx-danger) 14%, var(--vx-surface-2));
+}
+.st-chip.link {
+  border-color: var(--vx-link);
+  background: color-mix(in srgb, var(--vx-link) 12%, var(--vx-surface-2));
+}
+.st-chip.dim {
+  opacity: 0.35;
+}
+.st-chip.gone,
+.st-fade.gone {
+  opacity: 0;
+}
+.st-fade {
+  transition: opacity 0.4s ease;
+}
+.st-chip.pop {
+  transform: scale(1.06);
+}
+
+/* Lanes of bars: one lane per slot or worker; a bar grows from its start
+   for as long as it runs, so a step that runs them plays the run. */
+.st-lanes {
+  display: grid;
+  gap: 0.35rem;
+}
+.st-lane {
+  display: grid;
+  grid-template-columns: 4.5rem 1fr;
+  align-items: center;
+  gap: 0.5rem;
+}
+.st-who {
+  font-family: var(--vx-mono);
+  font-size: 12px;
+  color: var(--vx-muted);
+  white-space: nowrap;
+}
+.st-track {
+  position: relative;
+  height: 2.6rem;
+  border-radius: 4px;
+  background: var(--vx-bg);
+  overflow: hidden;
+}
+.st-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--x) * 100%);
+  width: 0;
+  box-shadow: inset 0 0 0 1px var(--vx-bg);
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  line-height: 1.1;
+  text-align: center;
+  color: #0b0b12;
+  transition: width calc(var(--w) * var(--st-pace)) linear calc(var(--x) * var(--st-pace));
+}
+.st-bar.run {
+  width: calc(var(--w) * 100%);
+}
+.st-bar.ui {
+  background: var(--st-ui);
+}
+.st-bar.web {
+  background: var(--st-web);
+}
+.st-bar.admin {
+  background: var(--st-admin);
+}
+.st-bar.api {
+  background: var(--st-api);
+}
+.st-bar.hit {
+  background: var(--vx-ok);
+}
+/* The ticks under the lanes, and the line where the run ends. */
+.st-axis {
+  position: relative;
+  height: 1rem;
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  color: var(--vx-muted);
+}
+.st-axis span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.st-end {
+  position: absolute;
+  top: -0.2rem;
+  bottom: -0.2rem;
+  left: calc(var(--x) * 100%);
+  border-left: 2px solid var(--vx-accent);
+  opacity: 0;
+  transition: opacity 0.3s ease calc(var(--x) * var(--st-pace));
+}
+.st-end.run {
+  opacity: 1;
+}
+
+.vx-story .st-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem 1rem;
+  margin: 1rem 0 0;
+  font-size: 0.8rem;
+  color: var(--vx-muted);
+}
+.st-swatch {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.6rem;
+  margin-right: 0.3rem;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+.st-swatch.ui {
+  background: var(--st-ui);
+}
+.st-swatch.web {
+  background: var(--st-web);
+}
+.st-swatch.admin {
+  background: var(--st-admin);
+}
+.st-swatch.api {
+  background: var(--st-api);
+}
+.st-swatch.hit {
+  background: var(--vx-ok);
+}
+.st-swatch.on {
+  border: 1.5px solid var(--vx-accent);
+}
+.st-swatch.hot {
+  border: 1.5px solid var(--vx-warn);
+}
+
+@media (max-width: 40rem) {
+  .st-head {
+    gap: 0.5rem;
+  }
+  .st-title {
+    flex-basis: 100%;
+  }
+  .st-lane {
+    grid-template-columns: 3.2rem 1fr;
+    gap: 0.3rem;
+  }
+  .st-bar {
+    font-size: 10px;
+  }
+  .st-chip {
+    font-size: 12px;
+    padding: 0.25rem 0.45rem;
+  }
+}
+
+/* Back to step 1 at once, and no motion for a reader who asks for none. */
+.st-snap *,
+.st-snap *::before {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vx-story *,
+  .vx-story *::before {
+    transition: none !important;
+  }
+}

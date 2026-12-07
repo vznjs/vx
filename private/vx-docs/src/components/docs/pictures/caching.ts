@@ -3,60 +3,6 @@
 
 import type { Picture } from '../../guide/diagram/diagram.js'
 
-export const runEnds: Picture = {
-  name: 'run-ends',
-  label:
-    'A new key runs the task and stores it: success. A stored key with dist/ as stored does nothing: up-to-date. A stored key with dist/ changed or gone copies it back: restored-local.',
-  caption: 'The three words a cached task ends with, and what each one did.',
-  height: 270,
-  boxes: [
-    { id: 'key', x: 10, y: 110, w: 140, label: 'key stored?', tone: 'accent' },
-    { id: 'disk', x: 220, y: 20, w: 170, label: 'dist/ as stored?' },
-    { id: 'run', x: 220, y: 200, w: 170, label: 'success', sub: 'run, then store', tone: 'warn' },
-    { id: 'same', x: 450, y: 20, w: 140, label: 'up-to-date', sub: 'nothing runs', tone: 'ok' },
-    {
-      id: 'back',
-      x: 450,
-      y: 110,
-      w: 140,
-      label: 'restored-local',
-      sub: 'copy it back',
-      tone: 'ok',
-    },
-  ],
-  arrows: [
-    { from: 'key', to: 'disk', label: 'yes', via: [[80, 46]] },
-    { from: 'key', to: 'run', label: 'no', via: [[80, 230]] },
-    { from: 'disk', to: 'same', label: 'yes' },
-    { from: 'disk', to: 'back', label: 'no', via: [[305, 140]] },
-  ],
-  narrow: {
-    width: 340,
-    height: 300,
-    boxes: [
-      { id: 'key', x: 100, y: 10, w: 140, label: 'key stored?', tone: 'accent' },
-      { id: 'disk', x: 0, y: 120, w: 170, label: 'dist/ as stored?' },
-      { id: 'run', x: 190, y: 120, w: 150, label: 'success', sub: 'run, then store', tone: 'warn' },
-      { id: 'same', x: 0, y: 235, w: 140, label: 'up-to-date', sub: 'nothing runs', tone: 'ok' },
-      {
-        id: 'back',
-        x: 180,
-        y: 235,
-        w: 140,
-        label: 'restored-local',
-        sub: 'copy it back',
-        tone: 'ok',
-      },
-    ],
-    arrows: [
-      { from: 'key', to: 'disk', label: 'yes' },
-      { from: 'key', to: 'run', label: 'no' },
-      { from: 'disk', to: 'same', label: 'yes' },
-      { from: 'disk', to: 'back', label: 'no' },
-    ],
-  },
-}
-
 export const rootCause: Picture = {
   name: 'root-cause',
   label:

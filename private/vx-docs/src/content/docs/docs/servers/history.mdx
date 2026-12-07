@@ -9,6 +9,7 @@ import { Aside, Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Compare, Takeaway, NextStep } from '../../../../components/learn'
 import PmAdd from '../../../../components/docs/PmAdd.astro'
 import PmExec from '../../../../components/docs/PmExec.astro'
+import { CriticalPath } from '../../../../components/story'
 
 A fresh CI runner remembers no earlier run. The history server remembers for all of them, so each run starts its longest tasks first.
 
@@ -37,6 +38,8 @@ vx knows `@demo/ui#build` → `@demo/web#build` is the longest path, and starts 
 
 </div>
 </Compare>
+
+<CriticalPath />
 
 <Aside>
   History changes when tasks start and whether a flaky task is retried. A wrong or missing number
