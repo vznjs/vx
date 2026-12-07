@@ -2208,6 +2208,17 @@ export class Engine {
       const c = cEst[i]!
       const e = E[i]!
       if (!askable(p)) return false
+      // room now on a worker the plan asked a moment ago (its latest start the same as others'): dispatched there,
+      // not one more asked (a large plan asked 43 workers for 50 lints, 31 joined to none)
+      const so = bestOpen(i, p, c, x)
+      if (so !== undefined) {
+        const d = e * Math.max(1, (so.load + c) / so.cores)
+        if (!(lateOf(i, x + d) > 1e-6)) {
+          take(i, so, x, d)
+          if (wHead[p] === i) wHead[p] = -1
+          return true
+        }
+      }
       const [hs, hS, hL] = shadow(i, x)
       const F = hs === undefined ? Infinity : hS + e * Math.max(1, (hL + c) / hs.cores)
       const lt = lateOf(i, F)

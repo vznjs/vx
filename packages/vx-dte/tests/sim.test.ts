@@ -1035,9 +1035,10 @@ for (const [plan, max, fill] of [
       ),
     )
     expect(decides).toBeLessThan(100)
-    // the mac asked ahead of an unknown warm-up joins early: it waits for its task, never leaves empty
-    if (plan === 'small')
-      expect(r.workers.filter((w) => w.tasks === 0).map((w) => w.id)).toEqual([])
+    // the mac asked ahead of an unknown warm-up joins early: it waits for its task, never leaves empty. The large
+    // plan asked a worker per lint due at the same moment (43 for 50 lints, 31 joined to none): one asked a moment
+    // before with room takes the next
+    expect(r.workers.filter((w) => w.tasks === 0).map((w) => w.id)).toEqual([])
   })
 
 // Files left on a worker of another platform pin nothing: the run makes
