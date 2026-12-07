@@ -411,10 +411,17 @@ function fileDirs(lock: Lockfile, p: string, id: string): string[] {
     // Bun copies it: the copy a workspace resolves is what a task reads,
     // and a source saved by rename, or not reinstalled, leaves it as it was.
     const src = id.slice(file + '@file:'.length)
+    const at = resolvePosix('.', src)
     const out = new Set([src, `node_modules/${installName(p)}`])
     for (const [dir, deps] of lock.workspaces) {
       for (const [name, spec] of deps) {
-        if (spec.startsWith('file:') && resolvePosix(dir, spec.slice('file:'.length)) === src)
+        // `file:../x`, or a bare relative path, which Bun reads as one.
+        const rel = spec.startsWith('file:')
+          ? spec.slice('file:'.length)
+          : spec.startsWith('.')
+            ? spec
+            : undefined
+        if (rel !== undefined && resolvePosix(dir, rel) === at)
           out.add(joinPosix(dir, `node_modules/${name}`)!)
       }
     }

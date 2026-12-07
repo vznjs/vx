@@ -528,13 +528,16 @@ function classicCopyName(lock: Lockfile, id: string): string | undefined {
  * reinstalled, leaves it as it was, and keyed by its source alone a build
  * of the old copy was saved under the source's new key.
  */
-export function classicCopies(lock: Lockfile, workspaceDirs: readonly string[]): string[] {
+export function classicCopies(
+  lock: Lockfile,
+  declaring: (name: string) => readonly string[],
+): string[] {
   const out = new Set<string>()
   for (const id of lock.entries.keys()) {
     const name = classicCopyName(lock, id)
     if (name === undefined) continue
     out.add(`node_modules/${name}`)
-    for (const dir of workspaceDirs) out.add(`${dir}/node_modules/${name}`)
+    for (const dir of declaring(name)) out.add(`${dir}/node_modules/${name}`)
   }
   return [...out].sort()
 }
