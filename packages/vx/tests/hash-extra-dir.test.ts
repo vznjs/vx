@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { WATCH_PROBE } from '../src/cli/watch-fs.js'
 import { hashExtra } from '../src/orchestrator/lockfile-claim.js'
 
 let root: string
@@ -46,5 +47,14 @@ it('a link back to an ancestor is not walked again, and a dangling one is no fil
   const before = await hashExtra(root, 'dep')
   await symlink('..', path.join(root, 'dep/src/loop'))
   await symlink('nowhere', path.join(root, 'dep/broken'))
+  expect(await hashExtra(root, 'dep')).toBe(before)
+})
+
+it("vx watch's delivery probe in the directory is no content", async () => {
+  // A watch arms a recorded folder and writes its probe there; a `vx lock`
+  // beside it keyed the probe, or failed with ENOENT once it was removed.
+  const before = await hashExtra(root, 'dep')
+  await writeFile(path.join(root, 'dep', WATCH_PROBE), String(Date.now()))
+  await writeFile(path.join(root, 'dep/src', WATCH_PROBE), String(Date.now()))
   expect(await hashExtra(root, 'dep')).toBe(before)
 })
