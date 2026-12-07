@@ -265,6 +265,9 @@ The run would build against the old packages and save the output under the new l
 So a run whose cached tasks key on the lockfile **refuses while `node_modules` is not the install the lockfile names**. It reads the record each manager leaves of its install:
 
 - npm: `node_modules/.package-lock.json`, each installed path's version. Under `install-strategy=linked`, each name@version in `node_modules/.store`.
+
+  At one version it compares the integrity, and a tarball's or git dependency's `resolved`. So a checkout of an older tarball or git commit refuses too.
+
 - pnpm: `node_modules/.pnpm/lock.yaml`, each importer's links and the packages they reach.
 
   `pnpm add`, `update` and `remove` leave the package they replaced in it until a plain `pnpm install`. That leftover counts for nothing.

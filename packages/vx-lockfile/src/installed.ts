@@ -59,6 +59,21 @@ const obj = (v: unknown): Json =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {}
 
 /**
+ * Whether an npm entry and its installed record are one version of other
+ * bytes: their integrities differ, or a tarball's or a git source's
+ * `resolved` does (a git dependency records no integrity). A registry
+ * `resolved` is left out: a mirror rewrites it alone.
+ */
+function otherBytes(want: Json, have: Json): boolean {
+  const [a, b] = [want['integrity'], have['integrity']]
+  if (typeof a === 'string' && typeof b === 'string' && a !== b) return true
+  const [r, s] = [want['resolved'], have['resolved']]
+  const source = (v: unknown): v is string =>
+    typeof v === 'string' && !/^https?:/.test(v) && v.includes(':')
+  return typeof r === 'string' && typeof s === 'string' && (source(r) || source(s)) && r !== s
+}
+
+/**
  * npm's hidden lockfile: each installed path's version. A path the lockfile
  * leaves out, or one it names at another version, is another install; one
  * it names that the tree lacks too, when the install should have it: a
@@ -112,6 +127,11 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
       (w['version'] === undefined && w['resolved'] !== t['resolved'])
     ) {
       return `${p} is ${String(t['version'] ?? t['resolved'])}, the lockfile names ${String(w['version'] ?? w['resolved'])}`
+    }
+    // One version, other bytes: a tarball (`file:x.tgz`) or a git commit
+    // the lockfile moved under an unchanged package.json version.
+    if (otherBytes(w, t)) {
+      return `${p} is ${String(t['resolved'] ?? t['integrity'])}, the lockfile names ${String(w['resolved'] ?? w['integrity'])}`
     }
   }
   const keys = { packages: new Set(Object.keys(lock)) }
