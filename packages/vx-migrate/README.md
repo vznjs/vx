@@ -660,6 +660,7 @@ With this file, `vx run build --all` maps every project's `build` target the way
 - Example: `targetDefaults` that give every `typecheck` a `codegen` one project has.
 - `^name` is every dependency's `name`, whatever it holds, `^rsbuild:typecheck` included.
 - A target glob (`test:e2e--*`, `^build-*`, `ui:build-{esm,cjs}`, a `{ target }` object's) expands first, over every target name in the workspace.
+- An entry that names a target exactly is that target, glob characters and all: `test-ci--src/app/[id]/page.test.tsx`.
 - Nx 19.5+ expands it the same way. A same-project glob keeps its own project's matches.
 
 </details>
