@@ -54,6 +54,7 @@ export {
   type TaskExecutor,
   type ExecutorCapabilities,
   type Distribution,
+  type DistributionGraph,
   type TaskInputs,
   type TaskPlacement,
   type ResolvedSandboxConfig,

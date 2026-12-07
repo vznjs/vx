@@ -6,7 +6,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { writeRunProfile } from '../src/orchestrator/run-artifacts.js'
+import {
+  graphPath,
+  isDistributionGraph,
+  runGraphLines,
+  runMachines,
+  writeRunProfile,
+} from '../src/orchestrator/run-artifacts.js'
 import type { TaskOutcome } from '../src/graph/outcome.js'
 import type { TaskNode } from '../src/graph/task-graph.js'
 import { type Logger } from '../src/report/index.js'
@@ -324,6 +330,204 @@ describe('writeRunProfile', () => {
     // ts is necessarily lossy past 2^53 us, but should not be NaN.
     expect(Number.isFinite(parsed.traceEvents[0]!.ts)).toBe(true)
   })
+})
+
+// `--profile`'s second file: the run's graph with no name in it, for planner
+// tests anyone can share (profile.jsonl).
+describe('runGraphLines', () => {
+  const at = (id: string, deps: string[], over: Partial<TaskOutcome> = {}): TaskOutcome =>
+    ({
+      status: 'success',
+      exitCode: 0,
+      durationMs: 1000.5,
+      ...over,
+      node: {
+        ...execNode(...(id.split('#') as [string, string])),
+        deps,
+        config: { exec: { command: 'x' }, cache: true },
+      },
+    }) as TaskOutcome
+  const local = {
+    max: 1,
+    sizes: [{ cores: 4, memoryBytes: 16e9, startupHistMs: 0, startupRealMs: 0 }],
+    workers: [{ size: 0, askedMs: 0, joinedMs: 0, lostMs: null }],
+  }
+
+  it('writes the header, the sizes, the workers, then one exact row per task', () => {
+    const lines = runGraphLines({
+      outcomes: [
+        at('a#build', [], { usage: { cpuMs: 2001, peakRssBytes: 123_456_789 } }),
+        at('a#test', ['a#build'], { status: 'cache-hit', durationMs: 12.25 }),
+      ],
+      history: new Map([
+        [
+          'a#build',
+          { ms: 900.5, slowMs: 1200, cores: 1.75, peakBytes: 100_000_001, hitRate: 0.25 },
+        ],
+      ]),
+      machines: {
+        max: 12,
+        sizes: [{ cores: 4, memoryBytes: 16e9, startupHistMs: 31_000, startupRealMs: 28_500.5 }],
+        workers: [{ size: 0, askedMs: 3.5, joinedMs: 28_504, lostMs: null }],
+      },
+      random: () => 0,
+    })
+    expect(lines).toEqual([
+      [1, 12],
+      ['s', 4, 16_000, 31_000, 28_500.5],
+      ['w', 0, 3.5, 28_504, null],
+      [1000.5, 900.5, 299.5, 1.75, 2001 / 1000.5, 100.000001, 123.456789, 0.25, 0, []],
+      [12.25, null, null, null, null, null, null, null, 1, [0]],
+    ])
+  })
+
+  it('names nothing: no id, path, hash or command reaches a line', () => {
+    const text = JSON.stringify(
+      runGraphLines({
+        outcomes: [at('secret-app#build', [], { hash: 'deadbeef' } as Partial<TaskOutcome>)],
+        history: new Map(),
+        machines: local,
+      }),
+    )
+    for (const leak of ['secret', 'build', 'deadbeef', '/tmp', 'noop'])
+      expect(text).not.toContain(leak)
+  })
+
+  it('leaves groups and no-ops out: their dependants depend on what they depend on', () => {
+    const group = { ...groupNode('a', 'ci'), deps: ['a#build'] }
+    const lines = runGraphLines({
+      outcomes: [
+        at('a#build', []),
+        { status: 'success', exitCode: 0, durationMs: 0, node: group } as TaskOutcome,
+        at('a#deploy', ['a#ci']),
+      ],
+      history: new Map(),
+      machines: local,
+      random: () => 0,
+    })
+    const tasks = lines.slice(3)
+    expect(tasks).toHaveLength(2)
+    expect(tasks[1]![9]).toEqual([0])
+  })
+
+  it('orders rows topologically, shuffled among ready tasks', () => {
+    const outcomes = [at('a#x', []), at('a#y', []), at('a#z', ['a#x', 'a#y'])]
+    const firsts = new Set<number>()
+    for (const r of [0, 0.99]) {
+      const rows = runGraphLines({
+        outcomes,
+        history: new Map(),
+        machines: local,
+        random: () => r,
+      }).slice(3)
+      expect(rows[2]![9]).toEqual([0, 1])
+      firsts.add(rows[0]![0] as number)
+    }
+    // Every row is a task's: same durations, so the order is held by deps only.
+    expect(firsts.size).toBe(1)
+  })
+
+  it('a stopped task has no times: they end at its stop', () => {
+    const stopped = at('a#b', [], {
+      status: 'aborted',
+      usage: { cpuMs: 5, peakRssBytes: 1e6 },
+    } as Partial<TaskOutcome>)
+    const [row] = runGraphLines({ outcomes: [stopped], history: new Map(), machines: local }).slice(
+      3,
+    )
+    expect([row![0], row![4], row![6]]).toEqual([null, null, null])
+  })
+
+  it('a skipped task has no times; an uncached task has no hit', () => {
+    const skipped = at('a#b', [], { status: 'skipped' } as Partial<TaskOutcome>)
+    const uncached = at('a#c', [])
+    ;(uncached.node.config as { cache?: boolean }).cache = false
+    const rows = runGraphLines({
+      outcomes: [skipped, uncached],
+      history: new Map(),
+      machines: local,
+      random: () => 0,
+    }).slice(3)
+    expect(rows.map((r) => [r[0], r[8]])).toContainEqual([null, null])
+    expect(rows.map((r) => [r[0], r[8]])).toContainEqual([1000.5, null])
+  })
+
+  it('moves an executor’s times to the run’s start, else is this machine', () => {
+    const g = {
+      max: null,
+      sizes: [{ cores: 2, memoryBytes: 4e9, startupHistMs: null, startupRealMs: 900 }],
+      workers: [
+        { size: 0, askedAt: 1100, joinedAt: 2000, lostAt: 2500 },
+        { size: null, askedAt: null, joinedAt: 1500, lostAt: null },
+      ],
+    }
+    expect(runMachines([undefined, g], 1000).workers).toEqual([
+      { size: 0, askedMs: 100, joinedMs: 1000, lostMs: 1500 },
+      { size: null, askedMs: null, joinedMs: 500, lostMs: null },
+    ])
+    const here = runMachines([undefined], 1000)
+    expect([here.max, here.sizes.length, here.workers]).toEqual([
+      1,
+      1,
+      [{ size: 0, askedMs: 0, joinedMs: 0, lostMs: null }],
+    ])
+  })
+
+  it('takes an executor’s graph only whole: every number finite, every size in range', () => {
+    const size = { cores: 2, memoryBytes: 4e9, startupHistMs: null, startupRealMs: null }
+    const worker = { size: 0, askedAt: 1, joinedAt: null, lostAt: null }
+    expect(isDistributionGraph({ max: 3, sizes: [size], workers: [worker] })).toBe(true)
+    for (const bad of [
+      null,
+      { max: 'x', sizes: [], workers: [] },
+      { max: Infinity, sizes: [], workers: [] },
+      { max: 1, sizes: [size], workers: [null] },
+      { max: 1, sizes: [size], workers: [{ ...worker, size: 1 }] },
+      { max: 1, sizes: [{ ...size, cores: NaN }], workers: [] },
+    ])
+      expect(isDistributionGraph(bad)).toBe(false)
+  })
+
+  it('is written beside the profile, under its base name', () => {
+    expect(graphPath('/w/profile.json')).toBe('/w/profile.jsonl')
+    expect(graphPath('/w/nightly.json')).toBe('/w/nightly.jsonl')
+    expect(graphPath('/w/trace')).toBe('/w/trace.jsonl')
+  })
+})
+
+describe('--profile writes profile.jsonl beside profile.json', () => {
+  let root: string
+  beforeEach(async () => {
+    root = await makeWorkspace({ prefix: 'vx-run-graph-' })
+    await addProject(
+      root,
+      'app',
+      "export default { tasks: { build: { exec: { command: 'true' } }, test: { dependsOn: ['build'], exec: { command: 'true' } } } }\n",
+    )
+  })
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('one line per size, worker and task, this machine as the one worker', async () => {
+    const summary = await run({
+      cwd: root,
+      tasks: ['test'],
+      profile: path.join(root, 'profile.json'),
+      handleSignals: false,
+    })
+    expect(summary.ok).toBe(true)
+    const text = await readFile(path.join(root, 'profile.jsonl'), 'utf8')
+    const lines = text
+      .trimEnd()
+      .split('\n')
+      .map((l) => JSON.parse(l) as unknown[])
+    expect(lines[0]).toEqual([1, 1])
+    expect(lines[1]![0]).toBe('s')
+    expect(lines[2]).toEqual(['w', 0, 0, 0, null])
+    expect(lines.slice(3).map((r) => r[9])).toEqual([[], [0]])
+    expect(text).not.toContain('app')
+  }, 30_000)
 })
 
 // The writers above are pinned; the CALLER's failure handling was not.

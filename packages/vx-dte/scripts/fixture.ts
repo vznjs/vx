@@ -5,6 +5,15 @@
 // of the worker it ran on). What tests/sim.test.ts plays.
 //
 //   bun packages/vx-dte/scripts/fixture.ts dry.json profile.json "main <sha>, <date>" > fixture.json
+//
+// And a shared run graph (`profile.jsonl`, no names) checked and kept as a
+// fixture in tests/fixtures/graphs/, which tests/graph-fixture.test.ts plays:
+//
+//   bun packages/vx-dte/scripts/fixture.ts graph profile.jsonl
+//
+// Each kept graph's score on main's planner is in graphs/baseline.json; a
+// planner that scores worse on any graph fails the test, one that scores
+// better writes it again (VX_UPDATE_BASELINE=1).
 
 import { readFileSync } from 'node:fs'
 
@@ -132,7 +141,226 @@ export function fixture(dry: { tasks: DryTask[] }, trace: TraceEvent[], note: st
   }
 }
 
-if (import.meta.main) {
+/** One task's line of a run graph (`profile.jsonl`, docs/cli.md "The run's graph"). */
+type GraphTask = [
+  realMs: number | null,
+  histMs: number | null,
+  spreadMs: number | null,
+  histCores: number | null,
+  realCores: number | null,
+  histPeakMb: number | null,
+  realPeakMb: number | null,
+  histHit: number | null,
+  realHit: number | null,
+  deps: number[],
+]
+
+/** A run graph read whole: its header, sizes, workers and tasks. */
+export interface Graph {
+  readonly max: number | null
+  readonly sizes: readonly [
+    cores: number,
+    memMb: number,
+    histMs: number | null,
+    realMs: number | null,
+  ][]
+  readonly workers: readonly [
+    size: number | null,
+    askedMs: number | null,
+    joinedMs: number | null,
+    lostMs: number | null,
+  ][]
+  readonly tasks: readonly GraphTask[]
+}
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+const numOrNull = (v: unknown): boolean => v === null || isNum(v)
+
+/**
+ * A shared `profile.jsonl`, checked line by line: a file anyone attached to
+ * an issue is data, so a bad line is refused naming it, never played.
+ */
+export function parseGraph(text: string): Graph {
+  const lines = text.split('\n').filter((l) => l.trim() !== '')
+  const bad = (n: number, why: string): never => {
+    throw new Error(`line ${n + 1}: ${why}`)
+  }
+  const rows = lines.map((l, n): unknown[] => {
+    let v: unknown
+    try {
+      v = JSON.parse(l)
+    } catch {
+      return bad(n, 'not JSON')
+    }
+    return Array.isArray(v) ? v : bad(n, 'not an array')
+  })
+  const head = rows[0]
+  if (head === undefined || head[0] !== 1 || head.length !== 2 || !numOrNull(head[1]))
+    bad(0, 'not a version 1 header [1, maxWorkers]')
+  const sizes: Graph['sizes'][number][] = []
+  const workers: Graph['workers'][number][] = []
+  const tasks: GraphTask[] = []
+  for (const [n, r] of rows.entries()) {
+    if (n === 0) continue
+    if (r[0] === 's') {
+      if (tasks.length + workers.length > 0) bad(n, 'a size after a worker or task')
+      if (r.length !== 5 || !isNum(r[1]) || !isNum(r[2]) || !numOrNull(r[3]) || !numOrNull(r[4]))
+        bad(n, 'not ["s", cores, memMb, startupHistMs, startupRealMs]')
+      sizes.push(r.slice(1) as Graph['sizes'][number])
+    } else if (r[0] === 'w') {
+      if (tasks.length > 0) bad(n, 'a worker after a task')
+      const size = r[1]
+      if (
+        r.length !== 5 ||
+        !(
+          size === null ||
+          (typeof size === 'number' && Number.isInteger(size) && size < sizes.length && size >= 0)
+        ) ||
+        !numOrNull(r[2]) ||
+        !numOrNull(r[3]) ||
+        !numOrNull(r[4])
+      )
+        bad(n, 'not ["w", size, askedMs, joinedMs, lostMs]')
+      workers.push(r.slice(1) as Graph['workers'][number])
+    } else {
+      const deps = r[9]
+      if (
+        r.length !== 10 ||
+        !r.slice(0, 9).every(numOrNull) ||
+        !Array.isArray(deps) ||
+        !deps.every((d) => Number.isInteger(d) && d >= 0 && d < tasks.length)
+      )
+        bad(
+          n,
+          'not a task [realMs, histMs, spreadMs, histCores, realCores, histPeakMb, realPeakMb, histHit, realHit, [earlier rows]]',
+        )
+      tasks.push(r as GraphTask)
+    }
+  }
+  if (sizes.length === 0) bad(0, 'no worker size')
+  return { max: head![1] as number | null, sizes, workers, tasks }
+}
+
+/** The graph's content address: two shares of one run are one fixture. */
+export function graphId(g: Graph): string {
+  return new Bun.CryptoHasher('sha256').update(JSON.stringify(g)).digest('hex').slice(0, 12)
+}
+
+/** Its shape, for a fixture's name: tasks, longest chain, widest level. */
+export function graphShape(g: Graph): { tasks: number; depth: number; width: number } {
+  const level: number[] = []
+  for (const t of g.tasks) level.push(t[9].reduce((m, d) => Math.max(m, level[d]! + 1), 0))
+  const per = new Map<number, number>()
+  for (const l of level) per.set(l, (per.get(l) ?? 0) + 1)
+  return {
+    tasks: g.tasks.length,
+    depth: level.length === 0 ? 0 : Math.max(...level) + 1,
+    width: Math.max(0, ...per.values()),
+  }
+}
+
+/**
+ * The sim's input from a run graph (`tests/sim.ts` `simulate(tasks, options)`):
+ * each task `t<row>`, a hit with no `ran`, `known` what history said (null:
+ * nothing; left out when it said how the task ran). Sizes `s<i>`, each capped
+ * at the run's max; workers join after their real warm-ups, in the order asked.
+ */
+export function graphFixture(g: Graph) {
+  const MB = 1e6
+  const tasks = g.tasks.map((t, i) => {
+    const [realMs, histMs, , histCores, realCores, histPeakMb, realPeakMb, histHit, realHit, deps] =
+      t
+    const ran =
+      realMs === null || realHit === 1
+        ? undefined
+        : {
+            ms: realMs,
+            cores: realCores ?? histCores ?? 1,
+            memory: (realPeakMb ?? histPeakMb ?? 0) * MB,
+          }
+    const known =
+      histMs === null
+        ? null
+        : {
+            ms: histMs,
+            ...(histCores === null ? {} : { cores: histCores }),
+            memory: (histPeakMb ?? 0) * MB,
+          }
+    const same =
+      ran !== undefined &&
+      known !== null &&
+      known.ms === ran.ms &&
+      known.cores === ran.cores &&
+      known.memory === ran.memory
+    return {
+      id: `t${i}`,
+      deps: deps.map((d) => `t${d}`),
+      exec: true,
+      cache: realHit !== null || histHit !== null,
+      ...(ran === undefined ? {} : { ran }),
+      ...(same ? {} : { known }),
+    }
+  })
+  const sizes = g.sizes.map(([cores, memMb], i) => ({
+    name: `s${i}`,
+    max: g.max ?? Infinity,
+    cpu: cores,
+    memory: memMb * MB,
+  }))
+  // Each size's real warm-ups, in the order its workers were asked.
+  const startups = new Map<string, number[]>()
+  for (const [size, asked, joined] of [...g.workers].sort(
+    (a, b) => (a[1] ?? Infinity) - (b[1] ?? Infinity),
+  ))
+    if (size !== null && asked !== null && joined !== null)
+      (startups.get(`s${size}`) ?? startups.set(`s${size}`, []).get(`s${size}`)!).push(
+        joined - asked,
+      )
+  const warmUpsMs = new Map<string, number>()
+  for (const [i, [, , hist]] of g.sizes.entries()) if (hist !== null) warmUpsMs.set(`s${i}`, hist)
+  const fallback = (size: string): number => {
+    const i = Number(size.slice(1))
+    return g.sizes[i]?.[3] ?? g.sizes[i]?.[2] ?? 20_000
+  }
+  return {
+    tasks,
+    options: {
+      sizes,
+      warmUpsMs,
+      warmUpMs: (_n: number, size: string, k: number): number =>
+        startups.get(size)?.[k - 1] ?? fallback(size),
+    },
+  }
+}
+
+/** Where shared run graphs live, one file each, named by shape and content. */
+export const GRAPHS_DIR = new URL('../tests/fixtures/graphs/', import.meta.url).pathname
+
+if (import.meta.main && process.argv[2] === 'graph') {
+  // bun packages/vx-dte/scripts/fixture.ts graph a.jsonl [b.jsonl ...]: check
+  // each shared graph and keep it once, under its shape and content address.
+  const { mkdirSync, existsSync, writeFileSync } = await import('node:fs')
+  mkdirSync(GRAPHS_DIR, { recursive: true })
+  for (const file of process.argv.slice(3)) {
+    const text = readFileSync(file, 'utf8')
+    let g: Graph
+    try {
+      g = parseGraph(text)
+    } catch (e) {
+      console.error(`${file}: refused, ${(e as Error).message}`)
+      process.exitCode = 1
+      continue
+    }
+    const { tasks, depth, width } = graphShape(g)
+    const name = `${tasks}t-${depth}d-${width}w-${graphId(g)}.jsonl`
+    const to = GRAPHS_DIR + name
+    if (existsSync(to)) console.log(`${file}: already kept as ${name}`)
+    else {
+      writeFileSync(to, text.endsWith('\n') ? text : `${text}\n`)
+      console.log(`${file}: kept as ${name}`)
+    }
+  }
+} else if (import.meta.main) {
   const [dry, profile, note = 'a run'] = process.argv.slice(2)
   if (dry === undefined || profile === undefined) {
     console.error('usage: fixture.ts dry.json profile.json [note]')

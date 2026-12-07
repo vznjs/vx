@@ -533,7 +533,7 @@ sandbox violations). Core's own executor, `localExecutor`, is the same
   worker slots. Each flag (`remote`, `sandbox`, `servers`, `runtime`,
   `dependencyOutputs`, `exclusive`, `timeouts`) is `true`, `false` or absent, else the run is
   refused: core reads it as `=== true`.
-- `Distribution { workers?; demand?(remaining, missed); running?(id); unneeded?(id); footer?(); machines?(); idealMs?(); advice?(); profile?() }`
+- `Distribution { workers?; demand?(remaining, missed); running?(id); unneeded?(id); footer?(); machines?(); idealMs?(); advice?(); profile?(); graph?() }` (`graph`: sizes on offer and workers asked, for `profile.jsonl`; `DistributionGraph`)
   — the distribution contract: what core asks of an executor that
   spreads one run over machines it starts (Distributed task execution).
   Each is optional; a throw or a bad shape is left out and warned once

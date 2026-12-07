@@ -457,6 +457,7 @@ describe('plugin-host — capability consultation + fallbacks', () => {
       await said({ distribution: { remote: true } }),
       await said({ capabilities: true }),
       await said({ distribution: [] }),
+      await said({ distribution: { graph: () => undefined } }),
     ]).toEqual([
       `plugin 'org/pool' returned executor 'pool' declares "remote", not an executor key; it is capabilities.remote`,
       `plugin 'org/pool' returned executor 'pool' declares "footer", not an executor key; it is distribution.footer`,
@@ -465,6 +466,7 @@ describe('plugin-host — capability consultation + fallbacks', () => {
       `plugin 'org/pool' returned executor 'pool' declares "remote", not a distribution key; it is capabilities.remote`,
       `plugin 'org/pool' returned executor 'pool' has capabilities a boolean: it must be an object`,
       `plugin 'org/pool' returned executor 'pool' has distribution an array: it must be an object`,
+      'ok',
     ])
   })
 

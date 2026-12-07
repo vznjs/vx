@@ -155,6 +155,16 @@ it('profiles a distributed run’s workers with --profile', async () => {
   expect(names.map((e) => e.args?.name)).toEqual(['run', 'orchestrator', 'linux.small#1'])
   expect(ev.some((e) => e.ph === 'X' && e.cat === 'task' && e.name === 'b#use')).toBe(true)
   expect(ev.some((e) => e.ph === 'X' && e.name === 'warm-up')).toBe(true)
+  // Beside it, the graph with no names: the worker it asked, as asked and joined.
+  const text = await readFile(path.join(root, 'out.jsonl'), 'utf8')
+  const lines = text
+    .trimEnd()
+    .split('\n')
+    .map((l) => JSON.parse(l) as unknown[])
+  const [w] = lines.filter((l) => l[0] === 'w')
+  expect(w).toEqual(['w', 0, expect.any(Number), expect.any(Number), null])
+  expect(w![3] as number).toBeGreaterThanOrEqual(w![2] as number)
+  expect(text).not.toContain('b#use')
 }, 60_000)
 
 // Main 9600386, 2026-11-19: the profile's plan held no join spreads since

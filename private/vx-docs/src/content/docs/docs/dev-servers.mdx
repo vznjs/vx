@@ -297,12 +297,12 @@ time. The server needs 300 ms before it answers. Pick a tab.
 <TabItem label="persistent: {}">
 
 <Timeline
-  label="The server starts; the check starts at once, finds nothing listening and fails at 16 ms; the server is up at 300 ms"
+  label="The server starts; the check starts at once, finds nothing listening and fails at 20 ms; the server is up at 300 ms"
   end={400}
   unit="ms"
   lanes={[
     { task: '@demo/web#dev', bars: [{ from: 0, to: 300, tone: 'muted', label: 'starting' }, { from: 300, to: 400, tone: 'ok', label: 'up', open: true }] },
-    { task: '@demo/web#smoke', bars: [{ from: 0, to: 16, tone: 'danger' }] },
+    { task: '@demo/web#smoke', bars: [{ from: 0, to: 20, tone: 'danger' }] },
   ]}
 />
 
@@ -317,7 +317,7 @@ Ready at spawn, so the check runs too early and fails.
   unit="ms"
   lanes={[
     { task: '@demo/web#dev', bars: [{ from: 0, to: 300, tone: 'muted', label: 'starting' }, { from: 300, to: 400, tone: 'ok', label: 'up', open: true }] },
-    { task: '@demo/web#smoke', bars: [{ from: 300, to: 330, tone: 'ok' }] },
+    { task: '@demo/web#smoke', bars: [{ from: 300, to: 340, tone: 'ok' }] },
   ]}
   marks={[{ at: 300, label: 'Local:', tone: 'accent' }]}
 />

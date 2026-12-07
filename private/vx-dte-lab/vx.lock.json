@@ -78,10 +78,43 @@
         "test.*"
       ]
     },
-    "test.bun": {
-      "description": "bun test",
+    "test.bun.replay": {
+      "description": "bun test (sim case replay)",
       "exec": {
-        "command": "bun test --only-failures --timeout=300000",
+        "command": "bun test --only-failures --timeout=300000 tests/replay.test.ts",
+        "env": {
+          "define": {
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*"
+            ]
+          }
+        }
+      },
+      "dependsOn": [
+        "install",
+        "^sim"
+      ],
+      "inputs": {
+        "files": [
+          "src/**",
+          "tests/**",
+          "package.json"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.lab": {
+      "description": "bun test (metrics, stress, benchmark)",
+      "exec": {
+        "command": "bun test --only-failures --timeout=300000 tests/lab.test.ts",
         "env": {
           "define": {
             "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"

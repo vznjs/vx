@@ -35,6 +35,8 @@ export interface Entry {
   readonly link: string | undefined
   /** the `file:` directory an entry is a copy of (`install-links=true`) */
   readonly copyOf: string | undefined
+  /** its installed files are keyed: a `file:` copy or tarball, or a git checkout */
+  readonly keyCopy: boolean
   readonly isWorkspace: boolean
   /** the peers it installs no entry for */
   readonly peers: ReadonlySet<string>
@@ -75,6 +77,11 @@ export function parseLockfile(text: string): Lockfile {
       typeof e['integrity'] !== 'string'
         ? resolved.slice('file:'.length)
         : undefined
+    // npm's record names what the lockfile resolved, not always what it
+    // installed: a git dependency's old commit after a swap and an install,
+    // a local tarball's old integrity after a checkout and an install.
+    const source =
+      link === undefined && typeof resolved === 'string' && /^(?:git(?:\+|:)|file:)/.test(resolved)
     const isWorkspace =
       p !== '' && !p.startsWith('node_modules/') && !p.includes('/node_modules/') && isMember(p)
     packages.set(p, {
@@ -103,6 +110,7 @@ export function parseLockfile(text: string): Lockfile {
                 .join('\0'),
       link,
       copyOf,
+      keyCopy: source,
       isWorkspace,
       peers: peerOnly(e),
     })
@@ -119,7 +127,7 @@ export function parseLockfile(text: string): Lockfile {
   }
   // The copy itself is what a task reads: a source saved by rename, or not
   // reinstalled, leaves it as it was.
-  for (const [p, e] of packages) if (e.copyOf !== undefined) fileDirs.add(p)
+  for (const [p, e] of packages) if (e.keyCopy) fileDirs.add(p)
   return { version, packages, global, fileDirs: [...fileDirs].sort() }
 }
 
@@ -229,10 +237,10 @@ function buildGraph(
   // so what a task reads is its content now, which the lockfile does not
   // record: an edit to it replayed a stale hit.
   for (const [p, e] of lock.packages) {
-    if (e.copyOf !== undefined) material[index.get(p)!] += `\ncopy\0${files.get(p) ?? ''}`
+    if (e.keyCopy) material[index.get(p)!] += `\ncopy\0${files.get(p) ?? ''}`
   }
   for (const dir of lock.fileDirs) {
-    if (lock.packages.get(dir)?.copyOf !== undefined) continue
+    if (lock.packages.get(dir)?.keyCopy === true) continue
     const own = `\nfile\0${files.get(dir) ?? ''}`
     const i = index.get(dir)
     for (const [p, e] of lock.packages) {

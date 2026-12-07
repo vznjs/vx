@@ -137,14 +137,17 @@ jobs:
         run: bun packages/vx/src/bin.ts pipeline ${{ github.event_name == 'push' && 'main' || github.event_name == 'pull_request' && 'pr' || 'queue' }}
       # The run in time (--profile): every worker's tasks on their own
       # lanes (@vzn/vx-dte), opened in https://ui.perfetto.dev; the job
-      # summary links it.
+      # summary links it. profile.jsonl beside it is the run's graph with
+      # no names, a planner test fixture (packages/vx-dte/scripts/fixture.ts).
       - name: Upload the run profile
         if: always()
         id: trace
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: profile
-          path: profile.json
+          path: |
+            profile.json
+            profile.jsonl
           if-no-files-found: ignore
       - name: Link the run profile
         if: always() && steps.trace.outputs.artifact-url != ''

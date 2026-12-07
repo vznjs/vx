@@ -412,7 +412,10 @@ class WatchLoop {
               ? this.namedIgnored
               : namedIgnoredReach(workspaceRoot, this.namedIgnored, this.atArm.listed)
         }
-        return this.reach
+        // A recorded extra is keyed though git ignores it: the copy an
+        // install makes in `node_modules` (`yarn install` after a `file:`
+        // edit) re-keys its readers, and dropped as ignored it built nothing.
+        return this.extraFiles.size === 0 ? this.reach : [...this.reach, ...this.extraFiles]
       },
       fenced: (ownDir, abs) => this.fenced(ownDir, abs),
       awaited: (abs) => this.ancestorNames.get(path.dirname(abs))?.has(path.basename(abs)) === true,

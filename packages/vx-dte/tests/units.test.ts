@@ -1887,6 +1887,59 @@ it('says a worker that never joined did not, once the run is over', async () => 
   expect(row()).toContain('not joined  the run ended first')
 })
 
+// 2026-12-07: `--profile`'s anonymous graph (profile.jsonl) holds the sizes on
+// offer and every worker asked, joined or on its own, by no name.
+it('reports its sizes and workers for the run graph', async () => {
+  const h = await harness(new Map([node('t1')]), undefined, 60_000)
+  try {
+    h.o.spawned('small#1', { size: 'small', cpu: 1, memory: 1 })
+    h.o.spawned('small#2', { size: 'small', cpu: 1, memory: 1 })
+    await h.worker(1, 'small#1')
+    await h.worker(1)
+    const sizes = [
+      { name: 'big', max: 2, cpu: 8, memory: 32e9 },
+      { name: 'small', max: 3, cpu: 1, memory: 1 },
+    ]
+    const g = h.o.graph(sizes, (s) => (s === 'small' ? 31_000 : undefined))
+    expect(g.max).toBe(5)
+    expect(g.sizes.map((s) => [s.cores, s.memoryBytes, s.startupHistMs])).toEqual([
+      [8, 32e9, null],
+      [1, 1, 31_000],
+    ])
+    expect(g.sizes[0]!.startupRealMs).toBeNull()
+    expect(g.sizes[1]!.startupRealMs).toBeGreaterThanOrEqual(0)
+    expect(
+      g.workers.map((w) => [w.size, w.askedAt === null, w.joinedAt === null, w.lostAt]),
+    ).toEqual([
+      [1, false, false, null],
+      [1, false, true, null],
+      [null, true, false, null],
+    ])
+    expect(JSON.stringify(g)).not.toContain('small')
+  } finally {
+    await h.stop()
+  }
+})
+
+it('a size with no max leaves the run graph uncapped; a worker back keeps its ask', async () => {
+  const h = await harness(new Map([node('t1')]), undefined, 60_000)
+  try {
+    h.o.spawned('mac#1', { size: 'mac', cpu: 1, memory: 1 })
+    const first = await h.worker(1, 'mac#1')
+    await first.poll()
+    await first.leave()
+    await h.worker(1, 'mac#1')
+    const g = h.o.graph([{ name: 'mac', max: Infinity, cpu: 1, memory: 1 }], () => undefined)
+    expect(g.max).toBeNull()
+    expect(g.workers.map((w) => [w.size, w.askedAt === null, w.joinedAt === null])).toEqual([
+      [0, false, false],
+      [0, true, false],
+    ])
+  } finally {
+    await h.stop()
+  }
+})
+
 // 2026-10-23: "a generated Chrome profile with all workers and tasks
 // they executed in time so you could debug better".
 it('profiles the run: each worker’s tasks on their own lanes, the run’s waits and restores', async () => {

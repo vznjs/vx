@@ -156,9 +156,10 @@ const choices = [undefined, '@demo/ui#build', '@demo/ui#test', '@demo/admin#buil
     font-family: var(--vx-mono);
     font-size: 11px;
     color: var(--vx-fg);
-    white-space: nowrap;
+    /* A narrow bar breaks its name before the #, never clips it. */
+    line-height: 1.1;
+    text-align: center;
     overflow: hidden;
-    text-overflow: ellipsis;
   }
   vx-run-timeline :global(.axis) {
     display: flex;

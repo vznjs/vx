@@ -2950,6 +2950,9 @@ export interface ProfileArgs {
 }
 
 export function writeRunProfile(args: ProfileArgs): Promise<string> // returns final path
+export function graphPath(profile: string): string // profile.json -> profile.jsonl
+export function runGraphLines(args): unknown[][] // the graph's lines, no names
+export function writeRunGraph(args: RunGraphArgs): Promise<string> // beside the profile
 ```
 
 It returns the absolute path written; the orchestrator prints it above
@@ -2973,6 +2976,16 @@ Each executor's own events (`TaskExecutor.profile`, `ts` on
 before it and its times onto the runner's hrtime clock, and the run's
 own process is named `run`.
 
+### `writeRunGraph`
+
+The run's graph with no names (`profile.jsonl`, format in `docs/cli.md`):
+a shuffled topological order of the tasks with a command, deps through
+groups and no-ops, history's view of each task (this machine's `LocalHistory`, read
+before the run's rows land: a history server's imported timings
+included, its slow times only as this machine kept them) beside this run's, and the machines from the first
+executor whose `Distribution.graph` answers, else this machine as one
+worker.
+
 ### Errors
 
 The writer throws on FS failure. The orchestrator catches and surfaces
@@ -2981,7 +2994,7 @@ it but does NOT fail the run — the work already happened.
 ### Tests
 
 `tests/run-artifacts.test.ts` (profile written and parseable, tasks
-without hrtime spans skipped) and `tests/contract-profile-wire.test.ts`
+without hrtime spans skipped, the graph's lines and anonymity) and `tests/contract-profile-wire.test.ts`
 (the trace's shape).
 
 ## `src/orchestrator/prepare.ts` — shared run/planRun setup

@@ -1466,11 +1466,6 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - A package with a `tsconfig.json` and no `"type": "module"` gets `vx.config.mts`.
 - Why: tsc (node16, nodenext) reads a `.ts` there as CommonJS, and its type import of the ESM `@vzn/vx/config` fails (TS1479, TS1541).
 - medusa's plugin builds failed that way. An output that takes the config back names the `.mts`.
-- The written files then go through the repo's own formatter, when its root package.json declares one and it is installed.
-- That is the first found of `prettier --write`, `biome format --write`, `oxfmt` or `dprint fmt`. A `note:` says so.
-- Why: create-t3-turbo's `prettier --check` failed on the quotes of a written config.
-- A formatter that fails leaves the files as written, and the note names its error.
-- A prettier before 2.8 that stops on `satisfies`: the note adds to update it or add the configs to `.prettierignore`.
 
 </details>
 

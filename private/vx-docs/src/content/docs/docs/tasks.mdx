@@ -169,12 +169,12 @@ Pick a tab and watch the run.
 <TabItem label="Without ^build">
 
 <Timeline
-  label="Both builds start at once; web fails at 187 ms because ui is not built yet; ui finishes at 194 ms"
-  end={420}
+  label="Both builds start at once; web fails at 150 ms because ui is not built yet; ui finishes at 200 ms"
+  end={200}
   unit="ms"
   lanes={[
-    { task: '@demo/ui#build', bars: [{ from: 0, to: 194, tone: 'ok', label: 'built' }] },
-    { task: '@demo/web#build', bars: [{ from: 0, to: 187, tone: 'danger', label: 'failed' }] },
+    { task: '@demo/ui#build', bars: [{ from: 0, to: 200, tone: 'ok', label: 'built' }] },
+    { task: '@demo/web#build', bars: [{ from: 0, to: 150, tone: 'danger', label: 'failed' }] },
   ]}
 />
 
@@ -212,12 +212,12 @@ computing gzip size...
 <TabItem label="With ^build">
 
 <Timeline
-  label="ui builds first, 0 to 184 ms; web starts after it and builds by 383 ms"
-  end={420}
+  label="ui builds first, 0 to 200 ms; web starts after it and builds by 400 ms"
+  end={400}
   unit="ms"
   lanes={[
-    { task: '@demo/ui#build', bars: [{ from: 0, to: 184, tone: 'ok', label: 'built' }] },
-    { task: '@demo/web#build', bars: [{ from: 184, to: 383, tone: 'ok', label: 'built' }] },
+    { task: '@demo/ui#build', bars: [{ from: 0, to: 200, tone: 'ok', label: 'built' }] },
+    { task: '@demo/web#build', bars: [{ from: 200, to: 400, tone: 'ok', label: 'built' }] },
   ]}
 />
 

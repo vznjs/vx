@@ -19,18 +19,18 @@ vx run build test lint --all
 
 <DteSpread />
 
-Press the buttons to replay real runs. Each bar is a task on the worker that ran it. A task the cache already has never needs a worker.
+Press the buttons to see the plan change. Each bar is a task on the worker that runs it. A task the cache already has never needs a worker.
 
 <Concept term="Worker">
   A machine that joins your run, takes tasks, runs them and hands back what they made. With an
   adapter, vx starts workers for you and stops them when the work runs out.
 </Concept>
 
-<Quiz q="Every task changed and you allow 3 workers. Why does the third one run nothing?">
-  By the time it was ready, what was left was the outlined path: `@demo/web#test` waits for
+<Quiz q="Every task changed and you allow 3 workers. Why does vx start only 2?">
+  Two workers already end the run with the outlined path: `@demo/web#test` waits for
   `@demo/ui#build`, and no extra machine shortens that.
 
-  The run's own `best` line says so: 2 machines end as soon.
+  A third would cost a startup and end no sooner, so vx never starts it.
 </Quiz>
 
 <Takeaway>predict which tasks need a worker, and why more workers is not always faster.</Takeaway>

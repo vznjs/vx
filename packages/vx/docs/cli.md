@@ -1070,7 +1070,7 @@ vx run test --filter @demo/web --retries 2 --fail-fast
 | `--verbosity <n>`                  | `0`                                                     | `1` or more prints a table of every task at the end.                                                                            |
 | `--dry`                            | off                                                     | Shows the plan and predicted hits; runs nothing.                                                                                |
 | `--format <fmt>`                   | `pretty`                                                | With `--dry`: `pretty`, or `json` for programs.                                                                                 |
-| `--profile[=<path>]`               | off (`profile.json` when set)                           | Writes a Chrome trace of the run.                                                                                               |
+| `--profile[=<path>]`               | off (`profile.json` when set)                           | Writes a Chrome trace of the run, and its graph with no names (`profile.jsonl`).                                                |
 
 Every value flag takes `--flag value` or `--flag=value`. A flag given
 twice keeps the last value.
@@ -2374,6 +2374,45 @@ Default path: `profile.json` (cwd-relative). `--profile=~/p.json` is from the ho
 </div>
 </details>
 
+### The run's graph (`profile.jsonl`)
+
+Beside the trace, `--profile` writes the run's graph with no names in it: `profile.json` gets `profile.jsonl`, `--profile=nightly.json` gets `nightly.jsonl`.
+
+Share it in a [run graph issue](https://github.com/vznjs/vx/issues/new?template=run-graph.yml): the planner is then tested on your graph.
+
+```json
+[1,12]
+["s",4,16000,31000,28500.5]
+["w",0,3.5,28504,null]
+[1000.5,900.5,299.5,1.75,2.0,100.000001,123.456789,0.25,0,[]]
+[12.25,1000,0,2,null,80,null,1,1,[0]]
+```
+
+Each line is one array, no keys, `null` for unknown:
+
+| Line   | Holds                                                                                                                |
+| ------ | -------------------------------------------------------------------------------------------------------------------- |
+| first  | `[1, maxWorkers]`: the format, and the most workers the run could use (`null`: no cap)                               |
+| `"s"`  | a worker size on offer: `cores`, `memMb`, `startupHistMs`, `startupRealMs`                                           |
+| `"w"`  | a worker the run asked for: `size` (its `"s"` line, from 0), `askedMs`, `joinedMs`, `lostMs`                         |
+| a task | `realMs`, `histMs`, `spreadMs`, `histCores`, `realCores`, `histPeakMb`, `realPeakMb`, `histHit`, `realHit`, `[deps]` |
+
+<details class="vx-deeper" data-level="3">
+<summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
+<div class="vx-deeper-body">
+
+- No name, path, command, hash or env reaches the file. A task is its row; rows are in a shuffled order where each task follows its deps.
+- `deps` are the rows of the tasks it waits on, all earlier. A group or a task with no command has no row: its dependants wait on what it waits on.
+- Numbers are exact: ms, cores and MB (10^6 bytes) as measured, never rounded.
+- `hist*` is what history knew before the run: `histMs` its usual time, `spreadMs` how much longer its slow run took, `histHit` its share of hits.
+- `real*` is this run: `realMs` its time (a hit's restore), `realCores` its CPU time over `realMs`.
+- `realHit` is 1 for a hit, 0 for a miss, `null` when it has no cache or never ran. A task the run stopped has no `real*` times.
+- `askedMs`, `joinedMs` and `lostMs` count from the run's start. A worker that joined on its own has `size` and `askedMs` `null`; one that never joined has `joinedMs` `null`.
+- Without Distributed task execution, the one size is this machine (`startup` 0) and the one worker joined at 0.
+
+</div>
+</details>
+
 ## Sandbox
 
 A sandbox lets a task read and write only the paths you grant it. You turn it on per task with an `exec.sandbox` block; there is no `--sandbox` flag.
@@ -2584,7 +2623,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - That set is the scope plus its transitive dependencies, the closure `--filter '@demo/web...'` walks, cross-project `dependsOn` edges included.
 - The scope is the bare tasks' scope plus each `pkg#task`'s own project. When every task is anchored, only those projects.
 - A root project's key leaves a nested project's files out, so an edit in a nested project is no cycle for the root.
-- The workspace root is watched, not recursively, for a claimed file (a lockfile), for `.vx/projects.lock` and for `.vx/workspace.*`.
+- The workspace root is watched, not recursively, for a claimed file (a lockfile), for `.vx/projects.lock`, `.vx/dependencies.lock` and `.vx/workspace.*`.
 - `.vx/workspace.*` shapes a run (plugins, `config` stage, concurrency) without being any task's input. The cycle after its edit re-reads it.
 - With `.vx/workspace.*` removed, a cycle fails, as `vx run` refuses, until the file is back.
 - A `.gitignore` at the root or in a project's parent folder is a cycle too, and so is `.git/info/exclude`: inputs follow gitignore.
@@ -2747,6 +2786,7 @@ Some paths never start a cycle. Everything else does, and the cache keys decide 
 
 - `node_modules/.prisma/client/**`: what a task the watch reaches names there, through that segment, is an input. An edit there is a cycle.
 - So is a file git tracks there, such as a committed fixture under `fixtures/node_modules/`.
+- So is a copy a lockfile plugin records in `.vx/dependencies.lock`, such as Yarn 1's copy of a `file:` dependency: an install that rewrites it is a cycle.
 - Both watchers enter only those folders.
 - A broad glob (`**`, `fixtures/**`) names no `node_modules`.
 
@@ -4589,16 +4629,6 @@ edges.
 
 **Other tools' files**
 
-- Where the root package.json declares prettier or oxfmt (not merely
-  hoisted), or a `.prettierignore` exists, it adds the locks and
-  `.vx/cache` to `.prettierignore`.
-- Both tools read only the root's ignore files, and
-  `prettier --check .` failed on the locks.
-- Beside a `biome.json(c)`, it names the `files.includes` lines biome
-  needs.
-- Typed eslint (`projectService`, `parserOptions.project`) fails on a
-  file no `tsconfig.json` takes. For each such config it wrote, it names
-  the eslint ignores line, in `--dry` too.
 - Where a package's tsconfig would compile the config it wrote and lists
   an `exclude`, the config joins that list. With none, a note says to add
   one.
