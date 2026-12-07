@@ -338,6 +338,93 @@ describe('npm(): node_modules/.package-lock.json', () => {
     )
   })
 
+  // A tarball or a git dependency keeps its package.json version across
+  // a change of bytes: a checkout of the old lockfile, with no install,
+  // kept the new tarball's tree under the old key and replayed its output.
+  it('refuses one version of other bytes: a tarball or a git commit', async () => {
+    const entry = (e: Record<string, string>): string => {
+      const lock = JSON.parse(npmLock('7.0.0'))
+      lock.packages['node_modules/is-number'] = { version: '7.0.0', ...e }
+      return JSON.stringify(lock)
+    }
+    const tree = (e: Record<string, string>): string => {
+      const lock = JSON.parse(entry(e))
+      delete lock.packages['']
+      return JSON.stringify(lock)
+    }
+    const tgz = { resolved: 'file:is-number.tgz' }
+    await write({
+      ...MANIFESTS,
+      'package-lock.json': entry({ ...tgz, integrity: 'sha512-old' }),
+      ...npmInstall(tree({ ...tgz, integrity: 'sha512-new' })),
+    })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different package-lock.json (node_modules/is-number is file:is-number.tgz of another integrity than the lockfile names) — run `npm install`',
+    )
+    const git = (sha: string): Record<string, string> => ({
+      resolved: `git+ssh://git@github.com/x/is-number.git#${sha}`,
+    })
+    await write({ 'package-lock.json': entry(git('a1')), ...npmInstall(tree(git('b2'))) })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different package-lock.json (node_modules/is-number is git+ssh://git@github.com/x/is-number.git#b2, the lockfile names git+ssh://git@github.com/x/is-number.git#a1) — run `npm install`',
+    )
+    await write(npmInstall(tree(git('a1'))))
+    expect(await run(npm())).toBe('ok')
+    // A mirror rewrites a registry `resolved` alone: the same bytes.
+    const reg = { integrity: 'sha512-7.0.0' }
+    await write({
+      'package-lock.json': entry({ ...reg, resolved: 'https://registry.npmjs.org/x.tgz' }),
+      ...npmInstall(tree({ ...reg, resolved: 'https://mirror.example/x.tgz' })),
+    })
+    expect(await run(npm())).toBe('ok')
+    // An npm 6 lockfile's sha1 for the registry tarball npm records as sha512.
+    await write({
+      'package-lock.json': entry({ integrity: 'sha1-x', resolved: 'https://r/x.tgz' }),
+      ...npmInstall(tree({ integrity: 'sha512-y', resolved: 'https://r/x.tgz' })),
+    })
+    expect(await run(npm())).toBe('ok')
+  })
+
+  it('refuses other bytes at one version in an install-strategy=linked store', async () => {
+    const store = 'node_modules/.store/is-number@7.0.0-9C8BjRcRzDOrS4TE11sgJQ'
+    const record = (integrity: string): string =>
+      JSON.stringify({
+        name: 'root',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          'packages/a': { version: '1.0.0', dependencies: { 'is-number': 'file:x.tgz' } },
+          'packages/a/node_modules/is-number': {
+            resolved: `${store}/node_modules/is-number`,
+            link: true,
+          },
+          [store]: {},
+          [`${store}/node_modules/is-number`]: {
+            version: '7.0.0',
+            resolved: 'file:x.tgz',
+            integrity,
+          },
+        },
+      })
+    const lock = JSON.parse(npmLock('7.0.0'))
+    lock.packages['node_modules/is-number'] = {
+      version: '7.0.0',
+      resolved: 'file:x.tgz',
+      integrity: 'sha512-old',
+    }
+    await write({
+      ...MANIFESTS,
+      'package-lock.json': JSON.stringify(lock),
+      'node_modules/.package-lock.json': record('sha512-old'),
+      [`${store}/node_modules/is-number/package.json`]: pkg('7.0.0'),
+    })
+    expect(await run(npm())).toBe('ok')
+    await write({ 'node_modules/.package-lock.json': record('sha512-new') })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different package-lock.json (is-number@7.0.0 is file:x.tgz of another integrity than the lockfile names) — run `npm install`',
+    )
+  })
+
   it('refuses a package installed at another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,

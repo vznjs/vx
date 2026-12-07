@@ -428,7 +428,7 @@ function fileDirs(lock: Lockfile, p: string, id: string): string[] {
     return [...out].sort()
   }
   const link = id.indexOf('@link:', 1)
-  if (link === -1) return []
+  if (link === -1) return tarballCopies(lock, p, id)
   const rest = id.slice(link + '@link:'.length)
   if (globalLink(rest)) {
     const out = new Set([`node_modules/${installName(p)}`])
@@ -441,6 +441,30 @@ function fileDirs(lock: Lockfile, p: string, id: string): string[] {
   }
   const dir = resolvePosix('.', rest)
   return lock.workspaces.has(dir) ? [] : [dir]
+}
+
+/**
+ * Where Bun put the copy of a local tarball (`x@../../vendor/x.tgz`, the
+ * spec as its workspace wrote it): bun.lock keeps the integrity it first
+ * read, and a copy installed from another tarball (a checkout of the old
+ * bun.lock, no install) built under the old key and replayed its output.
+ */
+function tarballCopies(lock: Lockfile, p: string, id: string): string[] {
+  const spec = id.slice(id.indexOf('@', 1) + 1)
+  if (!/\.(?:tgz|tar\.gz|tar)$/.test(spec) || spec.includes('://')) return []
+  // The id keeps one workspace's spelling; another at another depth names
+  // the same file by another path.
+  const pathOf = (spec: string): string => (spec.startsWith('file:') ? spec.slice(5) : spec)
+  const at = new Set<string>()
+  for (const [dir, deps] of lock.workspaces)
+    for (const s of deps.values()) if (pathOf(s) === spec) at.add(resolvePosix(dir, spec))
+  const out = new Set([`node_modules/${installName(p)}`])
+  for (const [dir, deps] of lock.workspaces) {
+    for (const [name, s] of deps) {
+      if (at.has(resolvePosix(dir, pathOf(s)))) out.add(joinPosix(dir, `node_modules/${name}`)!)
+    }
+  }
+  return [...out].sort()
 }
 
 /** A `link:` to a name in Bun's global link store, not a path. */
