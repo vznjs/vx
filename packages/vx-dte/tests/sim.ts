@@ -180,23 +180,6 @@ function record(
       },
       warmUps,
       lost,
-      // the test's own warm-ups for every n and k up to 48: a replay that asks a worker this play did not
-      // joins it as the test says, not as the first of its size (a Linux worker asked 11th joined at 16.5 s,
-      // where the test's table said 90 s)
-      grid: Object.fromEntries(
-        options.sizes.map((s) => {
-          const rows: (number | 'I' | null)[][] = []
-          for (let n = 1; n <= 48; n++) {
-            const row: (number | 'I' | null)[] = []
-            for (let k = 1; k <= Math.min(n, s.max); k++) {
-              const v = options.warmUpMs?.(n, s.name, k)
-              row.push(v === undefined ? null : v === Infinity ? 'I' : v)
-            }
-            rows.push(row)
-          }
-          return [s.name, rows]
-        }),
-      ),
       endMs,
     })}\n`,
   )
