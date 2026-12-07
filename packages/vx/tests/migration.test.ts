@@ -659,7 +659,11 @@ describe('a written config passes the repo’s own checks', () => {
 describe('a repo with formatter and linter configs', () => {
   it('writes and names none of their files', async () => {
     mkdirSync(path.join(root, 'node_modules', '.bin'), { recursive: true })
-    writeFileSync(path.join(root, 'node_modules', '.bin', 'prettier'), '')
+    writeFileSync(
+      path.join(root, 'node_modules', '.bin', 'prettier'),
+      `#!/bin/sh\ntouch "${root}/.prettier-ran"\n`,
+      { mode: 0o755 },
+    )
     writeFileSync(
       path.join(root, 'package.json'),
       JSON.stringify({ name: 'r', devDependencies: { prettier: '1' } }),
@@ -672,6 +676,7 @@ describe('a repo with formatter and linter configs', () => {
     )
     expect(await apply(plan([['a', [task('build', exec('x'))]]]))).toBe(0)
     expect(readFileSync(path.join(root, '.prettierignore'), 'utf8')).toBe('dist\n')
+    expect(existsSync(path.join(root, '.prettier-ran'))).toBe(false)
     expect(stdout).not.toMatch(/prettier|biome|eslint/)
   })
 })
