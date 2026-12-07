@@ -88,7 +88,6 @@ export interface ApplyMigrationArgs {
   notes?: readonly string[]
   emptyReason?: string
   example?: boolean
-  written?: (relPaths: readonly string[]) => readonly string[]
   format?: MigrationFormat
   json?: boolean
   lock?: (root: string) => Promise<{ code: number; said: string }>

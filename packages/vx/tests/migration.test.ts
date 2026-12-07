@@ -591,18 +591,6 @@ describe('a written config passes the repo’s own checks', () => {
     expect(file).not.toContain("'!vx.config.ts'")
   })
 
-  it('hands the files written to the tool’s own step, and reports its lines', async () => {
-    const seen: (readonly string[])[] = []
-    const written = (paths: readonly string[]) => {
-      seen.push(paths)
-      expect(existsSync(path.join(root, 'a', 'vx.config.ts'))).toBe(true)
-      return ['formatted with fmt']
-    }
-    expect(await apply(plan([['a', [task('build', exec('x'))]]]), { written })).toBe(0)
-    expect(seen).toEqual([['a/vx.config.ts', '.vx/workspace.ts', '.vx/.gitignore']])
-    expect(stdout).toContain('  note      formatted with fmt\n')
-  })
-
   // prisma's `biome check`: organizeImports wants a blank line between the
   // imports and turbo()'s declarations, and the imports sorted by package.
   it('separates the imports from the declarations, and sorts the workspace imports', async () => {
@@ -664,88 +652,27 @@ describe('a written config passes the repo’s own checks', () => {
     expect(stdout).toContain('c/tsconfig.json names no "include"')
     expect(stdout).not.toContain('a/tsconfig.json names no "include"')
   })
-
-  it('a dry run calls no step after the write', async () => {
-    let called = false
-    const written = () => ((called = true), [])
-    expect(await apply(plan([['a', [task('build', null)]]]), { dry: true, written })).toBe(0)
-    expect(called).toBe(false)
-  })
 })
 
-// Hardening, 2026-11-20 (vuejs/core): `prettier --check .` failed after
-// init on every vx.lock.json and the .vx cache: prettier reads the root
-// .gitignore alone, and a lock is vx's to write, not the formatter's.
-describe('a repo formatted by prettier or oxfmt', () => {
-  const bin = (name: string, declared = true) => {
+// M 2026-12-07: vx does not care about prettier, biome or eslint. A
+// migration leaves their files alone and names none of them.
+describe('a repo with formatter and linter configs', () => {
+  it('writes and names none of their files', async () => {
     mkdirSync(path.join(root, 'node_modules', '.bin'), { recursive: true })
-    writeFileSync(path.join(root, 'node_modules', '.bin', name), '')
-    if (declared) {
-      writeFileSync(
-        path.join(root, 'package.json'),
-        JSON.stringify({ name: 'r', devDependencies: { [name]: '1' } }),
-      )
-    }
-  }
-  const IGNORED = [
-    '.vx/cache',
-    '.vx/tmp',
-    '.vx/projects.lock',
-    '.vx/dependencies.lock',
-    'vx.lock.json',
-  ]
-  const lines = () =>
-    readFileSync(path.join(root, '.prettierignore'), 'utf8')
-      .split('\n')
-      .filter((l) => l !== '' && !l.startsWith('#'))
-
-  it("adds vx's locks and cache to an existing .prettierignore, once", async () => {
-    writeFileSync(path.join(root, '.prettierignore'), 'dist\npnpm-lock.yaml')
-    expect(await apply(plan([['a', [task('build', exec('x'))]]]))).toBe(0)
-    expect(lines()).toEqual(['dist', 'pnpm-lock.yaml', ...IGNORED])
-    expect(stdout).toContain('.prettierignore')
-    rmSync(path.join(root, 'a', 'vx.config.ts'))
-    expect(await apply(plan([['a', [task('build', exec('x'))]]]), { force: true })).toBe(0)
-    expect(lines()).toEqual(['dist', 'pnpm-lock.yaml', ...IGNORED])
-  })
-
-  for (const name of ['prettier', 'oxfmt']) {
-    it(`writes one where ${name} is installed and none is`, async () => {
-      bin(name)
-      expect(await apply(plan([['a', [task('build', exec('x'))]]]))).toBe(0)
-      expect(lines()).toEqual(IGNORED)
-    })
-  }
-
-  // Hardening, 2026-11-20 (documenso): a biome repo's hoisted, undeclared
-  // prettier got a .prettierignore written beside its biome.json.
-  it('writes none where prettier is only hoisted, not declared at the root', async () => {
-    bin('prettier', false)
-    expect(await apply(plan([['a', [task('build', exec('x'))]]]))).toBe(0)
-    expect(existsSync(path.join(root, '.prettierignore'))).toBe(false)
-  })
-
-  it('names the lines a biome config needs, and nothing once it has them', async () => {
-    writeFileSync(path.join(root, 'biome.jsonc'), '{ "files": { "includes": ["**"] } }\n')
-    expect(await apply(plan([['a', [task('build', exec('x'))]]]))).toBe(0)
-    expect(stdout).toContain('add "!**/vx.lock.json" to files.includes in biome.jsonc')
-    expect(stdout).not.toContain('.vx/*.lock')
+    writeFileSync(path.join(root, 'node_modules', '.bin', 'prettier'), '')
     writeFileSync(
-      path.join(root, 'biome.jsonc'),
-      '{ "files": { "includes": ["**", "!**/vx.lock.json"] } }\n',
+      path.join(root, 'package.json'),
+      JSON.stringify({ name: 'r', devDependencies: { prettier: '1' } }),
     )
-    rmSync(path.join(root, 'a', 'vx.config.ts'))
-    stdout = ''
-    expect(await apply(plan([['a', [task('build', exec('x'))]]]), { force: true })).toBe(0)
-    expect(stdout).not.toContain('biome')
-  })
-
-  it('writes none where neither is installed, nor under a dry run', async () => {
+    writeFileSync(path.join(root, '.prettierignore'), 'dist\n')
+    writeFileSync(path.join(root, 'biome.json'), '{}\n')
+    writeFileSync(
+      path.join(root, 'eslint.config.mjs'),
+      'export default [{ languageOptions: { parserOptions: { projectService: true } } }]\n',
+    )
     expect(await apply(plan([['a', [task('build', exec('x'))]]]))).toBe(0)
-    bin('prettier')
-    rmSync(path.join(root, 'a', 'vx.config.ts'))
-    expect(await apply(plan([['a', [task('build', exec('x'))]]]), { dry: true })).toBe(0)
-    expect(existsSync(path.join(root, '.prettierignore'))).toBe(false)
+    expect(readFileSync(path.join(root, '.prettierignore'), 'utf8')).toBe('dist\n')
+    expect(stdout).not.toMatch(/prettier|biome|eslint/)
   })
 })
 

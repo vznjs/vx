@@ -442,7 +442,6 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
     plan,
     source,
     verb: 'vx-migrate',
-    written: formatWritten(root),
     steps,
     notes: refused || bare || cacheNote === undefined ? [] : [cacheNote],
     dry: parsed.dry,
@@ -903,7 +902,6 @@ async function scripts(
     plan,
     source: 'package.json scripts',
     verb: 'vx-migrate',
-    written: formatWritten(root),
     notes: [...noMembers, ...(await unreadWorkspaces(root, workspace.packageGlobs)), ...unmapped],
     steps: installed,
     ...(unreached.length > 0
@@ -954,91 +952,6 @@ function esModuleAt(dir: string): boolean {
     return (JSON.parse(text) as { type?: unknown } | null)?.type === 'module'
   } catch {
     return false
-  }
-}
-
-/** The formatters a repo installs at its root: bin, package, write command. */
-const FORMATTERS: readonly (readonly [string, string, readonly string[]])[] = [
-  ['prettier', 'prettier', ['--write']],
-  ['biome', '@biomejs/biome', ['format', '--write']],
-  ['oxfmt', 'oxfmt', []],
-  ['dprint', 'dprint', ['fmt']],
-]
-
-/**
- * Runs the repo's own formatter over the configs just written, as Nx's
- * generators do: a repo's `prettier --check` failed on the quotes of a
- * config vx wrote. Returns the report's note.
- */
-function formatWritten(root: string): (relPaths: readonly string[]) => string[] {
-  return (written) => {
-    // A formatter has no parser for `.vx/.gitignore`.
-    const relPaths = written.filter((f) => /\.[cm]?[jt]s$/.test(f))
-    if (relPaths.length === 0) return []
-    // Declared at the root, not merely hoisted: documenso's biome repo got
-    // its configs formatted by a dependency's prettier, and `biome check` failed.
-    const declared = rootDeclared(root)
-    for (const [name, pkg, args] of FORMATTERS) {
-      const bin = path.join(root, 'node_modules', '.bin', name)
-      if (!declared.has(pkg) || !existsSync(bin)) continue
-      const r = Bun.spawnSync({
-        cmd: [bin, ...args, ...relPaths],
-        cwd: root,
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'pipe',
-        timeout: 60_000,
-      })
-      if (r.exitCode === 0) {
-        return [`formatted ${relPaths.length} file${relPaths.length === 1 ? '' : 's'} with ${name}`]
-      }
-      const why = (r.stderr.toString() || r.stdout.toString()).trim().split('\n')[0] ?? ''
-      // excalidraw's prettier 2.6 stopped on `satisfies` (TS 4.9), and its
-      // eslint-plugin-prettier then failed `eslint --max-warnings=0` on each config.
-      const old =
-        name === 'prettier' &&
-        why.includes('SyntaxError') &&
-        relPaths.some((f) => /\.[cm]?ts$/.test(f))
-          ? prettierBeforeSatisfies(root)
-          : undefined
-      const failed = `${name} did not format the written files (exit ${r.exitCode ?? 'signal'}): ${why}`
-      return [
-        old === undefined
-          ? failed
-          : `${failed}. prettier ${old} cannot parse the \`satisfies\` the configs use (2.8 can): update prettier, or add "**/vx.config.*" and ".vx/workspace.*" to .prettierignore`,
-      ]
-    }
-    return []
-  }
-}
-
-/** The installed prettier's version when it predates `satisfies` (2.8). */
-function prettierBeforeSatisfies(root: string): string | undefined {
-  try {
-    const { version } = JSON.parse(
-      readFileSync(path.join(root, 'node_modules', 'prettier', 'package.json'), 'utf8'),
-    ) as { version?: unknown }
-    if (typeof version !== 'string') return undefined
-    const [major = 0, minor = 0] = version.split('.').map(Number)
-    return major < 2 || (major === 2 && minor < 8) ? version : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/** What the root package.json lists in its dependencies and devDependencies. */
-function rootDeclared(root: string): Set<string> {
-  try {
-    const text = readFileSync(path.join(root, 'package.json'), 'utf8').replace(/^\uFEFF/, '')
-    const pkg = JSON.parse(text) as Record<string, unknown> | null
-    return new Set(
-      ['dependencies', 'devDependencies'].flatMap((f) => {
-        const deps = pkg?.[f]
-        return deps !== null && typeof deps === 'object' ? Object.keys(deps) : []
-      }),
-    )
-  } catch {
-    return new Set()
   }
 }
 
