@@ -151,8 +151,8 @@ export interface RunMachines {
     readonly startupRealMs: number | null
   }[]
   readonly workers: readonly {
-    readonly size: number
-    readonly askedMs: number
+    readonly size: number | null
+    readonly askedMs: number | null
     readonly joinedMs: number | null
     readonly lostMs: number | null
   }[]

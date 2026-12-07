@@ -605,9 +605,10 @@ export interface DistributionGraph {
     readonly startupRealMs: number | null
   }[]
   readonly workers: readonly {
-    /** Its index in `sizes`. */
-    readonly size: number
-    readonly askedAt: number
+    /** Its index in `sizes`; null: it joined on its own, of no size. */
+    readonly size: number | null
+    /** null: it joined on its own, never asked. */
+    readonly askedAt: number | null
     /** null: it never joined. */
     readonly joinedAt: number | null
     /** null: it was not lost. */

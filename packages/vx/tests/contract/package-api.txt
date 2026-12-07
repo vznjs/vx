@@ -823,8 +823,8 @@ export interface DistributionGraph {
     readonly startupRealMs: number | null
   }[]
   readonly workers: readonly {
-    readonly size: number
-    readonly askedAt: number
+    readonly size: number | null
+    readonly askedAt: number | null
     readonly joinedAt: number | null
     readonly lostAt: number | null
   }[]

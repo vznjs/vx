@@ -3059,7 +3059,7 @@ function runMachines(
       sizes: g.sizes,
       workers: g.workers.map((w) => ({
         size: w.size,
-        askedMs: w.askedAt - startMs,
+        askedMs: at(w.askedAt),
         joinedMs: at(w.joinedAt),
         lostMs: at(w.lostAt),
       })),
