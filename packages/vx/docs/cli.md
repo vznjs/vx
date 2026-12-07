@@ -2793,7 +2793,7 @@ Some paths never start a cycle. Everything else does, and the cache keys decide 
 
 - `node_modules/.prisma/client/**`: what a task the watch reaches names there, through that segment, is an input. An edit there is a cycle.
 - So is a file git tracks there, such as a committed fixture under `fixtures/node_modules/`.
-- So is a copy a lockfile plugin records in `.vx/dependencies.lock`, such as Yarn 1's copy of a `file:` dependency: an install that rewrites it is a cycle.
+- So is a copy a lockfile plugin records in `.vx/dependencies.lock`, such as Yarn 1's copy of a `file:` dependency: an install that rewrites it, or replaces the folder a link to it points at (pnpm), is a cycle.
 - Both watchers enter only those folders.
 - A broad glob (`**`, `fixtures/**`) names no `node_modules`.
 
