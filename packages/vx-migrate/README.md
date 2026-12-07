@@ -1327,7 +1327,7 @@ The CLI reads the **resolved** project graph only, through the same mapper `nx()
 **Outputs.** An output path is kept as written, a `!` one too: `{projectRoot}/dist` is `dist`, `{projectRoot}/bin/tool` is `bin/tool`.
 
 - vx reads a bare path as the file or the whole tree under it. So a directory and an extensionless binary both save and restore.
-- One naming an unset `{options.x}` is dropped, as Nx drops it.
+- One naming an unset `{options.x}` is dropped, as Nx drops it, and so is a lone `{options.x}` set to `false`. A number, zero too, is its text.
 - A dotted `{options.outputPath.base}` walks the options, as Nx does.
 
 <details><summary>Details</summary>

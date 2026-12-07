@@ -310,7 +310,7 @@ describe('mapNxOutputs', () => {
   })
 
   it('an output whose option is unset is dropped, as Nx drops it', () => {
-    for (const outputFile of [undefined, '', 0, false, null]) {
+    for (const outputFile of [undefined, '', false, null]) {
       expect(
         out(['{options.outputFile}', '{projectRoot}/dist'], 'packages/a', { outputFile }),
       ).toEqual({
@@ -336,6 +336,13 @@ describe('mapNxOutputs', () => {
     expect(out(['dist/v{options.n}'], 'packages/a', { n: 5 })).toEqual({
       outFiles: [],
       wsOutFiles: ['dist/v5'],
+      todos: [],
+    })
+    // Zero too, as Nx 24.1 writes it: the output was dropped, so the task
+    // wrote shard-0 and a hit restored nothing.
+    expect(out(['{projectRoot}/shard-{options.shard}'], 'packages/a', { shard: 0 })).toEqual({
+      outFiles: ['shard-0'],
+      wsOutFiles: [],
       todos: [],
     })
     const todos: string[] = []
