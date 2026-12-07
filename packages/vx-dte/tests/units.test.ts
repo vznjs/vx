@@ -5279,17 +5279,16 @@ it('a worker begins its next task while the last one saves', async () => {
   }
 })
 
-// A task books the cores it keeps busy on average, a whole core at least:
-// eight 0.3-core shards on one 4-core worker each ran 2-3x their time
-// alone (main c2adbdd, 2026-11-12). To the nearest quarter: a shard read
-// at 1.09 took a 2-core Mac alone while one at 1 waited 77 s for room
-// (main d155ad8, 2026-11-13).
-it('books the cores a task keeps busy on average, to the quarter, a whole core at least', () => {
+// A task books the cores it keeps busy on average, to the nearest quarter: a
+// shard read at 1.09 took a 2-core Mac alone while one at 1 waited 77 s for
+// room (main d155ad8, 2026-11-13). No whole core at least: four 0.7-core
+// shards left a 4-core worker 70% busy (M, 2026-12-07: "we should book 0.7").
+it('books the cores a task keeps busy on average, to the quarter', () => {
   expect(
     [0.7, 2.4, 0.01, 1.09, 1.03, 1.13, 3.31].map(
       (c) => needOf({ p50DurationMs: 1, maxCpuParallelism: c }).cores,
     ),
-  ).toEqual([1, 2.5, 1, 1, 1, 1.25, 3.25])
+  ).toEqual([0.75, 2.5, 0.25, 1, 1, 1.25, 3.25])
   expect(needOf(undefined)).toEqual({ cores: 1, memory: 0, ask: { cores: 2, memory: 4e9 } })
 })
 

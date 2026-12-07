@@ -170,7 +170,7 @@ Names of types and sizes use letters, digits, `_` and `-`. A field vx does not k
 #### How a run sizes itself
 
 - Only work counts: a task that missed the cache, or waits on one that did, and every uncached task.
-- A task with history books its average cores (a whole core at least) and its peak memory.
+- A task with history books its average cores, to the nearest quarter, and its peak memory.
 - A task that used 90% or more of its machine's cores or memory takes a whole bigger machine next time.
 - Change a size's cores, memory, platform or runner, and vx forgets what it measured for that size.
 - A worker that is idle, with nothing left it could take, leaves.

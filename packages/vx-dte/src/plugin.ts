@@ -1238,11 +1238,7 @@ export function needOf(r: TaskResources | undefined, ask: Need = FRESH): Need {
       // worker with memory count as bigger, so it never moved.
       above: { cores: r.saturatedCores ?? Infinity, memory: r.saturatedMemoryBytes ?? Infinity },
     }
-  // The cores it keeps busy on average (`bookedCores`), a whole core at
-  // least: at their 0.3-core average, eight test shards shared one 4-core
-  // worker and each ran 146-199 s, where alone they ran 50-100 s; the slow
-  // runs became their history and the next plan piled them again (main
-  // c2adbdd, 2026-11-12). Averages hide bursts.
+  // The cores it keeps busy on average (`bookedCores`), as measured.
   return { cores: bookedCores(r.maxCpuParallelism), memory: r.maxPeakRssBytes ?? 0 }
 }
 

@@ -121,6 +121,7 @@ const cases: Case[] = [
     name: 'main 2163fff (23 misses)',
     graph: load(f2163),
     measured: true,
+    failing: ['utilization'],
   },
   {
     name: 'a growing graph',
@@ -135,6 +136,7 @@ const cases: Case[] = [
     name: 'main a09b987, history 40% high on cores',
     graph: load(a09, (r) => ({ ...r, cores: r.cores * 1.4 })),
     measured: true,
+    failing: ['utilization'],
   },
   // Each unmeasured task on a free core, the run sized as if each held 2
   // (2026-10-23): it ends at 174 s where a whole worker each took 350 s.

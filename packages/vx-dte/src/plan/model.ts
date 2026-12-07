@@ -80,26 +80,18 @@ export interface Need {
     | undefined
 }
 
-/** The fewest cores a measured task books: averages hide its bursts (plugin.ts `needOf`). */
-export const MIN_CORES = 1
+/**
+ * The cores a measured task books: its average to the nearest quarter, a quarter at least. An average reads a
+ * tenth off run to run. A whole core at least left main's 4-core smalls running four 0.7-core shards, 70% busy:
+ * the kept CI graph ended 149 s in the sim, 121 s booked as measured (M, 2026-12-07: "we should book 0.7").
+ */
+export const bookedCores = (cores: number): number => Math.max(0.25, Math.round(cores * 4) / 4)
 
 /**
- * The cores a measured task books: its average to the nearest quarter, a
- * whole core at least. An average reads a tenth off run to run and a
- * worker fills in full only: a shard at 1.09 took a 2-core Mac alone for
- * 63 s while one at 1 waited 77 s for room, and the run ended 8 s late
- * (main d155ad8, 2026-11-13); one at 1.03 fit beside no three others on 4.
+ * What a machine spends besides the run's tasks, as the run books it: to the nearest quarter, as a task's
+ * cores. With tasks booked as measured, nothing else covers it: main's 4-core smalls spent 0.93 besides.
  */
-export const bookedCores = (cores: number): number => Math.max(MIN_CORES, Math.round(cores * 4) / 4)
-
-/**
- * What a machine spends besides the run's tasks, as the run books it: whole
- * cores only. A task books a whole core at least (`MIN_CORES`) and uses
- * less, which covers the rest: 0.93 core taken off a 4-core worker left
- * room for 3 shards, and main's ran at 2.6 of 4 cores while shards waited
- * 150-200 s for room (afb260a, 2026-11-12).
- */
-export const wholeCores = (cores: number): number => Math.max(0, Math.floor(cores - 0.5 + 1e-9))
+export const otherCores = (cores: number): number => Math.max(0, Math.round(cores * 4) / 4)
 
 /**
  * `need` against its platform's `sizes`: when only some of them fit it,

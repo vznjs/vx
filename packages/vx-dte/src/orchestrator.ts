@@ -44,7 +44,7 @@ import {
   type WiredResult,
 } from './messages.js'
 import { Usage } from './usage.js'
-import { leaves, MIN_CORES, Planner, wholeCores, type Need, type Size } from './plan/index.js'
+import { leaves, otherCores, Planner, type Need, type Size } from './plan/index.js'
 import { RelayError, unsent, type Participant } from './wire.js'
 import { ORCHESTRATOR, Trace } from './trace.js'
 import { leftUnder, names, outputFiles, trackedPastLinks } from './outputs.js'
@@ -1239,7 +1239,7 @@ export class Orchestrator extends RunReport<Worker> {
    */
   private otherOf(a: Worker): number {
     if (a.cores !== a.reported.cores) return 0
-    return wholeCores(a.other ?? this.sizeOther(a) ?? 0)
+    return otherCores(a.other ?? this.sizeOther(a) ?? 0)
   }
 
   /** What machines of `a`'s size spent besides the run's tasks: this run's, else an earlier run's. */
@@ -1253,13 +1253,13 @@ export class Orchestrator extends RunReport<Worker> {
   /**
    * What a task books: a measured one its need times the share of their
    * history the run's tasks used, once they used `LEARN_MS` of it, and
-   * never under `1 / OVERBOOK` of its need nor `MIN_CORES`. An unmeasured one (`ask`)
+   * never under `1 / OVERBOOK` of its need. An unmeasured one (`ask`)
    * books what it books.
    */
   booking(need: Need): Need {
     if (need.cores === Infinity || need.ask !== undefined || this.needMs < LEARN_MS) return need
     const used = Math.min(1, Math.max(1 / OVERBOOK, this.usedMs / this.needMs))
-    return { ...need, cores: Math.max(Math.min(need.cores, MIN_CORES), need.cores * used) }
+    return { ...need, cores: need.cores * used }
   }
 
   /**
