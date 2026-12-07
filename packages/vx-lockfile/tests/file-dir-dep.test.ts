@@ -739,14 +739,16 @@ describe('bun: a nested workspace reads its parent’s copy', () => {
 // replayed the old output over the new files.
 const SHA1 = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
 const SHA2 = 'f1e2d3c4b5a60718293a4b5c6d7e8f9012345678'
-for (const [kind, hoisted, nested] of [
+for (const [kind, specs, hoisted, nested] of [
   [
     'git',
+    { lib: 'git+ssh://git@github.com/x/dep.git', app: `github:x/dep#${SHA2}` },
     { resolved: `git+ssh://git@github.com/x/dep.git#${SHA1}` },
     { resolved: `git+ssh://git@github.com/x/dep.git#${SHA2}` },
   ],
   [
     'local tarball',
+    { lib: 'file:../../vendor/dep.tgz', app: 'file:../../vendor/dep2.tgz' },
     { resolved: 'file:vendor/dep.tgz', integrity: 'sha512-AAAA' },
     { resolved: 'file:vendor/dep2.tgz', integrity: 'sha512-BBBB' },
   ],
@@ -754,19 +756,16 @@ for (const [kind, hoisted, nested] of [
   describe(`npm: a ${kind} dependency`, () => {
     let root: string
     beforeEach(async () => {
-      root = await mkdtemp(path.join(tmpdir(), 'vx-git-npm-'))
+      root = await mkdtemp(path.join(tmpdir(), `vx-${kind.replace(' ', '-')}-npm-`))
       await writeFile(
         path.join(root, 'package.json'),
         JSON.stringify({ name: 'r', private: true, workspaces: ['packages/*'] }),
       )
-      const specs: Record<string, string> = {
-        lib: 'git+ssh://git@github.com/x/dep.git',
-        app: `github:x/dep#${SHA2}`,
-      }
       for (const name of ['lib', 'app', 'other']) {
         const dir = path.join(root, 'packages', name)
         await mkdir(path.join(dir, 'src'), { recursive: true })
-        const deps = specs[name] !== undefined ? { dependencies: { dep: specs[name] } } : {}
+        const spec: string | undefined = (specs as Record<string, string>)[name]
+        const deps = spec !== undefined ? { dependencies: { dep: spec } } : {}
         await writeFile(
           path.join(dir, 'package.json'),
           JSON.stringify({ name, version: '1.0.0', ...deps }),
@@ -787,11 +786,11 @@ for (const [kind, hoisted, nested] of [
               'node_modules/dep': { version: '1.0.0', ...hoisted },
               'node_modules/lib': { resolved: 'packages/lib', link: true },
               'node_modules/other': { resolved: 'packages/other', link: true },
-              'packages/app': { version: '1.0.0', dependencies: { dep: `github:x/dep#${SHA2}` } },
+              'packages/app': { version: '1.0.0', dependencies: { dep: specs.app } },
               'packages/app/node_modules/dep': { version: '1.0.0', ...nested },
               'packages/lib': {
                 version: '1.0.0',
-                dependencies: { dep: 'git+ssh://git@github.com/x/dep.git' },
+                dependencies: { dep: specs.lib },
               },
               'packages/other': { version: '1.0.0' },
             },
