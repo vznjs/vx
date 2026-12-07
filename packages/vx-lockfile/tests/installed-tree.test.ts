@@ -359,7 +359,7 @@ describe('npm(): node_modules/.package-lock.json', () => {
       ...npmInstall(tree({ ...tgz, integrity: 'sha512-new' })),
     })
     expect(await run(npm())).toBe(
-      'node_modules was installed from a different package-lock.json (node_modules/is-number is file:is-number.tgz, the lockfile names file:is-number.tgz) — run `npm install`',
+      'node_modules was installed from a different package-lock.json (node_modules/is-number is file:is-number.tgz of another integrity than the lockfile names) — run `npm install`',
     )
     const git = (sha: string): Record<string, string> => ({
       resolved: `git+ssh://git@github.com/x/is-number.git#${sha}`,

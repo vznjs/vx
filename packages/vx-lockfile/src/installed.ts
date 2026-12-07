@@ -131,7 +131,9 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     // One version, other bytes: a tarball (`file:x.tgz`) or a git commit
     // the lockfile moved under an unchanged package.json version.
     if (otherBytes(w, t)) {
-      return `${p} is ${String(t['resolved'] ?? t['integrity'])}, the lockfile names ${String(w['resolved'] ?? w['integrity'])}`
+      return w['resolved'] === t['resolved']
+        ? `${p} is ${String(t['resolved'] ?? t['version'])} of another integrity than the lockfile names`
+        : `${p} is ${String(t['resolved'])}, the lockfile names ${String(w['resolved'])}`
     }
   }
   const keys = { packages: new Set(Object.keys(lock)) }
