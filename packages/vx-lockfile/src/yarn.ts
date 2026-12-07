@@ -516,6 +516,29 @@ export function fileDeps(lock: Lockfile, workspace?: (dir: string) => boolean): 
 
 export const YARNRC = '.yarnrc.yml'
 
+/** The package name of a classic `file:` entry (`dep@file:vendor/dep`), which Yarn 1 copies. */
+function classicCopyName(lock: Lockfile, id: string): string | undefined {
+  return lock.generation === 'classic' ? /^(.[^@]*)@file:/.exec(id)?.[1] : undefined
+}
+
+/**
+ * Where Yarn 1 puts the copies of its `file:` entries: the root's
+ * `node_modules`, or a workspace's (nohoist, a version clash). The copy is
+ * what a task reads, made at install: a source saved by rename, or not
+ * reinstalled, leaves it as it was, and keyed by its source alone a build
+ * of the old copy was saved under the source's new key.
+ */
+export function classicCopies(lock: Lockfile, workspaceDirs: readonly string[]): string[] {
+  const out = new Set<string>()
+  for (const id of lock.entries.keys()) {
+    const name = classicCopyName(lock, id)
+    if (name === undefined) continue
+    out.add(`node_modules/${name}`)
+    for (const dir of workspaceDirs) out.add(`${dir}/node_modules/${name}`)
+  }
+  return [...out].sort()
+}
+
 /**
  * Each workspace's installed dependencies that resolve to registry entries
  * of one version, by workspace dir: name → version (the install check).
@@ -797,8 +820,20 @@ export function importerDigests(
   for (const [id, e] of lock.entries) {
     index.set(id, material.length)
     const dir = dirs.get(id)
+    const name = classicCopyName(lock, id)
+    const copies =
+      name === undefined
+        ? ''
+        : [...files]
+            .filter(
+              ([rel]) => rel === `node_modules/${name}` || rel.endsWith(`/node_modules/${name}`),
+            )
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([rel, h]) => `\ncopy\0${rel}\0${h}`)
+            .join('')
     material.push(
-      dir === undefined ? e.resolution : `${e.resolution}\nfile\0${files.get(dir) ?? ''}`,
+      (dir === undefined ? e.resolution : `${e.resolution}\nfile\0${files.get(dir) ?? ''}`) +
+        copies,
     )
     edges.push([])
   }

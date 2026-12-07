@@ -152,11 +152,17 @@ it("--affected's extra files leave out a workspace a classic `link:` names, as t
   const bytes = await Bun.file(path.join(root, 'yarn.lock')).bytes()
   const named = await yarn().fingerprint!.extraFiles!('yarn.lock', bytes, ctx)
   // Each workspace's manifest is named too: yarn.lock records no ranges of theirs.
+  // So are the places Yarn 1 may put the copy of the `file:` entry.
   expect([...named].sort()).toEqual([
+    'node_modules/d',
+    'packages/a/node_modules/d',
     'packages/a/package.json',
+    'packages/b/node_modules/d',
     'packages/b/package.json',
+    'packages/c/node_modules/d',
     'packages/c/package.json',
     'packages/d',
+    'packages/d/node_modules/d',
     'packages/d/package.json',
     'vendor/l',
   ])

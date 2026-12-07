@@ -327,7 +327,10 @@ const MANAGERS = {
           ? undefined
           : (d: string) => isClassicWorkspace(root, d)
       const deps = yarnLock().fileDeps(lock, linked)
-      return lock.generation === 'classic' ? [...deps, ...classicManifests(root)] : deps
+      if (lock.generation !== 'classic') return deps
+      const manifests = classicManifests(root)
+      const dirs = manifests.map((m) => path.posix.dirname(m))
+      return [...deps, ...manifests, ...yarnLock().classicCopies(lock, dirs)]
     },
     recorded: (t) => {
       const lock = yarnParse(t)

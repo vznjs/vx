@@ -469,19 +469,19 @@ export function manifestLinks(lock: Lockfile, root: string): string[] {
 }
 
 /**
- * Where importer `dir` finds an injected workspace package's copy, the
- * directory it reads: its own `node_modules` (the isolated linker links
- * it from `node_modules/.pnpm`), then the root's (the hoisted linker).
- * pnpm re-syncs the copy at install, not after a build vx runs, so keyed
- * as an edge alone a dependant read the old copy and saved its output
- * under the key of the package's new inputs, which hit once an install
- * re-synced it. Empty for any other dependency.
+ * Where importer `dir` finds the copy of a `file:` dependency (an injected
+ * workspace package, a directory), the directory it reads: its own
+ * `node_modules` (the isolated linker links it from `node_modules/.pnpm`),
+ * then the root's (the hoisted linker). pnpm makes the copy at install, not
+ * after a build vx runs or a save that replaces a file (an editor's
+ * rename breaks the hard link), so keyed by its source alone a dependant
+ * read the old copy and saved its output under the source's new key,
+ * which hit once an install re-synced it. Empty for any other dependency.
  */
 function injectedCopies(lock: Lockfile, dir: string, name: string, version: string): string[] {
   if (!version.startsWith('file:')) return []
   const at = fileTarget(lock, version)
-  const target = at === undefined ? undefined : importerAt(lock, at)
-  if (target === undefined || target === dir) return []
+  if (at === undefined || importerAt(lock, at) === dir) return []
   const own = joinPosix(dir, `node_modules/${name}`)!
   const root = `node_modules/${name}`
   return own === root ? [own] : [own, root]
