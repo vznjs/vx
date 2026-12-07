@@ -200,6 +200,31 @@ describe('vx init writes configs the repo’s own tools accept', () => {
     TIMEOUT,
   )
 
+  // Hardening, 2026-12-07 (excalidraw): prettier 2.6 cannot parse
+  // `satisfies`; the note said only "';' expected".
+  it(
+    'names the prettier too old for `satisfies`, and the way out',
+    async () => {
+      const root = await makeRoot('vx-init-format-old-')
+      try {
+        await addPackage(root, 'a', { build: 'tsc' })
+        await prettier(root, `echo "SyntaxError: ';' expected. (17:3)" >&2; exit 2`)
+        await mkdir(path.join(root, 'node_modules', 'prettier'), { recursive: true })
+        await writeFile(
+          path.join(root, 'node_modules', 'prettier', 'package.json'),
+          '{ "name": "prettier", "version": "2.6.2" }',
+        )
+        const r = await vx(root, ['init'])
+        expect(r.out.replace(/\s+/g, ' ')).toContain(
+          'prettier 2.6.2 cannot parse the `satisfies` the written configs use (2.8 can): update prettier, or add "**/vx.config.*" and ".vx/workspace.*" to .prettierignore',
+        )
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
   it(
     'a TypeScript CommonJS package gets vx.config.mts; one with "type": "module" behind a BOM, .ts',
     async () => {
