@@ -141,6 +141,7 @@ The file is `bun.lock`.
 - So a patch edit re-keys only the projects reaching it.
 - A `file:` directory dependency counts with the directory's content, as under pnpm. So does a `link:` to a directory that is no workspace.
 - Bun copies the first and links the second, recording only the path. The copy counts too, where a workspace finds it: its own `node_modules/<name>`, then the root's.
+- A workspace's own copy counts for that workspace alone. So a project adding the dependency re-keys only itself.
 - A local tarball (`file:../vendor/dep.tgz`) counts by its copy, where a workspace finds it.
 - bun.lock keeps the integrity Bun first read. So a copy from another tarball re-keys.
 - A `bun link` link (`gdep@link:gdep`, a name, not a path) counts with the content its `node_modules/gdep` symlink points at in Bun's global store.
