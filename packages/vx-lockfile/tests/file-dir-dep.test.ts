@@ -471,12 +471,17 @@ describe('bun: a local tarball dependency', () => {
     root = await mkdtemp(path.join(tmpdir(), 'vx-tarball-bun-'))
     await writeFile(
       path.join(root, 'package.json'),
-      JSON.stringify({ name: 'r', private: true, workspaces: ['packages/*'] }),
+      JSON.stringify({ name: 'r', private: true, workspaces: ['packages/*', 'apps/web/*'] }),
     )
-    for (const name of ['lib', 'other']) {
-      const dir = path.join(root, 'packages', name)
+    const specs: Record<string, string> = {
+      'packages/lib': 'file:../../vendor/dep.tgz',
+      'apps/web/app': 'file:../../../vendor/dep.tgz',
+    }
+    for (const at of ['packages/lib', 'packages/other', 'apps/web/app']) {
+      const name = path.basename(at)
+      const dir = path.join(root, at)
       await mkdir(path.join(dir, 'src'), { recursive: true })
-      const deps = name === 'lib' ? { dependencies: { dep: 'file:../../vendor/dep.tgz' } } : {}
+      const deps = specs[at] !== undefined ? { dependencies: { dep: specs[at] } } : {}
       await writeFile(
         path.join(dir, 'package.json'),
         JSON.stringify({ name, version: '1.0.0', ...deps }),
@@ -493,8 +498,11 @@ describe('bun: a local tarball dependency', () => {
     "": { "name": "r" },
     "packages/lib": { "name": "lib", "version": "1.0.0", "dependencies": { "dep": "file:../../vendor/dep.tgz" } },
     "packages/other": { "name": "other", "version": "1.0.0" },
+    "apps/web/app": { "name": "app", "version": "1.0.0", "dependencies": { "dep": "file:../../../vendor/dep.tgz" } },
   },
   "packages": {
+    "app": ["app@workspace:apps/web/app"],
+
     "dep": ["dep@../../vendor/dep.tgz", {}, "sha512-v1"],
 
     "lib": ["lib@workspace:packages/lib"],
@@ -519,13 +527,16 @@ describe('bun: a local tarball dependency', () => {
       const plan = await planRun({ cwd: root, tasks: ['build'], log: silent() })
       return Object.fromEntries(plan.tasks.map((t) => [t.node.id, t.hash]))
     }
-    const copy = path.join(root, 'packages/lib/node_modules/dep')
-    await mkdir(copy, { recursive: true })
-    await writeFile(path.join(copy, 'index.js'), '// dep v1\n')
-    const before = await hashes()
-    // CONTROL: nothing changed, nothing moves.
-    expect(moved(before, await hashes())).toEqual([])
-    await writeFile(path.join(copy, 'index.js'), '// dep v2\n')
-    expect(moved(before, await hashes())).toEqual(['lib#build'])
+    // The id spells the path as packages/lib wrote it; both reach its one node.
+    for (const at of ['packages/lib', 'apps/web/app']) {
+      const copy = path.join(root, at, 'node_modules/dep')
+      await mkdir(copy, { recursive: true })
+      await writeFile(path.join(copy, 'index.js'), '// dep v1\n')
+      const before = await hashes()
+      // CONTROL: nothing changed, nothing moves.
+      expect(moved(before, await hashes())).toEqual([])
+      await writeFile(path.join(copy, 'index.js'), '// dep v2\n')
+      expect(moved(before, await hashes())).toEqual(['app#build', 'lib#build'])
+    }
   })
 })

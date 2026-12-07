@@ -267,7 +267,7 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
 - npm: `node_modules/.package-lock.json`, each installed path's version. Under `install-strategy=linked`, each name@version in `node_modules/.store`.
 
-  At one version it compares the integrity, and a tarball's or git dependency's `resolved`. So a checkout of an older tarball or git commit refuses too.
+  For a tarball or git dependency it also compares `resolved` and the integrity at one version, under either strategy. So a checkout of an older tarball or git commit refuses too. A registry package's are left out: a mirror rewrites `resolved`, and an npm 6 lockfile keeps a sha1 integrity.
 
 - pnpm: `node_modules/.pnpm/lock.yaml`, each importer's links and the packages they reach.
 

@@ -452,11 +452,16 @@ function fileDirs(lock: Lockfile, p: string, id: string): string[] {
 function tarballCopies(lock: Lockfile, p: string, id: string): string[] {
   const spec = id.slice(id.indexOf('@', 1) + 1)
   if (!/\.(?:tgz|tar\.gz|tar)$/.test(spec) || spec.includes('://')) return []
+  // The id keeps one workspace's spelling; another at another depth names
+  // the same file by another path.
+  const pathOf = (spec: string): string => (spec.startsWith('file:') ? spec.slice(5) : spec)
+  const at = new Set<string>()
+  for (const [dir, deps] of lock.workspaces)
+    for (const s of deps.values()) if (pathOf(s) === spec) at.add(resolvePosix(dir, spec))
   const out = new Set([`node_modules/${installName(p)}`])
   for (const [dir, deps] of lock.workspaces) {
     for (const [name, s] of deps) {
-      if ((s.startsWith('file:') ? s.slice('file:'.length) : s) === spec)
-        out.add(joinPosix(dir, `node_modules/${name}`)!)
+      if (at.has(resolvePosix(dir, pathOf(s)))) out.add(joinPosix(dir, `node_modules/${name}`)!)
     }
   }
   return [...out].sort()
