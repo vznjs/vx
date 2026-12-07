@@ -25,10 +25,15 @@ const ID = /\b(?:W?D|X|H|M|A|L|C|B)-\d{1,3}\b|\bitem \d{3,4}\b|\(#\d{3,5}\)/
 // Stage names belong on the plugin reference only.
 const STAGE = /\bfingerprints?\b|\badmit\b/i
 const PLUGIN_REFERENCE = 'docs/writing-plugins.mdx'
-// A shell sample installs and runs with bun (the guide's M5).
+// No package manager is the way (the guide's M5, M 2026-12-06): a shell
+// sample names one only inside its own tab; npx, `run` scripts and bun
+// link never. The servers are Bun programs, so their Bun host runs them.
 const SHELL = /^(sh|bash|shell|zsh|console)$/
-const SHELL_BANNED =
-  /\bnpx\b|\bnpm (run|install|i|exec)\b|\bpnpm (run|add|install|exec|dlx)\b|\byarn (add|run|dlx)\b|\bbun link\b/
+const SHELL_BANNED = /\bnpx\b|\b(npm|pnpm|yarn|bun) run\b|\bbun link\b/
+const PM_COMMAND =
+  /\bbunx\b|\b(npm|pnpm|yarn|bun) (add|install|i|ci|exec|dlx|create|pm|pkg)\b|\bbun -e\b|\byarn global\b/
+const BUN_SERVER = /bunx @vzn\/vx-(cache|dte|history)-server\b/
+const PM_TAB = /^\s*<TabItem label="(npm|pnpm|Yarn|Bun)">/
 const ESC = String.fromCharCode(27)
 
 // Pages these rules reach.
@@ -50,6 +55,7 @@ function problems(rel: string): string[] {
   const lines = readFileSync(path.join(CONTENT, rel), 'utf8').split('\n')
   let front = lines[0] === '---'
   let fence: { marker: string; lang: string; start: number; esc: boolean } | undefined
+  let inPmTab = false
   let para: string[] = []
   let start = 0
   const flush = () => {
@@ -72,6 +78,8 @@ function problems(rel: string): string[] {
     if (id) out.push(`${rel}:${i + 1} internal id "${id[0]}"`)
   }
   lines.forEach((line, i) => {
+    if (!fence && PM_TAB.test(line)) inPmTab = true
+    else if (!fence && /^\s*<\/TabItem>/.test(line)) inPmTab = false
     if (front) {
       if (i > 0 && line === '---') front = false
       else if (/^(title|description):/.test(line)) words(line, i)
@@ -88,6 +96,9 @@ function problems(rel: string): string[] {
       if (line.includes(ESC)) fence.esc = true
       const shell = SHELL.test(fence.lang) ? SHELL_BANNED.exec(line) : null
       if (shell) out.push(`${rel}:${i + 1} "${shell[0]}" in a shell sample`)
+      const pm =
+        SHELL.test(fence.lang) && !inPmTab && !BUN_SERVER.test(line) ? PM_COMMAND.exec(line) : null
+      if (pm) out.push(`${rel}:${i + 1} "${pm[0]}" outside a package-manager tab`)
       return
     }
     if (open) {

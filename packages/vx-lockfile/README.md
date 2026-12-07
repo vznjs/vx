@@ -106,6 +106,7 @@ The file is `pnpm-lock.yaml`, lockfile v5, v6, v9 and v13.
 - It also hashes the directory's content, minus its `node_modules` and `.git`: pnpm copies it at install and records only its path. So an edit in it re-keys the projects reaching it.
 - That is unless the directory is an importer's. An injected workspace package is an edge (see Project edges): its directory's build output re-keys nothing.
 - The copy's content does count, where the dependant finds it: its own `node_modules/<name>`, then the root's under `nodeLinker: hoisted`.
+- So does a `file:` directory's copy. A source saved by rename, which breaks pnpm's hard link, or not reinstalled leaves the copy as it was, and the task reads the copy.
 - So a copy `pnpm install` re-synced re-keys only the projects reaching it.
 - `overrides` and the catalogs count through their effect: the snapshot an importer reaches.
 - Every other top-level field goes into every project, with the lockfile version.
@@ -139,7 +140,11 @@ The file is `bun.lock`.
 - Each `patchedDependencies` entry, and the content of its patch file, counts with the package it patches. bun.lock records only the path.
 - So a patch edit re-keys only the projects reaching it.
 - A `file:` directory dependency counts with the directory's content, as under pnpm. So does a `link:` to a directory that is no workspace.
-- Bun copies the first and links the second, recording only the path.
+- Bun copies the first and links the second, recording only the path. The copy counts too, where a workspace finds it: its own `node_modules/<name>`, then the root's.
+- A workspace's own copy counts for that workspace alone. So a project adding the dependency re-keys only itself.
+- A local tarball (`file:../vendor/dep.tgz`) counts by its copy, where a workspace finds it.
+- bun.lock keeps the integrity Bun first read. So a copy from another tarball re-keys.
+- So does a git dependency's copy. bun.lock's id names the commit it resolved, not the one installed.
 - A `bun link` link (`gdep@link:gdep`, a name, not a path) counts with the content its `node_modules/gdep` symlink points at in Bun's global store.
 - That symlink is at the root, or under each workspace asking for it.
 - `workspaces`, `packages`, the catalogs, `overrides` and `patchedDependencies` count through the packages they reach.
@@ -160,7 +165,7 @@ The file is `npm-shrinkwrap.json` when present, as npm reads it, else `package-l
 - A `link: true` entry hashes its target workspace's reach.
 - A link to a `file:` directory hashes the directory's content, as under pnpm, since npm links it.
 - Such a link is an entry outside the root's `workspaces` globs (`!` exclusions honoured), or any entry outside `node_modules` when the root names none.
-- So does an entry npm copied from a directory: `install-links=true` writes `resolved: "file:…"` with no integrity.
+- So does an entry npm copied from a directory: `install-links=true` writes `resolved: "file:…"` with no integrity. The copy itself counts too.
 - Root `overrides` reach a project through the entries they force. npm 10 does not write them to the lockfile.
 - The root's own `version` is its package.json's, not an install, and is not in the key.
 - A workspace's `version` is in the key, with that workspace: `npm pack` and `npm publish` write it in place of a dependent's range to it.
@@ -203,6 +208,7 @@ The file is `yarn.lock`. Berry is yarn 2+; classic is yarn 1.
 - Classic records no workspaces. So it yields one digest for the root that every project hashes: coarse, and honest about what the file records.
 - Classic gives no project edges (see Project edges).
 - A classic `file:` directory, which classic copies with no hash, hashes its content into that digest. So does a `link:` one, which it symlinks.
+- The copy counts too, in the root's `node_modules/<name>` or a workspace's: Yarn 1 makes it at install, so a source edit with no reinstall leaves it as it was.
 - The exception is a `link:` to a workspace the root `workspaces` globs name: Yarn 1 links that workspace as it does by its name.
 - A `!` glob does not count there: Yarn 1 takes none and links the directory anyway.
 
@@ -263,6 +269,11 @@ The run would build against the old packages and save the output under the new l
 So a run whose cached tasks key on the lockfile **refuses while `node_modules` is not the install the lockfile names**. It reads the record each manager leaves of its install:
 
 - npm: `node_modules/.package-lock.json`, each installed path's version. Under `install-strategy=linked`, each name@version in `node_modules/.store`.
+
+  A tarball or git dependency's `resolved` and integrity count too. So a checkout of an older tarball or git commit refuses.
+
+  A registry package's do not: a mirror rewrites `resolved`, and an npm 6 lockfile keeps a sha1.
+
 - pnpm: `node_modules/.pnpm/lock.yaml`, each importer's links and the packages they reach.
 
   `pnpm add`, `update` and `remove` leave the package they replaced in it until a plain `pnpm install`. That leftover counts for nothing.
@@ -285,6 +296,7 @@ Under `bun()`, it reads each installed package's `package.json`:
 - Under the hoisted linker, the key `p/d` sits at `node_modules/p/node_modules/d`. A package's bundled dependencies, which its tarball ships, are left aside.
 - Under the isolated linker, it reads the store (`node_modules/.bun/<name>@<version>/node_modules`) as Node walks it from the workspaces' links.
 - There each copy's dependency must be linked to the version the lockfile resolves. Bun never prunes the store, so a copy no link reaches is not read.
+- A link in a workspace's `node_modules` to a package bun.lock does not list for it refuses too. A checkout of an older bun.lock with no install leaves one.
 
 A patch edit moves no byte of bun.lock, which names the patch by path. So `bun()` also reads the `.bun-tag-<hash>` Bun 1.4.4 leaves in each copy it patched.
 

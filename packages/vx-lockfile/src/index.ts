@@ -74,7 +74,7 @@ export interface LockfileOptions {
 const FACTS = '\0'
 
 /** Bumps when a digest folds differently or the memo holds more (its identity). */
-const DIGEST_VERSION = 30
+const DIGEST_VERSION = 34
 
 let memoVersion: number | undefined
 /**
@@ -327,7 +327,20 @@ const MANAGERS = {
           ? undefined
           : (d: string) => isClassicWorkspace(root, d)
       const deps = yarnLock().fileDeps(lock, linked)
-      return lock.generation === 'classic' ? [...deps, ...classicManifests(root)] : deps
+      if (lock.generation !== 'classic') return deps
+      const manifests = classicManifests(root)
+      // A workspace's copy only where it declares the dependency: another
+      // package of the name there (a clash) is no copy of it.
+      const declares = new Map(
+        manifests.map((m) => [path.posix.dirname(m), declaredNames(path.join(root, m))] as const),
+      )
+      return [
+        ...deps,
+        ...manifests,
+        ...yarnLock().classicCopies(lock, (name) =>
+          [...declares].filter(([, names]) => names.has(name)).map(([dir]) => dir),
+        ),
+      ]
     },
     recorded: (t) => {
       const lock = yarnParse(t)
@@ -983,6 +996,21 @@ function isClassicWorkspace(root: string, dir: string): boolean {
     !dir.split('/').includes('node_modules') &&
     globs.some((p) => !p.startsWith('!') && glob(p).match(dir))
   )
+}
+
+/** Every dependency name a manifest declares, in any section; none when it does not parse. */
+function declaredNames(file: string): Set<string> {
+  const out = new Set<string>()
+  try {
+    const pkg = JSON.parse(readUtf8(file)) as Record<string, unknown>
+    for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+      const deps = pkg[field]
+      if (deps !== null && typeof deps === 'object') for (const n of Object.keys(deps)) out.add(n)
+    }
+  } catch {
+    // Unread, it declares nothing: `discover` refuses a manifest that does not parse.
+  }
+  return out
 }
 
 /**

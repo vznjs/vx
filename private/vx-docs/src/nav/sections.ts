@@ -74,6 +74,7 @@ const SIDEBAR_GROUPS: Record<'Docs', SidebarItem[]> = {
       label: 'Run tasks',
       items: [
         { label: 'Running tasks', link: '/docs/running-tasks/' },
+        { label: 'What a run does', link: '/docs/running-tasks/what-a-run-does/' },
         { label: 'Explore the task graph', link: '/docs/graph-explorer/' },
       ],
     },
@@ -151,7 +152,7 @@ const SIDEBAR_GROUPS: Record<'Docs', SidebarItem[]> = {
         { label: 'Environment variables', link: '/cli/environment-variables/' },
         { label: 'Output format', link: '/cli/output/' },
         { label: 'Every feature', link: '/all-features/' },
-        { label: 'What a run does', link: '/execution/' },
+        { label: 'Run internals', link: '/execution/' },
       ],
     },
     {

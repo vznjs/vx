@@ -6,19 +6,21 @@ next:
   label: Workspace
 ---
 
-import { Aside } from '@astrojs/starlight/components'
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components'
 import Demo from '../../components/Demo.astro'
 import { Levels, Deeper, Concept, Walkthrough, Frame, Chart, Takeaway, NextStep } from '../../components/learn'
+import InstallVx from '../../components/docs/InstallVx.astro'
+import PmAdd from '../../components/docs/PmAdd.astro'
 
 In five minutes your build runs once, then skips itself until your code changes.
 
 <Aside title="What you need">
-  macOS or Linux with glibc (not Alpine's musl), Git, and [Node.js](https://nodejs.org) 20.19 or later,
-  which vite runs on. Step 0 installs Bun.
+  macOS or Linux with glibc (not Alpine's musl), Git, and the JavaScript runtime and package manager
+  you already use to build with vite.
 </Aside>
 
 ```sh
-bunx @vzn/vx init
+vx init
 ```
 
 <Levels />
@@ -31,18 +33,34 @@ This is the line you are heading for. By the end of the page, your terminal prin
 
 ## 0. Make an app
 
-Have a workspace already? Skip to step 1. Otherwise install [Bun](https://bun.com) and make a small Vite app in a git repository:
+Have a workspace already? Skip to step 1. Otherwise make a small Vite app in a git repository, with your package manager:
 
-```sh
-curl -fsSL https://bun.sh/install | bash
-```
-
-Open a new terminal so it finds `bun`, then make the app:
-
-```sh
-bun create vite my-app --template vanilla
-cd my-app && bun install && git init
-```
+<Tabs syncKey="pm">
+  <TabItem label="npm">
+    ```sh
+    npm create vite@latest my-app -- --template vanilla
+    cd my-app && npm install && git init
+    ```
+  </TabItem>
+  <TabItem label="pnpm">
+    ```sh
+    pnpm create vite my-app --template vanilla
+    cd my-app && pnpm install && git init
+    ```
+  </TabItem>
+  <TabItem label="Yarn">
+    ```sh
+    yarn create vite my-app --template vanilla
+    cd my-app && yarn && git init
+    ```
+  </TabItem>
+  <TabItem label="Bun">
+    ```sh
+    bun create vite my-app --template vanilla
+    cd my-app && bun install && git init
+    ```
+  </TabItem>
+</Tabs>
 
 This page grows one package, `my-app`. The chapters after it grow a workspace of many.
 
@@ -50,24 +68,26 @@ This page grows one package, `my-app`. The chapters after it grow a workspace of
 
 ## 1. Set up vx
 
-Run `vx init` inside your git checkout. It installs the `vx` command and writes your first files:
+Install the `vx` command:
+
+<InstallVx />
+
+Then run `vx init` inside your git checkout. It adds vx to your project with your package manager and writes your first files:
 
 ```ansi title="vx init"
-[2m$[0m bunx @vzn/vx init
+[2m$[0m vx init
 
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx init 0.0.661[0m[4m[58;2;110;118;129m                                                       [0m
+[4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx init 0.0.665[0m[4m[58;2;110;118;129m                                                               [0m
   [2mfrom     [0m  [38;2;203;213;225mno turbo.json or nx.json[0m
   [2mfiles    [0m  [38;2;203;213;225m.vx/workspace.ts[0m
              [38;2;203;213;225mvx.config.ts[0m
              [38;2;203;213;225m.vx/.gitignore[0m
              [38;2;203;213;225m.vx/.gitattributes[0m
-  [2minstalled[0m  [38;2;203;213;225mbun add -g @vzn/vx@0.0.661[0m
-             [38;2;203;213;225mbun add @vzn/vx@0.0.661 @vzn/vx-lockfile@0.0.661 --dev[0m
+  [2minstalled[0m  [38;2;203;213;225mnpm install -g @vzn/vx@0.0.665[0m
+             [38;2;203;213;225mnpm install @vzn/vx@0.0.665 @vzn/vx-lockfile@0.0.665 --save-dev[0m
   [2mlock     [0m  [38;2;203;213;225m1 project config → .vx/projects.lock, .vx/dependencies.lock[0m
 
-  [2mnext     [0m  [1mbunx @vzn/vx-migrate@0.0.661 to make package.json scripts[0m
-             [1mtasks, or declare a task in vx.config.ts, then vx lock &&[0m
-             [1mvx run <task>[0m
+  [2mnext     [0m  [1mnpx @vzn/vx-migrate@0.0.665 to make package.json scripts tasks, or declare a task in vx.config.ts, then vx lock && vx run <task>[0m
 ```
 
 Look at **files**. Two of them matter today:
@@ -87,23 +107,23 @@ Look at **files**. Two of them matter today:
 | Line | What it means |
 | --- | --- |
 | `from` | no `turbo.json` or `nx.json` here. With one, init converts it ([Migrate](../docs/migrate/)) |
-| `.vx/workspace.ts` | names one plugin, `bun()`, which reads `bun.lock` |
+| `.vx/workspace.ts` | names one plugin for your lockfile, here `npm()`, which reads `package-lock.json` |
 | `vx.config.ts` | your project's tasks: none yet |
 | `.vx/.gitignore` | keeps `.vx/cache` and `.vx/tmp` out of git |
 | `.vx/.gitattributes` | GitHub hides the locks in a diff |
 | `installed` | `vx` for your shell, then `@vzn/vx` and `@vzn/vx-lockfile` as dev dependencies |
 | `lock` | the two lock files every run reads (step 2) |
 
-The workspace file `vx init` writes for a Bun workspace:
+The workspace file `vx init` writes when it finds `package-lock.json`:
 
 ```ts title=".vx/workspace.ts"
 import type { WorkspaceConfig } from '@vzn/vx/config'
-import { bun } from '@vzn/vx-lockfile'
+import { npm } from '@vzn/vx-lockfile'
 
-export default { plugins: [bun()] } satisfies WorkspaceConfig
+export default { plugins: [npm()] } satisfies WorkspaceConfig
 ```
 
-With pnpm, npm or Yarn, it names `pnpm()`, `npm()` or `yarn()` instead. See [Lockfiles](../docs/lockfiles/).
+With pnpm, Yarn or Bun, it names `pnpm()`, `yarn()` or `bun()` instead. See [Lockfiles](../docs/lockfiles/).
 
 </Deeper>
 
@@ -187,8 +207,9 @@ export default {
 
 Install the two tools, then run `vx lock` and `vx run test` or `vx run lint`:
 
+<PmAdd pkgs="vitest oxlint" dev />
+
 ```sh
-bun add -d vitest oxlint
 vx lock
 vx run lint
 ```

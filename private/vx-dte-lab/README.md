@@ -23,10 +23,27 @@ bun private/vx-dte-lab/src/serve.ts report.json other.json   # these show under 
   its dependencies are done and its core is free; a worker with fewer
   cores than the task books refuses it. The moved run's numbers show
   beside the planner's. A worker closes once its last task is done.
+- **Ideal**: the wall time no run can beat: the graph's longest chain after
+  the first startup. Both runs show their wall time against it.
+- **Best possible**: the best run found by trying every move (`src/solve.ts`):
+  every task order the graph allows, on every worker and core, at every start
+  that lines up with another task. Best = least wall time, then least CPU,
+  then fewest workers. It says when the search stopped before trying all.
+  A planner run worse than it is a planner bug.
+- **Benchmark**: `bun src/benchmark.ts` (on your machine, never in CI: it
+  takes minutes) has the solver write the best run of every shape, the
+  starter and each small sim test case, under every Test mix, to
+  `tests/best.json`. `bun src/score.ts` plays the planner on all of them
+  (with history and with none) and lists every gap: wall, then CPU, then
+  workers. The lab's test fails if a planner run that keeps the rules ever
+  beats a stored best. Grow it by adding a shape and running the benchmark.
 - **Test**: shown when your run beats the planner. Plays both on every mix
   of task times (each task ×0.5, ×1, ×1.5; all combinations up to 729,
   else each task alone and all together), with history and without, and
-  lists each mix your run fails (past the line, or the planner better).
+  lists each mix your run fails (past the ideal wall time, or the planner better).
+- **Shapes**: the smallest cases that each prove one shape (`src/shapes.ts`):
+  a chain, a fork, a join, slack that fits, no history, a wide task, any
+  size. Listed first in the picker.
 - **Sim tests**: every `simulate` call of vx-dte's sim tests, recorded
   with `VX_DTE_SIM_RECORD` the first time the server starts (about 20 s),
   and again whenever vx-dte's sources change (cached in `.cases/`). Only

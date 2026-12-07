@@ -1,0 +1,32 @@
+---
+// How to get the `vx` command, whatever the workspace is built with: the
+// release binary for any stack, or the package manager a JS workspace
+// already uses (M 12-06: the docs are not built around Bun, nor around JS).
+import { Tabs, TabItem, Code } from '@astrojs/starlight/components'
+
+const binary = `mkdir -p ~/.local/bin
+curl -fsSL https://github.com/vznjs/vx/releases/latest/download/vx-linux-x64 -o ~/.local/bin/vx
+chmod +x ~/.local/bin/vx`
+---
+
+<Tabs syncKey="pm">
+  <TabItem label="npm">
+    <Code code="npm install -g @vzn/vx" lang="sh" />
+  </TabItem>
+  <TabItem label="pnpm">
+    <Code code="pnpm add -g @vzn/vx" lang="sh" />
+  </TabItem>
+  <TabItem label="Yarn">
+    <Code code="yarn global add @vzn/vx" lang="sh" />
+  </TabItem>
+  <TabItem label="Bun">
+    <Code code="bun add -g @vzn/vx" lang="sh" />
+  </TabItem>
+  <TabItem label="Binary">
+    <Code code={binary} lang="sh" />
+    <p>
+      Pick the file for your machine: <code>vx-linux-x64</code>, <code>vx-linux-arm64</code>,
+      <code>vx-darwin-arm64</code> or <code>vx-darwin-x64</code>. It needs nothing else installed.
+    </p>
+  </TabItem>
+</Tabs>

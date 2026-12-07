@@ -7,6 +7,8 @@ import Diagram from '../../../../components/guide/diagram/Diagram.astro'
 import { cacheReadOrder, cacheBucketPath } from '../../../../components/docs/pictures/servers.js'
 import { Aside, Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Compare, Takeaway, NextStep } from '../../../../components/learn'
+import PmAdd from '../../../../components/docs/PmAdd.astro'
+import PmExec from '../../../../components/docs/PmExec.astro'
 
 One CI machine builds `@demo/ui`. Every other machine, and every later run, gets the result instead of building it again.
 
@@ -45,8 +47,9 @@ Results go in R2.
 
 ```sh
 mkdir ~/vx-cache-server && cd ~/vx-cache-server
-bun add @vzn/vx-cache-server
 ```
+
+<PmAdd pkgs="@vzn/vx-cache-server" />
 
 ```jsonc title="wrangler.jsonc"
 {
@@ -58,10 +61,7 @@ bun add @vzn/vx-cache-server
 }
 ```
 
-```sh
-bunx wrangler login
-bunx wrangler deploy
-```
+<PmExec pkg="wrangler" args={["login", "deploy"]} />
 
 The first deploy creates the R2 bucket `vx-cache`. Every setting below is a var in `wrangler.jsonc`.
 
@@ -117,21 +117,19 @@ That refusal is good news: the server is up and has an `ALLOW`. Put HTTPS in fro
 
 1. Back in your workspace, add the plugins at its root:
 
-   ```sh
-   bun add -d @vzn/vx-cache @vzn/vx-ci
-   ```
+   <PmAdd pkgs="@vzn/vx-cache @vzn/vx-ci" dev />
 
 2. Name the server in `.vx/workspace.ts`:
 
    ```ts title=".vx/workspace.ts" ins={4,10-14}
    import { defineWorkspace } from '@vzn/vx/config'
    import { github } from '@vzn/vx-ci'
-   import { bun } from '@vzn/vx-lockfile'
+   import { npm } from '@vzn/vx-lockfile'
    import { vxCache } from '@vzn/vx-cache'
 
    export default defineWorkspace({
      plugins: [
-       bun(),
+       npm(),
        github(),
        vxCache({
          url: 'https://cache.example.com',
@@ -193,9 +191,7 @@ A pull request reads its merge ref, then its own branch, then the branch it merg
 
 The server never deletes anything. Give the bucket a lifecycle rule that does. On R2, one day:
 
-```sh
-bunx wrangler r2 bucket lifecycle add vx-cache all '' --expire-days 1
-```
+<PmExec pkg="wrangler" args="r2 bucket lifecycle add vx-cache all '' --expire-days 1" />
 
 On S3, put the same rule in the bucket's lifecycle configuration. A run that misses an expired result runs the task and stores it again.
 

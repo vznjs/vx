@@ -407,9 +407,28 @@ export function fileDeps(lock: Lockfile): string[] {
  */
 function fileDirs(lock: Lockfile, p: string, id: string): string[] {
   const file = id.indexOf('@file:', 1)
-  if (file !== -1) return [id.slice(file + '@file:'.length)]
+  if (file !== -1) {
+    // Bun copies it: the copy a workspace resolves is what a task reads,
+    // and a source saved by rename, or not reinstalled, leaves it as it was.
+    const src = id.slice(file + '@file:'.length)
+    const at = resolvePosix('.', src)
+    const out = new Set([src, `node_modules/${installName(p)}`])
+    for (const [dir, deps] of lock.workspaces) {
+      for (const [name, spec] of deps) {
+        // `file:../x`, or a bare relative path, which Bun reads as one.
+        const rel = spec.startsWith('file:')
+          ? spec.slice('file:'.length)
+          : spec.startsWith('.')
+            ? spec
+            : undefined
+        if (rel !== undefined && resolvePosix(dir, rel) === at)
+          out.add(joinPosix(dir, `node_modules/${name}`)!)
+      }
+    }
+    return [...out].sort()
+  }
   const link = id.indexOf('@link:', 1)
-  if (link === -1) return []
+  if (link === -1) return tarballCopies(lock, p, id)
   const rest = id.slice(link + '@link:'.length)
   if (globalLink(rest)) {
     const out = new Set([`node_modules/${installName(p)}`])
@@ -422,6 +441,52 @@ function fileDirs(lock: Lockfile, p: string, id: string): string[] {
   }
   const dir = resolvePosix('.', rest)
   return lock.workspaces.has(dir) ? [] : [dir]
+}
+
+/**
+ * Where Bun put the copy of a local tarball (`x@../../vendor/x.tgz`, the
+ * spec as its workspace wrote it): bun.lock keeps the integrity it first
+ * read, and a copy installed from another tarball (a checkout of the old
+ * bun.lock, no install) built under the old key and replayed its output.
+ */
+function tarballCopies(lock: Lockfile, p: string, id: string): string[] {
+  const spec = id.slice(id.indexOf('@', 1) + 1)
+  if (GIT_SPEC.test(spec)) return gitCopies(lock, p)
+  if (!/\.(?:tgz|tar\.gz|tar)$/.test(spec) || spec.includes('://')) return []
+  // The id keeps one workspace's spelling; another at another depth names
+  // the same file by another path.
+  const pathOf = (spec: string): string => (spec.startsWith('file:') ? spec.slice(5) : spec)
+  const at = new Set<string>()
+  for (const [dir, deps] of lock.workspaces)
+    for (const s of deps.values()) if (pathOf(s) === spec) at.add(resolvePosix(dir, spec))
+  const out = new Set([`node_modules/${installName(p)}`])
+  for (const [dir, deps] of lock.workspaces) {
+    for (const [name, s] of deps) {
+      if (at.has(resolvePosix(dir, pathOf(s)))) out.add(joinPosix(dir, `node_modules/${name}`)!)
+    }
+  }
+  return [...out].sort()
+}
+
+const GIT_SPEC = /^(?:git\+|git:|github:|gitlab:|bitbucket:|git@)|\.git(?:#|$)/
+
+/**
+ * Where Bun put the copy of a git dependency (`x@git+ssh://…#<sha>`). The
+ * id's commit is what bun.lock names, not what is installed: a checkout of
+ * an older bun.lock, no install, built the newer commit's copy under the
+ * older key.
+ */
+function gitCopies(lock: Lockfile, p: string): string[] {
+  // A nested key's copy sits under its parent, which the walk keys as a whole.
+  const out = new Set(installName(p) === p ? [`node_modules/${p}`] : [])
+  // Each workspace whose dependency resolves to this entry, whatever spelling
+  // it wrote (`x/dep`, `github:x/dep`, a URL): bun.lock's id is Bun's own.
+  for (const [dir, deps] of lock.workspaces) {
+    const from = importerFrom(lock, dir)
+    for (const name of deps.keys())
+      if (resolve(lock, from, name) === p) out.add(joinPosix(dir, `node_modules/${name}`)!)
+  }
+  return [...out].sort()
 }
 
 /** A `link:` to a name in Bun's global link store, not a path. */
@@ -473,9 +538,20 @@ function buildGraph(
   // reaching it with the same bytes installed. Where it sits still decides what
   // it resolves; that is the edges.
   for (const [p, e] of lock.packages) node(p, `${installName(p)}\0${e.id}\0${e.resolution}`)
+  const ownCopies: [dir: string, name: string, node: number][] = []
   for (const [p, e] of lock.packages) {
-    for (const dir of fileDirs(lock, p, e.id))
-      material[index.get(p)!] += `\nfile\0${files.get(dir) ?? ''}`
+    for (const dir of fileDirs(lock, p, e.id)) {
+      // A workspace's own copy is that workspace's: on the shared node, a
+      // project that added the dependency re-keyed every project with it.
+      // It is a node of its own, keyed by its path, which no bun.lock key
+      // spells: a peer on its name reaches it as any copy (`peerCopies`).
+      const name = installName(p)
+      const ws = dir.slice(0, Math.max(0, dir.length - `/node_modules/${name}`.length))
+      if (dir === joinPosix(ws, `node_modules/${name}`) && ws !== '' && lock.workspaces.has(ws)) {
+        if (!index.has(dir)) node(dir, `copy\0${dir}\0${files.get(dir) ?? ''}`)
+        ownCopies.push([ws, name, index.get(dir)!])
+      } else material[index.get(p)!] += `\nfile\0${files.get(dir) ?? ''}`
+    }
   }
   // A patch is part of the package it patches: an edit to one only `b` reaches
   // re-keyed every workspace while it was install-wide. One that names no entry
@@ -534,6 +610,20 @@ function buildGraph(
       else material[own] += `\nunresolved\0${name}\0${spec}`
     }
     peerCopies(own, lock.workspacePeers.get(dir)!)
+  }
+  // Its workspace reads it, and so does a workspace below it that asks for
+  // the name and has no copy of its own (it hashes as none): Node looks up
+  // from there.
+  const owns = new Set(
+    ownCopies
+      .filter(([dir, name]) => (files.get(joinPosix(dir, `node_modules/${name}`)!) ?? '') !== '')
+      .map(([dir, name]) => `${dir}\0${name}`),
+  )
+  for (const [dir, name, copy] of ownCopies) {
+    for (const [w, deps] of lock.workspaces) {
+      const below = w.startsWith(`${dir}/`) && deps.has(name) && !owns.has(`${w}\0${name}`)
+      if (w === dir || below) edges[importers.get(w)!]!.push(copy)
+    }
   }
   // A workspace package's node carries no dependencies of its own — they
   // live on its importer — so the node points at the importer: what a

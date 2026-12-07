@@ -26,6 +26,9 @@ const lists = (e: Entry): boolean =>
   e.type === 'link' ? e.isCurrent : e.entries.some(lists)
 const chapters = section === 'docs' ? route.sidebar.filter((e) => e.type === 'group') : []
 const at = chapters.findIndex(lists)
+// A title whose wrap balancing still leaves one long word alone (M 12-06:
+// no heading ends on one word) keeps its last two words together.
+const title = (t: string) => t.replace(/ (\S+)$/, '\u00a0$1')
 const chapter = at >= 0 ? { n: String(at + 1).padStart(2, '0'), label: chapters[at]!.label } : undefined
 ---
 
@@ -39,7 +42,7 @@ const chapter = at >= 0 ? { n: String(at + 1).padStart(2, '0'), label: chapters[
         <span aria-hidden="true">←</span> {post.kind === 'releases' ? 'Releases' : 'Blog'}
       </a>
       <Byline post={post} avatars />
-      <h1 id={PAGE_TITLE_ID}>{post.title}</h1>
+      <h1 id={PAGE_TITLE_ID}>{title(post.title)}</h1>
       <p class="vx-dek">{post.excerpt}</p>
       <div class:list={['vx-post-cover', { 'vx-post-band': !post.entry.data.cover }]}>
         <Cover post={post} sizes="(min-width: 1100px) 1040px, 100vw" eager title={false} />
@@ -49,7 +52,7 @@ const chapter = at >= 0 ? { n: String(at + 1).padStart(2, '0'), label: chapters[
     <header class="vx-masthead">
       <div>
         <p class="vx-kicker">{kind === 'releases' ? '// vx releases' : '// the vx blog'}</p>
-        <h1 id={PAGE_TITLE_ID}>{route.entry.data.title}</h1>
+        <h1 id={PAGE_TITLE_ID}>{title(route.entry.data.title)}</h1>
         <p class="vx-masthead-lede">{route.entry.data.description}</p>
       </div>
       <a class="vx-rss" href={sectionHref(kind, 'rss.xml')}>
@@ -65,7 +68,7 @@ const chapter = at >= 0 ? { n: String(at + 1).padStart(2, '0'), label: chapters[
         <span class="vx-doc-chapter">{chapter.n}</span>
         {chapter.label}
       </p>
-      <h1 id={PAGE_TITLE_ID}>{route.entry.data.title}</h1>
+      <h1 id={PAGE_TITLE_ID}>{title(route.entry.data.title)}</h1>
     </header>
   ) : (
     <Default />

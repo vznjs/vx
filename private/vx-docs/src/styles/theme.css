@@ -314,3 +314,17 @@ pre.mermaid:not([data-processed]) {
 :root[data-theme='light'] .sl-menu-button:has(~ :popover-open) {
   background-color: var(--sl-color-gray-6);
 }
+
+/* No heading leaves one word alone on its last line (M 12-06): balance
+   every heading's wrap. Starlight sets a heading inline beside its anchor
+   link, so its wrapper is the block that wraps it. */
+.sl-heading-wrapper,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+summary {
+  text-wrap: balance;
+}

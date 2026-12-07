@@ -3,9 +3,10 @@
 Every `vx` command, flag and output. Each command has its own section below.
 
 ```sh
-# The prebuilt standalone binary; inside a project
-# that installs @vzn/vx, it runs that one (§ Which vx runs):
-bun add -g @vzn/vx
+# The prebuilt standalone binary, with your package manager
+# (npm, pnpm, Yarn or Bun); inside a project that installs
+# @vzn/vx, it runs that one (§ Which vx runs):
+npm install -g @vzn/vx
 
 # From source (Bun ≥ 1.4.4):
 bun src/bin.ts --version
@@ -3382,6 +3383,8 @@ that no longer matches the lockfile.
   yet) keys nothing, so it refuses nothing.
 - An edit in a `link:` or `file:` directory the lockfile names needs no
   `vx lock`: the plugin digests it anew, and `vx lock --check` accepts it.
+- A lockfile changed beside such an edit still refuses a run and fails
+  `vx lock --check`.
 - A digest that moved while the lockfile and those files did not (a
   plugin upgrade) fails `vx lock --check` and refuses a run.
 - `--affected` reads the base commit's copy to find a deleted project's
@@ -4369,10 +4372,11 @@ the same version: the project's dependency first, then the global vx.
   moves.
 - `-g` works wherever it runs. It never hands the call to a project's vx,
   and never touches a `package.json` or a plugin.
-- Run as the project's own vx, `-g` refuses:
+- Run as the project's own vx, `-g` refuses, naming the project's own
+  package manager:
 
 ```text
-vx upgrade -g: no global vx ran — <path> is the project's own. Install one (bun add -g @vzn/vx), or run `vx upgrade` to move the project's
+vx upgrade -g: no global vx ran — <path> is the project's own. Install one (npm install -g @vzn/vx@latest), or run `vx upgrade` to move the project's
 ```
 
 </div>
@@ -4486,8 +4490,11 @@ devDependency with your workspace's own package manager.
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
 
-- The global install uses the package manager that ran init, else Bun.
-  Under Yarn 2+, which has no `yarn global`, it uses Bun too.
+- The global install uses the package manager that ran init, else the
+  workspace's own, else one on `PATH`. It never uses Yarn 2+, which has
+  no `yarn global`. npm installs into its own global prefix.
+- A hint that names vx-migrate uses the workspace's own one-off runner:
+  `npx`, `pnpm dlx`, `yarn dlx` (Yarn 2+) or `bunx`.
 - The global install is skipped when the `vx` on `PATH` is already that
   version.
 - The devDependency goes under the topmost `package.json`.
@@ -4589,6 +4596,9 @@ edges.
   `prettier --check .` failed on the locks.
 - Beside a `biome.json(c)`, it names the `files.includes` lines biome
   needs.
+- Typed eslint (`projectService`, `parserOptions.project`) fails on a
+  file no `tsconfig.json` takes. For each such config it wrote, it names
+  the eslint ignores line, in `--dry` too.
 - Where a package's tsconfig would compile the config it wrote and lists
   an `exclude`, the config joins that list. With none, a note says to add
   one.

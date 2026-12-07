@@ -116,6 +116,106 @@ describe('vx init with no package.json', () => {
     expect(r.out).not.toContain('.vx/*.lock')
   })
 
+  // honojs/middleware: typed eslint (projectService) failed every package on
+  // the vx.config.ts init wrote, which no tsconfig took.
+  it('names the configs typed eslint would fail on', async () => {
+    const root = await tmp('vx-init-eslint-')
+    const eslint =
+      'export default [{ languageOptions: { parserOptions: { projectService: true } } }]\n'
+    await writeFile(path.join(root, 'eslint.config.mjs'), eslint)
+    await writeFile(path.join(root, 'tsconfig.json'), '{ "include": ["src"] }\n')
+    const r = await vx(root, ['init'])
+    expect([r.code, r.err]).toEqual([0, ''])
+    expect(r.out.replace(/\s+/g, ' ')).toContain(
+      'eslint.config.mjs lints with types, which fails on a file no tsconfig takes, as 2 configs are (.vx/workspace.ts, vx.config.ts): add ".vx/workspace.ts" and "**/vx.config.ts" to its ignores, or them to a tsconfig\'s "include"',
+    )
+  })
+
+  it('names nothing when a tsconfig takes the configs, or eslint is untyped', async () => {
+    const typed =
+      'export default [{ languageOptions: { parserOptions: { projectService: true } } }]\n'
+    const cases: [eslint: string, files: Record<string, string>][] = [
+      // An include reaches vx.config.ts; `files` names the dot directory's file.
+      [typed, { 'tsconfig.json': '{ "include": ["."], "files": [".vx/workspace.ts"] }' }],
+      // A solution file's reference takes them, as honojs/middleware's does.
+      [
+        typed,
+        {
+          'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.cfg.json" }] }',
+          'tsconfig.cfg.json': '{ "include": ["vx.config.ts", ".vx/workspace.ts"] }',
+        },
+      ],
+      [
+        'export default [{ languageOptions: { parserOptions: { projectService: false } } }]\n',
+        { 'tsconfig.json': '{ "include": ["src"] }' },
+      ],
+      [
+        "// projectService: true\nexport default [{ ignores: ['**/vx.config.ts', '.vx/'] }]\n",
+        { 'tsconfig.json': '{ "include": ["src"] }' },
+      ],
+    ]
+    for (const [eslint, files] of cases) {
+      const root = await tmp('vx-init-eslint-quiet-')
+      await writeFile(path.join(root, 'eslint.config.mjs'), eslint)
+      for (const [name, text] of Object.entries(files)) await writeFile(path.join(root, name), text)
+      const r = await vx(root, ['init'])
+      expect([r.code, r.err, r.out.includes('lints with types')]).toEqual([0, '', false])
+    }
+  })
+
+  // eslint reads tsconfig.json alone; tsc's default include skips `.vx`; an
+  // array `extends` hands down its include; an ignored config is not named.
+  it('names what typed eslint fails on, as eslint and tsc read tsconfigs', async () => {
+    const typed =
+      'export default [{ languageOptions: { parserOptions: { projectService: true } } }]\n'
+    const cases: [eslint: string, files: Record<string, string>, named: string][] = [
+      [typed, { 'tsconfig.json': '{ "compilerOptions": {} }' }, '(.vx/workspace.ts)'],
+      [
+        typed,
+        {
+          'tsconfig.json': '{ "include": ["src"] }',
+          'tsconfig.build.json': '{ "include": ["."] }',
+        },
+        '(.vx/workspace.ts, vx.config.ts)',
+      ],
+      [
+        typed,
+        {
+          'tsconfig.json': '{ "extends": ["./tsconfig.base.json"] }',
+          'tsconfig.base.json': '{ "include": ["src"] }',
+        },
+        '(.vx/workspace.ts, vx.config.ts)',
+      ],
+      // A referenced project's default include stops at its own directory.
+      [
+        typed,
+        {
+          'tsconfig.json': '{ "files": [], "references": [{ "path": "./tools" }] }',
+          'tools/tsconfig.json': '{ "compilerOptions": {} }',
+        },
+        '(.vx/workspace.ts, vx.config.ts)',
+      ],
+      [
+        "export default [{ ignores: ['**/vx.config.ts'], languageOptions: { parserOptions: { projectService: true } } }]\n",
+        { 'tsconfig.json': '{ "include": ["src"] }' },
+        '(.vx/workspace.ts)',
+      ],
+    ]
+    for (const [eslint, files, named] of cases) {
+      const root = await tmp('vx-init-eslint-named-')
+      await writeFile(path.join(root, 'eslint.config.mjs'), eslint)
+      for (const [name, text] of Object.entries(files)) {
+        await mkdir(path.dirname(path.join(root, name)), { recursive: true })
+        await writeFile(path.join(root, name), text)
+      }
+      const r = await vx(root, ['init', '--dry'])
+      expect([r.code, r.err]).toEqual([0, ''])
+      expect(r.out.replace(/\s+/g, ' ')).toContain(
+        `lints with types, which fails on a file no tsconfig takes, as ${named.includes(',') ? '2 configs are' : 'this config is'} ${named}`,
+      )
+    }
+  })
+
   // A `.vx/` line hid the workspace file init wrote: the first clone had no
   // workspace, and init said nothing, where vx-migrate names it.
   it('names the written files .gitignore drops', async () => {
@@ -573,7 +673,9 @@ describe('vx init in a repo with a package.json and no Turbo or Nx', () => {
       return (JSON.parse(r.out) as { next: string }).next
     }
     const declare = 'declare a task in vx.config.ts, then vx lock && vx run <task>'
-    const mapped = `bunx @vzn/vx-migrate to make package.json scripts tasks, or ${declare}`
+    // Named with the workspace's own runner: npm's with no lockfile, pnpm's beside pnpm-workspace.yaml.
+    const mapped = (runner: string): string =>
+      `${runner} @vzn/vx-migrate to make package.json scripts tasks, or ${declare}`
     expect([
       await next('{"name":"r","scripts":{"build":"tsc"}}'),
       await next('{"name":"r","private":true,"workspaces":["packages/*"]}'),
@@ -581,7 +683,7 @@ describe('vx init in a repo with a package.json and no Turbo or Nx', () => {
       await next('{"name":"r","scripts":{}}'),
       // A byte-order mark, which npm strips: JSON.parse threw on it.
       await next('﻿{"name":"r","scripts":{"build":"tsc"}}'),
-    ]).toEqual([mapped, mapped, mapped, declare, mapped])
+    ]).toEqual([mapped('npx'), mapped('npx'), mapped('pnpm dlx'), declare, mapped('npx')])
   })
 })
 
@@ -616,10 +718,10 @@ describe('initInstalls', () => {
 
   it('skips a global vx already at the version; no package.json, no local install', () => {
     expect(initInstalls('1.2.3', undefined, null, '1.2.3')).toEqual([])
-    // No runner started init (the compiled binary): Bun, which vx needs anyway, not npm.
-    expect(initInstalls('1.2.3', undefined, null, '1.2.2')).toEqual([
-      { argv: ['bun', 'add', '-g', '@vzn/vx@1.2.3'], cwd: null },
-    ])
+    // No runner started init (the compiled binary): a manager the machine has.
+    expect(
+      initInstalls('1.2.3', undefined, null, '1.2.2', '/bin/vx', [], (b) => b === 'npm'),
+    ).toEqual([{ argv: ['npm', 'install', '-g', '@vzn/vx@1.2.3'], cwd: null }])
   })
 })
 

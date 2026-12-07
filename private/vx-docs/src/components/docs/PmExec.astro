@@ -1,0 +1,28 @@
+---
+// A one-off package command in each package manager's own words, for a
+// tool that only a JS workspace runs (@vzn/vx-migrate, skills).
+import { Tabs, TabItem, Code } from '@astrojs/starlight/components'
+
+interface Props {
+  pkg: string
+  // One command, or several run one after another.
+  args?: string | string[]
+}
+const { pkg, args = '' } = Astro.props
+const each = (line: (tail: string) => string) =>
+  (Array.isArray(args) ? args : [args]).map((a) => line(a ? ` ${a}` : '')).join('\n')
+const runners: Array<[string, string]> = [
+  ['npm', each((t) => `npm exec ${pkg} --${t}`)],
+  ['pnpm', each((t) => `pnpm dlx ${pkg}${t}`)],
+  ['Yarn', each((t) => `yarn dlx ${pkg}${t}`)],
+  ['Bun', each((t) => `bunx ${pkg}${t}`)],
+]
+---
+
+<Tabs syncKey="pm">
+  {runners.map(([label, line]) => (
+    <TabItem label={label}>
+      <Code code={line} lang="sh" />
+    </TabItem>
+  ))}
+</Tabs>

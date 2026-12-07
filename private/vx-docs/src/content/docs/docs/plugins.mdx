@@ -7,6 +7,7 @@ import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { pluginsAroundRun } from '../../../components/docs/pictures/plugins.js'
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Compare, Takeaway, NextStep } from '../../../components/learn'
+import PmAdd from '../../../components/docs/PmAdd.astro'
 
 You already use two plugins: `vxCache()` for the remote cache and `dte()` for Distributed task
 execution. Every plugin works the same way. See the ones your workspace loads:
@@ -30,19 +31,17 @@ vx info
 
 1. Install it next to vx:
 
-   ```sh
-   bun add -d @vzn/vx-lockfile @vzn/vx-otel
-   ```
+   <PmAdd pkgs="@vzn/vx-lockfile @vzn/vx-otel" dev />
 
 2. Call it in `plugins`:
 
    ```ts title=".vx/workspace.ts" ins={2-3,6}
    import { defineWorkspace } from '@vzn/vx/config'
-   import { bun } from '@vzn/vx-lockfile'
+   import { npm } from '@vzn/vx-lockfile'
    import { otel } from '@vzn/vx-otel'
 
    export default defineWorkspace({
-     plugins: [bun(), otel({ serviceName: 'demo' })],
+     plugins: [npm(), otel({ serviceName: 'demo' })],
    })
    ```
 
@@ -181,18 +180,18 @@ Next: [Distributed task execution](../distributed-task-execution/).
 </TabItem>
 <TabItem label="Lockfile">
 
-A `bun.lock` edit reruns only the projects whose dependencies changed.
+A `package-lock.json` edit reruns only the projects whose dependencies changed.
 
 ```ts title=".vx/workspace.ts"
 import { defineWorkspace } from '@vzn/vx/config'
-import { bun } from '@vzn/vx-lockfile'
+import { npm } from '@vzn/vx-lockfile'
 
 export default defineWorkspace({
-  plugins: [bun()],
+  plugins: [npm()],
 })
 ```
 
-`pnpm()`, `npm()` and `yarn()` do the same for their lockfiles. Next: [Lockfiles](../lockfiles/).
+`pnpm()`, `yarn()` and `bun()` do the same for their lockfiles. Next: [Lockfiles](../lockfiles/).
 
 </TabItem>
 <TabItem label="Slow tasks first">
@@ -235,11 +234,11 @@ Start from your `turbo.json` or Nx graph, a temporary step while you move to `vx
 
 ```ts title=".vx/workspace.ts"
 import { defineWorkspace } from '@vzn/vx/config'
-import { bun } from '@vzn/vx-lockfile'
+import { npm } from '@vzn/vx-lockfile'
 import { turbo } from '@vzn/vx-migrate'
 
 export default defineWorkspace({
-  plugins: [turbo(), bun()],
+  plugins: [turbo(), npm()],
 })
 ```
 
@@ -517,7 +516,7 @@ The adapters, each with its own options:
 | `env` | `github()`: variables the run hands its workers. | `{}` |
 | `tags` | `gitlab()`: runner tags for each machine size. | none |
 | `image` | `docker()`: an image with Bun and git. | required |
-| `prepare` | `docker()`: a shell line before the worker starts, such as `bun install`. | none |
+| `prepare` | `docker()`: a shell line before the worker starts, such as your install command. | none |
 
 ### `github()` and `gitlab()` from `@vzn/vx-ci`
 

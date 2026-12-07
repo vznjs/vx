@@ -12,7 +12,8 @@
 // dependencies". The other files the digests read (`extras`: a `link:`
 // directory, a patch) are handed to the claimant with their recorded hashes:
 // a linked directory is edited with no install, so one that moved is the
-// claimant's to digest anew, not a refusal, and the proof waits for it.
+// claimant's to digest anew, not a refusal; the file is then proved by
+// the claimant's digests under the recorded hashes.
 
 import {
   DEPENDENCIES_LOCK_NAME,
@@ -40,11 +41,20 @@ export async function lockedFiles(
   lock: DependenciesLock | null,
   /** The run's projects, by which a project directory names its record. */
   projects: readonly { name: string; dir: string }[],
-  /** The claimant's digests of `file` as it is now, each extra file with its hash now. */
+  /**
+   * The claimant's digests of `file` as it is now, each extra file with its
+   * hash now; with `asOf`, as if each extra held that hash (`asRecorded`
+   * when the claimant answered so).
+   */
   now: (
     file: string,
+    asOf?: Readonly<Record<string, string>>,
   ) => Promise<
-    | { projects: Readonly<Record<string, string>>; extras?: Readonly<Record<string, string>> }
+    | {
+        projects: Readonly<Record<string, string>>
+        extras?: Readonly<Record<string, string>>
+        asRecorded?: true
+      }
     | undefined
   >,
 ): Promise<KeyHookContext['locked']> {
@@ -57,12 +67,21 @@ export async function lockedFiles(
     if (!bytes.has(file)) throw stale()
     const live = await now(file)
     if (live === undefined) throw stale()
-    // An extra file that moved since is the claimant's to digest anew.
-    if (Bun.deepEquals(live.extras ?? {}, rec.extras)) {
-      for (const p of projects)
-        if (rec.has(p.name) && (live.projects[p.name] || undefined) !== rec.of(p.name))
-          throw stale()
+    // An extra file that moved since is the claimant's to digest anew, but
+    // the file itself must still be what was locked: digested under the
+    // recorded extras, it gives the recorded digests. Such a claimant's
+    // extras are named by the file, so another set is the file's change.
+    let digests: Readonly<Record<string, string>> | undefined = live.projects
+    const extras = live.extras ?? {}
+    if (!Bun.deepEquals(extras, rec.extras)) {
+      const asOf = await now(file, rec.extras)
+      digests = asOf?.asRecorded === true ? asOf.projects : undefined
+      const named = (r: Readonly<Record<string, string>>) => Object.keys(r).sort()
+      if (digests !== undefined && !Bun.deepEquals(named(extras), named(rec.extras))) throw stale()
     }
+    if (digests !== undefined)
+      for (const p of projects)
+        if (rec.has(p.name) && (digests[p.name] || undefined) !== rec.of(p.name)) throw stale()
     records.set(file, {
       extras: rec.extras,
       digest(projectDir) {

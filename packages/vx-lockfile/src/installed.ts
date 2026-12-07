@@ -59,6 +59,26 @@ const obj = (v: unknown): Json =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {}
 
 /**
+ * What makes an npm entry and its installed record one version of other
+ * bytes, if anything: a tarball's or a git source's integrity or
+ * `resolved` (a git dependency records no integrity). A registry entry is
+ * left out: a mirror rewrites its `resolved` alone, and a lockfile from
+ * npm 6 keeps a sha1 integrity the install records as sha512.
+ */
+function otherBytes(want: Json, have: Json): string | undefined {
+  const [r, s] = [want['resolved'], have['resolved']]
+  const source = (v: unknown): v is string =>
+    typeof v === 'string' && !/^https?:/.test(v) && v.includes(':')
+  if (!source(r) && !source(s)) return undefined
+  if (r !== s)
+    return `${String(s ?? have['version'])}, the lockfile names ${String(r ?? want['version'])}`
+  const [a, b] = [want['integrity'], have['integrity']]
+  if (typeof a === 'string' && typeof b === 'string' && a !== b)
+    return `${String(s)} of another integrity than the lockfile names`
+  return undefined
+}
+
+/**
  * npm's hidden lockfile: each installed path's version. A path the lockfile
  * leaves out, or one it names at another version, is another install; one
  * it names that the tree lacks too, when the install should have it: a
@@ -88,17 +108,23 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
   const linked = Object.keys(tree).some((p) => p.startsWith('node_modules/.store/'))
   const have = new Set<string>()
   if (linked) {
-    const listed = new Set<string>()
+    const listed = new Map<string, Json[]>()
     for (const [p, raw] of Object.entries(lock)) {
       const version = obj(raw)['version']
-      if (p.includes('node_modules/') && typeof version === 'string')
-        listed.add(`${nameAt(p)}@${version}`)
+      if (p.includes('node_modules/') && typeof version === 'string') {
+        const id = `${nameAt(p)}@${version}`
+        listed.set(id, [...(listed.get(id) ?? []), obj(raw)])
+      }
     }
     for (const [p, raw] of Object.entries(tree)) {
       const version = obj(raw)['version']
       if (!p.startsWith('node_modules/.store/') || typeof version !== 'string') continue
       const id = `${nameAt(p)}@${version}`
-      if (!listed.has(id)) return `${id} is installed, and the lockfile does not list it`
+      const entries = listed.get(id)
+      if (entries === undefined) return `${id} is installed, and the lockfile does not list it`
+      const other = otherBytes(entries[0]!, obj(raw))
+      if (other !== undefined && entries.every((e) => otherBytes(e, obj(raw)) !== undefined))
+        return `${id} is ${other}`
       have.add(id)
     }
   }
@@ -113,6 +139,10 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     ) {
       return `${p} is ${String(t['version'] ?? t['resolved'])}, the lockfile names ${String(w['version'] ?? w['resolved'])}`
     }
+    // One version, other bytes: a tarball (`file:x.tgz`) or a git commit
+    // the lockfile moved under an unchanged package.json version.
+    const other = otherBytes(w, t)
+    if (other !== undefined) return `${p} is ${other}`
   }
   const keys = { packages: new Set(Object.keys(lock)) }
   const workspaces = Object.values(lock)
@@ -647,8 +677,17 @@ function storeCompare(
     seen.add(entry)
     queue.push(entry)
   }
-  for (const dir of lock.workspaces.keys()) {
-    for (const [, to] of links(path.join(root, dir, 'node_modules'))) visit(to)
+  for (const [dir, deps] of lock.workspaces) {
+    for (const [name, to] of links(path.join(root, dir, 'node_modules'))) {
+      // A link bun.lock gives the workspace no dependency for: a checkout of
+      // an older bun.lock, no install, left a package the key never folds,
+      // and a build that read it replayed after the package moved.
+      // The root is left out: a bunfig `publicHoistPattern` links packages
+      // there that it does not depend on. Bun prunes a workspace's links.
+      if (dir !== '.' && !deps.has(name))
+        return `${dir}'s ${name} is installed, and the lockfile does not list it`
+      visit(to)
+    }
   }
   for (let entry = queue.pop(); entry !== undefined; entry = queue.pop()) {
     const deps = wanted.get(storeId(entry))

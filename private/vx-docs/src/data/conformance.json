@@ -1227,6 +1227,9 @@
       "docs": "holds docs, the site, releases or the repo to the code"
     }
   },
+  "notes": [
+    "moon fetched no toolchain plugins (exit 1, found system-ad7abb72e596dcc556ad0fc2e87dcb23949f91d8280fc61c94cfec6224695c59.wasm), so it runs without them:\nError: plugin::loader::registry::load_failure\n\n  × Failed to load plugin from ghcr.io/moonrepo/bun_toolchain:1.0.5 registry.\n  ├─▶ error sending request for url (https://ghcr.io/v2/moonrepo/\n  │   bun_toolchain/blobs/\n  │   sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a)\n  ├─▶ client error (Connect)\n  ╰─▶ tunnel error: unsuccessful\n\n"
+  ],
   "tools": {
     "vx": "this commit",
     "turbo": "2.11.10",
@@ -1238,14 +1241,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1965,
-        "can": 1965,
-        "of": 2034
+        "pass": 1966,
+        "can": 1966,
+        "of": 2035
       },
       "correctness": {
-        "pass": 1634,
-        "can": 1634,
-        "of": 1695
+        "pass": 1635,
+        "can": 1635,
+        "of": 1696
       },
       "efficiency": {
         "pass": 331,
@@ -1278,9 +1281,9 @@
         "of": 497
       },
       "outputs": {
-        "pass": 314,
-        "can": 314,
-        "of": 325
+        "pass": 315,
+        "can": 315,
+        "of": 326
       },
       "config": {
         "pass": 31,
@@ -1305,14 +1308,14 @@
     },
     "turbo": {
       "all": {
-        "pass": 1324,
-        "can": 1730,
-        "of": 2034
+        "pass": 1325,
+        "can": 1731,
+        "of": 2035
       },
       "correctness": {
-        "pass": 1078,
-        "can": 1407,
-        "of": 1695
+        "pass": 1079,
+        "can": 1408,
+        "of": 1696
       },
       "efficiency": {
         "pass": 246,
@@ -1345,9 +1348,9 @@
         "of": 497
       },
       "outputs": {
-        "pass": 239,
-        "can": 312,
-        "of": 325
+        "pass": 240,
+        "can": 313,
+        "of": 326
       },
       "config": {
         "pass": 26,
@@ -1372,14 +1375,14 @@
     },
     "nx": {
       "all": {
-        "pass": 1346,
-        "can": 1770,
-        "of": 2034
+        "pass": 1347,
+        "can": 1771,
+        "of": 2035
       },
       "correctness": {
-        "pass": 1058,
-        "can": 1437,
-        "of": 1695
+        "pass": 1059,
+        "can": 1438,
+        "of": 1696
       },
       "efficiency": {
         "pass": 288,
@@ -1412,9 +1415,9 @@
         "of": 497
       },
       "outputs": {
-        "pass": 227,
-        "can": 312,
-        "of": 325
+        "pass": 228,
+        "can": 313,
+        "of": 326
       },
       "config": {
         "pass": 18,
@@ -1439,14 +1442,14 @@
     },
     "vite-task": {
       "all": {
-        "pass": 978,
-        "can": 1334,
-        "of": 2034
+        "pass": 979,
+        "can": 1335,
+        "of": 2035
       },
       "correctness": {
-        "pass": 821,
-        "can": 1120,
-        "of": 1695
+        "pass": 822,
+        "can": 1121,
+        "of": 1696
       },
       "efficiency": {
         "pass": 157,
@@ -1479,9 +1482,9 @@
         "of": 497
       },
       "outputs": {
-        "pass": 212,
-        "can": 312,
-        "of": 325
+        "pass": 213,
+        "can": 313,
+        "of": 326
       },
       "config": {
         "pass": 20,
@@ -1506,14 +1509,14 @@
     },
     "nix": {
       "all": {
-        "pass": 1055,
-        "can": 1337,
-        "of": 2034
+        "pass": 1056,
+        "can": 1338,
+        "of": 2035
       },
       "correctness": {
-        "pass": 906,
-        "can": 1149,
-        "of": 1695
+        "pass": 907,
+        "can": 1150,
+        "of": 1696
       },
       "efficiency": {
         "pass": 149,
@@ -1546,9 +1549,9 @@
         "of": 497
       },
       "outputs": {
-        "pass": 236,
-        "can": 319,
-        "of": 325
+        "pass": 237,
+        "can": 320,
+        "of": 326
       },
       "config": {
         "pass": 16,
@@ -1573,14 +1576,14 @@
     },
     "moon": {
       "all": {
-        "pass": 1209,
-        "can": 1646,
-        "of": 2034
+        "pass": 1210,
+        "can": 1647,
+        "of": 2035
       },
       "correctness": {
-        "pass": 966,
-        "can": 1356,
-        "of": 1695
+        "pass": 967,
+        "can": 1357,
+        "of": 1696
       },
       "efficiency": {
         "pass": 243,
@@ -1613,9 +1616,9 @@
         "of": 497
       },
       "outputs": {
-        "pass": 195,
-        "can": 315,
-        "of": 325
+        "pass": 196,
+        "can": 316,
+        "of": 326
       },
       "config": {
         "pass": 24,
@@ -14086,6 +14089,38 @@
           "status": "fail",
           "step": 3,
           "detail": "a#build replayed and left packages/a/report.txt \"report\\n\", expected none"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/restored-program-runs-at-once",
+      "ref": "hqiwv7",
+      "category": "outputs",
+      "kind": "correctness",
+      "title": "A program restored from the cache runs at once in the task after it, however many restore together",
+      "why": "A restore that writes a program while other tasks start can leave the file open for writing in a child process, and running it then fails with \"text file busy\". The failure shows only on warm runs with many tasks at once, never on the cold run that built it.",
+      "from": [
+        "restore-umask",
+        "artifact-roundtrip"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
         },
         "moon": {
           "status": "pass"

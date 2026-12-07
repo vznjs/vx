@@ -11,6 +11,8 @@ interface State {
   scenario: Scenario
   planner: Schedule | undefined
   plannerM: Metrics | undefined
+  /** The best run the scenario allows, by trying every move. */
+  best: { schedule: Schedule; exhaustive: boolean; moves: number } | undefined
   /** The run as moved by hand, once a task was dragged; else the planner's is shown. */
   mine: Schedule | undefined
   /** Workers removed from your run: a replan does not bring them back. */
@@ -24,6 +26,7 @@ const st: State = {
   scenario: starter(),
   planner: undefined,
   plannerM: undefined,
+  best: undefined,
   mine: undefined,
   removed: new Set(),
   selected: undefined,
@@ -85,7 +88,9 @@ function restore(from: string[], to: string[]): void {
   localStorage.setItem(SAVED, JSON.stringify(st.scenario))
   $<HTMLInputElement>('any').checked = st.scenario.anyKind === true
   if (st.selected?.kind === 'task' && task(st.selected.id) === undefined) st.selected = undefined
+  st.best = undefined
   if (st.planner === undefined) schedulePlay()
+  else void solveNow(seq)
   drawGraph()
   drawTask()
   drawRun()
@@ -227,6 +232,17 @@ async function plan(): Promise<void> {
   st.planner = body.schedule
   st.plannerM = body.schedule === undefined ? undefined : metrics(st.scenario, body.schedule)
   if (st.mine !== undefined && st.planner !== undefined) st.mine = replace(st.mine, st.planner)
+  st.best = undefined
+  drawRun()
+  await solveNow(mine)
+}
+
+/** The best run for the scenario now, unless an edit came since (`at`, the play it follows). */
+async function solveNow(at: number): Promise<void> {
+  const body = { ...st.scenario, ...(st.mine === undefined ? {} : { expected: st.mine }) }
+  const solved = await fetch('/api/solve', { method: 'POST', body: JSON.stringify(body) })
+  if (at !== seq || !solved.ok) return
+  st.best = (await solved.json()) as State['best']
   drawRun()
 }
 
@@ -267,10 +283,12 @@ function withIdle(p: Schedule): Schedule {
 function replace(mine: Schedule, planner: Schedule): Schedule {
   const base = withIdle(planner)
   const cpu = new Map(st.scenario.sizes.map((z) => [z.name, z.cpu]))
+  // A preset kind stays a kind with Any size off: a switch never takes a row from you.
+  const kinds = new Map([...SIZES.map((z) => [z.name, z.cpu] as const), ...cpu])
   const lanes = [
     ...mine.lanes
-      .filter((l) => cpu.has(l.size) || base.lanes.some((b) => b.id === l.id))
-      .map((l) => ({ ...l, cores: cpu.get(l.size) ?? l.cores })),
+      .filter((l) => kinds.has(l.size) || base.lanes.some((b) => b.id === l.id))
+      .map((l) => ({ ...l, cores: kinds.get(l.size) ?? l.cores })),
     // Your rows are yours: only a worker you declared since (+ Worker) joins them, never one
     // the planner asked, so the Any size switch changes the planner's run, not yours.
     ...base.lanes.filter(
@@ -286,7 +304,7 @@ function replace(mine: Schedule, planner: Schedule): Schedule {
     const to = lanes.find((l) => cannotRun(st.scenario, l, x.id) === undefined)
     return to === undefined ? x : { ...x, worker: to.id }
   })
-  return place(st.scenario, { lanes, slots, endMs: 0 })
+  return noEmpty(place(st.scenario, { lanes, slots, endMs: 0 }))
 }
 
 /** A run's numbers count only the workers it asked: a declared worker with no task costs nothing. */
@@ -322,6 +340,36 @@ const num = (ms: number): string => {
   return v.toFixed(Math.abs(v) < 10 ? 3 : 1)
 }
 
+/** Each run's wall time and CPU as bars, each on one scale: the difference at a glance. */
+function computeBars(
+  runs: readonly { name: string; heldCoreMs: number; endMs: number; workers: number }[],
+  scaleMs = Math.max(1, ...runs.map((r) => r.heldCoreMs)),
+): string {
+  // One bar per run, one colour per run everywhere: its length is CPU time, and the strip
+  // inside it is wall time, on the same scale (a second is a core·second), so wall always
+  // sits inside CPU. `scaleMs` is shared by every bar compared. The numbers say how far from the least.
+  const kind = (name: string): string =>
+    name === 'Planner' ? 'planner' : name === 'Yours' ? 'mine' : 'best'
+  const leastCpu = Math.min(...runs.map((r) => r.heldCoreMs))
+  const leastWall = Math.min(...runs.map((r) => r.endMs))
+  const vs = (v: number, least: number, unit: string): string =>
+    v > least + 0.5 ? ` <em class="worse">+${num(v - least)} ${unit}</em>` : ''
+  return `<div class="compute">${runs
+    .map(
+      (r) =>
+        `<span class="name ${kind(r.name)}">${esc(r.name)}</span><span class="track"><span class="fill ${kind(r.name)}" style="width:${(100 * r.heldCoreMs) / scaleMs}%"></span><span class="wall ${kind(r.name)}" style="width:${(100 * r.endMs) / scaleMs}%"></span></span><span class="val">CPU <b>${num(r.heldCoreMs)} core·s</b>${vs(r.heldCoreMs, leastCpu, 'core·s')} · wall <b>${num(r.endMs)} s</b>${vs(r.endMs, leastWall, 's')} · ${r.workers} worker${r.workers === 1 ? '' : 's'}</span>`,
+    )
+    .join('')}</div>`
+}
+
+/** A run's broken rules, named: such a run is no answer to beat. */
+const broken = (v: readonly string[]): string =>
+  v.length === 0
+    ? ''
+    : `<span class="bad" title="${esc(v.join('\n'))}">breaks ${v.length} rule${v.length === 1 ? '' : 's'}</span>`
+
+const used = (x: Schedule): number => new Set(x.slots.map((sl) => sl.worker)).size
+
 function drawRun(): void {
   localStorage.setItem(
     SAVED_MINE,
@@ -335,7 +383,10 @@ function drawRun(): void {
     $('numbers').innerHTML = `<div class="problems">${st.problems.map(esc).join('<br>')}</div>`
     $('planner-numbers').innerHTML = ''
     $('planner').innerHTML = ''
+    $('best-numbers').innerHTML = ''
+    $('best').innerHTML = ''
     $('run').innerHTML = ''
+    $('compute').innerHTML = ''
     return
   }
   // Placed by the lab's rules (whole cores, earliest start), as every edit and the test place it.
@@ -345,15 +396,38 @@ function drawRun(): void {
     Math.abs(b - a) < 0.5
       ? ''
       : ` <em class="${b < a ? 'better' : 'worse'}">${b > a ? '+' : '−'}${num(Math.abs(b - a))} ${unit}</em>`
+  // The benchmark: no run can end sooner than its longest chain after the first startup.
+  const ideal = pm.lineMs
+  const vsIdeal = (end: number): string =>
+    end - ideal > 0.5
+      ? ` <em class="worse" title="past the ideal">+${num(end - ideal)} s</em>`
+      : ' <em class="better">ideal</em>'
+  const idealTitle = `the longest chain, ${pm.criticalPath.join(' → ')}: ${num(pm.criticalPathMs)} s, after the first startup`
   $('planner-numbers').innerHTML =
-    `<span>Wall <b>${num(p.endMs)} s</b></span><span>CPU <b>${num(pm.heldCoreMs)} core·s</b></span>`
+    `<span title="${esc(idealTitle)}">Ideal <b>${num(ideal)} s</b></span><span>Wall <b>${num(p.endMs)} s</b>${vsIdeal(p.endMs)}</span><span>CPU <b>${num(pm.heldCoreMs)} core·s</b></span>${broken(pm.violations)}`
   $('numbers').innerHTML =
-    `<span>Wall <b>${num(run.endMs)} s</b>${diff(p.endMs, run.endMs, 's')}</span><span>CPU <b>${num(m.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, m.heldCoreMs, 'core·s')}</span>${
-      run.endMs < p.endMs - 0.5 ||
-      (Math.abs(run.endMs - p.endMs) < 0.5 && m.heldCoreMs < pm.heldCoreMs - 0.5)
+    `<span title="${esc(idealTitle)}">Ideal <b>${num(ideal)} s</b></span><span>Wall <b>${num(run.endMs)} s</b>${vsIdeal(run.endMs)}</span><span>CPU <b>${num(m.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, m.heldCoreMs, 'core·s')}</span>${broken(m.violations)}${
+      m.violations.length === 0 &&
+      (run.endMs < p.endMs - 0.5 ||
+        (Math.abs(run.endMs - p.endMs) < 0.5 && m.heldCoreMs < pm.heldCoreMs - 0.5))
         ? '<button id="test" type="button" title="Play your run and the planner on every mix of task times: each faster, as history, slower">Test</button>'
         : ''
     }${st.mine === undefined ? '' : '<button id="reset" type="button">Back to the planner\'s</button>'}`
+  const bestRun = st.best?.schedule.lanes.length ? st.best.schedule : undefined
+  $('compute').innerHTML = computeBars([
+    { name: 'Planner', heldCoreMs: pm.heldCoreMs, endMs: p.endMs, workers: used(p) },
+    ...(bestRun === undefined
+      ? []
+      : [
+          {
+            name: 'Best possible',
+            heldCoreMs: metrics(st.scenario, bestRun).heldCoreMs,
+            endMs: bestRun.endMs,
+            workers: used(bestRun),
+          },
+        ]),
+    { name: 'Yours', heldCoreMs: m.heldCoreMs, endMs: run.endMs, workers: used(run) },
+  ])
   const test = document.getElementById('test')
   if (test !== null) test.onclick = () => void stressTest(run)
   const reset = document.getElementById('reset')
@@ -366,7 +440,7 @@ function drawRun(): void {
     }
   const widthPx = Math.max(600, $('run').clientWidth - 230)
   // One scale for both: the planner's run and yours, end against end.
-  const spanMs = Math.max(p.endMs, run.endMs, pm.lineMs, 1) * 1.04
+  const spanMs = Math.max(p.endMs, run.endMs, st.best?.schedule.endMs ?? 0, pm.lineMs, 1) * 1.04
   // The planner's own run: only the workers it asked, as it asked them.
   renderTimeline($('planner'), st.scenario, p, pm, {
     widthPx,
@@ -379,6 +453,40 @@ function drawRun(): void {
       return el
     },
   })
+  const best = st.best
+  // A drawn run better than the best found is the best found: search again from it.
+  if (best !== undefined && !best.exhaustive && st.mine !== undefined) {
+    const mm = metrics(st.scenario, st.mine)
+    const bm = metrics(st.scenario, best.schedule)
+    const mineEnd = Math.max(0, ...st.mine.slots.map((x) => x.end))
+    if (
+      mm.violations.length === 0 &&
+      (mineEnd < best.schedule.endMs - 1e-6 ||
+        (mineEnd < best.schedule.endMs + 1e-6 && mm.heldCoreMs < bm.heldCoreMs - 1e-6))
+    ) {
+      st.best = undefined
+      void solveNow(seq)
+    }
+  }
+  if (best === undefined || best.schedule.lanes.length === 0) {
+    $('best-numbers').innerHTML = best === undefined ? '<span>trying every move…</span>' : ''
+    $('best').innerHTML = ''
+  } else {
+    const bm = metrics(st.scenario, best.schedule)
+    $('best-numbers').innerHTML =
+      `<span title="${best.moves.toLocaleString()} moves tried">${best.exhaustive ? 'every move tried' : '<b class="bad">search stopped: best found so far</b>'}</span><span>Wall <b>${num(best.schedule.endMs)} s</b>${vsIdeal(best.schedule.endMs)}</span><span>CPU <b>${num(bm.heldCoreMs)} core·s</b>${diff(pm.heldCoreMs, bm.heldCoreMs, 'core·s')}</span>`
+    renderTimeline($('best'), st.scenario, best.schedule, bm, {
+      widthPx,
+      spanMs,
+      colors: colors(st.scenario),
+      asked: () => true,
+      header: (lane) => {
+        const el = document.createElement('div')
+        el.innerHTML = `<span>${esc(lane.id)}</span><small>${lane.cores} cores</small>`
+        return el
+      },
+    })
+  }
   renderTimeline($('run'), st.scenario, run, m, {
     widthPx,
     spanMs,
@@ -395,10 +503,12 @@ function drawRun(): void {
     onMove: (id, worker, start, core) => {
       const from = st.mine ?? withIdle(p)
       remember()
-      st.mine = place(st.scenario, {
-        ...from,
-        slots: from.slots.map((x) => (x.id === id ? { ...x, worker, start, core } : x)),
-      })
+      st.mine = noEmpty(
+        place(st.scenario, {
+          ...from,
+          slots: from.slots.map((x) => (x.id === id ? { ...x, worker, start, core } : x)),
+        }),
+      )
       drawRun()
     },
   })
@@ -465,7 +575,7 @@ const DRAWN_MIXES = 30
 /**
  * Your run and the planner's on every mix of task times, drawn: each mix either run fails,
  * the planner's timeline above yours, all on one time scale. Yours fails a mix when it ends
- * past the line, or when the planner ends sooner or, as soon, with less CPU.
+ * past the ideal (the longest chain after the first startup), or when the planner ends sooner or, as soon, with less CPU.
  */
 async function stressTest(mine: Schedule): Promise<void> {
   tested = JSON.stringify([st.scenario, st.mine])
@@ -493,12 +603,14 @@ async function stressTest(mine: Schedule): Promise<void> {
     .filter((r) => r.drawn !== undefined)
     .sort((a, b) => Number(fails(b)) - Number(fails(a)) || a.change.length - b.change.length)
   out.innerHTML = `<h2>Test: ${rows.length} mixes of task times (each ×0.5, ×1, ×1.5; with history and without)</h2>
-    <p class="numbers"><span>Yours fails <b class="${mineFail.length > 0 ? 'bad' : 'good'}">${mineFail.length}</b></span><span>Planner over the line <b class="${plannerOver.length > 0 ? 'bad' : 'good'}">${plannerOver.length}</b></span></p>
-    ${shown.length === 0 ? '<p class="hint">Yours holds the line and beats or ties the planner on every mix.</p>' : ''}`
+    <p class="numbers"><span>Yours fails <b class="${mineFail.length > 0 ? 'bad' : 'good'}">${mineFail.length}</b></span><span>Planner past the ideal <b class="${plannerOver.length > 0 ? 'bad' : 'good'}">${plannerOver.length}</b></span></p>
+    ${shown.length === 0 ? '<p class="hint">Yours ends at the ideal and beats or ties the planner on every mix.</p>' : ''}`
   const drawn = shown.slice(0, DRAWN_MIXES)
   const spanMs =
     Math.max(1, ...drawn.flatMap((r) => [r.planner.endMs, r.mine.endMs, r.lineMs])) * 1.04
   const widthPx = Math.max(600, $('run').clientWidth - 230)
+  // Every card's bars on one scale: lengths compare across cards too.
+  const cpuScale = Math.max(1, ...drawn.flatMap((r) => [r.planner.heldCoreMs, r.mine.heldCoreMs]))
   const lane = (lane: Lane, ran: number): HTMLElement => {
     const el = document.createElement('div')
     el.innerHTML = `<span${ran === 0 ? ' class="bad"' : ''}>${esc(lane.id)}</span><small>${lane.cores} cores</small>`
@@ -506,16 +618,28 @@ async function stressTest(mine: Schedule): Promise<void> {
   }
   for (const r of drawn) {
     const s = { ...st.scenario, tasks: r.drawn!.tasks }
-    const card = document.createElement('div')
+    // Collapsed: the title and each run's wall and CPU bars; open it for the timelines.
+    const card = document.createElement('details')
     card.className = `mix${fails(r) ? ' fail' : ''}`
     const why = [
-      over(r, r.mine) ? `yours over the line by ${num(r.mine.endMs - r.lineMs)} s` : '',
-      loses(r) ? 'the planner is better' : '',
-      over(r, r.planner) ? `planner over the line by ${num(r.planner.endMs - r.lineMs)} s` : '',
+      over(r, r.mine) ? `yours past the ideal by ${num(r.mine.endMs - r.lineMs)} s` : '',
+      loses(r)
+        ? r.planner.endMs < r.mine.endMs - 0.5
+          ? `planner ends sooner: ${num(r.planner.endMs)} s vs yours ${num(r.mine.endMs)} s`
+          : `same wall ${num(r.mine.endMs)} s, planner less CPU: ${num(r.planner.heldCoreMs)} vs yours ${num(r.mine.heldCoreMs)} core·s`
+        : '',
+      over(r, r.planner) ? `planner past the ideal by ${num(r.planner.endMs - r.lineMs)} s` : '',
     ].filter((v) => v !== '')
-    card.innerHTML = `<h3>${esc(r.change || 'as drawn')} · ${r.history ? 'with history' : 'no history'} <em>${esc(why.join(' · '))}</em></h3>
-      <div class="bar"><b>Planner</b><span>Wall ${num(r.planner.endMs)} s · CPU ${num(r.planner.heldCoreMs)} core·s</span></div><div class="tl"></div>
-      <div class="bar"><b>Yours</b><span>Wall ${num(r.mine.endMs)} s · CPU ${num(r.mine.heldCoreMs)} core·s</span></div><div class="tl"></div>`
+    card.innerHTML = `<summary><h3>${esc(r.change || 'as drawn')} · ${r.history ? 'with history' : 'no history'} <em>${esc(why.join(' · '))}</em></h3>
+      ${computeBars(
+        [
+          { name: 'Planner', ...r.planner, workers: used(r.drawn!.planner) },
+          { name: 'Yours', ...r.mine, workers: used(r.drawn!.mine) },
+        ],
+        cpuScale,
+      )}</summary>
+      <div class="bar"><b>Planner</b></div><div class="tl"></div>
+      <div class="bar"><b>Yours</b></div><div class="tl"></div>`
     const [pt, mt] = card.querySelectorAll<HTMLElement>('.tl')
     const view = { widthPx, spanMs, colors: colors(s), header: lane }
     renderTimeline(pt!, s, r.drawn!.planner, metrics(s, r.drawn!.planner), {
@@ -536,10 +660,22 @@ async function stressTest(mine: Schedule): Promise<void> {
   }
 }
 
+/**
+ * Your run without a worker that runs nothing: one of a kind you did not declare leaves the
+ * moment its last task moves off it (a declared kind stays as a row to drop on, never asked).
+ */
+function noEmpty(r: Schedule): Schedule {
+  const declared = new Set(st.scenario.sizes.map((z) => z.name))
+  return {
+    ...r,
+    lanes: r.lanes.filter((l) => declared.has(l.size) || r.slots.some((x) => x.worker === l.id)),
+  }
+}
+
 function editMine(f: (r: Schedule) => Schedule): void {
   if (st.planner === undefined) return
   remember()
-  st.mine = place(st.scenario, f(st.mine ?? withIdle(st.planner)))
+  st.mine = noEmpty(place(st.scenario, f(st.mine ?? withIdle(st.planner))))
   drawRun()
 }
 

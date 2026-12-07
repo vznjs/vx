@@ -858,6 +858,21 @@
   color: var(--st-faint1);
 }
 
+.race-notes {
+  max-width: 900px;
+  margin-top: 16px;
+}
+.race-notes > summary {
+  cursor: pointer;
+  width: fit-content;
+  font: 500 12.5px/1.5 var(--font-mono);
+  color: var(--st-faint1);
+}
+.race-notes > summary:hover,
+.race-notes[open] > summary {
+  color: var(--tone-read);
+}
+
 /* ---- proof: the scoreboard ---- */
 .score {
   display: grid;
@@ -1424,7 +1439,38 @@
   opacity: 0;
 }
 /* Played: 0 runs on worker 1, 1 fails, 2 runs on worker 2, 3 passes. A
-   running task is a whole block: nobody knows how far along it is. */
+   running task shows a bar that sweeps, never a percentage: nobody knows
+   how far along it is. */
+.hop-task::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  z-index: -1;
+  background: linear-gradient(90deg, transparent, var(--tone-read), transparent) no-repeat;
+  background-size: 40% 100%;
+  opacity: 0;
+}
+.band.play .hop[data-at='0'] .hop-from .hop-task::after,
+.band.play .hop[data-at='2'] .hop-to .hop-task::after {
+  opacity: 1;
+  /* Two sweeps fill a run step (index.astro HOP); never endless. */
+  animation: hop-sweep 0.8s linear 2;
+}
+@keyframes hop-sweep {
+  from {
+    background-position: -70% 0;
+  }
+  to {
+    background-position: 170% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .band.play .hop-task::after {
+    animation: none;
+    background-size: 100% 100%;
+  }
+}
 .band.play .hop[data-at='0'] .hop-from .hop-task i,
 .band.play .hop[data-at='2'] .hop-to .hop-task i {
   background: color-mix(in srgb, var(--tone-read) 26%, var(--st-node));

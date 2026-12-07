@@ -331,9 +331,15 @@ export function recordedDigests(
  * such an edit (`lockfileClaim`'s `lockedOnce`), and cli.md says it needs
  * no `vx lock`, yet `--check` failed every edit in a `file:` directory or a
  * patch. With every extra's hash unchanged a run keys from the record, so
- * its digests are compared.
+ * its digests are compared; with one moved, `asRecorded`'s are, as a run
+ * proves the file (locked-digests.ts).
  */
-export function sameRecord(read: DependenciesLock, fresh: DependenciesLock): boolean {
+export function sameRecord(
+  read: DependenciesLock,
+  fresh: DependenciesLock,
+  /** Claimed file → each project's digest under the extras' hashes `read` records. */
+  asRecorded: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map(),
+): boolean {
   if (read.text === fresh.text) return true
   const same = (a: readonly string[], b: readonly string[]): boolean =>
     a.length === b.length && a.every((v, i) => v === b[i])
@@ -353,8 +359,14 @@ export function sameRecord(read: DependenciesLock, fresh: DependenciesLock): boo
     const was = read.extras[name] ?? {}
     const now = fresh.extras[name] ?? {}
     if (!Bun.deepEquals(Object.keys(was), Object.keys(now))) return false
-    // Only the extras' hashes moved: a run digests anew, so the digests may differ.
-    if (!Bun.deepEquals(was, now)) continue
+    // Only the extras' hashes moved: a run digests anew, so the digests may
+    // differ; under the recorded hashes they must not, or the file moved.
+    if (!Bun.deepEquals(was, now)) {
+      const as = asRecorded.get(name)
+      if (as === undefined) continue
+      for (const n of fresh.names) if (read.digest(n, f) !== (as[n] ?? '')) return false
+      continue
+    }
     for (const n of fresh.names) if (read.digest(n, f) !== fresh.digest(n, f)) return false
   }
   return true

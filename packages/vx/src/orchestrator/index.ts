@@ -137,6 +137,7 @@ export {
   lockfileClaim,
   reachDigests,
   withExtraHashes,
+  withRecordedExtras,
   type LockfileClaimHooks,
   type LockfileClaimOptions,
   type ReachGraph,

@@ -1383,6 +1383,14 @@ export type ExtraHashes = Map<string, Promise<string>> // absolute path → hash
 // discover, project, key and fingerprint contexts so
 export function withExtraHashes<T extends object>(ctx: T, hashes: ExtraHashes | undefined): T
 export function extraHashesOf(ctx: object): ExtraHashes | undefined
+// core-internal, not on the façade: `ctx` asking `digests` for the file's
+// digests under each extra's recorded hash; `answeredAsRecorded` tells such
+// an answer from one that ignored it
+export function withRecordedExtras<T extends object>(
+  ctx: T,
+  extras: Readonly<Record<string, string>>,
+): T
+export function answeredAsRecorded(answer: unknown): boolean
 
 export interface ReachGraph {
   readonly material: readonly string[] // one per node
@@ -1404,7 +1412,10 @@ All are on the `@vzn/vx` façade.
   `vx lock` writes the digests' memo row, so that check parses nothing
   until the file changes; a changed file costs one parse, then the row.
   When an extra file the record names moved since (a path dependency
-  edited, no install) the run keys from `digests`, not the record.
+  edited, no install) the run keys from `digests`, not the record, and
+  the record is held to `digests` under the recorded extras' hashes
+  (`withRecordedExtras`, its own memo row by the file's xxh3 and those
+  hashes), so a lockfile changed beside the edit still refuses.
 - **The stages' reads digest nothing.** `links` and `recorded` (a
   `discover` or `project` stage's reads) leave the digests out of a
   parse they pay, and out of the memo; `digests` parses again and keeps

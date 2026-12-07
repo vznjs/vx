@@ -84,7 +84,7 @@ import {
   type ScheduleRun,
 } from './plugin-host.js'
 import { lockedFiles } from './locked-digests.js'
-import { withExtraHashes } from './lockfile-claim.js'
+import { withExtraHashes, withRecordedExtras } from './lockfile-claim.js'
 import {
   discoverProjects,
   discoveryOf,
@@ -1163,7 +1163,9 @@ async function applyKeyStages(
       store.claimedBytes,
       await store.dependenciesLock,
       projectMetas,
-      async (file) => {
+      async (file, asOf) => {
+        if (asOf !== undefined)
+          return claimedDigests(claims.get(file)!, file, withRecordedExtras({ ...claimCtx }, asOf))
         const live = await claimedDigests(claims.get(file)!, file, claimCtx)
         for (const [rel, h] of Object.entries(live?.extras ?? {})) store.keyedExtras.set(rel, h)
         return live

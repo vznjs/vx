@@ -21,7 +21,7 @@ export interface Lockfile {
   readonly packages: ReadonlyMap<string, Entry>
   /** Material every workspace folds. */
   readonly global: string
-  /** Directories `file:` dependencies link to or copy: not the root, not a workspace. */
+  /** Directories `file:` dependencies link to or copy, and the copies: not the root, not a workspace. */
   readonly fileDirs: readonly string[]
 }
 
@@ -117,6 +117,9 @@ export function parseLockfile(text: string): Lockfile {
     }
     if (e.copyOf !== undefined) fileDirs.add(e.copyOf)
   }
+  // The copy itself is what a task reads: a source saved by rename, or not
+  // reinstalled, leaves it as it was.
+  for (const [p, e] of packages) if (e.copyOf !== undefined) fileDirs.add(p)
   return { version, packages, global, fileDirs: [...fileDirs].sort() }
 }
 
@@ -225,7 +228,11 @@ function buildGraph(
   // npm links a `file:` directory, or with `install-links=true` copies it,
   // so what a task reads is its content now, which the lockfile does not
   // record: an edit to it replayed a stale hit.
+  for (const [p, e] of lock.packages) {
+    if (e.copyOf !== undefined) material[index.get(p)!] += `\ncopy\0${files.get(p) ?? ''}`
+  }
   for (const dir of lock.fileDirs) {
+    if (lock.packages.get(dir)?.copyOf !== undefined) continue
     const own = `\nfile\0${files.get(dir) ?? ''}`
     const i = index.get(dir)
     for (const [p, e] of lock.packages) {

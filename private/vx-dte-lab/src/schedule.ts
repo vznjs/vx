@@ -257,6 +257,12 @@ export function metrics(s: Scenario, sched: Schedule): Metrics {
     }
     if (platformOf(s, t) !== l.platform)
       violations.push(`${x.id} runs on ${platformOf(s, t)}, not ${l.id}'s ${l.platform}`)
+    // A task never runs on fewer cores than it books, unless no kind has that many.
+    if (
+      l.cores < coresOf(t) &&
+      kindsOf(s).some((z) => (z.platform ?? l.platform) === l.platform && z.cpu >= coresOf(t))
+    )
+      violations.push(`${x.id} needs ${coresOf(t)} cores, runs on ${l.id}'s ${l.cores}`)
     if (l.joinAt === undefined) violations.push(`${x.id} is on ${l.id}, which never joins`)
     else if (x.start < l.joinAt - 0.5)
       violations.push(`${x.id} starts at ${sec(x.start)}, before ${l.id} joins at ${sec(l.joinAt)}`)
@@ -405,13 +411,13 @@ export function settle(s: Scenario, sched: Schedule): Schedule {
 }
 
 /** Each core's busy spans on a worker, from a command's start to its free. */
-type Rows = { from: number; to: number }[][]
+export type Rows = { from: number; to: number }[][]
 
 /**
  * The earliest start at or after `from` where cores `row`..`row + n` are
  * all free for `ms`.
  */
-function fitRows(rows: Rows, row: number, n: number, ms: number, from: number): number {
+export function fitRows(rows: Rows, row: number, n: number, ms: number, from: number): number {
   const busy = rows.slice(row, row + n).flat()
   const candidates = [from, ...busy.map((b) => b.to).filter((t) => t > from)].sort((a, b) => a - b)
   return candidates.find((at) => busy.every((b) => b.to <= at + 1e-9 || at + ms <= b.from + 1e-9))!
@@ -501,5 +507,13 @@ export function place(s: Scenario, sched: Schedule): Schedule {
     onLane.set(l.id, rows)
     out.push(y)
   }
-  return settle(s, { ...sched, slots: out })
+  // A worker joins as its first task starts: asked any sooner, it would sit idle warm.
+  const first = new Map<string, number>()
+  for (const x of out) first.set(x.worker, Math.min(first.get(x.worker) ?? Infinity, x.start))
+  const aligned = sched.lanes.map((l) => {
+    const at = first.get(l.id)
+    if (at === undefined || l.joinAt === undefined || l.lost === true || at <= l.joinAt) return l
+    return { ...l, spawnAt: l.spawnAt + at - l.joinAt, joinAt: at }
+  })
+  return settle(s, { ...sched, lanes: aligned, slots: out })
 }

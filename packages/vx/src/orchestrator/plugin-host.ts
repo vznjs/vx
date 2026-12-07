@@ -46,7 +46,7 @@ import type {
 } from './plugin.js'
 import { describeValue } from './plugin.js'
 import { bundledSource, type ProjectMeta } from '../workspace/index.js'
-import { extraHashesOf, hashExtra } from './lockfile-claim.js'
+import { answeredAsRecorded, extraHashesOf, hashExtra } from './lockfile-claim.js'
 import { readOnly, readOnlyNodes } from './read-only.js'
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -486,6 +486,8 @@ export async function claimedDigests(
       hash: string
       projects: FingerprintDigests['projects']
       extras?: Readonly<Record<string, string>>
+      /** The digests answer `withRecordedExtras`' question, not the file's now. */
+      asRecorded?: true
     }
   | undefined
 > {
@@ -526,6 +528,7 @@ export async function claimedDigests(
       `plugin '${plugin.name}' failed in fingerprint: digest of ${JSON.stringify(stray)}, which is not a project in this workspace`,
     )
   }
+  if (answeredAsRecorded(answer)) return { hash, projects, asRecorded: true }
   if (extras === undefined || extras.length === 0) return { hash, projects }
   const hashed = await Promise.all(
     extras.map(

@@ -1,10 +1,12 @@
 import { expect, it } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { capture, titleAt } from '../src/cases.ts'
 import { play } from '../src/play.ts'
 import { read, report } from '../src/report.ts'
+import { BEST, type BestCase } from '../src/benchmark.ts'
+import { score } from '../src/score.ts'
 import { stress } from '../src/stress.ts'
 import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
 import { cannotRun, metrics, place, settle, type Schedule } from '../src/schedule.ts'
@@ -208,3 +210,22 @@ it('tests a drawn run on every mix of task times while that stays small, else ea
   // 7 tasks: as drawn, each faster and slower alone, all faster, all slower.
   expect(stress(starter(), play(starter())).length).toBe((1 + 7 * 2 + 2) * 2)
 })
+
+it('no planner run that keeps the rules beats a stored best run', () => {
+  // tests/best.json is written by the solver on a developer's machine (src/benchmark.ts);
+  // here only the planner plays, every case and mix, with history and with none.
+  const { cases } = JSON.parse(readFileSync(BEST, 'utf8')) as { cases: BestCase[] }
+  const rows = score(cases)
+  expect(rows.length).toBeGreaterThan(4000)
+  const beaten = rows.filter((x) => {
+    if (x.broken.length > 0) return false
+    const b = x.best
+    return (
+      x.wallMs < b.wallMs - 0.5 ||
+      (x.wallMs < b.wallMs + 0.5 &&
+        (x.heldCoreMs < b.heldCoreMs - 0.5 ||
+          (x.heldCoreMs < b.heldCoreMs + 0.5 && x.workers < b.workers)))
+    )
+  })
+  expect(beaten.map((x) => `${x.name} [${x.change}]`)).toEqual([])
+}, 60_000)

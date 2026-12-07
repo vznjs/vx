@@ -1,0 +1,86 @@
+---
+title: What a run does
+description: The steps vx takes between `vx run build` and its summary, and what each task's command sees.
+---
+
+import { Levels, Deeper, Concept, Takeaway, NextStep } from '../../../../components/learn'
+
+One command, from the moment you press enter to the summary:
+
+```sh
+vx run build --all
+```
+
+This page walks that run in order, then shows what each command sees. Start with [Running tasks](../) if you have not run a task yet.
+
+<Levels />
+
+## The steps, in order
+
+1. **Find the workspace.** vx walks up from the current folder to the nearest `.vx/workspace.ts`, never above the git checkout's top.
+2. **Read the lock.** Every task comes from `.vx/projects.lock`, which `vx lock` wrote. The run evaluates no `vx.config.ts`.
+3. **Pick the tasks.** `--all`, `--filter`, `--affected` or a `project#task` choose them; `dependsOn` adds what they need.
+4. **Build the graph.** A cycle or a missing task fails here, before anything runs.
+5. **Ask git once.** One listing of tracked and changed files gives every input file's contents.
+6. **Work out each key.** Inputs, settings and the keys of the tasks it depends on: see [Caching in depth](../../caching/in-depth/).
+7. **Restore or run.** A hit lays down its outputs; a miss runs its command, as many at once as you have cores.
+8. **Save and sum up.** A task that passed is saved under its key, and the summary counts what ran, hit and failed.
+
+<Takeaway>name each step a run takes, and where a problem in it would show.</Takeaway>
+
+## What a command sees
+
+<Concept term="Clean environment">
+  A task's command gets a short list of variables, not your whole shell. A value it was not given cannot change its result unnoticed.
+</Concept>
+
+Each command runs through the shell in its project's folder, with:
+
+| What | Comes from |
+| --- | --- |
+| `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `CI` and a few more | vx's fixed list |
+| Variables you name for the key | `inputs.env` |
+| Variables passed without keying | `exec.env.passThrough` |
+| Values set in the config | `exec.env.define` |
+| `node_modules/.bin` of the project, then of the workspace, first on `PATH` | vx, so `vite` and `oxlint` run by name |
+
+Every other variable in your shell is left out. Which list a variable belongs in: [Environment variables](../../environment-variables/).
+
+A command reads no keyboard input, so on CI a tool that asks a question ends instead of hanging. A task that needs your keys sets `exec.interactive`.
+
+A dev server stays up while vx runs, and stops when vx does.
+
+<Takeaway>tell which variables a task can see, and add the one it misses.</Takeaway>
+
+## When a task fails
+
+- The task is marked `failed`, its output is printed, and nothing is saved.
+- Tasks that depend on it are `skipped`.
+- Tasks that do not depend on it keep running.
+- The run exits 1.
+
+To stop everything at the first failure, add `--fail-fast`. See [Running tasks](../#8-tune-the-run).
+
+A remote cache that is down never fails a run: vx treats its answer as a miss.
+
+<Takeaway>predict what a failure stops, and what still runs.</Takeaway>
+
+<Deeper level="details" title="How many tasks run at once">
+
+By default, one task per core this machine lets vx use. Inside a container, that is the container's CPU limit, not the host's.
+
+Set another number with `--concurrency 4`, a share with `--concurrency 50%`, or `run.concurrency` in `.vx/workspace.ts`. The flag wins.
+
+With more than one slot, restoring from the cache does not take one, so hits never wait behind running commands.
+
+</Deeper>
+
+<Deeper level="details" title="Every rule, with its source">
+
+The engineering reference traces each step to its code: [Run internals](../../../execution/).
+
+</Deeper>
+
+<NextStep href="../../caching/" title="Caching">
+  Turn on the cache, so step 7 restores instead of running.
+</NextStep>

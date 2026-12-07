@@ -5,12 +5,18 @@ description: One command turns turbo.json, an Nx graph, Vite Task or package.jso
 
 import { Aside, FileTree, Steps } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Compare, Takeaway, NextStep } from '../../../components/learn'
+import InstallVx from '../../../components/docs/InstallVx.astro'
+import PmExec from '../../../components/docs/PmExec.astro'
 
 Bring your tasks over with one command. vx reads what you already have and writes a `vx.config.ts` for each package.
 
 ```sh
-bunx @vzn/vx init --native
+vx init --native
 ```
+
+No `vx` yet? Install it first:
+
+<InstallVx />
 
 <Levels />
 
@@ -54,7 +60,7 @@ Two files became one. The command, the order and the outputs stay. The inputs ga
   runs is vx's own behaviour, not the old tool's.
 </Concept>
 
-Already have `.vx/workspace.ts` from the Quickstart? `bunx @vzn/vx-migrate` turns your other scripts into tasks.
+Already have `.vx/workspace.ts` from the Quickstart? `@vzn/vx-migrate` turns your other scripts into tasks.
 
 Find your starting point:
 
@@ -70,8 +76,8 @@ Find your starting point:
 
 <Steps>
 
-1. **Write the configs.** Run `bunx @vzn/vx init --native` at the workspace root,
-   or `bunx @vzn/vx-migrate` when you have only scripts.
+1. **Write the configs.** Run `vx init --native` at the workspace root,
+   or `@vzn/vx-migrate` when you have only scripts.
    It never overwrites a file unless you add `--force`.
 2. **Fill the TODOs.** Search for `TODO(vx-migrate)`. Each one marks a
    choice vx could not make for you, such as which files a task reads.
@@ -117,9 +123,7 @@ Commit all of it. A teammate's checkout then runs the same tasks.
 
 No Turborepo or Nx? Each `package.json` script becomes a task. `--dry` shows the plan and writes nothing:
 
-```sh
-bunx @vzn/vx-migrate --dry
-```
+<PmExec pkg="@vzn/vx-migrate" args="--dry" />
 
 ```ansi
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx-migrate 0.0.0[0m[4m[58;2;110;118;129m                                                                                                      [0m
@@ -142,12 +146,9 @@ bunx @vzn/vx-migrate --dry
 
 Read the `todo` row: both `build` tasks wait for you. `dev` runs `vite`, so it became a persistent task.
 
-Write the files, and put `vx` on your PATH, since only `vx init` does that:
+Write the files:
 
-```sh
-bunx @vzn/vx-migrate
-bun add -g @vzn/vx
-```
+<PmExec pkg="@vzn/vx-migrate" />
 
 <Takeaway>see every script as a task before one file is written.</Takeaway>
 
@@ -211,7 +212,7 @@ The samples here convert a small Turborepo workspace: `packages/app`
 depends on `packages/lib`, and npm keeps the lockfile.
 
 ```sh
-bunx @vzn/vx init --native
+vx init --native
 ```
 
 ```ansi
@@ -307,7 +308,7 @@ task. Each task gets a `TODO` instead, so you list what it reads.
 tasks. In the same workspace:
 
 ```sh
-bunx @vzn/vx init --keep
+vx init --keep
 ```
 
 ```ts
@@ -338,7 +339,7 @@ export default {
 ```
 
 It is a check, not a way to keep running the old config. Then
-`bunx @vzn/vx-migrate` writes the configs and drops the plugin.
+`@vzn/vx-migrate` writes the configs and drops the plugin.
 
 Where the workspace uses a Turbo remote cache, the file declares
 `turboCache()` too, and init says why:
@@ -392,7 +393,7 @@ The samples here convert a small Nx workspace: `packages/app` depends on
 the lockfile.
 
 ```sh
-bunx @vzn/vx init --native
+vx init --native
 ```
 
 ```ansi
@@ -450,7 +451,7 @@ The `note` line says how each Nx target became a task:
 `vx init --keep` declares `nx()` instead of `turbo()`. In the same workspace:
 
 ```sh
-bunx @vzn/vx init --keep
+vx init --keep
 ```
 
 ```ts
@@ -545,13 +546,11 @@ Module-boundary tags become `run.rules.dependencies`, checked by
 
 ## Vite Task
 
-When the root `package.json` lists `vite-plus`, `bunx @vzn/vx-migrate` writes a config per package from `run.tasks` and the scripts.
+When the root `package.json` lists `vite-plus`, `@vzn/vx-migrate` writes a config per package from `run.tasks` and the scripts.
 
 <Deeper level="patterns" title="From Vite Task">
 
-```sh
-bunx @vzn/vx-migrate --from vite-task
-```
+<PmExec pkg="@vzn/vx-migrate" args="--from vite-task" />
 
 `--from vite-task` matters only when `turbo.json` or Nx is there too.
 Vite Task traces the files a task touches; vx needs them listed.
@@ -574,7 +573,7 @@ fill its `TODO(vx-migrate)`. The [`@vzn/vx-migrate` page](../../plugins/vx-migra
 
 <Deeper level="details" title="Every option">
 
-`bunx @vzn/vx-migrate` takes these flags. `vx init` passes `--dry`, `--format`, `--force`, `--mjs`, `--native` and `--keep` through to it.
+`@vzn/vx-migrate` takes these flags. `vx init` passes `--dry`, `--format`, `--force`, `--mjs`, `--native` and `--keep` through to it.
 
 | Flag | What it does | Default |
 | --- | --- | --- |

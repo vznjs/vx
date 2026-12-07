@@ -63,7 +63,7 @@ describe('a package.json with a byte-order mark', () => {
     const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
     expect([code, (JSON.parse(out) as { next: string }).next]).toEqual([
       0,
-      'bunx @vzn/vx-migrate to make package.json scripts tasks, or declare a task in vx.config.ts, then vx lock && vx run <task>',
+      'npx @vzn/vx-migrate to make package.json scripts tasks, or declare a task in vx.config.ts, then vx lock && vx run <task>',
     ])
   })
 })

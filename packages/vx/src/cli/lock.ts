@@ -20,6 +20,7 @@ import {
   applyGraphStage,
   claimedDigests,
   lockDiscovery,
+  withRecordedExtras,
   fingerprintClaims,
   hasHook,
   holdLockFiles,
@@ -444,6 +445,18 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
     out.staged = true
     out.loaded = true
     out.dependencies = await dependenciesOf(root, out.all, plugins, cacheDir, warn)
+    const claims = fingerprintClaims(plugins)
+    const metas = out.all.map((p) => ({ name: p.name, dir: p.dir }))
+    out.asRecorded = async (file, extras) => {
+      const plugin = claims.get(file)
+      if (plugin === undefined) return undefined
+      const ctx = withRecordedExtras(
+        { workspaceRoot: root, cacheDir, warn, projects: metas },
+        extras,
+      )
+      const answer = await claimedDigests(plugin, file, ctx)
+      return answer?.asRecorded === true ? answer.projects : undefined
+    }
     checkBracketLiterals(root, projects.values())
     const badNetwork = await networkPatternRefusal(projects.values())
     if (badNetwork !== undefined) throw new UserError(badNetwork, 'VX_E_LOCK')
@@ -663,6 +676,14 @@ interface GraphCheck {
   unread: string[]
   /** What the dependencies resolve to here; null when the configs did not load. */
   dependencies: DependenciesLock | null
+  /**
+   * The claimant's digests of `file` with each extra file at the hash given
+   * (`withRecordedExtras`); undefined when it cannot answer so.
+   */
+  asRecorded?: (
+    file: string,
+    extras: Readonly<Record<string, string>>,
+  ) => Promise<Readonly<Record<string, string>> | undefined>
   /** The files the `project` stage made each project's config from, by directory. */
   reads?: ReadonlyMap<string, ReadonlySet<string>>
 }
@@ -1462,6 +1483,28 @@ async function unsteadyConfigs(
 const stale = (message: string): LockProblem => ({ code: 'VX_E_LOCK', message })
 
 /**
+ * For each claimed file whose extra files all moved hashes, none added or
+ * gone: its digests under the hashes `read` records, which prove the file
+ * itself unchanged (`sameRecord`).
+ */
+async function asRecordedOf(
+  check: GraphCheck,
+  read: DependenciesLock,
+): Promise<Map<string, Readonly<Record<string, string>>>> {
+  const out = new Map<string, Readonly<Record<string, string>>>()
+  const fresh = check.dependencies
+  if (fresh === null || check.asRecorded === undefined) return out
+  for (const file of fresh.files) {
+    const was = read.extras[file] ?? {}
+    const now = fresh.extras[file] ?? {}
+    if (Bun.deepEquals(was, now) || !Bun.deepEquals(Object.keys(was), Object.keys(now))) continue
+    const digests = await check.asRecorded(file, was)
+    if (digests !== undefined) out.set(file, digests)
+  }
+  return out
+}
+
+/**
  * Audit the lock: find and re-evaluate every config in the CURRENT
  * environment and deep-compare it with the locked object. That sees an
  * edit to the config, to a file it imports, and to the environment it
@@ -1626,7 +1669,7 @@ async function checkLock(root: string, json: boolean): Promise<number> {
       .bytes()
       .catch(() => null)
     const read = parseDependenciesLock(text)
-    if (read === null || !sameRecord(read, check.dependencies))
+    if (read === null || !sameRecord(read, check.dependencies, await asRecordedOf(check, read)))
       failures.push(
         stale(
           text === null

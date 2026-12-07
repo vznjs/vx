@@ -148,7 +148,7 @@ describe('vx run interactive picker', () => {
     expect(await pick(root, { input: new PassThrough(), output })).toBeNull()
     expect(stderr).toBe(
       noticed(
-        'vx run: no tasks declared in any project. Declare one under `tasks` in a vx.config, then run `vx lock`; or run `bunx @vzn/vx-migrate` to make them from package.json scripts\n',
+        'vx run: no tasks declared in any project. Declare one under `tasks` in a vx.config, then run `vx lock`; or run `pnpm dlx @vzn/vx-migrate` to make them from package.json scripts\n',
       ),
     )
   })
@@ -320,7 +320,7 @@ describe('noTasksDeclared', () => {
       expect(bare).toContain('Declare one under `tasks` in a vx.config, then run `vx lock`')
       for (const file of ['package.json', 'turbo.json', 'nx.json']) {
         await writeFile(path.join(dir, file), '{}')
-        expect(noTasksDeclared(dir)).toContain('bunx @vzn/vx-migrate')
+        expect(noTasksDeclared(dir)).toContain('npx @vzn/vx-migrate')
         await rm(path.join(dir, file))
       }
     } finally {

@@ -7,6 +7,7 @@ import Diagram from '../../../../components/guide/diagram/Diagram.astro'
 import { dteRun } from '../../../../components/docs/pictures.js'
 import { Aside, Steps } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../../components/learn'
+import PmAdd from '../../../../components/docs/PmAdd.astro'
 
 One CI job starts more jobs, gives them its tasks, and still reports **one** result.
 
@@ -37,9 +38,7 @@ Follow [Distributed task execution server](../../servers/dte/) to deploy one. Co
 
 Install the plugin:
 
-```sh
-bun add -d @vzn/vx-dte
-```
+<PmAdd pkgs="@vzn/vx-dte" dev />
 
 Add it next to your cache. `github()` starts each worker as a GitHub Actions job.
 
@@ -48,11 +47,11 @@ import { defineWorkspace } from '@vzn/vx/config'
 import { vxCache } from '@vzn/vx-cache'
 import { github as ci } from '@vzn/vx-ci'
 import { dte, github } from '@vzn/vx-dte'
-import { bun } from '@vzn/vx-lockfile'
+import { npm } from '@vzn/vx-lockfile'
 
 export default defineWorkspace({
   plugins: [
-    bun(),
+    npm(),
     ci(),
     vxCache({
       url: 'https://vx-cache-server.acme.workers.dev',
@@ -145,7 +144,7 @@ The run's log and job summary name the worker beside each task.
 Edit the last line of `ci.yml`. Here a pull request runs only what it changed:
 
 ```yaml title=".github/workflows/ci.yml"
-      - run: bun vx run build test ${{ github.event_name == 'pull_request' && '--affected' || '--all' }}
+      - run: vx run build test ${{ github.event_name == 'pull_request' && '--affected' || '--all' }}
 ```
 
 ### Hand workers a value from the run
@@ -200,7 +199,7 @@ Each machine's fields (`max`, `cpu`, `memory`, `platform`, `runsOn`): [Give heav
 | --- | --- | --- |
 | `gitlab()` | `tags` | Runner tags per machine, `{ 'linux.cpu4': ['saas-linux-medium-amd64'] }`. |
 | `docker()` | `image` | An image with Bun and git. Required. |
-| `docker()` | `prepare` | A shell line the clone runs first, such as `bun install`. |
+| `docker()` | `prepare` | A shell line the clone runs first, such as your install command. |
 
 #### What `vx dte init` writes
 

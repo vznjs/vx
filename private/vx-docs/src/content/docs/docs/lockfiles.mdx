@@ -90,12 +90,12 @@ Read the **verdict**: `plugin @vzn/vx-lockfile/bun`. The install changed this pr
 Pick your package manager. Each plugin reads its own lockfile.
 
 <Tabs syncKey="pm">
-  <TabItem label="Bun">
+  <TabItem label="npm">
     ```ts title=".vx/workspace.ts"
     import { defineWorkspace } from '@vzn/vx/config'
-    import { bun } from '@vzn/vx-lockfile'
+    import { npm } from '@vzn/vx-lockfile'
 
-    export default defineWorkspace({ plugins: [bun()] })
+    export default defineWorkspace({ plugins: [npm()] })
     ```
   </TabItem>
   <TabItem label="pnpm">
@@ -106,20 +106,20 @@ Pick your package manager. Each plugin reads its own lockfile.
     export default defineWorkspace({ plugins: [pnpm()] })
     ```
   </TabItem>
-  <TabItem label="npm">
-    ```ts title=".vx/workspace.ts"
-    import { defineWorkspace } from '@vzn/vx/config'
-    import { npm } from '@vzn/vx-lockfile'
-
-    export default defineWorkspace({ plugins: [npm()] })
-    ```
-  </TabItem>
   <TabItem label="Yarn">
     ```ts title=".vx/workspace.ts"
     import { defineWorkspace } from '@vzn/vx/config'
     import { yarn } from '@vzn/vx-lockfile'
 
     export default defineWorkspace({ plugins: [yarn()] })
+    ```
+  </TabItem>
+  <TabItem label="Bun">
+    ```ts title=".vx/workspace.ts"
+    import { defineWorkspace } from '@vzn/vx/config'
+    import { bun } from '@vzn/vx-lockfile'
+
+    export default defineWorkspace({ plugins: [bun()] })
     ```
   </TabItem>
 </Tabs>

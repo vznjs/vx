@@ -15,6 +15,7 @@ import OutputRule from '../../../components/demos/OutputRule.astro'
 import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../components/learn'
 import { TaskGraph, GlobTester, ConfigExplorer } from '../../../components/play'
 import ErrorFinder from '../../../components/docs/troubleshooting/ErrorFinder.astro'
+import PmAdd from '../../../components/docs/PmAdd.astro'
 
 `@demo/web` has the quickstart's `build`; `@demo/ui` has no tasks yet. By
 the end of this page they lint, build in order, and skip work already done.
@@ -44,8 +45,9 @@ The task's name is `lint`; `exec.command` is what runs, from the project's
 folder. Install `oxlint` at the root, run `vx lock`, then run `lint` in every
 project that has it:
 
+<PmAdd pkgs="oxlint" dev />
+
 ```sh
-bun add -d oxlint
 vx lock
 ```
 

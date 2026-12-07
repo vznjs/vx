@@ -11,6 +11,8 @@ import page from './ui/index.html'
 import { capture, sourcesKey } from './cases.ts'
 import { play } from './play.ts'
 import type { Schedule } from './schedule.ts'
+import { SHAPES } from './shapes.ts'
+import { solve } from './solve.ts'
 import { stress } from './stress.ts'
 import { problems, projectOf, type Scenario } from './scenario.ts'
 
@@ -22,6 +24,8 @@ const { values, positionals } = parseArgs({
 /** A case proves one thing, it does not bench: one with more projects or tasks is not listed. */
 const MAX_PROJECTS = 3
 const MAX_TASKS = 10
+/** Moves the lab's solver may try: a few seconds; the lane says when it stopped short. */
+const SOLVE_BUDGET = 1_500_000
 const CASES = path.resolve(import.meta.dir, '../.cases')
 let cases: Scenario[] = []
 let state: { phase: 'loading' | 'ready' | 'error'; error?: string } = { phase: 'ready' }
@@ -49,10 +53,13 @@ try {
 }
 
 /** Scenarios named on the command line: what a thread wrote for someone to load. */
-const files = positionals.map((f) => {
-  const file = path.resolve(f)
-  return { file, name: path.basename(file) }
-})
+const files = [
+  ...positionals.map((f) => {
+    const file = path.resolve(f)
+    return { file, name: path.basename(file), text: () => readFileSync(file, 'utf8') }
+  }),
+  ...SHAPES.map((s) => ({ file: undefined, name: s.name, text: () => JSON.stringify(s) })),
+]
 
 const server = Bun.serve({
   port: Number(values.port),
@@ -79,9 +86,22 @@ const server = Bun.serve({
     '/api/files/:i': (req) => {
       const f = files[Number(req.params.i)]
       if (f === undefined) return new Response('no such file', { status: 404 })
-      return new Response(readFileSync(f.file, 'utf8'), {
+      return new Response(f.text(), {
         headers: { 'content-type': 'application/json' },
       })
+    },
+    '/api/solve': {
+      POST: async (req) => {
+        const scenario = (await req.json()) as Scenario
+        const bad = problems(scenario)
+        if (bad.length > 0) return Response.json({ problems: bad }, { status: 400 })
+        // A page waits for it: past this many moves it shows the best found so far.
+        const { expected, ...rest } = scenario
+        // Never worse than the planner's run or the one drawn by hand (`expected`).
+        return Response.json(
+          solve(rest, SOLVE_BUDGET, [play(rest), ...(expected === undefined ? [] : [expected])]),
+        )
+      },
     },
     '/api/stress': {
       POST: async (req) => {

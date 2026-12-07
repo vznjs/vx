@@ -89,7 +89,7 @@ function platformPackage(): string {
   const arch = process.arch === 'x64' || process.arch === 'arm64' ? process.arch : null
   if ((os !== 'darwin' && os !== 'linux') || arch === null) {
     throw new UserError(
-      `vx upgrade: unsupported platform ${process.platform}/${process.arch} — vx ships binaries for linux and darwin on x64 and arm64; run it from source with bunx @vzn/vx instead`,
+      `vx upgrade: unsupported platform ${process.platform}/${process.arch} — vx ships binaries for linux and darwin on x64 and arm64; elsewhere the @vzn/vx package runs from source, which needs Bun`,
     )
   }
   return `${PACKAGE}-${os}-${arch}`
@@ -312,7 +312,7 @@ export function verifiedRelease(
   const ours = signatures.filter((s) => s.keyid === key.id)
   if (ours.length === 0) {
     throw new UserError(
-      `vx upgrade: ${pkg}@${version} is signed with an npm key this vx does not know (${[...new Set(signatures.map((s) => s.keyid))].join(', ')}) — if npm rotated its signing key, this vx's installer needs updating: install the new release with bun add -g @vzn/vx@latest, or from https://github.com/vznjs/vx/releases. Nothing replaced`,
+      `vx upgrade: ${pkg}@${version} is signed with an npm key this vx does not know (${[...new Set(signatures.map((s) => s.keyid))].join(', ')}) — if npm rotated its signing key, this vx's installer needs updating: install the new release from https://github.com/vznjs/vx/releases, or with your package manager. Nothing replaced`,
     )
   }
   const publicKey = createPublicKey({
@@ -668,6 +668,66 @@ export function projectManager(dir: string, execPath: string): ManagedInstall['m
   return execPath.includes(`${path.sep}node_modules${path.sep}.pnpm${path.sep}`) ? 'pnpm' : 'npm'
 }
 
+/** How to ask for the latest vx with the runner whose cache `p` (a POSIX path) is in. */
+function cacheRunner(p: string): string {
+  if (p.includes('/_npx/')) return 'npx @vzn/vx@latest'
+  if (p.includes('/pnpm/dlx/')) return 'pnpm dlx @vzn/vx@latest'
+  if (/\/\.?bunx-[^/]*\//.test(p)) return 'bunx @vzn/vx@latest'
+  if (/\/xfs-[^/]*\/dlx-[^/]*\//.test(p)) return 'yarn dlx @vzn/vx@latest'
+  // pnpm 8's `<tmp>/dlx-<pid>/` too: no runner to name for sure.
+  return '@vzn/vx@latest, with the runner that started this one'
+}
+
+/**
+ * The one-off runner of `dir`'s package manager, for a hint that names a
+ * package to run: the workspace's own, never one it does not use. Yarn 1 has
+ * no `dlx`, so its users get npm's, which comes with Node.
+ */
+export function workspaceRunner(dir: string, execPath = process.execPath): string {
+  const manager = projectManager(dir, execPath)
+  if (manager === 'yarn') return isYarnBerry(dir) ? 'yarn dlx' : 'npx'
+  return { npm: 'npx', pnpm: 'pnpm dlx', bun: 'bunx' }[manager]
+}
+
+/**
+ * The manager a global vx goes in with: `asked` (the one that started vx),
+ * else `dir`'s own, else any on PATH. Never one the machine lacks while
+ * another is there (an npm workspace got `bun add -g` with no Bun), and never
+ * Yarn 2+, which has no global add.
+ */
+export function globalManager(
+  dir: string | null,
+  execPath: string,
+  asked?: ManagedInstall['manager'],
+  onPath: (bin: string) => boolean = (bin) => Bun.which(bin) !== null,
+): ManagedInstall['manager'] {
+  // The manager that started vx, or installed it, is there.
+  if (asked !== undefined && !(asked === 'yarn' && dir !== null && isYarnBerry(dir))) return asked
+  const own = dir === null ? undefined : projectManager(dir, execPath)
+  const fit = [own, 'npm', 'pnpm', 'bun', 'yarn'].filter(
+    (m): m is ManagedInstall['manager'] =>
+      m !== undefined && !(m === 'yarn' && dir !== null && isYarnBerry(dir)),
+  )
+  return fit.find(onPath) ?? fit[0]!
+}
+
+/**
+ * Yarn 2+: a `.yarnrc.yml`, a `packageManager` of yarn@2 or later (Corepack),
+ * or a lockfile in its format (`__metadata:`). Read up to the lockfile or
+ * the git top-level: a home directory's files are not the workspace's.
+ */
+function isYarnBerry(dir: string): boolean {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (existsSync(path.join(d, '.yarnrc.yml'))) return true
+    const declared = declaredManager(path.join(d, 'package.json'))
+    if (typeof declared === 'string' && declared.startsWith('yarn@'))
+      return Number(/^yarn@(\d+)/.exec(declared)?.[1] ?? 1) >= 2
+    const lock = path.join(d, 'yarn.lock')
+    if (existsSync(lock)) return readFileSync(lock, 'utf8').includes('\n__metadata:')
+    if (existsSync(path.join(d, '.git')) || path.dirname(d) === d) return false
+  }
+}
+
 /**
  * A package.json's `packageManager`, read as Bun reads the file (comments, a
  * trailing comma): `vx init` asks it of a manifest only Bun may parse, and a
@@ -708,7 +768,7 @@ export function managedInstall(execPath: string, cwd: string): ManagedInstall | 
   // project, the cache's own package.json had the manager add there.
   if (p.includes('/_npx/') || /\/\.?bunx-[^/]*\/|\/pnpm\/dlx\/|\/dlx-[^/]*\//.test(p)) {
     throw new UserError(
-      `vx upgrade: this vx runs from a package-manager cache (${execPath}) — nothing is installed to upgrade; ask for the version you want instead: bunx @vzn/vx@latest`,
+      `vx upgrade: this vx runs from a package-manager cache (${execPath}) — nothing is installed to upgrade; ask for the version you want instead: ${cacheRunner(p)}`,
     )
   }
   if (/\/v\d+\/links\//.test(p)) {
@@ -826,7 +886,10 @@ export function upgradeArgv(install: ManagedInstall, version: string): string[] 
     // global under another prefix (`npm i -g --prefix`, an old
     // NPM_CONFIG_PREFIX) was left as it was while a second one went in.
     if (manager === 'npm')
-      return ['npm', 'install', '-g', '--prefix', path.dirname(install.cwd), spec]
+      // No tree yet (`vx init`): npm's own prefix; `--prefix .` installed into the cwd.
+      return install.cwd === ''
+        ? ['npm', 'install', '-g', spec]
+        : ['npm', 'install', '-g', '--prefix', path.dirname(install.cwd), spec]
     return [manager, 'add', '-g', spec]
   }
   const field = install.field ?? 'devDependencies'
@@ -1300,7 +1363,7 @@ export async function upgradeOnlyGlobal(
   // Before the version check: at the version, the project's own vx was called the global.
   if (install?.scope === 'project') {
     throw new UserError(
-      `vx upgrade -g: no global vx ran — ${self} is the project's own. Install one (bun add -g ${PACKAGE}), or run \`vx upgrade\` to move the project's`,
+      `vx upgrade -g: no global vx ran — ${self} is the project's own. Install one (${upgradeArgv({ manager: globalManager(install.cwd, self), scope: 'global', cwd: '' }, 'latest').join(' ')}), or run \`vx upgrade\` to move the project's`,
     )
   }
   if (current === version) {

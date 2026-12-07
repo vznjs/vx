@@ -8,6 +8,8 @@ import { remoteCache } from '../../../components/docs/pictures.js'
 import { branchReads } from '../../../components/docs/pictures/remote-cache.js'
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
+import PmAdd from '../../../components/docs/PmAdd.astro'
+import PmExec from '../../../components/docs/PmExec.astro'
 
 Your CI builds `@demo/ui` on `main`. A pull request opened a minute later downloads that build instead of running it.
 
@@ -81,12 +83,13 @@ You need vx running on [CI](../ci/) and a Cloudflare account. To host it on Bun 
 
 <Steps>
 
-1. **Deploy the server.** Install it in a folder of its own, outside your workspace. Inside it, `bun add` would add it to the workspace's `package.json`:
+1. **Deploy the server.** Install it in a folder of its own, outside your workspace, so it stays out of the workspace's `package.json`:
 
    ```sh
    mkdir ~/vx-cache-server && cd ~/vx-cache-server
-   bun add @vzn/vx-cache-server
    ```
+
+   <PmAdd pkgs="@vzn/vx-cache-server" />
 
    `ALLOW` says who may use it. Here: every run of `acme/app`'s `ci.yml` on GitHub Actions.
 
@@ -100,10 +103,7 @@ You need vx running on [CI](../ci/) and a Cloudflare account. To host it on Bun 
    }
    ```
 
-   ```sh
-   bunx wrangler login
-   bunx wrangler deploy
-   ```
+   <PmExec pkg="wrangler" args={["login", "deploy"]} />
 
    wrangler creates the bucket and prints the URL, such as `https://vx-cache-server.acme.workers.dev`.
 
@@ -123,19 +123,17 @@ You need vx running on [CI](../ci/) and a Cloudflare account. To host it on Bun 
 
 3. **Point vx at it.** Back in your workspace, from its root:
 
-   ```sh
-   bun add -d @vzn/vx-cache
-   ```
+   <PmAdd pkgs="@vzn/vx-cache" dev />
 
    ```ts title=".vx/workspace.ts" ins={2,10-14}
    import { defineWorkspace } from '@vzn/vx/config'
    import { vxCache } from '@vzn/vx-cache'
    import { github } from '@vzn/vx-ci'
-   import { bun } from '@vzn/vx-lockfile'
+   import { npm } from '@vzn/vx-lockfile'
 
    export default defineWorkspace({
      plugins: [
-       bun(),
+       npm(),
        github(),
        vxCache({
          url: 'https://vx-cache-server.acme.workers.dev',
@@ -262,9 +260,7 @@ vx run test --cache-policy=remote:r
 
 The server never deletes anything. Give the bucket an expiry rule. This one deletes each result a day after it was written:
 
-```sh
-bunx wrangler r2 bucket lifecycle add vx-cache all '' --expire-days 1
-```
+<PmExec pkg="wrangler" args="r2 bucket lifecycle add vx-cache all '' --expire-days 1" />
 
 <Takeaway>keep the bucket small without touching the server.</Takeaway>
 
@@ -297,9 +293,13 @@ Already run a Turborepo, Nx or Bazel cache? Keep it:
 
 <Tabs>
   <TabItem label="Turborepo">
+    <PmAdd pkgs="@vzn/vx-migrate" dev />
+
+    Store a token and a team:
+
+    <PmExec pkg="turbo" args={["login", "link"]} />
+
     ```sh
-    bun add -d @vzn/vx-migrate
-    bunx turbo login && bunx turbo link        # stores a token and a team
     export TURBO_TOKEN=… TURBO_TEAM=…
     ```
 

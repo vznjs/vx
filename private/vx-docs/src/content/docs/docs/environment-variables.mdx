@@ -6,6 +6,7 @@ description: Give a task the variables it needs, and choose which ones re-run it
 import { Aside } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Compare, Takeaway, NextStep } from '../../../components/learn'
 import EnvPicker from '../../../components/env/EnvPicker.astro'
+import PmAdd from '../../../components/docs/PmAdd.astro'
 
 Your shell holds dozens of variables. A task gets almost none of them until you hand them over.
 
@@ -38,7 +39,11 @@ Install vitest, lock, and run the rest of this page from `packages/web`:
 
 ```sh
 cd packages/web
-bun add -d vitest
+```
+
+<PmAdd pkgs="vitest" dev />
+
+```sh
 vx lock
 ```
 
@@ -305,7 +310,7 @@ The name holds `TOKEN`, so vx masks it with no setup. A secret named otherwise g
 
 ```ts mark={2}
 exec: {
-  command: 'bunx wrangler deploy',
+  command: 'wrangler deploy',
   env: { passThrough: ['CF_API'], secret: ['CF_API'] },
 },
 ```
@@ -353,7 +358,7 @@ A token changes no file the task makes. Pass it, do not key on it:
 ```ts
 publish: {
   dependsOn: ['build'],
-  exec: { command: 'bun publish', env: { passThrough: ['NPM_TOKEN'] } },
+  exec: { command: 'npm publish', env: { passThrough: ['NPM_TOKEN'] } },
 },
 ```
 

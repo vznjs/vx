@@ -7,6 +7,8 @@ import Diagram from '../../../../components/guide/diagram/Diagram.astro'
 import { dteRun } from '../../../../components/docs/pictures.js'
 import { Aside, Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../../components/learn'
+import PmExec from '../../../../components/docs/PmExec.astro'
+import PmAdd from '../../../../components/docs/PmAdd.astro'
 
 The Distributed task execution server, or DTE server, is the relay where one `vx run` meets its workers on other CI machines. You host it:
 
@@ -39,8 +41,9 @@ The button copies the relay into a new repository of yours and deploys it. It as
 
 ```sh
 mkdir ~/vx-dte-server && cd ~/vx-dte-server
-bun add @vzn/vx-dte-server
 ```
+
+<PmAdd pkgs="@vzn/vx-dte-server" />
 
 ```jsonc title="wrangler.jsonc"
 {
@@ -57,10 +60,7 @@ bun add @vzn/vx-dte-server
 }
 ```
 
-```sh
-bunx wrangler login
-bunx wrangler deploy
-```
+<PmExec pkg="wrangler" args={["login", "deploy"]} />
 
 </TabItem>
 <TabItem label="Bun">
@@ -122,7 +122,7 @@ Every other job is refused. [Servers](../#say-who-takes-part-allow) explains eac
 <Frame title="1. Ask with no token">
 
 ```sh
-curl https://relay.example.com/v1/sessions/$(bun -e 'console.log(crypto.randomUUID())')/socket
+curl https://relay.example.com/v1/sessions/$(uuidgen)/socket
 ```
 
 ```json
