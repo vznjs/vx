@@ -1437,6 +1437,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-judge-large-file',
     'watch-judge-label',
     'watch-judge-properties',
+    'watch-judge-retry',
     'watch-loop-dump',
     'watch-one-stream',
     'watch-own-output',

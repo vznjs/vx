@@ -207,6 +207,17 @@ export class ChangeJudge {
    * ends, with the run's command windows (`RunHandoff.commandWindows`).
    */
   cycle: { from: number; to: number; windows: CommandWindows } | undefined
+  /**
+   * The window of the last cycle, when it failed (a plugin refused it, a
+   * config threw), on the mtime clock: what failed it is not always a file
+   * the watch judges, so any event after it, even one that settles to "the
+   * same", tries again. After a branch switch the install that answers "run
+   * `npm install`" writes only `node_modules` and the lockfile's same bytes,
+   * and the loop stayed idle on the old build.
+   */
+  failed: { start: number; end: number } | undefined
+  /** Whether the last judgement started a cycle only because `failed` let it. */
+  retry = false
   // Declared outputs are ignored by PATH above. A task with no `cache` block
   // declares none and still writes into its project, and the watcher sees the
   // write: run 1 writes dist/x, the event re-runs, run 2 writes the same bytes,
@@ -423,6 +434,18 @@ export class ChangeJudge {
     return !this.tracked(abs)
   }
 
+  /** Whether the failed cycle (`failed`) or a server still running may have written `abs`. */
+  private writtenBy(failed: { start: number; end: number }, abs: string): boolean {
+    try {
+      const st = fs.statSync(abs)
+      const m = Math.max(st.mtimeMs, st.ctimeMs)
+      if (m >= failed.start && m <= failed.end) return true
+    } catch {
+      // Gone: a deletion is anyone's.
+    }
+    return this.serverMayHaveWritten(abs)
+  }
+
   /** `byServer`: a server the last cycle left running counts as that cycle (`serverMayHaveWritten`). */
   private writtenDuringLastCycle(abs: string, byServer = false): boolean {
     // A server the last cycle left running is still that cycle's: its writes
@@ -563,6 +586,21 @@ export class ChangeJudge {
       firstIsFile = isFile
     }
     if (first === undefined && gone !== undefined) [first, firstAbs] = gone
+    this.retry = false
+    if (firstAbs === undefined && this.failed !== undefined)
+      for (const [p, l] of this.pending)
+        // Not the failed run's own writes, nor a held server's log: each
+        // retried the same failure, unheard, every window.
+        if (
+          !isPlaceholder(p) &&
+          path.basename(p) !== WATCH_PROBE &&
+          (firstAbs === undefined || p < firstAbs) &&
+          !this.writtenBy(this.failed, p)
+        ) {
+          first = l
+          firstAbs = p
+          this.retry = true
+        }
     // A path is anyone's bytes, and a file named `ESC ]0;…` printed raw
     // in `changed …` retitled the terminal.
     if (first !== undefined) first = printable(first)
