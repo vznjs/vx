@@ -451,7 +451,7 @@ function fileDirs(lock: Lockfile, p: string, id: string): string[] {
  */
 function tarballCopies(lock: Lockfile, p: string, id: string): string[] {
   const spec = id.slice(id.indexOf('@', 1) + 1)
-  if (GIT_SPEC.test(spec)) return gitCopies(lock, p, spec)
+  if (GIT_SPEC.test(spec)) return gitCopies(lock, p)
   if (!/\.(?:tgz|tar\.gz|tar)$/.test(spec) || spec.includes('://')) return []
   // The id keeps one workspace's spelling; another at another depth names
   // the same file by another path.
@@ -468,21 +468,23 @@ function tarballCopies(lock: Lockfile, p: string, id: string): string[] {
   return [...out].sort()
 }
 
-const GIT_SPEC = /^(?:git\+|git:|github:|gitlab:|bitbucket:)/
+const GIT_SPEC = /^(?:git\+|git:|github:|gitlab:|bitbucket:|git@)|\.git(?:#|$)/
 
 /**
  * Where Bun put the copy of a git dependency (`x@git+ssh://…#<sha>`). The
  * id's commit is what bun.lock names, not what is installed: a checkout of
  * an older bun.lock, no install, built the newer commit's copy under the
- * older key. A workspace asks for it by the spec without the commit.
+ * older key.
  */
-function gitCopies(lock: Lockfile, p: string, spec: string): string[] {
-  const source = (s: string): string => s.replace(/#.*$/, '')
-  const out = new Set([`node_modules/${installName(p)}`])
+function gitCopies(lock: Lockfile, p: string): string[] {
+  // A nested key's copy sits under its parent, which the walk keys as a whole.
+  const out = new Set(installName(p) === p ? [`node_modules/${p}`] : [])
+  // Each workspace whose dependency resolves to this entry, whatever spelling
+  // it wrote (`x/dep`, `github:x/dep`, a URL): bun.lock's id is Bun's own.
   for (const [dir, deps] of lock.workspaces) {
-    for (const [name, s] of deps) {
-      if (source(s) === source(spec)) out.add(joinPosix(dir, `node_modules/${name}`)!)
-    }
+    const from = importerFrom(lock, dir)
+    for (const name of deps.keys())
+      if (resolve(lock, from, name) === p) out.add(joinPosix(dir, `node_modules/${name}`)!)
   }
   return [...out].sort()
 }

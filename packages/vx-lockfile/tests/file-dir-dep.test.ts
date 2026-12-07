@@ -586,7 +586,7 @@ describe('bun: a git dependency', () => {
     )
     const specs: Record<string, string> = {
       'packages/lib': 'git+ssh://git@github.com/x/dep.git',
-      'apps/web/app': 'git+ssh://git@github.com/x/dep.git',
+      'apps/web/app': 'x/dep',
     }
     for (const at of ['packages/lib', 'packages/other', 'apps/web/app']) {
       const name = path.basename(at)
@@ -609,12 +609,12 @@ describe('bun: a git dependency', () => {
     "": { "name": "r" },
     "packages/lib": { "name": "lib", "version": "1.0.0", "dependencies": { "dep": "git+ssh://git@github.com/x/dep.git" } },
     "packages/other": { "name": "other", "version": "1.0.0" },
-    "apps/web/app": { "name": "app", "version": "1.0.0", "dependencies": { "dep": "git+ssh://git@github.com/x/dep.git" } },
+    "apps/web/app": { "name": "app", "version": "1.0.0", "dependencies": { "dep": "x/dep" } },
   },
   "packages": {
     "app": ["app@workspace:apps/web/app"],
 
-    "dep": ["dep@git+ssh://git@github.com/x/dep.git#a1b2c3", {}, "a1b2c3"],
+    "dep": ["dep@github:x/dep#a1b2c3", {}, "x-dep-a1b2c3"],
 
     "lib": ["lib@workspace:packages/lib"],
 
@@ -638,7 +638,7 @@ describe('bun: a git dependency', () => {
       const plan = await planRun({ cwd: root, tasks: ['build'], log: silent() })
       return Object.fromEntries(plan.tasks.map((t) => [t.node.id, t.hash]))
     }
-    // Each copy is its own workspace's.
+    // Each copy is its own workspace's, whichever spelling asked for it.
     for (const [at, id] of [
       ['packages/lib', 'lib#build'],
       ['apps/web/app', 'app#build'],
@@ -652,6 +652,13 @@ describe('bun: a git dependency', () => {
       await writeFile(path.join(copy, 'index.js'), '// dep v2\n')
       expect(moved(before, await hashes())).toEqual([id])
     }
+    // The root copy, which a workspace with none of its own reads.
+    const rootCopy = path.join(root, 'node_modules/dep')
+    await mkdir(rootCopy, { recursive: true })
+    await writeFile(path.join(rootCopy, 'index.js'), '// dep v1\n')
+    const before = await hashes()
+    await writeFile(path.join(rootCopy, 'index.js'), '// dep v2\n')
+    expect(moved(before, await hashes())).toEqual(['app#build', 'lib#build'])
   })
 })
 
