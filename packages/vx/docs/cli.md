@@ -542,7 +542,7 @@ Picking the base:
 - So is a plugin's: `the base @vzn/vx-ci named: git ref "<sha>" did not resolve`.
 - A plugin's base is `setBranch({ base })`: `github()` gives a pull
   request's base, `nx()` `NX_BASE`, `turbo()` `TURBO_SCM_BASE`.
-- On GitHub Actions, `turbo()` also gives the pull request's base branch
+- On GitHub Actions, `turbo()` also gives the pull request's base commit
   or the push's `before`.
 - `baseBranch` is `origin/HEAD`'s branch, then `main`, then `master`
   ([schema](schema.md)).

@@ -531,7 +531,8 @@ So the loader refuses two cached tasks whose outputs provably overlap. Example: 
 - `TURBO_SCM_BASE`, the base `turbo run --affected` compares with, is the run's base commit (`setBranch({ base })`).
 - So a bare `vx run build --affected` compares with the same ref.
 - With it unset on GitHub Actions (`GITHUB_ACTIONS`), Turbo's own base applies.
-- That base is a pull request's `GITHUB_BASE_REF`, else the push event's `before` from `GITHUB_EVENT_PATH`.
+- That base is a pull request's base commit (`pull_request.base.sha`, else `origin/` and `GITHUB_BASE_REF`), else the push event's `before` from `GITHUB_EVENT_PATH`.
+- Never the bare branch name: an Actions checkout has no local branch of that name.
 - turbo.json's `futureFlags.githubActionsRemoteBaseRefFallback` is not read: a run reads no turbo.json.
 - `TURBO_SCM_HEAD` is the commit Turbo compares up to. vx's is its checkout: `--affected` compares the base with HEAD and its working tree.
 - So a head at HEAD's commit (`$GITHUB_SHA` on a checkout of it) is honoured as is. Any other one is a warning to check that commit out.

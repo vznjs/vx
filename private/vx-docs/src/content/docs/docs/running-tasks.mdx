@@ -501,7 +501,7 @@ switch the task to `lint`.
 Bare `--affected` picks its base, the first that applies:
 
 1. `VX_AFFECTED_BASE`, if set.
-2. A plugin's base, such as the pull request's base branch on GitHub.
+2. A plugin's base, such as the pull request's base commit on GitHub.
 3. The merge base of `HEAD` and `origin/<baseBranch>`.
 
 `baseBranch` is `origin/HEAD`'s branch, else `main`, else `master`.

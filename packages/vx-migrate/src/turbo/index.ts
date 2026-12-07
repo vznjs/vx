@@ -141,7 +141,8 @@ function atHead(root: string, ref: string): boolean {
 
 /**
  * Turbo's `--affected` base on GitHub Actions when `TURBO_SCM_BASE` is
- * unset (`get_github_base_ref`): a pull request's `GITHUB_BASE_REF`, else
+ * unset (`get_github_base_ref`): a pull request's `GITHUB_BASE_REF` (vx
+ * takes the event's base commit, else `origin/<ref>`), else
  * the push event's `before`, or the parent of its first commit when the
  * push is new or forced. vx guessed `origin/HEAD`, which on a push to the
  * default branch is the commit itself: nothing was affected where Turbo
@@ -152,15 +153,14 @@ function atHead(root: string, ref: string): boolean {
 function githubActionsBase(): string | undefined {
   if (!Bun.env['GITHUB_ACTIONS']) return undefined
   const ref = Bun.env['GITHUB_BASE_REF']
-  if (ref) return ref
-  const eventPath = Bun.env['GITHUB_EVENT_PATH']
-  if (!eventPath) return undefined
-  let event: { before?: unknown; forced?: unknown; commits?: unknown }
-  try {
-    event = JSON.parse(readFileSync(eventPath, 'utf8')) as typeof event
-  } catch {
-    return undefined
+  const event = actionsEvent()
+  // An Actions checkout holds no branch named GITHUB_BASE_REF: the event's
+  // base commit is the base, else the remote branch (core fetches it).
+  if (ref) {
+    const sha = event?.pull_request?.base?.sha
+    return typeof sha === 'string' && sha !== '' ? sha : `origin/${ref}`
   }
+  if (event === undefined) return undefined
   const before = typeof event.before === 'string' ? event.before : ''
   if (before === UNKNOWN_SHA || event.forced === true) {
     const commits = Array.isArray(event.commits) ? event.commits : []
@@ -170,6 +170,23 @@ function githubActionsBase(): string | undefined {
       : undefined
   }
   return before === '' ? undefined : before
+}
+
+type ActionsEvent = {
+  before?: unknown
+  forced?: unknown
+  commits?: unknown
+  pull_request?: { base?: { sha?: unknown } }
+}
+
+function actionsEvent(): ActionsEvent | undefined {
+  const eventPath = Bun.env['GITHUB_EVENT_PATH']
+  if (!eventPath) return undefined
+  try {
+    return JSON.parse(readFileSync(eventPath, 'utf8')) as ActionsEvent
+  } catch {
+    return undefined
+  }
 }
 
 function envConcurrency(value: string | undefined): number | undefined {
