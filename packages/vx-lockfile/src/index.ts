@@ -998,11 +998,6 @@ function isClassicWorkspace(root: string, dir: string): boolean {
   )
 }
 
-/**
- * Each Yarn 1 workspace's `package.json`, root-relative: what the one
- * classic digest folds, since yarn.lock records no workspace's ranges.
- * Yarn 1 takes no `!` glob: it links the directory anyway.
- */
 /** Every dependency name a manifest declares, in any section; none when it does not parse. */
 function declaredNames(file: string): Set<string> {
   const out = new Set<string>()
@@ -1018,6 +1013,11 @@ function declaredNames(file: string): Set<string> {
   return out
 }
 
+/**
+ * Each Yarn 1 workspace's `package.json`, root-relative: what the one
+ * classic digest folds, since yarn.lock records no workspace's ranges.
+ * Yarn 1 takes no `!` glob: it links the directory anyway.
+ */
 function classicManifests(root: string): string[] {
   let pkg: Record<string, unknown> | null
   try {
