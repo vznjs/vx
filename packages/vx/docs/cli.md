@@ -3383,7 +3383,7 @@ that no longer matches the lockfile.
   yet) keys nothing, so it refuses nothing.
 - An edit in a `link:` or `file:` directory the lockfile names needs no
   `vx lock`: the plugin digests it anew, and `vx lock --check` accepts it.
-  A lockfile changed beside that edit still refuses a run and fails
+- A lockfile changed beside such an edit still refuses a run and fails
   `vx lock --check`.
 - A digest that moved while the lockfile and those files did not (a
   plugin upgrade) fails `vx lock --check` and refuses a run.
