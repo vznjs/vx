@@ -86,20 +86,24 @@ export function fromV13(doc: Json): Json {
     for (const field of DEP_FIELDS) {
       for (const [n, v] of Object.entries(record(e[field]) ?? {})) {
         const object = record(v)
-        const version =
-          object === undefined ? String(v) : (object['version'] ?? object['specifier'])
-        if (typeof version !== 'string') continue
-        deps.set(n, bare(version))
+        const version = object === undefined ? String(v) : object['version']
+        // `{ specifier }` alone: implied, as a project's is (root-relative).
+        deps.set(
+          n,
+          typeof version === 'string'
+            ? bare(version)
+            : implied('.', n, object?.['specifier'], catalogs, named, injected),
+        )
         const w = withOf(v)
         if (w !== undefined) bound.set(n, w)
       }
     }
     const variants: Variant[] = []
     for (const snap of Array.isArray(e['snapshots']) ? e['snapshots'] : []) {
-      const bound = record(record(snap)?.['peerDependencies']) ?? {}
+      const peerDeps = record(record(snap)?.['peerDependencies']) ?? {}
       const peers = new Map<string, string>()
       const under = new Set<string>()
-      for (const [n, v] of Object.entries(bound)) {
+      for (const [n, v] of Object.entries(peerDeps)) {
         const version = record(v)?.['version']
         if (typeof version === 'string') peers.set(n, bare(version))
         if (record(v)?.['below'] === true) under.add(n)
@@ -218,13 +222,15 @@ export function fromV13(doc: Json): Json {
         const object = record(spec)
         const inject =
           injectAll || object?.['injected'] === true || record(meta[n])?.['injected'] === true
-        // A `version` says where pnpm put it: `link:` where it deduped the copy.
-        const target = inject && object?.['version'] === undefined ? injected.get(n) : undefined
         const specifier = object === undefined ? String(spec) : object['specifier']
+        // `workspace:@r/hooks@*` under another name is @r/hooks.
+        const alias = /^workspace:(@?[^@]+)@/.exec(String(specifier))?.[1] ?? n
+        // A `version` says where pnpm put it: `link:` where it deduped the copy.
+        const target = inject && object?.['version'] === undefined ? injected.get(alias) : undefined
         deps.set(
           n,
           target !== undefined && String(specifier).startsWith('workspace:')
-            ? `file:${target}`
+            ? `${alias === n ? '' : `${alias}@`}file:${target}`
             : implied(dir, n, spec, catalogs, named, injected),
         )
         const w = withOf(spec)
@@ -233,12 +239,16 @@ export function fromV13(doc: Json): Json {
     }
     // autoInstallPeers: a direct dependency's peer the project lacks is
     // installed beside it, at the version that dependency pins.
+    // A peer `with` binds for one dependency is not the project's. One a
+    // dependency of it pins (`below`) is: pnpm hoists it there.
     const auto = new Map<string, string>()
     if (settings['autoInstallPeers'] !== false) {
       for (const [n, v] of deps) {
-        const k = pkgKey(n, v)
-        for (const [peer, fixed] of (k === undefined ? undefined : packages.get(k))?.peers ?? []) {
-          if (fixed !== '' && !deps.has(peer) && !auto.has(peer)) auto.set(peer, fixed)
+        const pkg = packages.get(pkgKey(n, v) ?? '')
+        const own = bound.get(n)?.deps
+        for (const [peer, fixed] of pkg?.peers ?? []) {
+          if (fixed === '' || own?.has(peer)) continue
+          if (!deps.has(peer) && !auto.has(peer)) auto.set(peer, fixed)
         }
       }
     }
@@ -246,12 +256,14 @@ export function fromV13(doc: Json): Json {
     for (const [n, v] of deps) {
       const pkg = packages.get(pkgKey(n, v) ?? '')
       if (pkg === undefined) continue
+      const own = bound.get(n)?.deps
       const have = new Map<string, string>()
       for (const peer of pkg.peers.keys()) {
-        const at = deps.get(peer) ?? auto.get(peer)
+        const at = own?.get(peer) ?? deps.get(peer) ?? auto.get(peer)
         if (at !== undefined) have.set(peer, at)
       }
       for (const [peer, version] of openPeers(pkg, have)) {
+        if (own?.has(peer)) continue
         if (settings['autoInstallPeers'] !== false && !auto.has(peer)) auto.set(peer, version)
       }
     }
@@ -375,7 +387,8 @@ function openPeers(pkg: Pkg, resolved: ReadonlyMap<string, string>): Map<string,
 /** Whether `range` admits `version`; a range semver cannot read admits it. */
 function admits(version: string, range: string): boolean {
   try {
-    return Bun.semver.satisfies(base(version), range)
+    // A prerelease counts as its release: `^19` admits 19.0.0-rc.1 here.
+    return Bun.semver.satisfies(base(version).replace(/-.*$/, ''), range)
   } catch {
     return true
   }
@@ -396,7 +409,7 @@ function withOf(spec: unknown): With | undefined {
   const deps = new Map<string, string>()
   const bound = new Map<string, With>()
   for (const [k, v] of Object.entries(w)) {
-    const version = record(v)?.['version'] ?? v
+    const version = record(v)?.['version'] ?? record(v)?.['specifier'] ?? v
     if (typeof version !== 'string') continue
     deps.set(k, bare(version))
     const inner = withOf(v)

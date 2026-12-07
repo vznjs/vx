@@ -211,6 +211,38 @@ describe('pnpm v13 lockfile', () => {
     expect(lock.importers.get('apps/b')?.get('l')).toBe('file:packages/l(react@18.3.1)')
   })
 
+  it('an aliased injected project, and a dependency given by its specifier alone', () => {
+    const v13 = `{
+	"lockfileVersion": "13.0",
+	"projects": {
+		"apps/a": {"dependencies": {
+			"hooks": {"specifier": "workspace:@r/hooks@*", "injected": true},
+			"react": "18.3.1",
+		}},
+		"packages/hooks": {"dependencies": {"plain": "workspace:*"}},
+		"packages/plain": {"name": "plain"},
+	},
+	"packages": {
+		"@r/hooks@file:packages/hooks": {
+			"peerDependencies": {"react": "^18"},
+			"dependencies": {"plain": {"specifier": "workspace:*"}},
+		},
+		"react@18.3.1": {"integrity": "sha512-a"},
+	},
+}
+`
+    const lock = parseLockfile(v13)
+    expect(lock.importers.get('apps/a')?.get('hooks')).toBe(
+      '@r/hooks@file:packages/hooks(react@18.3.1)',
+    )
+    expect(lock.snapshots.get('@r/hooks@file:packages/hooks(react@18.3.1)')).toEqual(
+      new Map([
+        ['plain', 'link:packages/plain'],
+        ['react', '18.3.1'],
+      ]),
+    )
+  })
+
   it('a peer bound by `with` keeps its own bound peers', () => {
     const v13 = `{
 	"lockfileVersion": "13.0",
