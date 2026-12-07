@@ -371,4 +371,57 @@ export default [
       },
     ],
   }),
+
+  defineCase({
+    id: 'outputs/restored-program-runs-at-once',
+    category: 'outputs',
+    kind: 'correctness',
+    title:
+      'A program restored from the cache runs at once in the task after it, however many restore together',
+    why: 'A restore that writes a program while other tasks start can leave the file open for writing in a child process, and running it then fails with "text file busy". The failure shows only on warm runs with many tasks at once, never on the cold run that built it.',
+    from: ['restore-umask', 'artifact-roundtrip'],
+    workspace: {
+      projects: Object.fromEntries(
+        Array.from({ length: 12 }, (_, i) => [
+          `p${i}`,
+          {
+            tasks: {
+              build: {
+                command: `mkdir -p dist && printf '#!/bin/sh\\necho ok${i}\\n' > dist/run.sh && chmod 755 dist/run.sh`,
+                inputs: ['src/**'],
+                outputs: ['dist/**'],
+              },
+              test: {
+                command: './dist/run.sh > ran.txt',
+                dependsOn: ['build'],
+                cache: false,
+                outputs: ['ran.txt'],
+              },
+            },
+            files: { 'src/a.txt': `${i}\n` },
+          },
+        ]),
+      ),
+    },
+    steps: [
+      { run: 'test', expect: { exit: 0 } },
+      ...Array.from({ length: 3 }, () => ({
+        write: Object.fromEntries(
+          Array.from({ length: 12 }, (_, i) => [`packages/p${i}/dist`, null]),
+        ),
+      })).flatMap((w) => [
+        w,
+        {
+          run: 'test',
+          expect: {
+            exit: 0 as const,
+            notRan: Array.from({ length: 12 }, (_, i) => `p${i}#build`),
+            files: Object.fromEntries(
+              Array.from({ length: 12 }, (_, i) => [`packages/p${i}/ran.txt`, `ok${i}\n`]),
+            ),
+          },
+        },
+      ]),
+    ],
+  }),
 ]
