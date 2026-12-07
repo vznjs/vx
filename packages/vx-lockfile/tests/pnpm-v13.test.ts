@@ -177,6 +177,31 @@ describe('pnpm v13 lockfile', () => {
     )
   })
 
+  it('a peer bound by `with` keeps its own bound peers', () => {
+    const v13 = `{
+	"lockfileVersion": "13.0",
+	"projects": {
+		"b": {"dependencies": {
+			"a": {"specifier": "1.0.0", "with": {"p": "1.0.0"}},
+			"bb": {"specifier": "1.0.0", "with": {"q": "2.0.0"}},
+		}},
+	},
+	"packages": {
+		"a@1.0.0": {"integrity": "sha512-a", "peerDependencies": {"bb": "^1", "p": "^1"}},
+		"bb@1.0.0": {"integrity": "sha512-b", "peerDependencies": {"q": "^2"}},
+		"p@1.0.0": {"integrity": "sha512-p"},
+		"q@2.0.0": {"integrity": "sha512-q"},
+	},
+}
+`
+    expect(parseLockfile(v13).importers.get('b')).toEqual(
+      new Map([
+        ['a', '1.0.0(bb@1.0.0(q@2.0.0))(p@1.0.0)'],
+        ['bb', '1.0.0(q@2.0.0)'],
+      ]),
+    )
+  })
+
   it('the staleness check reads `settings` where v13 keeps it', () => {
     const v13 = `{
 	"lockfileVersion": "13.0",

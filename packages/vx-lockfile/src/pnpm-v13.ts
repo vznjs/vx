@@ -34,6 +34,8 @@ interface Scope {
   readonly parent: Scope | undefined
   readonly deps: ReadonlyMap<string, string>
   readonly full: Map<string, string>
+  /** dependency name → the peers pnpm bound for it alone */
+  readonly bound?: ReadonlyMap<string, ReadonlyMap<string, string>>
 }
 
 export function fromV13(doc: Json): Json {
@@ -69,7 +71,10 @@ export function fromV13(doc: Json): Json {
     for (const field of DEP_FIELDS) {
       for (const [n, v] of Object.entries(record(e[field]) ?? {})) {
         const object = record(v)
-        deps.set(n, bare(String(object === undefined ? v : object['version'])))
+        const version =
+          object === undefined ? String(v) : (object['version'] ?? object['specifier'])
+        if (typeof version !== 'string') continue
+        deps.set(n, bare(version))
         const w = withOf(v)
         if (w !== undefined) bound.set(n, w)
       }
@@ -80,7 +85,7 @@ export function fromV13(doc: Json): Json {
       const variant = new Map<string, string>()
       for (const [n, v] of Object.entries(peers)) {
         const version = record(v)?.['version']
-        if (typeof version === 'string') variant.set(n, version)
+        if (typeof version === 'string') variant.set(n, bare(version))
       }
       variants.push(variant)
     }
@@ -108,7 +113,9 @@ export function fromV13(doc: Json): Json {
     const key = pkgKey(name, v)
     // A dependency cycle through a peer: the version alone, as pnpm stops there.
     scope.full.set(name, v)
-    const full = key === undefined || !packages.has(key) ? v : `${v}${instance(key, scope)}`
+    const peers = scope.bound?.get(name)
+    const under = peers === undefined ? scope : { parent: scope, deps: peers, full: new Map() }
+    const full = key === undefined || !packages.has(key) ? v : `${v}${instance(key, under)}`
     scope.full.set(name, full)
     return full
   }
@@ -167,9 +174,9 @@ export function fromV13(doc: Json): Json {
       parent: { parent: undefined, deps: self, full: new Map(self) },
       deps: pkg.deps,
       full: new Map(),
+      bound: pkg.bound,
     }
     const deps: Json = {}
-    for (const [n, peers] of pkg.bound) withBound(own, n, peers)
     for (const n of pkg.deps.keys()) deps[n] = fullOf(own, n)
     for (const n of pkg.peers.keys()) {
       const r = resolved.get(n)
@@ -177,14 +184,6 @@ export function fromV13(doc: Json): Json {
     }
     snapshots[id] = { dependencies: deps }
     return suffix
-  }
-
-  /** `n` under `scope` with the peers pnpm bound for it alone. */
-  const withBound = (scope: Scope, n: string, peers: ReadonlyMap<string, string>): void => {
-    const v = scope.deps.get(n)!
-    const key = pkgKey(n, v)
-    if (key === undefined || !packages.has(key)) return
-    scope.full.set(n, `${v}${instance(key, { parent: scope, deps: peers, full: new Map() })}`)
   }
 
   const importers: Json = {}
@@ -214,8 +213,7 @@ export function fromV13(doc: Json): Json {
         if (w !== undefined) bound.set(n, w)
       }
     }
-    const scope: Scope = { parent: undefined, deps, full: new Map() }
-    for (const [n, peers] of bound) withBound(scope, n, peers)
+    const scope: Scope = { parent: undefined, deps, full: new Map(), bound }
     for (const field of DEP_FIELDS) {
       const section = record(p[field])
       if (section === undefined) continue
@@ -290,7 +288,9 @@ function patchOf(patches: Json, key: string): string | undefined {
 /** `{ version, with: { peer: version } }` → the peers bound */
 function withOf(spec: unknown): Map<string, string> | undefined {
   const w = record(record(spec)?.['with'])
-  return w === undefined ? undefined : new Map(Object.entries(w).map(([k, v]) => [k, String(v)]))
+  return w === undefined
+    ? undefined
+    : new Map(Object.entries(w).map(([k, v]) => [k, bare(String(v))]))
 }
 
 /** `@s/foo@1.0.0` → `@s/foo` */
