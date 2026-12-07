@@ -2376,7 +2376,9 @@ Default path: `profile.json` (cwd-relative). `--profile=~/p.json` is from the ho
 
 ### The run's graph (`profile.jsonl`)
 
-Beside the trace, `--profile` writes the run's graph with no names in it: `profile.json` gets `profile.jsonl`, `--profile=nightly.json` gets `nightly.jsonl`. Share it, and the planner is tested on your graph.
+Beside the trace, `--profile` writes the run's graph with no names in it: `profile.json` gets `profile.jsonl`, `--profile=nightly.json` gets `nightly.jsonl`.
+
+Share it in a [run graph issue](https://github.com/vznjs/vx/issues/new?template=run-graph.yml): the planner is then tested on your graph.
 
 ```json
 [1,12]
