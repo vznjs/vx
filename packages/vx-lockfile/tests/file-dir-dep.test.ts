@@ -325,6 +325,14 @@ __metadata:
   },
 } as const
 
+/** Where each manager that copies a `file:` directory puts the copy lib resolves. */
+const COPIES: Partial<Record<keyof typeof LOCKS, string>> = {
+  pnpm: 'packages/lib/node_modules/dep',
+  bun: 'packages/lib/node_modules/dep',
+  'npm install-links': 'node_modules/dep',
+  yarn: 'node_modules/dep',
+}
+
 for (const row of [
   'pnpm',
   'bun',
@@ -428,6 +436,22 @@ for (const row of [
       await writeFile(path.join(root, 'vendor/shared.js'), '// shared v2\n')
       expect(moved(before, await hashes())).toEqual([...reaches])
     })
+
+    // A copy the install made is what a task reads: an edit to the source,
+    // saved by rename or not reinstalled, leaves the copy as it was, and a
+    // build then saved under the source's new key replayed the old copy's
+    // output after the reinstall.
+    const copy = COPIES[row]
+    if (copy !== undefined)
+      it('the installed copy is keyed too', async () => {
+        await mkdir(path.join(root, copy), { recursive: true })
+        await writeFile(path.join(root, copy, 'index.js'), '// dep v1\n')
+        const before = await hashes()
+        // CONTROL: nothing changed, nothing moves.
+        expect(moved(before, await hashes())).toEqual([])
+        await writeFile(path.join(root, copy, 'index.js'), '// dep v2\n')
+        expect(moved(before, await hashes())).toEqual([...reaches])
+      })
 
     it("the directory's own node_modules is not its content", async () => {
       const before = await hashes()

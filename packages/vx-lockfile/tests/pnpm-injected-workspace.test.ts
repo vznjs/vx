@@ -107,8 +107,14 @@ it("--affected's extra files leave out an injected workspace package, as the key
   const bytes = await Bun.file(path.join(root, 'pnpm-lock.yaml')).bytes()
   const named = await pnpm().fingerprint!.extraFiles!('pnpm-lock.yaml', bytes, ctx)
   // Its copies, where Node finds them from c: c's own node_modules (the
-  // isolated linker), the root's (hoisted).
-  expect([...named]).toEqual(['node_modules/b', 'packages/c/node_modules/b', 'vendor/dep'])
+  // isolated linker), the root's (hoisted); a `file:` directory's copies too.
+  expect([...named]).toEqual([
+    'node_modules/b',
+    'node_modules/dep',
+    'packages/c/node_modules/b',
+    'packages/c/node_modules/dep',
+    'vendor/dep',
+  ])
 })
 
 const COPY = 'node_modules/.pnpm/b@file+packages+b/node_modules/b'

@@ -400,7 +400,7 @@ function importerNode(dir: string): string {
  * (Growth, file-dir-dep-stale.sh): the claim hashes its content. A
  * `file:` to an importer (an injected workspace package) is an edge
  * (`importerLinks`), and its directory is not content: its build output
- * re-keyed its dependants. Its copies are (`injectedCopies`).
+ * re-keyed its dependants. The copies of either are (`fileCopies`).
  */
 export function fileDeps(lock: Lockfile): string[] {
   const out = new Set(
@@ -415,7 +415,7 @@ export function fileDeps(lock: Lockfile): string[] {
   for (const [dir, deps] of lock.importers) {
     add(dir, deps)
     for (const [name, version] of deps) {
-      for (const copy of injectedCopies(lock, dir, name, version)) out.add(copy)
+      for (const copy of fileCopies(lock, dir, name, version)) out.add(copy)
     }
   }
   // An override to a `link:` directory reaches a package's own
@@ -469,19 +469,19 @@ export function manifestLinks(lock: Lockfile, root: string): string[] {
 }
 
 /**
- * Where importer `dir` finds an injected workspace package's copy, the
- * directory it reads: its own `node_modules` (the isolated linker links
- * it from `node_modules/.pnpm`), then the root's (the hoisted linker).
- * pnpm re-syncs the copy at install, not after a build vx runs, so keyed
- * as an edge alone a dependant read the old copy and saved its output
- * under the key of the package's new inputs, which hit once an install
- * re-synced it. Empty for any other dependency.
+ * Where importer `dir` finds the copy of a `file:` dependency (an injected
+ * workspace package, a directory), the directory it reads: its own
+ * `node_modules` (the isolated linker links it from `node_modules/.pnpm`),
+ * then the root's (the hoisted linker). pnpm makes the copy at install, not
+ * after a build vx runs or a save that replaces a file (an editor's
+ * rename breaks the hard link), so keyed by its source alone a dependant
+ * read the old copy and saved its output under the source's new key,
+ * which hit once an install re-synced it. Empty for any other dependency.
  */
-function injectedCopies(lock: Lockfile, dir: string, name: string, version: string): string[] {
+function fileCopies(lock: Lockfile, dir: string, name: string, version: string): string[] {
   if (!version.startsWith('file:')) return []
   const at = fileTarget(lock, version)
-  const target = at === undefined ? undefined : importerAt(lock, at)
-  if (target === undefined || target === dir) return []
+  if (at === undefined || importerAt(lock, at) === dir) return []
   const own = joinPosix(dir, `node_modules/${name}`)!
   const root = `node_modules/${name}`
   return own === root ? [own] : [own, root]
@@ -567,8 +567,8 @@ function buildGraph(lock: Lockfile, files: ReadonlyMap<string, string>): Graph {
     named(from, deps)
     for (const [name, version] of deps) {
       link(from, `importer ${dir}`, dir, name, version)
-      for (const copy of injectedCopies(lock, dir, name, version)) {
-        material[from] += `\ninjected\0${copy}\0${files.get(copy) ?? ''}`
+      for (const copy of fileCopies(lock, dir, name, version)) {
+        material[from] += `\ncopy\0${copy}\0${files.get(copy) ?? ''}`
       }
     }
   }
@@ -602,7 +602,7 @@ function fileTarget(lock: Lockfile, version: string): string | undefined {
  * `injectWorkspacePackages` with `dedupeInjectedDeps: false`), so
  * `^build` waits for its build. The dependant reads pnpm's copy, which
  * pnpm re-syncs at install, not after a build vx runs: the digest keys
- * the copy's content (`injectedCopies`). pnpm records
+ * the copy's content (`fileCopies`). pnpm records
  * an auto-installed peer (`autoInstallPeers`, the default) under
  * `dependencies` like any other, so `peers` is empty here: the plugin
  * asks the importer's manifest which of these are peers. An importer a

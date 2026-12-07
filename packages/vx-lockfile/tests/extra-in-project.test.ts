@@ -138,6 +138,8 @@ it('the files --affected is told the lockfile names come from the memo once a ru
   await warm()
   const cacheDir = path.join(root, '.vx', 'cache')
   expect(Object.keys(readMemo(cacheDir, 'pnpm-lock.yaml').extras)).toEqual([
+    'node_modules/dep',
+    'packages/lib/node_modules/dep',
     'packages/other/vendor',
   ])
   editMemo(cacheDir, 'pnpm-lock.yaml', (m) => {

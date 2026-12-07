@@ -407,7 +407,26 @@ export function fileDeps(lock: Lockfile): string[] {
  */
 function fileDirs(lock: Lockfile, p: string, id: string): string[] {
   const file = id.indexOf('@file:', 1)
-  if (file !== -1) return [id.slice(file + '@file:'.length)]
+  if (file !== -1) {
+    // Bun copies it: the copy a workspace resolves is what a task reads,
+    // and a source saved by rename, or not reinstalled, leaves it as it was.
+    const src = id.slice(file + '@file:'.length)
+    const at = resolvePosix('.', src)
+    const out = new Set([src, `node_modules/${installName(p)}`])
+    for (const [dir, deps] of lock.workspaces) {
+      for (const [name, spec] of deps) {
+        // `file:../x`, or a bare relative path, which Bun reads as one.
+        const rel = spec.startsWith('file:')
+          ? spec.slice('file:'.length)
+          : spec.startsWith('.')
+            ? spec
+            : undefined
+        if (rel !== undefined && resolvePosix(dir, rel) === at)
+          out.add(joinPosix(dir, `node_modules/${name}`)!)
+      }
+    }
+    return [...out].sort()
+  }
   const link = id.indexOf('@link:', 1)
   if (link === -1) return []
   const rest = id.slice(link + '@link:'.length)
