@@ -2068,7 +2068,13 @@ export function readDependenciesLock(root: string, reads?: LoadReads): Promise<U
 export function parseDependenciesLock(bytes: Uint8Array | null): DependenciesLock | null
 export function dependenciesLockRefusal(text: string): string // why a run refuses what `parseDependenciesLock` read as none: a merge conflict, an old version, or invalid
 export function dependantsOf(lock: DependenciesLock, name: string): string[]
-export function sameRecord(read: DependenciesLock, fresh: DependenciesLock): boolean // `vx lock --check`: a file whose only change is its extras' hashes skips its digests
+// `vx lock --check`: a file whose only change is its extras' hashes is held
+// to `asRecorded`'s digests (under the recorded hashes), or skips them
+export function sameRecord(
+  read: DependenciesLock,
+  fresh: DependenciesLock,
+  asRecorded?: ReadonlyMap<string, Readonly<Record<string, string>>>,
+): boolean
 export function recordedDigests(
   lock: DependenciesLock,
   file: string,
@@ -2149,8 +2155,13 @@ export async function lockedFiles(
   projects: readonly { name: string; dir: string }[],
   now: (
     file: string,
+    asOf?: Readonly<Record<string, string>>, // each extra file's hash to digest under
   ) => Promise<
-    | { projects: Readonly<Record<string, string>>; extras?: Readonly<Record<string, string>> }
+    | {
+        projects: Readonly<Record<string, string>>
+        extras?: Readonly<Record<string, string>>
+        asRecorded?: true // the claimant answered under `asOf`
+      }
     | undefined
   >, // the claimant's digests of `file` as it is
 ): Promise<KeyHookContext['locked']>
@@ -2172,7 +2183,14 @@ before the file was there. A file absent and unrecorded answers
 `undefined`. The answer's `digest(projectDir)` refuses a project the
 lock does not list, and answers `undefined` for one it lists with no
 digest. Never a guess: a stale record refuses, so a key comes from what
-the lockfile resolves to.
+the lockfile resolves to. An extra file moved since the lock (a `link:`
+directory edited, no install) leaves the digests now unlike the record,
+so the file is held instead to its digests under the recorded extras'
+hashes (`asOf`): a lockfile changed beside the edit refuses still.
+Such a claimant's file names its extras, so another set of them refuses
+too. A claimant that cannot answer so (not `lockfileClaim`) is not held.
+`--affected`'s check of the record (`claimedOwners`) and `vx lock
+--check` (`sameRecord`) hold the file the same way.
 
 The files the digests read besides the lockfile (`extras`) are handed
 to the claimant with their recorded hashes; when one moved, the digests

@@ -153,25 +153,45 @@ export interface FingerprintClaims {
    * hashes the run's key reads too; absent = selection checks none.
    */
   hashExtra?(rel: string): Promise<string>
-  /** Each project's digest of a claimed file now (`FingerprintClaim.digests`); absent or undefined = none. */
-  digests?(file: string): Promise<
+  /**
+   * Each project's digest of a claimed file now (`FingerprintClaim.digests`);
+   * with `asOf`, under those extra files' hashes (`asRecorded` when the
+   * claimant answered so). Absent or undefined = none.
+   */
+  digests?(
+    file: string,
+    asOf?: Readonly<Record<string, string>>,
+  ): Promise<
     | {
         hash: string
         projects: Readonly<Record<string, string>>
         extras?: Readonly<Record<string, string>>
+        asRecorded?: true
       }
     | undefined
   >
 }
 
 /** As a run checks it (locked-digests.ts): extras moved = `vx lock` re-records, no drift. */
-function drifted(
+async function drifted(
   was: NonNullable<ReturnType<typeof recordedDigests>>,
   now: { projects: Readonly<Record<string, string>>; extras?: Readonly<Record<string, string>> },
   names: readonly string[],
-): boolean {
-  if (!Bun.deepEquals(now.extras ?? {}, was.extras)) return false
-  return names.some((n) => was.has(n) && (now.projects[n] || undefined) !== was.of(n))
+  /** The claimant's digests under the recorded extras' hashes, as a run proves the file. */
+  asOf: () => Promise<
+    { projects: Readonly<Record<string, string>>; asRecorded?: true } | undefined
+  >,
+): Promise<boolean> {
+  const extras = now.extras ?? {}
+  let projects: Readonly<Record<string, string>> | undefined = now.projects
+  if (!Bun.deepEquals(extras, was.extras)) {
+    const as = await asOf()
+    projects = as?.asRecorded === true ? as.projects : undefined
+    if (projects === undefined) return false
+    const named = (r: Readonly<Record<string, string>>) => Object.keys(r).sort()
+    if (!Bun.deepEquals(named(extras), named(was.extras))) return true
+  }
+  return names.some((n) => was.has(n) && (projects[n] || undefined) !== was.of(n))
 }
 
 /**
@@ -723,11 +743,12 @@ async function claimedOwners(
         was !== undefined &&
         (after === null ||
           now === undefined ||
-          drifted(
+          (await drifted(
             was,
             now,
             diff.projects.map((p) => p.name),
-          ))
+            async () => claimed.digests?.(file, was.extras),
+          )))
       ) {
         throw new UserError(`${file} changed since \`vx lock\`: run \`vx lock\``, 'VX_E_LOCK')
       }

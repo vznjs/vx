@@ -48,6 +48,7 @@ import {
   fingerprintClaims,
   hashExtra,
   withExtraHashes,
+  withRecordedExtras,
   shellQuote,
 } from '../orchestrator/index.js'
 import {
@@ -174,7 +175,12 @@ async function workspaceFingerprintClaims(
     files: new Set(claims.keys()),
     affected: (change) => claimedAffected(claims.get(change.file)!, change, ctx),
     extraFiles: (file, bytes) => claimedExtraFiles(claims.get(file)!, file, bytes, ctx),
-    digests: (file) => claimedDigests(claims.get(file)!, file, ctx),
+    digests: (file, asOf) =>
+      claimedDigests(
+        claims.get(file)!,
+        file,
+        asOf === undefined ? ctx : withRecordedExtras({ ...ctx }, asOf),
+      ),
     hashExtra: (rel) => hashExtra(root, rel, hashes),
   }
 }

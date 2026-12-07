@@ -42,10 +42,12 @@ const claim = lockfileClaim({
   file: 'deps.lock',
   version: 1,
   extraFiles: (text) => text.split('\\n').filter((l) => l.startsWith('extra:')).map((l) => l.slice(6)),
-  digest: (text) => {
+  digest: (text, files) => {
     globalThis.__vxParses = (globalThis.__vxParses ?? 0) + 1
     if (globalThis.__vxNoParse) throw new Error('deps.lock parsed by a run')
-    return new Map(text.split('\\n').filter((l) => l.includes('=')).map((l) => l.split('=')))
+    // A digest ending in '@' folds the extras' hashes, as a linked package's.
+    const extras = [...files.values()].join(',')
+    return new Map(text.split('\\n').filter((l) => l.includes('=')).map((l) => l.split('=')).map(([k, v]) => [k, v.endsWith('@') ? v + extras : v]))
   },
 })
 `
@@ -159,6 +161,19 @@ it(
       'deps.lock changed since `vx lock`: run `vx lock`',
     )
     expect(r.exitCode).not.toBe(0)
+    // Committed, it moves nothing --affected diffs; an extra moved then,
+    // which keys no project, selects nothing: the record still refuses.
+    git('commit', '-qam', 'bump')
+    await writeFile(path.join(root, 'patches', 'p.patch'), 'two')
+    const moved = affected()
+    expect(new TextDecoder().decode(moved.stderr)).toContain(
+      'deps.lock changed since `vx lock`: run `vx lock`',
+    )
+    expect(moved.exitCode).not.toBe(0)
+    // CONTROL: the extra alone moved, the file as locked.
+    await claimed('packages/a=a1\nextra:patches/p.patch\n')
+    git('commit', '-qam', 'back')
+    expect(affected().exitCode).toBe(0)
   },
   TIMEOUT,
 )
@@ -166,14 +181,36 @@ it(
 it(
   'a file its digests read, changed since `vx lock`, is digested anew: the record is stale',
   async () => {
+    await claimed('packages/a=a1@\nextra:patches/p.patch\n')
     await lock(root)
-    await claimed('packages/a=a2\nextra:patches/p.patch\n')
-    // CONTROL: extras unchanged, a moved digest refuses.
-    await expect(part(true)).rejects.toThrow('deps.lock changed since `vx lock`')
+    const locked = await part()
+    expect(locked).toStartWith('a1@')
     await writeFile(path.join(root, 'patches', 'p.patch'), 'two')
-    expect(await part(true)).toBe('a2')
-    // The parse is memoised like any: the next run reads the memo.
-    expect(await part()).toBe('a2')
+    const anew = await part(true)
+    expect(anew).toStartWith('a1@')
+    expect(anew).not.toBe(locked)
+    // The parses are memoised like any: the next run reads the memos.
+    expect(await part()).toBe(anew)
+    // CONTROL: extras as locked, a moved digest refuses.
+    await writeFile(path.join(root, 'patches', 'p.patch'), 'one')
+    await claimed('packages/a=a2@\nextra:patches/p.patch\n')
+    await expect(part(true)).rejects.toThrow('deps.lock changed since `vx lock`')
+  },
+  TIMEOUT,
+)
+
+// A pnpm install over a moved `link:` directory: the run proved nothing
+// of the lockfile while an extra had moved, so a stale record keyed it.
+it(
+  'a file changed since `vx lock` refuses though an extra moved too',
+  async () => {
+    await lock(root)
+    await writeFile(path.join(root, 'patches', 'p.patch'), 'two')
+    await claimed('packages/a=a2\nextra:patches/p.patch\n')
+    await expect(part(true)).rejects.toThrow('deps.lock changed since `vx lock`: run `vx lock`')
+    // CONTROL: the extra alone moved, the file as locked: digested anew.
+    await claimed('packages/a=a1\nextra:patches/p.patch\n')
+    expect(await part(true)).toBe('a1')
   },
   TIMEOUT,
 )
@@ -225,7 +262,7 @@ it(
 )
 
 it(
-  '`vx lock --check` passes after an edit to a file the digests read, fails a digest that moved alone',
+  '`vx lock --check` passes after an edit to a file the digests read, fails a digest the file moved',
   async () => {
     const check = (...args: string[]): [number, string] => {
       const p = Bun.spawnSync({
@@ -244,9 +281,10 @@ it(
     expect(check('--check')).toEqual([0, ''])
     await writeFile(path.join(root, 'patches', 'p.patch'), 'two')
     expect(check('--check')).toEqual([0, ''])
-    // CONTROL: a digest the claimed file moved, extras as locked, still fails.
-    await writeFile(path.join(root, 'patches', 'p.patch'), 'one')
+    // A digest the claimed file moved fails, extras as locked or not.
     await claimed('packages/a=a2\nextra:patches/p.patch\n')
+    expect(check('--check')[0]).toBe(1)
+    await writeFile(path.join(root, 'patches', 'p.patch'), 'one')
     expect(check('--check')[0]).toBe(1)
     // A digest that moved under unchanged file and extras hashes (a plugin
     // upgrade, a hand edit) fails: a run keys from the record, not afresh.
