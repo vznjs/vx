@@ -263,7 +263,7 @@ vx refuses to run when `node_modules` is not the install your lockfile names. It
 node_modules was installed from a different bun.lock (packages/ui's is-number is 7.0.0, the lockfile names 5.0.0) — run `bun install`
 ```
 
-The key hashes the lockfile, never `node_modules`. Say a `git pull` brings a lockfile change, and you run before the install.
+The key hashes the lockfile, not `node_modules` (only the copies above: `file:` dirs, local tarballs, git deps). Say a `git pull` brings a lockfile change, and you run before the install.
 
 The run would build against the old packages and save the output under the new lockfile's key. After the install that output would replay, to teammates too through a remote cache.
 
