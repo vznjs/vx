@@ -296,7 +296,7 @@ Under `bun()`, it reads each installed package's `package.json`:
 - Under the hoisted linker, the key `p/d` sits at `node_modules/p/node_modules/d`. A package's bundled dependencies, which its tarball ships, are left aside.
 - Under the isolated linker, it reads the store (`node_modules/.bun/<name>@<version>/node_modules`) as Node walks it from the workspaces' links.
 - There each copy's dependency must be linked to the version the lockfile resolves. Bun never prunes the store, so a copy no link reaches is not read.
-- A workspace's link bun.lock gives it no dependency for refuses too: a checkout of an older bun.lock, no install, leaves it.
+- A link in a workspace's `node_modules` to a package bun.lock does not list for it refuses too. A checkout of an older bun.lock with no install leaves one.
 
 A patch edit moves no byte of bun.lock, which names the patch by path. So `bun()` also reads the `.bun-tag-<hash>` Bun 1.4.4 leaves in each copy it patched.
 

@@ -682,8 +682,10 @@ function storeCompare(
       // A link bun.lock gives the workspace no dependency for: a checkout of
       // an older bun.lock, no install, left a package the key never folds,
       // and a build that read it replayed after the package moved.
-      if (!deps.has(name))
-        return `${dir === '.' ? 'the root' : dir}'s ${name} is installed, and the lockfile does not list it`
+      // The root is left out: a bunfig `publicHoistPattern` links packages
+      // there that it does not depend on. Bun prunes a workspace's links.
+      if (dir !== '.' && !deps.has(name))
+        return `${dir}'s ${name} is installed, and the lockfile does not list it`
       visit(to)
     }
   }
