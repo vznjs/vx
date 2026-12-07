@@ -386,6 +386,21 @@ describe('npm(): node_modules/.package-lock.json', () => {
       ...npmInstall(tree({ ...reg, resolved: 'https://mirror.example/x.tgz' })),
     })
     expect(await run(npm())).toBe('ok')
+    // npm 12 patchedDependencies: a pulled patch edit, with no install.
+    const patch = (integrity: string): Record<string, unknown> => ({
+      ...reg,
+      resolved: 'https://r/x.tgz',
+      patched: { path: 'patches/x.patch', integrity },
+    })
+    await write({
+      'package-lock.json': entry(patch('sha512-p2') as never),
+      ...npmInstall(tree(patch('sha512-p1') as never)),
+    })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different package-lock.json (node_modules/is-number is 7.0.0 under another patch than the lockfile names) — run `npm install`',
+    )
+    await write(npmInstall(tree(patch('sha512-p2') as never)))
+    expect(await run(npm())).toBe('ok')
     // An npm 6 lockfile's sha1 for the registry tarball npm records as sha512.
     await write({
       'package-lock.json': entry({ integrity: 'sha1-x', resolved: 'https://r/x.tgz' }),
