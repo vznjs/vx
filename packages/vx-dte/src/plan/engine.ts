@@ -2711,21 +2711,34 @@ export class Engine {
     for (let z = 0; z < this.sizes.length; z++)
       lead[sizePlat[z]!] = Math.min(lead[sizePlat[z]!]!, this.lead(z))
     const need = new Float64Array(this.platforms)
+    // a task is ready the moment its last running dependency ends, on whose worker that frees its cores: those
+    // cores serve it, whichever dependency ends last, so each is charged on every one of them
+    const freed = new Map<number, number>()
     for (let i = 0; i < n; i++) {
       if (state[i] === DONE || state[i] === RUNNING) continue
       let next = true
       let unknown = this.kms[i] == null
       let at = 0
+      let room = Infinity
       for (let q = this.dOff[i]!; q < this.dOff[i + 1]! && next; q++) {
         const d = this.dArr[q]!
         if (state[d] !== DONE && state[d] !== RUNNING) next = false
-        else if (state[d] === RUNNING && this.kms[d] != null) {
+        else if (state[d] === RUNNING) {
+          room = plat[d] === plat[i] ? Math.min(room, freed.get(d) ?? this.cEst[d]!) : 0
+          if (this.kms[d] == null) continue
           if (this.progress[d]! >= this.est(d)) unknown = true
           else at = Math.max(at, this.est(d) - this.progress[d]!)
         }
       }
-      if (next && unknown && at <= lead[plat[i]!]! + 1e-6)
-        need[plat[i]!] = need[plat[i]!]! + Math.max(1, this.cEst[i]!)
+      if (!(next && unknown && at <= lead[plat[i]!]! + 1e-6)) continue
+      const c = Math.max(1, this.cEst[i]!)
+      const got = room === Infinity ? 0 : Math.min(c, room)
+      if (got > 0)
+        for (let q = this.dOff[i]!; q < this.dOff[i + 1]!; q++) {
+          const d = this.dArr[q]!
+          if (state[d] === RUNNING) freed.set(d, (freed.get(d) ?? this.cEst[d]!) - got)
+        }
+      need[plat[i]!] = need[plat[i]!]! + c - got
     }
     const busy = new Set(r.p.start.map((x) => x[1]))
     let gone = false

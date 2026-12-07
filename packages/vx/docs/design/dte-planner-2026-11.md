@@ -128,7 +128,11 @@ objective: the plan without the worker against the plan with it. A
 joined worker stays for tasks whose handover no forecast knows: one history
 never measured, or one waiting on a running task at or past its time. As
 many stay as their cores need, counting only those a running task's end hands over
-within a warm-up; one handed over later gets a worker asked in time. All
+within a warm-up; one handed over later gets a worker asked in time. Such
+a task is ready the moment its last running dependency ends, and takes
+that dependency's cores on its worker, so those cores count against its
+need whichever dependency ends last (a CI-shaped run held a 4-core
+worker idle 61 s without it, 35% more core-time than main). All
 staying while any such task was open held 2.2 to 3.4 times the floor on
 graphs a third unmeasured, 1.5 to 2.1 times after. A joined worker that has run no task yet stays for the work the
 plan gives it: leaving would make it a worker that joined for nothing.
