@@ -1241,14 +1241,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1966,
-        "can": 1966,
-        "of": 2035
+        "pass": 1967,
+        "can": 1967,
+        "of": 2036
       },
       "correctness": {
-        "pass": 1635,
-        "can": 1635,
-        "of": 1696
+        "pass": 1636,
+        "can": 1636,
+        "of": 1697
       },
       "efficiency": {
         "pass": 331,
@@ -1256,9 +1256,9 @@
         "of": 339
       },
       "graph": {
-        "pass": 287,
-        "can": 287,
-        "of": 294
+        "pass": 288,
+        "can": 288,
+        "of": 295
       },
       "failure": {
         "pass": 141,
@@ -1308,14 +1308,14 @@
     },
     "turbo": {
       "all": {
-        "pass": 1325,
-        "can": 1731,
-        "of": 2035
+        "pass": 1326,
+        "can": 1732,
+        "of": 2036
       },
       "correctness": {
-        "pass": 1079,
-        "can": 1408,
-        "of": 1696
+        "pass": 1080,
+        "can": 1409,
+        "of": 1697
       },
       "efficiency": {
         "pass": 246,
@@ -1323,9 +1323,9 @@
         "of": 339
       },
       "graph": {
-        "pass": 185,
-        "can": 247,
-        "of": 294
+        "pass": 186,
+        "can": 248,
+        "of": 295
       },
       "failure": {
         "pass": 54,
@@ -1375,14 +1375,14 @@
     },
     "nx": {
       "all": {
-        "pass": 1347,
-        "can": 1771,
-        "of": 2035
+        "pass": 1348,
+        "can": 1772,
+        "of": 2036
       },
       "correctness": {
-        "pass": 1059,
-        "can": 1438,
-        "of": 1696
+        "pass": 1060,
+        "can": 1439,
+        "of": 1697
       },
       "efficiency": {
         "pass": 288,
@@ -1390,9 +1390,9 @@
         "of": 339
       },
       "graph": {
-        "pass": 227,
-        "can": 253,
-        "of": 294
+        "pass": 228,
+        "can": 254,
+        "of": 295
       },
       "failure": {
         "pass": 82,
@@ -1442,14 +1442,14 @@
     },
     "vite-task": {
       "all": {
-        "pass": 979,
-        "can": 1335,
-        "of": 2035
+        "pass": 980,
+        "can": 1336,
+        "of": 2036
       },
       "correctness": {
-        "pass": 822,
-        "can": 1121,
-        "of": 1696
+        "pass": 823,
+        "can": 1122,
+        "of": 1697
       },
       "efficiency": {
         "pass": 157,
@@ -1457,9 +1457,9 @@
         "of": 339
       },
       "graph": {
-        "pass": 171,
-        "can": 208,
-        "of": 294
+        "pass": 172,
+        "can": 209,
+        "of": 295
       },
       "failure": {
         "pass": 56,
@@ -1509,14 +1509,14 @@
     },
     "nix": {
       "all": {
-        "pass": 1056,
-        "can": 1338,
-        "of": 2035
+        "pass": 1057,
+        "can": 1339,
+        "of": 2036
       },
       "correctness": {
-        "pass": 907,
-        "can": 1150,
-        "of": 1696
+        "pass": 908,
+        "can": 1151,
+        "of": 1697
       },
       "efficiency": {
         "pass": 149,
@@ -1524,9 +1524,9 @@
         "of": 339
       },
       "graph": {
-        "pass": 100,
-        "can": 103,
-        "of": 294
+        "pass": 101,
+        "can": 104,
+        "of": 295
       },
       "failure": {
         "pass": 54,
@@ -1576,14 +1576,14 @@
     },
     "moon": {
       "all": {
-        "pass": 1210,
-        "can": 1647,
-        "of": 2035
+        "pass": 1211,
+        "can": 1648,
+        "of": 2036
       },
       "correctness": {
-        "pass": 967,
-        "can": 1357,
-        "of": 1696
+        "pass": 968,
+        "can": 1358,
+        "of": 1697
       },
       "efficiency": {
         "pass": 243,
@@ -1591,9 +1591,9 @@
         "of": 339
       },
       "graph": {
-        "pass": 178,
-        "can": 222,
-        "of": 294
+        "pass": 179,
+        "can": 223,
+        "of": 295
       },
       "failure": {
         "pass": 86,
@@ -68542,6 +68542,38 @@
       "from": [
         "task-graph",
         "default-build-cycle-key"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "graph/dependency-named-with-brackets-runs",
+      "ref": "kr0jjn",
+      "category": "graph",
+      "kind": "correctness",
+      "title": "A dependency whose task name holds `[id]` runs before the task that waits on it",
+      "why": "Test splitters name one task per test file, and a Next.js route puts `[id]` in the path. A runner that reads that name as a pattern finds no task and drops the edge. The aggregate test task then passes without running those tests, and CI stays green over code nobody tested. Refusing the name before any task runs is safe.",
+      "from": [
+        "task-graph",
+        "vx-migrate/nx-helpers-sweep"
       ],
       "outcomes": {
         "vx": {
