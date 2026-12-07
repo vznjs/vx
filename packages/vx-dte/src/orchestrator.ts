@@ -19,6 +19,7 @@ import {
   withForwardArgs,
   type CacheFacts,
   type CapturedChunk,
+  type DistributionGraph,
   type ExecuteRequest,
   type ExecuteResult,
   type SandboxConfig,
@@ -43,7 +44,7 @@ import {
   type WiredResult,
 } from './messages.js'
 import { Usage } from './usage.js'
-import { leaves, MIN_CORES, Planner, wholeCores, type Need } from './plan/index.js'
+import { leaves, MIN_CORES, Planner, wholeCores, type Need, type Size } from './plan/index.js'
 import { RelayError, unsent, type Participant } from './wire.js'
 import { ORCHESTRATOR, Trace } from './trace.js'
 import { leftUnder, names, outputFiles, trackedPastLinks } from './outputs.js'
@@ -112,6 +113,8 @@ const SAY_WAIT_MS = 1_000
 
 interface Worker extends RecordedWorker {
   readonly id: string
+  /** When it was lost (`lose`). */
+  lostAt?: number
   /** Tasks it finished. */
   ran: number
   /** Sent to it and not finished: running there or in its queue. */
@@ -639,6 +642,46 @@ export class Orchestrator extends RunReport<Worker> {
   profile(): Record<string, unknown>[] {
     if (this.spawnedAt.size + this.workers.size + this.gone.length === 0) return []
     return this.trace.events(this.ended ? this.endedAt : performance.now())
+  }
+
+  /**
+   * The sizes on offer and the workers asked or joined (`Distribution.graph`):
+   * `startupHist` is each size's warm-up as history knew it before the run.
+   */
+  graph(sizes: readonly Size[], startupHist: (size: string) => number | undefined): DistributionGraph {
+    const index = new Map(sizes.map((s, i) => [s.name, i]))
+    const joined = [...this.workers.values(), ...this.gone]
+    const byLabel = new Map(joined.map((a) => [a.label, a]))
+    const warmUps = new Map<string, number[]>()
+    for (const a of joined)
+      if (a.declared !== undefined && a.warmUpMs !== undefined)
+        (warmUps.get(a.declared.size) ?? warmUps.set(a.declared.size, []).get(a.declared.size)!).push(a.warmUpMs)
+    const workers: DistributionGraph['workers'][number][] = []
+    for (const [id, { at, declared }] of this.spawnedAt) {
+      const a = byLabel.get(id)
+      workers.push({
+        size: index.get(declared.size) ?? null,
+        askedAt: at,
+        joinedAt: a?.joinedAt ?? null,
+        lostAt: a?.lostAt ?? null,
+      })
+    }
+    for (const a of joined)
+      if (a.declared === undefined || !this.spawnedAt.has(a.label))
+        workers.push({ size: null, askedAt: null, joinedAt: a.joinedAt, lostAt: a.lostAt ?? null })
+    return {
+      max: sizes.reduce((n, s) => n + s.max, 0),
+      sizes: sizes.map((s) => {
+        const real = warmUps.get(s.name)
+        return {
+          cores: s.cpu,
+          memoryBytes: s.memory,
+          startupHistMs: startupHist(s.name) ?? null,
+          startupRealMs: real === undefined ? null : real.reduce((x, y) => x + y, 0) / real.length,
+        }
+      }),
+      workers,
+    }
   }
 
   /** No task left in the run uses server `task`: each worker that started it stops it. */
@@ -2138,6 +2181,7 @@ export class Orchestrator extends RunReport<Worker> {
     this.workers.delete(a.id)
     this.bound?.lost(a.label, this.clock())
     a.usage.to = performance.now()
+    a.lostAt = a.usage.to
     this.trace.left(a.label, 'lost', a.usage.to)
     this.gone.push(a)
     // Its results' `end`s never come.
