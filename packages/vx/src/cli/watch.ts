@@ -249,6 +249,8 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
   // Uncaught, it ended watch at start while the same break mid-watch did
   // not.
   let refusedToStart = false
+  /** The initial run's failure, when it threw: a later event retries it. */
+  let failed: string | undefined
   /** A task whose inputs the user edited while the initial run ran it: no watcher heard the edit. */
   let drifted: string | undefined
   /** Each task's key as the initial run took it. */
@@ -280,11 +282,9 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
       return run.persistent
     },
     (err: unknown) => {
-      sayNotice(
-        'error',
-        'vx watch',
-        `cycle failed: ${err instanceof Error ? err.message : String(err)}`,
-      )
+      failed = err instanceof Error ? err.message : String(err)
+      initial.failed = failed
+      sayNotice('error', 'vx watch', `cycle failed: ${failed}`)
       // No workspace edit installs git, and none changes the args it was
       // started with: watching on idled, or refused every cycle, forever.
       if (err instanceof UserError && (err.code === 'VX_E_NO_GIT' || err.code === 'VX_E_USAGE'))
@@ -309,7 +309,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     sayNotice('error', 'vx watch', 'no projects in scope')
     return 1
   }
-  await armLoop(undefined, held, drifted, keys)
+  await armLoop(undefined, held, drifted, keys, failed)
   return stopped()
 
   async function armLoop(
@@ -317,6 +317,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     held?: HeldPersistent,
     drifted?: string,
     keys?: ReadonlyMap<string, string>,
+    failed?: string,
   ): Promise<void> {
     // `--affected`'s diff is the tree at start; judged again, it held every
     // later edit out of the scope it picked. A cycle is an edit, and the
@@ -340,6 +341,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
       tasks: openingTasks,
       drifted,
       keys,
+      ...(failed !== undefined ? { failed } : {}),
       stop: stop.signal,
       workspaceRoot,
       projects: watched,

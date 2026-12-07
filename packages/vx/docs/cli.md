@@ -2965,7 +2965,7 @@ Each edit rebuilds only the libraries it reaches on the way to the app. The serv
 - So do `vx requires git`, when git is not on `PATH`, and a cache dir vx cannot make: no edit the watch hears fixes them.
 - A cycle that throws (no `.vx/projects.lock`, or one that locks a config since removed) prints `✗ vx watch  cycle failed: <reason>`.
 - Watch keeps watching, the initial run included, so the `vx lock` that fixes it re-runs.
-- After such a failure any event retries, even one that changes no input: the `npm install` a plugin asked for writes only `node_modules`. A retry prints its failure only when the reason changes.
+- After such a failure any event retries, even one that changes no input: the `npm install` a plugin asked for writes only `node_modules`. Writes the failed cycle or a running server made do not. A retry prints no `changed` line, and its failure only when the reason changes.
 - A cycle whose run fails (`{ ok: false }`) does not end the watch. It prints the framed FAILED block and waits for the next change.
 
 </div>

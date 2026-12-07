@@ -34,7 +34,11 @@ it('after a failed cycle, an event that changes nothing retries', async () => {
     }
     await install()
     expect(judge.judge()).toBeUndefined()
-    judge.failed = true
+    // The failed run's own write retries nothing: it would fail the same way, unheard.
+    await install()
+    judge.failed = { start: fsClockNow(root) - 60_000, end: fsClockNow(root) + 60_000 }
+    expect(judge.judge()).toBeUndefined()
+    judge.failed = { start: 0, end: 0 }
     await install()
     expect(judge.judge()).toBe('node_modules/.package-lock.json')
     expect(judge.retry).toBe(true)
