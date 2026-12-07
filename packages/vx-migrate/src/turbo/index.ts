@@ -141,8 +141,8 @@ function atHead(root: string, ref: string): boolean {
 
 /**
  * Turbo's `--affected` base on GitHub Actions when `TURBO_SCM_BASE` is
- * unset (`get_github_base_ref`): a pull request's base (its commit, else
- * `GITHUB_BASE_REF`), else
+ * unset (`get_github_base_ref`): a pull request's `GITHUB_BASE_REF` (vx
+ * takes the event's base commit, else `origin/<ref>`), else
  * the push event's `before`, or the parent of its first commit when the
  * push is new or forced. vx guessed `origin/HEAD`, which on a push to the
  * default branch is the commit itself: nothing was affected where Turbo
@@ -154,12 +154,11 @@ function githubActionsBase(): string | undefined {
   if (!Bun.env['GITHUB_ACTIONS']) return undefined
   const ref = Bun.env['GITHUB_BASE_REF']
   const event = actionsEvent()
-  // A pull request's base branch is never a local branch in an Actions
-  // checkout (actions/checkout makes none, only origin/<ref> at depth 0):
-  // the event's base commit is the one the checkout can hold.
+  // An Actions checkout holds no branch named GITHUB_BASE_REF: the event's
+  // base commit is the base, else the remote branch (core fetches it).
   if (ref) {
     const sha = event?.pull_request?.base?.sha
-    return typeof sha === 'string' && sha !== '' ? sha : ref
+    return typeof sha === 'string' && sha !== '' ? sha : `origin/${ref}`
   }
   if (event === undefined) return undefined
   const before = typeof event.before === 'string' ? event.before : ''

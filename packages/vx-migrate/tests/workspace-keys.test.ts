@@ -192,7 +192,7 @@ describe('the affected base', () => {
   })
 
   // Turbo's `get_github_base_ref`: with no TURBO_SCM_BASE, a pull request's
-  // GITHUB_BASE_REF, else the push event's `before`, or the parent of its
+  // base commit (else origin/GITHUB_BASE_REF), else the push event's `before`, or the parent of its
   // first commit for a new or forced push. vx guessed origin/HEAD, which a
   // push to main is: nothing affected.
   it('turbo(): on GitHub Actions, the base the event names', async () => {
@@ -216,7 +216,7 @@ describe('the affected base', () => {
     }
     const sha = 'a'.repeat(40)
     const zero = '0'.repeat(40)
-    expect(await gha({ GITHUB_BASE_REF: 'main' }, { before: sha })).toBe('main')
+    expect(await gha({ GITHUB_BASE_REF: 'main' }, { before: sha })).toBe('origin/main')
     // A pull request's checkout has no local `main`: its base commit is the base.
     const pr = { pull_request: { base: { sha: 'b'.repeat(40) } } }
     expect(await gha({ GITHUB_BASE_REF: 'main' }, pr)).toBe('b'.repeat(40))
