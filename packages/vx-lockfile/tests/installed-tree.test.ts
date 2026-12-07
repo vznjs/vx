@@ -270,6 +270,15 @@ describe('bun(): no install record, so the workspaces’ dependencies as Node re
     // CONTROL: the install the lockfile names.
     await link(dep, '../../is-number@6.0.1/node_modules/is-number')
     expect(await run(bun())).toBe('ok')
+    // A link bun.lock gives the workspace no dependency for: a checkout of an
+    // older bun.lock, no install. A build reading it was keyed without it.
+    await link(
+      'packages/a/node_modules/is-number',
+      `../../../${store}/is-number@7.0.0/node_modules/is-number`,
+    )
+    expect(await run(bun())).toContain(
+      "(packages/a's is-number is installed, and the lockfile does not list it)",
+    )
   })
 })
 

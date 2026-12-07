@@ -677,8 +677,15 @@ function storeCompare(
     seen.add(entry)
     queue.push(entry)
   }
-  for (const dir of lock.workspaces.keys()) {
-    for (const [, to] of links(path.join(root, dir, 'node_modules'))) visit(to)
+  for (const [dir, deps] of lock.workspaces) {
+    for (const [name, to] of links(path.join(root, dir, 'node_modules'))) {
+      // A link bun.lock gives the workspace no dependency for: a checkout of
+      // an older bun.lock, no install, left a package the key never folds,
+      // and a build that read it replayed after the package moved.
+      if (!deps.has(name))
+        return `${dir === '.' ? 'the root' : dir}'s ${name} is installed, and the lockfile does not list it`
+      visit(to)
+    }
   }
   for (let entry = queue.pop(); entry !== undefined; entry = queue.pop()) {
     const deps = wanted.get(storeId(entry))
