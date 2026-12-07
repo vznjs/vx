@@ -462,6 +462,29 @@ describe('mapNxDeps', () => {
     })
   })
 
+  // A `[` never matches its own text as a glob: the Jest atomizer's
+  // `test-ci--src/app/[id]/page.test.tsx` (a Next.js route) lost its edge,
+  // so `test-ci` ran green without that file's tests (nrwl/nx#36661).
+  it('an entry that names a target exactly is that target, glob characters and all', () => {
+    const spec = 'test-ci--src/app/[id]/page.test.tsx'
+    const names = ['build', spec, 'test-ci--src/a.test.tsx']
+    const todos: string[] = []
+    const got = mapNxDeps(
+      [spec, { target: spec }, `^${spec}`, `ui:${spec}`],
+      byNode,
+      (t) => t === spec,
+      () => null,
+      (p, t) => p === 'ui' && t === spec,
+      todos,
+      (ps) => [...ps],
+      names,
+    )
+    expect({ got, todos }).toEqual({
+      got: [spec, `^${spec}`, `@acme/ui#${spec}`],
+      todos: [],
+    })
+  })
+
   // Nx reads `projects: "ui"` as `["ui"]`, and `params: "ignore"` is its
   // default: the string form dropped the edge as unrepresentable, and every
   // `params` drew a todo about forwarding (item 1053).
