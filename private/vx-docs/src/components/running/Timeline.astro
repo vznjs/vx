@@ -78,7 +78,7 @@ const ticks = [0, end / 2, end]
         }
         {
           marks.map((m) => (
-            <span class:list={['mark-label', `t-${m.tone ?? 'muted'}`]} style={`left:${pct(m.at)}`}>
+            <span class:list={['mark-label', `t-${m.tone ?? 'muted'}`, { 'at-end': m.at / end > 0.85 }]} style={`left:${pct(m.at)}`}>
               {m.label}
             </span>
           ))
@@ -172,6 +172,10 @@ const ticks = [0, end / 2, end]
   }
   .mark-label {
     top: 1.2rem;
+  }
+  /* A mark at the run's end hangs left of its line, inside the figure. */
+  .mark-label.at-end {
+    transform: translateX(-100%);
   }
   .t-accent {
     color: var(--vx-accent);

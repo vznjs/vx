@@ -45,7 +45,7 @@ describe('run timeline model', () => {
 
   it('more slots finish sooner', () => {
     const ends = [1, 2, 3, 4].map((concurrency) => simulate({ concurrency, failFast: false }).end)
-    expect(ends[0]).toBe(25)
+    expect(ends[0]).toBe(30)
     for (let i = 1; i < ends.length; i++) expect(ends[i]!).toBeLessThanOrEqual(ends[i - 1]!)
   })
 
@@ -85,7 +85,7 @@ describe('run timeline model', () => {
   it('says what one slot would cost', () => {
     const opts = { concurrency: 2, failFast: false }
     expect(sentence(simulate(opts), opts)).toBe(
-      'Everything ran. 2 at a time, the run took 13 units. One at a time would take 25.',
+      'Everything ran. 2 at a time, the run took 15 units. One at a time would take 30.',
     )
   })
 

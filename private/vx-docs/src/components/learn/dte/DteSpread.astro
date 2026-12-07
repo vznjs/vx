@@ -1,24 +1,27 @@
 ---
 // Tasks spreading over workers: pick a push and how many workers vx may
-// start (\`max\`), and replay the real run: where each task ran and when the
-// run ended. Rendered on the server for the first choice, so the page reads
-// the same without script; the buttons redraw it from the same runs.
-import { RUNS, longest, project, rows, seconds, type Bar, type Push, type Run } from './spread'
+// start (`max`), and watch the ideal plan: where each task runs and when the
+// run ends. An illustration, not a recording (M 12-07). Rendered on the
+// server for the first choice, so the page reads the same without script;
+// the buttons redraw it from the same runs. The axis ends where the run
+// ends, and a lane shows only once something runs on it.
+import { RUNS, longest, project, rows, seconds, ticks, words, type Bar, type Push, type Run } from './spread'
 
 const MAX = 3
-const SCALE = 1100 // ms across the track, fixed so a change shows as movement
 const first = RUNS[`all-${MAX}`]
 const chain = longest(first)
-const pct = (ms: number) => `${((ms / SCALE) * 100).toFixed(2)}%`
-// A restore takes a few ms: keep it visible.
-const width = (b: Bar) => pct(Math.max(b.end - b.start, 8))
+const pct = (ms: number, run: Run) => `${((ms / run.end) * 100).toFixed(2)}%`
+const width = (b: Bar, run: Run) => pct(Math.max(b.end - b.start, run.end * 0.008), run)
 const place = (b: Bar, run: Run) => {
-  const h = 100 / rows(run)
-  return b.kind === 'task' ? `;top:${(b.slot ?? 0) * h}%;height:${h}%` : ''
+  const h = 100 / rows(run, b.lane)
+  return b.slot === undefined ? '' : `;top:${b.slot * h}%;height:${h}%`
 }
+const named = (b: Bar, run: Run) => b.kind !== 'warm' && (b.end - b.start) / run.end > 0.08
 const label = (b: Bar) =>
-  b.kind === 'warm' ? `${b.id} starts` : `${b.id}${b.kind === 'hit' ? ' from the cache' : ''}: ${seconds(b.end - b.start)}`
-const short = (id: string) => id.replace('@demo/', '')
+  b.kind === 'warm' ? `${b.id} starts` : b.kind === 'wait' ? `your CI job ${b.id}` : `${b.id}${b.kind === 'hit' ? ' from the cache' : ''}: ${seconds(b.end - b.start)}`
+// A tick near the end hangs left of its line, so it never leaves the track.
+const late = (ms: number, run: Run) => ms / run.end > 0.8
+const used = (run: Run, lane: number) => run.bars.some((b) => b.lane === lane)
 const pushes: Array<[Push, string]> = [
   ['all', 'Every task changed'],
   ['web', 'Edit in packages/web'],
@@ -26,7 +29,7 @@ const pushes: Array<[Push, string]> = [
 ]
 ---
 
-<figure class="vx-spread" data-spread data-max={MAX} data-scale={SCALE}>
+<figure class="vx-spread" data-spread data-max={MAX}>
   <figcaption class="vx-spread-head">
     <span>A run of <code>build test lint</code> over workers</span>
     <span class="vx-spread-sum" aria-live="polite" data-sum>
@@ -46,7 +49,7 @@ const pushes: Array<[Push, string]> = [
 
   <div class="vx-spread-lanes" data-lanes>
     {Array.from({ length: MAX + 1 }, (_, lane) => (
-      <div class="vx-spread-lane" data-lane={lane}>
+      <div class="vx-spread-lane" data-lane={lane} hidden={!used(first, lane)}>
         <span class="vx-spread-who">{lane === 0 ? 'CI job' : `worker ${lane}`}</span>
         <span class="vx-spread-track">
           {first.bars
@@ -54,10 +57,10 @@ const pushes: Array<[Push, string]> = [
             .map((b) => (
               <span
                 class={`vx-spread-bar vx-spread-${b.kind} vx-spread-${project(b.id)}${chain.has(b.id) ? ' vx-spread-chain' : ''}`}
-                style={`left:${pct(b.start)};width:${width(b)}${place(b, first)}`}
+                style={`left:${pct(b.start, first)};width:${width(b, first)}${place(b, first)}`}
                 title={label(b)}
               >
-                {b.kind === 'task' ? short(b.id) : ''}
+                {named(b, first) ? words(b) : ''}
               </span>
             ))}
         </span>
@@ -65,8 +68,8 @@ const pushes: Array<[Push, string]> = [
     ))}
     <div class="vx-spread-lane vx-spread-axis" aria-hidden="true">
       <span class="vx-spread-who"></span>
-      <span class="vx-spread-ticks">
-        {[0, 250, 500, 750, 1000].map((ms) => <span style={`left:${pct(ms)}`}>{ms / 1000}s</span>)}
+      <span class="vx-spread-ticks" data-ticks>
+        {ticks(first.end).map(([ms, text]) => <span class={late(ms, first) ? 'vx-spread-late' : undefined} style={`left:${pct(ms, first)}`}>{text}</span>)}
       </span>
     </div>
   </div>
@@ -78,52 +81,64 @@ const pushes: Array<[Push, string]> = [
     <span class="vx-spread-item"><span class="vx-spread-swatch vx-spread-hit"></span> restored from the cache</span>
     <span class="vx-spread-item"><span class="vx-spread-swatch vx-spread-chain-key"></span> longest path</span>
   </p>
-  <p class="vx-spread-note">Nine real runs, one per choice, on 2-core workers. The output below is from the 3-worker runs.</p>
+  <p class="vx-spread-note">An illustration of the ideal plan on 2-core workers, not a recording.</p>
 </figure>
 
 <script>
-  import { RUNS, longest, project, rows, seconds, type Bar, type Push } from './spread'
+  import { RUNS, longest, project, rows, seconds, ticks, words, type Bar, type Push } from './spread'
 
   for (const fig of document.querySelectorAll<HTMLElement>('[data-spread]')) {
-    const scale = Number(fig.dataset.scale)
     let push: Push = 'all'
     let max = Number(fig.dataset.max) as 1 | 2 | 3
-    const pct = (ms: number) => `${((ms / scale) * 100).toFixed(2)}%`
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches
     const draw = () => {
       const grow: Array<() => void> = []
       const run = RUNS[`${push}-${max}`]
+      const pct = (ms: number) => `${((ms / run.end) * 100).toFixed(2)}%`
+      // The replay lasts about two seconds, whatever the run's length.
+      const pace = 2000 / run.end
       const chain = longest(run)
-      const h = 100 / rows(run)
       for (const lane of fig.querySelectorAll<HTMLElement>('[data-lane]')) {
         const n = Number(lane.dataset.lane)
         const track = lane.querySelector<HTMLElement>('.vx-spread-track')!
-        lane.classList.toggle('vx-spread-off', n > max)
+        const bars = run.bars.filter((b: Bar) => b.lane === n)
+        lane.hidden = bars.length === 0
+        const h = 100 / rows(run, n)
         track.replaceChildren(
-          ...run.bars
-            .filter((b: Bar) => b.lane === n)
-            .map((b: Bar) => {
-              const el = document.createElement('span')
-              el.className = `vx-spread-bar vx-spread-${b.kind} vx-spread-${project(b.id)}${chain.has(b.id) ? ' vx-spread-chain' : ''}`
-              const w = pct(Math.max(b.end - b.start, 8))
-              el.style.left = pct(b.start)
-              el.style.width = still ? w : '0'
-              // Replay the run: each bar grows from its start, at half speed.
-              el.style.transition = still ? 'none' : `width ${(b.end - b.start) * 2}ms linear ${b.start * 2}ms`
-              grow.push(() => (el.style.width = w))
-              if (b.kind === 'task') {
-                el.style.top = `${(b.slot ?? 0) * h}%`
-                el.style.height = `${h}%`
-                el.textContent = b.id.replace('@demo/', '')
-              }
-              el.title =
-                b.kind === 'warm'
-                  ? `${b.id} starts`
+          ...bars.map((b: Bar) => {
+            const el = document.createElement('span')
+            el.className = `vx-spread-bar vx-spread-${b.kind} vx-spread-${project(b.id)}${chain.has(b.id) ? ' vx-spread-chain' : ''}`
+            const w = pct(Math.max(b.end - b.start, run.end * 0.008))
+            el.style.left = pct(b.start)
+            el.style.width = still ? w : '0'
+            el.style.transition = still
+              ? 'none'
+              : `width ${(b.end - b.start) * pace}ms linear ${b.start * pace}ms`
+            grow.push(() => (el.style.width = w))
+            if (b.slot !== undefined) {
+              el.style.top = `${b.slot * h}%`
+              el.style.height = `${h}%`
+            }
+            if (b.kind !== 'warm' && (b.end - b.start) / run.end > 0.08) el.textContent = words(b)
+            el.title =
+              b.kind === 'warm'
+                ? `${b.id} starts`
+                : b.kind === 'wait'
+                  ? `your CI job ${b.id}`
                   : `${b.id}${b.kind === 'hit' ? ' from the cache' : ''}: ${seconds(b.end - b.start)}`
-              return el
-            }),
+            return el
+          }),
         )
       }
+      fig.querySelector<HTMLElement>('[data-ticks]')!.replaceChildren(
+        ...ticks(run.end).map(([ms, text]) => {
+          const el = document.createElement('span')
+          el.style.left = pct(ms)
+          if (ms / run.end > 0.8) el.className = 'vx-spread-late'
+          el.textContent = text
+          return el
+        }),
+      )
       requestAnimationFrame(() => requestAnimationFrame(() => grow.forEach((g) => g())))
       const sum = fig.querySelector<HTMLElement>('[data-sum]')!
       sum.innerHTML =
@@ -215,8 +230,8 @@ const pushes: Array<[Push, string]> = [
     gap: 0.5rem;
     transition: opacity 0.3s ease;
   }
-  .vx-spread-off {
-    opacity: 0.3;
+  .vx-spread-lane[hidden] {
+    display: none;
   }
   .vx-spread-who {
     font-family: var(--vx-mono);
@@ -268,6 +283,11 @@ const pushes: Array<[Push, string]> = [
   .vx-spread-hit {
     background: var(--vx-ok);
   }
+  .vx-spread-wait {
+    background: var(--vx-surface);
+    border: 1px dashed var(--vx-border);
+    color: var(--vx-muted);
+  }
   .vx-spread-chain {
     box-shadow: inset 0 0 0 2px var(--vx-fg);
   }
@@ -286,6 +306,12 @@ const pushes: Array<[Push, string]> = [
     border-left: 1px solid var(--vx-border);
     padding-left: 0.2rem;
   }
+  .vx-spread-ticks .vx-spread-late {
+    transform: translateX(-100%);
+    border-left: 0;
+    border-right: 1px solid var(--vx-border);
+    padding: 0 0.2rem 0 0;
+  }
   .vx-spread-item {
     white-space: nowrap;
     margin-right: 0.8rem;
@@ -301,7 +327,12 @@ const pushes: Array<[Push, string]> = [
   }
   @media (max-width: 40rem) {
     .vx-spread-lane {
-      grid-template-columns: 4rem 1fr;
+      grid-template-columns: 3.4rem 1fr;
+      gap: 0.3rem;
+    }
+    .vx-spread-bar {
+      padding: 0 0.15rem;
+      font-size: 0.58rem;
     }
   }
   @media (prefers-reduced-motion: reduce) {
