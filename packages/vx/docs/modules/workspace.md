@@ -2189,6 +2189,8 @@ so the file is held instead to its digests under the recorded extras'
 hashes (`asOf`): a lockfile changed beside the edit refuses still.
 Such a claimant's file names its extras, so another set of them refuses
 too. A claimant that cannot answer so (not `lockfileClaim`) is not held.
+`--affected`'s check of the record (`claimedOwners`) and `vx lock
+--check` (`sameRecord`) hold the file the same way.
 
 The files the digests read besides the lockfile (`extras`) are handed
 to the claimant with their recorded hashes; when one moved, the digests
