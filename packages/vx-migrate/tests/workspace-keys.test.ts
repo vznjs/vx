@@ -217,6 +217,9 @@ describe('the affected base', () => {
     const sha = 'a'.repeat(40)
     const zero = '0'.repeat(40)
     expect(await gha({ GITHUB_BASE_REF: 'main' }, { before: sha })).toBe('main')
+    // A pull request's checkout has no local `main`: its base commit is the base.
+    const pr = { pull_request: { base: { sha: 'b'.repeat(40) } } }
+    expect(await gha({ GITHUB_BASE_REF: 'main' }, pr)).toBe('b'.repeat(40))
     expect(await gha({ GITHUB_BASE_REF: '' }, { before: sha })).toBe(sha)
     expect(await gha({}, { before: zero, commits: [{ id: 'c1' }, { id: 'c2' }] })).toBe('c1^')
     expect(await gha({}, { before: sha, forced: true, commits: [{ id: 'c1' }] })).toBe('c1^')
