@@ -5,7 +5,7 @@
 // paragraph of the release list to the site's readability rules.
 export const SAY: Readonly<Record<string, string>> = {
   'refactor(workspace)!: drop prettier, biome and eslint logic from init':
-    '`vx init` and `vx-migrate` no longer run a formatter or write `.prettierignore`. They name no biome or eslint lines.\n\n`ApplyMigrationArgs.written` is gone. Format or ignore the written configs with your own tools.',
+    '`vx init` and `vx-migrate` do not run a formatter or write `.prettierignore`. They name no biome or eslint lines.\n\n`ApplyMigrationArgs.written` is gone. Format or ignore the written configs with your own tools.',
   'fix(history)!: keep a row for a task a stop or --fail-fast killed':
     "Nothing to do. `vx last` lists a task that a stop or `--fail-fast` killed, with the same `aborted` status the run shows. A plugin that reads history rows can see `status: 'aborted'` there.",
   'feat(orchestrator)!: runs read the lock only, never a config':
