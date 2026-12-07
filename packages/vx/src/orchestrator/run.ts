@@ -44,6 +44,7 @@ import {
   signalExitCode,
   VX_RUN_TASK_ENV,
   VX_RUN_WORKSPACE_ENV,
+  type DistributionGraph,
   type MachineReport,
   type TaskExecutor,
   type WorkerAdvice,
@@ -217,7 +218,13 @@ import {
   takeHeldServers,
 } from './persistent.js'
 import { serverKey } from './persistent-task.js'
-import { writeRunProfile } from './run-artifacts.js'
+import {
+  type GraphHistory,
+  isDistributionGraph,
+  runMachines,
+  writeRunGraph,
+  writeRunProfile,
+} from './run-artifacts.js'
 import { createSaveLane } from './save-lane.js'
 import { commandWindows } from './command-windows.js'
 import type { CoreRunOptions, HeldPersistent, RunOptions, RunSummary } from './options.js'
@@ -1860,6 +1867,24 @@ async function runOnBus(
           `vx: failed to write profile: ${msg} — the run's verdict stands; fix the path and re-run`,
         )
       }
+      try {
+        const graph = await step('vx:profile', async () =>
+          writeRunGraph({
+            target: profile,
+            cwd: options.cwd,
+            outcomes: list,
+            history: await graphHistory(prepared.localCache, prepared.branch(), nodes),
+            machines: runMachines(
+              executors.map(reports.graph),
+              performance.now() - Number(process.hrtime.bigint() - runStartHrTimeNs) / 1e6,
+            ),
+          }),
+        )
+        log.status(`vx: run graph written to ${graph}`)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        warnOf(log)(`vx: failed to write the run graph: ${msg} — the run's verdict stands`)
+      }
     }
     // Record the run in one SQLite transaction (one fsync), with the invocation
     // header (`recordRunBundle`). The input-fingerprint rows are saved inside
@@ -2898,6 +2923,19 @@ function executorReports(warn: (line: string) => void) {
           ),
         [],
       ),
+    graph: (e: TaskExecutor): DistributionGraph | undefined =>
+      ask(
+        e,
+        'graph',
+        () => e.distribution?.graph?.(),
+        (g) => {
+          if (g === undefined) return undefined
+          if (!isDistributionGraph(g))
+            throw new Error('not a DistributionGraph (max, sizes, workers of finite numbers)')
+          return g
+        },
+        undefined,
+      ),
     machines: (e: TaskExecutor): readonly MachineReport[] =>
       ask(e, 'machines', () => e.distribution?.machines?.(), list<MachineReport>, []),
     advice: (e: TaskExecutor): readonly WorkerAdvice[] =>
@@ -2967,4 +3005,44 @@ function overlappingOf(nodes: ReadonlyMap<string, TaskNode>): {
     for (const outside of n.outsideAdders ?? []) add(n.id, outside)
   }
   return adders.size === 0 ? {} : { overlapping: adders }
+}
+
+/**
+ * What history knew of each task as the run ends, before its own rows land:
+ * the timings a plan read (a history server's imported ones too). An
+ * unreadable history knows none.
+ */
+async function graphHistory(
+  cache: Cache,
+  branch: string | null,
+  nodes: ReadonlyMap<string, TaskNode>,
+): Promise<ReadonlyMap<string, GraphHistory>> {
+  const ids: string[] = []
+  for (const n of nodes.values()) if (!isGroupTask(n)) ids.push(n.id)
+  const out = new Map<string, GraphHistory>()
+  try {
+    const h = new LocalHistoryProvider(
+      indexDb(cache),
+      undefined,
+      branch,
+      taskDefinitions(nodes.values()),
+    )
+    const needs = await h.resourcesFor(ids)
+    const table = await h.loadFor(ids)
+    for (const id of ids) {
+      const n = needs.get(id)
+      const t = table.get(id)
+      if (n === undefined && t === undefined) continue
+      out.set(id, {
+        ms: n?.p50DurationMs,
+        slowMs: n?.slowDurationMs,
+        cores: n?.maxCpuParallelism,
+        peakBytes: n?.maxPeakRssBytes,
+        hitRate: t?.hitRate,
+      })
+    }
+  } catch {
+    // History is observability: an unreadable one knows no task.
+  }
+  return out
 }

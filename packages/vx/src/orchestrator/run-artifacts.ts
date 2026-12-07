@@ -3,8 +3,10 @@
 // hrtime spans the runner already captures. Default path: profile.json
 // (cwd-relative).
 
+import os from 'node:os'
 import path from 'node:path'
-import type { TaskOutcome } from '../graph/index.js'
+import type { DistributionGraph } from '../exec/index.js'
+import { deriveCacheSource, type TaskOutcome } from '../graph/index.js'
 
 export interface ProfileArgs {
   target: string
@@ -118,4 +120,206 @@ export async function writeRunProfile(args: ProfileArgs): Promise<string> {
     JSON.stringify({ traceEvents: [...named, ...traceEvents, ...own, ...theirs] }, null, 2),
   )
   return outPath
+}
+
+/** What history knew of a task before the run (`LocalHistory`), for its row in the graph. */
+export interface GraphHistory {
+  readonly ms?: number | undefined
+  readonly slowMs?: number | undefined
+  readonly cores?: number | undefined
+  readonly peakBytes?: number | undefined
+  readonly hitRate?: number | undefined
+}
+
+export interface RunGraphArgs {
+  /** The profile's path: the graph is written beside it, its base name with `.jsonl`. */
+  target: string
+  cwd: string
+  outcomes: readonly TaskOutcome[]
+  history: ReadonlyMap<string, GraphHistory>
+  /** The machines on offer and used, times in ms from the run's start. */
+  machines: RunMachines
+  /** The shuffle's source of randomness (tests pin it). */
+  random?: () => number
+}
+
+/** The machines of a run, as `Distribution.graph` reports them, its times moved to the run's start. */
+export interface RunMachines {
+  readonly max: number | null
+  readonly sizes: readonly {
+    readonly cores: number
+    readonly memoryBytes: number
+    readonly startupHistMs: number | null
+    readonly startupRealMs: number | null
+  }[]
+  readonly workers: readonly {
+    readonly size: number | null
+    readonly askedMs: number | null
+    readonly joinedMs: number | null
+    readonly lostMs: number | null
+  }[]
+}
+
+/** `profile.json` -> `profile.jsonl`; a path with no `.json` gets `.jsonl` added. */
+export function graphPath(profile: string): string {
+  return profile.endsWith('.json') ? `${profile}l` : `${profile}.jsonl`
+}
+
+const GRAPH_VERSION = 1
+const MB = 1e6
+
+/**
+ * The run's graph with no name in it, one JSON array per line: the
+ * header `[version, maxWorkers]`, each worker size on offer
+ * `["s", cores, memMb, startupHistMs, startupRealMs]`, each worker used
+ * `["w", size, askedMs, joinedMs, lostMs]`, then each task `[realMs, histMs,
+ * spreadMs, histCores, realCores, histPeakMb, realPeakMb, histHit, realHit,
+ * [deps]]`. Tasks are rows in a shuffled topological order, so no row's
+ * place names a task; deps are earlier rows. A group or a no-op is no row:
+ * its dependants depend on what it depends on. `null` is unknown.
+ */
+export function runGraphLines(args: Omit<RunGraphArgs, 'target' | 'cwd'>): unknown[][] {
+  const random = args.random ?? Math.random
+  const byId = new Map(args.outcomes.map((o) => [o.node.id, o]))
+  // Each task's deps past groups and no-ops.
+  const through = new Map<string, Set<string>>()
+  const depsOf = (id: string): Set<string> => {
+    const had = through.get(id)
+    if (had !== undefined) return had
+    const out = new Set<string>()
+    through.set(id, out)
+    for (const d of byId.get(id)?.node.deps ?? []) {
+      const dep = byId.get(d)
+      if (dep === undefined) continue
+      if (dep.node.config.exec !== undefined) out.add(d)
+      else for (const x of depsOf(d)) out.add(x)
+    }
+    return out
+  }
+  const tasks = args.outcomes.filter((o) => o.node.config.exec !== undefined)
+  const waiting = new Map(tasks.map((o) => [o.node.id, depsOf(o.node.id).size]))
+  const dependants = new Map<string, string[]>()
+  for (const o of tasks)
+    for (const d of depsOf(o.node.id))
+      (dependants.get(d) ?? dependants.set(d, []).get(d)!).push(o.node.id)
+  const ready = tasks.filter((o) => waiting.get(o.node.id) === 0).map((o) => o.node.id)
+  const row = new Map<string, number>()
+  const order: string[] = []
+  while (ready.length > 0) {
+    const i = Math.floor(random() * ready.length)
+    const id = ready[i]!
+    ready[i] = ready[ready.length - 1]!
+    ready.pop()
+    row.set(id, order.length)
+    order.push(id)
+    for (const next of dependants.get(id) ?? []) {
+      const left = waiting.get(next)! - 1
+      waiting.set(next, left)
+      if (left === 0) ready.push(next)
+    }
+  }
+  const m = args.machines
+  const lines: unknown[][] = [[GRAPH_VERSION, m.max]]
+  for (const s of m.sizes)
+    lines.push(['s', s.cores, s.memoryBytes / MB, s.startupHistMs, s.startupRealMs])
+  for (const w of m.workers) lines.push(['w', w.size, w.askedMs, w.joinedMs, w.lostMs])
+  for (const id of order) {
+    const o = byId.get(id)!
+    const h = args.history.get(id)
+    // A stopped task's time is to its stop, not its end: unknown.
+    const ran = o.status !== 'skipped' && o.status !== 'aborted'
+    const cpu = ran ? o.usage?.cpuMs : undefined
+    const peak = ran ? o.usage?.peakRssBytes : undefined
+    const source = deriveCacheSource(o.status)
+    lines.push([
+      ran ? o.durationMs : null,
+      h?.ms ?? null,
+      h?.ms !== undefined && h.slowMs !== undefined ? h.slowMs - h.ms : null,
+      h?.cores ?? null,
+      cpu !== undefined && o.durationMs > 0 ? cpu / o.durationMs : null,
+      h?.peakBytes === undefined ? null : h.peakBytes / MB,
+      peak === undefined ? null : peak / MB,
+      h?.hitRate ?? null,
+      o.node.config.cache !== true || source === 'none' ? null : source === 'miss' ? 0 : 1,
+      [...depsOf(id)].map((d) => row.get(d)!).sort((a, b) => a - b),
+    ])
+  }
+  return lines
+}
+
+/** `--profile`'s anonymous graph (`runGraphLines`), written beside the profile. */
+export async function writeRunGraph(args: RunGraphArgs): Promise<string> {
+  const outPath = graphPath(path.resolve(args.cwd, args.target))
+  const lines = runGraphLines(args)
+  await Bun.write(outPath, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  return outPath
+}
+
+/**
+ * The run's machines for the graph: the first distributing executor's
+ * (`Distribution.graph`), its times moved to the run's start (`startMs`, on
+ * `performance.now()`), else this one machine.
+ */
+export function runMachines(
+  graphs: readonly (DistributionGraph | undefined)[],
+  startMs: number,
+): RunMachines {
+  const g = graphs.find((x) => x !== undefined)
+  if (g !== undefined) {
+    const at = (t: number | null): number | null => (t === null ? null : t - startMs)
+    return {
+      max: g.max,
+      sizes: g.sizes,
+      workers: g.workers.map((w) => ({
+        size: w.size,
+        askedMs: at(w.askedAt),
+        joinedMs: at(w.joinedAt),
+        lostMs: at(w.lostAt),
+      })),
+    }
+  }
+  return {
+    max: 1,
+    sizes: [
+      {
+        cores: os.availableParallelism(),
+        memoryBytes: os.totalmem(),
+        startupHistMs: 0,
+        startupRealMs: 0,
+      },
+    ],
+    workers: [{ size: 0, askedMs: 0, joinedMs: 0, lostMs: null }],
+  }
+}
+
+/** `Distribution.graph`'s answer, checked whole: a bad one is left out, the graph this machine's. */
+export function isDistributionGraph(g: unknown): g is DistributionGraph {
+  const num = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v >= 0
+  const numOrNull = (v: unknown): boolean => v === null || num(v)
+  if (typeof g !== 'object' || g === null) return false
+  const { max, sizes, workers } = g as Record<string, unknown>
+  if (!(max === null || num(max)) || !Array.isArray(sizes) || !Array.isArray(workers)) return false
+  const sizeOk = (s: unknown): boolean => {
+    if (typeof s !== 'object' || s === null) return false
+    const r = s as Record<string, unknown>
+    return (
+      num(r['cores']) &&
+      num(r['memoryBytes']) &&
+      numOrNull(r['startupHistMs']) &&
+      numOrNull(r['startupRealMs'])
+    )
+  }
+  const workerOk = (w: unknown): boolean => {
+    if (typeof w !== 'object' || w === null) return false
+    const r = w as Record<string, unknown>
+    const size = r['size']
+    return (
+      (size === null ||
+        (Number.isInteger(size) && (size as number) >= 0 && (size as number) < sizes.length)) &&
+      numOrNull(r['askedAt']) &&
+      numOrNull(r['joinedAt']) &&
+      numOrNull(r['lostAt'])
+    )
+  }
+  return sizes.every(sizeOk) && workers.every(workerOk)
 }

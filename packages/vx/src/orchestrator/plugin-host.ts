@@ -1081,6 +1081,7 @@ const DISTRIBUTION_HOOKS = [
   'idealMs',
   'advice',
   'profile',
+  'graph',
   'running',
   'unneeded',
 ] as const

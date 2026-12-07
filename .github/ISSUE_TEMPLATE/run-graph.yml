@@ -1,0 +1,20 @@
+name: Share a run graph
+description: Attach the profile.jsonl a `vx run --profile` wrote. It holds no names, so the planner is tested on your graph.
+title: 'Run graph: '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `vx run <tasks> --profile` writes `profile.jsonl` beside `profile.json`. It holds numbers only: task times, cores, memory, deps and workers. No project, task, file or command name.
+  - type: textarea
+    id: graph
+    attributes:
+      label: profile.jsonl
+      description: Drag the file here, or paste its lines.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: About the run (optional)
+      description: CI or a laptop, Distributed task execution or not, anything slow you noticed.

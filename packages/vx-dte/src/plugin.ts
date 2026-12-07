@@ -1085,6 +1085,7 @@ export function dte(options: DteOptions = {}) {
           idealMs: () => o.idealMs(depsOf, sizes),
           advice: () => o.advice(depsOf, sizes),
           profile: () => o.profile(),
+          graph: () => o.graph(sizes, (size) => learned.warmUps.get(size)),
           running: (id) => o.where(id),
           unneeded: (id) => o.unneeded(id),
           demand(remaining, misses) {
