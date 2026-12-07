@@ -139,7 +139,10 @@ graphs a third unmeasured, 1.5 to 2.1 times after. A joined worker that has run 
 plan gives it: leaving would make it a worker that joined for nothing.
 One asked and not joined that the plan gives no task is cancelled when
 its size's joins keep exactly (no learned join spread): on a CI queue
-whose joins slowed, two such joined an empty queue. A big plan asks a
+whose joins slowed, two such joined an empty queue. Whatever the spread,
+one is cancelled once every task of its platform has started, the plan's
+starts included: none is left for it (the CI-queue run joined two
+such at 84 and 86 s). A big plan asks a
 worker for a task at its latest start only if no worker it asked a moment
 before has room: 50 lints due together once asked 43, 31 joining to none.
 A running task 5% past its time makes the plan again then

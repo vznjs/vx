@@ -2702,7 +2702,18 @@ export class Engine {
     // idle workers: one leaves when the run without it ends no later and holds no more, unless it holds what a
     // task to come reads, or the run cannot ask for its size while its platform has work left
     const openOn = new Int32Array(this.platforms)
-    for (let i = 0; i < n; i++) if (state[i] !== DONE) openOn[plat[i]!]!++
+    // of those, the tasks not running: a worker not joined can take only these, less those the plan starts now
+    const waitOn = new Int32Array(this.platforms)
+    for (let i = 0; i < n; i++)
+      if (state[i] !== DONE) {
+        openOn[plat[i]!]!++
+        if (state[i] !== RUNNING) waitOn[plat[i]!]!++
+      }
+    const toStart = (p: number): number => {
+      let k = waitOn[p]!
+      for (const [i] of r.p.start) if (plat[i] === p) k--
+      return k
+    }
     // the cores tasks wait for whose handover no forecast knows: a task history never measured, or one waiting
     // on a running task at or past its time. As many joined idle workers stay for them as they need, counting
     // only those handed over within a warm-up (one handed over later has a worker asked in time): all staying
@@ -2770,11 +2781,12 @@ export class Engine {
           keepUntil = Math.min(keepUntil, nx)
           continue
         }
-        // one asked and not joined goes once its platform has no task left: before, only estimates say it is
+        // one asked and not joined goes once its platform has no task left to start: before, only estimates say it is
         // not needed, and a sim of CI-shaped runs ended 11 s later cancelling on them; a joined one, not blind.
         // But one the plan gives no task while its size's joins keep exactly goes: it would join for nothing
         // (M, 2026-12-06: "EMPTY WORKERS SHOULD NEVER EVER HAPPEN"; sim runs with an empty worker 31 to 3)
-        const left = openOn[sizePlat[w.size]!]!
+        const left =
+          w.joinedAt === undefined ? toStart(sizePlat[w.size]!) : openOn[sizePlat[w.size]!]!
         const idle = nx === Infinity && !blind && this.sizes[w.size]!.spreadMs === 0
         const pl = sizePlat[w.size]!
         if (w.joinedAt !== undefined && need[pl]! > 1e-9) {

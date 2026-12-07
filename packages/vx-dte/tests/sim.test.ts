@@ -544,6 +544,7 @@ it('ends near its ideal while the CI queues most workers it asks', () => {
   // the rest packs onto the workers that joined: four, where a play kept
   // two of them for three tasks and ended no sooner (2026-11-11).
   expect(r.workers.filter((w) => w.cancelledAt !== undefined).length).toBeLessThanOrEqual(4)
+  expect(r.workers.filter((w) => w.joinedAt !== undefined && w.tasks === 0)).toEqual([])
   // The run's ideal, 121.6 s, within the plan's 5% margin: a plan that
   // holds is followed, not played again at each join for a closer end.
   // With a whole core a task (`MIN_CORES`) on the few workers the CI let
@@ -722,6 +723,26 @@ it('cancels an asked worker the plan gives no task', () => {
     warmUpMs: (n: number): number => 55_000 + n * 2_500,
     likely: misses(graph),
     historyAt: 300,
+  })
+  expect(r.workers.filter((w) => w.joinedAt !== undefined && w.tasks === 0)).toEqual([])
+})
+
+// Eight 60 s tasks, two workers asked, the second queued 100 s by the CI:
+// at 70 s the first takes the last four, and the second, with nothing left
+// to start, joined at 100 s to leave at once (2026-12-07: the CI-queue run
+// joined two such). One asked once every task of its platform has started is cancelled.
+it('cancels an asked worker once every task it could take has started', () => {
+  const graph: SimTask[] = Array.from({ length: 8 }, (_, i) => ({
+    id: `t${i}`,
+    deps: [],
+    exec: true,
+    cache: true,
+    ran: { ms: 60_000, cores: 1, memory: 1e8 },
+  }))
+  const r = simulate(graph, {
+    sizes: [{ ...small, max: 2 }],
+    warmUpMs: (n) => (n === 1 ? 10_000 : 100_000),
+    spreadsMs: new Map([['small', 5_000]]),
   })
   expect(r.workers.filter((w) => w.joinedAt !== undefined && w.tasks === 0)).toEqual([])
 })
