@@ -4595,8 +4595,9 @@ edges.
 - Beside a `biome.json(c)`, it names the `files.includes` lines biome
   needs.
 - Where the root eslint config lints with types (`projectService` or
-  `parserOptions.project`) and no tsconfig takes a config it wrote, it
-  names the ignores line: typed eslint fails on such a file.
+  `parserOptions.project`) and no `tsconfig.json` eslint opens takes a
+  config it wrote, it names the ignores line: typed eslint fails on such
+  a file. `vx init --dry` names it too.
 - Where a package's tsconfig would compile the config it wrote and lists
   an `exclude`, the config joins that list. With none, a note says to add
   one.

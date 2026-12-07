@@ -132,20 +132,87 @@ describe('vx init with no package.json', () => {
   })
 
   it('names nothing when a tsconfig takes the configs, or eslint is untyped', async () => {
-    const typed = await tmp('vx-init-eslint-taken-')
-    await writeFile(
-      path.join(typed, 'eslint.config.mjs'),
-      'export default [{ languageOptions: { parserOptions: { projectService: true } } }]\n',
-    )
-    await writeFile(
-      path.join(typed, 'tsconfig.json'),
-      '{ "include": ["."], "files": [".vx/workspace.ts"] }\n',
-    )
-    const untyped = await tmp('vx-init-eslint-untyped-')
-    await writeFile(path.join(untyped, 'eslint.config.mjs'), 'export default []\n')
-    for (const root of [typed, untyped]) {
+    const typed =
+      'export default [{ languageOptions: { parserOptions: { projectService: true } } }]\n'
+    const cases: [eslint: string, files: Record<string, string>][] = [
+      // An include reaches vx.config.ts; `files` names the dot directory's file.
+      [typed, { 'tsconfig.json': '{ "include": ["."], "files": [".vx/workspace.ts"] }' }],
+      // A solution file's reference takes them, as honojs/middleware's does.
+      [
+        typed,
+        {
+          'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.cfg.json" }] }',
+          'tsconfig.cfg.json': '{ "include": ["vx.config.ts", ".vx/workspace.ts"] }',
+        },
+      ],
+      [
+        'export default [{ languageOptions: { parserOptions: { projectService: false } } }]\n',
+        { 'tsconfig.json': '{ "include": ["src"] }' },
+      ],
+      [
+        "// projectService: true\nexport default [{ ignores: ['**/vx.config.ts', '.vx/'] }]\n",
+        { 'tsconfig.json': '{ "include": ["src"] }' },
+      ],
+    ]
+    for (const [eslint, files] of cases) {
+      const root = await tmp('vx-init-eslint-quiet-')
+      await writeFile(path.join(root, 'eslint.config.mjs'), eslint)
+      for (const [name, text] of Object.entries(files)) await writeFile(path.join(root, name), text)
       const r = await vx(root, ['init'])
       expect([r.code, r.err, r.out.includes('lints with types')]).toEqual([0, '', false])
+    }
+  })
+
+  // eslint reads tsconfig.json alone; tsc's default include skips `.vx`; an
+  // array `extends` hands down its include; an ignored config is not named.
+  it('names what typed eslint fails on, as eslint and tsc read tsconfigs', async () => {
+    const typed =
+      'export default [{ languageOptions: { parserOptions: { projectService: true } } }]\n'
+    const cases: [eslint: string, files: Record<string, string>, named: string][] = [
+      [typed, { 'tsconfig.json': '{ "compilerOptions": {} }' }, '(.vx/workspace.ts)'],
+      [
+        typed,
+        {
+          'tsconfig.json': '{ "include": ["src"] }',
+          'tsconfig.build.json': '{ "include": ["."] }',
+        },
+        '(.vx/workspace.ts, vx.config.ts)',
+      ],
+      [
+        typed,
+        {
+          'tsconfig.json': '{ "extends": ["./tsconfig.base.json"] }',
+          'tsconfig.base.json': '{ "include": ["src"] }',
+        },
+        '(.vx/workspace.ts, vx.config.ts)',
+      ],
+      // A referenced project's default include stops at its own directory.
+      [
+        typed,
+        {
+          'tsconfig.json': '{ "files": [], "references": [{ "path": "./tools" }] }',
+          'tools/tsconfig.json': '{ "compilerOptions": {} }',
+        },
+        '(.vx/workspace.ts, vx.config.ts)',
+      ],
+      [
+        "export default [{ ignores: ['**/vx.config.ts'], languageOptions: { parserOptions: { projectService: true } } }]\n",
+        { 'tsconfig.json': '{ "include": ["src"] }' },
+        '(.vx/workspace.ts)',
+      ],
+    ]
+    for (const [eslint, files, named] of cases) {
+      const root = await tmp('vx-init-eslint-named-')
+      await writeFile(path.join(root, 'eslint.config.mjs'), eslint)
+      for (const [name, text] of Object.entries(files)) {
+        await mkdir(path.dirname(path.join(root, name)), { recursive: true })
+        await writeFile(path.join(root, name), text)
+      }
+      const r = await vx(root, ['init', '--dry'])
+      expect([r.code, r.err]).toEqual([0, ''])
+      expect(r.out.replace(/\s+/g, ' ')).toContain(
+        `lints with types, which fails on a file no tsconfig takes, as ${named.includes(',') ? '2 configs are' : 'this config is'} ${named}`,
+      )
     }
   })
 
