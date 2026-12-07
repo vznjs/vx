@@ -397,3 +397,117 @@
     transition: none !important;
   }
 }
+
+/* Pictures: a story drawn in SVG, once wide and once for a phone. Boxes are
+   quiet outlines; a state tints the outline and the text, never a block of
+   colour. Arrows draw in when their step comes. */
+.sv {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.sv-narrow {
+  display: none;
+}
+@media (max-width: 40rem) {
+  .sv-wide {
+    display: none;
+  }
+  .sv-narrow {
+    display: block;
+  }
+}
+.sv text {
+  font-family: var(--vx-mono);
+  font-size: 14px;
+  fill: var(--vx-text);
+  dominant-baseline: central;
+}
+.sv .sv-small,
+.sv .sv-note {
+  font-family: var(--vx-font-body);
+  font-size: 12px;
+  fill: var(--vx-muted);
+}
+.sv .sv-big {
+  font-size: 20px;
+  font-weight: 600;
+  fill: var(--vx-fg);
+}
+.sv-box rect,
+.sv-out rect {
+  fill: var(--vx-surface);
+  stroke: var(--vx-border);
+  stroke-width: 1;
+  transition:
+    stroke 0.4s ease,
+    fill 0.4s ease;
+}
+.sv-frame rect {
+  fill: none;
+  stroke: var(--vx-border);
+  stroke-dasharray: 4 4;
+}
+.sv-box,
+.sv-out,
+.sv-fade,
+.sv-arrow {
+  transition: opacity 0.4s ease;
+}
+.vx-story .sv-box.on rect,
+.vx-story .sv-out.on rect {
+  stroke: var(--vx-accent);
+  fill: color-mix(in srgb, var(--vx-accent) 8%, var(--vx-surface));
+}
+.vx-story .sv-box.hit rect,
+.vx-story .sv-out.hit rect {
+  stroke: var(--vx-ok);
+  fill: color-mix(in srgb, var(--vx-ok) 8%, var(--vx-surface));
+}
+.vx-story .sv-box.miss rect {
+  stroke: var(--vx-warn);
+}
+.vx-story .sv-box.changed .sv-note {
+  fill: var(--vx-warn);
+}
+.vx-story .sv-box.hit .sv-note {
+  fill: var(--vx-ok);
+}
+.sv .sv-word {
+  font-family: var(--vx-font-body);
+  font-size: 12px;
+  fill: var(--vx-muted);
+  transition: fill 0.4s ease, opacity 0.4s ease;
+}
+.vx-story .sv-word.on {
+  fill: var(--vx-accent);
+}
+.sv-out text {
+  font-family: var(--vx-font-body);
+  fill: var(--vx-fg);
+}
+.sv-arrow {
+  fill: none;
+  stroke: var(--vx-border);
+  stroke-width: 1.5;
+  marker-end: none;
+  transition:
+    stroke 0.4s ease,
+    opacity 0.4s ease;
+}
+.vx-story .sv-arrow.on {
+  stroke: var(--vx-accent);
+}
+.vx-story .sv-box.dim,
+.vx-story .sv-fade.dim {
+  opacity: 0.35;
+}
+@media (max-width: 40rem) {
+  .sv-out text {
+    font-size: 13px;
+  }
+}
+.vx-story .sv-box.changed rect {
+  stroke: var(--vx-warn);
+}

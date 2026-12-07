@@ -1,110 +1,187 @@
 ---
-// How vx decides a cached task's end, as a story: hash what it reads into a
-// key, look the key up, then finish. Three cases, one per word a cached task
-// ends with (caching.mdx's walkthrough): nothing changed (up-to-date), dist/
-// deleted (restored-local), src/index.ts edited (success).
+// How the cache works, as one picture: the files a task reads become a key;
+// vx looks the key up; a stored key brings the output back and the command
+// never runs, a new one runs the command and stores what it made. Drawn
+// twice, wide and for a phone, from the same parts.
 import Story from './Story.astro'
-import { st, swaps } from './st'
+import { st } from './st'
 
-type Case = 'same' | 'gone' | 'edit'
+type Case = 'hit' | 'miss'
 const cases: Array<[Case, string]> = [
-  ['same', 'No change'],
-  ['gone', 'dist/ deleted'],
-  ['edit', 'Source edited'],
+  ['hit', 'Nothing changed'],
+  ['miss', 'A file edited'],
 ]
-const key = (c: Case) => (c === 'edit' ? 'b71c' : '3f9a')
+const FILES = ['src/index.ts', 'src/button.ts', 'vite.config.ts']
 const say: Record<Case, [string, string, string]> = {
-  same: [
-    'vx hashes what build reads: its files and its config. Nothing changed, so the key is 3f9a again.',
-    'The cache holds 3f9a: a hit.',
-    'dist/ on disk is what the cache holds, so nothing runs.',
+  hit: [
+    'vx hashes the files the task reads into a key. Same files, same key: 3f9a.',
+    'vx looks for 3f9a in the cache. It is there.',
+    'vx copies dist/ back from the cache. vite build never runs.',
   ],
-  gone: [
-    'dist/ is an output, not an input, so deleting it leaves the key at 3f9a.',
-    'The cache holds 3f9a: a hit.',
-    'dist/ is gone, so vx copies it back from the cache. vite never starts.',
-  ],
-  edit: [
+  miss: [
     'src/index.ts changed, so the key changes too: b71c.',
-    'The cache holds no b71c: a miss.',
-    'vite build runs, then vx stores the new dist/ under b71c.',
+    'vx looks for b71c in the cache. It is not there.',
+    'vite build runs, and vx stores its dist/ under b71c for next time.',
   ],
 }
-const end: Record<Case, { ms: string; word: string; dist: string; distOn: string }> = {
-  same: { ms: '5ms', word: 'up-to-date', dist: 'as stored', distOn: '' },
-  gone: { ms: '10ms', word: 'restored-local', dist: 'copied back', distOn: 'hit' },
-  edit: { ms: '231ms', word: 'success', dist: 'built by vite', distOn: 'on' },
+
+interface Box {
+  x: number
+  y: number
+  w: number
+  h: number
 }
+interface Layout {
+  name: string
+  W: number
+  H: number
+  files: Box[]
+  key: Box
+  cache: Box
+  rows: Box[]
+  out: Box
+  /** Arrows: files → key, key → cache, cache → output. */
+  a1: string
+  a2: string
+  a3: string
+  /** Where each arrow's word sits. */
+  t1: [number, number]
+  t2: [number, number]
+  t3: [number, number]
+}
+const WIDE: Layout = {
+  name: 'wide',
+  W: 600,
+  H: 262,
+  files: FILES.map((_, i) => ({ x: 0, y: 34 + i * 44, w: 160, h: 34 })),
+  key: { x: 222, y: 76, w: 104, h: 56 },
+  cache: { x: 388, y: 10, w: 212, h: 170 },
+  rows: [0, 1, 2].map((i) => ({ x: 402, y: 44 + i * 42, w: 184, h: 34 })),
+  out: { x: 0, y: 218, w: 600, h: 40 },
+  a1: 'M166 104 H214',
+  a2: 'M332 104 H380',
+  a3: 'M494 184 V212',
+  t1: [190, 92],
+  t2: [356, 92],
+  t3: [504, 198],
+}
+const NARROW: Layout = {
+  name: 'narrow',
+  W: 340,
+  H: 520,
+  files: FILES.map((_, i) => ({ x: 0, y: 0 + i * 44, w: 340, h: 36 })),
+  key: { x: 105, y: 160, w: 130, h: 56 },
+  cache: { x: 0, y: 262, w: 340, h: 166 },
+  rows: [0, 1, 2].map((i) => ({ x: 16, y: 298 + i * 42, w: 308, h: 34 })),
+  out: { x: 0, y: 470, w: 340, h: 44 },
+  a1: 'M170 128 V152',
+  a2: 'M170 222 V254',
+  a3: 'M170 432 V462',
+  t1: [182, 140],
+  t2: [182, 238],
+  t3: [182, 447],
+}
+const key = (c: Case) => (c === 'hit' ? '3f9a' : 'b71c')
+const ROWS: Array<[string, string]> = [
+  ['3f9a', 'dist/'],
+  ['a02e', 'dist/'],
+]
 ---
 
 <Story
-  title="How vx decides"
+  title="How the cache works"
   steps={['Hash', 'Look up', 'Finish']}
-  hold={[3000, 2600, 4200]}
+  hold={[3000, 2600, 4400]}
   choices={cases}
-  label="vx hashes what a task reads into a key and looks it up. Nothing changed: a hit, and dist/ as stored, so up-to-date. dist/ deleted: a hit, dist/ is copied back, restored-local. src/index.ts edited: a new key, a miss, vite build runs and the new dist/ is stored, success."
-  legend={[
-    ['on', 'hashed into the key'],
-    ['hit', 'found in the cache'],
-    ['changed', 'changed'],
-  ]}
-  caption="One build, three cases: the key decides whether vite runs, and dist/ on disk decides whether vx copies anything back."
+  label="The files a task reads become a key. If the cache holds that key, vx copies the output back and the command never runs. If not, the command runs and vx stores its output under the new key."
+  caption="@demo/ui#build reads src/** and vite.config.ts and writes dist/."
 >
   {
     cases.map(([c], i) => (
       <div data-choice={c} hidden={i > 0}>
-        <div class="cd">
-          <div>
-            <span class="st-h">@demo/ui#build reads</span>
-            <ul class="st-list">
-              <li {...st({ base: `st-row${c === 'edit' ? ' changed' : ''}`, 1: 'on', 2: '' })}>
-                src/index.ts<span class="st-tag">{c === 'edit' ? 'edited' : 'unchanged'}</span>
-              </li>
-              <li {...st({ base: 'st-row', 1: 'on', 2: '' })}>
-                vite.config.ts<span class="st-tag">unchanged</span>
-              </li>
-              <li {...st({ base: 'st-row', 1: 'on', 2: '' })}>
-                its config<span class="st-tag">unchanged</span>
-              </li>
-            </ul>
-            <span class="st-h cd-gap">Key</span>
-            <div {...st({ base: 'st-row cd-key', 1: 'on', 2: c === 'edit' ? '' : 'hit', 3: '' })}>
-              {key(c)}…
-              <span class="st-tag">
-                {swaps(c === 'edit' ? { 1: 'new', 2: 'not in the cache' } : { 1: 'as last time', 2: 'in the cache' }).map((s) => (
-                  <span {...s.attrs}>{s.text}</span>
-                ))}
-              </span>
-            </div>
-          </div>
-          <div class="cd-split" aria-hidden="true" />
-          <div>
-            <span class="st-h">Cache</span>
-            <ul class="st-list">
-              <li {...st({ base: 'st-row', 1: '', 2: c === 'edit' ? 'dim' : 'hit', 3: c === 'edit' ? 'dim' : 'hit' })}>
-                3f9a…<span class="st-tag">dist/</span>
-              </li>
-              <li {...st({ base: 'st-row', 1: '', 2: 'dim' })}>
-                a02e…<span class="st-tag">dist/</span>
-              </li>
-              {c === 'edit' && (
-                <li {...st({ base: 'st-row', 1: 'gone', 3: 'on' })}>
-                  b71c…<span class="st-tag">stored now</span>
-                </li>
-              )}
-            </ul>
-            <span class="st-h cd-gap">On disk</span>
-            <div {...st({ base: 'st-row', 1: '', 3: end[c].distOn })}>
-              packages/ui/dist/
-              <span class="st-tag">
-                {swaps({ 1: c === 'gone' ? 'deleted' : 'as stored', 3: end[c].dist }).map((s) => (
-                  <span {...s.attrs}>{s.text}</span>
-                ))}
-              </span>
-            </div>
-          </div>
-        </div>
-        <pre {...st({ base: 'cd-out st-fade', 1: 'gone', 3: '' })}><span class="cd-muted">└─</span> @demo/ui#build <span class="cd-muted">── ({end[c].ms})</span> <span class="cd-muted">{end[c].word}</span></pre>
+        {[WIDE, NARROW].map((l) => (
+          <svg class={`sv sv-${l.name}`} viewBox={`0 0 ${l.W} ${l.H}`} role="img" aria-hidden="true">
+            {l.files.map((b, f) => {
+              const edited = c === 'miss' && f === 0
+              return (
+                <g {...st({ base: `sv-box${edited ? ' changed' : ''}`, 1: 'on', 2: '' })}>
+                  <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="6" />
+                  <text x={b.x + 12} y={b.y + b.h / 2}>
+                    {FILES[f]}
+                  </text>
+                  {edited && l.name === 'narrow' && (
+                    <text class="sv-note" x={b.x + b.w - 12} y={b.y + b.h / 2} text-anchor="end">
+                      edited
+                    </text>
+                  )}
+                </g>
+              )
+            })}
+            <path {...st({ base: 'sv-arrow', 1: 'on', 2: '' })} d={l.a1} />
+            <text {...st({ base: 'sv-word', 1: 'on', 2: '' })} x={l.t1[0]} y={l.t1[1]} text-anchor={l.name === 'wide' ? 'middle' : 'start'}>
+              hash
+            </text>
+            <g {...st({ base: 'sv-box sv-key', 1: 'on', 2: c === 'hit' ? 'hit' : 'miss', 3: '' })}>
+              <rect x={l.key.x} y={l.key.y} width={l.key.w} height={l.key.h} rx="8" />
+              <text class="sv-small" x={l.key.x + l.key.w / 2} y={l.key.y + 17} text-anchor="middle">
+                key
+              </text>
+              <text class="sv-big" x={l.key.x + l.key.w / 2} y={l.key.y + 38} text-anchor="middle">
+                {key(c)}
+              </text>
+            </g>
+            <path {...st({ base: 'sv-arrow', 1: '', 2: 'on', 3: '' })} d={l.a2} />
+            <text {...st({ base: 'sv-word', 1: '', 2: 'on', 3: '' })} x={l.t2[0]} y={l.t2[1]} text-anchor={l.name === 'wide' ? 'middle' : 'start'}>
+              look up
+            </text>
+            <g class="sv-frame">
+              <rect x={l.cache.x} y={l.cache.y} width={l.cache.w} height={l.cache.h} rx="10" />
+              <text class="sv-small" x={l.cache.x + 16} y={l.cache.y + 22}>
+                Cache
+              </text>
+            </g>
+            {ROWS.map(([k, v], r) => {
+              const b = l.rows[r]!
+              const match = c === 'hit' && r === 0
+              return (
+                <g {...st({ base: 'sv-box', 1: '', 2: match ? 'hit' : 'dim', 3: match ? 'hit' : '' })}>
+                  <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="6" />
+                  <text x={b.x + 12} y={b.y + b.h / 2}>
+                    {k}
+                  </text>
+                  <text class="sv-note" x={b.x + b.w - 12} y={b.y + b.h / 2} text-anchor="end">
+                    {v}
+                  </text>
+                </g>
+              )
+            })}
+            {c === 'miss' &&
+              (() => {
+                const b = l.rows[2]!
+                return (
+                  <g {...st({ base: 'sv-box sv-fade', 1: 'gone', 3: 'on' })}>
+                    <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="6" />
+                    <text x={b.x + 12} y={b.y + b.h / 2}>
+                      b71c
+                    </text>
+                    <text class="sv-note" x={b.x + b.w - 12} y={b.y + b.h / 2} text-anchor="end">
+                      dist/ stored
+                    </text>
+                  </g>
+                )
+              })()}
+            <path {...st({ base: 'sv-arrow sv-fade', 1: 'gone', 3: 'on' })} d={l.a3} />
+            <text {...st({ base: 'sv-word sv-fade', 1: 'gone', 3: 'on' })} x={l.t3[0]} y={l.t3[1]}>
+              {c === 'hit' ? 'copy back' : 'miss: run'}
+            </text>
+            <g {...st({ base: 'sv-out sv-fade', 1: 'gone', 3: c === 'hit' ? 'hit' : 'on' })}>
+              <rect x={l.out.x} y={l.out.y} width={l.out.w} height={l.out.h} rx="8" />
+              <text x={l.out.x + l.out.w / 2} y={l.out.y + l.out.h / 2} text-anchor="middle">
+                {c === 'hit' ? 'dist/ restored · vite build never ran' : 'vite build ran · dist/ stored as b71c'}
+              </text>
+            </g>
+          </svg>
+        ))}
         {say[c].map((s, k) => (
           <p class="st-say" data-say={k + 1} hidden={k < 2}>
             {s}
@@ -114,46 +191,3 @@ const end: Record<Case, { ms: string; word: string; dist: string; distOn: string
     ))
   }
 </Story>
-
-<style is:global>
-  .cd {
-    display: grid;
-    grid-template-columns: 1fr 1px 1fr;
-    gap: 1.5rem;
-  }
-  .cd-split {
-    border-left: 1px dashed var(--vx-border);
-  }
-  .vx-story .cd-gap {
-    margin-top: 1.25rem;
-  }
-  .vx-story .cd-key {
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .vx-story .cd-out {
-    margin: 1.5rem 0 0;
-    padding: 0.6rem 0.8rem;
-    border: 1px solid var(--vx-border);
-    border-radius: 6px;
-    background: var(--vx-surface);
-    font-family: var(--vx-mono);
-    font-size: 12.5px;
-    color: var(--vx-fg);
-    white-space: pre;
-    overflow-x: auto;
-  }
-  .cd-muted {
-    color: var(--vx-muted);
-  }
-  @media (max-width: 40rem) {
-    .cd {
-      grid-template-columns: 1fr;
-      gap: 1.25rem;
-    }
-    .cd-split {
-      border-left: 0;
-      border-top: 1px dashed var(--vx-border);
-    }
-  }
-</style>
