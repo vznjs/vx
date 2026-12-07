@@ -156,9 +156,10 @@ The file is `bun.lock`.
 
 <details><summary>npm details</summary>
 
-The file is `npm-shrinkwrap.json` when present, as npm reads it, else `package-lock.json`. It takes lockfileVersion 2 and 3.
+The file is `npm-shrinkwrap.json` when present, as npm reads it, else `package-lock.json`. It takes lockfileVersion 2, 3 and npm 12's 4.
 
 - Each package counts by version and integrity.
+- An npm 12 `patchedDependencies` patch counts with the package it patches, by the integrity npm records for it. So a patch edit re-keys only the projects reaching it.
 - Its `resolved` URL counts only where it has no integrity (a git or tarball dependency). So a registry mirror move re-keys nothing.
 - It walks the `packages` map: `p/node_modules/d`, then each ancestor directory's, then `node_modules/d`.
 - A workspace nested in another's directory resolves through the outer one's `node_modules`, as Node does.

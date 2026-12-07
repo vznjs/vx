@@ -66,6 +66,9 @@ const obj = (v: unknown): Json =>
  * npm 6 keeps a sha1 integrity the install records as sha512.
  */
 function otherBytes(want: Json, have: Json): string | undefined {
+  // npm 12's patchedDependencies: the patch applied is part of the bytes.
+  const [pw, ph] = [obj(want['patched'])['integrity'], obj(have['patched'])['integrity']]
+  if (pw !== ph) return `${String(have['version'])} under another patch than the lockfile names`
   const [r, s] = [want['resolved'], have['resolved']]
   const source = (v: unknown): v is string =>
     typeof v === 'string' && !/^https?:/.test(v) && v.includes(':')
