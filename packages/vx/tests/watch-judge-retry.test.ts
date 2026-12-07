@@ -8,7 +8,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { fsClockNow } from '../src/memo/index.js'
-import { commandWindows } from '../src/orchestrator/index.js'
 import { ChangeJudge } from '../src/cli/watch-judge.js'
 
 it('after a failed cycle, an event that changes nothing retries', async () => {
@@ -35,19 +34,12 @@ it('after a failed cycle, an event that changes nothing retries', async () => {
     }
     await install()
     expect(judge.judge()).toBeUndefined()
-    // A write of the failed run's own command retries nothing: it would fail
-    // the same way, unheard.
-    const windows = commandWindows()
-    const start = fsClockNow(root)
-    const close = windows.open('root#gen', root, 'workspace')
+    // The failed run's own write retries nothing: it would fail the same way, unheard.
     await install()
-    close()
-    judge.failed = { start, end: fsClockNow(root), windows }
+    judge.failed = { start: fsClockNow(root) - 60_000, end: fsClockNow(root) + 60_000 }
     expect(judge.judge()).toBeUndefined()
-    // An install still writing while the refused cycle ran is the fix.
-    const during = fsClockNow(root)
+    judge.failed = { start: 0, end: 0 }
     await install()
-    judge.failed = { start: during, end: fsClockNow(root), windows: commandWindows() }
     expect(judge.judge()).toBe('node_modules/.package-lock.json')
     expect(judge.retry).toBe(true)
   } finally {

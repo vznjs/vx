@@ -154,11 +154,10 @@ function fileBehindState(abs: string): string {
   return `${state}:${mode}`
 }
 
-/** A cycle that failed, on the mtime clock, with its commands' windows (`ChangeJudge.failed`). */
+/** A cycle that failed, its span on the mtime clock (`ChangeJudge.failed`). */
 export interface FailedCycle {
   start: number
   end: number
-  windows: CommandWindows
 }
 
 /** What the judgement reads from the loop, which owns it and may replace it. */
@@ -444,21 +443,16 @@ export class ChangeJudge {
   }
 
   /**
-   * Whether a command of the failed cycle (`failed`) or a server still
-   * running may have written `abs`. By the cycle's command windows, not its
-   * span: an install still writing while the refused cycle ran is the fix,
-   * and dated inside the span it retried nothing.
+   * Whether the failed cycle (`failed`) or a server still running may have
+   * written `abs`. By the cycle's span, not its commands' windows: a plugin
+   * or vx itself can write before any command opens one. An install still
+   * writing while the refused cycle ran is the timed retry's.
    */
   private writtenBy(failed: FailedCycle, abs: string): boolean {
     try {
-      const t = fs.lstatSync(abs).ctimeMs
-      if (
-        t >= failed.start &&
-        t <= failed.end &&
-        failed.windows.writerDuring('', abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !==
-          undefined
-      )
-        return true
+      const st = fs.statSync(abs)
+      const m = Math.max(st.mtimeMs, st.ctimeMs)
+      if (m >= failed.start && m <= failed.end) return true
     } catch {
       // Gone: a deletion is anyone's.
     }

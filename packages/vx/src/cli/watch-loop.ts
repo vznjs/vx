@@ -8,7 +8,6 @@ import { FILE_HASH_RACY_MS, fsClockNow, racyWindowMs } from '../memo/index.js'
 import { namedIgnoredReach, repoFacts } from '../cache/index.js'
 import {
   type CommandWindows,
-  commandWindows,
   forwardedSignal,
   planCore,
   runCore as runOrchestrator,
@@ -445,8 +444,7 @@ class WatchLoop {
       rereadPending: () => this.reread,
       declaredOutput: (abs) => this.isOutputPath(path.dirname(abs), path.basename(abs)),
     })
-    if (args.failed !== undefined)
-      this.failedCycle(args.failed, args.initialRun.from, args.initialRun.windows)
+    if (args.failed !== undefined) this.failedCycle(args.failed, args.initialRun.from)
     this.oneStream = process.platform === 'darwin' && !args.poll
     this.treeArms = process.platform === 'linux' && !args.poll
     this.realRoot = ((): string => {
@@ -614,10 +612,10 @@ class WatchLoop {
   }
 
   /** A cycle failed: `start` on the mtime clock, its end now. */
-  private failedCycle(message: string, start: number, windows: CommandWindows): void {
+  private failedCycle(message: string, start: number): void {
     // A new cause, or one an edit met, starts the waits over.
     if (!this.changes.retry || message !== this.lastFailure) this.retryDelay = RETRY_FIRST_MS
-    this.changes.failed = { start, end: fsClockNow(this.cacheDir), windows }
+    this.changes.failed = { start, end: fsClockNow(this.cacheDir) }
     this.lastFailure = message
     this.retryLater()
   }
@@ -630,16 +628,26 @@ class WatchLoop {
    */
   private retryLater(): void {
     if (this.retryTimer) clearTimeout(this.retryTimer)
+    if (this.stop.aborted) return
     const delay = this.retryDelay
     this.retryDelay = Math.min(delay * 2, RETRY_MAX_MS)
-    this.retryTimer = setTimeout(() => {
+    const fire = (): void => {
       this.retryTimer = null
-      // A cycle under way retries, or reschedules when it fails.
-      if (this.running || this.stop.aborted || this.changes.failed === undefined) return
+      if (this.stop.aborted || this.changes.failed === undefined) return
+      // Held by the initial run or a keys check, which reschedule nothing
+      // when they end: asked again after the same wait.
+      if (this.running) {
+        this.retryTimer = setTimeout(fire, delay)
+        return
+      }
       this.changes.begin()
+      // The last judgement's paths are not this cycle's: kept, each retry
+      // said "changed; run `vx lock`" again.
+      this.changes.changed = []
       this.changes.retry = true
-      void this.cycle(this.lastFailure ?? 'retry')
-    }, delay)
+      void this.cycle('retry')
+    }
+    this.retryTimer = setTimeout(fire, delay)
   }
 
   private succeeded(): void {
@@ -674,11 +682,7 @@ class WatchLoop {
         if (initial !== undefined) {
           this.held = await initial.held
           if (initial.failed !== undefined)
-            this.failedCycle(
-              initial.failed,
-              this.args.initialRun.from,
-              this.args.initialRun.windows,
-            )
+            this.failedCycle(initial.failed, this.args.initialRun.from)
           const { keys } = initial
           if (initial.drifted !== undefined) drifted = driftLabel(initial.drifted)
           initial = undefined
@@ -709,11 +713,7 @@ class WatchLoop {
             // writing for seconds retried each window, the same line each time.
             if (!(changes.retry && changes.failed !== undefined && failed === this.lastFailure))
               sayNotice('error', 'vx watch', `cycle failed: ${maskedLine(failed)}`)
-            this.failedCycle(
-              failed,
-              judged?.from ?? this.changes.lastCycle?.end ?? 0,
-              judged?.windows ?? commandWindows(),
-            )
+            this.failedCycle(failed, judged?.from ?? this.changes.lastCycle?.end ?? 0)
           }
         if (judged !== undefined) judged.to = Math.min(judged.to, Date.now())
         await this.afterCycle(failed, lockAtRun)
