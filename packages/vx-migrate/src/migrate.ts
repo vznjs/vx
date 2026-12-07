@@ -995,11 +995,17 @@ function formatWritten(root: string): (relPaths: readonly string[]) => string[] 
       const why = (r.stderr.toString() || r.stdout.toString()).trim().split('\n')[0] ?? ''
       // excalidraw's prettier 2.6 stopped on `satisfies` (TS 4.9), and its
       // eslint-plugin-prettier then failed `eslint --max-warnings=0` on each config.
-      const old = name === 'prettier' ? prettierBeforeSatisfies(root) : undefined
+      const old =
+        name === 'prettier' &&
+        why.includes('SyntaxError') &&
+        relPaths.some((f) => /\.[cm]?ts$/.test(f))
+          ? prettierBeforeSatisfies(root)
+          : undefined
+      const failed = `${name} did not format the written files (exit ${r.exitCode ?? 'signal'}): ${why}`
       return [
         old === undefined
-          ? `${name} did not format the written files (exit ${r.exitCode ?? 'signal'}): ${why}`
-          : `prettier ${old} cannot parse the \`satisfies\` the written configs use (2.8 can): update prettier, or add "**/vx.config.*" and ".vx/workspace.*" to .prettierignore`,
+          ? failed
+          : `${failed}. prettier ${old} cannot parse the \`satisfies\` the configs use (2.8 can): update prettier, or add "**/vx.config.*" and ".vx/workspace.*" to .prettierignore`,
       ]
     }
     return []

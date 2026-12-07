@@ -216,8 +216,13 @@ describe('vx init writes configs the repo’s own tools accept', () => {
         )
         const r = await vx(root, ['init'])
         expect(r.out.replace(/\s+/g, ' ')).toContain(
-          'prettier 2.6.2 cannot parse the `satisfies` the written configs use (2.8 can): update prettier, or add "**/vx.config.*" and ".vx/workspace.*" to .prettierignore',
+          'prettier did not format the written files (exit 2): SyntaxError: \';\' expected. (17:3). prettier 2.6.2 cannot parse the `satisfies` the configs use (2.8 can): update prettier, or add "**/vx.config.*" and ".vx/workspace.*" to .prettierignore',
         )
+        // Another failure of the same prettier is only named.
+        await prettier(root, `echo "no plugin" >&2; exit 2`)
+        const other = await vx(root, ['init', '--force'])
+        expect(other.out).toContain('prettier did not format the written files (exit 2): no plugin')
+        expect(other.out).not.toContain('satisfies')
       } finally {
         await rm(root, { recursive: true, force: true })
       }
