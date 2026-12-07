@@ -260,6 +260,8 @@ class WatchLoop {
   /** The cycle in flight, so the stop path can wait for its teardown before resolving. */
   private inFlight: Promise<void> = Promise.resolve()
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
+  /** The last failed cycle's message (`ChangeJudge.failed`). */
+  private lastFailure: string | undefined
   /** The run in flight, while one is. */
   private current: WatchCycle | undefined
   /** What stopped a cycle that waited on a server's readiness; the loop runs it next. */
@@ -638,6 +640,7 @@ class WatchLoop {
             const relocked = lockAtRun !== this.lockSeen
             this.lockSeen = lockAtRun
             if ((await this.runOnce(label!, relocked, judged)) === 'stopped') break
+            changes.failed = false
           } catch (err) {
             // A re-run can fail when the workspace moved out from under us (the
             // dir deleted, the repo gone). Show the message but keep the loop:
@@ -645,7 +648,12 @@ class WatchLoop {
             // config's throw may quote a secret.
             failed = err instanceof Error ? err.message : String(err)
             this.kept.clear()
-            sayNotice('error', 'vx watch', `cycle failed: ${maskedLine(failed)}`)
+            // A retry no edit asked for says only a new cause: an install
+            // writing for seconds retried each window, the same line each time.
+            if (!(changes.retry && changes.failed && failed === this.lastFailure))
+              sayNotice('error', 'vx watch', `cycle failed: ${maskedLine(failed)}`)
+            changes.failed = true
+            this.lastFailure = failed
           }
         if (judged !== undefined) judged.to = Math.min(judged.to, Date.now())
         await this.afterCycle(failed, lockAtRun)
@@ -686,15 +694,20 @@ class WatchLoop {
     // The file marks the root and `vx run` refuses without it; a cycle ran on
     // with no workspace config and no plugins.
     if (!this.hasWorkspaceFile()) {
-      ui.print('out', ui.gap())
-      ui.say('info', `changed ${label}`, 'out')
+      if (!changes.retry) {
+        ui.print('out', ui.gap())
+        ui.say('info', `changed ${label}`, 'out')
+      }
       throw new Error(`no .vx/workspace.ts in ${workspaceRoot}; restore it, or stop vx watch`)
     }
     // A failed re-read is said once, by the re-read after the
     // cycle: said here too, it printed above the cycle's header.
     if (this.reread) await this.rearm(false)
-    ui.print('out', ui.gap())
-    ui.say('info', `changed ${label}`, 'out')
+    // A retry after a failed cycle names no edit: its run says what it does.
+    if (!changes.retry) {
+      ui.print('out', ui.gap())
+      ui.say('info', `changed ${label}`, 'out')
+    }
     if (!relocked) this.sayUnlocked(changes.changed)
     if (this.stop.aborted) return 'stopped'
     // A file a `.gitignore` edit stops ignoring is an input from now, not on

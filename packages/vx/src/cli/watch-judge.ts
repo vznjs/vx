@@ -207,6 +207,16 @@ export class ChangeJudge {
    * ends, with the run's command windows (`RunHandoff.commandWindows`).
    */
   cycle: { from: number; to: number; windows: CommandWindows } | undefined
+  /**
+   * The last cycle failed before its tasks ran (a plugin refused it): what
+   * it refused is not a file the watch judges, so any event after it, even
+   * one that settles to "the same", tries again. After a branch switch the
+   * install that answers "run `npm install`" writes only `node_modules` and
+   * the lockfile's same bytes, and the loop stayed idle on the old build.
+   */
+  failed = false
+  /** Whether the last judgement started a cycle only because `failed` let it. */
+  retry = false
   // Declared outputs are ignored by PATH above. A task with no `cache` block
   // declares none and still writes into its project, and the watcher sees the
   // write: run 1 writes dist/x, the event re-runs, run 2 writes the same bytes,
@@ -563,6 +573,18 @@ export class ChangeJudge {
       firstIsFile = isFile
     }
     if (first === undefined && gone !== undefined) [first, firstAbs] = gone
+    this.retry = false
+    if (firstAbs === undefined && this.failed)
+      for (const [p, l] of this.pending)
+        if (
+          !isPlaceholder(p) &&
+          path.basename(p) !== WATCH_PROBE &&
+          (firstAbs === undefined || p < firstAbs)
+        ) {
+          first = l
+          firstAbs = p
+          this.retry = true
+        }
     // A path is anyone's bytes, and a file named `ESC ]0;…` printed raw
     // in `changed …` retitled the terminal.
     if (first !== undefined) first = printable(first)
