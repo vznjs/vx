@@ -1319,12 +1319,22 @@ class WatchLoop {
     const below = [...new Set([...this.projectDirs, ...extraDirs, ...this.extraTargets])].filter(
       (d) => path.resolve(d) !== rootDir,
     )
+    const before = this.heldDirs
     this.heldDirs = new Map(
       below.flatMap((d) => {
         const id = inodeOf(d)
         return id === undefined ? [] : [[d, id]]
       }),
     )
+    // A recorded folder replaced again since it was held (an install still
+    // writing while the cycle its first change started ran): the folder's
+    // event can come after this, and against the folder held now it read as
+    // no change (macOS's stream delivers late). Judged by its state instead.
+    for (const d of [...extraDirs, ...this.extraTargets]) {
+      const was = before.get(d)
+      if (was !== undefined && was !== this.heldDirs.get(d))
+        this.trigger(`root ${path.relative(workspaceRoot, d)}`, d)
+    }
     for (const base of [...below, ...this.importNames.keys()]) {
       let dir = path.dirname(base)
       let name = path.basename(base)
