@@ -50,6 +50,12 @@ const PAIRS = (): [string, string, string][] => [
   // An injected project with a peer is `name@file:<dir>`, which `projects`
   // does not name: vx lock refused "no entry for @r/hooks@workspace:*".
   ['injected project with a peer, two variants', INJECTED_PEERS_V13, INJECTED_PEERS_V9],
+  // node_modules/.pnpm/lock.yaml keeps v9's names, so a v13 read naming a
+  // variant otherwise made vx refuse every run after a good install.
+  ['dedupePeers: true names a peer by its version alone', DEDUPE_PEERS_V13, DEDUPE_PEERS_V9],
+  ['a peer suffix past peersSuffixMaxLength is a hash', SUFFIX_HASH_V13, SUFFIX_HASH_V9],
+  ['a peer auto-installed for the project, picked by the variants', AUTO_PEER_V13, AUTO_PEER_V9],
+  ['`with` binding a peer that binds its own', NESTED_WITH_V13, NESTED_WITH_V9],
 ]
 
 describe('pnpm v13 lockfile', () => {
@@ -1959,6 +1965,1382 @@ snapshots:
   use-sync-external-store@1.5.0(react@18.3.1):
     dependencies:
       react: 18.3.1
+
+  use-sync-external-store@1.5.0(react@19.1.0):
+    dependencies:
+      react: 19.1.0
+`
+
+const DEDUPE_PEERS_V13 = `{
+	"lockfileVersion": "13.0",
+
+	"settings": {
+		"autoInstallPeers": true,
+		"dedupePeers": true,
+		"excludeLinksFromLockfile": false,
+	},
+
+	"projects": {
+		".": {},
+
+		"apps/a": {
+			"dependencies": {
+				"react": "18.3.1",
+				"react-dom": "18.3.1",
+				"react-is": "18.3.1",
+			},
+		},
+
+		"apps/b": {
+			"dependencies": {
+				"react": "19.1.0",
+				"react-dom": "19.1.0",
+			},
+		},
+
+		"apps/c": {
+			"dependencies": {
+				"@floating-ui/react-dom": "2.1.2",
+				"react": "18.3.1",
+				"react-dom": "18.3.1",
+			},
+		},
+	},
+
+	"packages": {
+		"@floating-ui/core@1.8.0": {
+			"integrity": "sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==",
+			"dependencies": {
+				"@floating-ui/utils": "0.2.12",
+			},
+		},
+
+		"@floating-ui/dom@1.8.0": {
+			"integrity": "sha512-yXSrzeHZBTZadLOlfyhCkJHNeLJnHRnRInwdZ40L7ZiaAtrBwoYlsDrX3v5zB1Utk7CLfzcOVnVVWoXEky7Ceg==",
+			"dependencies": {
+				"@floating-ui/core": "1.8.0",
+				"@floating-ui/utils": "0.2.12",
+			},
+		},
+
+		"@floating-ui/react-dom@2.1.2": {
+			"integrity": "sha512-06okr5cgPzMNBy+Ycse2A6udMi4bqwW/zgBF/rwjcNqWkyr82Mcg8b0vjX8OJpZFy/FKjJmw6wV7t44kK6kW7A==",
+			"peerDependencies": {
+				"react": {
+					"specifier": ">=16.8.0",
+					"version": "18.3.1",
+				},
+				"react-dom": {
+					"specifier": ">=16.8.0",
+					"version": "18.3.1",
+				},
+			},
+			"dependencies": {
+				"@floating-ui/dom": "1.8.0",
+			},
+		},
+
+		"@floating-ui/utils@0.2.12": {
+			"integrity": "sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==",
+		},
+
+		"js-tokens@4.0.0": {
+			"integrity": "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==",
+		},
+
+		"loose-envify@1.4.0": {
+			"integrity": "sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==",
+			"hasBin": true,
+			"dependencies": {
+				"js-tokens": "4.0.0",
+			},
+		},
+
+		"react-dom@18.3.1": {
+			"integrity": "sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==",
+			"peerDependencies": {
+				"react": {
+					"specifier": "^18.3.1",
+					"version": "18.3.1",
+				},
+			},
+			"dependencies": {
+				"loose-envify": "1.4.0",
+				"scheduler": "0.23.2",
+			},
+		},
+
+		"react-dom@19.1.0": {
+			"integrity": "sha512-Xs1hdnE+DyKgeHJeJznQmYMIBG3TKIHJJT95Q58nHLSrElKlGQqDTR2HQ9fx5CN/Gk6Vh/kupBTDLU11/nDk/g==",
+			"peerDependencies": {
+				"react": {
+					"specifier": "^19.1.0",
+					"version": "19.1.0",
+				},
+			},
+			"dependencies": {
+				"scheduler": "0.26.0",
+			},
+		},
+
+		"react-is@18.3.1": {
+			"integrity": "sha512-/LLMVyas0ljjAtoYiPqYiL8VWXzUUdThrmU5+n20DZv+a+ClRoevUzw5JxU+Ieh5/c87ytoTBV9G1FiKfNJdmg==",
+		},
+
+		"react@18.3.1": {
+			"integrity": "sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==",
+			"engines": {"node": ">=0.10.0"},
+			"dependencies": {
+				"loose-envify": "1.4.0",
+			},
+		},
+
+		"react@19.1.0": {
+			"integrity": "sha512-FS+XFBNvn3GTAWq26joslQgWNoFu08F4kl0J4CgdNKADkdSGXQyTCnKteIAJy96Br6YbpEU1LSzV5dYtjMkMDg==",
+			"engines": {"node": ">=0.10.0"},
+		},
+
+		"scheduler@0.23.2": {
+			"integrity": "sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==",
+			"dependencies": {
+				"loose-envify": "1.4.0",
+			},
+		},
+
+		"scheduler@0.26.0": {
+			"integrity": "sha512-NlHwttCI/l5gCPR3D1nNXtWABUmBwvZpEQiD4IXSbIDq8BzLIK/7Ir5gTFSGZDUu37K5cMNp0hFtzO38sC7gWA==",
+		},
+	},
+}
+`
+
+const DEDUPE_PEERS_V9 = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  dedupePeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  apps/a:
+    dependencies:
+      react:
+        specifier: 18.3.1
+        version: 18.3.1
+      react-dom:
+        specifier: 18.3.1
+        version: 18.3.1(react@18.3.1)
+      react-is:
+        specifier: 18.3.1
+        version: 18.3.1
+
+  apps/b:
+    dependencies:
+      react:
+        specifier: 19.1.0
+        version: 19.1.0
+      react-dom:
+        specifier: 19.1.0
+        version: 19.1.0(react@19.1.0)
+
+  apps/c:
+    dependencies:
+      '@floating-ui/react-dom':
+        specifier: 2.1.2
+        version: 2.1.2(react-dom@18.3.1)(react@18.3.1)
+      react:
+        specifier: 18.3.1
+        version: 18.3.1
+      react-dom:
+        specifier: 18.3.1
+        version: 18.3.1(react@18.3.1)
+
+packages:
+
+  '@floating-ui/core@1.8.0':
+    resolution: {integrity: sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==}
+
+  '@floating-ui/dom@1.8.0':
+    resolution: {integrity: sha512-yXSrzeHZBTZadLOlfyhCkJHNeLJnHRnRInwdZ40L7ZiaAtrBwoYlsDrX3v5zB1Utk7CLfzcOVnVVWoXEky7Ceg==}
+
+  '@floating-ui/react-dom@2.1.2':
+    resolution: {integrity: sha512-06okr5cgPzMNBy+Ycse2A6udMi4bqwW/zgBF/rwjcNqWkyr82Mcg8b0vjX8OJpZFy/FKjJmw6wV7t44kK6kW7A==}
+    peerDependencies:
+      react: '>=16.8.0'
+      react-dom: '>=16.8.0'
+
+  '@floating-ui/utils@0.2.12':
+    resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
+
+  js-tokens@4.0.0:
+    resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
+
+  loose-envify@1.4.0:
+    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
+    hasBin: true
+
+  react-dom@18.3.1:
+    resolution: {integrity: sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==}
+    peerDependencies:
+      react: ^18.3.1
+
+  react-dom@19.1.0:
+    resolution: {integrity: sha512-Xs1hdnE+DyKgeHJeJznQmYMIBG3TKIHJJT95Q58nHLSrElKlGQqDTR2HQ9fx5CN/Gk6Vh/kupBTDLU11/nDk/g==}
+    peerDependencies:
+      react: ^19.1.0
+
+  react-is@18.3.1:
+    resolution: {integrity: sha512-/LLMVyas0ljjAtoYiPqYiL8VWXzUUdThrmU5+n20DZv+a+ClRoevUzw5JxU+Ieh5/c87ytoTBV9G1FiKfNJdmg==}
+
+  react@18.3.1:
+    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
+    engines: {node: '>=0.10.0'}
+
+  react@19.1.0:
+    resolution: {integrity: sha512-FS+XFBNvn3GTAWq26joslQgWNoFu08F4kl0J4CgdNKADkdSGXQyTCnKteIAJy96Br6YbpEU1LSzV5dYtjMkMDg==}
+    engines: {node: '>=0.10.0'}
+
+  scheduler@0.23.2:
+    resolution: {integrity: sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==}
+
+  scheduler@0.26.0:
+    resolution: {integrity: sha512-NlHwttCI/l5gCPR3D1nNXtWABUmBwvZpEQiD4IXSbIDq8BzLIK/7Ir5gTFSGZDUu37K5cMNp0hFtzO38sC7gWA==}
+
+snapshots:
+
+  '@floating-ui/core@1.8.0':
+    dependencies:
+      '@floating-ui/utils': 0.2.12
+
+  '@floating-ui/dom@1.8.0':
+    dependencies:
+      '@floating-ui/core': 1.8.0
+      '@floating-ui/utils': 0.2.12
+
+  '@floating-ui/react-dom@2.1.2(react-dom@18.3.1)(react@18.3.1)':
+    dependencies:
+      '@floating-ui/dom': 1.8.0
+      react: 18.3.1
+      react-dom: 18.3.1(react@18.3.1)
+
+  '@floating-ui/utils@0.2.12': {}
+
+  js-tokens@4.0.0: {}
+
+  loose-envify@1.4.0:
+    dependencies:
+      js-tokens: 4.0.0
+
+  react-dom@18.3.1(react@18.3.1):
+    dependencies:
+      loose-envify: 1.4.0
+      react: 18.3.1
+      scheduler: 0.23.2
+
+  react-dom@19.1.0(react@19.1.0):
+    dependencies:
+      react: 19.1.0
+      scheduler: 0.26.0
+
+  react-is@18.3.1: {}
+
+  react@18.3.1:
+    dependencies:
+      loose-envify: 1.4.0
+
+  react@19.1.0: {}
+
+  scheduler@0.23.2:
+    dependencies:
+      loose-envify: 1.4.0
+
+  scheduler@0.26.0: {}
+`
+
+const SUFFIX_HASH_V13 = `{
+	"lockfileVersion": "13.0",
+
+	"settings": {
+		"autoInstallPeers": true,
+		"excludeLinksFromLockfile": false,
+		"peersSuffixMaxLength": 10,
+	},
+
+	"projects": {
+		".": {},
+
+		"apps/a": {
+			"dependencies": {
+				"react": "18.3.1",
+				"react-dom": "18.3.1",
+				"use-sync-external-store": "1.5.0",
+			},
+		},
+
+		"apps/b": {
+			"dependencies": {
+				"react": "19.1.0",
+				"react-dom": "19.1.0",
+				"use-sync-external-store": "1.5.0",
+			},
+		},
+	},
+
+	"packages": {
+		"js-tokens@4.0.0": {
+			"integrity": "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==",
+		},
+
+		"loose-envify@1.4.0": {
+			"integrity": "sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==",
+			"hasBin": true,
+			"dependencies": {
+				"js-tokens": "4.0.0",
+			},
+		},
+
+		"react-dom@18.3.1": {
+			"integrity": "sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==",
+			"peerDependencies": {
+				"react": {
+					"specifier": "^18.3.1",
+					"version": "18.3.1",
+				},
+			},
+			"dependencies": {
+				"loose-envify": "1.4.0",
+				"scheduler": "0.23.2",
+			},
+		},
+
+		"react-dom@19.1.0": {
+			"integrity": "sha512-Xs1hdnE+DyKgeHJeJznQmYMIBG3TKIHJJT95Q58nHLSrElKlGQqDTR2HQ9fx5CN/Gk6Vh/kupBTDLU11/nDk/g==",
+			"peerDependencies": {
+				"react": {
+					"specifier": "^19.1.0",
+					"version": "19.1.0",
+				},
+			},
+			"dependencies": {
+				"scheduler": "0.26.0",
+			},
+		},
+
+		"react@18.3.1": {
+			"integrity": "sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==",
+			"engines": {"node": ">=0.10.0"},
+			"dependencies": {
+				"loose-envify": "1.4.0",
+			},
+		},
+
+		"react@19.1.0": {
+			"integrity": "sha512-FS+XFBNvn3GTAWq26joslQgWNoFu08F4kl0J4CgdNKADkdSGXQyTCnKteIAJy96Br6YbpEU1LSzV5dYtjMkMDg==",
+			"engines": {"node": ">=0.10.0"},
+		},
+
+		"scheduler@0.23.2": {
+			"integrity": "sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==",
+			"dependencies": {
+				"loose-envify": "1.4.0",
+			},
+		},
+
+		"scheduler@0.26.0": {
+			"integrity": "sha512-NlHwttCI/l5gCPR3D1nNXtWABUmBwvZpEQiD4IXSbIDq8BzLIK/7Ir5gTFSGZDUu37K5cMNp0hFtzO38sC7gWA==",
+		},
+
+		"use-sync-external-store@1.5.0": {
+			"integrity": "sha512-Rb46I4cGGVBmjamjphe8L/UnvJD+uPPtTkNvX5mZgqdbavhI4EbgIWJiIHXJ8bc/i9EQGPRh4DwEURJ552Do0A==",
+			"peerDependencies": {
+				"react": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.1.0",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "18.3.1",
+						},
+					},
+				},
+			],
+		},
+	},
+}
+`
+
+const SUFFIX_HASH_V9 = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+  peersSuffixMaxLength: 10
+
+importers:
+
+  .: {}
+
+  apps/a:
+    dependencies:
+      react:
+        specifier: 18.3.1
+        version: 18.3.1
+      react-dom:
+        specifier: 18.3.1
+        version: 18.3.1(c5be7301bb3ce420275c2bc81a002802)
+      use-sync-external-store:
+        specifier: 1.5.0
+        version: 1.5.0(c5be7301bb3ce420275c2bc81a002802)
+
+  apps/b:
+    dependencies:
+      react:
+        specifier: 19.1.0
+        version: 19.1.0
+      react-dom:
+        specifier: 19.1.0
+        version: 19.1.0(78c46a0945ed3c6c87311ba56a89eb0f)
+      use-sync-external-store:
+        specifier: 1.5.0
+        version: 1.5.0(78c46a0945ed3c6c87311ba56a89eb0f)
+
+packages:
+
+  js-tokens@4.0.0:
+    resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
+
+  loose-envify@1.4.0:
+    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
+    hasBin: true
+
+  react-dom@18.3.1:
+    resolution: {integrity: sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==}
+    peerDependencies:
+      react: ^18.3.1
+
+  react-dom@19.1.0:
+    resolution: {integrity: sha512-Xs1hdnE+DyKgeHJeJznQmYMIBG3TKIHJJT95Q58nHLSrElKlGQqDTR2HQ9fx5CN/Gk6Vh/kupBTDLU11/nDk/g==}
+    peerDependencies:
+      react: ^19.1.0
+
+  react@18.3.1:
+    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
+    engines: {node: '>=0.10.0'}
+
+  react@19.1.0:
+    resolution: {integrity: sha512-FS+XFBNvn3GTAWq26joslQgWNoFu08F4kl0J4CgdNKADkdSGXQyTCnKteIAJy96Br6YbpEU1LSzV5dYtjMkMDg==}
+    engines: {node: '>=0.10.0'}
+
+  scheduler@0.23.2:
+    resolution: {integrity: sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==}
+
+  scheduler@0.26.0:
+    resolution: {integrity: sha512-NlHwttCI/l5gCPR3D1nNXtWABUmBwvZpEQiD4IXSbIDq8BzLIK/7Ir5gTFSGZDUu37K5cMNp0hFtzO38sC7gWA==}
+
+  use-sync-external-store@1.5.0:
+    resolution: {integrity: sha512-Rb46I4cGGVBmjamjphe8L/UnvJD+uPPtTkNvX5mZgqdbavhI4EbgIWJiIHXJ8bc/i9EQGPRh4DwEURJ552Do0A==}
+    peerDependencies:
+      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+
+snapshots:
+
+  js-tokens@4.0.0: {}
+
+  loose-envify@1.4.0:
+    dependencies:
+      js-tokens: 4.0.0
+
+  react-dom@18.3.1(c5be7301bb3ce420275c2bc81a002802):
+    dependencies:
+      loose-envify: 1.4.0
+      react: 18.3.1
+      scheduler: 0.23.2
+
+  react-dom@19.1.0(78c46a0945ed3c6c87311ba56a89eb0f):
+    dependencies:
+      react: 19.1.0
+      scheduler: 0.26.0
+
+  react@18.3.1:
+    dependencies:
+      loose-envify: 1.4.0
+
+  react@19.1.0: {}
+
+  scheduler@0.23.2:
+    dependencies:
+      loose-envify: 1.4.0
+
+  scheduler@0.26.0: {}
+
+  use-sync-external-store@1.5.0(78c46a0945ed3c6c87311ba56a89eb0f):
+    dependencies:
+      react: 19.1.0
+
+  use-sync-external-store@1.5.0(c5be7301bb3ce420275c2bc81a002802):
+    dependencies:
+      react: 18.3.1
+`
+
+const AUTO_PEER_V13 = `{
+	"lockfileVersion": "13.0",
+
+	"settings": {
+		"autoInstallPeers": true,
+		"excludeLinksFromLockfile": false,
+		"injectWorkspacePackages": true,
+	},
+
+	"projects": {
+		".": {},
+
+		"apps/a0": {
+			"dependencies": {
+				"react-dom": "18.2.0",
+				"use-sync-external-store": "1.5.0",
+			},
+		},
+
+		"apps/a1": {
+			"dependencies": {
+				"@l/l0": "workspace:*",
+				"react": "19.0.0",
+				"use-sync-external-store": "1.4.0",
+			},
+		},
+
+		"packages/l0": {
+			"name": "@l/l0",
+			"dependencies": {
+				"react": {
+					"specifier": "^18.0.0 || ^19.0.0",
+					"version": "19.0.0",
+				},
+				"react-dom": {
+					"specifier": "^18.0.0 || ^19.0.0",
+					"version": "18.2.0",
+				},
+				"use-sync-external-store": "1.5.0",
+			},
+		},
+	},
+
+	"packages": {
+		"js-tokens@4.0.0": {
+			"integrity": "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==",
+		},
+
+		"loose-envify@1.4.0": {
+			"integrity": "sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==",
+			"hasBin": true,
+			"dependencies": {
+				"js-tokens": "4.0.0",
+			},
+		},
+
+		"react-dom@18.2.0": {
+			"integrity": "sha512-6IMTriUmvsjHUjNtEDudZfuDQUoWXVxKHhlEGSk81n4YFS+r/Kl99wXiwlVXtPBtJenozv2P+hxDsw9eA7Xo6g==",
+			"peerDependencies": {
+				"react": "^18.2.0",
+			},
+			"dependencies": {
+				"loose-envify": "1.4.0",
+				"scheduler": "0.23.2",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "18.3.1",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.0.0",
+						},
+					},
+				},
+			],
+		},
+
+		"react@18.3.1": {
+			"integrity": "sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==",
+			"engines": {"node": ">=0.10.0"},
+			"dependencies": {
+				"loose-envify": "1.4.0",
+			},
+		},
+
+		"react@19.0.0": {
+			"integrity": "sha512-V8AVnmPIICiWpGfm6GLzCR/W5FXLchHop40W4nXBmdlEceh16rCN8O8LNWm5bh5XUX91fh7KpA+W0TgMKmgTpQ==",
+			"engines": {"node": ">=0.10.0"},
+		},
+
+		"scheduler@0.23.2": {
+			"integrity": "sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==",
+			"dependencies": {
+				"loose-envify": "1.4.0",
+			},
+		},
+
+		"use-sync-external-store@1.4.0": {
+			"integrity": "sha512-9WXSPC5fMv61vaupRkCKCxsPxBocVnwakBEkMIHHpkTTg6icbJtg6jzgtLDm4bl3cSHAca52rYWih0k4K3PfHw==",
+			"peerDependencies": {
+				"react": {
+					"specifier": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+					"version": "19.0.0",
+				},
+			},
+		},
+
+		"use-sync-external-store@1.5.0": {
+			"integrity": "sha512-Rb46I4cGGVBmjamjphe8L/UnvJD+uPPtTkNvX5mZgqdbavhI4EbgIWJiIHXJ8bc/i9EQGPRh4DwEURJ552Do0A==",
+			"peerDependencies": {
+				"react": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "18.3.1",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.0.0",
+						},
+					},
+				},
+			],
+		},
+	},
+}
+`
+
+const AUTO_PEER_V9 = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+  injectWorkspacePackages: true
+
+importers:
+
+  .: {}
+
+  apps/a0:
+    dependencies:
+      react-dom:
+        specifier: 18.2.0
+        version: 18.2.0(react@18.3.1)
+      use-sync-external-store:
+        specifier: 1.5.0
+        version: 1.5.0(react@18.3.1)
+
+  apps/a1:
+    dependencies:
+      '@l/l0':
+        specifier: workspace:*
+        version: link:../../packages/l0
+      react:
+        specifier: 19.0.0
+        version: 19.0.0
+      use-sync-external-store:
+        specifier: 1.4.0
+        version: 1.4.0(react@19.0.0)
+
+  packages/l0:
+    dependencies:
+      react:
+        specifier: ^18.0.0 || ^19.0.0
+        version: 19.0.0
+      react-dom:
+        specifier: ^18.0.0 || ^19.0.0
+        version: 18.2.0(react@19.0.0)
+      use-sync-external-store:
+        specifier: 1.5.0
+        version: 1.5.0(react@19.0.0)
+
+packages:
+
+  js-tokens@4.0.0:
+    resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
+
+  loose-envify@1.4.0:
+    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
+    hasBin: true
+
+  react-dom@18.2.0:
+    resolution: {integrity: sha512-6IMTriUmvsjHUjNtEDudZfuDQUoWXVxKHhlEGSk81n4YFS+r/Kl99wXiwlVXtPBtJenozv2P+hxDsw9eA7Xo6g==}
+    peerDependencies:
+      react: ^18.2.0
+
+  react@18.3.1:
+    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
+    engines: {node: '>=0.10.0'}
+
+  react@19.0.0:
+    resolution: {integrity: sha512-V8AVnmPIICiWpGfm6GLzCR/W5FXLchHop40W4nXBmdlEceh16rCN8O8LNWm5bh5XUX91fh7KpA+W0TgMKmgTpQ==}
+    engines: {node: '>=0.10.0'}
+
+  scheduler@0.23.2:
+    resolution: {integrity: sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==}
+
+  use-sync-external-store@1.4.0:
+    resolution: {integrity: sha512-9WXSPC5fMv61vaupRkCKCxsPxBocVnwakBEkMIHHpkTTg6icbJtg6jzgtLDm4bl3cSHAca52rYWih0k4K3PfHw==}
+    peerDependencies:
+      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+
+  use-sync-external-store@1.5.0:
+    resolution: {integrity: sha512-Rb46I4cGGVBmjamjphe8L/UnvJD+uPPtTkNvX5mZgqdbavhI4EbgIWJiIHXJ8bc/i9EQGPRh4DwEURJ552Do0A==}
+    peerDependencies:
+      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+
+snapshots:
+
+  js-tokens@4.0.0: {}
+
+  loose-envify@1.4.0:
+    dependencies:
+      js-tokens: 4.0.0
+
+  react-dom@18.2.0(react@18.3.1):
+    dependencies:
+      loose-envify: 1.4.0
+      react: 18.3.1
+      scheduler: 0.23.2
+
+  react-dom@18.2.0(react@19.0.0):
+    dependencies:
+      loose-envify: 1.4.0
+      react: 19.0.0
+      scheduler: 0.23.2
+
+  react@18.3.1:
+    dependencies:
+      loose-envify: 1.4.0
+
+  react@19.0.0: {}
+
+  scheduler@0.23.2:
+    dependencies:
+      loose-envify: 1.4.0
+
+  use-sync-external-store@1.4.0(react@19.0.0):
+    dependencies:
+      react: 19.0.0
+
+  use-sync-external-store@1.5.0(react@18.3.1):
+    dependencies:
+      react: 18.3.1
+
+  use-sync-external-store@1.5.0(react@19.0.0):
+    dependencies:
+      react: 19.0.0
+`
+
+const NESTED_WITH_V13 = `{
+	"lockfileVersion": "13.0",
+
+	"settings": {
+		"autoInstallPeers": false,
+		"excludeLinksFromLockfile": false,
+		"injectWorkspacePackages": true,
+	},
+
+	"projects": {
+		".": {},
+
+		"apps/a0": {
+			"dependencies": {
+				"react": "19.1.0",
+				"react-dom": "19.1.0",
+			},
+		},
+
+		"apps/a1": {
+			"dependencies": {
+				"@l/l1": "workspace:*",
+				"@l/l2": {
+					"specifier": "workspace:*",
+					"with": {
+						"react": "18.3.1",
+						"react-dom": {
+							"version": "19.1.0",
+							"with": {
+								"react": "18.3.1",
+							},
+						},
+					},
+					"injected": true,
+				},
+				"react": "18.3.1",
+			},
+		},
+
+		"apps/a2": {
+			"dependencies": {
+				"@l/l0": "workspace:*",
+				"@l/l1": {
+					"specifier": "workspace:*",
+					"injected": true,
+				},
+				"@l/l2": "workspace:*",
+				"react": "19.0.0",
+				"use-sync-external-store": "1.4.0",
+			},
+		},
+
+		"apps/a3": {
+			"dependencies": {
+				"@l/l0": {
+					"specifier": "workspace:*",
+					"injected": true,
+				},
+				"@l/l2": {
+					"specifier": "workspace:*",
+					"injected": true,
+				},
+				"react-dom": "18.2.0",
+			},
+		},
+
+		"packages/l0": {
+			"dependencies": {
+				"use-sync-external-store": {
+					"specifier": "1.5.0",
+					"with": {
+						"react": "19.1.0",
+					},
+				},
+			},
+		},
+
+		"packages/l1": {
+			"dependencies": {
+				"use-sync-external-store": {
+					"specifier": "1.5.0",
+					"with": {
+						"react": "19.1.0",
+					},
+				},
+			},
+		},
+
+		"packages/l2": {
+			"dependencies": {
+				"use-sync-external-store": "1.5.0",
+			},
+			"devDependencies": {
+				"react": "19.0.0",
+			},
+		},
+	},
+
+	"packages": {
+		"@l/l0@file:packages/l0": {
+			"peerDependencies": {
+				"react": "^18.0.0 || ^19.0.0",
+				"react-dom": "^18.0.0 || ^19.0.0",
+			},
+			"dependencies": {
+				"use-sync-external-store": "1.5.0",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "18.3.1",
+						},
+						"react-dom": {
+							"version": "18.2.0",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.0.0",
+						},
+						"react-dom": {
+							"version": "19.1.0",
+						},
+					},
+				},
+			],
+		},
+
+		"@l/l1@file:packages/l1": {
+			"peerDependencies": {
+				"react": "^18.0.0 || ^19.0.0",
+			},
+			"dependencies": {
+				"use-sync-external-store": "1.5.0",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "18.3.1",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.0.0",
+						},
+					},
+				},
+			],
+		},
+
+		"@l/l2@file:packages/l2": {
+			"peerDependencies": {
+				"react": "^18.0.0 || ^19.0.0",
+				"react-dom": "^18.0.0 || ^19.0.0",
+			},
+			"dependencies": {
+				"use-sync-external-store": "1.5.0",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "18.3.1",
+						},
+						"react-dom": {
+							"version": "18.2.0",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "18.3.1",
+						},
+						"react-dom": {
+							"version": "19.1.0",
+							"with": {
+								"react": "18.3.1",
+							},
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.0.0",
+						},
+						"react-dom": {
+							"version": "19.1.0",
+							"with": {
+								"react": "19.0.0",
+							},
+						},
+					},
+				},
+			],
+		},
+
+		"js-tokens@4.0.0": {
+			"integrity": "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==",
+		},
+
+		"loose-envify@1.4.0": {
+			"integrity": "sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==",
+			"hasBin": true,
+			"dependencies": {
+				"js-tokens": "4.0.0",
+			},
+		},
+
+		"react-dom@18.2.0": {
+			"integrity": "sha512-6IMTriUmvsjHUjNtEDudZfuDQUoWXVxKHhlEGSk81n4YFS+r/Kl99wXiwlVXtPBtJenozv2P+hxDsw9eA7Xo6g==",
+			"peerDependencies": {
+				"react": {
+					"specifier": "^18.2.0",
+					"version": "18.3.1",
+				},
+			},
+			"dependencies": {
+				"loose-envify": "1.4.0",
+				"scheduler": "0.23.2",
+			},
+		},
+
+		"react-dom@19.1.0": {
+			"integrity": "sha512-Xs1hdnE+DyKgeHJeJznQmYMIBG3TKIHJJT95Q58nHLSrElKlGQqDTR2HQ9fx5CN/Gk6Vh/kupBTDLU11/nDk/g==",
+			"peerDependencies": {
+				"react": "^19.1.0",
+			},
+			"dependencies": {
+				"scheduler": "0.26.0",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "18.3.1",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.0.0",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.1.0",
+						},
+					},
+				},
+			],
+		},
+
+		"react@18.3.1": {
+			"integrity": "sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==",
+			"engines": {"node": ">=0.10.0"},
+			"dependencies": {
+				"loose-envify": "1.4.0",
+			},
+		},
+
+		"react@19.0.0": {
+			"integrity": "sha512-V8AVnmPIICiWpGfm6GLzCR/W5FXLchHop40W4nXBmdlEceh16rCN8O8LNWm5bh5XUX91fh7KpA+W0TgMKmgTpQ==",
+			"engines": {"node": ">=0.10.0"},
+		},
+
+		"react@19.1.0": {
+			"integrity": "sha512-FS+XFBNvn3GTAWq26joslQgWNoFu08F4kl0J4CgdNKADkdSGXQyTCnKteIAJy96Br6YbpEU1LSzV5dYtjMkMDg==",
+			"engines": {"node": ">=0.10.0"},
+		},
+
+		"scheduler@0.23.2": {
+			"integrity": "sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==",
+			"dependencies": {
+				"loose-envify": "1.4.0",
+			},
+		},
+
+		"scheduler@0.26.0": {
+			"integrity": "sha512-NlHwttCI/l5gCPR3D1nNXtWABUmBwvZpEQiD4IXSbIDq8BzLIK/7Ir5gTFSGZDUu37K5cMNp0hFtzO38sC7gWA==",
+		},
+
+		"use-sync-external-store@1.4.0": {
+			"integrity": "sha512-9WXSPC5fMv61vaupRkCKCxsPxBocVnwakBEkMIHHpkTTg6icbJtg6jzgtLDm4bl3cSHAca52rYWih0k4K3PfHw==",
+			"peerDependencies": {
+				"react": {
+					"specifier": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+					"version": "19.0.0",
+				},
+			},
+		},
+
+		"use-sync-external-store@1.5.0": {
+			"integrity": "sha512-Rb46I4cGGVBmjamjphe8L/UnvJD+uPPtTkNvX5mZgqdbavhI4EbgIWJiIHXJ8bc/i9EQGPRh4DwEURJ552Do0A==",
+			"peerDependencies": {
+				"react": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "18.3.1",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.0.0",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.1.0",
+						},
+					},
+				},
+			],
+		},
+	},
+}
+`
+
+const NESTED_WITH_V9 = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: false
+  excludeLinksFromLockfile: false
+  injectWorkspacePackages: true
+
+importers:
+
+  .: {}
+
+  apps/a0:
+    dependencies:
+      react:
+        specifier: 19.1.0
+        version: 19.1.0
+      react-dom:
+        specifier: 19.1.0
+        version: 19.1.0(react@19.1.0)
+
+  apps/a1:
+    dependencies:
+      '@l/l1':
+        specifier: workspace:*
+        version: file:packages/l1(react@18.3.1)
+      '@l/l2':
+        specifier: workspace:*
+        version: file:packages/l2(react-dom@19.1.0(react@18.3.1))(react@18.3.1)
+      react:
+        specifier: 18.3.1
+        version: 18.3.1
+    dependenciesMeta:
+      '@l/l2':
+        injected: true
+
+  apps/a2:
+    dependencies:
+      '@l/l0':
+        specifier: workspace:*
+        version: file:packages/l0(react-dom@19.1.0(react@19.0.0))(react@19.0.0)
+      '@l/l1':
+        specifier: workspace:*
+        version: file:packages/l1(react@19.0.0)
+      '@l/l2':
+        specifier: workspace:*
+        version: file:packages/l2(react-dom@19.1.0(react@19.0.0))(react@19.0.0)
+      react:
+        specifier: 19.0.0
+        version: 19.0.0
+      use-sync-external-store:
+        specifier: 1.4.0
+        version: 1.4.0(react@19.0.0)
+    dependenciesMeta:
+      '@l/l1':
+        injected: true
+
+  apps/a3:
+    dependencies:
+      '@l/l0':
+        specifier: workspace:*
+        version: file:packages/l0(react-dom@18.2.0(react@18.3.1))(react@18.3.1)
+      '@l/l2':
+        specifier: workspace:*
+        version: file:packages/l2(react-dom@18.2.0(react@18.3.1))(react@18.3.1)
+      react-dom:
+        specifier: 18.2.0
+        version: 18.2.0(react@18.3.1)
+    dependenciesMeta:
+      '@l/l0':
+        injected: true
+      '@l/l2':
+        injected: true
+
+  packages/l0:
+    dependencies:
+      use-sync-external-store:
+        specifier: 1.5.0
+        version: 1.5.0(react@19.1.0)
+
+  packages/l1:
+    dependencies:
+      use-sync-external-store:
+        specifier: 1.5.0
+        version: 1.5.0(react@19.1.0)
+
+  packages/l2:
+    dependencies:
+      use-sync-external-store:
+        specifier: 1.5.0
+        version: 1.5.0(react@19.0.0)
+    devDependencies:
+      react:
+        specifier: 19.0.0
+        version: 19.0.0
+
+packages:
+
+  '@l/l0@file:packages/l0':
+    resolution: {directory: packages/l0, type: directory}
+    peerDependencies:
+      react: ^18.0.0 || ^19.0.0
+      react-dom: ^18.0.0 || ^19.0.0
+
+  '@l/l1@file:packages/l1':
+    resolution: {directory: packages/l1, type: directory}
+    peerDependencies:
+      react: ^18.0.0 || ^19.0.0
+
+  '@l/l2@file:packages/l2':
+    resolution: {directory: packages/l2, type: directory}
+    peerDependencies:
+      react: ^18.0.0 || ^19.0.0
+      react-dom: ^18.0.0 || ^19.0.0
+
+  js-tokens@4.0.0:
+    resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
+
+  loose-envify@1.4.0:
+    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
+    hasBin: true
+
+  react-dom@18.2.0:
+    resolution: {integrity: sha512-6IMTriUmvsjHUjNtEDudZfuDQUoWXVxKHhlEGSk81n4YFS+r/Kl99wXiwlVXtPBtJenozv2P+hxDsw9eA7Xo6g==}
+    peerDependencies:
+      react: ^18.2.0
+
+  react-dom@19.1.0:
+    resolution: {integrity: sha512-Xs1hdnE+DyKgeHJeJznQmYMIBG3TKIHJJT95Q58nHLSrElKlGQqDTR2HQ9fx5CN/Gk6Vh/kupBTDLU11/nDk/g==}
+    peerDependencies:
+      react: ^19.1.0
+
+  react@18.3.1:
+    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
+    engines: {node: '>=0.10.0'}
+
+  react@19.0.0:
+    resolution: {integrity: sha512-V8AVnmPIICiWpGfm6GLzCR/W5FXLchHop40W4nXBmdlEceh16rCN8O8LNWm5bh5XUX91fh7KpA+W0TgMKmgTpQ==}
+    engines: {node: '>=0.10.0'}
+
+  react@19.1.0:
+    resolution: {integrity: sha512-FS+XFBNvn3GTAWq26joslQgWNoFu08F4kl0J4CgdNKADkdSGXQyTCnKteIAJy96Br6YbpEU1LSzV5dYtjMkMDg==}
+    engines: {node: '>=0.10.0'}
+
+  scheduler@0.23.2:
+    resolution: {integrity: sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==}
+
+  scheduler@0.26.0:
+    resolution: {integrity: sha512-NlHwttCI/l5gCPR3D1nNXtWABUmBwvZpEQiD4IXSbIDq8BzLIK/7Ir5gTFSGZDUu37K5cMNp0hFtzO38sC7gWA==}
+
+  use-sync-external-store@1.4.0:
+    resolution: {integrity: sha512-9WXSPC5fMv61vaupRkCKCxsPxBocVnwakBEkMIHHpkTTg6icbJtg6jzgtLDm4bl3cSHAca52rYWih0k4K3PfHw==}
+    peerDependencies:
+      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+
+  use-sync-external-store@1.5.0:
+    resolution: {integrity: sha512-Rb46I4cGGVBmjamjphe8L/UnvJD+uPPtTkNvX5mZgqdbavhI4EbgIWJiIHXJ8bc/i9EQGPRh4DwEURJ552Do0A==}
+    peerDependencies:
+      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+
+snapshots:
+
+  '@l/l0@file:packages/l0(react-dom@18.2.0(react@18.3.1))(react@18.3.1)':
+    dependencies:
+      react: 18.3.1
+      react-dom: 18.2.0(react@18.3.1)
+      use-sync-external-store: 1.5.0(react@18.3.1)
+
+  '@l/l0@file:packages/l0(react-dom@19.1.0(react@19.0.0))(react@19.0.0)':
+    dependencies:
+      react: 19.0.0
+      react-dom: 19.1.0(react@19.0.0)
+      use-sync-external-store: 1.5.0(react@19.0.0)
+
+  '@l/l1@file:packages/l1(react@18.3.1)':
+    dependencies:
+      react: 18.3.1
+      use-sync-external-store: 1.5.0(react@18.3.1)
+
+  '@l/l1@file:packages/l1(react@19.0.0)':
+    dependencies:
+      react: 19.0.0
+      use-sync-external-store: 1.5.0(react@19.0.0)
+
+  '@l/l2@file:packages/l2(react-dom@18.2.0(react@18.3.1))(react@18.3.1)':
+    dependencies:
+      react: 18.3.1
+      react-dom: 18.2.0(react@18.3.1)
+      use-sync-external-store: 1.5.0(react@18.3.1)
+
+  '@l/l2@file:packages/l2(react-dom@19.1.0(react@18.3.1))(react@18.3.1)':
+    dependencies:
+      react: 18.3.1
+      react-dom: 19.1.0(react@18.3.1)
+      use-sync-external-store: 1.5.0(react@18.3.1)
+
+  '@l/l2@file:packages/l2(react-dom@19.1.0(react@19.0.0))(react@19.0.0)':
+    dependencies:
+      react: 19.0.0
+      react-dom: 19.1.0(react@19.0.0)
+      use-sync-external-store: 1.5.0(react@19.0.0)
+
+  js-tokens@4.0.0: {}
+
+  loose-envify@1.4.0:
+    dependencies:
+      js-tokens: 4.0.0
+
+  react-dom@18.2.0(react@18.3.1):
+    dependencies:
+      loose-envify: 1.4.0
+      react: 18.3.1
+      scheduler: 0.23.2
+
+  react-dom@19.1.0(react@18.3.1):
+    dependencies:
+      react: 18.3.1
+      scheduler: 0.26.0
+
+  react-dom@19.1.0(react@19.0.0):
+    dependencies:
+      react: 19.0.0
+      scheduler: 0.26.0
+
+  react-dom@19.1.0(react@19.1.0):
+    dependencies:
+      react: 19.1.0
+      scheduler: 0.26.0
+
+  react@18.3.1:
+    dependencies:
+      loose-envify: 1.4.0
+
+  react@19.0.0: {}
+
+  react@19.1.0: {}
+
+  scheduler@0.23.2:
+    dependencies:
+      loose-envify: 1.4.0
+
+  scheduler@0.26.0: {}
+
+  use-sync-external-store@1.4.0(react@19.0.0):
+    dependencies:
+      react: 19.0.0
+
+  use-sync-external-store@1.5.0(react@18.3.1):
+    dependencies:
+      react: 18.3.1
+
+  use-sync-external-store@1.5.0(react@19.0.0):
+    dependencies:
+      react: 19.0.0
 
   use-sync-external-store@1.5.0(react@19.1.0):
     dependencies:

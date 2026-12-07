@@ -16,17 +16,32 @@ const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies'] a
 /** What v9 keeps at the top level and v13 moves into `settings`; `parseLockfile` reads them per importer. */
 const MOVED = ['overrides', 'catalogs', 'patchedDependencies'] as const
 
+/** The peers `with` binds for one dependency, each maybe binding its own. */
+interface With {
+  readonly deps: ReadonlyMap<string, string>
+  readonly bound: ReadonlyMap<string, With>
+}
+
+/** One installed variant (`snapshots`): its bound peers, those bound from below, those left unbound. */
+interface Variant {
+  readonly peers: ReadonlyMap<string, string>
+  readonly below: ReadonlySet<string>
+  readonly unbound: ReadonlySet<string>
+}
+
 interface Pkg {
   /** dependency name → version, alias (`x@1`), `file:` or `link:` */
   readonly deps: ReadonlyMap<string, string>
   /** peer name → the version every variant shares, or '' where it varies */
   readonly peers: ReadonlyMap<string, string>
+  /** peer name → the range it asks for */
+  readonly ranges: ReadonlyMap<string, string>
   /** peers a dependency asks for (`below`): in the suffix, not installed beside it */
   readonly below: ReadonlySet<string>
   /** dependency name → the peers pnpm bound for it alone (`{ version, with }`) */
-  readonly bound: ReadonlyMap<string, ReadonlyMap<string, string>>
+  readonly bound: ReadonlyMap<string, With>
   /** each installed variant's peer versions (`snapshots`) */
-  readonly variants: readonly ReadonlyMap<string, string>[]
+  readonly variants: readonly Variant[]
 }
 
 /** A dependant's dependencies, each resolved once; peers look up the chain. */
@@ -35,7 +50,7 @@ interface Scope {
   readonly deps: ReadonlyMap<string, string>
   readonly full: Map<string, string>
   /** dependency name → the peers pnpm bound for it alone */
-  readonly bound?: ReadonlyMap<string, ReadonlyMap<string, string>>
+  readonly bound?: ReadonlyMap<string, With>
 }
 
 export function fromV13(doc: Json): Json {
@@ -67,7 +82,7 @@ export function fromV13(doc: Json): Json {
   for (const [key, raw] of Object.entries(record(doc['packages']) ?? {})) {
     const e = record(raw) ?? {}
     const deps = new Map<string, string>()
-    const bound = new Map<string, Map<string, string>>()
+    const bound = new Map<string, With>()
     for (const field of DEP_FIELDS) {
       for (const [n, v] of Object.entries(record(e[field]) ?? {})) {
         const object = record(v)
@@ -79,29 +94,45 @@ export function fromV13(doc: Json): Json {
         if (w !== undefined) bound.set(n, w)
       }
     }
-    const variants: Map<string, string>[] = []
+    const variants: Variant[] = []
     for (const snap of Array.isArray(e['snapshots']) ? e['snapshots'] : []) {
-      const peers = record(record(snap)?.['peerDependencies']) ?? {}
-      const variant = new Map<string, string>()
-      for (const [n, v] of Object.entries(peers)) {
+      const bound = record(record(snap)?.['peerDependencies']) ?? {}
+      const peers = new Map<string, string>()
+      const under = new Set<string>()
+      for (const [n, v] of Object.entries(bound)) {
         const version = record(v)?.['version']
-        if (typeof version === 'string') variant.set(n, bare(version))
+        if (typeof version === 'string') peers.set(n, bare(version))
+        if (record(v)?.['below'] === true) under.add(n)
       }
-      variants.push(variant)
+      const unbound = record(snap)?.['unboundPeerDependencies']
+      variants.push({
+        peers,
+        below: under,
+        unbound: new Set(Array.isArray(unbound) ? unbound.map(String) : []),
+      })
     }
     const peers = new Map<string, string>()
     const below = new Set<string>()
+    const ranges = new Map<string, string>()
     for (const [n, v] of Object.entries(record(e['peerDependencies']) ?? {})) {
       const fixed = record(v)?.['version']
       peers.set(n, typeof fixed === 'string' ? fixed : '')
+      const range = record(v)?.['specifier'] ?? v
+      if (typeof range === 'string') ranges.set(n, range)
       if (record(v)?.['below'] === true) below.add(n)
     }
-    packages.set(key, { deps, peers, below, bound, variants })
+    packages.set(key, { deps, peers, ranges, below, bound, variants })
     const resolution = resolutionOf(key, e)
     v9Packages[key] = resolution === undefined ? {} : { resolution }
   }
 
   const needs = peerNeeds(packages)
+  // How pnpm names a peer variant, which node_modules/.pnpm/lock.yaml keeps
+  // in v9 form: `dedupePeers` names each peer by its version alone, and a
+  // suffix past `peersSuffixMaxLength` is a hash.
+  const dedupePeers = settings['dedupePeers'] === true
+  const max = settings['peersSuffixMaxLength']
+  const maxSuffix = typeof max === 'number' ? max : 1000
   const patches = record(moved['patchedDependencies']) ?? {}
   const snapshots: Json = {}
   const built = new Map<string, string>()
@@ -113,8 +144,9 @@ export function fromV13(doc: Json): Json {
     const key = pkgKey(name, v)
     // A dependency cycle through a peer: the version alone, as pnpm stops there.
     scope.full.set(name, v)
-    const peers = scope.bound?.get(name)
-    const under = peers === undefined ? scope : { parent: scope, deps: peers, full: new Map() }
+    const w = scope.bound?.get(name)
+    const under: Scope =
+      w === undefined ? scope : { parent: scope, deps: w.deps, full: new Map(), bound: w.bound }
     const full = key === undefined || !packages.has(key) ? v : `${v}${instance(key, under)}`
     scope.full.set(name, full)
     return full
@@ -139,29 +171,14 @@ export function fromV13(doc: Json): Json {
           : fullOf({ parent: scope, deps: new Map([[n, fixed]]), full: new Map() }, n)
       if (r !== undefined) resolved.set(n, r)
     }
-    // A peer no scope holds (an auto-installed or unbound one): the one
-    // installed variant that agrees with every peer resolved names it.
-    const open = [...pkg.peers.keys()].filter((n) => !resolved.has(n))
-    if (open.length > 0) {
-      const fits = pkg.variants.filter((v) =>
-        [...resolved].every(([n, r]) => !v.has(n) || v.get(n) === base(r)),
-      )
-      if (fits.length === 1) {
-        for (const n of open) {
-          const version = fits[0]!.get(n)
-          if (version === undefined) continue
-          const one: Scope = { parent: scope, deps: new Map([[n, version]]), full: new Map() }
-          resolved.set(n, fullOf(one, n))
-        }
-      }
+    for (const [n, version] of openPeers(pkg, resolved)) {
+      const one: Scope = { parent: scope, deps: new Map([[n, version]]), full: new Map() }
+      resolved.set(n, fullOf(one, n))
     }
     // The patch first, then the peers sorted as pnpm sorts them, by the whole `name@version`.
     const patch = patchOf(patches, key)
-    const suffix = `${patch === undefined ? '' : `(patch_hash=${patch})`}${[...resolved]
-      .map(([n, r]) => `${n}@${r}`)
-      .sort()
-      .map((p) => `(${p})`)
-      .join('')}`
+    const peerIds = [...resolved].map(([n, r]) => `${n}@${dedupePeers ? base(r) : r}`).sort()
+    const suffix = `${patch === undefined ? '' : `(patch_hash=${patch})`}${peersSuffix(peerIds, maxSuffix)}`
     const id = `${key}${suffix}`
     if (built.has(id)) return suffix
     built.set(id, suffix)
@@ -194,7 +211,7 @@ export function fromV13(doc: Json): Json {
     const meta = record(p['dependenciesMeta']) ?? {}
     const deps = new Map<string, string>()
     // `{ specifier, with }`: the peers pnpm bound for that dependency alone.
-    const bound = new Map<string, Map<string, string>>()
+    const bound = new Map<string, With>()
     for (const field of DEP_FIELDS) {
       for (const [n, spec] of Object.entries(record(p[field]) ?? {})) {
         // pnpm 12.20 says `injected` in dependenciesMeta, 12.27 on the spec.
@@ -214,6 +231,31 @@ export function fromV13(doc: Json): Json {
         if (w !== undefined) bound.set(n, w)
       }
     }
+    // autoInstallPeers: a direct dependency's peer the project lacks is
+    // installed beside it, at the version that dependency pins.
+    const auto = new Map<string, string>()
+    if (settings['autoInstallPeers'] !== false) {
+      for (const [n, v] of deps) {
+        const k = pkgKey(n, v)
+        for (const [peer, fixed] of (k === undefined ? undefined : packages.get(k))?.peers ?? []) {
+          if (fixed !== '' && !deps.has(peer) && !auto.has(peer)) auto.set(peer, fixed)
+        }
+      }
+    }
+    // ...and a peer it leaves open, at the version its variants agree on.
+    for (const [n, v] of deps) {
+      const pkg = packages.get(pkgKey(n, v) ?? '')
+      if (pkg === undefined) continue
+      const have = new Map<string, string>()
+      for (const peer of pkg.peers.keys()) {
+        const at = deps.get(peer) ?? auto.get(peer)
+        if (at !== undefined) have.set(peer, at)
+      }
+      for (const [peer, version] of openPeers(pkg, have)) {
+        if (settings['autoInstallPeers'] !== false && !auto.has(peer)) auto.set(peer, version)
+      }
+    }
+    for (const [peer, fixed] of auto) deps.set(peer, fixed)
     const scope: Scope = { parent: undefined, deps, full: new Map(), bound }
     for (const field of DEP_FIELDS) {
       const section = record(p[field])
@@ -286,12 +328,81 @@ function patchOf(patches: Json, key: string): string | undefined {
   return typeof hit === 'string' ? hit : undefined
 }
 
-/** `{ version, with: { peer: version } }` → the peers bound */
-function withOf(spec: unknown): Map<string, string> | undefined {
+/**
+ * The peers of `pkg` no scope holds (unbound or auto-installed), each at the
+ * version its installed variants (`snapshots`) agree on. A variant disagrees
+ * where it binds a peer the scope resolved otherwise or leaves unbound one
+ * the scope has; of the rest, those that agree on the most peers count, and
+ * of their versions only those the peer's range admits.
+ */
+function openPeers(pkg: Pkg, resolved: ReadonlyMap<string, string>): Map<string, string> {
+  const out = new Map<string, string>()
+  const open = [...pkg.peers.keys()].filter((n) => !resolved.has(n))
+  if (open.length === 0 || pkg.variants.length === 0) return out
+  let best: Variant[] = []
+  let bestScore = -1
+  for (const v of pkg.variants) {
+    let score = 0
+    let fits = true
+    for (const [n, r] of resolved) {
+      if (v.unbound.has(n)) fits = false
+      else if (v.peers.has(n) && !v.below.has(n)) {
+        if (v.peers.get(n) !== base(r)) fits = false
+        else score++
+      }
+    }
+    for (const n of v.unbound) if (!resolved.has(n)) score++
+    if (!fits || score < bestScore) continue
+    if (score > bestScore) [best, bestScore] = [[], score]
+    best.push(v)
+  }
+  for (const n of open) {
+    const range = pkg.ranges.get(n)
+    // '' where a variant leaves the peer out: none installed there.
+    const versions = new Set<string>()
+    for (const v of best) {
+      const version = v.peers.get(n) ?? ''
+      if (best.length > 1 && version !== '' && range !== undefined && !admits(version, range))
+        continue
+      versions.add(version)
+    }
+    const [only] = versions
+    if (versions.size === 1 && only !== '') out.set(n, only!)
+  }
+  return out
+}
+
+/** Whether `range` admits `version`; a range semver cannot read admits it. */
+function admits(version: string, range: string): boolean {
+  try {
+    return Bun.semver.satisfies(base(version), range)
+  } catch {
+    return true
+  }
+}
+
+/** pnpm's `createPeerDepGraphHash`: `(a@1)(b@2)`, or a hash once it is too long. */
+function peersSuffix(peerIds: readonly string[], max: number): string {
+  if (peerIds.length === 0) return ''
+  const joined = peerIds.join(')(')
+  if (joined.length <= max) return `(${joined})`
+  return `(${new Bun.CryptoHasher('sha256').update(joined).digest('hex').slice(0, 32)})`
+}
+
+/** `{ version, with: { peer: version | { version, with } } }` → the peers bound */
+function withOf(spec: unknown): With | undefined {
   const w = record(record(spec)?.['with'])
-  return w === undefined
-    ? undefined
-    : new Map(Object.entries(w).map(([k, v]) => [k, bare(String(v))]))
+  if (w === undefined) return undefined
+  const deps = new Map<string, string>()
+  const bound = new Map<string, With>()
+  for (const [k, v] of Object.entries(w)) {
+    const version = record(v)?.['version'] ?? v
+    if (typeof version !== 'string') continue
+    deps.set(k, bare(version))
+    const inner = withOf(v)
+    if (inner !== undefined) bound.set(k, inner)
+  }
+  return { deps, bound }
 }
 
 /** `@s/foo@1.0.0` → `@s/foo` */
