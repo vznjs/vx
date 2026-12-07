@@ -253,7 +253,7 @@
 .st-track {
   display: block;
   position: relative;
-  height: 2.25rem;
+  height: 1.9rem;
   border: 1px solid var(--st-line);
   border-radius: 6px;
   background: var(--st-quiet);
@@ -286,6 +286,10 @@
 .st-bar.run {
   width: calc(var(--w) * 100%);
 }
+.vx-story .st-bar.work {
+  background: var(--vx-link);
+  color: var(--vx-bg);
+}
 .vx-story .st-bar.key {
   background: var(--vx-accent);
   color: var(--vx-on-accent);
@@ -304,6 +308,7 @@
 }
 .st-axis span {
   position: absolute;
+  white-space: nowrap;
   transform: translateX(-50%);
 }
 .st-axis .first {
@@ -347,6 +352,9 @@
 .vx-story .st-swatch.on,
 .vx-story .st-swatch.key {
   background: var(--vx-accent);
+}
+.vx-story .st-swatch.work {
+  background: var(--vx-link);
 }
 .vx-story .st-swatch.hit {
   background: var(--vx-ok);

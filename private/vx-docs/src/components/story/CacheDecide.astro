@@ -1,193 +1,187 @@
 ---
-// How the cache works, as one picture: the files a task reads become a key;
-// vx looks the key up; a stored key brings the output back and the command
-// never runs, a new one runs the command and stores what it made. Drawn
-// twice, wide and for a phone, from the same parts.
+// The cache as three runs of the same four tasks, drawn as a timeline:
+// the first run does all the work, the second takes everything from the
+// cache, and after an edit in web only web's tasks run again. Bars are
+// work; a hit is a sliver marked "from cache".
 import Story from './Story.astro'
 import { st } from './st'
 
-type Case = 'hit' | 'miss'
-const cases: Array<[Case, string]> = [
-  ['hit', 'Nothing changed'],
-  ['miss', 'A file edited'],
+const END = 3000
+// [task, start, length] per run, in ms. ui#test and ui#build start at once;
+// web's tasks wait on ui#build (^build).
+type Bar = [start: number, length: number, hit: boolean]
+const TASKS = ['ui#build', 'ui#test', 'web#build', 'web#test'] as const
+const RUNS: Array<{ name: string; bars: Bar[]; wall: string; ran: number }> = [
+  {
+    name: 'First run',
+    bars: [
+      [0, 1400, false],
+      [0, 1000, false],
+      [1400, 1600, false],
+      [1400, 1200, false],
+    ],
+    wall: '3.0 s',
+    ran: 4,
+  },
+  {
+    name: 'Run again',
+    bars: [
+      [0, 40, true],
+      [0, 40, true],
+      [40, 40, true],
+      [40, 40, true],
+    ],
+    wall: '80 ms',
+    ran: 0,
+  },
+  {
+    name: 'Edit web',
+    bars: [
+      [0, 40, true],
+      [0, 40, true],
+      [40, 1600, false],
+      [40, 1200, false],
+    ],
+    wall: '1.6 s',
+    ran: 2,
+  },
 ]
-const FILES = ['src/index.ts', 'src/button.ts', 'vite.config.ts']
-const say: Record<Case, [string, string, string]> = {
-  hit: [
-    'vx hashes the files the task reads into a key. Same files, same key: 3f9a.',
-    'vx looks for 3f9a in the cache. It is there.',
-    'vx copies dist/ back from the cache. vite build never runs.',
-  ],
-  miss: [
-    'src/index.ts changed, so the key changes too: b71c.',
-    'vx looks for b71c in the cache. It is not there.',
-    'vite build runs, and vx stores its dist/ under b71c for next time.',
-  ],
-}
-
-interface Box {
-  x: number
-  y: number
-  w: number
-  h: number
-}
-interface Layout {
-  name: string
-  W: number
-  H: number
-  files: Box[]
-  key: Box
-  cache: Box
-  rows: Box[]
-  out: Box
-  /** Arrows: files → key, key → cache, cache → output. */
-  a1: string
-  a2: string
-  a3: string
-  /** Where each arrow's word sits. */
-  t1: [number, number]
-  t2: [number, number]
-  t3: [number, number]
-}
-const WIDE: Layout = {
-  name: 'wide',
-  W: 600,
-  H: 262,
-  files: FILES.map((_, i) => ({ x: 0, y: 34 + i * 44, w: 160, h: 34 })),
-  key: { x: 222, y: 76, w: 104, h: 56 },
-  cache: { x: 388, y: 10, w: 212, h: 170 },
-  rows: [0, 1, 2].map((i) => ({ x: 402, y: 44 + i * 42, w: 184, h: 34 })),
-  out: { x: 0, y: 218, w: 600, h: 40 },
-  a1: 'M166 104 H214',
-  a2: 'M332 104 H380',
-  a3: 'M494 184 V212',
-  t1: [190, 92],
-  t2: [356, 92],
-  t3: [504, 198],
-}
-const NARROW: Layout = {
-  name: 'narrow',
-  W: 340,
-  H: 520,
-  files: FILES.map((_, i) => ({ x: 0, y: 0 + i * 44, w: 340, h: 36 })),
-  key: { x: 105, y: 160, w: 130, h: 56 },
-  cache: { x: 0, y: 262, w: 340, h: 166 },
-  rows: [0, 1, 2].map((i) => ({ x: 16, y: 298 + i * 42, w: 308, h: 34 })),
-  out: { x: 0, y: 470, w: 340, h: 44 },
-  a1: 'M170 128 V152',
-  a2: 'M170 222 V254',
-  a3: 'M170 432 V462',
-  t1: [182, 140],
-  t2: [182, 238],
-  t3: [182, 447],
-}
-const key = (c: Case) => (c === 'hit' ? '3f9a' : 'b71c')
-const ROWS: Array<[string, string]> = [
-  ['3f9a', 'dist/'],
-  ['a02e', 'dist/'],
+const say = [
+  'The first run does the work: four tasks, 3 seconds. vx stores what each one wrote under its key.',
+  'Nothing changed, so every key is stored. vx puts the outputs back and runs nothing: 80 ms.',
+  'An edit in packages/web changes only web’s keys. ui comes from the cache; web’s two tasks run.',
 ]
+const pct = (ms: number) => `${((ms / END) * 100).toFixed(2)}%`
+const hide = (k: number) => {
+  const s: Record<number, string> = {}
+  for (let i = 1; i <= RUNS.length; i++) s[i] = i === k ? 'run' : 'off'
+  return s
+}
 ---
 
 <Story
-  title="How the cache works"
-  steps={['Hash', 'Look up', 'Finish']}
-  hold={[3000, 2600, 4400]}
-  choices={cases}
-  label="The files a task reads become a key. If the cache holds that key, vx copies the output back and the command never runs. If not, the command runs and vx stores its output under the new key."
-  caption="@demo/ui#build reads src/** and vite.config.ts and writes dist/."
+  title="The cache, run by run"
+  steps={RUNS.map((r) => r.name)}
+  hold={[4200, 3000, 4600]}
+  label="First run: ui#build, ui#test, web#build and web#test run, 3 seconds. Run again: all four come from the cache, 80 ms. After an edit in packages/web: ui's two tasks come from the cache and web's two run, 1.6 seconds."
+  legend={[
+    ['work', 'ran'],
+    ['hit', 'from cache'],
+  ]}
+  caption="The same four tasks of @demo/ui and @demo/web, run three times. A task runs only when something it reads has changed."
 >
-  {
-    cases.map(([c], i) => (
-      <div data-choice={c} hidden={i > 0}>
-        {[WIDE, NARROW].map((l) => (
-          <svg class={`sv sv-${l.name}`} viewBox={`0 0 ${l.W} ${l.H}`} role="img" aria-hidden="true">
-            {l.files.map((b, f) => {
-              const edited = c === 'miss' && f === 0
+  <div class="cr-top">
+    <span class="st-h">Tasks</span>
+    <span class="cr-stat">
+      {
+        RUNS.map((r, k) => (
+          <span {...st({ base: 'cr-swap', ...hide(k + 1) })}>
+            <strong>{r.wall}</strong> · {r.ran} of 4 ran
+          </span>
+        ))
+      }
+    </span>
+  </div>
+  <div class="st-lanes">
+    {
+      TASKS.map((t, i) => (
+        <div class="st-lane cr-lane">
+          <span class="st-who">{t}</span>
+          <span class="st-track">
+            {RUNS.map((r, k) => {
+              const [start, len, hit] = r.bars[i]!
               return (
-                <g {...st({ base: `sv-box${edited ? ' changed' : ''}`, 1: 'on', 2: '' })}>
-                  <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="6" />
-                  <text x={b.x + 12} y={b.y + b.h / 2}>
-                    {FILES[f]}
-                  </text>
-                  {edited && l.name === 'narrow' && (
-                    <text class="sv-note" x={b.x + b.w - 12} y={b.y + b.h / 2} text-anchor="end">
-                      edited
-                    </text>
+                <>
+                  <span
+                    {...st({ base: `st-bar ${hit ? 'hit' : 'work'}`, ...hide(k + 1) })}
+                    style={`--x:${start / END};--w:${Math.max(len, 30) / END}`}
+                  >
+                    {!hit && <span>{(len / 1000).toFixed(1)} s</span>}
+                  </span>
+                  {hit && (
+                    <span {...st({ base: 'cr-hit', ...hide(k + 1) })} style={`left:calc(${pct(start + len)} + 6px)`}>
+                      from cache
+                    </span>
                   )}
-                </g>
+                </>
               )
             })}
-            <path {...st({ base: 'sv-arrow', 1: 'on', 2: '' })} d={l.a1} />
-            <text {...st({ base: 'sv-word', 1: 'on', 2: '' })} x={l.t1[0]} y={l.t1[1]} text-anchor={l.name === 'wide' ? 'middle' : 'start'}>
-              hash
-            </text>
-            <g {...st({ base: 'sv-box sv-key', 1: 'on', 2: c === 'hit' ? 'hit' : 'miss', 3: '' })}>
-              <rect x={l.key.x} y={l.key.y} width={l.key.w} height={l.key.h} rx="8" />
-              <text class="sv-small" x={l.key.x + l.key.w / 2} y={l.key.y + 17} text-anchor="middle">
-                key
-              </text>
-              <text class="sv-big" x={l.key.x + l.key.w / 2} y={l.key.y + 38} text-anchor="middle">
-                {key(c)}
-              </text>
-            </g>
-            <path {...st({ base: 'sv-arrow', 1: '', 2: 'on', 3: '' })} d={l.a2} />
-            <text {...st({ base: 'sv-word', 1: '', 2: 'on', 3: '' })} x={l.t2[0]} y={l.t2[1]} text-anchor={l.name === 'wide' ? 'middle' : 'start'}>
-              look up
-            </text>
-            <g class="sv-frame">
-              <rect x={l.cache.x} y={l.cache.y} width={l.cache.w} height={l.cache.h} rx="10" />
-              <text class="sv-small" x={l.cache.x + 16} y={l.cache.y + 22}>
-                Cache
-              </text>
-            </g>
-            {ROWS.map(([k, v], r) => {
-              const b = l.rows[r]!
-              const match = c === 'hit' && r === 0
-              return (
-                <g {...st({ base: 'sv-box', 1: '', 2: match ? 'hit' : 'dim', 3: match ? 'hit' : '' })}>
-                  <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="6" />
-                  <text x={b.x + 12} y={b.y + b.h / 2}>
-                    {k}
-                  </text>
-                  <text class="sv-note" x={b.x + b.w - 12} y={b.y + b.h / 2} text-anchor="end">
-                    {v}
-                  </text>
-                </g>
-              )
-            })}
-            {c === 'miss' &&
-              (() => {
-                const b = l.rows[2]!
-                return (
-                  <g {...st({ base: 'sv-box sv-fade', 1: 'gone', 3: 'on' })}>
-                    <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="6" />
-                    <text x={b.x + 12} y={b.y + b.h / 2}>
-                      b71c
-                    </text>
-                    <text class="sv-note" x={b.x + b.w - 12} y={b.y + b.h / 2} text-anchor="end">
-                      dist/ stored
-                    </text>
-                  </g>
-                )
-              })()}
-            <path {...st({ base: 'sv-arrow sv-fade', 1: 'gone', 3: 'on' })} d={l.a3} />
-            <text {...st({ base: 'sv-word sv-fade', 1: 'gone', 3: 'on' })} x={l.t3[0]} y={l.t3[1]}>
-              {c === 'hit' ? 'copy back' : 'miss: run'}
-            </text>
-            <g {...st({ base: 'sv-out sv-fade', 1: 'gone', 3: c === 'hit' ? 'hit' : 'on' })}>
-              <rect x={l.out.x} y={l.out.y} width={l.out.w} height={l.out.h} rx="8" />
-              <text x={l.out.x + l.out.w / 2} y={l.out.y + l.out.h / 2} text-anchor="middle">
-                {c === 'hit' ? 'dist/ restored · vite build never ran' : 'vite build ran · dist/ stored as b71c'}
-              </text>
-            </g>
-          </svg>
-        ))}
-        {say[c].map((s, k) => (
-          <p class="st-say" data-say={k + 1} hidden={k < 2}>
-            {s}
-          </p>
-        ))}
-      </div>
+          </span>
+        </div>
+      ))
+    }
+    <div class="st-lane cr-lane">
+      <span class="st-who"></span>
+      <span class="st-axis">
+        {
+          [0, 1000, 2000, 3000].map((ms) => (
+            <span class={ms === 0 ? 'first' : ms === END ? 'last' : undefined} style={`left:${pct(ms)}`}>
+              {ms / 1000} s
+            </span>
+          ))
+        }
+      </span>
+    </div>
+  </div>
+  {
+    say.map((s, k) => (
+      <p class="st-say" data-say={k + 1} hidden={k < RUNS.length - 1}>
+        {s}
+      </p>
     ))
   }
 </Story>
+
+<style is:global>
+  .cr-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 0.75rem;
+  }
+  .cr-top .st-h {
+    margin: 0;
+  }
+  .cr-stat {
+    font-size: 0.85rem;
+    color: var(--vx-muted);
+  }
+  .cr-stat strong {
+    font-family: var(--vx-mono);
+    font-size: 1rem;
+    color: var(--vx-fg);
+  }
+  .vx-story .cr-swap.off,
+  .vx-story .st-bar.off,
+  .vx-story .cr-hit.off {
+    display: none;
+  }
+  .vx-story .cr-lane {
+    grid-template-columns: 5.5rem 1fr;
+  }
+  .vx-story .cr-lane .st-who {
+    font-family: var(--vx-mono);
+    font-size: 12px;
+  }
+  .cr-hit {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 0.75rem;
+    color: var(--vx-ok);
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.3s ease 0.2s;
+  }
+  .cr-hit.run {
+    opacity: 1;
+  }
+  @media (max-width: 40rem) {
+    .vx-story .cr-lane {
+      grid-template-columns: 4.6rem 1fr;
+    }
+    .vx-story .cr-lane .st-who {
+      font-size: 11px;
+    }
+  }
+</style>
