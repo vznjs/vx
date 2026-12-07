@@ -460,8 +460,7 @@ export class ChangeJudge {
   private resettle(): void {
     const extras = this.ctx.extras?.() ?? []
     if (extras.length === 0) return
-    // A link and its target are both recorded, and a directory under a copy
-    // repeats its files: each tree is walked once per cycle.
+    // A link and its target are both recorded: their tree is walked once.
     const seen = new Map<string, string>()
     for (const p of extras) this.lastState.set(p, this.stateOf(p, extras, seen))
     for (const p of this.lastState.keys())
@@ -480,14 +479,17 @@ export class ChangeJudge {
     seen?: Map<string, string>,
   ): bigint {
     if (!isUnder(extras, abs)) return settledState(abs)
-    let entries: number
+    let link: string | undefined
     try {
       if (!fs.statSync(abs).isDirectory()) return settledState(abs)
-      entries = fs.lstatSync(abs).isSymbolicLink() ? 1 : fs.readdirSync(abs).length
+      // The target string too, as `settledState` folds it: an install that
+      // points the link at a copy with equal bytes still re-keys the task.
+      if (fs.lstatSync(abs).isSymbolicLink()) link = fs.readlinkSync(abs)
+      else if (fs.readdirSync(abs).length === 0) return EMPTY_DIR
     } catch {
       return settledState(abs)
     }
-    return entries === 0 ? EMPTY_DIR : xxh3(`dir\0${behindState(abs, seen)}`)
+    return xxh3(`dir\0${link ?? ''}\0${behindState(abs, seen)}`)
   }
 
   judge(): string | undefined {
@@ -513,15 +515,14 @@ export class ChangeJudge {
     // `dist/**`). A write `sawEvent` found no command of the cycle could have
     // made is the user's though it lies in the cycle: taken for the run's own,
     // an edit to `node_modules/.gen/**` after its task ran never re-ran.
+    const extras = this.ctx.extras?.() ?? []
     const editForUncached = (p: string): boolean =>
       ([...this.ctx.uncached()].some(
         (dir) => p.startsWith(dir + path.sep) && this.ctx.fenced?.(dir, p) !== true,
       ) ||
         (this.ctx.namedIgnored?.() ?? []).some((n) => p === n || p.startsWith(n + path.sep))) &&
       // No task writes a dependency copy: an install mid-cycle is judged by state.
-      (this.lastState.get(p) === UNSEEN ||
-        isUnder(this.ctx.extras?.() ?? [], p) ||
-        !this.writtenDuringLastCycle(p))
+      (this.lastState.get(p) === UNSEEN || isUnder(extras, p) || !this.writtenDuringLastCycle(p))
     // A path still there names the cycle before a gone one: an editor or
     // `sed -i` saving through a temporary file fires that file first, and
     // the cycle was announced by a name already renamed away.
