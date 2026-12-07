@@ -353,9 +353,9 @@ function withOptions(
         v = v !== null && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined
         if (v === undefined) break
       }
-      // Nx 23 drops a falsy option's output; Nx 24 falls back only past an
-      // unset or empty one, and a lone token is either's.
-      if (parts.length === 1 ? !v : v === undefined || v === null || v === '') continue
+      // Unset or empty is no value, as in Nx; a lone `false` is no output too
+      // (Nx caches the path "false", which a required vx output would fail on).
+      if (v === undefined || v === null || v === '' || (parts.length === 1 && v === false)) continue
       if (typeof v === 'string') return v
       // Nx's template replacement writes a number or a boolean as its text.
       if (typeof v === 'number' || typeof v === 'boolean') return String(v)
