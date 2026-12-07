@@ -2304,6 +2304,14 @@ export class Engine {
         b = s
         bCo = sc
       }
+      // no slot but by stretching a task the run waits on, and the run later by that than this task is started
+      // there or once room frees: it waits (a 209-task CI graph: tasks put beside its 98 s test ended it 4 s late)
+      if (b !== undefined && bCo > 1e-6) {
+        const [ws, wS, wL] = shadow(i, x)
+        const F = ws === undefined ? Infinity : wS + E[i]! * Math.max(1, (wL + c) / ws.cores)
+        const own = lateOf(i, x + E[i]! * Math.max(1, (b.load + c) / b.cores))
+        if (bCo > own + 1e-6 && bCo > lateOf(i, F) + 1e-6) return undefined
+      }
       return b
     }
     // the first waiting task of each platform and its reservation [slot, start, load then], weighed once
@@ -2881,6 +2889,15 @@ export class Engine {
         const pl = sizePlat[w.size]!
         need[pl] = need[pl]! - Math.max(0, w.cores - this.loadEst(w, startOn[w.ix]!))
       }
+    // whether a plan asks a worker of size z now: its own ask, or one judged that it first gives work within a warm-up
+    const asksNow = (o: { p: Plan; extra: number[] }, z: number): boolean => {
+      if (o.p.asks.some(([y, at]) => y === z && at <= t + 1e-6)) return true
+      let xk = 0
+      for (let y = 0; y < o.extra.length; y++)
+        for (let k = 0; k < o.extra[y]!; k++, xk++)
+          if (y === z && (o.p.firstX?.[xk] ?? t) <= t + this.lead(y) + 1e-6) return true
+      return false
+    }
     let gone = false
     // no task's time known yet, measured or ended: the forecast has nothing to let a worker go by
     const blind = this.knownN + this.finishedN === 0
@@ -2905,10 +2922,16 @@ export class Engine {
         // one asked and not joined goes once its platform has no task left to start: before, only estimates say it is
         // not needed, and a sim of CI-shaped runs ended 11 s later cancelling on them; a joined one, not blind.
         // But one the plan gives no task while its size's joins keep exactly goes: it would join for nothing
-        // (M, 2026-12-06: "EMPTY WORKERS SHOULD NEVER EVER HAPPEN"; sim runs with an empty worker 31 to 3)
+        // (M, 2026-12-06: "EMPTY WORKERS SHOULD NEVER EVER HAPPEN"; sim runs with an empty worker 31 to 3); so
+        // may one it first gives work past a warm-up from now, while its join is not yet late: joined, it would
+        // wait for it held whole; asked again, it joins in time
         const left =
           w.joinedAt === undefined ? toStart(sizePlat[w.size]!) : openOn[sizePlat[w.size]!]!
-        const idle = nx === Infinity && !blind && this.sizes[w.size]!.spreadMs === 0
+        const lead = this.lead(w.size)
+        const idle =
+          (nx === Infinity || (nx > t + lead + 1e-6 && t < w.askedAt + lead - 1e-6)) &&
+          !blind &&
+          this.sizes[w.size]!.spreadMs === 0
         const pl = sizePlat[w.size]!
         if (w.joinedAt !== undefined && need[pl]! > 1e-9) {
           need[pl] = need[pl]! - w.cores
@@ -2925,12 +2948,16 @@ export class Engine {
         const ref = plain ?? r.p
         // the plan charges an idle gap a warm-up at most, as if the worker left and one were asked again; kept now,
         // it holds the whole wait for its next work. Not when the plan without it asks one of its size now: that
-        // one waits as long
-        let swap = r2.extra[w.size]! > 0
-        for (const [z, at] of r2.p.asks) if (z === w.size && at <= t + 1e-6) swap = true
+        // one waits as long. One not joined goes only if the plan without it asks none of its size now: else it is
+        // asked again
+        const now = asksNow(r2, w.size)
         const wait =
-          w.joinedAt === undefined || swap ? 0 : Math.max(0, nx - t - this.warm(w.size)) * w.cores
-        if (r2.p.end <= ref.end + 1e-6 && r2.p.held <= ref.held + wait + 1e-6) {
+          w.joinedAt === undefined || now ? 0 : Math.max(0, nx - t - this.warm(w.size)) * w.cores
+        if (
+          r2.p.end <= ref.end + 1e-6 &&
+          r2.p.held <= ref.held + wait + 1e-6 &&
+          (w.joinedAt !== undefined || !now)
+        ) {
           leave.push(w.ix)
           r = r2
           plain = r2.p
@@ -2946,9 +2973,10 @@ export class Engine {
     for (let z = 0; z < r.extra.length; z++)
       for (let k = 0; k < r.extra[z]!; k++) {
         const f = p.firstX?.[xk] ?? t
-        // one the plan first gives work later than a warm-up from now is asked then, but not in place of one
-        // the plan alone asked now: its tasks placed late in their slack would have no worker by then
-        if (k >= r.now[z]! && f > t + this.lead(z) + 1e-6) {
+        // one the plan first gives work later than a warm-up from now is asked then, as the plan held it: asked
+        // now in place of one the plan alone asked now, it waits joined for its first task, held whole, as an
+        // empty worker never leaves (a run 30% off history: asked at 260 s, its first task at 676 s)
+        if (f > t + this.lead(z) + 1e-6) {
           if (f < Infinity) nextAsk = Math.min(nextAsk, f - this.lead(z))
           xk++
           continue

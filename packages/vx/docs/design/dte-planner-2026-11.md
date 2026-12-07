@@ -160,7 +160,15 @@ its size's joins keep exactly (no learned join spread): on a CI queue
 whose joins slowed, two such joined an empty queue. Whatever the spread,
 one is cancelled once every task of its platform has started, the plan's
 starts included: none is left for it (the CI-queue run joined two
-such at 84 and 86 s). A big plan asks a
+such at 84 and 86 s). So is one whose first planned work is past a
+warm-up from now while its join is not yet late, if the plan without it
+asks none of its size now: joined, it would wait for that work held
+whole. A worker more that the plan first gives work past a warm-up is
+asked then, even in place of one the plan alone asked now: asked now, it
+waited joined for its first task (a run 30% off history, asked at 260 s,
+first task at 676 s). Both took the sim families a third unmeasured from
+6.2% to 0.6% more core-time than main, 30% off history from 8.1% to 1.8%.
+A big plan asks a
 worker for a task at its latest start only if no worker it asked a moment
 before has room: 50 lints due together once asked 43, 31 joining to none.
 A running task 5% past its time makes the plan again then
@@ -170,7 +178,10 @@ A running task 5% past its time makes the plan again then
 list schedule with backfill plans instead: each worker's next task the
 one with the longest tail that fits now (on the worker whose tasks running
 or started now its overshoot stretches least past the run's end), workers asked one
-warm-up before a task with no room is ready.
+warm-up before a task with no room is ready. A task whose only room
+stretches the run past its end further than the task itself would end
+late, started there or once room frees, waits: a 209-task CI graph's
+fillers beside its 98 s test ended it 4 s late (114.3 s, main 114.8).
 
 ## The constants
 

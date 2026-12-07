@@ -845,6 +845,124 @@ it('cancels an asked worker once every task it could take has started', () => {
   expect(r.workers.filter((w) => w.joinedAt !== undefined && w.tasks === 0)).toEqual([])
 })
 
+// Nine tasks of a run 30% off its history: one worker more,
+// judged better than the one the plan alone asked now, was asked at 68 s
+// for `t33` at 108 s, joined at 88 s and waited 20 s for it, held whole.
+// One the plan first gives work past a warm-up from now is asked then.
+it('asks no worker that would wait joined for its first task', () => {
+  const t = (
+    id: string,
+    ms: number,
+    known: number,
+    cores: number,
+    deps: string[] = [],
+  ): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores, memory: 1e8 },
+    known: { ms: known, cores, memory: 1e8 },
+  })
+  const r = simulate(
+    [
+      t('t14', 136_657, 108_000, 2),
+      t('t15', 5_768, 6_000, 1),
+      t('t20', 12_041, 15_000, 4),
+      t('t21', 197_816, 159_000, 2),
+      t('t26', 32_707, 30_000, 1),
+      t('t27', 85_472, 105_000, 2),
+      t('t28', 9_394, 12_000, 1),
+      t('t29', 88_234, 102_000, 1),
+      t('t33', 43_865, 45_000, 4, ['t29']),
+    ],
+    { sizes: [{ ...small, max: 1000 }] },
+  )
+  expect(r.endMs).toBe(20_000 + 197_816)
+  for (const w of r.workers)
+    if (w.joinedAt !== undefined)
+      expect({
+        w: w.id,
+        waited: Math.min(...w.ran.map((id) => r.startedAt.get(id)!)) - w.joinedAt,
+      }).toEqual({
+        w: w.id,
+        waited: 0,
+      })
+})
+
+// Eleven tasks of the a-third-unmeasured family: a worker asked at
+// 38.75 s for `t20`, waiting on unmeasured `t11`'s worker; `t11` ended at
+// 41.75 s and `t20` took its cores, and the one asked joined at 58.75 s
+// to wait 21 s for `t24`. One asked and not joined whose first work is
+// past a warm-up from now goes, when the plan without it asks none now.
+it('cancels an asked worker whose first task the plan moved past a warm-up', () => {
+  const t = (
+    id: string,
+    ms: number,
+    cores: number,
+    deps: string[] = [],
+    known = true,
+  ): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores, memory: 1e8 },
+    ...(known ? {} : { known: null }),
+  })
+  const graph = [
+    t('t9', 9_000, 2),
+    t('t11', 18_000, 4, [], false),
+    t('t12', 27_000, 2),
+    t('t13', 15_000, 1),
+    t('t14', 108_000, 2),
+    t('t19', 129_000, 2),
+    t('t20', 15_000, 4, ['t9']),
+    t('t21', 159_000, 2, ['t9']),
+    t('t22', 33_000, 1, ['t13', 't12']),
+    t('t23', 21_000, 4, ['t22'], false),
+    t('t24', 12_000, 1, ['t22']),
+  ]
+  const r = simulate(graph, {
+    sizes: [{ name: 'w', max: 1000, cpu: 4, memory: 64e9 }],
+    likely: new Set(graph.map((x) => x.id)),
+  })
+  expect(r.endMs).toBe(20_000 + 9_000 + 159_000)
+  for (const w of r.workers)
+    if (w.joinedAt !== undefined)
+      expect({
+        w: w.id,
+        waited: Math.min(...w.ran.map((id) => r.startedAt.get(id)!)) - w.joinedAt,
+      }).toEqual({
+        w: w.id,
+        waited: 0,
+      })
+})
+
+// Forty-five tasks, the fewest the forward plan takes (a size of no max: one
+// worker a task): `L`, the run's chain, shares a worker with 2.5-core `b`,
+// and a 10 s task put there beside them stretched `L` by 1.25 s, though
+// other workers had room 10 s later (a 209-task CI graph: 4 s past main).
+it('starts no task where it stretches the chain past waiting for room', () => {
+  const t = (id: string, ms: number, cores: number): SimTask => ({
+    id,
+    deps: [],
+    exec: true,
+    cache: true,
+    ran: { ms, cores, memory: 1e8 },
+  })
+  const r = simulate(
+    [
+      t('L', 100_000, 1),
+      t('b', 60_000, 2.5),
+      ...Array.from({ length: 43 }, (_, k) => t(`f${k}`, 10_000, 1)),
+    ],
+    { sizes: [{ name: 'w', max: Infinity, cpu: 4, memory: 64e9 }] },
+  )
+  expect(r.endMs).toBe(20_000 + 100_000)
+  expect(r.workers.filter((w) => w.joinedAt !== undefined && w.tasks === 0)).toEqual([])
+})
+
 // A worker that ran its short tasks stayed idle 60 s for `c`, a task
 // history never measured, though `c` is ready the moment `a` ends and
 // takes `a`'s own core there (2026-12-07: a CI-shaped run held a 4-core
