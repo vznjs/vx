@@ -47,6 +47,9 @@ const PAIRS = (): [string, string, string][] => [
   // pnpm/pnpm's own `which: npm:@pnpm/which@^3.0.1`: read as `3.0.1`, the
   // entry named no package and the lock refused the workspace.
   ['catalog entry that is an npm: alias', CATALOG_NPM_ALIAS_V13, CATALOG_NPM_ALIAS_V9],
+  // An injected project with a peer is `name@file:<dir>`, which `projects`
+  // does not name: vx lock refused "no entry for @r/hooks@workspace:*".
+  ['injected project with a peer, two variants', INJECTED_PEERS_V13, INJECTED_PEERS_V9],
 ]
 
 describe('pnpm v13 lockfile', () => {
@@ -133,6 +136,45 @@ describe('pnpm v13 lockfile', () => {
       ['eslint@9.14.0', new Map([['utils', '4.10.1(eslint@9.14.0)']])],
       ['utils@4.10.1(eslint@9.14.0)', new Map([['eslint', '9.14.0']])],
     ])
+  })
+
+  // pnpm 12.20 (Turborepo's lockfile fixtures): a dependency `{ specifier,
+  // with }` or `{ version, with }` binds peers for it alone, and a peer no
+  // scope holds is the one variant in `snapshots` the rest agrees with.
+  // Read as '' and `[object Object]`, vx lock refused or keyed a wrong graph.
+  it('peers bound by `with`, and a peer only a variant names', () => {
+    const v13 = `{
+	"lockfileVersion": "13.0",
+	"settings": {"autoInstallPeers": false},
+	"projects": {
+		"b": {"dependencies": {"tl": {"specifier": "16.3.0", "with": {"react-dom": "18.3.1"}}}},
+		"u": {"dependencies": {"utils": "1.0.0", "react": "18.2.0"}},
+	},
+	"packages": {
+		"tl@16.3.0": {"integrity": "sha512-t", "peerDependencies": {"react": {"specifier": "^18", "version": "18.2.0"}, "react-dom": "^18"}},
+		"react@18.2.0": {"integrity": "sha512-r"},
+		"react-dom@18.3.1": {"integrity": "sha512-d", "peerDependencies": {"react": {"specifier": "^18", "version": "18.2.0"}}},
+		"utils@1.0.0": {"integrity": "sha512-u", "dependencies": {"next": {"version": "15.5.4", "with": {"react-dom": "18.3.1"}}}},
+		"next@15.5.4": {
+			"integrity": "sha512-n",
+			"peerDependencies": {"react": "^18", "react-dom": "^18", "dom": "^10"},
+			"snapshots": [
+				{"peerDependencies": {"react": {"version": "18.3.1"}, "dom": {"version": "10.4.0"}}},
+				{"peerDependencies": {"react": {"version": "18.2.0"}, "dom": {"version": "10.4.1"}}},
+			],
+		},
+		"dom@10.4.0": {"integrity": "sha512-o"},
+		"dom@10.4.1": {"integrity": "sha512-p"},
+	},
+}
+`
+    const lock = parseLockfile(v13)
+    expect(lock.importers.get('b')).toEqual(
+      new Map([['tl', '16.3.0(react-dom@18.3.1(react@18.2.0))(react@18.2.0)']]),
+    )
+    expect(lock.snapshots.get('utils@1.0.0(react@18.2.0)')).toEqual(
+      new Map([['next', '15.5.4(dom@10.4.1)(react-dom@18.3.1(react@18.2.0))(react@18.2.0)']]),
+    )
   })
 
   it('the staleness check reads `settings` where v13 keeps it', () => {
@@ -1626,4 +1668,246 @@ snapshots:
   kind-of@3.2.2:
     dependencies:
       is-buffer: 1.1.6
+`
+
+const INJECTED_PEERS_V13 = `{
+	"lockfileVersion": "13.0",
+
+	"settings": {
+		"autoInstallPeers": true,
+		"excludeLinksFromLockfile": false,
+	},
+
+	"projects": {
+		".": {},
+
+		"apps/a": {
+			"dependencies": {
+				"@r/hooks": {
+					"specifier": "workspace:*",
+					"injected": true,
+				},
+				"react": "18.3.1",
+			},
+		},
+
+		"apps/b": {
+			"dependencies": {
+				"@r/hooks": {
+					"specifier": "workspace:*",
+					"injected": true,
+				},
+				"react": "19.1.0",
+				"use-sync-external-store": "1.5.0",
+			},
+		},
+
+		"packages/hooks": {
+			"dependencies": {
+				"@r/plain": "workspace:*",
+				"react": {
+					"specifier": "^18.0.0 || ^19.0.0",
+					"version": "19.1.0",
+				},
+				"use-sync-external-store": "1.5.0",
+			},
+		},
+
+		"packages/plain": {
+			"name": "@r/plain",
+		},
+	},
+
+	"packages": {
+		"@r/hooks@file:packages/hooks": {
+			"peerDependencies": {
+				"react": "^18.0.0 || ^19.0.0",
+			},
+			"dependencies": {
+				"@r/plain": {
+					"specifier": "workspace:*",
+					"version": "link:packages/plain",
+				},
+				"use-sync-external-store": "1.5.0",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "18.3.1",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.1.0",
+						},
+					},
+				},
+			],
+		},
+
+		"js-tokens@4.0.0": {
+			"integrity": "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==",
+		},
+
+		"loose-envify@1.4.0": {
+			"integrity": "sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==",
+			"hasBin": true,
+			"dependencies": {
+				"js-tokens": "4.0.0",
+			},
+		},
+
+		"react@18.3.1": {
+			"integrity": "sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==",
+			"engines": {"node": ">=0.10.0"},
+			"dependencies": {
+				"loose-envify": "1.4.0",
+			},
+		},
+
+		"react@19.1.0": {
+			"integrity": "sha512-FS+XFBNvn3GTAWq26joslQgWNoFu08F4kl0J4CgdNKADkdSGXQyTCnKteIAJy96Br6YbpEU1LSzV5dYtjMkMDg==",
+			"engines": {"node": ">=0.10.0"},
+		},
+
+		"use-sync-external-store@1.5.0": {
+			"integrity": "sha512-Rb46I4cGGVBmjamjphe8L/UnvJD+uPPtTkNvX5mZgqdbavhI4EbgIWJiIHXJ8bc/i9EQGPRh4DwEURJ552Do0A==",
+			"peerDependencies": {
+				"react": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "18.3.1",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"react": {
+							"version": "19.1.0",
+						},
+					},
+				},
+			],
+		},
+	},
+}
+`
+
+const INJECTED_PEERS_V9 = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  apps/a:
+    dependencies:
+      '@r/hooks':
+        specifier: workspace:*
+        version: file:packages/hooks(react@18.3.1)
+      react:
+        specifier: 18.3.1
+        version: 18.3.1
+    dependenciesMeta:
+      '@r/hooks':
+        injected: true
+
+  apps/b:
+    dependencies:
+      '@r/hooks':
+        specifier: workspace:*
+        version: file:packages/hooks(react@19.1.0)
+      react:
+        specifier: 19.1.0
+        version: 19.1.0
+      use-sync-external-store:
+        specifier: 1.5.0
+        version: 1.5.0(react@19.1.0)
+    dependenciesMeta:
+      '@r/hooks':
+        injected: true
+
+  packages/hooks:
+    dependencies:
+      '@r/plain':
+        specifier: workspace:*
+        version: link:../plain
+      react:
+        specifier: ^18.0.0 || ^19.0.0
+        version: 19.1.0
+      use-sync-external-store:
+        specifier: 1.5.0
+        version: 1.5.0(react@19.1.0)
+
+  packages/plain: {}
+
+packages:
+
+  '@r/hooks@file:packages/hooks':
+    resolution: {directory: packages/hooks, type: directory}
+    peerDependencies:
+      react: ^18.0.0 || ^19.0.0
+
+  js-tokens@4.0.0:
+    resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
+
+  loose-envify@1.4.0:
+    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
+    hasBin: true
+
+  react@18.3.1:
+    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
+    engines: {node: '>=0.10.0'}
+
+  react@19.1.0:
+    resolution: {integrity: sha512-FS+XFBNvn3GTAWq26joslQgWNoFu08F4kl0J4CgdNKADkdSGXQyTCnKteIAJy96Br6YbpEU1LSzV5dYtjMkMDg==}
+    engines: {node: '>=0.10.0'}
+
+  use-sync-external-store@1.5.0:
+    resolution: {integrity: sha512-Rb46I4cGGVBmjamjphe8L/UnvJD+uPPtTkNvX5mZgqdbavhI4EbgIWJiIHXJ8bc/i9EQGPRh4DwEURJ552Do0A==}
+    peerDependencies:
+      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+
+snapshots:
+
+  '@r/hooks@file:packages/hooks(react@18.3.1)':
+    dependencies:
+      '@r/plain': link:packages/plain
+      react: 18.3.1
+      use-sync-external-store: 1.5.0(react@18.3.1)
+
+  '@r/hooks@file:packages/hooks(react@19.1.0)':
+    dependencies:
+      '@r/plain': link:packages/plain
+      react: 19.1.0
+      use-sync-external-store: 1.5.0(react@19.1.0)
+
+  js-tokens@4.0.0: {}
+
+  loose-envify@1.4.0:
+    dependencies:
+      js-tokens: 4.0.0
+
+  react@18.3.1:
+    dependencies:
+      loose-envify: 1.4.0
+
+  react@19.1.0: {}
+
+  use-sync-external-store@1.5.0(react@18.3.1):
+    dependencies:
+      react: 18.3.1
+
+  use-sync-external-store@1.5.0(react@19.1.0):
+    dependencies:
+      react: 19.1.0
 `

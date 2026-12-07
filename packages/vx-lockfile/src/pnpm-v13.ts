@@ -23,6 +23,10 @@ interface Pkg {
   readonly peers: ReadonlyMap<string, string>
   /** peers a dependency asks for (`below`): in the suffix, not installed beside it */
   readonly below: ReadonlySet<string>
+  /** dependency name → the peers pnpm bound for it alone (`{ version, with }`) */
+  readonly bound: ReadonlyMap<string, ReadonlyMap<string, string>>
+  /** each installed variant's peer versions (`snapshots`) */
+  readonly variants: readonly ReadonlyMap<string, string>[]
 }
 
 /** A dependant's dependencies, each resolved once; peers look up the chain. */
@@ -46,14 +50,39 @@ export function fromV13(doc: Json): Json {
     const name = record(p)?.['name']
     if (typeof name === 'string') named.set(name, dir)
   }
+  // An injected project with peers is a `name@file:<dir>` package, and
+  // `projects` names it only where some project links it.
+  const injected = new Map<string, string>()
+  for (const key of Object.keys(record(doc['packages']) ?? {})) {
+    const at = key.indexOf('@file:', 1)
+    const dir = at === -1 ? undefined : key.slice(at + '@file:'.length)
+    if (dir !== undefined && projects[dir] !== undefined) injected.set(key.slice(0, at), dir)
+  }
+  const injectAll = settings['injectWorkspacePackages'] === true
 
   const packages = new Map<string, Pkg>()
   const v9Packages: Json = {}
   for (const [key, raw] of Object.entries(record(doc['packages']) ?? {})) {
     const e = record(raw) ?? {}
     const deps = new Map<string, string>()
+    const bound = new Map<string, Map<string, string>>()
     for (const field of DEP_FIELDS) {
-      for (const [n, v] of Object.entries(record(e[field]) ?? {})) deps.set(n, bare(String(v)))
+      for (const [n, v] of Object.entries(record(e[field]) ?? {})) {
+        const object = record(v)
+        deps.set(n, bare(String(object === undefined ? v : object['version'])))
+        const w = withOf(v)
+        if (w !== undefined) bound.set(n, w)
+      }
+    }
+    const variants: Map<string, string>[] = []
+    for (const snap of Array.isArray(e['snapshots']) ? e['snapshots'] : []) {
+      const peers = record(record(snap)?.['peerDependencies']) ?? {}
+      const variant = new Map<string, string>()
+      for (const [n, v] of Object.entries(peers)) {
+        const version = record(v)?.['version']
+        if (typeof version === 'string') variant.set(n, version)
+      }
+      variants.push(variant)
     }
     const peers = new Map<string, string>()
     const below = new Set<string>()
@@ -62,7 +91,7 @@ export function fromV13(doc: Json): Json {
       peers.set(n, typeof fixed === 'string' ? fixed : '')
       if (record(v)?.['below'] === true) below.add(n)
     }
-    packages.set(key, { deps, peers, below })
+    packages.set(key, { deps, peers, below, bound, variants })
     const resolution = resolutionOf(key, e)
     v9Packages[key] = resolution === undefined ? {} : { resolution }
   }
@@ -103,6 +132,22 @@ export function fromV13(doc: Json): Json {
           : fullOf({ parent: scope, deps: new Map([[n, fixed]]), full: new Map() }, n)
       if (r !== undefined) resolved.set(n, r)
     }
+    // A peer no scope holds (an auto-installed or unbound one): the one
+    // installed variant that agrees with every peer resolved names it.
+    const open = [...pkg.peers.keys()].filter((n) => !resolved.has(n))
+    if (open.length > 0) {
+      const fits = pkg.variants.filter((v) =>
+        [...resolved].every(([n, r]) => !v.has(n) || v.get(n) === base(r)),
+      )
+      if (fits.length === 1) {
+        for (const n of open) {
+          const version = fits[0]!.get(n)
+          if (version === undefined) continue
+          const one: Scope = { parent: scope, deps: new Map([[n, version]]), full: new Map() }
+          resolved.set(n, fullOf(one, n))
+        }
+      }
+    }
     // The patch first, then the peers sorted as pnpm sorts them, by the whole `name@version`.
     const patch = patchOf(patches, key)
     const suffix = `${patch === undefined ? '' : `(patch_hash=${patch})`}${[...resolved]
@@ -124,6 +169,7 @@ export function fromV13(doc: Json): Json {
       full: new Map(),
     }
     const deps: Json = {}
+    for (const [n, peers] of pkg.bound) withBound(own, n, peers)
     for (const n of pkg.deps.keys()) deps[n] = fullOf(own, n)
     for (const n of pkg.peers.keys()) {
       const r = resolved.get(n)
@@ -133,18 +179,43 @@ export function fromV13(doc: Json): Json {
     return suffix
   }
 
+  /** `n` under `scope` with the peers pnpm bound for it alone. */
+  const withBound = (scope: Scope, n: string, peers: ReadonlyMap<string, string>): void => {
+    const v = scope.deps.get(n)!
+    const key = pkgKey(n, v)
+    if (key === undefined || !packages.has(key)) return
+    scope.full.set(n, `${v}${instance(key, { parent: scope, deps: peers, full: new Map() })}`)
+  }
+
   const importers: Json = {}
   for (const [dir, raw] of Object.entries(projects)) {
     const p = record(raw) ?? {}
     const entry: Json = {}
     for (const [k, v] of Object.entries(p)) if (k !== 'name') entry[k] = v
+    const meta = record(p['dependenciesMeta']) ?? {}
     const deps = new Map<string, string>()
+    // `{ specifier, with }`: the peers pnpm bound for that dependency alone.
+    const bound = new Map<string, Map<string, string>>()
     for (const field of DEP_FIELDS) {
       for (const [n, spec] of Object.entries(record(p[field]) ?? {})) {
-        deps.set(n, implied(dir, n, spec, catalogs, named))
+        // pnpm 12.20 says `injected` in dependenciesMeta, 12.27 on the spec.
+        const object = record(spec)
+        const inject =
+          injectAll || object?.['injected'] === true || record(meta[n])?.['injected'] === true
+        const target = inject ? injected.get(n) : undefined
+        const specifier = object === undefined ? String(spec) : object['specifier']
+        deps.set(
+          n,
+          target !== undefined && String(specifier).startsWith('workspace:')
+            ? `file:${target}`
+            : implied(dir, n, spec, catalogs, named, injected),
+        )
+        const w = withOf(spec)
+        if (w !== undefined) bound.set(n, w)
       }
     }
     const scope: Scope = { parent: undefined, deps, full: new Map() }
+    for (const [n, peers] of bound) withBound(scope, n, peers)
     for (const field of DEP_FIELDS) {
       const section = record(p[field])
       if (section === undefined) continue
@@ -216,6 +287,12 @@ function patchOf(patches: Json, key: string): string | undefined {
   return typeof hit === 'string' ? hit : undefined
 }
 
+/** `{ version, with: { peer: version } }` → the peers bound */
+function withOf(spec: unknown): Map<string, string> | undefined {
+  const w = record(record(spec)?.['with'])
+  return w === undefined ? undefined : new Map(Object.entries(w).map(([k, v]) => [k, String(v)]))
+}
+
 /** `@s/foo@1.0.0` → `@s/foo` */
 function nameOf(key: string): string {
   return key.slice(0, key.indexOf('@', 1))
@@ -243,11 +320,16 @@ function implied(
   spec: unknown,
   catalogs: Json,
   named: ReadonlyMap<string, string>,
+  injected: ReadonlyMap<string, string>,
 ): string {
   const object = record(spec)
   if (object !== undefined) {
-    const version = object['version']
-    return typeof version === 'string' ? bare(version) : ''
+    const version = object['version'] ?? object['specifier']
+    return typeof version !== 'string'
+      ? ''
+      : object['version'] === undefined
+        ? implied(dir, name, version, catalogs, named, injected)
+        : bare(version)
   }
   const s = String(spec)
   if (s.startsWith('catalog:')) {
@@ -271,7 +353,7 @@ function implied(
   }
   if (s.startsWith('workspace:')) {
     const alias = /^(@?[^@]+)@/.exec(s.slice('workspace:'.length))
-    const target = named.get(alias?.[1] ?? name)
+    const target = named.get(alias?.[1] ?? name) ?? injected.get(alias?.[1] ?? name)
     return target === undefined ? s : `link:${path.posix.relative(dir, target) || '.'}`
   }
   return bare(s)
