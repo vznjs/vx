@@ -201,7 +201,8 @@ export function fromV13(doc: Json): Json {
         const object = record(spec)
         const inject =
           injectAll || object?.['injected'] === true || record(meta[n])?.['injected'] === true
-        const target = inject ? injected.get(n) : undefined
+        // A `version` says where pnpm put it: `link:` where it deduped the copy.
+        const target = inject && object?.['version'] === undefined ? injected.get(n) : undefined
         const specifier = object === undefined ? String(spec) : object['specifier']
         deps.set(
           n,

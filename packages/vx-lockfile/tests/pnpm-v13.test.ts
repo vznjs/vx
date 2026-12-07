@@ -177,6 +177,34 @@ describe('pnpm v13 lockfile', () => {
     )
   })
 
+  // pnpm 12.27 dedupes an injected copy that resolves as the project
+  // itself does, and says so: `{ specifier, version: 'link:…', injected }`.
+  it('an injected dependency pnpm deduped to a link stays a link', () => {
+    const v13 = `{
+	"lockfileVersion": "13.0",
+	"projects": {
+		"apps/a": {"dependencies": {
+			"l": {"specifier": "workspace:*", "version": "link:../../packages/l", "injected": true},
+			"react": "19.1.0",
+		}},
+		"apps/b": {"dependencies": {
+			"l": {"specifier": "workspace:*", "injected": true},
+			"react": "18.3.1",
+		}},
+		"packages/l": {"name": "l", "dependencies": {"react": {"specifier": "^18 || ^19", "version": "19.1.0"}}},
+	},
+	"packages": {
+		"l@file:packages/l": {"peerDependencies": {"react": {"specifier": "^18 || ^19", "version": "18.3.1"}}},
+		"react@18.3.1": {"integrity": "sha512-a"},
+		"react@19.1.0": {"integrity": "sha512-b"},
+	},
+}
+`
+    const lock = parseLockfile(v13)
+    expect(lock.importers.get('apps/a')?.get('l')).toBe('link:../../packages/l')
+    expect(lock.importers.get('apps/b')?.get('l')).toBe('file:packages/l(react@18.3.1)')
+  })
+
   it('a peer bound by `with` keeps its own bound peers', () => {
     const v13 = `{
 	"lockfileVersion": "13.0",
