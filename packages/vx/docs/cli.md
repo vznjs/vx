@@ -2584,7 +2584,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - That set is the scope plus its transitive dependencies, the closure `--filter '@demo/web...'` walks, cross-project `dependsOn` edges included.
 - The scope is the bare tasks' scope plus each `pkg#task`'s own project. When every task is anchored, only those projects.
 - A root project's key leaves a nested project's files out, so an edit in a nested project is no cycle for the root.
-- The workspace root is watched, not recursively, for a claimed file (a lockfile), for `.vx/projects.lock` and for `.vx/workspace.*`.
+- The workspace root is watched, not recursively, for a claimed file (a lockfile), for `.vx/projects.lock`, `.vx/dependencies.lock` and `.vx/workspace.*`.
 - `.vx/workspace.*` shapes a run (plugins, `config` stage, concurrency) without being any task's input. The cycle after its edit re-reads it.
 - With `.vx/workspace.*` removed, a cycle fails, as `vx run` refuses, until the file is back.
 - A `.gitignore` at the root or in a project's parent folder is a cycle too, and so is `.git/info/exclude`: inputs follow gitignore.

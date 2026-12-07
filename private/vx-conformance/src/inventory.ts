@@ -1441,6 +1441,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-poll-moved-dir',
     'watch-poll-output-beside-input',
     'watch-pool-close',
+    'watch-relock-dependencies',
     'watch-server-blame',
     'watch-timing',
     'watch-tracked-output-notice',

@@ -27,7 +27,13 @@ import {
   type CoreRunOptions,
   shellQuote,
 } from '../orchestrator/index.js'
-import { findWorkspaceRoot, LOCKFILE_NAME, NO_LOCK, type ProjectMeta } from '../workspace/index.js'
+import {
+  DEPENDENCIES_LOCK_NAME,
+  findWorkspaceRoot,
+  LOCKFILE_NAME,
+  NO_LOCK,
+  type ProjectMeta,
+} from '../workspace/index.js'
 import { type CliLoadOptions, discoverCliProjects, loadCliWorkspace } from './workspace-config.js'
 import { resolveSetting } from '../settings.js'
 import { lockedExtras } from './watch-filter.js'
@@ -322,8 +328,10 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     const swept = await sweepConfigs(allProjects, workspaceRoot, load, opts.tasks)
     const watched = await watchedProjects(workspaceRoot, allProjects, scope, load, swept.staged)
     const ws = await loadCliWorkspace(workspaceRoot, quiet)
+    // Both locks: a re-lock after an install that moves no edge rewrites
+    // `dependencies.lock` alone, and the keys come from it.
     const claimsOf = (plugins: Parameters<typeof fingerprintClaims>[0]): Set<string> =>
-      new Set([...fingerprintClaims(plugins).keys(), LOCKFILE_NAME])
+      new Set([...fingerprintClaims(plugins).keys(), LOCKFILE_NAME, DEPENDENCIES_LOCK_NAME])
     await runWatchLoop({
       opts,
       held,
