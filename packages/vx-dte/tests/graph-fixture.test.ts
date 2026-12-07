@@ -113,10 +113,21 @@ it('plays every kept run graph to its end, no worse than main did', () => {
     const was = baseline[f]
     if (update) continue
     expect([f, was === undefined]).toEqual([f, false])
-    const worse = (Object.keys(now[f]) as (keyof ReturnType<typeof score>)[]).filter(
-      (k) => now[f]![k] > was![k] + 1e-6,
-    )
-    expect([f, worse.map((k) => `${k} ${was![k]} -> ${now[f]![k]}`)]).toEqual([f, []])
+    // in that order: a play ending sooner may hold more (M, 2026-12-07: "Wall first, then compute"); an empty
+    // worker is never allowed more of (M, 2026-12-06: "EMPTY WORKERS SHOULD NEVER EVER HAPPEN")
+    const a = now[f]!
+    const b = was!
+    let worse: string[] = []
+    if (a.empty > b.empty) worse = [`empty ${b.empty} -> ${a.empty}`]
+    else
+      for (const k of ['endMs', 'heldMs', 'workers'] as const) {
+        if (a[k] < b[k] - 1e-6) break
+        if (a[k] > b[k] + 1e-6) {
+          worse = [`${k} ${b[k]} -> ${a[k]}`]
+          break
+        }
+      }
+    expect([f, worse]).toEqual([f, []])
   }
   if (update) writeFileSync(BASELINE, `${JSON.stringify(now, null, 2)}\n`)
 })
