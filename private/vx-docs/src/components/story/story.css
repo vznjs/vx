@@ -478,7 +478,9 @@
   font-family: var(--vx-font-body);
   font-size: 12px;
   fill: var(--vx-muted);
-  transition: fill 0.4s ease, opacity 0.4s ease;
+  transition:
+    fill 0.4s ease,
+    opacity 0.4s ease;
 }
 .vx-story .sv-word.on {
   fill: var(--vx-accent);
