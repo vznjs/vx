@@ -4,7 +4,7 @@
 // init.test.ts; `vx init` hands such a repo to this bin
 // (init-no-manifest.test.ts in core holds the hand-off).
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -135,94 +135,20 @@ describe('vx init writes configs the repo’s own tools accept', () => {
     await declare(root, 'prettier')
   }
 
+  // M 2026-12-07: vx does not care about prettier or eslint. A declared,
+  // installed formatter is never run, and no note names it.
   it(
-    'runs the repo’s formatter over what it wrote, and says so',
+    'runs no formatter over what it wrote',
     async () => {
       const root = await makeRoot('vx-init-format-')
       try {
         await addPackage(root, 'a', { build: 'tsc' })
-        await prettier(root, `echo "$@" > "${root}/.prettier-args"`)
+        await prettier(root, `touch "${root}/.prettier-ran"`)
         const r = await vx(root, ['init'])
-        expect(readFileSync(path.join(root, '.prettier-args'), 'utf8').trim()).toBe(
-          '--write packages/a/vx.config.ts .vx/workspace.ts',
-        )
-        expect(row(r.out, 'note')).toContain('formatted 2 files with prettier')
-      } finally {
-        await rm(root, { recursive: true, force: true })
-      }
-    },
-    TIMEOUT,
-  )
-
-  // Hardening, 2026-11-20 (documenso): npm hoisted a dependency's prettier
-  // into node_modules/.bin of a biome repo; init formatted with it, and the
-  // repo's own `biome check` failed on every config written.
-  it(
-    'formats with the formatter the root declares, not one merely hoisted',
-    async () => {
-      const root = await makeRoot('vx-init-format-hoisted-')
-      try {
-        await addPackage(root, 'a', { build: 'tsc' })
-        await formatter(root, 'prettier', `touch "${root}/.prettier-ran"`)
-        await formatter(root, 'biome', `echo "$@" > "${root}/.biome-args"`)
-        await declare(root, '@biomejs/biome')
-        const r = await vx(root, ['init'])
-        expect(existsSync(path.join(root, '.prettier-ran'))).toBe(false)
-        expect(readFileSync(path.join(root, '.biome-args'), 'utf8').trim()).toBe(
-          'format --write packages/a/vx.config.ts .vx/workspace.ts',
-        )
-        expect(row(r.out, 'note')).toContain('formatted 2 files with biome')
-      } finally {
-        await rm(root, { recursive: true, force: true })
-      }
-    },
-    TIMEOUT,
-  )
-
-  it(
-    'a dry run formats nothing; a failing formatter leaves the files and names the error',
-    async () => {
-      const root = await makeRoot('vx-init-format-fail-')
-      try {
-        await addPackage(root, 'a', { build: 'tsc' })
-        await prettier(root, `touch "${root}/.prettier-ran"; echo "no parser" >&2; exit 2`)
-        await vx(root, ['init', '--dry'])
-        expect(existsSync(path.join(root, '.prettier-ran'))).toBe(false)
-        const r = await vx(root, ['init'])
-        expect(existsSync(path.join(root, 'packages', 'a', 'vx.config.ts'))).toBe(true)
-        expect(row(r.out, 'note')).toContain(
-          'prettier did not format the written files (exit 2): no parser',
-        )
-      } finally {
-        await rm(root, { recursive: true, force: true })
-      }
-    },
-    TIMEOUT,
-  )
-
-  // Hardening, 2026-12-07 (excalidraw): prettier 2.6 cannot parse
-  // `satisfies`; the note said only "';' expected".
-  it(
-    'names the prettier too old for `satisfies`, and the way out',
-    async () => {
-      const root = await makeRoot('vx-init-format-old-')
-      try {
-        await addPackage(root, 'a', { build: 'tsc' })
-        await prettier(root, `echo "SyntaxError: ';' expected. (17:3)" >&2; exit 2`)
-        await mkdir(path.join(root, 'node_modules', 'prettier'), { recursive: true })
-        await writeFile(
-          path.join(root, 'node_modules', 'prettier', 'package.json'),
-          '{ "name": "prettier", "version": "2.6.2" }',
-        )
-        const r = await vx(root, ['init'])
-        expect(r.out.replace(/\s+/g, ' ')).toContain(
-          'prettier did not format the written files (exit 2): SyntaxError: \';\' expected. (17:3). prettier 2.6.2 cannot parse the `satisfies` the configs use (2.8 can): update prettier, or add "**/vx.config.*" and ".vx/workspace.*" to .prettierignore',
-        )
-        // Another failure of the same prettier is only named.
-        await prettier(root, `echo "no plugin" >&2; exit 2`)
-        const other = await vx(root, ['init', '--force'])
-        expect(other.out).toContain('prettier did not format the written files (exit 2): no plugin')
-        expect(other.out).not.toContain('satisfies')
+        expect([existsSync(path.join(root, '.prettier-ran')), r.out.includes('prettier')]).toEqual([
+          false,
+          false,
+        ])
       } finally {
         await rm(root, { recursive: true, force: true })
       }

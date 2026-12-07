@@ -18,6 +18,12 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Drop prettier, biome and eslint logic from init
+
+`vx init` and `vx-migrate` do not run a formatter or write `.prettierignore`. They name no biome or eslint lines.
+
+`ApplyMigrationArgs.written` is gone. Format or ignore the written configs with your own tools.
+
 ### Name an uncached task's changed input in vx why
 
 The local index resets once (schema v60), so vx last and vx why start over and the next run misses every task once.
