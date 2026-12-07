@@ -811,6 +811,23 @@ export interface Distribution {
   idealMs?(): number | undefined
   advice?(): readonly WorkerAdvice[]
   profile?(): readonly Record<string, unknown>[]
+  graph?(): DistributionGraph
+}
+== type DistributionGraph (src/exec/executor.ts)
+export interface DistributionGraph {
+  readonly max: number
+  readonly sizes: readonly {
+    readonly cores: number
+    readonly memoryBytes: number
+    readonly startupHistMs: number | null
+    readonly startupRealMs: number | null
+  }[]
+  readonly workers: readonly {
+    readonly size: number
+    readonly askedAt: number
+    readonly joinedAt: number | null
+    readonly lostAt: number | null
+  }[]
 }
 == type Duration (src/config.ts)
 export type Duration = `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`

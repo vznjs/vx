@@ -584,6 +584,35 @@ export interface Distribution {
    * moved past the run's own.
    */
   profile?(): readonly Record<string, unknown>[]
+  /**
+   * Its worker sizes on offer and the workers it asked for, for `--profile`'s
+   * anonymous graph (`profile.jsonl`), once at the end. Times in ms of
+   * `performance.now()`. Absent: the graph describes this machine.
+   */
+  graph?(): DistributionGraph
+}
+
+/** The machines one distributed run could use and did, with no name in it. */
+export interface DistributionGraph {
+  /** The most workers it may run at once. */
+  readonly max: number
+  readonly sizes: readonly {
+    readonly cores: number
+    readonly memoryBytes: number
+    /** Its warm-up as history knew it before the run; null: unknown. */
+    readonly startupHistMs: number | null
+    /** Its workers' mean warm-up this run; null: none joined. */
+    readonly startupRealMs: number | null
+  }[]
+  readonly workers: readonly {
+    /** Its index in `sizes`. */
+    readonly size: number
+    readonly askedAt: number
+    /** null: it never joined. */
+    readonly joinedAt: number | null
+    /** null: it was not lost. */
+    readonly lostAt: number | null
+  }[]
 }
 
 /** One machine an executor ran tasks on, as the run summary reports it. */

@@ -4,7 +4,7 @@
 // (cwd-relative).
 
 import path from 'node:path'
-import type { TaskOutcome } from '../graph/index.js'
+import { deriveCacheSource, type TaskOutcome } from '../graph/index.js'
 
 export interface ProfileArgs {
   target: string
@@ -117,5 +117,137 @@ export async function writeRunProfile(args: ProfileArgs): Promise<string> {
     outPath,
     JSON.stringify({ traceEvents: [...named, ...traceEvents, ...own, ...theirs] }, null, 2),
   )
+  return outPath
+}
+
+/** What history knew of a task before the run (`LocalHistory`), for its row in the graph. */
+export interface GraphHistory {
+  readonly ms?: number | undefined
+  readonly slowMs?: number | undefined
+  readonly cores?: number | undefined
+  readonly peakBytes?: number | undefined
+  readonly hitRate?: number | undefined
+}
+
+export interface RunGraphArgs {
+  /** The profile's path: the graph is written beside it, its base name with `.jsonl`. */
+  target: string
+  cwd: string
+  outcomes: readonly TaskOutcome[]
+  history: ReadonlyMap<string, GraphHistory>
+  /** The machines on offer and used, times in ms from the run's start. */
+  machines: RunMachines
+  /** The shuffle's source of randomness (tests pin it). */
+  random?: () => number
+}
+
+/** The machines of a run, as `Distribution.graph` reports them, its times moved to the run's start. */
+export interface RunMachines {
+  readonly max: number
+  readonly sizes: readonly {
+    readonly cores: number
+    readonly memoryBytes: number
+    readonly startupHistMs: number | null
+    readonly startupRealMs: number | null
+  }[]
+  readonly workers: readonly {
+    readonly size: number
+    readonly askedMs: number
+    readonly joinedMs: number | null
+    readonly lostMs: number | null
+  }[]
+}
+
+/** `profile.json` -> `profile.jsonl`; a path with no `.json` gets `.jsonl` added. */
+export function graphPath(profile: string): string {
+  return profile.endsWith('.json') ? `${profile}l` : `${profile}.jsonl`
+}
+
+const GRAPH_VERSION = 1
+const MB = 1e6
+
+/**
+ * The run's graph with no name in it, one JSON array per line: the
+ * header `[version, maxWorkers]`, each worker size on offer
+ * `["s", cores, memMb, startupHistMs, startupRealMs]`, each worker used
+ * `["w", size, askedMs, joinedMs, lostMs]`, then each task `[realMs, histMs,
+ * spreadMs, histCores, realCores, histPeakMb, realPeakMb, histHit, realHit,
+ * [deps]]`. Tasks are rows in a shuffled topological order, so no row's
+ * place names a task; deps are earlier rows. A group or a no-op is no row:
+ * its dependants depend on what it depends on. `null` is unknown.
+ */
+export function runGraphLines(args: Omit<RunGraphArgs, 'target' | 'cwd'>): unknown[][] {
+  const random = args.random ?? Math.random
+  const byId = new Map(args.outcomes.map((o) => [o.node.id, o]))
+  // Each task's deps past groups and no-ops.
+  const through = new Map<string, Set<string>>()
+  const depsOf = (id: string): Set<string> => {
+    const had = through.get(id)
+    if (had !== undefined) return had
+    const out = new Set<string>()
+    through.set(id, out)
+    for (const d of byId.get(id)?.node.deps ?? []) {
+      const dep = byId.get(d)
+      if (dep === undefined) continue
+      if (dep.node.config.exec !== undefined) out.add(d)
+      else for (const x of depsOf(d)) out.add(x)
+    }
+    return out
+  }
+  const tasks = args.outcomes.filter((o) => o.node.config.exec !== undefined)
+  const waiting = new Map(tasks.map((o) => [o.node.id, depsOf(o.node.id).size]))
+  const dependants = new Map<string, string[]>()
+  for (const o of tasks)
+    for (const d of depsOf(o.node.id))
+      (dependants.get(d) ?? dependants.set(d, []).get(d)!).push(o.node.id)
+  const ready = tasks.filter((o) => waiting.get(o.node.id) === 0).map((o) => o.node.id)
+  const row = new Map<string, number>()
+  const order: string[] = []
+  while (ready.length > 0) {
+    const i = Math.floor(random() * ready.length)
+    const id = ready[i]!
+    ready[i] = ready[ready.length - 1]!
+    ready.pop()
+    row.set(id, order.length)
+    order.push(id)
+    for (const next of dependants.get(id) ?? []) {
+      const left = waiting.get(next)! - 1
+      waiting.set(next, left)
+      if (left === 0) ready.push(next)
+    }
+  }
+  const m = args.machines
+  const lines: unknown[][] = [[GRAPH_VERSION, m.max]]
+  for (const s of m.sizes)
+    lines.push(['s', s.cores, s.memoryBytes / MB, s.startupHistMs, s.startupRealMs])
+  for (const w of m.workers) lines.push(['w', w.size, w.askedMs, w.joinedMs, w.lostMs])
+  for (const id of order) {
+    const o = byId.get(id)!
+    const h = args.history.get(id)
+    const ran = o.status !== 'skipped'
+    const cpu = o.usage?.cpuMs
+    const peak = o.usage?.peakRssBytes
+    const source = deriveCacheSource(o.status)
+    lines.push([
+      ran ? o.durationMs : null,
+      h?.ms ?? null,
+      h?.ms !== undefined && h.slowMs !== undefined ? h.slowMs - h.ms : null,
+      h?.cores ?? null,
+      cpu !== undefined && o.durationMs > 0 ? cpu / o.durationMs : null,
+      h?.peakBytes === undefined ? null : h.peakBytes / MB,
+      peak === undefined ? null : peak / MB,
+      h?.hitRate ?? null,
+      o.node.config.cache !== true || source === 'none' ? null : source === 'miss' ? 0 : 1,
+      [...depsOf(id)].map((d) => row.get(d)!).sort((a, b) => a - b),
+    ])
+  }
+  return lines
+}
+
+/** `--profile`'s anonymous graph (`runGraphLines`), written beside the profile. */
+export async function writeRunGraph(args: RunGraphArgs): Promise<string> {
+  const outPath = graphPath(path.resolve(args.cwd, args.target))
+  const lines = runGraphLines(args)
+  await Bun.write(outPath, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
   return outPath
 }

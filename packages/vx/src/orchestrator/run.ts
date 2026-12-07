@@ -11,6 +11,7 @@ import {
   startDeferredBuilds,
 } from '../workspace/index.js'
 import { realpathSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fsClockNow } from '../memo/index.js'
 import {
@@ -44,6 +45,7 @@ import {
   signalExitCode,
   VX_RUN_TASK_ENV,
   VX_RUN_WORKSPACE_ENV,
+  type DistributionGraph,
   type MachineReport,
   type TaskExecutor,
   type WorkerAdvice,
@@ -217,7 +219,12 @@ import {
   takeHeldServers,
 } from './persistent.js'
 import { serverKey } from './persistent-task.js'
-import { writeRunProfile } from './run-artifacts.js'
+import {
+  type GraphHistory,
+  type RunMachines,
+  writeRunGraph,
+  writeRunProfile,
+} from './run-artifacts.js'
 import { createSaveLane } from './save-lane.js'
 import { commandWindows } from './command-windows.js'
 import type { CoreRunOptions, HeldPersistent, RunOptions, RunSummary } from './options.js'
@@ -1854,6 +1861,16 @@ async function runOnBus(
           }),
         )
         log.status(`vx: profile written to ${wrote}`)
+        const graph = await step('vx:profile', async () =>
+          writeRunGraph({
+            target: profile,
+            cwd: options.cwd,
+            outcomes: list,
+            history: await graphHistory(prepared.localCache, prepared.branch(), nodes),
+            machines: runMachines(executors, reports, runStartHrTimeNs),
+          }),
+        )
+        log.status(`vx: run graph written to ${graph}`)
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         warnOf(log)(
@@ -2898,6 +2915,20 @@ function executorReports(warn: (line: string) => void) {
           ),
         [],
       ),
+    graph: (e: TaskExecutor): DistributionGraph | undefined =>
+      ask(
+        e,
+        'graph',
+        () => e.distribution?.graph?.(),
+        (g) =>
+          typeof g === 'object' &&
+          g !== null &&
+          Array.isArray((g as DistributionGraph).sizes) &&
+          Array.isArray((g as DistributionGraph).workers)
+            ? (g as DistributionGraph)
+            : undefined,
+        undefined,
+      ),
     machines: (e: TaskExecutor): readonly MachineReport[] =>
       ask(e, 'machines', () => e.distribution?.machines?.(), list<MachineReport>, []),
     advice: (e: TaskExecutor): readonly WorkerAdvice[] =>
@@ -2967,4 +2998,83 @@ function overlappingOf(nodes: ReadonlyMap<string, TaskNode>): {
     for (const outside of n.outsideAdders ?? []) add(n.id, outside)
   }
   return adders.size === 0 ? {} : { overlapping: adders }
+}
+
+/**
+ * What history knew of each task as the run ends, before its own rows land:
+ * the timings a plan read (a history server's imported ones too). An
+ * unreadable history knows none.
+ */
+async function graphHistory(
+  cache: Cache,
+  branch: string | null,
+  nodes: ReadonlyMap<string, TaskNode>,
+): Promise<ReadonlyMap<string, GraphHistory>> {
+  const ids: string[] = []
+  for (const n of nodes.values()) if (!isGroupTask(n)) ids.push(n.id)
+  const out = new Map<string, GraphHistory>()
+  try {
+    const h = new LocalHistoryProvider(
+      indexDb(cache),
+      undefined,
+      branch,
+      taskDefinitions(nodes.values()),
+    )
+    const needs = await h.resourcesFor(ids)
+    const table = await h.loadFor(ids)
+    for (const id of ids) {
+      const n = needs.get(id)
+      const t = table.get(id)
+      if (n === undefined && t === undefined) continue
+      out.set(id, {
+        ms: n?.p50DurationMs,
+        slowMs: n?.slowDurationMs,
+        cores: n?.maxCpuParallelism,
+        peakBytes: n?.maxPeakRssBytes,
+        hitRate: t?.hitRate,
+      })
+    }
+  } catch {
+    // History is observability: an unreadable one knows no task.
+  }
+  return out
+}
+
+/**
+ * The run's machines for the graph: a distributing executor's, its times
+ * from the run's start, else this one machine.
+ */
+function runMachines(
+  executors: readonly TaskExecutor[],
+  reports: ReturnType<typeof executorReports>,
+  runStartNs: bigint,
+): RunMachines {
+  const startMs = performance.now() - Number(process.hrtime.bigint() - runStartNs) / 1e6
+  for (const e of executors) {
+    const g = reports.graph(e)
+    if (g === undefined) continue
+    const at = (t: number | null): number | null => (t === null ? null : t - startMs)
+    return {
+      max: g.max,
+      sizes: g.sizes,
+      workers: g.workers.map((w) => ({
+        size: w.size,
+        askedMs: w.askedAt - startMs,
+        joinedMs: at(w.joinedAt),
+        lostMs: at(w.lostAt),
+      })),
+    }
+  }
+  return {
+    max: 1,
+    sizes: [
+      {
+        cores: os.availableParallelism(),
+        memoryBytes: os.totalmem(),
+        startupHistMs: 0,
+        startupRealMs: 0,
+      },
+    ],
+    workers: [{ size: 0, askedMs: 0, joinedMs: 0, lostMs: null }],
+  }
 }
