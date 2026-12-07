@@ -719,6 +719,21 @@ it('ranks the waiting again when history lands: a long root goes before later sh
   expect(late.endMs).toBeLessThanOrEqual(known.endMs * 1.02)
 })
 
+// The same queue told no join spread: as joins took longer, two workers
+// asked at the first join for shards were planned no task, yet joined at
+// 140 and 142.5 s to an empty queue. One the plan gives no task while its
+// size's joins keep exactly is cancelled before it joins.
+it('cancels an asked worker the plan gives no task', () => {
+  const graph = ciShaped()
+  const r = simulate(graph, {
+    sizes: [small],
+    warmUpMs: (n: number): number => 55_000 + n * 2_500,
+    likely: misses(graph),
+    historyAt: 300,
+  })
+  expect(r.workers.filter((w) => w.joinedAt !== undefined && w.tasks === 0)).toEqual([])
+})
+
 // Main's deploy (2026-11-11) read the files its uncached build left on
 // its worker; the plan let that worker go, and the deploy ran the 25 s
 // build again on the run's last worker, past the chain. Planned with the

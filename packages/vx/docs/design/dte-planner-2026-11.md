@@ -132,6 +132,9 @@ within a warm-up; one handed over later gets a worker asked in time. All
 staying while any such task was open held 2.2 to 3.4 times the floor on
 graphs a third unmeasured, 1.5 to 2.1 times after. A joined worker that has run no task yet stays for the work the
 plan gives it: leaving would make it a worker that joined for nothing.
+One asked and not joined that the plan gives no task is cancelled when
+its size's joins keep exactly (no learned join spread): on a CI queue
+whose joins slowed, two such joined an empty queue.
 A running task 5% past its time makes the plan again then
 (M 2026-12-06: "more than 5%").
 

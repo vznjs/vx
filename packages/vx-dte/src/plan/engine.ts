@@ -2739,14 +2739,17 @@ export class Engine {
           continue
         }
         // one asked and not joined goes once its platform has no task left: before, only estimates say it is
-        // not needed, and a sim of CI-shaped runs ended 11 s later cancelling on them; a joined one, not blind
+        // not needed, and a sim of CI-shaped runs ended 11 s later cancelling on them; a joined one, not blind.
+        // But one the plan gives no task while its size's joins keep exactly goes: it would join for nothing
+        // (M, 2026-12-06: "EMPTY WORKERS SHOULD NEVER EVER HAPPEN"; sim runs with an empty worker 31 to 3)
         const left = openOn[sizePlat[w.size]!]!
+        const idle = nx === Infinity && !blind && this.sizes[w.size]!.spreadMs === 0
         const pl = sizePlat[w.size]!
         if (w.joinedAt !== undefined && need[pl]! > 1e-9) {
           need[pl] = need[pl]! - w.cores
           continue
         }
-        if (w.joinedAt === undefined ? left > 0 : blind && left > 0) continue
+        if (w.joinedAt === undefined ? left > 0 && !idle : blind && left > 0) continue
         w.leftAt = t
         if (nx === Infinity) {
           leave.push(w.ix)
