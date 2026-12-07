@@ -77,7 +77,13 @@ a worker that holds the files it reads runs there.
 
 **The plan** (`plan3`). Each task, least slack first, is inserted where
 it adds least expected lateness, then least held time: a worker's room
-free the moment it is ready, or a new worker asked one warm-up before it
+free the moment it is ready (a task may overshoot a worker's cores by
+under one, every task there then running that much slower: what that
+stretch adds past the run's end through the tasks running there, or
+started now, counts as its lateness, so a 2.25-core task goes beside a
+2-core chain on a 4-core worker only when nothing else ends sooner, a
+worker with room soon after included; a task the plan starts later is
+planned again then, beside what runs), or a new worker asked one warm-up before it
 is ready (now, for a size whose joins spread or whose spread no run
 has learned: when it joins is not known). It waits for room behind
 an unrelated task only when no new worker can join by then: a wait there
@@ -155,8 +161,9 @@ A running task 5% past its time makes the plan again then
 
 **Big graphs** (`plan4`). Past 10,000 open tasks one forward, event-driven
 list schedule with backfill plans instead: each worker's next task the
-one with the longest tail that fits now, workers asked one warm-up before a
-task with no room is ready.
+one with the longest tail that fits now (on the worker whose tasks running
+or started now its overshoot stretches least past the run's end), workers asked one
+warm-up before a task with no room is ready.
 
 ## The constants
 

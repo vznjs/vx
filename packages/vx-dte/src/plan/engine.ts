@@ -1104,6 +1104,8 @@ export class Engine {
       tag?: number
       /** Its running tasks whose ends are uncertain: what a task after them may wait for. */
       unc?: { F: number; sd: number; c: number; i: number }[]
+      /** The tasks on it, running or placed: what a task overfilling it stretches. */
+      mem?: number[]
       /** Tasks placed on it whose ready time has spread: what a task before them risks delaying. */
       res?: {
         K: number
@@ -1416,6 +1418,8 @@ export class Engine {
         const s = slotOf.get(w)
         if (s !== undefined) take(s, t, f, cEst[i]!)
         if (s !== undefined) {
+          st[i] = t
+          ;(s.mem ??= []).push(i)
           const sd = this.sdOf(i)
           if (sd > 0) (s.unc ??= []).push({ F: f, sd, c: cEst[i]!, i })
         }
@@ -1477,6 +1481,35 @@ export class Engine {
       }
       return p
     }
+    // the run's lateness c more cores on [S, F) add by stretching the tasks already on s: past its cores, every
+    // task there runs slower (the sim's and a machine's sharing), and one on the critical path ends the run later.
+    // Only one running or started now: one the plan starts later is planned again then, beside what runs
+    const co = (s: Slot, S: number, F: number, c: number): number => {
+      if (s.mem === undefined) return 0
+      const { T, L } = s
+      let over = false
+      for (let k = at(T, S); k < T.length - 1 && T[k]! < F && !over; k++)
+        over = L[k]! + c > s.cores + 1e-9
+      if (!over) return 0
+      let p = 0
+      for (const j of s.mem) {
+        if (st[j]! > t + 1e-6) continue
+        const a = Math.max(S, st[j]!)
+        const b = Math.min(F, fin[j]!)
+        if (b <= a + 1e-6) continue
+        let lost = 0
+        for (let k = at(T, a); k < T.length - 1 && T[k]! < b; k++) {
+          const l = L[k]!
+          if (l + c <= s.cores + 1e-9) continue
+          const w = Math.min(b, T[k + 1]!) - Math.max(a, T[k]!)
+          if (w > 0) lost += w * (Math.min(1, s.cores / l) - s.cores / (l + c))
+        }
+        if (lost <= 1e-6) continue
+        const f = fin[j]! + tail[j]! - E[j]! - D
+        p += Math.max(0, f + lost) - Math.max(0, f)
+      }
+      return p
+    }
     // a start at S on s, expected: past the running tasks it waits for, whose ends are uncertain, and its upstream's
     const expStart = (
       s: Slot,
@@ -1533,6 +1566,8 @@ export class Engine {
       let bF = Infinity
       let bX = Infinity
       let bL = Infinity
+      // what its place there stretches the tasks already there by
+      let bC = 0
       // how much ending at F is expected to end the run late: E[max(its path, the run's end)] − E[the run's end]
       const sdi = this.sdOf(i)
       const pathV = sdi * sdi + Math.max(0, this.tv[i]! - sdi * sdi)
@@ -1578,7 +1613,8 @@ export class Engine {
         const xs = expStart(s, S, c, r, rsd, rd) - S
         const F = K + d + xs
         // in time: the one it adds least held time to, then the soonest end; late: the soonest end
-        const lt = lateBy(F) + risk(s, S, F, c, sdi)
+        const sc = co(s, S, F, c)
+        const lt = lateBy(F) + risk(s, S, F, c, sdi) + sc
         const X = !soon ? (lt <= 1e-6 ? addedHold(s, S, F, c) : Infinity) : 0
         const bOn = bL <= 1e-6
         const on = lt <= 1e-6
@@ -1603,6 +1639,7 @@ export class Engine {
           bF = F
           bX = X
           bL = lt
+          bC = sc
         }
       }
       // a slot that runs it from r unstretched (and, in time, adds nothing held): nothing ends it sooner
@@ -1650,6 +1687,11 @@ export class Engine {
           bX = 0
           bL = l0
         } else for (const s of byPlat[p]!) consider(s)
+      }
+      // free now only by slowing what runs there past the run's end: room soon after may end the run sooner
+      if (bC > 1e-6) {
+        strict = false
+        for (const s of byPlat[p]!) consider(s)
       }
       // no worker runs it the moment it is ready: a new one does when it can join by then, else it waits for room
       if (bs === undefined) {
@@ -1742,6 +1784,7 @@ export class Engine {
           })
       }
       take(bs, bK < Infinity ? bK : bS, bF, c)
+      ;(bs.mem ??= []).push(i)
       if (bS < bs.first) bs.first = bS
       fin[i] = bF
       st[i] = bS
@@ -2158,6 +2201,22 @@ export class Engine {
         v += hist[k]![1] * Math.max(1, (s.load + hist[k]![0]) / s.cores)
       return v
     }
+    // the run's lateness c more cores from x for d add by stretching the tasks running on s (plan3's `co`)
+    const co = (s: Slot, c: number, x: number, d: number): number => {
+      const l = s.load
+      if (l + c <= s.cores + 1e-9) return 0
+      const slow = Math.min(1, s.cores / l) - s.cores / (l + c)
+      let p = 0
+      for (let k = 0; k < s.run.length; k++) {
+        const j = s.run[k]!
+        if (st[j]! > t + 1e-6) continue
+        const w = Math.min(fin[j]!, x + d) - x
+        if (w <= 0) continue
+        const f = fin[j]! + tail[j]! - E[j]! - D
+        p += Math.max(0, f + w * slow) - Math.max(0, f)
+      }
+      return p
+    }
     // the busiest open slot with room for i now; on the waiting task's reservation only in its gap
     const bestOpen = (
       i: number,
@@ -2172,22 +2231,28 @@ export class Engine {
       let b: Slot | undefined
       const kept = this.planned[i]!
       let bLate = Infinity
+      let bCo = Infinity
       const o = openL[p]!
       for (let k = 0; k < o.length; k++) {
         const s = o[k]!
         if (!fitsOn(s, s.load, c) || !okOn(i, s, x)) continue
+        // least stretch of the critical tasks running there first
+        const sc = co(s, c, x, E[i]! * Math.max(1, (s.load + c) / s.cores))
+        if (sc > bCo + 1e-6) continue
+        const less = sc < bCo - 1e-6
         // one history never measured: the slot it is expected to end least late on
         if (this.kms[i] == null) {
           const L = lateOf(i, x + E[i]! * stretch(i, s, c))
-          if (b === undefined || L < bLate - 1e-6) {
+          if (b === undefined || less || L < bLate - 1e-6) {
             b = s
             bLate = L
+            bCo = sc
             continue
           }
           if (L > bLate + 1e-6) continue
         }
         // the one busy longest, then the busiest, then the one the last plan had it on
-        if (b !== undefined) {
+        if (b !== undefined && !less) {
           const us = untilOf(s)
           const ub = untilOf(b)
           if (
@@ -2222,6 +2287,7 @@ export class Engine {
         )
           continue
         b = s
+        bCo = sc
       }
       return b
     }

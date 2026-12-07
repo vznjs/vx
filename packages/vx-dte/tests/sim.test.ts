@@ -705,6 +705,25 @@ it('a run told its runners join one after another ends on its chain', () => {
   expect(r.endMs).toBeLessThanOrEqual(57_500 + 73_200 + 1_000)
 })
 
+// Booked as measured, a task may overshoot a worker's cores by under one (the fill rule): the plan put a
+// 2.25-core task beside a 2-core chain on one 4-core worker, every task there ran 4.25/4 as long, and the
+// chain ended 3.1 s late (2026-12-07). What it stretches the tasks already there by counts as its lateness.
+it('puts no task where it stretches the chain past its end', () => {
+  const task = (id: string, ms: number, cores: number): SimTask => ({
+    id,
+    deps: [],
+    exec: true,
+    cache: true,
+    ran: { ms, cores, memory: 1e9 },
+    known: { ms, cores, memory: 1e9 },
+  })
+  const r = simulate([task('chain', 100_000, 2), task('other', 50_000, 2.25)], {
+    sizes: [{ name: 's', max: 2, cpu: 4, memory: 16e9 }],
+    warmUpMs: () => 20_000,
+  })
+  expect(r.endMs).toBe(20_000 + 100_000)
+})
+
 // Main 1c91c9d (2026-11-07): the roots joined the queue 0.7 s in, before
 // the default branch's timings landed, each ranked as an unknown task's
 // 30 s; the 46 shards ready after check.bun ranked by history and went
