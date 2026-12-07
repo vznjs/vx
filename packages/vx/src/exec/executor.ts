@@ -594,8 +594,8 @@ export interface Distribution {
 
 /** The machines one distributed run could use and did, with no name in it. */
 export interface DistributionGraph {
-  /** The most workers it may run at once. */
-  readonly max: number
+  /** The most workers it may run at once; null: no cap. */
+  readonly max: number | null
   readonly sizes: readonly {
     readonly cores: number
     readonly memoryBytes: number

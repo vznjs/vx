@@ -1921,6 +1921,25 @@ it('reports its sizes and workers for the run graph', async () => {
   }
 })
 
+it('a size with no max leaves the run graph uncapped; a worker back keeps its ask', async () => {
+  const h = await harness(new Map([node('t1')]), undefined, 60_000)
+  try {
+    h.o.spawned('mac#1', { size: 'mac', cpu: 1, memory: 1 })
+    const first = await h.worker(1, 'mac#1')
+    await first.poll()
+    await first.leave()
+    await h.worker(1, 'mac#1')
+    const g = h.o.graph([{ name: 'mac', max: Infinity, cpu: 1, memory: 1 }], () => undefined)
+    expect(g.max).toBeNull()
+    expect(g.workers.map((w) => [w.size, w.askedAt === null, w.joinedAt === null])).toEqual([
+      [0, false, false],
+      [0, true, false],
+    ])
+  } finally {
+    await h.stop()
+  }
+})
+
 // 2026-10-23: "a generated Chrome profile with all workers and tasks
 // they executed in time so you could debug better".
 it('profiles the run: each worker’s tasks on their own lanes, the run’s waits and restores', async () => {

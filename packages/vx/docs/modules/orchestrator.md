@@ -2980,8 +2980,9 @@ own process is named `run`.
 
 The run's graph with no names (`profile.jsonl`, format in `docs/cli.md`):
 a shuffled topological order of the tasks with a command, deps through
-groups and no-ops, history's view of each task (`LocalHistory`, read before
-the run's rows land) beside this run's, and the machines from the first
+groups and no-ops, history's view of each task (this machine's `LocalHistory`, read
+before the run's rows land: a history server's imported timings
+included, its slow times only as this machine kept them) beside this run's, and the machines from the first
 executor whose `Distribution.graph` answers, else this machine as one
 worker.
 

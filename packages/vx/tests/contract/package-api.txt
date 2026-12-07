@@ -815,7 +815,7 @@ export interface Distribution {
 }
 == type DistributionGraph (src/exec/executor.ts)
 export interface DistributionGraph {
-  readonly max: number
+  readonly max: number | null
   readonly sizes: readonly {
     readonly cores: number
     readonly memoryBytes: number

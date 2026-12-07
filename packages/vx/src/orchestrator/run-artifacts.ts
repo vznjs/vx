@@ -3,7 +3,9 @@
 // hrtime spans the runner already captures. Default path: profile.json
 // (cwd-relative).
 
+import os from 'node:os'
 import path from 'node:path'
+import type { DistributionGraph } from '../exec/index.js'
 import { deriveCacheSource, type TaskOutcome } from '../graph/index.js'
 
 export interface ProfileArgs {
@@ -143,7 +145,7 @@ export interface RunGraphArgs {
 
 /** The machines of a run, as `Distribution.graph` reports them, its times moved to the run's start. */
 export interface RunMachines {
-  readonly max: number
+  readonly max: number | null
   readonly sizes: readonly {
     readonly cores: number
     readonly memoryBytes: number
@@ -224,9 +226,10 @@ export function runGraphLines(args: Omit<RunGraphArgs, 'target' | 'cwd'>): unkno
   for (const id of order) {
     const o = byId.get(id)!
     const h = args.history.get(id)
-    const ran = o.status !== 'skipped'
-    const cpu = o.usage?.cpuMs
-    const peak = o.usage?.peakRssBytes
+    // A stopped task's time is to its stop, not its end: unknown.
+    const ran = o.status !== 'skipped' && o.status !== 'aborted'
+    const cpu = ran ? o.usage?.cpuMs : undefined
+    const peak = ran ? o.usage?.peakRssBytes : undefined
     const source = deriveCacheSource(o.status)
     lines.push([
       ran ? o.durationMs : null,
@@ -250,4 +253,73 @@ export async function writeRunGraph(args: RunGraphArgs): Promise<string> {
   const lines = runGraphLines(args)
   await Bun.write(outPath, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
   return outPath
+}
+
+/**
+ * The run's machines for the graph: the first distributing executor's
+ * (`Distribution.graph`), its times moved to the run's start (`startMs`, on
+ * `performance.now()`), else this one machine.
+ */
+export function runMachines(
+  graphs: readonly (DistributionGraph | undefined)[],
+  startMs: number,
+): RunMachines {
+  const g = graphs.find((x) => x !== undefined)
+  if (g !== undefined) {
+    const at = (t: number | null): number | null => (t === null ? null : t - startMs)
+    return {
+      max: g.max,
+      sizes: g.sizes,
+      workers: g.workers.map((w) => ({
+        size: w.size,
+        askedMs: at(w.askedAt),
+        joinedMs: at(w.joinedAt),
+        lostMs: at(w.lostAt),
+      })),
+    }
+  }
+  return {
+    max: 1,
+    sizes: [
+      {
+        cores: os.availableParallelism(),
+        memoryBytes: os.totalmem(),
+        startupHistMs: 0,
+        startupRealMs: 0,
+      },
+    ],
+    workers: [{ size: 0, askedMs: 0, joinedMs: 0, lostMs: null }],
+  }
+}
+
+/** `Distribution.graph`'s answer, checked whole: a bad one is left out, the graph this machine's. */
+export function isDistributionGraph(g: unknown): g is DistributionGraph {
+  const num = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v >= 0
+  const numOrNull = (v: unknown): boolean => v === null || num(v)
+  if (typeof g !== 'object' || g === null) return false
+  const { max, sizes, workers } = g as Record<string, unknown>
+  if (!(max === null || num(max)) || !Array.isArray(sizes) || !Array.isArray(workers)) return false
+  const sizeOk = (s: unknown): boolean => {
+    if (typeof s !== 'object' || s === null) return false
+    const r = s as Record<string, unknown>
+    return (
+      num(r['cores']) &&
+      num(r['memoryBytes']) &&
+      numOrNull(r['startupHistMs']) &&
+      numOrNull(r['startupRealMs'])
+    )
+  }
+  const workerOk = (w: unknown): boolean => {
+    if (typeof w !== 'object' || w === null) return false
+    const r = w as Record<string, unknown>
+    const size = r['size']
+    return (
+      (size === null ||
+        (Number.isInteger(size) && (size as number) >= 0 && (size as number) < sizes.length)) &&
+      numOrNull(r['askedAt']) &&
+      numOrNull(r['joinedAt']) &&
+      numOrNull(r['lostAt'])
+    )
+  }
+  return sizes.every(sizeOk) && workers.every(workerOk)
 }

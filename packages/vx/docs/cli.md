@@ -2390,7 +2390,7 @@ Each line is one array, no keys, `null` for unknown:
 
 | Line   | Holds                                                                                                                |
 | ------ | -------------------------------------------------------------------------------------------------------------------- |
-| first  | `[1, maxWorkers]`: the format, and the most workers the run could use                                                |
+| first  | `[1, maxWorkers]`: the format, and the most workers the run could use (`null`: no cap)                                               |
 | `"s"`  | a worker size on offer: `cores`, `memMb`, `startupHistMs`, `startupRealMs`                                           |
 | `"w"`  | a worker the run asked for: `size` (its `"s"` line, from 0), `askedMs`, `joinedMs`, `lostMs`                         |
 | a task | `realMs`, `histMs`, `spreadMs`, `histCores`, `realCores`, `histPeakMb`, `realPeakMb`, `histHit`, `realHit`, `[deps]` |
@@ -2403,7 +2403,7 @@ Each line is one array, no keys, `null` for unknown:
 - `deps` are the rows of the tasks it waits on, all earlier. A group or a task with no command has no row: its dependants wait on what it waits on.
 - Numbers are exact: ms, cores and MB (10^6 bytes) as measured, never rounded.
 - `hist*` is what history knew before the run: `histMs` its usual time, `spreadMs` how much longer its slow run took, `histHit` its share of hits.
-- `real*` is this run: `realMs` its time (a hit's restore), `realCores` its CPU time over `realMs`, `realHit` 1 for a hit, 0 for a miss, `null` when it has no cache or never ran.
+- `real*` is this run: `realMs` its time (a hit's restore), `realCores` its CPU time over `realMs`, `realHit` 1 for a hit, 0 for a miss, `null` when it has no cache or never ran. A task the run stopped has no `real*` times.
 - `askedMs`, `joinedMs` and `lostMs` count from the run's start. A worker that joined on its own has `size` and `askedMs` `null`; one that never joined has `joinedMs` `null`.
 - Without Distributed task execution, the one size is this machine (`startup` 0) and the one worker joined at 0.
 

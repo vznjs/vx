@@ -6,7 +6,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { graphPath, runGraphLines, writeRunProfile } from '../src/orchestrator/run-artifacts.js'
+import {
+  graphPath,
+  isDistributionGraph,
+  runGraphLines,
+  runMachines,
+  writeRunProfile,
+} from '../src/orchestrator/run-artifacts.js'
 import type { TaskOutcome } from '../src/graph/outcome.js'
 import type { TaskNode } from '../src/graph/task-graph.js'
 import { type Logger } from '../src/report/index.js'
@@ -421,6 +427,17 @@ describe('runGraphLines', () => {
     expect(firsts.size).toBe(1)
   })
 
+  it('a stopped task has no times: they end at its stop', () => {
+    const stopped = at('a#b', [], {
+      status: 'aborted',
+      usage: { cpuMs: 5, peakRssBytes: 1e6 },
+    } as Partial<TaskOutcome>)
+    const [row] = runGraphLines({ outcomes: [stopped], history: new Map(), machines: local }).slice(
+      3,
+    )
+    expect([row![0], row![4], row![6]]).toEqual([null, null, null])
+  })
+
   it('a skipped task has no times; an uncached task has no hit', () => {
     const skipped = at('a#b', [], { status: 'skipped' } as Partial<TaskOutcome>)
     const uncached = at('a#c', [])
@@ -433,6 +450,42 @@ describe('runGraphLines', () => {
     }).slice(3)
     expect(rows.map((r) => [r[0], r[8]])).toContainEqual([null, null])
     expect(rows.map((r) => [r[0], r[8]])).toContainEqual([1000.5, null])
+  })
+
+  it('moves an executor’s times to the run’s start, else is this machine', () => {
+    const g = {
+      max: null,
+      sizes: [{ cores: 2, memoryBytes: 4e9, startupHistMs: null, startupRealMs: 900 }],
+      workers: [
+        { size: 0, askedAt: 1100, joinedAt: 2000, lostAt: 2500 },
+        { size: null, askedAt: null, joinedAt: 1500, lostAt: null },
+      ],
+    }
+    expect(runMachines([undefined, g], 1000).workers).toEqual([
+      { size: 0, askedMs: 100, joinedMs: 1000, lostMs: 1500 },
+      { size: null, askedMs: null, joinedMs: 500, lostMs: null },
+    ])
+    const here = runMachines([undefined], 1000)
+    expect([here.max, here.sizes.length, here.workers]).toEqual([
+      1,
+      1,
+      [{ size: 0, askedMs: 0, joinedMs: 0, lostMs: null }],
+    ])
+  })
+
+  it('takes an executor’s graph only whole: every number finite, every size in range', () => {
+    const size = { cores: 2, memoryBytes: 4e9, startupHistMs: null, startupRealMs: null }
+    const worker = { size: 0, askedAt: 1, joinedAt: null, lostAt: null }
+    expect(isDistributionGraph({ max: 3, sizes: [size], workers: [worker] })).toBe(true)
+    for (const bad of [
+      null,
+      { max: 'x', sizes: [], workers: [] },
+      { max: Infinity, sizes: [], workers: [] },
+      { max: 1, sizes: [size], workers: [null] },
+      { max: 1, sizes: [size], workers: [{ ...worker, size: 1 }] },
+      { max: 1, sizes: [{ ...size, cores: NaN }], workers: [] },
+    ])
+      expect(isDistributionGraph(bad)).toBe(false)
   })
 
   it('is written beside the profile, under its base name', () => {

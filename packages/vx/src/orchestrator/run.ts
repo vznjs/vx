@@ -11,7 +11,6 @@ import {
   startDeferredBuilds,
 } from '../workspace/index.js'
 import { realpathSync } from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fsClockNow } from '../memo/index.js'
 import {
@@ -221,7 +220,8 @@ import {
 import { serverKey } from './persistent-task.js'
 import {
   type GraphHistory,
-  type RunMachines,
+  isDistributionGraph,
+  runMachines,
   writeRunGraph,
   writeRunProfile,
 } from './run-artifacts.js'
@@ -1861,21 +1861,29 @@ async function runOnBus(
           }),
         )
         log.status(`vx: profile written to ${wrote}`)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        warnOf(log)(
+          `vx: failed to write profile: ${msg} — the run's verdict stands; fix the path and re-run`,
+        )
+      }
+      try {
         const graph = await step('vx:profile', async () =>
           writeRunGraph({
             target: profile,
             cwd: options.cwd,
             outcomes: list,
             history: await graphHistory(prepared.localCache, prepared.branch(), nodes),
-            machines: runMachines(executors, reports, runStartHrTimeNs),
+            machines: runMachines(
+              executors.map(reports.graph),
+              performance.now() - Number(process.hrtime.bigint() - runStartHrTimeNs) / 1e6,
+            ),
           }),
         )
         log.status(`vx: run graph written to ${graph}`)
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        warnOf(log)(
-          `vx: failed to write profile: ${msg} — the run's verdict stands; fix the path and re-run`,
-        )
+        warnOf(log)(`vx: failed to write the run graph: ${msg} — the run's verdict stands`)
       }
     }
     // Record the run in one SQLite transaction (one fsync), with the invocation
@@ -2920,13 +2928,12 @@ function executorReports(warn: (line: string) => void) {
         e,
         'graph',
         () => e.distribution?.graph?.(),
-        (g) =>
-          typeof g === 'object' &&
-          g !== null &&
-          Array.isArray((g as DistributionGraph).sizes) &&
-          Array.isArray((g as DistributionGraph).workers)
-            ? (g as DistributionGraph)
-            : undefined,
+        (g) => {
+          if (g === undefined) return undefined
+          if (!isDistributionGraph(g))
+            throw new Error('not a DistributionGraph (max, sizes, workers of finite numbers)')
+          return g
+        },
         undefined,
       ),
     machines: (e: TaskExecutor): readonly MachineReport[] =>
@@ -3038,43 +3045,4 @@ async function graphHistory(
     // History is observability: an unreadable one knows no task.
   }
   return out
-}
-
-/**
- * The run's machines for the graph: a distributing executor's, its times
- * from the run's start, else this one machine.
- */
-function runMachines(
-  executors: readonly TaskExecutor[],
-  reports: ReturnType<typeof executorReports>,
-  runStartNs: bigint,
-): RunMachines {
-  const startMs = performance.now() - Number(process.hrtime.bigint() - runStartNs) / 1e6
-  for (const e of executors) {
-    const g = reports.graph(e)
-    if (g === undefined) continue
-    const at = (t: number | null): number | null => (t === null ? null : t - startMs)
-    return {
-      max: g.max,
-      sizes: g.sizes,
-      workers: g.workers.map((w) => ({
-        size: w.size,
-        askedMs: at(w.askedAt),
-        joinedMs: at(w.joinedAt),
-        lostMs: at(w.lostAt),
-      })),
-    }
-  }
-  return {
-    max: 1,
-    sizes: [
-      {
-        cores: os.availableParallelism(),
-        memoryBytes: os.totalmem(),
-        startupHistMs: 0,
-        startupRealMs: 0,
-      },
-    ],
-    workers: [{ size: 0, askedMs: 0, joinedMs: 0, lostMs: null }],
-  }
 }

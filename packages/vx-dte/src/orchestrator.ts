@@ -115,6 +115,8 @@ interface Worker extends RecordedWorker {
   readonly id: string
   /** When it was lost (`lose`). */
   lostAt?: number
+  /** The id this run started it as (`spawned`), when it did. */
+  readonly spawnId?: string
   /** Tasks it finished. */
   ran: number
   /** Sent to it and not finished: running there or in its queue. */
@@ -648,17 +650,26 @@ export class Orchestrator extends RunReport<Worker> {
    * The sizes on offer and the workers asked or joined (`Distribution.graph`):
    * `startupHist` is each size's warm-up as history knew it before the run.
    */
-  graph(sizes: readonly Size[], startupHist: (size: string) => number | undefined): DistributionGraph {
+  graph(
+    sizes: readonly Size[],
+    startupHist: (size: string) => number | undefined,
+  ): DistributionGraph {
     const index = new Map(sizes.map((s, i) => [s.name, i]))
-    const joined = [...this.workers.values(), ...this.gone]
-    const byLabel = new Map(joined.map((a) => [a.label, a]))
-    const warmUps = new Map<string, number[]>()
+    const joined = [...this.workers.values(), ...this.gone].sort((a, b) => a.joinedAt - b.joinedAt)
+    // The first of each spawn id to join is the one asked; one back after it
+    // left joined on its own, its warm-up not a start's.
+    const first = new Map<string, Worker>()
     for (const a of joined)
+      if (a.spawnId !== undefined && !first.has(a.spawnId)) first.set(a.spawnId, a)
+    const warmUps = new Map<string, number[]>()
+    for (const a of first.values())
       if (a.declared !== undefined && a.warmUpMs !== undefined)
-        (warmUps.get(a.declared.size) ?? warmUps.set(a.declared.size, []).get(a.declared.size)!).push(a.warmUpMs)
+        (warmUps.get(a.declared.size) ?? warmUps.set(a.declared.size, []).get(a.declared.size)!).push(
+          a.warmUpMs,
+        )
     const workers: DistributionGraph['workers'][number][] = []
     for (const [id, { at, declared }] of this.spawnedAt) {
-      const a = byLabel.get(id)
+      const a = first.get(id)
       workers.push({
         size: index.get(declared.size) ?? null,
         askedAt: at,
@@ -667,17 +678,26 @@ export class Orchestrator extends RunReport<Worker> {
       })
     }
     for (const a of joined)
-      if (a.declared === undefined || !this.spawnedAt.has(a.label))
-        workers.push({ size: null, askedAt: null, joinedAt: a.joinedAt, lostAt: a.lostAt ?? null })
+      if (a.spawnId === undefined || first.get(a.spawnId) !== a)
+        workers.push({
+          size: a.declared === undefined ? null : (index.get(a.declared.size) ?? null),
+          askedAt: null,
+          joinedAt: a.joinedAt,
+          lostAt: a.lostAt ?? null,
+        })
     return {
-      max: sizes.reduce((n, s) => n + s.max, 0),
+      // A size with no max has no cap: neither has the run.
+      max: sizes.some((s) => !Number.isFinite(s.max))
+        ? null
+        : sizes.reduce((n, s) => n + s.max, 0),
       sizes: sizes.map((s) => {
         const real = warmUps.get(s.name)
         return {
           cores: s.cpu,
           memoryBytes: s.memory,
           startupHistMs: startupHist(s.name) ?? null,
-          startupRealMs: real === undefined ? null : real.reduce((x, y) => x + y, 0) / real.length,
+          startupRealMs:
+            real === undefined ? null : real.reduce((x, y) => x + y, 0) / real.length,
         }
       }),
       workers,
@@ -2135,6 +2155,7 @@ export class Orchestrator extends RunReport<Worker> {
         warmUpMs,
         joinedAt: performance.now(),
         declared: spawn?.declared,
+        ...(spawn === undefined ? {} : { spawnId: info.id as string }),
         ran: 0,
         done: [],
         usage: new Usage(),
