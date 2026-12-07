@@ -1894,18 +1894,43 @@ it('reports its sizes and workers for the run graph', async () => {
   try {
     h.o.spawned('small#1', { size: 'small', cpu: 1, memory: 1 })
     h.o.spawned('small#2', { size: 'small', cpu: 1, memory: 1 })
-    await h.worker(1, 'small#1')
+    const a = await h.worker(1, 'small#1')
     await h.worker(1)
+    const done = h.o.execute(h.req('t1'))
+    expect(await a.batches()).toEqual([['t1']])
+    await a.finish('t1')
+    await done
     const sizes = [
-      { name: 'big', max: 2, cpu: 8, memory: 32e9 },
+      { name: 'big', max: 2, cpu: 8, memory: 32e9, platform: 'darwin-arm64' },
       { name: 'small', max: 3, cpu: 1, memory: 1 },
     ]
-    const g = h.o.graph(sizes, (s) => (s === 'small' ? 31_000 : undefined))
+    const g = h.o.graph(
+      sizes,
+      (s) =>
+        s === 'small' ? { startupMs: 31_000, joinSpreadMs: 400, pace: 1.2, paceSpread: 0.1 } : {},
+      new Map([['t1', { platform: 'linux-x64', histServersMs: 900 }]]),
+      'linux-x64',
+    )
     expect(g.max).toBe(5)
-    expect(g.sizes.map((s) => [s.cores, s.memoryBytes, s.startupHistMs])).toEqual([
-      [8, 32e9, null],
-      [1, 1, 31_000],
+    expect(
+      g.sizes.map((s) => [
+        s.cores,
+        s.memoryBytes,
+        s.max,
+        s.platform,
+        s.startupHistMs,
+        s.joinSpreadMs,
+        s.pace,
+        s.paceSpread,
+      ]),
+    ).toEqual([
+      [8, 32e9, 2, 'darwin-arm64', null, null, null, null],
+      [1, 1, 3, 'linux-x64', 31_000, 400, 1.2, 0.1],
     ])
+    const t1 = g.tasks['t1']!
+    expect([t1.platform, t1.worker, t1.histServersMs]).toEqual(['linux-x64', 0, 900])
+    expect(t1.restoreMs).toBeGreaterThanOrEqual(0)
+    expect(t1.saveMs).toBeGreaterThanOrEqual(0)
     expect(g.sizes[0]!.startupRealMs).toBeNull()
     expect(g.sizes[1]!.startupRealMs).toBeGreaterThanOrEqual(0)
     expect(
@@ -1929,8 +1954,14 @@ it('a size with no max leaves the run graph uncapped; a worker back keeps its as
     await first.poll()
     await first.leave()
     await h.worker(1, 'mac#1')
-    const g = h.o.graph([{ name: 'mac', max: Infinity, cpu: 1, memory: 1 }], () => undefined)
+    const g = h.o.graph(
+      [{ name: 'mac', max: Infinity, cpu: 1, memory: 1 }],
+      () => ({}),
+      new Map(),
+      'darwin-arm64',
+    )
     expect(g.max).toBeNull()
+    expect(g.sizes[0]!.max).toBeNull()
     expect(g.workers.map((w) => [w.size, w.askedAt === null, w.joinedAt === null])).toEqual([
       [0, false, false],
       [0, true, false],

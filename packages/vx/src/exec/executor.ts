@@ -599,10 +599,20 @@ export interface DistributionGraph {
   readonly sizes: readonly {
     readonly cores: number
     readonly memoryBytes: number
+    /** The most of it at once; null: no cap. */
+    readonly max: number | null
+    /** Where its tasks run, as `tasks[id].platform` names it. */
+    readonly platform: string
     /** Its warm-up as history knew it before the run; null: unknown. */
     readonly startupHistMs: number | null
     /** Its workers' mean warm-up this run; null: none joined. */
     readonly startupRealMs: number | null
+    /** How far apart its joins landed, as an earlier run learned; null: unknown. */
+    readonly joinSpreadMs: number | null
+    /** How many times history's time its tasks took, as an earlier run learned; null: unknown. */
+    readonly pace: number | null
+    /** The spread of that, over its mean; null: unknown. */
+    readonly paceSpread: number | null
   }[]
   readonly workers: readonly {
     /** Its index in `sizes`; null: it joined on its own, of no size. */
@@ -614,6 +624,24 @@ export interface DistributionGraph {
     /** null: it was not lost. */
     readonly lostAt: number | null
   }[]
+  /** What it knows of each task it was given, by id. */
+  readonly tasks: Readonly<Record<string, DistributionGraphTask>>
+}
+
+/** One task of a distributed run, as only its executor knows it. */
+export interface DistributionGraphTask {
+  /** The platform it may run on, as a size names it; absent: any. */
+  readonly platform?: string
+  /** The worker that ran it last, its index in `workers`. */
+  readonly worker?: number
+  /** ms its worker spent bringing its dependencies' outputs before its command. */
+  readonly restoreMs?: number
+  /** ms its worker spent after its command (check, save, upload). */
+  readonly saveMs?: number
+  /** ms the servers it starts took before its command could run, its cores free, as history said. */
+  readonly histServersMs?: number
+  /** That, this run. */
+  readonly realServersMs?: number
 }
 
 /** One machine an executor ran tasks on, as the run summary reports it. */
