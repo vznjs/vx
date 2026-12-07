@@ -438,6 +438,21 @@ export class ChangeJudge {
     return byServer && this.serverMayHaveWritten(abs)
   }
 
+  /**
+   * Record the named ignored paths as the cycle about to run reads them.
+   * pnpm hardlinks a `file:` dependency's files into its copy, so a save to
+   * the source rewrites the copy with no event on the copy's path: its
+   * recorded state stayed the old bytes, and the install that put them back
+   * after a checkout settled to "the same" though the run had read others.
+   */
+  private resettle(): void {
+    const named = this.ctx.namedIgnored?.() ?? []
+    if (named.length === 0) return
+    for (const p of this.lastState.keys())
+      if (named.some((n) => p === n || p.startsWith(n + path.sep)))
+        this.lastState.set(p, settledState(p))
+  }
+
   judge(): string | undefined {
     // Before any state is read: a write after this is one the judgement may not have seen.
     const at = this.ctx.clock?.() ?? Date.now()
@@ -521,6 +536,7 @@ export class ChangeJudge {
     // resetting on either, the storm ran on unnamed (macOS CI).
     if (firstAbs === undefined) return named
     this.cycle = { from: at, to: Infinity, windows: commandWindows() }
+    this.resettle()
     const byServer = this.ctx.held()
     if (!this.writtenDuringLastCycle(firstAbs, true)) {
       this.streak.n = 0
