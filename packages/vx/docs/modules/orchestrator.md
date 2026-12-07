@@ -1383,8 +1383,9 @@ export type ExtraHashes = Map<string, Promise<string>> // absolute path → hash
 // discover, project, key and fingerprint contexts so
 export function withExtraHashes<T extends object>(ctx: T, hashes: ExtraHashes | undefined): T
 export function extraHashesOf(ctx: object): ExtraHashes | undefined
-// `ctx` asking `digests` for the file's digests under each extra's recorded
-// hash; `answeredAsRecorded` tells such an answer from one that ignored it
+// core-internal, not on the façade: `ctx` asking `digests` for the file's
+// digests under each extra's recorded hash; `answeredAsRecorded` tells such
+// an answer from one that ignored it
 export function withRecordedExtras<T extends object>(
   ctx: T,
   extras: Readonly<Record<string, string>>,

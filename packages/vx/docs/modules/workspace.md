@@ -2180,9 +2180,9 @@ digest. Never a guess: a stale record refuses, so a key comes from what
 the lockfile resolves to. An extra file moved since the lock (a `link:`
 directory edited, no install) leaves the digests now unlike the record,
 so the file is held instead to its digests under the recorded extras'
-hashes (`asOf`): a lockfile changed beside the edit refuses still. The
-file names its extras, so another set of them refuses outright. A
-claimant that cannot answer so (not `lockfileClaim`) is not held.
+hashes (`asOf`): a lockfile changed beside the edit refuses still.
+Such a claimant's file names its extras, so another set of them refuses
+too. A claimant that cannot answer so (not `lockfileClaim`) is not held.
 
 The files the digests read besides the lockfile (`extras`) are handed
 to the claimant with their recorded hashes; when one moved, the digests

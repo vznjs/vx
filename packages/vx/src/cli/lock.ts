@@ -1483,12 +1483,6 @@ async function unsteadyConfigs(
 const stale = (message: string): LockProblem => ({ code: 'VX_E_LOCK', message })
 
 /**
- * Audit the lock: find and re-evaluate every config in the CURRENT
- * environment and deep-compare it with the locked object. That sees an
- * edit to the config, to a file it imports, and to the environment it
- * reads alike, and a config added or removed since.
- */
-/**
  * For each claimed file whose extra files all moved hashes, none added or
  * gone: its digests under the hashes `read` records, which prove the file
  * itself unchanged (`sameRecord`).
@@ -1510,6 +1504,12 @@ async function asRecordedOf(
   return out
 }
 
+/**
+ * Audit the lock: find and re-evaluate every config in the CURRENT
+ * environment and deep-compare it with the locked object. That sees an
+ * edit to the config, to a file it imports, and to the environment it
+ * reads alike, and a config added or removed since.
+ */
 async function checkLock(root: string, json: boolean): Promise<number> {
   const check = await audit(root, warnToStderr)
   // A warning, as `vx lock` says it: the CI gate passed beside a hidden

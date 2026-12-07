@@ -515,14 +515,36 @@ export function lockfileClaim<L = unknown>(
   // in-process gate keep.
   const asOfClaimant = xxh3hex(`${claimant}\0recorded`)
   // Per workspace root, the last such parse: kept where no index is open yet.
-  const asOfSeen = new Map<string, LockfileMemo>()
+  const asOfSeen = new Map<string, { identity: string; memo: LockfileMemo }>()
   const digestsAsOf = async (
     ctx: FingerprintContext,
     asOf: Readonly<Record<string, string>>,
   ): Promise<(FingerprintDigests & { [AS_RECORDED]: true }) | undefined> => {
+    const answer = (m: LockfileMemo): FingerprintDigests & { [AS_RECORDED]: true } => {
+      const members = new Map(Object.entries(m.importers!))
+      return {
+        hash: m.lock,
+        projects: Object.fromEntries(
+          ctx.projects.map((p) => [p.name, digestFor(members, memberOf(ctx.workspaceRoot, p.dir))]),
+        ),
+        [AS_RECORDED]: true,
+      }
+    }
+    const full = path.join(ctx.workspaceRoot, file)
+    let identity: string
+    try {
+      const readAt = Date.now()
+      identity = identityOf(await stat(full), readAt)
+    } catch {
+      return undefined
+    }
+    // As `load`'s gate: the file unmoved, under the same hashes, reads nothing.
+    const last = asOfSeen.get(ctx.workspaceRoot)
+    if (last?.identity === identity && identity !== RACY && Bun.deepEquals(last.memo.extras, asOf))
+      return answer(last.memo)
     let bytes: Uint8Array
     try {
-      bytes = await Bun.file(path.join(ctx.workspaceRoot, file)).bytes()
+      bytes = await Bun.file(full).bytes()
     } catch {
       return undefined
     }
@@ -533,7 +555,7 @@ export function lockfileClaim<L = unknown>(
       m.lock === lockHash &&
       m.importers !== null &&
       Bun.deepEquals(m.extras, asOf)
-    let memo: LockfileMemo | undefined = asOfSeen.get(ctx.workspaceRoot)
+    let memo = last?.memo
     if (!fits(memo)) memo = readLockfileMemo(ctx.cacheDir, file, asOfClaimant)
     if (!fits(memo)) {
       memo = {
@@ -545,15 +567,8 @@ export function lockfileClaim<L = unknown>(
       }
       writeLockfileMemo(ctx.cacheDir, file, asOfClaimant, memo)
     }
-    asOfSeen.set(ctx.workspaceRoot, memo)
-    const members = new Map(Object.entries(memo.importers!))
-    return {
-      hash: lockHash,
-      projects: Object.fromEntries(
-        ctx.projects.map((p) => [p.name, digestFor(members, memberOf(ctx.workspaceRoot, p.dir))]),
-      ),
-      [AS_RECORDED]: true,
-    }
+    asOfSeen.set(ctx.workspaceRoot, { identity, memo })
+    return answer(memo)
   }
   const loadOnce = (ctx: KeyHookContext): Promise<Digests<L>> => {
     let p = perRun.get(ctx)

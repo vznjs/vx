@@ -69,14 +69,15 @@ export async function lockedFiles(
     if (live === undefined) throw stale()
     // An extra file that moved since is the claimant's to digest anew, but
     // the file itself must still be what was locked: digested under the
-    // recorded extras, it gives the recorded digests. The file names its
-    // extras, so another set is the file's own change.
+    // recorded extras, it gives the recorded digests. Such a claimant's
+    // extras are named by the file, so another set is the file's change.
     let digests: Readonly<Record<string, string>> | undefined = live.projects
     const extras = live.extras ?? {}
     if (!Bun.deepEquals(extras, rec.extras)) {
-      if (!Bun.deepEquals(Object.keys(extras).sort(), Object.keys(rec.extras).sort())) throw stale()
       const asOf = await now(file, rec.extras)
       digests = asOf?.asRecorded === true ? asOf.projects : undefined
+      const named = (r: Readonly<Record<string, string>>) => Object.keys(r).sort()
+      if (digests !== undefined && !Bun.deepEquals(named(extras), named(rec.extras))) throw stale()
     }
     if (digests !== undefined)
       for (const p of projects)
