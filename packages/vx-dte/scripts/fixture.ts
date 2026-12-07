@@ -153,17 +153,32 @@ type GraphTask = [
   histHit: number | null,
   realHit: number | null,
   deps: number[],
+  platform: number | null,
+  worker: number | null,
+  startMs: number | null,
+  endMs: number | null,
+  restoreMs: number | null,
+  saveMs: number | null,
+  histServersMs: number | null,
+  realServersMs: number | null,
+]
+
+type GraphSize = [
+  cores: number,
+  memMb: number,
+  max: number | null,
+  platform: number,
+  startupHistMs: number | null,
+  startupRealMs: number | null,
+  joinSpreadMs: number | null,
+  pace: number | null,
+  paceSpread: number | null,
 ]
 
 /** A run graph read whole: its header, sizes, workers and tasks. */
 export interface Graph {
   readonly max: number | null
-  readonly sizes: readonly [
-    cores: number,
-    memMb: number,
-    histMs: number | null,
-    realMs: number | null,
-  ][]
+  readonly sizes: readonly GraphSize[]
   readonly workers: readonly [
     size: number | null,
     askedMs: number | null,
@@ -175,6 +190,8 @@ export interface Graph {
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
 const numOrNull = (v: unknown): boolean => v === null || isNum(v)
+const indexOrNull = (v: unknown, of: number): boolean =>
+  v === null || (Number.isInteger(v) && (v as number) >= 0 && (v as number) < of)
 
 /**
  * A shared `profile.jsonl`, checked line by line: a file anyone attached to
@@ -195,27 +212,37 @@ export function parseGraph(text: string): Graph {
     return Array.isArray(v) ? v : bad(n, 'not an array')
   })
   const head = rows[0]
-  if (head === undefined || head[0] !== 1 || head.length !== 2 || !numOrNull(head[1]))
-    bad(0, 'not a version 1 header [1, maxWorkers]')
-  const sizes: Graph['sizes'][number][] = []
+  if (head === undefined || head[0] !== 2 || head.length !== 2 || !numOrNull(head[1]))
+    bad(0, 'not a version 2 header [2, maxWorkers]')
+  const sizes: GraphSize[] = []
   const workers: Graph['workers'][number][] = []
   const tasks: GraphTask[] = []
+  let platforms = 0
   for (const [n, r] of rows.entries()) {
     if (n === 0) continue
     if (r[0] === 's') {
       if (tasks.length + workers.length > 0) bad(n, 'a size after a worker or task')
-      if (r.length !== 5 || !isNum(r[1]) || !isNum(r[2]) || !numOrNull(r[3]) || !numOrNull(r[4]))
-        bad(n, 'not ["s", cores, memMb, startupHistMs, startupRealMs]')
-      sizes.push(r.slice(1) as Graph['sizes'][number])
+      if (
+        r.length !== 10 ||
+        !isNum(r[1]) ||
+        !isNum(r[2]) ||
+        !(r[3] === null || Number.isInteger(r[3])) ||
+        !numOrNull(r[3]) ||
+        // platforms are numbered in the order sizes first name them
+        !(Number.isInteger(r[4]) && (r[4] as number) >= 0 && (r[4] as number) <= platforms) ||
+        !r.slice(5).every(numOrNull)
+      )
+        bad(
+          n,
+          'not ["s", cores, memMb, max, platform, startupHistMs, startupRealMs, joinSpreadMs, pace, paceSpread]',
+        )
+      platforms = Math.max(platforms, (r[4] as number) + 1)
+      sizes.push(r.slice(1) as GraphSize)
     } else if (r[0] === 'w') {
       if (tasks.length > 0) bad(n, 'a worker after a task')
-      const size = r[1]
       if (
         r.length !== 5 ||
-        !(
-          size === null ||
-          (typeof size === 'number' && Number.isInteger(size) && size < sizes.length && size >= 0)
-        ) ||
+        !indexOrNull(r[1], sizes.length) ||
         !numOrNull(r[2]) ||
         !numOrNull(r[3]) ||
         !numOrNull(r[4])
@@ -225,14 +252,18 @@ export function parseGraph(text: string): Graph {
     } else {
       const deps = r[9]
       if (
-        r.length !== 10 ||
+        r.length !== 18 ||
         !r.slice(0, 9).every(numOrNull) ||
         !Array.isArray(deps) ||
-        !deps.every((d) => Number.isInteger(d) && d >= 0 && d < tasks.length)
+        !deps.every((d) => Number.isInteger(d) && d >= 0 && d < tasks.length) ||
+        !indexOrNull(r[10], platforms) ||
+        !indexOrNull(r[11], workers.length) ||
+        !r.slice(12).every(numOrNull)
       )
         bad(
           n,
-          'not a task [realMs, histMs, spreadMs, histCores, realCores, histPeakMb, realPeakMb, histHit, realHit, [earlier rows]]',
+          'not a task [realMs, histMs, spreadMs, histCores, realCores, histPeakMb, realPeakMb, histHit, realHit, [earlier rows], ' +
+            'platform, worker, startMs, endMs, restoreMs, saveMs, histServersMs, realServersMs]',
         )
       tasks.push(r as GraphTask)
     }
@@ -261,15 +292,24 @@ export function graphShape(g: Graph): { tasks: number; depth: number; width: num
 
 /**
  * The sim's input from a run graph (`tests/sim.ts` `simulate(tasks, options)`):
- * each task `t<row>`, a hit with no `ran`, `known` what history said (null:
- * nothing; left out when it said how the task ran). Sizes `s<i>`, each capped
- * at the run's max; workers join after their real warm-ups, in the order asked.
+ * each task `t<row>` on platform `p<n>`, a hit with no `ran`, `known` what
+ * history said (null: nothing; left out when it said how the task ran). Sizes
+ * `s<i>` with their own max (none: the run's); a size's k-th worker joins
+ * after the k-th real warm-up of its workers that joined, in the order asked,
+ * and is lost as long after its join as that one was. A task's `afterMs`,
+ * its cores free past its command: its servers' start and its save as it
+ * ran; as history knew it, its servers' start only (the planner's `known`).
  */
 export function graphFixture(g: Graph) {
   const MB = 1e6
   const tasks = g.tasks.map((t, i) => {
     const [realMs, histMs, , histCores, realCores, histPeakMb, realPeakMb, histHit, realHit, deps] =
       t
+    const [platform, , , , , saveMs, histServersMs, realServersMs] = t.slice(10) as (
+      | number
+      | null
+    )[]
+    const realAfter = (saveMs ?? 0) + (realServersMs ?? 0)
     const ran =
       realMs === null || realHit === 1
         ? undefined
@@ -277,6 +317,7 @@ export function graphFixture(g: Graph) {
             ms: realMs,
             cores: realCores ?? histCores ?? 1,
             memory: (realPeakMb ?? histPeakMb ?? 0) * MB,
+            ...(realAfter > 0 ? { afterMs: realAfter } : {}),
           }
     const known =
       histMs === null
@@ -285,50 +326,63 @@ export function graphFixture(g: Graph) {
             ms: histMs,
             ...(histCores === null ? {} : { cores: histCores }),
             memory: (histPeakMb ?? 0) * MB,
+            ...(histServersMs === null ? {} : { afterMs: histServersMs }),
           }
     const same =
       ran !== undefined &&
       known !== null &&
       known.ms === ran.ms &&
       known.cores === ran.cores &&
-      known.memory === ran.memory
+      known.memory === ran.memory &&
+      known.afterMs === ran.afterMs
     return {
       id: `t${i}`,
       deps: deps.map((d) => `t${d}`),
       exec: true,
       cache: realHit !== null || histHit !== null,
+      ...(platform === null ? {} : { platform: `p${platform}` }),
       ...(ran === undefined ? {} : { ran }),
       ...(same ? {} : { known }),
     }
   })
-  const sizes = g.sizes.map(([cores, memMb], i) => ({
+  const sizes = g.sizes.map(([cores, memMb, max, platform], i) => ({
     name: `s${i}`,
-    max: g.max ?? Infinity,
+    max: max ?? g.max ?? Infinity,
     cpu: cores,
     memory: memMb * MB,
+    platform: `p${platform}`,
   }))
-  // Each size's real warm-ups, in the order its workers were asked.
+  // Each size's real warm-ups and losses, in the order its workers were asked.
   const startups = new Map<string, number[]>()
-  for (const [size, asked, joined] of [...g.workers].sort(
+  const lost = new Map<string, number>()
+  for (const [size, asked, joined, gone] of [...g.workers].sort(
     (a, b) => (a[1] ?? Infinity) - (b[1] ?? Infinity),
   ))
-    if (size !== null && asked !== null && joined !== null)
-      (startups.get(`s${size}`) ?? startups.set(`s${size}`, []).get(`s${size}`)!).push(
-        joined - asked,
-      )
-  const warmUpsMs = new Map<string, number>()
-  for (const [i, [, , hist]] of g.sizes.entries()) if (hist !== null) warmUpsMs.set(`s${i}`, hist)
+    if (size !== null && asked !== null && joined !== null) {
+      const of = startups.get(`s${size}`) ?? startups.set(`s${size}`, []).get(`s${size}`)!
+      of.push(joined - asked)
+      if (gone !== null) lost.set(`s${size}#${of.length}`, gone - joined)
+    }
+  const bySize = (at: 4 | 6 | 7 | 8): Map<string, number> => {
+    const out = new Map<string, number>()
+    for (const [i, s] of g.sizes.entries()) if (s[at] !== null) out.set(`s${i}`, s[at])
+    return out
+  }
   const fallback = (size: string): number => {
-    const i = Number(size.slice(1))
-    return g.sizes[i]?.[3] ?? g.sizes[i]?.[2] ?? 20_000
+    const s = g.sizes[Number(size.slice(1))]
+    return s?.[5] ?? s?.[4] ?? 20_000
   }
   return {
     tasks,
     options: {
       sizes,
-      warmUpsMs,
+      warmUpsMs: bySize(4),
+      spreadsMs: bySize(6),
+      paces: bySize(7),
+      paceSpreads: bySize(8),
       warmUpMs: (_n: number, size: string, k: number): number =>
         startups.get(size)?.[k - 1] ?? fallback(size),
+      lostAfterMs: (worker: string): number | undefined => lost.get(worker),
     },
   }
 }

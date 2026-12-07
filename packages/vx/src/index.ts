@@ -267,6 +267,7 @@ export type {
   CaptureConfig,
   Distribution,
   DistributionGraph,
+  DistributionGraphTask,
   ExecuteRequest,
   ExecuteResult,
   InputFile,

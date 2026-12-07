@@ -679,8 +679,13 @@ export interface DistributionGraph {
   readonly sizes: readonly {
     readonly cores: number
     readonly memoryBytes: number
+    readonly max: number | null
+    readonly platform: string
     readonly startupHistMs: number | null
     readonly startupRealMs: number | null
+    readonly joinSpreadMs: number | null
+    readonly pace: number | null
+    readonly paceSpread: number | null
   }[]
   readonly workers: readonly {
     readonly size: number | null
@@ -688,6 +693,24 @@ export interface DistributionGraph {
     readonly joinedAt: number | null
     readonly lostAt: number | null
   }[]
+  readonly tasks: Readonly<Record<string, DistributionGraphTask>>
+}
+```
+
+## `DistributionGraphTask`
+
+type · `src/exec/executor.ts`
+
+One task of a distributed run, as only its executor knows it.
+
+```ts
+export interface DistributionGraphTask {
+  readonly platform?: string
+  readonly worker?: number
+  readonly restoreMs?: number
+  readonly saveMs?: number
+  readonly histServersMs?: number
+  readonly realServersMs?: number
 }
 ```
 

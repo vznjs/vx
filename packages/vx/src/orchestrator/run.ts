@@ -1877,6 +1877,7 @@ async function runOnBus(
             machines: runMachines(
               executors.map(reports.graph),
               performance.now() - Number(process.hrtime.bigint() - runStartHrTimeNs) / 1e6,
+              hostPlatform(),
             ),
           }),
         )

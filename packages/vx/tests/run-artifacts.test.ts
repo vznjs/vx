@@ -347,11 +347,19 @@ describe('runGraphLines', () => {
         config: { exec: { command: 'x' }, cache: true },
       },
     }) as TaskOutcome
-  const local = {
-    max: 1,
-    sizes: [{ cores: 4, memoryBytes: 16e9, startupHistMs: 0, startupRealMs: 0 }],
-    workers: [{ size: 0, askedMs: 0, joinedMs: 0, lostMs: null }],
-  }
+  const local = runMachines([undefined], 0, 'linux-x64')
+  const size = (over: Record<string, unknown> = {}) => ({
+    cores: 4,
+    memoryBytes: 16e9,
+    max: 9,
+    platform: 'linux-x64',
+    startupHistMs: 31_000,
+    startupRealMs: 28_500.5,
+    joinSpreadMs: 400,
+    pace: 1.1,
+    paceSpread: 0.2,
+    ...over,
+  })
 
   it('writes the header, the sizes, the workers, then one exact row per task', () => {
     const lines = runGraphLines({
@@ -367,17 +375,67 @@ describe('runGraphLines', () => {
       ]),
       machines: {
         max: 12,
-        sizes: [{ cores: 4, memoryBytes: 16e9, startupHistMs: 31_000, startupRealMs: 28_500.5 }],
+        sizes: [size(), size({ cores: 2, max: 3, platform: 'darwin-arm64', pace: null })],
         workers: [{ size: 0, askedMs: 3.5, joinedMs: 28_504, lostMs: null }],
+        tasks: {
+          'a#build': {
+            platform: 'darwin-arm64',
+            worker: 0,
+            restoreMs: 20,
+            saveMs: 300.5,
+            realServersMs: 7,
+          },
+          'a#test': { platform: 'linux-x64', histServersMs: 14_000 },
+        },
+        local: false,
       },
       random: () => 0,
     })
     expect(lines).toEqual([
-      [1, 12],
-      ['s', 4, 16_000, 31_000, 28_500.5],
+      [2, 12],
+      ['s', 4, 16_000, 9, 0, 31_000, 28_500.5, 400, 1.1, 0.2],
+      ['s', 2, 16_000, 3, 1, 31_000, 28_500.5, 400, null, 0.2],
       ['w', 0, 3.5, 28_504, null],
-      [1000.5, 900.5, 299.5, 1.75, 2001 / 1000.5, 100.000001, 123.456789, 0.25, 0, []],
-      [12.25, null, null, null, null, null, null, null, 1, [0]],
+      [
+        1000.5,
+        900.5,
+        299.5,
+        1.75,
+        2001 / 1000.5,
+        100.000001,
+        123.456789,
+        0.25,
+        0,
+        [],
+        1,
+        0,
+        null,
+        null,
+        20,
+        300.5,
+        null,
+        7,
+      ],
+      [
+        12.25,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        1,
+        [0],
+        0,
+        null,
+        null,
+        null,
+        null,
+        null,
+        14_000,
+        null,
+      ],
     ])
   })
 
@@ -455,35 +513,63 @@ describe('runGraphLines', () => {
   it('moves an executor’s times to the run’s start, else is this machine', () => {
     const g = {
       max: null,
-      sizes: [{ cores: 2, memoryBytes: 4e9, startupHistMs: null, startupRealMs: 900 }],
+      sizes: [size({ max: null })],
       workers: [
         { size: 0, askedAt: 1100, joinedAt: 2000, lostAt: 2500 },
         { size: null, askedAt: null, joinedAt: 1500, lostAt: null },
       ],
+      tasks: {},
     }
-    expect(runMachines([undefined, g], 1000).workers).toEqual([
+    expect(runMachines([undefined, g], 1000, 'linux-x64').workers).toEqual([
       { size: 0, askedMs: 100, joinedMs: 1000, lostMs: 1500 },
       { size: null, askedMs: null, joinedMs: 500, lostMs: null },
     ])
-    const here = runMachines([undefined], 1000)
-    expect([here.max, here.sizes.length, here.workers]).toEqual([
+    const here = runMachines([undefined], 1000, 'linux-x64')
+    expect([here.max, here.sizes.length, here.sizes[0]!.platform, here.workers]).toEqual([
       1,
       1,
+      'linux-x64',
       [{ size: 0, askedMs: 0, joinedMs: 0, lostMs: null }],
     ])
   })
 
+  it('a run on this machine: every task on platform 0, a ran one on worker 0, unless run elsewhere', () => {
+    const rows = runGraphLines({
+      outcomes: [
+        at('a#b', [], {
+          timing: { startNs: 1_500_000n, endNs: 3_000_000n },
+        } as Partial<TaskOutcome>),
+        at('a#c', ['a#b'], { status: 'cache-hit' }),
+        // Run elsewhere by an executor with no graph (remote execution): unknown.
+        at('a#d', ['a#c'], { placement: { where: 'reapi-1' } } as Partial<TaskOutcome>),
+      ],
+      history: new Map(),
+      machines: local,
+      random: () => 0,
+    }).slice(3)
+    expect(rows.map((r) => r.slice(10, 14))).toEqual([
+      [0, 0, 1.5, 3],
+      [0, null, null, null],
+      [null, null, null, null],
+    ])
+  })
+
   it('takes an executor’s graph only whole: every number finite, every size in range', () => {
-    const size = { cores: 2, memoryBytes: 4e9, startupHistMs: null, startupRealMs: null }
+    const s = size({ startupHistMs: null, pace: null })
     const worker = { size: 0, askedAt: 1, joinedAt: null, lostAt: null }
-    expect(isDistributionGraph({ max: 3, sizes: [size], workers: [worker] })).toBe(true)
+    const tasks = { 'a#b': { platform: 'linux-x64', worker: 0 } }
+    expect(isDistributionGraph({ max: 3, sizes: [s], workers: [worker], tasks })).toBe(true)
     for (const bad of [
       null,
-      { max: 'x', sizes: [], workers: [] },
-      { max: Infinity, sizes: [], workers: [] },
-      { max: 1, sizes: [size], workers: [null] },
-      { max: 1, sizes: [size], workers: [{ ...worker, size: 1 }] },
-      { max: 1, sizes: [{ ...size, cores: NaN }], workers: [] },
+      { max: 'x', sizes: [], workers: [], tasks: {} },
+      { max: Infinity, sizes: [], workers: [], tasks: {} },
+      { max: 1, sizes: [s], workers: [null], tasks: {} },
+      { max: 1, sizes: [s], workers: [{ ...worker, size: 1 }], tasks: {} },
+      { max: 1, sizes: [{ ...s, cores: NaN }], workers: [], tasks: {} },
+      { max: 1, sizes: [{ ...s, platform: 3 }], workers: [], tasks: {} },
+      { max: 1, sizes: [s], workers: [worker] },
+      { max: 1, sizes: [s], workers: [worker], tasks: { 'a#b': { worker: 1 } } },
+      { max: 1, sizes: [s], workers: [worker], tasks: { 'a#b': { saveMs: -1 } } },
     ])
       expect(isDistributionGraph(bad)).toBe(false)
   })
@@ -522,10 +608,13 @@ describe('--profile writes profile.jsonl beside profile.json', () => {
       .trimEnd()
       .split('\n')
       .map((l) => JSON.parse(l) as unknown[])
-    expect(lines[0]).toEqual([1, 1])
-    expect(lines[1]![0]).toBe('s')
+    expect(lines[0]).toEqual([2, 1])
+    expect([lines[1]![0], lines[1]![3], lines[1]![4]]).toEqual(['s', 1, 0])
     expect(lines[2]).toEqual(['w', 0, 0, 0, null])
-    expect(lines.slice(3).map((r) => r[9])).toEqual([[], [0]])
+    expect(lines.slice(3).map((r) => [r[9], r[10], r[11]])).toEqual([
+      [[], 0, 0],
+      [[0], 0, 0],
+    ])
     expect(text).not.toContain('app')
   }, 30_000)
 })
