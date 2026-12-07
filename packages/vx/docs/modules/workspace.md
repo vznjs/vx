@@ -2149,8 +2149,13 @@ export async function lockedFiles(
   projects: readonly { name: string; dir: string }[],
   now: (
     file: string,
+    asOf?: Readonly<Record<string, string>>, // each extra file's hash to digest under
   ) => Promise<
-    | { projects: Readonly<Record<string, string>>; extras?: Readonly<Record<string, string>> }
+    | {
+        projects: Readonly<Record<string, string>>
+        extras?: Readonly<Record<string, string>>
+        asRecorded?: true // the claimant answered under `asOf`
+      }
     | undefined
   >, // the claimant's digests of `file` as it is
 ): Promise<KeyHookContext['locked']>
@@ -2172,7 +2177,12 @@ before the file was there. A file absent and unrecorded answers
 `undefined`. The answer's `digest(projectDir)` refuses a project the
 lock does not list, and answers `undefined` for one it lists with no
 digest. Never a guess: a stale record refuses, so a key comes from what
-the lockfile resolves to.
+the lockfile resolves to. An extra file moved since the lock (a `link:`
+directory edited, no install) leaves the digests now unlike the record,
+so the file is held instead to its digests under the recorded extras'
+hashes (`asOf`): a lockfile changed beside the edit refuses still. The
+file names its extras, so another set of them refuses outright. A
+claimant that cannot answer so (not `lockfileClaim`) is not held.
 
 The files the digests read besides the lockfile (`extras`) are handed
 to the claimant with their recorded hashes; when one moved, the digests

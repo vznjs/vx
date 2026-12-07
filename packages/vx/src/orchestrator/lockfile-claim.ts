@@ -35,6 +35,7 @@ import type {
   FingerprintChange,
   FingerprintClaim,
   FingerprintContext,
+  FingerprintDigests,
   KeyHookContext,
 } from './plugin.js'
 
@@ -169,6 +170,26 @@ export function withExtraHashes<T extends object>(ctx: T, hashes: ExtraHashes | 
 /** The `ExtraHashes` `withExtraHashes` gave `ctx`; undefined for a context core did not make. */
 export function extraHashesOf(ctx: object): ExtraHashes | undefined {
   return (ctx as { [RUN_HASHES]?: ExtraHashes })[RUN_HASHES]
+}
+
+const AS_RECORDED = Symbol('vx.asRecorded')
+
+/**
+ * `ctx` asking `digests` for the file's digests as if each extra file still
+ * held the hash `vx lock` recorded: with an extra moved since, a digest that
+ * moved under these is the claimed file's own change (an install, a merge),
+ * which the record must refuse, not an edit in a linked directory.
+ */
+export function withRecordedExtras<T extends object>(
+  ctx: T,
+  extras: Readonly<Record<string, string>>,
+): T {
+  return Object.assign(ctx, { [AS_RECORDED]: extras })
+}
+
+/** Whether `digests` answered as `withRecordedExtras` asked; a plugin that ignores it answers as now. */
+export function answeredAsRecorded(answer: unknown): boolean {
+  return (answer as { [AS_RECORDED]?: true } | undefined)?.[AS_RECORDED] === true
 }
 
 async function hashOf(abs: string, rel: string): Promise<string> {
@@ -489,6 +510,51 @@ export function lockfileClaim<L = unknown>(
     }
     return p
   }
+  // Its own memo row: a parse under the recorded hashes is not what the
+  // file and its extras resolve to now, which the claimant's row and the
+  // in-process gate keep.
+  const asOfClaimant = xxh3hex(`${claimant}\0recorded`)
+  // Per workspace root, the last such parse: kept where no index is open yet.
+  const asOfSeen = new Map<string, LockfileMemo>()
+  const digestsAsOf = async (
+    ctx: FingerprintContext,
+    asOf: Readonly<Record<string, string>>,
+  ): Promise<(FingerprintDigests & { [AS_RECORDED]: true }) | undefined> => {
+    let bytes: Uint8Array
+    try {
+      bytes = await Bun.file(path.join(ctx.workspaceRoot, file)).bytes()
+    } catch {
+      return undefined
+    }
+    const lockHash = xxh3hex(bytes)
+    const fits = (m: LockfileMemo | undefined): m is LockfileMemo =>
+      m !== undefined &&
+      m.version === version &&
+      m.lock === lockHash &&
+      m.importers !== null &&
+      Bun.deepEquals(m.extras, asOf)
+    let memo: LockfileMemo | undefined = asOfSeen.get(ctx.workspaceRoot)
+    if (!fits(memo)) memo = readLockfileMemo(ctx.cacheDir, file, asOfClaimant)
+    if (!fits(memo)) {
+      memo = {
+        version,
+        lock: lockHash,
+        extras: { ...asOf },
+        importers: Object.fromEntries(digest(decode(bytes), new Map(Object.entries(asOf)))),
+        edges: {},
+      }
+      writeLockfileMemo(ctx.cacheDir, file, asOfClaimant, memo)
+    }
+    asOfSeen.set(ctx.workspaceRoot, memo)
+    const members = new Map(Object.entries(memo.importers!))
+    return {
+      hash: lockHash,
+      projects: Object.fromEntries(
+        ctx.projects.map((p) => [p.name, digestFor(members, memberOf(ctx.workspaceRoot, p.dir))]),
+      ),
+      [AS_RECORDED]: true,
+    }
+  }
   const loadOnce = (ctx: KeyHookContext): Promise<Digests<L>> => {
     let p = perRun.get(ctx)
     if (p === undefined) {
@@ -543,6 +609,8 @@ export function lockfileClaim<L = unknown>(
       // file's hash, so a warm run parses nothing.
       async digests(_file: string, ctx: FingerprintContext) {
         if (scope === 'workspace') return undefined
+        const asOf = (ctx as { [AS_RECORDED]?: Readonly<Record<string, string>> })[AS_RECORDED]
+        if (asOf !== undefined) return digestsAsOf(ctx, asOf)
         const digests = await load(ctx.workspaceRoot, ctx.cacheDir, true, extraHashesOf(ctx))
         if (digests.lock === '') return undefined
         const members = digests.members!
