@@ -93,62 +93,70 @@ describe('vx watch and the files a claimed file names', () => {
     expect(w.out()).toContain('changed root node_modules/left/index.js')
   }, 40_000)
 
-  it.each(MODES)('a hardlinked copy an install puts back after a source save is a cycle (%s)', async (_mode, env) => {
-    // pnpm hardlinks a `file:` dependency's files into its copy: a save to
-    // the source rewrites the copy with no event on the copy's path. After
-    // a checkout, the install that put the copy back to bytes this loop had
-    // seen ran nothing, though the last cycle read the source's save.
-    await seed(['vendor/left', 'node_modules/left'])
-    await writeFile(path.join(f.root, '.gitignore'), 'node_modules\n')
-    const source = path.join(f.root, 'vendor/left/lib/index.js')
-    const copy = path.join(f.root, 'node_modules/left')
-    const tmp = path.join(f.root, 'node_modules/left_tmp')
-    await mkdir(copy, { recursive: true })
-    await writeFile(path.join(copy, 'index.js'), 'L0\n')
-    const install = async (put: (to: string) => Promise<void>): Promise<void> => {
-      await mkdir(tmp)
-      await put(path.join(tmp, 'index.js'))
-      await rm(copy, { recursive: true })
-      await rename(tmp, copy)
-    }
-    f.watch = startWatch(f.root, ['--all'], env)
-    const w = f.watch
-    await until(() => w.out().includes('watching '), 'the watching marker')
-    await initialOnly(w, f.log)
-    // An edit inside a cycle is a change whatever it settles to: each waits for the one before to end.
-    const ended = (n: number) => () => w.out().split('nothing ran').length - 1 === n
-    await install((to) => link(source, to))
-    await until(ended(1), 'the cycle for the install')
-    await writeFile(source, 'L2\n')
-    await until(ended(2), 'the cycle for the source save')
-    await install((to) => writeFile(to, 'L1\n'))
-    await until(() => w.cycles() === 3, 'the cycle for the copy put back')
-  }, 40_000)
+  it.each(MODES)(
+    'a hardlinked copy an install puts back after a source save is a cycle (%s)',
+    async (_mode, env) => {
+      // pnpm hardlinks a `file:` dependency's files into its copy: a save to
+      // the source rewrites the copy with no event on the copy's path. After
+      // a checkout, the install that put the copy back to bytes this loop had
+      // seen ran nothing, though the last cycle read the source's save.
+      await seed(['vendor/left', 'node_modules/left'])
+      await writeFile(path.join(f.root, '.gitignore'), 'node_modules\n')
+      const source = path.join(f.root, 'vendor/left/lib/index.js')
+      const copy = path.join(f.root, 'node_modules/left')
+      const tmp = path.join(f.root, 'node_modules/left_tmp')
+      await mkdir(copy, { recursive: true })
+      await writeFile(path.join(copy, 'index.js'), 'L0\n')
+      const install = async (put: (to: string) => Promise<void>): Promise<void> => {
+        await mkdir(tmp)
+        await put(path.join(tmp, 'index.js'))
+        await rm(copy, { recursive: true })
+        await rename(tmp, copy)
+      }
+      f.watch = startWatch(f.root, ['--all'], env)
+      const w = f.watch
+      await until(() => w.out().includes('watching '), 'the watching marker')
+      await initialOnly(w, f.log)
+      // An edit inside a cycle is a change whatever it settles to: each waits for the one before to end.
+      const ended = (n: number) => () => w.out().split('nothing ran').length - 1 === n
+      await install((to) => link(source, to))
+      await until(ended(1), 'the cycle for the install')
+      await writeFile(source, 'L2\n')
+      await until(ended(2), 'the cycle for the source save')
+      await install((to) => writeFile(to, 'L1\n'))
+      await until(() => w.cycles() === 3, 'the cycle for the copy put back')
+    },
+    40_000,
+  )
 
-  it.each(MODES)('a recorded link whose target folder an install replaces is heard (%s)', async (_mode, env) => {
-    // pnpm's `node_modules/dep` links into `.pnpm`, and an install renames
-    // a new copy over the folder there: the link never moves.
-    await seed(['node_modules/left'])
-    await writeFile(path.join(f.root, '.gitignore'), 'node_modules\n')
-    const store = path.join(f.root, 'node_modules/.store')
-    await mkdir(path.join(store, 'left'), { recursive: true })
-    await writeFile(path.join(store, 'left/index.js'), 'C1\n')
-    await symlink('.store/left', path.join(f.root, 'node_modules/left'))
-    f.watch = startWatch(f.root, ['--all'], env)
-    const w = f.watch
-    await until(() => w.out().includes('watching '), 'the watching marker')
-    await initialOnly(w, f.log)
-    for (const [n, text] of [
-      [1, 'C2\n'],
-      [2, 'C3\n'],
-    ] as const) {
-      await mkdir(path.join(store, 'left_tmp'))
-      await writeFile(path.join(store, 'left_tmp/index.js'), text)
-      await rm(path.join(store, 'left'), { recursive: true })
-      await rename(path.join(store, 'left_tmp'), path.join(store, 'left'))
-      await until(() => w.cycles() === n, `the cycle for install ${n}`)
-    }
-  }, 40_000)
+  it.each(MODES)(
+    'a recorded link whose target folder an install replaces is heard (%s)',
+    async (_mode, env) => {
+      // pnpm's `node_modules/dep` links into `.pnpm`, and an install renames
+      // a new copy over the folder there: the link never moves.
+      await seed(['node_modules/left'])
+      await writeFile(path.join(f.root, '.gitignore'), 'node_modules\n')
+      const store = path.join(f.root, 'node_modules/.store')
+      await mkdir(path.join(store, 'left'), { recursive: true })
+      await writeFile(path.join(store, 'left/index.js'), 'C1\n')
+      await symlink('.store/left', path.join(f.root, 'node_modules/left'))
+      f.watch = startWatch(f.root, ['--all'], env)
+      const w = f.watch
+      await until(() => w.out().includes('watching '), 'the watching marker')
+      await initialOnly(w, f.log)
+      for (const [n, text] of [
+        [1, 'C2\n'],
+        [2, 'C3\n'],
+      ] as const) {
+        await mkdir(path.join(store, 'left_tmp'))
+        await writeFile(path.join(store, 'left_tmp/index.js'), text)
+        await rm(path.join(store, 'left'), { recursive: true })
+        await rename(path.join(store, 'left_tmp'), path.join(store, 'left'))
+        await until(() => w.cycles() === n, `the cycle for install ${n}`)
+      }
+    },
+    40_000,
+  )
 
   it('an edit to a recorded patch file is a cycle', async () => {
     await seed(['patches/left.patch'])

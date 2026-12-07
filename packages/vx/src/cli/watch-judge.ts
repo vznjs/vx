@@ -452,7 +452,8 @@ export class ChangeJudge {
     const extras = this.ctx.extras?.() ?? []
     if (extras.length === 0) return
     for (const p of extras) this.lastState.set(p, this.stateOf(p))
-    for (const p of this.lastState.keys()) if (this.isExtra(p)) this.lastState.set(p, this.stateOf(p))
+    for (const p of this.lastState.keys())
+      if (this.isExtra(p)) this.lastState.set(p, this.stateOf(p))
   }
 
   private isExtra(p: string): boolean {
