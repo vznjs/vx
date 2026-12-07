@@ -1,8 +1,6 @@
 import { expect, it } from 'bun:test'
-import { mkdtempSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import path from 'node:path'
-import { capture, titleAt } from '../src/cases.ts'
+import { readFileSync } from 'node:fs'
+import { titleAt } from '../src/cases.ts'
 import { play } from '../src/play.ts'
 import { read, report } from '../src/report.ts'
 import { BEST, type BestCase } from '../src/benchmark.ts'
@@ -26,19 +24,6 @@ const two: Scenario = {
   options: {},
   tasks: [t('a#build', [], 10), t('a#test', ['a#build'], 20), t('b#lint', [], 5)],
 }
-
-it('replays every sim test case to the end the suite saw', async () => {
-  const cases = await capture(mkdtempSync(path.join(tmpdir(), 'vx-dte-lab-')))
-  expect(cases.length).toBeGreaterThan(100)
-  const off = cases
-    .map((c) => ({
-      name: c.name,
-      endMs: play(JSON.parse(JSON.stringify(c))).endMs,
-      want: c.source?.endMs,
-    }))
-    .filter((r) => r.want === undefined || Math.abs(r.endMs - r.want) > 1e-6)
-  expect(off).toEqual([])
-}, 300_000)
 
 it('measures a run against its line and its floor', () => {
   const m = metrics(two, play(two))

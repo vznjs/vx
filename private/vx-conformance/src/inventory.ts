@@ -1045,6 +1045,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-cache-service/allow',
     'vx-cache-service/wrangler',
     'vx-dte-lab/lab',
+    'vx-dte-lab/replay',
     'vx-dte-service/wrangler',
     'vx-history-service/allow',
     'vx-plugin-examples/distribute/distribute',

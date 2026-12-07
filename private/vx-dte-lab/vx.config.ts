@@ -43,11 +43,26 @@ export default defineProject({
       dependsOn: ['test.*'],
     },
 
-    // Replays every sim test case (it runs vx-dte's sim tests to record them), and the metrics.
-    'test.bun': {
-      description: 'bun test',
+    // Replays every sim test case (it runs vx-dte's sim tests to record them).
+    'test.bun.replay': {
+      description: 'bun test (sim case replay)',
       exec: {
-        command: 'bun test --only-failures --timeout=300000',
+        command: 'bun test --only-failures --timeout=300000 tests/replay.test.ts',
+        // Bun's transpiler cache writes under HOME, outside the sandbox's grants.
+        env: { define: { BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' } },
+        sandbox: { allow: { read: ['**/*'] } },
+      },
+      dependsOn: [...SOURCES],
+      inputs: { files: ['src/**', 'tests/**', 'package.json'] },
+      outputs: { files: [] },
+      cache: true,
+    },
+
+    // The metrics, the Test mixes and the benchmark.
+    'test.bun.lab': {
+      description: 'bun test (metrics, stress, benchmark)',
+      exec: {
+        command: 'bun test --only-failures --timeout=300000 tests/lab.test.ts',
         // Bun's transpiler cache writes under HOME, outside the sandbox's grants.
         env: { define: { BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' } },
         sandbox: { allow: { read: ['**/*'] } },

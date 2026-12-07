@@ -100,22 +100,30 @@ export async function sourcesKey(): Promise<string> {
 export async function capture(dir: string): Promise<Scenario[]> {
   const key = await sourcesKey()
   mkdirSync(dir, { recursive: true })
-  const file = path.join(dir, 'records.jsonl')
-  rmSync(file, { force: true })
-  const proc = Bun.spawn(['bun', 'test', 'tests/sim'], {
-    cwd: DTE,
-    env: { ...process.env, VX_DTE_SIM_RECORD: file },
-    stdout: 'ignore',
-    stderr: 'pipe',
-  })
-  const err = await new Response(proc.stderr).text()
-  if ((await proc.exited) !== 0) throw new Error(`the sim tests failed:\n${err.slice(-2000)}`)
-  let text = ''
-  try {
-    text = readFileSync(file, 'utf8')
-  } catch {
-    throw new Error(`the sim tests recorded nothing:\n${err.slice(-2000)}`)
-  }
+  // One process per sim test file, side by side: the suite's wall time is its slowest file.
+  const files: string[] = []
+  for await (const f of new Bun.Glob('tests/sim*.test.ts').scan({ cwd: DTE })) files.push(f)
+  files.sort()
+  const texts = await Promise.all(
+    files.map(async (f, i) => {
+      const file = path.join(dir, `records-${i}.jsonl`)
+      rmSync(file, { force: true })
+      const proc = Bun.spawn(['bun', 'test', f], {
+        cwd: DTE,
+        env: { ...process.env, VX_DTE_SIM_RECORD: file },
+        stdout: 'ignore',
+        stderr: 'pipe',
+      })
+      const err = await new Response(proc.stderr).text()
+      if ((await proc.exited) !== 0) throw new Error(`${f} failed:\n${err.slice(-2000)}`)
+      try {
+        return readFileSync(file, 'utf8')
+      } catch {
+        throw new Error(`${f} recorded nothing:\n${err.slice(-2000)}`)
+      }
+    }),
+  )
+  const text = texts.join('\n')
   const records = text
     .split('\n')
     .filter((l) => l !== '')
