@@ -1439,6 +1439,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-judge-properties',
     'watch-judge-retry',
     'watch-loop-dump',
+    'watch-loop-retry',
     'watch-one-stream',
     'watch-own-output',
     'watch-poll-moved-dir',

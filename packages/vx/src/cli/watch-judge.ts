@@ -154,6 +154,13 @@ function fileBehindState(abs: string): string {
   return `${state}:${mode}`
 }
 
+/** A cycle that failed, on the mtime clock, with its commands' windows (`ChangeJudge.failed`). */
+export interface FailedCycle {
+  start: number
+  end: number
+  windows: CommandWindows
+}
+
 /** What the judgement reads from the loop, which owns it and may replace it. */
 export interface JudgeContext {
   workspaceRoot: string
@@ -213,9 +220,11 @@ export class ChangeJudge {
    * the watch judges, so any event after it, even one that settles to "the
    * same", tries again. After a branch switch the install that answers "run
    * `npm install`" writes only `node_modules` and the lockfile's same bytes,
-   * and the loop stayed idle on the old build.
+   * and the loop stayed idle on the old build. An install the watch hears
+   * nothing of (a workspace link pnpm adds under an ignored `node_modules`)
+   * waits for the loop's timed retry.
    */
-  failed: { start: number; end: number } | undefined
+  failed: FailedCycle | undefined
   /** Whether the last judgement started a cycle only because `failed` let it. */
   retry = false
   // Declared outputs are ignored by PATH above. A task with no `cache` block
@@ -434,12 +443,22 @@ export class ChangeJudge {
     return !this.tracked(abs)
   }
 
-  /** Whether the failed cycle (`failed`) or a server still running may have written `abs`. */
-  private writtenBy(failed: { start: number; end: number }, abs: string): boolean {
+  /**
+   * Whether a command of the failed cycle (`failed`) or a server still
+   * running may have written `abs`. By the cycle's command windows, not its
+   * span: an install still writing while the refused cycle ran is the fix,
+   * and dated inside the span it retried nothing.
+   */
+  private writtenBy(failed: FailedCycle, abs: string): boolean {
     try {
-      const st = fs.statSync(abs)
-      const m = Math.max(st.mtimeMs, st.ctimeMs)
-      if (m >= failed.start && m <= failed.end) return true
+      const t = fs.lstatSync(abs).ctimeMs
+      if (
+        t >= failed.start &&
+        t <= failed.end &&
+        failed.windows.writerDuring('', abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !==
+          undefined
+      )
+        return true
     } catch {
       // Gone: a deletion is anyone's.
     }
@@ -513,6 +532,12 @@ export class ChangeJudge {
       return settledState(abs)
     }
     return xxh3(`dir\0${link ?? ''}\0${behindState(abs, seen)}`)
+  }
+
+  /** A cycle starts at `at` (`cycle`), its copies' states as its run reads them (`resettle`). */
+  begin(at: number = this.ctx.clock?.() ?? Date.now()): void {
+    this.cycle = { from: at, to: Infinity, windows: commandWindows() }
+    this.resettle()
   }
 
   judge(): string | undefined {
@@ -614,8 +639,7 @@ export class ChangeJudge {
     // changes, and an event can land after the judgement that read its write;
     // resetting on either, the storm ran on unnamed (macOS CI).
     if (firstAbs === undefined) return named
-    this.cycle = { from: at, to: Infinity, windows: commandWindows() }
-    this.resettle()
+    this.begin(at)
     const byServer = this.ctx.held()
     if (!this.writtenDuringLastCycle(firstAbs, true)) {
       this.streak.n = 0

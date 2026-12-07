@@ -8,6 +8,7 @@ import { FILE_HASH_RACY_MS, fsClockNow, racyWindowMs } from '../memo/index.js'
 import { namedIgnoredReach, repoFacts } from '../cache/index.js'
 import {
   type CommandWindows,
+  commandWindows,
   forwardedSignal,
   planCore,
   runCore as runOrchestrator,
@@ -48,6 +49,10 @@ import * as ui from '../ui/index.js'
 import { sayNotice } from '../ui/index.js'
 import { isCacheHit, type TaskNode } from '../graph/index.js'
 import { type Logger, resolveOutputView } from '../report/index.js'
+
+/** A failed cycle's first timed retry, and the longest wait between two (`retryLater`). */
+const RETRY_FIRST_MS = 1_000
+const RETRY_MAX_MS = 30_000
 
 /** One line for a watcher or re-read the OS refused; the loop goes on without it. */
 function sayCannot(what: string, err: unknown): void {
@@ -266,6 +271,9 @@ class WatchLoop {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
   /** The last failed cycle's message (`ChangeJudge.failed`). */
   private lastFailure: string | undefined
+  /** The failed cycle's next timed retry (`retryLater`), and the wait before the one after. */
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private retryDelay = RETRY_FIRST_MS
   /** The run in flight, while one is. */
   private current: WatchCycle | undefined
   /** What stopped a cycle that waited on a server's readiness; the loop runs it next. */
@@ -437,7 +445,8 @@ class WatchLoop {
       rereadPending: () => this.reread,
       declaredOutput: (abs) => this.isOutputPath(path.dirname(abs), path.basename(abs)),
     })
-    if (args.failed !== undefined) this.failedCycle(args.failed, args.initialRun.from)
+    if (args.failed !== undefined)
+      this.failedCycle(args.failed, args.initialRun.from, args.initialRun.windows)
     this.oneStream = process.platform === 'darwin' && !args.poll
     this.treeArms = process.platform === 'linux' && !args.poll
     this.realRoot = ((): string => {
@@ -520,6 +529,7 @@ class WatchLoop {
         this.pool.closeAll()
         if (this.debounceTimer) clearTimeout(this.debounceTimer)
         if (this.interruptTimer) clearTimeout(this.interruptTimer)
+        if (this.retryTimer) clearTimeout(this.retryTimer)
         // The aborted cycle is tearing its children down; resolve only once
         // it has returned, so the process never exits over a live child.
         await this.inFlight
@@ -604,9 +614,39 @@ class WatchLoop {
   }
 
   /** A cycle failed: `start` on the mtime clock, its end now. */
-  private failedCycle(message: string, start: number): void {
-    this.changes.failed = { start, end: fsClockNow(this.cacheDir) }
+  private failedCycle(message: string, start: number, windows: CommandWindows): void {
+    // A new cause, or one an edit met, starts the waits over.
+    if (!this.changes.retry || message !== this.lastFailure) this.retryDelay = RETRY_FIRST_MS
+    this.changes.failed = { start, end: fsClockNow(this.cacheDir), windows }
     this.lastFailure = message
+    this.retryLater()
+  }
+
+  /**
+   * Retry a failed cycle on a timer, each wait twice the last up to
+   * `RETRY_MAX_MS`: an install can write only where the watch hears nothing
+   * (pnpm links a workspace package into an ignored `node_modules`), and
+   * the loop stayed idle on the old build until the next save.
+   */
+  private retryLater(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    const delay = this.retryDelay
+    this.retryDelay = Math.min(delay * 2, RETRY_MAX_MS)
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      // A cycle under way retries, or reschedules when it fails.
+      if (this.running || this.stop.aborted || this.changes.failed === undefined) return
+      this.changes.begin()
+      this.changes.retry = true
+      void this.cycle(this.lastFailure ?? 'retry')
+    }, delay)
+  }
+
+  private succeeded(): void {
+    this.changes.failed = undefined
+    this.retryDelay = RETRY_FIRST_MS
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.retryTimer = null
   }
 
   private async cycle(label: string): Promise<void> {
@@ -634,7 +674,11 @@ class WatchLoop {
         if (initial !== undefined) {
           this.held = await initial.held
           if (initial.failed !== undefined)
-            this.failedCycle(initial.failed, this.args.initialRun.from)
+            this.failedCycle(
+              initial.failed,
+              this.args.initialRun.from,
+              this.args.initialRun.windows,
+            )
           const { keys } = initial
           if (initial.drifted !== undefined) drifted = driftLabel(initial.drifted)
           initial = undefined
@@ -653,7 +697,7 @@ class WatchLoop {
             const relocked = lockAtRun !== this.lockSeen
             this.lockSeen = lockAtRun
             if ((await this.runOnce(label!, relocked, judged)) === 'stopped') break
-            changes.failed = undefined
+            this.succeeded()
           } catch (err) {
             // A re-run can fail when the workspace moved out from under us (the
             // dir deleted, the repo gone). Show the message but keep the loop:
@@ -665,7 +709,11 @@ class WatchLoop {
             // writing for seconds retried each window, the same line each time.
             if (!(changes.retry && changes.failed !== undefined && failed === this.lastFailure))
               sayNotice('error', 'vx watch', `cycle failed: ${maskedLine(failed)}`)
-            this.failedCycle(failed, judged?.from ?? this.changes.lastCycle?.end ?? 0)
+            this.failedCycle(
+              failed,
+              judged?.from ?? this.changes.lastCycle?.end ?? 0,
+              judged?.windows ?? commandWindows(),
+            )
           }
         if (judged !== undefined) judged.to = Math.min(judged.to, Date.now())
         await this.afterCycle(failed, lockAtRun)
