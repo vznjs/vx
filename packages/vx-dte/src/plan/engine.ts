@@ -2923,7 +2923,14 @@ export class Engine {
         }
         const r2 = best()
         const ref = plain ?? r.p
-        if (r2.p.end <= ref.end + 1e-6 && r2.p.held <= ref.held + 1e-6) {
+        // the plan charges an idle gap a warm-up at most, as if the worker left and one were asked again; kept now,
+        // it holds the whole wait for its next work. Not when the plan without it asks one of its size now: that
+        // one waits as long
+        let swap = r2.extra[w.size]! > 0
+        for (const [z, at] of r2.p.asks) if (z === w.size && at <= t + 1e-6) swap = true
+        const wait =
+          w.joinedAt === undefined || swap ? 0 : Math.max(0, nx - t - this.warm(w.size)) * w.cores
+        if (r2.p.end <= ref.end + 1e-6 && r2.p.held <= ref.held + wait + 1e-6) {
           leave.push(w.ix)
           r = r2
           plain = r2.p

@@ -1699,3 +1699,44 @@ it('runs a lost worker’s task again on another', () => {
   expect(r.startedAt.get('build')).toBeGreaterThanOrEqual(25_000)
   expect(r.endedAt.get('test')).toBe(r.endMs)
 })
+
+// A worker idle between tasks was kept when the plan without it held as much:
+// the plan charges a gap a warm-up at most, as if the worker left and one were
+// asked again, so keeping it always tied. Here the 3-core worker that ran a,
+// b and e sat 90 s for g. Charged its whole wait, it leaves, and g's worker is
+// asked to join as g is ready.
+it('lets a worker go whose next task is more than a warm-up away', () => {
+  const t = (id: string, deps: string[], s: number, cores: number): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms: s * 1000, cores, memory: 1e8 },
+  })
+  const graph = [
+    t('a', [], 60, 1),
+    t('b', [], 30, 2),
+    t('c', [], 50, 2),
+    t('d', ['a', 'b'], 70, 2),
+    t('e', [], 50, 2),
+    t('f', ['d'], 40, 1),
+    t('g', ['f'], 90, 2),
+  ]
+  const r = simulate(graph, {
+    sizes: [{ name: 'w', max: 4, cpu: 3, memory: 16e9 }],
+    warmUpMs: () => 20_000,
+    warmUpsMs: new Map([['w', 20_000]]),
+  })
+  expect(r.workers.filter((w) => w.tasks === 0)).toEqual([])
+  // the line: a startup and the chain a, d, f, g
+  expect(r.endMs).toBeLessThanOrEqual(20_000 + 260_000)
+  for (const w of r.workers) {
+    const spans = w.ran.map((id) => [r.startedAt.get(id)!, r.endedAt.get(id)!] as const)
+    spans.sort((x, y) => x[0] - y[0])
+    let busyTo = w.joinedAt!
+    for (const [s, e] of spans) {
+      expect(s - busyTo).toBeLessThanOrEqual(20_000)
+      busyTo = Math.max(busyTo, e)
+    }
+  }
+})

@@ -138,7 +138,11 @@ Advice's replays (`advise`) plan without restarts: a live run never has
 them, and they doubled advice's time for ends within its margin.
 
 Idle workers no forecast task needs leave. Leaving is judged by the same
-objective: the plan without the worker against the plan with it. A
+objective: the plan without the worker against the plan with it. A plan
+charges an idle gap a warm-up at most, as one asked again would cost, so
+the worker kept is charged its whole wait for its next work, unless the
+plan without it asks one of its size now (a sim held a 3-core worker
+idle 90 s for its next task, 20% more core-time). A
 joined worker stays for tasks whose handover no forecast knows: one history
 never measured, or one waiting on a running task at or past its time. As
 many stay as their cores need, counting only those a running task's end hands over
