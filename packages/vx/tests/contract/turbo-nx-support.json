@@ -137,7 +137,7 @@
   {
     "key": "turbo.json tasks.*.interruptible",
     "status": "not-applicable",
-    "reason": "Maps to nothing, silently: `vx watch` stops and re-spawns every persistent task each cycle."
+    "reason": "Maps to nothing, silently: `vx watch` keeps a persistent task up across cycles and restarts it only when its config changes or it dies."
   },
   {
     "key": "turbo.json tasks.*.outputLogs",
