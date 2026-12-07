@@ -762,6 +762,34 @@ it("lets an idle worker go when the task it would wait for gets its dependency's
   )
 })
 
+// The worker that ran `b2` stayed idle 55 s for `c0` and `c1`, which
+// history never measured, though the worker running `a` had the cores
+// free to take them when `a` ends, and did.
+it('lets an idle worker go when a busy one has the free cores its tasks wait for', () => {
+  const t = (id: string, ms: number, deps: string[], cores: number, known: boolean): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores, memory: 2e8 },
+    ...(known ? {} : { known: null }),
+  })
+  const r = simulate(
+    [
+      t('a', 60_000, [], 1, false),
+      t('b0', 5_000, [], 2, true),
+      t('b1', 5_000, [], 2, true),
+      t('b2', 5_000, [], 2, true),
+      t('c0', 5_000, ['a'], 1, false),
+      t('c1', 5_000, ['a'], 1, false),
+    ],
+    { sizes: [small] },
+  )
+  expect(r.endMs).toBe(20_000 + 60_000 + 5_000)
+  expect(r.workers.filter((w) => w.tasks === 0)).toEqual([])
+  expect(r.workers.reduce((s, w) => s + w.cores * (w.leftAt! - w.spawnedAt), 0)).toBe(440_000)
+})
+
 // Main's deploy (2026-11-11) read the files its uncached build left on
 // its worker; the plan let that worker go, and the deploy ran the 25 s
 // build again on the run's last worker, past the chain. Planned with the

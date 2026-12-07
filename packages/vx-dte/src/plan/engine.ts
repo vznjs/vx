@@ -2741,6 +2741,14 @@ export class Engine {
       need[plat[i]!] = need[plat[i]!]! + c - got
     }
     const busy = new Set(r.p.start.map((x) => x[1]))
+    // the cores a worker running tasks has free serve them too: an idle one kept beside it joins for nothing
+    const startOn = new Float64Array(this.workers.length)
+    for (const [j, x] of r.p.start) startOn[x] = startOn[x]! + this.cEst[j]!
+    for (const w of this.live())
+      if (w.joinedAt !== undefined && (w.run.size > 0 || busy.has(w.ix))) {
+        const pl = sizePlat[w.size]!
+        need[pl] = need[pl]! - Math.max(0, w.cores - this.loadEst(w, startOn[w.ix]!))
+      }
     let gone = false
     // no task's time known yet, measured or ended: the forecast has nothing to let a worker go by
     const blind = this.knownN + this.finishedN === 0
