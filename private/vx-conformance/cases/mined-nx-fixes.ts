@@ -221,4 +221,42 @@ export default [
       },
     ],
   }),
+
+  // nx #36661 "resolve dependsOn targets whose names contain glob
+  // characters": the Jest atomizer's `test-ci--src/app/[id]/page.test.tsx`
+  // was read as a pattern, matched nothing, and never ran.
+  defineCase({
+    id: 'graph/dependency-named-with-brackets-runs',
+    category: 'graph',
+    kind: 'correctness',
+    title: 'A dependency whose task name holds `[id]` runs before the task that waits on it',
+    why: 'Test splitters name one task per test file, and a Next.js route puts `[id]` in the path. A runner that reads that name as a pattern finds no task and drops the edge. The aggregate test task then passes without running those tests, and CI stays green over code nobody tested. Refusing the name before any task runs is safe.',
+    from: ['task-graph', 'vx-migrate/nx-helpers-sweep'],
+    workspace: {
+      projects: {
+        a: {
+          tasks: {
+            'test--[id].test': { command: 'echo id > id.txt' },
+            'test--plain.test': { command: 'echo plain > plain.txt' },
+            test: {
+              command: 'cat id.txt plain.txt > all.txt',
+              dependsOn: ['test--[id].test', 'test--plain.test'],
+            },
+          },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'test',
+        expect: {
+          exit: 0,
+          ran: ['a#test--[id].test', 'a#test--plain.test', 'a#test'],
+          order: [['a#test--[id].test', 'a#test']],
+          files: { 'packages/a/all.txt': 'id\nplain\n' },
+          orRefused: true,
+        },
+      },
+    ],
+  }),
 ]
