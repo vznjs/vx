@@ -116,6 +116,39 @@ describe('vx init with no package.json', () => {
     expect(r.out).not.toContain('.vx/*.lock')
   })
 
+  // honojs/middleware: typed eslint (projectService) failed every package on
+  // the vx.config.ts init wrote, which no tsconfig took.
+  it('names the configs typed eslint would fail on', async () => {
+    const root = await tmp('vx-init-eslint-')
+    const eslint =
+      'export default [{ languageOptions: { parserOptions: { projectService: true } } }]\n'
+    await writeFile(path.join(root, 'eslint.config.mjs'), eslint)
+    await writeFile(path.join(root, 'tsconfig.json'), '{ "include": ["src"] }\n')
+    const r = await vx(root, ['init'])
+    expect([r.code, r.err]).toEqual([0, ''])
+    expect(r.out.replace(/\s+/g, ' ')).toContain(
+      'eslint.config.mjs lints with types, which fails on a file no tsconfig takes, as 2 configs are (.vx/workspace.ts, vx.config.ts): add ".vx/workspace.ts" and "**/vx.config.ts" to its ignores, or them to a tsconfig\'s "include"',
+    )
+  })
+
+  it('names nothing when a tsconfig takes the configs, or eslint is untyped', async () => {
+    const typed = await tmp('vx-init-eslint-taken-')
+    await writeFile(
+      path.join(typed, 'eslint.config.mjs'),
+      'export default [{ languageOptions: { parserOptions: { projectService: true } } }]\n',
+    )
+    await writeFile(
+      path.join(typed, 'tsconfig.json'),
+      '{ "include": ["."], "files": [".vx/workspace.ts"] }\n',
+    )
+    const untyped = await tmp('vx-init-eslint-untyped-')
+    await writeFile(path.join(untyped, 'eslint.config.mjs'), 'export default []\n')
+    for (const root of [typed, untyped]) {
+      const r = await vx(root, ['init'])
+      expect([r.code, r.err, r.out.includes('lints with types')]).toEqual([0, '', false])
+    }
+  })
+
   // A `.vx/` line hid the workspace file init wrote: the first clone had no
   // workspace, and init said nothing, where vx-migrate names it.
   it('names the written files .gitignore drops', async () => {

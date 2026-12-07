@@ -663,6 +663,12 @@ export async function writeMigration(
   const notes = [
     ...(args.notes ?? []),
     ...excluded,
+    ...(dry
+      ? []
+      : eslintTypedNote(
+          root,
+          files.map((f) => f.abs),
+        )),
     ...tscCompilesConfigNotes(
       root,
       files.map((f) => f.abs),
@@ -741,10 +747,16 @@ function lockAnswer(answer: unknown): { code: number; said: string } {
 /**
  * What `vx init`'s starter settles in other tools' files after writing
  * `written`, as `writeMigration` does: the config joins its tsconfig's
- * `exclude`, the locks join `.prettierignore`, biome's lines are named.
+ * `exclude`, the locks join `.prettierignore`, biome's lines and typed
+ * eslint's are named.
  */
 export function settleToolFiles(root: string, written: readonly string[]): string[] {
-  return [...excludeFromTsc(root, written), ...formatterIgnore(root), ...biomeNote(root)]
+  return [
+    ...excludeFromTsc(root, written),
+    ...formatterIgnore(root),
+    ...biomeNote(root),
+    ...eslintTypedNote(root, written),
+  ]
 }
 
 /**
@@ -865,6 +877,107 @@ function biomeNote(root: string): string[] {
   return [
     `biome checks vx's lock copies: add "!**/vx.lock.json" to files.includes in ${config} (files.ignore before biome 2), and in any package's own biome config that sets its files`,
   ]
+}
+
+/**
+ * typescript-eslint's typed linting (`projectService`, `parserOptions.project`)
+ * fails on a file no tsconfig takes: after `vx init`, every package's `eslint`
+ * failed on its new vx.config.ts, "was not found by the project service"
+ * (honojs/middleware, whose configs join tsconfig.repo-config-files.json).
+ * The root eslint config is the user's code, so the line is named, not written.
+ */
+function eslintTypedNote(root: string, written: readonly string[]): string[] {
+  let config: string | undefined
+  try {
+    config = readdirSync(root).find((n) =>
+      /^(eslint\.config\.[mc]?[jt]s|\.eslintrc(\.(c?js|json|ya?ml))?)$/.test(n),
+    )
+  } catch {
+    return []
+  }
+  if (config === undefined) return []
+  const text = readFileSync(path.join(root, config), 'utf8')
+  if (!/projectService|\bproject["']?\s*:/.test(text) || text.includes('vx.config')) return []
+  const untaken = written.filter((abs) => /\.[mc]?ts$/.test(abs) && !tsconfigTakes(root, abs))
+  if (untaken.length === 0) return []
+  const globs = [
+    ...new Set(
+      untaken.map((abs) =>
+        JSON.stringify(
+          path.basename(abs).startsWith('vx.config.')
+            ? `**/${path.basename(abs)}`
+            : relPosix(root, abs),
+        ),
+      ),
+    ),
+  ]
+  const shown = untaken.slice(0, IGNORED_SHOWN).map((abs) => relPosix(root, abs))
+  return [
+    `${config} lints with types, which fails on a file no tsconfig takes, as ${untaken.length === 1 ? 'this config is' : `${untaken.length} configs are`} (${shown.join(', ')}${untaken.length > IGNORED_SHOWN ? ', …' : ''}): add ${globs.join(' and ')} to its ignores, or ${untaken.length === 1 ? 'it' : 'them'} to a tsconfig's "include"`,
+  ]
+}
+
+/**
+ * Whether a `tsconfig*.json` in `abs`'s directory or one above it, up to
+ * `root`, takes the file. `include`, `files` and `exclude` follow `extends`
+ * and resolve from the config that names them, as tsc reads them.
+ */
+function tsconfigTakes(root: string, abs: string): boolean {
+  for (let dir = path.dirname(abs); ; dir = path.dirname(dir)) {
+    let names: string[] = []
+    try {
+      names = readdirSync(dir).filter((n) => /^tsconfig.*\.json$/.test(n))
+    } catch {}
+    if (names.some((n) => tsconfigTakesFile(path.join(dir, n), abs))) return true
+    if (dir === root || path.dirname(dir) === dir) return false
+  }
+}
+
+function tsconfigTakesFile(file: string, abs: string): boolean {
+  const lists: Record<string, { value: unknown; dir: string }> = {}
+  const seen = new Set<string>()
+  for (let at: string | undefined = file; at !== undefined && !seen.has(at);) {
+    seen.add(at)
+    let c: Record<string, unknown>
+    try {
+      const parsed: unknown = Bun.JSONC.parse(readFileSync(at, 'utf8'))
+      if (typeof parsed !== 'object' || parsed === null) return false
+      c = parsed as Record<string, unknown>
+    } catch {
+      return false
+    }
+    for (const k of ['include', 'exclude', 'files'])
+      if (!(k in lists) && c[k] !== undefined) lists[k] = { value: c[k], dir: path.dirname(at) }
+    const ext = c['extends']
+    at =
+      typeof ext === 'string' && (ext.startsWith('.') || path.isAbsolute(ext))
+        ? path.resolve(path.dirname(at), ext.endsWith('.json') ? ext : `${ext}.json`)
+        : undefined
+  }
+  const entries = (k: string): string[] => {
+    const v = lists[k]?.value
+    return Array.isArray(v) ? v.filter((e): e is string => typeof e === 'string') : []
+  }
+  // tsc reads an entry with no wildcard and no extension as a directory.
+  const reaches = (k: string): boolean => {
+    const rel = path
+      .relative(lists[k]?.dir ?? path.dirname(file), abs)
+      .split(path.sep)
+      .join('/')
+    // tsc's wildcards skip a dot directory (`.vx`) unless the entry names it.
+    const dotted = rel.split('/').filter((d) => d.startsWith('.') && d !== '..')
+    return entries(k).some((entry) => {
+      const e = entry.replace(/^\.\//, '').replace(/\/$/, '')
+      if (!dotted.every((d) => e.includes(d))) return false
+      const glob =
+        e === '' || e === '.' ? '**/*' : /[*?]/.test(e) || path.extname(e) !== '' ? e : `${e}/**/*`
+      return new Bun.Glob(glob).match(rel)
+    })
+  }
+  if (lists['files'] !== undefined && reaches('files')) return true
+  const included =
+    lists['include'] === undefined ? lists['files'] === undefined : reaches('include')
+  return included && !reaches('exclude')
 }
 
 /**
