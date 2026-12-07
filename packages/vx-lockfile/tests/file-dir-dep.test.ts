@@ -461,3 +461,71 @@ for (const row of [
     })
   })
 }
+
+// bun.lock keeps the integrity Bun first read for a local tarball, and a
+// copy installed from another one (a checkout of the old bun.lock, no
+// install) built under the old key: the hit replayed its output.
+describe('bun: a local tarball dependency', () => {
+  let root: string
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(tmpdir(), 'vx-tarball-bun-'))
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({ name: 'r', private: true, workspaces: ['packages/*'] }),
+    )
+    for (const name of ['lib', 'other']) {
+      const dir = path.join(root, 'packages', name)
+      await mkdir(path.join(dir, 'src'), { recursive: true })
+      const deps = name === 'lib' ? { dependencies: { dep: 'file:../../vendor/dep.tgz' } } : {}
+      await writeFile(
+        path.join(dir, 'package.json'),
+        JSON.stringify({ name, version: '1.0.0', ...deps }),
+      )
+      await writeFile(path.join(dir, 'src', 'index.js'), `// ${name}\n`)
+      await writeFile(path.join(dir, 'vx.config.mjs'), BUILD)
+    }
+    await writeFile(
+      path.join(root, 'bun.lock'),
+      `{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": { "name": "r" },
+    "packages/lib": { "name": "lib", "version": "1.0.0", "dependencies": { "dep": "file:../../vendor/dep.tgz" } },
+    "packages/other": { "name": "other", "version": "1.0.0" },
+  },
+  "packages": {
+    "dep": ["dep@../../vendor/dep.tgz", {}, "sha512-v1"],
+
+    "lib": ["lib@workspace:packages/lib"],
+
+    "other": ["other@workspace:packages/other"],
+  }
+}
+`,
+    )
+    await Bun.write(
+      path.join(root, '.vx/workspace.mjs'),
+      localWorkspaceSource(['bun()'], `import { bun } from ${JSON.stringify(PLUGIN_INDEX)}\n`),
+    )
+    Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
+  })
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('the installed copy is keyed', async () => {
+    const hashes = async (): Promise<Record<string, string>> => {
+      const plan = await planRun({ cwd: root, tasks: ['build'], log: silent() })
+      return Object.fromEntries(plan.tasks.map((t) => [t.node.id, t.hash]))
+    }
+    const copy = path.join(root, 'packages/lib/node_modules/dep')
+    await mkdir(copy, { recursive: true })
+    await writeFile(path.join(copy, 'index.js'), '// dep v1\n')
+    const before = await hashes()
+    // CONTROL: nothing changed, nothing moves.
+    expect(moved(before, await hashes())).toEqual([])
+    await writeFile(path.join(copy, 'index.js'), '// dep v2\n')
+    expect(moved(before, await hashes())).toEqual(['lib#build'])
+  })
+})

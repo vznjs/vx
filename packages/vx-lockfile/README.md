@@ -141,6 +141,7 @@ The file is `bun.lock`.
 - So a patch edit re-keys only the projects reaching it.
 - A `file:` directory dependency counts with the directory's content, as under pnpm. So does a `link:` to a directory that is no workspace.
 - Bun copies the first and links the second, recording only the path. The copy counts too, where a workspace finds it: its own `node_modules/<name>`, then the root's.
+- A local tarball (`file:../vendor/dep.tgz`) counts by its copy, where a workspace finds it. bun.lock keeps the integrity Bun first read, so a copy from another tarball (a checkout of the old bun.lock, no install) re-keys.
 - A `bun link` link (`gdep@link:gdep`, a name, not a path) counts with the content its `node_modules/gdep` symlink points at in Bun's global store.
 - That symlink is at the root, or under each workspace asking for it.
 - `workspaces`, `packages`, the catalogs, `overrides` and `patchedDependencies` count through the packages they reach.
@@ -323,7 +324,7 @@ Not checked:
 - a package Yarn 2+ left out. Only an extra counts there, since a platform's optional package is left out too;
 - Yarn's PnP linker;
 - an install by a manager whose record is absent;
-- under `bun()`, a package not from the registry (`file:`, git, a tarball). Its copy's patch tag is still checked when bun.lock patches it, under either linker;
+- under `bun()`, a package not from the registry (`file:`, git, a tarball). Its copy's patch tag is still checked when bun.lock patches it, under either linker. A local tarball's copy and a `file:` directory's are keyed instead;
 - under `bun()`, a package the hoisted tree lacks: another platform's optional package, a `--production` install.
 
 The answer is a pure function of the files compared. So a match is kept in the cache dir (`vx-lockfile-installed-*.json`) under their stat identities.
