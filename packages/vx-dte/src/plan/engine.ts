@@ -79,8 +79,10 @@ export interface Fits {
   size?(i: number, z: number): boolean
   /** Idle worker `w` stays: it holds what a task to come reads (files no cache has). */
   stay?(w: number): boolean
-  /** Cores worker `w` uses now, as measured. */
+  /** Cores worker `w` uses now, as measured, booked or besides its tasks: what room it has. */
   load?(w: number): number
+  /** Cores worker `w`'s tasks use now, as measured: their pace. Undefined: not measured yet. */
+  use?(w: number): number | undefined
   /** Task `i` starts on worker `w` now, after those this decision started before it; false: it waits. */
   admit?(i: number, w: number): boolean
 }
@@ -730,14 +732,14 @@ export class Engine {
     return this.finishedKnown > 0 ? this.finishedKnownRan / this.finishedKnown : 1
   }
   /**
-   * How task `i`'s platform's tasks take against history: its ended ones', else an earlier run's pace, else
-   * the run's. History keeps a task's time alone: main 4c30e53's Linux tasks, four to a small, took 1.47 times
+   * How task `i`'s platform's tasks take against history: its ended ones' once two ended, else an earlier run's
+   * pace, else the run's. History keeps a task's time alone: main 4c30e53's Linux tasks, four to a small, took 1.47 times
    * it and its Macs 1.05 (2026-11-19). Read as one speed, the first plan saw its Linux lane end before its Mac
    * one and asked 5 smalls of 9; the other 4 joined 17 s late.
    */
   private speedOf(i: number): number {
     const q = this.plat[i]!
-    if (this.paceKnown[q]! > 0 && this.ratioN >= 2) return this.paceRan[q]! / this.paceKnown[q]!
+    if (this.qN[q]! >= 2) return this.paceRan[q]! / this.paceKnown[q]!
     const p = this.pacePrior[q]!
     return p === p ? p : this.speed()
   }
@@ -1099,9 +1101,14 @@ export class Engine {
   ): Plan {
     const { n, state, tail, E, dOff, dArr, plat, order } = this
     const cEst = this.measured(fits)
+    // the widest worker each platform may have: a size the run may ask, or one online (a size of `max` 0, as with no
+    // adapter, only by a worker that joined on its own)
     const widest = new Float64Array(this.platforms)
     for (let z = 0; z < this.sizes.length; z++)
-      widest[this.sizePlat[z]!] = Math.max(widest[this.sizePlat[z]!]!, this.sizes[z]!.cores)
+      if (this.sizes[z]!.max > 0)
+        widest[this.sizePlat[z]!] = Math.max(widest[this.sizePlat[z]!]!, this.sizes[z]!.cores)
+    for (const w of this.live())
+      widest[this.sizePlat[w.size]!] = Math.max(widest[this.sizePlat[w.size]!]!, w.cores)
     interface Slot {
       readonly plat: number
       readonly size: number
@@ -1580,8 +1587,6 @@ export class Engine {
       // the spread of when its upstream still running ends
       const rsd = rd >= 0 && state[rd] === RUNNING ? this.sdOf(rd) : 0
       const p = plat[i]!
-      // never on fewer cores than it uses while its platform has a size with as many (M, 2026-12-06: "a task can
-      // never run on smaller cpu")
       // never on fewer cores than it uses while its platform has a size with as many, unless pinned to a worker
       // (it reads files left there): no new worker may take it (M, 2026-12-06: "a task can never run on smaller cpu")
       let pinned = fits.size !== undefined
@@ -2653,15 +2658,16 @@ export class Engine {
   decide(t: number, fits: Fits = {}): Decision {
     this.advance(t)
     // what each running task uses, its share of its worker's measured use: history's cores paced 1.14 + 1.46 on
-    // a 2-core Mac at 1/1.3 while it ran at full speed, and every forecast of their ends came late
-    if (fits.load !== undefined)
+    // a 2-core Mac at 1/1.3 while it ran at full speed, and every forecast of their ends came late. Their own use,
+    // not the worker's load: what it booked or spends besides never paces them
+    if (fits.use !== undefined)
       for (const w of this.live()) {
         if (w.joinedAt === undefined || w.run.size === 0) continue
         let S = 0
         for (const j of w.run) S += this.cEst[j]!
         if (S <= 1e-9) continue
-        const m = fits.load(w.ix)
-        for (const j of w.run) this.cUse[j] = (this.cEst[j]! * m) / S
+        const m = fits.use(w.ix)
+        for (const j of w.run) this.cUse[j] = m === undefined ? NaN : (this.cEst[j]! * m) / S
       }
     // what waits for a worker not yet joined is decided again: another may take it sooner
     for (const w of this.workers)

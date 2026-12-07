@@ -80,12 +80,16 @@ export interface Need {
     | undefined
 }
 
+/** The fewest cores a measured task books: the quarter `bookedCores` rounds to. */
+export const FEWEST_CORES = 0.25
+
 /**
  * The cores a measured task books: its average to the nearest quarter, a quarter at least. An average reads a
  * tenth off run to run. A whole core at least left main's 4-core smalls running four 0.7-core shards, 70% busy:
  * the kept CI graph ended 149 s in the sim, 121 s booked as measured (M, 2026-12-07: "we should book 0.7").
  */
-export const bookedCores = (cores: number): number => Math.max(0.25, Math.round(cores * 4) / 4)
+export const bookedCores = (cores: number): number =>
+  Math.max(FEWEST_CORES, Math.round(cores * 4) / 4)
 
 /**
  * What a machine spends besides the run's tasks, as the run books it: to the nearest quarter, as a task's

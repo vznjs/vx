@@ -392,6 +392,7 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
       // Pinned to a worker online: no new one may take it (`Orchestrator.pump`).
       size: (task) => holder(task) === undefined,
       load: (worker) => load(byWorker.get(worker)!),
+      use: (worker) => load(byWorker.get(worker)!),
       // It holds files a task to come reads (`Orchestrator.kept`).
       stay: (worker) => {
         for (const [u, on] of keptOn)

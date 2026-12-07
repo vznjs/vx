@@ -27,8 +27,9 @@ than every worker, ready now, may run on the whole cores free now, as
 many times as long as it is short of its cores, when that ends sooner
 than the worker whole later. A worker measuring more load than its tasks'
 history says spreads the excess over its unmeasured tasks, else over all. A
-running task's pace is read from what its worker measures, more or less
-than history's cores: its share of that load.
+running task's pace is read from what its worker measures its tasks use,
+more or less than history's cores: its share of that use, never what the
+worker booked or its machine spends besides.
 
 **Joins.** A size's warm-up is the mean of this run's joins, else
 history's. Workers asked together join one after another, as a CI queue
@@ -73,7 +74,8 @@ a 4-core worker for the four and a 1-core for the long one, not five). Lateness 
 spends slack costs nothing.
 
 A task never runs on fewer cores than it uses while its platform has a
-size with as many (M 2026-12-06: "a task can never run on smaller cpu"),
+size with as many that the run may ask, or a worker of it online (M
+2026-12-06: "a task can never run on smaller cpu"),
 even when twice as long on half the cores would hold less; one pinned to
 a worker that holds the files it reads runs there.
 

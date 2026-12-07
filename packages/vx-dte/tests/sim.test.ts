@@ -817,6 +817,95 @@ it("paces a running task by its worker's measured use", () => {
   expect(r.workers).toHaveLength(2)
 })
 
+/** A planner over `ids`, all handed over, each on `platformOf` its id, every task's history `known`. */
+function plannerOf(
+  ids: string[],
+  sizes: PlannerSize[],
+  known: (id: string) => { ms: number; cores: number },
+  platformOf: (id: string) => string = () => 'linux',
+): Planner {
+  const nodes = new Map(
+    ids.map((id) => [
+      id,
+      { id, deps: [], config: { exec: { command: 'x' } } } as unknown as TaskNode,
+    ]),
+  )
+  const p = new Planner({
+    nodes,
+    platform: (n) => platformOf(n.id),
+    sizes,
+    known,
+    expected: new Set(ids),
+  })
+  for (const id of ids) p.ready(id)
+  return p
+}
+
+// PR 6108 review: a running task's pace was read from its worker's load as the
+// orchestrator gives it (`used`: its booking at least, and what the machine
+// spends besides), so live it was only ever paced slower than it ran. Two tasks
+// booked 2.6 cores of a 2-core worker that used 2 end in their own time.
+it("paces a running task by its tasks' own use, not its worker's booked load", () => {
+  const p = plannerOf(
+    ['x', 'y'],
+    [{ name: 'mac', cores: 2, memory: 1e9, max: 1, platform: 'linux', warmUpMs: 20_000 }],
+    () => ({ ms: 60_000, cores: 1.2 }),
+  )
+  p.adopt('mac#1', 'mac', 'linux', 2, 0)
+  p.joined('mac#1', 0)
+  expect(p.decide(0, (s) => `${s.name}#2`).start).toHaveLength(2)
+  const d = p.decide(1_000, (s) => `${s.name}#2`, { load: () => 2.6, use: () => 2 })
+  // its first second paced by history's 2.4 cores, unmeasured yet; the rest at full speed, not at 2 / 2.6
+  expect(d.end).toBeCloseTo(1_000 + 60_000 - 1_000 / 1.2, 0)
+})
+
+// PR 6108 review: a platform's pace was its own once any two tasks of the run
+// had ended, so one Mac task 2x its history planned every Mac task 2x (M,
+// 2026-12-06: "never shrink other estimates from one task"). Two of its own first.
+it("reads a platform's pace from two of its own tasks, not one", () => {
+  const p = plannerOf(
+    ['a1', 'a2', 'b1', 'b2'],
+    [
+      { name: 'small', cores: 1, memory: 1e9, max: 1, platform: 'linux', warmUpMs: 20_000 },
+      { name: 'mac', cores: 1, memory: 1e9, max: 1, platform: 'darwin', warmUpMs: 20_000 },
+    ],
+    () => ({ ms: 10_000, cores: 1 }),
+    (id) => (id.startsWith('a') ? 'linux' : 'darwin'),
+  )
+  const spawn = (s: PlannerSize): string => `${s.name}#2`
+  for (const w of ['small', 'mac']) {
+    p.adopt(`${w}#1`, w, w === 'mac' ? 'darwin' : 'linux', 1, 0)
+    p.joined(`${w}#1`, 0)
+  }
+  expect(p.decide(0, spawn).start).toHaveLength(2)
+  p.finished('a1', 10_000, 10_000)
+  p.decide(10_000, spawn)
+  p.finished('a2', 20_000, 10_000)
+  p.finished('b1', 20_000, 20_000)
+  const d = p.decide(20_000, spawn)
+  expect(d.start).toEqual([['b2', 'mac#1']])
+  // b2 at the run's pace, (10 + 10 + 20) / 30 of history, not the one Mac task's 2x
+  expect(d.end).toBeCloseTo(20_000 + 40_000 / 3, 0)
+})
+
+// PR 6108 review: a task never runs on fewer cores than it uses while its
+// platform has a size with as many, but that size counted even when the run
+// can ask none (no adapter: every size `max` 0, workers join on their own).
+// A 6-core task with only a 4-core worker online never started.
+it('runs a task wider than every worker online when no wider one can be asked', () => {
+  const p = plannerOf(
+    ['build'],
+    [
+      { name: 'small', cores: 4, memory: 1e9, max: 0, platform: 'linux', warmUpMs: 20_000 },
+      { name: 'large', cores: 16, memory: 1e9, max: 0, platform: 'linux', warmUpMs: 20_000 },
+    ],
+    () => ({ ms: 10_000, cores: 6 }),
+  )
+  p.adopt('small#1', 'small', 'linux', 4, 0)
+  p.joined('small#1', 0)
+  expect(p.decide(0, (s) => `${s.name}#2`).start).toEqual([['build', 'small#1']])
+})
+
 // Main 1c91c9d (2026-11-07): the roots joined the queue 0.7 s in, before
 // the default branch's timings landed, each ranked as an unknown task's
 // 30 s; the 46 shards ready after check.bun ranked by history and went

@@ -6147,6 +6147,25 @@ it('learns from what a crowded task would have used, and keeps its share for the
   }
 })
 
+// PR 6108 review: a run whose tasks used a tenth of their history booked a
+// task at the quarter floor (`bookedCores`) two thirds of it (`OVERBOOK`),
+// 0.17: the floor is no measure to scale. A task books a quarter at least.
+it('books a measured task no less than a quarter of a core, however little the run used', async () => {
+  const h = await harness(new Map([node('t1')]))
+  try {
+    const w = await h.worker(4)
+    await Bun.sleep(50)
+    const t1 = h.o.execute(h.req('t1'))
+    expect(await w.batches()).toEqual([['t1']])
+    await w.finish('t1', 'k-t1', { exitCode: 0, durationMs: 60_000, cpuMs: 6_000, cpuShare: 1 })
+    await t1
+    expect(h.o.booking({ cores: 1, memory: 10 }).cores).toBeCloseTo(2 / 3, 9)
+    expect(h.o.booking({ cores: 0.25, memory: 10 }).cores).toBe(0.25)
+  } finally {
+    await h.stop()
+  }
+})
+
 // Main bb5f317, 2026-11-20: 151.4 s against an ideal of 142.0 s, its 9
 // smalls joining 14.1-24.5 s while the ideal had all 9 at 14.1 s. The
 // spread of joins is no plan's (2026-11-18: "We should not be penalized
