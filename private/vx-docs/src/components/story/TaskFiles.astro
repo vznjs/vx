@@ -1,0 +1,106 @@
+---
+// A cached task's files, as a story: vx hashes the inputs into a key,
+// clears the declared outputs, runs the command, then stores what it wrote
+// under the key. @demo/ui#build: inputs src/** and vite.config.ts, output
+// dist/index.js.
+import Story from './Story.astro'
+import { bar, st } from './st'
+
+const say = [
+  'vx hashes the files in inputs into a key: 3f9a. notes.md is not in inputs, so it is not in the key.',
+  'The key is new, so the task will run. vx first clears the outputs it declares: dist/index.js.',
+  'vite build runs and writes dist/index.js.',
+  'vx stores dist/index.js under 3f9a. The next run with that key copies it back instead.',
+]
+---
+
+<Story
+  title="A task's files: @demo/ui#build"
+  steps={['Hash', 'Clear', 'Run', 'Store']}
+  hold={[3000, 2400, 3200, 4000]}
+  label="vx hashes the inputs src/index.ts, src/button.ts and vite.config.ts into key 3f9a; notes.md is not an input. It clears the output dist/index.js, runs vite build, which writes dist/index.js, and stores it under 3f9a."
+  legend={[
+    ['on', 'input'],
+    ['link', 'output'],
+  ]}
+>
+  <div class="tf">
+    <div class="tf-col">
+      <span class="st-h">packages/ui</span>
+      <span {...st({ base: 'st-chip', 1: 'on pop', 2: 'on' })}>src/index.ts</span>
+      <span {...st({ base: 'st-chip', 1: 'on pop', 2: 'on' })}>src/button.ts</span>
+      <span {...st({ base: 'st-chip', 1: 'on pop', 2: 'on' })}>vite.config.ts</span>
+      <span {...st({ base: 'st-chip', 1: 'dim' })}>notes.md</span>
+      <span {...st({ base: 'st-chip', 1: 'link', 2: 'link gone', 3: 'link pop', 4: 'link' })}>dist/index.js</span>
+    </div>
+    <div class="tf-mid">
+      <span class="st-h">key</span>
+      <span {...st({ base: 'st-chip st-key', 1: 'on pop', 2: 'on' })}>3f9a…</span>
+      <span class="st-h tf-gap">command</span>
+      <span class="tf-run">
+        <span class="st-track tf-track">
+          <span {...st({ base: 'st-bar ui', 1: '', 3: 'run' })} style={bar(0, 1, 1)}>
+            vite build
+          </span>
+        </span>
+      </span>
+    </div>
+    <div class="tf-col">
+      <span class="st-h">cache</span>
+      <span class="st-chip dim">a02e… <small>dist/index.js</small></span>
+      <span {...st({ base: 'st-chip', 1: 'gone', 4: 'ok pop' })}>
+        3f9a… <small>dist/index.js</small>
+      </span>
+    </div>
+  </div>
+  {
+    say.map((s, k) => (
+      <p class="st-say" data-say={k + 1} hidden={k < 3}>
+        {s}
+      </p>
+    ))
+  }
+</Story>
+
+<style is:global>
+  .tf {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 1fr;
+    align-items: center;
+    gap: 1rem;
+  }
+  .tf-col,
+  .tf-mid {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .tf-gap {
+    margin-top: 0.75rem;
+  }
+  .tf-run {
+    width: 100%;
+  }
+  .vx-story .tf-track {
+    height: 2rem;
+  }
+  .vx-story .tf-track .st-bar {
+    --st-pace: 1800ms;
+    font-size: 12px;
+  }
+  @media (max-width: 40rem) {
+    .tf {
+      grid-template-columns: 1fr;
+    }
+    .tf-col:first-child {
+      flex-direction: row;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .tf-col:first-child .st-h {
+      flex-basis: 100%;
+      text-align: center;
+    }
+  }
+</style>

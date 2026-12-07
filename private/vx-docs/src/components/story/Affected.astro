@@ -1,0 +1,173 @@
+---
+// What `--affected` runs, as a story: git names the changed files, the
+// changed project and every project that uses it are affected, then the
+// tasks that read the change, or wait on a task that does, are marked. The
+// story workspace: web and admin use ui; api stands alone; each has build,
+// test (dependsOn ^build) and lint, all reading src/**.
+import Story from './Story.astro'
+import { st } from './st'
+
+type Project = 'web' | 'admin' | 'api' | 'ui'
+type Case = 'ui' | 'web' | 'api'
+const USES: Record<Project, Project[]> = { web: ['ui'], admin: ['ui'], api: [], ui: [] }
+const usedBy = (p: Project) => (Object.keys(USES) as Project[]).filter((q) => USES[q].includes(p))
+const TASKS = ['build', 'test', 'lint'] as const
+const cases: Array<[Case, string]> = [
+  ['ui', 'Edit ui/src'],
+  ['web', 'Edit web/src'],
+  ['api', 'Edit api/src'],
+]
+const affected = (c: Case, p: Project) => p === c || usedBy(c).includes(p)
+// The changed project's every task reads src/**; a project that uses it
+// gets only the tasks that wait on its build (build and test, via ^build).
+const marked = (c: Case, p: Project, t: string) => p === c || (affected(c, p) && t !== 'lint')
+const count = (c: Case) => (Object.keys(USES) as Project[]).reduce((n, p) => n + TASKS.filter((t) => marked(c, p, t)).length, 0)
+const say: Record<Case, [string, string, string]> = {
+  ui: [
+    'git names one changed file: packages/ui/src/index.ts.',
+    'ui changed, and web and admin use it: three projects are affected. api is not.',
+    'ui’s tasks read the file. web’s and admin’s build and test wait on ui#build, so they run too. Their lint does not.',
+  ],
+  web: [
+    'git names one changed file: packages/web/src/main.ts.',
+    'Nothing uses web, so web alone is affected.',
+    'web’s three tasks read the file. Nothing in ui changed, so none of ui’s tasks runs again.',
+  ],
+  api: [
+    'git names one changed file: packages/api/src/index.ts.',
+    'api stands alone: no project uses it.',
+    'api’s three tasks run. The other nine are left out.',
+  ],
+}
+const file: Record<Case, string> = { ui: 'src/index.ts', web: 'src/main.ts', api: 'src/index.ts' }
+const order: Project[] = ['web', 'admin', 'api', 'ui']
+---
+
+<Story
+  title="What --affected runs"
+  steps={['Diff', 'Projects', 'Tasks']}
+  hold={[2200, 2600, 4000]}
+  choices={cases}
+  label="An edit in ui affects ui, web and admin: ui's three tasks plus web's and admin's build and test, 7 of 12. An edit in web affects only web's three tasks. An edit in api affects only api's three tasks."
+  legend={[
+    ['hot', 'changed'],
+    ['on', 'affected'],
+  ]}
+>
+  {
+    cases.map(([c], i) => (
+      <div data-choice={c} hidden={i > 0}>
+        <div class="af">
+          {order.map((p) => (
+            <div {...st({ base: `af-card af-${p}`, 1: p === c ? 'hot' : '', 2: affected(c, p) ? (p === c ? 'hot' : 'on') : 'dim' })}>
+              <span class="af-name">
+                <span class={`st-dot ${p}`} />@demo/{p}
+              </span>
+              <span class="af-uses">{USES[p].length > 0 ? `uses ${USES[p].join(', ')}` : usedBy(p).length > 0 ? `used by ${usedBy(p).join(', ')}` : 'stands alone'}</span>
+              {p === c && <span {...st({ base: 'st-chip hot af-file pop', 2: 'hot', 3: 'hot' })}>{file[c]}</span>}
+              <span class="af-tasks">
+                {TASKS.map((t) => (
+                  <span {...st({ base: 'st-chip af-task', 1: '', 3: marked(c, p, t) ? 'on pop' : 'dim' })}>{t}</span>
+                ))}
+              </span>
+            </div>
+          ))}
+        </div>
+        <p {...st({ base: 'af-count st-fade', 1: 'gone', 3: '' })}>
+          Tasks to run: <strong>{count(c)}</strong> of 12
+        </p>
+        {say[c].map((s, k) => (
+          <p class="st-say" data-say={k + 1} hidden={k < 2}>
+            {s}
+          </p>
+        ))}
+      </div>
+    ))
+  }
+</Story>
+
+<style is:global>
+  .af {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.75rem;
+  }
+  .af-ui {
+    grid-column: 1 / span 2;
+    justify-self: center;
+    min-width: 50%;
+  }
+  .af-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.6rem 0.7rem;
+    border: 1.5px solid var(--vx-border);
+    border-radius: 8px;
+    background: var(--vx-bg);
+    transition:
+      opacity 0.4s ease,
+      border-color 0.4s ease,
+      background 0.4s ease;
+  }
+  .af-card.on {
+    border-color: var(--vx-accent);
+    background: color-mix(in srgb, var(--vx-accent) 8%, var(--vx-bg));
+  }
+  .af-card.hot {
+    border-color: var(--vx-warn);
+    background: color-mix(in srgb, var(--vx-warn) 8%, var(--vx-bg));
+  }
+  .af-card.dim {
+    opacity: 0.4;
+  }
+  .af-name {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-family: var(--vx-mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--vx-fg);
+  }
+  .af-uses {
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    color: var(--vx-muted);
+  }
+  .af-file {
+    align-self: flex-start;
+    font-size: 11px;
+  }
+  .af-tasks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+  .vx-story .af-task {
+    padding: 0.15rem 0.45rem;
+    font-size: 11px;
+  }
+  .vx-story .af-count {
+    margin: 1rem 0 0;
+    text-align: center;
+    font-family: var(--vx-mono);
+    font-size: 13px;
+    color: var(--vx-muted);
+  }
+  .af-count strong {
+    color: var(--vx-accent);
+  }
+  @media (max-width: 40rem) {
+    .af {
+      grid-template-columns: 1fr 1fr;
+    }
+    .af-ui {
+      grid-column: 1 / -1;
+    }
+    .af-api {
+      grid-column: 1 / -1;
+      order: 5;
+    }
+  }
+</style>

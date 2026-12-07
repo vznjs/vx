@@ -95,7 +95,7 @@ const say: Record<Case, [string, string, string]> = {
             return (
               <li {...st({ base: 'st-chip', 1: `o${i}`, 2: `o${n}${n === 0 ? ' on' : ''}` })}>
                 <span {...st({ base: 'cp-n st-fade', 1: 'gone', 2: '' })}>{n + 1}</span>
-                <span class={`cp-dot ${t.project}`} />
+                <span class={`st-dot ${t.project}`} />
                 {t.id}
                 <small {...st({ base: 'cp-swap', 1: '', 2: 'cp-later' })}>{known ? `${t.time}m` : '?'}</small>
                 <small {...st({ base: 'cp-swap', 1: 'cp-later', 2: '' })}>{rank}</small>
@@ -160,23 +160,6 @@ const say: Record<Case, [string, string, string]> = {
   .cp-n {
     font-size: 11px;
     color: var(--vx-accent);
-  }
-  .cp-dot {
-    width: 0.55rem;
-    height: 0.55rem;
-    border-radius: 50%;
-  }
-  .cp-dot.ui {
-    background: var(--st-ui);
-  }
-  .cp-dot.web {
-    background: var(--st-web);
-  }
-  .cp-dot.admin {
-    background: var(--st-admin);
-  }
-  .cp-dot.api {
-    background: var(--st-api);
   }
   .cp-swap.cp-later {
     display: none;

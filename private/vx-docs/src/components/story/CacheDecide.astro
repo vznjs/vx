@@ -53,7 +53,7 @@ const end: Record<Case, { dist: string; tone: string; word: string; wordTone: st
       <div data-choice={c} hidden={i > 0}>
         <div class="cd">
           <div class="cd-col">
-            <span class="cd-h">build reads</span>
+            <span class="st-h">build reads</span>
             <span {...st({ base: 'st-chip', 1: c === 'edit' ? 'hot' : 'on', 2: c === 'edit' ? 'hot' : '' })}>
               src/index.ts{c === 'edit' && <small>edited</small>}
             </span>
@@ -62,14 +62,14 @@ const end: Record<Case, { dist: string; tone: string; word: string; wordTone: st
           </div>
           <span class="cd-to" aria-hidden="true" />
           <div class="cd-col">
-            <span class="cd-h">key</span>
-            <span {...st({ base: 'st-chip cd-key', 1: c === 'edit' ? 'hot pop' : 'on pop', 2: c === 'edit' ? 'hot' : 'on' })}>
+            <span class="st-h">key</span>
+            <span {...st({ base: 'st-chip st-key', 1: c === 'edit' ? 'hot pop' : 'on pop', 2: c === 'edit' ? 'hot' : 'on' })}>
               {key(c)}…
             </span>
           </div>
           <span class="cd-to" aria-hidden="true" />
           <div class="cd-col">
-            <span class="cd-h">cache</span>
+            <span class="st-h">cache</span>
             <span {...st({ base: 'st-chip', 1: '', 2: c === 'edit' ? 'dim' : 'ok pop', 3: c === 'edit' ? 'dim' : 'ok' })}>
               3f9a… <small>dist/</small>
             </span>
@@ -84,7 +84,7 @@ const end: Record<Case, { dist: string; tone: string; word: string; wordTone: st
           </div>
         </div>
         <div class="cd-end">
-          <span class="cd-h">packages/ui</span>
+          <span class="st-h">packages/ui</span>
           <span {...st({ base: 'st-chip', 1: c === 'gone' ? 'bad' : '', 3: end[c].tone })}>
             <span {...st({ base: 'cd-swap', 1: '', 3: 'cd-later' })}>{c === 'gone' ? 'dist/ deleted' : 'dist/'}</span>
             <span {...st({ base: 'cd-swap', 1: 'cd-later', 3: '' })}>{end[c].dist}</span>
@@ -126,12 +126,7 @@ const end: Record<Case, { dist: string; tone: string; word: string; wordTone: st
     padding-top: 1rem;
     border-top: 1px dashed var(--vx-border);
   }
-  .cd-h {
-    font-family: var(--vx-mono);
-    font-size: 11px;
-    color: var(--vx-muted);
-  }
-  .cd-end .cd-h {
+  .cd-end .st-h {
     flex-basis: 100%;
     text-align: center;
   }
@@ -139,10 +134,6 @@ const end: Record<Case, { dist: string; tone: string; word: string; wordTone: st
     content: '→';
     color: var(--vx-muted);
     font-size: 1.2rem;
-  }
-  .cd-key {
-    font-size: 15px;
-    font-weight: 600;
   }
   .cd-swap.cd-later {
     display: none;
@@ -156,7 +147,7 @@ const end: Record<Case, { dist: string; tone: string; word: string; wordTone: st
       flex-wrap: wrap;
       justify-content: center;
     }
-    .cd-col:first-child .cd-h {
+    .cd-col:first-child .st-h {
       flex-basis: 100%;
       text-align: center;
     }

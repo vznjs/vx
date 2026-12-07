@@ -9,8 +9,8 @@
   --st-pace: 2400ms;
   --st-ui: #c084fc;
   --st-web: #f472b6;
-  --st-admin: #60a5fa;
-  --st-api: #818cf8;
+  --st-admin: #818cf8;
+  --st-api: #e879f9;
 }
 
 .st-head {
@@ -86,6 +86,17 @@
 }
 .vx-story .st-say[hidden] {
   display: none;
+}
+
+/* A column's heading, and the key a story hashes. */
+.st-h {
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  color: var(--vx-muted);
+}
+.vx-story .st-key {
+  font-size: 15px;
+  font-weight: 600;
 }
 
 /* A chip: a file, a task, a key. */
@@ -165,6 +176,7 @@
   white-space: nowrap;
 }
 .st-track {
+  display: block;
   position: relative;
   height: 2.6rem;
   border-radius: 4px;
@@ -233,6 +245,25 @@
   opacity: 1;
 }
 
+.st-dot {
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+}
+.st-dot.ui {
+  background: var(--st-ui);
+}
+.st-dot.web {
+  background: var(--st-web);
+}
+.st-dot.admin {
+  background: var(--st-admin);
+}
+.st-dot.api {
+  background: var(--st-api);
+}
+
 .vx-story .st-legend {
   display: flex;
   flex-wrap: wrap;
@@ -267,6 +298,9 @@
 }
 .st-swatch.on {
   border: 1.5px solid var(--vx-accent);
+}
+.st-swatch.link {
+  border: 1.5px solid var(--vx-link);
 }
 .st-swatch.hot {
   border: 1.5px solid var(--vx-warn);

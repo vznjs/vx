@@ -4,40 +4,6 @@
 
 import type { Picture } from '../guide/diagram/diagram.js'
 
-export const cacheKey: Picture = {
-  name: 'cache-key',
-  label:
-    'The inputs, config and upstream keys make the key. A stored key is a hit that restores the outputs; a new key is a miss that runs and stores them.',
-  caption: 'The key decides: a stored key restores, a new key runs and stores.',
-  height: 240,
-  boxes: [
-    { id: 'in', x: 10, y: 86, w: 180, label: 'inputs', sub: 'files · env · deps' },
-    { id: 'key', x: 260, y: 90, w: 90, label: 'key', tone: 'accent' },
-    { id: 'hit', x: 420, y: 20, w: 170, label: 'hit', sub: 'restore outputs', tone: 'ok' },
-    { id: 'miss', x: 420, y: 160, w: 170, label: 'miss', sub: 'run, then store', tone: 'warn' },
-  ],
-  arrows: [
-    { from: 'in', to: 'key' },
-    { from: 'key', to: 'hit', label: 'stored', via: [[305, 46]] },
-    { from: 'key', to: 'miss', label: 'new', via: [[305, 186]] },
-  ],
-  narrow: {
-    width: 340,
-    height: 300,
-    boxes: [
-      { id: 'in', x: 80, y: 10, w: 180, label: 'inputs', sub: 'files · env · deps' },
-      { id: 'key', x: 125, y: 120, w: 90, label: 'key', tone: 'accent' },
-      { id: 'hit', x: 0, y: 230, w: 160, label: 'hit', sub: 'restore outputs', tone: 'ok' },
-      { id: 'miss', x: 180, y: 230, w: 160, label: 'miss', sub: 'run, then store', tone: 'warn' },
-    ],
-    arrows: [
-      { from: 'in', to: 'key' },
-      { from: 'key', to: 'hit', label: 'stored' },
-      { from: 'key', to: 'miss', label: 'new' },
-    ],
-  },
-}
-
 const STAGES: [id: string, label: string, sub?: string][] = [
   ['config', 'config'],
   ['discover', 'discover'],
