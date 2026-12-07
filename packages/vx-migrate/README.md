@@ -172,6 +172,7 @@ Rules:
 - Turbo 2.11 reads such an `extends`, and 2.5 refuses it. A missing parent or a cycle is refused, as Turbo refuses it.
 - An overlay array holding `$TURBO_EXTENDS$` (Turbo 2.5+) is the inherited list plus the overlay's other entries.
 - Example: `inputs: ["$TURBO_EXTENDS$", "config.json"]`.
+- An inherited task with no `inputs`, or `[]`, has Turbo's default, every package file, and the overlay appends to that.
 
 **The command is the script body**, with its `pre<name>` / `post<name>` hooks joined in, in that order, through core's `foldScriptHooks`.
 

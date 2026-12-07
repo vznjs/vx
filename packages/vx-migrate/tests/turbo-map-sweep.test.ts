@@ -859,6 +859,30 @@ describe('turbo-map: a package overlay that extends an inherited list', () => {
     })
   })
 
+  // An unset or empty inherited `inputs` is Turbo's default, every package
+  // file: appending to no list keyed `extra/**` alone, so a `src` edit
+  // replayed the old build (vercel/turborepo#14902).
+  it('appends to the default inputs when the inherited task sets none', async () => {
+    for (const root of [{}, { inputs: [] }]) {
+      const t = await taskOf(
+        { tasks: { build: { ...root, outputs: ['dist/**'] } } },
+        {
+          a: {
+            scripts: { build: 'b' },
+            turbo: {
+              extends: ['//'],
+              tasks: { build: { inputs: ['$TURBO_EXTENDS$', 'extra/**'] } },
+            },
+          },
+        },
+      )
+      expect((t.task as { inputs?: { files?: string[] } }).inputs?.files).toEqual([
+        '**/*',
+        'extra/**',
+      ])
+    }
+  })
+
   it('CONTROL: an overlay array without the token replaces the inherited one', async () => {
     const t = await taskOf(
       { tasks: { build: { inputs: ['src/**'], outputs: ['dist/**'] } } },
