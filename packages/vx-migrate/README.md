@@ -1470,6 +1470,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - That is the first found of `prettier --write`, `biome format --write`, `oxfmt` or `dprint fmt`. A `note:` says so.
 - Why: create-t3-turbo's `prettier --check` failed on the quotes of a written config.
 - A formatter that fails leaves the files as written, and the note names its error.
+- A prettier before 2.8 that stops on `satisfies`: the note adds to update it or add the configs to `.prettierignore`.
 
 </details>
 

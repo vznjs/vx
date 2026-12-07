@@ -993,9 +993,36 @@ function formatWritten(root: string): (relPaths: readonly string[]) => string[] 
         return [`formatted ${relPaths.length} file${relPaths.length === 1 ? '' : 's'} with ${name}`]
       }
       const why = (r.stderr.toString() || r.stdout.toString()).trim().split('\n')[0] ?? ''
-      return [`${name} did not format the written files (exit ${r.exitCode ?? 'signal'}): ${why}`]
+      // excalidraw's prettier 2.6 stopped on `satisfies` (TS 4.9), and its
+      // eslint-plugin-prettier then failed `eslint --max-warnings=0` on each config.
+      const old =
+        name === 'prettier' &&
+        why.includes('SyntaxError') &&
+        relPaths.some((f) => /\.[cm]?ts$/.test(f))
+          ? prettierBeforeSatisfies(root)
+          : undefined
+      const failed = `${name} did not format the written files (exit ${r.exitCode ?? 'signal'}): ${why}`
+      return [
+        old === undefined
+          ? failed
+          : `${failed}. prettier ${old} cannot parse the \`satisfies\` the configs use (2.8 can): update prettier, or add "**/vx.config.*" and ".vx/workspace.*" to .prettierignore`,
+      ]
     }
     return []
+  }
+}
+
+/** The installed prettier's version when it predates `satisfies` (2.8). */
+function prettierBeforeSatisfies(root: string): string | undefined {
+  try {
+    const { version } = JSON.parse(
+      readFileSync(path.join(root, 'node_modules', 'prettier', 'package.json'), 'utf8'),
+    ) as { version?: unknown }
+    if (typeof version !== 'string') return undefined
+    const [major = 0, minor = 0] = version.split('.').map(Number)
+    return major < 2 || (major === 2 && minor < 8) ? version : undefined
+  } catch {
+    return undefined
   }
 }
 
