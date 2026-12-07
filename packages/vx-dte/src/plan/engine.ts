@@ -1114,6 +1114,8 @@ export class Engine {
         tk: number
         ek: number
         vk: number
+        /** The cores its upstream frees on this worker when its guessed end comes: what it is ready with. */
+        fc: number
       }[]
     }
     const slots: Slot[] = []
@@ -1452,11 +1454,19 @@ export class Engine {
     const asks: [number, number][] = []
     for (const i of todo) if (E[i]! < gapMin) gapMin = E[i]!
     // the run's lateness a filler on s ending at F adds by delaying a task placed after it whose ready time is uncertain
-    const risk = (s: Slot, F: number, c: number, sj = 0): number => {
+    const risk = (s: Slot, S: number, F: number, c: number, sj = 0): number => {
       if (s.res === undefined) return 0
       let p = 0
       for (const q of s.res) {
-        if (q.K < F - 1e-6 || c + q.c <= s.cores + 1e-9) continue
+        if (q.K < F - 1e-6) continue
+        // an upstream here with a guessed end: what else the worker holds while the filler runs, as q may be
+        // ready any moment and wants its upstream's cores and the rest (sim seed 283: a 1-core filler took the
+        // room a 3-core task on the chain needed, and its worker came 20 s later)
+        let m = 0
+        if (q.fc > 0)
+          for (let k = at(s.T, S); k < s.T.length && s.T[k]! < Math.min(F, q.K); k++)
+            m = Math.max(m, s.L[k]!)
+        if (Math.max(0, m - q.fc) + c + q.c <= s.cores + 1e-9) continue
         const sd = Math.sqrt(q.sd * q.sd + sj * sj)
         if (sd <= 0) continue
         const z = (F - q.m) / sd
@@ -1568,7 +1578,7 @@ export class Engine {
         const xs = expStart(s, S, c, r, rsd, rd) - S
         const F = K + d + xs
         // in time: the one it adds least held time to, then the soonest end; late: the soonest end
-        const lt = lateBy(F) + risk(s, F, c, sdi)
+        const lt = lateBy(F) + risk(s, S, F, c, sdi)
         const X = !soon ? (lt <= 1e-6 ? addedHold(s, S, F, c) : Infinity) : 0
         const bOn = bL <= 1e-6
         const on = lt <= 1e-6
@@ -1615,7 +1625,7 @@ export class Engine {
             if (!fits1(s, L[k]!, c)) return false
         if (!allowed(s) || refusedNow(s, r)) return false
         if (ext0 && addedHold(s, r, end, c) > 1e-6) return false
-        if (risk(s, end, c, sdi) > 1e-6) return false
+        if (risk(s, r, end, c, sdi) > 1e-6) return false
         if (expStart(s, r, c, r, rsd, rd) > r + 1e-6) return false
         return true
       }
@@ -1704,13 +1714,32 @@ export class Engine {
       if (bs === undefined) continue
       {
         // a task whose ready time has spread, placed as soon as ready: a task before it risks delaying it
+        // an upstream running past its time with no spread known ends "as long again as it ran": a guess, as
+        // likely any moment as late, so as spread as it is long
+        const guess =
+          rd >= 0 &&
+          state[rd] === RUNNING &&
+          this.sdOf(rd) <= 0 &&
+          this.progress[rd]! >= this.est(rd)
         const sd =
           rd >= 0 && bS <= r + 1e-6
-            ? Math.sqrt(state[rd] === RUNNING ? this.sdOf(rd) ** 2 : this.efsV[rd]!)
+            ? guess
+              ? this.rest(rd)
+              : Math.sqrt(state[rd] === RUNNING ? this.sdOf(rd) ** 2 : this.efsV[rd]!)
             : 0
         const sp = Math.sqrt(sd * sd + pathV + Dv)
         if (sp > 0 && clarkMean(bF + 3 * sp + tail[i]! - e, pathV, D, Dv) - D > 1e-6)
-          (bs.res ??= []).push({ K: bS, m: bS, sd, c, Fk: bF, tk: tail[i]!, ek: e, vk: pathV })
+          (bs.res ??= []).push({
+            K: bS,
+            m: bS,
+            sd,
+            c,
+            Fk: bF,
+            tk: tail[i]!,
+            ek: e,
+            vk: pathV,
+            fc: guess && this.onWorker[rd] === bs.w?.ix ? cEst[rd]! : 0,
+          })
       }
       take(bs, bK < Infinity ? bK : bS, bF, c)
       if (bS < bs.first) bs.first = bS

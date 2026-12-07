@@ -489,6 +489,32 @@ it.each([14, 29, 74, 90, 151, 195, 283])(
   },
 )
 
+// Seed 283's cause, cut to six tasks, each twice its history. Past its time,
+// build's end was guessed "as long again as it ran", so lint went into the
+// room beside it as ending first; build ended at once, and bundle (3 cores)
+// waited 17 s behind lint, ending the run 13 s late (2026-12-07).
+it('a task past its time keeps the room its dependant needs', () => {
+  const t = (id: string, deps: string[], s: number, cores: number): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    known: { ms: s * 1_000, cores, memory: 2e8 },
+    ran: { ms: s * 2_000, cores, memory: 2e8 },
+  })
+  const graph = [
+    t('slow', [], 36, 1),
+    t('docs', ['slow'], 34, 3),
+    t('build', [], 9.5, 1),
+    t('bundle', ['build'], 40, 3),
+    t('test', ['bundle'], 18.5, 1),
+    t('lint', [], 11.5, 1),
+  ]
+  const r = simulate(graph, { sizes: [small] })
+  expect(r.startedAt.get('bundle')).toBe(r.endedAt.get('build')!)
+  expect(r.endMs).toBe(bestMs(graph, small))
+})
+
 // Cold main bcc84f1: no task had a measured need, so the plan counted each
 // as `unmeasured` (2 cores) while it waited and as the one core it held
 // once it ran. Each start freed a core the plan then found spare, and 11

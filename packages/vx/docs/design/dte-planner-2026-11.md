@@ -111,7 +111,12 @@ third unmeasured 10 more sim runs ended later than main. Two prices keep it hone
   upstream's end counts once, as its ready time, not again as its
   worker's occupant.
 - A filler placed before a task whose ready time has spread pays the
-  expected lateness its overrun adds to that task.
+  expected lateness its overrun adds to that task. An upstream past its
+  time with no spread known ends "as long again as it ran": a guess, as
+  likely any moment as late, so its spread is that rest, and a filler on
+  its worker counts what else the worker holds, as the dependant wants
+  the upstream's cores and the rest (a sim run slower than its history
+  let a 1-core filler take a 3-core chain task's room, 20 s late).
 
 When every open time is a fact (measured, no spread), restarts draw each
 start within its slack and keep the best plan by the objective: up to 16
