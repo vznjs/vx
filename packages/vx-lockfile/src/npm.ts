@@ -35,7 +35,7 @@ export interface Entry {
   readonly link: string | undefined
   /** the `file:` directory an entry is a copy of (`install-links=true`) */
   readonly copyOf: string | undefined
-  /** its installed files are keyed: a `file:` copy or a git checkout */
+  /** its installed files are keyed: a `file:` copy or tarball, or a git checkout */
   readonly keyCopy: boolean
   readonly isWorkspace: boolean
   /** the peers it installs no entry for */
@@ -77,10 +77,11 @@ export function parseLockfile(text: string): Lockfile {
       typeof e['integrity'] !== 'string'
         ? resolved.slice('file:'.length)
         : undefined
-    // npm's record names the commit the lockfile resolved, not always the
-    // one installed: after a dependency swap and an install it named the
-    // old commit over the new one's files.
-    const git = link === undefined && typeof resolved === 'string' && /^git(?:\+|:)/.test(resolved)
+    // npm's record names what the lockfile resolved, not always what it
+    // installed: a git dependency's old commit after a swap and an install,
+    // a local tarball's old integrity after a checkout and an install.
+    const source =
+      link === undefined && typeof resolved === 'string' && /^(?:git(?:\+|:)|file:)/.test(resolved)
     const isWorkspace =
       p !== '' && !p.startsWith('node_modules/') && !p.includes('/node_modules/') && isMember(p)
     packages.set(p, {
@@ -109,7 +110,7 @@ export function parseLockfile(text: string): Lockfile {
                 .join('\0'),
       link,
       copyOf,
-      keyCopy: copyOf !== undefined || git,
+      keyCopy: source,
       isWorkspace,
       peers: peerOnly(e),
     })
