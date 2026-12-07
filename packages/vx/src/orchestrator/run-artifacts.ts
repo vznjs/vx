@@ -146,18 +146,16 @@ export interface RunGraphArgs {
 /** The machines of a run, as `Distribution.graph` reports them, its times moved to the run's start. */
 export interface RunMachines {
   readonly max: number | null
-  readonly sizes: readonly {
-    readonly cores: number
-    readonly memoryBytes: number
-    readonly startupHistMs: number | null
-    readonly startupRealMs: number | null
-  }[]
+  readonly sizes: DistributionGraph['sizes']
   readonly workers: readonly {
     readonly size: number | null
     readonly askedMs: number | null
     readonly joinedMs: number | null
     readonly lostMs: number | null
   }[]
+  readonly tasks: DistributionGraph['tasks']
+  /** No executor's record: every task is this machine's, worker 0, unless an executor says it ran elsewhere. */
+  readonly local: boolean
 }
 
 /** `profile.json` -> `profile.jsonl`; a path with no `.json` gets `.jsonl` added. */
@@ -165,18 +163,17 @@ export function graphPath(profile: string): string {
   return profile.endsWith('.json') ? `${profile}l` : `${profile}.jsonl`
 }
 
-const GRAPH_VERSION = 1
+const GRAPH_VERSION = 2
 const MB = 1e6
 
 /**
- * The run's graph with no name in it, one JSON array per line: the
- * header `[version, maxWorkers]`, each worker size on offer
- * `["s", cores, memMb, startupHistMs, startupRealMs]`, each worker used
- * `["w", size, askedMs, joinedMs, lostMs]`, then each task `[realMs, histMs,
- * spreadMs, histCores, realCores, histPeakMb, realPeakMb, histHit, realHit,
- * [deps]]`. Tasks are rows in a shuffled topological order, so no row's
- * place names a task; deps are earlier rows. A group or a no-op is no row:
- * its dependants depend on what it depends on. `null` is unknown.
+ * The run's graph with no name in it, one JSON array per line (docs/cli.md
+ * "The run's graph"): the header `[version, maxWorkers]`, each worker size
+ * on offer (`"s"`), each worker used (`"w"`), then each task. Tasks are rows
+ * in a shuffled topological order, so no row's place names a task; deps are
+ * earlier rows. A group or a no-op is no row: its dependants depend on what
+ * it depends on. Platforms are numbers, in the order sizes first name them.
+ * `null` is unknown.
  */
 export function runGraphLines(args: Omit<RunGraphArgs, 'target' | 'cwd'>): unknown[][] {
   const random = args.random ?? Math.random
@@ -219,18 +216,38 @@ export function runGraphLines(args: Omit<RunGraphArgs, 'target' | 'cwd'>): unkno
     }
   }
   const m = args.machines
+  const platforms = [...new Set(m.sizes.map((s) => s.platform))]
+  const platformOf = (p: string | undefined): number | null => {
+    const i = p === undefined ? -1 : platforms.indexOf(p)
+    return i === -1 ? null : i
+  }
   const lines: unknown[][] = [[GRAPH_VERSION, m.max]]
   for (const s of m.sizes)
-    lines.push(['s', s.cores, s.memoryBytes / MB, s.startupHistMs, s.startupRealMs])
+    lines.push([
+      's',
+      s.cores,
+      s.memoryBytes / MB,
+      s.max,
+      platformOf(s.platform),
+      s.startupHistMs,
+      s.startupRealMs,
+      s.joinSpreadMs,
+      s.pace,
+      s.paceSpread,
+    ])
   for (const w of m.workers) lines.push(['w', w.size, w.askedMs, w.joinedMs, w.lostMs])
+  const ms = (ns: bigint | undefined): number | null => (ns === undefined ? null : Number(ns) / 1e6)
   for (const id of order) {
     const o = byId.get(id)!
     const h = args.history.get(id)
+    const t = m.tasks[id]
     // A stopped task's time is to its stop, not its end: unknown.
     const ran = o.status !== 'skipped' && o.status !== 'aborted'
     const cpu = ran ? o.usage?.cpuMs : undefined
     const peak = ran ? o.usage?.peakRssBytes : undefined
     const source = deriveCacheSource(o.status)
+    // An executor with no graph (remote execution) that ran it elsewhere: unknown.
+    const here = m.local && o.placement?.where === undefined
     lines.push([
       ran ? o.durationMs : null,
       h?.ms ?? null,
@@ -242,6 +259,14 @@ export function runGraphLines(args: Omit<RunGraphArgs, 'target' | 'cwd'>): unkno
       h?.hitRate ?? null,
       o.node.config.cache !== true || source === 'none' ? null : source === 'miss' ? 0 : 1,
       [...depsOf(id)].map((d) => row.get(d)!).sort((a, b) => a - b),
+      t === undefined ? (here ? 0 : null) : platformOf(t.platform),
+      t?.worker ?? (here && source === 'miss' ? 0 : null),
+      ms(o.timing?.startNs),
+      ms(o.timing?.endNs),
+      t?.restoreMs ?? null,
+      t?.saveMs ?? null,
+      t?.histServersMs ?? null,
+      t?.realServersMs ?? null,
     ])
   }
   return lines
@@ -263,6 +288,7 @@ export async function writeRunGraph(args: RunGraphArgs): Promise<string> {
 export function runMachines(
   graphs: readonly (DistributionGraph | undefined)[],
   startMs: number,
+  platform: string,
 ): RunMachines {
   const g = graphs.find((x) => x !== undefined)
   if (g !== undefined) {
@@ -276,6 +302,8 @@ export function runMachines(
         joinedMs: at(w.joinedAt),
         lostMs: at(w.lostAt),
       })),
+      tasks: g.tasks,
+      local: false,
     }
   }
   return {
@@ -284,11 +312,18 @@ export function runMachines(
       {
         cores: os.availableParallelism(),
         memoryBytes: os.totalmem(),
+        max: 1,
+        platform,
         startupHistMs: 0,
         startupRealMs: 0,
+        joinSpreadMs: 0,
+        pace: 1,
+        paceSpread: 0,
       },
     ],
     workers: [{ size: 0, askedMs: 0, joinedMs: 0, lostMs: null }],
+    tasks: {},
+    local: true,
   }
 }
 
@@ -296,30 +331,35 @@ export function runMachines(
 export function isDistributionGraph(g: unknown): g is DistributionGraph {
   const num = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v >= 0
   const numOrNull = (v: unknown): boolean => v === null || num(v)
-  if (typeof g !== 'object' || g === null) return false
-  const { max, sizes, workers } = g as Record<string, unknown>
-  if (!(max === null || num(max)) || !Array.isArray(sizes) || !Array.isArray(workers)) return false
-  const sizeOk = (s: unknown): boolean => {
-    if (typeof s !== 'object' || s === null) return false
-    const r = s as Record<string, unknown>
-    return (
-      num(r['cores']) &&
-      num(r['memoryBytes']) &&
-      numOrNull(r['startupHistMs']) &&
-      numOrNull(r['startupRealMs'])
+  const obj = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v)
+  if (!obj(g)) return false
+  const { max, sizes, workers, tasks } = g
+  if (!numOrNull(max) || !Array.isArray(sizes) || !Array.isArray(workers) || !obj(tasks))
+    return false
+  const sizeOk = (r: unknown): boolean =>
+    obj(r) &&
+    num(r['cores']) &&
+    num(r['memoryBytes']) &&
+    numOrNull(r['max']) &&
+    typeof r['platform'] === 'string' &&
+    ['startupHistMs', 'startupRealMs', 'joinSpreadMs', 'pace', 'paceSpread'].every((k) =>
+      numOrNull(r[k]),
     )
-  }
-  const workerOk = (w: unknown): boolean => {
-    if (typeof w !== 'object' || w === null) return false
-    const r = w as Record<string, unknown>
-    const size = r['size']
-    return (
-      (size === null ||
-        (Number.isInteger(size) && (size as number) >= 0 && (size as number) < sizes.length)) &&
-      numOrNull(r['askedAt']) &&
-      numOrNull(r['joinedAt']) &&
-      numOrNull(r['lostAt'])
+  const index = (v: unknown, of: number): boolean =>
+    Number.isInteger(v) && (v as number) >= 0 && (v as number) < of
+  const workerOk = (r: unknown): boolean =>
+    obj(r) &&
+    (r['size'] === null || index(r['size'], sizes.length)) &&
+    numOrNull(r['askedAt']) &&
+    numOrNull(r['joinedAt']) &&
+    numOrNull(r['lostAt'])
+  const taskOk = (r: unknown): boolean =>
+    obj(r) &&
+    (r['platform'] === undefined || typeof r['platform'] === 'string') &&
+    (r['worker'] === undefined || index(r['worker'], workers.length)) &&
+    ['restoreMs', 'saveMs', 'histServersMs', 'realServersMs'].every(
+      (k) => r[k] === undefined || num(r[k]),
     )
-  }
-  return sizes.every(sizeOk) && workers.every(workerOk)
+  return sizes.every(sizeOk) && workers.every(workerOk) && Object.values(tasks).every(taskOk)
 }

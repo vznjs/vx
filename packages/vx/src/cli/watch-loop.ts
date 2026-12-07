@@ -49,6 +49,10 @@ import { sayNotice } from '../ui/index.js'
 import { isCacheHit, type TaskNode } from '../graph/index.js'
 import { type Logger, resolveOutputView } from '../report/index.js'
 
+/** A failed cycle's first timed retry, and the longest wait between two (`retryLater`). */
+const RETRY_FIRST_MS = 1_000
+const RETRY_MAX_MS = 30_000
+
 /** One line for a watcher or re-read the OS refused; the loop goes on without it. */
 function sayCannot(what: string, err: unknown): void {
   sayNotice('warn', 'vx watch', `${what}: ${err instanceof Error ? err.message : String(err)}`)
@@ -132,6 +136,8 @@ export interface InitialCycle {
   /** Set once the run returns, for a loop that armed while it ran: `WatchLoopArgs.drifted` and `.keys`. */
   drifted?: string
   keys?: ReadonlyMap<string, string>
+  /** The run's failure, when it threw: `WatchLoopArgs.failed`. */
+  failed?: string
 }
 
 interface WatchLoopArgs {
@@ -147,6 +153,8 @@ interface WatchLoopArgs {
   drifted: string | undefined
   /** Each task's key as the initial run took it; none when the loop armed while it ran. */
   keys: ReadonlyMap<string, string> | undefined
+  /** The initial run's failure, when it threw: a later event retries it (`ChangeJudge.failed`). */
+  failed?: string
   /** Aborted by the SIGINT/SIGTERM handlers `watchCmd` installed; the loop drains its cycle and resolves. */
   stop: AbortSignal
   workspaceRoot: string
@@ -242,6 +250,8 @@ class WatchLoop {
   private namedIgnored: readonly string[]
   private claimedRootFiles: ReadonlySet<string>
   private extraFiles: ReadonlySet<string>
+  /** Where a recorded folder reached through a link lies (`armAncestors`), under the root. */
+  private extraTargets: readonly string[] = []
   private configImportFiles: readonly string[]
   private wsConfigImportFiles: readonly string[]
   // A dev server stays up while the loop idles and across cycles; a cycle that
@@ -258,6 +268,11 @@ class WatchLoop {
   /** The cycle in flight, so the stop path can wait for its teardown before resolving. */
   private inFlight: Promise<void> = Promise.resolve()
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
+  /** The last failed cycle's message (`ChangeJudge.failed`). */
+  private lastFailure: string | undefined
+  /** The failed cycle's next timed retry (`retryLater`), and the wait before the one after. */
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private retryDelay = RETRY_FIRST_MS
   /** The run in flight, while one is. */
   private current: WatchCycle | undefined
   /** What stopped a cycle that waited on a server's readiness; the loop runs it next. */
@@ -415,8 +430,11 @@ class WatchLoop {
         // A recorded extra is keyed though git ignores it: the copy an
         // install makes in `node_modules` (`yarn install` after a `file:`
         // edit) re-keys its readers, and dropped as ignored it built nothing.
-        return this.extraFiles.size === 0 ? this.reach : [...this.reach, ...this.extraFiles]
+        return this.extraFiles.size === 0
+          ? this.reach
+          : [...this.reach, ...this.extraFiles, ...this.extraTargets]
       },
+      extras: () => (this.extraFiles.size === 0 ? [] : [...this.extraFiles, ...this.extraTargets]),
       fenced: (ownDir, abs) => this.fenced(ownDir, abs),
       awaited: (abs) => this.ancestorNames.get(path.dirname(abs))?.has(path.basename(abs)) === true,
       ...(this.atArm !== undefined
@@ -426,6 +444,7 @@ class WatchLoop {
       rereadPending: () => this.reread,
       declaredOutput: (abs) => this.isOutputPath(path.dirname(abs), path.basename(abs)),
     })
+    if (args.failed !== undefined) this.failedCycle(args.failed, args.initialRun.from)
     this.oneStream = process.platform === 'darwin' && !args.poll
     this.treeArms = process.platform === 'linux' && !args.poll
     this.realRoot = ((): string => {
@@ -508,6 +527,7 @@ class WatchLoop {
         this.pool.closeAll()
         if (this.debounceTimer) clearTimeout(this.debounceTimer)
         if (this.interruptTimer) clearTimeout(this.interruptTimer)
+        if (this.retryTimer) clearTimeout(this.retryTimer)
         // The aborted cycle is tearing its children down; resolve only once
         // it has returned, so the process never exits over a live child.
         await this.inFlight
@@ -591,6 +611,52 @@ class WatchLoop {
     }, debounceMs())
   }
 
+  /** A cycle failed: `start` on the mtime clock, its end now. */
+  private failedCycle(message: string, start: number): void {
+    // A new cause, or one an edit met, starts the waits over.
+    if (!this.changes.retry || message !== this.lastFailure) this.retryDelay = RETRY_FIRST_MS
+    this.changes.failed = { start, end: fsClockNow(this.cacheDir) }
+    this.lastFailure = message
+    this.retryLater()
+  }
+
+  /**
+   * Retry a failed cycle on a timer, each wait twice the last up to
+   * `RETRY_MAX_MS`: an install can write only where the watch hears nothing
+   * (pnpm links a workspace package into an ignored `node_modules`), and
+   * the loop stayed idle on the old build until the next save.
+   */
+  private retryLater(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    if (this.stop.aborted) return
+    const delay = this.retryDelay
+    this.retryDelay = Math.min(delay * 2, RETRY_MAX_MS)
+    const fire = (): void => {
+      this.retryTimer = null
+      if (this.stop.aborted || this.changes.failed === undefined) return
+      // Held by the initial run or a keys check, which reschedule nothing
+      // when they end: asked again after the same wait.
+      if (this.running) {
+        this.retryTimer = setTimeout(fire, delay)
+        return
+      }
+      this.changes.begin()
+      // The last judgement's paths are not this cycle's: kept, each retry
+      // said "changed; run `vx lock`" again.
+      this.changes.changed = []
+      this.changes.retry = true
+      void this.cycle('retry')
+    }
+    this.retryTimer = setTimeout(fire, delay)
+  }
+
+  private succeeded(): void {
+    this.changes.failed = undefined
+    this.retryDelay = RETRY_FIRST_MS
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.retryTimer = null
+  }
+
   private async cycle(label: string): Promise<void> {
     if (this.stop.aborted || this.running) return
     this.running = true
@@ -615,6 +681,8 @@ class WatchLoop {
         let drifted: string | undefined
         if (initial !== undefined) {
           this.held = await initial.held
+          if (initial.failed !== undefined)
+            this.failedCycle(initial.failed, this.args.initialRun.from)
           const { keys } = initial
           if (initial.drifted !== undefined) drifted = driftLabel(initial.drifted)
           initial = undefined
@@ -633,6 +701,7 @@ class WatchLoop {
             const relocked = lockAtRun !== this.lockSeen
             this.lockSeen = lockAtRun
             if ((await this.runOnce(label!, relocked, judged)) === 'stopped') break
+            this.succeeded()
           } catch (err) {
             // A re-run can fail when the workspace moved out from under us (the
             // dir deleted, the repo gone). Show the message but keep the loop:
@@ -640,7 +709,11 @@ class WatchLoop {
             // config's throw may quote a secret.
             failed = err instanceof Error ? err.message : String(err)
             this.kept.clear()
-            sayNotice('error', 'vx watch', `cycle failed: ${maskedLine(failed)}`)
+            // A retry no edit asked for says only a new cause: an install
+            // writing for seconds retried each window, the same line each time.
+            if (!(changes.retry && changes.failed !== undefined && failed === this.lastFailure))
+              sayNotice('error', 'vx watch', `cycle failed: ${maskedLine(failed)}`)
+            this.failedCycle(failed, judged?.from ?? this.changes.lastCycle?.end ?? 0)
           }
         if (judged !== undefined) judged.to = Math.min(judged.to, Date.now())
         await this.afterCycle(failed, lockAtRun)
@@ -649,6 +722,8 @@ class WatchLoop {
         this.current = undefined
         if (this.stop.aborted) break
         if (this.interruptedBy === undefined) this.stoppedLast = new Set()
+        // Only a judgement makes a retry.
+        changes.retry = false
         if (this.interruptedBy !== undefined) {
           label = this.interruptedBy
           this.interruptedBy = undefined
@@ -681,15 +756,20 @@ class WatchLoop {
     // The file marks the root and `vx run` refuses without it; a cycle ran on
     // with no workspace config and no plugins.
     if (!this.hasWorkspaceFile()) {
-      ui.print('out', ui.gap())
-      ui.say('info', `changed ${label}`, 'out')
+      if (!changes.retry) {
+        ui.print('out', ui.gap())
+        ui.say('info', `changed ${label}`, 'out')
+      }
       throw new Error(`no .vx/workspace.ts in ${workspaceRoot}; restore it, or stop vx watch`)
     }
     // A failed re-read is said once, by the re-read after the
     // cycle: said here too, it printed above the cycle's header.
     if (this.reread) await this.rearm(false)
-    ui.print('out', ui.gap())
-    ui.say('info', `changed ${label}`, 'out')
+    // A retry after a failed cycle names no edit: its run says what it does.
+    if (!changes.retry) {
+      ui.print('out', ui.gap())
+      ui.say('info', `changed ${label}`, 'out')
+    }
     if (!relocked) this.sayUnlocked(changes.changed)
     if (this.stop.aborted) return 'stopped'
     // A file a `.gitignore` edit stops ignoring is an input from now, not on
@@ -1142,10 +1222,16 @@ class WatchLoop {
         this.streamedExtras.set(abs, dir)
         want.delete(abs)
       }
+    // A folder replaced again before its new arm went live (an install still
+    // writing while the cycle its first change started ran): a poller or a
+    // stream takes the new folder as it finds it and reported nothing, so
+    // the folder is judged by its state once armed.
+    const replaced: string[] = []
     for (const [abs, armed] of this.extraArms) {
       if (want.get(abs)?.at === armed.at && !this.stale(armed.at)) continue
       armed.handle.close()
       this.extraArms.delete(abs)
+      if (want.get(abs)?.dir === true) replaced.push(abs)
     }
     for (const [abs, { at, dir }] of want) {
       if (this.extraArms.has(abs) || inodeOf(at) === undefined) continue
@@ -1161,6 +1247,9 @@ class WatchLoop {
         sayCannot(`cannot watch ${at}`, err)
       }
     }
+    for (const abs of replaced)
+      if (this.extraArms.has(abs))
+        this.trigger(`root ${path.relative(this.workspaceRoot, abs)}`, abs)
   }
 
   private extraEvent(extra: string, changed: string): void {
@@ -1290,15 +1379,37 @@ class WatchLoop {
     // A recorded `file:` folder or a patch's folder is armed as a project is,
     // by inode: removed and put back (a checkout), it is heard from above.
     const extraDirs = [...this.extraFiles].map((abs) => (isFile(abs) ? path.dirname(abs) : abs))
-    const below = [...new Set([...this.projectDirs, ...extraDirs])].filter(
+    // A recorded folder that is a link (pnpm's `node_modules/dep` into
+    // `.pnpm`): an install replaces the folder it points to, not the link,
+    // so its arm held the old one and heard nothing after. Its target is
+    // held from above as well.
+    this.extraTargets = extraDirs.flatMap((d) => {
+      const real = realDir(d)
+      if (real === undefined) return []
+      const rel = path.relative(this.realRoot, real)
+      if (rel.startsWith('..') || path.isAbsolute(rel)) return []
+      const target = path.join(workspaceRoot, rel)
+      return target === path.resolve(d) ? [] : [target]
+    })
+    const below = [...new Set([...this.projectDirs, ...extraDirs, ...this.extraTargets])].filter(
       (d) => path.resolve(d) !== rootDir,
     )
+    const before = this.heldDirs
     this.heldDirs = new Map(
       below.flatMap((d) => {
         const id = inodeOf(d)
         return id === undefined ? [] : [[d, id]]
       }),
     )
+    // A recorded folder replaced again since it was held (an install still
+    // writing while the cycle its first change started ran): the folder's
+    // event can come after this, and against the folder held now it read as
+    // no change (macOS's stream delivers late). Judged by its state instead.
+    for (const d of [...extraDirs, ...this.extraTargets]) {
+      const was = before.get(d)
+      if (was !== undefined && was !== this.heldDirs.get(d))
+        this.trigger(`root ${path.relative(workspaceRoot, d)}`, d)
+    }
     for (const base of [...below, ...this.importNames.keys()]) {
       let dir = path.dirname(base)
       let name = path.basename(base)

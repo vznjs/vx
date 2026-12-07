@@ -66,6 +66,9 @@ const obj = (v: unknown): Json =>
  * npm 6 keeps a sha1 integrity the install records as sha512.
  */
 function otherBytes(want: Json, have: Json): string | undefined {
+  // npm 12's patchedDependencies: the patch applied is part of the bytes.
+  const [pw, ph] = [obj(want['patched'])['integrity'], obj(have['patched'])['integrity']]
+  if (pw !== ph) return `${String(have['version'])} under another patch than the lockfile names`
   const [r, s] = [want['resolved'], have['resolved']]
   const source = (v: unknown): v is string =>
     typeof v === 'string' && !/^https?:/.test(v) && v.includes(':')
@@ -244,6 +247,13 @@ function pnpmCompare(want: import('./pnpm.js').Lockfile, markerText: string): st
       const reached = tree.snapshots.get(key)
       if (reached === undefined || seen.has(key)) continue
       if (!want.snapshots.has(key)) return `${key} is installed, and the lockfile does not list it`
+      // One key, other bytes: a local tarball rebuilt, or a pnpm 12
+      // registry revision (`pnpm update --patches`), keeps the version.
+      const paren = key.indexOf('(')
+      const pkg = tree.resolutions.has(key) || paren === -1 ? key : key.slice(0, paren)
+      const [had, wanted] = [tree.resolutions.get(pkg), want.resolutions.get(pkg)]
+      if (had !== undefined && wanted !== undefined && had !== wanted)
+        return `${pkg} is installed from other bytes than the lockfile names`
       seen.add(key)
       queue.push(reached)
     }

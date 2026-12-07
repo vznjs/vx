@@ -386,6 +386,21 @@ describe('npm(): node_modules/.package-lock.json', () => {
       ...npmInstall(tree({ ...reg, resolved: 'https://mirror.example/x.tgz' })),
     })
     expect(await run(npm())).toBe('ok')
+    // npm 12 patchedDependencies: a pulled patch edit, with no install.
+    const patch = (integrity: string): Record<string, unknown> => ({
+      ...reg,
+      resolved: 'https://r/x.tgz',
+      patched: { path: 'patches/x.patch', integrity },
+    })
+    await write({
+      'package-lock.json': entry(patch('sha512-p2') as never),
+      ...npmInstall(tree(patch('sha512-p1') as never)),
+    })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different package-lock.json (node_modules/is-number is 7.0.0 under another patch than the lockfile names) — run `npm install`',
+    )
+    await write(npmInstall(tree(patch('sha512-p2') as never)))
+    expect(await run(npm())).toBe('ok')
     // An npm 6 lockfile's sha1 for the registry tarball npm records as sha512.
     await write({
       'package-lock.json': entry({ integrity: 'sha1-x', resolved: 'https://r/x.tgz' }),
@@ -698,6 +713,27 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
       "node_modules was installed from a different pnpm-lock.yaml (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `pnpm install`",
     )
     await write({ 'node_modules/.pnpm/lock.yaml': pnpmLock('5.0.0') })
+    expect(await run(pnpm())).toBe('ok')
+  })
+
+  // pnpm 12 registry revisions (`pnpm update --patches`) and a rebuilt
+  // local tarball keep the key and move the integrity: a pulled lockfile
+  // with no install built against the old bytes under the new key.
+  it('refuses one package key installed from other bytes', async () => {
+    const revised = pnpmLock('5.0.0').replace(
+      'resolution: {integrity: sha512-5.0.0}',
+      'resolution: {integrity: sha512-r1, revision: 1}',
+    )
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': revised,
+      'node_modules/.pnpm/lock.yaml': pnpmLock('5.0.0'),
+    })
+    expect(await run(pnpm())).toBe(
+      'node_modules was installed from a different pnpm-lock.yaml (is-number@5.0.0 is installed from other bytes than the lockfile names) — run `pnpm install`',
+    )
+    await write({ 'node_modules/.pnpm/lock.yaml': revised })
     expect(await run(pnpm())).toBe('ok')
   })
 

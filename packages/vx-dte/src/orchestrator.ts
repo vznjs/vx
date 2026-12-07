@@ -20,6 +20,7 @@ import {
   type CacheFacts,
   type CapturedChunk,
   type DistributionGraph,
+  type DistributionGraphTask,
   type ExecuteRequest,
   type ExecuteResult,
   type SandboxConfig,
@@ -297,6 +298,8 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly ranOn = new Map<string, string>()
   /** Keys the run's requests named for their dependencies. */
   private readonly upstreamKeys = new Map<string, string>()
+  /** Where each task last ran and its times around its command, for the run's graph. */
+  private readonly ranAs = new Map<string, { worker: Worker; restoreMs: number; saveMs: number }>()
   /** How many times each task was sent: its run key is one per send. */
   private readonly sent: Map<string, number>
   /** Each hit's key, once on a remote a worker reads (`TaskArtifacts.share`). */
@@ -652,7 +655,14 @@ export class Orchestrator extends RunReport<Worker> {
    */
   graph(
     sizes: readonly Size[],
-    startupHist: (size: string) => number | undefined,
+    hist: (size: string) => {
+      startupMs?: number | undefined
+      joinSpreadMs?: number | undefined
+      pace?: number | undefined
+      paceSpread?: number | undefined
+    },
+    tasks: ReadonlyMap<string, Omit<DistributionGraphTask, 'worker' | 'restoreMs' | 'saveMs'>>,
+    host: string,
   ): DistributionGraph {
     const index = new Map(sizes.map((s, i) => [s.name, i]))
     const joined = [...this.workers.values(), ...this.gone].sort((a, b) => a.joinedAt - b.joinedAt)
@@ -668,8 +678,10 @@ export class Orchestrator extends RunReport<Worker> {
           warmUps.get(a.declared.size) ?? warmUps.set(a.declared.size, []).get(a.declared.size)!
         ).push(a.warmUpMs)
     const workers: DistributionGraph['workers'][number][] = []
+    const row = new Map<Worker, number>()
     for (const [id, { at, declared }] of this.spawnedAt) {
       const a = first.get(id)
+      if (a !== undefined) row.set(a, workers.length)
       workers.push({
         size: index.get(declared.size) ?? null,
         askedAt: at,
@@ -678,26 +690,46 @@ export class Orchestrator extends RunReport<Worker> {
       })
     }
     for (const a of joined)
-      if (a.spawnId === undefined || first.get(a.spawnId) !== a)
+      if (a.spawnId === undefined || first.get(a.spawnId) !== a) {
+        row.set(a, workers.length)
         workers.push({
           size: a.declared === undefined ? null : (index.get(a.declared.size) ?? null),
           askedAt: null,
           joinedAt: a.joinedAt,
           lostAt: a.lostAt ?? null,
         })
+      }
+    const out: Record<string, DistributionGraphTask> = {}
+    for (const [id, t] of tasks) out[id] = { ...t }
+    for (const [id, r] of this.ranAs) {
+      const w = row.get(r.worker)
+      out[id] = {
+        ...out[id],
+        ...(w === undefined ? {} : { worker: w }),
+        restoreMs: r.restoreMs,
+        saveMs: r.saveMs,
+      }
+    }
     return {
       // A size with no max has no cap: neither has the run.
       max: sizes.some((s) => !Number.isFinite(s.max)) ? null : sizes.reduce((n, s) => n + s.max, 0),
       sizes: sizes.map((s) => {
         const real = warmUps.get(s.name)
+        const h = hist(s.name)
         return {
           cores: s.cpu,
           memoryBytes: s.memory,
-          startupHistMs: startupHist(s.name) ?? null,
+          max: Number.isFinite(s.max) ? s.max : null,
+          platform: s.platform ?? host,
+          startupHistMs: h.startupMs ?? null,
           startupRealMs: real === undefined ? null : real.reduce((x, y) => x + y, 0) / real.length,
+          joinSpreadMs: h.joinSpreadMs ?? null,
+          pace: h.pace ?? null,
+          paceSpread: h.paceSpread ?? null,
         }
       }),
       workers,
+      tasks: out,
     }
   }
 
@@ -2042,6 +2074,7 @@ export class Orchestrator extends RunReport<Worker> {
     const began = Math.max(sent, job.startedAt ?? sent)
     const ran = Math.min(endAt, Math.max(began, job.ranAt ?? endAt))
     const command = Math.max(began, ran - Math.max(0, head.durationMs))
+    this.ranAs.set(job.req.taskId, { worker: a, restoreMs: command - began, saveMs: endAt - ran })
     this.trace.slice({
       track: a.label,
       name: job.req.taskId,

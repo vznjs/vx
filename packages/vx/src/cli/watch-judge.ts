@@ -93,12 +93,17 @@ function isDirectory(abs: string): boolean {
   }
 }
 
+/** Whether `p` is one of `roots` or lies under one. */
+function isUnder(roots: readonly string[], p: string): boolean {
+  return roots.some((n) => p === n || p.startsWith(n + path.sep))
+}
+
 /**
  * What a link points to, as change detection reads it: a file's bytes and
  * mode, a directory's files by bytes and mode (cache/linked-inputs.ts keys
  * their bytes), nothing for a dangling link.
  */
-function behindState(link: string): string {
+function behindState(link: string, seen?: Map<string, string>): string {
   let real: string
   let st: fs.Stats
   try {
@@ -109,9 +114,11 @@ function behindState(link: string): string {
   }
   if (st.isFile()) return `${contentState(real)}:${st.mode & 0o7777}`
   if (!st.isDirectory()) return ''
+  const known = seen?.get(real)
+  if (known !== undefined) return known
   // The watch's own probe lands there while the link's arm goes live: seeded
   // with it, the first save behind the link read as a change.
-  return filesBehind(real)
+  const state = filesBehind(real)
     .filter((rel) => path.basename(rel) !== WATCH_PROBE)
     .map((rel) => {
       try {
@@ -121,6 +128,8 @@ function behindState(link: string): string {
       }
     })
     .join('\n')
+  seen?.set(real, state)
+  return state
 }
 
 /** Each file behind a directory link: its digest, by the stat that saw it. */
@@ -145,6 +154,12 @@ function fileBehindState(abs: string): string {
   return `${state}:${mode}`
 }
 
+/** A cycle that failed, its span on the mtime clock (`ChangeJudge.failed`). */
+export interface FailedCycle {
+  start: number
+  end: number
+}
+
 /** What the judgement reads from the loop, which owns it and may replace it. */
 export interface JudgeContext {
   workspaceRoot: string
@@ -158,6 +173,8 @@ export interface JudgeContext {
   uncached(): ReadonlySet<string>
   /** Paths a task's inputs name outright: a git-ignored file at or under one is an input. */
   namedIgnored?(): readonly string[]
+  /** The dependency copies and folders `.vx/dependencies.lock` records, each as a path and as its link's target. */
+  extras?(): readonly string[]
   /** Whether `abs`, under the project at `ownDir`, lies in a project nested there (`makeFence`). */
   fenced?(ownDir: string, abs: string): boolean
   /** Whether a watch waits on `abs` itself: a project's directory, or one above it. */
@@ -196,6 +213,19 @@ export class ChangeJudge {
    * ends, with the run's command windows (`RunHandoff.commandWindows`).
    */
   cycle: { from: number; to: number; windows: CommandWindows } | undefined
+  /**
+   * The window of the last cycle, when it failed (a plugin refused it, a
+   * config threw), on the mtime clock: what failed it is not always a file
+   * the watch judges, so any event after it, even one that settles to "the
+   * same", tries again. After a branch switch the install that answers "run
+   * `npm install`" writes only `node_modules` and the lockfile's same bytes,
+   * and the loop stayed idle on the old build. An install the watch hears
+   * nothing of (a workspace link pnpm adds under an ignored `node_modules`)
+   * waits for the loop's timed retry.
+   */
+  failed: FailedCycle | undefined
+  /** Whether the last judgement started a cycle only because `failed` let it. */
+  retry = false
   // Declared outputs are ignored by PATH above. A task with no `cache` block
   // declares none and still writes into its project, and the watcher sees the
   // write: run 1 writes dist/x, the event re-runs, run 2 writes the same bytes,
@@ -338,7 +368,7 @@ export class ChangeJudge {
   // before its event is read, which has no time to judge by. Git lists no
   // ignored path, so one of those is a deletion as before.
   private sameState(abs: string, ignored: boolean, spell: (p: string) => string): boolean {
-    const state = settledState(abs)
+    const state = this.stateOf(abs)
     const prev = this.lastState.get(abs)
     this.lastState.set(abs, state)
     // A name not valid UTF-8 reaches a watcher with U+FFFD for its bad
@@ -412,6 +442,23 @@ export class ChangeJudge {
     return !this.tracked(abs)
   }
 
+  /**
+   * Whether the failed cycle (`failed`) or a server still running may have
+   * written `abs`. By the cycle's span, not its commands' windows: a plugin
+   * or vx itself can write before any command opens one. An install still
+   * writing while the refused cycle ran is the timed retry's.
+   */
+  private writtenBy(failed: FailedCycle, abs: string): boolean {
+    try {
+      const st = fs.statSync(abs)
+      const m = Math.max(st.mtimeMs, st.ctimeMs)
+      if (m >= failed.start && m <= failed.end) return true
+    } catch {
+      // Gone: a deletion is anyone's.
+    }
+    return this.serverMayHaveWritten(abs)
+  }
+
   /** `byServer`: a server the last cycle left running counts as that cycle (`serverMayHaveWritten`). */
   private writtenDuringLastCycle(abs: string, byServer = false): boolean {
     // A server the last cycle left running is still that cycle's: its writes
@@ -438,6 +485,55 @@ export class ChangeJudge {
     return byServer && this.serverMayHaveWritten(abs)
   }
 
+  /**
+   * Record the recorded dependency copies as the cycle about to run reads
+   * them. pnpm and Bun hardlink a `file:` dependency's files into its copy,
+   * so a save to the source rewrites the copy with no event on the copy's
+   * path: its recorded state stayed the old bytes, and the install that put
+   * them back after a checkout settled to "the same" though the run had read
+   * others.
+   */
+  private resettle(): void {
+    const extras = this.ctx.extras?.() ?? []
+    if (extras.length === 0) return
+    // A link and its target are both recorded: their tree is walked once.
+    const seen = new Map<string, string>()
+    for (const p of extras) this.lastState.set(p, this.stateOf(p, extras, seen))
+    for (const p of this.lastState.keys())
+      if (isUnder(extras, p)) this.lastState.set(p, this.stateOf(p, extras, seen))
+  }
+
+  /**
+   * A directory in a recorded copy is its files' bytes, not its entries'
+   * names and sizes: an install renames a new copy over it, and where the
+   * watcher reports only the directory (macOS, polling, a re-arm after the
+   * install) a same-size edit in the copy settled to "the same".
+   */
+  private stateOf(
+    abs: string,
+    extras: readonly string[] = this.ctx.extras?.() ?? [],
+    seen?: Map<string, string>,
+  ): bigint {
+    if (!isUnder(extras, abs)) return settledState(abs)
+    let link: string | undefined
+    try {
+      if (!fs.statSync(abs).isDirectory()) return settledState(abs)
+      // The target string too, as `settledState` folds it: an install that
+      // points the link at a copy with equal bytes still re-keys the task.
+      if (fs.lstatSync(abs).isSymbolicLink()) link = fs.readlinkSync(abs)
+      else if (fs.readdirSync(abs).length === 0) return EMPTY_DIR
+    } catch {
+      return settledState(abs)
+    }
+    return xxh3(`dir\0${link ?? ''}\0${behindState(abs, seen)}`)
+  }
+
+  /** A cycle starts at `at` (`cycle`), its copies' states as its run reads them (`resettle`). */
+  begin(at: number = this.ctx.clock?.() ?? Date.now()): void {
+    this.cycle = { from: at, to: Infinity, windows: commandWindows() }
+    this.resettle()
+  }
+
   judge(): string | undefined {
     // Before any state is read: a write after this is one the judgement may not have seen.
     const at = this.ctx.clock?.() ?? Date.now()
@@ -461,12 +557,14 @@ export class ChangeJudge {
     // `dist/**`). A write `sawEvent` found no command of the cycle could have
     // made is the user's though it lies in the cycle: taken for the run's own,
     // an edit to `node_modules/.gen/**` after its task ran never re-ran.
+    const extras = this.ctx.extras?.() ?? []
     const editForUncached = (p: string): boolean =>
       ([...this.ctx.uncached()].some(
         (dir) => p.startsWith(dir + path.sep) && this.ctx.fenced?.(dir, p) !== true,
       ) ||
         (this.ctx.namedIgnored?.() ?? []).some((n) => p === n || p.startsWith(n + path.sep))) &&
-      (this.lastState.get(p) === UNSEEN || !this.writtenDuringLastCycle(p))
+      // No task writes a dependency copy: an install mid-cycle is judged by state.
+      (this.lastState.get(p) === UNSEEN || isUnder(extras, p) || !this.writtenDuringLastCycle(p))
     // A path still there names the cycle before a gone one: an editor or
     // `sed -i` saving through a temporary file fires that file first, and
     // the cycle was announced by a name already renamed away.
@@ -507,6 +605,21 @@ export class ChangeJudge {
       firstIsFile = isFile
     }
     if (first === undefined && gone !== undefined) [first, firstAbs] = gone
+    this.retry = false
+    if (firstAbs === undefined && this.failed !== undefined)
+      for (const [p, l] of this.pending)
+        // Not the failed run's own writes, nor a held server's log: each
+        // retried the same failure, unheard, every window.
+        if (
+          !isPlaceholder(p) &&
+          path.basename(p) !== WATCH_PROBE &&
+          (firstAbs === undefined || p < firstAbs) &&
+          !this.writtenBy(this.failed, p)
+        ) {
+          first = l
+          firstAbs = p
+          this.retry = true
+        }
     // A path is anyone's bytes, and a file named `ESC ]0;…` printed raw
     // in `changed …` retitled the terminal.
     if (first !== undefined) first = printable(first)
@@ -520,7 +633,7 @@ export class ChangeJudge {
     // changes, and an event can land after the judgement that read its write;
     // resetting on either, the storm ran on unnamed (macOS CI).
     if (firstAbs === undefined) return named
-    this.cycle = { from: at, to: Infinity, windows: commandWindows() }
+    this.begin(at)
     const byServer = this.ctx.held()
     if (!this.writtenDuringLastCycle(firstAbs, true)) {
       this.streak.n = 0

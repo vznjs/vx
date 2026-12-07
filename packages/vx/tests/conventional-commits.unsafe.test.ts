@@ -33,6 +33,8 @@ it("the PR's title is a Conventional Commits header", () => {
 const KNOWN = new Set([
   // #6108's asked-worker cancel fix, pushed before its subject was cut: 73 chars.
   'f63a1f42cc999fa4dde0635774e4310f97c72a05',
+  // #6143's review follow-up, pushed before its subject was cut: 72 chars.
+  'a0950cbfec3a4c2199f13afb0a4b915568e0fbd8',
   // #6039's link-target fix, pushed before its subject was cut: 72 chars.
   '4dc595fe3f7a3878eb11716c4b31a1d1158297b0',
   // #6039's kept-outputs fix, pushed before its subject was cut: 72 chars.

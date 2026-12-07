@@ -819,8 +819,13 @@ export interface DistributionGraph {
   readonly sizes: readonly {
     readonly cores: number
     readonly memoryBytes: number
+    readonly max: number | null
+    readonly platform: string
     readonly startupHistMs: number | null
     readonly startupRealMs: number | null
+    readonly joinSpreadMs: number | null
+    readonly pace: number | null
+    readonly paceSpread: number | null
   }[]
   readonly workers: readonly {
     readonly size: number | null
@@ -828,6 +833,16 @@ export interface DistributionGraph {
     readonly joinedAt: number | null
     readonly lostAt: number | null
   }[]
+  readonly tasks: Readonly<Record<string, DistributionGraphTask>>
+}
+== type DistributionGraphTask (src/exec/executor.ts)
+export interface DistributionGraphTask {
+  readonly platform?: string
+  readonly worker?: number
+  readonly restoreMs?: number
+  readonly saveMs?: number
+  readonly histServersMs?: number
+  readonly realServersMs?: number
 }
 == type Duration (src/config.ts)
 export type Duration = `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`

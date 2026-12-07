@@ -1086,7 +1086,37 @@ export function dte(options: DteOptions = {}) {
           idealMs: () => o.idealMs(depsOf, sizes),
           advice: () => o.advice(depsOf, sizes),
           profile: () => o.profile(),
-          graph: () => o.graph(sizes, (size) => learned.warmUps.get(size)),
+          graph: () => {
+            const tasks = new Map<
+              string,
+              { platform: string; histServersMs?: number; realServersMs?: number }
+            >()
+            for (const n of nodes?.values() ?? []) {
+              if (n.config.exec === undefined) continue
+              let hist = 0
+              let real = 0
+              for (const sv of serversOf(nodes, n.id)) {
+                hist = Math.max(hist, learned.starts.get(sv) ?? 0)
+                real = Math.max(real, starts.get(sv) ?? 0)
+              }
+              tasks.set(n.id, {
+                platform: (multi ? placeOf(n.worker, n.platform) : (n.platform ?? home)) ?? host,
+                ...(hist > 0 ? { histServersMs: hist } : {}),
+                ...(real > 0 ? { realServersMs: real } : {}),
+              })
+            }
+            return o.graph(
+              sizes,
+              (size) => ({
+                startupMs: learned.warmUps.get(size),
+                joinSpreadMs: learned.spreads.get(size),
+                pace: learned.paces.get(size),
+                paceSpread: learned.paceSpreads.get(size),
+              }),
+              tasks,
+              host,
+            )
+          },
           running: (id) => o.where(id),
           unneeded: (id) => o.unneeded(id),
           demand(remaining, misses) {

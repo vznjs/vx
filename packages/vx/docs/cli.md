@@ -542,7 +542,7 @@ Picking the base:
 - So is a plugin's: `the base @vzn/vx-ci named: git ref "<sha>" did not resolve`.
 - A plugin's base is `setBranch({ base })`: `github()` gives a pull
   request's base, `nx()` `NX_BASE`, `turbo()` `TURBO_SCM_BASE`.
-- On GitHub Actions, `turbo()` also gives the pull request's base branch
+- On GitHub Actions, `turbo()` also gives the pull request's base commit
   or the push's `before`.
 - `baseBranch` is `origin/HEAD`'s branch, then `main`, then `master`
   ([schema](schema.md)).
@@ -2381,21 +2381,23 @@ Beside the trace, `--profile` writes the run's graph with no names in it: `profi
 Share it in a [run graph issue](https://github.com/vznjs/vx/issues/new?template=run-graph.yml): the planner is then tested on your graph.
 
 ```json
-[1,12]
-["s",4,16000,31000,28500.5]
+[2,12]
+["s",4,16000,9,0,31000,28500.5,400,1.1,0.2]
+["s",3,16000,3,1,null,null,null,null,null]
 ["w",0,3.5,28504,null]
-[1000.5,900.5,299.5,1.75,2.0,100.000001,123.456789,0.25,0,[]]
-[12.25,1000,0,2,null,80,null,1,1,[0]]
+[1000.5,900.5,299.5,1.75,2.0,100.000001,123.456789,0.25,0,[],0,0,28600,29800.5,20,179,null,null]
+[12.25,1000,0,2,null,80,null,1,1,[0],1,null,29800.5,29812.75,null,null,null,null]
 ```
 
 Each line is one array, no keys, `null` for unknown:
 
-| Line   | Holds                                                                                                                |
-| ------ | -------------------------------------------------------------------------------------------------------------------- |
-| first  | `[1, maxWorkers]`: the format, and the most workers the run could use (`null`: no cap)                               |
-| `"s"`  | a worker size on offer: `cores`, `memMb`, `startupHistMs`, `startupRealMs`                                           |
-| `"w"`  | a worker the run asked for: `size` (its `"s"` line, from 0), `askedMs`, `joinedMs`, `lostMs`                         |
-| a task | `realMs`, `histMs`, `spreadMs`, `histCores`, `realCores`, `histPeakMb`, `realPeakMb`, `histHit`, `realHit`, `[deps]` |
+| Line      | Holds                                                                                                                      |
+| --------- | -------------------------------------------------------------------------------------------------------------------------- |
+| first     | `[2, maxWorkers]`: the format, and the most workers the run could use (`null`: no cap)                                     |
+| `"s"`     | a worker size: `cores`, `memMb`, `max`, `platform`, `startupHistMs`, `startupRealMs`, `joinSpreadMs`, `pace`, `paceSpread` |
+| `"w"`     | a worker the run asked for: `size` (its `"s"` line, from 0), `askedMs`, `joinedMs`, `lostMs`                               |
+| a task    | `realMs`, `histMs`, `spreadMs`, `histCores`, `realCores`, `histPeakMb`, `realPeakMb`, `histHit`, `realHit`, `[deps]`,      |
+| (its end) | `platform`, `worker`, `startMs`, `endMs`, `restoreMs`, `saveMs`, `histServersMs`, `realServersMs`                          |
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
@@ -2407,8 +2409,13 @@ Each line is one array, no keys, `null` for unknown:
 - `hist*` is what history knew before the run: `histMs` its usual time, `spreadMs` how much longer its slow run took, `histHit` its share of hits.
 - `real*` is this run: `realMs` its time (a hit's restore), `realCores` its CPU time over `realMs`.
 - `realHit` is 1 for a hit, 0 for a miss, `null` when it has no cache or never ran. A task the run stopped has no `real*` times.
-- `askedMs`, `joinedMs` and `lostMs` count from the run's start. A worker that joined on its own has `size` and `askedMs` `null`; one that never joined has `joinedMs` `null`.
-- Without Distributed task execution, the one size is this machine (`startup` 0) and the one worker joined at 0.
+- A size's `max` is the most workers of it (`null`: no cap). `platform` is a number: sizes number platforms from 0 in the order they first name one.
+- `joinSpreadMs` is how far apart its workers' joins landed in earlier runs; `pace` how many times history's time its tasks took, `paceSpread` how much that varied.
+- A task's `platform` is the one it may run on; `worker` the `"w"` line (from 0) that ran it last, `null` for a hit, or one never run or run by no worker.
+- `startMs` and `endMs` are when its row began and ended. `restoreMs` is its worker bringing its dependencies' outputs before its command, `saveMs` its check and save after.
+- `histServersMs` and `realServersMs` are how long the servers it starts held its command back, as history said and in this run.
+- `askedMs`, `joinedMs`, `lostMs`, `startMs` and `endMs` count from the run's start. A worker that joined on its own has `size` and `askedMs` `null`; one that never joined has `joinedMs` `null`.
+- Without Distributed task execution, the one size is this machine (`max` 1, `startup` 0), the one worker joined at 0, and every task that ran is on it.
 
 </div>
 </details>
@@ -2786,7 +2793,7 @@ Some paths never start a cycle. Everything else does, and the cache keys decide 
 
 - `node_modules/.prisma/client/**`: what a task the watch reaches names there, through that segment, is an input. An edit there is a cycle.
 - So is a file git tracks there, such as a committed fixture under `fixtures/node_modules/`.
-- So is a copy a lockfile plugin records in `.vx/dependencies.lock`, such as Yarn 1's copy of a `file:` dependency: an install that rewrites it is a cycle.
+- So is a dependency copy `.vx/dependencies.lock` records (Yarn 1's `file:` copy, pnpm's linked one): an install that rewrites or replaces it is a cycle.
 - Both watchers enter only those folders.
 - A broad glob (`**`, `fixtures/**`) names no `node_modules`.
 
@@ -2958,6 +2965,10 @@ Each edit rebuilds only the libraries it reaches on the way to the app. The serv
 - So do `vx requires git`, when git is not on `PATH`, and a cache dir vx cannot make: no edit the watch hears fixes them.
 - A cycle that throws (no `.vx/projects.lock`, or one that locks a config since removed) prints `✗ vx watch  cycle failed: <reason>`.
 - Watch keeps watching, the initial run included, so the `vx lock` that fixes it re-runs.
+- After such a failure any event retries, even one that changes no input: the `npm install` a plugin asked for writes only `node_modules`.
+- A write made while the failed cycle ran, or by a running server, does not retry it.
+- An install can write only where watch hears nothing, so a failed cycle also retries on a timer: after 1 s, then twice as long each time, up to 30 s.
+- A retry prints no `changed` line, and its failure only when the reason changes.
 - A cycle whose run fails (`{ ok: false }`) does not end the watch. It prints the framed FAILED block and waits for the next change.
 
 </div>

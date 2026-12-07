@@ -1,4 +1,4 @@
-// package-lock.json (lockfileVersion 2 and 3) → one digest per workspace
+// package-lock.json (lockfileVersion 2, 3 and npm 12's 4) → one digest per workspace
 // package over the packages it can reach. `packages` is keyed by
 // node_modules path: `""` is the root manifest, `node_modules/foo` a
 // hoisted package, `node_modules/foo/node_modules/bar` one nested under
@@ -107,7 +107,7 @@ export function parseLockfile(text: string): Lockfile {
                 e['integrity'],
               ]
                 .map((v) => (typeof v === 'string' ? v : ''))
-                .join('\0'),
+                .join('\0') + patchOf(e),
       link,
       copyOf,
       keyCopy: source,
@@ -129,6 +129,17 @@ export function parseLockfile(text: string): Lockfile {
   // reinstalled, leaves it as it was.
   for (const [p, e] of packages) if (e.keyCopy) fileDirs.add(p)
   return { version, packages, global, fileDirs: [...fileDirs].sort() }
+}
+
+/**
+ * npm 12's `patchedDependencies`: the patch npm applied to an entry, by
+ * the integrity its record carries. None adds nothing, so an unpatched
+ * entry keeps its key.
+ */
+function patchOf(e: Record<string, unknown>): string {
+  const p = record(e['patched'])
+  if (p === undefined) return ''
+  return `\0patch\0${typeof p['integrity'] === 'string' ? p['integrity'] : String(p['path'])}`
 }
 
 /**

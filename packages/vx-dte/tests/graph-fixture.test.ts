@@ -8,22 +8,27 @@ import { expect, it } from 'bun:test'
 import { GRAPHS_DIR, graphFixture, graphId, graphShape, parseGraph } from '../scripts/fixture.js'
 import { simulate, type SimResult } from './sim.js'
 
-const SAMPLE = `[1,3]
-["s",4,16000,31000,28500.5]
+const SAMPLE = `[2,null]
+["s",4,16000,3,0,31000,28500.5,400,1.1,0.2]
+["s",2,8000,null,1,null,null,null,null,null]
 ["w",0,10,28510.5,null]
 ["w",0,20,null,null]
+["w",0,30,30030,40000]
 ["w",null,null,500,9000]
-[1000.5,900.5,299.5,1.75,2,100,123.5,0.25,0,[]]
-[12.25,1000,0,2,null,80,null,1,1,[0]]
-[4000,4000,0,1,1,50,50,0,0,[0]]
-[null,null,null,null,null,null,null,null,null,[1,2]]
+[1000.5,900.5,299.5,1.75,2,100,123.5,0.25,0,[],0,0,28600,29700,50,49.5,null,null]
+[12.25,1000,0,2,null,80,null,1,1,[0],1,null,29700,29712.25,null,null,null,null]
+[4000,4000,0,1,1,50,50,0,0,[0],0,2,29800,33900,20,80,700,700]
+[null,null,null,null,null,null,null,null,null,[1,2],null,null,null,null,null,null,null,null]
 `
 
 it('reads every line of a run graph', () => {
   const g = parseGraph(SAMPLE)
-  expect(g.max).toBe(3)
-  expect(g.sizes).toEqual([[4, 16000, 31000, 28500.5]])
-  expect(g.workers).toHaveLength(3)
+  expect(g.max).toBeNull()
+  expect(g.sizes).toEqual([
+    [4, 16000, 3, 0, 31000, 28500.5, 400, 1.1, 0.2],
+    [2, 8000, null, 1, null, null, null, null, null],
+  ])
+  expect(g.workers).toHaveLength(4)
   expect(g.tasks).toHaveLength(4)
   expect(graphShape(g)).toEqual({ tasks: 4, depth: 3, width: 2 })
   expect(graphId(g)).toBe(graphId(parseGraph(SAMPLE.replace(/\n/g, '\n\n'))))
@@ -33,14 +38,25 @@ it('refuses a bad line, naming it', () => {
   const lines = SAMPLE.trimEnd().split('\n')
   const at = (n: number, line: string) => () =>
     parseGraph([...lines.slice(0, n), line, ...lines.slice(n + 1)].join('\n'))
-  expect(at(0, '[2,3]')).toThrow('line 1: not a version 1 header')
+  const task = (over: Record<number, unknown>) =>
+    JSON.stringify(Object.assign(JSON.parse(lines[7]!) as unknown[], over))
+  expect(at(0, '[1,3]')).toThrow('line 1: not a version 2 header')
   expect(at(1, '{"s":1}')).toThrow('line 2: not an array')
-  expect(at(2, '["w",5,1,2,null]')).toThrow('line 3: not ["w"')
-  expect(at(5, '[1,null,null,null,null,null,null,null,null,[3]]')).toThrow('line 6: not a task')
-  expect(at(5, '[1,"app#build",null,null,null,null,null,null,null,[]]')).toThrow(
-    'line 6: not a task',
+  expect(at(1, '["s",4,16000,31000,28500.5]')).toThrow('line 2: not ["s"')
+  // A platform is numbered in the order sizes name them: the first is 0.
+  expect(at(1, '["s",4,16000,3,1,null,null,null,null,null]')).toThrow('line 2: not ["s"')
+  expect(at(1, '["s",4,16000,"9",0,null,null,null,null,null]')).toThrow('line 2: not ["s"')
+  expect(at(1, '["s",4,16000,1.5,0,null,null,null,null,null]')).toThrow('line 2: not ["s"')
+  expect(at(3, '["w",5,1,2,null]')).toThrow('line 4: not ["w"')
+  expect(at(7, task({ 9: [3] }))).toThrow('line 8: not a task')
+  expect(at(7, task({ 1: 'app#build' }))).toThrow('line 8: not a task')
+  expect(at(7, task({ 10: 2 }))).toThrow('line 8: not a task')
+  expect(at(7, task({ 11: 4 }))).toThrow('line 8: not a task')
+  expect(at(7, task({ 14: -1 }))).toThrow('line 8: not a task')
+  expect(at(7, JSON.stringify((JSON.parse(lines[7]!) as unknown[]).slice(0, 10)))).toThrow(
+    'line 8: not a task',
   )
-  expect(at(5, 'nope')).toThrow('line 6: not JSON')
+  expect(at(7, 'nope')).toThrow('line 8: not JSON')
 })
 
 it('turns a graph into the sim’s tasks and fleet', () => {
@@ -51,7 +67,8 @@ it('turns a graph into the sim’s tasks and fleet', () => {
       deps: [],
       exec: true,
       cache: true,
-      ran: { ms: 1000.5, cores: 2, memory: 123.5e6 },
+      platform: 'p0',
+      ran: { ms: 1000.5, cores: 2, memory: 123.5e6, afterMs: 49.5 },
       known: { ms: 900.5, cores: 1.75, memory: 100e6 },
     },
     {
@@ -59,17 +76,50 @@ it('turns a graph into the sim’s tasks and fleet', () => {
       deps: ['t0'],
       exec: true,
       cache: true,
+      platform: 'p1',
       known: { ms: 1000, cores: 2, memory: 80e6 },
     },
-    { id: 't2', deps: ['t0'], exec: true, cache: true, ran: { ms: 4000, cores: 1, memory: 50e6 } },
+    {
+      id: 't2',
+      deps: ['t0'],
+      exec: true,
+      cache: true,
+      platform: 'p0',
+      ran: { ms: 4000, cores: 1, memory: 50e6, afterMs: 780 },
+      known: { ms: 4000, cores: 1, memory: 50e6, afterMs: 700 },
+    },
     { id: 't3', deps: ['t1', 't2'], exec: true, cache: false, known: null },
   ])
-  expect(options.sizes).toEqual([{ name: 's0', max: 3, cpu: 4, memory: 16e9 }])
-  expect(options.warmUpsMs).toEqual(new Map([['s0', 31000]]))
-  // The first asked joined after its real warm-up; past the ones that joined, this run's mean.
-  expect([options.warmUpMs(1, 's0', 1), options.warmUpMs(2, 's0', 2)]).toEqual([28500.5, 28500.5])
-  const r = simulate(tasks, options)
-  expect(r.executed).toBe(2)
+  // Each size its own cap and platform; one with no cap, uncapped as the run.
+  expect(options.sizes).toEqual([
+    { name: 's0', max: 3, cpu: 4, memory: 16e9, platform: 'p0' },
+    { name: 's1', max: Infinity, cpu: 2, memory: 8e9, platform: 'p1' },
+  ])
+  expect([options.warmUpsMs, options.spreadsMs, options.paces, options.paceSpreads]).toEqual([
+    new Map([['s0', 31000]]),
+    new Map([['s0', 400]]),
+    new Map([['s0', 1.1]]),
+    new Map([['s0', 0.2]]),
+  ])
+  // Workers join after their real warm-ups, in the order asked; past them, this run's mean.
+  expect([1, 2, 3].map((k) => options.warmUpMs(k, 's0', k))).toEqual([28500.5, 30000, 28500.5])
+  // The second of s0 to join (its third asked) was lost 9970 ms after it joined.
+  expect([options.lostAfterMs('s0#2'), options.lostAfterMs('s0#1')]).toEqual([9970, undefined])
+})
+
+it('plays a graph of two platforms, each on its own size', () => {
+  const g = parseGraph(SAMPLE)
+  const { tasks, options } = graphFixture({
+    ...g,
+    // Its one hit missed: both platforms run.
+    tasks: g.tasks.map((t, i) =>
+      i === 1 ? ([12.25, ...t.slice(1, 8), 0, ...t.slice(9)] as typeof t) : t,
+    ),
+  })
+  const r = simulate(tasks, { ...options, lostAfterMs: () => undefined })
+  expect(r.executed).toBe(3)
+  const ranOn = new Map(r.workers.flatMap((w) => w.ran.map((id) => [id, w.platform] as const)))
+  expect(['t0', 't1', 't2'].map((id) => ranOn.get(id))).toEqual(['p0', 'p1', 'p0'])
 })
 
 const kept = (): string[] => {

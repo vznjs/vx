@@ -156,9 +156,10 @@ The file is `bun.lock`.
 
 <details><summary>npm details</summary>
 
-The file is `npm-shrinkwrap.json` when present, as npm reads it, else `package-lock.json`. It takes lockfileVersion 2 and 3.
+The file is `npm-shrinkwrap.json` when present, as npm reads it, else `package-lock.json`. It takes lockfileVersion 2, 3 and npm 12's 4.
 
 - Each package counts by version and integrity.
+- An npm 12 `patchedDependencies` patch counts with the package it patches, by the integrity npm records for it. So a patch edit re-keys only the projects reaching it.
 - Its `resolved` URL counts only where it has no integrity (a git or tarball dependency). So a registry mirror move re-keys nothing.
 - It walks the `packages` map: `p/node_modules/d`, then each ancestor directory's, then `node_modules/d`.
 - A workspace nested in another's directory resolves through the outer one's `node_modules`, as Node does.
@@ -271,11 +272,13 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
 - npm: `node_modules/.package-lock.json`, each installed path's version. Under `install-strategy=linked`, each name@version in `node_modules/.store`.
 
-  A tarball or git dependency's `resolved` and integrity count too. So a checkout of an older tarball or git commit refuses.
+  A tarball or git dependency's `resolved` and integrity count too, and an npm 12 patch's integrity. So a checkout of an older tarball, git commit or patch refuses.
 
   A registry package's do not: a mirror rewrites `resolved`, and an npm 6 lockfile keeps a sha1.
 
 - pnpm: `node_modules/.pnpm/lock.yaml`, each importer's links and the packages they reach.
+
+  Each package's resolution counts too. So a rebuilt local tarball, or a pnpm 12 registry revision at the same version, refuses until installed.
 
   `pnpm add`, `update` and `remove` leave the package they replaced in it until a plain `pnpm install`. That leftover counts for nothing.
 

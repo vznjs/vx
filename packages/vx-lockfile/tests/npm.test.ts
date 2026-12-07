@@ -119,6 +119,27 @@ describe('workspace digests (npm)', () => {
     expect(after.get('.')).toBe(before.get('.'))
   })
 
+  // npm 12's patchedDependencies (Turbo's npm_patches fixture): a patch
+  // edit moves only the entry's `patched.integrity`. Unread, the bundle
+  // built with the old patch replayed.
+  it('an npm 12 patch moves the workspaces that reach the patched entry', () => {
+    const patched = (integrity?: string): string => {
+      const doc = JSON.parse(lock()) as { packages: Record<string, Record<string, unknown>> }
+      doc.packages['node_modules/bar']!['patched'] =
+        integrity === undefined ? undefined : { path: 'patches/bar.patch', integrity }
+      return JSON.stringify(doc)
+    }
+    const [none, one, two] = [
+      digests(patched()),
+      digests(patched('sha512-p1')),
+      digests(patched('sha512-p2')),
+    ]
+    expect(none).toEqual(digests(lock()))
+    expect(one.get('packages/a')).not.toBe(none.get('packages/a'))
+    expect(two.get('packages/a')).not.toBe(one.get('packages/a'))
+    expect(two.get('packages/b')).toBe(none.get('packages/b'))
+  })
+
   it('a nested version moves only the workspace it is nested under', () => {
     const before = digests(lock())
     const after = digests(lock({ nestedBar: '1.0.1' }))

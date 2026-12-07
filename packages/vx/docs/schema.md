@@ -3188,7 +3188,7 @@ interface CacheSettings {
 - In a clone with no remote, the local `<baseBranch>` stands in for `origin/<baseBranch>`.
 - A plugin's `config` stage may set `baseBranch`. `bunx @vzn/vx-migrate` writes nx.json's `defaultBase` as it.
 - A base commit is a plugin's to name (`setBranch({ base })`), and it beats `baseBranch`. `github()` names a pull request's base.
-- `nx()` names `NX_BASE`. `turbo()` names `TURBO_SCM_BASE`, else on GitHub Actions `GITHUB_BASE_REF` or the push event's `before`.
+- `nx()` names `NX_BASE`. `turbo()` names `TURBO_SCM_BASE`, else on GitHub Actions a pull request's base commit or the push event's `before`.
 - `VX_AFFECTED_BASE` beats a plugin's base, and `--affected=<base>` beats them all. Core itself reads no CI variable for the base.
 - `baseBranch` is in no cache key.
 - `VX_CACHE_SCOPE=vznjs/vx:feat-x`: the branch scope plugins key their own entries under (`ctx.cache`, run records). It is `<owner>/<repo>:<branch>`: letters, digits, `. _ - / @ :`, at most 128.

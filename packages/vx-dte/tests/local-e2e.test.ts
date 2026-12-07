@@ -164,6 +164,21 @@ it('profiles a distributed run’s workers with --profile', async () => {
   const [w] = lines.filter((l) => l[0] === 'w')
   expect(w).toEqual(['w', 0, expect.any(Number), expect.any(Number), null])
   expect(w![3] as number).toBeGreaterThanOrEqual(w![2] as number)
+  expect(lines[0]![0]).toBe(2)
+  // The tasks it ran: on that worker, on the size's platform, their times around their commands.
+  const ran = lines.slice(1).filter((l) => l[0] !== 's' && l[0] !== 'w' && l[11] === 0)
+  expect(ran.length).toBeGreaterThan(0)
+  for (const r of ran)
+    expect(r.slice(10)).toEqual([
+      0,
+      0,
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+      null,
+      null,
+    ])
   expect(text).not.toContain('b#use')
 }, 60_000)
 

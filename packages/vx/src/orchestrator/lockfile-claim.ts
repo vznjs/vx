@@ -223,7 +223,10 @@ async function hashDir(dir: string): Promise<string> {
     const entries = await readdir(path.join(dir, rel), { withFileTypes: true })
     await Promise.all(
       entries.map(async (e) => {
-        if (e.name === 'node_modules' || e.name === '.git') return
+        // `vx watch` writes and removes its delivery probe (watch-fs.ts
+        // WATCH_PROBE) in each folder it arms, recorded ones included: read
+        // mid-walk it keyed a passing file or failed `vx lock` with ENOENT.
+        if (e.name === 'node_modules' || e.name === '.git' || e.name === '.vx-watch-probe') return
         const child = rel === '' ? e.name : `${rel}/${e.name}`
         if (e.isFile()) return void rels.push(child)
         if (e.isDirectory()) return walk(child, path.join(real, e.name), [...ancestors, real])
