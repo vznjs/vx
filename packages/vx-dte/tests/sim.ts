@@ -502,9 +502,12 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
   }
   let heldMs = 0
   for (const w of workers) {
+    // An asked worker the CI gives always starts: cancelled or not, it is held until it joins, then leaves
+    // (M, 2026-12-07: "can't be cancelled only after it joined"). One the CI never gives costs nothing past it.
+    if (w.joinedAt === undefined && w.joinAt < Infinity) w.joinedAt = w.leftAt = w.joinAt
     const until = w.leftAt ?? w.cancelledAt ?? now
     if (w.leftAt === undefined && w.cancelledAt === undefined) w.leftAt = now
-    if (w.joinedAt !== undefined) w.onlineMs = (w.leftAt ?? until) - w.joinedAt
+    if (w.joinedAt !== undefined) w.onlineMs = w.leftAt! - w.joinedAt
     heldMs += w.cores * (until - w.spawnedAt)
   }
   const online = workers.reduce((a, w) => a + w.cores * w.onlineMs, 0)

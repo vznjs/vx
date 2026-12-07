@@ -72,6 +72,18 @@ function growing(): SimTask[] {
 
 const joined = (r: SimResult) => r.workers.filter((w) => w.joinedAt !== undefined)
 
+/**
+ * Workers that joined to run nothing while a task was still to start, or stayed once joined: a CI starts every
+ * worker asked (M, 2026-12-07), so one the CI let in after every task started can only leave at its join.
+ */
+const joinedForNothing = (r: SimResult) => {
+  const last = Math.max(...r.startedAt.values())
+  return r.workers
+    .filter((w) => w.joinedAt !== undefined && w.tasks === 0)
+    .filter((w) => w.joinedAt! < last || w.leftAt !== w.joinedAt)
+    .map((w) => w.id)
+}
+
 interface Case {
   readonly name: string
   readonly graph: SimTask[]
@@ -594,12 +606,11 @@ it('ends near its ideal while the CI queues most workers it asks', () => {
       ['mac', 7_200],
     ]),
   })
-  // Asked at once for tasks of no history, which no guess gives slack,
-  // those the CI queued past 81 s are cancelled once those ran shorter and
-  // the rest packs onto the workers that joined: four, where a play kept
-  // two of them for three tasks and ended no sooner (2026-11-11).
-  expect(r.workers.filter((w) => w.cancelledAt !== undefined).length).toBeLessThanOrEqual(4)
-  expect(r.workers.filter((w) => w.joinedAt !== undefined && w.tasks === 0)).toEqual([])
+  // Asked at once for tasks of no history, which no guess gives slack:
+  // the rest packs onto the workers that joined, and one the CI queued
+  // past every task's start leaves at its join, its startup paid all the
+  // same (M, 2026-12-07: a worker asked cannot be cancelled before it joins).
+  expect(joinedForNothing(r)).toEqual([])
   // The run's ideal, 121.6 s, within the plan's 5% margin: a plan that
   // holds is followed, not played again at each join for a closer end.
   // With a whole core a task (`MIN_CORES`) on the few workers the CI let
@@ -841,9 +852,11 @@ it('ranks the waiting again when history lands: a long root goes before later sh
 
 // The same queue told no join spread: as joins took longer, two workers
 // asked at the first join for shards were planned no task, yet joined at
-// 140 and 142.5 s to an empty queue. One the plan gives no task while its
-// size's joins keep exactly is cancelled before it joins.
-it('cancels an asked worker the plan gives no task', () => {
+// 140 and 142.5 s to an empty queue. A worker asked cannot be cancelled
+// before it joins (M, 2026-12-07): one joins to a task while any is left to
+// start, and the 12th, which the CI let in at 148.2 s after every task
+// started, leaves at its join.
+it('gives an asked worker a task while any is left to start', () => {
   const graph = ciShaped()
   const r = simulate(graph, {
     sizes: [small],
@@ -851,14 +864,15 @@ it('cancels an asked worker the plan gives no task', () => {
     likely: misses(graph),
     historyAt: 300,
   })
-  expect(r.workers.filter((w) => w.joinedAt !== undefined && w.tasks === 0)).toEqual([])
+  expect(joinedForNothing(r)).toEqual([])
 })
 
 // Eight 60 s tasks, two workers asked, the second queued 100 s by the CI:
 // at 70 s the first takes the last four, and the second, with nothing left
 // to start, joined at 100 s to leave at once (2026-12-07: the CI-queue run
-// joined two such). One asked once every task of its platform has started is cancelled.
-it('cancels an asked worker once every task it could take has started', () => {
+// joined two such). Cancelled, it starts all the same (M, 2026-12-07): it is
+// let go and leaves at its join; holding back tasks for it ends at 160 s.
+it('lets an asked worker go once every task it could take has started', () => {
   const graph: SimTask[] = Array.from({ length: 8 }, (_, i) => ({
     id: `t${i}`,
     deps: [],
@@ -871,13 +885,20 @@ it('cancels an asked worker once every task it could take has started', () => {
     warmUpMs: (n) => (n === 1 ? 10_000 : 100_000),
     spreadsMs: new Map([['small', 5_000]]),
   })
-  expect(r.workers.filter((w) => w.joinedAt !== undefined && w.tasks === 0)).toEqual([])
+  expect(r.endMs).toBe(130_000)
+  expect(r.workers.map((w) => [w.id, w.cancelledAt, w.joinedAt, w.leftAt])).toEqual([
+    ['small#1', undefined, 10_000, 130_000],
+    ['small#2', 70_000, 100_000, 100_000],
+  ])
+  expect(joinedForNothing(r)).toEqual([])
 })
 
 // Nine tasks of a run 30% off its history: one worker more,
 // judged better than the one the plan alone asked now, was asked at 68 s
 // for `t33` at 108 s, joined at 88 s and waited 20 s for it, held whole.
-// One the plan first gives work past a warm-up from now is asked then.
+// One the plan first gives work past a warm-up from now is asked then. One
+// asked at 100.6 s as the tasks ran off history joins at 120.6 s after every
+// task started, and leaves at its join (M, 2026-12-07: never cancelled before).
 it('asks no worker that would wait joined for its first task', () => {
   const t = (
     id: string,
@@ -908,11 +929,12 @@ it('asks no worker that would wait joined for its first task', () => {
     { sizes: [{ ...small, max: 1000 }] },
   )
   expect(r.endMs).toBe(20_000 + 197_816)
+  expect(joinedForNothing(r)).toEqual([])
   for (const w of r.workers)
-    if (w.joinedAt !== undefined)
+    if (w.tasks > 0)
       expect({
         w: w.id,
-        waited: Math.min(...w.ran.map((id) => r.startedAt.get(id)!)) - w.joinedAt,
+        waited: Math.min(...w.ran.map((id) => r.startedAt.get(id)!)) - w.joinedAt!,
       }).toEqual({
         w: w.id,
         waited: 0,
@@ -922,9 +944,9 @@ it('asks no worker that would wait joined for its first task', () => {
 // Eleven tasks of the a-third-unmeasured family: a worker asked at
 // 38.75 s for `t20`, waiting on unmeasured `t11`'s worker; `t11` ended at
 // 41.75 s and `t20` took its cores, and the one asked joined at 58.75 s
-// to wait 21 s for `t24`. One asked and not joined whose first work is
-// past a warm-up from now goes, when the plan without it asks none now.
-it('cancels an asked worker whose first task the plan moved past a warm-up', () => {
+// to wait 21 s for `t24`. Cancelled, it would start all the same and join
+// for nothing (M, 2026-12-07): it waits for `t24`, and the run ends on its chain.
+it('keeps an asked worker whose first task the plan moved past a warm-up', () => {
   const t = (
     id: string,
     ms: number,
@@ -957,15 +979,63 @@ it('cancels an asked worker whose first task the plan moved past a warm-up', () 
     likely: new Set(graph.map((x) => x.id)),
   })
   expect(r.endMs).toBe(20_000 + 9_000 + 159_000)
-  for (const w of r.workers)
-    if (w.joinedAt !== undefined)
-      expect({
-        w: w.id,
-        waited: Math.min(...w.ran.map((id) => r.startedAt.get(id)!)) - w.joinedAt,
-      }).toEqual({
-        w: w.id,
-        waited: 0,
-      })
+  expect(joinedForNothing(r)).toEqual([])
+  expect(
+    r.workers.map((w) => Math.min(...w.ran.map((id) => r.startedAt.get(id)!)) - w.joinedAt!),
+  ).toEqual([0, 0, 0, 21_250])
+})
+
+// Six tasks off history on 1-core workers: `t0` past its time at 71.45 s,
+// the plan asked a third worker for `t3`, which waits behind it. `t0` ended
+// at 85 s and `t3` took its worker; the third joined at 91.45 s with `t2`
+// ready but planned after `t3`, and left having run nothing. A worker joined
+// with no task in the plan takes the ready task the plan starts later.
+it('gives a joined worker the plan gives no task a ready task it starts later', () => {
+  const t = (id: string, ms: number, known: number, deps: string[] = []): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores: 1, memory: 1e8 },
+    known: { ms: known, cores: 1, memory: 1e8 },
+  })
+  const graph = [
+    t('t0', 65_000, 49_000),
+    t('t1', 85_000, 77_000),
+    t('t2', 5_000, 6_000),
+    t('t3', 30_000, 34_000),
+    t('t4', 15_000, 16_000, ['t1']),
+    t('t6', 85_000, 86_000, ['t0', 't3', 't4']),
+  ]
+  const r = simulate(graph, {
+    sizes: [{ name: 'w', max: 1000, cpu: 1, memory: 64e9 }],
+    likely: new Set(graph.map((x) => x.id)),
+  })
+  expect(r.endMs).toBe(20_000 + 85_000 + 15_000 + 85_000)
+  expect(r.workers.filter((w) => w.joinedAt !== undefined && w.tasks === 0)).toEqual([])
+})
+
+// Joins that spread 5 s: `c` is ready at 40 s with 40 s of slack, more than
+// the spread a fleet of three allows. Asked now (at 10 s), its worker joined
+// at 30 s to wait 10 s held; asked a warm-up before it is ready, it joins as
+// `c` is ready, and a join late by the spread eats slack, not the run's end.
+it('asks a worker whose joins spread a warm-up before a task with slack is ready', () => {
+  const t = (id: string, ms: number, deps: string[] = []): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores: 1, memory: 1e8 },
+  })
+  const r = simulate([t('a', 20_000), t('b', 160_000, ['a']), t('c', 120_000, ['a'])], {
+    sizes: [{ name: 'w', max: 1000, cpu: 1, memory: 64e9 }],
+    spreadsMs: new Map([['w', 5_000]]),
+  })
+  expect(r.endMs).toBe(200_000)
+  expect(r.workers.map((w) => [w.id, w.spawnedAt, w.joinedAt, w.ran])).toEqual([
+    ['w#1', 0, 20_000, ['a', 'b']],
+    ['w#2', 20_000, 40_000, ['c']],
+  ])
 })
 
 // Forty-five tasks, the fewest the forward plan takes (a size of no max: one

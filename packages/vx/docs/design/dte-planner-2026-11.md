@@ -87,8 +87,13 @@ its lateness, so a 2.25-core task goes beside a 2-core chain on a 4-core
 worker only when nothing else ends sooner, a
 worker with room soon after included; a task the plan starts later is
 planned again then, beside what runs), or a new worker asked one warm-up before it
-is ready (now, for a size whose joins spread or whose spread no run
-has learned: when it joins is not known). It waits for room behind
+is ready (now, for a size whose spread no run has learned: when it joins
+is not known). A size whose joins spread is asked a lead (a fleet's
+spread, then the slowest join seen) before the task is ready, or a
+warm-up before when the task's slack covers that spread: a late join eats
+slack, not the run's end. Asked now, its worker joined and waited held
+(learned spread 15% of each warm-up: 6.5% more core-time than main, 0.5%
+to 1.5% after). It waits for room behind
 an unrelated task only when no new worker can join by then: a wait there
 is a dependency the graph does not have (M 2026-12-06). The one
 exception is a task whose time history keeps exactly (no spread; a pace
@@ -157,19 +162,21 @@ cores of a worker running tasks count against it too. All
 staying while any such task was open held 2.2 to 3.4 times the floor on
 graphs a third unmeasured, 1.5 to 2.1 times after. A joined worker that has run no task yet stays for the work the
 plan gives it: leaving would make it a worker that joined for nothing.
-One asked and not joined that the plan gives no task is cancelled when
-its size's joins keep exactly (no learned join spread): on a CI queue
-whose joins slowed, two such joined an empty queue. Whatever the spread,
-one is cancelled once every task of its platform has started, the plan's
-starts included: none is left for it (the CI-queue run joined two
-such at 84 and 86 s). So is one whose first planned work is past a
-warm-up from now while its join is not yet late, if the plan without it
-asks none of its size now: joined, it would wait for that work held
-whole. A worker more that the plan first gives work past a warm-up is
+One the plan gives no task takes the ready task with the longest chain
+after it that the plan starts later: it only starts sooner. A worker
+asked is never cancelled before it joins while its platform has a task
+to start: a CI starts every worker asked, so cancelling it saves nothing,
+and it may leave only once joined (M 2026-12-07). Once every task of its
+platform has started it is let go, for an adapter that can stop it; the
+sim holds it to its join all the same, and counts it a worker that joined
+for nothing. A worker more that the plan first gives work past a warm-up is
 asked then, even in place of one the plan alone asked now: asked now, it
 waited joined for its first task (a run 30% off history, asked at 260 s,
-first task at 676 s). Both took the sim families a third unmeasured from
-6.2% to 0.6% more core-time than main, 30% off history from 8.1% to 1.8%.
+first task at 676 s). With the cancel before a join, that took the sim
+families a third unmeasured from 6.2% to 0.6% more core-time than main,
+30% off history from 8.1% to 1.8%; held to its join, as CI does, they
+hold 1.0% and 1.2% more than main, which joins 31 and 44 of their runs to
+a worker that runs nothing, against 6 and 11.
 A big plan asks a
 worker for a task at its latest start only if no worker it asked a moment
 before has room: 50 lints due together once asked 43, 31 joining to none.
