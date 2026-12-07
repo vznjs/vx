@@ -10,6 +10,10 @@
 // fixture in tests/fixtures/graphs/, which tests/graph-fixture.test.ts plays:
 //
 //   bun packages/vx-dte/scripts/fixture.ts graph profile.jsonl
+//
+// Each kept graph's score on main's planner is in graphs/baseline.json; a
+// planner that scores worse on any graph fails the test, one that scores
+// better writes it again (VX_UPDATE_BASELINE=1).
 
 import { readFileSync } from 'node:fs'
 
