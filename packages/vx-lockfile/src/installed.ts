@@ -710,7 +710,23 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
   npm: {
     markers: ['node_modules/.package-lock.json'],
     // Its record compares raw entries: the lockfile's own JSON, not the parse.
-    compare: (lock, _parse, marker, root) => ({ mismatch: npmCompare(lock, marker!.text, root) }),
+    compare: (lock, _parse, marker, root) => {
+      const mismatch = npmCompare(lock, marker!.text, root)
+      // npm 12 reads no npm-shrinkwrap.json: it installs from
+      // package-lock.json, so `npm install` never moved the file read here.
+      const other = path.join(root, 'package-lock.json')
+      if (
+        mismatch !== undefined &&
+        statSync(path.join(root, 'npm-shrinkwrap.json'), { throwIfNoEntry: false }) !== undefined &&
+        statSync(other, { throwIfNoEntry: false }) !== undefined &&
+        npmCompare(readUtf8(other), marker!.text, root) === undefined
+      )
+        return {
+          mismatch: `${mismatch}; it matches package-lock.json, which npm 12 installs from in place of npm-shrinkwrap.json`,
+          fix: 'git rm npm-shrinkwrap.json` and `vx lock',
+        }
+      return { mismatch }
+    },
   },
   pnpm: {
     markers: ['node_modules/.pnpm/lock.yaml'],

@@ -347,6 +347,23 @@ describe('npm(): node_modules/.package-lock.json', () => {
     )
   })
 
+  // npm 12 reads no npm-shrinkwrap.json: a leftover one stays as it was
+  // while `npm install` writes package-lock.json, so the plain hint looped.
+  it('names a leftover npm-shrinkwrap.json that npm 12 no longer reads', async () => {
+    await write({
+      ...MANIFESTS,
+      'npm-shrinkwrap.json': npmLock('7.0.0'),
+      'package-lock.json': npmLock('7.0.1'),
+      ...npmInstall(npmTree('7.0.1')),
+    })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different npm-shrinkwrap.json (node_modules/is-number is 7.0.1, the lockfile names 7.0.0; it matches package-lock.json, which npm 12 installs from in place of npm-shrinkwrap.json) — run `git rm npm-shrinkwrap.json` and `vx lock`',
+    )
+    // npm 11 and before install from the shrinkwrap: the plain hint.
+    await write({ 'package-lock.json': npmLock('7.0.2') })
+    expect(await run(npm())).toContain('— run `npm install`')
+  })
+
   // A tarball or a git dependency keeps its package.json version across
   // a change of bytes: a checkout of the old lockfile, with no install,
   // kept the new tarball's tree under the old key and replayed its output.

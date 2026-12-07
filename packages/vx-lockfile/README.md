@@ -156,7 +156,7 @@ The file is `bun.lock`.
 
 <details><summary>npm details</summary>
 
-The file is `npm-shrinkwrap.json` when present, as npm reads it, else `package-lock.json`. It takes lockfileVersion 2, 3 and npm 12's 4.
+The file is `npm-shrinkwrap.json` when present, as npm reads it, else `package-lock.json`. npm 12 reads only `package-lock.json`: when a leftover `npm-shrinkwrap.json` no longer matches the install, the run names it to remove. It takes lockfileVersion 2, 3 and npm 12's 4.
 
 - Each package counts by version and integrity.
 - An npm 12 `patchedDependencies` patch counts with the package it patches, by the integrity npm records for it. So a patch edit re-keys only the projects reaching it.
