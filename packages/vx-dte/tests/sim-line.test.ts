@@ -307,6 +307,32 @@ it('pairs the tasks a late worker shares in whichever order holds least', () => 
   expect(r.workers.length).toBe(2)
 })
 
+// The lab's "two-core task": a 15 s task that uses 2 cores ran on a 1-core
+// worker, twice as long, as that held less. A task never runs on fewer cores
+// than it uses while a size has as many (M, 2026-12-06).
+it('never runs a task on fewer cores than it uses', () => {
+  const task = (id: string, ms: number, cores: number): SimTask => ({
+    id,
+    deps: [],
+    exec: true,
+    cache: true,
+    ran: { ms, cores, memory: 5e8 },
+  })
+  const r = simulate([task('a', 15e3, 2), task('b', 30e3, 1)], {
+    sizes: [
+      { name: 'xs', max: Infinity, cpu: 1, memory: 64e9 },
+      { name: 'sm', max: Infinity, cpu: 2, memory: 64e9 },
+    ],
+    warmUpMs: () => 20e3,
+    warmUpsMs: new Map([
+      ['xs', 20e3],
+      ['sm', 20e3],
+    ]),
+  })
+  expect(r.endedAt.get('a')! - r.startedAt.get('a')!).toBe(15e3)
+  expect(r.endMs).toBe(50e3)
+})
+
 // The lab's fan-out shape with these times as history: after a 5 s build, a
 // 20 s lint and four 10 s tasks, 1-core workers, 20 s startup. Two 10 s
 // tasks one after the other end on the 45 s line: three workers, not five.

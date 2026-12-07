@@ -1087,6 +1087,9 @@ export class Engine {
   ): Plan {
     const { n, state, tail, E, dOff, dArr, plat, order } = this
     const cEst = this.measured(fits)
+    const widest = new Float64Array(this.platforms)
+    for (let z = 0; z < this.sizes.length; z++)
+      widest[this.sizePlat[z]!] = Math.max(widest[this.sizePlat[z]!]!, this.sizes[z]!.cores)
     interface Slot {
       readonly plat: number
       readonly size: number
@@ -1513,6 +1516,14 @@ export class Engine {
       // the spread of when its upstream still running ends
       const rsd = rd >= 0 && state[rd] === RUNNING ? this.sdOf(rd) : 0
       const p = plat[i]!
+      // never on fewer cores than it uses while its platform has a size with as many (M, 2026-12-06: "a task can
+      // never run on smaller cpu")
+      // never on fewer cores than it uses while its platform has a size with as many, unless pinned to a worker
+      // (it reads files left there): no new worker may take it (M, 2026-12-06: "a task can never run on smaller cpu")
+      let pinned = fits.size !== undefined
+      for (let z = 0; z < this.sizes.length && pinned; z++)
+        if (this.sizePlat[z] === p && fits.size!(i, z)) pinned = false
+      const wide = (cores: number): boolean => pinned || cores >= Math.min(c, widest[p]!) - 1e-9
       let bs: Slot | undefined
       let bS = Infinity
       let bK = Infinity
@@ -1541,9 +1552,10 @@ export class Engine {
           : Math.max(0, F - lf)
       // a joined or asked worker it may run on, or one the plan would ask of a size it may ask for
       const allowed = (s: Slot): boolean =>
-        s.w !== undefined
+        wide(s.cores) &&
+        (s.w !== undefined
           ? fits.on === undefined || fits.on(i, s.w.ix, false)
-          : fits.size === undefined || fits.size(i, s.size)
+          : fits.size === undefined || fits.size(i, s.size))
       // a joined worker that cannot take it now (its memory taken): from when one of its tasks ends
       const refusedNow = (s: Slot, K: number): boolean =>
         K <= t + 1e-6 &&
@@ -1660,6 +1672,7 @@ export class Engine {
         for (let z = 0; z < this.sizes.length; z++) {
           if (this.sizePlat[z] !== p || count[z]! >= this.sizes[z]!.max) continue
           if (fits.size !== undefined && !fits.size(i, z)) continue
+          if (!wide(this.sizes[z]!.cores)) continue
           const ez = e * Math.max(1, c / this.sizes[z]!.cores)
           const a = this.askAt(z, t, askBy)
           const F = Math.max(r, q.at(z, a)) + ez

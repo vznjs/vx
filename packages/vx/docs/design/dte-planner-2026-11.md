@@ -70,6 +70,11 @@ the wide worker the short ones would share (one 45 s task and four 30 s:
 a 4-core worker for the four and a 1-core for the long one, not five). Lateness is `E[max(path, end)] − E[end]`, so a choice that only
 spends slack costs nothing.
 
+A task never runs on fewer cores than it uses while its platform has a
+size with as many (M 2026-12-06: "a task can never run on smaller cpu"),
+even when twice as long on half the cores would hold less; one pinned to
+a worker that holds the files it reads runs there.
+
 **The plan** (`plan3`). Each task, least slack first, is inserted where
 it adds least expected lateness, then least held time: a worker's room
 free the moment it is ready, or a new worker asked one warm-up before it
