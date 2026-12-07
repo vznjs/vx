@@ -462,14 +462,24 @@ for (const row of [
         const before = await hashes()
         await writeFile(
           path.join(root, 'bun.lock'),
-          lock.text.replace(
-            '"name": "other",\n      "version": "1.0.0",',
-            '"name": "other",\n      "version": "1.0.0",\n      "dependencies": {\n        "dep": "file:../../vendor/dep",\n      },',
-          ),
+          lock.text
+            .replace(
+              '"name": "other",\n      "version": "1.0.0",',
+              '"name": "other",\n      "version": "1.0.0",\n      "dependencies": {\n        "dep": "file:../../vendor/dep",\n      },',
+            )
+            .replace(
+              '"lib/dep": ["dep@file:vendor/dep", {}],',
+              '"lib/dep": ["dep@file:vendor/dep", {}],\n\n    "other/dep": ["dep@file:vendor/dep", {}],',
+            ),
         )
-        await mkdir(path.join(root, 'packages/other/node_modules/dep'), { recursive: true })
-        await writeFile(path.join(root, 'packages/other/node_modules/dep/index.js'), '// dep v1\n')
+        const theirs = path.join(root, 'packages/other/node_modules/dep')
+        await mkdir(theirs, { recursive: true })
+        await writeFile(path.join(theirs, 'index.js'), '// dep v1\n')
         expect(moved(before, await hashes())).toEqual(['other#build'])
+        // Its copy is its own key's alone.
+        const added = await hashes()
+        await writeFile(path.join(theirs, 'index.js'), '// dep v2\n')
+        expect(moved(added, await hashes())).toEqual(['other#build'])
       })
 
     it("the directory's own node_modules is not its content", async () => {
@@ -560,5 +570,76 @@ describe('bun: a local tarball dependency', () => {
       await writeFile(path.join(copy, 'index.js'), '// dep v2\n')
       expect(moved(before, await hashes())).toEqual([id])
     }
+  })
+})
+
+// A nested workspace that asks for the dependency and has no copy of its
+// own reads its parent workspace's, as Node looks up from there.
+describe('bun: a nested workspace reads its parent’s copy', () => {
+  let root: string
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(tmpdir(), 'vx-nested-copy-bun-'))
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({ name: 'r', private: true, workspaces: ['apps/web', 'apps/web/app'] }),
+    )
+    await mkdir(path.join(root, 'vendor/dep'), { recursive: true })
+    await writeFile(path.join(root, 'vendor/dep/index.js'), '// dep\n')
+    const specs: Record<string, string> = {
+      'apps/web': 'file:../../vendor/dep',
+      'apps/web/app': 'file:../../../vendor/dep',
+    }
+    for (const [at, spec] of Object.entries(specs)) {
+      const dir = path.join(root, at)
+      await mkdir(path.join(dir, 'src'), { recursive: true })
+      await writeFile(
+        path.join(dir, 'package.json'),
+        JSON.stringify({ name: path.basename(at), version: '1.0.0', dependencies: { dep: spec } }),
+      )
+      await writeFile(path.join(dir, 'src', 'index.js'), `// ${at}\n`)
+      await writeFile(path.join(dir, 'vx.config.mjs'), BUILD)
+    }
+    await writeFile(
+      path.join(root, 'bun.lock'),
+      `{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": { "name": "r" },
+    "apps/web": { "name": "web", "version": "1.0.0", "dependencies": { "dep": "file:../../vendor/dep" } },
+    "apps/web/app": { "name": "app", "version": "1.0.0", "dependencies": { "dep": "file:../../../vendor/dep" } },
+  },
+  "packages": {
+    "app": ["app@workspace:apps/web/app"],
+
+    "web": ["web@workspace:apps/web"],
+
+    "web/dep": ["dep@file:vendor/dep", {}],
+  }
+}
+`,
+    )
+    await Bun.write(
+      path.join(root, '.vx/workspace.mjs'),
+      localWorkspaceSource(['bun()'], `import { bun } from ${JSON.stringify(PLUGIN_INDEX)}\n`),
+    )
+    Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
+  })
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('an edit to the parent’s copy re-keys the child too', async () => {
+    const hashes = async (): Promise<Record<string, string>> => {
+      const plan = await planRun({ cwd: root, tasks: ['build'], log: silent() })
+      return Object.fromEntries(plan.tasks.map((t) => [t.node.id, t.hash]))
+    }
+    const copy = path.join(root, 'apps/web/node_modules/dep')
+    await mkdir(copy, { recursive: true })
+    await writeFile(path.join(copy, 'index.js'), '// dep v1\n')
+    const before = await hashes()
+    expect(moved(before, await hashes())).toEqual([])
+    await writeFile(path.join(copy, 'index.js'), '// dep v2\n')
+    expect(moved(before, await hashes())).toEqual(['app#build', 'web#build'])
   })
 })

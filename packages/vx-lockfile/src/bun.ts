@@ -516,14 +516,19 @@ function buildGraph(
   // reaching it with the same bytes installed. Where it sits still decides what
   // it resolves; that is the edges.
   for (const [p, e] of lock.packages) node(p, `${installName(p)}\0${e.id}\0${e.resolution}`)
-  const ownCopies: string[] = []
+  const ownCopies: [dir: string, name: string, node: number][] = []
   for (const [p, e] of lock.packages) {
     for (const dir of fileDirs(lock, p, e.id)) {
       // A workspace's own copy is that workspace's: on the shared node, a
       // project that added the dependency re-keyed every project with it.
-      const at = dir.indexOf('/node_modules/')
-      if (at !== -1 && lock.workspaces.has(dir.slice(0, at))) ownCopies.push(dir)
-      else material[index.get(p)!] += `\nfile\0${files.get(dir) ?? ''}`
+      // It is a node of its own, keyed by its path, which no bun.lock key
+      // spells: a peer on its name reaches it as any copy (`peerCopies`).
+      const name = installName(p)
+      const ws = dir.slice(0, Math.max(0, dir.length - `/node_modules/${name}`.length))
+      if (dir === joinPosix(ws, `node_modules/${name}`) && ws !== '' && lock.workspaces.has(ws)) {
+        if (!index.has(dir)) node(dir, `copy\0${dir}\0${files.get(dir) ?? ''}`)
+        ownCopies.push([ws, name, index.get(dir)!])
+      } else material[index.get(p)!] += `\nfile\0${files.get(dir) ?? ''}`
     }
   }
   // A patch is part of the package it patches: an edit to one only `b` reaches
@@ -584,9 +589,19 @@ function buildGraph(
     }
     peerCopies(own, lock.workspacePeers.get(dir)!)
   }
-  for (const rel of [...new Set(ownCopies)].sort()) {
-    const dir = rel.slice(0, rel.indexOf('/node_modules/'))
-    material[importers.get(dir)!] += `\ncopy\0${rel}\0${files.get(rel) ?? ''}`
+  // Its workspace reads it, and so does a workspace below it that asks for
+  // the name and has no copy of its own (it hashes as none): Node looks up
+  // from there.
+  const owns = new Set(
+    ownCopies
+      .filter(([dir, name]) => (files.get(joinPosix(dir, `node_modules/${name}`)!) ?? '') !== '')
+      .map(([dir, name]) => `${dir}\0${name}`),
+  )
+  for (const [dir, name, copy] of ownCopies) {
+    for (const [w, deps] of lock.workspaces) {
+      const below = w.startsWith(`${dir}/`) && deps.has(name) && !owns.has(`${w}\0${name}`)
+      if (w === dir || below) edges[importers.get(w)!]!.push(copy)
+    }
   }
   // A workspace package's node carries no dependencies of its own — they
   // live on its importer — so the node points at the importer: what a
