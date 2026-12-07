@@ -166,6 +166,7 @@ The file is `npm-shrinkwrap.json` when present, as npm reads it, else `package-l
 - A link to a `file:` directory hashes the directory's content, as under pnpm, since npm links it.
 - Such a link is an entry outside the root's `workspaces` globs (`!` exclusions honoured), or any entry outside `node_modules` when the root names none.
 - So does an entry npm copied from a directory: `install-links=true` writes `resolved: "file:…"` with no integrity. The copy itself counts too.
+- So does a git dependency's copy, where npm put it. npm's record can name the commit the lockfile resolved over another commit's files.
 - Root `overrides` reach a project through the entries they force. npm 10 does not write them to the lockfile.
 - The root's own `version` is its package.json's, not an install, and is not in the key.
 - A workspace's `version` is in the key, with that workspace: `npm pack` and `npm publish` write it in place of a dependent's range to it.
@@ -262,7 +263,7 @@ vx refuses to run when `node_modules` is not the install your lockfile names. It
 node_modules was installed from a different bun.lock (packages/ui's is-number is 7.0.0, the lockfile names 5.0.0) — run `bun install`
 ```
 
-The key hashes the lockfile, never `node_modules`. Say a `git pull` brings a lockfile change, and you run before the install.
+The key hashes the lockfile, not `node_modules` (only the copies above: `file:` dirs, local tarballs, git deps). Say a `git pull` brings a lockfile change, and you run before the install.
 
 The run would build against the old packages and save the output under the new lockfile's key. After the install that output would replay, to teammates too through a remote cache.
 
