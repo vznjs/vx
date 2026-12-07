@@ -267,6 +267,27 @@ export function fromV13(doc: Json): Json {
         if (settings['autoInstallPeers'] !== false && !auto.has(peer)) auto.set(peer, version)
       }
     }
+    // Without autoInstallPeers a peer one direct dependency pins is still
+    // what pnpm binds for a sibling that has a variant at that version.
+    if (settings['autoInstallPeers'] === false) {
+      const pinned = new Map<string, string>()
+      for (const [n, v] of deps) {
+        for (const [peer, fixed] of packages.get(pkgKey(n, v) ?? '')?.peers ?? []) {
+          if (fixed !== '' && !deps.has(peer) && !pinned.has(peer)) pinned.set(peer, fixed)
+        }
+      }
+      for (const [n, v] of deps) {
+        const pkg = packages.get(pkgKey(n, v) ?? '')
+        if (pkg === undefined || bound.has(n)) continue
+        const binds = new Map<string, string>()
+        for (const [peer, fixed] of pkg.peers) {
+          const at = pinned.get(peer)
+          if (fixed !== '' || deps.has(peer) || at === undefined) continue
+          if (pkg.variants.some((x) => x.peers.get(peer) === at)) binds.set(peer, at)
+        }
+        if (binds.size > 0) bound.set(n, { deps: binds, bound: new Map() })
+      }
+    }
     for (const [peer, fixed] of auto) deps.set(peer, fixed)
     const scope: Scope = { parent: undefined, deps, full: new Map(), bound }
     for (const field of DEP_FIELDS) {
