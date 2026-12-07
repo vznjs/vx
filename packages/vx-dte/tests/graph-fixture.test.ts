@@ -3,10 +3,10 @@
 // planner: each must end and run every task that missed (M 2026-12-07:
 // anyone shares a run, the planner is tested on it).
 
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { expect, it } from 'bun:test'
 import { GRAPHS_DIR, graphFixture, graphId, graphShape, parseGraph } from '../scripts/fixture.js'
-import { simulate } from './sim.js'
+import { simulate, type SimResult } from './sim.js'
 
 const SAMPLE = `[1,3]
 ["s",4,16000,31000,28500.5]
@@ -72,15 +72,51 @@ it('turns a graph into the sim’s tasks and fleet', () => {
   expect(r.executed).toBe(2)
 })
 
-it('plays every kept run graph to its end', () => {
-  let files: string[] = []
+const kept = (): string[] => {
   try {
-    files = readdirSync(GRAPHS_DIR).filter((f) => f.endsWith('.jsonl'))
+    return readdirSync(GRAPHS_DIR)
+      .filter((f) => f.endsWith('.jsonl'))
+      .sort()
+  } catch {
+    return []
+  }
+}
+
+/** What a play is judged by (M 2026-12-06): its end, then the core-time it held, then its workers. */
+const score = (r: SimResult) => ({
+  endMs: r.endMs,
+  heldMs: r.heldMs,
+  workers: r.workers.length,
+  empty: r.workers.filter((w) => w.joinedAt !== undefined && w.tasks === 0).length,
+})
+
+/**
+ * Each kept graph's score on main's planner. A planner change that scores
+ * better on every graph writes it again: VX_UPDATE_BASELINE=1 bun test
+ * tests/graph-fixture.test.ts. One that scores worse on any graph fails.
+ */
+const BASELINE = `${GRAPHS_DIR}baseline.json`
+
+it('plays every kept run graph to its end, no worse than main did', () => {
+  const update = process.env['VX_UPDATE_BASELINE'] === '1'
+  let baseline: Record<string, ReturnType<typeof score>> = {}
+  try {
+    baseline = JSON.parse(readFileSync(BASELINE, 'utf8'))
   } catch {}
-  for (const f of files) {
+  const now: Record<string, ReturnType<typeof score>> = {}
+  for (const f of kept()) {
     const { tasks, options } = graphFixture(parseGraph(readFileSync(GRAPHS_DIR + f, 'utf8')))
     const r = simulate(tasks, options)
     expect([f, Number.isFinite(r.endMs)]).toEqual([f, true])
     expect([f, r.executed]).toEqual([f, tasks.filter((t) => 'ran' in t).length])
+    now[f] = score(r)
+    const was = baseline[f]
+    if (update) continue
+    expect([f, was === undefined]).toEqual([f, false])
+    const worse = (Object.keys(now[f]) as (keyof ReturnType<typeof score>)[]).filter(
+      (k) => now[f]![k] > was![k] + 1e-6,
+    )
+    expect([f, worse.map((k) => `${k} ${was![k]} -> ${now[f]![k]}`)]).toEqual([f, []])
   }
+  if (update) writeFileSync(BASELINE, `${JSON.stringify(now, null, 2)}\n`)
 })
