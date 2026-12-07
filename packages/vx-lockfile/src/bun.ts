@@ -451,6 +451,7 @@ function fileDirs(lock: Lockfile, p: string, id: string): string[] {
  */
 function tarballCopies(lock: Lockfile, p: string, id: string): string[] {
   const spec = id.slice(id.indexOf('@', 1) + 1)
+  if (GIT_SPEC.test(spec)) return gitCopies(lock, p, spec)
   if (!/\.(?:tgz|tar\.gz|tar)$/.test(spec) || spec.includes('://')) return []
   // The id keeps one workspace's spelling; another at another depth names
   // the same file by another path.
@@ -462,6 +463,25 @@ function tarballCopies(lock: Lockfile, p: string, id: string): string[] {
   for (const [dir, deps] of lock.workspaces) {
     for (const [name, s] of deps) {
       if (at.has(resolvePosix(dir, pathOf(s)))) out.add(joinPosix(dir, `node_modules/${name}`)!)
+    }
+  }
+  return [...out].sort()
+}
+
+const GIT_SPEC = /^(?:git\+|git:|github:|gitlab:|bitbucket:)/
+
+/**
+ * Where Bun put the copy of a git dependency (`x@git+ssh://…#<sha>`). The
+ * id's commit is what bun.lock names, not what is installed: a checkout of
+ * an older bun.lock, no install, built the newer commit's copy under the
+ * older key. A workspace asks for it by the spec without the commit.
+ */
+function gitCopies(lock: Lockfile, p: string, spec: string): string[] {
+  const source = (s: string): string => s.replace(/#.*$/, '')
+  const out = new Set([`node_modules/${installName(p)}`])
+  for (const [dir, deps] of lock.workspaces) {
+    for (const [name, s] of deps) {
+      if (source(s) === source(spec)) out.add(joinPosix(dir, `node_modules/${name}`)!)
     }
   }
   return [...out].sort()

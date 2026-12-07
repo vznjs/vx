@@ -144,6 +144,7 @@ The file is `bun.lock`.
 - A workspace's own copy counts for that workspace alone. So a project adding the dependency re-keys only itself.
 - A local tarball (`file:../vendor/dep.tgz`) counts by its copy, where a workspace finds it.
 - bun.lock keeps the integrity Bun first read. So a copy from another tarball re-keys.
+- So does a git dependency's copy. bun.lock's id names the commit it resolved, not the one installed.
 - A `bun link` link (`gdep@link:gdep`, a name, not a path) counts with the content its `node_modules/gdep` symlink points at in Bun's global store.
 - That symlink is at the root, or under each workspace asking for it.
 - `workspaces`, `packages`, the catalogs, `overrides` and `patchedDependencies` count through the packages they reach.
