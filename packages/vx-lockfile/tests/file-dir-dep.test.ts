@@ -573,6 +573,95 @@ describe('bun: a local tarball dependency', () => {
   })
 })
 
+// A git dependency's id names the commit bun.lock resolved, not the one
+// installed: a checkout of an older bun.lock, no install, built the newer
+// commit's copy under the older key.
+describe('bun: a git dependency', () => {
+  let root: string
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(tmpdir(), 'vx-git-bun-'))
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({ name: 'r', private: true, workspaces: ['packages/*', 'apps/web/*'] }),
+    )
+    const specs: Record<string, string> = {
+      'packages/lib': 'git+ssh://git@github.com/x/dep.git',
+      'apps/web/app': 'x/dep',
+    }
+    for (const at of ['packages/lib', 'packages/other', 'apps/web/app']) {
+      const name = path.basename(at)
+      const dir = path.join(root, at)
+      await mkdir(path.join(dir, 'src'), { recursive: true })
+      const deps = specs[at] !== undefined ? { dependencies: { dep: specs[at] } } : {}
+      await writeFile(
+        path.join(dir, 'package.json'),
+        JSON.stringify({ name, version: '1.0.0', ...deps }),
+      )
+      await writeFile(path.join(dir, 'src', 'index.js'), `// ${name}\n`)
+      await writeFile(path.join(dir, 'vx.config.mjs'), BUILD)
+    }
+    await writeFile(
+      path.join(root, 'bun.lock'),
+      `{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": { "name": "r" },
+    "packages/lib": { "name": "lib", "version": "1.0.0", "dependencies": { "dep": "git+ssh://git@github.com/x/dep.git" } },
+    "packages/other": { "name": "other", "version": "1.0.0" },
+    "apps/web/app": { "name": "app", "version": "1.0.0", "dependencies": { "dep": "x/dep" } },
+  },
+  "packages": {
+    "app": ["app@workspace:apps/web/app"],
+
+    "dep": ["dep@github:x/dep#a1b2c3", {}, "x-dep-a1b2c3"],
+
+    "lib": ["lib@workspace:packages/lib"],
+
+    "other": ["other@workspace:packages/other"],
+  }
+}
+`,
+    )
+    await Bun.write(
+      path.join(root, '.vx/workspace.mjs'),
+      localWorkspaceSource(['bun()'], `import { bun } from ${JSON.stringify(PLUGIN_INDEX)}\n`),
+    )
+    Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
+  })
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('the installed copy is keyed', async () => {
+    const hashes = async (): Promise<Record<string, string>> => {
+      const plan = await planRun({ cwd: root, tasks: ['build'], log: silent() })
+      return Object.fromEntries(plan.tasks.map((t) => [t.node.id, t.hash]))
+    }
+    // Each copy is its own workspace's, whichever spelling asked for it.
+    for (const [at, id] of [
+      ['packages/lib', 'lib#build'],
+      ['apps/web/app', 'app#build'],
+    ] as const) {
+      const copy = path.join(root, at, 'node_modules/dep')
+      await mkdir(copy, { recursive: true })
+      await writeFile(path.join(copy, 'index.js'), '// dep v1\n')
+      const before = await hashes()
+      // CONTROL: nothing changed, nothing moves.
+      expect(moved(before, await hashes())).toEqual([])
+      await writeFile(path.join(copy, 'index.js'), '// dep v2\n')
+      expect(moved(before, await hashes())).toEqual([id])
+    }
+    // The root copy, which a workspace with none of its own reads.
+    const rootCopy = path.join(root, 'node_modules/dep')
+    await mkdir(rootCopy, { recursive: true })
+    await writeFile(path.join(rootCopy, 'index.js'), '// dep v1\n')
+    const before = await hashes()
+    await writeFile(path.join(rootCopy, 'index.js'), '// dep v2\n')
+    expect(moved(before, await hashes())).toEqual(['app#build', 'lib#build'])
+  })
+})
+
 // A nested workspace that asks for the dependency and has no copy of its
 // own reads its parent workspace's, as Node looks up from there.
 describe('bun: a nested workspace reads its parent’s copy', () => {
