@@ -29,7 +29,14 @@ bun private/vx-dte-lab/src/serve.ts report.json other.json   # these show under 
   every task order the graph allows, on every worker and core, at every start
   that lines up with another task. Best = least wall time, then least CPU,
   then fewest workers. It says when the search stopped before trying all.
-  A planner run worse than it is a planner bug.
+  It keeps the sim's rules: a task that reads files an uncached task left
+  runs on that task's worker; a task wider than every kind runs on the
+  widest, as many times longer (tasks sharing cores past a worker's size,
+  each slowed, are no move of its own: the benchmark seeds it with the
+  planner's plays, so the best is never worse than those); a worker leaves at its last command's end,
+  its save going on without it. A planner run worse than it is a planner bug
+  (gaps under 5 ms are the sim's steps, not a choice). The solver does not
+  lose workers, so a case that loses one has a best no run reaches.
 - **Benchmark**: `bun src/benchmark.ts` (on your machine, never in CI: it
   takes minutes) has the solver write the best run of every shape, the
   starter and each small sim test case, under every Test mix, to

@@ -16290,184 +16290,184 @@
         {
           "change": { "slow": 0.5, "quick": 0.5, "after": 0.5 },
           "lineMs": 50000.5,
-          "wallMs": 50000.5,
-          "heldCoreMs": 180202,
+          "wallMs": 50002,
+          "heldCoreMs": 180208,
           "workers": 2
         },
         {
           "change": { "slow": 0.5, "quick": 0.5 },
           "lineMs": 50001,
-          "wallMs": 50001,
-          "heldCoreMs": 180204,
+          "wallMs": 50004,
+          "heldCoreMs": 180216,
           "workers": 2
         },
         {
           "change": { "slow": 0.5, "quick": 0.5, "after": 1.5 },
           "lineMs": 50001.5,
-          "wallMs": 50001.5,
-          "heldCoreMs": 180206,
+          "wallMs": 50006,
+          "heldCoreMs": 180224,
           "workers": 2
         },
         {
           "change": { "slow": 0.5, "after": 0.5 },
           "lineMs": 50000.5,
-          "wallMs": 50000.5,
-          "heldCoreMs": 180402,
+          "wallMs": 50002,
+          "heldCoreMs": 180408,
           "workers": 2
         },
         {
           "change": { "slow": 0.5 },
           "lineMs": 50001,
-          "wallMs": 50001,
-          "heldCoreMs": 180404,
+          "wallMs": 50004,
+          "heldCoreMs": 180416,
           "workers": 2
         },
         {
           "change": { "slow": 0.5, "after": 1.5 },
           "lineMs": 50001.5,
-          "wallMs": 50001.5,
-          "heldCoreMs": 180406,
+          "wallMs": 50006,
+          "heldCoreMs": 180424,
           "workers": 2
         },
         {
           "change": { "slow": 0.5, "quick": 1.5, "after": 0.5 },
           "lineMs": 50000.5,
-          "wallMs": 50000.5,
-          "heldCoreMs": 180602,
+          "wallMs": 50002,
+          "heldCoreMs": 180608,
           "workers": 2
         },
         {
           "change": { "slow": 0.5, "quick": 1.5 },
           "lineMs": 50001,
-          "wallMs": 50001,
-          "heldCoreMs": 180604,
+          "wallMs": 50004,
+          "heldCoreMs": 180616,
           "workers": 2
         },
         {
           "change": { "slow": 0.5, "quick": 1.5, "after": 1.5 },
           "lineMs": 50001.5,
-          "wallMs": 50001.5,
-          "heldCoreMs": 180606,
+          "wallMs": 50006,
+          "heldCoreMs": 180624,
           "workers": 2
         },
         {
           "change": { "quick": 0.5, "after": 0.5 },
           "lineMs": 80000.5,
-          "wallMs": 80000.5,
-          "heldCoreMs": 240202,
+          "wallMs": 80002,
+          "heldCoreMs": 240208,
           "workers": 2
         },
         {
           "change": { "quick": 0.5 },
           "lineMs": 80001,
-          "wallMs": 80001,
-          "heldCoreMs": 240204,
+          "wallMs": 80004,
+          "heldCoreMs": 240216,
           "workers": 2
         },
         {
           "change": { "quick": 0.5, "after": 1.5 },
           "lineMs": 80001.5,
-          "wallMs": 80001.5,
-          "heldCoreMs": 240206,
+          "wallMs": 80006,
+          "heldCoreMs": 240224,
           "workers": 2
         },
         {
           "change": { "after": 0.5 },
           "lineMs": 80000.5,
-          "wallMs": 80000.5,
-          "heldCoreMs": 240402,
+          "wallMs": 80002,
+          "heldCoreMs": 240408,
           "workers": 2
         },
-        { "change": {}, "lineMs": 80001, "wallMs": 80001, "heldCoreMs": 240404, "workers": 2 },
+        { "change": {}, "lineMs": 80001, "wallMs": 80004, "heldCoreMs": 240416, "workers": 2 },
         {
           "change": { "after": 1.5 },
           "lineMs": 80001.5,
-          "wallMs": 80001.5,
-          "heldCoreMs": 240406,
+          "wallMs": 80006,
+          "heldCoreMs": 240424,
           "workers": 2
         },
         {
           "change": { "quick": 1.5, "after": 0.5 },
           "lineMs": 80000.5,
-          "wallMs": 80000.5,
-          "heldCoreMs": 240602,
+          "wallMs": 80002,
+          "heldCoreMs": 240608,
           "workers": 2
         },
         {
           "change": { "quick": 1.5 },
           "lineMs": 80001,
-          "wallMs": 80001,
-          "heldCoreMs": 240604,
+          "wallMs": 80004,
+          "heldCoreMs": 240616,
           "workers": 2
         },
         {
           "change": { "quick": 1.5, "after": 1.5 },
           "lineMs": 80001.5,
-          "wallMs": 80001.5,
-          "heldCoreMs": 240606,
+          "wallMs": 80006,
+          "heldCoreMs": 240624,
           "workers": 2
         },
         {
           "change": { "slow": 1.5, "quick": 0.5, "after": 0.5 },
           "lineMs": 110000.5,
-          "wallMs": 110000.5,
-          "heldCoreMs": 300202,
+          "wallMs": 110002,
+          "heldCoreMs": 300208,
           "workers": 2
         },
         {
           "change": { "slow": 1.5, "quick": 0.5 },
           "lineMs": 110001,
-          "wallMs": 110001,
-          "heldCoreMs": 300204,
+          "wallMs": 110004,
+          "heldCoreMs": 300216,
           "workers": 2
         },
         {
           "change": { "slow": 1.5, "quick": 0.5, "after": 1.5 },
           "lineMs": 110001.5,
-          "wallMs": 110001.5,
-          "heldCoreMs": 300206,
+          "wallMs": 110006,
+          "heldCoreMs": 300224,
           "workers": 2
         },
         {
           "change": { "slow": 1.5, "after": 0.5 },
           "lineMs": 110000.5,
-          "wallMs": 110000.5,
-          "heldCoreMs": 300402,
+          "wallMs": 110002,
+          "heldCoreMs": 300408,
           "workers": 2
         },
         {
           "change": { "slow": 1.5 },
           "lineMs": 110001,
-          "wallMs": 110001,
-          "heldCoreMs": 300404,
+          "wallMs": 110004,
+          "heldCoreMs": 300416,
           "workers": 2
         },
         {
           "change": { "slow": 1.5, "after": 1.5 },
           "lineMs": 110001.5,
-          "wallMs": 110001.5,
-          "heldCoreMs": 300406,
+          "wallMs": 110006,
+          "heldCoreMs": 300424,
           "workers": 2
         },
         {
           "change": { "slow": 1.5, "quick": 1.5, "after": 0.5 },
           "lineMs": 110000.5,
-          "wallMs": 110000.5,
-          "heldCoreMs": 300602,
+          "wallMs": 110002,
+          "heldCoreMs": 300608,
           "workers": 2
         },
         {
           "change": { "slow": 1.5, "quick": 1.5 },
           "lineMs": 110001,
-          "wallMs": 110001,
-          "heldCoreMs": 300604,
+          "wallMs": 110004,
+          "heldCoreMs": 300616,
           "workers": 2
         },
         {
           "change": { "slow": 1.5, "quick": 1.5, "after": 1.5 },
           "lineMs": 110001.5,
-          "wallMs": 110001.5,
-          "heldCoreMs": 300606,
+          "wallMs": 110006,
+          "heldCoreMs": 300624,
           "workers": 2
         }
       ]
@@ -16526,562 +16526,562 @@
         {
           "change": { "long": 0.5, "gen": 0.5, "check": 0.5, "pack": 0.5 },
           "lineMs": 50002,
-          "wallMs": 53002,
-          "heldCoreMs": 424016,
+          "wallMs": 55502,
+          "heldCoreMs": 440016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 0.5, "check": 0.5 },
           "lineMs": 50002,
-          "wallMs": 55502,
-          "heldCoreMs": 444016,
+          "wallMs": 60502,
+          "heldCoreMs": 480016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 0.5, "check": 0.5, "pack": 1.5 },
           "lineMs": 50002,
-          "wallMs": 58002,
-          "heldCoreMs": 464016,
+          "wallMs": 65502,
+          "heldCoreMs": 520016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 0.5, "pack": 0.5 },
           "lineMs": 50002,
-          "wallMs": 53002,
-          "heldCoreMs": 424016,
+          "wallMs": 55502,
+          "heldCoreMs": 440016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 0.5 },
           "lineMs": 50002,
-          "wallMs": 55502,
-          "heldCoreMs": 444016,
+          "wallMs": 60502,
+          "heldCoreMs": 480016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 0.5, "pack": 1.5 },
           "lineMs": 50002,
-          "wallMs": 58002,
-          "heldCoreMs": 464016,
+          "wallMs": 65502,
+          "heldCoreMs": 520016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 0.5, "check": 1.5, "pack": 0.5 },
           "lineMs": 50002,
-          "wallMs": 53002,
-          "heldCoreMs": 424016,
+          "wallMs": 55502,
+          "heldCoreMs": 440016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 0.5, "check": 1.5 },
           "lineMs": 50002,
-          "wallMs": 55502,
-          "heldCoreMs": 444016,
+          "wallMs": 60502,
+          "heldCoreMs": 480016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 0.5, "check": 1.5, "pack": 1.5 },
           "lineMs": 50002,
-          "wallMs": 58002,
-          "heldCoreMs": 464016,
+          "wallMs": 65502,
+          "heldCoreMs": 520016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "check": 0.5, "pack": 0.5 },
           "lineMs": 50002,
-          "wallMs": 53002,
-          "heldCoreMs": 424016,
+          "wallMs": 55502,
+          "heldCoreMs": 440016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "check": 0.5 },
           "lineMs": 50002,
-          "wallMs": 55502,
-          "heldCoreMs": 444016,
+          "wallMs": 60502,
+          "heldCoreMs": 480016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "check": 0.5, "pack": 1.5 },
           "lineMs": 50002,
-          "wallMs": 58002,
-          "heldCoreMs": 464016,
+          "wallMs": 65502,
+          "heldCoreMs": 520016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "pack": 0.5 },
           "lineMs": 50002,
-          "wallMs": 53002,
-          "heldCoreMs": 424016,
+          "wallMs": 55502,
+          "heldCoreMs": 440016,
           "workers": 1
         },
         {
           "change": { "long": 0.5 },
           "lineMs": 50002,
-          "wallMs": 55502,
-          "heldCoreMs": 444016,
+          "wallMs": 60502,
+          "heldCoreMs": 480016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "pack": 1.5 },
           "lineMs": 50002,
-          "wallMs": 58002,
-          "heldCoreMs": 464016,
+          "wallMs": 65502,
+          "heldCoreMs": 520016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "check": 1.5, "pack": 0.5 },
           "lineMs": 50002,
-          "wallMs": 53002,
-          "heldCoreMs": 424016,
+          "wallMs": 55502,
+          "heldCoreMs": 440016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "check": 1.5 },
           "lineMs": 50002,
-          "wallMs": 55502,
-          "heldCoreMs": 444016,
+          "wallMs": 60502,
+          "heldCoreMs": 480016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "check": 1.5, "pack": 1.5 },
           "lineMs": 50002,
-          "wallMs": 58002,
-          "heldCoreMs": 464016,
+          "wallMs": 65502,
+          "heldCoreMs": 520016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 1.5, "check": 0.5, "pack": 0.5 },
           "lineMs": 50002,
-          "wallMs": 53002,
-          "heldCoreMs": 424016,
+          "wallMs": 55502,
+          "heldCoreMs": 440016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 1.5, "check": 0.5 },
           "lineMs": 50002,
-          "wallMs": 55502,
-          "heldCoreMs": 444016,
+          "wallMs": 60502,
+          "heldCoreMs": 480016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 1.5, "check": 0.5, "pack": 1.5 },
           "lineMs": 50002,
-          "wallMs": 58002,
-          "heldCoreMs": 464016,
+          "wallMs": 65502,
+          "heldCoreMs": 520016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 1.5, "pack": 0.5 },
           "lineMs": 50002,
-          "wallMs": 53002,
-          "heldCoreMs": 424016,
+          "wallMs": 55502,
+          "heldCoreMs": 440016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 1.5 },
           "lineMs": 50002,
-          "wallMs": 55502,
-          "heldCoreMs": 444016,
+          "wallMs": 60502,
+          "heldCoreMs": 480016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 1.5, "pack": 1.5 },
           "lineMs": 50002,
-          "wallMs": 58002,
-          "heldCoreMs": 464016,
+          "wallMs": 65502,
+          "heldCoreMs": 520016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 1.5, "check": 1.5, "pack": 0.5 },
           "lineMs": 50002,
-          "wallMs": 53002,
-          "heldCoreMs": 424016,
+          "wallMs": 55502,
+          "heldCoreMs": 440016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 1.5, "check": 1.5 },
           "lineMs": 50002,
-          "wallMs": 55502,
-          "heldCoreMs": 444016,
+          "wallMs": 60502,
+          "heldCoreMs": 480016,
           "workers": 1
         },
         {
           "change": { "long": 0.5, "gen": 1.5, "check": 1.5, "pack": 1.5 },
           "lineMs": 50002,
-          "wallMs": 58002,
-          "heldCoreMs": 464016,
+          "wallMs": 65502,
+          "heldCoreMs": 520016,
           "workers": 1
         },
         {
           "change": { "gen": 0.5, "check": 0.5, "pack": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1144024,
+          "heldCoreMs": 1160024,
           "workers": 2
         },
         {
           "change": { "gen": 0.5, "check": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1164024,
+          "heldCoreMs": 1200024,
           "workers": 2
         },
         {
           "change": { "gen": 0.5, "check": 0.5, "pack": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1184024,
+          "heldCoreMs": 1240024,
           "workers": 2
         },
         {
           "change": { "gen": 0.5, "pack": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1144024,
+          "heldCoreMs": 1160024,
           "workers": 2
         },
         {
           "change": { "gen": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1164024,
+          "heldCoreMs": 1200024,
           "workers": 2
         },
         {
           "change": { "gen": 0.5, "pack": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1184024,
+          "heldCoreMs": 1240024,
           "workers": 2
         },
         {
           "change": { "gen": 0.5, "check": 1.5, "pack": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1144024,
+          "heldCoreMs": 1160024,
           "workers": 2
         },
         {
           "change": { "gen": 0.5, "check": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1164024,
+          "heldCoreMs": 1200024,
           "workers": 2
         },
         {
           "change": { "gen": 0.5, "check": 1.5, "pack": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1184024,
+          "heldCoreMs": 1240024,
           "workers": 2
         },
         {
           "change": { "check": 0.5, "pack": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1144024,
+          "heldCoreMs": 1160024,
           "workers": 2
         },
         {
           "change": { "check": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1164024,
+          "heldCoreMs": 1200024,
           "workers": 2
         },
         {
           "change": { "check": 0.5, "pack": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1184024,
+          "heldCoreMs": 1240024,
           "workers": 2
         },
         {
           "change": { "pack": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1144024,
+          "heldCoreMs": 1160024,
           "workers": 2
         },
-        { "change": {}, "lineMs": 80002, "wallMs": 80002, "heldCoreMs": 1164024, "workers": 2 },
+        { "change": {}, "lineMs": 80002, "wallMs": 80002, "heldCoreMs": 1200024, "workers": 2 },
         {
           "change": { "pack": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1184024,
+          "heldCoreMs": 1240024,
           "workers": 2
         },
         {
           "change": { "check": 1.5, "pack": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1144024,
+          "heldCoreMs": 1160024,
           "workers": 2
         },
         {
           "change": { "check": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1164024,
+          "heldCoreMs": 1200024,
           "workers": 2
         },
         {
           "change": { "check": 1.5, "pack": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1184024,
+          "heldCoreMs": 1240024,
           "workers": 2
         },
         {
           "change": { "gen": 1.5, "check": 0.5, "pack": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1144024,
+          "heldCoreMs": 1160024,
           "workers": 2
         },
         {
           "change": { "gen": 1.5, "check": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1164024,
+          "heldCoreMs": 1200024,
           "workers": 2
         },
         {
           "change": { "gen": 1.5, "check": 0.5, "pack": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1184024,
+          "heldCoreMs": 1240024,
           "workers": 2
         },
         {
           "change": { "gen": 1.5, "pack": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1144024,
+          "heldCoreMs": 1160024,
           "workers": 2
         },
         {
           "change": { "gen": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1164024,
+          "heldCoreMs": 1200024,
           "workers": 2
         },
         {
           "change": { "gen": 1.5, "pack": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1184024,
+          "heldCoreMs": 1240024,
           "workers": 2
         },
         {
           "change": { "gen": 1.5, "check": 1.5, "pack": 0.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1144024,
+          "heldCoreMs": 1160024,
           "workers": 2
         },
         {
           "change": { "gen": 1.5, "check": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1164024,
+          "heldCoreMs": 1200024,
           "workers": 2
         },
         {
           "change": { "gen": 1.5, "check": 1.5, "pack": 1.5 },
           "lineMs": 80002,
           "wallMs": 80002,
-          "heldCoreMs": 1184024,
+          "heldCoreMs": 1240024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 0.5, "check": 0.5, "pack": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1384024,
+          "heldCoreMs": 1400024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 0.5, "check": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1404024,
+          "heldCoreMs": 1440024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 0.5, "check": 0.5, "pack": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1424024,
+          "heldCoreMs": 1480024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 0.5, "pack": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1384024,
+          "heldCoreMs": 1400024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1404024,
+          "heldCoreMs": 1440024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 0.5, "pack": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1424024,
+          "heldCoreMs": 1480024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 0.5, "check": 1.5, "pack": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1384024,
+          "heldCoreMs": 1400024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 0.5, "check": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1404024,
+          "heldCoreMs": 1440024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 0.5, "check": 1.5, "pack": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1424024,
+          "heldCoreMs": 1480024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "check": 0.5, "pack": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1384024,
+          "heldCoreMs": 1400024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "check": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1404024,
+          "heldCoreMs": 1440024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "check": 0.5, "pack": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1424024,
+          "heldCoreMs": 1480024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "pack": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1384024,
+          "heldCoreMs": 1400024,
           "workers": 2
         },
         {
           "change": { "long": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1404024,
+          "heldCoreMs": 1440024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "pack": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1424024,
+          "heldCoreMs": 1480024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "check": 1.5, "pack": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1384024,
+          "heldCoreMs": 1400024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "check": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1404024,
+          "heldCoreMs": 1440024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "check": 1.5, "pack": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1424024,
+          "heldCoreMs": 1480024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 1.5, "check": 0.5, "pack": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1384024,
+          "heldCoreMs": 1400024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 1.5, "check": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1404024,
+          "heldCoreMs": 1440024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 1.5, "check": 0.5, "pack": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1424024,
+          "heldCoreMs": 1480024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 1.5, "pack": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1384024,
+          "heldCoreMs": 1400024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1404024,
+          "heldCoreMs": 1440024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 1.5, "pack": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1424024,
+          "heldCoreMs": 1480024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 1.5, "check": 1.5, "pack": 0.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1384024,
+          "heldCoreMs": 1400024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 1.5, "check": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1404024,
+          "heldCoreMs": 1440024,
           "workers": 2
         },
         {
           "change": { "long": 1.5, "gen": 1.5, "check": 1.5, "pack": 1.5 },
           "lineMs": 110002,
           "wallMs": 110002,
-          "heldCoreMs": 1424024,
+          "heldCoreMs": 1480024,
           "workers": 2
         }
       ]
@@ -17142,58 +17142,58 @@
         {
           "change": { "mac": 0.5, "linux": 0.5 },
           "lineMs": 92500,
-          "wallMs": 92500,
-          "heldCoreMs": 112500,
+          "wallMs": 190000,
+          "heldCoreMs": 210000,
           "workers": 2
         },
         {
           "change": { "mac": 0.5 },
           "lineMs": 122500,
-          "wallMs": 122500,
-          "heldCoreMs": 142500,
+          "wallMs": 310000,
+          "heldCoreMs": 330000,
           "workers": 2
         },
         {
           "change": { "mac": 0.5, "linux": 1.5 },
           "lineMs": 152500,
-          "wallMs": 152500,
-          "heldCoreMs": 172500,
+          "wallMs": 430000,
+          "heldCoreMs": 450000,
           "workers": 2
         },
         {
           "change": { "linux": 0.5 },
           "lineMs": 95000,
-          "wallMs": 95000,
-          "heldCoreMs": 115000,
+          "wallMs": 200000,
+          "heldCoreMs": 220000,
           "workers": 2
         },
-        { "change": {}, "lineMs": 125000, "wallMs": 125000, "heldCoreMs": 145000, "workers": 2 },
+        { "change": {}, "lineMs": 125000, "wallMs": 320000, "heldCoreMs": 340000, "workers": 2 },
         {
           "change": { "linux": 1.5 },
           "lineMs": 155000,
-          "wallMs": 155000,
-          "heldCoreMs": 175000,
+          "wallMs": 440000,
+          "heldCoreMs": 460000,
           "workers": 2
         },
         {
           "change": { "mac": 1.5, "linux": 0.5 },
           "lineMs": 97500,
-          "wallMs": 97500,
-          "heldCoreMs": 117500,
+          "wallMs": 210000,
+          "heldCoreMs": 230000,
           "workers": 2
         },
         {
           "change": { "mac": 1.5 },
           "lineMs": 127500,
-          "wallMs": 127500,
-          "heldCoreMs": 147500,
+          "wallMs": 330000,
+          "heldCoreMs": 350000,
           "workers": 2
         },
         {
           "change": { "mac": 1.5, "linux": 1.5 },
           "lineMs": 157500,
-          "wallMs": 157500,
-          "heldCoreMs": 177500,
+          "wallMs": 450000,
+          "heldCoreMs": 470000,
           "workers": 2
         }
       ]
@@ -17613,58 +17613,58 @@
         {
           "change": { "gen": 0.5, "use": 0.5 },
           "lineMs": 20001,
-          "wallMs": 20001,
-          "heldCoreMs": 60001.5,
+          "wallMs": 20002,
+          "heldCoreMs": 60004,
           "workers": 2
         },
         {
           "change": { "gen": 0.5 },
           "lineMs": 20001.5,
-          "wallMs": 20001.5,
-          "heldCoreMs": 60002.5,
+          "wallMs": 20002.5,
+          "heldCoreMs": 60005.5,
           "workers": 2
         },
         {
           "change": { "gen": 0.5, "use": 1.5 },
           "lineMs": 20002,
-          "wallMs": 20002,
-          "heldCoreMs": 60003.5,
+          "wallMs": 20003,
+          "heldCoreMs": 60007,
           "workers": 2
         },
         {
           "change": { "use": 0.5 },
           "lineMs": 20001.5,
-          "wallMs": 20001.5,
-          "heldCoreMs": 60002,
+          "wallMs": 20002.5,
+          "heldCoreMs": 60005.5,
           "workers": 2
         },
-        { "change": {}, "lineMs": 20002, "wallMs": 20002, "heldCoreMs": 60003, "workers": 2 },
+        { "change": {}, "lineMs": 20002, "wallMs": 20003, "heldCoreMs": 60007, "workers": 2 },
         {
           "change": { "use": 1.5 },
           "lineMs": 20002.5,
-          "wallMs": 20002.5,
-          "heldCoreMs": 60004,
+          "wallMs": 20003.5,
+          "heldCoreMs": 60008.5,
           "workers": 2
         },
         {
           "change": { "gen": 1.5, "use": 0.5 },
           "lineMs": 20002,
-          "wallMs": 20002,
-          "heldCoreMs": 60002.5,
+          "wallMs": 20003.5,
+          "heldCoreMs": 60007.5,
           "workers": 2
         },
         {
           "change": { "gen": 1.5 },
           "lineMs": 20002.5,
-          "wallMs": 20002.5,
-          "heldCoreMs": 60003.5,
+          "wallMs": 20004,
+          "heldCoreMs": 60009,
           "workers": 2
         },
         {
           "change": { "gen": 1.5, "use": 1.5 },
           "lineMs": 20003,
-          "wallMs": 20003,
-          "heldCoreMs": 60004.5,
+          "wallMs": 20004.5,
+          "heldCoreMs": 60010.5,
           "workers": 2
         }
       ]
@@ -17975,117 +17975,117 @@
         "warmUps": [{ "n": 1, "size": "ten", "k": 1, "ms": 20000 }]
       },
       "mixes": [
-        { "change": {}, "lineMs": 170000, "wallMs": 230000, "heldCoreMs": 2300000, "workers": 1 },
+        { "change": {}, "lineMs": 170000, "wallMs": 236000, "heldCoreMs": 2360000, "workers": 1 },
         {
           "change": { "big": 0.5 },
           "lineMs": 170000,
-          "wallMs": 200000,
-          "heldCoreMs": 2000000,
+          "wallMs": 203000,
+          "heldCoreMs": 2030000,
           "workers": 1
         },
         {
           "change": { "big": 1.5 },
           "lineMs": 170000,
-          "wallMs": 260000,
-          "heldCoreMs": 2600000,
+          "wallMs": 269000,
+          "heldCoreMs": 2690000,
           "workers": 1
         },
         {
           "change": { "chain": 0.5 },
           "lineMs": 95000,
-          "wallMs": 155000,
-          "heldCoreMs": 1550000,
+          "wallMs": 166000,
+          "heldCoreMs": 1660000,
           "workers": 1
         },
         {
           "change": { "chain": 1.5 },
           "lineMs": 245000,
-          "wallMs": 305000,
-          "heldCoreMs": 3050000,
+          "wallMs": 311000,
+          "heldCoreMs": 3110000,
           "workers": 1
         },
         {
           "change": { "f0": 0.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
           "change": { "f0": 1.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
           "change": { "f1": 0.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
           "change": { "f1": 1.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
           "change": { "f2": 0.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
           "change": { "f2": 1.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
           "change": { "f3": 0.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
           "change": { "f3": 1.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
           "change": { "f4": 0.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
           "change": { "f4": 1.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
           "change": { "f5": 0.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
           "change": { "f5": 1.5 },
           "lineMs": 170000,
-          "wallMs": 230000,
-          "heldCoreMs": 2300000,
+          "wallMs": 236000,
+          "heldCoreMs": 2360000,
           "workers": 1
         },
         {
@@ -18100,8 +18100,8 @@
             "f5": 0.5
           },
           "lineMs": 95000,
-          "wallMs": 125000,
-          "heldCoreMs": 1250000,
+          "wallMs": 128000,
+          "heldCoreMs": 1280000,
           "workers": 1
         },
         {
@@ -18116,8 +18116,8 @@
             "f5": 1.5
           },
           "lineMs": 245000,
-          "wallMs": 335000,
-          "heldCoreMs": 3350000,
+          "wallMs": 344000,
+          "heldCoreMs": 3440000,
           "workers": 1
         }
       ]
