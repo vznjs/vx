@@ -652,6 +652,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-dte/docker',
     'vx-dte/entry-at',
     'vx-dte/fixture',
+    'vx-dte/graph-fixture',
     'vx-dte/forecast',
     'vx-dte/github',
     'vx-dte/gitlab',
