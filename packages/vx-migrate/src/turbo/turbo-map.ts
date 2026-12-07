@@ -853,7 +853,11 @@ function withOverlay(inherited: TurboTask, overlay: TurboTask | undefined): Turb
   const out: Record<string, unknown> = { ...inherited, ...overlay }
   for (const [field, value] of Object.entries(overlay)) {
     if (!Array.isArray(value) || !value.includes(TURBO_EXTENDS)) continue
-    const base = (inherited as Record<string, unknown>)[field]
+    let base = (inherited as Record<string, unknown>)[field]
+    // No inherited `inputs`, or none listed, is Turbo's default, every package
+    // file: appended to nothing, a `src` edit replayed the old build (#14902).
+    if (field === 'inputs' && (!Array.isArray(base) || base.length === 0))
+      base = ['$TURBO_DEFAULT$']
     out[field] = [...(Array.isArray(base) ? base : []), ...value.filter((v) => v !== TURBO_EXTENDS)]
   }
   return out as TurboTask
