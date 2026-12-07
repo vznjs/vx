@@ -2306,9 +2306,12 @@ export function isStarterConfig(file: string): boolean
 // (a tsconfig.json with no `include` or `files`: a NestJS app's output moves).
 // `vx init` and a migration print them.
 export function tscCompilesConfigNotes(root: string, written: readonly string[]): string[]
+// The note naming each written config typed eslint (`projectService`,
+// `parserOptions.project`) would fail on: no tsconfig.json it opens takes it.
+export function eslintTypedNotes(root: string, written: readonly string[]): string[]
 // After `vx init` writes its starter: the config joins the tsconfig's
-// `exclude`, the locks join `.prettierignore`, biome's lines are named, as a
-// migration does. The notes.
+// `exclude`, the locks join `.prettierignore`, biome's lines and typed
+// eslint's are named, as a migration does. The notes.
 export function settleToolFiles(root: string, written: readonly string[]): string[]
 // The note for the written files `.gitignore` drops (`vx init` and a migration).
 export function ignoredNotes(root: string, relPaths: readonly string[], dry: boolean): string[]

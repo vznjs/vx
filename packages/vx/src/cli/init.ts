@@ -49,6 +49,7 @@ import {
   settleToolFiles,
   starterProject,
   tscCompilesConfigNotes,
+  eslintTypedNotes,
   WORKSPACE_CONFIG_FILENAMES,
 } from '../workspace/index.js'
 
@@ -680,8 +681,9 @@ async function starter(
     ),
   ]
   // Settled after the write, as vx-migrate settles them: a dry run names
-  // what tsc would compile.
-  if (args.json === true || args.dry) notes.push(...tscCompilesConfigNotes(root, written))
+  // what tsc would compile and what typed eslint would fail on.
+  if (args.json === true || args.dry)
+    notes.push(...eslintTypedNotes(root, written), ...tscCompilesConfigNotes(root, written))
   if (args.json === true) {
     ui.data(
       'out',

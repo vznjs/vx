@@ -4594,6 +4594,9 @@ edges.
   `prettier --check .` failed on the locks.
 - Beside a `biome.json(c)`, it names the `files.includes` lines biome
   needs.
+- Typed eslint (`projectService`, `parserOptions.project`) fails on a
+  file no `tsconfig.json` takes. For each such config it wrote, it names
+  the eslint ignores line, in `--dry` too.
 - Where a package's tsconfig would compile the config it wrote and lists
   an `exclude`, the config joins that list. With none, a note says to add
   one.

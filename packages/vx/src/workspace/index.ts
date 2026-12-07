@@ -100,6 +100,7 @@ export {
   settleToolFiles,
   starterProject,
   tscCompilesConfigNotes,
+  eslintTypedNotes,
   writeMigration,
   type ApplyMigrationArgs,
   type MigrationFormat,
