@@ -4,96 +4,107 @@
 // ends with (caching.mdx's walkthrough): nothing changed (up-to-date), dist/
 // deleted (restored-local), src/index.ts edited (success).
 import Story from './Story.astro'
-import { st } from './st'
+import { st, swaps } from './st'
 
 type Case = 'same' | 'gone' | 'edit'
 const cases: Array<[Case, string]> = [
-  ['same', 'Nothing changed'],
+  ['same', 'No change'],
   ['gone', 'dist/ deleted'],
-  ['edit', 'src/index.ts edited'],
+  ['edit', 'Source edited'],
 ]
 const key = (c: Case) => (c === 'edit' ? 'b71c' : '3f9a')
 const say: Record<Case, [string, string, string]> = {
   same: [
     'vx hashes what build reads: its files and its config. Nothing changed, so the key is 3f9a again.',
     'The cache holds 3f9a: a hit.',
-    'dist/ on disk is what the cache holds, so nothing runs: up-to-date.',
+    'dist/ on disk is what the cache holds, so nothing runs.',
   ],
   gone: [
     'dist/ is an output, not an input, so deleting it leaves the key at 3f9a.',
     'The cache holds 3f9a: a hit.',
-    'dist/ is gone, so vx copies it back from the cache. vite never starts: restored-local.',
+    'dist/ is gone, so vx copies it back from the cache. vite never starts.',
   ],
   edit: [
     'src/index.ts changed, so the key changes too: b71c.',
     'The cache holds no b71c: a miss.',
-    'vite build runs, then vx stores the new dist/ under b71c: success.',
+    'vite build runs, then vx stores the new dist/ under b71c.',
   ],
 }
-const end: Record<Case, { dist: string; tone: string; word: string; wordTone: string }> = {
-  same: { dist: 'dist/ as stored', tone: 'ok', word: 'up-to-date', wordTone: 'ok' },
-  gone: { dist: 'dist/ copied back', tone: 'ok', word: 'restored-local', wordTone: 'ok' },
-  edit: { dist: 'dist/ new', tone: 'on', word: 'success', wordTone: 'hot' },
+const end: Record<Case, { ms: string; word: string; dist: string; distOn: string }> = {
+  same: { ms: '5ms', word: 'up-to-date', dist: 'as stored', distOn: '' },
+  gone: { ms: '10ms', word: 'restored-local', dist: 'copied back', distOn: 'hit' },
+  edit: { ms: '231ms', word: 'success', dist: 'built by vite', distOn: 'on' },
 }
 ---
 
 <Story
-  title="How vx decides: @demo/ui#build"
+  title="How vx decides"
   steps={['Hash', 'Look up', 'Finish']}
-  hold={[2800, 2400, 4000]}
+  hold={[3000, 2600, 4200]}
   choices={cases}
   label="vx hashes what a task reads into a key and looks it up. Nothing changed: a hit, and dist/ as stored, so up-to-date. dist/ deleted: a hit, dist/ is copied back, restored-local. src/index.ts edited: a new key, a miss, vite build runs and the new dist/ is stored, success."
   legend={[
-    ['on', 'read into the key'],
-    ['hot', 'changed'],
+    ['on', 'hashed into the key'],
+    ['hit', 'found in the cache'],
+    ['changed', 'changed'],
   ]}
+  caption="One build, three cases: the key decides whether vite runs, and dist/ on disk decides whether vx copies anything back."
 >
   {
     cases.map(([c], i) => (
       <div data-choice={c} hidden={i > 0}>
         <div class="cd">
-          <div class="cd-col">
-            <span class="st-h">build reads</span>
-            <span {...st({ base: 'st-chip', 1: c === 'edit' ? 'hot' : 'on', 2: c === 'edit' ? 'hot' : '' })}>
-              src/index.ts{c === 'edit' && <small>edited</small>}
-            </span>
-            <span {...st({ base: 'st-chip', 1: 'on', 2: '' })}>vite.config.ts</span>
-            <span {...st({ base: 'st-chip', 1: 'on', 2: '' })}>its config</span>
-          </div>
-          <span class="cd-to" aria-hidden="true" />
-          <div class="cd-col">
-            <span class="st-h">key</span>
-            <span {...st({ base: 'st-chip st-key', 1: c === 'edit' ? 'hot pop' : 'on pop', 2: c === 'edit' ? 'hot' : 'on' })}>
+          <div>
+            <span class="st-h">@demo/ui#build reads</span>
+            <ul class="st-list">
+              <li {...st({ base: `st-row${c === 'edit' ? ' changed' : ''}`, 1: 'on', 2: '' })}>
+                src/index.ts<span class="st-tag">{c === 'edit' ? 'edited' : 'unchanged'}</span>
+              </li>
+              <li {...st({ base: 'st-row', 1: 'on', 2: '' })}>
+                vite.config.ts<span class="st-tag">unchanged</span>
+              </li>
+              <li {...st({ base: 'st-row', 1: 'on', 2: '' })}>
+                its config<span class="st-tag">unchanged</span>
+              </li>
+            </ul>
+            <span class="st-h cd-gap">Key</span>
+            <div {...st({ base: 'st-row cd-key', 1: 'on', 2: c === 'edit' ? '' : 'hit', 3: '' })}>
               {key(c)}…
-            </span>
-          </div>
-          <span class="cd-to" aria-hidden="true" />
-          <div class="cd-col">
-            <span class="st-h">cache</span>
-            <span {...st({ base: 'st-chip', 1: '', 2: c === 'edit' ? 'dim' : 'ok pop', 3: c === 'edit' ? 'dim' : 'ok' })}>
-              3f9a… <small>dist/</small>
-            </span>
-            <span {...st({ base: 'st-chip', 1: '', 2: 'dim' })}>
-              a02e… <small>dist/</small>
-            </span>
-            {c === 'edit' && (
-              <span {...st({ base: 'st-chip', 1: 'gone', 3: 'ok pop' })}>
-                b71c… <small>dist/</small>
+              <span class="st-tag">
+                {swaps(c === 'edit' ? { 1: 'new', 2: 'not in the cache' } : { 1: 'as last time', 2: 'in the cache' }).map((s) => (
+                  <span {...s.attrs}>{s.text}</span>
+                ))}
               </span>
-            )}
+            </div>
+          </div>
+          <div class="cd-split" aria-hidden="true" />
+          <div>
+            <span class="st-h">Cache</span>
+            <ul class="st-list">
+              <li {...st({ base: 'st-row', 1: '', 2: c === 'edit' ? 'dim' : 'hit', 3: c === 'edit' ? 'dim' : 'hit' })}>
+                3f9a…<span class="st-tag">dist/</span>
+              </li>
+              <li {...st({ base: 'st-row', 1: '', 2: 'dim' })}>
+                a02e…<span class="st-tag">dist/</span>
+              </li>
+              {c === 'edit' && (
+                <li {...st({ base: 'st-row', 1: 'gone', 3: 'on' })}>
+                  b71c…<span class="st-tag">stored now</span>
+                </li>
+              )}
+            </ul>
+            <span class="st-h cd-gap">On disk</span>
+            <div {...st({ base: 'st-row', 1: '', 3: end[c].distOn })}>
+              packages/ui/dist/
+              <span class="st-tag">
+                {swaps({ 1: c === 'gone' ? 'deleted' : 'as stored', 3: end[c].dist }).map((s) => (
+                  <span {...s.attrs}>{s.text}</span>
+                ))}
+              </span>
+            </div>
           </div>
         </div>
-        <div class="cd-end">
-          <span class="st-h">packages/ui</span>
-          <span {...st({ base: 'st-chip', 1: c === 'gone' ? 'bad' : '', 3: end[c].tone })}>
-            <span {...st({ base: 'cd-swap', 1: '', 3: 'cd-later' })}>{c === 'gone' ? 'dist/ deleted' : 'dist/'}</span>
-            <span {...st({ base: 'cd-swap', 1: 'cd-later', 3: '' })}>{end[c].dist}</span>
-          </span>
-          <span {...st({ base: 'st-chip', 1: 'dim', 3: c === 'edit' ? 'on' : 'dim' })}>
-            vite build{c !== 'edit' && <small>never starts</small>}
-          </span>
-          <span {...st({ base: 'st-chip cd-word', 1: 'gone', 3: `${end[c].wordTone} pop` })}>{end[c].word}</span>
-        </div>
+        <pre {...st({ base: 'cd-out st-fade', 1: 'gone', 3: '' })}><span class="cd-muted">└─</span> @demo/ui#build <span class="cd-muted">── ({end[c].ms})</span> <span class="cd-muted">{end[c].word}</span></pre>
         {say[c].map((s, k) => (
           <p class="st-say" data-say={k + 1} hidden={k < 2}>
             {s}
@@ -107,55 +118,42 @@ const end: Record<Case, { dist: string; tone: string; word: string; wordTone: st
 <style is:global>
   .cd {
     display: grid;
-    grid-template-columns: 1fr auto 1fr auto 1fr;
-    align-items: center;
-    gap: 0.5rem;
+    grid-template-columns: 1fr 1px 1fr;
+    gap: 1.5rem;
   }
-  .cd-col,
-  .cd-end {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.4rem;
+  .cd-split {
+    border-left: 1px dashed var(--vx-border);
   }
-  .cd-end {
-    flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: center;
+  .vx-story .cd-gap {
     margin-top: 1.25rem;
-    padding-top: 1rem;
-    border-top: 1px dashed var(--vx-border);
   }
-  .cd-end .st-h {
-    flex-basis: 100%;
-    text-align: center;
+  .vx-story .cd-key {
+    font-size: 14px;
+    font-weight: 600;
   }
-  .cd-to::before {
-    content: '→';
+  .vx-story .cd-out {
+    margin: 1.5rem 0 0;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--vx-border);
+    border-radius: 6px;
+    background: var(--vx-surface);
+    font-family: var(--vx-mono);
+    font-size: 12.5px;
+    color: var(--vx-fg);
+    white-space: pre;
+    overflow-x: auto;
+  }
+  .cd-muted {
     color: var(--vx-muted);
-    font-size: 1.2rem;
-  }
-  .cd-swap.cd-later {
-    display: none;
   }
   @media (max-width: 40rem) {
     .cd {
       grid-template-columns: 1fr;
+      gap: 1.25rem;
     }
-    .cd-col:first-child {
-      flex-direction: row;
-      flex-wrap: wrap;
-      justify-content: center;
-    }
-    .cd-col:first-child .st-h {
-      flex-basis: 100%;
-      text-align: center;
-    }
-    .cd-to {
-      text-align: center;
-    }
-    .cd-to::before {
-      content: '↓';
+    .cd-split {
+      border-left: 0;
+      border-top: 1px dashed var(--vx-border);
     }
   }
 </style>

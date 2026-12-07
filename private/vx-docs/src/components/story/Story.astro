@@ -9,7 +9,6 @@
 // A scene is the default slot: one `<div data-choice="<id>">` per choice
 // (or plain markup with none), each holding `<p data-say="<step>">` lines
 // and elements that spread `st()` (./st.ts) to change at each step.
-import '../demos/widget.css'
 import './story.css'
 
 interface Props {
@@ -24,63 +23,67 @@ interface Props {
   label: string
   /** The legend: `[class, words]` per swatch. */
   legend?: Array<[string, string]>
+  /** One sentence under the card: what the story shows. */
+  caption: string
 }
 
-const { title, steps, hold = [], choices = [], label, legend = [] } = Astro.props
+const { title, steps, hold = [], choices = [], label, legend = [], caption } = Astro.props
 const last = steps.length
 ---
 
 <figure
-  class="vx-demo vx-story not-content"
+  class="vx-story not-content"
   data-story
   data-step={last}
   data-choice={choices[0]?.[0]}
   data-hold={steps.map((_, i) => hold[i] ?? 2600).join(',')}
   aria-label={label}
 >
-  <div class="st-head">
-    <span class="st-title">{title}</span>
-    <ol class="st-steps" aria-label="Steps">
+  <div class="st-card">
+    <div class="st-head">
+      <span class="st-title">{title}</span>
+      <ol class="st-steps" aria-label="Steps">
+        {
+          steps.map((s, i) => (
+            <li>
+              <button type="button" data-goto={i + 1} aria-current={i + 1 === last ? 'step' : undefined}>
+                <span class="st-n">{i + 1}</span>
+                <span class="st-name">{s}</span>
+              </button>
+            </li>
+          ))
+        }
+      </ol>
+      <button type="button" class="st-replay" data-replay hidden>Replay</button>
+    </div>
+    <div class="st-body">
       {
-        steps.map((s, i) => (
-          <li>
-            <button type="button" data-goto={i + 1} aria-current={i + 1 === last ? 'step' : undefined}>
-              <span class="st-n">{i + 1}</span>
-              {s}
-            </button>
-          </li>
-        ))
+        choices.length > 0 && (
+          <div class="st-choices" role="group" aria-label="Case">
+            {choices.map(([id, text], i) => (
+              <button type="button" data-pick={id} aria-pressed={String(i === 0)}>
+                {text}
+              </button>
+            ))}
+          </div>
+        )
       }
-    </ol>
-    <button type="button" class="st-replay" data-replay hidden>Replay</button>
+      <slot />
+    </div>
+    {
+      legend.length > 0 && (
+        <p class="st-legend">
+          {legend.map(([cls, words]) => (
+            <span>
+              <span class={`st-swatch ${cls}`} />
+              {words}
+            </span>
+          ))}
+        </p>
+      )
+    }
   </div>
-  {
-    choices.length > 0 && (
-      <div class="vx-row st-choices" role="group" aria-label="Case">
-        {choices.map(([id, text], i) => (
-          <button type="button" data-pick={id} aria-pressed={String(i === 0)}>
-            {text}
-          </button>
-        ))}
-      </div>
-    )
-  }
-  <div class="st-scenes">
-    <slot />
-  </div>
-  {
-    legend.length > 0 && (
-      <p class="st-legend">
-        {legend.map(([cls, words]) => (
-          <span>
-            <span class={`st-swatch ${cls}`} />
-            {words}
-          </span>
-        ))}
-      </p>
-    )
-  }
-  <figcaption>An illustration of the ideal case, not a recording.</figcaption>
+  <figcaption>{caption}</figcaption>
 </figure>
 
 <script>

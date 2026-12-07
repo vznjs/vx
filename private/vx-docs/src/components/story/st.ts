@@ -28,3 +28,21 @@ export function st(steps: Steps): Record<string, string> {
 export function bar(start: number, length: number, end: number): string {
   return `--x:${(start / end).toFixed(4)};--w:${(length / end).toFixed(4)}`
 }
+
+/** A tag whose words change: `{ 1: 'read', 3: 'hit' }` gives one span per
+ *  entry, each shown from its step until the next entry's. */
+export function swaps(
+  texts: Record<number, string>,
+): Array<{ attrs: Record<string, string>; text: string }> {
+  const at = Object.keys(texts)
+    .map(Number)
+    .sort((a, b) => a - b)
+  return at.map((k, i) => {
+    const next = at[i + 1]
+    const steps: Steps = { base: 'st-swap' }
+    if (k !== 1) steps[1] = 'later'
+    steps[k] = ''
+    if (next !== undefined) steps[next] = 'later'
+    return { attrs: st(steps), text: texts[k]! }
+  })
+}

@@ -4,7 +4,7 @@
 // many tasks wait on it (the scheduler's own count); with history, by the
 // longest line of work still ahead of it, so the long api#build starts first.
 import Story from './Story.astro'
-import { bar, st } from './st'
+import { bar, st, swaps } from './st'
 
 type Case = 'none' | 'history'
 interface Task {
@@ -74,36 +74,40 @@ const say: Record<Case, [string, string, string]> = {
 <Story
   title="Six tasks on two slots"
   steps={['Time', 'Rank', 'Run']}
-  hold={[2400, 3200, 5000]}
+  hold={[2600, 3400, 5200]}
   choices={cases}
   label="Without history vx starts ui#build first, because two tasks wait on it, and api#build, 5 minutes long, starts at 3 minutes: the run ends at 8 minutes. With history vx starts api#build first and the run ends at 6 minutes."
   legend={[
-    ['ui', '@demo/ui'],
-    ['web', '@demo/web'],
-    ['admin', '@demo/admin'],
-    ['api', '@demo/api'],
+    ['key', 'api#build, the longest path'],
+    ['', 'other tasks'],
   ]}
+  caption="The same six tasks on two slots. Knowing each task's time lets vx start the longest path first, and the run ends 2 minutes sooner."
 >
   {
     cases.map(([c], i) => (
       <div data-choice={c} hidden={i > 0}>
-        <ol class="cp-tasks">
+        <span class="st-h">Ready queue</span>
+        <ol class="st-list cp-queue">
           {TASKS.map((t, i) => {
             const n = RUNS[c].order.indexOf(t.id)
             const known = c === 'history'
-            const rank = known ? `path ${t.path}m` : `${t.waiting} waiting`
             return (
-              <li {...st({ base: 'st-chip', 1: `o${i}`, 2: `o${n}${n === 0 ? ' on' : ''}` })}>
-                <span {...st({ base: 'cp-n st-fade', 1: 'gone', 2: '' })}>{n + 1}</span>
-                <span class={`st-dot ${t.project}`} />
-                {t.id}
-                <small {...st({ base: 'cp-swap', 1: '', 2: 'cp-later' })}>{known ? `${t.time}m` : '?'}</small>
-                <small {...st({ base: 'cp-swap', 1: 'cp-later', 2: '' })}>{rank}</small>
+              <li {...st({ base: 'st-row', 1: `o${i}`, 2: `o${n}${n === 0 ? ' on' : ''}` })}>
+                <span>
+                  <span {...st({ base: 'cp-n st-fade', 1: 'gone', 2: '' })}>{n + 1}</span>
+                  {t.id}
+                </span>
+                <span class="st-tag">
+                  {swaps({ 1: known ? `${t.time}m` : 'time unknown', 2: known ? `path ${t.path}m` : `${t.waiting} waiting` }).map((w) => (
+                    <span {...w.attrs}>{w.text}</span>
+                  ))}
+                </span>
               </li>
             )
           })}
         </ol>
-        <div class="st-lanes cp-lanes">
+        <span class="st-h cp-gap">Run</span>
+        <div class="st-lanes">
           {[0, 1].map((slot) => (
             <div class="st-lane">
               <span class="st-who">slot {slot + 1}</span>
@@ -112,25 +116,25 @@ const say: Record<Case, [string, string, string]> = {
                   .filter(([, s]) => s === slot)
                   .map(([id, , start]) => (
                     <span
-                      {...st({ base: `st-bar ${task(id).project}`, 1: '', 3: 'run' })}
+                      {...st({ base: `st-bar${id === 'api#build' ? ' key' : ''}`, 1: '', 3: 'run' })}
                       style={bar(start, task(id).time, END)}
                       title={`${id}: ${task(id).time}m`}
                     >
-                      {id.replace('#', '​#')}
+                      <span>{id}</span>
                     </span>
                   ))}
+                <span {...st({ base: 'st-end', 1: '', 3: 'run' })} style={`--x:${RUNS[c].end / END}`} />
               </span>
             </div>
           ))}
           <div class="st-lane">
             <span class="st-who" />
             <span class="st-axis">
-              {Array.from({ length: END + 1 }, (_, m) => (
-                <span class={m === 0 ? 'cp-first' : m === END ? 'cp-last' : undefined} style={`left:${(m / END) * 100}%`}>
-                  {m % 2 === 0 ? `${m}m` : ''}
+              {Array.from({ length: END / 2 + 1 }, (_, k) => k * 2).map((m) => (
+                <span class={m === 0 ? 'first' : m === END ? 'last' : undefined} style={`left:${(m / END) * 100}%`}>
+                  {m}m
                 </span>
               ))}
-              <span {...st({ base: 'st-end', 1: '', 3: 'run' })} style={`--x:${RUNS[c].end / END}`} />
             </span>
           </div>
         </div>
@@ -145,47 +149,26 @@ const say: Record<Case, [string, string, string]> = {
 </Story>
 
 <style is:global>
-  .cp-tasks {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.4rem;
-    margin: 0 0 1.25rem;
-    padding: 0;
-    list-style: none;
+  .vx-story .cp-queue {
+    grid-template-columns: repeat(2, 1fr);
   }
-  .cp-tasks li {
-    margin: 0;
+  .vx-story .cp-gap {
+    margin-top: 1.5rem;
   }
   .cp-n {
-    font-size: 11px;
+    display: inline-block;
+    width: 1.1rem;
     color: var(--vx-accent);
   }
-  .cp-swap.cp-later {
-    display: none;
-  }
-  .cp-lanes .cp-first {
-    transform: none;
-  }
-  .cp-lanes .cp-last {
-    transform: translateX(-100%);
-  }
-  .cp-tasks .o0 {
-    order: 0;
-  }
-  .cp-tasks .o1 {
-    order: 1;
-  }
-  .cp-tasks .o2 {
-    order: 2;
-  }
-  .cp-tasks .o3 {
-    order: 3;
-  }
-  .cp-tasks .o4 {
-    order: 4;
-  }
-  .cp-tasks .o5 {
-    order: 5;
+  .cp-queue .o0 { order: 0; }
+  .cp-queue .o1 { order: 1; }
+  .cp-queue .o2 { order: 2; }
+  .cp-queue .o3 { order: 3; }
+  .cp-queue .o4 { order: 4; }
+  .cp-queue .o5 { order: 5; }
+  @media (max-width: 40rem) {
+    .vx-story .cp-queue {
+      grid-template-columns: 1fr;
+    }
   }
 </style>

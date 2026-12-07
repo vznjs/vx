@@ -4,7 +4,7 @@
 // under the key. @demo/ui#build: inputs src/** and vite.config.ts, output
 // dist/index.js.
 import Story from './Story.astro'
-import { bar, st } from './st'
+import { bar, st, swaps } from './st'
 
 const say = [
   'vx hashes the files in inputs into a key: 3f9a. notes.md is not in inputs, so it is not in the key.',
@@ -15,42 +15,51 @@ const say = [
 ---
 
 <Story
-  title="A task's files: @demo/ui#build"
+  title="A task's files"
   steps={['Hash', 'Clear', 'Run', 'Store']}
-  hold={[3000, 2400, 3200, 4000]}
+  hold={[3000, 2600, 3400, 4200]}
   label="vx hashes the inputs src/index.ts, src/button.ts and vite.config.ts into key 3f9a; notes.md is not an input. It clears the output dist/index.js, runs vite build, which writes dist/index.js, and stores it under 3f9a."
   legend={[
-    ['on', 'input'],
-    ['link', 'output'],
+    ['on', 'what the step touches'],
+    ['hit', 'stored in the cache'],
   ]}
+  caption="@demo/ui#build with inputs src/** and vite.config.ts, and output dist/index.js."
 >
-  <div class="tf">
-    <div class="tf-col">
+  <div class="cd">
+    <div>
       <span class="st-h">packages/ui</span>
-      <span {...st({ base: 'st-chip', 1: 'on pop', 2: 'on' })}>src/index.ts</span>
-      <span {...st({ base: 'st-chip', 1: 'on pop', 2: 'on' })}>src/button.ts</span>
-      <span {...st({ base: 'st-chip', 1: 'on pop', 2: 'on' })}>vite.config.ts</span>
-      <span {...st({ base: 'st-chip', 1: 'dim' })}>notes.md</span>
-      <span {...st({ base: 'st-chip', 1: 'link', 2: 'link gone', 3: 'link pop', 4: 'link' })}>dist/index.js</span>
-    </div>
-    <div class="tf-mid">
-      <span class="st-h">key</span>
-      <span {...st({ base: 'st-chip st-key', 1: 'on pop', 2: 'on' })}>3f9a…</span>
-      <span class="st-h tf-gap">command</span>
-      <span class="tf-run">
-        <span class="st-track tf-track">
-          <span {...st({ base: 'st-bar ui', 1: '', 3: 'run' })} style={bar(0, 1, 1)}>
-            vite build
+      <ul class="st-list">
+        <li {...st({ base: 'st-row', 1: 'on', 2: '' })}>src/index.ts<span class="st-tag">input</span></li>
+        <li {...st({ base: 'st-row', 1: 'on', 2: '' })}>src/button.ts<span class="st-tag">input</span></li>
+        <li {...st({ base: 'st-row', 1: 'on', 2: '' })}>vite.config.ts<span class="st-tag">input</span></li>
+        <li class="st-row dim">notes.md<span class="st-tag">not an input</span></li>
+        <li {...st({ base: 'st-row', 1: '', 2: 'on dim', 3: 'on', 4: '' })}>
+          dist/index.js
+          <span class="st-tag">
+            {swaps({ 1: 'output', 2: 'cleared', 3: 'written', 4: 'output' }).map((w) => (
+              <span {...w.attrs}>{w.text}</span>
+            ))}
           </span>
+        </li>
+      </ul>
+    </div>
+    <div class="cd-split" aria-hidden="true" />
+    <div>
+      <span class="st-h">Key</span>
+      <div {...st({ base: 'st-row cd-key', 1: 'on', 2: '' })}>
+        3f9a…<span class="st-tag">new</span>
+      </div>
+      <span class="st-h cd-gap">Command</span>
+      <span class="st-track">
+        <span {...st({ base: 'st-bar key', 1: '', 3: 'run' })} style={`${bar(0, 1, 1)};--st-pace:2000ms`}>
+          <span>vite build</span>
         </span>
       </span>
-    </div>
-    <div class="tf-col">
-      <span class="st-h">cache</span>
-      <span class="st-chip dim">a02e… <small>dist/index.js</small></span>
-      <span {...st({ base: 'st-chip', 1: 'gone', 4: 'ok pop' })}>
-        3f9a… <small>dist/index.js</small>
-      </span>
+      <span class="st-h cd-gap">Cache</span>
+      <ul class="st-list">
+        <li class="st-row dim">a02e…<span class="st-tag">dist/index.js</span></li>
+        <li {...st({ base: 'st-row', 1: 'gone', 4: 'hit' })}>3f9a…<span class="st-tag">dist/index.js</span></li>
+      </ul>
     </div>
   </div>
   {
@@ -63,44 +72,29 @@ const say = [
 </Story>
 
 <style is:global>
-  .tf {
+  .cd {
     display: grid;
-    grid-template-columns: 1fr 1.2fr 1fr;
-    align-items: center;
-    gap: 1rem;
+    grid-template-columns: 1fr 1px 1fr;
+    gap: 1.5rem;
   }
-  .tf-col,
-  .tf-mid {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.4rem;
+  .cd-split {
+    border-left: 1px dashed var(--vx-border);
   }
-  .tf-gap {
-    margin-top: 0.75rem;
+  .vx-story .cd-gap {
+    margin-top: 1.25rem;
   }
-  .tf-run {
-    width: 100%;
-  }
-  .vx-story .tf-track {
-    height: 2rem;
-  }
-  .vx-story .tf-track .st-bar {
-    --st-pace: 1800ms;
-    font-size: 12px;
+  .vx-story .cd-key {
+    font-size: 14px;
+    font-weight: 600;
   }
   @media (max-width: 40rem) {
-    .tf {
+    .cd {
       grid-template-columns: 1fr;
+      gap: 1.25rem;
     }
-    .tf-col:first-child {
-      flex-direction: row;
-      flex-wrap: wrap;
-      justify-content: center;
-    }
-    .tf-col:first-child .st-h {
-      flex-basis: 100%;
-      text-align: center;
+    .cd-split {
+      border-left: 0;
+      border-top: 1px dashed var(--vx-border);
     }
   }
 </style>

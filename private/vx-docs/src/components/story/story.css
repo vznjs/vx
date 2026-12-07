@@ -1,328 +1,388 @@
-/* The look of every story (Story.astro): the widget frame (demos/widget.css),
-   a head with the title, the steps as numbered pills and Replay, then the
-   scene. Parts a scene composes: chips (`.st-chip`), the say line
-   (`.st-say`), lanes of bars (`.st-lanes`) and the legend. Tones are the
-   pictures' tones. Motion is transitions only, and none for a reader who asks
-   for reduced motion. */
+/* The look of every story (Story.astro): a quiet card. A head with the
+   title, the steps and Replay; a body; a footer with the legend; the
+   caption under the card. Neutral greys carry everything; the accent marks
+   only what the step is about, and green only a cache hit. No fills that
+   shout, no bounce: motion is a fade, a colour change or a bar growing. */
 
 .vx-story {
   --st-pace: 2400ms;
-  --st-ui: #c084fc;
-  --st-web: #f472b6;
-  --st-admin: #818cf8;
-  --st-api: #e879f9;
+  --st-line: var(--vx-border);
+  --st-quiet: var(--vx-surface);
+  margin: 2.5rem 0;
+  font-family: var(--vx-font-body);
+}
+.sl-markdown-content .vx-story {
+  margin-block: 2.5rem;
+}
+.st-card {
+  border: 1px solid var(--st-line);
+  border-radius: 12px;
+  background: var(--vx-bg);
+  overflow: hidden;
+}
+.vx-story > figcaption {
+  margin: 0.75rem 0.25rem 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--vx-muted);
 }
 
+/* Head: title left, steps and Replay right. */
 .st-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 1rem;
-  margin: 0 0 1rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--st-line);
 }
 .st-title {
   flex: 1 1 auto;
+  font-size: 0.95rem;
   font-weight: 600;
   color: var(--vx-fg);
 }
 .st-steps {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
+  align-items: center;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .st-steps li {
+  display: flex;
+  align-items: center;
   margin: 0;
 }
-.vx-demo .st-steps button {
+.st-steps li + li::before {
+  content: '';
+  width: 0.9rem;
+  margin: 0 0.4rem;
+  border-top: 1px solid var(--st-line);
+}
+.vx-story button {
+  font: inherit;
+  cursor: pointer;
+}
+.vx-story button:focus-visible {
+  outline: 2px solid var(--vx-link);
+  outline-offset: 2px;
+}
+.vx-story .st-steps button {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.2rem 0.55rem 0.2rem 0.25rem;
-  border-color: transparent;
+  gap: 0.4rem;
+  padding: 0.2rem 0;
+  border: 0;
   background: none;
+  font-size: 0.85rem;
   color: var(--vx-muted);
-  font-family: var(--vx-font-body);
 }
 .st-n {
   display: inline-grid;
   place-items: center;
-  width: 1.3rem;
-  height: 1.3rem;
+  width: 1.25rem;
+  height: 1.25rem;
   border-radius: 50%;
-  background: var(--vx-surface-2);
+  background: var(--st-quiet);
   font-family: var(--vx-mono);
   font-size: 11px;
   transition:
     background 0.3s ease,
     color 0.3s ease;
 }
-.vx-demo .st-steps button[aria-current='step'] {
+.st-steps button[aria-current='step'] {
   color: var(--vx-fg);
 }
 .st-steps button[aria-current='step'] .st-n {
   background: var(--vx-accent);
   color: var(--vx-on-accent);
 }
-.vx-demo .st-replay {
-  font-family: var(--vx-font-body);
+.vx-story .st-replay {
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var(--st-line);
+  border-radius: 6px;
+  background: var(--vx-bg);
+  font-size: 0.85rem;
+  color: var(--vx-fg);
 }
-.st-choices {
-  margin-bottom: 1rem;
-}
-.st-scenes [data-choice][hidden] {
+.st-replay[hidden] {
   display: none;
+}
+
+/* Body. */
+.st-body {
+  padding: 1.5rem 1.25rem 1.25rem;
+}
+.st-body [data-choice][hidden] {
+  display: none;
+}
+
+/* The case switch: one segmented control. */
+.st-choices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 0 1.5rem;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--st-quiet);
+}
+.vx-story .st-choices button {
+  padding: 0.3rem 0.75rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: 0.85rem;
+  color: var(--vx-muted);
+}
+.st-choices button[aria-pressed='true'] {
+  background: var(--vx-bg);
+  color: var(--vx-fg);
+  box-shadow: 0 0 0 1px var(--st-line);
 }
 
 /* The one sentence under a scene: what this step shows. */
 .vx-story .st-say {
   min-height: 3em;
-  margin: 1rem 0 0;
-  color: var(--vx-fg);
-  text-align: center;
+  margin: 1.25rem 0 0;
+  font-size: 0.9rem;
   line-height: 1.5;
+  color: var(--vx-text);
 }
 .vx-story .st-say[hidden] {
   display: none;
 }
 
-/* A column's heading, and the key a story hashes. */
+/* A label over a group. */
 .st-h {
-  font-family: var(--vx-mono);
-  font-size: 11px;
+  display: block;
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
   color: var(--vx-muted);
 }
-.vx-story .st-key {
-  font-size: 15px;
-  font-weight: 600;
-}
 
-/* A chip: a file, a task, a key. */
-.st-chip {
-  display: inline-flex;
-  align-items: center;
+/* A row: a file, a task or a cache entry, with a quiet tag on the right. */
+.st-list {
+  display: grid;
   gap: 0.4rem;
-  padding: 0.3rem 0.6rem;
-  border: 1.5px solid var(--vx-border);
-  border-radius: 8px;
-  background: var(--vx-surface-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.st-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2rem;
+  margin: 0;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--st-line);
+  border-radius: 6px;
+  background: var(--st-quiet);
   font-family: var(--vx-mono);
-  font-size: 13px;
-  color: var(--vx-fg);
-  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--vx-text);
   transition:
     opacity 0.4s ease,
     border-color 0.4s ease,
     background 0.4s ease,
-    color 0.4s ease,
-    transform 0.4s ease;
+    color 0.4s ease;
 }
-.st-chip small {
-  font-size: 11px;
+.st-tag {
+  font-family: var(--vx-font-body);
+  font-size: 0.75rem;
   color: var(--vx-muted);
+  white-space: nowrap;
 }
-.st-chip.on {
-  border-color: var(--vx-accent);
-  background: color-mix(in srgb, var(--vx-accent) 12%, var(--vx-surface-2));
+
+/* States any part can take. */
+.vx-story .on {
+  border-color: color-mix(in srgb, var(--vx-accent) 55%, var(--st-line));
+  background: color-mix(in srgb, var(--vx-accent) 7%, var(--vx-bg));
+  color: var(--vx-fg);
 }
-.st-chip.ok {
-  border-color: var(--vx-ok);
-  background: color-mix(in srgb, var(--vx-ok) 14%, var(--vx-surface-2));
+.vx-story .on .st-tag {
+  color: var(--vx-accent);
 }
-.st-chip.hot {
-  border-color: var(--vx-warn);
-  background: color-mix(in srgb, var(--vx-warn) 14%, var(--vx-surface-2));
+.vx-story .hit {
+  border-color: color-mix(in srgb, var(--vx-ok) 55%, var(--st-line));
+  background: color-mix(in srgb, var(--vx-ok) 7%, var(--vx-bg));
+  color: var(--vx-fg);
 }
-.st-chip.bad {
-  border-color: var(--vx-danger);
-  background: color-mix(in srgb, var(--vx-danger) 14%, var(--vx-surface-2));
+.vx-story .hit .st-tag {
+  color: var(--vx-ok);
 }
-.st-chip.link {
-  border-color: var(--vx-link);
-  background: color-mix(in srgb, var(--vx-link) 12%, var(--vx-surface-2));
+.vx-story .changed .st-tag {
+  color: var(--vx-warn);
 }
-.st-chip.dim {
-  opacity: 0.35;
+.vx-story .dim {
+  opacity: 0.4;
 }
-.st-chip.gone,
-.st-fade.gone {
+.vx-story .gone {
   opacity: 0;
 }
 .st-fade {
   transition: opacity 0.4s ease;
 }
-.st-chip.pop {
-  transform: scale(1.06);
+
+/* A tag that changes its words: only the one the step wears shows. */
+.vx-story .st-swap.later {
+  display: none;
 }
 
 /* Lanes of bars: one lane per slot or worker; a bar grows from its start
    for as long as it runs, so a step that runs them plays the run. */
 .st-lanes {
   display: grid;
-  gap: 0.35rem;
+  gap: 0.4rem;
 }
 .st-lane {
   display: grid;
-  grid-template-columns: 4.5rem 1fr;
+  grid-template-columns: 4rem 1fr;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.75rem;
 }
 .st-who {
-  font-family: var(--vx-mono);
-  font-size: 12px;
+  font-size: 0.8rem;
   color: var(--vx-muted);
   white-space: nowrap;
+  text-align: right;
 }
 .st-track {
   display: block;
   position: relative;
-  height: 2.6rem;
-  border-radius: 4px;
-  background: var(--vx-bg);
+  height: 2.25rem;
+  border: 1px solid var(--st-line);
+  border-radius: 6px;
+  background: var(--st-quiet);
   overflow: hidden;
 }
 .st-bar {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 4px;
+  bottom: 4px;
   left: calc(var(--x) * 100%);
   width: 0;
   box-shadow: inset 0 0 0 1px var(--vx-bg);
-  border-radius: 3px;
+  border-radius: 4px;
   display: flex;
   align-items: center;
-  justify-content: center;
   overflow: hidden;
   font-family: var(--vx-mono);
-  font-size: 11px;
-  line-height: 1.1;
-  text-align: center;
-  color: #0b0b12;
+  font-size: 11.5px;
+  white-space: nowrap;
+  color: var(--vx-text);
+  background: color-mix(in srgb, var(--vx-muted) 28%, var(--vx-bg));
   transition: width calc(var(--w) * var(--st-pace)) linear calc(var(--x) * var(--st-pace));
+}
+.st-bar > span {
+  min-width: 0;
+  padding: 0 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .st-bar.run {
   width: calc(var(--w) * 100%);
 }
-.st-bar.ui {
-  background: var(--st-ui);
+.vx-story .st-bar.key {
+  background: var(--vx-accent);
+  color: var(--vx-on-accent);
 }
-.st-bar.web {
-  background: var(--st-web);
-}
-.st-bar.admin {
-  background: var(--st-admin);
-}
-.st-bar.api {
-  background: var(--st-api);
-}
-.st-bar.hit {
+.vx-story .st-bar.hit {
   background: var(--vx-ok);
+  color: var(--vx-on-accent);
 }
 /* The ticks under the lanes, and the line where the run ends. */
 .st-axis {
   position: relative;
+  display: block;
   height: 1rem;
-  font-family: var(--vx-mono);
-  font-size: 11px;
+  font-size: 0.75rem;
   color: var(--vx-muted);
 }
 .st-axis span {
   position: absolute;
   transform: translateX(-50%);
 }
+.st-axis .first {
+  transform: none;
+}
+.st-axis .last {
+  transform: translateX(-100%);
+}
 .st-end {
   position: absolute;
-  top: -0.2rem;
-  bottom: -0.2rem;
+  top: 0;
+  bottom: 0;
   left: calc(var(--x) * 100%);
-  border-left: 2px solid var(--vx-accent);
+  border-left: 1.5px dashed var(--vx-fg);
   opacity: 0;
   transition: opacity 0.3s ease calc(var(--x) * var(--st-pace));
 }
 .st-end.run {
-  opacity: 1;
+  opacity: 0.7;
 }
 
-.st-dot {
-  display: inline-block;
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 50%;
-}
-.st-dot.ui {
-  background: var(--st-ui);
-}
-.st-dot.web {
-  background: var(--st-web);
-}
-.st-dot.admin {
-  background: var(--st-admin);
-}
-.st-dot.api {
-  background: var(--st-api);
-}
-
+/* Footer: the legend. */
 .vx-story .st-legend {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.3rem 1rem;
-  margin: 1rem 0 0;
+  gap: 0.3rem 1.25rem;
+  margin: 0;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--st-line);
   font-size: 0.8rem;
   color: var(--vx-muted);
 }
 .st-swatch {
   display: inline-block;
-  width: 0.8rem;
+  width: 0.6rem;
   height: 0.6rem;
-  margin-right: 0.3rem;
+  margin-right: 0.4rem;
   border-radius: 2px;
-  vertical-align: middle;
+  background: color-mix(in srgb, var(--vx-muted) 28%, var(--vx-bg));
 }
-.st-swatch.ui {
-  background: var(--st-ui);
+.vx-story .st-swatch.on,
+.vx-story .st-swatch.key {
+  background: var(--vx-accent);
 }
-.st-swatch.web {
-  background: var(--st-web);
-}
-.st-swatch.admin {
-  background: var(--st-admin);
-}
-.st-swatch.api {
-  background: var(--st-api);
-}
-.st-swatch.hit {
+.vx-story .st-swatch.hit {
   background: var(--vx-ok);
 }
-.st-swatch.on {
-  border: 1.5px solid var(--vx-accent);
-}
-.st-swatch.link {
-  border: 1.5px solid var(--vx-link);
-}
-.st-swatch.hot {
-  border: 1.5px solid var(--vx-warn);
+.vx-story .st-swatch.changed {
+  background: var(--vx-warn);
 }
 
 @media (max-width: 40rem) {
-  .st-head {
-    gap: 0.5rem;
+  .vx-story {
+    margin-inline: -0.5rem;
+  }
+  .st-head,
+  .st-body,
+  .vx-story .st-legend {
+    padding-inline: 0.9rem;
   }
   .st-title {
     flex-basis: 100%;
   }
+  .vx-story .st-steps button:not([aria-current='step']) .st-name {
+    display: none;
+  }
+  .st-steps li + li::before {
+    width: 0.6rem;
+    margin: 0 0.3rem;
+  }
   .st-lane {
-    grid-template-columns: 3.2rem 1fr;
-    gap: 0.3rem;
+    grid-template-columns: 2.75rem 1fr;
+    gap: 0.4rem;
   }
   .st-bar {
-    font-size: 10px;
+    font-size: 10.5px;
   }
-  .st-chip {
-    font-size: 12px;
-    padding: 0.25rem 0.45rem;
+  .st-bar > span {
+    padding: 0 0.3rem;
   }
 }
 
