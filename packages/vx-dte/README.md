@@ -1299,10 +1299,9 @@ profile it writes. Open it in https://ui.perfetto.dev or
 - So does a plan that played its work because the packing ended later or
   left a task out.
 - Times are the orchestrator's: when it heard.
-- The run's graph with no names beside it (`profile.jsonl`) holds each
-  worker size on offer, with its warm-up as history knew it and as this run
-  measured it, and each worker asked, with when it was asked, joined and
-  lost.
+- The run's graph with no names (`profile.jsonl`) holds each worker size
+  on offer, with its warm-up as history knew it and as this run measured it.
+- It holds each worker asked, with when it was asked, joined and lost.
 - Without `--profile` nothing is written.
 - On CI, upload the file as an artifact. This repo's `ci.yml` does, and
   links it from the job summary.

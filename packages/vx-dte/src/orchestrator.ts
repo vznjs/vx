@@ -664,9 +664,9 @@ export class Orchestrator extends RunReport<Worker> {
     const warmUps = new Map<string, number[]>()
     for (const a of first.values())
       if (a.declared !== undefined && a.warmUpMs !== undefined)
-        (warmUps.get(a.declared.size) ?? warmUps.set(a.declared.size, []).get(a.declared.size)!).push(
-          a.warmUpMs,
-        )
+        (
+          warmUps.get(a.declared.size) ?? warmUps.set(a.declared.size, []).get(a.declared.size)!
+        ).push(a.warmUpMs)
     const workers: DistributionGraph['workers'][number][] = []
     for (const [id, { at, declared }] of this.spawnedAt) {
       const a = first.get(id)
@@ -687,17 +687,14 @@ export class Orchestrator extends RunReport<Worker> {
         })
     return {
       // A size with no max has no cap: neither has the run.
-      max: sizes.some((s) => !Number.isFinite(s.max))
-        ? null
-        : sizes.reduce((n, s) => n + s.max, 0),
+      max: sizes.some((s) => !Number.isFinite(s.max)) ? null : sizes.reduce((n, s) => n + s.max, 0),
       sizes: sizes.map((s) => {
         const real = warmUps.get(s.name)
         return {
           cores: s.cpu,
           memoryBytes: s.memory,
           startupHistMs: startupHist(s.name) ?? null,
-          startupRealMs:
-            real === undefined ? null : real.reduce((x, y) => x + y, 0) / real.length,
+          startupRealMs: real === undefined ? null : real.reduce((x, y) => x + y, 0) / real.length,
         }
       }),
       workers,

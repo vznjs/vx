@@ -663,6 +663,31 @@ export interface Distribution {
   idealMs?(): number | undefined
   advice?(): readonly WorkerAdvice[]
   profile?(): readonly Record<string, unknown>[]
+  graph?(): DistributionGraph
+}
+```
+
+## `DistributionGraph`
+
+type · `src/exec/executor.ts`
+
+The machines one distributed run could use and did, with no name in it.
+
+```ts
+export interface DistributionGraph {
+  readonly max: number | null
+  readonly sizes: readonly {
+    readonly cores: number
+    readonly memoryBytes: number
+    readonly startupHistMs: number | null
+    readonly startupRealMs: number | null
+  }[]
+  readonly workers: readonly {
+    readonly size: number | null
+    readonly askedAt: number | null
+    readonly joinedAt: number | null
+    readonly lostAt: number | null
+  }[]
 }
 ```
 
