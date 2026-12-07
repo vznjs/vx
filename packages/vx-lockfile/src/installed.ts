@@ -247,6 +247,13 @@ function pnpmCompare(want: import('./pnpm.js').Lockfile, markerText: string): st
       const reached = tree.snapshots.get(key)
       if (reached === undefined || seen.has(key)) continue
       if (!want.snapshots.has(key)) return `${key} is installed, and the lockfile does not list it`
+      // One key, other bytes: a local tarball rebuilt, or a pnpm 12
+      // registry revision (`pnpm update --patches`), keeps the version.
+      const paren = key.indexOf('(')
+      const pkg = tree.resolutions.has(key) || paren === -1 ? key : key.slice(0, paren)
+      const [had, wanted] = [tree.resolutions.get(pkg), want.resolutions.get(pkg)]
+      if (had !== undefined && wanted !== undefined && had !== wanted)
+        return `${pkg} is installed from other bytes than the lockfile names`
       seen.add(key)
       queue.push(reached)
     }

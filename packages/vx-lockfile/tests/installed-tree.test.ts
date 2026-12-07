@@ -716,6 +716,27 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
     expect(await run(pnpm())).toBe('ok')
   })
 
+  // pnpm 12 registry revisions (`pnpm update --patches`) and a rebuilt
+  // local tarball keep the key and move the integrity: a pulled lockfile
+  // with no install built against the old bytes under the new key.
+  it('refuses one package key installed from other bytes', async () => {
+    const revised = pnpmLock('5.0.0').replace(
+      'resolution: {integrity: sha512-5.0.0}',
+      'resolution: {integrity: sha512-r1, revision: 1}',
+    )
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': revised,
+      'node_modules/.pnpm/lock.yaml': pnpmLock('5.0.0'),
+    })
+    expect(await run(pnpm())).toBe(
+      'node_modules was installed from a different pnpm-lock.yaml (is-number@5.0.0 is installed from other bytes than the lockfile names) — run `pnpm install`',
+    )
+    await write({ 'node_modules/.pnpm/lock.yaml': revised })
+    expect(await run(pnpm())).toBe('ok')
+  })
+
   // pnpm 10.28 after `pnpm add -w -D prettier@3.3.3` over 3.4.2 (`pnpm
   // update`, `pnpm --filter x remove is-odd` alike): the record keeps the
   // old package, no importer reaching it, until a plain `pnpm install`.
