@@ -276,6 +276,23 @@ describe('nx-map: what the sweep found unheld', () => {
     expect(await command()).toBe('yarn run build')
   })
 
+  // Under PnP the command is `yarn run build`, so the script's body is in no
+  // key: with inputs of its own, a script edit replayed the old build (Nx
+  // hashes package.json script bodies since nrwl/nx#37704).
+  it('nx:run-script under Yarn PnP keys package.json beside its own inputs', async () => {
+    const a = await meta('a', { build: 'tsc -p lib' })
+    const graph = {
+      a: node('packages/a', {
+        build: { executor: 'nx:run-script', cache: true, inputs: ['{projectRoot}/src/**/*'] },
+      }),
+    }
+    const files = async (): Promise<unknown> =>
+      ((await tasksOf([a], graph)).get('a#build')!.task!['inputs'] as { files: string[] }).files
+    expect(await files()).toEqual(['src/**/*'])
+    await writeFile(path.join(root, '.yarnrc.yml'), 'nodeLinker: pnp\n')
+    expect(await files()).toEqual(['src/**/*', 'package.json'])
+  })
+
   it('`{args.*}` in an executor’s options is reported', async () => {
     const a = await meta('a')
     const t = await tasksOf([a], {

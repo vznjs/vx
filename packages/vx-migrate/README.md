@@ -1283,7 +1283,7 @@ The CLI reads the **resolved** project graph only, through the same mapper `nx()
 - Example: storybook's `compile` is `cd ../../.. && node ./scripts/build/build-package.ts --cwd code/lib/cli`.
 - A plain `command` is that shorthand.
 - `nx:run-script` is the package's script body with its `pre<name>` / `post<name>` hooks joined in.
-- It is `yarn run <name>` when the body calls yarn's `run` builtin. An empty script is the placeholder with a todo.
+- It is `yarn run <name>` under Plug'n'Play or when the body calls yarn's `run` builtin. Then the task also keys its `package.json`, where the body is. An empty script is the placeholder with a todo.
 - `nx:noop` is a group task.
 - Nx 15–16's `@nrwl/workspace:run-commands` and `run-script` (and their `@nx/workspace:` names) are the `nx:` executors they re-exported.
 - **An executor target is its `nx-exec` line**, as `nx()` runs it. The migrator translates no executor.

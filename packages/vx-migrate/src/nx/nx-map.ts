@@ -1249,6 +1249,9 @@ function buildTask(
     else if (f === '..' || f.startsWith('../')) inputs.wsFiles.push(ws)
     else inputs.files.push(f)
   }
+  // Nx hashes the script body (nrwl/nx#37704); run by name, only the file holds it.
+  if (mapped.runsScript === true && !inputs.files.includes('package.json'))
+    inputs.files.push('package.json')
   const keyed: Record<string, unknown> = {
     files: withoutTakenBackBut(inputs.files, namedIn, negIn),
   }
@@ -1499,7 +1502,8 @@ interface MappedCommand {
   /** The Nx targets a leading `nx <target> <project>` ran: dependency edges (nx-command.ts). */
   readonly nxCalls?: readonly { readonly project: string; readonly target: string }[]
   /** The variables a run-commands `{args.x ?? env.NAME}` reads. */
-  readonly envReads?: readonly string[]
+  readonly envReads?: readonly string[] /** The command runs a package.json script by name (`yarn run x`): its body is in no key. */
+  readonly runsScript?: boolean
 }
 
 /** A task's `.env` candidates, relative to the project dir, and whether git tracks one. */
@@ -1605,7 +1609,11 @@ function mapCommand(
         command === yarnRun(script)
           ? {}
           : npmScriptEnv(command, script, command !== body, manifest, manifestField, todos)
-      return shell(guardOutputs(command, outputsOptions), undefined, { env, readyWhen: undefined })
+      const mapped = shell(guardOutputs(command, outputsOptions), undefined, {
+        env,
+        readyWhen: undefined,
+      })
+      return command === yarnRun(script) ? { ...mapped, runsScript: true } : mapped
     }
     todos.push(
       body === undefined
