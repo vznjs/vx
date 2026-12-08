@@ -226,7 +226,7 @@ describe('sandboxFix', () => {
     mkdirSync(path.join(dir, 'src/old'))
     writeFileSync(path.join(dir, 'src/old/x.js'), '')
     const denial = v('deny(1) file-read-data', ['read'], path.join(dir, 'src/old/x.js'))
-    expect(sandboxFix([denial], dir, dir, undefined, { files }).inputs ?? []).toEqual(named)
+    expect(sandboxFix([denial], dir, dir, undefined, { files })?.inputs ?? []).toEqual(named)
   })
 
   // Angular probes `.git` from a root project: the fix named it for
