@@ -39,7 +39,7 @@ export async function migrateNx(
     ...(tracked === null ? {} : { tracked: trackedKinds(tracked) }),
     // The file this writes is each task's config.
     ownConfig: () => `vx.config.${format}`,
-    manifestField: (key) => ({ raw: `pkg.${key}` }),
+    manifestField: (key, text) => ({ raw: text ? `String(pkg.${key})` : `pkg.${key}` }),
     filesRead: npmVarsReadIn(metas.map((m) => m.dir)),
     migration: true,
   })
@@ -68,7 +68,7 @@ export async function migrateNx(
       ...adopted,
     ],
     projects: mapped.projects.map((p) =>
-      p.tasks.some((t) => JSON.stringify(t.task ?? {}).includes('"pkg.'))
+      p.tasks.some((t) => /"(?:String\()?pkg\./.test(JSON.stringify(t.task ?? {})))
         ? { ...p, importLines: [MANIFEST_IMPORT, ...(p.importLines ?? [])] }
         : p,
     ),

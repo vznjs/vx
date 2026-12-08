@@ -208,6 +208,32 @@ function gitOut(cwd: string, args: string[]): string {
   }
 }
 
+/**
+ * `$npm_package_config_<key>` by variable: npm, pnpm and yarn set one for
+ * each scalar field of the manifest's `config` (probed; bun only string
+ * ones), so `--port $npm_package_config_port` reads `"config": { "port":
+ * 8080 }`. A key a shell variable cannot name is left out. `path` is the
+ * field in the manifest; `text`, a value that is no string (written as
+ * `String(…)`, since a define is text).
+ */
+export function npmConfigVars(manifest: {
+  readonly config?: unknown
+}): ReadonlyMap<string, { readonly path: string; readonly value: string; readonly text: boolean }> {
+  const out = new Map<string, { path: string; value: string; text: boolean }>()
+  const config = manifest.config
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) return out
+  for (const [k, v] of Object.entries(config)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) continue
+    if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') continue
+    out.set(`npm_package_config_${k}`, {
+      path: `config.${k}`,
+      value: String(v),
+      text: typeof v !== 'string',
+    })
+  }
+  return out
+}
+
 /** `yarn run <name>`, the name one shell word: `a b` ran script `a` with an argument. */
 export function yarnRun(name: string): string {
   return `yarn run ${shellQuote(name)}`

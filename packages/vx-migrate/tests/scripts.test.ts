@@ -1027,6 +1027,34 @@ describe('migrateScripts', () => {
     }
   })
 
+  // `vite --port $npm_package_config_port` with `"config": { "port": 8080 }`:
+  // npm, pnpm and yarn set one per scalar config field; vx set none, so the
+  // flag got nothing.
+  it('a script reading $npm_package_config_* gets it from the manifest', () => {
+    const p = project(
+      {
+        gen: 'node gen.mjs --port $npm_package_config_port --host ${npm_package_config_host} $npm_package_config_x',
+      },
+      { name: 'app', config: { port: 8080, host: 'h', 'my-key': 'k', nested: { a: 'b' } } },
+    )
+    expect(p?.importLines).toEqual(["import pkg from './package.json' with { type: 'json' }"])
+    const gen = p?.tasks.find((t) => t.name === 'gen')
+    expect(gen?.task?.['exec']).toEqual({
+      command:
+        'node gen.mjs --port $npm_package_config_port --host ${npm_package_config_host} $npm_package_config_x',
+      env: {
+        define: {
+          npm_package_config_port: { raw: 'String(pkg.config.port)' },
+          npm_package_config_host: { raw: 'pkg.config.host' },
+        },
+      },
+    })
+    // CONTROL: a config field the manifest lacks stays a todo.
+    expect(gen?.todos.filter((t) => t.includes('$npm_'))).toEqual([
+      'the script reads $npm_package_config_x, which the package manager sets and vx does not: define it under exec.env.define or drop it',
+    ])
+  })
+
   it('a script reading $npm_package_* gets it defined, from the manifest (D-34)', () => {
     // npm, pnpm, bun and yarn set these for a script and vx sets none: the
     // migrated `echo $npm_package_version` printed an empty string.

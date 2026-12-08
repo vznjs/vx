@@ -20,7 +20,7 @@ afterEach(async () => {
 async function exec(
   scripts: Record<string, string>,
   script: string,
-  manifestField?: (key: 'name' | 'version') => unknown,
+  manifestField?: (key: string, text?: boolean) => unknown,
   filesRead?: ReadonlySet<string>,
   manifest: object = { name: '@acme/a', version: '1.2.3' },
 ) {
@@ -101,11 +101,35 @@ it('gives every script the name and version under the live plugin', async () => 
   })
 })
 
+it('a script reading $npm_package_config_* gets the config field', async () => {
+  const manifest = { name: '@acme/a', config: { port: 8080, host: 'h' } }
+  const cmd = { dev: 'vite --port $npm_package_config_port' }
+  // Written: read from the imported manifest, as text.
+  expect(
+    (
+      await exec(
+        cmd,
+        'dev',
+        (k, text) => ({ raw: text ? `String(pkg.${k})` : `pkg.${k}` }),
+        undefined,
+        manifest,
+      )
+    ).define,
+  ).toEqual({ npm_package_config_port: { raw: 'String(pkg.config.port)' } })
+  // Live: every config field, as `<pm> run` sets them.
+  expect((await exec(cmd, 'dev', undefined, undefined, manifest)).define).toEqual({
+    npm_package_name: '@acme/a',
+    npm_lifecycle_event: 'dev',
+    npm_package_config_port: '8080',
+    npm_package_config_host: 'h',
+  })
+})
+
 // A written config: a var only the package's files read is defined as if
 // the command named it; one the manifest lacks stays unset with no to-do,
 // as the command never named it.
 it('a var the package files read is defined; a missing one is no todo', async () => {
-  const field = (k: 'name' | 'version') => ({ raw: `pkg.${k}` })
+  const field = (k: string) => ({ raw: `pkg.${k}` })
   const read = new Set(['npm_package_version', 'npm_package_name', 'npm_lifecycle_event'])
   expect(await exec({ b: 'vite build' }, 'b', field, read, { version: '1.2.3' })).toEqual({
     define: { npm_package_version: { raw: 'pkg.version' }, npm_lifecycle_event: 'b' },

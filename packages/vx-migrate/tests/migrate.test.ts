@@ -1682,6 +1682,25 @@ describe('migrateTurbo: the npm_* variables', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  it('a command reading $npm_package_config_* reads the config field', async () => {
+    const root = await makeRoot('vx-migrate-npm-config-')
+    try {
+      await writeFile(path.join(root, 'turbo.json'), JSON.stringify({ tasks: { dev: {} } }))
+      const scripts = { dev: 'vite --port $npm_package_config_port' }
+      const dir = await addPackage(root, 'a', scripts)
+      const packageJson = { name: 'a', config: { port: 8080 }, scripts }
+      const meta = { name: 'a', dir, packageJson: packageJson as never, configPath: null }
+      const [p] = (await migrateTurbo(root, [meta], 'ts')).projects
+      expect(p!.importLines).toEqual(["import pkg from './package.json' with { type: 'json' }"])
+      expect(p!.tasks.find((t) => t.name === 'dev')!.task!['exec']).toEqual({
+        command: 'vite --port $npm_package_config_port',
+        env: { define: { npm_package_config_port: { raw: 'String(pkg.config.port)' } } },
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
   // A Vite config reads `process.env.npm_package_version` out of the
   // command's sight: the package's own files count as naming it. A manifest
   // with no name defines no name (`vx lock` refuses the field), and a
