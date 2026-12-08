@@ -1898,7 +1898,11 @@ function npmScriptEnv(
   const version = meta.packageJson.version
   if (typeof version === 'string' && version !== '' && wanted('npm_package_version'))
     define['npm_package_version'] = field('version', version)
-  if (unfolded && readsLifecycleEvent(exec.command)) define['npm_lifecycle_event'] = script
+  // Live, every script, as `<pm> run` sets it: a file it runs reads it too
+  // (a webpack config's `process.env.npm_lifecycle_event`). A folded command
+  // sets each part's.
+  if (unfolded && (live || readsLifecycleEvent(exec.command)))
+    define['npm_lifecycle_event'] = script
   if (Object.keys(define).length > 0) exec.env = { ...exec.env, define }
 }
 

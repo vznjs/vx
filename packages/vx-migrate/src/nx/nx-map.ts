@@ -1491,6 +1491,9 @@ function npmScriptEnv(
   // name and version: a file the script runs reads them too
   // (`process.env.npm_package_version` in a Vite config built `undefined`).
   if (manifestField === undefined) {
+    // So is the event, as `<pm> run` sets it (a webpack config's
+    // `process.env.npm_lifecycle_event`); a folded command sets each part's.
+    if (!folded) env['npm_lifecycle_event'] ??= script
     if (typeof manifest.name === 'string') env['npm_package_name'] ??= manifest.name
     if (typeof manifest.version === 'string' && manifest.version !== '')
       env['npm_package_version'] ??= manifest.version

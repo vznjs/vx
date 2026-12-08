@@ -788,7 +788,7 @@ describe('turbo-map: what the sweep found unheld', () => {
       // No env entry is kept: the define is the npm name every script gets.
       expect(t.task!['exec']).toEqual({
         command: 'b',
-        env: { define: { npm_package_name: 'a' } },
+        env: { define: { npm_package_name: 'a', npm_lifecycle_event: 'build' } },
       })
     },
   )
@@ -801,7 +801,7 @@ describe('turbo-map: what the sweep found unheld', () => {
       { a: { scripts: { build: 'yarn run compile && node post.js' } } },
     )
     expect((t.task!['exec'] as { env?: unknown }).env).toEqual({
-      define: { npm_package_name: 'a' },
+      define: { npm_package_name: 'a', npm_lifecycle_event: 'build' },
     })
   })
 

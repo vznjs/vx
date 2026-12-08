@@ -85,7 +85,11 @@ it('a folded hook leaves npm_lifecycle_event to the command', async () => {
 // would import the manifest for them, only a script that names one.
 it('gives every script the name and version under the live plugin', async () => {
   expect(await exec({ build: 'vite build' }, 'build')).toEqual({
-    define: { npm_package_name: '@acme/a', npm_package_version: '1.2.3' },
+    define: {
+      npm_package_name: '@acme/a',
+      npm_package_version: '1.2.3',
+      npm_lifecycle_event: 'build',
+    },
     todos: [],
   })
   expect(await exec({ build: 'vite build' }, 'build', (key) => ({ raw: `pkg.${key}` }))).toEqual({
