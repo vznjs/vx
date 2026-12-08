@@ -352,14 +352,9 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     `**` glob is asked only for the `.env*` files where its `**` starts
     (beside the config for `**`, in `env/` for `env/**`), so an ignored
     `.env.local` is named and an ignored `node_modules` is not.
-    A task with a command and outputs, cached or not, that no input points at a `.env`,
-    `.env.local`, `.env.<mode>` or `.env.<mode>.local` beside its config
-    gets a `vx lock` note too: Vite, Next and Bun load those on their own.
-    Its fix is `'.env*'` plus each one git ignores by name (`'.env.local'`):
-    `'.env*'` alone was told it leaves that one out.
-    `'!.env*'` says the task reads none. A file a runtime probe of the
-    task prints the path of (turbo()'s `.env` probe) is keyed, so neither
-    note names it. `vx lock` asks the probes at once and waits 5 s; one
+    A file a runtime probe of the
+    task prints the path of (turbo()'s `.env` probe) is keyed, so the
+    note does not name it. `vx lock` asks the probes at once and waits 5 s; one
     that fails or is slower costs only that note, and no probe output is
     locked.
     A **glob** matching nothing stays silent while another glob of the

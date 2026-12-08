@@ -370,8 +370,7 @@ export function sandboxFix(
         const wsRel = relPosix(dirs.root, v.path)
         if (!keyed.workspaceFiles(wsRel)) fix.workspaceFiles.add(taskGlobOf(wsRel))
       }
-    } else if (isPerRunTemp(v)) continue
-    else if (upstream.some((u) => atOrUnder(v.path!, toRealPath(u)))) continue
+    } else if (upstream.some((u) => atOrUnder(v.path!, toRealPath(u)))) continue
     else if (misrooted(v.path, dirs) !== undefined) {
       // No write grant: the files belong where the tool missed its root.
       // What it looked for is the grant (`misrootedWriteHint`).
@@ -383,10 +382,7 @@ export function sandboxFix(
           fix.workspaceFiles.add(taskGlobOf(wsRel))
       }
     } else if (rootFile(v, dirs)) continue
-    else if (isTimeNamed(v.path) || bundledName(path.basename(v.path)) !== undefined) {
-      const grant = writeGrant(path.dirname(v.path), dirs, true, readsInput, outDirs)
-      fix.write.add(grant === './' ? (timeGlob(path.basename(v.path)) ?? grant) : grant)
-    } else if (
+    else if (
       (/^(?:symlink|link|mknod)/.test(v.line) && entryOf(v) === 'missing') ||
       v.line.includes(' = a link or move ') ||
       v.line.startsWith('rename')
@@ -447,111 +443,6 @@ function isTempOf(temp: string, name: string): boolean {
   if (!temp.startsWith(name)) return false
   const suffix = temp.slice(name.length)
   return /^[A-Za-z0-9_]{6,8}$/.test(suffix) && /[A-Z0-9_]/.test(suffix)
-}
-
-// Bun names a temp `.<prefix><hash in hex>-<8 hex>.<ext>`, a new name each run:
-// `bun build --compile`'s `.<hex>-<n>.bun-build`, `bun pm pack`'s
-// `.bun-pack.<hex>-<n>.tmp`. A grant naming one failed the next run on
-// another, and a Linux grant is a mount, so a glob grant covers no file
-// made later. Not a directory: `bun build --compile` extracts a runtime
-// into `.<hex>-<n>.tmp/`, which the task must write (schema.md grants
-// `.*.tmp/**`). Group 1 is the name before the hash (`bun-pack.`), 2 the extension.
-const BUN_TEMP = /^\.((?:[\w-]+\.)?)[0-9a-f]{12,16}-[0-9a-fA-F]{8}(\.[\w-]+)$/
-// Python's `tempfile.mkdtemp` names a directory `<prefix><8 of [a-z0-9_]>`,
-// a new name each run: pytest stages its cache as `pytest-cache-files-<8>`
-// and renames it `.pytest_cache`. Refused, no rename named what it becomes,
-// and each grant failed the next run on another name, leaving an empty
-// directory in the project. A digit or `_` among the 8 tells it from a word.
-const PY_TEMP_DIR = /^(.*[-_.])([a-z0-9_]{8})$/
-const isPyTempDir = (base: string): boolean => {
-  const m = PY_TEMP_DIR.exec(base)
-  return m !== null && /[0-9_]/.test(m[2]!)
-}
-const isPerRunTemp = (v: SandboxViolation): boolean => {
-  if (v.path === undefined) return false
-  const base = path.basename(v.path)
-  return v.line.startsWith('mkdir') ? isPyTempDir(base) : BUN_TEMP.test(base)
-}
-
-/** The `ignore` glob for a per-run temp's name: `*.bun-build`, `.bun-pack.*.tmp`, `pytest-cache-files-*`. */
-function perRunGlob(base: string): string {
-  const bun = BUN_TEMP.exec(base)
-  if (bun === null) return `${PY_TEMP_DIR.exec(base)![1]}*`
-  const [, prefix, ext] = bun
-  return `${prefix === '' ? '' : `.${prefix}`}*${ext}`
-}
-
-// A name holding a millisecond clock (13 digits, until 2286) is new each
-// run, as vite's `vite.config.ts.timestamp-<ms>-<hex>.mjs`: granted by
-// name, the next run failed on the next. Its directory is the grant.
-const isTimeNamed = (abs: string): boolean => /(?:^|\D)\d{13}(?:\D|$)/.test(path.basename(abs))
-
-// A config bundled beside it under a new name each run: bundle-require's
-// (tsup) `tsup.config.bundled_<up to 13 of base 36>.mjs`, rollup's
-// `rollup.config-<uuid>.mjs`. Granted by name, the next run failed on the
-// next; granted its directory, the project was writable whole. Group 1 is
-// the fixed name before the random part, 2 the extension.
-const BUNDLED = [
-  /^(.+\.bundled_)[a-z0-9]{1,13}(\.[cm]?js)$/,
-  /^(.+-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.[cm]?js)$/,
-]
-const bundledName = (base: string): RegExpExecArray | undefined =>
-  BUNDLED.map((re) => re.exec(base)).find((m) => m !== null) ?? undefined
-
-/**
- * A time-named file in the project itself as a glob from its clock on,
- * keeping its extension (`vite.config.ts.timestamp-*.mjs`): its directory,
- * vite 5's config beside `vite.config.ts`, was the whole project. Undefined
- * when the fixed part holds a character a grant cannot name literally.
- */
-function timeGlob(base: string): string | undefined {
-  const bundled = bundledName(base)
-  if (bundled !== undefined)
-    return isLiteralPattern(bundled[1]! + bundled[2]!) ? `${bundled[1]}*${bundled[2]}` : undefined
-  const at = /(?:^|\D)(\d{13})(?:\D|$)/.exec(base)
-  if (at === null) return undefined
-  const start = at.index + at[0].indexOf(at[1]!)
-  const ext = path.extname(base)
-  const tail = base.length - ext.length >= start + 13 ? ext : ''
-  const glob = `${base.slice(0, start)}*${tail}`
-  return isLiteralPattern(glob.replace('*', '')) ? glob : undefined
-}
-
-/**
- * The note for a write refused at a per-run temp name, which `sandboxFix`
- * grants no path for: the `ignore` glob the docs give (config.ts
- * `SandboxConfig.ignore`), from the project. Undefined when there is none.
- */
-export function perRunWriteHint(
-  violations: readonly SandboxViolation[],
-  projectDir: string,
-  workspaceRoot: string,
-): SandboxViolation | undefined {
-  const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
-  const globs = new Set<string>()
-  const entryOf = entriesOnce()
-  for (const v of violations)
-    if (
-      v.hint !== true &&
-      v.path !== undefined &&
-      isPerRunTemp(v) &&
-      kindOf(v, entryOf) === 'write'
-    ) {
-      const rel = grantPath(v.path, dirs)
-      const dir = path.posix.dirname(rel)
-      const glob = perRunGlob(path.posix.basename(rel))
-      globs.add(dir === '.' ? glob : `${dir}/${glob}`)
-    }
-  if (globs.size === 0) return undefined
-  const list = [...globs].sort().map((g) => `'${g.replace(/[\\']/g, '\\$&')}'`)
-  return {
-    timestamp: new Date(),
-    hint: true,
-    line:
-      `vx: a temp name a tool makes anew each run (bun build --compile's, bun pm pack's, ` +
-      `pytest's cache) cannot be granted; ` +
-      `ignore it instead: \`sandbox: { ignore: { write: [${list.join(', ')}] } }\`.`,
-  }
 }
 
 /**

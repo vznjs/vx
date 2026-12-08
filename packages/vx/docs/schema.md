@@ -1065,16 +1065,9 @@ interface ExecEnv {
   that vary between machines.
 - A project config cannot set a `passThrough` value itself: a first load
   that writes `process.env` is refused.
-- `passThrough: ['VITE_API_URL']` on a cached task gets a `vx lock` note
-  unless `inputs.env` names it: a bundler writes the value into its
-  output, so another value replays the old bundle.
-- That note covers `NODE_ENV` and the public bundler prefixes, once per
-  task, never for a secret (by name or `secret`):
-  - `VITE_`, `NEXT_PUBLIC_`, `REACT_APP_`, `PUBLIC_`, `EXPO_PUBLIC_`,
-    `GATSBY_`, `STORYBOOK_`
-  - `VUE_APP_`, `BUN_PUBLIC_`, `NX_PUBLIC_`, `NUXT_ENV_`, `NUXT_PUBLIC_`,
-    `REDWOOD_ENV_`, `SANITY_STUDIO_`
-- Each is a note; the lock is still written.
+- A value the command writes into its output belongs in `inputs.env`,
+  not `passThrough`: there another value replays the old output. vx
+  knows no tool's variables, so it never guesses which.
 - `define: { NODE_ENV: 'production' }` sets a fixed value. It is in the
   cache key, through the task config's hash: the value is in your config.
 - `passThrough: ['A=B']` is refused at load. Every name here and in
@@ -2452,12 +2445,8 @@ export default defineProject({
   cache directory is refused too; a hook planted there runs unsandboxed.
 - `write: ['dist/']` at that root stands: a directory grant is judged as
   the directory, made first when missing.
-- `ignore: { write: ['*.bun-build'] }`: a temp name Bun makes anew each
-  run (`.<hex>-<n>.bun-build`, `.bun-pack.<hex>-<n>.tmp`) gets no `fix:`
-  grant; the failure names its `ignore` glob instead.
-- `ignore: { write: ['pytest-cache-files-*'] }`: so does a directory
-  Python's `mkdtemp` names (`<prefix><8 random>`), as pytest stages its
-  cache. pytest then warns that it cannot write its cache, and passes.
+- A file a tool names anew each run gets a `fix:` grant the next run
+  misses: grant its folder, or `ignore: { write: ['*.bun-build'] }`.
 - No write grant for a `mkdir` of the task's cwd: it exists in the
   sandbox (pytest makes it with `exist_ok`).
 - `write: ['target/']` alone for a fresh `cargo build`, which makes
@@ -2508,13 +2497,9 @@ export default defineProject({
   even when the task survived it.
 - A client that skips the proxy and dials an address itself (socat, a
   raw socket) gets `Network is unreachable`: no grant lifts it.
-- A task resolves no names: Node's `fetch` and `https` look the host up
-  themselves and fail `getaddrinfo EAI_AGAIN <host>`, granted or not.
-- Node's own clients take the proxy with `NODE_USE_ENV_PROXY=1` (Node 22.21+, 24.5+):
-  `exec: { env: { define: { NODE_USE_ENV_PROXY: '1' } } }`.
-- Node 22 then prints an experimental warning at start; Node 24 does not.
-  vx sets no such variable itself. On Linux the failure names it, and the
-  grant when the host has none.
+- A task resolves no names: a client that looks the host up itself,
+  instead of going through the proxy in `HTTPS_PROXY`, fails, granted or
+  not. vx reads no tool's error, so no note says so.
 - A host `deny.network` holds gets no `allow.network` entry in the
   `fix:` line: no allow lifts it.
 - `ignore: { network: ['example.com:443'] }` silences one refusal,
@@ -2537,24 +2522,16 @@ export default defineProject({
 list names)`, and the `fix:` line names `localhost:<port>`.
 - `localBinding: [4173]`: a sandboxed server lists its port, so it is
   reachable from outside its own sandbox.
-- On Linux, a failed task refused on a loopback port that a process on
-  this machine listens on gets the grant to add,
-  `allow: { network: ['localhost:4173'] }`.
 
 **Unix sockets**
 
 - `unixSockets: true` (or a `localBinding` port list, bridged through a
   unix socket) lifts the `socket(AF_UNIX)` block for that task only,
   never for the run's other sandboxed tasks.
-- `socket(1, 1, 0): Operation not permitted` from a Docker, ssh-agent
-  or database client: on Linux no violation names the block.
-- A failed task whose output says so gets the grant: the path the
-  client names (`unixSockets: ['/var/run/docker.sock']`) or the command
-  connects to (`UNIX-CONNECT:<path>`, `unix://<path>`).
-- With neither, it says how to find the path, never `true`.
-- Either way it says that on Linux any grant opens every unix socket,
-  docker.sock included, which is root on the host: a list is no
-  narrower than `true` there.
+- On Linux no violation names the block: the client fails with its own
+  error (`Operation not permitted`), and vx reads none of it.
+- On Linux any grant opens every unix socket, docker.sock included,
+  which is root on the host: a list is no narrower than `true` there.
 - A socket outside the project is hidden as any path is: the next run
   names its read grant.
 

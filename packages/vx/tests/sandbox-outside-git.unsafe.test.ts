@@ -77,53 +77,6 @@ describe.skipIf(!available)('a sandboxed task and a git dir outside the workspac
     }).toEqual({ status: 'success', own: true, secret: false, other: false })
   })
 
-  it('names the hidden .git outside the workspace, and suggests no grant for it', async () => {
-    const repo = path.join(tmp, 'repo')
-    await mkdir(repo)
-    gitInit(repo)
-    const ws = await makeWorkspace({ dir: repo, git: false })
-    await addProject(ws, 'a', {
-      config: `export default { tasks: { t: { exec: {
-        command: 'git rev-parse HEAD',
-        sandbox: { allow: { read: ['.'] } },
-      } } } }\n`,
-    })
-    const git = gitIn(repo)
-    git('add', '-A')
-    git('commit', '-qm', 'init')
-    const r = await run({ cwd: ws, tasks: ['a#t'] })
-    expect(r.outcomes[0]?.status).toBe('failed')
-    const lines = r.outcomes[0]?.sandbox?.lines ?? []
-    // Linux traces no stat, so git's own words bring the hint; macOS
-    // reports the hidden read itself. Either names the .git, and no grant.
-    const named = lines.filter((l) => l.includes(`${repo}/.git`))
-    expect(named).toHaveLength(1)
-    expect(named[0]).toMatch(/suggests no grant/)
-  })
-
-  // A worktree's `.git` is a file naming its data in the main checkout:
-  // granted, the file is readable and the data still walled, and the
-  // failure got no word of that.
-  it("names a linked worktree's granted .git file as walled, and suggests no grant", async () => {
-    const main = await makeWorkspace({ dir: tmp, git: 'init' })
-    await addProject(main, 'a', {
-      config: `export default { tasks: { t: { exec: {
-        command: 'git rev-parse HEAD',
-        sandbox: { allow: { read: ['.', '../../.git'] } },
-      } } } }\n`,
-    })
-    const git = gitIn(main)
-    git('add', '-A')
-    git('commit', '-qm', 'init')
-    const wt = path.join(tmp, 'wt')
-    git('worktree', 'add', '-q', '--detach', wt)
-    const r = await run({ cwd: wt, tasks: ['a#t'] })
-    expect(r.outcomes[0]?.status).toBe('failed')
-    const named = (r.outcomes[0]?.sandbox?.lines ?? []).filter((l) => l.includes(`${wt}/.git`))
-    expect(named).toHaveLength(1)
-    expect(named[0]).toMatch(/suggests no grant/)
-  })
-
   it('refuses a write grant into the git dir outside the workspace', async () => {
     const repo = path.join(tmp, 'repo')
     await mkdir(repo)

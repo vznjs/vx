@@ -164,7 +164,7 @@ import {
   darwinGrantRules,
   injectProfileRules,
 } from './seatbelt.js'
-import { GIT_NO_REPO, READ_ONLY_FS, readableUnder, addHints } from './hints.js'
+import { readableUnder, addHints } from './hints.js'
 
 export interface SandboxedRunArgs {
   command: string
@@ -284,10 +284,6 @@ export async function wrapSandboxedCommand(
   /** What SRT wrapped, and so what its store keys a record by (the group wrapper included on Linux). */
   srtCommand: string
   baselines: CanonicalBaselines
-  /** The hermetic wall's denies (`/`'s entries), none for a task that is not hermetic. */
-  hermetic: readonly string[]
-  /** What the hermetic wall lets through without a grant (the runtime's programs and their libraries). */
-  hermeticAllow: readonly string[]
   /** The pending write globs a write may still land under (`scratchWrites`). */
   scratch: string[]
   /**
@@ -368,14 +364,8 @@ async function wrapIn(
   }
   const scratch = pendingWriteGrants(args.config, filesystem, baselines.denyRead, baselines.cwd)
   filesystem.denyRead.push(toRealPath(taskTmpRoot()))
-  // The hermetic wall, apart from the baselines': a host file it hides is
-  // the task's to grant, not walled on purpose.
-  let hermetic: readonly string[] = []
-  const hermeticAllowed = new Set<string>()
   if (args.config.hermetic === true) {
     const reads = await hermeticReads()
-    hermetic = reads.deny
-    for (const p of reads.allow) hermeticAllowed.add(p)
     filesystem.denyRead.push(...reads.deny)
     allowRead.push(...reads.allow, ...runtimeOwn)
   }
@@ -563,8 +553,6 @@ async function wrapIn(
     taggedCommand,
     srtCommand: inner,
     baselines,
-    hermetic,
-    hermeticAllow: args.config.hermetic === true ? [...hermeticAllowed, ...runtimeOwn] : [],
     scratch,
     held: globsHeld,
     ...(staged === undefined ? {} : { unstage: staged.restore }),
@@ -932,10 +920,6 @@ interface StderrSigns {
   observerSaid: string | undefined
   /** bwrap's refusal of a mount gone as it set up (`BWRAP_MOUNT_GONE`). */
   mountGone: boolean
-  /** `hiddenGitHint`. */
-  gitNoRepo: boolean
-  /** `grantRemovalHint`: a run captures no output. */
-  readOnlyLines: string[]
 }
 
 /** The attempt, ended: its exit, its streams, and what was seen while it ran. */
@@ -952,14 +936,6 @@ export interface Ended {
   exitedBeforeStop: boolean
   timeout: ReturnType<typeof armTimeout>
   signs: StderrSigns
-  /**
-   * The last 16 KiB of each stream, chunks kept by reference, read on a
-   * failure only (`statedHiddenHint`, `refusedLoopbackHint`). Two chunks
-   * were kept, and a pipe that split curl's one refusal line in three
-   * left the port out of the tail.
-   */
-  outTail: Tail
-  errTail: Tail
 }
 
 /** Read the command's streams until it exits, then let its group and bridges go. */
@@ -976,11 +952,7 @@ async function awaitAttempt(args: SandboxedRunArgs, spawned: Spawned, tag: strin
     straceSpoke: false,
     observerSaid: undefined,
     mountGone: false,
-    gitNoRepo: false,
-    readOnlyLines: [],
   }
-  const outTail = new Tail()
-  const errTail = new Tail()
   const [out, err] = pipes.streams(proc)
   const ends = lineEnds(args.onStdout, args.onStderr)
   const taken: StreamTally = { chars: 0 }
@@ -988,7 +960,6 @@ async function awaitAttempt(args: SandboxedRunArgs, spawned: Spawned, tag: strin
     streamToString(
       out,
       (chunk) => {
-        outTail.push(chunk)
         ends.onStdout?.(chunk)
       },
       ac.signal,
@@ -1003,10 +974,6 @@ async function awaitAttempt(args: SandboxedRunArgs, spawned: Spawned, tag: strin
         if (lines.some((l) => STRACE_OWN_ERROR.test(l))) signs.straceSpoke = true
         for (const l of lines) signs.observerSaid ??= OBSERVER_OWN_ERROR.exec(l)?.[1]
         if (lines.some((l) => BWRAP_MOUNT_GONE.test(l))) signs.mountGone = true
-        if (lines.some((l) => GIT_NO_REPO.test(l))) signs.gitNoRepo = true
-        for (const l of lines)
-          if (signs.readOnlyLines.length < 64 && READ_ONLY_FS.test(l)) signs.readOnlyLines.push(l)
-        errTail.push(chunk)
         ends.onStderr?.(chunk)
       },
       ac.signal,
@@ -1058,8 +1025,6 @@ async function awaitAttempt(args: SandboxedRunArgs, spawned: Spawned, tag: strin
     exitedBeforeStop,
     timeout,
     signs,
-    outTail,
-    errTail,
   }
 }
 
@@ -1183,7 +1148,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
   const ready = await prepareAttempt(args, SandboxManager, start)
   if ('result' in ready) return ready.result
   const { prepared } = ready
-  const { wrapped, tag, srtCommand, baselines, hermetic, hermeticAllow } = prepared.wrap
+  const { wrapped, tag, srtCommand, baselines } = prepared.wrap
   let takeRecords: ReturnType<typeof collectRecords>
   let ended!: Ended
   let started: ReturnType<typeof spawnAttempt>
@@ -1230,7 +1195,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
   // Linux: the write observer's records arrive over a socket, not with the
   // exit; `takeRecords(true)` waits until all it sent are read.
   const denials = await attemptDenials(args, prepared, await takeRecords(true), straceLog)
-  addHints(args, ended, denials, baselines, hermetic, hermeticAllow)
+  addHints(args, ended, denials, baselines)
   afterCommand(SandboxManager)
   const { exitCode, timeout, looked, signs } = ended
   const { observed } = prepared.wrap
@@ -1275,22 +1240,5 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
       : observerSaid === OBSERVER_CUT_SHORT
         ? { observerCut: true as const }
         : { observerRefused: observerSaid }),
-  }
-}
-
-/** The last `TAIL_BYTES` (or a little more) of a stream, as its chunks. */
-const TAIL_BYTES = 16_384
-
-class Tail {
-  private chunks: string[] = []
-  private size = 0
-  push(chunk: string): void {
-    this.chunks.push(chunk)
-    this.size += chunk.length
-    while (this.chunks.length > 1 && this.size - this.chunks[0]!.length >= TAIL_BYTES)
-      this.size -= this.chunks.shift()!.length
-  }
-  text(): string {
-    return this.chunks.join('')
   }
 }

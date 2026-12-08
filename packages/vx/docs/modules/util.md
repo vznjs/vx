@@ -1768,9 +1768,6 @@ Matches are learned once per run: `forgetEnvMatches` opens the next run
 (`prepare.ts`, beside `beginRun()`) and runs when `setVxOnlyEnv` changes
 vx's own env. So the key, the run token and the spawn agree on the names.
 
-`envCovers(cover, entry)` says whether every variable `entry` names,
-`cover` names too: how `vx lock` sees a bundler variable a pattern holds.
-
 ### util/env-flag
 
 ```ts

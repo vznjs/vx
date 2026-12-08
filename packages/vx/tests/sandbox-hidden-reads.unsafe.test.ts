@@ -75,37 +75,6 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('{ "v": 2 }\n')
   })
 
-  // The hint named `workspaceFiles: ['.git/**']`, which `vx lock` refuses
-  // (git never lists .git): a read of git's data is keyed by a command.
-  it('keys a read under .git by a runtime command, which re-runs on a commit', async () => {
-    git(root, 'init', '-q')
-    git(root, 'commit', '-q', '--allow-empty', '-m', 'a')
-    const cached = (read: string[], runtime: string[]) =>
-      `export default { tasks: { t: {
-        exec: { command: 'git rev-parse HEAD > out.txt',
-          sandbox: { allow: { read: ${JSON.stringify(read)}, write: ['out.txt'] } } },
-        cache: true,
-        inputs: { files: ['src/**'], runtime: ${JSON.stringify(runtime)} },
-        outputs: { files: ['out.txt'] },
-      } } }\n`
-    const app = await addProject(root, 'app', { config: cached(['.'], []) })
-    const t = async () => (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]
-    const [line] = (await t())?.sandbox?.lines ?? []
-    expect(line).toEndWith(
-      "key what it reads there: `inputs: { runtime: ['git rev-parse HEAD'] }`.",
-    )
-    await writeFile(
-      path.join(app, 'vx.config.mjs'),
-      cached(['.', '../../.git'], ['git rev-parse HEAD']),
-    )
-    expect((await t())?.status).toBe('success')
-    git(root, 'commit', '-q', '--allow-empty', '-m', 'b')
-    expect((await t())?.status).toBe('success')
-    expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe(
-      `${git(root, 'rev-parse', 'HEAD').trim()}\n`,
-    )
-  })
-
   it('keys a file read under .git by a runtime command, never a .git glob', async () => {
     git(root, 'init', '-q')
     await addProject(root, 'app', {
@@ -372,10 +341,8 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
   })
 })
 
-// `tsc -p tsconfig.json` with the file not granted stats it first, which
-// no trace records: it failed "TS5058: The specified path does not exist"
-// with no violation and no word of the sandbox. A failed task whose
-// stderr calls missing a path the sandbox hides and the host has names it.
+// A stat no trace records leaves no violation: what vx says then comes
+// from the sandbox alone (the cwd it lists empty), never the tool's words.
 describe.skipIf(!available || process.platform !== 'linux')('a stat refused by the wall', () => {
   let root: string
   beforeEach(async () => {
@@ -432,62 +399,6 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
         "{ allow: { read: ['src/'], write: ['dist/'] } }",
       ),
     ).toEqual(['success', []])
-  })
-
-  it('is named beside the failure, with the grant', async () => {
-    const named = await outcome(tsc('tsconfig.json'))
-    await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })
-    expect(await outcome(tsc('tsconfig.json', '>&2'))).toEqual(named)
-    expect(named).toEqual([
-      'failed',
-      [
-        `vx: the task failed naming paths the sandbox hides that exist on this machine: ` +
-          `${root}/packages/app/tsconfig.json. Not every stat is traced on Linux, so no violation ` +
-          "names them. If the task reads one, grant it, e.g. `allow: { read: ['tsconfig.json'] }`.",
-      ],
-    ])
-  })
-
-  // `sandbox: {}` hides the whole project: the one file tsc named, then
-  // its sources, cost a failed run each before anything said so.
-  it('offers the whole project when the sandbox declares no read in it', async () => {
-    expect(await outcome(tsc('tsconfig.json'), '{}')).toEqual([
-      'failed',
-      [
-        `vx: the task failed naming paths the sandbox hides that exist on this machine: ` +
-          `${root}/packages/app/tsconfig.json. Not every stat is traced on Linux, so no violation ` +
-          "names them. If the task reads one, grant it, e.g. `allow: { read: ['tsconfig.json'] }` " +
-          "(or its whole project, `read: ['.']`).",
-      ],
-    ])
-  })
-
-  // A hermetic task walls `/`, so a host file it reads is hidden like one
-  // outside the workspace: `cat: /etc/passwd: No such file` named nothing.
-  it('names a host file a hermetic task is denied, with the grant', async () => {
-    const [status, lines] = await outcome(
-      '[ -e /etc/passwd ] || { echo "cat: /etc/passwd: No such file or directory" >&2; exit 1; }',
-      "{ hermetic: true, allow: { read: ['src/'] } }",
-    )
-    expect(status).toBe('failed')
-    expect(lines).toContain(
-      'vx: the task failed naming paths the sandbox hides that exist on this machine: ' +
-        '/etc/passwd. Not every stat is traced on Linux, so no violation names them. If the task ' +
-        "reads one, grant it, e.g. `allow: { read: ['/etc/passwd'] }`.",
-    )
-  })
-
-  // `env` is a program the hermetic wall lets through: it ran, then named
-  // itself beside the tool it could not find, and the hint called
-  // `/usr/bin/env` hidden and told the task to grant it.
-  it('CONTROL: a host program the hermetic wall lets through is not named', async () => {
-    const env = realpathSync(Bun.which('env')!)
-    const [status, lines] = await outcome(
-      `${env} vx-no-such-tool-xyz`,
-      "{ hermetic: true, allow: { read: ['src/'] } }",
-    )
-    expect(status).toBe('failed')
-    expect((lines as string[]).filter((l) => l.includes(env))).toEqual([])
   })
 
   it('CONTROL: a path the host lacks too is not named', async () => {
@@ -621,60 +532,6 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     ])
   })
 
-  // cargo and make say neither "not found" nor "no such file": their
-  // failures named no hidden path.
-  it.each([
-    ['cargo', 'Cargo.toml', 'error: could not find `Cargo.toml` in `.` or any parent directory'],
-    [
-      'make, no makefile',
-      'Makefile',
-      'make: *** No targets specified and no makefile found.  Stop.',
-    ],
-    [
-      'make, no rule',
-      'gen.mk',
-      "make: *** No rule to make target 'gen.mk', needed by 'all'.  Stop.",
-    ],
-  ])('%s is named too', async (_, file, said) => {
-    await addProject(root, 'app', {
-      config: `export default { tasks: { t: { exec: {
-        command: ${JSON.stringify(`ls -d ${file} >/dev/null 2>&1 || { cat src/said >&2; exit 2; }`)},
-        sandbox: { allow: { read: ['src/'] } },
-      } } } }\n`,
-      // Read from a file: the shell would run cargo's backquotes.
-      files: { [file]: '', 'src/said': `${said}\n` },
-    })
-    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
-    expect(r.outcomes[0]?.sandbox?.lines?.[0]).toEndWith(
-      `If the task reads one, grant it, e.g. \`allow: { read: ['${file}'] }\`.`,
-    )
-  })
-
-  // A project's vitest.config.ts importing the root's `../../vitest.shared`:
-  // the bundler resolves it by stat, untraced, and says only "Could not
-  // resolve" a specifier with no extension, so no hint named the file.
-  it.each([
-    ['rolldown', "[UNRESOLVED_IMPORT] Could not resolve '../../shared' in vitest.config.ts"],
-    ['esbuild', 'X [ERROR] Could not resolve "../../shared"'],
-    ['webpack', "Module not found: Error: Can't resolve '../../shared' in '/x'"],
-    ['tsc', "error TS2307: Cannot find module '../../shared' or its type declarations."],
-  ])('an import with no extension is named by its file: %s', async (_, said) => {
-    await writeFile(path.join(root, 'shared.ts'), 'export default {}\n')
-    await addProject(root, 'app', {
-      config: `export default { tasks: { t: { exec: {
-        command: ${JSON.stringify('ls -d ../../shared.ts >/dev/null 2>&1 || { cat said >&2; exit 2; }')},
-        sandbox: { allow: { read: ['.'] } },
-      } } } }\n`,
-      files: { said: `${said}\n` },
-    })
-    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
-    expect(r.outcomes[0]?.sandbox?.lines).toEqual([
-      `vx: the task failed naming paths the sandbox hides that exist on this machine: ${root}/shared.ts. ` +
-        'Not every stat is traced on Linux, so no violation names them. If the task reads one, ' +
-        "grant it, e.g. `allow: { read: ['../../shared.ts'] }`.",
-    ])
-  })
-
   // `replace example.com/golib => ../golib` in a cached `go build`: the
   // hint named only the read grant, and the grant applied as given read
   // ../golib unkeyed, so an edit there replayed the old binary.
@@ -708,87 +565,5 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     await writeFile(path.join(root, 'packages', 'golib', 'lib.go'), 'v2\n')
     expect((await t())?.status).toBe('success')
     expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('v2\n')
-  })
-
-  // In the project the key entry is the task's own `inputs.files`.
-  it('beside a cached task names an in-project key entry as inputs.files', async () => {
-    await addProject(root, 'app', {
-      config: `export default { tasks: { t: {
-        exec: { command: ${JSON.stringify(tsc('tsconfig.json'))},
-          sandbox: { allow: { read: ['src/'] } } },
-        cache: true,
-        inputs: { files: ['src/**'] },
-        outputs: { files: [] },
-      } } }\n`,
-      files: { 'tsconfig.json': '{}\n', 'src/a.ts': '' },
-    })
-    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
-    expect(r.outcomes[0]?.sandbox?.lines?.[0]).toEndWith(
-      "grant it, e.g. `allow: { read: ['tsconfig.json'] }`, and, if the output depends on it, " +
-        "key it: `inputs: { files: ['tsconfig.json'] }`.",
-    )
-  })
-
-  // A hidden directory holding a link into another project: the key entry
-  // `lk/**` followed the link, and the run refused it (VX_E_NESTED_INPUT),
-  // so the hint's own fix failed. The link is taken back and its target
-  // keyed through inputs.workspaceFiles.
-  it('beside a cached task takes back a link into another project and keys its target', async () => {
-    await addProject(root, 'lib', { files: { 'shared/s.json': 'v1\n' } })
-    const cached = (read: string[], files: string[], workspaceFiles: string[]) =>
-      `export default { tasks: { t: {
-        exec: { command: ${JSON.stringify(
-          'ls -d lk/lnk/s.json >/dev/null 2>&1 || { echo "cat: lk/lnk/s.json: No such file or directory" >&2; exit 1; }; cat lk/lnk/s.json lk/own.txt > out.txt',
-        )},
-          sandbox: { allow: { read: ${JSON.stringify(read)}, write: ['out.txt'] } } },
-        cache: true,
-        inputs: { files: ${JSON.stringify(files)}, workspaceFiles: ${JSON.stringify(workspaceFiles)} },
-        outputs: { files: ['out.txt'] },
-      } } }\n`
-    const app = await addProject(root, 'app', {
-      config: cached(['src/'], ['src/**'], []),
-      files: { 'src/a': '', 'lk/own.txt': 'own\n' },
-    })
-    await symlink('../../lib/shared', path.join(app, 'lk', 'lnk'))
-    const t = async () => (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]
-    expect((await t())?.sandbox?.lines?.[0]).toEndWith(
-      "If the task reads one, grant it, e.g. `allow: { read: ['lk', '../lib/shared'] }`, and, if the output " +
-        "depends on it, key it: `inputs: { files: ['lk/**', '!lk/lnk'], workspaceFiles: " +
-        "['packages/lib/shared/**'] }`.",
-    )
-    await writeFile(
-      path.join(app, 'vx.config.mjs'),
-      cached(
-        ['src/', 'lk', '../lib/shared'],
-        ['src/**', 'lk/**', '!lk/lnk'],
-        ['packages/lib/shared/**'],
-      ),
-    )
-    expect((await t())?.status).toBe('success')
-    await writeFile(path.join(root, 'packages', 'lib', 'shared', 's.json'), 'v2\n')
-    expect((await t())?.status).toBe('success')
-    expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('v2\nown\n')
-  })
-
-  // A root task's `inputs.files` stops at a member project, and `vx lock`
-  // refuses a glob into one ("lies inside the project"): a root `tsc -b`
-  // reading a member was told an entry it could not declare.
-  it('beside a cached root task names a member project’s path for inputs.workspaceFiles', async () => {
-    await addProject(root, 'lib', { files: { 'tsconfig.json': '{}\n' } })
-    await writeFile(
-      path.join(root, 'vx.config.mjs'),
-      `export default { tasks: { t: {
-        exec: { command: ${JSON.stringify(tsc('packages/lib/tsconfig.json'))},
-          sandbox: { allow: { read: ['tsconfig.base.json'] } } },
-        cache: true,
-        inputs: { files: ['tsconfig.base.json'] },
-        outputs: { files: [] },
-      } } }\n`,
-    )
-    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
-    expect(r.outcomes[0]?.sandbox?.lines?.[0]).toEndWith(
-      "grant it, e.g. `allow: { read: ['packages/lib/tsconfig.json'] }`, and, if the output " +
-        "depends on it, key it: `inputs: { workspaceFiles: ['packages/lib/tsconfig.json'] }`.",
-    )
   })
 })
