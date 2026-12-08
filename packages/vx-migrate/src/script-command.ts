@@ -148,7 +148,7 @@ export function npmVarsReadIn(dirs: readonly string[]): (dir: string) => Readonl
     '--no-column',
     '--no-color',
     '-E',
-    'npm_(package_(name|version)|lifecycle_event)',
+    'npm_(package_(name|version|config_[A-Za-z0-9_]+)|lifecycle_event)',
     '--',
     '.',
     ':!:**/package.json',
@@ -169,7 +169,7 @@ export function npmVarsReadIn(dirs: readonly string[]): (dir: string) => Readonl
     if (cut === -1) continue
     const v = line.slice(cut + 1)
     // A cut-short last line (git stopped on an unreadable file) names no whole variable.
-    if (!NPM_VARS.has(v)) continue
+    if (!NPM_VAR.test(v)) continue
     const file = path.join(top, line.slice(0, cut))
     const owner = byDepth.find((d) => file.startsWith(d.endsWith(path.sep) ? d : d + path.sep))
     if (owner === undefined) continue
@@ -181,7 +181,7 @@ export function npmVarsReadIn(dirs: readonly string[]): (dir: string) => Readonl
   return (dir) => at.get(dir) ?? none
 }
 
-const NPM_VARS = new Set(['npm_package_name', 'npm_package_version', 'npm_lifecycle_event'])
+const NPM_VAR = /^npm_(package_(name|version|config_[A-Za-z0-9_]+)|lifecycle_event)$/
 
 function realOr(dir: string): string {
   try {
@@ -210,27 +210,30 @@ function gitOut(cwd: string, args: string[]): string {
 
 /**
  * `$npm_package_config_<key>` by variable: npm, pnpm and yarn set one for
- * each scalar field of the manifest's `config` (probed; bun only string
- * ones), so `--port $npm_package_config_port` reads `"config": { "port":
- * 8080 }`. A key a shell variable cannot name is left out. `path` is the
- * field in the manifest; `text`, a value that is no string (written as
- * `String(…)`, since a define is text).
+ * each scalar field of the manifest's `config`, a nested object's or array's
+ * joined by `_` (`config.db.port` is `npm_package_config_db_port`), so
+ * `--port $npm_package_config_port` reads `"config": { "port": 8080 }`
+ * (probed; bun sets only top-level strings). A boolean is its text, as pnpm
+ * and yarn set it; a null and a key a shell variable cannot name are left
+ * out. `path` is the field in the manifest; `text`, a value that is no string
+ * (written as `String(…)`, since a define is text).
  */
 export function npmConfigVars(manifest: {
   readonly config?: unknown
 }): ReadonlyMap<string, { readonly path: string; readonly value: string; readonly text: boolean }> {
   const out = new Map<string, { path: string; value: string; text: boolean }>()
-  const config = manifest.config
-  if (config === null || typeof config !== 'object' || Array.isArray(config)) return out
-  for (const [k, v] of Object.entries(config)) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) continue
-    if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') continue
-    out.set(`npm_package_config_${k}`, {
-      path: `config.${k}`,
-      value: String(v),
-      text: typeof v !== 'string',
-    })
+  const walk = (v: unknown, name: string, path: string): void => {
+    if (typeof v === 'string') out.set(name, { path, value: v, text: false })
+    else if (typeof v === 'number' || typeof v === 'boolean')
+      out.set(name, { path, value: String(v), text: true })
+    else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${name}_${i}`, `${path}[${i}]`))
+    else if (v !== null && typeof v === 'object')
+      for (const [k, x] of Object.entries(v))
+        if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) walk(x, `${name}_${k}`, `${path}.${k}`)
   }
+  const config = manifest.config
+  if (config !== null && typeof config === 'object' && !Array.isArray(config))
+    walk(config, 'npm_package_config', 'config')
   return out
 }
 

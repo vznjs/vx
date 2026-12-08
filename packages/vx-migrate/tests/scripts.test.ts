@@ -1033,19 +1033,31 @@ describe('migrateScripts', () => {
   it('a script reading $npm_package_config_* gets it from the manifest', () => {
     const p = project(
       {
-        gen: 'node gen.mjs --port $npm_package_config_port --host ${npm_package_config_host} $npm_package_config_x',
+        gen: 'node gen.mjs --port $npm_package_config_port --host ${npm_package_config_host} $npm_package_config_x $npm_package_config_db_port $npm_package_config_hosts_1',
       },
-      { name: 'app', config: { port: 8080, host: 'h', 'my-key': 'k', nested: { a: 'b' } } },
+      {
+        name: 'app',
+        config: {
+          port: 8080,
+          host: 'h',
+          'my-key': 'k',
+          db: { port: 5432 },
+          hosts: ['a', 'b'],
+          off: null,
+        },
+      },
     )
     expect(p?.importLines).toEqual(["import pkg from './package.json' with { type: 'json' }"])
     const gen = p?.tasks.find((t) => t.name === 'gen')
     expect(gen?.task?.['exec']).toEqual({
       command:
-        'node gen.mjs --port $npm_package_config_port --host ${npm_package_config_host} $npm_package_config_x',
+        'node gen.mjs --port $npm_package_config_port --host ${npm_package_config_host} $npm_package_config_x $npm_package_config_db_port $npm_package_config_hosts_1',
       env: {
         define: {
           npm_package_config_port: { raw: 'String(pkg.config.port)' },
           npm_package_config_host: { raw: 'pkg.config.host' },
+          npm_package_config_db_port: { raw: 'String(pkg.config.db.port)' },
+          npm_package_config_hosts_1: { raw: 'pkg.config.hosts[1]' },
         },
       },
     })
@@ -1106,7 +1118,10 @@ describe('migrateScripts', () => {
         mkdirSync(path.dirname(path.join(root, rel)), { recursive: true })
         writeFileSync(path.join(root, rel), text)
       }
-      write('packages/app/vite.config.ts', 'define({ v: process.env.npm_package_version })\n')
+      write(
+        'packages/app/vite.config.ts',
+        'define({ v: process.env.npm_package_version, p: process.env.npm_package_config_port })\n',
+      )
       write('packages/app/scripts/b.mjs', 'if (process.env.npm_lifecycle_event) {}\n')
       write('packages/docs/README.md', 'reads $npm_package_name\n')
       write('packages/docs/package.json', '{"scripts":{"x":"echo $npm_package_name"}}\n')
@@ -1118,7 +1133,12 @@ describe('migrateScripts', () => {
       const meta = (name: string) => ({
         name,
         dir: path.join(root, 'packages', name),
-        packageJson: { name, version: '1.0.0', scripts: { build: 'vite build' } } as never,
+        packageJson: {
+          name,
+          version: '1.0.0',
+          config: { port: 1 },
+          scripts: { build: 'vite build' },
+        } as never,
         configPath: null,
       })
       const plan = migrateScripts([meta('app'), meta('docs')])
@@ -1132,6 +1152,7 @@ describe('migrateScripts', () => {
           define: {
             npm_lifecycle_event: 'build',
             npm_package_version: { raw: 'pkg.version' },
+            npm_package_config_port: { raw: 'String(pkg.config.port)' },
           },
         },
       })

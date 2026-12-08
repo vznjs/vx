@@ -312,7 +312,7 @@ function npmEnv(
     } else if (field !== undefined) {
       define[v] = { raw: field.text ? `String(pkg.${field.path})` : `pkg.${field.path}` }
       readsManifest = true
-    } else if (v !== 'npm_lifecycle_event') unset.push(v!)
+    } else if (v !== 'npm_lifecycle_event' && named.includes(v!)) unset.push(v!)
   }
   return { define, unset, readsManifest }
 }

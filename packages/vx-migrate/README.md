@@ -1572,7 +1572,8 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - Every manager sets them, and vx does not.
 - The first two are read from an imported `package.json`, so a version bump reaches them.
 - A field the manifest lacks stays unset, as npm leaves it.
-- `$npm_package_config_<key>` reads that field of the manifest's `config` (`--port $npm_package_config_port`), as npm, pnpm and yarn set one per scalar field.
+- `$npm_package_config_<key>` reads that field of the manifest's `config` (`--port $npm_package_config_port`), a nested one joined by `_` (`db_port`), as npm, pnpm and yarn set them.
+- A boolean config field is its text, as pnpm and yarn give it.
 - Any other `$npm_*` the script reads gets a TODO.
 - A package whose own committed files read one (a Vite config's `process.env.npm_package_version`) gets it on every script. Its `package.json`, docs and `.github` do not count.
 - A shared config in another package does not count either: name the variable in the script, or define it by hand.
