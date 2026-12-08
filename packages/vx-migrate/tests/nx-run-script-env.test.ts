@@ -21,10 +21,12 @@ async function exec(
   scripts: Record<string, string>,
   script: string,
   manifestField?: (key: 'name' | 'version') => unknown,
+  filesRead?: ReadonlySet<string>,
+  manifest: object = { name: '@acme/a', version: '1.2.3' },
 ) {
   const dir = path.join(root, 'packages', 'a')
   await mkdir(dir, { recursive: true })
-  const packageJson = { name: '@acme/a', version: '1.2.3', scripts }
+  const packageJson = { ...manifest, scripts }
   await writeFile(path.join(dir, 'package.json'), JSON.stringify(packageJson))
   const meta: PackageMeta = {
     name: '@acme/a',
@@ -43,9 +45,10 @@ async function exec(
   const m = await mapNxWorkspace(root, [meta], { nodes, dependencies: {} } as NxGraph, {
     cacheable: new Set(),
     ...(manifestField !== undefined ? { manifestField } : {}),
+    ...(filesRead !== undefined ? { filesRead: () => filesRead } : {}),
   })
   const t = m.projects[0]!.tasks.find((x) => x.name === script)!
-  const e = t.task!['exec'] as { env?: { define?: Record<string, string> } }
+  const e = t.task!['exec'] as { env?: { define?: Record<string, unknown> } }
   const define = Object.fromEntries(
     Object.entries(e.env?.define ?? {}).filter(([k]) => k.startsWith('npm_')),
   )
@@ -96,4 +99,22 @@ it('gives every script the name and version under the live plugin', async () => 
     define: {},
     todos: [],
   })
+})
+
+// A written config: a var only the package's files read is defined as if
+// the command named it; one the manifest lacks stays unset with no to-do,
+// as the command never named it.
+it('a var the package files read is defined; a missing one is no todo', async () => {
+  const field = (k: 'name' | 'version') => ({ raw: `pkg.${k}` })
+  const read = new Set(['npm_package_version', 'npm_package_name', 'npm_lifecycle_event'])
+  expect(await exec({ b: 'vite build' }, 'b', field, read, { version: '1.2.3' })).toEqual({
+    define: { npm_package_version: { raw: 'pkg.version' }, npm_lifecycle_event: 'b' },
+    todos: [],
+  })
+  // CONTROL: the command naming it is still a to-do.
+  expect(
+    (await exec({ b: 'echo $npm_package_name' }, 'b', field, read, { version: '1.2.3' })).todos,
+  ).toEqual([
+    "nx:run-script: `$npm_package_name` is set by the package manager's `run`, not here — unset",
+  ])
 })

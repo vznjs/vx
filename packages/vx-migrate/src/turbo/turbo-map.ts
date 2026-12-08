@@ -1887,9 +1887,10 @@ function npmScriptEnv(
   opts: MapTurboOptions,
 ): void {
   const exec = task['exec'] as { command: string; env?: Record<string, unknown> }
-  // A written config gets one only when its command names it, as core's
-  // `vx init` does: it reads the manifest through a JSON import, which a
-  // user's `tsc` over the package may refuse. The live plugin, which writes
+  // A written config gets one only when its command or a file of the package
+  // names it (`filesRead`), as core's `vx init` does: it reads the manifest
+  // through a JSON import, which a user's `tsc` over the package may refuse.
+  // The live plugin, which writes
   // no import, gives every script both: a file the script runs reads them too
   // (`process.env.npm_package_version` in a Vite config or a build script
   // built `undefined`).
@@ -1904,8 +1905,10 @@ function npmScriptEnv(
     opts.manifestField?.(key) ?? value
   const define: Record<string, unknown> = {}
   const name = meta.packageJson.name
-  if (named.has('npm_package_name')) define['npm_package_name'] = field('name', meta.name)
-  else if (live && typeof name === 'string' && name !== '') define['npm_package_name'] = name
+  // A manifest with no name has no `npm_package_name` (`vx lock` refuses a
+  // written field it cannot read).
+  if (typeof name === 'string' && name !== '' && wanted('npm_package_name'))
+    define['npm_package_name'] = field('name', name)
   const version = meta.packageJson.version
   if (typeof version === 'string' && version !== '' && wanted('npm_package_version'))
     define['npm_package_version'] = field('version', version)

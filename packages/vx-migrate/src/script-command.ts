@@ -21,7 +21,7 @@
 //   the shims `yarn run` writes, so inlined, `node -e "require('left-pad')"`
 //   was MODULE_NOT_FOUND. Every script runs as `yarn run <name>`.
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { shellQuote } from './nx-command.js'
 
@@ -135,11 +135,18 @@ export function npmVarsReadIn(dirs: readonly string[]): (dir: string) => Readonl
   const at = new Map<string, Set<string>>()
   const top = dirs.length === 0 ? '' : gitOut(dirs[0]!, ['rev-parse', '--show-toplevel']).trim()
   if (top === '') return () => none
+  // git answers real paths: a package reached through a symlink compares by its own.
+  const real = new Map(dirs.map((d) => [realOr(d), d]))
   const out = gitOut(top, [
+    '-c',
+    'color.grep=false',
     'grep',
     '-I',
     '-o',
     '-z',
+    '--no-line-number',
+    '--no-column',
+    '--no-color',
     '-E',
     'npm_(package_(name|version)|lifecycle_event)',
     '--',
@@ -152,26 +159,50 @@ export function npmVarsReadIn(dirs: readonly string[]): (dir: string) => Readonl
     ':!:**/vx.lock.json',
     ':!:vx.lock.json',
     ':!:.vx',
+    ':!:**/.vx',
+    // A workflow file names them for the CI job, not for a package's script.
+    ':!:.github',
   ])
-  const byDepth = [...dirs].sort((a, b) => b.length - a.length)
+  const byDepth = [...real.keys()].sort((a, b) => b.length - a.length)
   for (const line of out.split('\n')) {
     const cut = line.indexOf('\0')
     if (cut === -1) continue
+    const v = line.slice(cut + 1)
+    // A cut-short last line (git stopped on an unreadable file) names no whole variable.
+    if (!NPM_VARS.has(v)) continue
     const file = path.join(top, line.slice(0, cut))
     const owner = byDepth.find((d) => file.startsWith(d.endsWith(path.sep) ? d : d + path.sep))
     if (owner === undefined) continue
-    let vars = at.get(owner)
-    if (vars === undefined) at.set(owner, (vars = new Set()))
-    vars.add(line.slice(cut + 1))
+    const dir = real.get(owner)!
+    let vars = at.get(dir)
+    if (vars === undefined) at.set(dir, (vars = new Set()))
+    vars.add(v)
   }
   return (dir) => at.get(dir) ?? none
 }
 
-/** git's answer, or '' when it fails or cannot start (no git, a directory that is gone). */
+const NPM_VARS = new Set(['npm_package_name', 'npm_package_version', 'npm_lifecycle_event'])
+
+function realOr(dir: string): string {
+  try {
+    return realpathSync(dir)
+  } catch {
+    return dir
+  }
+}
+
+/**
+ * git's stdout, or '' when it cannot start (no git, a directory that is gone).
+ * A failing exit keeps what it printed: `git grep` exits 2 on one unreadable
+ * file after printing every match it found.
+ */
 function gitOut(cwd: string, args: string[]): string {
   try {
-    const r = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'ignore' })
-    return r.exitCode === 0 ? r.stdout.toString() : ''
+    return Bun.spawnSync(['git', ...args], {
+      cwd,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    }).stdout.toString()
   } catch {
     return ''
   }

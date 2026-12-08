@@ -1573,7 +1573,8 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - The first two are read from an imported `package.json`, so a version bump reaches them.
 - A field the manifest lacks stays unset, as npm leaves it.
 - Any other `$npm_*` the script reads gets a TODO.
-- A package whose own committed files read one (a Vite config's `process.env.npm_package_version`) gets it on every script. Its `package.json` and docs do not count.
+- A package whose own committed files read one (a Vite config's `process.env.npm_package_version`) gets it on every script. Its `package.json`, docs and `.github` do not count.
+- A shared config in another package does not count either: name the variable in the script, or define it by hand.
 - A script that runs `wireit` gets `$npm_lifecycle_event` too: wireit reads the script's name from it (react-router's `"build": "wireit"`).
 - That holds in Turbo repos too.
 

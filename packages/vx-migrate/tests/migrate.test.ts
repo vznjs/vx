@@ -1682,6 +1682,58 @@ describe('migrateTurbo: the npm_* variables', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+  // A Vite config reads `process.env.npm_package_version` out of the
+  // command's sight: the package's own files count as naming it. A manifest
+  // with no name defines no name (`vx lock` refuses the field), and a
+  // symlinked package dir still matches git's real paths.
+  it('a file of the package that reads one defines it', async () => {
+    const root = await makeRoot('vx-migrate-npm-files-')
+    try {
+      await writeFile(path.join(root, 'turbo.json'), JSON.stringify({ tasks: { b: {} } }))
+      const a = await addPackage(root, 'a', { b: 'vite build' })
+      const c = await addPackage(root, 'c', { b: 'node b.mjs' })
+      await writeFile(path.join(a, 'vite.config.ts'), 'process.env.npm_package_version\n')
+      await writeFile(path.join(c, 'b.mjs'), 'process.env.npm_package_name\n')
+      await mkdir(path.join(root, '.github'))
+      await writeFile(path.join(root, '.github', 'ci.yml'), 'run: echo $npm_package_name\n')
+      for (const cmd of [
+        ['init', '-q'],
+        ['add', '-A'],
+      ])
+        Bun.spawnSync(['git', ...cmd], { cwd: root })
+      const link = path.join(os.tmpdir(), `vx-migrate-npm-link-${process.pid}`)
+      await rm(link, { force: true })
+      await symlink(a, link)
+      try {
+        const meta = (name: string, dir: string, pj: object) => ({
+          name,
+          dir,
+          packageJson: {
+            scripts: { b: name === 'a' ? 'vite build' : 'node b.mjs' },
+            ...pj,
+          } as never,
+          configPath: null,
+        })
+        const plan = await migrateTurbo(
+          root,
+          [meta('a', link, { name: 'a', version: '1.0.0' }), meta('c', c, { version: '1.0.0' })],
+          'ts',
+        )
+        const exec = (dir: string) =>
+          plan.projects.find((p) => p.dir === dir)!.tasks[0]!.task!['exec']
+        expect(exec(link)).toEqual({
+          command: 'vite build',
+          env: { define: { npm_package_version: { raw: 'pkg.version' } } },
+        })
+        // CONTROL: no name in the manifest, no name defined.
+        expect(exec(c)).toEqual({ command: 'node b.mjs' })
+      } finally {
+        await rm(link, { force: true })
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('vx migrate — a repo core finds no workspace root in', () => {

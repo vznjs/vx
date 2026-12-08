@@ -1486,8 +1486,10 @@ function npmScriptEnv(
           : v === 'npm_lifecycle_event'
             ? script
             : undefined
-    if (typeof value !== 'string') unset.add(v!)
-    else if (manifestField !== undefined && v !== 'npm_lifecycle_event')
+    if (typeof value !== 'string') {
+      // Only a file read it: unset there too, as under `nx run`; no to-do.
+      if (named.includes(v!)) unset.add(v!)
+    } else if (manifestField !== undefined && v !== 'npm_lifecycle_event')
       env[v!] = manifestField(v === 'npm_package_name' ? 'name' : 'version')
     else env[v!] = value
   }
