@@ -356,6 +356,8 @@ export class Engine {
   private readonly efsV: Float64Array
   /** `efs` and `D` with each task past its time on a guess ending now: the line a late ask is timed by. */
   private efs0: Float64Array
+  /** Where `efs0` is kept while a task runs past its time. */
+  private readonly efsOver: Float64Array
   private line = 0
   private readonly avail: Float64Array
 
@@ -473,6 +475,7 @@ export class Engine {
     this.efs = new Float64Array(n)
     this.efsV = new Float64Array(n)
     this.efs0 = this.efs
+    this.efsOver = new Float64Array(n)
     this.avail = new Float64Array(this.platforms)
   }
 
@@ -1031,7 +1034,7 @@ export class Engine {
     // took the line, and the ask of w -> e's worker, timed by it, slid each decide and e ended 20 s late)
     let over = false
     for (let i = 0; i < n && !over; i++) over = this.overrun(i)
-    const e0 = (this.efs0 = over ? new Float64Array(n) : efs)
+    const e0 = (this.efs0 = over ? this.efsOver : efs)
     let line = 0
     for (let x = 0; x < n; x++) {
       const i = order[x]!
@@ -1058,7 +1061,8 @@ export class Engine {
       if (over) {
         let m0 = firstRun[this.plat[i]!]!
         for (let q = dOff[i]!; q < dOff[i + 1]!; q++) m0 = Math.max(m0, e0[dArr[q]!]!)
-        e0[i] = m0 + (this.overrun(i) ? this.progress[i]! : took) + af
+        // running past its time, it ends now: queued behind its worker's tasks, it began after m0
+        e0[i] = (this.overrun(i) ? Math.max(t, m0 + this.progress[i]!) : m0 + took) + af
         line = Math.max(line, e0[i]!)
       }
     }
