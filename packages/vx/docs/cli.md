@@ -2077,7 +2077,8 @@ The npm launcher:
 - It comes from the kernel and from the launcher: vx takes the copy as
   the same stop, so its tasks keep their grace.
 - Either way it dies of the signal vx died of, as vx does.
-- So does a compiled vx that hands the call to the workspace's own.
+- A compiled vx that hands the call to the workspace's own becomes it
+  (`execve`), so signals and the exit are the local vx's.
 
 A reader that leaves does not change the code:
 
@@ -4160,9 +4161,8 @@ vx 0.0.640 (/repo/node_modules/@vzn/vx-linux-x64/vx, handed off from /usr/local/
 - An npm install's launcher does the walk in the shell, a test per level
   and no fork, and `exec`s the local vx.
 - The compiled binary checks one path per level before it loads
-  anything, then runs the local vx with its stdio.
-- It passes on a signal sent to it alone, and exits with the local vx's
-  code.
+  anything, then becomes the local vx (`execve`), stdio and pid
+  included: a signal, even a SIGKILL, reaches the run itself.
 - A local vx that cannot start (its `.bin/vx` lost the executable bit, or
   names a missing interpreter) is named, with exit 126 or 127 as a shell
   gives: reinstall the workspace's dependencies.
@@ -7099,7 +7099,7 @@ VX_RUN_CONCURRENCY=4 vx run build --all
 | `VX_DEBUG_DUMPABLE`               | [`debug.dumpable`](schema.md#settings)             | Linux: keep vx dumpable, so strace or a debugger can read its memory and `/proc/<pid>/fd`, and an unsandboxed task its env.                                                                                                                                                                                                                                                                      |
 | `VX_DEBUG_STRACE`                 | [`debug.strace`](schema.md#settings)               | Linux: report a sandboxed task's refused reads with strace, not vx's own observer.                                                                                                                                                                                                                                                                                                               |
 | `VX_HANDED_OFF`                   | —                                                  | Set by a global vx that hands the call to the project's own (§ Which vx runs): the path of the vx that handed off, so the receiver does not hand off again.                                                                                                                                                                                                                                      |
-| `VX_SIGNAL_RELAY`                 | —                                                  | Set to `1` by a parent that relays stop signals (the Node launcher, a handing-off vx): a group stop's copy is the same stop, not a second one. vx removes it at start.                                                                                                                                                                                                                           |
+| `VX_SIGNAL_RELAY`                 | —                                                  | Set to `1` by a parent that relays stop signals (the Node launcher): a group stop's copy is the same stop, not a second one. vx removes it at start.                                                                                                                                                                                                                                             |
 | `VX_JIT_TIERED`                   | —                                                  | Set to `1` with `BUN_JSC_useFTLJIT=false` by the npm launcher, or to `big` by a compiled vx restarting a run in a workspace whose `.vx/projects.lock` is 128 KiB or more (a smaller run ends before that tier pays back its restart), to turn JSC's top JIT tier off (its compiles never paid back within a run). vx removes both at start; one the user set is theirs.                          |
 | `VX_IGNORED_SIGNALS`              | —                                                  | Set by a global vx that hands off when it was started with SIGINT or SIGHUP ignored (`vx run build &` in a script, nohup): those names, comma-separated, so the local vx keeps them ignored. vx removes it at start.                                                                                                                                                                             |
 | `VX_RUN_WORKSPACE`, `VX_RUN_TASK` | —                                                  | Set by vx on every task (below); a `vx run` a task starts reads them back.                                                                                                                                                                                                                                                                                                                       |

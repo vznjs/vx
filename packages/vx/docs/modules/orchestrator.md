@@ -2742,7 +2742,7 @@ terminal closed (2026-10-08). Nor does one started with SIGINT ignored
 (a script's `vx run build &`) install a SIGINT handler. `startedIgnoring`
 (`util.md`) reads each disposition once, before the first handler.
 
-Under a parent that relays stops (the Node launcher, a handing-off vx,
+Under a parent that relays stops (the Node launcher,
 Bun's `bun vx` runner), a stop sent to the whole group arrives twice; the
 copy is the same stop, not "now" (`util.md`).
 

@@ -16,8 +16,8 @@ const NUMBER = { SIGHUP: 1, SIGINT: 2 } as const
 const ignored = new Map<keyof typeof NUMBER, boolean>()
 /**
  * Set by a global vx handing off (handoff.ts): the signals it was started
- * deaf to. Bun's spawn gives a child every signal at its default, so the
- * local vx cannot read the ignore off its own disposition.
+ * deaf to. The exec keeps them ignored too; the name is the answer where a
+ * disposition cannot be read.
  */
 export const IGNORED_SIGNALS_ENV = 'VX_IGNORED_SIGNALS'
 let handed: string[] | undefined

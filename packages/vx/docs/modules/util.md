@@ -1543,7 +1543,7 @@ evalWatcher(): EvalWatch | undefined              // read by config-eval.ts eval
   done, and the verb settles first with the run's verdict; the claim
   keeps bin.ts from exiting 1 ahead of it.
 
-- `dieOf` is how vx and its hand-off die of a stop signal: listeners
+- `dieOf` is how vx dies of a stop signal: listeners
   off, the signal sent to itself, then a synchronous wait until it lands
   (1 s bound, the caller's exit code the fallback). A kill can land after
   it returns (another thread took it, a tracer held it), and the
@@ -1710,8 +1710,7 @@ plugin's warning, `maskedLine`), `orchestrator/plugin-host.ts` and
 ## util/hide-env
 
 `hideEnvFromTasks()`, called once at the start of every verb
-(`cli/index.ts`, 2026-10-13), and by a global vx before it hands off to
-the project's (`handoff.ts`), since it waits out the run. A task gets only the variables it
+(`cli/index.ts`, 2026-10-13). A task gets only the variables it
 declares, but vx's own process still holds the rest, and an unsandboxed
 task, which runs as the same user, could read them: on Linux from
 `/proc/<vx pid>/environ`, on macOS through `ps eww`.
@@ -2016,10 +2015,10 @@ export const IGNORED_SIGNALS_ENV = 'VX_IGNORED_SIGNALS' // a hand-off names the 
   trampoline's compile).
 - False elsewhere and when the read fails: a handler is installed, as
   before.
-- A global vx handing off names the ones it was started deaf to in
-  `VX_IGNORED_SIGNALS` (Bun spawns the local vx with every signal at its
-  default), and the local vx reads them from there, removes the variable
-  and installs a listener that does nothing: that is the ignore.
+- A global vx handing off becomes the local vx (`execve`), and the
+  kernel keeps an ignored signal ignored across it. It also names them in
+  `VX_IGNORED_SIGNALS`; the local vx reads them from there, removes the
+  variable and installs a listener that does nothing.
 - Read once per process, before the first handler: `signals.ts` and
   `vx watch` ask it before they install theirs, as does `vx lock`'s
   `exitOnStop` (a `nohup vx lock` died of the hang-up), and a removed handler
@@ -2037,7 +2036,7 @@ through a hang-up; each fails with the handler installed regardless).
 ### Purpose
 
 A parent that relays stop signals to vx (`npm-launcher.cjs` where Node
-cannot `execve`, a global vx handing the call off) shares vx's process
+cannot `execve`) shares vx's process
 group. Outside a terminal's foreground it passes on every stop, since it
 cannot tell one sent to it alone from one sent to the whole group. A
 group stop (`kill -TERM -<pgid>`, a hang-up to a background job) then
@@ -2058,7 +2057,7 @@ export function relayedCopy(signal: string, earlier: string | undefined): boolea
 ```
 
 - The parent sets `VX_SIGNAL_RELAY=1`; `bin.ts` takes it out of the env
-  first, so no task and no vx it hands off to inherits it.
+  first, so no task inherits it.
 - `stopActedOn` marks the end of vx's work on a stop (`holdSignals`,
   `forwardSignals`); a relayed copy follows it within 40 ms.
 - `relayedCopy` is true for the same signal again under a marked parent,
@@ -2073,7 +2072,8 @@ export function relayedCopy(signal: string, earlier: string | undefined): boolea
 ### Tests
 
 `tests/relayed-signal.test.ts`: a group SIGTERM and a group SIGHUP
-through the Node launcher, a group SIGTERM through a hand-off, and a
+through the Node launcher, a group SIGTERM through a hand-off (heard
+once: the hand-off is an execve), and a
 group SIGINT through a launcher that relays it unmarked and through the
 real `bun vx`, each leave the task its grace to clean up; under that
 launcher a second SIGINT 200 ms later still ends the grace at once.

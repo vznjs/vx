@@ -457,10 +457,8 @@ export async function localVx(
   compiled: boolean,
   uid?: number,
 ): Promise<string | null>
-// run it with this process's stdio and arguments, pass on a signal sent to
-// this vx alone (from its first instant: the handlers precede the spawn),
-// exit with its code; die of the SIGINT, SIGTERM or SIGHUP it
-// died of (another signal: 128 + signo), so a script running vx stops too
+// become it (execve) with this process's stdio and arguments: its pid,
+// signals and exit are this vx's; one it cannot start is named, 126 or 127
 export async function handOff(bin: string, args: readonly string[]): Promise<never>
 // the git top-level holding `dir` (a `.git` dir, or a worktree's `.git` file;
 // a submodule's goes on to its superproject), null outside git; once per dir
@@ -506,6 +504,7 @@ export function vxPath(): string // the compiled binary, else the source entry
   the shapes (a local install, none, the global itself, a pnpm symlink,
   a submodule, a worktree) for both halves, and
   `tests/workspace-root-file.test.ts` the root.
-- The vx that hands off waits out the run beside its tasks, so it hides
-  its env first (`util/hide-env`), as every verb does; it never reaches
-  the verb that would (`tests/hide-env.unsafe.test.ts`).
+- The vx that hands off is gone once the local one starts (`execve`):
+  nothing waits beside the run, so a SIGKILL to the global's pid stops
+  the run too. Spawned and waited on, it left the local vx running with
+  its tasks and the run lock (Turbo 45a8dea, `tests/handoff.test.ts`).
