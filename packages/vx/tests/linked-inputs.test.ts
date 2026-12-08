@@ -728,7 +728,8 @@ describe('a link into another project keys as the link', () => {
     return b
   }
 
-  for (const declared of [`'assets'`, `'./assets/**'`])
+  // A brace alternative is a literal too: `{assets,x}` was refused.
+  for (const declared of [`'assets'`, `'./assets/**'`, `'{assets,x}'`])
     it(
       `takes ${declared} as declaring a linked file under it`,
       async () => {
@@ -741,7 +742,13 @@ describe('a link into another project keys as the link', () => {
       TIMEOUT,
     )
 
-  for (const declared of [`'assets/**', '!assets/old'`, `'assets/**', '!./assets/old/**'`])
+  // `!{assets/old,x}` was not seen: the file counted as declared, an edit
+  // behind the link moved neither key, and b replayed its old output.
+  for (const declared of [
+    `'assets/**', '!assets/old'`,
+    `'assets/**', '!./assets/old/**'`,
+    `'assets/**', '!{assets/old,x}'`,
+  ])
     it(
       `is refused when ${declared} takes the linked file back`,
       async () => {
