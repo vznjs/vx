@@ -115,7 +115,7 @@ it(
     })
     expect(r.ok).toBe(true)
     expect(lines.filter((l) => l.startsWith('[vx] app#read:'))).toEqual([
-      "[vx] app#read: `packages/lib/src/a.txt` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }",
+      "[vx] app#read: `packages/lib/src/a.txt` changed after its key was taken while lib#fmt ran — the result stands, but is not saved under a key that no longer describes it; vx cannot tell lib#fmt's writes from this task's: make one depend on the other so they never run together",
     ])
     // The old bytes back: no entry holds the new ones under their key.
     gitIn(root)('checkout', '--', 'packages/lib/src/a.txt')

@@ -1048,7 +1048,12 @@ one status line names the file (``[vx] app#format: `packages/app/a.ts`
 changed after its key was taken — …``), and the run forgets what it
 knew about the project, as after an uncached task (§ Cache key
 derivation, step 11). This covers a formatter rewriting its own input
-(turborepo#10111) and a user's edit mid-run (turborepo#1146). Under
+(turborepo#10111) and a user's edit mid-run (turborepo#1146). When
+another command that may write the file ran beside it, the line names
+that task (`while lib#fmt ran`) and says to make one depend on the
+other, or, for a server, to keep it from writing the file: vx cannot
+tell its writes from the task's own (trpc's `typecheck` read the
+`package.json` its sibling `build` rewrote). Under
 `outputs.clean: false` the outputs it kept are dated to just before the
 run: left newer than the edit, a tool that judges by mtime (`tsc -b`,
 make) found itself up to date next run and saved the old bytes under
