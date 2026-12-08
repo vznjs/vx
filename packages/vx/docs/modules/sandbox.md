@@ -455,6 +455,7 @@ export function refusedWrites(
   scratch?: readonly string[], // pending write globs a write may land under; one left in the scratch at the end is reported
   readable?: readonly string[], // what the sandbox mounts readable: a mkdir, openat2 or timestamp change there wrote nothing
   widened?: { entries; granted }, // `widenedEntries` at task start and the write grants: a write there is judged by the grants
+  cwd?: string, // the task's cwd: a mkdir of it or above it wrote nothing (bwrap made the path)
 ): SandboxViolation[]
 // the writes refused past the wall, as paths: a failed task's hint
 export function refusedWritesOutside(violations, opts: { within; linked?; config; skip }): string[]

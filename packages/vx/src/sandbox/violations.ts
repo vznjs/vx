@@ -1058,11 +1058,14 @@ export function refusedWrites(
     entries: ReadonlyMap<string, ReadonlySet<string>>
     granted: readonly string[]
   },
+  /** The task's cwd: bwrap makes it and the path to it, so a mkdir there is no write. */
+  cwd?: string,
 ): SandboxViolation[] {
   const real = realPathOnce()
   const binds = new Set(writable.map((w) => real(absolutize(w))))
   const granted = new Set((widened?.granted ?? []).map((w) => real(absolutize(w))))
   const globs = scratch.map(globOf)
+  const cwdReal = cwd === undefined ? undefined : real(cwd)
   // Whether a write `binds` covers lands under a widened directory where
   // no grant covers it, and so is reported (see above).
   const undeclared = (syscall: string, abs: string): boolean => {
@@ -1136,6 +1139,11 @@ export function refusedWrites(
     // So does one a read grant shows, or holds: `mkdir -p src` under
     // `read: ['src']` failed a clean task the same way (X-82).
     if (!bound && syscall.startsWith('mkdir') && inSandbox(abs, binds, readable)) continue
+    // pytest's `mkdir(parents=True, exist_ok=True)` of its cache's parent,
+    // the cwd, met EEXIST under `sandbox: {}`, and the fix granted
+    // `write: ['./']`: the whole project.
+    if (!bound && syscall.startsWith('mkdir') && cwdReal !== undefined && atOrUnder(cwdReal, abs))
+      continue
     // A write where the sandbox can read met the read-only bind and
     // landed nothing; a read there was granted. Either way, nothing to say:
     // judged a write, a granted `openat2(O_RDONLY)` failed a clean task.

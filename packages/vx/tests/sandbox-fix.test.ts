@@ -430,6 +430,18 @@ describe('sandboxFix', () => {
     })
   })
 
+  // pytest makes its cache's parent, the cwd, with `exist_ok`: under
+  // `sandbox: {}` that mkdir met EEXIST, and the fix granted `write: ['./']`.
+  it('grants no write for a mkdir of the cwd or above it', () => {
+    const records = [`deny mkdir ${dir}`, `deny mkdir ${path.dirname(dir)}`]
+    expect(refusedWrites(records, [], [], [], undefined, dir)).toEqual([])
+    // CONTROL: without the cwd, the same records are refused writes.
+    expect(refusedWrites(records, []).map((v) => v.path)).toEqual([dir, path.dirname(dir)])
+    // CONTROL: a mkdir inside the cwd still is one.
+    const inside = refusedWrites([`deny mkdir ${dir}/gen`], [], [], [], undefined, dir)
+    expect(inside.map((v) => v.path)).toEqual([`${dir}/gen`])
+  })
+
   // A fresh `cargo build` makes `target` as `target<6 random>` and renames it:
   // the fix granted `['target/', 'targetoAvQw2/']`, and every run after made
   // that empty, random directory in the project.
