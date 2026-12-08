@@ -561,7 +561,10 @@ function buildGraph(
     const own = `\npatch\0${key}\0${file}\0${files.get(file) ?? ''}`
     let hit = false
     for (const [p, e] of lock.packages) {
-      if (e.id !== key && e.id.slice(0, e.id.lastIndexOf('@')) !== key) continue
+      // The name ends at the first `@` past a scope's: a specifier can hold one
+      // (`pkg.pr.new/o/r/x@123`, `git@host`), and cut at the last the patch
+      // reached none of those entries.
+      if (e.id !== key && e.id.slice(0, e.id.indexOf('@', 1)) !== key) continue
       material[index.get(p)!] += own
       hit = true
     }

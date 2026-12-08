@@ -410,3 +410,25 @@ it('refuses a real patched file: tarball install behind a patch edit, under eith
     }
   }
 }, 60_000)
+
+// Turbo 784264b6: a copy whose specifier holds an `@` (a pkg.pr.new
+// tarball) was named by its last `@`, so a patch keyed by its bare name
+// found no copy to compare, and a patch edit before the install passed.
+it('compares a copy whose specifier holds an @ against a patch keyed by name', async () => {
+  const url = 'https://pkg.pr.new/o/r/is-number@123'
+  await write({
+    ...WORKSPACE,
+    'bun.lock': WORKSPACE['bun.lock']
+      .replaceAll('"is-number": "7.0.0" }', `"is-number": "${url}" }`)
+      .replace('"is-number@7.0.0": "patches/', '"is-number": "patches/')
+      .replace('["is-number@7.0.0", "", {}, "sha512-7"]', `["is-number@${url}", {}, "sha512-7"]`),
+    'patches/is-number@7.0.0.patch': PATCH2,
+    'node_modules/is-number/package.json': PKG,
+    [`node_modules/is-number/${tag(PATCH1)}`]: '',
+  })
+  expect((await run()).result).toContain('carries another patch than patches/is-number@7.0.0.patch')
+  // CONTROL: the install applied the patch the file holds.
+  await rm(path.join(root, 'node_modules/is-number', tag(PATCH1)))
+  await write({ [`node_modules/is-number/${tag(PATCH2)}`]: '' })
+  expect(await run()).toEqual({ said: [], result: 'ok' })
+})

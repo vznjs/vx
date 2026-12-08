@@ -59,3 +59,16 @@ it('CONTROL: a patch naming no entry still moves every workspace', () => {
     'packages/b',
   ])
 })
+
+// Turbo 784264b6: an id whose specifier holds an `@` (a pkg.pr.new tarball,
+// a `git@` ssh URL) was cut at its last `@`, so a patch keyed by the bare
+// name matched no entry and re-keyed every workspace.
+it('a patch keyed by bare name reaches an entry whose specifier holds an @', () => {
+  const url = 'https://pkg.pr.new/o/r/is-number@123'
+  const at = (patchKey: string) =>
+    lock(patchKey)
+      .replace('"is-number": "7.0.0" }', `"is-number": "${url}" }`)
+      .replace('["is-number@7.0.0", "", {}, "sha512-n7"]', `["is-number@${url}", {}, "sha512-n7"]`)
+  expect(at('is-number')).toContain(url)
+  expect(moved(at('is-number'), at('is-number'), 'h1', 'h2')).toEqual(['packages/a', 'packages/b'])
+})

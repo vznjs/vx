@@ -139,6 +139,7 @@ The file is `bun.lock`.
 - So a version bump re-keys the workspace and the projects linking it.
 - Each `patchedDependencies` entry, and the content of its patch file, counts with the package it patches. bun.lock records only the path.
 - So a patch edit re-keys only the projects reaching it.
+- A patch keyed by bare name reaches every copy of that name, a URL whose path holds an `@` too (`https://pkg.pr.new/o/r/x@123`).
 - A `file:` directory dependency counts with the directory's content, as under pnpm. So does a `link:` to a directory that is no workspace.
 - Bun copies the first and links the second, recording only the path. The copy counts too, where a workspace finds it: its own `node_modules/<name>`, then the root's.
 - A workspace's own copy counts for that workspace alone. So a project adding the dependency re-keys only itself.

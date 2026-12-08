@@ -74,7 +74,7 @@ export interface LockfileOptions {
 const FACTS = '\0'
 
 /** Bumps when a digest folds differently or the memo holds more (its identity). */
-const DIGEST_VERSION = 36
+const DIGEST_VERSION = 37
 
 let memoVersion: number | undefined
 /**

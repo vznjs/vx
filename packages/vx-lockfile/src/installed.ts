@@ -551,13 +551,18 @@ function bunPatchCompare(
   store: string | undefined,
 ): Verdict {
   const listed = new Set<string>()
+  // A patch names its package by id or by bare name; the name ends at the
+  // first `@` past a scope's, as a specifier can hold one (pkg.pr.new's
+  // `…/x@123`).
+  const patched = (id: string): boolean =>
+    lock.patches.has(id) || lock.patches.has(id.slice(0, id.indexOf('@', 1)))
   // A `file:` tarball or other non-registry copy counts once bun.lock
   // patches it: its edited patch built against the old copy too. Its store
   // entry spells the id's slashes `+` (`x@..+..+vendor+x.tgz`).
   const byEntry = new Map<string, string>()
   for (const e of lock.packages.values()) {
     if (REGISTRY_ID.test(e.id)) listed.add(e.id)
-    else if (lock.patches.has(e.id)) {
+    else if (patched(e.id)) {
       listed.add(e.id)
       byEntry.set(e.id.replaceAll('/', '+'), e.id)
     }
@@ -579,7 +584,7 @@ function bunPatchCompare(
       ])
     }
   } else {
-    for (const [dir, version] of bunLock().hoistedVersions(lock, (id) => lock.patches.has(id))) {
+    for (const [dir, version] of bunLock().hoistedVersions(lock, patched)) {
       const at = dir.lastIndexOf('node_modules/')
       copies.push([`${dir.slice(at + 'node_modules/'.length)}@${version}`, dir])
     }
@@ -587,7 +592,7 @@ function bunPatchCompare(
   /** The patch file bun.lock names for `id` (by `name@version`, else `name`), read once. */
   const wanted = new Map<string, { file: string; tag: bigint | undefined }>()
   const patchOf = (id: string): { file: string; tag: bigint | undefined } | undefined => {
-    const key = lock.patches.has(id) ? id : id.slice(0, id.lastIndexOf('@'))
+    const key = lock.patches.has(id) ? id : id.slice(0, id.indexOf('@', 1))
     const file = lock.patches.get(key)
     if (file === undefined) return undefined
     let got = wanted.get(file)
