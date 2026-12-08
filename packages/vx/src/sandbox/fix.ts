@@ -10,6 +10,8 @@ import type { SandboxViolation } from '../exec/index.js'
 import { atOrUnder, isCredential, MOUNT_WILDCARDS, toRealPath } from './paths.js'
 import type { SandboxFix } from '../graph/index.js'
 import {
+  anyTaskGlob,
+  asTrees,
   braceAlternatives,
   grantPrefix,
   isLiteralPattern,
@@ -154,10 +156,11 @@ const inProject = (grant: string): boolean =>
 
 /** Whether a path is one the globs, relative to the same directory, match. */
 function keyedBy(globs: readonly string[]): (rel: string) => boolean {
-  const strip = (g: string) => g.replace(/^\.\//, '')
-  const take = globs.filter((g) => !g.startsWith('!')).map((g) => new Bun.Glob(strip(g)))
-  const drop = globs.filter((g) => g.startsWith('!')).map((g) => new Bun.Glob(strip(g.slice(1))))
-  return (rel) => take.some((g) => g.match(rel)) && !drop.some((g) => g.match(rel))
+  // As the key reads them: `!src//old/**` took nothing back here, so a read
+  // there got a grant and no input line.
+  const take = anyTaskGlob(asTrees(globs.filter((g) => !g.startsWith('!'))))
+  const drop = anyTaskGlob(asTrees(globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))))
+  return (rel) => take(rel) && !drop(rel)
 }
 
 /**
