@@ -944,8 +944,12 @@ export class Orchestrator extends RunReport<Worker> {
         if (pin?.only !== undefined && pin.only !== a.id) return false
         if (pin?.avoid !== undefined && pin.avoid === a.id) return false
         if (job.need.platform !== undefined && a.platform !== job.need.platform) return false
-        const memory = Math.min(job.need.memory, a.memory)
-        return !at || a.memory - this.used(a).memory >= memory
+        if (!at) return true
+        // One that filled its worker takes a whole one: free of the run's work, not of the memory
+        // its machine uses itself. Held to all of it, an idle worker never had it free, and a
+        // failed-jobs rerun waited 25 min on @vzn/vx-migrate#test.bun.live (2026-12-08).
+        if (job.need.memory >= a.memory) return a.busy.size === 0 && a.usedMemory === 0
+        return a.memory - this.used(a).memory >= job.need.memory
       },
       // A worker the CI has not started blocks no ask: no worker is promised, so each the plan needs is asked (2026-11-19).
       size: (task, size) => {
@@ -1728,6 +1732,19 @@ export class Orchestrator extends RunReport<Worker> {
               : `${j.req.taskId} sent to ${a.label} ${s(j.sentAt)} ago, not begun`,
         )
       }
+    // and, while a worker sits idle, each no worker took: one waited 25 min beside an idle worker
+    // and the run said nothing (a failed-jobs rerun of PR 6175's CI, 2026-12-08). With none idle,
+    // a wait is for workers to start or have room; one just joined is about to be sent its tasks.
+    const quiet = this.o.stallMs ?? STALL_MS
+    if (
+      [...this.workers.values()].some(
+        (a) => !a.faulty && a.busy.size === 0 && now - a.joinedAt >= quiet,
+      )
+    )
+      for (const [id, j] of this.waiting)
+        lines.push(
+          `${id}: waiting for a worker for ${Math.round((now - (j.queuedAt ?? now)) / 1000)} s`,
+        )
     if (lines.length === 0) return
     this.movedAt = now
     this.trace.mark(ORCHESTRATOR, 'stalled', { waiting: lines })

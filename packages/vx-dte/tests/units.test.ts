@@ -3405,6 +3405,37 @@ it('a task whose command ended stays its worker’s while it saves, and a quiet 
   }
 }, 30_000)
 
+// A failed-jobs rerun of PR 6175's CI sat 25 min with a task no worker took
+// and said nothing: the stall named only tasks on workers (2026-12-08).
+it('a quiet run names a task no idle worker took', async () => {
+  const waiting: string[] = []
+  const beat = 200
+  const h = await harness(
+    new Map([node('mac', [], 'darwin-arm64')]),
+    undefined,
+    beat,
+    undefined,
+    undefined,
+    { stalled: (w) => waiting.push(w), stallMs: 300 },
+  )
+  try {
+    const a = await h.worker(1, undefined, 'linux-x64')
+    void h.o.execute({ ...h.req('mac'), platform: 'darwin-arm64' })
+    const alive = setInterval(
+      () => void a.say({ type: 'report', running: [], batch: 0, load: { cpu: 0, memory: 0 } }),
+      beat,
+    )
+    try {
+      await Bun.sleep(1_000)
+    } finally {
+      clearInterval(alive)
+    }
+    expect(waiting[0]).toMatch(/^mac: waiting for a worker for \d+ s$/)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
 // An additive task rewrites its upstream's file: restored after it, the
 // upstream put the old bytes back (2026-10-25).
 it('an order lists each dependency after its own dependencies', async () => {
@@ -6307,6 +6338,29 @@ it('a task that filled its worker waits for no bigger one of another platform', 
     await Bun.sleep(50)
     void h.o.execute({ ...h.req('heavy'), platform: 'darwin-arm64' })
     const sent = await Promise.race([mac.batches(), Bun.sleep(2_000).then(() => 'none')])
+    expect(sent).toEqual([['heavy']])
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+// A failed-jobs rerun of PR 6175's CI hung 25 minutes (2026-12-08): its first
+// attempt ran @vzn/vx-migrate#test.bun.live on a full worker, so history said
+// it filled one, and a whole worker books all its memory. An idle worker's
+// machine reads some memory in use, so it never had all of it free: the task
+// waited for good, its worker held idle.
+it('runs a task that filled its worker on an idle one whose machine uses some memory', async () => {
+  const h = await harness(new Map([node('heavy')]), () => ({
+    cores: Infinity,
+    memory: Infinity,
+    above: { cores: 4, memory: Infinity },
+  }))
+  try {
+    const a = await h.worker(4, 'small#1')
+    await a.say({ type: 'report', running: [], batch: 0, load: { cpu: 0.1, memory: 10, tasks: 0 } })
+    await Bun.sleep(50)
+    void h.o.execute(h.req('heavy'))
+    const sent = await Promise.race([a.batches(), Bun.sleep(2_000).then(() => 'none')])
     expect(sent).toEqual([['heavy']])
   } finally {
     await h.stop()
