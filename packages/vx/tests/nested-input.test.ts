@@ -142,6 +142,22 @@ describe('a glob that reaches into a nested project past its fixed prefix', () =
     expect(await lockError(await workspace(['src/**'], ['d*/**', '!dist/**']))).toBeNull()
   })
 
+  // `*//d.txt` split into an empty segment that matched no folder, so the
+  // respelled glob skipped the refusal and the boundary dropped the files.
+  it.each([['*//d.txt'], ['./*/./d.txt'], ['.//*/d.txt']])(
+    'is refused however the glob is spelled: %s',
+    async (g) => {
+      expect(await lockError(await workspace([g]))).toContain(
+        'which reaches into the project packages/a/dist',
+      )
+    },
+  )
+
+  it('is no refusal when a respelled negation takes it back', async () => {
+    expect(await lockError(await workspace(['*/d.txt', '!dist//**']))).toBeNull()
+    expect(await lockError(await workspace(['*/d.txt', '!{./dist/**,x}']))).toBeNull()
+  })
+
   it('is refused for a root output reaching a member through its parent folder', async () => {
     const root = await makeWorkspace({ prefix: 'vx-nested-root-', workspaceFile: false })
     roots.push(root)
