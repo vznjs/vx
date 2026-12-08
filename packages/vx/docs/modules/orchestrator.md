@@ -574,10 +574,6 @@ export function keepsOutcome(o: TaskOutcome): boolean
 // attempt-outputs.ts: the declared globs a run matched no file for, where the files are (a remote executor's worker);
 // a trailing-slash glob (`out/`) matches only a folder
 export function missingOutputs(sets: readonly OutputSet[]): string[]
-// miss-save.ts: the folders a wildcard with no `**` reached that hold a file `saved` lacks (null:
-// any file); the save is withheld, as `dist/*` saved `dist/index.html` without `dist/assets/`
-export function reachedFolders(set: OutputSet, saved: ReadonlySet<string> | null): ReachedFolder[]
-export function wholeTreeOf(glob: string): string // what the warning says to write: `dist/*` → `dist/**`
 export function outputsMissingFacts(
   missing: readonly string[],
   sets: readonly { readonly base: string; readonly globs: readonly string[] }[],
@@ -1121,6 +1117,10 @@ replays under a green result; treat edits like `execute-task.ts` ones.
 ### Public surface
 
 ```ts
+// the folders a wildcard with no `**` reached that hold a file `saved` lacks (null: any file);
+// the save is withheld, as `dist/*` saved `dist/index.html` without `dist/assets/`
+export function reachedFolders(set: OutputSet, saved: ReadonlySet<string> | null): ReachedFolder[]
+export function wholeTreeOf(glob: string): string // what the warning says to write: `dist/*` → `dist/**`
 export interface OutputDirSnapshot {
   hash: string
   projectDir: string
