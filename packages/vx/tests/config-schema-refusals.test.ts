@@ -574,7 +574,12 @@ describe('task refusals the sweep found unheld (item 653)', () => {
         outputs: { files: ['dist/**', g] },
         cache: true,
       })
-    for (const g of ['workspace-outputs/**', './workspace-outputs/o', 'workspace-outputs']) {
+    for (const g of [
+      'workspace-outputs/**',
+      './workspace-outputs/o',
+      'workspace-outputs',
+      '{out,workspace-outputs}/**',
+    ]) {
       expect(out(g)).toBe(
         `${CFG}: tasks.t.outputs.files: "${g}" is under workspace-outputs/, a name vx's ` +
           `artifacts reserve for outputs.workspaceFiles — write the task's files to another directory`,
