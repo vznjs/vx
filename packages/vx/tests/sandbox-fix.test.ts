@@ -213,6 +213,22 @@ describe('sandboxFix', () => {
     })
   })
 
+  // `!src//old/**` took nothing back in the fix's own match, so a read of
+  // src/old/x.js got a grant and no input: granted, unkeyed, a stale hit.
+  // A literal folder (`src`) keys its tree, and the fix named it again.
+  it.each([
+    [['src/**', '!src//old/**'], ['src/old/x.js']],
+    [['src/**', '!{./src/old,x}'], ['src/old/x.js']],
+    [['src'], []],
+    [['{src,lib}'], []],
+    [['.//src/**'], []],
+  ])('reads the input globs as the key does: %j', (files, named) => {
+    mkdirSync(path.join(dir, 'src/old'))
+    writeFileSync(path.join(dir, 'src/old/x.js'), '')
+    const denial = v('deny(1) file-read-data', ['read'], path.join(dir, 'src/old/x.js'))
+    expect(sandboxFix([denial], dir, dir, undefined, { files }).inputs ?? []).toEqual(named)
+  })
+
   // Angular probes `.git` from a root project: the fix named it for
   // `inputs.files`, a path git lists nothing under.
   it('never names the repository for the key', () => {
