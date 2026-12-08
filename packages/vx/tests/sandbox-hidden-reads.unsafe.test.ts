@@ -302,9 +302,59 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
     ])
   })
 
-  it('CONTROL: a task whose key holds no hidden file passes and is saved', async () => {
+  // Prettier in a project, the root `.prettierrc` hidden, checked on its
+  // defaults and passed where a plain run failed; nothing said so. Linux:
+  // macOS reads its log once at exit, and a fast pass has no record yet.
+  it.skipIf(process.platform !== 'linux')(
+    'a task whose key holds no hidden file passes, is saved, and names what was hidden',
+    async () => {
+      await addProject(root, 'app', {
+        config: cached('(cat < ../../tsconfig.base.json || echo fallback) > out.txt', ['.'], []),
+      })
+      const o = await t()
+      expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual([
+        'success',
+        true,
+        [
+          `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+            `not reported as violations: ${root}/tsconfig.base.json. If the task reads one, grant ` +
+            "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`, and, if the output depends " +
+            "on it, key it: `inputs: { workspaceFiles: ['tsconfig.base.json'] }`.",
+        ],
+      ])
+    },
+  )
+
+  it('CONTROL: a pass that reads only its own project names nothing', async () => {
     await addProject(root, 'app', {
-      config: cached('(cat < ../../tsconfig.base.json || echo fallback) > out.txt', ['.'], []),
+      config: cached('(cat < ../../absent.json || echo fallback) > out.txt', ['.'], []),
+    })
+    const o = await t()
+    expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])
+  })
+
+  it('CONTROL: a pass that probed a workspace .env names nothing', async () => {
+    await writeFile(path.join(root, '.env'), 'TOKEN=x\n')
+    await addProject(root, 'app', {
+      config: cached(
+        '(cat < ../../.env || echo none) >/dev/null 2>&1; echo ok > out.txt',
+        ['.'],
+        [],
+      ),
+    })
+    const o = await t()
+    expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])
+  })
+
+  it('CONTROL: a pass that lists a hidden folder or stats the repository names nothing', async () => {
+    await mkdir(path.join(root, 'shared'))
+    await writeFile(path.join(root, 'shared', 'a.txt'), 'a\n')
+    await addProject(root, 'app', {
+      config: cached(
+        '(ls ../../shared; test -d ../../.git) >/dev/null 2>&1; echo ok > out.txt',
+        ['.'],
+        [],
+      ),
     })
     const o = await t()
     expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])

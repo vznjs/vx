@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import type { SandboxViolation } from '../exec/index.js'
 import { lstatOrAbsent, procfsIsOwn, relPosix, statOrAbsent, taskGlobOf } from '../util/index.js'
 import { bindableWrites } from './binds.js'
-import { atOrUnder, loopbackPorts, toRealPath } from './paths.js'
+import { atOrUnder, isCredential, loopbackPorts, toRealPath } from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
 import { hiddenLink, hiddenReadsOutside, refusedWritesOutside } from './violations.js'
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
@@ -262,6 +262,33 @@ export function addHints(
           `(${args.cwd}): it saw that directory empty, so a test runner finds no test file and ` +
           "passes. If it reads its project, grant it: `sandbox: { allow: { read: ['.'] } }`.",
       })
+  }
+
+  // A pass that looked for a workspace file the wall hid: Prettier in a
+  // project found no root `.prettierrc`, checked on its defaults, and the
+  // pass was saved; plain, it failed. Only a task with inputs, and only
+  // files in the workspace: outside it the wall hides credentials alone. A
+  // walled path (`.git`) has no grant to give, and a directory's grant
+  // would key all of it.
+  if (exitCode === 0 && args.keyRoot !== undefined) {
+    const root = toRealPath(args.keyRoot)
+    const walls = baselines.denyRead.map(toRealPath)
+    const hidden = hiddenReadsOutside(recorded, {
+      within: args.reportWithin,
+      linked: args.reportLinked,
+      config: args.config,
+      skip: [taskTmpRoot()],
+    }).filter(
+      (p) =>
+        atOrUnder(p, root) &&
+        !walls.some((w) => atOrUnder(p, w) && !atOrUnder(root, w)) &&
+        // A dependency that probed `.env` and swallowed the miss must not be
+        // told how to reach it (fix.ts, Security 2026-10-12).
+        !isCredential(p, []) &&
+        statOrAbsent(p)?.isFile() === true,
+    )
+    if (hidden.length > 0)
+      violations.push(hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args)))
   }
 }
 

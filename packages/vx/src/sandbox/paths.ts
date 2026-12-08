@@ -298,3 +298,15 @@ export function sandboxReads(
     )
   )
 }
+
+// A denial in a credential store is never turned into a grant: an agent
+// applies the fix as given, so a dependency probing ~/.ssh would get
+// its grant suggested and applied (Security, 2026-10-12). The stores are
+// the ones the sandbox denies: a hand copy here missed half of them.
+// `stores` is listed once a fix: listed per violation, 40,000 refused
+// writes held vx's loop 1.4 s, past half a DTE worker's 6 s silence.
+export function isCredential(abs: string, stores: readonly string[]): boolean {
+  const base = path.basename(abs)
+  if (base === '.env' || base.startsWith('.env.')) return true
+  return stores.some((d) => abs === d || abs.startsWith(d + path.sep))
+}
