@@ -430,6 +430,21 @@ describe('sandboxFix', () => {
     })
   })
 
+  // A fresh `cargo build` makes `target` as `target<6 random>` and renames it:
+  // the fix granted `['target/', 'targetoAvQw2/']`, and every run after made
+  // that empty, random directory in the project.
+  it('drops the temp name a tool makes a granted directory under', () => {
+    const at = (p: string) => path.join(dir, p)
+    const w = (call: string, p: string) =>
+      v(`${call}(${at(p)}) = a write no grant covers`, ['write'], at(p))
+    const write = (p: string) => sandboxFix([w('openat', 'target/x'), w('mkdir', p)], dir, dir)
+    for (const temp of ['targetoAvQw2', 'targetNHFlxW', 'targetq3k_x9z1'])
+      expect(write(temp)).toEqual({ write: ['target/'] })
+    // CONTROL: a sibling whose name only starts with it is its own grant.
+    expect(write('targetdir')).toEqual({ write: ['target/', 'targetdir/'] })
+    expect(write('targetlegacy')).toEqual({ write: ['target/', 'targetlegacy/'] })
+  })
+
   // `rm -rf dist; mkdir dist` was granted `['dist', 'dist/']`: the literal
   // is a file vx makes before the run, so vx lock refused the pair.
   it('drops a literal beside its own directory grant', () => {

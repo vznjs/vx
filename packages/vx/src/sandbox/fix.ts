@@ -397,6 +397,14 @@ export function sandboxFix(
     for (const g of fix[k])
       if (dirsNamed.some((d) => d !== g && (g.startsWith(d) || `${g}/` === d))) fix[k].delete(g)
   }
+  // A tool that makes a directory atomically makes `<name><random>` first and
+  // renames it (`cargo build`'s `targetoAvQw2`). With `<name>/` granted, vx
+  // makes it before the run and the tool makes no temp; granted, the temp's
+  // name was an empty directory vx made in the project every run.
+  const writeDirs = [...fix.write].filter((g) => g.endsWith('/'))
+  for (const g of writeDirs)
+    if (writeDirs.some((d) => d !== g && isTempOf(g.slice(0, -1), d.slice(0, -1))))
+      fix.write.delete(g)
   // The project named whole (`placeheld`, a listing of its directory) covers
   // every grant of that kind in it.
   for (const k of ['read', 'write'] as const)
@@ -405,6 +413,18 @@ export function sandboxFix(
   for (const k of Object.keys(fix) as (keyof SandboxFix)[])
     if (fix[k].size > 0) out[k] = [...new Set([...fix[k]].map(mask))].sort()
   return Object.keys(out).length > 0 ? out : undefined
+}
+
+/**
+ * Whether `temp` is `name` and a temp suffix in the same directory: 6 to 8
+ * of `[A-Za-z0-9_]`, as Rust's tempfile, Node's `mkdtemp` and Python's
+ * `mkdtemp` add, with an uppercase letter, digit or `_` among them so a
+ * word (`dist` beside `distribution`) is no temp.
+ */
+function isTempOf(temp: string, name: string): boolean {
+  if (!temp.startsWith(name)) return false
+  const suffix = temp.slice(name.length)
+  return /^[A-Za-z0-9_]{6,8}$/.test(suffix) && /[A-Z0-9_]/.test(suffix)
 }
 
 // Bun names a temp `.<prefix><hash in hex>-<8 hex>.<ext>`, a new name each run:
