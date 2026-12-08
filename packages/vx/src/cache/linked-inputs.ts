@@ -23,6 +23,7 @@ import {
   asTrees,
   braceAlternatives,
   isLiteralPattern,
+  normalizeGlob,
   outputMatcher,
   relPosix,
   splitNegations,
@@ -211,14 +212,21 @@ function reachOf(run: RunBounds, id: string): ReadonlyMap<string, readonly Decla
     let list = out.get(dir)
     if (list === undefined) out.set(dir, (list = []))
     list.push(
-      { task: d, field: 'inputs.files', files: node.config.inputs?.files ?? [] },
-      { task: d, field: 'outputs.files', files: node.config.outputs?.files ?? [] },
+      { task: d, field: 'inputs.files', files: spelled(node.config.inputs?.files) },
+      { task: d, field: 'outputs.files', files: spelled(node.config.outputs?.files) },
     )
     stack.push(...node.deps)
   }
   run.reach.set(id, out)
   return out
 }
+
+/**
+ * A task's globs as its key reads them: `./src/**` declared `src/x` though
+ * matched as written it named nothing, and a link to it was refused.
+ */
+const spelled = (globs: readonly string[] | undefined): string[] =>
+  (globs ?? []).map((g) => (g.startsWith('!') ? `!${normalizeGlob(g.slice(1))}` : normalizeGlob(g)))
 
 /**
  * Whether `rel` (project-relative, `/`-separated) lies under `declared`: a

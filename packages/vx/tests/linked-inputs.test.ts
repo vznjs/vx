@@ -648,6 +648,7 @@ describe('a link into another project keys as the link', () => {
     `'assets/**/*'`,
     `'assets'`,
     `'./assets/'`,
+    `'./assets/**'`,
     `'{src,assets}/**'`,
   ])
     it(
@@ -727,32 +728,34 @@ describe('a link into another project keys as the link', () => {
     return b
   }
 
-  it(
-    'takes a folder literal as declaring a linked file under it',
-    async () => {
-      const b = await fileLink(`'assets'`)
-      expect((await all())['b#build'], said.join('')).toBe('success')
-      await writeFile(path.join(root, 'packages', 'a', 'assets', 'old', 'logo.svg'), 'L2\n')
-      expect((await all())['b#build'], said.join('')).toBe('success')
-      expect(await readFile(path.join(b, 'out.txt'), 'utf8')).toBe('L2\n')
-    },
-    TIMEOUT,
-  )
+  for (const declared of [`'assets'`, `'./assets/**'`])
+    it(
+      `takes ${declared} as declaring a linked file under it`,
+      async () => {
+        const b = await fileLink(declared)
+        expect((await all())['b#build'], said.join('')).toBe('success')
+        await writeFile(path.join(root, 'packages', 'a', 'assets', 'old', 'logo.svg'), 'L2\n')
+        expect((await all())['b#build'], said.join('')).toBe('success')
+        expect(await readFile(path.join(b, 'out.txt'), 'utf8')).toBe('L2\n')
+      },
+      TIMEOUT,
+    )
 
-  it(
-    'is refused when a folder literal takes the linked file back',
-    async () => {
-      await fileLink(`'assets/**', '!assets/old'`)
-      const err = await all().then(
-        () => undefined,
-        (e: unknown) => e as Error & { code?: string },
-      )
-      expect(`${err?.message ?? ''}${said.join('')}`).toContain(
-        'b#build reads packages/b/src/logo.svg in inputs.files, a link into the project a',
-      )
-    },
-    TIMEOUT,
-  )
+  for (const declared of [`'assets/**', '!assets/old'`, `'assets/**', '!./assets/old/**'`])
+    it(
+      `is refused when ${declared} takes the linked file back`,
+      async () => {
+        await fileLink(declared)
+        const err = await all().then(
+          () => undefined,
+          (e: unknown) => e as Error & { code?: string },
+        )
+        expect(`${err?.message ?? ''}${said.join('')}`).toContain(
+          'b#build reads packages/b/src/logo.svg in inputs.files, a link into the project a',
+        )
+      },
+      TIMEOUT,
+    )
 
   // A take-back that reaches nothing under the directory leaves it declared.
   it(
