@@ -263,6 +263,22 @@ export function addHints(
           "passes. If it reads its project, grant it: `sandbox: { allow: { read: ['.'] } }`.",
       })
   }
+
+  // A pass that looked for a workspace file the wall hid: Prettier in a
+  // project found no root `.prettierrc`, checked on its defaults, and the
+  // pass was saved; plain, it failed. Only a task with inputs, and only
+  // files in the workspace: outside it the wall hides credentials alone.
+  if (exitCode === 0 && args.keyRoot !== undefined) {
+    const root = toRealPath(args.keyRoot)
+    const hidden = hiddenReadsOutside(recorded, {
+      within: args.reportWithin,
+      linked: args.reportLinked,
+      config: args.config,
+      skip: [taskTmpRoot()],
+    }).filter((p) => atOrUnder(p, root))
+    if (hidden.length > 0)
+      violations.push(hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args)))
+  }
 }
 
 /**

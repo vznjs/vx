@@ -302,9 +302,28 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
     ])
   })
 
-  it('CONTROL: a task whose key holds no hidden file passes and is saved', async () => {
+  // Prettier in a project, the root `.prettierrc` hidden, checked on its
+  // defaults and passed where a plain run failed; nothing said so.
+  it('a task whose key holds no hidden file passes, is saved, and names what was hidden', async () => {
     await addProject(root, 'app', {
       config: cached('(cat < ../../tsconfig.base.json || echo fallback) > out.txt', ['.'], []),
+    })
+    const o = await t()
+    expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual([
+      'success',
+      true,
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/tsconfig.base.json. If the task reads one, grant ` +
+          "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`, and, if the output depends " +
+          "on it, key it: `inputs: { workspaceFiles: ['tsconfig.base.json'] }`.",
+      ],
+    ])
+  })
+
+  it('CONTROL: a pass that reads only its own project names nothing', async () => {
+    await addProject(root, 'app', {
+      config: cached('(cat < ../../absent.json || echo fallback) > out.txt', ['.'], []),
     })
     const o = await t()
     expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])

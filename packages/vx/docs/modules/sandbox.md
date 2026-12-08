@@ -745,8 +745,10 @@ A cached task whose key holds a file outside the project that no grant
 reaches is failed before it runs (execute-task.ts, `keyedOutsideGrants`), on both platforms: the
 trace records no stat, and oxlint `statx`es its `.oxlintrc.json` before
 opening it, so with the file hidden it passed on its defaults and was
-saved under a key holding the file. A hidden read of a file the key does
-not hold stays silent on a pass: tools probe many paths.
+saved under a key holding the file. A hidden read of a workspace file
+the key does not hold fails nothing, but a cached task that passes gets
+the note naming it: Prettier in a project, the root `.prettierrc`
+hidden, checked on its defaults and passed where a plain run failed.
 
 bwrap enters the task's cwd only if a mount holds it, and otherwise
 `$HOME`, with no word: a project granted no read (`sandbox: {}`, its own

@@ -2713,8 +2713,9 @@ pack: {
 - Why: oxlint without its config passes on defaults, and a build missing
   a root `tsconfig.base.json` emits other code; either saved under a key
   that says it saw the file.
-- A hidden file the key does not hold stays silent on a pass: tools
-  probe many paths.
+- A hidden workspace file the key does not hold fails nothing; a cached
+  task that passes gets a note naming it (Prettier missing a root
+  `.prettierrc` checks on its defaults).
 - To reach a workspace path outside the project (a shared fixture),
   declare it. A path outside the workspace is not walled (see Baseline).
 
