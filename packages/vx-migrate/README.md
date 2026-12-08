@@ -1648,6 +1648,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - A group over it would name a task nothing defines.
 - A verbatim chain whose parts run this package's own scripts gets a TODO naming those parts.
 - Example: `check: pnpm run build && pnpm run lint`. Each part runs again inside the command, beside its own task, so `vx run check` builds twice.
+- So does a part with only quiet flags or script arguments after the name (`npm run lint --silent`, `npm run test -- --ci`). A `-w` names another member, so that part gets no TODO.
 - So does a part that runs them through `run-s`, `run-p` or `npm-run-all` (`build: run-p build:*`), unless the task is persistent.
 - So does start-server-and-test (`start-server-and-test preview :4173 test:e2e`), which ends when its tests end.
 - A part after a `cd` out of the package runs there, not here: `cd ../b && npm run build` is b's build, so it gets only the other-member TODO.

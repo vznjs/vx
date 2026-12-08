@@ -239,6 +239,19 @@ export function delegatedScript(command: string): string | null {
   return name!
 }
 
+/**
+ * A delegation with only output flags or the script's own arguments after the
+ * name (`npm run lint --silent`, `pnpm run test -- --coverage`), stripped to
+ * the delegation: it still runs that script. Any other flag stays (`-w pkg`
+ * runs another member's), so the result is not a delegation.
+ */
+function withoutQuietArgs(part: string): string {
+  return part.replace(
+    /^(\S+(?: \S+)?? [^\s-]\S*)((?:\s+(?:--silent|-s|--if-present|--loglevel[= ]\w+))*)(?:\s+--(?:\s.*)?)?$/,
+    '$1',
+  )
+}
+
 /** What `<manager> <name>`, with no `run`, runs as the manager's own command. */
 // Listing a name that runs the script only keeps the command verbatim, so each
 // set leans wide; missing one of the manager's own made a group over a script
@@ -1168,7 +1181,7 @@ export function migrateScripts(
         .flatMap((c) => stillHere(c.split(/&&|\|\||;/), meta.dir, others))
         .map((part) => part.trim())
         .filter((part) => {
-          const d = delegatedScript(part)
+          const d = delegatedScript(part) ?? delegatedScript(withoutQuietArgs(part))
           if (d !== null) {
             if (d === name || !isTask(d)) return false
             ranTasks++
