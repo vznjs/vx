@@ -207,9 +207,20 @@ describe('vx lock and what a key never sees', () => {
     // leaves out the ignored file.
     const taken = await lock(task('build', { files: ['src/**', '.env*', '.env.production.local'] }))
     expect({ code: taken.code, err: taken.err }).toEqual({ code: 0, err: '' })
+    // Spelled with a leading ./, as the key reads it: the note said
+    // `./.env` was in no input though the key folded it.
+    const spelled = await lock(
+      task('build', { files: ['src/**', './.env*', './.env.production.local'] }),
+    )
+    expect({ code: spelled.code, err: spelled.err }).toEqual({ code: 0, err: '' })
+    // And the ignored file such a glob leaves out is still named, in braces too.
+    for (const files of [['src/**', './.env*'], ['{src/**,./.env*}']]) {
+      const left = await lock(task('build', { files }))
+      expect(left.err).toContain('.env.production.local')
+    }
     // A task with no outputs builds nothing a value is inlined into.
     expect(r.err).not.toContain('app#lint')
-  })
+  }, 30_000)
 
   // A runtime probe that prints a file's path keys it (turbo()'s `.env`
   // probe); one that names other files leaves the rest named.

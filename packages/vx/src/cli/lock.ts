@@ -31,6 +31,7 @@ import {
 import { resolveSetting, runRules } from '../settings.js'
 import {
   anyTaskGlob,
+  asTrees,
   checkIgnoreSync,
   configErrorFrame,
   configRefusal,
@@ -1087,8 +1088,11 @@ async function unkeyedReads(root: string, check: GraphCheck): Promise<string[]> 
       const outputs = (t.outputs?.files?.length ?? 0) + (t.outputs?.workspaceFiles?.length ?? 0)
       if (outputs > 0) {
         const files = t.inputs?.files ?? []
-        const keyed = anyTaskGlob(files.filter((g) => !g.startsWith('!')))
-        const excluded = anyTaskGlob(files.filter((g) => g.startsWith('!')).map((g) => g.slice(1)))
+        // As the key reads them: `./.env` names `.env`.
+        const keyed = anyTaskGlob(asTrees(files.filter((g) => !g.startsWith('!'))))
+        const excluded = anyTaskGlob(
+          asTrees(files.filter((g) => g.startsWith('!')).map((g) => g.slice(1))),
+        )
         dotenvOf ??= new Map()
         let env = dotenvOf.get(m.dir)
         if (env === undefined) dotenvOf.set(m.dir, (env = dotenvFiles(m.dir)))

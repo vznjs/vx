@@ -9,6 +9,7 @@ import path from 'node:path'
 import { gitEnv } from './hide-env.js'
 import {
   anyTaskGlob,
+  braceAlternatives,
   GLOB_WILDCARDS,
   isLiteralPattern,
   literalPath,
@@ -429,12 +430,19 @@ export function wholeIgnored(
  * review copy, which no key folds.
  */
 export function ignoredByGlobs(
-  declared: readonly string[] | undefined,
+  raw: readonly string[] | undefined,
   base: string,
   root: string,
   files: readonly { readonly path: string }[],
 ): [abs: string, rel: string, glob: string][] {
-  if (declared === undefined) return []
+  if (raw === undefined) return []
+  // As the key reads them: `./.env*` and `{src/**,.env*}` were passed over,
+  // so an ignored `.env.local` they leave out went unsaid.
+  const declared = raw.flatMap((g) =>
+    g.startsWith('!')
+      ? braceAlternatives(g.slice(1)).map((a) => `!${normalizeGlob(a)}`)
+      : braceAlternatives(g).map(normalizeGlob),
+  )
   const shallow = declared.filter((g) => {
     // An escaped name (`cfg\[1\].local`) is a literal too: it keys the file.
     if (g.startsWith('!') || literalPath(g) !== null || g.includes('**')) return false
