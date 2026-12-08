@@ -190,6 +190,7 @@ Rules:
 - Nor are hooks joined where the package's manager runs none. That is Yarn 2+, npm under `ignore-scripts=true`, and pnpm under `enable-pre-post-scripts=false` or `enablePrePostScripts: false`.
 - Turbo and Nx run `<pm> run <name>` there, so the hook never ran. The scripts mapper of `bunx @vzn/vx-migrate` follows the same rule.
 - pnpm 12.15+ reads `enablePrePostScripts` from a file `pnpm-workspace.yaml`'s `include` delegates it to, and so does the mapper.
+- pnpm also skips a hook whose name the script's own text holds. zustand's `build` is `pnpm run prebuild && … && pnpm run postbuild`, so pnpm runs each hook once, and the mapper joins neither.
 - An `.npmrc`, `pnpm-workspace.yaml` or included file's change maps afresh.
 - A Yarn Plug'n'Play workspace (`.yarnrc.yml` with no `nodeLinker`, or `pnp`; or none, under `packageManager: yarn@4`) has no `node_modules`.
 - There a dependency resolves only through `.pnp.cjs`, and a bin only through yarn's shims.
@@ -1558,6 +1559,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - It is also npm under `ignore-scripts=true` in the `.npmrc` beside its lockfile.
 - It is also pnpm under `enable-pre-post-scripts=false` there, or `enablePrePostScripts: false` in `pnpm-workspace.yaml`.
 - Bun and Yarn 1 run hooks whatever those say.
+- Under pnpm, a hook whose name its script's text holds is a task of its own too: pnpm runs it only when asked.
 - Under Yarn 2+, a segment's `run <script>` (Yarn's shell builtin) is written `yarn run <script>`, since vx's shell has no `run`.
 - A Yarn 2+ repo on Plug'n'Play keeps its bins in `.pnp.cjs`, where vx's PATH finds none.
 - That is one with no `nodeLinker: node-modules` or `pnpm` in `.yarnrc.yml`.

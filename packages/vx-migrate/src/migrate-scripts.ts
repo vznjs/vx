@@ -22,8 +22,8 @@
 // `rimraf dist`); and a script that is nothing but `<pm> run <other>` becomes a
 // GROUP over `<other>`, so the graph sees the dependency instead of a
 // package-manager subprocess it cannot cache. Where the manager runs no such
-// hooks (Yarn 2+; npm or pnpm told not to) `prebuild` is a script like
-// any other.
+// hooks (Yarn 2+; npm or pnpm told not to; pnpm for a script whose text
+// names it) `prebuild` is a script like any other.
 
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -42,6 +42,7 @@ import {
   type Owner,
   ownerOf,
   readsLifecycleEvent,
+  runsHook,
   runsScriptHooks,
 } from './script-command.js'
 import {
@@ -790,10 +791,14 @@ export function migrateScripts(
       meta.dir,
       metas.filter((m) => m !== root).map((m) => m.dir),
     )
-    const hooks = runsScriptHooks(meta.dir, hookMemo) !== null
+    const hooksBy = runsScriptHooks(meta.dir, hookMemo)
     const hookOf = (n: string): string | undefined => {
-      const base = hooks ? /^(?:pre|post)(.+)$/.exec(n)?.[1] : undefined
-      return base !== undefined && typeof scripts[base] === 'string' ? base : undefined
+      const base = hooksBy !== null ? /^(?:pre|post)(.+)$/.exec(n)?.[1] : undefined
+      return base !== undefined &&
+        typeof scripts[base] === 'string' &&
+        runsHook(hooksBy, n, scripts[base])
+        ? base
+        : undefined
     }
     // A hook rides in its script's command, so it is judged with it.
     const named = Object.keys(scripts).filter(
@@ -944,7 +949,12 @@ export function migrateScripts(
     const isTask = (n: string): boolean => {
       if (!has(n) || LIFECYCLE.test(n)) return false
       const hookOf = runsHooks ? /^(pre|post)(.+)$/.exec(n) : null
-      return hookOf === null || !has(hookOf[2]!) || LIFECYCLE.test(hookOf[2]!)
+      return (
+        hookOf === null ||
+        !has(hookOf[2]!) ||
+        LIFECYCLE.test(hookOf[2]!) ||
+        !runsHook(hooksBy, n, scripts[hookOf[2]!] as string)
+      )
     }
     const tasks: GeneratedTask[] = []
     let readsManifest = false
@@ -959,7 +969,7 @@ export function migrateScripts(
       const delegate = delegatedScript(own)
       // `npm run pack` runs `prepack` too, as pnpm, Yarn 1 and Bun do: a script
       // named for a verb folds its hooks like any other.
-      const hook = (h: string): boolean => runsHooks && has(h)
+      const hook = (h: string): boolean => has(h) && runsHook(hooksBy, h, scripts[name] as string)
       const hooks = [`pre${name}`, `post${name}`].filter(hook)
       // A group over a script that is no task (`setup: npm run prepare`) named
       // a task nothing defines, and the run `vx init` suggested refused the

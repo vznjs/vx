@@ -8,7 +8,8 @@
 //   Nx and Turbo run `pnpm run build`, so they get the hooks
 //   for free). A script named for a verb (`version`, `pack`) is no
 //   exception: `npm run version` runs `preversion` too, as pnpm, Yarn 1
-//   and Bun do.
+//   and Bun do. pnpm runs no hook the script's own text names
+//   (`runsHook`).
 // - yarn ≥ 2 runs scripts in its own shell, where `run` is a builtin
 //   (`run -T rollup -c` is "the root's rollup", `run build:code` the
 //   sibling script); inlined into sh that body is `run: command not
@@ -45,15 +46,28 @@ export function scriptCommand(
   body: string,
   scripts: Readonly<Record<string, unknown>> = {},
   pnp = false,
-  /** `runsScriptHooks`: false where the manager runs no `pre` / `post` hook. */
-  hooks = true,
+  /** `runsScriptHooks`'s manager, or false where it runs no `pre` / `post` hook. */
+  hooks: boolean | string = true,
 ): string {
   if (pnp) return yarnRun(name)
   const hook = (h: string): string | undefined =>
-    hooks && usable(scripts[h]) ? scripts[h] : undefined
+    runsHook(hooks, h, body) && usable(scripts[h]) ? scripts[h] : undefined
   const parts = [hook(`pre${name}`), body, hook(`post${name}`)]
   if (parts.some((p) => p !== undefined && YARN_RUN_BUILTIN.test(p))) return yarnRun(name)
   return foldScriptHooks(parts[0], body, parts[2], name)
+}
+
+/**
+ * Whether the manager `by` (`runsScriptHooks`'s answer; true for one that
+ * runs them) runs hook `hook` around a script whose text is `body`. pnpm
+ * (9 to 12) runs none the script's text names, by substring:
+ * `"build": "pnpm run prebuild && … && pnpm run postbuild"` (zustand) runs
+ * each once. Folded anyway, the postbuild ran twice and failed. npm, Bun
+ * and Yarn 1 run it whatever the text says.
+ */
+export function runsHook(by: boolean | string | null, hook: string, body: string): boolean {
+  if (by === null || by === false) return false
+  return by !== 'pnpm' || !body.includes(hook)
 }
 
 /**
