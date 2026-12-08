@@ -55,6 +55,18 @@ describe.skipIf(!linux)('vx watch memory over time', () => {
           await until(async () => (await lines()).length > before, 'a heap reading')
           return Number((await lines()).at(-1)) / 1024 / 1024
         }
+        // The least of three readings: a frame closes before its cycle's
+        // last buffers are let go, so one reading may hold them (CI read
+        // 34 MiB of growth once, then passed on rerun; locally under load
+        // 0-1.5). A leak lifts all three.
+        const settledMib = async (): Promise<number> => {
+          const seen: number[] = []
+          for (let n = 0; n < 3; n++) {
+            if (n > 0) await Bun.sleep(250)
+            seen.push(await heapMib())
+          }
+          return Math.min(...seen)
+        }
         let warm = 0
         for (let i = 1; i <= CYCLES; i++) {
           await writeFile(path.join(root, 'packages', 'a', 'src', 'a.txt'), `edit ${i}\n`)
@@ -63,9 +75,9 @@ describe.skipIf(!linux)('vx watch memory over time', () => {
             `cycle ${i}\n${w.out().slice(-2000)}\n${w.err().slice(-2000)}`,
             30_000,
           )
-          if (i === WARM) warm = await heapMib()
+          if (i === WARM) warm = await settledMib()
         }
-        const grown = (await heapMib()) - warm
+        const grown = (await settledMib()) - warm
         w.proc.kill('SIGINT')
         const peak = await peakMib(w)
         expect(grown).toBeLessThan(16)
