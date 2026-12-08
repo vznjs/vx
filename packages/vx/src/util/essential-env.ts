@@ -172,31 +172,6 @@ export function expandEnvNames(names: readonly string[]): readonly string[] {
   return [...out].sort()
 }
 
-/**
- * Whether every variable `entry` (a name or a pattern) names, `cover` names
- * too. A star of `entry` is matched only by a star of `cover`.
- */
-export function envCovers(cover: string, entry: string): boolean {
-  if (!cover.includes('*')) return cover === entry
-  if (!entry.includes('*')) return patternRegex(cover).test(entry)
-  const c = cover.replace(/\*+/g, '*')
-  const e = entry.replace(/\*+/g, '*')
-  const memo = new Map<number, boolean>()
-  const at = (i: number, j: number): boolean => {
-    if (i === c.length) return j === e.length
-    const k = i * (e.length + 1) + j
-    const known = memo.get(k)
-    if (known !== undefined) return known
-    const r =
-      c[i] === '*'
-        ? at(i + 1, j) || (j < e.length && at(i, j + 1))
-        : j < e.length && c[i] === e[j] && e[j] !== '*' && at(i + 1, j + 1)
-    memo.set(k, r)
-    return r
-  }
-  return at(0, 0)
-}
-
 /** `process.env` as a task reads it: its spawn, its key and its run's key. */
 export function taskEnvSource(): NodeJS.ProcessEnv {
   if (vxOnly.size === 0) return process.env

@@ -353,8 +353,8 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     (beside the config for `**`, in `env/` for `env/**`), so an ignored
     `.env.local` is named and an ignored `node_modules` is not.
     A file a runtime probe of the
-    task prints the path of (turbo()'s `.env` probe) is keyed, so neither
-    note names it. `vx lock` asks the probes at once and waits 5 s; one
+    task prints the path of (turbo()'s `.env` probe) is keyed, so the
+    note does not name it. `vx lock` asks the probes at once and waits 5 s; one
     that fails or is slower costs only that note, and no probe output is
     locked.
     A **glob** matching nothing stays silent while another glob of the
