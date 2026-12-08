@@ -859,6 +859,21 @@ it("paces a running task by its tasks' own use, not its worker's booked load", (
   expect(d.end).toBeCloseTo(1_000 + 60_000 - 1_000 / 1.2, 0)
 })
 
+// main a034502 (CI, 2026-12-08): a worker measured below its size (its machine
+// busy besides) took no task wider than what was left, so a 2-core task waited
+// for a new worker of that size, no wider, and with none left to ask, forever.
+it('runs a task on a worker measured below its size, as on any of that size', () => {
+  const p = plannerOf(
+    ['x'],
+    [{ name: 'small', cores: 2, memory: 1e9, max: 1, platform: 'linux', warmUpMs: 20_000 }],
+    () => ({ ms: 10_000, cores: 2 }),
+  )
+  p.adopt('small#1', 'small', 'linux', 2, 0)
+  p.joined('small#1', 0)
+  p.resize('small#1', 1, 0)
+  expect(p.decide(0, (s) => `${s.name}#2`).start).toEqual([['x', 'small#1']])
+})
+
 // PR 6108 review: a platform's pace was its own once any two tasks of the run
 // had ended, so one Mac task 2x its history planned every Mac task 2x (M,
 // 2026-12-06: "never shrink other estimates from one task"). Two of its own first.
