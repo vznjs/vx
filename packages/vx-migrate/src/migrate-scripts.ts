@@ -330,11 +330,16 @@ function isWatcher(name: string, command: string): boolean {
   return (
     /(?:^|\s)--watch(?:All)?(?![=\s]false(?:[\s&|;]|$))(?:[=\s]|$)/.test(command) ||
     /\b(?:tsc|rollup)\b[^&|;]*\s-w(?:\s|$)/.test(command) ||
-    /(?:^|[\s&|;])(?:nodemon|ts-node-dev|tsnd)\b/.test(command) ||
-    // A verb or a runtime flag that watches: `tsx watch`, `vitest watch`,
-    // `bun --hot`.
-    /(?:^|[\s&|;])(?:tsx|vitest)\s+watch(?:\s|$)/.test(command) ||
-    /(?:^|[\s&|;])bun\b[^&|;]*\s--hot(?:\s|$)/.test(command)
+    /(?:^|[\s&|;])nodemon\b/.test(command) ||
+    // Read outside quotes and backgrounded parts, as servers are: `tsx watch` (options
+    // may come first), `vitest watch`, ts-node-dev, `bun --hot`.
+    foreground(command.replace(/"[^"]*"|'[^']*'/g, ' ')).some(
+      (part) =>
+        /(?:^|\s)tsx\s(?:[^\s]*\s)*?watch(?:\s|$)/.test(part) ||
+        /(?:^|\s)vitest\s+(?:watch|dev)(?:\s|$)/.test(part) ||
+        /(?:^|\s)(?:ts-node-dev|tsnd)(?:\s|$)/.test(part) ||
+        /(?:^|\s)bun\s(?:.*\s)?--hot(?:[=\s]|$)/.test(part),
+    )
   )
 }
 
@@ -371,7 +376,6 @@ const SERVER_TOOLS = new Set([
   'jekyll',
   'mkdocs',
   'hexo',
-  'vitest',
 ])
 const SERVER_VERBS = new Set(['dev', 'serve', 'server', 'start', 'preview', 'develop'])
 /** vite's verbs that exit. */
@@ -408,19 +412,25 @@ function servesCommand(command: string): boolean {
     if (program === undefined) continue
     if (SERVERS.has(program)) return true
     if (SERVER_TOOLS.has(program) && verb !== undefined && SERVER_VERBS.has(verb)) return true
-    // `eleventy --serve`: a flag, not a verb.
-    if (program === 'eleventy' && words.slice(i + 1).some((w) => /^--(serve|watch)$/.test(w)))
-      return true
     // Bare `vite` serves; options may come before the verb, and an option's
     // value is no verb: vite's playground runs `vite --config x.js build`.
-    // So does `parcel <entry>`: only `parcel build` exits.
-    if (program === 'parcel' && verb !== 'build') return true
     if (
       program === 'vite' &&
       (verb === undefined ||
         (verb.startsWith('-') && !words.slice(i + 1).some((w) => VITE_EXITS.has(w))))
     )
       return true
+    // `parcel <entry>` serves like bare vite: only a `build` (or a version
+    // or help query) exits, wherever options put it.
+    const rest = words.slice(i + 1)
+    if (
+      program === 'parcel' &&
+      rest.some((w) => !w.startsWith('-')) &&
+      !rest.some((w) => ['build', 'help', '--help', '--version', '-V'].includes(w))
+    )
+      return true
+    // `eleventy --serve`: a flag, not a verb.
+    if (program === 'eleventy' && rest.some((w) => /^--(serve|watch)$/.test(w))) return true
   }
   return false
 }

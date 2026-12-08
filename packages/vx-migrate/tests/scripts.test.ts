@@ -1348,6 +1348,7 @@ describe('migrateScripts', () => {
         'dev:tnd': 'ts-node-dev --respawn src/i.ts',
         'dev:bun': 'bun --hot src/i.ts',
         'test:w': 'vitest watch',
+        'dev:tsx2': 'tsx --env-file .env watch src/index.ts',
         'dev:ng': 'ng serve --port 4300',
         'dev:vue': 'vue-cli-service serve',
         'dev:gatsby': 'gatsby develop',
@@ -1366,6 +1367,7 @@ describe('migrateScripts', () => {
       'dev:ng',
       'dev:parcel',
       'dev:tnd',
+      'dev:tsx2',
       'dev:vue',
       'test:w',
     ])
@@ -1382,6 +1384,10 @@ describe('migrateScripts', () => {
         h: 'eleventy',
         i: 'hugo --minify',
         j: 'bun run src/i.ts',
+        k: 'parcel --no-cache build src/index.html',
+        l: 'parcel --version',
+        n: 'tsx watch src/server.ts & playwright test',
+        o: "start-server-and-test 'tsx watch src' 3000 test",
       }),
     ).toEqual([])
     // CONTROLS: a build, a server another tool runs and stops, or one sent

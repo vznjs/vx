@@ -1515,7 +1515,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - A server is a persistent task too: `serve <dir>`, `http-server`, or bare `vite`.
 - `vite` with options before a `build` or `optimize` verb still exits (`vite --config x.js build`).
 - So is a tool's `dev` / `serve` / `server` / `start` / `preview` / `develop` verb (`next start`, `netlify dev`, `ng serve`, `gatsby develop`, `hugo server`).
-- So are `parcel <entry>` (only `parcel build` exits) and `eleventy --serve`.
+- So are `parcel <entry>` (only `parcel build` exits, options before it or not) and `eleventy --serve`.
 - So is a script that runs such a script of its package by name (`cross-env X=1 pnpm start`).
 - So is one that runs it through a runner (`run-p web api`, `concurrently "npm:web" "npm:api"`).
 - These count only outside quotes, and when not sent to the background with `&`.
