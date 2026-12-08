@@ -536,6 +536,15 @@ describe('a task whose own outputs take back an input entry whole is always refu
     expect(refusal(app({ fmt: task(['src/**'], ['src/**']) }), off)).toBe(said('src/**'))
   })
 
+  // A brace entry had no fixed prefix, so no output counted as near it and
+  // `{src,lib}/**` over outputs `src` and `lib` cleaned its own sources.
+  it('a brace entry each alternative of which is an output', () => {
+    for (const g of ['{src,lib}/**', '{src/**,./src/**}', '{./src,lib/**}'])
+      expect(refusal(app({ fmt: task([g], ['src', 'lib']) }), off)).toBe(said(g))
+    // CONTROL: one alternative the outputs leave alone.
+    expect(refusal(app({ fmt: task(['{src,docs}/**'], ['src', 'lib']) }), off)).toBeNull()
+  })
+
   it('an input inside a wider output, and the workspaceFiles namespace', () => {
     expect(refusal(app({ fmt: task(['src/*.ts'], ['src/**']) }), off)).toBe(said('src/*.ts'))
     expect(refusal(app({ fmt: wsTask(['docs/**'], ['docs/**']) }), off)).toBe(

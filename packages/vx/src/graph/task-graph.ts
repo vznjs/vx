@@ -1860,10 +1860,12 @@ function selfClean(
   for (const [i, gi] of inputs.positive.entries()) {
     // Only an output rooted at or above the input's prefix can cover it;
     // the prefix test keeps the glob matchers off the common disjoint pair.
-    const pi = rootless(staticPrefix(gi))
+    // Each brace alternative's own prefix: `{src,lib}/**` as one glob had
+    // none, and no output counted as near it.
+    const pis = asTrees([gi]).map((alt) => rootless(staticPrefix(alt)))
     const near = outputs.filter((_, k) => {
       const r = roots[k]!
-      return r === '' || pi === r || pi.startsWith(`${r}/`)
+      return r === '' || pis.some((pi) => pi === r || pi.startsWith(`${r}/`))
     })
     // Taken back by the task's own `!` inputs, or by an output `!` (no
     // output, so never cleaned), the entry reads what it says.
