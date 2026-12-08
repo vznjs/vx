@@ -513,7 +513,8 @@ function endsWithFirst(segment: string): boolean {
     return words.some((w) => w === '-k' || w === '--kill-others' || /^-[a-z]*k[a-z]*$/.test(w))
   if (words.some((w) => /^(run-p|npm-run-all)$/.test(w)))
     return words.some((w) => w === '-r' || w === '--race')
-  return false
+  // It stops the server once the tests end.
+  return words.some((w) => SERVER_TEST.test(w))
 }
 
 /** The `&&` / `;` / `|` segments of a command, less those it backgrounds with a single `&`. */
@@ -760,8 +761,14 @@ function usesPnp(dir: string): boolean {
 const PNP_NOTE =
   "Yarn Plug'n'Play installs this workspace: a package's bins live in `.pnp.cjs`, not `node_modules/.bin`, so a task's `tsc` is not found under vx — set `nodeLinker: node-modules` in `.yarnrc.yml` and run `yarn install`, or write each command as `yarn exec '<command>'`"
 
-/** A runner of this package's scripts by name: `run-p build:*`. */
-const RUNS_OWN = /(?:^|\s)(?:run-s|run-p|npm-run-all)(?:\s|$)/
+/**
+ * A runner of this package's scripts by name: `run-p build:*`, and
+ * start-server-and-test's `start-server-and-test preview :4173 test:e2e`.
+ */
+const RUNS_OWN =
+  /(?:^|\s)(?:run-s|run-p|npm-run-all|start-server-and-test|server-test|start-test)(?:\s|$)/
+const RUNNER_WORD = /^(?:run-s|run-p|npm-run-all|start-server-and-test|server-test|start-test)$/
+const SERVER_TEST = /^(?:start-server-and-test|server-test|start-test)$/
 
 /**
  * The scripts a command runs by name: a package manager's (`pnpm x`, `npm run
@@ -782,7 +789,7 @@ function scriptRefs(command: string, scripts: readonly (readonly [string, string
         ? { word: m[3].replace(/^["']+|["']+$/g, ''), bare: true }
         : { word: (m[1] ?? m[2]!).trim().split(/\s+/)[0]!, bare: false },
     )
-    const at = tokens.findIndex((t) => t.bare && /^(run-s|run-p|npm-run-all)$/.test(t.word))
+    const at = tokens.findIndex((t) => t.bare && RUNNER_WORD.test(t.word))
     if (at < 0) continue
     for (const { word: name } of tokens.slice(at + 1)) {
       if (name === '' || name.startsWith('-')) continue
