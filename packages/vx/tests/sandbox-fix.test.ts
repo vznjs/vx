@@ -139,6 +139,24 @@ describe('sandboxFix', () => {
     ])
   })
 
+  // `.//src/**` split into an empty first segment, so the fix granted all of
+  // `src/` for writing: a grant over the task's own inputs.
+  it.each([['.//src/**'], ['{./src/**,x}'], ['./{src,x}/**'], ['src//**']])(
+    'grants a write under a respelled read input as the file alone: %s',
+    (g) => {
+      const denial = v('deny(1) file-write-create', ['write'], path.join(dir, 'src/gen.js'))
+      expect(sandboxFix([denial], dir, dir, undefined, { files: [g] })?.write).toEqual([
+        'src/gen.js',
+      ])
+    },
+  )
+
+  it('grants the folder once a respelled negation takes it back', () => {
+    const denial = v('deny(1) file-write-create', ['write'], path.join(dir, 'src/gen.js'))
+    const files = ['**/*.ts', '!.//src/**']
+    expect(sandboxFix([denial], dir, dir, undefined, { files })?.write).toEqual(['src/'])
+  })
+
   it('names the reads of the project no input glob matches, for a cached task', () => {
     const read = (p: string) => v('deny(1) file-read-data', ['read'], p)
     const denials = [
@@ -211,6 +229,22 @@ describe('sandboxFix', () => {
       inputs: ['tsconfig.json'],
       workspaceFiles: ['packages/a/tsconfig.json'],
     })
+  })
+
+  // `!src//old/**` took nothing back in the fix's own match, so a read of
+  // src/old/x.js got a grant and no input: granted, unkeyed, a stale hit.
+  // A literal folder (`src`) keys its tree, and the fix named it again.
+  it.each([
+    [['src/**', '!src//old/**'], ['src/old/x.js']],
+    [['src/**', '!{./src/old,x}'], ['src/old/x.js']],
+    [['src'], []],
+    [['{src,lib}'], []],
+    [['.//src/**'], []],
+  ])('reads the input globs as the key does: %j', (files, named) => {
+    mkdirSync(path.join(dir, 'src/old'))
+    writeFileSync(path.join(dir, 'src/old/x.js'), '')
+    const denial = v('deny(1) file-read-data', ['read'], path.join(dir, 'src/old/x.js'))
+    expect(sandboxFix([denial], dir, dir, undefined, { files })?.inputs ?? []).toEqual(named)
   })
 
   // Angular probes `.git` from a root project: the fix named it for
@@ -855,6 +889,16 @@ describe('sandboxFix', () => {
     expect(sandboxFix([mkdir], dir, dir, undefined, undefined, [], outputs)?.write).toEqual([
       'src/generated/',
     ])
+  })
+
+  // `{src/generated,docs}/**` read as one prefix-less glob: the grant was
+  // `src/`, every source file writable.
+  it('grants a write under a declared brace output that output’s directory', () => {
+    const write = v('openat(x) = -1 EROFS', ['write'], path.join(dir, 'src/generated/a.ts'))
+    for (const files of [['{src/generated,docs}/**'], ['{./src/generated,docs}']])
+      expect(
+        sandboxFix([write], dir, dir, undefined, { files: ['x'] }, [], { files })?.write,
+      ).toEqual(['src/generated/'])
   })
 
   // create-vite adopted by vx-migrate keys `inputs: { files: ['**'] }`: a

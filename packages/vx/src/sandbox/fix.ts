@@ -10,10 +10,13 @@ import type { SandboxViolation } from '../exec/index.js'
 import { atOrUnder, isCredential, MOUNT_WILDCARDS, toRealPath } from './paths.js'
 import type { SandboxFix } from '../graph/index.js'
 import {
+  anyTaskGlob,
+  asTrees,
   braceAlternatives,
   grantPrefix,
   isLiteralPattern,
   lstatOrAbsent,
+  normalizeGlob,
   relPosix,
   staticPrefix,
   taskGlobOf,
@@ -98,10 +101,13 @@ function writeGrant(
 
 /** The directories a task's declared outputs name, spelled as a grant names a path. */
 function outputDirs(outputs: Partial<TaskOutputs> | undefined, dirs: Dirs): string[] {
-  const at = (base: string, g: string) => grantPath(path.join(base, grantPrefix(g)), dirs)
+  // Each brace alternative alone: `{src/generated,docs}/**` had no prefix,
+  // and the grant was all of `src/`.
+  const at = (base: string, g: string) =>
+    braceAlternatives(g).map((alt) => grantPath(path.join(base, grantPrefix(alt)), dirs))
   return [
-    ...(outputs?.files ?? []).map((g) => at(dirs.project, g)),
-    ...(outputs?.workspaceFiles ?? []).map((g) => at(dirs.root, g)),
+    ...(outputs?.files ?? []).flatMap((g) => at(dirs.project, g)),
+    ...(outputs?.workspaceFiles ?? []).flatMap((g) => at(dirs.root, g)),
   ].filter(
     (d) =>
       !path.isAbsolute(d) &&
@@ -113,7 +119,13 @@ function outputDirs(outputs: Partial<TaskOutputs> | undefined, dirs: Dirs): stri
 /** Whether input glob `g` can match under directory `dir`. */
 function readsDir(g: string, dir: string): boolean {
   if (g.startsWith('!')) return false
-  const segs = g.replace(/^\.\//, '').split('/')
+  // Each alternative as the key spells it: `.//src/**` split into an empty
+  // first segment, and the fix granted the input folder for writing.
+  return braceAlternatives(g).some((alt) => altReadsDir(normalizeGlob(alt), dir))
+}
+
+function altReadsDir(g: string, dir: string): boolean {
+  const segs = g.split('/')
   const at = dir.split('/')
   for (let i = 0; i < at.length; i++) {
     const seg = segs[i]
@@ -135,7 +147,7 @@ function readsDir(g: string, dir: string): boolean {
 function namesDir(g: string, dir: string): boolean {
   if (g.startsWith('!')) return false
   return braceAlternatives(g).some((alt) => {
-    const a = alt.replace(/^\.\//, '').replace(/\/+$/, '')
+    const a = normalizeGlob(alt).replace(/\/+$/, '')
     const p = isLiteralPattern(a) ? a : staticPrefix(a).replace(/^\.$/, '')
     return p !== '' && (p === dir || dir.startsWith(`${p}/`) || p.startsWith(`${dir}/`))
   })
@@ -143,10 +155,13 @@ function namesDir(g: string, dir: string): boolean {
 
 /** Whether input glob `g` is a `!dir/**` that takes back all of `dir`. */
 function dropsDir(g: string, dir: string): boolean {
-  const head = /^!(?:\.\/)?(.+)\/\*\*(?:\/\*)?$/.exec(g)?.[1]
-  return (
-    head !== undefined && isLiteralPattern(head) && (dir === head || dir.startsWith(`${head}/`))
-  )
+  if (!g.startsWith('!')) return false
+  return asTrees([g.slice(1)]).some((alt) => {
+    const head = /^(.+)\/\*\*(?:\/\*)?$/.exec(alt)?.[1]
+    return (
+      head !== undefined && isLiteralPattern(head) && (dir === head || dir.startsWith(`${head}/`))
+    )
+  })
 }
 
 const inProject = (grant: string): boolean =>
@@ -154,10 +169,11 @@ const inProject = (grant: string): boolean =>
 
 /** Whether a path is one the globs, relative to the same directory, match. */
 function keyedBy(globs: readonly string[]): (rel: string) => boolean {
-  const strip = (g: string) => g.replace(/^\.\//, '')
-  const take = globs.filter((g) => !g.startsWith('!')).map((g) => new Bun.Glob(strip(g)))
-  const drop = globs.filter((g) => g.startsWith('!')).map((g) => new Bun.Glob(strip(g.slice(1))))
-  return (rel) => take.some((g) => g.match(rel)) && !drop.some((g) => g.match(rel))
+  // As the key reads them: `!src//old/**` took nothing back here, so a read
+  // there got a grant and no input line.
+  const take = anyTaskGlob(asTrees(globs.filter((g) => !g.startsWith('!'))))
+  const drop = anyTaskGlob(asTrees(globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))))
+  return (rel) => take(rel) && !drop(rel)
 }
 
 /**

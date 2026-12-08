@@ -1305,7 +1305,10 @@ function validateOutputs(
     // An artifact stores workspace outputs under `workspace-outputs/`,
     // and its index read a project output there as one: every hit was
     // a "corrupt artifact", dropped and run again.
-    if (!g.startsWith('!') && normalizeGlob(g).split('/')[0] === 'workspace-outputs') {
+    if (
+      !g.startsWith('!') &&
+      braceAlternatives(g).some((alt) => normalizeGlob(alt).split('/')[0] === 'workspace-outputs')
+    ) {
       throw new UserError(
         `${where}.outputs.files: "${g}" is under workspace-outputs/, a name vx's ` +
           `artifacts reserve for outputs.workspaceFiles — write the task's files to another directory`,
