@@ -1619,8 +1619,9 @@ export class Engine {
           ? Math.max(0, clarkMean(F + tail[i]! - e, pathV, D, Dv) - D)
           : Math.max(0, F - lf)
       // a joined or asked worker it may run on, or one the plan would ask of a size it may ask for
+      // a worker is as wide as its size: measured below it (its machine busy besides), no new one of that size has more
       const allowed = (s: Slot): boolean =>
-        wide(s.cores) &&
+        wide(Math.max(s.cores, this.sizes[s.size]!.cores)) &&
         (s.w !== undefined
           ? fits.on === undefined || fits.on(i, s.w.ix, false)
           : fits.size === undefined || fits.size(i, s.size))
