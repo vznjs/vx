@@ -354,6 +354,9 @@ export class Engine {
   private readonly efs: Float64Array
   /** The variance of `efs`, carried along each task's latest upstream. */
   private readonly efsV: Float64Array
+  /** `efs` and `D` with each task past its time on a guess ending now: the line a late ask is timed by. */
+  private efs0: Float64Array
+  private line = 0
   private readonly avail: Float64Array
 
   constructor(
@@ -469,6 +472,7 @@ export class Engine {
     this.tv = new Float64Array(n)
     this.efs = new Float64Array(n)
     this.efsV = new Float64Array(n)
+    this.efs0 = this.efs
     this.avail = new Float64Array(this.platforms)
   }
 
@@ -944,6 +948,10 @@ export class Engine {
     // past its mean with no spread known: as long again as it ran (the most uncertain guess)
     return e - a > 0 ? e - a : Math.max(e, a)
   }
+  /** Running past its time with no spread known: its rest is the guess `rest` makes. */
+  private overrun(i: number): boolean {
+    return this.state[i] === RUNNING && this.sdOf(i) <= 0 && this.progress[i]! >= this.est(i)
+  }
   private live(): Worker[] {
     return this.workers.filter((w) => w.leftAt === undefined)
   }
@@ -1018,6 +1026,13 @@ export class Engine {
     }
     let D = 0
     let Dv = 0
+    // a task past its time with no spread known ends "as long again as it ran": a guess that moves the line each
+    // decide it runs on. Its rest guessed is no slack a late ask may spend: the line ends it now (a past its time
+    // took the line, and the ask of w -> e's worker, timed by it, slid each decide and e ended 20 s late)
+    let over = false
+    for (let i = 0; i < n && !over; i++) over = this.overrun(i)
+    const e0 = (this.efs0 = over ? new Float64Array(n) : efs)
+    let line = 0
     for (let x = 0; x < n; x++) {
       const i = order[x]!
       let m = firstRun[this.plat[i]!]!
@@ -1033,13 +1048,21 @@ export class Engine {
           : state[i] === RUNNING && this.progress[i]! > 0
             ? this.progress[i]! + this.rem(i)
             : E[i]!
-      efs[i] = m + took + (state[i] === DONE && this.timed[i] === 0 ? 0 : this.aft[i]!)
+      const af = state[i] === DONE && this.timed[i] === 0 ? 0 : this.aft[i]!
+      efs[i] = m + took + af
       this.efsV[i] = state[i] === DONE ? mv : mv + S2[i]!
       if (efs[i]! > D) {
         D = efs[i]!
         Dv = this.efsV[i]!
       }
+      if (over) {
+        let m0 = firstRun[this.plat[i]!]!
+        for (let q = dOff[i]!; q < dOff[i + 1]!; q++) m0 = Math.max(m0, e0[dArr[q]!]!)
+        e0[i] = m0 + (this.overrun(i) ? this.progress[i]! : took) + af
+        line = Math.max(line, e0[i]!)
+      }
     }
+    this.line = over ? line : D
     return { D, Dv }
   }
 
@@ -1606,9 +1629,14 @@ export class Engine {
       let strict = !exact || slack < e - 1e-6
       // its worker asked by its ready time, else by its latest start, so a worker the plan asks later for another
       // task can take it too; with just its own time of slack, by its ready time: a late ask spends that slack
-      // a late plan asks by its latest start a known task's worker whose ready time cannot move earlier
+      // a late plan asks by its latest start a known task's worker whose ready time cannot move earlier. Both against
+      // the line, which counts no rest guessed of a task past its time
+      const ls = this.line - tail[i]!
       const askBy =
-        !exact || ((!late || state[i] !== READY) && slack <= e + 1e-6) ? r : Math.max(r, lf - e)
+        !exact ||
+        ((!late || state[i] !== READY) && ls - (this.efs0[i]! - E[i]! - this.aft[i]!) <= e + 1e-6)
+          ? r
+          : Math.max(r, ls)
       // ready on an upstream no history measured: its end a guess, as likely a spread later as sooner. Asked by
       // its ready time, a worker that joins on the guess waits joined, held whole, while the guess moves (a run a
       // third unmeasured held up to 4.1% more than main); a spread later when its slack covers that, which only slack pays
@@ -1749,7 +1777,7 @@ export class Engine {
           if (fits.size !== undefined && !fits.size(i, z)) continue
           if (!wide(this.sizes[z]!.cores)) continue
           const ez = e * Math.max(1, c / this.sizes[z]!.cores)
-          const a = this.askAt(z, t, r + later, askBy + later, lf - e)
+          const a = this.askAt(z, t, r + later, askBy + later, ls)
           const F = Math.max(r, q.at(z, a)) + ez
           const cc = this.sizes[z]!.cores * (this.warm(z) + ez)
           if (F < zF - 1e-6 || (F <= zF + 1e-6 && cc < zC)) {
@@ -1763,7 +1791,7 @@ export class Engine {
           (lateBy(zF) < bL - 1e-6 || (lateBy(zF) <= bL + 1e-6 && zF < bF - 1e-6 && eager))
         ) {
           const ez = e * Math.max(1, c / this.sizes[bz]!.cores)
-          const ask = this.askAt(bz, t, r + later, askBy + later, lf - e)
+          const ask = this.askAt(bz, t, r + later, askBy + later, ls)
           const joinAt = q.join(bz, ask)
           const s = add({
             plat: p,
@@ -1789,11 +1817,7 @@ export class Engine {
         // a task whose ready time has spread, placed as soon as ready: a task before it risks delaying it
         // an upstream running past its time with no spread known ends "as long again as it ran": a guess, as
         // likely any moment as late, so as spread as it is long
-        const guess =
-          rd >= 0 &&
-          state[rd] === RUNNING &&
-          this.sdOf(rd) <= 0 &&
-          this.progress[rd]! >= this.est(rd)
+        const guess = rd >= 0 && this.overrun(rd)
         const sd =
           rd >= 0 && bS <= r + 1e-6
             ? guess
