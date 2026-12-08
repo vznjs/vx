@@ -249,7 +249,7 @@ dev: {
   exec: {
     command: 'vite --port 5173 --strictPort',
     persistent: { readyWhen: 'Local:' },
-    sandbox: { allow: { read: ['.'], write: ['node_modules/.vite/'], localBinding: [5173] } },
+    sandbox: { allow: { read: ['.'], write: ['node_modules/.vite/', 'node_modules/.vite-temp/'], localBinding: [5173] } },
   },
   inputs: { files: ['src/**', 'index.html', 'vite.config.ts'] },
 },
@@ -266,7 +266,7 @@ e2e: {
 },
 ```
 
-A fully cached `vx run e2e` starts no server here: the server may write only `node_modules/.vite/`, which no `e2e` input reads.
+A fully cached `vx run e2e` starts no server here: the server may write only Vite's own folders in `node_modules`, which no `e2e` input reads.
 
 An unsandboxed server may write anywhere in its project, so a cached `e2e` beside it still starts it. From another project, it does not.
 

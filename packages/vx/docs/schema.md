@@ -819,7 +819,7 @@ agent: {
       persistent: { readyWhen: 'Local:' },
       // Bounds the server's writes, so `e2e` is probed before it boots;
       // the port list lets `e2e` reach it from outside the sandbox.
-      sandbox: { allow: { read: ['.'], write: ['node_modules/.vite/'], localBinding: [5173] } },
+      sandbox: { allow: { read: ['.'], write: ['node_modules/.vite/', 'node_modules/.vite-temp/'], localBinding: [5173] } },
     },
     // `e2e`'s key folds this one: with no `inputs` it is new each run,
     // and `e2e` is never saved.
