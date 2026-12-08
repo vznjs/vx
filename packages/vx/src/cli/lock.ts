@@ -1088,7 +1088,7 @@ async function unkeyedReads(root: string, check: GraphCheck): Promise<string[]> 
       const outputs = (t.outputs?.files?.length ?? 0) + (t.outputs?.workspaceFiles?.length ?? 0)
       if (outputs > 0) {
         const files = t.inputs?.files ?? []
-        // As the key reads them: `./.env` names `.env`, `{.env,src/**}` both.
+        // As the key reads them: `./.env` names `.env`.
         const keyed = anyTaskGlob(asTrees(files.filter((g) => !g.startsWith('!'))))
         const excluded = anyTaskGlob(
           asTrees(files.filter((g) => g.startsWith('!')).map((g) => g.slice(1))),
