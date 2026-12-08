@@ -1339,6 +1339,73 @@ describe('migrateScripts', () => {
       'start:base',
       'ws',
     ])
+    // Everyday dev servers and watchers outside those shapes, under names a
+    // task name does not give away (`dev:api`): each held a worker and its
+    // dependents as a plain task.
+    expect(
+      persistent({
+        'dev:api': 'tsx watch src/index.ts',
+        'dev:tnd': 'ts-node-dev --respawn src/i.ts',
+        'dev:bun': 'bun --hot src/i.ts',
+        'test:w': 'vitest watch',
+        'dev:tsx2': 'tsx --env-file .env watch src/index.ts',
+        'dev:ng': 'ng serve --port 4300',
+        'dev:vue': 'vue-cli-service serve',
+        'dev:gatsby': 'gatsby develop',
+        'dev:docs': 'vitepress dev docs',
+        'dev:parcel': 'parcel src/index.html',
+        'dev:11ty': 'eleventy --serve',
+        'dev:hugo': 'hugo server -D',
+        'dev:all': 'concurrently "tsx watch api" "vite"',
+        'dev:both': 'concurrently -k "tsx watch api" "npm:dev:vue"',
+      }),
+    ).toEqual([
+      'dev:11ty',
+      'dev:all',
+      'dev:api',
+      'dev:both',
+      'dev:bun',
+      'dev:docs',
+      'dev:gatsby',
+      'dev:hugo',
+      'dev:ng',
+      'dev:parcel',
+      'dev:tnd',
+      'dev:tsx2',
+      'dev:vue',
+      'test:w',
+    ])
+    // CONTROLS: their builds and one-shot runs exit.
+    expect(
+      persistent({
+        a: 'tsx src/gen.ts',
+        b: 'vitest run',
+        c: 'ng build',
+        d: 'vue-cli-service build',
+        e: 'gatsby build',
+        f: 'vitepress build docs',
+        g: 'parcel build src/index.html',
+        h: 'eleventy',
+        i: 'hugo --minify',
+        j: 'bun run src/i.ts',
+        k: 'parcel --no-cache build src/index.html',
+        l: 'parcel --version',
+        n: 'tsx watch src/server.ts & playwright test',
+        o: "start-server-and-test 'tsx watch src' 3000 test",
+      }),
+    ).toEqual([])
+    // A runner that stops the rest when the first ends exits with the tests
+    // beside the server (`concurrently -k -s first`, `run-p -r`).
+    expect(
+      persistent({
+        sv: 'vite preview',
+        e2e: 'playwright test',
+        p1: 'concurrently -k -s first "npm:sv" "playwright test"',
+        p2: 'run-p -r sv e2e',
+        p3: 'concurrently --kill-others "vite preview" "playwright test"',
+        p4: 'concurrently -ks first "npm:sv" "npm:e2e"',
+      }),
+    ).toEqual(['sv'])
     // CONTROLS: a build, a server another tool runs and stops, or one sent
     // to the background before the real command.
     expect(

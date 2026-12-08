@@ -330,7 +330,16 @@ function isWatcher(name: string, command: string): boolean {
   return (
     /(?:^|\s)--watch(?:All)?(?![=\s]false(?:[\s&|;]|$))(?:[=\s]|$)/.test(command) ||
     /\b(?:tsc|rollup)\b[^&|;]*\s-w(?:\s|$)/.test(command) ||
-    /(?:^|[\s&|;])nodemon\b/.test(command)
+    /(?:^|[\s&|;])nodemon\b/.test(command) ||
+    // Read outside quotes and backgrounded parts, as servers are: `tsx watch` (options
+    // may come first), `vitest watch`, ts-node-dev, `bun --hot`.
+    foreground(command.replace(/"[^"]*"|'[^']*'/g, ' ')).some(
+      (part) =>
+        /(?:^|\s)tsx\s(?:[^\s]*\s)*?watch(?:\s|$)/.test(part) ||
+        /(?:^|\s)vitest\s+(?:watch|dev)(?:\s|$)/.test(part) ||
+        /(?:^|\s)(?:ts-node-dev|tsnd)(?:\s|$)/.test(part) ||
+        /(?:^|\s)bun\s(?:.*\s)?--hot(?:[=\s]|$)/.test(part),
+    )
   )
 }
 
@@ -351,8 +360,24 @@ const SERVER_TOOLS = new Set([
   'webpack',
   'expo',
   'react-native',
+  'ng',
+  'vue-cli-service',
+  'gatsby',
+  'ember',
+  'vitepress',
+  'vuepress',
+  'rsbuild',
+  'rspack',
+  'umi',
+  'quasar',
+  'sanity',
+  'strapi',
+  'hugo',
+  'jekyll',
+  'mkdocs',
+  'hexo',
 ])
-const SERVER_VERBS = new Set(['dev', 'serve', 'start', 'preview'])
+const SERVER_VERBS = new Set(['dev', 'serve', 'server', 'start', 'preview', 'develop'])
 /** vite's verbs that exit. */
 const VITE_EXITS = new Set(['build', 'optimize'])
 const LAUNCHERS = new Set(['cross-env', 'npx', 'bunx', 'exec', 'dlx'])
@@ -395,6 +420,17 @@ function servesCommand(command: string): boolean {
         (verb.startsWith('-') && !words.slice(i + 1).some((w) => VITE_EXITS.has(w))))
     )
       return true
+    // `parcel <entry>` serves like bare vite: only a `build` (or a version
+    // or help query) exits, wherever options put it.
+    const rest = words.slice(i + 1)
+    if (
+      program === 'parcel' &&
+      rest.some((w) => !w.startsWith('-')) &&
+      !rest.some((w) => ['build', 'help', '--help', '--version', '-V'].includes(w))
+    )
+      return true
+    // `eleventy --serve`: a flag, not a verb.
+    if (program === 'eleventy' && rest.some((w) => /^--(serve|watch)$/.test(w))) return true
   }
   return false
 }
@@ -414,13 +450,43 @@ function isPersistent(
   seen.add(name)
   if (PERSISTENT_TASK_NAMES.has(name) || isWatcher(name, own) || servesCommand(own)) return true
   // Through a runner too: `concurrently "npm:web" "npm:api"` and `run-p web
-  // api` over two servers mapped as one-shot tasks.
+  // api` over two servers mapped as one-shot tasks, or `concurrently "vite"
+  // "tsx watch api"` naming them inline.
   const text = Object.entries(scripts).filter(
     (e): e is [string, string] => typeof e[1] === 'string',
   )
-  return foreground(own).some((segment) =>
-    scriptRefs(segment, text).some((ref) => isPersistent(ref, scripts, seen)),
-  )
+  return foreground(own).some((segment) => {
+    const members = [
+      ...scriptRefs(segment, text).map((ref) => isPersistent(ref, scripts, seen)),
+      ...inlineCommands(segment).map((c) => isWatcher('', c) || servesCommand(c)),
+    ]
+    // `concurrently -k` / `run-p -r` stop the rest when one ends: a server
+    // beside `playwright test` ends with the tests.
+    return endsWithFirst(segment)
+      ? members.length > 0 && members.every(Boolean)
+      : members.some(Boolean)
+  })
+}
+
+/** `concurrently`'s quoted commands that are no `npm:<script>` reference. */
+function inlineCommands(segment: string): string[] {
+  if (!/(?:^|\s)concurrently\s/.test(segment)) return []
+  return [...segment.matchAll(/"([^"]*)"|'([^']*)'/g)]
+    .map((m) => m[1] ?? m[2]!)
+    .filter((c) => !/^(?:npm|pnpm|yarn|bun):/.test(c))
+}
+
+/** A runner told to stop every command when the first ends. */
+function endsWithFirst(segment: string): boolean {
+  const words = segment
+    .replace(/"[^"]*"|'[^']*'/g, ' ')
+    .trim()
+    .split(/\s+/)
+  if (words.includes('concurrently'))
+    return words.some((w) => w === '-k' || w === '--kill-others' || /^-[a-z]*k[a-z]*$/.test(w))
+  if (words.some((w) => /^(run-p|npm-run-all)$/.test(w)))
+    return words.some((w) => w === '-r' || w === '--race')
+  return false
 }
 
 /** The `&&` / `;` / `|` segments of a command, less those it backgrounds with a single `&`. */
