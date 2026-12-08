@@ -327,20 +327,18 @@ export function vxPath(): string {
  * left the local vx running with its tasks and the workspace's run lock.
  */
 export async function handOff(bin: string, args: readonly string[]): Promise<never> {
-  // One this vx was started deaf to (`&` in a script, nohup) stays so across
-  // the exec; named too, as the Node launcher hands it (util/hangup.ts).
-  const util = await import('./util/index.js')
-  const ignored = (['SIGINT', 'SIGHUP'] as const).filter((sig) => util.startedIgnoring(sig))
-  // Bun warns, on stderr, that execve is experimental, once a call fails.
-  process.removeAllListeners('warning')
+  // A signal this vx was started deaf to (`&` in a script, nohup) stays
+  // ignored across the exec: the kernel keeps SIG_IGN.
   try {
     if (process.execve === undefined) throw new Error('this Bun has no execve')
     process.execve(bin, [bin, ...args], {
       ...process.env,
       VX_HANDED_OFF: process.execPath,
-      ...(ignored.length > 0 ? { [util.IGNORED_SIGNALS_ENV]: ignored.join(',') } : {}),
     })
   } catch (err) {
+    // Bun warns on stderr that execve is experimental once a call fails:
+    // noise beside the one line below.
+    process.removeAllListeners('warning')
     // A `.bin/vx` that lost its mode bits, or names a missing interpreter: the
     // raw error read as vx's own crash, a stack and a hint about writing.
     // Shell's codes, as the npm launcher's `exec` gives.

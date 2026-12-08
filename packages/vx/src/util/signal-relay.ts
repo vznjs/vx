@@ -1,5 +1,5 @@
 // A parent that relays stop signals to vx (npm-launcher.cjs where Node
-// cannot execve, a global vx handing the call off) shares vx's process
+// cannot execve) shares vx's process
 // group. Outside a terminal's foreground it passes on every stop, since it
 // cannot tell one sent to it alone from one sent to the whole group, and a
 // group stop then reaches vx twice: from the kernel and from the parent.

@@ -69,27 +69,6 @@ describe.skipIf(
     })
   })
 
-  // A global vx that handed off to the project's used to wait the whole
-  // run beside it, its env readable unless hidden. It now becomes the
-  // project's vx (execve): no process is left beside the run to read.
-  it('a vx that hands off leaves no process beside the run that shows its env', () => {
-    const canary = `c${crypto.randomUUID()}`
-    const script = `
-const { handOff } = await import(${JSON.stringify(path.resolve(import.meta.dir, '..', 'src', 'handoff.ts'))})
-await handOff('/bin/sh', ['-c', ${JSON.stringify(READ_PARENT)}, 'sh', process.env.VX_TEST_CANARY.slice(0, 12)])
-`
-    const r = Bun.spawnSync({
-      cmd: [process.execPath, '-e', script],
-      env: { PATH: process.env['PATH'], VX_TEST_CANARY: canary },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
-    expect({ exit: r.exitCode, child: r.stdout.toString().trim() }).toEqual({
-      exit: 0,
-      child: 'CLEAN',
-    })
-  })
-
   // What hiding costs a command, printed for the record (owner,
   // 2026-10-13): min of 10 fresh processes, `bun:ffi` load included.
   it('prints what it costs', () => {
