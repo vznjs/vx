@@ -245,7 +245,8 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   // spawn, so its "not found" came after. A server is never traced, so the
   // sandbox's refusals reach no report: a dev server that died on a file
   // outside its grants read only as the tool's own "not found". Said for a
-  // sandboxed server that exited failing, which is the shape a refusal takes.
+  // sandboxed server that exited failing, which is the shape a refusal takes;
+  // a signal death (`kill -9`, the OOM killer) is not.
   const exitNotes = (code: number | undefined, signal: string | number | undefined): string[] => {
     const lines: string[] = []
     const verdict =
@@ -261,7 +262,8 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
             definedPath: step.env?.define?.['PATH'],
           })
     if (verdict !== undefined) lines.push(serverSecrets?.mask(verdict) ?? verdict)
-    if (step.sandbox !== undefined && code !== 0) {
+    const killed = signal !== undefined || (code !== undefined && code > 128)
+    if (step.sandbox !== undefined && code !== 0 && !killed) {
       lines.push(
         `[vx] ${node.id} ran in the sandbox, which reports nothing for a server: a path outside ` +
           `its grants reads as missing (ENOENT), a refused write as read-only (EROFS). Check ` +
