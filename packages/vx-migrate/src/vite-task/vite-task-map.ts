@@ -414,7 +414,9 @@ export async function mapViteTaskWorkspace(
     for (const name of Object.keys(scripts)) {
       if (!has(name) || Object.hasOwn(own, name) || LIFECYCLE.test(name)) continue
       // With hooks on, `vp run x` runs `prex` and `postx` around it: they
-      // ride inside x's command, as no task of their own.
+      // ride inside x's command, as no task of their own. `vp run` is Vite
+      // Task's runner, not pnpm's, so pnpm's skip of a hook the script names
+      // (`runsHook`) is not assumed here.
       const hookOf = hooks ? /^(pre|post)(.+)$/.exec(name) : null
       if (hookOf !== null && has(hookOf[2]!) && !LIFECYCLE.test(hookOf[2]!)) continue
       const command = scriptCommand(name, scripts[name] as string, hooks ? scripts : {}, pnp)

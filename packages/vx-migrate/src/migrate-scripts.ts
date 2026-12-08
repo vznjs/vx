@@ -843,10 +843,16 @@ export function migrateScripts(
       configPath: null,
     }
     const scripts = scriptsOf(meta)
+    const hooksBy = runsScriptHooks(meta.dir, hookMemo)
     return Object.keys(rootScripts(meta)).filter((n) => {
       // A hook rides in its script's command and is no script to name.
       const base = /^(?:pre|post)(.+)$/.exec(n)?.[1]
-      return !LIFECYCLE.test(n) && (base === undefined || !(base in scripts))
+      return (
+        !LIFECYCLE.test(n) &&
+        (base === undefined ||
+          typeof scripts[base] !== 'string' ||
+          !runsHook(hooksBy, n, scripts[base]))
+      )
     })
   }
   // Why a root mapped nothing: `eslint.` beside a member's `lint` runs nothing
