@@ -361,7 +361,7 @@ export function sandboxFix(
           fix.workspaceFiles.add(taskGlobOf(wsRel))
       }
     } else if (rootFile(v, dirs)) continue
-    else if (isTimeNamed(v.path)) {
+    else if (isTimeNamed(v.path) || BUNDLED.test(path.basename(v.path))) {
       const grant = writeGrant(path.dirname(v.path), dirs, true, readsInput, outDirs)
       fix.write.add(grant === './' ? (timeGlob(path.basename(v.path)) ?? grant) : grant)
     } else if (
@@ -464,6 +464,11 @@ function perRunGlob(base: string): string {
 // name, the next run failed on the next. Its directory is the grant.
 const isTimeNamed = (abs: string): boolean => /(?:^|\D)\d{13}(?:\D|$)/.test(path.basename(abs))
 
+// bundle-require (tsup's config loader) bundles a config beside it as
+// `tsup.config.bundled_<random>.mjs`, up to 13 of base 36, a new name each
+// run: granted by name, the next run failed on the next.
+const BUNDLED = /^(.+\.bundled_)[a-z0-9]{1,13}(\.[cm]js)$/
+
 /**
  * A time-named file in the project itself as a glob from its clock on,
  * keeping its extension (`vite.config.ts.timestamp-*.mjs`): its directory,
@@ -471,6 +476,9 @@ const isTimeNamed = (abs: string): boolean => /(?:^|\D)\d{13}(?:\D|$)/.test(path
  * when the fixed part holds a character a grant cannot name literally.
  */
 function timeGlob(base: string): string | undefined {
+  const bundled = BUNDLED.exec(base)
+  if (bundled !== null)
+    return isLiteralPattern(bundled[1]! + bundled[2]!) ? `${bundled[1]}*${bundled[2]}` : undefined
   const at = /(?:^|\D)(\d{13})(?:\D|$)/.exec(base)
   if (at === null) return undefined
   const start = at.index + at[0].indexOf(at[1]!)

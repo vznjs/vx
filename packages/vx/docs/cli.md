@@ -2498,6 +2498,7 @@ Default: no sandbox. The full reference is [`modules/sandbox.md`](./modules/sand
 - `vite.config.ts.timestamp-<ms>-<hex>.mjs`: a file named for the millisecond it was made (13 digits) is new each run.
 - So its folder is granted instead (`node_modules/.vite-temp/`).
 - Where that folder is the project itself, the grant is a glob from the clock on: `vite.config.ts.timestamp-*.mjs`.
+- So is tsup's `tsup.config.bundled_<random>.mjs`, beside its config: the grant is `tsup.config.bundled_*.mjs`.
 
 **Reads the output depends on**
 
