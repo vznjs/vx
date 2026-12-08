@@ -21,11 +21,11 @@ describe.skipIf(!available)('the missing-output failure of a sandboxed task', ()
     await rm(root, { recursive: true, force: true })
   })
 
-  const warnings = async (write: string): Promise<string[]> => {
+  const warnings = async (write: string, read = "['.']"): Promise<string[]> => {
     await addProject(root, 'app', {
       files: { 'src/a.txt': 'a' },
       config: `export default { tasks: { build: {
-        exec: { command: 'true', sandbox: { allow: { read: ['.']${write} } } },
+        exec: { command: 'true', sandbox: { allow: { read: ${read}${write} } } },
         inputs: { files: ['src/**'] }, outputs: { files: ['build/**'] }, cache: true,
       } } }`,
     })
@@ -49,6 +49,15 @@ describe.skipIf(!available)('the missing-output failure of a sandboxed task', ()
   it('control: with a write grant, the unsandboxed line', async () => {
     expect(await warnings(", write: ['build']")).toEqual([
       '[vx] app#build: outputs matched no files (build/**) — the command exited 0 but never wrote it, so the task fails and nothing is cached: write it, or fix the pattern — it wrote none of its outputs: one written only sometimes (test coverage, written only with coverage on) cannot be declared, so drop it from outputs or run the command so it writes it',
+    ])
+  })
+
+  // `tsc -b` granted only its tsconfig.json (the previous run's fix line)
+  // listed no source, wrote nothing and exited 0: the line spoke of
+  // outputs written only sometimes, never of the folder it could not list.
+  it('with no read of the project folder, the line says the command saw only its grants', async () => {
+    expect(await warnings(", write: ['build']", "['src/a.txt']")).toEqual([
+      "[vx] app#build: outputs matched no files (build/**) — the command exited 0 but never wrote it, so the task fails and nothing is cached: write it, or fix the pattern — the sandbox grants no read of the project's folder, only what exec.sandbox.allow.read names, so a command that lists it (a build's include, a test runner) found nothing else: grant read: ['.'], or what it lists",
     ])
   })
 })

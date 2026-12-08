@@ -1243,7 +1243,8 @@ app#build: outputs matched no files (dist/index.js) — the command exited 0
 but never wrote it, so the task fails and nothing is cached: write it, or
 fix the pattern`. The line names the likely cause when it applies: a
 sandboxed task with no `exec.sandbox.allow.write`, whose writes never
-reached disk, an undeclared state file that survived the clean
+reached disk, a sandboxed task with no read of its project's folder
+(`tsc -b` granted only `tsconfig.json` listed no source), an undeclared state file that survived the clean
 (below), or, when no output's folder exists either, an output written only
 sometimes (Nx and Turbo cache whichever outputs exist; a test target's
 `coverage/` written only with coverage on cannot be declared here). A failed task is retried as any failure is.

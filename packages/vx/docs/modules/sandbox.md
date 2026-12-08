@@ -649,7 +649,10 @@ reference) calls missing a path the sandbox hides and the host has (tsc's
 gets a hint naming it and its grant, and `read: ['.']` beside it when the
 sandbox declares no read in its project (`sandbox: {}` hides every file
 there, a failed run per file) (`statedHiddenHint`,
-`sandbox-hidden-reads.unsafe.test.ts`). A path named through a link the
+`sandbox-hidden-reads.unsafe.test.ts`). An import named with no
+extension (`Could not resolve '../../vitest.shared'` from a bundler, or
+tsc's `Cannot find module`) is tried with the JS and TS extensions and
+`/index`, as a resolver would. A path named through a link the
 sandbox does not hold (`shared -> ../lib/shared`, its project not granted)
 is hidden though its target is granted: the hint names the directory
 holding the link. Beside a cached task, the key entry for such a

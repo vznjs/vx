@@ -679,6 +679,15 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
   const cfg = node.config
   const noWrite =
     cfg.exec?.sandbox !== undefined && (cfg.exec.sandbox.allow?.write?.length ?? 0) === 0
+  // A grant only inside the project (`tsconfig.json`, `src/a.ts`) lists the
+  // folder as those alone: `tsc -b` found no source, wrote nothing and
+  // exited 0.
+  const unlisted =
+    cfg.exec?.sandbox !== undefined &&
+    !(cfg.exec.sandbox.allow?.read ?? []).some((g) => {
+      const abs = path.resolve(node.projectDir, g.replace(/(?:\/?\*\*?)?\/*$/, '') || '.')
+      return abs === node.projectDir || node.projectDir.startsWith(`${abs}${path.sep}`)
+    })
   let missing: string[]
   let left: string[] = []
   if (elsewhere) missing = [...(res.outputsMissing ?? [])]
@@ -729,7 +738,13 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
       : '') +
     // Nx and Turbo cache whichever outputs exist, so an Nx test target's
     // coverage dir, written only with coverage on, failed every other run.
+    (unlisted
+      ? ` — the sandbox grants no read of the project's folder, only what exec.sandbox.allow.read ` +
+        `names, so a command that lists it (a build's include, a test runner) found nothing else: ` +
+        `grant read: ['.'], or what it lists`
+      : '') +
     (!noWrite &&
+    !unlisted &&
     facts.wroteNone === true &&
     // A look-alike glob's hint is the cause, not a sometimes-written output.
     facts.bracket === undefined &&

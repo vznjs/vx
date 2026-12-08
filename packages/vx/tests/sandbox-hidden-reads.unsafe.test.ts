@@ -568,6 +568,31 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     )
   })
 
+  // A project's vitest.config.ts importing the root's `../../vitest.shared`:
+  // the bundler resolves it by stat, untraced, and says only "Could not
+  // resolve" a specifier with no extension, so no hint named the file.
+  it.each([
+    ['rolldown', "[UNRESOLVED_IMPORT] Could not resolve '../../shared' in vitest.config.ts"],
+    ['esbuild', 'X [ERROR] Could not resolve "../../shared"'],
+    ['webpack', "Module not found: Error: Can't resolve '../../shared' in '/x'"],
+    ['tsc', "error TS2307: Cannot find module '../../shared' or its type declarations."],
+  ])('an import with no extension is named by its file: %s', async (_, said) => {
+    await writeFile(path.join(root, 'shared.ts'), 'export default {}\n')
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: { exec: {
+        command: ${JSON.stringify('ls -d ../../shared.ts >/dev/null 2>&1 || { cat said >&2; exit 2; }')},
+        sandbox: { allow: { read: ['.'] } },
+      } } } }\n`,
+      files: { said: `${said}\n` },
+    })
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect(r.outcomes[0]?.sandbox?.lines).toEqual([
+      `vx: the task failed naming paths the sandbox hides that exist on this machine: ${root}/shared.ts. ` +
+        'Not every stat is traced on Linux, so no violation names them. If the task reads one, ' +
+        "grant it, e.g. `allow: { read: ['../../shared.ts'] }`.",
+    ])
+  })
+
   // `replace example.com/golib => ../golib` in a cached `go build`: the
   // hint named only the read grant, and the grant applied as given read
   // ../golib unkeyed, so an edit there replayed the old binary.
