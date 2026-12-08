@@ -34,6 +34,8 @@ import { edgesSource } from './helpers/plugin.js'
 
 const TIMEOUT = 30_000
 const MOVED = /changed after its key was taken/
+const ALONGSIDE = (other: string) =>
+  `; vx cannot tell ${other}'s writes from this task's: make one depend on the other so they never run together`
 
 let root: string
 let status: string[]
@@ -260,7 +262,8 @@ describe('inputs.stability: what a write during the command means', () => {
       const r = await run({ cwd: root, tasks: ['read', 'meddle'], log: logger })
       expect(r.ok).toBe(true)
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#meddle ran — the result stands, but is not saved under a key that no longer describes it',
+        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#meddle ran — the result stands, but is not saved under a key that no longer describes it' +
+          ALONGSIDE('app#meddle'),
       ])
       await addProject(root, 'app', project(true))
       commit()
@@ -268,6 +271,48 @@ describe('inputs.stability: what a write during the command means', () => {
       expect((await run({ cwd: root, tasks: ['read'], log: logger })).ok).toBe(true)
       expect(status.filter((l) => MOVED.test(l))).toEqual([])
       expect(statusOf(await runTask('read'), 'app#read')).toBe('cache-hit')
+      await rm(signals, { recursive: true, force: true })
+    },
+    TIMEOUT,
+  )
+
+  // trpc: `typecheck` read package.json while its sibling `build` (tsdown)
+  // rewrote it. The note told `typecheck` to declare the file in its
+  // outputs or make it 'mutable', naming neither the other task nor the
+  // way out: so they never run together.
+  it(
+    'names another task that may have written an input during the command, and the way out',
+    async () => {
+      const signals = await mkdtemp(path.join(os.tmpdir(), 'vx-moved-signals-'))
+      const waitFor = (file: string) =>
+        `i=0; while [ ! -f ${signals}/${file} ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done`
+      await addProject(root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              read: {
+                exec: { command: ${JSON.stringify(`touch ${signals}/started; ${waitFor('restored')}`)} },
+                inputs: { files: ['a.ts'] },
+                outputs: { files: [] },
+                cache: true,
+              },
+              meddle: {
+                exec: { command: ${JSON.stringify(`${waitFor('started')}; cat a.ts > a.keep && cat a.keep > a.ts && rm a.keep && touch ${signals}/restored`)} },
+                inputs: { files: [] },
+              },
+            },
+          }
+        `,
+        files: { 'a.ts': 'const x = 1\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n')
+      commit()
+      status = []
+      expect((await run({ cwd: root, tasks: ['read', 'meddle'], log: logger })).ok).toBe(true)
+      expect(status.filter((l) => MOVED.test(l))).toEqual([
+        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#meddle ran — the result stands, but is not saved under a key that no longer describes it' +
+          ALONGSIDE('app#meddle'),
+      ])
       await rm(signals, { recursive: true, force: true })
     },
     TIMEOUT,
@@ -376,7 +421,8 @@ describe('inputs.stability: what a write during the command means', () => {
       await first.persistent!.stop()
       expect(second.ok).toBe(true)
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#srv ran — the result stands, but is not saved under a key that no longer describes it',
+        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#srv ran — the result stands, but is not saved under a key that no longer describes it' +
+          "; vx cannot tell app#srv's writes from this task's: keep that server from writing it",
       ])
     },
     TIMEOUT,

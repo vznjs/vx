@@ -185,6 +185,20 @@ export async function keyStillTrue(
   endCheck()
   if (moved === undefined) return true
   const { rewroteBy } = check
+  // Another command that may write the file ran beside this one: its write
+  // reads as this task's own, and the way out is ordering, not outputs
+  // (trpc: `typecheck` was told to declare package.json, which its sibling
+  // `build` rewrote).
+  const alongside =
+    rewroteBy ??
+    (moved === null
+      ? undefined
+      : args.run.commandWindows?.writerDuring(
+          node.id,
+          moved,
+          described!.describedAt,
+          Date.now() + 1,
+        ))
   const name =
     moved === null ? 'its inputs' : `\`${printable(relPosix(args.run.workspaceRoot, moved))}\``
   // Only its ctime moved: a hard link (`cp -al src dist`), chmod or chown.
@@ -198,7 +212,7 @@ export async function keyStillTrue(
   const what = ctimeOnly
     ? `${name}'s ctime moved while the task ran, but not its bytes or mtime (a hard link, chmod or chown)`
     : `${name} changed after its key was taken` +
-      (rewroteBy === undefined ? '' : ` while ${rewroteBy} ran`)
+      (alongside === undefined ? '' : ` while ${alongside} ran`)
   // A task that regenerates its own input (TanStack Router's committed
   // `routeTree.gen.ts`, rewritten to the same bytes by every build) is never
   // saved. A file the key read may instead be one the task rewrites in place
@@ -238,27 +252,32 @@ export async function keyStillTrue(
     (args.run.watch === true && rewroteBy === undefined ? '; the next cycle runs on it' : '') +
     (ctimeOnly
       ? "; if the task hard-links it, copy it instead, or set inputs.stability: { strategy: 'mutable' }"
-      : moved === null || rewroteBy !== undefined || !existsSync(moved)
+      : moved === null || !existsSync(moved)
         ? ''
         : ownOutputHint(moved) !== undefined
           ? ownOutputHint(moved)!
-          : notTheTask
-            ? '; the sandbox let the task write none of it, so another process changed it during the run (an editor, a checkout)' +
-              (args.run.watch === true ? '' : '; the next run runs on it')
-            : !read
-              ? appeared(moved)
-              : isLink(moved)
-                ? // What a link reaches moved, not the link: "declare it in
-                  // outputs" named the link, which the task never wrote.
-                  '; it is a link, and what lies behind it changed: declare that in the outputs of the task that writes there, and depend on that task'
-                : // `jest -u`: a snapshot the task checks against is committed, as
-                  // a new one is, never an output or a mutable input.
-                  SNAPSHOT.test(moved)
-                  ? '; it is a test snapshot the task updated: commit it'
-                  : '; if the task generates it, declare it in outputs' +
-                    (stability.strategy !== 'mutable'
-                      ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
-                      : ''))
+          : alongside !== undefined
+            ? `; vx cannot tell ${alongside}'s writes from this task's: ` +
+              (args.run.persistentRegistry?.has(alongside) === true
+                ? 'keep that server from writing it'
+                : 'make one depend on the other so they never run together')
+            : notTheTask
+              ? '; the sandbox let the task write none of it, so another process changed it during the run (an editor, a checkout)' +
+                (args.run.watch === true ? '' : '; the next run runs on it')
+              : !read
+                ? appeared(moved)
+                : isLink(moved)
+                  ? // What a link reaches moved, not the link: "declare it in
+                    // outputs" named the link, which the task never wrote.
+                    '; it is a link, and what lies behind it changed: declare that in the outputs of the task that writes there, and depend on that task'
+                  : // `jest -u`: a snapshot the task checks against is committed, as
+                    // a new one is, never an output or a mutable input.
+                    SNAPSHOT.test(moved)
+                    ? '; it is a test snapshot the task updated: commit it'
+                    : '; if the task generates it, declare it in outputs' +
+                      (stability.strategy !== 'mutable'
+                        ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
+                        : ''))
   if (stability.severity === 'error') {
     warnOf(log)(
       `[vx] ${node.id}: ${what} — ` +
