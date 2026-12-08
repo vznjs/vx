@@ -101,6 +101,8 @@ describe('a declared literal output that matches no files', () => {
           inputs: { files: ['src/**'] }, outputs: { files: ['linked/*'] }, cache: true },
         pageempty: { exec: { command: 'mkdir -p hollow/assets && echo p > hollow/index.html' },
           inputs: { files: ['src/**'] }, outputs: { files: ['hollow/*'] }, cache: true },
+        dotlost: { exec: { command: 'true' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['./cov/**', '{./cov2,cov3}/**'] }, cache: true },
         noop: { exec: { command: 'true' },
           inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
       } }\n`,
@@ -134,6 +136,12 @@ describe('a declared literal output that matches no files', () => {
     expect(r.lines[0]).toContain('— a folder was declared, a file was written: out2')
     const d = await runTask('slashdir')
     expect([d.ok, d.lines]).toEqual([true, []])
+  })
+
+  // `./cov/**` split into `.`, a folder always there, so the line missed the
+  // advice for an output written only sometimes; a brace's `{./cov2` too.
+  it('reads a respelled output as the key does when it wrote none', async () => {
+    expect((await runTask('dotlost')).lines[0]).toContain('— it wrote none of its outputs:')
   })
 
   it('fails an uncached task too', async () => {
