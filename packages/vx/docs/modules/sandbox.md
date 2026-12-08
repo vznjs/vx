@@ -706,7 +706,10 @@ lists: `bun test` and Vitest scan it, find no test file and fail with no
 read to report. It is said beside reads refused in the cwd too when the
 sandbox declares no read there (`sandbox: {}`): Vitest's one traced read
 (`package.json`) was named alone, and only the run after its grant said
-the cwd lists empty.
+the cwd lists empty. Writes refused in the cwd may stand beside them:
+`vite build` was named its `package.json` read and its
+`node_modules/.vite` lock, and with both granted failed on an untraced
+stat with no note.
 
 A failed task's note also names the paths outside the project the wall
 hid that exist on the host (`hiddenReadsOutside`), with a grant to add,
