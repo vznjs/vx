@@ -1025,7 +1025,7 @@ a worker's when it is done.
   them.
 - A run where no task began or ended for a minute warns what it waits on.
 - That warning is a line a task: which worker, and whether it runs or
-  saves; with a worker idle, also each task no worker took yet.
+  saves; with a worker idle, also each task waiting that it could take.
 - A message the relay would not take is a warning naming it, its receiver
   and the relay's answer.
 - A message to a participant the relay already lost (404) is not a warning,

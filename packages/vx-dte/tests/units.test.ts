@@ -3407,30 +3407,50 @@ it('a task whose command ended stays its worker’s while it saves, and a quiet 
 
 // A failed-jobs rerun of PR 6175's CI sat 25 min with a task no worker took
 // and said nothing: the stall named only tasks on workers (2026-12-08).
+// Review of the fix above: an idle worker takes any task, but two that each
+// need all of it are not sent there in one pass.
+it('sends an idle worker one task that needs all its memory at a time', async () => {
+  const h = await harness(new Map([node('h1'), node('h2')]), () => ({ cores: 1, memory: 1e12 }))
+  try {
+    const a = await h.worker(4, 'small#1')
+    await a.say({ type: 'report', running: [], batch: 0, load: { cpu: 0.1, memory: 10, tasks: 0 } })
+    await Bun.sleep(50)
+    void h.o.execute(h.req('h1'))
+    void h.o.execute(h.req('h2'))
+    expect(await a.batches()).toEqual([['h1']])
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
 it('a quiet run names a task no idle worker took', async () => {
   const waiting: string[] = []
   const beat = 200
+  // It filled a 2-core worker: it waits for the bigger one asked, which never joins.
   const h = await harness(
-    new Map([node('mac', [], 'darwin-arm64')]),
-    undefined,
+    new Map([node('heavy')]),
+    () => ({ cores: Infinity, memory: Infinity, above: { cores: 2, memory: 100 } }),
     beat,
     undefined,
     undefined,
     { stalled: (w) => waiting.push(w), stallMs: 300 },
   )
   try {
-    const a = await h.worker(1, undefined, 'linux-x64')
-    void h.o.execute({ ...h.req('mac'), platform: 'darwin-arm64' })
+    const a = await h.worker(2)
+    h.o.spawned('big#2', { size: 'big', cpu: 8, memory: 1000 })
+    void h.o.execute(h.req('heavy'))
     const alive = setInterval(
       () => void a.say({ type: 'report', running: [], batch: 0, load: { cpu: 0, memory: 0 } }),
       beat,
     )
     try {
-      await Bun.sleep(1_000)
+      const until = performance.now() + 10_000
+      while (performance.now() < until && !waiting.some((w) => w.startsWith('heavy:')))
+        await Bun.sleep(100)
     } finally {
       clearInterval(alive)
     }
-    expect(waiting[0]).toMatch(/^mac: waiting for a worker for \d+ s$/)
+    expect(waiting.join('\n')).toMatch(/^heavy: waiting for a worker for \d+ s$/m)
   } finally {
     await h.stop()
   }
