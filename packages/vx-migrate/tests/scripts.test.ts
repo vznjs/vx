@@ -1359,6 +1359,7 @@ describe('migrateScripts', () => {
         'dev:all': 'concurrently "tsx watch api" "vite"',
         // Vue core: `vite <root>`, and run-p over a quoted script with args.
         'dev-sfc-serve': 'vite packages-private/sfc-playground --host',
+        'dev:mode': 'vite --mode build --host',
         'dev-sfc-run': 'run-p "dev:hugo -D" "dev:x --y"',
         'dev:both': 'concurrently -k "tsx watch api" "npm:dev:vue"',
       }),
@@ -1373,6 +1374,7 @@ describe('migrateScripts', () => {
       'dev:docs',
       'dev:gatsby',
       'dev:hugo',
+      'dev:mode',
       'dev:ng',
       'dev:parcel',
       'dev:tnd',
@@ -1410,8 +1412,12 @@ describe('migrateScripts', () => {
         p3: 'concurrently --kill-others "vite preview" "playwright test"',
         p4: 'concurrently -ks first "npm:sv" "npm:e2e"',
         vv: 'vite --version',
+        // A runner inside concurrently's quoted command is its own command:
+        // `e2e` is concurrently's, not run-p's.
+        cc: 'concurrently -k "run-p sv" "e2e"',
+        cs: 'concurrently "run-p sv" "e2e"',
       }),
-    ).toEqual(['sv'])
+    ).toEqual(['cs', 'sv'])
     // CONTROLS: a build, a server another tool runs and stops, or one sent
     // to the background before the real command.
     expect(

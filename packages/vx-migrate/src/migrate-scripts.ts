@@ -380,6 +380,17 @@ const SERVER_TOOLS = new Set([
 const SERVER_VERBS = new Set(['dev', 'serve', 'server', 'start', 'preview', 'develop'])
 /** vite's verbs that exit. */
 const VITE_EXITS = new Set(['build', 'optimize'])
+/** vite's options that take a value: `--mode build` names a mode, not the verb. */
+const VITE_VALUED = new Set([
+  '-c',
+  '--config',
+  '-m',
+  '--mode',
+  '--base',
+  '-l',
+  '--logLevel',
+  '--outDir',
+])
 const LAUNCHERS = new Set(['cross-env', 'npx', 'bunx', 'exec', 'dlx'])
 
 /**
@@ -419,7 +430,13 @@ function servesCommand(command: string): boolean {
     // query, ends it.
     if (
       program === 'vite' &&
-      !words.slice(i + 1).some((w) => VITE_EXITS.has(w) || /^(-v|--version|-h|--help)$/.test(w))
+      !words
+        .slice(i + 1)
+        .some(
+          (w, n, rest) =>
+            (VITE_EXITS.has(w) && !VITE_VALUED.has(rest[n - 1] ?? '')) ||
+            /^(-v|--version|-h|--help)$/.test(w),
+        )
     )
       return true
     // `parcel <entry>` serves like bare vite: only a `build` (or a version
@@ -460,7 +477,12 @@ function isPersistent(
   return foreground(own).some((segment) => {
     const members = [
       ...scriptRefs(segment, text).map((ref) => isPersistent(ref, scripts, seen)),
-      ...inlineCommands(segment).map((c) => isWatcher('', c) || servesCommand(c)),
+      ...inlineCommands(segment).map(
+        (c) =>
+          isWatcher('', c) ||
+          servesCommand(c) ||
+          scriptRefs(c, text).some((ref) => isPersistent(ref, scripts, seen)),
+      ),
     ]
     // `concurrently -k` / `run-p -r` stop the rest when one ends: a server
     // beside `playwright test` ends with the tests.
@@ -750,14 +772,17 @@ function scriptRefs(command: string, scripts: readonly (readonly [string, string
   for (const segment of command.split(/&&|\|\||[;|()]/)) {
     // A quoted argument is a script and its arguments: Vue core's `run-p
     // "dev compiler-sfc -f esm-browser"` runs `dev`.
-    const words = [...segment.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(
-      (m) => m[3] ?? (m[1] ?? m[2]!).trim().split(/\s+/)[0]!,
+    // The runner itself is a bare word: one inside another tool's quoted
+    // command (`concurrently "run-p api" "build"`) runs nothing of ours here.
+    const tokens = [...segment.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) =>
+      m[3] !== undefined
+        ? { word: m[3].replace(/^["']+|["']+$/g, ''), bare: true }
+        : { word: (m[1] ?? m[2]!).trim().split(/\s+/)[0]!, bare: false },
     )
-    const at = words.findIndex((w) => /^(run-s|run-p|npm-run-all)$/.test(w))
+    const at = tokens.findIndex((t) => t.bare && /^(run-s|run-p|npm-run-all)$/.test(t.word))
     if (at < 0) continue
-    for (const w of words.slice(at + 1)) {
-      if (w === '' || w.startsWith('-')) continue
-      const name = w
+    for (const { word: name } of tokens.slice(at + 1)) {
+      if (name === '' || name.startsWith('-')) continue
       if (!name.includes('*')) {
         refs.push(name)
         continue
