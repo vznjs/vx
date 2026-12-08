@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { migrateScripts } from '../src/migrate-scripts.js'
 import type { PackageMeta } from '../src/packages.js'
 import { mapNxWorkspace, type NxGraph } from '../src/nx/nx-map.js'
 import { mapTurboWorkspace } from '../src/turbo/turbo-map.js'
@@ -23,7 +24,11 @@ afterEach(async () => {
 
 const SCRIPTS = { prebuild: 'rm -rf src', build: 'tsc' }
 
-async function setup(manager: string, files: Record<string, string>): Promise<PackageMeta> {
+async function setup(
+  manager: string,
+  files: Record<string, string>,
+  scripts: Record<string, string> = SCRIPTS,
+): Promise<PackageMeta> {
   await writeFile(
     path.join(root, 'package.json'),
     JSON.stringify({
@@ -36,7 +41,7 @@ async function setup(manager: string, files: Record<string, string>): Promise<Pa
   for (const [f, text] of Object.entries(files)) await writeFile(path.join(root, f), text)
   const dir = path.join(root, 'packages', 'a')
   await mkdir(dir, { recursive: true })
-  const packageJson = { name: 'a', scripts: SCRIPTS }
+  const packageJson = { name: 'a', scripts }
   await writeFile(path.join(dir, 'package.json'), JSON.stringify(packageJson))
   return { name: 'a', dir, packageJson: packageJson as never, configPath: null }
 }
@@ -110,5 +115,60 @@ describe('a hook the manager skips is not folded', () => {
   it('CONTROL: npm runs the hook, so both fold it', async () => {
     const a = await setup('npm@10.0.0', {})
     for (const command of [await turbo(a), await nx(a)]) expect(command).toContain('rm -rf src')
+  })
+})
+
+// pnpm (9 to 12 probed) runs no hook its script's text names, by substring:
+// zustand's `build: pnpm run prebuild && … && pnpm run postbuild` printed
+// each once under `pnpm run build`. Folded, the postbuild ran twice and its
+// second `cp dist/src/*` failed; npm, Bun and Yarn 1 run the hook anyway.
+describe('pnpm runs no hook the script names itself', () => {
+  const NAMED = {
+    prebuild: 'rm -rf dist',
+    build: 'pnpm run prebuild && tsc && pnpm run postbuild',
+    postbuild: 'cp -r dist/src/* dist',
+  }
+  const command = (a: PackageMeta, by: string): unknown =>
+    by === 'scripts'
+      ? (
+          migrateScripts([a]).projects[0]!.tasks.find((t) => t.name === 'build')!.task!['exec'] as {
+            command: string
+          }
+        ).command
+      : by === 'turbo'
+        ? turbo(a)
+        : nx(a)
+
+  for (const by of ['scripts', 'turbo', 'nx']) {
+    it(`${by}: the script alone, as pnpm runs it`, async () => {
+      expect(await command(await setup('pnpm@11.3.0', {}, NAMED), by)).toBe(NAMED.build)
+    })
+    it(`${by}: a hook named only in a comment is still skipped; the other folds`, async () => {
+      const scripts = { ...NAMED, build: 'tsc # then postbuild' }
+      const folded = (await command(await setup('pnpm@11.3.0', {}, scripts), by)) as string
+      expect([folded.includes('rm -rf dist'), folded.includes('cp -r dist/src')]).toEqual([
+        true,
+        false,
+      ])
+    })
+    it(`${by}: CONTROL: npm runs both anyway`, async () => {
+      const folded = (await command(await setup('npm@10.0.0', {}, NAMED), by)) as string
+      expect([folded.includes('(rm -rf dist'), folded.includes('(cp -r dist/src')]).toEqual([
+        true,
+        true,
+      ])
+    })
+  }
+
+  it('scripts: a hook pnpm leaves to the script is a task of its own', () => {
+    // Named by the script, pnpm runs `prebuild` only when asked: a script
+    // like any other, so `vx run prebuild` finds it.
+    return setup('pnpm@11.3.0', {}, NAMED).then((a) => {
+      expect(
+        migrateScripts([a])
+          .projects[0]!.tasks.map((t) => t.name)
+          .sort(),
+      ).toEqual(['build', 'postbuild', 'prebuild'])
+    })
   })
 })

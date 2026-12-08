@@ -1466,7 +1466,7 @@ export async function mapTurboWorkspace(
           script as string,
           scripts,
           pnp,
-          runsScriptHooks(meta.dir, hookMemo) !== null,
+          runsScriptHooks(meta.dir, hookMemo) ?? false,
         )
       if (defFor(name)!['interruptible'] === true) interruptible.push(`${meta.name}#${name}`)
       const mapped = buildTask(

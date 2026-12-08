@@ -312,8 +312,8 @@ type MapOpts = MapNxOptions & {
   /** The root TypeScript config Nx folds into every task's hash, if any. */
   readonly rootTsConfig: string | undefined
   readonly pnp: boolean
-  /** Whether the manager owning a directory runs `pre` / `post` hooks (`runsScriptHooks`). */
-  readonly hooks: (dir: string) => boolean
+  /** The manager owning a directory, where it runs `pre` / `post` hooks; false where none (`runsScriptHooks`). */
+  readonly hooks: (dir: string) => string | false
   /** Tasks per `syncGenerators` list, said once in the notes. */
   readonly syncTasks: Map<string, number>
   /** Root-relative outputs git ignores (`ignoredOutputs`); unknown without git. */
@@ -411,7 +411,7 @@ export async function mapNxWorkspace(
       existsSync(path.join(root, f)),
     ),
     pnp: yarnPnp(root),
-    hooks: (dir) => runsScriptHooks(dir, hookMemo) !== null,
+    hooks: (dir) => runsScriptHooks(dir, hookMemo) ?? false,
     syncTasks: new Map(),
     ignoredOutputs:
       opts.tracked === undefined ? undefined : await ignoredOutputs(root, nodeMap, opts.tracked),
@@ -1528,7 +1528,7 @@ function mapCommand(
   todos: string[],
   dotenv: TaskDotenv,
   pnp: boolean,
-  hooks: boolean,
+  hooks: string | false,
   manifest: { readonly name?: unknown; readonly version?: unknown },
   manifestField: MapNxOptions['manifestField'],
   executors: NxExecutors | undefined,
