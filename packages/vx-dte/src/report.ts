@@ -10,7 +10,7 @@ import {
   type PlanTask,
   type Size,
   spreadMs,
-  wholeCores,
+  otherCores,
 } from './plan/index.js'
 import { playAside } from './replays.js'
 import type { Usage, UsageStats } from './usage.js'
@@ -353,7 +353,7 @@ export class RunReport<W extends RecordedWorker> {
       let least = Infinity
       for (const s of offered) {
         if (platform !== undefined && s.platform !== undefined && s.platform !== platform) continue
-        const usable = Math.max(s.cpu / 2, s.cpu - wholeCores(others.get(s.name) ?? 0))
+        const usable = Math.max(s.cpu / 2, s.cpu - otherCores(others.get(s.name) ?? 0))
         const warm = r.warm(s.platform ?? platform)
         const each = usable * Math.max(0, within - warm)
         const n = each > 0 && Number.isFinite(each) ? Math.max(1, Math.ceil(w / each)) : 1

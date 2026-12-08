@@ -45,7 +45,7 @@ import {
   type WiredResult,
 } from './messages.js'
 import { Usage } from './usage.js'
-import { leaves, MIN_CORES, Planner, wholeCores, type Need, type Size } from './plan/index.js'
+import { FEWEST_CORES, leaves, otherCores, Planner, type Need, type Size } from './plan/index.js'
 import { RelayError, unsent, type Participant } from './wire.js'
 import { ORCHESTRATOR, Trace } from './trace.js'
 import { leftUnder, names, outputFiles, trackedPastLinks } from './outputs.js'
@@ -980,6 +980,11 @@ export class Orchestrator extends RunReport<Worker> {
         const a = byLabel.get(worker)
         return a === undefined ? 0 : this.used(a).cores
       },
+      // What its tasks use, as measured: their pace (`taskUse`).
+      use: (worker) => {
+        const a = byLabel.get(worker)
+        return a === undefined ? undefined : this.taskUse(a)
+      },
       // It holds files no cache has that a task to come reads. Any it holds kept main's small#3 idle 232 s for
       // test.bun.examples' files, which no task reads (2026-11-30).
       stay: (worker) => {
@@ -1251,6 +1256,24 @@ export class Orchestrator extends RunReport<Worker> {
     return { cores: Math.max(booked.cores, cores), memory: Math.max(booked.memory, memory) }
   }
 
+  /**
+   * What `a`'s tasks use now, as its last load says, and what was sent since
+   * as booked: their pace. `used` floors that at the booking and adds what
+   * the machine spends besides, so read as a pace it only ever slowed them.
+   */
+  private taskUse(a: Worker): number | undefined {
+    const l = a.load
+    if (l === undefined) return undefined
+    let cores = l.tasks
+    if (cores === undefined) {
+      if (a.cores !== a.reported.cores) return undefined
+      cores = Math.max(0, l.cpu - this.otherOf(a))
+    }
+    for (const j of a.busy.values())
+      if (j.held !== undefined && (j.sentAt ?? 0) > l.at) cores += j.held.cores
+    return cores
+  }
+
   /** The labels of every worker that joined, online or gone. */
   private joinedLabels(): Set<string> {
     return new Set([...this.workers.values(), ...this.gone].map((a) => a.label))
@@ -1271,7 +1294,7 @@ export class Orchestrator extends RunReport<Worker> {
    */
   private otherOf(a: Worker): number {
     if (a.cores !== a.reported.cores) return 0
-    return wholeCores(a.other ?? this.sizeOther(a) ?? 0)
+    return otherCores(a.other ?? this.sizeOther(a) ?? 0)
   }
 
   /** What machines of `a`'s size spent besides the run's tasks: this run's, else an earlier run's. */
@@ -1285,13 +1308,13 @@ export class Orchestrator extends RunReport<Worker> {
   /**
    * What a task books: a measured one its need times the share of their
    * history the run's tasks used, once they used `LEARN_MS` of it, and
-   * never under `1 / OVERBOOK` of its need nor `MIN_CORES`. An unmeasured one (`ask`)
-   * books what it books.
+   * never under `1 / OVERBOOK` of its need nor `FEWEST_CORES`: a need at that
+   * floor is no measure to scale. An unmeasured one (`ask`) books what it books.
    */
   booking(need: Need): Need {
     if (need.cores === Infinity || need.ask !== undefined || this.needMs < LEARN_MS) return need
     const used = Math.min(1, Math.max(1 / OVERBOOK, this.usedMs / this.needMs))
-    return { ...need, cores: Math.max(Math.min(need.cores, MIN_CORES), need.cores * used) }
+    return { ...need, cores: Math.max(Math.min(need.cores, FEWEST_CORES), need.cores * used) }
   }
 
   /**

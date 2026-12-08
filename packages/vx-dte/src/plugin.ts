@@ -950,7 +950,8 @@ export function dte(options: DteOptions = {}) {
             max: adapter === undefined ? 0 : s.max,
             platform: s.platform ?? host,
             warmUpMs: warmUps[s.name]!,
-            spreadMs: learned.spreads.get(s.name) ?? 0,
+            // none learned: when one joins is not known, so the plan asks it now
+            ...(learned.spreads.has(s.name) ? { spreadMs: learned.spreads.get(s.name)! } : {}),
             ...(learned.paces.has(s.name) ? { pace: learned.paces.get(s.name)! } : {}),
             ...(learned.paceSpreads.has(s.name)
               ? { paceSpread: learned.paceSpreads.get(s.name)! }
@@ -1267,11 +1268,7 @@ export function needOf(r: TaskResources | undefined, ask: Need = FRESH): Need {
       // worker with memory count as bigger, so it never moved.
       above: { cores: r.saturatedCores ?? Infinity, memory: r.saturatedMemoryBytes ?? Infinity },
     }
-  // The cores it keeps busy on average (`bookedCores`), a whole core at
-  // least: at their 0.3-core average, eight test shards shared one 4-core
-  // worker and each ran 146-199 s, where alone they ran 50-100 s; the slow
-  // runs became their history and the next plan piled them again (main
-  // c2adbdd, 2026-11-12). Averages hide bursts.
+  // The cores it keeps busy on average (`bookedCores`), as measured.
   return { cores: bookedCores(r.maxCpuParallelism), memory: r.maxPeakRssBytes ?? 0 }
 }
 

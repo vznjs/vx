@@ -79,8 +79,10 @@ export interface Fits {
   size?(i: number, z: number): boolean
   /** Idle worker `w` stays: it holds what a task to come reads (files no cache has). */
   stay?(w: number): boolean
-  /** Cores worker `w` uses now, as measured. */
+  /** Cores worker `w` uses now, as measured, booked or besides its tasks: what room it has. */
   load?(w: number): number
+  /** Cores worker `w`'s tasks use now, as measured: their pace. Undefined: not measured yet. */
+  use?(w: number): number | undefined
   /** Task `i` starts on worker `w` now, after those this decision started before it; false: it waits. */
   admit?(i: number, w: number): boolean
 }
@@ -145,6 +147,9 @@ const BIG = 2_000
 const RESTARTS = 16
 const RESTART_BUDGET = 1_600
 
+/** How far past its time a running task is before its end counts as unknown (M, 2026-12-06: "more than 5%"). */
+const OVERRUN = 1.05
+
 const BLOCKED = 0
 const READY = 1
 const RUNNING = 2 // or waiting for the worker asked for it
@@ -164,6 +169,8 @@ interface Worker {
   reserved: number[]
   /** The task the plan asked it for: room kept for it until it starts. */
   for?: number
+  /** It has run a task. */
+  used?: true
 }
 
 const push = (h: [number, number][], x: [number, number]): void => {
@@ -278,6 +285,8 @@ export class Engine {
   private readonly ksd: (number | null)[]
   private readonly kcores: Float64Array
   private readonly cEst: Float64Array
+  /** A running task's cores as its worker last measured them, NaN unmeasured: what its pace is read from. */
+  private readonly cUse: Float64Array
   private meanKnown = 0
   /** The order a fact-only run's restarts chose last, while it still beats the plain order: tried first next decide. */
   private kept: Float64Array | undefined
@@ -438,6 +447,7 @@ export class Engine {
     this.ksd = Array.from(g.sd)
     this.kcores = Float64Array.from(g.cores)
     this.cEst = new Float64Array(n)
+    this.cUse = new Float64Array(n).fill(NaN)
     this.pool()
     this.state = new Uint8Array(n)
     if (!this.gated) for (let i = 0; i < n; i++) if (this.left[i] === 0) this.state[i] = READY
@@ -603,6 +613,7 @@ export class Engine {
     if (q !== undefined) this.plat[i] = q
     this.unplace(i)
     this.progress[i] = 0
+    this.cUse[i] = NaN
     this.timed[i] = 0
     this.state[i] = READY
   }
@@ -613,7 +624,7 @@ export class Engine {
     if (dt > 0)
       for (const w of this.workers) {
         if (w.leftAt !== undefined || w.run.size === 0) continue
-        const s = Math.max(1, this.loadEst(w) / w.cores)
+        const s = Math.max(1, this.loadUse(w) / w.cores)
         for (const j of w.run) this.progress[j]! += dt / s
       }
     this.t = Math.max(this.t, t)
@@ -715,17 +726,20 @@ export class Engine {
 
   /** How this run's tasks took against history. */
   private speed(): number {
+    // one ended task is no pace: the demo's ui#build 1.5x long had every other task planned 1.5x and a worker
+    // asked for time that never came (M, 2026-12-06: "never shrink other estimates from one task")
+    if (this.ratioN < 2) return 1
     return this.finishedKnown > 0 ? this.finishedKnownRan / this.finishedKnown : 1
   }
   /**
-   * How task `i`'s platform's tasks take against history: its ended ones', else an earlier run's pace, else
-   * the run's. History keeps a task's time alone: main 4c30e53's Linux tasks, four to a small, took 1.47 times
+   * How task `i`'s platform's tasks take against history: its ended ones' once two ended, else an earlier run's
+   * pace, else the run's. History keeps a task's time alone: main 4c30e53's Linux tasks, four to a small, took 1.47 times
    * it and its Macs 1.05 (2026-11-19). Read as one speed, the first plan saw its Linux lane end before its Mac
    * one and asked 5 smalls of 9; the other 4 joined 17 s late.
    */
   private speedOf(i: number): number {
     const q = this.plat[i]!
-    if (this.paceKnown[q]! > 0) return this.paceRan[q]! / this.paceKnown[q]!
+    if (this.qN[q]! >= 2) return this.paceRan[q]! / this.paceKnown[q]!
     const p = this.pacePrior[q]!
     return p === p ? p : this.speed()
   }
@@ -808,6 +822,25 @@ export class Engine {
     return (this.warms[z] =
       j.length > 0 ? j.reduce((a, b) => a + b, 0) / j.length : this.sizes[z]!.warmUpMs)
   }
+  /**
+   * When to ask a worker of size `z` for a task ready at `r`, asked by `by` (its ready time, or a known task's
+   * latest start when its joins keep exactly). A size whose spread no run has learned is asked now: when it joins
+   * is not known (main 4c30e53, no spread learned: two smalls asked one mean warm-up ahead joined 4 s late). A
+   * size whose joins spread is asked a lead ahead of the ready time; a warm-up ahead when the task's slack covers
+   * the spread the lead allows. Asked now it joins, as CI starts every worker asked, and waits for its task held
+   * whole (a learned spread of 15% of each warm-up: asking now held 6.5% more core-time than main).
+   */
+  private askAt(z: number, t: number, r: number, by: number, ls: number): number {
+    const sp = this.sizes[z]!.spreadMs
+    if (sp === undefined) return t
+    if (sp === 0) return Math.max(t, by - this.lead(z))
+    // joins spread: by its ready time, as the worker joined serves what follows too. A join late by the spread
+    // the lead allows eats the task's slack (to its latest start `ls`), not the run's end: asked a warm-up ahead
+    return Math.max(
+      t,
+      r - (ls - r >= this.lead(z) - this.warm(z) - 1e-6 ? this.warm(z) : this.lead(z)),
+    )
+  }
   /** How long before a worker is needed to ask for it: the slowest join this run has seen, else history's warm-up. */
   private lead(z: number): number {
     const j = this.joins[z]!
@@ -883,6 +916,13 @@ export class Engine {
         return j
       },
     }
+  }
+  /** What `w`'s tasks use: as measured where it was, else as planned. A task's pace is its worker's. */
+  private loadUse(w: Worker): number {
+    let s = 0
+    for (const j of w.run) s += Number.isNaN(this.cUse[j]!) ? this.cEst[j]! : this.cUse[j]!
+    for (const j of w.reserved) s += this.cEst[j]!
+    return s
   }
   private loadEst(w: Worker, extra = 0): number {
     let s = extra
@@ -1057,9 +1097,18 @@ export class Engine {
     soon = false,
     Dv = 0,
     key?: Float64Array,
+    late = false,
   ): Plan {
     const { n, state, tail, E, dOff, dArr, plat, order } = this
     const cEst = this.measured(fits)
+    // the widest worker each platform may have: a size the run may ask, or one online (a size of `max` 0, as with no
+    // adapter, only by a worker that joined on its own)
+    const widest = new Float64Array(this.platforms)
+    for (let z = 0; z < this.sizes.length; z++)
+      if (this.sizes[z]!.max > 0)
+        widest[this.sizePlat[z]!] = Math.max(widest[this.sizePlat[z]!]!, this.sizes[z]!.cores)
+    for (const w of this.live())
+      widest[this.sizePlat[w.size]!] = Math.max(widest[this.sizePlat[w.size]!]!, w.cores)
     interface Slot {
       readonly plat: number
       readonly size: number
@@ -1074,6 +1123,8 @@ export class Engine {
        * for that load skips a run in one step. Made on first use, kept as tasks are taken. */
       runs?: Map<number, [number[], number[]]>
       first: number
+      /** How much later its first task may be ready: the spread of a guessed ready time (asked by it, as `askAt`). */
+      guess?: number
       /** Its place in byPlat, which runs from the latest profile end to the soonest. */
       o?: number
       readonly w?: Worker
@@ -1081,6 +1132,8 @@ export class Engine {
       tag?: number
       /** Its running tasks whose ends are uncertain: what a task after them may wait for. */
       unc?: { F: number; sd: number; c: number; i: number }[]
+      /** The tasks on it, running or placed: what a task overfilling it stretches. */
+      mem?: number[]
       /** Tasks placed on it whose ready time has spread: what a task before them risks delaying. */
       res?: {
         K: number
@@ -1091,6 +1144,8 @@ export class Engine {
         tk: number
         ek: number
         vk: number
+        /** The cores its upstream frees on this worker when its guessed end comes: what it is ready with. */
+        fc: number
       }[]
     }
     const slots: Slot[] = []
@@ -1386,11 +1441,13 @@ export class Engine {
       open++
       if (state[i] === RUNNING && this.onWorker[i]! >= 0) {
         const w = this.workers[this.onWorker[i]!]!
-        const f = t + this.rem(i) * Math.max(1, this.loadEst(w) / w.cores)
+        const f = t + this.rem(i) * Math.max(1, this.loadUse(w) / w.cores)
         fin[i] = f
         const s = slotOf.get(w)
         if (s !== undefined) take(s, t, f, cEst[i]!)
         if (s !== undefined) {
+          st[i] = t
+          ;(s.mem ??= []).push(i)
           const sd = this.sdOf(i)
           if (sd > 0) (s.unc ??= []).push({ F: f, sd, c: cEst[i]!, i })
         }
@@ -1427,13 +1484,24 @@ export class Engine {
           wait[a]! - wait[b]! || key[a]! - key[b]! || tail[b]! - tail[a]! || pos[a]! - pos[b]!,
       )
     const asks: [number, number][] = []
+    const askFor: number[] = []
     for (const i of todo) if (E[i]! < gapMin) gapMin = E[i]!
-    // the run's lateness a filler on s ending at F adds by delaying a task placed after it whose ready time is uncertain
-    const risk = (s: Slot, F: number, c: number, sj = 0): number => {
-      if (s.res === undefined) return 0
+    // the run's lateness a filler on s ending at F adds by delaying a task placed after it whose ready time is uncertain.
+    // None on the worker asked for the task itself: what the plan placed there since waits for its room (a run a
+    // third unmeasured asked a new worker each decide for one ready task, 1 to 3 ms of risk on each worker it had)
+    const risk = (s: Slot, S: number, F: number, c: number, sj = 0, i = -1): number => {
+      if (s.res === undefined || (i >= 0 && s.w?.for === i)) return 0
       let p = 0
       for (const q of s.res) {
-        if (q.K < F - 1e-6 || c + q.c <= s.cores + 1e-9) continue
+        if (q.K < F - 1e-6) continue
+        // an upstream here with a guessed end: what else the worker holds while the filler runs, as q may be
+        // ready any moment and wants its upstream's cores and the rest (sim seed 283: a 1-core filler took the
+        // room a 3-core task on the chain needed, and its worker came 20 s later)
+        let m = 0
+        if (q.fc > 0)
+          for (let k = at(s.T, S); k < s.T.length && s.T[k]! < Math.min(F, q.K); k++)
+            m = Math.max(m, s.L[k]!)
+        if (Math.max(0, m - q.fc) + c + q.c <= s.cores + 1e-9) continue
         const sd = Math.sqrt(q.sd * q.sd + sj * sj)
         if (sd <= 0) continue
         const z = (F - q.m) / sd
@@ -1441,6 +1509,39 @@ export class Engine {
         if (d <= 1e-6) continue
         const l0 = Math.max(0, clarkMean(q.Fk + q.tk - q.ek, q.vk, D, Dv) - D)
         p += Math.max(0, clarkMean(q.Fk + d + q.tk - q.ek, q.vk, D, Dv) - D) - l0
+      }
+      return p
+    }
+    // the run's lateness c more cores on [S, F) add by stretching the tasks already on s: past its cores, every
+    // task there runs slower (the sim's and a machine's sharing), and one on the critical path ends the run later.
+    // Only one running or started now: one the plan starts later is planned again then, beside what runs. On a
+    // worker asked now, a task starting as it joins counts those starting with it: the ask is made now, and
+    // two that fit on one by history's cores but stretch each other's run past its end need two (blog's vx PR:
+    // 93.0 s on two smalls, 90.1 s asking the third at once)
+    const co = (s: Slot, S: number, F: number, c: number): number => {
+      if (s.mem === undefined) return 0
+      const from = s.w === undefined && S <= s.joinAt + 1e-6 ? s.joinAt : t
+      const { T, L } = s
+      let over = false
+      for (let k = at(T, S); k < T.length - 1 && T[k]! < F && !over; k++)
+        over = L[k]! + c > s.cores + 1e-9
+      if (!over) return 0
+      let p = 0
+      for (const j of s.mem) {
+        if (st[j]! > from + 1e-6) continue
+        const a = Math.max(S, st[j]!)
+        const b = Math.min(F, fin[j]!)
+        if (b <= a + 1e-6) continue
+        let lost = 0
+        for (let k = at(T, a); k < T.length - 1 && T[k]! < b; k++) {
+          const l = L[k]!
+          if (l + c <= s.cores + 1e-9) continue
+          const w = Math.min(b, T[k + 1]!) - Math.max(a, T[k]!)
+          if (w > 0) lost += w * (Math.min(1, s.cores / l) - s.cores / (l + c))
+        }
+        if (lost <= 1e-6) continue
+        const f = fin[j]! + tail[j]! - E[j]! - D
+        p += Math.max(0, f + lost) - Math.max(0, f)
       }
       return p
     }
@@ -1486,25 +1587,51 @@ export class Engine {
       // the spread of when its upstream still running ends
       const rsd = rd >= 0 && state[rd] === RUNNING ? this.sdOf(rd) : 0
       const p = plat[i]!
+      // never on fewer cores than it uses while its platform has a size with as many, unless pinned to a worker
+      // (it reads files left there): no new worker may take it (M, 2026-12-06: "a task can never run on smaller cpu")
+      let pinned = fits.size !== undefined
+      for (let z = 0; z < this.sizes.length && pinned; z++)
+        if (this.sizePlat[z] === p && fits.size!(i, z)) pinned = false
+      const wide = (cores: number): boolean => pinned || cores >= Math.min(c, widest[p]!) - 1e-9
       let bs: Slot | undefined
       let bS = Infinity
       let bK = Infinity
       let bF = Infinity
       let bX = Infinity
       let bL = Infinity
+      // what its place there stretches the tasks already there by
+      let bC = 0
       // how much ending at F is expected to end the run late: E[max(its path, the run's end)] − E[the run's end]
       const sdi = this.sdOf(i)
       const pathV = sdi * sdi + Math.max(0, this.tv[i]! - sdi * sdi)
       const lf = D - tail[i]! + e
+      // only a worker free when it is ready: waiting behind an unrelated task is a dependency the graph does not
+      // have (M, 2026-12-06: "we create fake blockers"); relaxed below when no worker can be had by then. A task
+      // whose history keeps exactly (no spread; a pace learned is in its time) with at least its own time of slack may
+      // wait: twice as long it still does not end the run
+      const exact = this.kms[i] != null && pathV <= 0
+      const slack = D - (this.efs[i]! - E[i]! - this.aft[i]! + tail[i]!)
+      let strict = !exact || slack < e - 1e-6
+      // its worker asked by its ready time, else by its latest start, so a worker the plan asks later for another
+      // task can take it too; with just its own time of slack, by its ready time: a late ask spends that slack
+      // a late plan asks by its latest start a known task's worker whose ready time cannot move earlier
+      const askBy =
+        !exact || ((!late || state[i] !== READY) && slack <= e + 1e-6) ? r : Math.max(r, lf - e)
+      // ready on an upstream no history measured: its end a guess, as likely a spread later as sooner. Asked by
+      // its ready time, a worker that joins on the guess waits joined, held whole, while the guess moves (a run a
+      // third unmeasured held up to 4.1% more than main); a spread later when its slack covers that, which only slack pays
+      const guess = rd >= 0 && this.kms[rd] == null && rsd > 0 && lf - e - r >= rsd ? rsd : 0
+      const later = askBy === r ? guess : 0
       const lateBy = (F: number): number =>
         pathV > 0 || Dv > 0
           ? Math.max(0, clarkMean(F + tail[i]! - e, pathV, D, Dv) - D)
           : Math.max(0, F - lf)
       // a joined or asked worker it may run on, or one the plan would ask of a size it may ask for
       const allowed = (s: Slot): boolean =>
-        s.w !== undefined
+        wide(s.cores) &&
+        (s.w !== undefined
           ? fits.on === undefined || fits.on(i, s.w.ix, false)
-          : fits.size === undefined || fits.size(i, s.size)
+          : fits.size === undefined || fits.size(i, s.size))
       // a joined worker that cannot take it now (its memory taken): from when one of its tasks ends
       const refusedNow = (s: Slot, K: number): boolean =>
         K <= t + 1e-6 &&
@@ -1518,12 +1645,14 @@ export class Engine {
         if (refusedNow(s, K) && s.T[s.T.length - 1]! > t + 1e-6)
           [K, d] = soonest(s, Math.max(r, s.T[s.T.length - 1]!), c, e)
         if (K === Infinity) return
+        if (strict && K > Math.max(r, t, s.joinAt) + 1e-6) return
         const S = K
         // its expected start there: past the uncertain ends it waits for
         const xs = expStart(s, S, c, r, rsd, rd) - S
         const F = K + d + xs
         // in time: the one it adds least held time to, then the soonest end; late: the soonest end
-        const lt = lateBy(F) + risk(s, F, c, sdi)
+        const sc = co(s, S, F, c)
+        const lt = lateBy(F) + risk(s, S, F, c, sdi, i) + sc
         const X = !soon ? (lt <= 1e-6 ? addedHold(s, S, F, c) : Infinity) : 0
         const bOn = bL <= 1e-6
         const on = lt <= 1e-6
@@ -1548,6 +1677,7 @@ export class Engine {
           bF = F
           bX = X
           bL = lt
+          bC = sc
         }
       }
       // a slot that runs it from r unstretched (and, in time, adds nothing held): nothing ends it sooner
@@ -1570,7 +1700,7 @@ export class Engine {
             if (!fits1(s, L[k]!, c)) return false
         if (!allowed(s) || refusedNow(s, r)) return false
         if (ext0 && addedHold(s, r, end, c) > 1e-6) return false
-        if (risk(s, end, c, sdi) > 1e-6) return false
+        if (risk(s, r, end, c, sdi, i) > 1e-6) return false
         if (expStart(s, r, c, r, rsd, rd) > r + 1e-6) return false
         return true
       }
@@ -1596,6 +1726,27 @@ export class Engine {
           bL = l0
         } else for (const s of byPlat[p]!) consider(s)
       }
+      // free now only by slowing what runs there past the run's end: room soon after may end the run sooner
+      if (bC > 1e-6) {
+        strict = false
+        for (const s of byPlat[p]!) consider(s)
+      }
+      // no worker runs it the moment it is ready: a new one does when it can join by then, else it waits for room
+      if (bs === undefined) {
+        strict = false
+        let joins = false
+        for (let z = 0; z < this.sizes.length; z++)
+          if (
+            this.sizePlat[z] === p &&
+            count[z]! < this.sizes[z]!.max &&
+            t + this.lead(z) <= r + 1e-6
+          )
+            joins = true
+        // none joins by then: it waits for room behind what runs, but in a late plan a known ready task takes a
+        // worker of its own, asked by its latest start
+        if (!joins && !(late && exact && state[i] === READY))
+          for (const s of byPlat[p]!) consider(s)
+      }
       if (bL > 1e-6 || (eager && bF > r + e + 1e-6)) {
         // a new worker: asked the slowest warm-up seen before it is needed, no sooner than now
         let bz = -1
@@ -1604,9 +1755,9 @@ export class Engine {
         for (let z = 0; z < this.sizes.length; z++) {
           if (this.sizePlat[z] !== p || count[z]! >= this.sizes[z]!.max) continue
           if (fits.size !== undefined && !fits.size(i, z)) continue
+          if (!wide(this.sizes[z]!.cores)) continue
           const ez = e * Math.max(1, c / this.sizes[z]!.cores)
-          const need = eager || pathV > 0 ? r : Math.max(r, lf - ez)
-          const a = Math.max(t, need - this.lead(z))
+          const a = this.askAt(z, t, r + later, askBy + later, lf - e)
           const F = Math.max(r, q.at(z, a)) + ez
           const cc = this.sizes[z]!.cores * (this.warm(z) + ez)
           if (F < zF - 1e-6 || (F <= zF + 1e-6 && cc < zC)) {
@@ -1620,7 +1771,7 @@ export class Engine {
           (lateBy(zF) < bL - 1e-6 || (lateBy(zF) <= bL + 1e-6 && zF < bF - 1e-6 && eager))
         ) {
           const ez = e * Math.max(1, c / this.sizes[bz]!.cores)
-          const ask = Math.max(t, (eager || pathV > 0 ? r : Math.max(r, lf - ez)) - this.lead(bz))
+          const ask = this.askAt(bz, t, r + later, askBy + later, lf - e)
           const joinAt = q.join(bz, ask)
           const s = add({
             plat: p,
@@ -1634,6 +1785,7 @@ export class Engine {
             tag: -1e6 - asks.length,
           })
           asks.push([bz, ask])
+          askFor.push(i)
           bs = s
           bS = Math.max(r, joinAt)
           bK = Infinity
@@ -1643,16 +1795,39 @@ export class Engine {
       if (bs === undefined) continue
       {
         // a task whose ready time has spread, placed as soon as ready: a task before it risks delaying it
+        // an upstream running past its time with no spread known ends "as long again as it ran": a guess, as
+        // likely any moment as late, so as spread as it is long
+        const guess =
+          rd >= 0 &&
+          state[rd] === RUNNING &&
+          this.sdOf(rd) <= 0 &&
+          this.progress[rd]! >= this.est(rd)
         const sd =
           rd >= 0 && bS <= r + 1e-6
-            ? Math.sqrt(state[rd] === RUNNING ? this.sdOf(rd) ** 2 : this.efsV[rd]!)
+            ? guess
+              ? this.rest(rd)
+              : Math.sqrt(state[rd] === RUNNING ? this.sdOf(rd) ** 2 : this.efsV[rd]!)
             : 0
         const sp = Math.sqrt(sd * sd + pathV + Dv)
         if (sp > 0 && clarkMean(bF + 3 * sp + tail[i]! - e, pathV, D, Dv) - D > 1e-6)
-          (bs.res ??= []).push({ K: bS, m: bS, sd, c, Fk: bF, tk: tail[i]!, ek: e, vk: pathV })
+          (bs.res ??= []).push({
+            K: bS,
+            m: bS,
+            sd,
+            c,
+            Fk: bF,
+            tk: tail[i]!,
+            ek: e,
+            vk: pathV,
+            fc: guess && this.onWorker[rd] === bs.w?.ix ? cEst[rd]! : 0,
+          })
       }
       take(bs, bK < Infinity ? bK : bS, bF, c)
-      if (bS < bs.first) bs.first = bS
+      ;(bs.mem ??= []).push(i)
+      if (bS < bs.first) {
+        bs.first = bS
+        bs.guess = guess
+      }
       fin[i] = bF
       st[i] = bS
       on[i] = bs
@@ -1678,8 +1853,9 @@ export class Engine {
     for (const i of todo) if (on[i] !== undefined) tags[i] = on[i]!.tag!
     const firstX: number[] = []
     for (const s of slots)
-      if (s.tag !== undefined && s.tag < 0 && s.tag > -1e5) firstX[-1 - s.tag] = s.first
-    return { asks, start, next, end: open > 0 ? Infinity : end, held, tags, firstX }
+      if (s.tag !== undefined && s.tag < 0 && s.tag > -1e5)
+        firstX[-1 - s.tag] = s.first + (s.guess ?? 0)
+    return { asks, start, next, end: open > 0 ? Infinity : end, held, tags, firstX, askFor }
   }
 
   /**
@@ -1906,6 +2082,7 @@ export class Engine {
       s.busyFrom = x
     }
     const take = (i: number, s: Slot, x: number, d: number): void => {
+      lanes.delete(s)
       busy(s, x)
       if (s.resv === i) s.resv = -1
       s.load += cEst[i]!
@@ -1937,7 +2114,7 @@ export class Engine {
       if (state[i] === RUNNING && this.onWorker[i]! >= 0) {
         const w = this.workers[this.onWorker[i]!]!
         const s = slotOf.get(w)
-        fin[i] = t + this.rem(i) * Math.max(1, this.loadEst(w) / w.cores)
+        fin[i] = t + this.rem(i) * Math.max(1, this.loadUse(w) / w.cores)
         if (s !== undefined) {
           if (s.load <= 1e-9) {
             s.worked = true
@@ -2068,6 +2245,22 @@ export class Engine {
         v += hist[k]![1] * Math.max(1, (s.load + hist[k]![0]) / s.cores)
       return v
     }
+    // the run's lateness c more cores from x for d add by stretching the tasks running on s (plan3's `co`)
+    const co = (s: Slot, c: number, x: number, d: number): number => {
+      const l = s.load
+      if (l + c <= s.cores + 1e-9) return 0
+      const slow = Math.min(1, s.cores / l) - s.cores / (l + c)
+      let p = 0
+      for (let k = 0; k < s.run.length; k++) {
+        const j = s.run[k]!
+        if (st[j]! > t + 1e-6) continue
+        const w = Math.min(fin[j]!, x + d) - x
+        if (w <= 0) continue
+        const f = fin[j]! + tail[j]! - E[j]! - D
+        p += Math.max(0, f + w * slow) - Math.max(0, f)
+      }
+      return p
+    }
     // the busiest open slot with room for i now; on the waiting task's reservation only in its gap
     const bestOpen = (
       i: number,
@@ -2082,22 +2275,28 @@ export class Engine {
       let b: Slot | undefined
       const kept = this.planned[i]!
       let bLate = Infinity
+      let bCo = Infinity
       const o = openL[p]!
       for (let k = 0; k < o.length; k++) {
         const s = o[k]!
         if (!fitsOn(s, s.load, c) || !okOn(i, s, x)) continue
+        // least stretch of the critical tasks running there first
+        const sc = co(s, c, x, E[i]! * Math.max(1, (s.load + c) / s.cores))
+        if (sc > bCo + 1e-6) continue
+        const less = sc < bCo - 1e-6
         // one history never measured: the slot it is expected to end least late on
         if (this.kms[i] == null) {
           const L = lateOf(i, x + E[i]! * stretch(i, s, c))
-          if (b === undefined || L < bLate - 1e-6) {
+          if (b === undefined || less || L < bLate - 1e-6) {
             b = s
             bLate = L
+            bCo = sc
             continue
           }
           if (L > bLate + 1e-6) continue
         }
         // the one busy longest, then the busiest, then the one the last plan had it on
-        if (b !== undefined) {
+        if (b !== undefined && !less) {
           const us = untilOf(s)
           const ub = untilOf(b)
           if (
@@ -2110,7 +2309,13 @@ export class Engine {
           )
             continue
         }
-        if (s.resv >= 0 && s.resv !== i && !fitsOn(s, s.load + c, cEst[s.resv]!)) {
+        // a task ready before it in the plan's order takes the room first: it waits its turn as any other
+        if (
+          s.resv >= 0 &&
+          s.resv !== i &&
+          !(deps[s.resv] === 0 && before(i, s.resv)) &&
+          !fitsOn(s, s.load + c, cEst[s.resv]!)
+        ) {
           // the task it was asked for: in a gap only if it ends before that can start
           const v = s.resv
           let r = 0
@@ -2132,6 +2337,15 @@ export class Engine {
         )
           continue
         b = s
+        bCo = sc
+      }
+      // no slot but by stretching a task the run waits on, and the run later by that than this task is started
+      // there or once room frees: it waits (a 209-task CI graph: tasks put beside its 98 s test ended it 4 s late)
+      if (b !== undefined && bCo > 1e-6) {
+        const [ws, wS, wL] = shadow(i, x)
+        const F = ws === undefined ? Infinity : wS + E[i]! * Math.max(1, (wL + c) / ws.cores)
+        const own = lateOf(i, x + E[i]! * Math.max(1, (b.load + c) / b.cores))
+        if (bCo > own + 1e-6 && bCo > lateOf(i, F) + 1e-6) return undefined
       }
       return b
     }
@@ -2140,21 +2354,74 @@ export class Engine {
     const wSlot: (Slot | undefined)[] = Array.from({ length: P })
     const wS = new Float64Array(P)
     const wL = new Float64Array(P)
+    // a worker the plan asks at a task's latest start joins by its ready time: until that latest start it is free,
+    // and the run starts a waiting task on a worker the moment it joins. Its cores' free times from its join, while
+    // the plan has started nothing on it at or after the latest start (a large plan asked 11 smalls for 47 lints of
+    // 0.1 s, each running 4 at their latest start and none in the 0.1 s it had joined before)
+    const lanes = new Map<Slot, Float64Array>()
+    const early = (i: number, x: number): boolean => {
+      const k = Math.max(1, Math.ceil(cEst[i]! - 1e-9))
+      for (const [s, L] of lanes) {
+        if (s.plat !== plat[i] || k > L.length || !okOn(i, s, x)) continue
+        L.sort()
+        const S = Math.max(L[k - 1]!, rdy[i]!)
+        const F = S + E[i]!
+        if (F > x + 1e-6) continue
+        L.fill(F, 0, k)
+        st[i] = S
+        fin[i] = F
+        on[i] = s
+        if (S < s.first) s.first = S
+        s.worked = true
+        s.held += Math.max(0, F - s.idleFrom)
+        s.idleFrom = Math.max(s.idleFrom, F)
+        // ended before now: what waits on it is ready at its end
+        if (F + this.aft[i]! > end) end = F + this.aft[i]!
+        open--
+        const up = [i]
+        while (up.length > 0) {
+          const u = up.pop()!
+          for (let q = kOff[u]!; q < kOff[u + 1]!; q++) {
+            const d = kArr[q]!
+            deps[d] = deps[d]! - 1
+            if (deps[d] !== 0) continue
+            if (state[d] === DONE) {
+              if (wait[d] === 1) up.push(d)
+              continue
+            }
+            rdy[d] = F
+            enqueue(d, F)
+          }
+        }
+        if (wHead[plat[i]!] === i) wHead[plat[i]!] = -1
+        return true
+      }
+      return false
+    }
     // a task at its latest start with no room: a new worker, asked the slowest warm-up seen before it is needed
     // (one still waiting after a dispatch has no room now: what fits started in order of latest start)
     const due = (i: number, x: number): boolean => {
       const p = plat[i]!
       const c = cEst[i]!
       const e = E[i]!
+      if (early(i, x)) return true
       if (!askable(p)) return false
+      // room now on a worker the plan asked a moment ago (its latest start the same as others'): dispatched there,
+      // not one more asked (a large plan asked 43 workers for 50 lints, 31 joined to none)
+      const so = bestOpen(i, p, c, x)
+      if (so !== undefined) {
+        const d = e * Math.max(1, (so.load + c) / so.cores)
+        if (!(lateOf(i, x + d) > 1e-6)) {
+          take(i, so, x, d)
+          if (wHead[p] === i) wHead[p] = -1
+          return true
+        }
+      }
       const [hs, hS, hL] = shadow(i, x)
       const F = hs === undefined ? Infinity : hS + e * Math.max(1, (hL + c) / hs.cores)
       const lt = lateOf(i, F)
       const r = rdy[i]!
       if (!(lt > 1e-6)) return false
-      const sdi = this.sdOf(i)
-      const varl = sdi * sdi + Math.max(0, this.tv[i]! - sdi * sdi) > 0
-      const lf = D - tail[i]! + e
       let bz = -1
       let zF = Infinity
       let zC = Infinity
@@ -2163,8 +2430,7 @@ export class Engine {
         if (this.sizePlat[z] !== p || count[z]! >= this.sizes[z]!.max) continue
         if (fits.size !== undefined && !fits.size(i, z)) continue
         const ez = e * Math.max(1, c / this.sizes[z]!.cores)
-        const need = varl ? r : Math.max(r, lf - ez)
-        const a = Math.max(t, need - this.lead(z))
+        const a = Math.max(t, r - this.lead(z))
         const Fz = Math.max(x, q.at(z, a)) + ez
         const cc = this.sizes[z]!.cores * (this.warm(z) + ez)
         if (Fz < zF - 1e-6 || (Fz <= zF + 1e-6 && cc < zC)) {
@@ -2185,6 +2451,10 @@ export class Engine {
         const k = pd.indexOf(s2)
         if (k >= 0) pd.splice(k, 1)
         openAdd(s2)
+        if (s2.joinAt < x - 1e-6) {
+          lanes.set(s2, new Float64Array(Math.max(1, Math.floor(s2.cores + 1e-9))).fill(s2.joinAt))
+          if (early(i, x)) return true
+        }
         take(i, s2, x, e * Math.max(1, c / s2.cores))
         if (wHead[p] === i) wHead[p] = -1
       } else {
@@ -2387,6 +2657,18 @@ export class Engine {
   /** What to do now, at `t`: it takes effect in the engine as it returns. */
   decide(t: number, fits: Fits = {}): Decision {
     this.advance(t)
+    // what each running task uses, its share of its worker's measured use: history's cores paced 1.14 + 1.46 on
+    // a 2-core Mac at 1/1.3 while it ran at full speed, and every forecast of their ends came late. Their own use,
+    // not the worker's load: what it booked or spends besides never paces them
+    if (fits.use !== undefined)
+      for (const w of this.live()) {
+        if (w.joinedAt === undefined || w.run.size === 0) continue
+        let S = 0
+        for (const j of w.run) S += this.cEst[j]!
+        if (S <= 1e-9) continue
+        const m = fits.use(w.ix)
+        for (const j of w.run) this.cUse[j] = m === undefined ? NaN : (this.cEst[j]! * m) / S
+      }
     // what waits for a worker not yet joined is decided again: another may take it sooner
     for (const w of this.workers)
       if (w.joinedAt === undefined && w.leftAt === undefined && w.reserved.length > 0) {
@@ -2418,6 +2700,8 @@ export class Engine {
       big ? this.plan4(t, D, fits, Dv) : this.plan3(t, D, fits, extra, eager, soon, Dv)
     const better = (o: Plan, b: Plan): boolean =>
       o.end < b.end - 1e-6 || (o.end <= b.end + 1e-6 && o.held < b.held - 1e-6)
+    const same = (o: Plan, b: Plan): boolean =>
+      Math.abs(o.end - b.end) <= 1e-6 && Math.abs(o.held - b.held) <= 1e-6
     const best = (): { p: Plan; extra: number[]; now: number[] } => {
       let p = P()
       const extra = Array.from({ length: this.sizes.length }, () => 0)
@@ -2430,12 +2714,13 @@ export class Engine {
       // its end bound by the Macs, asked 1 small of 9 at its start, as 2 more held less, and 7 30 s late)
       const cnt = Array.from({ length: this.sizes.length }, () => 0)
       for (const w of this.live()) cnt[w.size]!++
-      const same = (o: Plan, b: Plan): boolean =>
-        Math.abs(o.end - b.end) <= 1e-6 && Math.abs(o.held - b.held) <= 1e-6
       for (;;) {
         let bz = -1
         let bk = 1
         let bp: Plan | undefined
+        // workers a plan has: those judged now, and those it asks itself
+        const X = extra.reduce((a, x) => a + x, 0)
+        let bw = X + p.asks.length
         // the workers the plan itself asks now, of each size; none while no task's time is known, measured
         // or ended: then no count is judged better than another but by chance
         const own = Array.from({ length: this.sizes.length }, () => 0)
@@ -2446,10 +2731,13 @@ export class Engine {
             extra[z]! += k
             const r = P(extra)
             extra[z]! -= k
-            if (better(r, bp ?? p)) {
+            // as soon and holding as much on fewer workers is better too (M, 2026-12-06: the workers' amount third)
+            const w = X + k + r.asks.length
+            if (better(r, bp ?? p) || (same(r, bp ?? p) && w < bw)) {
               bz = z
               bk = k
               bp = r
+              bw = w
             }
             if (k > own[z]! || !same(r, p)) break
           }
@@ -2478,6 +2766,10 @@ export class Engine {
     let certain = !big && this.restarts
     for (let i = 0; i < n && certain; i++)
       if (state[i] !== DONE && (S2[i]! > 0 || this.kms[i] == null)) certain = false
+    // as restarts: under spread a plan judged on means loses (main 4c30e53 with its pace spread, 1.5 s)
+    let noSpread = true
+    for (let i = 0; i < n && noSpread; i++)
+      if (state[i] !== DONE && this.kms[i] != null && S2[i]! > 0) noSpread = false
     if (certain) {
       plain = r.p
       // the order kept from the decide before, then the draws: the best order found carries across decides
@@ -2501,7 +2793,119 @@ export class Engine {
           this.kept = key
         }
       }
-    } else this.kept = undefined
+      // most slack first, on the workers judged and on one more of each size: the long task placed first takes the
+      // wide worker the short ones share, and a small one of its own holds as much (lab "wide or many")
+      // never before an upstream's
+      const key = new Float64Array(n)
+      for (let x = 0; x < n; x++) {
+        const i = this.order[x]!
+        if (state[i] === DONE) continue
+        let k = this.tail[i]! - D
+        for (let q = this.dOff[i]!; q < this.dOff[i + 1]!; q++) k = Math.max(k, key[this.dArr[q]!]!)
+        key[i] = k
+      }
+      const workers = (p: Plan, x: readonly number[]): number =>
+        x.reduce((a, v) => a + v, 0) + p.asks.length
+      for (let z = -1; z < this.sizes.length; z++) {
+        const x = r.extra.slice()
+        if (z >= 0) {
+          let c = 0
+          for (const w of this.live()) if (w.size === z) c++
+          if (c + x[z]! + 1 > this.sizes[z]!.max) continue
+          x[z]!++
+        }
+        const o = this.plan3(t, D, fits, x, false, soon, Dv, key)
+        if (better(o, r.p) || (same(o, r.p) && workers(o, x) < workers(r.p, r.extra))) {
+          r = { p: o, extra: x, now: r.now }
+          this.kept = key
+        }
+      }
+    } else {
+      this.kept = undefined
+      // tasks in the order they can start, besides least slack first: least slack first gave the lab's ui#test the
+      // worker api#test was ready on, and asked api#test a worker of its own (M, 2026-12-06). Not while a task waits
+      // on a time no history gave: then which order holds less is the guess's, not the run's (a third unmeasured:
+      // 14 runs ended later)
+      let guessed = false
+      for (let i = 0; i < n && !guessed; i++)
+        if (state[i] !== DONE && this.kms[i] == null)
+          for (let q = this.kOff[i]!; q < this.kOff[i + 1]! && !guessed; q++)
+            if (state[this.kArr[q]!] !== DONE) guessed = true
+      if (!big && noSpread && !guessed) {
+        const o = this.plan3(
+          t,
+          D,
+          fits,
+          r.extra,
+          false,
+          soon,
+          Dv,
+          this.drawKeys(new Float64Array(n), D),
+        )
+        if (better(o, r.p)) r = { p: o, extra: r.extra, now: r.now }
+      }
+    }
+    // each known task with no open upstream asked its worker by its latest start, on the workers judged and on
+    // none judged: taken when it holds less (lab "startups differ": a 10 s startup asked 5 s before its task
+    // could use it). Only while every time left is known: a task with none may need the room a late ask spends
+    let known = !big && noSpread
+    for (let i = 0; i < n && known; i++) if (state[i] !== DONE && this.kms[i] == null) known = false
+    if (known) {
+      const xs = [r.extra, r.extra.map(() => 0)]
+      const keys: (Float64Array | undefined)[] = [this.kept]
+      // few enough open tasks: every order the graph allows, as which task a worker asked late is shared with
+      // depends on which is placed first (lab "startups differ": the build's worker took the other task, and the
+      // test the late worker)
+      const todo: number[] = []
+      for (let i = 0; i < n; i++) if (state[i] === READY || state[i] === BLOCKED) todo.push(i)
+      // within the restarts' budget of tasks planned
+      let perms = xs.length
+      for (let k = 2; k <= todo.length && perms <= RESTART_BUDGET; k++) perms *= k
+      if (perms * todo.length <= RESTART_BUDGET) {
+        // twins (the same time, cores, platform, state, upstreams and dependants) in one order only
+        const sig = (i: number): string =>
+          `${this.E[i]}\0${this.cEst[i]}\0${plat[i]}\0${state[i]}\0${this.dArr.subarray(this.dOff[i]!, this.dOff[i + 1]!).join()}\0${this.kArr.subarray(this.kOff[i]!, this.kOff[i + 1]!).join()}`
+        const twin = new Int32Array(n).fill(-1)
+        const seen = new Map<string, number>()
+        for (const i of todo) {
+          const g = sig(i)
+          twin[i] = seen.get(g) ?? -1
+          seen.set(g, i)
+        }
+        const placed = new Uint8Array(n)
+        const key = new Float64Array(n)
+        const walk = (k: number): void => {
+          if (k === todo.length) {
+            keys.push(key.slice())
+            return
+          }
+          for (const i of todo) {
+            if (placed[i] === 1 || (twin[i]! >= 0 && placed[twin[i]!] === 0)) continue
+            let free = true
+            for (let q = this.dOff[i]!; q < this.dOff[i + 1]! && free; q++)
+              if (
+                placed[this.dArr[q]!] === 0 &&
+                (state[this.dArr[q]!] === READY || state[this.dArr[q]!] === BLOCKED)
+              )
+                free = false
+            if (!free) continue
+            placed[i] = 1
+            key[i] = k
+            walk(k + 1)
+            placed[i] = 0
+          }
+        }
+        walk(0)
+      }
+      for (const key of keys)
+        for (const x of xs) {
+          const o = this.plan3(t, D, fits, x, false, soon, Dv, key, true)
+          if (better(o, r.p)) {
+            r = { p: o, extra: x, now: r.now }
+            if (key !== undefined) this.kept = key
+          }
+        }
+    }
     if (!big) {
       // the same with each task at its soonest end: whichever holds less
       soon = true
@@ -2509,12 +2913,79 @@ export class Engine {
       if (better(r2.p, r.p)) r = r2
       else soon = false
     }
-    // idle workers: one leaves when the run without it ends no later and holds no more, unless it holds what a
-    // task to come reads, or the run cannot ask for its size while its platform has work left
+    // idle workers: a joined one leaves when the run without it ends no later and holds no more, unless it holds
+    // what a task to come reads, or the run cannot ask for its size while its platform has work left
     const openOn = new Int32Array(this.platforms)
-    for (let i = 0; i < n; i++) if (state[i] !== DONE) openOn[plat[i]!]!++
+    // of those, the tasks not running: a worker not joined can take only these, less those the plan starts now
+    const waitOn = new Int32Array(this.platforms)
+    for (let i = 0; i < n; i++)
+      if (state[i] !== DONE) {
+        openOn[plat[i]!]!++
+        if (state[i] !== RUNNING) waitOn[plat[i]!]!++
+      }
+    const toStart = (p: number): number => {
+      let k = waitOn[p]!
+      for (const [i] of r.p.start) if (plat[i] === p) k--
+      return k
+    }
+    // the cores tasks wait for whose handover no forecast knows: a task history never measured, or one waiting
+    // on a running task at or past its time. As many joined idle workers stay for them as they need, counting
+    // only those handed over within a warm-up (one handed over later has a worker asked in time): all staying
+    // while any was open held a run with a third unmeasured 2.4x main's, one 30% off history 1.3x
+    const lead = new Float64Array(this.platforms).fill(Infinity)
+    for (let z = 0; z < this.sizes.length; z++)
+      lead[sizePlat[z]!] = Math.min(lead[sizePlat[z]!]!, this.lead(z))
+    const need = new Float64Array(this.platforms)
+    // a task is ready the moment its last running dependency ends, on whose worker that frees its cores: those
+    // cores serve it, whichever dependency ends last, so each is charged on every one of them
+    const freed = new Map<number, number>()
+    for (let i = 0; i < n; i++) {
+      if (state[i] === DONE || state[i] === RUNNING) continue
+      let next = true
+      let unknown = this.kms[i] == null
+      let at = 0
+      let room = Infinity
+      for (let q = this.dOff[i]!; q < this.dOff[i + 1]! && next; q++) {
+        const d = this.dArr[q]!
+        if (state[d] !== DONE && state[d] !== RUNNING) next = false
+        else if (state[d] === RUNNING) {
+          room = plat[d] === plat[i] ? Math.min(room, freed.get(d) ?? this.cEst[d]!) : 0
+          if (this.kms[d] == null) continue
+          if (this.progress[d]! >= this.est(d)) unknown = true
+          else at = Math.max(at, this.est(d) - this.progress[d]!)
+        }
+      }
+      if (!(next && unknown && at <= lead[plat[i]!]! + 1e-6)) continue
+      const c = Math.max(1, this.cEst[i]!)
+      const got = room === Infinity ? 0 : Math.min(c, room)
+      if (got > 0)
+        for (let q = this.dOff[i]!; q < this.dOff[i + 1]!; q++) {
+          const d = this.dArr[q]!
+          if (state[d] === RUNNING) freed.set(d, (freed.get(d) ?? this.cEst[d]!) - got)
+        }
+      need[plat[i]!] = need[plat[i]!]! + c - got
+    }
     const busy = new Set(r.p.start.map((x) => x[1]))
+    // the cores a worker running tasks has free serve them too: an idle one kept beside it joins for nothing
+    const startOn = new Float64Array(this.workers.length)
+    for (const [j, x] of r.p.start) startOn[x] = startOn[x]! + this.cEst[j]!
+    for (const w of this.live())
+      if (w.joinedAt !== undefined && (w.run.size > 0 || busy.has(w.ix))) {
+        const pl = sizePlat[w.size]!
+        need[pl] = need[pl]! - Math.max(0, w.cores - this.loadEst(w, startOn[w.ix]!))
+      }
+    // whether a plan asks a worker of size z now: its own ask, or one judged that it first gives work within a warm-up
+    const asksNow = (o: { p: Plan; extra: number[] }, z: number): boolean => {
+      if (o.p.asks.some(([y, at]) => y === z && at <= t + 1e-6)) return true
+      let xk = 0
+      for (let y = 0; y < o.extra.length; y++)
+        for (let k = 0; k < o.extra[y]!; k++, xk++)
+          if (y === z && (o.p.firstX?.[xk] ?? t) <= t + this.lead(y) + 1e-6) return true
+      return false
+    }
     let gone = false
+    // a joined worker that ran nothing and has no task in the plan: the task it takes now
+    const took = new Map<number, number>()
     // no task's time known yet, measured or ended: the forecast has nothing to let a worker go by
     const blind = this.knownN + this.finishedN === 0
     // every task done: the run ends and stops its joined workers itself
@@ -2529,10 +3000,48 @@ export class Engine {
         !(this.sizes[w.size]!.max <= 0 && openOn[sizePlat[w.size]!]! > 0)
       ) {
         const nx = r.p.next.get(w) ?? Infinity
-        // one asked and not joined goes once its platform has no task left: before, only estimates say it is
-        // not needed, and a sim of CI-shaped runs ended 11 s later cancelling on them; a joined one, not blind
-        const left = openOn[sizePlat[w.size]!]!
-        if (w.joinedAt === undefined ? left > 0 : blind && left > 0) continue
+        // one asked and not joined stays while its platform has a task to start: a CI starts every worker asked,
+        // so cancelling it saves nothing, and it may leave once joined (M, 2026-12-07: "can't be cancelled only
+        // after it joined so it's waster startup time"). With none left it is let go, for an adapter that can
+        if (w.joinedAt === undefined) {
+          if (nx < Infinity || toStart(sizePlat[w.size]!) > 0) continue
+          w.leftAt = t
+          leave.push(w.ix)
+          gone = true
+          continue
+        }
+        // joined and run nothing yet, with work planned: leaving would make it a worker that joined for nothing
+        // (M, 2026-12-06: "EMPTY WORKERS SHOULD NEVER EVER HAPPEN")
+        if (w.used !== true && nx < Infinity) {
+          keepUntil = Math.min(keepUntil, nx)
+          continue
+        }
+        // joined and planned nothing: it takes the ready task with the longest chain after it that the plan starts
+        // later, which only starts sooner, rather than leave with none run
+        if (w.used !== true) {
+          let b = -1
+          for (let i = 0; i < n; i++)
+            if (
+              state[i] === READY &&
+              plat[i] === sizePlat[w.size] &&
+              !took.has(i) &&
+              !r.p.start.some(([j]) => j === i) &&
+              this.cEst[i]! <= w.cores + 1e-9 &&
+              (fits.on === undefined || fits.on(i, w.ix, true)) &&
+              (b < 0 || this.tail[i]! > this.tail[b]!)
+            )
+              b = i
+          if (b >= 0) {
+            took.set(b, w.ix)
+            continue
+          }
+        }
+        const pl = sizePlat[w.size]!
+        if (need[pl]! > 1e-9) {
+          need[pl] = need[pl]! - w.cores
+          continue
+        }
+        if (blind && openOn[pl]! > 0) continue
         w.leftAt = t
         if (nx === Infinity) {
           leave.push(w.ix)
@@ -2541,7 +3050,11 @@ export class Engine {
         }
         const r2 = best()
         const ref = plain ?? r.p
-        if (r2.p.end <= ref.end + 1e-6 && r2.p.held <= ref.held + 1e-6) {
+        // the plan charges an idle gap a warm-up at most, as if the worker left and one were asked again; kept now,
+        // it holds the whole wait for its next work. Not when the plan without it asks one of its size now: that
+        // one waits as long
+        const wait = asksNow(r2, w.size) ? 0 : Math.max(0, nx - t - this.warm(w.size)) * w.cores
+        if (r2.p.end <= ref.end + 1e-6 && r2.p.held <= ref.held + wait + 1e-6) {
           leave.push(w.ix)
           r = r2
           plain = r2.p
@@ -2552,14 +3065,17 @@ export class Engine {
       }
     if (gone) r = best()
     const p = r.p
+    for (const [i, x] of took)
+      if (!p.start.some(([j, y]) => j === i || y === x)) p.start.push([i, x])
     const tagIx = new Map<number, number>()
     let xk = 0
     for (let z = 0; z < r.extra.length; z++)
       for (let k = 0; k < r.extra[z]!; k++) {
         const f = p.firstX?.[xk] ?? t
-        // one the plan first gives work later than a warm-up from now is asked then, but not in place of one
-        // the plan alone asked now: its tasks placed late in their slack would have no worker by then
-        if (k >= r.now[z]! && f > t + this.lead(z) + 1e-6) {
+        // one the plan first gives work later than a warm-up from now is asked then, as the plan held it: asked
+        // now in place of one the plan alone asked now, it waits joined for its first task, held whole, as an
+        // empty worker never leaves (a run 30% off history: asked at 260 s, its first task at 676 s)
+        if (f > t + this.lead(z) + 1e-6) {
           if (f < Infinity) nextAsk = Math.min(nextAsk, f - this.lead(z))
           xk++
           continue
@@ -2575,6 +3091,7 @@ export class Engine {
       this.progress[i] = 0
       this.startedAt[i] = t
       x.run.add(i)
+      x.used = true
       start.push([i, w])
     }
     p.asks.forEach(([z, at], k) => {
@@ -2595,9 +3112,21 @@ export class Engine {
         const g = tags[i]!
         this.planned[i] = Number.isNaN(g) ? -1 : g >= 0 ? g : (tagIx.get(g) ?? -1)
       }
+    // a running task 5% past its time: its end is no longer known, so the plan is made again then (M, 2026-12-06)
+    let over = Infinity
+    for (const w of this.live())
+      if (w.run.size > 0) {
+        const sl = Math.max(1, this.loadUse(w) / w.cores)
+        for (const j of w.run)
+          if (this.kms[j] != null) {
+            const left = OVERRUN * this.est(j) - this.progress[j]!
+            if (left > 1e-6) over = Math.min(over, t + left * sl)
+          }
+      }
     const due = Math.min(
       nextAsk > t + 1e-6 ? nextAsk : Infinity,
       keepUntil > t + 1e-6 ? keepUntil : Infinity,
+      over,
     )
     return { start, ask: asked, leave, due, end: p.end }
   }

@@ -42,11 +42,31 @@ for (const [name, cores, make, cost] of families)
 // seed 9 went from 12% to 18% with ready holds, while 30 more seeds
 // went from 9.9% to 9.5%. A big worker's last work moved to a small one
 // and the plan's own placing followed: 2.4 to 5.7%.
+// Worker time on the floor, as above: every idle joined worker kept while any
+// unmeasured task was open held 2.2 to 3.4x it; kept only for the cores the
+// unmeasured tasks a warm-up from their handover need, 1.5 to 2.1x. No
+// ready-order plan while a task waits on a guessed time: dense 2.05 to 1.94,
+// layered 1.88 to 2.12, and 10 fewer sim runs ending later than main.
+const unmeasuredCost: Record<string, number> = {
+  random: 1.6,
+  dense: 2.05,
+  layered: 2.15,
+  wide: 1.75,
+  trap: 1.55,
+}
 for (const [name, cores, make] of families)
   it(`${name} graphs a third unmeasured end within 6% of their chain`, () => {
     let late = 0
-    for (let seed = 1; seed <= 10; seed++) late += run(cores, make, seed, 0.3).late / 10
+    let spent = 0
+    let floor = 0
+    for (let seed = 1; seed <= 10; seed++) {
+      const r = run(cores, make, seed, 0.3)
+      late += r.late / 10
+      spent += r.spent
+      floor += r.floor
+    }
     expect(late).toBeLessThanOrEqual(0.06)
+    expect(spent / floor).toBeLessThanOrEqual(unmeasuredCost[name]!)
   })
 
 // Each task 30% off its history either way: placed at its latest start, a
@@ -65,3 +85,24 @@ for (const [name, cores, make] of families)
     }
     expect((100 * late) / chain).toBeLessThanOrEqual(hedged[name]!)
   })
+
+// Dense seed 2, a third unmeasured: planned in ready order too, the order
+// that held less on the guessed times ended 61.5 s past the chain and a
+// warm-up on 8.3 M worker-ms; main ended 15.08 s past it (15077 ms). An order is judged
+// on a guess only where no task waits on the guess.
+it('plans no order on a guess a task waits on', () => {
+  const r = run(4, (r) => random(r, 80, 0.15, 4), 2, 0.3)
+  expect(r.lateMs).toBeLessThanOrEqual(15_077.21)
+  expect(r.spent).toBeLessThan(6.7e6)
+})
+
+// Random seed 168 of 12 tasks, a third unmeasured: `t1`, no history, asked a
+// worker at 0 s; at its join the plan had placed a task of guessed ready time
+// there, 1 to 3 ms of risk that `t1` delays it, and asked `t1` another worker,
+// which then waited joined for later work: 1.142 M worker-ms (main 0.900 M). The
+// worker asked for a task keeps its room for it.
+it('gives the worker asked for a task to it, not to a task placed after it', () => {
+  const r = run(4, (r) => random(r, 12, 0.15, 4), 168, 0.3)
+  expect(r.lateMs).toBeLessThanOrEqual(0)
+  expect(r.spent).toBeLessThan(900_000)
+})

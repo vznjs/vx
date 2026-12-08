@@ -4,10 +4,10 @@ export { advise, type Fleets, type Play } from './advise.js'
 export {
   bookedCores,
   leaves,
-  MIN_CORES,
+  FEWEST_CORES,
   spreadMs,
   WARM_UP_MS,
-  wholeCores,
+  otherCores,
   type Need,
   type PlanTask,
   sized,

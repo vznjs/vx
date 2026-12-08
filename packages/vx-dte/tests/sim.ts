@@ -226,7 +226,12 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
     max: s.max,
     platform: s.platform ?? home,
     warmUpMs: options.warmUpsMs?.get(s.name) ?? DEFAULT_WARM_UP_MS,
-    spreadMs: options.spreadsMs?.get(s.name) ?? 0,
+    // a size the run learned no spread of has none: unknown, unlike a sim's exact joins
+    ...(options.spreadsMs === undefined
+      ? { spreadMs: 0 }
+      : options.spreadsMs.has(s.name)
+        ? { spreadMs: options.spreadsMs.get(s.name)! }
+        : {}),
     ...(options.paces?.has(s.name) ? { pace: options.paces.get(s.name)! } : {}),
     ...(options.paceSpreads?.has(s.name) ? { paceSpread: options.paceSpreads.get(s.name)! } : {}),
   }))
@@ -370,6 +375,7 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
       // Pinned to a worker online: no new one may take it (`Orchestrator.pump`).
       size: (task) => holder(task) === undefined,
       load: (worker) => load(byWorker.get(worker)!),
+      use: (worker) => load(byWorker.get(worker)!),
       // It holds files a task to come reads (`Orchestrator.kept`).
       stay: (worker) => {
         for (const [u, on] of keptOn)
@@ -497,9 +503,12 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
   }
   let heldMs = 0
   for (const w of workers) {
+    // An asked worker the CI gives always starts: cancelled or not, it is held until it joins, then leaves
+    // (M, 2026-12-07: "can't be cancelled only after it joined"). One the CI never gives costs nothing past it.
+    if (w.joinedAt === undefined && w.joinAt < Infinity) w.joinedAt = w.leftAt = w.joinAt
     const until = w.leftAt ?? w.cancelledAt ?? now
     if (w.leftAt === undefined && w.cancelledAt === undefined) w.leftAt = now
-    if (w.joinedAt !== undefined) w.onlineMs = (w.leftAt ?? until) - w.joinedAt
+    if (w.joinedAt !== undefined) w.onlineMs = w.leftAt! - w.joinedAt
     heldMs += w.cores * (until - w.spawnedAt)
   }
   const online = workers.reduce((a, w) => a + w.cores * w.onlineMs, 0)

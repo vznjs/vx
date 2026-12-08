@@ -2410,7 +2410,9 @@ for (const [after, goes] of [
 
 // A task that failed or was stopped hands over none of its dependants, yet
 // the plan still counted them and asked a worker for them, which joined to
-// nothing (a Ctrl-C asked one as the run stopped).
+// nothing (a Ctrl-C asked one as the run stopped). The worker t3 needs to hold
+// the line is asked at the start (M, 2026-12-06: "you can do upfront if you
+// already know you need"); none is asked once t1 ends.
 for (const how of ['fails', 'is stopped'] as const)
   it(`asks no worker for the dependants of a task that ${how}`, async () => {
     const asked: string[] = []
@@ -2433,12 +2435,13 @@ for (const how of ['fails', 'is stopped'] as const)
       for (let i = 0; i < 40 && asked.length === 0; i++) await Bun.sleep(25)
       const a = await h.worker(1, 'small#1')
       expect(await a.batches()).toEqual([['t1']])
+      const before = [...asked]
       if (how === 'is stopped') stop.abort()
       await a.finish('t1', 'k-t1', { exitCode: how === 'fails' ? 1 : 143, durationMs: 5 })
       expect((await t1).exitCode).not.toBe(0)
       expect(await a.batches()).toEqual([['t3']])
       await Bun.sleep(100)
-      expect(asked).toEqual(['small#1'])
+      expect(asked).toEqual(before)
     } finally {
       await h.stop()
     }
@@ -5307,17 +5310,16 @@ it('a worker begins its next task while the last one saves', async () => {
   }
 })
 
-// A task books the cores it keeps busy on average, a whole core at least:
-// eight 0.3-core shards on one 4-core worker each ran 2-3x their time
-// alone (main c2adbdd, 2026-11-12). To the nearest quarter: a shard read
-// at 1.09 took a 2-core Mac alone while one at 1 waited 77 s for room
-// (main d155ad8, 2026-11-13).
-it('books the cores a task keeps busy on average, to the quarter, a whole core at least', () => {
+// A task books the cores it keeps busy on average, to the nearest quarter: a
+// shard read at 1.09 took a 2-core Mac alone while one at 1 waited 77 s for
+// room (main d155ad8, 2026-11-13). No whole core at least: four 0.7-core
+// shards left a 4-core worker 70% busy (M, 2026-12-07: "we should book 0.7").
+it('books the cores a task keeps busy on average, to the quarter', () => {
   expect(
     [0.7, 2.4, 0.01, 1.09, 1.03, 1.13, 3.31].map(
       (c) => needOf({ p50DurationMs: 1, maxCpuParallelism: c }).cores,
     ),
-  ).toEqual([1, 2.5, 1, 1, 1, 1.25, 3.25])
+  ).toEqual([0.75, 2.5, 0.25, 1, 1, 1.25, 3.25])
   expect(needOf(undefined)).toEqual({ cores: 1, memory: 0, ask: { cores: 2, memory: 4e9 } })
 })
 
@@ -6171,6 +6173,25 @@ it('learns from what a crowded task would have used, and keeps its share for the
     expect(await t1).toMatchObject({ machine: { cores: 4, cpuShare: 0.36 } })
     // It used 0.36 of a core, the share it got of 1: its whole need.
     expect(h.o.booking({ cores: 1, memory: 10 }).cores).toBe(1)
+  } finally {
+    await h.stop()
+  }
+})
+
+// PR 6108 review: a run whose tasks used a tenth of their history booked a
+// task at the quarter floor (`bookedCores`) two thirds of it (`OVERBOOK`),
+// 0.17: the floor is no measure to scale. A task books a quarter at least.
+it('books a measured task no less than a quarter of a core, however little the run used', async () => {
+  const h = await harness(new Map([node('t1')]))
+  try {
+    const w = await h.worker(4)
+    await Bun.sleep(50)
+    const t1 = h.o.execute(h.req('t1'))
+    expect(await w.batches()).toEqual([['t1']])
+    await w.finish('t1', 'k-t1', { exitCode: 0, durationMs: 60_000, cpuMs: 6_000, cpuShare: 1 })
+    await t1
+    expect(h.o.booking({ cores: 1, memory: 10 }).cores).toBeCloseTo(2 / 3, 9)
+    expect(h.o.booking({ cores: 0.25, memory: 10 }).cores).toBe(0.25)
   } finally {
     await h.stop()
   }

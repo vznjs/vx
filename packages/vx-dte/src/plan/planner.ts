@@ -61,8 +61,10 @@ export interface PlannerFits {
   on?(task: string, worker: string, now: boolean): boolean
   size?(task: string, size: PlannerSize): boolean
   stay?(worker: string): boolean
-  /** Cores the worker uses now, as measured. */
+  /** Cores the worker uses now, as measured, booked or besides its tasks: what room it has. */
   load?(worker: string): number
+  /** Cores the worker's tasks use now, as measured: their pace. Undefined: not measured yet. */
+  use?(worker: string): number | undefined
   /** `task` starts on `worker` now, after those this decision started before it; false: it waits. */
   admit?(task: string, worker: string): boolean
 }
@@ -141,7 +143,7 @@ export class Planner {
         max: s.max,
         platform: s.platform,
         warmUpMs: s.warmUpMs,
-        spreadMs: s.spreadMs ?? 0,
+        ...(s.spreadMs === undefined ? {} : { spreadMs: s.spreadMs }),
         ...(s.pace === undefined ? {} : { pace: s.pace }),
         ...(s.paceSpread === undefined ? {} : { paceSpread: s.paceSpread }),
       })),
@@ -163,8 +165,9 @@ export class Planner {
       const k = this.input.known(id)
       ms.push(k?.ms ?? null)
       after.push(k?.afterMs ?? 0)
-      // a task keeps at least the one core it is given busy
-      cores.push(Math.max(1, k?.cores ?? 1))
+      // the cores it kept busy, as measured: a task that used 0.7 of a core is booked 0.7, so a 4-core worker
+      // takes five of them (M, 2026-12-07: "we should book 0.7"; one core each left a real run's smalls 70% busy)
+      cores.push(k?.cores ?? 1)
     }
     return { ms, cores, after }
   }
@@ -294,6 +297,7 @@ export class Planner {
         : { size: (i: number, z: number) => fits.size!(ids[i]!, this.sizes[z]!) }),
       ...(fits.stay === undefined ? {} : { stay: (w: number) => fits.stay!(workerId[w]!) }),
       ...(fits.load === undefined ? {} : { load: (w: number) => fits.load!(workerId[w]!) }),
+      ...(fits.use === undefined ? {} : { use: (w: number) => fits.use!(workerId[w]!) }),
       ...(fits.admit === undefined
         ? {}
         : { admit: (i: number, w: number) => fits.admit!(ids[i]!, workerId[w]!) }),
