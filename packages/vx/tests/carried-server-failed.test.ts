@@ -83,3 +83,51 @@ it('a carried server that died under its running dependant fails; it and what fo
     '[vx] app#srv, which app#use depends on, exited with code 3 while it ran',
   )
 }, 60_000)
+
+// A carried server's readiness wait is bounded by the run's timeout, as on
+// one machine. The spec carried only `exec.timeout`, so a server with none
+// whose ready line never came (an install stuck on the registry) held a
+// distributed run until CI's own limit (PR 6153's run, 22 min idle).
+it("a carried server's readiness is bounded by the run's timeout", async () => {
+  const root = await makeWorkspace({ prefix: 'vx-carried-srv-t-' })
+  try {
+    const far = `{ executor() { return {
+  name: 'far',
+  capabilities: { remote: true, servers: true },
+  execute: async (req) => {
+    await Bun.write(${JSON.stringify(path.join(root, 'limits.json'))}, JSON.stringify((req.servers ?? []).map((s) => s.timeoutMs ?? null)))
+    return { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }
+  },
+} } }`
+    await Bun.write(
+      path.join(root, '.vx/workspace.mjs'),
+      localWorkspaceSource([pluginSource('org/far', far)]),
+    )
+    await addProject(root, 'app', {
+      config: `export default { tasks: {
+  srv: { exec: { command: 'sleep 60', persistent: { readyWhen: 'up' } }, inputs: { files: ['vx.config.mjs'] } },
+  own: { exec: { command: 'sleep 60', persistent: { readyWhen: 'up' }, timeout: '7s' }, inputs: { files: ['vx.config.mjs'] } },
+  use: { dependsOn: ['srv', 'own'], exec: { command: 'true' }, inputs: { files: ['vx.config.mjs'] } },
+} }`,
+    })
+    const p = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'),
+        'run',
+        'app#use',
+        '--timeout',
+        '9s',
+      ],
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...process.env, NO_COLOR: '1', CI: '' },
+    })
+    expect(p.exitCode).toBe(0)
+    const limits = (await Bun.file(path.join(root, 'limits.json')).json()) as (number | null)[]
+    expect(limits.toSorted((a, b) => (a ?? 0) - (b ?? 0))).toEqual([7000, 9000])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 60_000)

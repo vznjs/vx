@@ -220,7 +220,7 @@ export interface ServerSpec {
   readonly env: NodeJS.ProcessEnv
   /** `exec.persistent.readyWhen`: ready at the first output line it matches; absent, at spawn. */
   readonly readyWhen?: string
-  /** Bounds the readiness wait. */
+  /** Bounds the readiness wait: its `exec.timeout`, else the run's. */
   readonly timeoutMs?: number
   /**
    * Its `exec.sandbox`, and the directories of the projects nested in its

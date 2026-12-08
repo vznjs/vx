@@ -513,7 +513,7 @@ sandbox violations). Core's own executor, `localExecutor`, is the same
   `servers: true` says a remote one starts a task's persistent
   dependencies where it runs the task (`req.servers`, each a `ServerSpec
 { taskId; command; cwd; env; readyWhen?; timeoutMs?; sandbox? }`, in dependency
-  order), so their dependants are not pinned for it; the worker runtime starts
+  order; `timeoutMs` is its `exec.timeout`, else the run's), so their dependants are not pinned for it; the worker runtime starts
   each once, a sandboxed one inside its `exec.sandbox` built there, shares it with every later task, and stops one on `stop(id)` (core calls the executor's `distribution.unneeded(id)` once no task left in the run uses it) or all on `close()`; its `onServer` hears each server's pid as it spawns and stops (a worker meters its servers),
   and a server that never became ready, or crashed after it was, fails the task with why,
   and a stop of the request ends its wait on one; `runtime: true`
