@@ -964,7 +964,7 @@ function refuseNestedGlobs(
       const globs = n.config[side]?.files
       const back = (globs ?? [])
         .filter((g) => g.startsWith('!'))
-        .flatMap((g) => braceAlternatives(g.slice(1).replace(/^\.\//, '')))
+        .flatMap((g) => braceAlternatives(g.slice(1)).map(normalizeGlob))
       for (const g of positives(globs)) {
         for (const alt of braceAlternatives(g)) {
           const prefix = staticPrefix(alt)
@@ -1048,7 +1048,7 @@ function refuseReach(
   inner: ReadonlyArray<{ name: string; dir: string; workspace?: boolean }>,
   back: readonly string[],
 ): void {
-  const segs = alt.replace(/^\.\//, '').split('/')
+  const segs = normalizeGlob(alt).split('/')
   if (segs[0] === '**') return
   for (const p of inner) {
     if (p.workspace === true) continue
