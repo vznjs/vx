@@ -156,6 +156,10 @@ describe('a glob that reaches into a nested project past its fixed prefix', () =
   it('is no refusal when a respelled negation takes it back', async () => {
     expect(await lockError(await workspace(['*/d.txt', '!dist//**']))).toBeNull()
     expect(await lockError(await workspace(['*/d.txt', '!{./dist/**,x}']))).toBeNull()
+    // A literal folder takes back its tree, as the key reads it: `!dist` drew
+    // a refusal whose advice was the same take-back spelled `!dist/**`.
+    expect(await lockError(await workspace(['*/d.txt', '!dist']))).toBeNull()
+    expect(await lockError(await workspace(['*/d.txt', '!./dist/']))).toBeNull()
   })
 
   it('is refused for a root output reaching a member through its parent folder', async () => {

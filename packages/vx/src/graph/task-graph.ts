@@ -2,6 +2,7 @@ import { readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { ProjectConfig, TaskConfig, WorkspaceRules } from '../config.js'
 import {
+  anyTaskGlob,
   asTrees,
   braceAlternatives,
   checkIgnoreSync,
@@ -962,9 +963,10 @@ function refuseNestedGlobs(
     if (inner === undefined || inner.length === 0 || isGroupTask(n)) continue
     for (const side of ['inputs', 'outputs'] as const) {
       const globs = n.config[side]?.files
-      const back = (globs ?? [])
-        .filter((g) => g.startsWith('!'))
-        .flatMap((g) => braceAlternatives(g.slice(1)).map(normalizeGlob))
+      // As the key reads a take-back: a literal folder is its tree.
+      const back = anyTaskGlob(
+        asTrees((globs ?? []).filter((g) => g.startsWith('!')).map((g) => g.slice(1))),
+      )
       for (const g of positives(globs)) {
         for (const alt of braceAlternatives(g)) {
           const prefix = staticPrefix(alt)
@@ -1046,7 +1048,7 @@ function refuseReach(
   g: string,
   alt: string,
   inner: ReadonlyArray<{ name: string; dir: string; workspace?: boolean }>,
-  back: readonly string[],
+  back: (rel: string) => boolean,
 ): void {
   const segs = normalizeGlob(alt).split('/')
   if (segs[0] === '**') return
@@ -1055,7 +1057,7 @@ function refuseReach(
     const rel = relPosix(n.projectDir, p.dir)
     if (!reachesDir(segs, rel.split('/'))) continue
     const probe = `${rel}/vx-probe`
-    if (back.some((b) => new Bun.Glob(b).match(probe))) continue
+    if (back(probe)) continue
     throw new UserError(
       side === 'inputs'
         ? `${n.id} reads ${JSON.stringify(g)} in inputs.files, which reaches into the project ` +
