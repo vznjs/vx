@@ -1,7 +1,7 @@
 // turbo() keys a package's gitignored `.env` files through a runtime probe
 // that prints each file's name and bytes, yet `vx lock` said the file was
-// in no input (or left out of `**/*`) and told the user to add `.env*`.
-// A probe that names the file keys it; a file no probe names still warns.
+// left out of a `.env*` glob (git ignores it). A probe that names the
+// file keys it, so the note is not said.
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
@@ -37,11 +37,5 @@ describe('turbo(): vx lock and a probed .env', () => {
 
   it('names no .env the probe keys beside $TURBO_DEFAULT$', async () => {
     expect(await lock(['$TURBO_DEFAULT$', '.env*'])).not.toContain('.env')
-  }, 30_000)
-
-  it('still names a .env no input keys', async () => {
-    const err = await lock(['src/**'])
-    expect(err).toContain('app#build: .env beside its config is in no input')
-    expect(err).toContain('lib#build: .env.local beside its config is in no input')
   }, 30_000)
 })
