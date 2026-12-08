@@ -1339,6 +1339,51 @@ describe('migrateScripts', () => {
       'start:base',
       'ws',
     ])
+    // Everyday dev servers and watchers outside those shapes, under names a
+    // task name does not give away (`dev:api`): each held a worker and its
+    // dependents as a plain task.
+    expect(
+      persistent({
+        'dev:api': 'tsx watch src/index.ts',
+        'dev:tnd': 'ts-node-dev --respawn src/i.ts',
+        'dev:bun': 'bun --hot src/i.ts',
+        'test:w': 'vitest watch',
+        'dev:ng': 'ng serve --port 4300',
+        'dev:vue': 'vue-cli-service serve',
+        'dev:gatsby': 'gatsby develop',
+        'dev:docs': 'vitepress dev docs',
+        'dev:parcel': 'parcel src/index.html',
+        'dev:11ty': 'eleventy --serve',
+        'dev:hugo': 'hugo server -D',
+      }),
+    ).toEqual([
+      'dev:11ty',
+      'dev:api',
+      'dev:bun',
+      'dev:docs',
+      'dev:gatsby',
+      'dev:hugo',
+      'dev:ng',
+      'dev:parcel',
+      'dev:tnd',
+      'dev:vue',
+      'test:w',
+    ])
+    // CONTROLS: their builds and one-shot runs exit.
+    expect(
+      persistent({
+        a: 'tsx src/gen.ts',
+        b: 'vitest run',
+        c: 'ng build',
+        d: 'vue-cli-service build',
+        e: 'gatsby build',
+        f: 'vitepress build docs',
+        g: 'parcel build src/index.html',
+        h: 'eleventy',
+        i: 'hugo --minify',
+        j: 'bun run src/i.ts',
+      }),
+    ).toEqual([])
     // CONTROLS: a build, a server another tool runs and stops, or one sent
     // to the background before the real command.
     expect(

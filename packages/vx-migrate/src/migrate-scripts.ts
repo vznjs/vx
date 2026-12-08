@@ -330,7 +330,11 @@ function isWatcher(name: string, command: string): boolean {
   return (
     /(?:^|\s)--watch(?:All)?(?![=\s]false(?:[\s&|;]|$))(?:[=\s]|$)/.test(command) ||
     /\b(?:tsc|rollup)\b[^&|;]*\s-w(?:\s|$)/.test(command) ||
-    /(?:^|[\s&|;])nodemon\b/.test(command)
+    /(?:^|[\s&|;])(?:nodemon|ts-node-dev|tsnd)\b/.test(command) ||
+    // A verb or a runtime flag that watches: `tsx watch`, `vitest watch`,
+    // `bun --hot`.
+    /(?:^|[\s&|;])(?:tsx|vitest)\s+watch(?:\s|$)/.test(command) ||
+    /(?:^|[\s&|;])bun\b[^&|;]*\s--hot(?:\s|$)/.test(command)
   )
 }
 
@@ -351,8 +355,25 @@ const SERVER_TOOLS = new Set([
   'webpack',
   'expo',
   'react-native',
+  'ng',
+  'vue-cli-service',
+  'gatsby',
+  'ember',
+  'vitepress',
+  'vuepress',
+  'rsbuild',
+  'rspack',
+  'umi',
+  'quasar',
+  'sanity',
+  'strapi',
+  'hugo',
+  'jekyll',
+  'mkdocs',
+  'hexo',
+  'vitest',
 ])
-const SERVER_VERBS = new Set(['dev', 'serve', 'start', 'preview'])
+const SERVER_VERBS = new Set(['dev', 'serve', 'server', 'start', 'preview', 'develop'])
 /** vite's verbs that exit. */
 const VITE_EXITS = new Set(['build', 'optimize'])
 const LAUNCHERS = new Set(['cross-env', 'npx', 'bunx', 'exec', 'dlx'])
@@ -387,8 +408,13 @@ function servesCommand(command: string): boolean {
     if (program === undefined) continue
     if (SERVERS.has(program)) return true
     if (SERVER_TOOLS.has(program) && verb !== undefined && SERVER_VERBS.has(verb)) return true
+    // `eleventy --serve`: a flag, not a verb.
+    if (program === 'eleventy' && words.slice(i + 1).some((w) => /^--(serve|watch)$/.test(w)))
+      return true
     // Bare `vite` serves; options may come before the verb, and an option's
     // value is no verb: vite's playground runs `vite --config x.js build`.
+    // So does `parcel <entry>`: only `parcel build` exits.
+    if (program === 'parcel' && verb !== 'build') return true
     if (
       program === 'vite' &&
       (verb === undefined ||
