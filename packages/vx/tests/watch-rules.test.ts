@@ -222,6 +222,14 @@ describe('the ignore filter follows the RESOLVED cache dir, not the .vx literal'
     )
     expect(dotted(proj, path.join('dist', 'index.js'))).toBe(true)
     expect(dotted(proj, 'dist')).toBe(true)
+    // Each brace alternative holds its own tree: `{dist,lib}/**` had no
+    // fixed prefix, and the re-created `dist` ran a second cycle per edit.
+    const braced = makeWatchIgnore(
+      path.join(root, '.vx', 'cache'),
+      new Map([[proj, ['{./dist,lib}/**', '{out,gen2}/*.js']]]),
+    )
+    for (const d of ['dist', 'lib', 'out', 'gen2']) expect(braced(proj, d)).toBe(true)
+    expect(braced(proj, 'src')).toBe(false)
     expect(ignore(proj, path.join('build', 'out'))).toBe(true)
     expect(ignore(proj, 'gen')).toBe(true)
     expect(ignore(proj, path.join('gen', 'a.js'))).toBe(true)
