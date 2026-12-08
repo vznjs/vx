@@ -361,3 +361,57 @@ it('runs two tasks with exactly their time of slack one after the other', () => 
   expect(r.endMs).toBe(45e3)
   expect(r.workers.length).toBe(3)
 })
+
+// M, 2026-12-06: "replan when expected tasks takes longer than they should (more than 5%". a keeps both cores of its
+// worker 120 s on 60 s of history, and w -> e wait behind it in their slack. No event falls between a's start and
+// its end: only the wake at 105% of a's time (63 s in, the run's 83 s) plans again and asks w a worker of its
+// own. Waiting for a to end, e ended at 270 s.
+it('plans again once a task runs 5% past its time, and asks the worker its overrun costs', () => {
+  const t = (id: string, deps: string[], cores: number, ms: number, known = ms): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores, memory: 1e8 },
+    known: { ms: known, cores, memory: 1e8 },
+  })
+  const r = simulate(
+    [
+      t('a', [], 2, 120e3, 60e3),
+      t('f', ['a'], 1, 80e3),
+      t('b', [], 2, 200e3),
+      t('w', [], 1, 30e3),
+      t('e', ['w'], 1, 100e3),
+    ],
+    {
+      sizes: [{ name: 'w', max: 4, cpu: 2, memory: 16e9 }],
+      warmUpMs: () => 20e3,
+      warmUpsMs: new Map([['w', 20e3]]),
+    },
+  )
+  expect(r.workers.map((w) => w.spawnedAt)).toEqual([0, 0, 20e3 + 1.05 * 60e3])
+  expect(r.endMs).toBe(233e3)
+})
+
+// M, 2026-12-06: "the third thing is the workers' amount". Four 4-core tasks at once: one 16-core worker, or an
+// 8 and two 4s, end as soon and hold as much (800 core-s). The tie goes to the one worker.
+it('asks the fewest workers when two plans end as soon and hold as much', () => {
+  const r = simulate(
+    ['a', 'b', 'c', 'd'].map((id): SimTask => ({
+      id,
+      deps: [],
+      exec: true,
+      cache: true,
+      ran: { ms: 30e3, cores: 4, memory: 1e9 },
+      known: { ms: 30e3, cores: 4, memory: 1e9 },
+    })),
+    {
+      sizes: [4, 8, 16].map((cpu) => ({ name: `c${cpu}`, max: 8, cpu, memory: cpu * 4e9 })),
+      warmUpMs: () => 20e3,
+      warmUpsMs: new Map([4, 8, 16].map((cpu) => [`c${cpu}`, 20e3])),
+    },
+  )
+  expect(r.endMs).toBe(50e3)
+  expect(r.heldMs).toBe(800e3)
+  expect(r.workers.map((w) => w.cores)).toEqual([16])
+})
