@@ -750,7 +750,8 @@ saved under a key holding the file. A hidden read of a workspace file
 the key does not hold fails nothing, but a cached task that passes gets
 the note naming it: Prettier in a project, the root `.prettierrc`
 hidden, checked on its defaults and passed where a plain run failed.
-Only files: a folder listed or a `.git` probed is no read to key.
+Only files: a folder listed or a `.git` probed is no read to key. On
+macOS a fast pass may have no record yet (its log is read once, with no wait).
 
 bwrap enters the task's cwd only if a mount holds it, and otherwise
 `$HOME`, with no word: a project granted no read (`sandbox: {}`, its own
