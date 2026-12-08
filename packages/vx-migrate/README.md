@@ -1518,6 +1518,8 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - So are `parcel <entry>` (only `parcel build` exits, options before it or not) and `eleventy --serve`.
 - So is a script that runs such a script of its package by name (`cross-env X=1 pnpm start`).
 - So is one that runs it through a runner (`run-p web api`, `concurrently "npm:web" "npm:api"`).
+- That includes a server `concurrently` names inline (`concurrently "vite" "tsx watch api"`).
+- A runner that stops the rest when one ends (`concurrently -k`, `run-p -r`) is persistent only if every command is: a server beside `playwright test` ends with the tests.
 - These count only outside quotes, and when not sent to the background with `&`.
 - They are read past a launcher's `--package <name>` / `-p <name>` (`pnpm dlx --package netlify-cli netlify dev`).
 - A script whose name no task may carry (`lint#fix`, `^up`; the schema's rule) is left out with a TODO.

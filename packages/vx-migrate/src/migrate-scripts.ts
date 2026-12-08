@@ -450,13 +450,43 @@ function isPersistent(
   seen.add(name)
   if (PERSISTENT_TASK_NAMES.has(name) || isWatcher(name, own) || servesCommand(own)) return true
   // Through a runner too: `concurrently "npm:web" "npm:api"` and `run-p web
-  // api` over two servers mapped as one-shot tasks.
+  // api` over two servers mapped as one-shot tasks, or `concurrently "vite"
+  // "tsx watch api"` naming them inline.
   const text = Object.entries(scripts).filter(
     (e): e is [string, string] => typeof e[1] === 'string',
   )
-  return foreground(own).some((segment) =>
-    scriptRefs(segment, text).some((ref) => isPersistent(ref, scripts, seen)),
-  )
+  return foreground(own).some((segment) => {
+    const members = [
+      ...scriptRefs(segment, text).map((ref) => isPersistent(ref, scripts, seen)),
+      ...inlineCommands(segment).map((c) => isWatcher('', c) || servesCommand(c)),
+    ]
+    // `concurrently -k` / `run-p -r` stop the rest when one ends: a server
+    // beside `playwright test` ends with the tests.
+    return endsWithFirst(segment)
+      ? members.length > 0 && members.every(Boolean)
+      : members.some(Boolean)
+  })
+}
+
+/** `concurrently`'s quoted commands that are no `npm:<script>` reference. */
+function inlineCommands(segment: string): string[] {
+  if (!/(?:^|\s)concurrently\s/.test(segment)) return []
+  return [...segment.matchAll(/"([^"]*)"|'([^']*)'/g)]
+    .map((m) => m[1] ?? m[2]!)
+    .filter((c) => !/^(?:npm|pnpm|yarn|bun):/.test(c))
+}
+
+/** A runner told to stop every command when the first ends. */
+function endsWithFirst(segment: string): boolean {
+  const words = segment
+    .replace(/"[^"]*"|'[^']*'/g, ' ')
+    .trim()
+    .split(/\s+/)
+  if (words.includes('concurrently'))
+    return words.some((w) => w === '-k' || w === '--kill-others' || /^-[a-z]*k[a-z]*$/.test(w))
+  if (words.some((w) => /^(run-p|npm-run-all)$/.test(w)))
+    return words.some((w) => w === '-r' || w === '--race')
+  return false
 }
 
 /** The `&&` / `;` / `|` segments of a command, less those it backgrounds with a single `&`. */

@@ -1356,10 +1356,14 @@ describe('migrateScripts', () => {
         'dev:parcel': 'parcel src/index.html',
         'dev:11ty': 'eleventy --serve',
         'dev:hugo': 'hugo server -D',
+        'dev:all': 'concurrently "tsx watch api" "vite"',
+        'dev:both': 'concurrently -k "tsx watch api" "npm:dev:vue"',
       }),
     ).toEqual([
       'dev:11ty',
+      'dev:all',
       'dev:api',
+      'dev:both',
       'dev:bun',
       'dev:docs',
       'dev:gatsby',
@@ -1390,6 +1394,18 @@ describe('migrateScripts', () => {
         o: "start-server-and-test 'tsx watch src' 3000 test",
       }),
     ).toEqual([])
+    // A runner that stops the rest when the first ends exits with the tests
+    // beside the server (`concurrently -k -s first`, `run-p -r`).
+    expect(
+      persistent({
+        sv: 'vite preview',
+        e2e: 'playwright test',
+        p1: 'concurrently -k -s first "npm:sv" "playwright test"',
+        p2: 'run-p -r sv e2e',
+        p3: 'concurrently --kill-others "vite preview" "playwright test"',
+        p4: 'concurrently -ks first "npm:sv" "npm:e2e"',
+      }),
+    ).toEqual(['sv'])
     // CONTROLS: a build, a server another tool runs and stops, or one sent
     // to the background before the real command.
     expect(
