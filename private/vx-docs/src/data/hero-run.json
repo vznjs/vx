@@ -1,5 +1,5 @@
 {
-  "endMs": 141000,
+  "endMs": 142000,
   "tasks": [
     {
       "id": "utils#build",
@@ -26,49 +26,49 @@
       "id": "core#test",
       "deps": ["core#build"],
       "cores": 4,
-      "worker": "linux-4#2",
-      "startMs": 72000,
-      "endMs": 107000
+      "worker": "linux-4#1",
+      "startMs": 51000,
+      "endMs": 86000
     },
     {
       "id": "ui#build",
       "deps": ["utils#build"],
       "cores": 4,
       "worker": "linux-4#2",
-      "startMs": 31000,
-      "endMs": 47000
+      "startMs": 36000,
+      "endMs": 52000
     },
     {
       "id": "ui#test",
       "deps": ["ui#build"],
       "cores": 4,
-      "worker": "linux-4#2",
-      "startMs": 47000,
-      "endMs": 72000
+      "worker": "linux-4#3",
+      "startMs": 74000,
+      "endMs": 99000
     },
     {
       "id": "web#build",
       "deps": ["core#build", "ui#build"],
       "cores": 4,
-      "worker": "linux-4#1",
-      "startMs": 51000,
-      "endMs": 81000
+      "worker": "linux-4#2",
+      "startMs": 52000,
+      "endMs": 82000
     },
     {
       "id": "web#test",
       "deps": ["web#build"],
       "cores": 4,
-      "worker": "linux-4#3",
-      "startMs": 81000,
-      "endMs": 121000
+      "worker": "linux-4#1",
+      "startMs": 86000,
+      "endMs": 126000
     },
     {
       "id": "web#e2e",
       "deps": ["web#build"],
       "cores": 4,
-      "worker": "linux-4#1",
-      "startMs": 81000,
-      "endMs": 141000
+      "worker": "linux-4#2",
+      "startMs": 82000,
+      "endMs": 142000
     },
     {
       "id": "web#lint",
@@ -82,21 +82,21 @@
       "cores": 4,
       "spawnMs": 0,
       "joinMs": 21000,
-      "leaveMs": 141000
+      "leaveMs": 126000
     },
     {
       "id": "linux-4#2",
       "cores": 4,
-      "spawnMs": 5000,
-      "joinMs": 31000,
-      "leaveMs": 107000
+      "spawnMs": 10000,
+      "joinMs": 36000,
+      "leaveMs": 142000
     },
     {
       "id": "linux-4#3",
       "cores": 4,
-      "spawnMs": 60682,
-      "joinMs": 78682,
-      "leaveMs": 121000
+      "spawnMs": 56000,
+      "joinMs": 74000,
+      "leaveMs": 99000
     }
   ]
 }
