@@ -183,6 +183,31 @@ describe('resolveSharedOutputs — two targets on one output path', () => {
     }
   })
 
+  it("spells out a sibling's own `!` over the other's file, keeping both cached", () => {
+    // Turbo's with-tailwind: components `dist/**` with `!dist/**/*.css`
+    // beside styles' `dist/index.css`. Core reads only a literal take-back,
+    // and components (tsc) ran uncached.
+    const outputs = (t: GeneratedTask) =>
+      (t.task!['outputs'] as { files: string[] } | undefined)?.files
+    const tasks = resolveSharedOutputs([
+      task('build:styles', ['dist/index.css'], ['^build']),
+      task('build:components', ['dist/**', '!dist/**/*.css'], ['^build']),
+    ])
+    expect(tasks.map((t) => [t.name, outputs(t), t.todos])).toEqual([
+      ['build:styles', ['dist/index.css'], []],
+      ['build:components', ['dist/**', '!dist/**/*.css', '!dist/index.css'], []],
+    ])
+    // CONTROL: a `!` that misses the file, or a file named by a wildcard,
+    // still uncaches.
+    for (const [styles, comps] of [
+      [['dist/index.css'], ['dist/**', '!dist/**/*.map']],
+      [['dist/*.css'], ['dist/**', '!dist/**/*.css']],
+    ]) {
+      const pair = resolveSharedOutputs([task('styles', styles!), task('comps', comps!)])
+      expect(outputs(pair[1]!)).toBeUndefined()
+    }
+  })
+
   it('names both globs when they only overlap', () => {
     // build declares only dist/**; the todo said test declared "**/*.snap"
     // "that build also declares".

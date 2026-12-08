@@ -172,6 +172,8 @@ interface Cached {
   hasUpstreamEdge: boolean
   /** Globs of a sibling's this task's `!` entries take back (`separable`). */
   back: Set<string>
+  /** Its own `!` entries, without the `!`. */
+  neg: string[]
 }
 
 function cachedOutputs(t: GeneratedTask, index: number): Cached | null {
@@ -187,7 +189,10 @@ function cachedOutputs(t: GeneratedTask, index: number): Cached | null {
   const deps = task['dependsOn']
   const hasUpstreamEdge =
     Array.isArray(deps) && deps.some((d) => typeof d === 'string' && d.startsWith('^'))
-  return { index, name: t.name, files: strings, hasUpstreamEdge, back: new Set() }
+  const neg = files
+    .filter((f): f is string => typeof f === 'string' && f.startsWith('!'))
+    .map((f) => f.slice(1))
+  return { index, name: t.name, files: strings, hasUpstreamEdge, back: new Set(), neg }
 }
 
 /**
@@ -226,6 +231,11 @@ function besideTree(a: Cached, ga: string, b: Cached, gb: string): boolean {
   const root = (c: Cached, g: string) => c.files.includes(`${g}/**`)
   const named = (g: string) => !g.includes('/') && /[^*?]/.test(g)
   return ga !== gb && named(ga) && named(gb) && (root(a, ga) || root(b, gb))
+}
+
+/** Does `c`'s own `!` entry already take back the literal file `g`? */
+function takenBack(c: Cached, g: string): boolean {
+  return isLiteralPattern(g) && c.neg.some((n) => outputCovers(n, g))
 }
 
 /** Does keeper `k`'s `ga` still reach `gb` once its `!` entries are read? */
@@ -273,11 +283,20 @@ export function resolveSharedOutputs(tasks: GeneratedTask[]): GeneratedTask[] {
           k.files.filter((ga) => hits(k, ga, gb)).map((ga) => ({ k, ga, gb })),
         ),
       )
-      if (pairs.every((p) => separable(p.ga, p.gb) || besideTree(p.k, p.ga, c, p.gb))) {
-        for (const { k, gb } of pairs) {
-          if (k.back.has(gb)) continue
-          k.back.add(gb)
-          ;(tasks[k.index]!.task!['outputs'] as { files: string[] }).files.push(`!${gb}`)
+      const apartOrOwn = (p: { k: Cached; ga: string; gb: string }) =>
+        separable(p.ga, p.gb) ||
+        besideTree(p.k, p.ga, c, p.gb) ||
+        takenBack(c, p.ga) ||
+        takenBack(p.k, p.gb)
+      if (pairs.every(apartOrOwn)) {
+        for (const { k, ga, gb } of pairs) {
+          // The sibling's own `!` already gives the file back (with-tailwind's
+          // components `!dist/**/*.css` beside styles' `dist/index.css`):
+          // core reads only the literal take-back, so it is spelled out.
+          const [owner, glob] = takenBack(c, ga) ? [c, ga] : [k, gb]
+          if (owner.back.has(glob)) continue
+          owner.back.add(glob)
+          ;(tasks[owner.index]!.task!['outputs'] as { files: string[] }).files.push(`!${glob}`)
         }
         kept.push(c)
         continue

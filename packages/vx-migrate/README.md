@@ -442,6 +442,8 @@ So the loader refuses two cached tasks whose outputs provably overlap. Example: 
 - There the keeper takes the sibling's glob back (`!coverage/**`, `!**/types`), and both keep their cache, as under Turbo.
 - So do two one-segment globs where one is the root of a tree the same task declares.
 - Example: tldraw's build `dist-*` (beside `dist-*/**`) and its build-types `*.tsbuildinfo` meet only at a `dist-x.tsbuildinfo`. Build takes `!*.tsbuildinfo` back.
+- A task whose own `!` already gives back the other's file gets that file as a literal `!`, which is the only take-back core reads.
+- Example: Turbo's with-tailwind, where components outputs `dist/**` and `!dist/**/*.css` beside styles' `dist/index.css`. Components gains `!dist/index.css`.
 - The cached task may depend on the one it outruns. Then its todo says its clean deletes what that task wrote.
 - Example: mastra's `build` (api-extractor over `dist`) runs after `build:lib` (tsdown into `dist`).
 - vx is right to clean, and the source config is yours to fix.
