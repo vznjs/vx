@@ -377,6 +377,8 @@ describe('the compiled binary hands off', () => {
       out += new TextDecoder().decode(value)
     }
     const local = Number(out.trim())
+    // Never 0 or NaN: `process.kill(0)` would signal this test's own group.
+    expect(Number.isInteger(local) && local > 1).toBe(true)
     p.kill('SIGKILL')
     await p.exited
     const alive = (): boolean => {
