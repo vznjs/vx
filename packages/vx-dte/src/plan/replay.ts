@@ -4,7 +4,7 @@
 // would have done with the run's work.
 
 import { Engine } from './engine.js'
-import type { PlanTask, Size } from './model.js'
+import { FEWEST_CORES, type PlanTask, type Size } from './model.js'
 
 /** What the engine did with the run's tasks on a fleet. */
 export interface Replayed {
@@ -32,7 +32,9 @@ export function replay(
   const ix = new Map(tasks.map((t, i) => [t.id, i]))
   const platformOf = (p: string | undefined): string => p ?? ''
   const ms = tasks.map((t) => t.ms ?? 0)
-  const cores = tasks.map((t) => Math.max(1, t.cores))
+  // as the run books them (M, 2026-12-07: "we should book 0.7"): a core each at least had advice plan other
+  // bookings than the run it judges
+  const cores = tasks.map((t) => Math.max(FEWEST_CORES, t.cores))
   const e = new Engine(
     {
       deps: tasks.map((t) => t.deps.flatMap((d) => (ix.has(d) ? [ix.get(d)!] : []))),
