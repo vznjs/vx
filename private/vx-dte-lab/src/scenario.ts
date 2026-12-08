@@ -27,12 +27,14 @@ export type PlainOptions = Omit<
   | 'spreadsMs'
   | 'paces'
   | 'paceSpreads'
+  | 'others'
   | 'likely'
 > & {
   readonly warmUpsMs?: Record<string, number>
   readonly spreadsMs?: Record<string, number>
   readonly paces?: Record<string, number>
   readonly paceSpreads?: Record<string, number>
+  readonly others?: Record<string, number>
   readonly likely?: readonly string[]
 }
 
@@ -74,7 +76,7 @@ export function kindsOf(s: Scenario): readonly WorkerSpec[] {
 
 /** The sim's graph and options for `s`. */
 export function toSim(s: Scenario): { graph: SimTask[]; options: SimOptions } {
-  const { warmUpsMs, spreadsMs, paces, paceSpreads, likely, ...rest } = s.options
+  const { warmUpsMs, spreadsMs, paces, paceSpreads, others, likely, ...rest } = s.options
   const kinds = kindsOf(s)
   const startup = new Map(kinds.map((z) => [z.name, z.startupMs]))
   const table = s.warmUps ?? []
@@ -92,6 +94,7 @@ export function toSim(s: Scenario): { graph: SimTask[]; options: SimOptions } {
     ...(spreadsMs === undefined ? {} : { spreadsMs: map(spreadsMs)! }),
     ...(paces === undefined ? {} : { paces: map(paces)! }),
     ...(paceSpreads === undefined ? {} : { paceSpreads: map(paceSpreads)! }),
+    ...(others === undefined ? {} : { others: map(others)! }),
     ...(likely === undefined ? {} : { likely: new Set(likely) }),
   }
   return { graph: [...s.tasks], options }
