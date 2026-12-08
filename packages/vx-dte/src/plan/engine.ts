@@ -158,7 +158,8 @@ const DONE = 3
 interface Worker {
   readonly ix: number
   readonly size: number
-  readonly cores: number
+  /** What its tasks have: its size's, then as its machine is measured (`resize`). */
+  cores: number
   readonly askedAt: number
   /** Started without the plan (CI before the run, or on its own): its join is no warm-up. */
   readonly adopted?: true
@@ -665,6 +666,12 @@ export class Engine {
         this.qSq[q]! += r * r
       }
     }
+  }
+
+  /** Worker `w`'s tasks have `cores` from `t`. */
+  resize(w: number, cores: number, t: number): void {
+    this.advance(t)
+    this.workers[w]!.cores = cores
   }
 
   /** Worker `w` joined at `t`: what it was asked for is ready to place again. */

@@ -1095,7 +1095,6 @@ next run plans by it before any worker of that size joins.
 - So a size you change starts over.
 - Its warm-up is the task's time, at most twice what history said (more is
   the CI's queue).
-- Its cores are its machine's cores besides the run's tasks.
 - Its join spread is `@vzn/vx-dte#join-spread:<size>`.
 - Its pace, `@vzn/vx-dte#pace:<size>`, is how long its tasks took per 1000
   ms history said.
@@ -1426,8 +1425,13 @@ order of preference. `exec.worker` picks one.
 - A machine's name may also have a `.` after its first character
   (`c5.large`).
 - A size is a `WorkerSize`: `{ cpu, memory, max?, platform?, runsOn? }`.
-- `cpu` and `memory` (bytes, or `'8GB'`, `'512MiB'`) are what the run counts
-  on when it starts one, until the worker reports what its machine has.
+- `cpu` is the cores its tasks have: its machine's, less what you reserve
+  for the system (a 4-core CI runner spends about 1 on its agent: say 3).
+- The run plans on it until a worker runs tasks and measures what its machine
+  spends besides them; from then that worker has its machine's cores less
+  that, more or fewer than `cpu`.
+- `memory` (bytes, or `'8GB'`, `'512MiB'`) is what the run counts on when it
+  starts one, until the worker reports what its machine has.
 - `max` is how many of it may be in the run at once, a lost one replaced.
   Absent, there is no cap.
 - `platform` is its machines' platform: `linux-x64`, `linux-arm64`,

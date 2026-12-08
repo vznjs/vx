@@ -389,7 +389,6 @@ export function dte(options: DteOptions = {}) {
   /** What earlier runs' measures say (`measures.ts`): each size's warm-up, other cores and join spread. */
   let learned: Learned = {
     warmUps: new Map(),
-    others: new Map(),
     spreads: new Map(),
     paces: new Map(),
     paceSpreads: new Map(),
@@ -430,7 +429,6 @@ export function dte(options: DteOptions = {}) {
     measured = new Map()
     learned = {
       warmUps: new Map(),
-      others: new Map(),
       spreads: new Map(),
       paces: new Map(),
       paceSpreads: new Map(),
@@ -619,7 +617,6 @@ export function dte(options: DteOptions = {}) {
           measured,
           {
             warmUps: o.warmUpsMs(),
-            others: o.othersOf(),
             spreads: o.spreadsMs(),
             paces: pacesNow(),
             paceSpreads: paceSpreadsNow(),
@@ -821,7 +818,6 @@ export function dte(options: DteOptions = {}) {
         need,
         bases,
         starts,
-        learnedOther: (size) => learned.others.get(size),
         warmUp: (size) => learned.warmUps.get(size) ?? WARM_UP_MS,
         artifacts: ctx.artifacts,
         cacheFacts: () => ctx.cacheFacts(),

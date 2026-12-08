@@ -4,14 +4,7 @@
 // places tasks and fills this record as they run.
 
 import { ui, type MachineReport, type WorkerAdvice } from '@vzn/vx'
-import {
-  advise,
-  type Fleets,
-  type PlanTask,
-  type Size,
-  spreadMs,
-  otherCores,
-} from './plan/index.js'
+import { advise, type Fleets, type PlanTask, type Size, spreadMs } from './plan/index.js'
 import { playAside } from './replays.js'
 import type { Usage, UsageStats } from './usage.js'
 
@@ -28,8 +21,13 @@ export interface Declared {
 
 /** A worker as the record reads it. */
 export interface RecordedWorker {
-  /** What the run gives it: its machine, held to its declared size. */
-  readonly cores: number
+  /**
+   * What the run gives it now: its declared cores (`given`) until its machine's
+   * own use is measured, then its machine's cores less that use (`heard`).
+   */
+  cores: number
+  /** Its declared cores, held to its machine's: what the user said its tasks have. */
+  readonly given: number
   readonly memory: number
   /** What its machine has, as it reported on joining. */
   readonly reported: { readonly cores: number; readonly memory: number }
@@ -211,14 +209,14 @@ export class RunReport<W extends RecordedWorker> {
     )
   }
 
-  /** Each size's cores its machines spent besides the run's tasks, on average: what the plan leaves it. */
-  othersOf(): Map<string, number> {
+  /** Each size's cores the run gave its workers once it measured what their machines spent besides, on average. */
+  usableOf(): Map<string, number> {
     const sum = new Map<string, [number, number]>()
     for (const a of [...this.workers.values(), ...this.gone]) {
       const size = a.declared?.size
-      if (size === undefined || a.other === undefined || a.cores !== a.reported.cores) continue
+      if (size === undefined || a.other === undefined) continue
       const [s, n] = sum.get(size) ?? [0, 0]
-      sum.set(size, [s + a.other, n + 1])
+      sum.set(size, [s + a.cores, n + 1])
     }
     return new Map([...sum].map(([size, [s, n]]) => [size, s / n]))
   }
@@ -323,8 +321,8 @@ export class RunReport<W extends RecordedWorker> {
    * The least CPU its ideal could hold (2026-11-11: "Allocated cpu but
    * not used counts as used"): on each platform, its tasks' cores for as
    * long as each held its worker, on workers of the size that holds the
-   * least, each holding its cores less what its machine spends besides
-   * the run's tasks (`othersOf`), as few as end that work by the ideal end
+   * least, each holding the cores the run gave its workers (`usableOf`),
+   * else as declared, as few as end that work by the ideal end
    * (`perfectMs`), each held through its warm-up. One warm-up for the run
    * was a floor no run reached: a run that ends at its chain starts as
    * many workers as its width needs, and each warms up (main 5c2463f:
@@ -342,18 +340,19 @@ export class RunReport<W extends RecordedWorker> {
     for (const t of r.tasks)
       work.set(t.platform, (work.get(t.platform) ?? 0) + t.cores * (t.ms ?? 0))
     const all = [...this.workers.values(), ...this.gone]
-    const others = this.othersOf()
+    const usable_ = this.usableOf()
     const offered =
       sizes.length > 0
         ? sizes.filter((s) => s.max > 0)
-        : all.map((a) => ({ name: '', cpu: a.cores, platform: a.platform }))
+        : all.map((a) => ({ name: '', cpu: a.given, platform: a.platform }))
     const within = end === undefined ? Infinity : end - r.from
     let ms = 0
     for (const [platform, w] of work) {
       let least = Infinity
       for (const s of offered) {
         if (platform !== undefined && s.platform !== undefined && s.platform !== platform) continue
-        const usable = Math.max(s.cpu / 2, s.cpu - otherCores(others.get(s.name) ?? 0))
+        // as the run gave its workers: their machine less what it spent besides, else as declared
+        const usable = usable_.get(s.name) ?? s.cpu
         const warm = r.warm(s.platform ?? platform)
         const each = usable * Math.max(0, within - warm)
         const n = each > 0 && Number.isFinite(each) ? Math.max(1, Math.ceil(w / each)) : 1
@@ -376,7 +375,7 @@ export class RunReport<W extends RecordedWorker> {
     for (const a of [...this.workers.values(), ...this.gone]) {
       joined.add(a.label)
       const from = this.spawnedAt.get(a.label)?.at ?? a.usage.from
-      ms += a.cores * Math.max(0, (a.usage.to ?? until) - from)
+      ms += a.given * Math.max(0, (a.usage.to ?? until) - from)
     }
     for (const [id, { at, declared }] of this.spawnedAt)
       if (!joined.has(id) && !this.unstarted.has(id))
@@ -485,11 +484,11 @@ export class RunReport<W extends RecordedWorker> {
     if (sizes.length > 0) return [...sizes]
     const by = new Map<string, Size>()
     for (const a of [...this.workers.values(), ...this.gone]) {
-      const name = `${a.cores}c/${a.platform ?? ''}`
+      const name = `${a.given}c/${a.platform ?? ''}`
       by.set(name, {
         name,
         max: (by.get(name)?.max ?? 0) + 1,
-        cpu: a.cores,
+        cpu: a.given,
         memory: a.memory,
         platform: a.platform,
       })
@@ -732,12 +731,12 @@ export class RunReport<W extends RecordedWorker> {
     if (this.ended)
       for (const a of all) {
         resources(a.label, a.reported.cores, a.reported.memory, a.declared)
-        const st = a.usage.stats(a.cores, this.snapshotAt ?? this.endedAt)
+        const st = a.usage.stats(a.given, this.snapshotAt ?? this.endedAt)
         cpuMs += st.workCoreMs
-        tasksMs += st.tasksUtilization * a.cores * st.workMs
+        tasksMs += st.tasksUtilization * a.given * st.workMs
         if (st.workerUtilization !== undefined)
-          workerMs = (workerMs ?? 0) + st.workerUtilization * a.cores * st.workMs
-        coreMs += a.cores * st.workMs
+          workerMs = (workerMs ?? 0) + st.workerUtilization * a.given * st.workMs
+        coreMs += a.given * st.workMs
         usage.set(a.label, describe(st, a.usage))
       }
     return [

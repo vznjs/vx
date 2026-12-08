@@ -61,8 +61,6 @@ export function measureDefs(
 export interface Learned {
   /** Each size's warm-up (ms). */
   readonly warmUps: Map<string, number>
-  /** Each size's cores its machines spend besides the run's tasks. */
-  readonly others: Map<string, number>
   /** Each size's join spread (ms). */
   readonly spreads: Map<string, number>
   /** Each size's pace: how many times history's time its tasks took. */
@@ -81,7 +79,6 @@ export function learnedOf(
 ): Learned {
   const out: Learned = {
     warmUps: new Map(),
-    others: new Map(),
     spreads: new Map(),
     paces: new Map(),
     paceSpreads: new Map(),
@@ -92,7 +89,6 @@ export function learnedOf(
     const name = id.slice(id.indexOf(':') + 1)
     if (id.startsWith(`${PLUGIN}#worker:`)) {
       out.warmUps.set(name, m.durationMs)
-      if (m.cores !== undefined) out.others.set(name, m.cores)
     } else if (id.startsWith(`${PLUGIN}#join-spread:`)) out.spreads.set(name, m.durationMs)
     else if (id.startsWith(`${PLUGIN}#pace:`)) {
       if (m.durationMs > 0) out.paces.set(name, m.durationMs / 1000)
@@ -117,15 +113,14 @@ const QUEUED_PAST = 2
 
 /**
  * This run's measures: each size a worker of joined (its least warm-up,
- * capped at `QUEUED_PAST` times history's `known`, and its machines'
- * other cores), each size two joined (its spread), each server this run
+ * capped at `QUEUED_PAST` times history's `known`), each size two joined
+ * (its spread), each server this run
  * fitted a base of or started (`starts`). Only those `defs` defines.
  */
 export function runMeasures(
   defs: ReadonlyMap<string, string>,
   run: {
     warmUps: ReadonlyMap<string, number>
-    others: ReadonlyMap<string, number>
     spreads: ReadonlyMap<string, number>
     paces?: ReadonlyMap<string, number>
     paceSpreads?: ReadonlyMap<string, number>
@@ -141,11 +136,7 @@ export function runMeasures(
     out.push(cores === undefined ? { id, def, durationMs } : { id, def, durationMs, cores })
   }
   for (const [size, ms] of run.warmUps)
-    add(
-      workerId(size),
-      Math.min(ms, QUEUED_PAST * (known.get(size) ?? Infinity)),
-      run.others.get(size),
-    )
+    add(workerId(size), Math.min(ms, QUEUED_PAST * (known.get(size) ?? Infinity)))
   for (const [size, ms] of run.spreads) add(spreadId(size), ms)
   for (const [size, pace] of run.paces ?? []) add(paceId(size), Math.round(pace * 1000))
   for (const [size, cv] of run.paceSpreads ?? []) add(paceSpreadId(size), Math.round(cv * 1000))

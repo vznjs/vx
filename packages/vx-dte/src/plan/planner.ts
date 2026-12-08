@@ -265,6 +265,12 @@ export class Planner {
     if (w !== undefined) this.engine.joined(w, t)
   }
 
+  /** Joined `worker`'s tasks have `cores` now: its machine's less what that spends besides, as measured. */
+  resize(worker: string, cores: number, t: number): void {
+    const w = this.workerIx.get(worker)
+    if (w !== undefined) this.engine.resize(w, cores, t)
+  }
+
   /** `worker` is gone (left, lost, faulty, cancelled): what it held runs elsewhere. */
   lost(worker: string, t: number): void {
     const w = this.workerIx.get(worker)
