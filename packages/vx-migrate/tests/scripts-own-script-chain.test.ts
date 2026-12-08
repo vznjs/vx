@@ -190,3 +190,29 @@ it('reads start-server-and-test as running its scripts, and as ending with the t
   ).toBeUndefined()
   expect((task('preview').task as { exec: { persistent?: unknown } }).exec.persistent).toEqual({})
 })
+
+it('names a part whose only flags are quiet ones or the script arguments', () => {
+  const scripts: Record<string, string> = {
+    build: 'tsc',
+    lint: 'eslint .',
+    check: 'npm run lint --silent && npm run build -- --pretty',
+    // CONTROL: `-w` runs another member's lint, not this package's.
+    other: 'npm run lint -w b && vite build',
+  }
+  const plan = migrateScripts([
+    {
+      name: 'a',
+      dir: '/w/packages/a',
+      packageJson: { name: 'a', scripts } as never,
+      configPath: null,
+    },
+  ])
+  const own = (n: string) =>
+    plan.projects[0]!.tasks.find((t) => t.name === n)!.todos.filter((s) =>
+      s.includes("this package's own task"),
+    )
+  expect(own('check')).toEqual([
+    "`npm run lint --silent`, `npm run build -- --pretty` run this package's own tasks again inside the command, beside those tasks: name them under dependsOn and drop them from the command",
+  ])
+  expect(own('other')).toEqual([])
+})
