@@ -106,14 +106,20 @@ export function timeoutOwner(fromTask: boolean): string {
     : "; the run's timeout (--timeout, VX_RUN_TIMEOUT or run.timeout); raise it, or set the task's exec.timeout"
 }
 
-/** Persistent task `node` as a `servers` executor starts it: no forwarded args, which a dependency never gets. */
+/**
+ * Persistent task `node` as a `servers` executor starts it: no forwarded args,
+ * which a dependency never gets. Its readiness wait is bounded as on one
+ * machine, by `exec.timeout` else the run's: with the task's alone, a server
+ * whose ready line never came held a distributed run until CI's limit.
+ */
 export function serverSpec(
   node: TaskNode,
   workspaceRoot: string,
   nested: readonly string[],
+  runTimeoutMs: number | undefined,
 ): ServerSpec {
   const step = node.config.exec!
-  const timeoutMs = taskTimeoutMs(step)
+  const timeoutMs = taskTimeoutMs(step) ?? runTimeoutMs
   const readyWhen = step.persistent?.readyWhen
   return {
     taskId: node.id,

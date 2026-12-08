@@ -67,7 +67,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
       ? {}
       : {
           servers: args.servers.map((s, i) =>
-            serverSpec(s, args.run.workspaceRoot, args.serversNested?.[i] ?? []),
+            serverSpec(s, args.run.workspaceRoot, args.serversNested?.[i] ?? [], args.run.timeout),
           ),
         }),
   }
