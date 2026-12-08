@@ -43,6 +43,7 @@ export function addHints(
       .map((v) => v.path)
       .filter(isUpstream),
   )
+  let outsideNote: SandboxViolation | undefined
   if (exitCode !== 0) {
     const refused = refusedWritesOutside(recorded, {
       within: args.reportWithin,
@@ -56,7 +57,8 @@ export function addHints(
       const made = new Set(
         recorded.filter((v) => /^mkdir(?:at)?\(/.test(v.line)).map((v) => v.path),
       )
-      violations.push(outsideWritesHint(outside, made, baselines.denyRead, args.reportWithin))
+      outsideNote = outsideWritesHint(outside, made, baselines.denyRead, args.reportWithin)
+      violations.push(outsideNote)
     }
     const exists = grantExistsHint(
       errTail.text().split('\n').slice(-64),
@@ -206,7 +208,10 @@ export function addHints(
         declaresNone &&
         violations.some(readInCwd) &&
         violations.every((v) => v.hint === true || inCwd(v))
-      if ((violations.length === 0 || besideReads) && !granted.some((g) => atOrUnder(cwd, g))) {
+      // Nor does a write refused outside the project (`biome lint`'s
+      // ~/.cache/biome, which it survives) say why `src` stat-ed missing.
+      const said = violations.filter((v) => v !== outsideNote).length > 0
+      if ((!said || besideReads) && !granted.some((g) => atOrUnder(cwd, g))) {
         const inside = [
           ...new Set(
             granted

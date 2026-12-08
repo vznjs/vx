@@ -503,6 +503,23 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     ])
   })
 
+  // `biome lint src` under `sandbox: {}`: its config reads were named and
+  // granted, then its `src` stat (untraced) failed beside a refused write
+  // to ~/.cache/biome, and that note alone said nothing of the cwd.
+  it('says the cwd lists empty beside writes refused outside the project', async () => {
+    const [status, lines] = await outcome(
+      ': > "$HOME/.vx-hint-cache-probe" 2>/dev/null; exit 1',
+      "{ allow: { read: ['biome.json'] } }",
+    )
+    expect([status, (lines as string[]).length, (lines as string[]).at(-1)]).toEqual([
+      'failed',
+      2,
+      `vx: this sandbox grants no read of the task's own working directory (${root}/packages/app) ` +
+        'or of anything inside it, so the command sees it empty, and no violation names that. ' +
+        "Grant what it reads, or the directory: `sandbox: { allow: { read: ['.'] } }`.",
+    ])
+  })
+
   // cargo and make say neither "not found" nor "no such file": their
   // failures named no hidden path.
   it.each([
