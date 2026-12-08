@@ -16,7 +16,7 @@ import {
   ignoredInputLine,
   isLiteralPattern,
   MASKED,
-  normalizeGlob,
+  asTrees,
   outputMatcher,
   relPosix,
   secretNamed,
@@ -239,9 +239,10 @@ function deadSourceGlobs(
   const own = wild(declared?.files)
   const ws = wild(declared?.workspaceFiles)
   if (own.length === 0 && ws.length === 0) return []
-  // As the walk reads them: `./src/**` matched `src/a.ts` there.
-  const ownMatch = anyTaskGlob(own.map(normalizeGlob))
-  const wsMatch = anyTaskGlob(ws.map(normalizeGlob))
+  // As the walk reads them: `./src/**` matched `src/a.ts` there, and
+  // `lib/{a,b}` names two folders whose trees it keyed.
+  const ownMatch = anyTaskGlob(asTrees(own))
+  const wsMatch = anyTaskGlob(asTrees(ws))
   const prefix = projectRel === '' ? '' : `${projectRel}/`
   for (const { path: p } of files) {
     if (wsMatch(p)) return []
