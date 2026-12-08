@@ -2005,6 +2005,7 @@ installing a handler; Node has no API for it.
 
 ```ts
 export function startedIgnoring(signal: 'SIGHUP' | 'SIGINT'): boolean
+export const IGNORED_SIGNALS_ENV = 'VX_IGNORED_SIGNALS' // a hand-off names the signals the global vx was started ignoring
 ```
 
 - Linux reads the `SigIgn` mask in `/proc/self/status`: `self` is this
@@ -2015,8 +2016,9 @@ export function startedIgnoring(signal: 'SIGHUP' | 'SIGINT'): boolean
 - False elsewhere and when the read fails: a handler is installed, as
   before.
 - A global vx handing off becomes the local vx (`execve`), and the
-  kernel keeps an ignored signal ignored across it, so the local vx
-  reads the same answer.
+  kernel keeps an ignored signal ignored across it. It also names them in
+  `VX_IGNORED_SIGNALS`; the local vx reads them from there, removes the
+  variable and installs a listener that does nothing.
 - Read once per process, before the first handler: `signals.ts` and
   `vx watch` ask it before they install theirs, as does `vx lock`'s
   `exitOnStop` (a `nohup vx lock` died of the hang-up), and a removed handler

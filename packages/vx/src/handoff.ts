@@ -328,12 +328,15 @@ export function vxPath(): string {
  */
 export async function handOff(bin: string, args: readonly string[]): Promise<never> {
   // A signal this vx was started deaf to (`&` in a script, nohup) stays
-  // ignored across the exec: the kernel keeps SIG_IGN.
+  // ignored across the exec (the kernel keeps SIG_IGN), and is named too.
+  const util = await import('./util/index.js')
+  const ignored = (['SIGINT', 'SIGHUP'] as const).filter((sig) => util.startedIgnoring(sig))
   try {
     if (process.execve === undefined) throw new Error('this Bun has no execve')
     process.execve(bin, [bin, ...args], {
       ...process.env,
       VX_HANDED_OFF: process.execPath,
+      ...(ignored.length > 0 ? { [util.IGNORED_SIGNALS_ENV]: ignored.join(',') } : {}),
     })
   } catch (err) {
     // Bun warns on stderr that execve is experimental once a call fails:
