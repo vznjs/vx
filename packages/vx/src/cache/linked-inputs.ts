@@ -238,11 +238,15 @@ function covers(declared: Declared, rel: string, isDir: boolean): boolean {
   return pos.some(names(rel)) && !neg.some(names(rel))
 }
 
-/** Whether glob `g` names the file `rel`: a match, or a literal folder holding it. */
+/**
+ * Whether glob `g` names the file `rel`: a match, or a literal folder holding
+ * it, each brace alternative read alone as the key reads it. Raw,
+ * `!{assets/old,x}` took nothing back and an edit behind the link replayed.
+ */
 const names =
   (rel: string) =>
   (g: string): boolean =>
-    new Bun.Glob(g).match(rel) || (isLiteralPattern(g) && within(staticPrefix(g), rel, '/'))
+    anyTaskGlob(asTrees([g]))(rel)
 
 /** Whether a positive glob holds the directory `rel` whole: `**`, `**\/*`, `dir`, `dir/**`, `dir/**\/*`. */
 function holdsDir(pos: readonly string[], rel: string): boolean {
