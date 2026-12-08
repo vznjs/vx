@@ -56,6 +56,25 @@ describe('configErrorFrame', () => {
     )
   })
 
+  // `build:types`, `test:unit`: the names scripts give. The colon in the
+  // name ended the field's path, so the refusal printed unplaced.
+  it('frames a field of a task whose name holds a colon', async () => {
+    const colon = path.join(dir, 'colon')
+    await mkdir(colon, { recursive: true })
+    const f = path.join(colon, 'vx.config.ts')
+    await writeFile(
+      f,
+      "export default {\n  tasks: {\n    'build:types': {\n      exec: { comand: 'x' },\n    },\n  },\n}\n",
+    )
+    expect(configErrorFrame(`${f}: tasks.build:types.exec has unknown field "comand"`, colon)).toBe(
+      'vx.config.ts:4:15: tasks.build:types.exec has unknown field "comand"\n\n' +
+        '  2 |   tasks: {\n' +
+        "  3 |     'build:types': {\n" +
+        "> 4 |       exec: { comand: 'x' },\n" +
+        '    |               ^',
+    )
+  })
+
   it('puts the caret under the field when a wide (CJK) name comes before it', async () => {
     const wide = path.join(dir, 'wide')
     await mkdir(wide)
