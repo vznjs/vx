@@ -23,6 +23,7 @@ import {
   asTrees,
   braceAlternatives,
   isLiteralPattern,
+  normalizeGlob,
   outputMatcher,
   relPosix,
   splitNegations,
@@ -170,9 +171,7 @@ function boundsOf(link: string, taskId: string | undefined): LinkBounds | undefi
  */
 function takesIn(globs: readonly string[] | undefined, rel: string, isDir: boolean): boolean {
   if (globs === undefined || globs.length === 0) return false
-  const bare = globs.map((g) =>
-    g.startsWith('!') ? `!${g.slice(1).replace(/^(\.\/)+/, '')}` : g.replace(/^(\.\/)+/, ''),
-  )
+  const bare = spelled(globs)
   const pos = bare.filter((g) => !g.startsWith('!'))
   const neg = bare.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
   if (neg.some(names(rel))) return false
@@ -211,14 +210,20 @@ function reachOf(run: RunBounds, id: string): ReadonlyMap<string, readonly Decla
     let list = out.get(dir)
     if (list === undefined) out.set(dir, (list = []))
     list.push(
-      { task: d, field: 'inputs.files', files: node.config.inputs?.files ?? [] },
-      { task: d, field: 'outputs.files', files: node.config.outputs?.files ?? [] },
+      { task: d, field: 'inputs.files', files: spelled(node.config.inputs?.files) },
+      { task: d, field: 'outputs.files', files: spelled(node.config.outputs?.files) },
     )
     stack.push(...node.deps)
   }
   run.reach.set(id, out)
   return out
 }
+
+/**
+ * A task's globs as its key reads them: `./src/**` declared `src/x` though
+ * matched as written it named nothing, and a link to it was refused.
+ */
+const spelled = (globs: readonly string[] | undefined): string[] => (globs ?? []).map(normalizeGlob)
 
 /**
  * Whether `rel` (project-relative, `/`-separated) lies under `declared`: a
@@ -348,7 +353,7 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
   // match the link (`vx lock` refuses it).
   const ownGlob = taskGlobOf(own)
   const named = (bounds.run.task(bounds.taskId)?.config.inputs?.files ?? []).find((g) => {
-    const bare = g.replace(/^(\.\/)+/, '')
+    const bare = normalizeGlob(g)
     return bare === own || bare === ownGlob
   })
   throw new UserError(
@@ -389,7 +394,7 @@ function cutDeclaring(
     seen.add(id)
     const node = bounds.run.task(id)
     if (node === undefined) continue
-    const files = [node.config.inputs?.files ?? [], node.config.outputs?.files ?? []]
+    const files = [spelled(node.config.inputs?.files), spelled(node.config.outputs?.files)]
     if (
       realOr(node.projectDir) === dir &&
       files.some((f) => covers({ task: id, field: 'inputs.files', files: f }, rel, isDir))
