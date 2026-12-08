@@ -40,6 +40,7 @@ import {
 import { nestedIn, Orchestrator, runKey } from '../src/orchestrator.js'
 import type { Need, PlanTask, Size } from '../src/plan/model.js'
 import { advise } from '../src/plan/advise.js'
+import { replay } from '../src/plan/replay.js'
 import { playAside } from '../src/replays.js'
 import { Planner, type PlannerSize } from '../src/plan/planner.js'
 import { names, outputFiles } from '../src/outputs.js'
@@ -7688,4 +7689,19 @@ it('a task handed over as the run strands fails with it, not waits for good', as
   } finally {
     await h.stop()
   }
+})
+
+// M, 2026-12-07: "we should book 0.7". The replay behind the report's ideal and advice booked a core each at
+// least, so it judged a run by bookings the run never made: four half-core tasks on one 2-core worker ran two
+// and two (200 ms), where the run books all four at once.
+it('replays a run on the cores its tasks used, not a core each at least', () => {
+  const tasks: PlanTask[] = ['a', 'b', 'c', 'd'].map((id) => ({
+    id,
+    deps: [],
+    ms: 100,
+    cores: 0.5,
+    memory: 1e8,
+  }))
+  const r = replay(tasks, [{ name: 'two', max: 1, cpu: 2, memory: 16e9 }], () => 0)
+  expect(r.endMs).toBe(100)
 })
