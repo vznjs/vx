@@ -78,13 +78,82 @@
         "test.*"
       ]
     },
-    "test.bun.replay": {
-      "description": "bun test (sim case replay)",
+    "test.bun.replay.sim": {
+      "description": "bun test (sim case replay: sim.test.ts)",
       "exec": {
         "command": "bun test --only-failures --timeout=300000 tests/replay.test.ts",
         "env": {
           "define": {
-            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "VX_DTE_LAB_REPLAY": "sim.test.ts"
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*"
+            ]
+          }
+        }
+      },
+      "dependsOn": [
+        "install",
+        "^sim"
+      ],
+      "inputs": {
+        "files": [
+          "src/**",
+          "tests/**",
+          "package.json"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.replay.theory": {
+      "description": "bun test (sim case replay: sim-theory.test.ts)",
+      "exec": {
+        "command": "bun test --only-failures --timeout=300000 tests/replay.test.ts",
+        "env": {
+          "define": {
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "VX_DTE_LAB_REPLAY": "sim-theory.test.ts"
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*"
+            ]
+          }
+        }
+      },
+      "dependsOn": [
+        "install",
+        "^sim"
+      ],
+      "inputs": {
+        "files": [
+          "src/**",
+          "tests/**",
+          "package.json"
+        ]
+      },
+      "outputs": {
+        "files": []
+      },
+      "cache": true
+    },
+    "test.bun.replay.rest": {
+      "description": "bun test (sim case replay: !sim.test.ts,sim-theory.test.ts)",
+      "exec": {
+        "command": "bun test --only-failures --timeout=300000 tests/replay.test.ts",
+        "env": {
+          "define": {
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "VX_DTE_LAB_REPLAY": "!sim.test.ts,sim-theory.test.ts"
           }
         },
         "sandbox": {
