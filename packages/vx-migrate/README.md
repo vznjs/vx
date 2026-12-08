@@ -1512,7 +1512,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - A watcher is a persistent task too. That is a `watch` segment in the script's name (`build:watch`), or a `--watch` flag.
 - `--watch=false` and `--watchAll false` are no watchers. `tsc -w`, `rollup -w` and nodemon are.
 - So are `tsx watch`, `vitest watch`, `bun --hot` and ts-node-dev.
-- A server is a persistent task too: `serve <dir>`, `http-server`, or bare `vite`.
+- A server is a persistent task too: `serve <dir>`, `http-server`, bare `vite` or `vite <root>`.
 - `vite` with options before a `build` or `optimize` verb still exits (`vite --config x.js build`).
 - So is a tool's `dev` / `serve` / `server` / `start` / `preview` / `develop` verb (`next start`, `netlify dev`, `ng serve`, `gatsby develop`, `hugo server`).
 - So are `parcel <entry>` (only `parcel build` exits, options before it or not) and `eleventy --serve`.

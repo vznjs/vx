@@ -1357,9 +1357,14 @@ describe('migrateScripts', () => {
         'dev:11ty': 'eleventy --serve',
         'dev:hugo': 'hugo server -D',
         'dev:all': 'concurrently "tsx watch api" "vite"',
+        // Vue core: `vite <root>`, and run-p over a quoted script with args.
+        'dev-sfc-serve': 'vite packages-private/sfc-playground --host',
+        'dev-sfc-run': 'run-p "dev:hugo -D" "dev:x --y"',
         'dev:both': 'concurrently -k "tsx watch api" "npm:dev:vue"',
       }),
     ).toEqual([
+      'dev-sfc-run',
+      'dev-sfc-serve',
       'dev:11ty',
       'dev:all',
       'dev:api',
@@ -1404,6 +1409,7 @@ describe('migrateScripts', () => {
         p2: 'run-p -r sv e2e',
         p3: 'concurrently --kill-others "vite preview" "playwright test"',
         p4: 'concurrently -ks first "npm:sv" "npm:e2e"',
+        vv: 'vite --version',
       }),
     ).toEqual(['sv'])
     // CONTROLS: a build, a server another tool runs and stops, or one sent
