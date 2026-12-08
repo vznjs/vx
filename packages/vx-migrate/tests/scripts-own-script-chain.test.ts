@@ -126,3 +126,33 @@ it('names a folded hook that runs an own task', () => {
   ])
   expect(own('test')).toEqual([])
 })
+
+// Node's own runner, `node --run gen`, runs a script by name as a package
+// manager does: `build: node --run gen && tsc` ran `gen` twice with no
+// word, and `verify: node --run lint` ran it as a subprocess, not a group.
+it('reads `node --run x` as running script x', () => {
+  const scripts: Record<string, string> = {
+    gen: 'echo gen',
+    lint: 'eslint .',
+    build: 'node --run gen && tsc',
+    verify: 'node --run lint',
+    // CONTROL: a script node --run names that is no script.
+    other: 'node --run nope && tsc',
+  }
+  const plan = migrateScripts([
+    {
+      name: 'a',
+      dir: '/w/packages/a',
+      packageJson: { name: 'a', scripts } as never,
+      configPath: null,
+    },
+  ])
+  const a = plan.projects.find((p) => p.name === 'a')!
+  const own = (n: string) =>
+    a.tasks.find((t) => t.name === n)!.todos.filter((s) => s.includes("this package's own task"))
+  expect(own('build')).toEqual([
+    "`node --run gen` runs this package's own task again inside the command, beside that task: name it under dependsOn and drop it from the command",
+  ])
+  expect(own('other')).toEqual([])
+  expect(a.tasks.find((t) => t.name === 'verify')!.task).toEqual({ dependsOn: ['lint'] })
+})

@@ -1629,6 +1629,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - So the graph runs and caches the target, instead of a package-manager subprocess it cannot see.
 - The forms are `pnpm <other>`, `yarn <other>`, `bun run <other>`, and npm's `run <other>`, `test`, `start` and `stop`.
 - Aliases count too: npm's `run-script`, `rum`, `urn`, `t` and `tst`, and pnpm's `run-script`, `t` and `tst`.
+- So does Node's own `node --run <other>`.
 - When `build` is such a group, the task it reaches that runs a command takes `^build` and the cache TODO. A group has nothing to cache.
 - That task and the groups on the way drop the wait on `build` a `typecheck` or `test` would carry, since they are the build.
 

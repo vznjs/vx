@@ -141,9 +141,9 @@ const TSC = /^(?:tsc|vue-tsc|tsgo|tspc|ttsc)$/
 /** Words that may run `tsc` before it: a runner, or an env assignment. */
 const RUNNER = /^(?:npx|bunx|pnpx|pnpm|yarn|npm|bun|exec|run|-y|--yes|--|[A-Za-z_][\w]*=\S*)$/
 
-/** A package manager running a script by name: `pnpm build`, `npm run x`, `bun run x`. */
+/** A script run by name: `pnpm build`, `npm run x`, `bun run x`, `node --run x`. */
 export const RUNS_SCRIPT =
-  /(?:^|[\s;&|(])(?:pnpm|pn|npm|yarn|bun)\s+(?:run(?:-script)?\s+)?([^\s;&|()'"-][^\s;&|()'"]*)/g
+  /(?:^|[\s;&|(])(?:(?:pnpm|pn|npm|yarn|bun)\s+(?:run(?:-script)?\s+)?|node\s+--run[\s=]+)([^\s;&|()'"-][^\s;&|()'"]*)/g
 
 /**
  * `command` and every script of the package at `dir` it runs by name, and

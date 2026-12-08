@@ -217,6 +217,9 @@ const LIFECYCLE =
  * command again, which is left verbatim.
  */
 export function delegatedScript(command: string): string | null {
+  // Node's own runner (Node 22): `node --run x` runs script `x`, no hooks.
+  const node = /^node --run[ =]([^\s&|;<>()$`'"\\]+)$/.exec(command.trim())
+  if (node !== null) return node[1]!
   const m =
     /^(?:(?:npm (?:run|run-script|rum|urn)|(pnpm|pn|yarn|bun)(?: (run|run-script))?) ([^\s&|;<>()$`'"\\]+)|npm (test|t|tst|start|stop))$/.exec(
       command.trim(),
