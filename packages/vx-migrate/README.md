@@ -1645,6 +1645,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - A verbatim chain whose parts run this package's own scripts gets a TODO naming those parts.
 - Example: `check: pnpm run build && pnpm run lint`. Each part runs again inside the command, beside its own task, so `vx run check` builds twice.
 - So does a part that runs them through `run-s`, `run-p` or `npm-run-all` (`build: run-p build:*`), unless the task is persistent.
+- So does start-server-and-test (`start-server-and-test preview :4173 test:e2e`), which ends when its tests end.
 - Its order may matter, so it is not made a group.
 
 </details>

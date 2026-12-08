@@ -156,3 +156,37 @@ it('reads `node --run x` as running script x', () => {
   expect(own('other')).toEqual([])
   expect(a.tasks.find((t) => t.name === 'verify')!.task).toEqual({ dependsOn: ['lint'] })
 })
+
+// start-server-and-test runs its server and test arguments as this package's
+// scripts (`npm run preview`, `npm run test:e2e`): `e2e:ci` started both
+// again inside its command with no word, and it ends with the tests.
+it('reads start-server-and-test as running its scripts, and as ending with the tests', () => {
+  const scripts: Record<string, string> = {
+    preview: 'vite preview',
+    'test:e2e': 'playwright test',
+    'e2e:ci': 'start-server-and-test preview http://localhost:4173 test:e2e',
+    'e2e:short': 'start-test preview 4173 "playwright test --project chromium"',
+  }
+  const plan = migrateScripts([
+    {
+      name: 'a',
+      dir: '/w/packages/a',
+      packageJson: { name: 'a', scripts } as never,
+      configPath: null,
+    },
+  ])
+  const a = plan.projects.find((p) => p.name === 'a')!
+  const task = (n: string) => a.tasks.find((t) => t.name === n)!
+  const own = (n: string) => task(n).todos.filter((s) => s.includes("this package's own task"))
+  expect(own('e2e:ci')).toEqual([
+    "`start-server-and-test preview http://localhost:4173 test:e2e` runs this package's own tasks again inside the command, beside those tasks: name them under dependsOn and drop it from the command",
+  ])
+  expect(own('e2e:short')).toEqual([
+    '`start-test preview 4173 "playwright test --project chromium"` runs this package\'s own task again inside the command, beside that task: name it under dependsOn and drop it from the command',
+  ])
+  // It ends when the tests end: no server task.
+  expect(
+    (task('e2e:ci').task as { exec: { persistent?: unknown } }).exec.persistent,
+  ).toBeUndefined()
+  expect((task('preview').task as { exec: { persistent?: unknown } }).exec.persistent).toEqual({})
+})
