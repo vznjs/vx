@@ -127,8 +127,11 @@ export function addHints(
       config: args.config,
       skip: [taskTmpRoot()],
     })
-    if (hidden.length > 0)
-      violations.push(hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args)))
+    const hiddenNote =
+      hidden.length > 0
+        ? hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args))
+        : undefined
+    if (hiddenNote !== undefined) violations.push(hiddenNote)
     const git = signs.gitNoRepo
       ? hiddenGitHint(args.cwd, grantedRead, baselines.denyRead, args.reportWithin, keyOf(args))
       : undefined
@@ -209,8 +212,10 @@ export function addHints(
         violations.some(readInCwd) &&
         violations.every((v) => v.hint === true || inCwd(v))
       // Nor does a write refused outside the project (`biome lint`'s
-      // ~/.cache/biome, which it survives) say why `src` stat-ed missing.
-      const said = violations.filter((v) => v !== outsideNote).length > 0
+      // ~/.cache/biome, which it survives) say why `src` stat-ed missing,
+      // nor a read hidden there: Vitest, its package.json granted, walked
+      // up for the root's and found no test file in the cwd.
+      const said = violations.filter((v) => v !== outsideNote && v !== hiddenNote).length > 0
       if ((!said || besideReads) && !granted.some((g) => atOrUnder(cwd, g))) {
         const inside = [
           ...new Set(

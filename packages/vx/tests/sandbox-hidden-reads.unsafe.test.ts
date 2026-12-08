@@ -490,6 +490,25 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     ])
   })
 
+  // That line applied, Vitest found no test file again: its walk up for
+  // the root package.json drew the note on paths hidden outside the
+  // project, and that note alone said nothing of the cwd.
+  it('says the cwd lists only its grants beside reads hidden outside the project', async () => {
+    await writeFile(path.join(root, 'package.json'), '{}\n')
+    const [status, lines] = await outcome(
+      '{ read x < ../../package.json; } 2>/dev/null; exit 1',
+      "{ allow: { read: ['tsconfig.json'] } }",
+    )
+    expect([status, (lines as string[]).length, (lines as string[]).at(-1)]).toEqual([
+      'failed',
+      2,
+      `vx: this sandbox grants no read of the task's own working directory (${root}/packages/app), ` +
+        'only of tsconfig.json inside it, so a command that lists it (a test runner looking for its files) ' +
+        'sees nothing else, and no violation names that. Grant what it lists, or the directory: ' +
+        "`sandbox: { allow: { read: ['.'] } }`.",
+    ])
+  })
+
   // `vite build` under `sandbox: {}`: package.json's read and a write to
   // node_modules/.vite were named, not the cwd. Granted, the build still
   // failed (its index.html stat is untraced), with no note at all.

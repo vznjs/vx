@@ -713,6 +713,8 @@ the cwd lists empty. Writes refused in the cwd may stand beside them:
 stat with no note. Nor does a note on writes refused outside the project
 silence it: `biome lint src`, its config reads granted, failed on an
 untraced stat of `src` beside only its refused `~/.cache/biome` write.
+Nor does the note on reads hidden outside the project: Vitest, its
+`package.json` granted, was told only of the root's it walked up for.
 
 A failed task's note also names the paths outside the project the wall
 hid that exist on the host (`hiddenReadsOutside`), with a grant to add,
