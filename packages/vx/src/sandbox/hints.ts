@@ -682,7 +682,22 @@ function hostLoopbackListeners(): Set<number> {
 
 /** An output line that may name a file its tool found missing (`statedHiddenHint`). */
 const NOT_FOUND =
-  /does not exist|not found|no such file|cannot find|can't find|could not find|no makefile found|no rule to make target|ENOENT|missing/i
+  /does not exist|not found|no such file|cannot find|can't find|could not find|(?:could not|cannot|can't|failed to) resolve|no makefile found|no rule to make target|ENOENT|missing/i
+
+/**
+ * What an import with no extension (`../../vitest.shared`) names: a
+ * bundler resolves it by stat, untraced, and says only the specifier.
+ */
+const IMPORT_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json']
+
+/** The file a relative or absolute specifier names on the host, the specifier's own path first. */
+function hostFileOf(abs: string, word: string): string | undefined {
+  if (lstatOrAbsent(abs)) return abs
+  if (!/^(?:\.{1,2})?\//.test(word)) return undefined
+  for (const base of [abs, path.join(abs, 'index')])
+    for (const ext of IMPORT_EXTENSIONS) if (lstatOrAbsent(base + ext)) return base + ext
+  return undefined
+}
 
 /** The names GNU make looks for, in its order. */
 const MAKEFILES = ['GNUmakefile', 'makefile', 'Makefile']
@@ -719,10 +734,11 @@ function statedHiddenHint(
     for (const word of words) {
       const w = word.replace(/\.+$/, '')
       if (w === '' || w.startsWith('-') || w.length > 4096) continue
-      const abs = path.resolve(cwd, w)
-      if (seen.has(abs)) continue
-      seen.add(abs)
-      if (!lstatOrAbsent(abs)) continue
+      const asked = path.resolve(cwd, w)
+      if (seen.has(asked)) continue
+      seen.add(asked)
+      const abs = hostFileOf(asked, w)
+      if (abs === undefined) continue
       const target = toRealPath(abs)
       // A granted target behind a link the sandbox does not hold is hidden
       // all the same: the grant is the directory holding the link.
