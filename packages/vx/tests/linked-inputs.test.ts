@@ -650,6 +650,8 @@ describe('a link into another project keys as the link', () => {
     `'./assets/'`,
     `'./assets/**'`,
     `'{src,assets}/**'`,
+    // Each alternative as the key spells it: `./assets/**` held nothing.
+    `'{src,./assets}/**'`,
   ])
     it(
       `takes ${declared} as declaring the linked directory`,
@@ -667,7 +669,12 @@ describe('a link into another project keys as the link', () => {
   // (`!**/*.png`) was not seen: the directory counted as declared whole, an
   // edit to a png behind the link moved neither key, and b replayed its old
   // output.
-  for (const negated of [`'!**/*.png'`, `'!{assets,src}/*.png'`, `'!*/*.png'`])
+  for (const negated of [
+    `'!**/*.png'`,
+    `'!{assets,src}/*.png'`,
+    `'!*/*.png'`,
+    `'!{./assets,src}/*.png'`,
+  ])
     it(
       `is refused when a reached task takes part of it back (${negated})`,
       async () => {
