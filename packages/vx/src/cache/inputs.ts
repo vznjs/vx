@@ -2345,23 +2345,25 @@ interface PruneScope {
  * Where a clean may prune: only the trees the task declared. A directory above
  * a glob's root or holding a literal output stays: a sibling task may have just
  * made it. A glob's root stays: the task writes under it. A literal's own path
- * goes. A glob rooted at the project (`**\/dist/**`, `{dist,types}/**`) prunes
+ * goes, each brace alternative alone. A glob rooted at the project (`**\/dist/**`) prunes
  * the directories it matches, as the walk lists them: pruning none left an
  * emptied `dist/old` to be saved, and a stray one made every hit restore.
  */
 function pruneScope(base: string, outputs: readonly string[]): PruneScope {
   const scope: PruneScope = { base, below: [], atOrBelow: [], matched: [] }
-  for (const g of outputs) {
-    if (g.startsWith('!')) continue
+  // Each brace alternative alone, normalized: as one raw glob, `{./dist,x}/**`
+  // matched no walked path and `{dist,x}` only the two roots, so neither pruned.
+  for (const g of outputs.filter((o) => !o.startsWith('!')).flatMap(braceAlternatives)) {
     // `literalPath`, as `asTrees` reads it: an escaped `out/\[x\]` is one path.
     const lit = literalPath(normalizeGlob(g))
     if (lit !== null) {
       scope.atOrBelow.push(path.resolve(base, stripTrailingSlash(lit)))
       continue
     }
-    const prefix = staticPrefix(g)
+    const n = normalizeGlob(g)
+    const prefix = staticPrefix(n)
     if (prefix !== '.') scope.below.push(path.resolve(base, prefix))
-    else scope.matched.push(g)
+    else scope.matched.push(n)
   }
   return scope
 }

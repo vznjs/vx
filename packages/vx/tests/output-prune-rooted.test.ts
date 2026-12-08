@@ -48,7 +48,15 @@ const configure = (glob: string) =>
 const build = () =>
   run({ cwd: root, tasks: ['b'], projects: ['app'], log: quiet, handleSignals: false })
 
-for (const glob of ['**/dist/**', '{dist,types}/**', 'd[i]st/**']) {
+// `{./dist,types}/**` and `{dist,types}` (each alternative a tree) pruned nothing: as
+// one raw glob, `./dist/**` matched no walked path and `{dist,types}` only the roots.
+for (const glob of [
+  '**/dist/**',
+  '{dist,types}/**',
+  'd[i]st/**',
+  '{./dist,types}/**',
+  '{dist,types}',
+]) {
   it(`a hit takes a stray tree under ${glob} whole, and the next hit is current`, async () => {
     await configure(glob)
     expect((await build()).ok).toBe(true)
