@@ -2629,7 +2629,8 @@ export class Engine {
     let held = 0
     for (const s of slots) {
       if (!s.worked) {
-        held += s.w === undefined || s.w.joinedAt === undefined ? (s.joinAt - s.from) * s.machine : 0
+        held +=
+          s.w === undefined || s.w.joinedAt === undefined ? (s.joinAt - s.from) * s.machine : 0
         continue
       }
       held += (s.held + (s.joinAt > s.from ? s.joinAt - s.from : 0)) * s.machine
