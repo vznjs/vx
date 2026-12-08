@@ -31,7 +31,7 @@ import {
 } from './attempt-outputs.js'
 import { buildRequest } from './attempt-request.js'
 import { backdateUnsaved } from './input-recheck.js'
-import { bracketLiteralHint, unicodeFormHint } from './miss-save.js'
+import { bracketLiteralHint, reachedFolders, unicodeFormHint, wholeTreeOf } from './miss-save.js'
 import { declareStateHint, stateLeft } from './undeclared-state.js'
 import type { MissRun, PriorAttempt } from './miss-run.js'
 import { executorLabel, nameExecutorFailure, watchedExecute } from './plugin-host.js'
@@ -729,6 +729,18 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
         ...specialOutputs(node.projectDir, withTakeBacks(missing, policy.outputs)),
         ...specialOutputs(args.run.workspaceRoot, withTakeBacks(missing, policy.wsOutputs)),
       ]
+  // `deep/*` over `deep/a/f` alone: it wrote, and the save takes a
+  // folder a wildcard reaches only while empty.
+  const reached = elsewhere
+    ? []
+    : reachedFolders(
+        {
+          base: node.projectDir,
+          globs: withTakeBacks(missing, policy.outputs),
+          nestedDirs: nested,
+        },
+        null,
+      )
   const line =
     `[vx] ${node.id}: outputs matched no files (${missing.join(', ')}) — the command exited 0 ` +
     `but never wrote ${missing.length === 1 ? 'it' : 'them'}, so the task fails${policy.cacheable ? ' and nothing is cached' : ''}: ` +
@@ -750,7 +762,8 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
     facts.bracket === undefined &&
     inNested.length === 0 &&
     unsaved.length === 0 &&
-    special.length === 0
+    special.length === 0 &&
+    reached.length === 0
       ? ` — it wrote none of its outputs: one written only sometimes (test coverage, written only with coverage on) cannot be declared, so drop it from outputs or run the command so it writes it`
       : '') +
     (files.length > 0 ? ` — a folder was declared, a file was written: ${files.join(', ')}` : '') +
@@ -762,6 +775,10 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
     (unsaved.length > 0
       ? ` — it matched only ${unsaved.map(printable).join(', ')}, which an output never takes: vx's own ` +
         `files never, and node_modules only when the glob names it (node_modules/**)`
+      : '') +
+    (reached.length > 0
+      ? ` — ${reached[0]!.glob} reached only the folder ${printable(reached[0]!.folder)}, which a ` +
+        `wildcard saves only while empty: write ${wholeTreeOf(reached[0]!.glob)}`
       : '') +
     (left.length > 0
       ? ` — ${left.map(printable).join(', ')} survived the clean, which the task declares neither input nor ` +
