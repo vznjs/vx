@@ -751,9 +751,15 @@
 #8q498s9
 {"cache":true,"dependsOn":["install","^sim"],"description":"bun test (metrics, stress, benchmark)","exec":{"command":"bun test --only-failures --timeout=300000 tests/lab.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"sandbox":{"allow":{"read":["**/*"]}}},"inputs":{"files":["src/**","tests/**","package.json"]},"outputs":{"files":[]}}
 	test.bun.lab
-#1d54ypb
-{"cache":true,"dependsOn":["install","^sim"],"description":"bun test (sim case replay)","exec":{"command":"bun test --only-failures --timeout=300000 tests/replay.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"sandbox":{"allow":{"read":["**/*"]}}},"inputs":{"files":["src/**","tests/**","package.json"]},"outputs":{"files":[]}}
-	test.bun.replay
+#2v2bo3t
+{"cache":true,"dependsOn":["install","^sim"],"description":"bun test (sim case replay: !sim.test.ts,sim-theory.test.ts)","exec":{"command":"bun test --only-failures --timeout=300000 tests/replay.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","VX_DTE_LAB_REPLAY":"!sim.test.ts,sim-theory.test.ts"}},"sandbox":{"allow":{"read":["**/*"]}}},"inputs":{"files":["src/**","tests/**","package.json"]},"outputs":{"files":[]}}
+	test.bun.replay.rest
+#3qstrg8
+{"cache":true,"dependsOn":["install","^sim"],"description":"bun test (sim case replay: sim.test.ts)","exec":{"command":"bun test --only-failures --timeout=300000 tests/replay.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","VX_DTE_LAB_REPLAY":"sim.test.ts"}},"sandbox":{"allow":{"read":["**/*"]}}},"inputs":{"files":["src/**","tests/**","package.json"]},"outputs":{"files":[]}}
+	test.bun.replay.sim
+#3eqi01s
+{"cache":true,"dependsOn":["install","^sim"],"description":"bun test (sim case replay: sim-theory.test.ts)","exec":{"command":"bun test --only-failures --timeout=300000 tests/replay.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","VX_DTE_LAB_REPLAY":"sim-theory.test.ts"}},"sandbox":{"allow":{"read":["**/*"]}}},"inputs":{"files":["src/**","tests/**","package.json"]},"outputs":{"files":[]}}
+	test.bun.replay.theory
 @vzn/vx-dte-service	{"path":"private/vx-dte-service"}
 #1o9csrk
 	install
@@ -912,6 +918,9 @@
 	site
 #lewu2os
 	test
+#10r7z2g
+{"cache":true,"dependsOn":["install"],"description":"bun test ./tests/docker.test.ts","exec":{"command":"BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/docker.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","CI":"","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.sysmond"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["src/**","tests/**","scripts/**","package.json","README.md"]},"outputs":{"files":[]}}
+	test.bun.docker
 #ec5xp48
 {"cache":true,"dependsOn":["install"],"description":"bun test ./tests/github.test.ts","exec":{"command":"BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/github.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","CI":"","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.sysmond"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["src/**","tests/**","scripts/**","package.json","README.md"]},"outputs":{"files":[]}}
 	test.bun.github
@@ -936,9 +945,18 @@
 #35urnai
 {"cache":true,"dependsOn":["install"],"description":"bun test ./tests/local-e2e-worktrees.test.ts","exec":{"command":"BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/local-e2e-worktrees.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","CI":"","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.sysmond"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["src/**","tests/**","scripts/**","package.json","README.md"]},"outputs":{"files":[]}}
 	test.bun.local-e2e-worktrees
-#3tnhsax
-{"cache":true,"dependsOn":["install"],"description":"bun test the files no other shard runs","exec":{"command":"BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(ls tests/*.test.ts | grep -v -e /wire.test.ts -e /wire-faults.test.ts -e /wire-dials.test.ts -e /local-e2e.test.ts -e /local-e2e-workers.test.ts -e /local-e2e-saves.test.ts -e /local-e2e-worktrees.test.ts -e /local-e2e-artifacts.test.ts -e /local-e2e-lifecycle.test.ts -e /units.test.ts -e /gitlab.test.ts -e /github.test.ts)","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","CI":"","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.sysmond"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["src/**","tests/**","scripts/**","package.json","README.md"]},"outputs":{"files":[]}}
+#35mz52c
+{"cache":true,"dependsOn":["install"],"description":"bun test the files no other shard runs","exec":{"command":"BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 $(ls tests/*.test.ts | grep -v -e /wire.test.ts -e /wire-faults.test.ts -e /wire-dials.test.ts -e /local-e2e.test.ts -e /local-e2e-workers.test.ts -e /local-e2e-saves.test.ts -e /local-e2e-worktrees.test.ts -e /local-e2e-artifacts.test.ts -e /local-e2e-lifecycle.test.ts -e /units.test.ts -e /gitlab.test.ts -e /github.test.ts -e /sim.test.ts -e /sim-theory.test.ts -e /docker.test.ts -e /seal.test.ts)","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","CI":"","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.sysmond"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["src/**","tests/**","scripts/**","package.json","README.md"]},"outputs":{"files":[]}}
 	test.bun.rest
+#3i5avx0
+{"cache":true,"dependsOn":["install"],"description":"bun test ./tests/seal.test.ts","exec":{"command":"BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/seal.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","CI":"","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.sysmond"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["src/**","tests/**","scripts/**","package.json","README.md"]},"outputs":{"files":[]}}
+	test.bun.seal
+#105oogn
+{"cache":true,"dependsOn":["install"],"description":"bun test ./tests/sim.test.ts","exec":{"command":"BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/sim.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","CI":"","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.sysmond"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["src/**","tests/**","scripts/**","package.json","README.md"]},"outputs":{"files":[]}}
+	test.bun.sim
+#1ojjooe
+{"cache":true,"dependsOn":["install"],"description":"bun test ./tests/sim-theory.test.ts","exec":{"command":"BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/sim-theory.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","CI":"","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.sysmond"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["src/**","tests/**","scripts/**","package.json","README.md"]},"outputs":{"files":[]}}
+	test.bun.sim-theory
 #3lv8v6z
 {"cache":true,"dependsOn":["install"],"description":"bun test ./tests/units.test.ts","exec":{"command":"BUN_RUNTIME_TRANSPILER_CACHE_PATH=\"${TMPDIR:-/tmp}/bun-transpiler\" bun test --only-failures --timeout=30000 ./tests/units.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","CI":"","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.sysmond"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["src/**","tests/**","scripts/**","package.json","README.md"]},"outputs":{"files":[]}}
 	test.bun.units

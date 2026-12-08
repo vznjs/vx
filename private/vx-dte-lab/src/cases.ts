@@ -97,12 +97,20 @@ export async function sourcesKey(): Promise<string> {
 }
 
 /** Runs vx-dte's sim tests, recording every play, into `dir`/cases.json, keyed by `sourcesKey`. */
-export async function capture(dir: string): Promise<Scenario[]> {
+/**
+ * `pick` chooses which sim test files to record (all by default): the replay
+ * test runs as one task per heavy file, so no one task nears the run's timeout.
+ */
+export async function capture(
+  dir: string,
+  pick: (file: string) => boolean = () => true,
+): Promise<Scenario[]> {
   const key = await sourcesKey()
   mkdirSync(dir, { recursive: true })
   // One process per sim test file, side by side: the suite's wall time is its slowest file.
   const files: string[] = []
-  for await (const f of new Bun.Glob('tests/sim*.test.ts').scan({ cwd: DTE })) files.push(f)
+  for await (const f of new Bun.Glob('tests/sim*.test.ts').scan({ cwd: DTE }))
+    if (pick(path.basename(f))) files.push(f)
   files.sort()
   const texts = await Promise.all(
     files.map(async (f, i) => {

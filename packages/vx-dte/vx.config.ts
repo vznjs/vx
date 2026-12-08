@@ -17,6 +17,11 @@ const HEAVY = [
   'units',
   'gitlab',
   'github',
+  // The rest ran ~87 s on a small and timed out on a busy one (2026-12-08).
+  'sim',
+  'sim-theory',
+  'docker',
+  'seal',
 ]
 const rest = `$(ls tests/*.test.ts | grep -v ${HEAVY.map((f) => `-e /${f}.test.ts`).join(' ')})`
 
