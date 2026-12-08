@@ -197,10 +197,15 @@ export function addHints(
         atOrUnder(toRealPath(v.path), cwd)
       // Other notes may stand beside them: Vitest's walk up for a
       // package.json drew the one on paths hidden outside the project.
+      // So may writes in the cwd: `vite build` was named its package.json
+      // read and its node_modules/.vite lock, and with both granted failed
+      // on an untraced stat of index.html, with no note.
+      const inCwd = (v: SandboxViolation): boolean =>
+        v.path !== undefined && atOrUnder(toRealPath(v.path), cwd)
       const besideReads =
         declaresNone &&
         violations.some(readInCwd) &&
-        violations.every((v) => v.hint === true || readInCwd(v))
+        violations.every((v) => v.hint === true || inCwd(v))
       if ((violations.length === 0 || besideReads) && !granted.some((g) => atOrUnder(cwd, g))) {
         const inside = [
           ...new Set(
