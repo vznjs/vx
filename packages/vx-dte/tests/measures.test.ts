@@ -32,7 +32,6 @@ it('caps a warm-up past twice history’s, as the CI’s queue', () => {
       defs,
       {
         warmUps: new Map([['linux.small', ms]]),
-        others: new Map(),
         spreads: new Map(),
         bases: new Map(),
       },
@@ -79,7 +78,6 @@ it("reads back a run's measures as what it learned", () => {
       ['linux.small', 14_000],
       ['linux.gone', 9_000],
     ]),
-    others: new Map([['linux.small', 0.4]]),
     spreads: new Map([['linux.small', 1_500]]),
     paces: new Map([['linux.small', 1.47]]),
     paceSpreads: new Map([['linux.small', 0.23]]),
@@ -98,7 +96,6 @@ it("reads back a run's measures as what it learned", () => {
   const learned = learnedOf(new Map(run.map((m) => [m.id, m])))
   expect(learned).toEqual({
     warmUps: new Map([['linux.small', 14_000]]),
-    others: new Map([['linux.small', 0.4]]),
     spreads: new Map([['linux.small', 1_500]]),
     paces: new Map([['linux.small', 1.47]]),
     paceSpreads: new Map([['linux.small', 0.23]]),

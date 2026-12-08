@@ -1349,7 +1349,7 @@ export class Orchestrator extends RunReport<Worker> {
       )
       if (cores !== a.cores) {
         a.cores = cores
-        this.bound?.resize(a.label, cores)
+        this.bound?.resize(a.label, cores, this.clock())
       }
     }
     this.trace.load(a.label, a.load.cpu, a.load.at, Number.isFinite(tasks) ? tasks : undefined)

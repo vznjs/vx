@@ -1095,8 +1095,6 @@ next run plans by it before any worker of that size joins.
 - So a size you change starts over.
 - Its warm-up is the task's time, at most twice what history said (more is
   the CI's queue).
-- Its cores are what its machine spent besides the run's tasks; no plan
-  reads them back (each worker measures its own).
 - Its join spread is `@vzn/vx-dte#join-spread:<size>`.
 - Its pace, `@vzn/vx-dte#pace:<size>`, is how long its tasks took per 1000
   ms history said.

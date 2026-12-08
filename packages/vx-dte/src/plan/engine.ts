@@ -668,12 +668,13 @@ export class Engine {
     }
   }
 
-  /** Worker `w` joined at `t`: what it was asked for is ready to place again. */
-  /** Worker `w`'s tasks have `cores` now. */
-  resize(w: number, cores: number): void {
+  /** Worker `w`'s tasks have `cores` from `t`. */
+  resize(w: number, cores: number, t: number): void {
+    this.advance(t)
     this.workers[w]!.cores = cores
   }
 
+  /** Worker `w` joined at `t`: what it was asked for is ready to place again. */
   joined(w: number, t: number): void {
     this.advance(t)
     const x = this.workers[w]!
