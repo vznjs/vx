@@ -29,6 +29,7 @@ import {
   runsScriptHooks,
   scriptCommand,
   yarnPnp,
+  yarnRun,
 } from '../script-command.js'
 import {
   dropOwnOutputInputs,
@@ -1885,12 +1886,15 @@ function npmScriptEnv(
   // (`process.env.npm_package_version` in a Vite config or a build script
   // built `undefined`).
   const named = new Set([...exec.command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]))
-  const live = opts.manifestField === undefined && !exec.command.startsWith('yarn run ')
+  // `yarn run <name>` sets its own.
+  const live = opts.manifestField === undefined && exec.command !== yarnRun(script)
   const wanted = (v: string) => named.has(v) || live
   const field = (key: 'name' | 'version', value: string): unknown =>
     opts.manifestField?.(key) ?? value
   const define: Record<string, unknown> = {}
-  if (wanted('npm_package_name')) define['npm_package_name'] = field('name', meta.name)
+  const name = meta.packageJson.name
+  if (named.has('npm_package_name')) define['npm_package_name'] = field('name', meta.name)
+  else if (live && typeof name === 'string' && name !== '') define['npm_package_name'] = name
   const version = meta.packageJson.version
   if (typeof version === 'string' && version !== '' && wanted('npm_package_version'))
     define['npm_package_version'] = field('version', version)
