@@ -710,7 +710,9 @@ sandbox declares no read there (`sandbox: {}`): Vitest's one traced read
 the cwd lists empty. Writes refused in the cwd may stand beside them:
 `vite build` was named its `package.json` read and its
 `node_modules/.vite` lock, and with both granted failed on an untraced
-stat with no note.
+stat with no note. Nor does a note on writes refused outside the project
+silence it: `biome lint src`, its config reads granted, failed on an
+untraced stat of `src` beside only its refused `~/.cache/biome` write.
 
 A failed task's note also names the paths outside the project the wall
 hid that exist on the host (`hiddenReadsOutside`), with a grant to add,
