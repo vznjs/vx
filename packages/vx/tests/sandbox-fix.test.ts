@@ -875,6 +875,16 @@ describe('sandboxFix', () => {
     ])
   })
 
+  // `{src/generated,docs}/**` read as one prefix-less glob: the grant was
+  // `src/`, every source file writable.
+  it('grants a write under a declared brace output that output’s directory', () => {
+    const write = v('openat(x) = -1 EROFS', ['write'], path.join(dir, 'src/generated/a.ts'))
+    for (const files of [['{src/generated,docs}/**'], ['{./src/generated,docs}']])
+      expect(
+        sandboxFix([write], dir, dir, undefined, { files: ['x'] }, [], { files })?.write,
+      ).toEqual(['src/generated/'])
+  })
+
   // create-vite adopted by vx-migrate keys `inputs: { files: ['**'] }`: a
   // glob reaches no git-ignored file, so it keys nothing in an ignored
   // `dist` or `node_modules`. Taken for an input there, every write was

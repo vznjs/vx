@@ -100,10 +100,13 @@ function writeGrant(
 
 /** The directories a task's declared outputs name, spelled as a grant names a path. */
 function outputDirs(outputs: Partial<TaskOutputs> | undefined, dirs: Dirs): string[] {
-  const at = (base: string, g: string) => grantPath(path.join(base, grantPrefix(g)), dirs)
+  // Each brace alternative alone: `{src/generated,docs}/**` had no prefix,
+  // and the grant was all of `src/`.
+  const at = (base: string, g: string) =>
+    braceAlternatives(g).map((alt) => grantPath(path.join(base, grantPrefix(alt)), dirs))
   return [
-    ...(outputs?.files ?? []).map((g) => at(dirs.project, g)),
-    ...(outputs?.workspaceFiles ?? []).map((g) => at(dirs.root, g)),
+    ...(outputs?.files ?? []).flatMap((g) => at(dirs.project, g)),
+    ...(outputs?.workspaceFiles ?? []).flatMap((g) => at(dirs.root, g)),
   ].filter(
     (d) =>
       !path.isAbsolute(d) &&
