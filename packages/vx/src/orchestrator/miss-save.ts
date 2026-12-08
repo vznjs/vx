@@ -28,7 +28,6 @@ import {
   asTrees,
   isLiteralPattern,
   literalPath,
-  normalizeGlob,
   outputDirPrefixes,
   outputExcluded,
   printable,
@@ -683,9 +682,10 @@ function deadOutputGlobs(
   const ownWild = wild(a.outputs)
   const wsWild = wild(a.wsOutputs)
   if (ownWild.length === 0 && wsWild.length === 0) return []
-  // As the walk reads them: `./dist/**` matched `dist/a.js` there.
-  const ownMatch = anyTaskGlob(ownWild.map(normalizeGlob))
-  const wsMatch = anyTaskGlob(wsWild.map(normalizeGlob))
+  // As the walk reads them: `./dist/**` matched `dist/a.js` there, and
+  // `dist/{a,b}` names two folders whose trees it saved.
+  const ownMatch = anyTaskGlob(asTrees(ownWild))
+  const wsMatch = anyTaskGlob(asTrees(wsWild))
   for (const p of own) if (ownMatch(relPosix(projectDir, p))) return []
   for (const p of ws) if (wsMatch(relPosix(a.workspaceRoot, p))) return []
   // As the input rule: a link to a directory is listed by its own name,

@@ -108,6 +108,8 @@ describe('cache declarations that match nothing', () => {
         // A leading ./ is accepted and dropped (schema.md).
         dotslash: { exec: { command: 'mkdir -p dot && echo x > dot/a.js' },
           inputs: { files: ['./src/**'] }, outputs: { files: ['./dot/**'] }, cache: true },
+        braces: { exec: { command: 'mkdir -p br/a br/b && echo x > br/a/x.js && echo y > br/b/y.js' },
+          inputs: { files: ['{src,lib}'] }, outputs: { files: ['br/{a,b}'] }, cache: true },
         wsfound: { exec: { command: 'mkdir -p ../../shared && echo x > ../../shared/a.js' },
           inputs: { files: ['src/**'] },
           outputs: { files: ['out/**'], workspaceFiles: ['shared/**'] },
@@ -180,6 +182,13 @@ describe('cache declarations that match nothing', () => {
   // restores nothing, while it restored the file.
   it('a glob spelled with a leading ./ that matched is not named', async () => {
     expect(await runTask('dotslash')).toEqual([])
+  })
+
+  // `br/{a,b}` names two folders and `{src,lib}` two more: the save took
+  // both trees and the key folded `src/`, yet the warnings said they
+  // matched nothing (a hit restores only the literal files: none).
+  it('a brace glob naming folders whose trees were taken is not named', async () => {
+    expect(await runTask('braces')).toEqual([])
   })
 
   it('a wildcard glob that matches nothing is named though a literal input matched', async () => {
