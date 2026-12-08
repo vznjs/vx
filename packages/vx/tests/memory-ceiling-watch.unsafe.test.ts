@@ -38,7 +38,7 @@ describe.skipIf(!linux)('vx watch memory over time', () => {
     `${CYCLES} cycles hold the heap flat and the peak bounded`,
     async () => {
       const root = await workspace({
-        a: `export default { tasks: { out: { exec: { command: 'cat src/a.txt > dist/o.txt; head -c 2000000 /dev/zero | tr "\\\\0" x' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }\n`,
+        a: `export default { tasks: { out: { exec: { command: 'mkdir -p dist; cat src/a.txt > dist/o.txt; head -c 2000000 /dev/zero | tr "\\\\0" x' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }\n`,
       })
       const w = spawnVx(root, ['watch', 'a#out'])
       try {
