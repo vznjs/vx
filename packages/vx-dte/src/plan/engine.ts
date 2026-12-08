@@ -25,7 +25,7 @@
 export interface EngineSize {
   /** The cores its tasks have: its machine's, less what it spends besides them (`other`). */
   readonly cores: number
-  /** The cores its machine spends besides the run's tasks: in what a worker says it uses (`Fits.load`), never theirs. */
+  /** The cores its machine spends besides the run's tasks: never theirs, but held with them. */
   readonly other?: number
   /** How many may run at once. */
   readonly max: number
@@ -82,7 +82,7 @@ export interface Fits {
   size?(i: number, z: number): boolean
   /** Idle worker `w` stays: it holds what a task to come reads (files no cache has). */
   stay?(w: number): boolean
-  /** Cores worker `w` uses now, as measured, booked or besides its tasks: what room it has. */
+  /** Cores worker `w`'s tasks take now, as measured or booked, never what its machine spends besides: what room it has. */
   load?(w: number): number
   /** Cores worker `w`'s tasks use now, as measured: their pace. Undefined: not measured yet. */
   use?(w: number): number | undefined
@@ -162,6 +162,8 @@ interface Worker {
   readonly ix: number
   readonly size: number
   readonly cores: number
+  /** Its machine's cores, what holding it costs: `cores` and its size's `other`. */
+  readonly machine: number
   readonly askedAt: number
   /** Started without the plan (CI before the run, or on its own): its join is no warm-up. */
   readonly adopted?: true
@@ -590,7 +592,7 @@ export class Engine {
   }
 
   /** A worker of size `z` the engine did not ask for (started before the run, or joining on its own), from `t`. */
-  adopt(z: number, t: number, cores = this.sizes[z]!.cores): number {
+  adopt(z: number, t: number, cores?: number): number {
     this.advance(t)
     return this.ask(z, cores, true)
   }
@@ -940,14 +942,19 @@ export class Engine {
     // past its mean with no spread known: as long again as it ran (the most uncertain guess)
     return e - a > 0 ? e - a : Math.max(e, a)
   }
+  /** A worker of size `z`'s machine cores: what holding one costs. */
+  private machineOf(z: number): number {
+    return this.sizes[z]!.cores + (this.sizes[z]!.other ?? 0)
+  }
   private live(): Worker[] {
     return this.workers.filter((w) => w.leftAt === undefined)
   }
-  private ask(z: number, cores = this.sizes[z]!.cores, adopted = false): number {
+  private ask(z: number, cores?: number, adopted = false): number {
     this.workers.push({
       ix: this.workers.length,
       size: z,
-      cores,
+      cores: cores ?? this.sizes[z]!.cores,
+      machine: cores ?? this.machineOf(z),
       askedAt: this.t,
       ...(adopted ? { adopted } : {}),
       run: new Set(),
@@ -1048,7 +1055,7 @@ export class Engine {
     if (fits.load === undefined) return cEst
     for (const w of this.live()) {
       if (w.joinedAt === undefined) continue
-      const m = fits.load(w.ix) - (this.sizes[w.size]!.other ?? 0)
+      const m = fits.load(w.ix)
       let S = 0
       let u = 0
       for (const j of w.run) {
@@ -1104,6 +1111,8 @@ export class Engine {
       readonly plat: number
       readonly size: number
       readonly cores: number
+      /** What holding it costs a core-ms (`Worker.machine`). */
+      readonly machine: number
       readonly joinAt: number
       /** Held from (ms): now for a live one, its ask for a new one. */
       readonly from: number
@@ -1177,6 +1186,7 @@ export class Engine {
           plat: this.sizePlat[w.size]!,
           size: w.size,
           cores: w.cores,
+          machine: w.machine,
           joinAt,
           from: t,
           T: [joinAt],
@@ -1195,6 +1205,7 @@ export class Engine {
           plat: this.sizePlat[z]!,
           size: z,
           cores: this.sizes[z]!.cores,
+          machine: this.machineOf(z),
           joinAt,
           from: t,
           T: [joinAt],
@@ -1329,7 +1340,7 @@ export class Engine {
         return later
           ? 0
           : s.w === undefined || s.w.joinedAt === undefined
-            ? (s.joinAt - s.from) * s.cores
+            ? (s.joinAt - s.from) * s.machine
             : 0
       let h = s.joinAt > s.from ? s.joinAt - s.from : 0
       let idleFrom = Math.max(s.from, s.joinAt)
@@ -1345,7 +1356,7 @@ export class Engine {
           h += T[k + 1]! - T[k]!
           idleFrom = T[k + 1]!
         }
-      return h * s.cores
+      return h * s.machine
     }
     // what a task on [S, F) adds to it
     const addedHold = (s: Slot, S: number, F: number, c: number): number => {
@@ -1382,7 +1393,7 @@ export class Engine {
       const Lw = L.slice(ks, e1 + 1)
       const before = part(Tw, Lw)
       bump(Tw, Lw, S, F, c)
-      return (part(Tw, Lw) - before) * s.cores
+      return (part(Tw, Lw) - before) * s.machine
     }
     const fin = new Float64Array(n)
     // when its dependants may start: its cores' end and what its end waits past them
@@ -1747,7 +1758,7 @@ export class Engine {
           const ez = e * Math.max(1, c / this.sizes[z]!.cores)
           const a = this.askAt(z, t, r + later, askBy + later, lf - e)
           const F = Math.max(r, q.at(z, a)) + ez
-          const cc = this.sizes[z]!.cores * (this.warm(z) + ez)
+          const cc = this.machineOf(z) * (this.warm(z) + ez)
           if (F < zF - 1e-6 || (F <= zF + 1e-6 && cc < zC)) {
             bz = z
             zF = F
@@ -1765,6 +1776,7 @@ export class Engine {
             plat: p,
             size: bz,
             cores: this.sizes[bz]!.cores,
+            machine: this.machineOf(bz),
             joinAt,
             from: ask,
             T: [joinAt],
@@ -1866,6 +1878,8 @@ export class Engine {
       readonly plat: number
       readonly size: number
       readonly cores: number
+      /** What holding it costs a core-ms (`Worker.machine`). */
+      readonly machine: number
       readonly joinAt: number
       readonly from: number
       readonly w?: Worker
@@ -1930,6 +1944,7 @@ export class Engine {
         plat: pl,
         size,
         cores,
+        machine: w?.machine ?? this.machineOf(size),
         joinAt,
         from,
         ...(w === undefined ? {} : { w }),
@@ -2420,7 +2435,7 @@ export class Engine {
         const ez = e * Math.max(1, c / this.sizes[z]!.cores)
         const a = Math.max(t, r - this.lead(z))
         const Fz = Math.max(x, q.at(z, a)) + ez
-        const cc = this.sizes[z]!.cores * (this.warm(z) + ez)
+        const cc = this.machineOf(z) * (this.warm(z) + ez)
         if (Fz < zF - 1e-6 || (Fz <= zF + 1e-6 && cc < zC)) {
           bz = z
           zF = Fz
@@ -2614,10 +2629,10 @@ export class Engine {
     let held = 0
     for (const s of slots) {
       if (!s.worked) {
-        held += s.w === undefined || s.w.joinedAt === undefined ? (s.joinAt - s.from) * s.cores : 0
+        held += s.w === undefined || s.w.joinedAt === undefined ? (s.joinAt - s.from) * s.machine : 0
         continue
       }
-      held += (s.held + (s.joinAt > s.from ? s.joinAt - s.from : 0)) * s.cores
+      held += (s.held + (s.joinAt > s.from ? s.joinAt - s.from : 0)) * s.machine
     }
     const next = new Map<Worker, number>()
     for (const s of slots) if (s.w !== undefined) next.set(s.w, s.first)
@@ -3041,7 +3056,7 @@ export class Engine {
         // the plan charges an idle gap a warm-up at most, as if the worker left and one were asked again; kept now,
         // it holds the whole wait for its next work. Not when the plan without it asks one of its size now: that
         // one waits as long
-        const wait = asksNow(r2, w.size) ? 0 : Math.max(0, nx - t - this.warm(w.size)) * w.cores
+        const wait = asksNow(r2, w.size) ? 0 : Math.max(0, nx - t - this.warm(w.size)) * w.machine
         if (r2.p.end <= ref.end + 1e-6 && r2.p.held <= ref.held + wait + 1e-6) {
           leave.push(w.ix)
           r = r2

@@ -8,7 +8,7 @@
 
 import { appendFileSync } from 'node:fs'
 import type { TaskNode } from '@vzn/vx'
-import type { Size } from '../src/plan/model.js'
+import { otherCores, type Size } from '../src/plan/model.js'
 import { Planner, type PlannerSize } from '../src/plan/planner.js'
 
 /** One task of the run: as the CI graph declares it, and how it ran if it missed. */
@@ -242,7 +242,10 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
         : {}),
     ...(options.paces?.has(s.name) ? { pace: options.paces.get(s.name)! } : {}),
     ...(options.paceSpreads?.has(s.name) ? { paceSpread: options.paceSpreads.get(s.name)! } : {}),
-    ...(options.others?.has(s.name) ? { other: options.others.get(s.name)! } : {}),
+    // as the plugin passes it: quarter cores, at most half the machine
+    ...(options.others?.has(s.name)
+      ? { other: otherCores(Math.min(s.cpu / 2, options.others.get(s.name)!)) }
+      : {}),
   }))
   const planner = new Planner({
     nodes,
@@ -384,8 +387,8 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
       },
       // Pinned to a worker online: no new one may take it (`Orchestrator.pump`).
       size: (task) => holder(task) === undefined,
-      // as the orchestrator's `used`: its tasks and what its machine spends besides
-      load: (worker) => load(byWorker.get(worker)!) + byWorker.get(worker)!.other,
+      // as the orchestrator's: what its tasks take, never what its machine spends besides
+      load: (worker) => load(byWorker.get(worker)!),
       use: (worker) => load(byWorker.get(worker)!),
       // It holds files a task to come reads (`Orchestrator.kept`).
       stay: (worker) => {

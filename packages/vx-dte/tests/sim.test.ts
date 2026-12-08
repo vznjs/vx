@@ -2132,12 +2132,11 @@ it('lets a worker go whose next task is more than a warm-up away', () => {
   }
 })
 
-// A worker says what its machine uses: its tasks and what it spends besides
-// (`Orchestrator.used`). The plan leaves that `other` out of a size's cores,
-// so read again as a running task's cores it was counted twice: a 4-core small
-// spending 0.86 besides, running a 1-core task, looked too full for a
-// 2.5-core one beside it (3.5 of its 3.14 cores, within the last one). And
-// then full: a 1.4-core one waits.
+// The plan leaves what a machine spends besides its tasks (`other`) out of a
+// size's cores, so a worker's load is its tasks' alone: counted in it too, a
+// 4-core small spending 0.86 besides, running a 1-core task, looked too full
+// for a 2.5-core one beside it (3.5 of its 3.14 cores, within the last one).
+// And then full: a 1.4-core one waits.
 it("counts a worker's own use once: out of its cores, not again in its tasks'", () => {
   const ms = new Map([
     ['a', { ms: 90_000, cores: 1 }],
@@ -2174,10 +2173,84 @@ it("counts a worker's own use once: out of its cores, not again in its tasks'", 
   planner.ready('a')
   const spawn = (s: PlannerSize) => `${s.name}#2`
   const running = new Set<string>()
-  const fits = { load: () => running.size + 0.86 }
+  const fits = { load: () => running.size }
   expect(planner.decide(0, spawn, fits).start).toEqual([['a', 'small#1']])
   running.add('a')
   planner.ready('c')
   planner.ready('d')
   expect(planner.decide(1000, spawn, fits).start).toEqual([['c', 'small#1']])
+})
+
+// PR 6176 review: a size's `other` leaves its tasks fewer cores, but CI holds
+// its whole machine. Priced at its tasks' cores, a 4-core size spending 1
+// besides cost what a 3-core one does, and the first listed won the tie.
+it('prices a worker at its machine, not the cores its tasks have', () => {
+  const nodes = new Map([
+    ['a', { id: 'a', deps: [], config: { exec: { command: 'x' } } } as unknown as TaskNode],
+  ])
+  const size = (name: string, cores: number, other?: number): PlannerSize => ({
+    name,
+    cores,
+    memory: 16e9,
+    max: 1,
+    platform: 'linux-x64',
+    warmUpMs: 20_000,
+    ...(other === undefined ? {} : { other }),
+  })
+  const planner = new Planner({
+    nodes,
+    platform: () => 'linux-x64',
+    sizes: [size('four', 4, 1), size('three', 3)],
+    known: () => ({ ms: 60_000, cores: 1 }),
+    expected: new Set(['a']),
+  })
+  planner.ready('a')
+  expect(planner.decide(0, (s) => `${s.name}#1`).ask).toEqual(['three#1'])
+})
+
+// PR 6176 review: a worker's load is its tasks' alone (`Fits.load`). The plan
+// took its size's learned `other` off it again, so where the machine spent
+// none (a bigger machine than its size) 3.3 cores of tasks read as 2.55, below
+// the 2.8 booked: a third task went on a worker past its 3.25 cores.
+it("reads a worker's load as its tasks', taking nothing more off it", () => {
+  const ms = new Map([
+    ['a', { ms: 90_000, cores: 1 }],
+    ['b', { ms: 90_000, cores: 1.8 }],
+    ['c', { ms: 10_000, cores: 1 }],
+  ])
+  const nodes = new Map(
+    [...ms.keys()].map((id) => [
+      id,
+      { id, deps: [], config: { exec: { command: 'x' } } } as unknown as TaskNode,
+    ]),
+  )
+  const planner = new Planner({
+    nodes,
+    platform: () => 'linux-x64',
+    sizes: [
+      {
+        name: 'small',
+        cores: 4,
+        memory: 16e9,
+        max: 1,
+        platform: 'linux-x64',
+        warmUpMs: 20_000,
+        other: 0.75,
+      },
+    ],
+    known: (id) => ms.get(id),
+    expected: new Set(['a', 'b', 'c']),
+  })
+  planner.adopt('small#1', 'small', 'linux-x64', 4, 0)
+  planner.joined('small#1', 0)
+  planner.hold('c')
+  planner.ready('a')
+  planner.ready('b')
+  const spawn = (s: PlannerSize) => `${s.name}#2`
+  expect(planner.decide(0, spawn, { load: () => 0 }).start).toEqual([
+    ['a', 'small#1'],
+    ['b', 'small#1'],
+  ])
+  planner.ready('c')
+  expect(planner.decide(1000, spawn, { load: () => 3.3 }).start).toEqual([])
 })

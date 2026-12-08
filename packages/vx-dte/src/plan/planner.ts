@@ -67,7 +67,7 @@ export interface PlannerFits {
   on?(task: string, worker: string, now: boolean): boolean
   size?(task: string, size: PlannerSize): boolean
   stay?(worker: string): boolean
-  /** Cores the worker uses now, as measured, booked or besides its tasks: what room it has. */
+  /** Cores the worker's tasks take now, as measured or booked, never what its machine spends besides: what room it has. */
   load?(worker: string): number
   /** Cores the worker's tasks use now, as measured: their pace. Undefined: not measured yet. */
   use?(worker: string): number | undefined

@@ -975,10 +975,11 @@ export class Orchestrator extends RunReport<Worker> {
         for (const sv of job.need.servers ?? []) p.servers.add(sv.id)
         return true
       },
-      // What it uses now: its tasks' measured use and what it books besides (`used`).
+      // What its tasks take now (`used`), less what its machine spends besides: the plan gives that none of
+      // its cores. Its size's learned other in place of this one moved the room by the difference.
       load: (worker) => {
         const a = byLabel.get(worker)
-        return a === undefined ? 0 : this.used(a).cores
+        return a === undefined ? 0 : this.used(a).cores - this.otherOf(a)
       },
       // What its tasks use, as measured: their pace (`taskUse`).
       use: (worker) => {
