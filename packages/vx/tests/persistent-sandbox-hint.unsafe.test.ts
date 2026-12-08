@@ -57,6 +57,14 @@ describe.skipIf(!available)('a server that exits before it is ready', () => {
     expect(await said('kill -9 $$', `sandbox: { allow: { read: ['.'] } },`)).toEqual(['failed', []])
   })
 
+  // 255 (`process.exit(-1)`) is a server's own failure, no signal's.
+  it('in the sandbox, exiting 255, still is', async () => {
+    expect(await said('exit 255', `sandbox: { allow: { read: ['.'] } },`)).toEqual([
+      'failed',
+      [HINT],
+    ])
+  })
+
   // Exit 0 before ready is ready: nothing failed, so nothing is hinted.
   it('CONTROL: in the sandbox, exiting 0, is not', async () => {
     expect(await said('exit 0', `sandbox: { allow: { read: ['.'] } },`)).toEqual(['success', []])

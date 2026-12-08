@@ -6,6 +6,7 @@ import { tagged } from '../ui/index.js'
 import type { ExecConfig } from '../config.js'
 import {
   BoundedCapture,
+  exitSignal,
   lineEnds,
   PersistentReadyError,
   runPersistent,
@@ -262,7 +263,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
             definedPath: step.env?.define?.['PATH'],
           })
     if (verdict !== undefined) lines.push(serverSecrets?.mask(verdict) ?? verdict)
-    const killed = signal !== undefined || (code !== undefined && code > 128)
+    const killed = signal !== undefined || (code !== undefined && exitSignal(code) !== undefined)
     if (step.sandbox !== undefined && code !== 0 && !killed) {
       lines.push(
         `[vx] ${node.id} ran in the sandbox, which reports nothing for a server: a path outside ` +
