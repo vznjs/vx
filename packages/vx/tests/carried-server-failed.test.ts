@@ -87,7 +87,7 @@ it('a carried server that died under its running dependant fails; it and what fo
 // A carried server's readiness wait is bounded by the run's timeout, as on
 // one machine. The spec carried only `exec.timeout`, so a server with none
 // whose ready line never came (an install stuck on the registry) held a
-// distributed run until CI's own limit (PR 6153's run, 22 min idle).
+// distributed run until CI's own limit.
 it("a carried server's readiness is bounded by the run's timeout", async () => {
   const root = await makeWorkspace({ prefix: 'vx-carried-srv-t-' })
   try {
