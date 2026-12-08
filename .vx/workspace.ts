@@ -47,10 +47,13 @@ export default defineWorkspace({
       // A Mac counts 2 of its 3 cores: macOS spends about one beside two
       // test shards, in work no process tree shows, and three shards at
       // once each ran 84-91 s for 61-71 s (main c12ffd4, 2026-11-13).
+      // A small counts 3 of its 4 the same way: its runner and worker spend
+      // 0.7 to 1.2 cores, and planned on all 4, test shards ran 1.5 to 2
+      // times their history and hit the 2-minute timeout (main, 2026-12-08).
       workers: {
         hosted: {
           machines: {
-            small: { max: 9, cpu: 4, memory: '16GB', platform: 'linux-x64' },
+            small: { max: 9, cpu: 3, memory: '16GB', platform: 'linux-x64' },
             arm: { max: 1, cpu: 4, memory: '16GB', platform: 'linux-arm64' },
             mac: { max: 3, cpu: 2, memory: '7GB', platform: 'darwin-arm64' },
           },
