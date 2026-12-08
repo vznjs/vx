@@ -23,7 +23,10 @@
 
 /** A kind of worker the run may ask for. */
 export interface EngineSize {
+  /** The cores its tasks have: its machine's, less what it spends besides them (`other`). */
   readonly cores: number
+  /** The cores its machine spends besides the run's tasks: in what a worker says it uses (`Fits.load`), never theirs. */
+  readonly other?: number
   /** How many may run at once. */
   readonly max: number
   /** Its platform, as tasks name theirs. */
@@ -1045,7 +1048,7 @@ export class Engine {
     if (fits.load === undefined) return cEst
     for (const w of this.live()) {
       if (w.joinedAt === undefined) continue
-      const m = fits.load(w.ix)
+      const m = fits.load(w.ix) - (this.sizes[w.size]!.other ?? 0)
       let S = 0
       let u = 0
       for (const j of w.run) {

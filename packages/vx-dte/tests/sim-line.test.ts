@@ -415,3 +415,36 @@ it('asks the fewest workers when two plans end as soon and hold as much', () => 
   expect(r.heldMs).toBe(800e3)
   expect(r.workers.map((w) => w.cores)).toEqual([16])
 })
+
+// Main 6604a3b's small#2 (2026-12-08): six test shards joined it at once as
+// history (time alone, cores used), 4.28 cores on its 4 while the machine
+// spent 0.86 besides them (its runner agent, the worker). Planned on all 4,
+// each ran 1.17 to 1.28x its history here and 1.5 to 1.7x on CI, where one hit
+// the 120 s timeout. Planned on what its tasks have, each runs as history says.
+it("plans a worker's tasks on the cores its machine leaves them", () => {
+  const shards: [id: string, ms: number, cores: number][] = [
+    ['shard-8', 81_458, 0.58],
+    ['shard-6', 80_327, 0.68],
+    ['shard-13', 74_591, 0.47],
+    ['shard-4', 66_544, 0.98],
+    ['shard-21', 66_002, 0.94],
+    ['shard-47', 34_286, 0.63],
+  ]
+  const r = simulate(
+    shards.map(([id, ms, cores]): SimTask => {
+      const h = { ms, cores, memory: 3e8 }
+      return { id, deps: [], exec: true, cache: true, ran: h, known: h }
+    }),
+    {
+      sizes: [{ name: 'small', max: 9, cpu: 4, memory: 16e9 }],
+      warmUpMs: () => 20e3,
+      warmUpsMs: new Map([['small', 20e3]]),
+      others: new Map([['small', 0.86]]),
+    },
+  )
+  expect(shards.map(([id, ms]) => (r.endedAt.get(id)! - r.startedAt.get(id)!) / ms)).toEqual(
+    shards.map(() => 1),
+  )
+  expect(r.endMs).toBe(20e3 + 81_458)
+  expect(r.workers.filter((w) => w.tasks === 0)).toEqual([])
+})

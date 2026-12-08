@@ -732,7 +732,7 @@ export function dte(options: DteOptions = {}) {
       const [
         { Orchestrator },
         { joinOffLoop },
-        { Planner, sized: within, WARM_UP_MS },
+        { Planner, sized: within, WARM_UP_MS, otherCores },
         { snapshot, untrackedWorkspace },
         seal,
         m,
@@ -955,6 +955,10 @@ export function dte(options: DteOptions = {}) {
             ...(learned.paces.has(s.name) ? { pace: learned.paces.get(s.name)! } : {}),
             ...(learned.paceSpreads.has(s.name)
               ? { paceSpread: learned.paceSpreads.get(s.name)! }
+              : {}),
+            // what its machines spend besides, as the orchestrator books it (`otherOf`)
+            ...(learned.others.has(s.name)
+              ? { other: otherCores(Math.min(s.cpu / 2, learned.others.get(s.name)!)) }
               : {}),
           })),
           known,

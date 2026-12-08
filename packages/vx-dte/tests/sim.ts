@@ -65,6 +65,11 @@ export interface SimOptions {
   /** The cores an unmeasured task keeps busy (`dte({ unmeasured })`). */
   readonly unmeasuredCores?: number
   /**
+   * Each size's cores its machines spend besides the run's tasks (a runner agent, the worker): its tasks share
+   * the rest, and the plan knows it as an earlier run learned it (`learned.others`).
+   */
+  readonly others?: ReadonlyMap<string, number>
+  /**
    * Whether core's cache probe answered before the first plan (default
    * true): a held task leaves the run's remaining work at once. False is
    * a probe with no answer: only `likely` is expected until tasks miss.
@@ -138,6 +143,8 @@ interface Running {
 interface Live extends SimWorker {
   readonly size: Size
   readonly joinAt: number
+  /** What its machine spends besides its tasks (`others`). */
+  readonly other: number
   loseAt?: number
   readonly running: Map<string, Running>
 }
@@ -176,6 +183,7 @@ function record(
         spreadsMs: map(options.spreadsMs),
         paces: map(options.paces),
         paceSpreads: map(options.paceSpreads),
+        others: map(options.others),
         likely: options.likely === undefined ? undefined : [...options.likely],
       },
       warmUps,
@@ -234,6 +242,7 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
         : {}),
     ...(options.paces?.has(s.name) ? { pace: options.paces.get(s.name)! } : {}),
     ...(options.paceSpreads?.has(s.name) ? { paceSpread: options.paceSpreads.get(s.name)! } : {}),
+    ...(options.others?.has(s.name) ? { other: options.others.get(s.name)! } : {}),
   }))
   const planner = new Planner({
     nodes,
@@ -334,6 +343,7 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
       size,
       spawnedAt: now,
       joinAt: now + warmUpOf(workers.length + 1, s.name, k),
+      other: options.others?.get(s.name) ?? 0,
       tasks: 0,
       busyMs: 0,
       idleMs: 0,
@@ -374,7 +384,8 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
       },
       // Pinned to a worker online: no new one may take it (`Orchestrator.pump`).
       size: (task) => holder(task) === undefined,
-      load: (worker) => load(byWorker.get(worker)!),
+      // as the orchestrator's `used`: its tasks and what its machine spends besides
+      load: (worker) => load(byWorker.get(worker)!) + byWorker.get(worker)!.other,
       use: (worker) => load(byWorker.get(worker)!),
       // It holds files a task to come reads (`Orchestrator.kept`).
       stay: (worker) => {
@@ -434,7 +445,7 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
       if (!live(w)) continue
       if (w.joinedAt === undefined) next = Math.min(next, w.joinAt)
       else if (w.loseAt !== undefined) next = Math.min(next, w.loseAt)
-      const s = Math.max(1, load(w) / w.cores)
+      const s = Math.max(1, (load(w) + w.other) / w.cores)
       for (const r of w.running.values()) next = Math.min(next, now + r.left * s)
     }
     if (next === Infinity)
@@ -445,7 +456,7 @@ export function simulate(graph: readonly SimTask[], options: SimOptions): SimRes
     for (const w of workers) {
       if (!live(w) || w.joinedAt === undefined) continue
       const l = load(w)
-      const s = Math.max(1, l / w.cores)
+      const s = Math.max(1, (l + w.other) / w.cores)
       if (w.running.size > 0) {
         w.busyMs += dt
         w.cpuMs += dt * Math.min(l, w.cores)

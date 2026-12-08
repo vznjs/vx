@@ -21,6 +21,12 @@ export interface PlannerSize {
   readonly pace?: number
   /** How far its tasks' times strayed from history's, an earlier run (`measures.ts` `paceSpreadId`). */
   readonly paceSpread?: number
+  /**
+   * The cores its machines spent besides the run's tasks, an earlier run (`othersOf`): what its tasks never have.
+   * Planned on all 4 of a small's cores, main 6604a3b's first waves booked up to 4.75 beside 0.8 to 1.1 spent
+   * besides, and their shards ran 1.5 to 2 times their history; one hit the 120 s timeout (2026-12-08).
+   */
+  readonly other?: number
 }
 
 /** What history knew of a task: its time alone (ms) and the cores it kept busy. */
@@ -139,7 +145,8 @@ export class Planner {
         after,
       },
       sizes.map((s) => ({
-        cores: s.cores,
+        cores: s.cores - (s.other ?? 0),
+        ...(s.other === undefined ? {} : { other: s.other }),
         max: s.max,
         platform: s.platform,
         warmUpMs: s.warmUpMs,
@@ -252,7 +259,10 @@ export class Planner {
     const sized = size === undefined ? undefined : this.sizeIx.get(size)
     const z = sized ?? this.loose.get(platform)
     if (z === undefined) return
-    this.name(this.engine.adopt(z, t, sized === undefined ? cores : this.sizes[z]!.cores), worker)
+    this.name(
+      sized === undefined ? this.engine.adopt(z, t, cores) : this.engine.adopt(z, t),
+      worker,
+    )
   }
 
   knows(worker: string): boolean {
