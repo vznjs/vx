@@ -158,6 +158,31 @@ describe('resolveSharedOutputs — two targets on one output path', () => {
     }
   })
 
+  it("takes a sibling's root file back from a tree's root, keeping both cached", () => {
+    // tldraw: build's Turbo `dist-*/**` maps with `dist-*` beside it (Turbo's
+    // `/**` matches zero segments), which met build-types' `*.tsbuildinfo`
+    // only at a `dist-x.tsbuildinfo`: 35 build-types ran uncached.
+    const outputs = (t: GeneratedTask) =>
+      (t.task!['outputs'] as { files: string[] } | undefined)?.files
+    const tasks = resolveSharedOutputs([
+      task('build', ['dist/**', 'dist-*/**', 'dist-*'], ['^build-types', 'build-types']),
+      task('build-types', ['.tsbuild/**', '*.tsbuildinfo'], ['^build-types']),
+    ])
+    expect(tasks.map((t) => [t.name, outputs(t), t.todos])).toEqual([
+      ['build', ['dist/**', 'dist-*/**', 'dist-*', '!*.tsbuildinfo'], []],
+      ['build-types', ['.tsbuild/**', '*.tsbuildinfo'], []],
+    ])
+    // CONTROL: a one-segment glob no tree roots, or one that names nothing,
+    // still uncaches the sibling.
+    for (const [keep, other] of [
+      [['dist-*'], ['*.tsbuildinfo']],
+      [['*', '*/**'], ['*.tsbuildinfo']],
+    ]) {
+      const pair = resolveSharedOutputs([task('build', keep!), task('types', other!)])
+      expect(outputs(pair[1]!)).toBeUndefined()
+    }
+  })
+
   it('names both globs when they only overlap', () => {
     // build declares only dist/**; the todo said test declared "**/*.snap"
     // "that build also declares".
