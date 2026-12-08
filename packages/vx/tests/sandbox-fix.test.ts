@@ -430,6 +430,18 @@ describe('sandboxFix', () => {
     })
   })
 
+  // pytest makes its cache's parent, the cwd, with `exist_ok`: under
+  // `sandbox: {}` that mkdir met EEXIST, and the fix granted `write: ['./']`.
+  it('grants no write for a mkdir of the cwd or above it', () => {
+    const records = [`deny mkdir ${dir}`, `deny mkdir ${path.dirname(dir)}`]
+    expect(refusedWrites(records, [], [], [], undefined, dir)).toEqual([])
+    // CONTROL: without the cwd, the same records are refused writes.
+    expect(refusedWrites(records, []).map((v) => v.path)).toEqual([dir, path.dirname(dir)])
+    // CONTROL: a mkdir inside the cwd still is one.
+    const inside = refusedWrites([`deny mkdir ${dir}/gen`], [], [], [], undefined, dir)
+    expect(inside.map((v) => v.path)).toEqual([`${dir}/gen`])
+  })
+
   // A fresh `cargo build` makes `target` as `target<6 random>` and renames it:
   // the fix granted `['target/', 'targetoAvQw2/']`, and every run after made
   // that empty, random directory in the project.
@@ -611,6 +623,21 @@ describe('sandboxFix', () => {
     expect(hint?.hint).toBe(true)
     expect(hint?.line).toContain("ignore: { write: ['*.bun-build', 'sub/*.bun-build'] }")
     expect(perRunWriteHint(denied.slice(2), dir, dir)).toBeUndefined()
+  })
+  // pytest stages its cache as `pytest-cache-files-<8>` (Python's mkdtemp)
+  // and renames it: each fix granted one name, the next run refused another,
+  // and every run left an empty directory in the project.
+  it('grants no Python temp directory, and names its ignore glob', () => {
+    const mk = (t: string) =>
+      v(`mkdir(${t}) = a write no grant covers`, ['write'], path.join(dir, t))
+    const denied = ['pytest-cache-files-co_ggk_r', 'pytest-cache-files-1qqi0yht'].map(mk)
+    expect(sandboxFix(denied, dir, dir)).toBeUndefined()
+    expect(perRunWriteHint(denied, dir, dir)?.line).toContain(
+      "ignore: { write: ['pytest-cache-files-*'] }",
+    )
+    // CONTROL: a word, or no separator before the 8, is a directory to grant.
+    for (const d of ['build-artifact', 'reports_coverage', 'cachefiles1a2b3c4d'])
+      expect(sandboxFix([mk(d)], dir, dir)).toEqual({ write: [`${d}/`] })
   })
   // `bun pm pack` stages `.bun-pack.<hex>-<n>.tmp` beside its tarball: the
   // fix granted that one name, which the next run's misses.
