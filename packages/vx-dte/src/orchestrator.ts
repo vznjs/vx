@@ -909,7 +909,7 @@ export class Orchestrator extends RunReport<Worker> {
       biggers.set(key, b)
       return b
     }
-    const pending = new Map<Worker, { cores: number; servers: Set<string> }>()
+    const pending = new Map<Worker, { cores: number; memory: number; servers: Set<string> }>()
     // whether a task to come reads a kept task's files, once a pump
     const read = new Map<string, boolean>()
     const d = p.decide(this.clock(), (size) => this.o.spawn!(size.name), {
@@ -942,8 +942,13 @@ export class Orchestrator extends RunReport<Worker> {
         if (pin?.only !== undefined && pin.only !== a.id) return false
         if (pin?.avoid !== undefined && pin.avoid === a.id) return false
         if (job.need.platform !== undefined && a.platform !== job.need.platform) return false
-        const memory = Math.min(job.need.memory, a.memory)
-        return !at || a.memory - this.used(a).memory >= memory
+        if (!at) return true
+        // A worker running nothing of the run takes any task: the memory its machine uses itself
+        // is no task's. Held to all its memory, a task that filled its worker (booked a whole one)
+        // never fit an idle one, and a failed-jobs rerun waited 25 min beside it on
+        // @vzn/vx-migrate#test.bun.live (2026-12-08). `admit` keeps a pass to one such.
+        if (a.busy.size === 0 && a.serving.size === 0 && a.usedMemory === 0) return true
+        return a.memory - this.used(a).memory >= Math.min(job.need.memory, a.memory)
       },
       // A worker the CI has not started blocks no ask: no worker is promised, so each the plan needs is asked (2026-11-19).
       size: (task, size) => {
@@ -959,7 +964,10 @@ export class Orchestrator extends RunReport<Worker> {
         const job = byId.get(task)
         if (a === undefined || job === undefined) return true
         let p = pending.get(a)
-        if (p === undefined) pending.set(a, (p = { cores: 0, servers: new Set() }))
+        if (p === undefined) pending.set(a, (p = { cores: 0, memory: 0, servers: new Set() }))
+        // Started this pass beside one already started there: their memory fits together.
+        const m = Math.min(job.need.memory, a.memory)
+        if (p.memory > 0 && p.memory + m > a.memory - this.used(a).memory) return false
         let base = 0
         for (const sv of job.need.servers ?? [])
           if (!a.serving.has(sv.id) && !p.servers.has(sv.id)) base += sv.cores
@@ -970,6 +978,7 @@ export class Orchestrator extends RunReport<Worker> {
             return false
         }
         p.cores += c
+        p.memory += m
         for (const sv of job.need.servers ?? []) p.servers.add(sv.id)
         return true
       },
@@ -1716,6 +1725,18 @@ export class Orchestrator extends RunReport<Worker> {
               : `${j.req.taskId} sent to ${a.label} ${s(j.sentAt)} ago, not begun`,
         )
       }
+    // and each waiting task a worker sitting idle could take: one waited 25 min beside an idle worker
+    // and the run said nothing (a failed-jobs rerun of PR 6175's CI, 2026-12-08). With none idle,
+    // a wait is for workers to start or have room; one just joined is about to be sent its tasks.
+    const quiet = this.o.stallMs ?? STALL_MS
+    const idle = [...this.workers.values()].filter(
+      (a) => !a.faulty && a.busy.size === 0 && now - a.joinedAt >= quiet,
+    )
+    for (const [id, j] of this.waiting)
+      if (idle.some((a) => j.need.platform === undefined || a.platform === j.need.platform))
+        lines.push(
+          `${id}: waiting for a worker for ${Math.round((now - (j.queuedAt ?? now)) / 1000)} s`,
+        )
     if (lines.length === 0) return
     this.movedAt = now
     this.trace.mark(ORCHESTRATOR, 'stalled', { waiting: lines })
