@@ -677,6 +677,14 @@ describe('task refusals the sweep found unheld (item 653)', () => {
     expect(outs(['*.ts', '!vx.config.*'])).toBeNull()
     // CONTROL: a take-back of another file leaves the config refused.
     expect(outs(['**', '!package.json'])).toBe(why('**', 'vx.config.ts'))
+    // Read as the clean reads them: a brace alternative, `./` and a trailing
+    // `/` once slipped past, and the clean deleted the config; the same
+    // spellings in a take-back drew a false refusal.
+    for (const g of ['{./vx.config.ts,dist/**}', '{dist,vx.config.ts/}', '{dist,.//*.ts}']) {
+      expect(out(g)).toBe(why(g, 'vx.config.ts'))
+    }
+    expect(outs(['**', '!{./vx.config.ts,x}'])).toBeNull()
+    expect(outs(['**', '!vx.config.ts/'])).toBeNull()
   })
 
   it('a null cache is refused by name, not by a TypeError from the field scan', () => {

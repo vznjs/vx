@@ -1589,15 +1589,14 @@ function assertKnownFields(value: object, allowed: ReadonlySet<string>, where: s
 function ownFilesCovered(glob: string, ownConfig: string | null): string[] {
   if (ownConfig === null) return []
   const own = path.basename(ownConfig)
-  return new Bun.Glob(normalizeGlob(glob)).match(own) ? [own] : []
+  // Read as the clean reads it: raw, `{./vx.config.ts,dist}` matched nothing
+  // here and the clean deleted the config.
+  return anyTaskGlob(asTrees([glob]))(own) ? [own] : []
 }
 
 function takenBack(globs: readonly unknown[], file: string): boolean {
   return globs.some(
-    (n) =>
-      typeof n === 'string' &&
-      n.startsWith('!') &&
-      new Bun.Glob(normalizeGlob(n.slice(1))).match(file),
+    (n) => typeof n === 'string' && n.startsWith('!') && anyTaskGlob(asTrees([n.slice(1)]))(file),
   )
 }
 
