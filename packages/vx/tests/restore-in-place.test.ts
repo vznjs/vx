@@ -136,37 +136,40 @@ it(
   TIMEOUT,
 )
 
-it(
-  'a restore temp a killed run left beside an exact-file output goes on the next run that writes it',
-  async () => {
-    const { root, dir } = await workspace('mkdir -p out && echo a > out/a.txt')
-    await writeFile(
-      path.join(dir, 'vx.config.mjs'),
-      `export default { tasks: { build: {
+// A brace of exact files is each of them: `{out/a.txt,out/b.txt}` was no
+// literal, so its temps stayed forever.
+for (const output of ['out/a.txt', '{out/a.txt,out/b.txt}', './out/a.txt'])
+  it(
+    `a restore temp a killed run left beside an exact-file output goes on the next run that writes it: ${output}`,
+    async () => {
+      const { root, dir } = await workspace('mkdir -p out && echo a > out/a.txt')
+      await writeFile(
+        path.join(dir, 'vx.config.mjs'),
+        `export default { tasks: { build: {
         exec: { command: 'mkdir -p out && echo a > out/a.txt' },
-        inputs: { files: ['src/**'] }, outputs: { files: ['out/a.txt'] }, cache: true,
+        inputs: { files: ['src/**'] }, outputs: { files: [${JSON.stringify(output)}] }, cache: true,
       } } }`,
-    )
-    const cacheDir = path.join(root, '.cache')
-    await mkdir(path.join(dir, 'out'), { recursive: true })
-    // A pid above any pid_max: its run is gone. This test's own pid is live.
-    const dead = path.join(dir, 'out', '.vx-tmp-zzzzzz-1')
-    const live = path.join(dir, 'out', `.vx-tmp-${process.pid.toString(36)}-1`)
-    await writeFile(dead, 'partial')
-    await writeFile(live, 'in flight')
-    const miss = await vx(root, ['run', 'build', '--all', '--cache-dir', cacheDir])
-    expect(`${miss.code}\n${miss.err}`).toStartWith('0\n')
-    expect([existsSync(dead), existsSync(live)]).toEqual([false, true])
+      )
+      const cacheDir = path.join(root, '.cache')
+      await mkdir(path.join(dir, 'out'), { recursive: true })
+      // A pid above any pid_max: its run is gone. This test's own pid is live.
+      const dead = path.join(dir, 'out', '.vx-tmp-zzzzzz-1')
+      const live = path.join(dir, 'out', `.vx-tmp-${process.pid.toString(36)}-1`)
+      await writeFile(dead, 'partial')
+      await writeFile(live, 'in flight')
+      const miss = await vx(root, ['run', 'build', '--all', '--cache-dir', cacheDir])
+      expect(`${miss.code}\n${miss.err}`).toStartWith('0\n')
+      expect([existsSync(dead), existsSync(live)]).toEqual([false, true])
 
-    await writeFile(dead, 'partial')
-    await writeFile(path.join(dir, 'out', 'a.txt'), 'changed\n')
-    const hit = await vx(root, ['run', 'build', '--all', '--cache-dir', cacheDir])
-    expect(`${hit.code}\n${hit.err}`).toStartWith('0\n')
-    expect(hit.out).toContain('1↓')
-    expect([existsSync(dead), existsSync(live)]).toEqual([false, true])
-  },
-  TIMEOUT,
-)
+      await writeFile(dead, 'partial')
+      await writeFile(path.join(dir, 'out', 'a.txt'), 'changed\n')
+      const hit = await vx(root, ['run', 'build', '--all', '--cache-dir', cacheDir])
+      expect(`${hit.code}\n${hit.err}`).toStartWith('0\n')
+      expect(hit.out).toContain('1↓')
+      expect([existsSync(dead), existsSync(live)]).toEqual([false, true])
+    },
+    TIMEOUT,
+  )
 
 // Turbo stopped hard-linking cache entries (vercel/turborepo#1354): an
 // output edited in place after a save or a restore rewrote the entry, and

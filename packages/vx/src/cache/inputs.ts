@@ -1760,8 +1760,10 @@ export function sweepRestoreTemps(
   committed: (abs: string) => boolean = () => false,
 ): void {
   const dirs = new Set<string>()
-  for (const g of outputs) {
-    if (g.startsWith('!') || !isLiteralPattern(g)) continue
+  // A brace of exact files is each of them: `{out/a.txt,out/b.txt}` was no
+  // literal, and its temps stayed forever.
+  for (const g of outputs.filter((o) => !o.startsWith('!')).flatMap(braceAlternatives)) {
+    if (!isLiteralPattern(g)) continue
     dirs.add(path.dirname(path.resolve(base, stripTrailingSlash(normalizeGlob(g)))))
   }
   // A directory resolving out of `base` is not the outputs': a delete never
