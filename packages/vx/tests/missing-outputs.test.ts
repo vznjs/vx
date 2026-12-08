@@ -95,6 +95,10 @@ describe('a declared literal output that matches no files', () => {
           inputs: { files: ['src/**'] }, outputs: { files: ['tree/*', 'tree/assets/**'] }, cache: true },
         pageback: { exec: { command: 'mkdir -p back/tmp && echo p > back/index.html && echo a > back/tmp/a.js' },
           inputs: { files: ['src/**'] }, outputs: { files: ['back/*', '!back/tmp'] }, cache: true },
+        pagemaps: { exec: { command: 'mkdir -p maps/assets && echo p > maps/index.html && echo a > maps/assets/a.js && echo m > maps/assets/a.js.map' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['maps/*', 'maps/assets/*.js'] }, cache: true },
+        pagelink: { exec: { command: 'mkdir -p real/assets && ln -sfn real linked && echo p > real/index.html && echo a > real/assets/a.js' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['linked/*'] }, cache: true },
         pageempty: { exec: { command: 'mkdir -p hollow/assets && echo p > hollow/index.html' },
           inputs: { files: ['src/**'] }, outputs: { files: ['hollow/*'] }, cache: true },
         noop: { exec: { command: 'true' },
@@ -248,16 +252,26 @@ describe('a declared literal output that matches no files', () => {
   })
 
   it('CONTROL: a folder another output saves, takes back or leaves empty is saved', async () => {
-    for (const t of ['pagetree', 'pageback', 'pageempty']) {
+    for (const t of ['pagetree', 'pageback', 'pageempty', 'pagemaps']) {
       const r = await runTask(t)
       expect([t, r.status, r.saved, r.lines]).toEqual([t, 'success', true, []])
     }
   })
 
+  // An output head that links to a folder (`linked -> real`) is read through.
+  it('saves no pass whose wildcard reached a folder through a linked head', async () => {
+    const r = await runTask('pagelink')
+    expect([r.status, r.saved, r.lines]).toEqual([
+      'success',
+      undefined,
+      [expect.stringContaining('outputs linked/* reach the folder linked/assets,')],
+    ])
+  })
+
   it('names the folder a wildcard reached when it matched nothing else', async () => {
     const r = await runTask('shallow')
     expect(r.lines[0]).toEndWith(
-      '— deep/* reached only the folder deep/a, which a wildcard saves only while empty: write deep/**',
+      '— deep/* reached the folder deep/a, which a wildcard saves only while empty: write deep/**',
     )
   })
 })

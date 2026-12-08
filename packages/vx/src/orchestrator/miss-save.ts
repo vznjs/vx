@@ -36,6 +36,7 @@ import {
   relPosix,
   span,
   splitNegations,
+  staticPrefix,
   statOrAbsent,
   taskGlob,
 } from '../util/index.js'
@@ -350,23 +351,25 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
   // `dist/*` takes `dist/assets` only while empty: a pass that saved the
   // page alone restored no assets elsewhere under a green run. An additive
   // task owns only the files it wrote, so a folder holds others' files.
-  const reached =
-    a.ownOutputFiles !== undefined
+  const reached = [
+    ...(a.ownOutputFiles !== undefined
       ? []
-      : [
-          ...reachedFolders(
-            { base: node.projectDir, globs: a.outputs, nestedDirs: a.nestedProjectDirs },
-            new Set(outputFiles),
-          ),
-          ...reachedFolders(
-            { base: a.workspaceRoot, globs: a.wsOutputs, nestedDirs: [], scope: 'workspace' },
-            new Set(wsOutputFiles),
-          ),
-        ]
+      : reachedFolders(
+          { base: node.projectDir, globs: a.outputs, nestedDirs: a.nestedProjectDirs },
+          new Set(outputFiles),
+        )),
+    ...(a.ownWsOutputFiles !== undefined
+      ? []
+      : reachedFolders(
+          { base: a.workspaceRoot, globs: a.wsOutputs, nestedDirs: [], scope: 'workspace' },
+          new Set(wsOutputFiles),
+        )),
+  ]
   if (reached.length > 0) {
     const r = reached[0]!
+    const more = reached.length > 1 ? ` (and ${reached.length - 1} more)` : ''
     warnOf(log)(
-      `[vx] ${node.id}: outputs ${r.glob} reach the folder ${printable(r.folder)}, which a wildcard ` +
+      `[vx] ${node.id}: outputs ${r.glob} reach the folder ${printable(r.folder)}${more}, which a wildcard ` +
         `saves only while empty, and ${printable(r.file)} is in it — the result stands, but is not ` +
         `saved: a hit would restore the outputs without it. Write ${wholeTreeOf(r.glob)}`,
     )
@@ -782,9 +785,8 @@ export interface ReachedFolder {
 export function reachedFolders(set: OutputSet, saved: ReadonlySet<string> | null): ReachedFolder[] {
   const { base, globs } = set
   const { positive, negative } = splitNegations(globs)
-  const shallow = asTrees(positive).filter(
-    (g) => literalPath(g) === null && !g.split('/').includes('**'),
-  )
+  const trees = asTrees(positive)
+  const shallow = trees.filter((g) => literalPath(g) === null && !g.split('/').includes('**'))
   if (shallow.length === 0) return []
   const takenBack = anyTaskGlob(asTrees(negative))
   const excluded = outputExcluded(globs, set.scope ?? 'project')
@@ -798,7 +800,8 @@ export function reachedFolders(set: OutputSet, saved: ReadonlySet<string> | null
     try {
       entries = readdirSync(path.join(base, dir), { withFileTypes: true })
     } catch {
-      return null
+      // Unlisted, it holds something the save cannot take.
+      return dir
     }
     for (const e of entries) {
       const rel = `${dir}/${e.name}`
@@ -817,8 +820,14 @@ export function reachedFolders(set: OutputSet, saved: ReadonlySet<string> | null
   const found: ReachedFolder[] = []
   const seen = new Set<string>()
   for (const glob of shallow) {
-    const prefix = staticPrefix(glob)
-    if (prefix !== '' && lstatOrAbsent(path.join(base, prefix)) === undefined) continue
+    // Another glob that names a path in the folder chose what of it to save
+    // (`build/*` beside `build/assets/*.js` leaves the maps out on purpose).
+    const addressed = (rel: string): boolean =>
+      trees.some((t) => {
+        if (t === glob) return false
+        const head = headOf(t)
+        return head === rel || head.startsWith(`${rel}/`)
+      })
     let rels: string[]
     try {
       rels = [
@@ -833,8 +842,9 @@ export function reachedFolders(set: OutputSet, saved: ReadonlySet<string> | null
       continue
     }
     for (const rel of rels) {
-      if (rel === '' || seen.has(rel) || !kept(rel)) continue
-      if (lstatOrAbsent(path.join(base, rel))?.isDirectory() !== true) continue
+      if (rel === '' || seen.has(rel) || !kept(rel) || addressed(rel)) continue
+      if (statOrAbsent(path.join(base, rel))?.isDirectory() !== true) continue
+      if (lstatOrAbsent(path.join(base, rel))?.isSymbolicLink() === true) continue
       seen.add(rel)
       const file = unsaved(rel)
       if (file !== null) found.push({ folder: rel, glob, file })
@@ -843,18 +853,14 @@ export function reachedFolders(set: OutputSet, saved: ReadonlySet<string> | null
   return found
 }
 
-/** What to write to save a reached folder: the glob's fixed head, whole. */
-export function wholeTreeOf(glob: string): string {
-  const prefix = staticPrefix(glob)
-  return prefix === '' ? '**' : `${prefix}/**`
+/** A glob's fixed head, `''` for none. */
+function headOf(glob: string): string {
+  const p = staticPrefix(glob)
+  return p === '.' ? '' : p
 }
 
-function staticPrefix(glob: string): string {
-  const parts = glob.split('/')
-  return parts
-    .slice(
-      0,
-      parts.findIndex((p) => !isLiteralPattern(p)),
-    )
-    .join('/')
+/** What to write to save a reached folder: the glob's fixed head, whole. */
+export function wholeTreeOf(glob: string): string {
+  const head = headOf(glob)
+  return head === '' ? '**' : `${head}/**`
 }

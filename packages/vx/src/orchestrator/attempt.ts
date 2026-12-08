@@ -733,14 +733,25 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
   // folder a wildcard reaches only while empty.
   const reached = elsewhere
     ? []
-    : reachedFolders(
-        {
-          base: node.projectDir,
-          globs: withTakeBacks(missing, policy.outputs),
-          nestedDirs: nested,
-        },
-        null,
-      )
+    : [
+        ...reachedFolders(
+          {
+            base: node.projectDir,
+            globs: withTakeBacks(missing, policy.outputs),
+            nestedDirs: nested,
+          },
+          null,
+        ),
+        ...reachedFolders(
+          {
+            base: args.run.workspaceRoot,
+            globs: withTakeBacks(missing, policy.wsOutputs),
+            nestedDirs: [],
+            scope: 'workspace',
+          },
+          null,
+        ),
+      ]
   const line =
     `[vx] ${node.id}: outputs matched no files (${missing.join(', ')}) — the command exited 0 ` +
     `but never wrote ${missing.length === 1 ? 'it' : 'them'}, so the task fails${policy.cacheable ? ' and nothing is cached' : ''}: ` +
@@ -777,8 +788,9 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
         `files never, and node_modules only when the glob names it (node_modules/**)`
       : '') +
     (reached.length > 0
-      ? ` — ${reached[0]!.glob} reached only the folder ${printable(reached[0]!.folder)}, which a ` +
-        `wildcard saves only while empty: write ${wholeTreeOf(reached[0]!.glob)}`
+      ? ` — ${reached[0]!.glob} reached ${reached.length === 1 ? 'the folder' : 'the folders'} ` +
+        `${reached.map((r) => printable(r.folder)).join(', ')}, which a wildcard saves only while ` +
+        `empty: write ${wholeTreeOf(reached[0]!.glob)}`
       : '') +
     (left.length > 0
       ? ` — ${left.map(printable).join(', ')} survived the clean, which the task declares neither input nor ` +
