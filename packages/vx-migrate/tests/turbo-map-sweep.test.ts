@@ -785,7 +785,11 @@ describe('turbo-map: what the sweep found unheld', () => {
       )
       const t = m.projects[0]!.tasks[0]!
       expect([...t.todos, ...m.notes]).toHaveLength(2)
-      expect(t.task!['exec']).toEqual({ command: 'b' })
+      // No env entry is kept: the define is the npm name every script gets.
+      expect(t.task!['exec']).toEqual({
+        command: 'b',
+        env: { define: { npm_package_name: 'a' } },
+      })
     },
   )
 

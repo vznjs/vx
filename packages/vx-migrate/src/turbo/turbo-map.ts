@@ -1878,12 +1878,15 @@ function npmScriptEnv(
   opts: MapTurboOptions,
 ): void {
   const exec = task['exec'] as { command: string; env?: Record<string, unknown> }
-  // Only a command that names one gets them, as core's `vx init` does: a
-  // written config reads the manifest through a JSON import, which a user's
-  // `tsc` over the package may refuse, and a live mapping keys as the written
-  // one does, so the two share a cache.
+  // A written config gets one only when its command names it, as core's
+  // `vx init` does: it reads the manifest through a JSON import, which a
+  // user's `tsc` over the package may refuse. The live plugin, which writes
+  // no import, gives every script both: a file the script runs reads them too
+  // (`process.env.npm_package_version` in a Vite config or a build script
+  // built `undefined`).
   const named = new Set([...exec.command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]))
-  const wanted = (v: string) => named.has(v)
+  const live = opts.manifestField === undefined && !exec.command.startsWith('yarn run ')
+  const wanted = (v: string) => named.has(v) || live
   const field = (key: 'name' | 'version', value: string): unknown =>
     opts.manifestField?.(key) ?? value
   const define: Record<string, unknown> = {}
