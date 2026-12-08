@@ -21,7 +21,7 @@
 //   the shims `yarn run` writes, so inlined, `node -e "require('left-pad')"`
 //   was MODULE_NOT_FOUND. Every script runs as `yarn run <name>`.
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { shellQuote } from './nx-command.js'
 
@@ -120,6 +120,93 @@ const QUOTE_ARGS =
   `for vx_s in "$@"; do vx_r=; while :; do case $vx_s in *"$vx_q"*) ` +
   `vx_r="$vx_r\${vx_s%%"$vx_q"*}'\\''"; vx_s=\${vx_s#*"$vx_q"};; *) break;; esac; done; ` +
   `vx_a="$vx_a '$vx_r$vx_s'"; done`
+
+/**
+ * The `$npm_*` variables `<pm> run` sets that each package's own committed
+ * files read (a Vite config's `process.env.npm_package_version`, a webpack
+ * config's `npm_lifecycle_event`), by package directory: a written config
+ * defines these as if the script named them. Inlined, the script ran
+ * without them and built `undefined`. A file counts for the deepest package
+ * holding it; its manifest, docs and vx's own files do not count. Outside a
+ * git repository, none.
+ */
+export function npmVarsReadIn(dirs: readonly string[]): (dir: string) => ReadonlySet<string> {
+  const none: ReadonlySet<string> = new Set()
+  const at = new Map<string, Set<string>>()
+  const top = dirs.length === 0 ? '' : gitOut(dirs[0]!, ['rev-parse', '--show-toplevel']).trim()
+  if (top === '') return () => none
+  // git answers real paths: a package reached through a symlink compares by its own.
+  const real = new Map(dirs.map((d) => [realOr(d), d]))
+  const out = gitOut(top, [
+    '-c',
+    'color.grep=false',
+    'grep',
+    '-I',
+    '-o',
+    '-z',
+    '--no-line-number',
+    '--no-column',
+    '--no-color',
+    '-E',
+    'npm_(package_(name|version)|lifecycle_event)',
+    '--',
+    '.',
+    ':!:**/package.json',
+    ':!:package.json',
+    ':!:*.md',
+    ':!:**/vx.config.*',
+    ':!:vx.config.*',
+    ':!:**/vx.lock.json',
+    ':!:vx.lock.json',
+    ':!:.vx',
+    ':!:**/.vx',
+    // A workflow file names them for the CI job, not for a package's script.
+    ':!:.github',
+  ])
+  const byDepth = [...real.keys()].sort((a, b) => b.length - a.length)
+  for (const line of out.split('\n')) {
+    const cut = line.indexOf('\0')
+    if (cut === -1) continue
+    const v = line.slice(cut + 1)
+    // A cut-short last line (git stopped on an unreadable file) names no whole variable.
+    if (!NPM_VARS.has(v)) continue
+    const file = path.join(top, line.slice(0, cut))
+    const owner = byDepth.find((d) => file.startsWith(d.endsWith(path.sep) ? d : d + path.sep))
+    if (owner === undefined) continue
+    const dir = real.get(owner)!
+    let vars = at.get(dir)
+    if (vars === undefined) at.set(dir, (vars = new Set()))
+    vars.add(v)
+  }
+  return (dir) => at.get(dir) ?? none
+}
+
+const NPM_VARS = new Set(['npm_package_name', 'npm_package_version', 'npm_lifecycle_event'])
+
+function realOr(dir: string): string {
+  try {
+    return realpathSync(dir)
+  } catch {
+    return dir
+  }
+}
+
+/**
+ * git's stdout, or '' when it cannot start (no git, a directory that is gone).
+ * A failing exit keeps what it printed: `git grep` exits 2 on one unreadable
+ * file after printing every match it found.
+ */
+function gitOut(cwd: string, args: string[]): string {
+  try {
+    return Bun.spawnSync(['git', ...args], {
+      cwd,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    }).stdout.toString()
+  } catch {
+    return ''
+  }
+}
 
 /** `yarn run <name>`, the name one shell word: `a b` ran script `a` with an argument. */
 export function yarnRun(name: string): string {

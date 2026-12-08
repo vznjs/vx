@@ -4,7 +4,7 @@
 // init.test.ts; `vx init` hands such a repo to this bin
 // (init-no-manifest.test.ts in core holds the hand-off).
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -1065,6 +1065,53 @@ describe('migrateScripts', () => {
     // CONTROL: a script reading none gets no env and imports nothing.
     expect(tasks['plain']?.task).toEqual({ exec: { command: 'echo hi' } })
     expect(project({ plain: 'echo hi' })?.importLines).toEqual([])
+  })
+
+  // A Vite config's `process.env.npm_package_version` or a build script's
+  // `npm_lifecycle_event` is out of the command's sight: the written config
+  // defined nothing, and the build wrote `undefined`. A package whose own
+  // committed files read one gets it defined; its manifest and docs do not count.
+  it('a package whose own files read $npm_* gets them defined', () => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vx-npm-files-')))
+    try {
+      const write = (rel: string, text: string) => {
+        mkdirSync(path.dirname(path.join(root, rel)), { recursive: true })
+        writeFileSync(path.join(root, rel), text)
+      }
+      write('packages/app/vite.config.ts', 'define({ v: process.env.npm_package_version })\n')
+      write('packages/app/scripts/b.mjs', 'if (process.env.npm_lifecycle_event) {}\n')
+      write('packages/docs/README.md', 'reads $npm_package_name\n')
+      write('packages/docs/package.json', '{"scripts":{"x":"echo $npm_package_name"}}\n')
+      for (const cmd of [
+        ['init', '-q'],
+        ['add', '-A'],
+      ])
+        Bun.spawnSync(['git', ...cmd], { cwd: root })
+      const meta = (name: string) => ({
+        name,
+        dir: path.join(root, 'packages', name),
+        packageJson: { name, version: '1.0.0', scripts: { build: 'vite build' } } as never,
+        configPath: null,
+      })
+      const plan = migrateScripts([meta('app'), meta('docs')])
+      const build = (name: string) =>
+        plan.projects
+          .find((p) => p.dir === path.join(root, 'packages', name))
+          ?.tasks.find((t) => t.name === 'build')?.task?.['exec']
+      expect(build('app')).toEqual({
+        command: 'vite build',
+        env: {
+          define: {
+            npm_lifecycle_event: 'build',
+            npm_package_version: { raw: 'pkg.version' },
+          },
+        },
+      })
+      // CONTROL: only its manifest and docs name one.
+      expect(build('docs')).toEqual({ command: 'vite build' })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   // react-router: `"build": "wireit"` in every package. Wireit reads the

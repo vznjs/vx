@@ -5,6 +5,7 @@
 
 import { existsSync } from 'node:fs'
 import path from 'node:path'
+import { npmVarsReadIn } from './script-command.js'
 import {
   type GeneratedProject,
   isLiteralPattern,
@@ -47,6 +48,7 @@ export async function migrateTurbo(
     splice: (_, values) => values,
     persistentTodo: PERSISTENT_TODO,
     manifestField: (key) => ({ raw: `pkg.${key}` }),
+    filesRead: npmVarsReadIn(members.map((m) => m.dir)),
     ...(tracked === null ? {} : { tracked: trackedKinds(tracked) }),
     // The file this writes is each task's config.
     ownConfig: () => `vx.config.${format}`,

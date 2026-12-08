@@ -599,7 +599,7 @@ With this file, `vx run build --all` maps every project's `build` target the way
 
 - `nx:run-commands` and a plain `command` run as one shell line that does what Nx's run-commands does (below).
 - `nx:run-script` is the package script. `$npm_package_name`, `$npm_package_version` and `$npm_lifecycle_event` are defined, as `<pm> run` sets them: a file it runs reads them too.
-- A migration defines only the ones a script names, read from the manifest it imports, so a bump reaches them. Any other `$npm_*` is a todo.
+- A migration defines only the ones a script or the package's own files name, read from the manifest it imports, so a bump reaches them. Any other `$npm_*` is a todo.
 - `nx:noop` is a group task.
 - So is a target with dependencies but neither an executor nor a command, as Nx normalizes it. One with no dependencies is dropped, as Nx drops it.
 - **Every other executor runs through `nx-exec`**, with the executor and its options on the command line.
@@ -1573,6 +1573,8 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - The first two are read from an imported `package.json`, so a version bump reaches them.
 - A field the manifest lacks stays unset, as npm leaves it.
 - Any other `$npm_*` the script reads gets a TODO.
+- A package whose own committed files read one (a Vite config's `process.env.npm_package_version`) gets it on every script. Its `package.json`, docs and `.github` do not count.
+- A shared config in another package does not count either: name the variable in the script, or define it by hand.
 - A script that runs `wireit` gets `$npm_lifecycle_event` too: wireit reads the script's name from it (react-router's `"build": "wireit"`).
 - That holds in Turbo repos too.
 
