@@ -13,7 +13,7 @@ import path from 'node:path'
 // tag or pipeline name (`<file>: tag "<tag>" …`), from a
 // project's vx.config or the workspace's.vx/workspace.ts.
 const HEAD =
-  /^(\/[^\n]*?\/(?:vx\.config|\.vx\/workspace)\.[cm]?[jt]s)(?:: (?:(tasks\.[^\s:]+)(:?)|`([^`\n]+)`|task name ("(?:[^"\\\n]|\\.)*")|(name|tags|tasks|the default export)(?= is )|(tag|pipeline name) ("(?:[^"\\\n]|\\.)*")))? /
+  /^(\/[^\n]*?\/(?:vx\.config|\.vx\/workspace)\.[cm]?[jt]s)(?:: (?:(tasks\.(?:[^\s:]|:(?=\S))+)(:?)|`([^`\n]+)`|task name ("(?:[^"\\\n]|\\.)*")|(name|tags|tasks|the default export)(?= is )|(tag|pipeline name) ("(?:[^"\\\n]|\\.)*")))? /
 
 /**
  * A quoted name as the source spells it. A glob refusal quotes the glob
