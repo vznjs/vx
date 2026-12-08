@@ -28,6 +28,7 @@ import { LINK_MODE, type OutputFileRow, WORKSPACE_OUTPUT_PREFIX } from '../memo/
 import { OutputsFailed, type TaskOutcome } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
 import {
+  braceAlternatives,
   anyTaskGlob,
   asTrees,
   isLiteralPattern,
@@ -571,9 +572,12 @@ function outputMatches(
   const kept = (rel: string): boolean =>
     !takenBack(rel) && !excluded(rel) && !nested.some((n) => rel === n || rel.startsWith(`${n}/`))
   for (const g of positive) {
-    if (matchesAny(base, g, kept)) continue
-    if (literalPath(normalizeGlob(g)) === null) optional.push(g)
-    else required.push(g)
+    // `{dist,lib}` is `['dist', 'lib']` (schema): each literal alternative
+    // must exist, where the brace passed once either did.
+    const alts = g.includes('{') ? braceAlternatives(g) : [g]
+    const lits = alts.filter((alt) => literalPath(normalizeGlob(alt)) !== null)
+    if (lits.some((alt) => !matchesAny(base, alt, kept))) required.push(g)
+    else if (lits.length < alts.length && !matchesAny(base, g, kept)) optional.push(g)
   }
   return { required, optional, declared: positive.length }
 }

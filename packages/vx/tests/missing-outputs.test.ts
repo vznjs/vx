@@ -107,6 +107,8 @@ describe('a declared literal output that matches no files', () => {
           inputs: { files: ['src/**'] }, outputs: { files: ['hollow/*'] }, cache: true },
         dotlost: { exec: { command: 'true' },
           inputs: { files: ['src/**'] }, outputs: { files: ['./cov/**', '{./cov2,cov3}/**'] }, cache: true },
+        bracelit: { exec: { command: 'mkdir -p bl && echo x > bl/a.js' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['{bl,bl2}', '{bl/a.js,bl/*.css}'] }, cache: true },
         noop: { exec: { command: 'true' },
           inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
       } }\n`,
@@ -172,6 +174,11 @@ describe('a declared literal output that matches no files', () => {
     ])
     expect((await runTask('literal')).lines).toEqual([
       expect.stringContaining('app#literal: outputs matched no files (types.d.ts) —'),
+    ])
+    // `{bl,bl2}` is `['bl', 'bl2']`: the brace passed once `bl` existed.
+    // Its wildcard alternative may still match nothing.
+    expect((await runTask('bracelit')).lines).toEqual([
+      expect.stringContaining('app#bracelit: outputs matched no files ({bl,bl2}) —'),
     ])
     expect((await runTask('wspartial')).lines).toEqual([
       expect.stringContaining('app#wspartial: outputs matched no files (wsgone) —'),
