@@ -1710,16 +1710,27 @@ describe('the npm_* variables a package manager sets', () => {
       const lib = path.join(root, 'packages', 'lib')
       await writeFile(
         path.join(lib, 'package.json'),
-        JSON.stringify({ name: 'lib', version: '1.2.3', scripts: { v: 'sh ./v.sh' } }),
+        JSON.stringify({
+          name: 'lib',
+          version: '1.2.3',
+          scripts: { v: 'sh ./v.sh', w: 'sh ./v.sh > w.txt', prew: 'true' },
+        }),
       )
       await writeFile(
         path.join(lib, 'v.sh'),
-        'echo "$npm_package_name@$npm_package_version" > v.txt\n',
+        'echo "$npm_package_name@$npm_package_version $npm_lifecycle_event" > v.txt\n',
       )
       Bun.spawnSync({ cmd: ['git', 'add', '-A'], cwd: root })
-      const result = await run({ cwd: root, tasks: ['lib#v'], log: silent(), handleSignals: false })
+      let result = await run({ cwd: root, tasks: ['lib#v'], log: silent(), handleSignals: false })
       expect(result.ok).toBe(true)
-      expect(await Bun.file(path.join(lib, 'v.txt')).text()).toBe('lib@1.2.3\n')
+      expect(await Bun.file(path.join(lib, 'v.txt')).text()).toBe('lib@1.2.3 v\n')
+      // A folded hook: each part sets its own, the body's `w`.
+      await writeFile(path.join(root, 'turbo.json'), JSON.stringify({ tasks: { w: {} } }))
+      await writeFile(path.join(lib, 'v.sh'), 'echo "$npm_lifecycle_event"\n')
+      Bun.spawnSync({ cmd: ['git', 'add', '-A'], cwd: root })
+      result = await run({ cwd: root, tasks: ['lib#w'], log: silent(), handleSignals: false })
+      expect(result.ok).toBe(true)
+      expect(await Bun.file(path.join(lib, 'w.txt')).text()).toBe('w\n')
     },
     TIMEOUT,
   )
