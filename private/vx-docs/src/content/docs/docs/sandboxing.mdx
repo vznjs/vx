@@ -402,7 +402,7 @@ dev: {
   exec: {
     command: 'vite --port 5173 --strictPort',
     persistent: { readyWhen: 'Local:' },
-    sandbox: { allow: { read: ['.'], write: ['node_modules/.vite/'], localBinding: [5173] } },
+    sandbox: { allow: { read: ['.'], write: ['node_modules/.vite/', 'node_modules/.vite-temp/'], localBinding: [5173] } },
   },
 },
 e2e: {
