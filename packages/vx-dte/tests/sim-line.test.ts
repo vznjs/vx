@@ -393,6 +393,37 @@ it('plans again once a task runs 5% past its time, and asks the worker its overr
   expect(r.endMs).toBe(233e3)
 })
 
+// PR 6176 review: a past its time with no spread known is guessed to run as long again, so its chain a -> f took
+// the line, and the line grew each decide (250, 260, 280, 320 s). w's worker, asked by w's latest start against
+// that line, was asked 10 s later each decide and never; when a ended the line was b's 250 s again, and e ended
+// 20 s past it. The late ask is timed by the line with a ending now.
+it("times a late ask by the line, not by a task's guessed overrun", () => {
+  const t = (id: string, deps: string[], cores: number, ms: number, known = ms): SimTask => ({
+    id,
+    deps,
+    exec: true,
+    cache: true,
+    ran: { ms, cores, memory: 1e8 },
+    known: { ms: known, cores, memory: 1e8 },
+  })
+  const r = simulate(
+    [
+      t('a', [], 2, 120e3, 60e3),
+      t('f', ['a'], 1, 80e3),
+      t('b', [], 2, 230e3),
+      t('w', [], 1, 30e3),
+      t('e', ['w'], 1, 100e3),
+    ],
+    {
+      sizes: [{ name: 'w', max: 4, cpu: 2, memory: 16e9 }],
+      warmUpMs: () => 20e3,
+      warmUpsMs: new Map([['w', 20e3]]),
+    },
+  )
+  expect(r.endMs).toBe(20e3 + 230e3)
+  expect(r.workers.filter((w) => w.tasks === 0)).toEqual([])
+})
+
 // M, 2026-12-06: "the third thing is the workers' amount". Four 4-core tasks at once: one 16-core worker, or an
 // 8 and two 4s, end as soon and hold as much (800 core-s). The tie goes to the one worker.
 it('asks the fewest workers when two plans end as soon and hold as much', () => {

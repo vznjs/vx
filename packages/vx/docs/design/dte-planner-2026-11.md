@@ -113,7 +113,12 @@ uncertain on a slower platform, a run twice its history asked a worker
 for a task with 52 s of slack, and the sim's runs slower than history
 held 7.6% more core-time than main. Its worker is asked by its latest start, so a worker asked
 later for another task can take it too; with just its own time of slack,
-by its ready time, as a late ask would spend that slack. While every
+by its ready time, as a late ask would spend that slack. Both are read
+against the line with each task past its time on a guess ending now: the
+guess moves the line each decide, and an ask timed by it slid with it
+(a 60 s task running 120 s took the line: another chain's worker was
+asked 10 s later each decide, never, and that chain ended 20 s past the
+line). While every
 time left is known, a plan that asks each ready task's worker by its
 latest start, whatever its slack, is made too and kept when it holds
 less: its ready time cannot move earlier, and a 10 s startup asked 5 s
