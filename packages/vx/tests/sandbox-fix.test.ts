@@ -772,6 +772,26 @@ describe('sandboxFix', () => {
     ).toEqual({ write: [own] })
   })
 
+  // `next build` with its package.json hidden took the workspace's absolute
+  // path for a relative one: it looked up `<project>/tmp/ws/node_modules/…`
+  // and each folder above, 55 files no host has, and the fix line granted
+  // every one.
+  it('grants no read of a path that repeats the workspace root under the project', () => {
+    const app = path.join(dir, 'web')
+    mkdirSync(app)
+    const read = (abs: string) => v(`openat(${abs}) = -1 ENOENT`, ['read'], abs, { opened: 'read' })
+    const top = dir.split('/')[1]!
+    const doubled = [
+      path.join(app, dir.slice(1), 'node_modules/next/dist/package.json'),
+      path.join(app, dir.slice(1), 'package.json'),
+      path.join(app, top, 'package.json'),
+    ].map(read)
+    const own = read(path.join(app, 'next.config.ts'))
+    expect(sandboxFix([...doubled, own], app, dir)).toEqual({ read: ['next.config.ts'] })
+    // CONTROL: alone, a folder of the project named as the root's first is its own.
+    expect(sandboxFix([doubled[2]!], app, dir)).toEqual({ read: [`${top}/package.json`] })
+  })
+
   // A write in `node_modules` granted the whole of it: every installed
   // package writable, so a test could rewrite a dependency the next task
   // runs. The grant is the tool's own directory there.

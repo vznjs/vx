@@ -2486,6 +2486,7 @@ Default: no sandbox. The full reference is [`modules/sandbox.md`](./modules/sand
 - A path no grant can name alone is granted as the folder above it: one with `*`, `?` or a backslash, and on Linux a write with a bracket (see `schema.md`).
 - On Linux a refused open is a read or a write by the flags it asked with.
 - A missing file opened to read is a read grant, never a file vx would create.
+- Not under a path that repeats the workspace's own absolute path inside the project (`web/tmp/ws/node_modules/…`): a tool took that path for a relative one, and no such file exists.
 - A host that `deny.network` holds gets no network grant.
 
 **Write grants**

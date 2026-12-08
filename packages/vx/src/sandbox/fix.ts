@@ -313,6 +313,23 @@ export function sandboxFix(
     inputs === undefined
       ? undefined
       : { files: keyedBy(inputs.files), workspaceFiles: keyedBy(inputs.workspaceFiles ?? []) }
+  // A tool that took an absolute path for a relative one (Next, its
+  // package.json hidden) looks up `<project>/tmp/ws/node_modules/…/package.json`
+  // and every folder above it: no such file, and the fix line granted each,
+  // dozens of reads. Its folders above the root count only beside one that
+  // repeats the root, so a project's own `tmp/` keeps its grant.
+  const doubledAs = (v: SandboxViolation): string | undefined =>
+    v.path !== undefined && atOrUnder(v.path, dirs.project) && entryOf(v) === 'missing'
+      ? path.join('/', path.relative(dirs.project, path.dirname(v.path)))
+      : undefined
+  const repeatsRoot = violations.some((v) => {
+    const as = doubledAs(v)
+    return as !== undefined && atOrUnder(as, dirs.root)
+  })
+  const doubled = (v: SandboxViolation): boolean => {
+    const as = repeatsRoot ? doubledAs(v) : undefined
+    return as !== undefined && as !== '/' && (atOrUnder(as, dirs.root) || atOrUnder(dirs.root, as))
+  }
   for (const v of violations) {
     if (v.hint === true || v.target === undefined) continue
     const kind = kindOf(v, entryOf)
@@ -329,6 +346,7 @@ export function sandboxFix(
     else if (isCredential(v.path, (stores ??= credentialStorePaths(os.homedir()))))
       fix.withheld.add(grantPath(v.path, dirs))
     else if (kind === 'read') {
+      if (doubled(v)) continue
       const rel = grantPath(v.path, dirs)
       fix.read.add(grantFor(v.path, dirs, 'read'))
       // The link the task opened lies in a directory the sandbox lacks: the
