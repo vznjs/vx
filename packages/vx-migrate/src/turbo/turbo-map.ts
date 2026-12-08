@@ -29,6 +29,7 @@ import {
   runsScriptHooks,
   scriptCommand,
   yarnPnp,
+  yarnRun,
 } from '../script-command.js'
 import {
   dropOwnOutputInputs,
@@ -1878,16 +1879,22 @@ function npmScriptEnv(
   opts: MapTurboOptions,
 ): void {
   const exec = task['exec'] as { command: string; env?: Record<string, unknown> }
-  // Only a command that names one gets them, as core's `vx init` does: a
-  // written config reads the manifest through a JSON import, which a user's
-  // `tsc` over the package may refuse, and a live mapping keys as the written
-  // one does, so the two share a cache.
+  // A written config gets one only when its command names it, as core's
+  // `vx init` does: it reads the manifest through a JSON import, which a
+  // user's `tsc` over the package may refuse. The live plugin, which writes
+  // no import, gives every script both: a file the script runs reads them too
+  // (`process.env.npm_package_version` in a Vite config or a build script
+  // built `undefined`).
   const named = new Set([...exec.command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]))
-  const wanted = (v: string) => named.has(v)
+  // `yarn run <name>` sets its own.
+  const live = opts.manifestField === undefined && exec.command !== yarnRun(script)
+  const wanted = (v: string) => named.has(v) || live
   const field = (key: 'name' | 'version', value: string): unknown =>
     opts.manifestField?.(key) ?? value
   const define: Record<string, unknown> = {}
-  if (wanted('npm_package_name')) define['npm_package_name'] = field('name', meta.name)
+  const name = meta.packageJson.name
+  if (named.has('npm_package_name')) define['npm_package_name'] = field('name', meta.name)
+  else if (live && typeof name === 'string' && name !== '') define['npm_package_name'] = name
   const version = meta.packageJson.version
   if (typeof version === 'string' && version !== '' && wanted('npm_package_version'))
     define['npm_package_version'] = field('version', version)

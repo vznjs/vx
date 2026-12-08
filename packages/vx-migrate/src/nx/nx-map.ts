@@ -1487,6 +1487,14 @@ function npmScriptEnv(
   }
   for (const v of unset)
     todos.push(`nx:run-script: \`$${v}\` is set by the package manager's \`run\`, not here — unset`)
+  // The live plugin, which writes no manifest import, gives every script the
+  // name and version: a file the script runs reads them too
+  // (`process.env.npm_package_version` in a Vite config built `undefined`).
+  if (manifestField === undefined) {
+    if (typeof manifest.name === 'string') env['npm_package_name'] ??= manifest.name
+    if (typeof manifest.version === 'string' && manifest.version !== '')
+      env['npm_package_version'] ??= manifest.version
+  }
   return env
 }
 

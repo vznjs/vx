@@ -785,9 +785,25 @@ describe('turbo-map: what the sweep found unheld', () => {
       )
       const t = m.projects[0]!.tasks[0]!
       expect([...t.todos, ...m.notes]).toHaveLength(2)
-      expect(t.task!['exec']).toEqual({ command: 'b' })
+      // No env entry is kept: the define is the npm name every script gets.
+      expect(t.task!['exec']).toEqual({
+        command: 'b',
+        env: { define: { npm_package_name: 'a' } },
+      })
     },
   )
+
+  // A body that starts with `yarn run` is no `yarn run <name>` of the
+  // script: what follows it runs with nothing set.
+  it('a script starting with yarn run still gets the npm name', async () => {
+    const t = await taskOf(
+      { tasks: { build: {} } },
+      { a: { scripts: { build: 'yarn run compile && node post.js' } } },
+    )
+    expect((t.task!['exec'] as { env?: unknown }).env).toEqual({
+      define: { npm_package_name: 'a' },
+    })
+  })
 
   it('inputs: a negated $TURBO_ROOT$ path, one leaving the workspace, and $TURBO_ROOT$ mid-glob', async () => {
     const t = await taskOf(

@@ -598,8 +598,9 @@ With this file, `vx run build --all` maps every project's `build` target the way
 **How each target runs.**
 
 - `nx:run-commands` and a plain `command` run as one shell line that does what Nx's run-commands does (below).
-- `nx:run-script` is the package script. The `$npm_package_name`, `$npm_package_version` and `$npm_lifecycle_event` it reads are defined as `<pm> run` sets them.
-- A migration reads the name and version from the manifest it imports, so a bump reaches them. Any other `$npm_*` is a todo.
+- `nx:run-script` is the package script, with `$npm_package_name` and `$npm_package_version` defined, as `<pm> run` sets them: a file it runs reads them too.
+- `$npm_lifecycle_event` is defined where the script names it.
+- A migration defines only the ones a script names, read from the manifest it imports, so a bump reaches them. Any other `$npm_*` is a todo.
 - `nx:noop` is a group task.
 - So is a target with dependencies but neither an executor nor a command, as Nx normalizes it. One with no dependencies is dropped, as Nx drops it.
 - **Every other executor runs through `nx-exec`**, with the executor and its options on the command line.
