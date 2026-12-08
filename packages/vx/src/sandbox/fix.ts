@@ -10,10 +10,12 @@ import type { SandboxViolation } from '../exec/index.js'
 import { atOrUnder, isCredential, MOUNT_WILDCARDS, toRealPath } from './paths.js'
 import type { SandboxFix } from '../graph/index.js'
 import {
+  asTrees,
   braceAlternatives,
   grantPrefix,
   isLiteralPattern,
   lstatOrAbsent,
+  normalizeGlob,
   relPosix,
   staticPrefix,
   taskGlobOf,
@@ -113,7 +115,13 @@ function outputDirs(outputs: Partial<TaskOutputs> | undefined, dirs: Dirs): stri
 /** Whether input glob `g` can match under directory `dir`. */
 function readsDir(g: string, dir: string): boolean {
   if (g.startsWith('!')) return false
-  const segs = g.replace(/^\.\//, '').split('/')
+  // Each alternative as the key spells it: `.//src/**` split into an empty
+  // first segment, and the fix granted the input folder for writing.
+  return braceAlternatives(g).some((alt) => altReadsDir(normalizeGlob(alt), dir))
+}
+
+function altReadsDir(g: string, dir: string): boolean {
+  const segs = g.split('/')
   const at = dir.split('/')
   for (let i = 0; i < at.length; i++) {
     const seg = segs[i]
@@ -135,7 +143,7 @@ function readsDir(g: string, dir: string): boolean {
 function namesDir(g: string, dir: string): boolean {
   if (g.startsWith('!')) return false
   return braceAlternatives(g).some((alt) => {
-    const a = alt.replace(/^\.\//, '').replace(/\/+$/, '')
+    const a = normalizeGlob(alt).replace(/\/+$/, '')
     const p = isLiteralPattern(a) ? a : staticPrefix(a).replace(/^\.$/, '')
     return p !== '' && (p === dir || dir.startsWith(`${p}/`) || p.startsWith(`${dir}/`))
   })
@@ -143,10 +151,13 @@ function namesDir(g: string, dir: string): boolean {
 
 /** Whether input glob `g` is a `!dir/**` that takes back all of `dir`. */
 function dropsDir(g: string, dir: string): boolean {
-  const head = /^!(?:\.\/)?(.+)\/\*\*(?:\/\*)?$/.exec(g)?.[1]
-  return (
-    head !== undefined && isLiteralPattern(head) && (dir === head || dir.startsWith(`${head}/`))
-  )
+  if (!g.startsWith('!')) return false
+  return asTrees([g.slice(1)]).some((alt) => {
+    const head = /^(.+)\/\*\*(?:\/\*)?$/.exec(alt)?.[1]
+    return (
+      head !== undefined && isLiteralPattern(head) && (dir === head || dir.startsWith(`${head}/`))
+    )
+  })
 }
 
 const inProject = (grant: string): boolean =>

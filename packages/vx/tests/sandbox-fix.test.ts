@@ -139,6 +139,24 @@ describe('sandboxFix', () => {
     ])
   })
 
+  // `.//src/**` split into an empty first segment, so the fix granted all of
+  // `src/` for writing: a grant over the task's own inputs.
+  it.each([['.//src/**'], ['{./src/**,x}'], ['./{src,x}/**'], ['src//**']])(
+    'grants a write under a respelled read input as the file alone: %s',
+    (g) => {
+      const denial = v('deny(1) file-write-create', ['write'], path.join(dir, 'src/gen.js'))
+      expect(sandboxFix([denial], dir, dir, undefined, { files: [g] })?.write).toEqual([
+        'src/gen.js',
+      ])
+    },
+  )
+
+  it('grants the folder once a respelled negation takes it back', () => {
+    const denial = v('deny(1) file-write-create', ['write'], path.join(dir, 'src/gen.js'))
+    const files = ['**/*.ts', '!.//src/**']
+    expect(sandboxFix([denial], dir, dir, undefined, { files })?.write).toEqual(['src/'])
+  })
+
   it('names the reads of the project no input glob matches, for a cached task', () => {
     const read = (p: string) => v('deny(1) file-read-data', ['read'], p)
     const denials = [
