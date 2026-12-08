@@ -361,7 +361,7 @@ export function sandboxFix(
           fix.workspaceFiles.add(taskGlobOf(wsRel))
       }
     } else if (rootFile(v, dirs)) continue
-    else if (isTimeNamed(v.path) || BUNDLED.test(path.basename(v.path))) {
+    else if (isTimeNamed(v.path) || bundledName(path.basename(v.path)) !== undefined) {
       const grant = writeGrant(path.dirname(v.path), dirs, true, readsInput, outDirs)
       fix.write.add(grant === './' ? (timeGlob(path.basename(v.path)) ?? grant) : grant)
     } else if (
@@ -464,10 +464,17 @@ function perRunGlob(base: string): string {
 // name, the next run failed on the next. Its directory is the grant.
 const isTimeNamed = (abs: string): boolean => /(?:^|\D)\d{13}(?:\D|$)/.test(path.basename(abs))
 
-// bundle-require (tsup's config loader) bundles a config beside it as
-// `tsup.config.bundled_<random>.mjs`, up to 13 of base 36, a new name each
-// run: granted by name, the next run failed on the next.
-const BUNDLED = /^(.+\.bundled_)[a-z0-9]{1,13}(\.[cm]js)$/
+// A config bundled beside it under a new name each run: bundle-require's
+// (tsup) `tsup.config.bundled_<up to 13 of base 36>.mjs`, rollup's
+// `rollup.config-<uuid>.mjs`. Granted by name, the next run failed on the
+// next; granted its directory, the project was writable whole. Group 1 is
+// the fixed name before the random part, 2 the extension.
+const BUNDLED = [
+  /^(.+\.bundled_)[a-z0-9]{1,13}(\.[cm]?js)$/,
+  /^(.+-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.[cm]?js)$/,
+]
+const bundledName = (base: string): RegExpExecArray | undefined =>
+  BUNDLED.map((re) => re.exec(base)).find((m) => m !== null) ?? undefined
 
 /**
  * A time-named file in the project itself as a glob from its clock on,
@@ -476,8 +483,8 @@ const BUNDLED = /^(.+\.bundled_)[a-z0-9]{1,13}(\.[cm]js)$/
  * when the fixed part holds a character a grant cannot name literally.
  */
 function timeGlob(base: string): string | undefined {
-  const bundled = BUNDLED.exec(base)
-  if (bundled !== null)
+  const bundled = bundledName(base)
+  if (bundled !== undefined)
     return isLiteralPattern(bundled[1]! + bundled[2]!) ? `${bundled[1]}*${bundled[2]}` : undefined
   const at = /(?:^|\D)(\d{13})(?:\D|$)/.exec(base)
   if (at === null) return undefined

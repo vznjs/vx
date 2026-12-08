@@ -736,7 +736,8 @@ describe('sandboxFix', () => {
   })
 
   // tsup's config loader (bundle-require) bundles `tsup.config.ts` beside it
-  // as `tsup.config.bundled_<random>.mjs`: the fix granted that one name
+  // as `tsup.config.bundled_<random>.mjs`, rollup as `rollup.config-<uuid>.mjs`:
+  // the fix granted that one name
   // (or the project whole, once it could list it), and the next run failed
   // on the next name.
   it('grants a config bundled under a random name by a glob, never the name or the project', () => {
@@ -752,6 +753,12 @@ describe('sandboxFix', () => {
     expect(
       sandboxFix(denied, dir, path.dirname(dir), undefined, inputs, [], undefined, [], ['.']),
     ).toEqual({ write: ['tsup.config.bundled_*.mjs'] })
+    // rollup's `-c rollup.config.ts --configPlugin` names it by a UUID.
+    const r = 'rollup.config-af951bae-fdd3-47c1-b5a8-f0f634bccf25.mjs'
+    const rollup = [v(`openat(${r}) = a write no grant covers`, ['write'], path.join(dir, r))]
+    expect(
+      sandboxFix(rollup, dir, path.dirname(dir), undefined, inputs, [], undefined, [], ['.']),
+    ).toEqual({ write: ['rollup.config-*.mjs'] })
     // CONTROL: a name with no random part is the task's own file.
     const own = 'notes.bundled.mjs'
     expect(
