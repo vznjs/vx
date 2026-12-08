@@ -798,7 +798,7 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
     (reached.length > 0
       ? ` — ${reached[0]!.glob} reached ${reached.length === 1 ? 'the folder' : 'the folders'} ` +
         `${reached.map((r) => printable(r.folder)).join(', ')}, which a wildcard saves only while ` +
-        `empty: write ${wholeTreeOf(reached[0]!.glob)}`
+        `empty: write ${wholeTreeOf(reached[0]!.glob, reached[0]!.folder)}`
       : '') +
     (left.length > 0
       ? ` — ${left.map(printable).join(', ')} survived the clean, which the task declares neither input nor ` +
