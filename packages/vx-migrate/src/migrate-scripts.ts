@@ -43,6 +43,7 @@ import {
   ownerOf,
   readsLifecycleEvent,
   runsHook,
+  npmConfigVars,
   npmVarsReadIn,
   runsScriptHooks,
 } from './script-command.js'
@@ -289,7 +290,7 @@ function npmEnv(
   command: string,
   script: string,
   folded: boolean,
-  manifest: { readonly name?: unknown; readonly version?: unknown },
+  manifest: { readonly name?: unknown; readonly version?: unknown; readonly config?: unknown },
   /** The ones the package's own files read (`npmVarsReadIn`): as if the command named them. */
   filesRead: ReadonlySet<string> = new Set(),
 ): { define: Record<string, unknown>; unset: string[]; readsManifest: boolean } {
@@ -299,14 +300,19 @@ function npmEnv(
   if (!folded && (readsLifecycleEvent(command) || filesRead.has('npm_lifecycle_event')))
     define['npm_lifecycle_event'] = script
   const named = [...command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]!)
+  const config = npmConfigVars(manifest)
   for (const v of [...named, ...filesRead]) {
     if (v! in define || unset.includes(v!)) continue
+    const field = config.get(v)
     if (v === 'npm_package_name' || v === 'npm_package_version') {
       const key = v === 'npm_package_name' ? 'name' : 'version'
       if (typeof manifest[key] !== 'string') continue
       define[v] = { raw: `pkg.${key}` }
       readsManifest = true
-    } else if (v !== 'npm_lifecycle_event') unset.push(v!)
+    } else if (field !== undefined) {
+      define[v] = { raw: field.text ? `String(pkg.${field.path})` : `pkg.${field.path}` }
+      readsManifest = true
+    } else if (v !== 'npm_lifecycle_event' && named.includes(v!)) unset.push(v!)
   }
   return { define, unset, readsManifest }
 }

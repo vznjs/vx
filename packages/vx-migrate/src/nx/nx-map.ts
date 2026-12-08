@@ -30,7 +30,14 @@ import { refuseTaskNames } from '../plugin-gaps.js'
 import { withoutTakenBackBut } from '../glob-grammar.js'
 import { manifestGraph, type ManifestGraph } from '../manifest-graph.js'
 import { guardOutputs, mapRunCommands, NX_ENV_READY, shellQuote } from '../nx-command.js'
-import { type Owner, runsScriptHooks, scriptCommand, yarnPnp, yarnRun } from '../script-command.js'
+import {
+  npmConfigVars,
+  type Owner,
+  runsScriptHooks,
+  scriptCommand,
+  yarnPnp,
+  yarnRun,
+} from '../script-command.js'
 import {
   ownFileTakeBacks,
   excludeSiblingOutputs,
@@ -249,7 +256,7 @@ export interface MapNxOptions {
    * bump reaches a written config, as `turbo()`'s mapper does; absent, the
    * values themselves (the plugin re-maps on a manifest edit).
    */
-  readonly manifestField?: (key: 'name' | 'version') => unknown
+  readonly manifestField?: (path: string, text?: boolean) => unknown
   /** `MapTurboOptions.filesRead`, for a written config. */
   readonly filesRead?: (dir: string) => ReadonlySet<string>
   /**
@@ -1467,7 +1474,7 @@ function npmScriptEnv(
   command: string,
   script: string,
   folded: boolean,
-  manifest: { readonly name?: unknown; readonly version?: unknown },
+  manifest: { readonly name?: unknown; readonly version?: unknown; readonly config?: unknown },
   manifestField: MapNxOptions['manifestField'],
   todos: string[],
   /** The ones the package's own files read (`npmVarsReadIn`): as if the command named them. */
@@ -1476,8 +1483,14 @@ function npmScriptEnv(
   const env: Record<string, unknown> = {}
   const unset = new Set<string>()
   const named = [...command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]!)
+  const config = npmConfigVars(manifest)
   for (const v of [...named, ...filesRead]) {
     if (v === 'npm_lifecycle_event' && folded) continue
+    const field = config.get(v!)
+    if (field !== undefined) {
+      env[v!] = manifestField?.(field.path, field.text) ?? field.value
+      continue
+    }
     const value =
       v === 'npm_package_name'
         ? manifest.name
@@ -1506,6 +1519,7 @@ function npmScriptEnv(
     if (typeof manifest.name === 'string') env['npm_package_name'] ??= manifest.name
     if (typeof manifest.version === 'string' && manifest.version !== '')
       env['npm_package_version'] ??= manifest.version
+    for (const [v, f] of config) env[v] ??= f.value
   }
   return env
 }

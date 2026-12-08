@@ -47,7 +47,7 @@ export async function migrateTurbo(
     ownOnly: true,
     splice: (_, values) => values,
     persistentTodo: PERSISTENT_TODO,
-    manifestField: (key) => ({ raw: `pkg.${key}` }),
+    manifestField: (key, text) => ({ raw: text ? `String(pkg.${key})` : `pkg.${key}` }),
     filesRead: npmVarsReadIn(members.map((m) => m.dir)),
     ...(tracked === null ? {} : { tracked: trackedKinds(tracked) }),
     // The file this writes is each task's config.
@@ -90,7 +90,9 @@ export async function migrateTurbo(
       ...(shared.usedBy.get(p.name) ?? []),
       ...(probes.usedBy.get(p.name) ?? []),
     ])
-    const readsManifest = p.tasks.some((t) => JSON.stringify(t.task ?? {}).includes('"pkg.'))
+    const readsManifest = p.tasks.some((t) =>
+      /"(?:String\()?pkg\./.test(JSON.stringify(t.task ?? {})),
+    )
     return {
       name: p.name,
       dir: p.dir,

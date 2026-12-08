@@ -24,6 +24,7 @@ import {
 } from '../glob-grammar.js'
 import { shellQuote } from '../nx-command.js'
 import {
+  npmConfigVars,
   type Owner,
   readsLifecycleEvent,
   runsScriptHooks,
@@ -267,7 +268,7 @@ export interface MapTurboOptions {
    * them from the manifest it imports (`{ raw: 'pkg.version' }`), so a bump
    * reaches them; absent, the values themselves.
    */
-  manifestField?(key: 'name' | 'version'): unknown
+  manifestField?(path: string, text?: boolean): unknown
   /**
    * A written config's: the `$npm_*` a package's own files read
    * (`npmVarsReadIn`), defined as if its scripts named them. The live
@@ -1901,8 +1902,8 @@ function npmScriptEnv(
   // `yarn run <name>` sets its own.
   const live = opts.manifestField === undefined && exec.command !== yarnRun(script)
   const wanted = (v: string) => named.has(v) || live
-  const field = (key: 'name' | 'version', value: string): unknown =>
-    opts.manifestField?.(key) ?? value
+  const field = (path: string, value: string, text = false): unknown =>
+    opts.manifestField?.(path, text) ?? value
   const define: Record<string, unknown> = {}
   const name = meta.packageJson.name
   // A manifest with no name has no `npm_package_name` (`vx lock` refuses a
@@ -1912,6 +1913,8 @@ function npmScriptEnv(
   const version = meta.packageJson.version
   if (typeof version === 'string' && version !== '' && wanted('npm_package_version'))
     define['npm_package_version'] = field('version', version)
+  for (const [v, f] of npmConfigVars(meta.packageJson as { config?: unknown }))
+    if (wanted(v)) define[v] = field(f.path, f.value, f.text)
   // Live, every script, as `<pm> run` sets it: a file it runs reads it too
   // (a webpack config's `process.env.npm_lifecycle_event`). A folded command
   // sets each part's own (`foldScriptHooks`' `events`).
