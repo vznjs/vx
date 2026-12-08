@@ -242,6 +242,27 @@ export function addHints(
       }
     }
   }
+
+  // A pass in a cwd the sandbox lists empty: `node --test` under
+  // `sandbox: {}` found no test file, exited 0, and the hollow pass was
+  // saved under a key folding files it never saw. Only a task with inputs
+  // (`keyRoot`) and no read declared in its cwd.
+  if (exitCode === 0 && violations.length === 0 && args.keyRoot !== undefined) {
+    const cwd = toRealPath(args.cwd)
+    const granted = [...grantedRead, ...(args.config.walled?.reads ?? [])].map(toRealPath)
+    const declaresNone = !args.config.allowRead.some((g) =>
+      atOrUnder(toRealPath(path.resolve(args.cwd, g)), cwd),
+    )
+    if (declaresNone && !granted.some((g) => atOrUnder(cwd, g)))
+      violations.push({
+        timestamp: new Date(),
+        hint: true,
+        line:
+          `vx: the task passed while this sandbox granted no read of its own working directory ` +
+          `(${args.cwd}): it saw that directory empty, so a test runner finds no test file and ` +
+          "passes. If it reads its project, grant it: `sandbox: { allow: { read: ['.'] } }`.",
+      })
+  }
 }
 
 /**

@@ -1492,7 +1492,10 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
               leak: {
                 exec: {
                   command: 'cat ../secret/token.txt 2>&1 || true',
-                  sandbox: { ignore: { read: ['../secret/token.txt'] } },
+                  sandbox: {
+                    allow: { read: ['src/'] },
+                    ignore: { read: ['../secret/token.txt'] },
+                  },
                 },
                 inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
               },

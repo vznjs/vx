@@ -466,6 +466,38 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     ])
   })
 
+  // `node --test` under `sandbox: {}` listed its cwd empty, found no test
+  // file, exited 0, and the hollow pass was saved under a key folding
+  // files it never saw: nothing said so.
+  it.each([
+    ['{}', true],
+    ["{ allow: { read: ['.'] } }", false],
+    ["{ allow: { read: ['src/'] } }", false],
+  ])('says a task with inputs passed in a cwd it lists empty: %s', async (sandbox, said) => {
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: {
+        exec: { command: 'ls >/dev/null', sandbox: ${sandbox} },
+        inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+      } } }\n`,
+      files: { 'src/a.ts': '' },
+    })
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual([
+      'success',
+      said
+        ? [
+            `vx: the task passed while this sandbox granted no read of its own working directory ` +
+              `(${root}/packages/app): it saw that directory empty, so a test runner finds no test ` +
+              "file and passes. If it reads its project, grant it: `sandbox: { allow: { read: ['.'] } }`.",
+          ]
+        : [],
+    ])
+  })
+
+  it('CONTROL: a task with no inputs that passes in an empty cwd gets no note', async () => {
+    expect(await outcome('ls >/dev/null', '{}')).toEqual(['success', []])
+  })
+
   // Vitest under `sandbox: {}`: its one traced read (an `access` of
   // package.json) was named and granted, and only the next failed run
   // said the cwd lists empty, so the test runner still found no test file.

@@ -2215,6 +2215,9 @@ interface SandboxIgnore {
 - `cat ./README.md` under `sandbox: {}`: the task still starts in its
   own (then empty) directory, so a relative read is refused and
   reported, never resolved elsewhere.
+- `node --test` under `sandbox: {}`: it lists that empty directory,
+  finds no test file and passes. A task with `inputs` that passes so
+  gets a note saying its directory was hidden.
 - `~/.cache`, `/etc`, the toolchain: the read wall is the workspace root,
   so paths outside it stay readable.
 - `inputs: { runtime: ['node -v'] }`: a path outside the workspace is in

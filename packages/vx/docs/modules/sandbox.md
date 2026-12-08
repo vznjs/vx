@@ -718,6 +718,10 @@ silence it: `biome lint src`, its config reads granted, failed on an
 untraced stat of `src` beside only its refused `~/.cache/biome` write.
 Nor does the note on reads hidden outside the project: Vitest, its
 `package.json` granted, was told only of the root's it walked up for.
+One note comes on a pass: a task with `inputs` whose sandbox declares
+no read in its cwd and grants none covering it saw that cwd empty.
+`node --test` there found no test file, exited 0, and the hollow pass
+was saved under a key folding files it never saw.
 
 A failed task's note also names the paths outside the project the wall
 hid that exist on the host (`hiddenReadsOutside`), with a grant to add,
