@@ -1241,14 +1241,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1967,
-        "can": 1967,
-        "of": 2036
+        "pass": 1968,
+        "can": 1968,
+        "of": 2037
       },
       "correctness": {
-        "pass": 1636,
-        "can": 1636,
-        "of": 1697
+        "pass": 1637,
+        "can": 1637,
+        "of": 1698
       },
       "efficiency": {
         "pass": 331,
@@ -1281,9 +1281,9 @@
         "of": 497
       },
       "outputs": {
-        "pass": 315,
-        "can": 315,
-        "of": 326
+        "pass": 316,
+        "can": 316,
+        "of": 327
       },
       "config": {
         "pass": 31,
@@ -1309,13 +1309,13 @@
     "turbo": {
       "all": {
         "pass": 1326,
-        "can": 1732,
-        "of": 2036
+        "can": 1733,
+        "of": 2037
       },
       "correctness": {
         "pass": 1080,
-        "can": 1409,
-        "of": 1697
+        "can": 1410,
+        "of": 1698
       },
       "efficiency": {
         "pass": 246,
@@ -1349,8 +1349,8 @@
       },
       "outputs": {
         "pass": 240,
-        "can": 313,
-        "of": 326
+        "can": 314,
+        "of": 327
       },
       "config": {
         "pass": 26,
@@ -1375,14 +1375,14 @@
     },
     "nx": {
       "all": {
-        "pass": 1348,
-        "can": 1772,
-        "of": 2036
+        "pass": 1349,
+        "can": 1773,
+        "of": 2037
       },
       "correctness": {
-        "pass": 1060,
-        "can": 1439,
-        "of": 1697
+        "pass": 1061,
+        "can": 1440,
+        "of": 1698
       },
       "efficiency": {
         "pass": 288,
@@ -1415,9 +1415,9 @@
         "of": 497
       },
       "outputs": {
-        "pass": 228,
-        "can": 313,
-        "of": 326
+        "pass": 229,
+        "can": 314,
+        "of": 327
       },
       "config": {
         "pass": 18,
@@ -1443,13 +1443,13 @@
     "vite-task": {
       "all": {
         "pass": 980,
-        "can": 1336,
-        "of": 2036
+        "can": 1337,
+        "of": 2037
       },
       "correctness": {
         "pass": 823,
-        "can": 1122,
-        "of": 1697
+        "can": 1123,
+        "of": 1698
       },
       "efficiency": {
         "pass": 157,
@@ -1483,8 +1483,8 @@
       },
       "outputs": {
         "pass": 213,
-        "can": 313,
-        "of": 326
+        "can": 314,
+        "of": 327
       },
       "config": {
         "pass": 20,
@@ -1509,14 +1509,14 @@
     },
     "nix": {
       "all": {
-        "pass": 1057,
-        "can": 1339,
-        "of": 2036
+        "pass": 1058,
+        "can": 1340,
+        "of": 2037
       },
       "correctness": {
-        "pass": 908,
-        "can": 1151,
-        "of": 1697
+        "pass": 909,
+        "can": 1152,
+        "of": 1698
       },
       "efficiency": {
         "pass": 149,
@@ -1549,9 +1549,9 @@
         "of": 497
       },
       "outputs": {
-        "pass": 237,
-        "can": 320,
-        "of": 326
+        "pass": 238,
+        "can": 321,
+        "of": 327
       },
       "config": {
         "pass": 16,
@@ -1577,13 +1577,13 @@
     "moon": {
       "all": {
         "pass": 1211,
-        "can": 1648,
-        "of": 2036
+        "can": 1649,
+        "of": 2037
       },
       "correctness": {
         "pass": 968,
-        "can": 1358,
-        "of": 1697
+        "can": 1359,
+        "of": 1698
       },
       "efficiency": {
         "pass": 243,
@@ -1617,8 +1617,8 @@
       },
       "outputs": {
         "pass": 196,
-        "can": 316,
-        "of": 326
+        "can": 317,
+        "of": 327
       },
       "config": {
         "pass": 24,
@@ -14123,6 +14123,44 @@
           "status": "pass"
         },
         "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/one-level-glob-over-a-built-folder-restores-the-whole-build",
+      "ref": "6duxz7",
+      "category": "outputs",
+      "kind": "correctness",
+      "title": "A one-level output glob over a built folder never restores half a build",
+      "why": "A bundler writes `dist/index.html` and `dist/assets/app.js`, and the task declares `dist/*`. The page alone is not the build: a tool that stores only the page brings back a page whose script is missing, under a green run. It must store the whole build or none of it, so the next run either restores both or builds again.",
+      "from": [
+        "outputs-clean",
+        "stale-hit"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/assets/app.js is missing, expected \"a\\n\""
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/assets/app.js is missing, expected \"a\\n\""
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/assets/app.js is missing, expected \"a\\n\""
+        },
+        "nix": {
           "status": "pass"
         }
       }

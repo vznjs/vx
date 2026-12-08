@@ -1895,6 +1895,9 @@ each path.
 - `dist/*` over `dist/a/f` alone: a folder a wildcard reaches is saved
   only while empty, so `dist/a` is no match and the task fails. Write
   `dist/**`.
+- `dist/*` over `dist/index.html` and `dist/assets/a.js`: the pass stands
+  but is not saved, with a warning naming `dist/assets`. Saved, a hit
+  elsewhere would restore the page without its assets.
 - `['dist/**', '!dist/a.js']`: a path a `!` entry takes back is no match.
   `!dist/a` takes back the tree there, as the save does.
 - `report.json` written only sometimes: match it with a glob
