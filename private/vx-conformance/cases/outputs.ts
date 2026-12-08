@@ -424,4 +424,32 @@ export default [
       ]),
     ],
   }),
+  defineCase({
+    id: 'outputs/one-level-glob-over-a-built-folder-restores-the-whole-build',
+    category: 'outputs',
+    kind: 'correctness',
+    title: 'A one-level output glob over a built folder never restores half a build',
+    why: 'A bundler writes `dist/index.html` and `dist/assets/app.js`, and the task declares `dist/*`. The page alone is not the build: a tool that stores only the page brings back a page whose script is missing, under a green run. It must store the whole build or none of it, so the next run either restores both or builds again.',
+    from: ['outputs-clean', 'stale-hit'],
+    workspace: one(
+      {
+        command:
+          'mkdir -p dist/assets && cp src/a.txt dist/index.html && cp src/a.txt dist/assets/app.js',
+        inputs: ['src/**'],
+        outputs: ['dist/*'],
+      },
+      { 'src/a.txt': 'a\n' },
+    ),
+    steps: [
+      { run: 'build', expect: { exit: 0 } },
+      { write: { 'packages/a/dist': null } },
+      {
+        run: 'build',
+        expect: {
+          exit: 0,
+          files: { 'packages/a/dist/index.html': 'a\n', 'packages/a/dist/assets/app.js': 'a\n' },
+        },
+      },
+    ],
+  }),
 ]
