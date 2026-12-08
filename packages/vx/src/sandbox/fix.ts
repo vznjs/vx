@@ -435,12 +435,27 @@ function isTempOf(temp: string, name: string): boolean {
 // into `.<hex>-<n>.tmp/`, which the task must write (schema.md grants
 // `.*.tmp/**`). Group 1 is the name before the hash (`bun-pack.`), 2 the extension.
 const BUN_TEMP = /^\.((?:[\w-]+\.)?)[0-9a-f]{12,16}-[0-9a-fA-F]{8}(\.[\w-]+)$/
-const isPerRunTemp = (v: SandboxViolation): boolean =>
-  v.path !== undefined && !v.line.startsWith('mkdir') && BUN_TEMP.test(path.basename(v.path))
+// Python's `tempfile.mkdtemp` names a directory `<prefix><8 of [a-z0-9_]>`,
+// a new name each run: pytest stages its cache as `pytest-cache-files-<8>`
+// and renames it `.pytest_cache`. Refused, no rename named what it becomes,
+// and each grant failed the next run on another name, leaving an empty
+// directory in the project. A digit or `_` among the 8 tells it from a word.
+const PY_TEMP_DIR = /^(.*[-_.])([a-z0-9_]{8})$/
+const isPyTempDir = (base: string): boolean => {
+  const m = PY_TEMP_DIR.exec(base)
+  return m !== null && /[0-9_]/.test(m[2]!)
+}
+const isPerRunTemp = (v: SandboxViolation): boolean => {
+  if (v.path === undefined) return false
+  const base = path.basename(v.path)
+  return v.line.startsWith('mkdir') ? isPyTempDir(base) : BUN_TEMP.test(base)
+}
 
-/** The `ignore` glob for a per-run temp's name: `*.bun-build`, `.bun-pack.*.tmp`. */
+/** The `ignore` glob for a per-run temp's name: `*.bun-build`, `.bun-pack.*.tmp`, `pytest-cache-files-*`. */
 function perRunGlob(base: string): string {
-  const [, prefix, ext] = BUN_TEMP.exec(base)!
+  const bun = BUN_TEMP.exec(base)
+  if (bun === null) return `${PY_TEMP_DIR.exec(base)![1]}*`
+  const [, prefix, ext] = bun
   return `${prefix === '' ? '' : `.${prefix}`}*${ext}`
 }
 
@@ -496,8 +511,8 @@ export function perRunWriteHint(
     timestamp: new Date(),
     hint: true,
     line:
-      `vx: a temp file Bun names anew each run (bun build --compile's, bun pm pack's) ` +
-      `cannot be granted; ` +
+      `vx: a temp name a tool makes anew each run (bun build --compile's, bun pm pack's, ` +
+      `pytest's cache) cannot be granted; ` +
       `ignore it instead: \`sandbox: { ignore: { write: [${list.join(', ')}] } }\`.`,
   }
 }

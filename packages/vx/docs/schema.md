@@ -2448,6 +2448,11 @@ export default defineProject({
 - `ignore: { write: ['*.bun-build'] }`: a temp name Bun makes anew each
   run (`.<hex>-<n>.bun-build`, `.bun-pack.<hex>-<n>.tmp`) gets no `fix:`
   grant; the failure names its `ignore` glob instead.
+- `ignore: { write: ['pytest-cache-files-*'] }`: so does a directory
+  Python's `mkdtemp` names (`<prefix><8 random>`), as pytest stages its
+  cache. pytest then warns that it cannot write its cache, and passes.
+- No write grant for a `mkdir` of the task's cwd: it exists in the
+  sandbox (pytest makes it with `exist_ok`).
 - `write: ['target/']` alone for a fresh `cargo build`, which makes
   `target` as `targetoAvQw2` and renames it. The temp name gets no grant:
   with `target/` granted, vx makes it first and the tool makes no temp.

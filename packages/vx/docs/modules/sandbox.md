@@ -1902,7 +1902,7 @@ export function sandboxFix(
   reads?: readonly string[], // its allow.read as written
   ignored?: (dir: string) => boolean, // whether git ignores new files in a project directory (miss-outcome asks git, once a run each)
 ): NonNullable<TaskOutcome['sandboxFix']> | undefined
-// a refused write of a per-run name (`*.bun-build`): an ignore glob, not a grant
+// a refused write of a per-run name (`*.bun-build`, `pytest-cache-files-*`): an ignore glob, not a grant
 export function perRunWriteHint(violations, projectDir, workspaceRoot): SandboxViolation | undefined
 // a refused write at the workspace root that the project's own config meant
 export function misrootedWriteHint(
