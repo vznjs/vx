@@ -329,6 +329,20 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
     expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])
   })
 
+  it('CONTROL: a pass that lists a hidden folder or stats the repository names nothing', async () => {
+    await mkdir(path.join(root, 'shared'))
+    await writeFile(path.join(root, 'shared', 'a.txt'), 'a\n')
+    await addProject(root, 'app', {
+      config: cached(
+        '(ls ../../shared; test -d ../../.git) >/dev/null 2>&1; echo ok > out.txt',
+        ['.'],
+        [],
+      ),
+    })
+    const o = await t()
+    expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])
+  })
+
   it('CONTROL: a granted keyed file passes', async () => {
     await addProject(root, 'app', {
       config: cached(

@@ -267,15 +267,23 @@ export function addHints(
   // A pass that looked for a workspace file the wall hid: Prettier in a
   // project found no root `.prettierrc`, checked on its defaults, and the
   // pass was saved; plain, it failed. Only a task with inputs, and only
-  // files in the workspace: outside it the wall hides credentials alone.
+  // files in the workspace: outside it the wall hides credentials alone. A
+  // walled path (`.git`) has no grant to give, and a directory's grant
+  // would key all of it.
   if (exitCode === 0 && args.keyRoot !== undefined) {
     const root = toRealPath(args.keyRoot)
+    const walls = baselines.denyRead.map(toRealPath)
     const hidden = hiddenReadsOutside(recorded, {
       within: args.reportWithin,
       linked: args.reportLinked,
       config: args.config,
       skip: [taskTmpRoot()],
-    }).filter((p) => atOrUnder(p, root))
+    }).filter(
+      (p) =>
+        atOrUnder(p, root) &&
+        !walls.some((w) => atOrUnder(p, w) && !atOrUnder(root, w)) &&
+        statOrAbsent(p)?.isFile() === true,
+    )
     if (hidden.length > 0)
       violations.push(hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args)))
   }
