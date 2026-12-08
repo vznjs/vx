@@ -1468,6 +1468,7 @@ export async function mapTurboWorkspace(
           scripts,
           pnp,
           runsScriptHooks(meta.dir, hookMemo) ?? false,
+          opts.manifestField === undefined,
         )
       if (defFor(name)!['interruptible'] === true) interruptible.push(`${meta.name}#${name}`)
       const mapped = buildTask(
@@ -1900,7 +1901,7 @@ function npmScriptEnv(
     define['npm_package_version'] = field('version', version)
   // Live, every script, as `<pm> run` sets it: a file it runs reads it too
   // (a webpack config's `process.env.npm_lifecycle_event`). A folded command
-  // sets each part's.
+  // sets each part's own (`foldScriptHooks`' `events`).
   if (unfolded && (live || readsLifecycleEvent(exec.command)))
     define['npm_lifecycle_event'] = script
   if (Object.keys(define).length > 0) exec.env = { ...exec.env, define }

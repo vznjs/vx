@@ -153,7 +153,7 @@ describe('pnpm runs no hook the script names itself', () => {
     })
     it(`${by}: CONTROL: npm runs both anyway`, async () => {
       const folded = (await command(await setup('npm@10.0.0', {}, NAMED), by)) as string
-      expect([folded.includes('(rm -rf dist'), folded.includes('(cp -r dist/src')]).toEqual([
+      expect([folded.includes('rm -rf dist\n)'), folded.includes('dist/src/* dist\n)')]).toEqual([
         true,
         true,
       ])

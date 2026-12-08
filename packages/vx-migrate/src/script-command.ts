@@ -48,13 +48,15 @@ export function scriptCommand(
   pnp = false,
   /** `runsScriptHooks`'s manager, or false where it runs no `pre` / `post` hook. */
   hooks: boolean | string = true,
+  /** `foldScriptHooks`'s `events`. */
+  events = false,
 ): string {
   if (pnp) return yarnRun(name)
   const hook = (h: string): string | undefined =>
     runsHook(hooks, h, body) && usable(scripts[h]) ? scripts[h] : undefined
   const parts = [hook(`pre${name}`), body, hook(`post${name}`)]
   if (parts.some((p) => p !== undefined && YARN_RUN_BUILTIN.test(p))) return yarnRun(name)
-  return foldScriptHooks(parts[0], body, parts[2], name)
+  return foldScriptHooks(parts[0], body, parts[2], name, events)
 }
 
 /**
@@ -92,11 +94,16 @@ export function foldScriptHooks(
   body: string,
   post: string | undefined,
   name: string,
+  /**
+   * Every part sets its event, not only one whose text reads it: the live
+   * plugins, where a file a part runs (a webpack config) reads it too.
+   */
+  events = false,
 ): string {
   if (pre === undefined && post === undefined) return body
   const quoted = `'${body.replaceAll("'", `'\\''`)}'`
   const event = (part: string, as: string): string =>
-    readsLifecycleEvent(part)
+    events || readsLifecycleEvent(part)
       ? `npm_lifecycle_event=${shellQuote(as)}; export npm_lifecycle_event\n`
       : ''
   const parts = [

@@ -1492,7 +1492,8 @@ function npmScriptEnv(
   // (`process.env.npm_package_version` in a Vite config built `undefined`).
   if (manifestField === undefined) {
     // So is the event, as `<pm> run` sets it (a webpack config's
-    // `process.env.npm_lifecycle_event`); a folded command sets each part's.
+    // `process.env.npm_lifecycle_event`); a folded command sets each part's
+    // own (`foldScriptHooks`' `events`).
     if (!folded) env['npm_lifecycle_event'] ??= script
     if (typeof manifest.name === 'string') env['npm_package_name'] ??= manifest.name
     if (typeof manifest.version === 'string' && manifest.version !== '')
@@ -1614,7 +1615,7 @@ function mapCommand(
     // load, so it is the placeholder with its todo.
     if (body !== undefined && body.length > 0) {
       // Nx runs `<pm> run <script>`: the hooks fold only where the manager runs them.
-      const command = scriptCommand(script, body, scripts, pnp, hooks)
+      const command = scriptCommand(script, body, scripts, pnp, hooks, manifestField === undefined)
       // `yarn run <name>` sets its own.
       const env =
         command === yarnRun(script)
