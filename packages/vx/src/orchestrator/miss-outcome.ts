@@ -15,12 +15,7 @@ import { type Attempts, queuedTiming } from './attempt.js'
 import type { KeyCheck } from './input-recheck.js'
 import type { MissRun } from './miss-run.js'
 import { failedOutputLog } from './output-log.js'
-import {
-  misrootedWriteHint,
-  perRunWriteHint,
-  rootFileWriteHint,
-  sandboxFix,
-} from '../sandbox/index.js'
+import { misrootedWriteHint, rootFileWriteHint, sandboxFix } from '../sandbox/index.js'
 import { newFilesIgnoredSync } from '../util/index.js'
 
 export function missOutcome(
@@ -58,7 +53,6 @@ export function missOutcome(
     violations.length === 0
       ? []
       : [
-          perRunWriteHint(violations, node.projectDir, args.run.workspaceRoot),
           misrootedWriteHint(violations, node.projectDir, args.run.workspaceRoot),
           rootFileWriteHint(violations, node.projectDir, args.run.workspaceRoot),
         ].filter((n) => n !== undefined)

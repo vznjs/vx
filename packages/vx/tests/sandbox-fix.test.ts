@@ -3,12 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import type { SandboxViolation } from '../src/exec/index.js'
-import {
-  misrootedWriteHint,
-  perRunWriteHint,
-  rootFileWriteHint,
-  sandboxFix,
-} from '../src/sandbox/fix.js'
+import { misrootedWriteHint, rootFileWriteHint, sandboxFix } from '../src/sandbox/fix.js'
 import { CREDENTIAL_STORES } from '../src/sandbox/request.js'
 import { refusedWrites } from '../src/sandbox/violations.js'
 import { anyTaskGlob } from '../src/util/index.js'
@@ -640,54 +635,6 @@ describe('sandboxFix', () => {
       expect(all.filter(anyTaskGlob([entry!]))).toEqual([n])
     }
   })
-  // `bun build --compile` stages a random `.<hex>-<n>.bun-build` in its
-  // cwd: the fix granted that one name, and the next run used another.
-  it('grants no per-run temp name, and names the ignore glob the docs give instead', () => {
-    mkdirSync(path.join(dir, 'sub'))
-    const temps = [
-      '.822aa61db00eaa87-00000000.bun-build',
-      'sub/.0123456789abcdef-00000001.bun-build',
-    ]
-    const denied = [
-      ...temps.map((t) => v(`openat(${t}) = -1 EROFS`, ['write'], path.join(dir, t))),
-      v('mkdir(out) = -1 EROFS', ['write'], path.join(dir, 'out')),
-    ]
-    expect(sandboxFix(denied, dir, dir)).toEqual({ write: ['out/'] })
-    const hint = perRunWriteHint(denied, dir, dir)
-    expect(hint?.hint).toBe(true)
-    expect(hint?.line).toContain("ignore: { write: ['*.bun-build', 'sub/*.bun-build'] }")
-    expect(perRunWriteHint(denied.slice(2), dir, dir)).toBeUndefined()
-  })
-  // pytest stages its cache as `pytest-cache-files-<8>` (Python's mkdtemp)
-  // and renames it: each fix granted one name, the next run refused another,
-  // and every run left an empty directory in the project.
-  it('grants no Python temp directory, and names its ignore glob', () => {
-    const mk = (t: string) =>
-      v(`mkdir(${t}) = a write no grant covers`, ['write'], path.join(dir, t))
-    const denied = ['pytest-cache-files-co_ggk_r', 'pytest-cache-files-1qqi0yht'].map(mk)
-    expect(sandboxFix(denied, dir, dir)).toBeUndefined()
-    expect(perRunWriteHint(denied, dir, dir)?.line).toContain(
-      "ignore: { write: ['pytest-cache-files-*'] }",
-    )
-    // CONTROL: a word, or no separator before the 8, is a directory to grant.
-    for (const d of ['build-artifact', 'reports_coverage', 'cachefiles1a2b3c4d'])
-      expect(sandboxFix([mk(d)], dir, dir)).toEqual({ write: [`${d}/`] })
-  })
-  // `bun pm pack` stages `.bun-pack.<hex>-<n>.tmp` beside its tarball: the
-  // fix granted that one name, which the next run's misses.
-  it('knows bun pack’s per-run temp as one, and names its ignore glob', () => {
-    const t = '.bun-pack.cace8122e1f2fbdf-00000000.tmp'
-    const denied = [v(`openat(${t}) = a write no grant covers`, ['write'], path.join(dir, t))]
-    expect(sandboxFix(denied, dir, dir)).toBeUndefined()
-    // CONTROL: `bun build --compile`'s extraction directory is written, not ignored.
-    const x = '.cace8122e1f2fbdf-00000000.tmp'
-    expect(
-      sandboxFix([v(`mkdir(${x}) = -1 EROFS`, ['write'], path.join(dir, x))], dir, dir),
-    ).toEqual({ write: [`${x}/`] })
-    expect(perRunWriteHint(denied, dir, dir)?.line).toContain(
-      "ignore: { write: ['.bun-pack.*.tmp'] }",
-    )
-  })
   // `bun pm pack` reads its project whole and writes its tarball there: the
   // literal grant the fix named made vx create an empty one before the run,
   // and bun packed it, `package/s-alpha-1.1.0.tgz` at 0 bytes, under a green run.
@@ -745,65 +692,6 @@ describe('sandboxFix', () => {
     rmSync(path.join(dir, 'node_modules'), { recursive: true })
     expect(sandboxFix([copied], app, dir)).toEqual({ write: [`${pkg}/`] })
     expect(misrootedWriteHint([copied, vite], app, dir)).toBeUndefined()
-  })
-  // vite bundles its config to `node_modules/.vite-temp/vite.config.ts.timestamp-<ms>-<hex>.mjs`,
-  // a new name each run: the fix granted that one name, and the next run
-  // failed on the next. Its directory is the grant.
-  it('grants the directory of a file named for the time it was made', () => {
-    const t = 'node_modules/.vite-temp/vite.config.ts.timestamp-1794447859277-f7b41ce9b866.mjs'
-    const denied = [v(`openat(${t}) = -1 EROFS`, ['write'], path.join(dir, t))]
-    const inputs = { files: ['src/**', 'tsconfig*.json'] }
-    expect(sandboxFix(denied, dir, dir, undefined, inputs)).toEqual({
-      write: ['node_modules/.vite-temp/'],
-    })
-  })
-
-  // vite 5 bundles it beside the config, in the project itself: its
-  // directory was `./`, the whole project writable, sources too. A glob over
-  // the name's clock and what follows it covers every run's file.
-  it('grants a file named for the time it was made in the project itself by a glob, never the project', () => {
-    const t = 'vite.config.ts.timestamp-1794464558889-c9bf267daafa9.mjs'
-    const denied = [v(`openat(${t}) = -1 EROFS`, ['write'], path.join(dir, t))]
-    expect(sandboxFix(denied, dir, path.dirname(dir), undefined, { files: ['src/**'] })).toEqual({
-      write: ['vite.config.ts.timestamp-*.mjs'],
-    })
-  })
-
-  // tsup's config loader (bundle-require) bundles `tsup.config.ts` beside it
-  // as `tsup.config.bundled_<random>.mjs`, rollup as `rollup.config-<uuid>.mjs`:
-  // the fix granted that one name
-  // (or the project whole, once it could list it), and the next run failed
-  // on the next name.
-  it('grants a config bundled under a random name by a glob, never the name or the project', () => {
-    const t = 'tsup.config.bundled_pqexhmfhujo.mjs'
-    const denied = [
-      v(`openat(${t}) = a write no grant covers`, ['write'], path.join(dir, t)),
-      v(`unlink(${t}) = a write no grant covers`, ['write'], path.join(dir, t)),
-    ]
-    const inputs = { files: ['src/**', 'tsup.config.ts'] }
-    expect(sandboxFix(denied, dir, path.dirname(dir), undefined, inputs)).toEqual({
-      write: ['tsup.config.bundled_*.mjs'],
-    })
-    expect(
-      sandboxFix(denied, dir, path.dirname(dir), undefined, inputs, [], undefined, [], ['.']),
-    ).toEqual({ write: ['tsup.config.bundled_*.mjs'] })
-    // rollup's `-c rollup.config.ts --configPlugin` names it by a UUID.
-    const r = 'rollup.config-af951bae-fdd3-47c1-b5a8-f0f634bccf25.mjs'
-    const rollup = [v(`openat(${r}) = a write no grant covers`, ['write'], path.join(dir, r))]
-    expect(
-      sandboxFix(rollup, dir, path.dirname(dir), undefined, inputs, [], undefined, [], ['.']),
-    ).toEqual({ write: ['rollup.config-*.mjs'] })
-    // CONTROL: a name with no random part is the task's own file.
-    const own = 'notes.bundled.mjs'
-    expect(
-      sandboxFix(
-        [v(`openat(${own}) = -1 EROFS`, ['write'], path.join(dir, own))],
-        dir,
-        path.dirname(dir),
-        undefined,
-        inputs,
-      ),
-    ).toEqual({ write: [own] })
   })
 
   // `next build` with its package.json hidden took the workspace's absolute

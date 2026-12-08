@@ -703,7 +703,7 @@ export async function parseStraceViolations(
  * is missing outside the sandbox too, and outside the deny anchor the
  * host is mounted, links and all.
  */
-export function hiddenLink(
+function hiddenLink(
   lexical: string,
   real: string,
   mounted: Set<string>,

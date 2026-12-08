@@ -2496,10 +2496,6 @@ Default: no sandbox. The full reference is [`modules/sandbox.md`](./modules/sand
 - In `node_modules`, it is the tool's own folder: `node_modules/.vite/`, `node_modules/.cache/storybook/`, `node_modules/.prisma/`. Never every installed package.
 - Anywhere else, it is the top folder the file landed in.
 - When `inputs.files` reads that folder, the line grants the file alone, so the task cannot write its own inputs.
-- `vite.config.ts.timestamp-<ms>-<hex>.mjs`: a file named for the millisecond it was made (13 digits) is new each run.
-- So its folder is granted instead (`node_modules/.vite-temp/`).
-- Where that folder is the project itself, the grant is a glob from the clock on: `vite.config.ts.timestamp-*.mjs`.
-- So is a config bundled beside it under a random name: tsup's `tsup.config.bundled_*.mjs`, rollup's `rollup.config-*.mjs` (a UUID).
 
 **Reads the output depends on**
 
@@ -3587,14 +3583,10 @@ For review, it also writes each project's resolved config, pretty, to
 
 - After writing, it notes what a task reads that its key never sees, and
   still exits 0.
-- `.env*` over a gitignored `.env.production.local`: Vite loads that file
-  for a production build, and the key never sees it.
+- `.env*` over a gitignored `.env.production.local`: the glob reads only
+  what git lists, so the key never sees that file.
 - vx asks git about ignored files in one `check-ignore`. A run says it
   only on a miss, which a stale hit never brings.
-- `VITE_API_URL` in a cached task's `exec.env.passThrough` but not in
-  `inputs.env`: a bundler inlines it (schema.md § `ExecEnv`).
-- A bundler finding is one line naming every task it holds for:
-  `ui#build, web#build and 76 more tasks: …`.
 
 **The file's layout**
 
@@ -6707,8 +6699,6 @@ reads why without the terminal.
 - `sandboxFix`: the `exec.sandbox.allow` entries (`read`, `write`,
   `network`, `systemInfo`) that would have granted its denials.
 - `sandboxFix` holds the grants the terminal prints as `fix:`.
-- `*.bun-build`, `.bun-pack.*.tmp`: a per-run temp name gets no grant.
-  A hint line names its `ignore` glob.
 - `withheld`: the credential paths it denied and left out, a `.env` file
   or a store under home the sandbox denies (`security.md`).
 - `inputs`, cached tasks: the reads of its project no `inputs.files` glob

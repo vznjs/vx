@@ -80,19 +80,6 @@ describe.skipIf(!available || process.platform !== 'linux')(
       ])
     })
 
-    // A tool that stats first (uutils' cat) leaves no record, only its words;
-    // judged by the target, the granted file behind the link was no hint.
-    it('a tool that stats first is told to grant the directory holding the link', async () => {
-      const o = await outcome(
-        ['src/', '../lib/shared/s.json'],
-        'test -f shared/s.json || { echo "cat: shared/s.json: No such file or directory" >&2; exit 1; }',
-      )
-      expect(
-        [o.status, o.lines.some((l) => l.includes("read: ['.']") && l.includes('failed naming'))],
-        `${said}\n${o.sandbox}`,
-      ).toEqual(['failed', true])
-    })
-
     it('CONTROL: the link still grants nothing behind it beyond the grants', async () => {
       await addProject(root, 'lib', {
         files: { 'shared/s.json': 'shared\n', 'shared/t.json': 't\n' },

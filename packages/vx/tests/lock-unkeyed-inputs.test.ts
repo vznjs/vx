@@ -1,9 +1,7 @@
 // What a task, cached or not, reads that its key never sees, named at `vx lock`:
 // a glob is a filter over what git lists, so `.env*` leaves out an ignored
-// `.env.production.local` (Vite and Next load it for a production build),
-// and a run named it only on a miss, which a stale hit never brings. A
-// `passThrough` name a bundler inlines (`VITE_API_URL`) is not keyed
-// either unless `inputs.env` names it too.
+// `.env.production.local`, and a run named it only on a miss, which a stale
+// hit never brings.
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -61,66 +59,25 @@ const task = (name: string, inputs: object, env: object = {}, cache = true): str
   })}`
 
 describe('vx lock and what a key never sees', () => {
-  it('names an ignored file a glob matches and a bundler variable only passThrough names', async () => {
+  // vx names no tool's variables or files: a passThrough name and a
+  // `.env` no input names are the config's to say (M 2026-12-08).
+  it('names an ignored file a glob matches, and nothing of a tool', async () => {
     const r = await lock(
       task(
         'build',
         { files: ['src/**', '.env*', '*.local'] },
-        { passThrough: ['VITE_API_URL', 'NEXT_PUBLIC_SITE', 'CI', 'VITE_API_TOKEN'] },
+        { passThrough: ['VITE_API_URL', 'NEXT_PUBLIC_SITE', 'CI'] },
       ),
     )
     expect(r.code).toBe(0)
     expect(r.err).toContain(
       "packages/app#build: inputs leave out git-ignored .env.production.local (matched by .env*) — a glob reads only what git lists; name it as a literal input ('.env.production.local') to key on it",
     )
-    expect(r.err).toContain(
-      'packages/app#build: exec.env.passThrough forwards VITE_API_URL, NEXT_PUBLIC_SITE, which a bundler writes into its output, and the key does not see them — add them to inputs.env',
-    )
-    // Its own output, a tracked-or-not name, CI and a secret say nothing.
+    // Its own output says nothing.
     expect(r.err).not.toContain('gen.local')
-    expect(r.err).not.toContain('CI,')
-    expect(r.err).not.toContain('VITE_API_TOKEN')
-    expect(r.err.match(/packages\/app#build/g)?.length).toBe(2)
-  })
-
-  // create-t3-turbo's vx-migrate output passes NODE_ENV through on every
-  // task (Turbo's globalPassThroughEnv): one line per task was 78 lines.
-  it('names a finding once for every task it holds for', async () => {
-    const pass = { passThrough: ['NODE_ENV'] }
-    const r = await lock(
-      ['a', 'b', 'c', 'd', 'e'].map((n) => task(n, { files: ['src/**'] }, pass)).join(', '),
-    )
-    expect(r.code).toBe(0)
-    const lines = r.err.split('\n').filter((l) => l.includes('forwards NODE_ENV'))
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toContain(
-      'packages/app#a, packages/app#b and 3 more tasks: exec.env.passThrough forwards NODE_ENV,',
-    )
-  })
-
-  // inputs.env passes what it keys (M, 2026-11-25): nothing to say.
-  it('says nothing of a bundler variable inputs.env alone names', async () => {
-    const r = await lock(
-      task('build', { files: ['src/**', '!.env*'], env: ['VITE_API_URL', 'NODE_ENV'] }),
-    )
-    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: '' })
-  })
-
-  it('names a bundler pattern only passThrough holds, and not one inputs.env keys', async () => {
-    const r = await lock(
-      [
-        task('build', { files: ['src/**', '!.env*'] }, { passThrough: ['VITE_*'] }),
-        task(
-          'keyed',
-          { files: ['src/**', '!.env*'], env: ['VITE_*'] },
-          { passThrough: ['VITE_*'] },
-        ),
-      ].join(', '),
-    )
-    expect(r.code).toBe(0)
-    expect(r.err.trim()).toBe(
-      '! vx lock  packages/app#build: exec.env.passThrough forwards VITE_*, which a bundler writes into its output, and the key does not see it — add it to inputs.env',
-    )
+    expect(r.err.match(/packages\/app#build/g)?.length).toBe(1)
+    const bare = await lock(task('build', { files: ['src/**'] }, { passThrough: ['VITE_API_URL'] }))
+    expect({ code: bare.code, err: bare.err }).toEqual({ code: 0, err: '' })
   })
 
   it('says nothing once the file is named or the name is keyed', async () => {
@@ -151,14 +108,6 @@ describe('vx lock and what a key never sees', () => {
     expect(all.err).toContain(
       "packages/app#all: inputs leave out git-ignored .env.production.local (matched by **) — a glob reads only what git lists; name it as a literal input ('.env.production.local') to key on it",
     )
-    const build = await lock(
-      task('build', { files: ['src/**'] }, { passThrough: ['VITE_API_URL'] }, false),
-    )
-    expect(build.code).toBe(0)
-    expect(build.err).toContain(
-      'packages/app#build: .env, .env.production.local beside its config are in no input',
-    )
-    expect(build.err).toContain('exec.env.passThrough forwards VITE_API_URL')
   })
 
   // `['**']` keys every file git lists, and `.env.production.local` is not one.
@@ -190,46 +139,10 @@ describe('vx lock and what a key never sees', () => {
     expect(r.err.match(/inputs leave out/g)?.length).toBe(1)
   })
 
-  // Vite, Next and Bun load `.env` and `.env.<mode>.local` beside the config
-  // on their own: `src/**` alone replayed the old bundle after an edit. The
-  // fix names the ignored one: `.env*` alone was a second note's subject.
-  it('names a dotenv file beside the config that no input of a build names', async () => {
-    const r = await lock(
-      [task('build', { files: ['src/**'] }), task('lint', { files: ['src/**'] })]
-        .join(', ')
-        .replace(`"outputs":{"files":["lint/**"]}`, `"outputs":{"files":[]}`),
-    )
-    expect(r.code).toBe(0)
-    expect(r.err).toContain(
-      "packages/app#build: .env, .env.production.local beside its config are in no input, and Vite, Next and Bun load them on their own — add '.env*' and '.env.production.local' to inputs.files (git ignores .env.production.local, and a glob reads only what git lists), or '!.env*' if the task reads none",
-    )
-    // The advice taken leaves nothing to say: `.env*` alone was told it
-    // leaves out the ignored file.
-    const taken = await lock(task('build', { files: ['src/**', '.env*', '.env.production.local'] }))
-    expect({ code: taken.code, err: taken.err }).toEqual({ code: 0, err: '' })
-    // Spelled with a leading ./, as the key reads it: the note said
-    // `./.env` was in no input though the key folded it.
-    const spelled = await lock(
-      task('build', { files: ['src/**', './.env*', './.env.production.local'] }),
-    )
-    expect({ code: spelled.code, err: spelled.err }).toEqual({ code: 0, err: '' })
-    // And the ignored file such a glob leaves out is still named, in braces too.
-    for (const files of [['src/**', './.env*'], ['{src/**,./.env*}']]) {
-      const left = await lock(task('build', { files }))
-      expect(left.err).toContain('.env.production.local')
-    }
-    // A task with no outputs builds nothing a value is inlined into.
-    expect(r.err).not.toContain('app#lint')
-  }, 30_000)
-
-  // A runtime probe that prints a file's path keys it (turbo()'s `.env`
-  // probe); one that names other files leaves the rest named.
-  it('names no dotenv file a runtime probe prints, and still names the rest', async () => {
-    const r = await lock(task('build', { files: ['src/**'], runtime: ['echo .env; echo vite 6'] }))
-    expect(r.code).toBe(0)
-    expect(r.err).toContain(
-      'packages/app#build: .env.production.local beside its config is in no input',
-    )
+  // A runtime probe that prints a file's path keys it: that file is not named.
+  it('names no ignored file a runtime probe prints', async () => {
+    const r = await lock(task('all', { files: ['**'], runtime: ['echo .env.production.local'] }))
+    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: '' })
   })
 
   // The lock asks a probe only to spare a note: one that hangs, fails or
@@ -239,46 +152,40 @@ describe('vx lock and what a key never sees', () => {
     const started = Date.now()
     const r = await lock(
       [
-        task('build', { files: ['src/**'], runtime: ['sleep 60; echo .env'] }),
-        task('fail', { files: ['src/**'], runtime: ["printf 'PROBE_%s' JUNK; exit 3"] }),
-        task('junk', { files: ['src/**'], runtime: ["printf '\\377PROBE_%s .env' JUNK"] }),
+        task('hung', {
+          files: ['src/**', '.env*'],
+          runtime: ['sleep 60; echo .env.production.local'],
+        }),
+        task('fail', { files: ['src/**', '.env*'], runtime: ["printf 'PROBE_%s' JUNK; exit 3"] }),
+        task('junk', { files: ['src/**', '.env*'], runtime: ["printf '\\377PROBE_%s .env' JUNK"] }),
       ].join(', '),
     )
     expect(Date.now() - started).toBeLessThan(25_000)
     expect(r.code).toBe(0)
-    expect(r.err).toContain('packages/app#build, packages/app#fail, packages/app#junk: .env,')
+    for (const t of ['hung', 'fail', 'junk'])
+      expect(r.err).toContain(
+        `packages/app#${t}: inputs leave out git-ignored .env.production.local`,
+      )
     expect(r.err).not.toContain('PROBE_JUNK')
     expect(r.locked).not.toContain('PROBE_JUNK')
   }, 60_000)
 
   // The probes shared one deadline but ran one task after another: a third
-  // 2 s probe started at 4 s and got 1 s, so a probe that keys `.env` still
-  // left the note on its task.
+  // 2 s probe started at 4 s and got 1 s, so a probe that keys the file
+  // still left the note on its task.
   it('asks every probe under the one deadline at once', async () => {
     const r = await lock(
       ['a', 'b', 'c']
-        .map((n) => task(n, { files: ['src/**'], runtime: [`sleep 2; echo .env # ${n}`] }))
+        .map((n) =>
+          task(n, {
+            files: ['src/**', '.env*'],
+            runtime: [`sleep 2; echo .env.production.local # ${n}`],
+          }),
+        )
         .join(', '),
     )
-    expect(r.code).toBe(0)
-    expect(r.err).toContain(
-      'packages/app#a, packages/app#b, packages/app#c: .env.production.local beside its config is in no input',
-    )
-    expect(r.err).not.toContain('.env, .env.production.local')
+    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: '' })
   }, 30_000)
-
-  it('names Bun and Nx public variables only passThrough names', async () => {
-    const r = await lock(
-      task(
-        'build',
-        { files: ['src/**', '.env*', '.env.production.local'] },
-        { passThrough: ['BUN_PUBLIC_API', 'NX_PUBLIC_SITE'] },
-      ),
-    )
-    expect(r.err).toContain(
-      'packages/app#build: exec.env.passThrough forwards BUN_PUBLIC_API, NX_PUBLIC_SITE, which a bundler writes into its output',
-    )
-  })
 
   // A directory git ignores whole, named by a glob's own directory, is read
   // from disk and keyed (`ignoredReach`): the note said it was left out.

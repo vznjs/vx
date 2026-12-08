@@ -643,26 +643,9 @@ execs and probes cost nothing measurable (688 and 58). Tracing it was tried
 again on 2026-10-23 and cost vx's own no-op run 69% (pr-bench, 495 → 835
 ms). So under strace `test -e`, bash's PATH search and a tool that stats
 before it opens (Ubuntu 26's `cat`, uutils) still go unreported: a read through
-the shell (`cat < x`) or any tool that opens first is reported. A failed
-task whose last output (the last two chunks of each stream, kept by
-reference) calls missing a path the sandbox hides and the host has (tsc's
-`TS5058: The specified path does not exist: 'tsconfig.json'`, on stdout)
-gets a hint naming it and its grant, and `read: ['.']` beside it when the
-sandbox declares no read in its project (`sandbox: {}` hides every file
-there, a failed run per file) (`statedHiddenHint`,
-`sandbox-hidden-reads.unsafe.test.ts`). An import named with no
-extension (`Could not resolve '../../vitest.shared'` from a bundler, or
-tsc's `Cannot find module`) is tried with the JS and TS extensions and
-`/index`, as a resolver would. A path named through a link the
-sandbox does not hold (`shared -> ../lib/shared`, its project not granted)
-is hidden though its target is granted: the hint names the directory
-holding the link. Beside a cached task, the key entry for such a
-directory (`lk/**`) takes back each link in it that leaves the project
-(`!lk/lnk`) and keys the target in `inputs.workspaceFiles`: `lk/**` alone
-followed the link, and the run refused it (`VX_E_NESTED_INPUT`). The read
-grant names the target too: bwrap does not follow a link into a path it
-does not hold. A target holding the project, outside the workspace or
-walled is left out. A task that passes on its
+the shell (`cat < x`) or any tool that opens first is reported. vx reads no tool's
+output to name such a path: a stat no trace records leaves the tool's
+own error and nothing else. A task that passes on its
 fallback (`existsSync('build.json')` false) is not caught: hidden, the
 file answers the same `ENOENT` every run, so the cache replays what the
 sandbox built, but the build differs from an unsandboxed one. macOS
@@ -1218,48 +1201,29 @@ directory the line names anywhere but its own write bind (a deny or mask
 in it is a mount that would move with it), where a mask
 sits at the task's directory (its later `--remount-ro` would cover the
 staging), or for a task whose directory a grant
-binds itself (`write: ['.']`, a file grant there). There a failed task
-whose stderr names a grant root (absolute, or relative to the cwd, `./`
-allowed) on a line holding `Read-only file system`, `EROFS`, `EBUSY` or
-`resource busy` gets a hint naming the grant and the removal that works,
-`rm -rf dist/*` (`grantRemovalHint`; X-90,
-`sandbox-grant-remove.unsafe.test.ts`). The lines are kept as stderr
-streams, as `GIT_NO_REPO`'s are: a run captures no output.
+binds itself (`write: ['.']`, a file grant there). There the removal is
+refused, and the task empties the grant instead (`rm -rf dist/*`; X-90, `sandbox-grant-remove.unsafe.test.ts`).
 
 On every platform a directory grant is there when the task starts: vx
-makes one that names nothing so the sandbox can mount it. A plain
-`mkdir w` under `write: ['w/']` then fails "File exists" with no denial,
-so a failed task whose stderr names a directory grant on a `File exists`
-line gets `mkdir -p w` (`grantExistsHint`,
-`sandbox-grant-exists-hint.test.ts`).
+makes one that names nothing so the sandbox can mount it, so a plain
+`mkdir w` under `write: ['w/']` meets "File exists"; `mkdir -p w` works.
 
 ### A credential store inside a write grant (Linux)
 
 A grant above a credential store does not name it, so the store stays
 hidden behind a mount: under `write: ['~/.expo/']`, Expo's rename onto
 `~/.expo/state.json` fails with "resource busy" on every run once that
-file exists. A failed task whose output names a hidden path under one of
-its write grants, on such a line, gets a hint naming it and the grant
-that opens it, by name (`hiddenUnderGrantHint`,
-`sandbox-grant-remove.unsafe.test.ts`).
+file exists. Grant the store by name to open it.
 
 ### git and a hidden `.git`
 
 git finds its repository by `stat`ing `.git` up from the cwd. The
 observer reports that stat as a violation with its grant; strace leaves
 the stat family out, so there a task denied `.git` fails with git's own
-`not a git repository` and no record. A failed task whose
-stderr said those words (watched as the stream goes, as strace's own
-errors are, so a passing task pays one regex per stderr line) gets a
-hint naming the nearest `.git` above its cwd and its grant
-(`'../../.git'`; a submodule's `.git` file, the repository it names,
-`'../../.git/modules/packages/sub'`), or, when that `.git` lies outside the workspace or is
-a worktree's file pointing outside (granted or not: its data stays
-walled), saying it is walled on purpose (`hiddenGitHint`; `sandbox-git-discovery.unsafe.test.ts`,
-`sandbox-outside-git.unsafe.test.ts`). A cached task is also told to key
-what it reads there by `inputs: { runtime: ['git rev-parse HEAD'] }`,
-here and in the hidden-reads hint: `vx lock` refuses a glob under `.git`,
-which git never lists (`sandbox-hidden-reads.unsafe.test.ts`).
+`not a git repository` and no record. vx reads none of git's words. A
+cached task keys what it reads there by
+`inputs: { runtime: ['git rev-parse HEAD'] }`: `vx lock` refuses a glob
+under `.git`, which git never lists (`sandbox-hidden-reads.unsafe.test.ts`).
 
 ### A write grant that mounts nothing
 
@@ -1545,24 +1509,9 @@ names or not: refused, its record failed a client that had its answer. `sandbox-
 sandboxed client reaching an unsandboxed server and one behind a port
 bridge, and refused with no grant or another port's.
 
-A failed Linux task whose output's tail says a loopback port refused it
-(`ECONNREFUSED 127.0.0.1:<port>`, `ERR_CONNECTION_REFUSED at
-http://localhost:<port>/`, curl's `localhost port <port>: Couldn't
-connect` or, since 8.7, `Could not connect`, `[::1]:<port>`) gets a hint naming the grant
-(`refusedLoopbackHint`) when the host listens on that port, on loopback
-or every address (`/proc/net/tcp`, `tcp6`), and the task neither grants
-nor binds it. Before, it got a bare refusal and no word of vx
-(`sandbox-loopback-hint.unsafe.test.ts`).
-
-A failed Linux task whose output's tail holds Node's
-`getaddrinfo EAI_AGAIN <host>` (or `ENOTFOUND`) gets a hint naming
-`NODE_USE_ENV_PROXY=1` (`selfLookupHint`): the task has no DNS, and Node's
-fetch and https dial the host themselves instead of the proxy in
-`HTTPS_PROXY`, so the proxy refused nothing and no violation said why. The
-hint says Node 22 then warns at start, and adds
-`allow: { network: ['<host>'] }` when no entry covers the host. vx does
-not set the variable itself: on Node 22 every process would print that warning
-(`sandbox-dns-hint.unsafe.test.ts`).
+vx reads no client's error: a refused loopback port or a lookup a client
+makes itself (it has no DNS; only the proxy in `HTTPS_PROXY` resolves)
+leaves the client's own message.
 
 `releaseBridges` also unlinks each port's socket. The task's socat dies
 with the namespace and never removes it, so every bridged run left one
@@ -1918,8 +1867,6 @@ export function sandboxFix(
   reads?: readonly string[], // its allow.read as written
   ignored?: (dir: string) => boolean, // whether git ignores new files in a project directory (miss-outcome asks git, once a run each)
 ): NonNullable<TaskOutcome['sandboxFix']> | undefined
-// a refused write of a per-run name (`*.bun-build`, `pytest-cache-files-*`): an ignore glob, not a grant
-export function perRunWriteHint(violations, projectDir, workspaceRoot): SandboxViolation | undefined
 // a refused write at the workspace root that the project's own config meant
 export function misrootedWriteHint(
   violations,
