@@ -5478,7 +5478,7 @@ the JSON keeps them absolute.
 | `git`              | git's version, or `(not found)`                          |
 | `git status cache` | whether git's two speed-ups for `git status` are on      |
 | `workspace config` | why `.vx/workspace` did not load; only then printed      |
-| `plugins`          | each plugin `.vx/workspace.*` declares, and its seams    |
+| `plugins`          | each plugin `.vx/workspace.*` loads here, and its seams  |
 | `workers`          | how many tasks a run starts at once, and why             |
 | `memory`           | the memory a memory-packing schedule budgets             |
 | `cache dir`        | the index and this workspace's run history, size on disk |
@@ -5490,6 +5490,10 @@ the JSON keeps them absolute.
 | `sandbox`          | whether the sandbox can start here                       |
 | `settings`         | settings a variable, the workspace or a plugin changed   |
 | `orphans`          | cache files the index has no row for                     |
+
+A plugin call that returns nothing here is not counted: `github()` off
+GitHub Actions, `gitlab()` off GitLab CI. `CI=true GITHUB_ACTIONS=true
+vx info` shows the row a runner sees.
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">git status cache</span></summary>
