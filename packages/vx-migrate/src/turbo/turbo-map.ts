@@ -269,6 +269,12 @@ export interface MapTurboOptions {
    */
   manifestField?(key: 'name' | 'version'): unknown
   /**
+   * A written config's: the `$npm_*` a package's own files read
+   * (`npmVarsReadIn`), defined as if its scripts named them. The live
+   * plugin defines them for every script.
+   */
+  filesRead?(dir: string): ReadonlySet<string>
+  /**
    * The mapping runs where the tasks will (`turbo()`), writing no file.
    * Absent, `bunx @vzn/vx-migrate` writes the configs.
    */
@@ -1468,7 +1474,8 @@ export async function mapTurboWorkspace(
           scripts,
           pnp,
           runsScriptHooks(meta.dir, hookMemo) ?? false,
-          opts.manifestField === undefined,
+          opts.manifestField === undefined ||
+            opts.filesRead?.(meta.dir).has('npm_lifecycle_event') === true,
         )
       if (defFor(name)!['interruptible'] === true) interruptible.push(`${meta.name}#${name}`)
       const mapped = buildTask(
@@ -1886,7 +1893,10 @@ function npmScriptEnv(
   // no import, gives every script both: a file the script runs reads them too
   // (`process.env.npm_package_version` in a Vite config or a build script
   // built `undefined`).
-  const named = new Set([...exec.command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]))
+  const named = new Set([
+    ...[...exec.command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]),
+    ...(opts.filesRead?.(meta.dir) ?? []),
+  ])
   // `yarn run <name>` sets its own.
   const live = opts.manifestField === undefined && exec.command !== yarnRun(script)
   const wanted = (v: string) => named.has(v) || live
@@ -1902,7 +1912,7 @@ function npmScriptEnv(
   // Live, every script, as `<pm> run` sets it: a file it runs reads it too
   // (a webpack config's `process.env.npm_lifecycle_event`). A folded command
   // sets each part's own (`foldScriptHooks`' `events`).
-  if (unfolded && (live || readsLifecycleEvent(exec.command)))
+  if (unfolded && (live || named.has('npm_lifecycle_event') || readsLifecycleEvent(exec.command)))
     define['npm_lifecycle_event'] = script
   if (Object.keys(define).length > 0) exec.env = { ...exec.env, define }
 }

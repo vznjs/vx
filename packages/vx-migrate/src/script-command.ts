@@ -121,6 +121,62 @@ const QUOTE_ARGS =
   `vx_r="$vx_r\${vx_s%%"$vx_q"*}'\\''"; vx_s=\${vx_s#*"$vx_q"};; *) break;; esac; done; ` +
   `vx_a="$vx_a '$vx_r$vx_s'"; done`
 
+/**
+ * The `$npm_*` variables `<pm> run` sets that each package's own committed
+ * files read (a Vite config's `process.env.npm_package_version`, a webpack
+ * config's `npm_lifecycle_event`), by package directory: a written config
+ * defines these as if the script named them. Inlined, the script ran
+ * without them and built `undefined`. A file counts for the deepest package
+ * holding it; its manifest, docs and vx's own files do not count. Outside a
+ * git repository, none.
+ */
+export function npmVarsReadIn(dirs: readonly string[]): (dir: string) => ReadonlySet<string> {
+  const none: ReadonlySet<string> = new Set()
+  const at = new Map<string, Set<string>>()
+  const top = dirs.length === 0 ? '' : gitOut(dirs[0]!, ['rev-parse', '--show-toplevel']).trim()
+  if (top === '') return () => none
+  const out = gitOut(top, [
+    'grep',
+    '-I',
+    '-o',
+    '-z',
+    '-E',
+    'npm_(package_(name|version)|lifecycle_event)',
+    '--',
+    '.',
+    ':!:**/package.json',
+    ':!:package.json',
+    ':!:*.md',
+    ':!:**/vx.config.*',
+    ':!:vx.config.*',
+    ':!:**/vx.lock.json',
+    ':!:vx.lock.json',
+    ':!:.vx',
+  ])
+  const byDepth = [...dirs].sort((a, b) => b.length - a.length)
+  for (const line of out.split('\n')) {
+    const cut = line.indexOf('\0')
+    if (cut === -1) continue
+    const file = path.join(top, line.slice(0, cut))
+    const owner = byDepth.find((d) => file.startsWith(d.endsWith(path.sep) ? d : d + path.sep))
+    if (owner === undefined) continue
+    let vars = at.get(owner)
+    if (vars === undefined) at.set(owner, (vars = new Set()))
+    vars.add(line.slice(cut + 1))
+  }
+  return (dir) => at.get(dir) ?? none
+}
+
+/** git's answer, or '' when it fails or cannot start (no git, a directory that is gone). */
+function gitOut(cwd: string, args: string[]): string {
+  try {
+    const r = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'ignore' })
+    return r.exitCode === 0 ? r.stdout.toString() : ''
+  } catch {
+    return ''
+  }
+}
+
 /** `yarn run <name>`, the name one shell word: `a b` ran script `a` with an argument. */
 export function yarnRun(name: string): string {
   return `yarn run ${shellQuote(name)}`

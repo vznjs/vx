@@ -43,6 +43,7 @@ import {
   ownerOf,
   readsLifecycleEvent,
   runsHook,
+  npmVarsReadIn,
   runsScriptHooks,
 } from './script-command.js'
 import {
@@ -289,12 +290,16 @@ function npmEnv(
   script: string,
   folded: boolean,
   manifest: { readonly name?: unknown; readonly version?: unknown },
+  /** The ones the package's own files read (`npmVarsReadIn`): as if the command named them. */
+  filesRead: ReadonlySet<string> = new Set(),
 ): { define: Record<string, unknown>; unset: string[]; readsManifest: boolean } {
   const define: Record<string, unknown> = {}
   const unset: string[] = []
   let readsManifest = false
-  if (!folded && readsLifecycleEvent(command)) define['npm_lifecycle_event'] = script
-  for (const [, v] of command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)) {
+  if (!folded && (readsLifecycleEvent(command) || filesRead.has('npm_lifecycle_event')))
+    define['npm_lifecycle_event'] = script
+  const named = [...command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]!)
+  for (const v of [...named, ...filesRead]) {
     if (v! in define || unset.includes(v!)) continue
     if (v === 'npm_package_name' || v === 'npm_package_version') {
       const key = v === 'npm_package_name' ? 'name' : 'version'
@@ -744,6 +749,7 @@ export function migrateScripts(
   const projects: GeneratedProject[] = []
   const hookMemo = new Map<string, Owner>()
   const tsc = onceReader()
+  const filesRead = npmVarsReadIn(metas.map((m) => m.dir))
   // The workspace root among members: many of its scripts run the workspace
   // (`npm run build --workspaces`, `pnpm -r build`), and a root task made of
   // one ran every member's build again under `--all`. A hand-written
@@ -996,6 +1002,7 @@ export function migrateScripts(
         own,
         hook(`post${name}`) ? (scripts[`post${name}`] as string) : undefined,
         name,
+        filesRead(meta.dir).has('npm_lifecycle_event'),
       )
       if (hooks.length > 0) {
         todos.push(
@@ -1050,7 +1057,7 @@ export function migrateScripts(
         )
       }
       const exec: Record<string, unknown> = { command }
-      const npm = npmEnv(command, name, hooks.length > 0, meta.packageJson)
+      const npm = npmEnv(command, name, hooks.length > 0, meta.packageJson, filesRead(meta.dir))
       if (Object.keys(npm.define).length > 0) exec['env'] = { define: npm.define }
       if (npm.readsManifest) readsManifest = true
       for (const v of npm.unset) {

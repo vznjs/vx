@@ -2,6 +2,7 @@
 // through the mapper the `nx()` plugin runs live, as a migration plan.
 
 import path from 'node:path'
+import { npmVarsReadIn } from './script-command.js'
 import {
   type GeneratedProject,
   type MigrationFormat,
@@ -39,6 +40,7 @@ export async function migrateNx(
     // The file this writes is each task's config.
     ownConfig: () => `vx.config.${format}`,
     manifestField: (key) => ({ raw: `pkg.${key}` }),
+    filesRead: npmVarsReadIn(metas.map((m) => m.dir)),
     migration: true,
   })
   // A reader whose `!` hides a committed file under another task's output

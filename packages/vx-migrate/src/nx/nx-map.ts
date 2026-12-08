@@ -250,6 +250,8 @@ export interface MapNxOptions {
    * values themselves (the plugin re-maps on a manifest edit).
    */
   readonly manifestField?: (key: 'name' | 'version') => unknown
+  /** `MapTurboOptions.filesRead`, for a written config. */
+  readonly filesRead?: (dir: string) => ReadonlySet<string>
   /**
    * A one-shot migration (`bunx @vzn/vx-migrate`), not the live plugin:
    * `nx-release-publish` is not written, and the notes and TODOs speak to
@@ -1007,6 +1009,7 @@ function buildTask(
     opts.hooks(meta.dir),
     meta.packageJson,
     opts.manifestField,
+    opts.filesRead?.(meta.dir) ?? new Set(),
     opts.executors,
     (p, t) =>
       !(p === nodeName && t === targetName) &&
@@ -1467,10 +1470,13 @@ function npmScriptEnv(
   manifest: { readonly name?: unknown; readonly version?: unknown },
   manifestField: MapNxOptions['manifestField'],
   todos: string[],
+  /** The ones the package's own files read (`npmVarsReadIn`): as if the command named them. */
+  filesRead: ReadonlySet<string> = new Set(),
 ): Record<string, unknown> {
   const env: Record<string, unknown> = {}
   const unset = new Set<string>()
-  for (const [, v] of command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)) {
+  const named = [...command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]!)
+  for (const v of [...named, ...filesRead]) {
     if (v === 'npm_lifecycle_event' && folded) continue
     const value =
       v === 'npm_package_name'
@@ -1543,6 +1549,7 @@ function mapCommand(
   hooks: string | false,
   manifest: { readonly name?: unknown; readonly version?: unknown },
   manifestField: MapNxOptions['manifestField'],
+  filesRead: ReadonlySet<string>,
   executors: NxExecutors | undefined,
   isTarget: (project: string, target: string) => boolean,
   outputsOptions: readonly string[],
@@ -1615,12 +1622,27 @@ function mapCommand(
     // load, so it is the placeholder with its todo.
     if (body !== undefined && body.length > 0) {
       // Nx runs `<pm> run <script>`: the hooks fold only where the manager runs them.
-      const command = scriptCommand(script, body, scripts, pnp, hooks, manifestField === undefined)
+      const command = scriptCommand(
+        script,
+        body,
+        scripts,
+        pnp,
+        hooks,
+        manifestField === undefined || filesRead.has('npm_lifecycle_event'),
+      )
       // `yarn run <name>` sets its own.
       const env =
         command === yarnRun(script)
           ? {}
-          : npmScriptEnv(command, script, command !== body, manifest, manifestField, todos)
+          : npmScriptEnv(
+              command,
+              script,
+              command !== body,
+              manifest,
+              manifestField,
+              todos,
+              filesRead,
+            )
       const mapped = shell(guardOutputs(command, outputsOptions), undefined, {
         env,
         readyWhen: undefined,
