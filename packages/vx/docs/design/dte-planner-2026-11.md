@@ -18,12 +18,7 @@ same engine (`plan/planner.ts`), event by event.
 
 ## The model
 
-**The machine.** A worker's tasks share its cores less what its machine
-spends besides them, as an earlier run measured it of its size (a 4-core
-small's runner agent and worker: 0.7 to 1.2 cores). Planned on all 4,
-main 6604a3b's first waves booked up to 4.75 task cores a small and their
-shards ran 1.5 to 2 times their history (2026-12-08). A worker is still
-held, and priced, at its machine's cores. While their cores fit,
+**The machine.** A worker's tasks share its cores. While their cores fit,
 each runs at its own pace; past them each runs at `cores / Σ cores`. A
 new worker costs its warm-up of held cores. A task fills a worker before
 another is asked: a 10-core task facing one free core asks a worker, and
@@ -31,9 +26,7 @@ two small tasks share a busy one rather than pay a warm-up. A task wider
 than every worker, ready now, may run on the whole cores free now, as
 many times as long as it is short of its cores, when that ends sooner
 than the worker whole later. A worker measuring more load than its tasks'
-history and its machine's own use say spreads the excess over its unmeasured
-tasks, else over all; the load it says is its tasks', its machine's own
-use as the orchestrator books it already out. A
+history says spreads the excess over its unmeasured tasks, else over all. A
 running task's pace is read from what its worker measures its tasks use,
 more or less than history's cores: its share of that use, never what the
 worker booked or its machine spends besides.

@@ -1285,7 +1285,6 @@ async function harness(
     pinWaitMs?: number
     warn?: (m: string) => void
     status?: (m: string) => void
-    learnedOther?: (size: string) => number | undefined
     warmUp?: (size: string) => number | undefined
     starts?: Map<string, number>
     /** Sizes the plan may ask, each ask started through `spawn`. */
@@ -1585,59 +1584,52 @@ it('holds a task for a machine from the moment core hands it over, and a stop th
   }
 })
 
-// Main afb260a: 0.93 core taken off each 4-core small left room for 3
-// shards; they ran at 2.6 of 4 cores while the rest waited 150-200 s.
-// A core from 1.5 on: a small's read 0.6 to 1.1 run to run, and one run
-// planned 3 shards a worker, the next 4.
-it('books what a machine spends besides the tasks in whole cores', async () => {
+// M (2026-12-08): "you should use my definitions, and then during the first
+// run, as you know, after the startup, what's the use by the system, you can
+// adjust that. Either add or remove more". A small declared 3 on a 4-core
+// machine takes 3 shards; once it measures 0.25 spent besides them, a fourth.
+it("gives a worker its declared cores, then its machine's less what it measures besides", async () => {
   const ids = ['t1', 't2', 't3', 't4']
-  const h = await harness(
-    new Map(ids.map((id) => node(id))),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { learnedOther: (size) => (size === 'small' ? 1.1 : undefined) },
-  )
+  const h = await harness(new Map(ids.map((id) => node(id))))
   try {
-    h.o.spawned('small#1', { size: 'small', cpu: 4, memory: 100 })
+    h.o.spawned('small#1', { size: 'small', cpu: 3, memory: 100 })
     const a = await h.worker(4, 'small#1')
     await Bun.sleep(50)
     for (const id of ids) void h.o.execute(h.req(id))
-    expect(await a.batches()).toEqual([['t1', 't2', 't3', 't4']])
-  } finally {
-    await h.stop()
-  }
-})
-
-// Main 12a2f64: a small read 3.7 of 4 cores busy under 3 shards, 0.7 of
-// it no task's and already booked as no whole core, so the fourth shard
-// the plan placed there waited for another worker.
-it("holds a worker's room by what its tasks use, not its machine's other cores again", async () => {
-  const ids = ['t1', 't2', 't3', 't4']
-  const h = await harness(
-    new Map(ids.map((id) => node(id))),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { learnedOther: (size) => (size === 'small' ? 0.7 : undefined) },
-  )
-  try {
-    h.o.spawned('small#1', { size: 'small', cpu: 4, memory: 100 })
-    const a = await h.worker(4, 'small#1')
-    await Bun.sleep(50)
-    for (const id of ids.slice(0, 3)) void h.o.execute(h.req(id))
     expect(await a.batches()).toEqual([['t1', 't2', 't3']])
     await a.say({
       type: 'report',
       running: ['t1', 't2', 't3'],
       batch: 1,
-      load: { cpu: 3.7, memory: 0, tasks: 3 },
+      load: { cpu: 3.25, memory: 0, tasks: 3 },
     })
-    await Bun.sleep(50)
-    void h.o.execute(h.req('t4'))
     expect(await a.batches()).toEqual([['t4']])
+  } finally {
+    await h.stop()
+  }
+})
+
+// The other way: declared all 4 of its cores, a small whose machine measures
+// 2 spent besides its 2 tasks is given 2, and a third waits for room.
+it('takes cores off a worker whose machine measures more spent besides than declared', async () => {
+  const ids = ['t1', 't2', 't3']
+  const h = await harness(new Map(ids.map((id) => node(id))))
+  try {
+    h.o.spawned('small#1', { size: 'small', cpu: 4, memory: 100 })
+    const a = await h.worker(4, 'small#1')
+    await Bun.sleep(50)
+    for (const id of ids.slice(0, 2)) void h.o.execute(h.req(id))
+    expect(await a.batches()).toEqual([['t1', 't2']])
+    for (let i = 0; i < 12; i++)
+      await a.say({
+        type: 'report',
+        running: ['t1', 't2'],
+        batch: 1,
+        load: { cpu: 4, memory: 0, tasks: 2 },
+      })
+    await Bun.sleep(50)
+    void h.o.execute(h.req('t3'))
+    expect(await Promise.race([a.batches(), Bun.sleep(1000).then(() => 'none')])).toBe('none')
   } finally {
     await h.stop()
   }

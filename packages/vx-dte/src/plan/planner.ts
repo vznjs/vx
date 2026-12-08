@@ -21,12 +21,6 @@ export interface PlannerSize {
   readonly pace?: number
   /** How far its tasks' times strayed from history's, an earlier run (`measures.ts` `paceSpreadId`). */
   readonly paceSpread?: number
-  /**
-   * The cores its machines spent besides the run's tasks, an earlier run (`othersOf`): what its tasks never have.
-   * Planned on all 4 of a small's cores, main 6604a3b's first waves booked up to 4.75 beside 0.8 to 1.1 spent
-   * besides, and their shards ran 1.5 to 2 times their history; one hit the 120 s timeout (2026-12-08).
-   */
-  readonly other?: number
 }
 
 /** What history knew of a task: its time alone (ms) and the cores it kept busy. */
@@ -67,7 +61,7 @@ export interface PlannerFits {
   on?(task: string, worker: string, now: boolean): boolean
   size?(task: string, size: PlannerSize): boolean
   stay?(worker: string): boolean
-  /** Cores the worker's tasks take now, as measured or booked, never what its machine spends besides: what room it has. */
+  /** Cores the worker uses now, as measured, booked or besides its tasks: what room it has. */
   load?(worker: string): number
   /** Cores the worker's tasks use now, as measured: their pace. Undefined: not measured yet. */
   use?(worker: string): number | undefined
@@ -145,8 +139,7 @@ export class Planner {
         after,
       },
       sizes.map((s) => ({
-        cores: s.cores - (s.other ?? 0),
-        ...(s.other === undefined ? {} : { other: s.other }),
+        cores: s.cores,
         max: s.max,
         platform: s.platform,
         warmUpMs: s.warmUpMs,
@@ -259,10 +252,7 @@ export class Planner {
     const sized = size === undefined ? undefined : this.sizeIx.get(size)
     const z = sized ?? this.loose.get(platform)
     if (z === undefined) return
-    this.name(
-      sized === undefined ? this.engine.adopt(z, t, cores) : this.engine.adopt(z, t),
-      worker,
-    )
+    this.name(this.engine.adopt(z, t, sized === undefined ? cores : this.sizes[z]!.cores), worker)
   }
 
   knows(worker: string): boolean {
@@ -273,6 +263,12 @@ export class Planner {
   joined(worker: string, t: number): void {
     const w = this.workerIx.get(worker)
     if (w !== undefined) this.engine.joined(w, t)
+  }
+
+  /** Joined `worker`'s tasks have `cores` now: its machine's less what that spends besides, as measured. */
+  resize(worker: string, cores: number): void {
+    const w = this.workerIx.get(worker)
+    if (w !== undefined) this.engine.resize(w, cores)
   }
 
   /** `worker` is gone (left, lost, faulty, cancelled): what it held runs elsewhere. */

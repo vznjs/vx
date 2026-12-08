@@ -158,8 +158,6 @@ export interface OrchestratorOptions {
   readonly bases?: Map<string, number>
   /** Each server's start, ms, as workers measure it: updated in place. */
   readonly starts?: Map<string, number>
-  /** A size's cores its machines spent besides an earlier run's tasks (`othersOf`). */
-  readonly learnedOther?: (size: string) => number | undefined
   /** A size's warm-up as the plan expects it before any of it joins: an earlier run's, else the default. */
   readonly warmUp?: (size: string) => number | undefined
   /** The run's cache, by key: what workers save to and this machine restores from. */
@@ -975,11 +973,10 @@ export class Orchestrator extends RunReport<Worker> {
         for (const sv of job.need.servers ?? []) p.servers.add(sv.id)
         return true
       },
-      // What its tasks take now (`used`), less what its machine spends besides: the plan gives that none of
-      // its cores. Its size's learned other in place of this one moved the room by the difference.
+      // What it uses now: its tasks' measured use and what it books besides (`used`).
       load: (worker) => {
         const a = byLabel.get(worker)
-        return a === undefined ? 0 : this.used(a).cores - this.otherOf(a)
+        return a === undefined ? 0 : this.used(a).cores
       },
       // What its tasks use, as measured: their pace (`taskUse`).
       use: (worker) => {
@@ -1239,15 +1236,15 @@ export class Orchestrator extends RunReport<Worker> {
    * shards on 4 cores at once, 28 failed (main bf77a58, 2026-10-23).
    */
   private used(a: Worker): { cores: number; memory: number } {
-    const booked = { cores: a.usedCores + this.otherOf(a), memory: a.usedMemory }
+    const booked = { cores: a.usedCores, memory: a.usedMemory }
     const l = a.load
-    if (l === undefined || a.cores !== a.reported.cores) return booked
-    // Its tasks' own use where it says it, beside the other cores booked:
-    // the machine's whole reading counted those twice, so a small at 3.7
-    // of 4 cores under 3 shards never took the fourth the plan gave it,
-    // and a Mac whose shard's CPU goes unread ran one where the plan
-    // placed two (main 12a2f64: 63 s waiting for room, 2026-11-12).
-    let cores = l.tasks === undefined ? l.cpu : l.tasks + this.otherOf(a)
+    if (l === undefined) return booked
+    // Its tasks' own use where it says it: what its machine spends besides is
+    // out of its cores (`heard`). The machine's whole reading counted that
+    // twice, so a small at 3.7 of 4 cores under 3 shards never took the
+    // fourth the plan gave it, and a Mac whose shard's CPU goes unread ran
+    // one where the plan placed two (main 12a2f64: 63 s waiting for room, 2026-11-12).
+    let cores = l.tasks ?? Math.max(0, l.cpu - this.otherOf(a))
     let memory = l.memory
     for (const j of a.busy.values())
       if (j.held !== undefined && (j.sentAt ?? 0) > l.at) {
@@ -1265,11 +1262,7 @@ export class Orchestrator extends RunReport<Worker> {
   private taskUse(a: Worker): number | undefined {
     const l = a.load
     if (l === undefined) return undefined
-    let cores = l.tasks
-    if (cores === undefined) {
-      if (a.cores !== a.reported.cores) return undefined
-      cores = Math.max(0, l.cpu - this.otherOf(a))
-    }
+    let cores = l.tasks ?? Math.max(0, l.cpu - this.otherOf(a))
     for (const j of a.busy.values())
       if (j.held !== undefined && (j.sentAt ?? 0) > l.at) cores += j.held.cores
     return cores
@@ -1285,25 +1278,9 @@ export class Orchestrator extends RunReport<Worker> {
     return !joined.has(id) && !this.unstarted.has(id) && !this.cancelled.has(id)
   }
 
-  /**
-   * What `a`'s machine spends besides the run's tasks, where its machine is
-   * the size it was given (a bigger one's spare cores take it): as it said,
-   * or before its first frame, as its size's did. Booked on all 4 cores until
-   * it said, a small just joined took six shards the plan gave three; its
-   * machine ran busy for 50 s and they ran 1.7 times their history (main
-   * f2ddcb6, 2026-11-12).
-   */
+  /** The cores `a`'s machine has past what the run gives it: what it spends besides the run's tasks. */
   private otherOf(a: Worker): number {
-    if (a.cores !== a.reported.cores) return 0
-    return otherCores(a.other ?? this.sizeOther(a) ?? 0)
-  }
-
-  /** What machines of `a`'s size spent besides the run's tasks: this run's, else an earlier run's. */
-  private sizeOther(a: Worker): number | undefined {
-    const size = a.declared?.size
-    if (size === undefined) return undefined
-    const o = this.othersOf().get(size) ?? this.o.learnedOther?.(size)
-    return o === undefined ? undefined : Math.min(a.cores / 2, o)
+    return Math.max(0, a.reported.cores - a.cores)
   }
 
   /**
@@ -1356,14 +1333,24 @@ export class Orchestrator extends RunReport<Worker> {
     // agent alone took 0.2 to 0.6 of a 4-core small's cores, and its
     // machine 0.6 to 1.1 past its tasks, so shards booked on all 4 ran
     // 30% past their history (main 36e410f, 2026-11-10).
+    // M (2026-12-08): the user's definition says the cores a worker's tasks have, the system's
+    // reserved; never guessed from history. Measured once it runs tasks, its cores follow: its
+    // machine's less what it spends besides, more or fewer than declared.
     if (Number.isFinite(tasks) && a.busy.size > 0) {
-      const o = Math.min(a.cores / 2, Math.max(0, a.load.cpu - tasks))
-      // Moved from its size's, not set by its first frame: that frame, its
+      const o = Math.max(0, a.load.cpu - tasks)
+      // Moved from its definition's reserve, not set by its first frame: that frame, its
       // tasks' setup counted and their commands not yet, read 2 of a small's
-      // 4 cores, and every small after it was booked and planned at 2
-      // (2026-11-12).
-      const was = a.other ?? this.sizeOther(a)
-      a.other = was === undefined ? o : was + (o - was) * OTHER_WEIGHT
+      // 4 cores (2026-11-12).
+      const was = a.other ?? a.reported.cores - a.given
+      a.other = was + (o - was) * OTHER_WEIGHT
+      const cores = Math.min(
+        a.reported.cores,
+        Math.max(a.given / 2, a.reported.cores - otherCores(a.other)),
+      )
+      if (cores !== a.cores) {
+        a.cores = cores
+        this.bound?.resize(a.label, cores)
+      }
     }
     this.trace.load(a.label, a.load.cpu, a.load.at, Number.isFinite(tasks) ? tasks : undefined)
   }
@@ -2214,6 +2201,7 @@ export class Orchestrator extends RunReport<Worker> {
         done: [],
         usage: new Usage(),
         cores,
+        given: cores,
         memory,
         reported: { cores: Number(info.cores), memory: Number(info.memory) },
         platform: this.o.joinedPlace?.(spawn?.declared.size, platform) ?? platform,

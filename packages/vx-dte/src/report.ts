@@ -4,14 +4,7 @@
 // places tasks and fills this record as they run.
 
 import { ui, type MachineReport, type WorkerAdvice } from '@vzn/vx'
-import {
-  advise,
-  type Fleets,
-  type PlanTask,
-  type Size,
-  spreadMs,
-  otherCores,
-} from './plan/index.js'
+import { advise, type Fleets, type PlanTask, type Size, spreadMs } from './plan/index.js'
 import { playAside } from './replays.js'
 import type { Usage, UsageStats } from './usage.js'
 
@@ -28,8 +21,13 @@ export interface Declared {
 
 /** A worker as the record reads it. */
 export interface RecordedWorker {
-  /** What the run gives it: its machine, held to its declared size. */
-  readonly cores: number
+  /**
+   * What the run gives it now: its declared cores (`given`) until its machine's
+   * own use is measured, then its machine's cores less that use (`heard`).
+   */
+  cores: number
+  /** Its declared cores, held to its machine's: what the user said its tasks have. */
+  readonly given: number
   readonly memory: number
   /** What its machine has, as it reported on joining. */
   readonly reported: { readonly cores: number; readonly memory: number }
@@ -211,12 +209,24 @@ export class RunReport<W extends RecordedWorker> {
     )
   }
 
-  /** Each size's cores its machines spent besides the run's tasks, on average: what the plan leaves it. */
+  /** Each size's cores the run gave its workers once it measured what their machines spent besides, on average. */
+  usableOf(): Map<string, number> {
+    const sum = new Map<string, [number, number]>()
+    for (const a of [...this.workers.values(), ...this.gone]) {
+      const size = a.declared?.size
+      if (size === undefined || a.other === undefined) continue
+      const [s, n] = sum.get(size) ?? [0, 0]
+      sum.set(size, [s + a.cores, n + 1])
+    }
+    return new Map([...sum].map(([size, [s, n]]) => [size, s / n]))
+  }
+
+  /** Each size's cores its machines spent besides the run's tasks, on average: what history keeps of it. */
   othersOf(): Map<string, number> {
     const sum = new Map<string, [number, number]>()
     for (const a of [...this.workers.values(), ...this.gone]) {
       const size = a.declared?.size
-      if (size === undefined || a.other === undefined || a.cores !== a.reported.cores) continue
+      if (size === undefined || a.other === undefined) continue
       const [s, n] = sum.get(size) ?? [0, 0]
       sum.set(size, [s + a.other, n + 1])
     }
@@ -342,7 +352,7 @@ export class RunReport<W extends RecordedWorker> {
     for (const t of r.tasks)
       work.set(t.platform, (work.get(t.platform) ?? 0) + t.cores * (t.ms ?? 0))
     const all = [...this.workers.values(), ...this.gone]
-    const others = this.othersOf()
+    const usable_ = this.usableOf()
     const offered =
       sizes.length > 0
         ? sizes.filter((s) => s.max > 0)
@@ -353,7 +363,8 @@ export class RunReport<W extends RecordedWorker> {
       let least = Infinity
       for (const s of offered) {
         if (platform !== undefined && s.platform !== undefined && s.platform !== platform) continue
-        const usable = Math.max(s.cpu / 2, s.cpu - otherCores(others.get(s.name) ?? 0))
+        // as the run gave its workers: their machine less what it spent besides, else as declared
+        const usable = usable_.get(s.name) ?? s.cpu
         const warm = r.warm(s.platform ?? platform)
         const each = usable * Math.max(0, within - warm)
         const n = each > 0 && Number.isFinite(each) ? Math.max(1, Math.ceil(w / each)) : 1
