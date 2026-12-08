@@ -638,7 +638,7 @@ git checkout packages`) was no event to its own arm, nor to the
      and a project's `files` stop at a project nested in it, as its key
      does (the root's default `build`, `**`, took a package's `dist/`
      write for an edit) —
-     the directory holding an output tree, `outputContainer`, which the
+     the directory holding an output tree, `outputContainers` (each brace alternative its own), which the
      clean before a miss prunes and the task re-creates; a literal entry
      is its whole tree, as in the schema (`makeWatchIgnore`, pinned in
      `tests/watch-rules.test.ts`; end to end in

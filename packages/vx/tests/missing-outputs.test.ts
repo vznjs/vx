@@ -99,8 +99,14 @@ describe('a declared literal output that matches no files', () => {
           inputs: { files: ['src/**'] }, outputs: { files: ['maps/*', 'maps/assets/*.js'] }, cache: true },
         pagelink: { exec: { command: 'mkdir -p real/assets && ln -sfn real linked && echo p > real/index.html && echo a > real/assets/a.js' },
           inputs: { files: ['src/**'] }, outputs: { files: ['linked/*'] }, cache: true },
+        pagebrace: { exec: { command: 'mkdir -p s2/assets && echo p > s2/index.html && echo a > s2/assets/a.js' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['{s2,s3}/*'] }, cache: true },
+        pagestar: { exec: { command: 'mkdir -p ww/s/assets && echo a > ww/s/assets/a.js' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['ww/*/*'] }, cache: true },
         pageempty: { exec: { command: 'mkdir -p hollow/assets && echo p > hollow/index.html' },
           inputs: { files: ['src/**'] }, outputs: { files: ['hollow/*'] }, cache: true },
+        dotlost: { exec: { command: 'true' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['./cov/**', '{./cov2,cov3}/**'] }, cache: true },
         noop: { exec: { command: 'true' },
           inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
       } }\n`,
@@ -134,6 +140,12 @@ describe('a declared literal output that matches no files', () => {
     expect(r.lines[0]).toContain('— a folder was declared, a file was written: out2')
     const d = await runTask('slashdir')
     expect([d.ok, d.lines]).toEqual([true, []])
+  })
+
+  // `./cov/**` split into `.`, a folder always there, so the line missed the
+  // advice for an output written only sometimes; a brace's `{./cov2` too.
+  it('reads a respelled output as the key does when it wrote none', async () => {
+    expect((await runTask('dotlost')).lines[0]).toContain('— it wrote none of its outputs:')
   })
 
   it('fails an uncached task too', async () => {
@@ -249,6 +261,13 @@ describe('a declared literal output that matches no files', () => {
         '[vx] app#page: outputs site/* reach the folder site/assets, which a wildcard saves only while empty, and site/assets/a.js is in it — the result stands, but is not saved: a hit would restore the outputs without it. Write site/**',
       ],
     ])
+  })
+
+  // The advice is the folder's parent, whole: `{s2,s3}/*` and `ww/*/*` had
+  // no fixed head and said "Write **", which takes the project's config.
+  it("advises the reached folder's parent, whole, for a glob with no fixed head", async () => {
+    expect((await runTask('pagebrace')).lines[0]).toEndWith('Write s2/**')
+    expect((await runTask('pagestar')).lines[0]).toEndWith('write ww/*/**')
   })
 
   it('CONTROL: a folder another output saves, takes back or leaves empty is saved', async () => {

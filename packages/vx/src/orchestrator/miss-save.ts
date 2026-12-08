@@ -25,9 +25,11 @@ import { WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
 import type { TaskNode, TaskOutcome } from '../graph/index.js'
 import {
   anyTaskGlob,
+  braceAlternatives,
   asTrees,
   isLiteralPattern,
   literalPath,
+  normalizeGlob,
   outputDirPrefixes,
   outputExcluded,
   printable,
@@ -370,7 +372,7 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
     warnOf(log)(
       `[vx] ${node.id}: outputs ${r.glob} reach the folder ${printable(r.folder)}${more}, which a wildcard ` +
         `saves only while empty, and ${printable(r.file)} is in it — the result stands, but is not ` +
-        `saved: a hit would restore the outputs without it. Write ${wholeTreeOf(r.glob)}`,
+        `saved: a hit would restore the outputs without it. Write ${wholeTreeOf(r.glob, r.folder)}`,
     )
     markWritten(a, outputFiles, wsOutputFiles)
     return { landed: Promise.resolve({}) }
@@ -859,8 +861,24 @@ function headOf(glob: string): string {
   return p === '.' ? '' : p
 }
 
-/** What to write to save a reached folder: the glob's fixed head, whole. */
-export function wholeTreeOf(glob: string): string {
-  const head = headOf(glob)
+/**
+ * What to write to save a reached folder: the glob down to the folder's
+ * parent, whole. The fixed head alone said `**` for `{dist,out}/*` and
+ * `ww/*\/*`, which takes the project's config.
+ */
+export function wholeTreeOf(glob: string, folder: string): string {
+  const depth = folder.split('/').length - 1
+  const alt =
+    braceAlternatives(glob)
+      .map(normalizeGlob)
+      .find((a) =>
+        taskGlob(
+          a
+            .split('/')
+            .slice(0, depth + 1)
+            .join('/'),
+        ).match(folder),
+      ) ?? normalizeGlob(glob)
+  const head = alt.split('/').slice(0, depth).join('/')
   return head === '' ? '**' : `${head}/**`
 }

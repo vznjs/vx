@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   asTrees,
+  braceAlternatives,
   executablePath,
   gitCaseArgs,
   gitEnv,
@@ -98,7 +99,7 @@ export function makeWatchIgnore(
   // every other path.
   const declared = [...outputs].map(([dir, globs]) => {
     const abs = path.resolve(dir)
-    const containers = globs.map(outputContainer).filter((c) => c !== '')
+    const containers = globs.flatMap(outputContainers)
     return [abs, outputMatcher(globs), containers, linkedContainers(abs, containers)] as const
   })
   // A path some task takes as an INPUT is never an output to ignore, even when
@@ -263,10 +264,7 @@ function taskReads(inputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>
             taskGlob(g),
           ),
           // The directory an own output lives in is the task's too (`makeWatchIgnore`).
-          globs
-            .filter((g) => g.startsWith('!'))
-            .map((g) => outputContainer(g.slice(1)))
-            .filter((c) => c !== ''),
+          globs.filter((g) => g.startsWith('!')).flatMap((g) => outputContainers(g.slice(1))),
           asTrees(globs.filter((g) => !g.startsWith('!'))).map(reach),
           ownTrees(globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))),
         ] as const,
@@ -329,12 +327,16 @@ function realThrough(p: string): string {
  * container; a pattern's is `staticPrefix` — the same rule the sandbox
  * baseline and the deferral gate read.
  */
-function outputContainer(raw: string): string {
-  const glob = normalizeGlob(raw)
-  if (glob.startsWith('!')) return ''
-  if (isLiteralPattern(glob)) return glob.replace(/\/+$/, '')
-  const prefix = staticPrefix(glob)
-  return prefix === '.' || prefix === '/' ? '' : prefix
+function outputContainers(raw: string): string[] {
+  if (raw.startsWith('!')) return []
+  // Each brace alternative on its own: `{dist,lib}/**` had no fixed prefix,
+  // and the re-created `dist` ran a second cycle per edit.
+  return braceAlternatives(raw).flatMap((alt) => {
+    const glob = normalizeGlob(alt)
+    if (isLiteralPattern(glob)) return [glob.replace(/\/+$/, '')].filter((c) => c !== '')
+    const prefix = staticPrefix(glob)
+    return prefix === '.' || prefix === '/' ? [] : [prefix]
+  })
 }
 
 /**

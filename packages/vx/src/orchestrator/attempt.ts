@@ -18,7 +18,15 @@ import {
 } from '../exec/index.js'
 import { keyedOutsideGrants, sandboxReads } from '../sandbox/index.js'
 import { isLocalExecutor, localExecutor } from './local-executor.js'
-import { printable, relPosix, span, taskEnvSource, UserError } from '../util/index.js'
+import {
+  braceAlternatives,
+  normalizeGlob,
+  printable,
+  relPosix,
+  span,
+  taskEnvSource,
+  UserError,
+} from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import { tagged } from '../ui/index.js'
 import {
@@ -790,7 +798,7 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
     (reached.length > 0
       ? ` — ${reached[0]!.glob} reached ${reached.length === 1 ? 'the folder' : 'the folders'} ` +
         `${reached.map((r) => printable(r.folder)).join(', ')}, which a wildcard saves only while ` +
-        `empty: write ${wholeTreeOf(reached[0]!.glob)}`
+        `empty: write ${wholeTreeOf(reached[0]!.glob, reached[0]!.folder)}`
       : '') +
     (left.length > 0
       ? ` — ${left.map(printable).join(', ')} survived the clean, which the task declares neither input nor ` +
@@ -889,8 +897,10 @@ function wroteNone(
   outputs: readonly (readonly [string, string])[],
 ): boolean {
   const named = new Set(missing)
-  return outputs.every(
-    ([base, g]) =>
-      g.startsWith('!') || (named.has(g) && !existsSync(path.join(base, g.split('/')[0]!))),
-  )
+  // Each alternative's top folder as the key spells it: raw, `./cov/**` asked of `.`.
+  const top = (base: string, g: string) =>
+    braceAlternatives(g).every(
+      (alt) => !existsSync(path.join(base, normalizeGlob(alt).split('/')[0]!)),
+    )
+  return outputs.every(([base, g]) => g.startsWith('!') || (named.has(g) && top(base, g)))
 }
