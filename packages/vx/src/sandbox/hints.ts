@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import type { SandboxViolation } from '../exec/index.js'
 import { lstatOrAbsent, procfsIsOwn, relPosix, statOrAbsent, taskGlobOf } from '../util/index.js'
 import { bindableWrites } from './binds.js'
-import { atOrUnder, loopbackPorts, toRealPath } from './paths.js'
+import { atOrUnder, isCredential, loopbackPorts, toRealPath } from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
 import { hiddenLink, hiddenReadsOutside, refusedWritesOutside } from './violations.js'
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
@@ -282,6 +282,9 @@ export function addHints(
       (p) =>
         atOrUnder(p, root) &&
         !walls.some((w) => atOrUnder(p, w) && !atOrUnder(root, w)) &&
+        // A dependency that probed `.env` and swallowed the miss must not be
+        // told how to reach it (fix.ts, Security 2026-10-12).
+        !isCredential(p, []) &&
         statOrAbsent(p)?.isFile() === true,
     )
     if (hidden.length > 0)

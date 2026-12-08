@@ -65,7 +65,8 @@ Three more companions, split 2026-09-09 as pure code motion:
 - `sandbox/paths.ts` — `toRealPath`, `absolutize`, `atOrUnder`,
   `isUnderAny`, `sandboxReads`, `unique`, `grantAlternatives`,
   `unmountable`, `nameDir` / `wildcardAt` / `globOf` (a project
-  directory whose name holds a wildcard, read as a name).
+  directory whose name holds a wildcard, read as a name), `isCredential`
+  (a `.env` or credential-store path no hint grants).
 - `sandbox/deny-scan.ts` — `scopedMandatoryDenies`: SRT's mandatory
   write denies (`.bashrc`, `.mcp.json`, `.vscode/`, `.git/hooks`, …),
   found within each task's write grants instead of the whole root.

@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { InputsConfig, TaskOutputs } from '../config.js'
 import type { SandboxViolation } from '../exec/index.js'
-import { atOrUnder, MOUNT_WILDCARDS, toRealPath } from './paths.js'
+import { atOrUnder, isCredential, MOUNT_WILDCARDS, toRealPath } from './paths.js'
 import type { SandboxFix } from '../graph/index.js'
 import {
   braceAlternatives,
@@ -21,18 +21,6 @@ import {
 import { credentialStorePaths } from './request.js'
 
 type Kind = Exclude<keyof SandboxFix, 'withheld' | 'inputs' | 'workspaceFiles'>
-
-// A denial in a credential store is never turned into a grant: an agent
-// applies the fix as given, so a dependency probing ~/.ssh would get
-// its grant suggested and applied (Security, 2026-10-12). The stores are
-// the ones the sandbox denies: a hand copy here missed half of them.
-// `stores` is listed once a fix: listed per violation, 40,000 refused
-// writes held vx's loop 1.4 s, past half a DTE worker's 6 s silence.
-function isCredential(abs: string, stores: readonly string[]): boolean {
-  const base = path.basename(abs)
-  if (base === '.env' || base.startsWith('.env.')) return true
-  return stores.some((d) => abs === d || abs.startsWith(d + path.sep))
-}
 
 /** Where a fix is spelled from: the project's and the workspace root's canonical dirs. */
 interface Dirs {
