@@ -2448,6 +2448,9 @@ export default defineProject({
 - `ignore: { write: ['*.bun-build'] }`: a temp name Bun makes anew each
   run (`.<hex>-<n>.bun-build`, `.bun-pack.<hex>-<n>.tmp`) gets no `fix:`
   grant; the failure names its `ignore` glob instead.
+- `write: ['target/']` alone for a fresh `cargo build`, which makes
+  `target` as `targetoAvQw2` and renames it. The temp name gets no grant:
+  with `target/` granted, vx makes it first and the tool makes no temp.
 
 **A write grant reads wider**
 
