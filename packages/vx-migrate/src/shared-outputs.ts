@@ -215,6 +215,19 @@ function apart(dir: string, other: string): boolean {
   return head.length > 0 && !head.includes(name)
 }
 
+/**
+ * Do `ga` and `gb` meet only at the root of a tree one of them declares?
+ * Turbo's `dist-*\/**` also matches a file named `dist-*` (`zeroSegments`),
+ * which met build-types' `*.tsbuildinfo` at a name like
+ * `dist-x.tsbuildinfo` no tool writes: tldraw's 35 build-types ran
+ * uncached. Both are one segment, and the tree's owner declares `X/**` too.
+ */
+function besideTree(a: Cached, ga: string, b: Cached, gb: string): boolean {
+  const root = (c: Cached, g: string) => c.files.includes(`${g}/**`)
+  const named = (g: string) => !g.includes('/') && /[^*?]/.test(g)
+  return ga !== gb && named(ga) && named(gb) && (root(a, ga) || root(b, gb))
+}
+
 /** Does keeper `k`'s `ga` still reach `gb` once its `!` entries are read? */
 const hits = (k: Cached, ga: string, gb: string): boolean =>
   !k.back.has(gb) && outputsOverlap(ga, gb)
@@ -260,7 +273,7 @@ export function resolveSharedOutputs(tasks: GeneratedTask[]): GeneratedTask[] {
           k.files.filter((ga) => hits(k, ga, gb)).map((ga) => ({ k, ga, gb })),
         ),
       )
-      if (pairs.every((p) => separable(p.ga, p.gb))) {
+      if (pairs.every((p) => separable(p.ga, p.gb) || besideTree(p.k, p.ga, c, p.gb))) {
         for (const { k, gb } of pairs) {
           if (k.back.has(gb)) continue
           k.back.add(gb)
