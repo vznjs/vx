@@ -1120,6 +1120,13 @@ describe('vx why — what to do', () => {
     expect(kinds.length).toBeGreaterThan(5)
     expect(Object.keys(WHAT_TO_DO).sort()).toEqual([...new Set(kinds)].sort())
   })
+
+  // turbo()'s `globalDependencies: [".env"]` is a workspace command that
+  // prints the file: an edit there said only "drop timestamps and paths".
+  it('a runtime probe that moved names what it reads first', () => {
+    for (const k of ['runtime', 'ws-runtime'])
+      expect(WHAT_TO_DO[k]).toContain('what it reads changed (a file, a tool version)')
+  })
 })
 
 describe('vx why prints a file name (L-31)', () => {
