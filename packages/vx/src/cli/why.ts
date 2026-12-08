@@ -75,9 +75,10 @@ export const WHAT_TO_DO: Readonly<Record<string, string>> = {
   linked:
     'what the symlink points to changed (the file, or a file under the directory); an edit there re-runs by design',
   env: "the variable's value moved; one the task does not read belongs out of inputs.env",
-  runtime: 'the command printed something else; drop timestamps and paths from its output',
+  runtime:
+    'the command printed something else: what it reads changed (a file, a tool version), or its output holds a timestamp or path to drop',
   'ws-runtime':
-    'the workspace command printed something else; drop timestamps and paths from its output',
+    'the workspace command printed something else: what it reads changed (a file, a tool version), or its output holds a timestamp or path to drop',
   forward: 'the arguments after -- differ; the same arguments share one entry',
   config:
     "the task's evaluated config changed (its vx.config or a file it imports); `vx show <that task>` prints it as it is now",
