@@ -112,7 +112,6 @@ const Phi = (z: number): number => {
       (0.31938153 + k * (-0.356563782 + k * (1.781477937 + k * (-1.821255978 + k * 1.330274429))))
   return z >= 0 ? p : 1 - p
 }
-/** E[max(X, Y)] for independent normals X ~ N(a, va), Y ~ N(b, vb) (Clark 1961). */
 // the last k with T[k] <= x (0 when none): T is sorted
 const at = (T: readonly number[], x: number): number => {
   let lo = 0
@@ -130,6 +129,7 @@ const cvFrom = (n: number, s: number, sq: number): number => {
   const v = (sq - n * m * m) / (n - 1)
   return m > 0 && v > 0 ? Math.sqrt(v) / m : 0
 }
+/** E[max(X, Y)] for independent normals X ~ N(a, va), Y ~ N(b, vb) (Clark 1961). */
 const clarkMean = (a: number, va: number, b: number, vb: number): number => {
   const th = Math.sqrt(va + vb)
   if (th === 0) return Math.max(a, b)
@@ -292,7 +292,6 @@ export class Engine {
   private kept: Float64Array | undefined
   /** Known tasks' cores and their share: what an unmeasured task's cores may be. */
   private coresHist: [number, number][] = []
-  private cvPool = 0
   /** How many tasks history measured, and the sum of their squared means: the unmeasured's prior. */
   private knownN = 0
   private knownSq = 0
@@ -304,7 +303,6 @@ export class Engine {
   private readonly state: Uint8Array
   private readonly left: Int32Array
   private readonly progress: Float64Array
-  private readonly startedAt: Float64Array
   /** Handed over to run at least once (gated). */
   private readonly handed: Uint8Array
   /** Done as a likely hit (`assume`), not yet known to be one. */
@@ -452,7 +450,6 @@ export class Engine {
     this.state = new Uint8Array(n)
     if (!this.gated) for (let i = 0; i < n; i++) if (this.left[i] === 0) this.state[i] = READY
     this.progress = new Float64Array(n)
-    this.startedAt = new Float64Array(n)
     this.handed = new Uint8Array(n)
     this.guessed = new Uint8Array(n)
     this.doneAt = new Float64Array(n)
@@ -476,23 +473,16 @@ export class Engine {
 
   /** History's pooled facts, for the tasks it does not know. */
   private pool(): void {
-    const { n, kms, ksd, kcores } = this
+    const { n, kms, kcores } = this
     let kc = 0
     let kn = 0
     let km = 0
-    let cv = 0
-    let cvn = 0
     for (let i = 0; i < n; i++) {
       const k = kms[i]
       if (k === null || k === undefined) continue
       kc += kcores[i]!
       kn++
       km += k
-      const sd = ksd[i]
-      if (sd !== null && sd !== undefined && k > 0) {
-        cv += sd / k
-        cvn++
-      }
     }
     const meanCores = this.unmeasured ?? (kn > 0 ? kc / kn : 1)
     const hist = new Map<number, number>()
@@ -500,7 +490,6 @@ export class Engine {
       if (kms[i] != null) hist.set(kcores[i]!, (hist.get(kcores[i]!) ?? 0) + 1)
     this.coresHist = [...hist].map(([c, k]) => [c, k / kn] as [number, number])
     this.meanKnown = kn > 0 ? km / kn : 0
-    this.cvPool = cvn > 0 ? cv / cvn : 0
     let sq = 0
     for (let i = 0; i < n; i++) {
       const k = kms[i]
@@ -751,12 +740,11 @@ export class Engine {
     return out
   }
   /**
-   * A platform's task's spread relative to its mean when history knows none: history's pooled, else the run's once
+   * A platform's task's spread relative to its mean when history knows none: the run's once
    * two of its measured tasks ended, else an earlier run's of the platform (`paceSpread`). The run's, not the
    * platform's own: two Macs' tasks ended said little, and main d36eed9's sim ended 8 s later on them.
    */
   private cvOf(q: number): number {
-    if (this.cvPool > 0) return this.cvPool
     if (this.ratioN >= 2) return cvFrom(this.ratioN, this.ratioSum, this.ratioSq)
     const p = this.cvPrior[q]!
     return p === p ? p : 0
@@ -1215,8 +1203,6 @@ export class Engine {
     const fits1 = (s: Slot, load: number, c: number): boolean =>
       load < s.cores - 1e-9 && load + Math.min(c, s.cores) < s.cores + 1 - 1e-9
     // the soonest start from r with room for c cores for d ms (stretched by what overfills)
-    // what no task left fits in: the shortest task's time (set once the tasks are known)
-    let gapMin = 0
     // the load at which a task of c cores no longer fits (fits1)
     const thr = (s: Slot, c: number): number =>
       Math.min(s.cores, s.cores + 1 - Math.min(c, s.cores)) - 1e-9
@@ -1229,7 +1215,7 @@ export class Engine {
         const { T, L } = s
         for (let k = 0; k < T.length - 1; k++)
           if (L[k]! >= h) {
-            if (Re.length > 0 && Re[Re.length - 1]! >= T[k]! - gapMin) Re[Re.length - 1] = T[k + 1]!
+            if (Re.length > 0 && Re[Re.length - 1]! >= T[k]!) Re[Re.length - 1] = T[k + 1]!
             else {
               Rs.push(T[k]!)
               Re.push(T[k + 1]!)
@@ -1320,10 +1306,10 @@ export class Engine {
           while (k + 1 < b && L[k + 1]! >= h) y = T[++k + 1]!
           // merge with the runs it touches
           // a gap no task fits (shorter than the shortest left) is no gap
-          let q = Fe.length === 0 ? 0 : at(Fe, x - gapMin)
-          if (Fe.length > 0 && Fe[q]! < x - gapMin) q++
+          let q = Fe.length === 0 ? 0 : at(Fe, x)
+          if (Fe.length > 0 && Fe[q]! < x) q++
           let u = q
-          while (u < Fs.length && Fs[u]! <= y + gapMin) {
+          while (u < Fs.length && Fs[u]! <= y) {
             x = Math.min(x, Fs[u]!)
             y = Math.max(y, Fe[u]!)
             u++
@@ -1485,7 +1471,6 @@ export class Engine {
       )
     const asks: [number, number][] = []
     const askFor: number[] = []
-    for (const i of todo) if (E[i]! < gapMin) gapMin = E[i]!
     // the run's lateness a filler on s ending at F adds by delaying a task placed after it whose ready time is uncertain.
     // None on the worker asked for the task itself: what the plan placed there since waits for its room (a run a
     // third unmeasured asked a new worker each decide for one ready task, 1 to 3 ms of risk on each worker it had)
@@ -3089,7 +3074,6 @@ export class Engine {
       state[i] = RUNNING
       this.onWorker[i] = w
       this.progress[i] = 0
-      this.startedAt[i] = t
       x.run.add(i)
       x.used = true
       start.push([i, w])
