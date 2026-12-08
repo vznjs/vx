@@ -72,3 +72,33 @@ it("names the part of a member's script that runs a sibling's work", () => {
     exec: { command: 'pnpm -C ../pinia run build && vite build' },
   })
 })
+
+it("reads a script after a `cd` out of the package as not this package's own", () => {
+  const plan = migrateScripts([
+    meta('b', '/w/packages/b', { build: 'tsc' }),
+    meta('a', '/w/packages/a', {
+      build: 'tsc',
+      lint: 'eslint .',
+      // b's build, after the cd: not a's own build again.
+      sibling: 'cd ../b && npm run build',
+      // A cd vx cannot read: claimed for no one.
+      unread: 'cd $DIR && npm run lint',
+      // CONTROLS: a cd inside the package, and a run before the cd.
+      inside: 'cd src && npm run lint',
+      before: 'npm run lint && cd ../b && npm run build',
+    }),
+  ])
+  const a = plan.projects.find((p) => p.name === 'a')!
+  const own = Object.fromEntries(
+    a.tasks.map((t) => [
+      t.name,
+      t.todos
+        .filter((s) => s.includes("this package's own"))
+        .map((s) => /^(`[^`]*`(?:, `[^`]*`)*)/.exec(s)?.[1]),
+    ]),
+  )
+  expect(own['sibling']).toEqual([])
+  expect(own['unread']).toEqual([])
+  expect(own['inside']).toEqual(['`npm run lint`'])
+  expect(own['before']).toEqual(['`npm run lint`'])
+})

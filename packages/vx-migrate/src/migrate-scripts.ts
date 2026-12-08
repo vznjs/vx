@@ -636,6 +636,25 @@ function cdsToMembers(script: string, rootDir: string, memberDirs: readonly stri
 }
 
 /**
+ * The parts of a script that run in the package's own directory: those
+ * before the first `cd` out of it. After `cd ../b`, a `npm run build` is
+ * b's, not this package's; a target vx cannot read counts as out.
+ */
+function stillHere(parts: readonly string[], dir: string, others: readonly string[]): string[] {
+  const inside = (a: string, b: string): boolean => a === b || a.startsWith(b + path.sep)
+  const out = (target: string): boolean => {
+    const quoted = /^(["'])(.*)\1$/.exec(target)
+    const t = quoted ? quoted[2]! : target.replace(/\\(.)/g, '$1')
+    if (/[$`~*?]/.test(t) || t === '-') return true
+    const to = path.resolve(dir, t)
+    // A nested member's directory is that member's.
+    return !inside(to, dir) || others.some((d) => d !== dir && inside(d, dir) && inside(to, d))
+  }
+  const at = parts.findIndex((p) => [...p.matchAll(CD)].some((m) => out(m[1]!)))
+  return at < 0 ? [...parts] : parts.slice(0, at)
+}
+
+/**
  * The manager a root's files name, or undefined: `pnpm-workspace.yaml` is
  * pnpm's whatever the lockfile, and the npm `ownerOf` falls back to at the
  * file-system root with no lockfile anywhere is no claim.
@@ -1144,8 +1163,9 @@ export function migrateScripts(
       const persistent = isPersistent(name, scripts)
       let ranTasks = 0
       // The folded hooks too: `prebuild: npm run clean` ran clean again inside build.
+      const others = metas.filter((m) => m !== meta).map((m) => m.dir)
       const ownRuns = [...hooks.map((h) => scripts[h] as string), own]
-        .flatMap((c) => c.split(/&&|\|\||;/))
+        .flatMap((c) => stillHere(c.split(/&&|\|\||;/), meta.dir, others))
         .map((part) => part.trim())
         .filter((part) => {
           const d = delegatedScript(part)
