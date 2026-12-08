@@ -264,9 +264,7 @@ function taskReads(inputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>
             taskGlob(g),
           ),
           // The directory an own output lives in is the task's too (`makeWatchIgnore`).
-          globs
-            .filter((g) => g.startsWith('!'))
-            .flatMap((g) => outputContainers(g.slice(1))),
+          globs.filter((g) => g.startsWith('!')).flatMap((g) => outputContainers(g.slice(1))),
           asTrees(globs.filter((g) => !g.startsWith('!'))).map(reach),
           ownTrees(globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))),
         ] as const,
