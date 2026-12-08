@@ -69,13 +69,14 @@ describe.skipIf(
     })
   })
 
-  // A global vx that hands off to the project's waits for it the whole run,
-  // and it hid nothing: `run()` hides, and the hand-off comes before it.
-  it('a vx that hands off hides its env from the vx it runs and its tasks', () => {
+  // A global vx that handed off to the project's used to wait the whole
+  // run beside it, its env readable unless hidden. It now becomes the
+  // project's vx (execve): no process is left beside the run to read.
+  it('a vx that hands off leaves no process beside the run that shows its env', () => {
     const canary = `c${crypto.randomUUID()}`
     const script = `
 const { handOff } = await import(${JSON.stringify(path.resolve(import.meta.dir, '..', 'src', 'handoff.ts'))})
-await handOff('sh', ['-c', ${JSON.stringify(READ_PARENT)}, 'sh', process.env.VX_TEST_CANARY.slice(0, 12)])
+await handOff('/bin/sh', ['-c', ${JSON.stringify(READ_PARENT)}, 'sh', process.env.VX_TEST_CANARY.slice(0, 12)])
 `
     const r = Bun.spawnSync({
       cmd: [process.execPath, '-e', script],

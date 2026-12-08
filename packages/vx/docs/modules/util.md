@@ -2037,7 +2037,7 @@ through a hang-up; each fails with the handler installed regardless).
 ### Purpose
 
 A parent that relays stop signals to vx (`npm-launcher.cjs` where Node
-cannot `execve`, a global vx handing the call off) shares vx's process
+cannot `execve`) shares vx's process
 group. Outside a terminal's foreground it passes on every stop, since it
 cannot tell one sent to it alone from one sent to the whole group. A
 group stop (`kill -TERM -<pgid>`, a hang-up to a background job) then

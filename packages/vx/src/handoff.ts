@@ -321,45 +321,29 @@ export function vxPath(): string {
 }
 
 /**
- * Run `bin` with this process's arguments and stdio, and exit as it does.
- * A signal sent to this vx alone (`kill`, a process manager) is passed on;
- * one the terminal sent reached the whole foreground group already, and a
- * second would read as "stop now" (npm-launcher.cjs, the same rule).
+ * Become `bin`, run with this process's arguments and stdio (`execve`): the
+ * pid, every signal and the exit are the local vx's own. Spawned and waited
+ * on, a SIGKILL to this vx alone (`timeout -s KILL`, a process manager)
+ * left the local vx running with its tasks and the workspace's run lock.
  */
 export async function handOff(bin: string, args: readonly string[]): Promise<never> {
-  // This vx waits out the whole run beside the tasks, and `run()`, which
-  // hides the env on every verb, is never reached here. Imported here:
-  // a start that hands off nothing pays nothing.
+  // One this vx was started deaf to (`&` in a script, nohup) stays so across
+  // the exec; named too, as the Node launcher hands it (util/hangup.ts).
   const util = await import('./util/index.js')
-  await util.hideEnvFromTasks()
-  // The handlers come first: a signal landing between the spawn and them killed
-  // this vx and left the local one running, orphaned. A handler runs on the
-  // event loop, after the spawn returned.
-  let child: Bun.Subprocess | undefined
-  // One this vx was started deaf to (`&` in a script, nohup) stays so, here
-  // and in the local vx, which Bun spawns with every signal at its default.
   const ignored = (['SIGINT', 'SIGHUP'] as const).filter((sig) => util.startedIgnoring(sig))
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    if (sig !== 'SIGTERM' && ignored.includes(sig)) continue
-    process.on(sig, () => {
-      if (!inForeground()) child?.kill(sig)
-    })
-  }
+  // Bun warns, on stderr, that execve is experimental, once a call fails.
+  process.removeAllListeners('warning')
   try {
-    child = Bun.spawn([bin, ...args], {
-      stdio: ['inherit', 'inherit', 'inherit'],
-      // A group stop reaches the local vx from here too (util/signal-relay.ts).
-      env: {
-        ...process.env,
-        VX_HANDED_OFF: process.execPath,
-        VX_SIGNAL_RELAY: '1',
-        ...(ignored.length > 0 ? { [util.IGNORED_SIGNALS_ENV]: ignored.join(',') } : {}),
-      },
+    if (process.execve === undefined) throw new Error('this Bun has no execve')
+    process.execve(bin, [bin, ...args], {
+      ...process.env,
+      VX_HANDED_OFF: process.execPath,
+      ...(ignored.length > 0 ? { [util.IGNORED_SIGNALS_ENV]: ignored.join(',') } : {}),
     })
   } catch (err) {
     // A `.bin/vx` that lost its mode bits, or names a missing interpreter: the
-    // spawn's raw error read as vx's own crash, a stack and a hint about
-    // writing. Shell's codes, as the npm launcher's `exec` gives.
+    // raw error read as vx's own crash, a stack and a hint about writing.
+    // Shell's codes, as the npm launcher's `exec` gives.
     const code = (err as NodeJS.ErrnoException).code
     const why =
       code === 'EACCES'
@@ -374,30 +358,6 @@ export async function handOff(bin: string, args: readonly string[]): Promise<nev
     )
     process.exit(code === 'ENOENT' ? 127 : 126)
   }
-  const code = await child.exited
-  const signal = child.signalCode
-  if (signal === null) process.exit(code)
-  // Die of a stop signal the local vx died of, as vx itself does: a shell
-  // running vx in a script stops on Ctrl-C only when its child died of
-  // SIGINT, and an exit 130 ran the script's next line. The code below is
-  // the rest, and the fallback should the signal not land.
-  if (signal === 'SIGINT' || signal === 'SIGTERM' || signal === 'SIGHUP') {
-    util.dieOf(signal)
-  }
-  if (typeof signal === 'number') process.exit(128 + signal)
-  const { constants } = await import('node:os')
-  process.exit(128 + (constants.signals[signal] ?? 1))
-}
-
-function inForeground(): boolean {
-  try {
-    // The handed-off vx's tasks run meanwhile and could read its env: PATH alone (`helperEnv`).
-    const stat = Bun.spawnSync(['ps', '-o', 'pgid=,tpgid=', '-p', String(process.pid)], {
-      env: { PATH: process.env['PATH'] ?? '' },
-    })
-    const [pgid, tpgid] = stat.stdout.toString().trim().split(/\s+/)
-    return pgid !== undefined && pgid === tpgid
-  } catch {
-    return false
-  }
+  // execve returns only by throwing.
+  process.exit(126)
 }

@@ -354,26 +354,44 @@ describe('the compiled binary hands off', () => {
     expect([await p.exited, out]).toEqual([0, 'ready\ngot-term\n'])
   })
 
-  // main dc9d49c: a SIGTERM that landed between the spawn and the
-  // handlers killed the global vx, and the local vx ran on, orphaned. The
-  // signal here is raised the moment the spawn returns, so a handler
-  // installed after it is always too late.
-  it('passes on a SIGTERM that arrives as the local vx starts', async () => {
-    const bin = path.join(root, 'traps', 'vx-early')
-    exe(
-      bin,
-      "trap 'echo got-term; exit 0' TERM\ni=0; while [ $i -lt 40 ]; do sleep 0.05; i=$((i+1)); done",
-    )
+  // Turbo 45a8dea: a SIGKILL no handler can pass on (`timeout -s KILL`, a
+  // process manager killing one pid) reached the global vx alone, and the
+  // local vx ran on with its tasks, holding the workspace's run lock.
+  it('leaves no local vx running when it is killed outright', async () => {
+    const bin = path.join(root, 'traps', 'vx-kill')
+    exe(bin, 'echo $$\ni=0; while [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done')
     const p = Bun.spawn({
       cmd: [
         process.execPath,
         '-e',
-        `const spawn = Bun.spawn; Bun.spawn = (...a) => { const c = spawn(...a); process.kill(process.pid, 'SIGTERM'); return c }; const { handOff } = await import(${JSON.stringify(HANDOFF)}); await handOff(${JSON.stringify(bin)}, [])`,
+        `const { handOff } = await import(${JSON.stringify(HANDOFF)}); await handOff(${JSON.stringify(bin)}, [])`,
       ],
       env: { PATH: process.env['PATH'] ?? '' },
       stdout: 'pipe',
     })
-    expect([await p.exited, await new Response(p.stdout).text()]).toEqual([0, 'got-term\n'])
+    const reader = p.stdout.getReader()
+    let out = ''
+    while (!out.includes('\n')) {
+      const { value, done } = await reader.read()
+      if (done) break
+      out += new TextDecoder().decode(value)
+    }
+    const local = Number(out.trim())
+    p.kill('SIGKILL')
+    await p.exited
+    const alive = (): boolean => {
+      try {
+        process.kill(local, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    // The kernel reaps a killed pid at once; a live orphan stays for 10 s.
+    await Bun.sleep(100)
+    const orphan = alive()
+    if (orphan) process.kill(local, 'SIGKILL')
+    expect(orphan).toBe(false)
   })
 
   // A SIGINT or SIGHUP the global vx was started deaf to (a script's
@@ -420,12 +438,11 @@ describe('the compiled binary hands off', () => {
         ],
         env: { PATH: process.env['PATH'] ?? '' },
       })
-    for (const sig of ['INT', 'TERM', 'HUP']) {
+    // The local vx is this process (execve), so any signal it dies of is this one's.
+    for (const sig of ['INT', 'TERM', 'HUP', 'USR1']) {
       const p = handed(sig)
       expect(`${p.exitCode} ${p.signalCode}`).toBe(`null SIG${sig}`)
     }
-    // Any other signal keeps the shell's code.
-    expect(handed('USR1').exitCode).toBe(128 + os.constants.signals.SIGUSR1)
   })
 })
 

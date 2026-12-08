@@ -2077,7 +2077,8 @@ The npm launcher:
 - It comes from the kernel and from the launcher: vx takes the copy as
   the same stop, so its tasks keep their grace.
 - Either way it dies of the signal vx died of, as vx does.
-- So does a compiled vx that hands the call to the workspace's own.
+- A compiled vx that hands the call to the workspace's own becomes it
+  (`execve`), so signals and the exit are the local vx's.
 
 A reader that leaves does not change the code:
 
@@ -4160,9 +4161,8 @@ vx 0.0.640 (/repo/node_modules/@vzn/vx-linux-x64/vx, handed off from /usr/local/
 - An npm install's launcher does the walk in the shell, a test per level
   and no fork, and `exec`s the local vx.
 - The compiled binary checks one path per level before it loads
-  anything, then runs the local vx with its stdio.
-- It passes on a signal sent to it alone, and exits with the local vx's
-  code.
+  anything, then becomes the local vx (`execve`), stdio and pid
+  included: a signal, even a SIGKILL, reaches the run itself.
 - A local vx that cannot start (its `.bin/vx` lost the executable bit, or
   names a missing interpreter) is named, with exit 126 or 127 as a shell
   gives: reinstall the workspace's dependencies.
