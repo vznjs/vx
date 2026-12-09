@@ -962,6 +962,34 @@ async function onlyConfigFile(dir: string, root: string): Promise<string | null>
   return file
 }
 
+// A root script named after a task, `turbo run lint -- --cache`, is how the
+// repo runs that task: Turbo hands the words after `--` to every package's
+// script (create-t3-turbo's lint and format write their declared cache file
+// only with them). A filter, another task or a shell operator leaves the
+// script alone: its words would not reach every package's task as written.
+const TURBO_RUN =
+  /^(?:(?:npx|bunx|yarn|pnpm(?: exec)?)\s+)?turbo(?:\s+run)?\s+(\S+)((?:\s+--?\S+)*?)\s+--\s+(\S.*)$/
+const SELECTS = /^(-F|--filter|--affected|--only)(=|$)/
+
+function forwardedArgs(pkg: unknown): Map<string, string> {
+  const out = new Map<string, string>()
+  const scripts = isRecord(pkg) && isRecord(pkg['scripts']) ? pkg['scripts'] : {}
+  for (const [name, script] of Object.entries(scripts)) {
+    if (typeof script !== 'string') continue
+    const m = TURBO_RUN.exec(script.trim())
+    if (m === null || m[1] !== name || /[&|;<>$`\n]/.test(m[3]!)) continue
+    if (
+      m[2]!
+        .trim()
+        .split(/\s+/)
+        .some((f) => f !== '' && (SELECTS.test(f) || !f.startsWith('--')))
+    )
+      continue
+    out.set(name, m[3]!.trim())
+  }
+  return out
+}
+
 export async function mapTurboWorkspace(
   root: string,
   metas: readonly PackageMeta[],
@@ -1036,6 +1064,7 @@ export async function mapTurboWorkspace(
   // keyed nothing: the workspace probe keys them.
   const rootMeta = metas.find((m) => path.resolve(m.dir) === path.resolve(root))
   const rootPkg = rootMeta?.packageJson ?? (await rootPackageJson(root))
+  const forwarded = forwardedArgs(rootPkg)
   const globalFiles = [
     ...globalDepGlobs(globalDeps, notes),
     ...(rootCfg.globalDotEnv ?? []),
@@ -1467,6 +1496,7 @@ export async function mapTurboWorkspace(
         continue
       }
       // Turbo runs `<pm> run <name>`: the hooks fold only where the manager runs them.
+      const passed = meta === rootMeta ? undefined : forwarded.get(name)
       const command =
         override ??
         scriptCommand(
@@ -1477,7 +1507,7 @@ export async function mapTurboWorkspace(
           runsScriptHooks(meta.dir, hookMemo) ?? false,
           opts.manifestField === undefined ||
             opts.filesRead?.(meta.dir).has('npm_lifecycle_event') === true,
-        )
+        ) + (passed === undefined ? '' : ` ${passed}`)
       if (defFor(name)!['interruptible'] === true) interruptible.push(`${meta.name}#${name}`)
       const mapped = buildTask(
         globalPrepended,
