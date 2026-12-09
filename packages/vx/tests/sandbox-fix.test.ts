@@ -921,3 +921,44 @@ describe("a write into another task's declared output", () => {
     expect(note([write('.tsc/x')])).toBeUndefined()
   })
 })
+
+// create-t3-turbo's `build` (tsc, outputs `.cache/tsbuildinfo.json` and
+// `dist/**`) reads its old tsbuildinfo, then writes it. The fix keyed the
+// task's own output as an input, which vx never keys, and granted a read
+// its write grant already gives.
+describe("a read of the task's own declared output", () => {
+  it('is no input, and no read beside its write grant', () => {
+    const at = (p: string) => path.join(dir, p)
+    // Its other files (`.eslintcache`) keep the folder on the host.
+    mkdirSync(at('.cache'))
+    writeFileSync(at('.cache/.eslintcache'), '')
+    const line = (call: string, p: string, says: string) =>
+      `${call}(${at(p)}) = ${says}  [${at(p)}]`
+    const fix = sandboxFix(
+      [
+        // Opened to read (its flags): tsc reads its old build info first.
+        v(
+          line('openat', '.cache/tsbuildinfo.json', '-1 ENOENT'),
+          ['read', 'write'],
+          at('.cache/tsbuildinfo.json'),
+          { opened: 'read' },
+        ),
+        v(
+          line('openat', '.cache/tsbuildinfo.json', 'a write no grant covers'),
+          ['write'],
+          at('.cache/tsbuildinfo.json'),
+        ),
+        v(line('mkdir', '.cache', 'a write no grant covers'), ['write'], at('.cache')),
+      ],
+      dir,
+      path.dirname(dir),
+      undefined,
+      { files: ['src/**', 'tsconfig.json'] },
+      [],
+      { files: ['.cache/tsbuildinfo.json', 'dist/**'] },
+      [],
+      ['tsconfig.json'],
+    )
+    expect(fix).toEqual({ write: ['.cache/'] })
+  })
+})
