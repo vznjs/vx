@@ -2044,11 +2044,11 @@ function readsRootedOutputs(
   }
 }
 
-/** One reader of another task's output: the reader's glob's fixed prefix, root-relative. */
+/** One reader of another task's output: where the reader's glob reaches it, root-relative. */
 interface Overlap {
   reader: TaskNode
   writer: TaskNode
-  /** Each fixed prefix of the glob's brace alternatives that meet the output. */
+  /** The fixed prefix of each of the glob's brace alternatives that meets the output. */
   prefixes: string[]
   /**
    * Each of the reader's globs that reaches it, with its fixed prefix (one in an
@@ -2219,6 +2219,15 @@ function takenBack(
   return verdict
 }
 
+/** A glob's brace alternatives, each normalized: asked per reader-writer pair, split once. */
+const alternatives = new Map<string, string[]>()
+function alternativesOf(glob: string): string[] {
+  let alts = alternatives.get(glob)
+  if (alts === undefined)
+    alternatives.set(glob, (alts = braceAlternatives(glob).map(normalizeGlob)))
+  return alts
+}
+
 function readsOutputs(
   memo: TakeBackMemo,
   found: Found,
@@ -2250,18 +2259,16 @@ function readsOutputs(
         !isLiteralPattern(g) ||
         outputCovers(go, g) ||
         !isFile(path.join(reader.node.projectDir, g)))
+    // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
+    // names the ignored `dist` as `dist/**` does, and `{tsconfig.json,package.json}`
+    // is two files, not a pattern that may write in `**\/dist`.
+    const parts = (g: string): string[] => alternativesOf(g).filter(meets)
     for (const gi of reader.globs) {
-      if (!meets(gi)) continue
+      const hit = parts(gi)
+      if (hit.length === 0) continue
       const shown =
         writer.at === undefined || writer.at === '' ? go : go.slice(writer.at.length + 1)
       const out = at !== '' && mine.startsWith(at) ? mine.slice(at.length) : mine
-      // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
-      // names the ignored `dist` as `dist/**` does.
-      const parts = (g: string): string[] => {
-        const alts = braceAlternatives(g).map(normalizeGlob)
-        const hit = alts.filter(meets)
-        return hit.length > 0 ? hit : alts
-      }
       // `!out` that takes back the whole entry is refused in turn: name only
       // the other way out.
       const exclude = outputTakenBack(gi.slice(at.length), [out])
@@ -2271,8 +2278,8 @@ function readsOutputs(
       list.push({
         reader: reader.node,
         writer: writer.node,
-        prefixes: parts(gi).map((alt) => rootless(staticPrefix(readerAt + alt))),
-        reach: reader.globs.filter(meets).flatMap((glob) =>
+        prefixes: hit.map((alt) => rootless(staticPrefix(readerAt + alt))),
+        reach: reader.globs.flatMap((glob) =>
           parts(glob).map((alt) => ({
             glob,
             prefix: rootless(staticPrefix(readerAt + alt)),

@@ -117,6 +117,14 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     expect(refusal(graph, undefined, { app: dir })).toBeNull()
     // CONTROL: with no such file the literal may be a folder holding a dist.
     expect(refusal(graph)).toMatch(/^app#check reads "tsconfig\.json"/)
+    // A brace of such files is each file alone.
+    await writeFile(path.join(dir, 'package.json'), '{}')
+    const braced = app({
+      build: task(['src/**'], ['**/dist']),
+      check: task(['{tsconfig.json,./package.json}'], []),
+    })
+    expect(refusal(braced, undefined, { app: dir })).toBeNull()
+    expect(refusal(braced)).toMatch(/^app#check reads "\{tsconfig\.json,\.\/package\.json\}"/)
     await rm(dir, { recursive: true })
   })
 
