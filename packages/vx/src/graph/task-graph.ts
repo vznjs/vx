@@ -2249,7 +2249,11 @@ function readsOutputs(
   const [reader, writer] = x.reads ? [x, y] : [y, x]
   const at = reader.at === undefined || reader.at === '' ? '' : `${reader.at}/`
   const readerAt = reader.anchor === undefined || reader.anchor === '' ? '' : `${reader.anchor}/`
-  for (const go of writer.globs) {
+  // Each output alternative on its own: `{dist,zz}` with only `dist` ignored is
+  // ignored where it meets a reader's `*/o`, as `dist` alone is.
+  for (const [whole, go] of writer.globs.flatMap((w) =>
+    alternativesOf(w).map((a) => [w, a] as const),
+  )) {
     const rooted =
       writer.anchor === undefined || writer.anchor === '' ? go : `${writer.anchor}/${go}`
     let list = found.get(rooted)
@@ -2278,7 +2282,7 @@ function readsOutputs(
       const hit = parts(gi)
       if (hit.length === 0) continue
       const shown =
-        writer.at === undefined || writer.at === '' ? go : go.slice(writer.at.length + 1)
+        writer.at === undefined || writer.at === '' ? whole : whole.slice(writer.at.length + 1)
       const out = at !== '' && mine.startsWith(at) ? mine.slice(at.length) : mine
       // `!out` that takes back the whole entry is refused in turn: name only
       // the other way out.

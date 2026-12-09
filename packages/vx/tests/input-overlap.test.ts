@@ -377,6 +377,15 @@ describe('input overlaps end to end', () => {
         'Key it: add "src/generated.ts" to app#build\'s inputs.files, or fold app#gen into its inputs.tasks',
       )
       const cfg = path.join(root, 'packages/app/vx.config.mjs')
+      // One ignored alternative is that output: `{…,zz}` passed and replayed it.
+      const braced = (files: string) =>
+        reader(files).replace("files: ['src/generated.ts']", "files: ['{src/generated.ts,zz}']")
+      await Bun.write(cfg, braced("['src/**']"))
+      expect(lock().stderr.toString()).toContain(
+        'Key it: add "src/generated.ts" to app#build\'s inputs.files',
+      )
+      await Bun.write(cfg, braced("['src/**', 'src/generated.ts']"))
+      expect(lock().exitCode).toBe(0)
       await Bun.write(cfg, reader("['src/**', 'src/generated.ts']"))
       expect(lock().exitCode).toBe(0)
       // A literal naming one file of an ignored folder keys only that file.
