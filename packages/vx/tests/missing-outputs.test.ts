@@ -89,6 +89,10 @@ describe('a declared literal output that matches no files', () => {
           inputs: { files: ['src/**'] }, outputs: { files: ['out2/'] }, cache: true },
         slashdir: { exec: { command: 'mkdir -p out3 && echo x > out3/a' },
           inputs: { files: ['src/**'] }, outputs: { files: ['out3/'] }, cache: true },
+        slashbrace: { exec: { command: 'echo x > out4' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['{out4/,zz4/}'] }, cache: true },
+        slashbraced: { exec: { command: 'echo x > out5' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['{out5,zz5}/'] }, cache: true },
         page: { exec: { command: 'mkdir -p site/assets && echo p > site/index.html && echo a > site/assets/a.js' },
           inputs: { files: ['src/**'] }, outputs: { files: ['site/*'] }, cache: true },
         pagetree: { exec: { command: 'mkdir -p tree/assets && echo p > tree/index.html && echo a > tree/assets/a.js' },
@@ -140,6 +144,18 @@ describe('a declared literal output that matches no files', () => {
     expect(r.lines[0]).toContain('— a folder was declared, a file was written: out2')
     const d = await runTask('slashdir')
     expect([d.ok, d.lines]).toEqual([true, []])
+  })
+
+  // `{out4/,zz4/}` passed and saved the file; `{out5,zz5}/` failed unexplained.
+  it('reads each brace alternative of a trailing-slash output as a folder', async () => {
+    for (const [task, file] of [
+      ['slashbrace', 'out4'],
+      ['slashbraced', 'out5'],
+    ] as const) {
+      const r = await runTask(task)
+      expect(r.status).toBe('failed')
+      expect(r.lines[0]).toContain(`— a folder was declared, a file was written: ${file}`)
+    }
   })
 
   // `./cov/**` split into `.`, a folder always there, so the line missed the

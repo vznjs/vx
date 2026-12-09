@@ -30,6 +30,7 @@ import { warnOf } from '../report/index.js'
 import {
   anyTaskGlob,
   asTrees,
+  braceAlternatives,
   isLiteralPattern,
   literalPath,
   lstatOrAbsent,
@@ -631,7 +632,20 @@ function firstMatch(
   glob: string,
   kept: (rel: string) => boolean,
 ): string | true | null {
-  // `out/` names a folder: a file of that name is no match (M 2026-11-24).
+  // `out/` names a folder: a file of that name is no match (M 2026-11-24),
+  // as each alternative of `{out/,lib/}` does.
+  for (const alt of braceAlternatives(glob)) {
+    const hit = firstMatchOne(base, alt, kept)
+    if (hit !== null) return hit
+  }
+  return null
+}
+
+function firstMatchOne(
+  base: string,
+  glob: string,
+  kept: (rel: string) => boolean,
+): string | true | null {
   const folder = glob.endsWith('/')
   for (const tree of asTrees([glob])) {
     if (isLiteralPattern(tree)) {
@@ -720,7 +734,7 @@ function isDir(abs: string): boolean {
  * file, not the folder they declare: why such a glob matched nothing.
  */
 export function folderWrittenAsFile(base: string, globs: readonly string[]): string[] {
-  return globs.flatMap((g) => {
+  return globs.flatMap(braceAlternatives).flatMap((g) => {
     if (!g.endsWith('/')) return []
     const rel = stripTrailingSlash(normalizeGlob(g))
     const abs = path.join(base, rel)
