@@ -2060,7 +2060,7 @@ interface Overlap {
   parts: string[]
   refuse: () => UserError
   /** The refusal when the reader depends on the writer unfolded, yet `glob` keys none of the output. */
-  unkeyed: (glob: string) => UserError
+  unkeyed: (glob: string, unknown: boolean) => UserError
 }
 
 /** Each overlapped output, root-relative, and every reader of it. */
@@ -2133,15 +2133,31 @@ function refuseOverlaps(
   }
   for (const [g, list] of decoupled) {
     for (const o of list) {
-      if (!pass.has(g)) continue
+      // Not ignored whole, git's answer stands for every file only when
+      // each folder on the way is named: the key waits and hashes the bytes.
+      // A wildcard folder (`d*/o`) may be an ignored `dist`, and a glob keys
+      // no ignored file: held as ignored.
+      const unknown = !pass.has(g) && (ignored === null || wildFolders(g))
+      if (!pass.has(g) && !unknown) continue
       // A glob in an ignored path keys what it matches; one that is not keys
       // none of it, unless a keying glob covers the whole output.
       const blind = o.reach.find((r) => !named(r.prefix))
       const keyed = (part: string): boolean =>
         o.reach.some((r) => named(r.prefix) && r.covers.includes(part))
-      if (blind !== undefined && !o.parts.every(keyed)) throw o.unkeyed(blind.glob)
+      if (blind !== undefined && !o.parts.every(keyed)) throw o.unkeyed(blind.glob, unknown)
     }
   }
+}
+
+/** Whether git cannot answer for every file of `glob`: no probe, or a wildcard folder above its last segment. */
+function wildFolders(glob: string): boolean {
+  if (ignoreProbes(glob) === null) return true
+  return alternativesOf(glob).some((a) =>
+    a
+      .split('/')
+      .slice(0, -1)
+      .some((seg) => seg !== '**' && !isLiteralPattern(seg)),
+  )
 }
 
 /**
@@ -2323,7 +2339,7 @@ function readsOutputs(
                   `${reader.node.id}'s inputs.tasks, so its key hashes those bytes instead.`),
             'VX_E_INPUT_IS_OUTPUT',
           ),
-        unkeyed: (glob) => {
+        unkeyed: (glob, unknown) => {
           const fixes = [
             // A name with no folder of its own (`**/*.gen.ts`) is walked nowhere: only folding keys it.
             ...(rootless(staticPrefix(out)) === ''
@@ -2336,7 +2352,10 @@ function readsOutputs(
           ]
           return new UserError(
             `${reader.node.id} reads ${JSON.stringify(glob.slice(at.length))} in inputs.${field}, which matches ` +
-              `${writer.node.id}'s output ${shown} — git ignores that output and a glob keys ` +
+              `${writer.node.id}'s output ${shown} — ` +
+              (unknown
+                ? 'git may ignore that output (git cannot be asked about a wildcard folder) and a glob keys '
+                : 'git ignores that output and a glob keys ') +
               `no ignored file, so with ${writer.node.id} left out of its key, its key never sees ` +
               `those bytes. Key it: ${fixes.join(', or ')}.`,
             'VX_E_INPUT_IS_OUTPUT',
