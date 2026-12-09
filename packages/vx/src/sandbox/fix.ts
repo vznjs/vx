@@ -448,9 +448,10 @@ export function sandboxFix(
       // it, and `vx lock` refuses a `.git` segment at any depth (Next probes
       // the project's own `.git`).
       if (relPosix(dirs.root, v.path).split('/').includes('.git')) continue
-      // The task's own output is never its input (a task never invalidates
-      // itself): tsc reads its old build info before writing it.
-      if (inProject(rel) && output(rel)) continue
+      // The task's own output, gone with the clean before the run, is never
+      // its input: tsc reads its old build info before writing it. A file
+      // there at the end (committed, spared by the clean) is still named.
+      if (inProject(rel) && output(rel) && entryOf(v) === 'missing') continue
       if (inProject(rel) && !nested.some((d) => atOrUnder(v.path!, toRealPath(d)))) {
         // The project itself as an entry is refused by `vx lock`: its
         // listing is keyed by everything under it.
@@ -524,9 +525,12 @@ export function sandboxFix(
     if (writeDirs.some((d) => d !== g && isTempOf(g.slice(0, -1), d.slice(0, -1))))
       fix.write.delete(g)
   // A write grant reads too: a read it covers is no grant of its own.
-  for (const g of fix.read)
-    if ([...fix.write].some((w) => w === g || (w.endsWith('/') && g.startsWith(w))))
-      fix.read.delete(g)
+  const bare = (g: string): string => g.replace(/\\(.)/g, '$1')
+  const writes = [...fix.write].map(bare)
+  for (const g of fix.read) {
+    const r = bare(g)
+    if (writes.some((w) => w === r || (w.endsWith('/') && r.startsWith(w)))) fix.read.delete(g)
+  }
   // The project named whole (`placeheld`, a listing of its directory) covers
   // every grant of that kind in it.
   for (const k of ['read', 'write'] as const)

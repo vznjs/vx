@@ -961,4 +961,22 @@ describe("a read of the task's own declared output", () => {
     )
     expect(fix).toEqual({ write: ['.cache/'] })
   })
+
+  it('is still named when it is there at the end: a committed file the clean spares', () => {
+    const at = (p: string) => path.join(dir, p)
+    mkdirSync(at('lib'))
+    writeFileSync(at('lib/types.d.ts'), '')
+    const read = v(
+      `openat(${at('lib/types.d.ts')}) = -1 ENOENT`,
+      ['read', 'write'],
+      at('lib/types.d.ts'),
+      {
+        opened: 'read',
+      },
+    )
+    const fix = sandboxFix([read], dir, path.dirname(dir), undefined, { files: ['src/**'] }, [], {
+      files: ['lib/**'],
+    })
+    expect(fix).toEqual({ read: ['lib/types.d.ts'], inputs: ['lib/types.d.ts'] })
+  })
 })
