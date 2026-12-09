@@ -48,9 +48,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a refused write', (
   })
 
   it('CONTROL: in a workspace kept under it, names the grant', async () => {
-    expect(await lines('../../out.txt')).toEqual([
-      `${REFUSED} ${root}/out.txt. If the task needs one, grant it, e.g. ` +
-        "`allow: { write: ['../../out.txt'] }`.",
+    expect(await lines('../out.txt')).toEqual([
+      `${REFUSED} ${root}/packages/out.txt. If the task needs one, grant it, e.g. ` +
+        "`allow: { write: ['../out.txt'] }`.",
     ])
   })
 })

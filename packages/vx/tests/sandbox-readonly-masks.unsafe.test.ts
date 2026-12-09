@@ -61,8 +61,9 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect([r.outcomes[0]?.status, r.outcomes[0]?.exitCode]).toEqual(['failed', 3])
       expect(r.outcomes[0]?.sandbox?.lines).toEqual([
         `vx: the sandbox refused writes outside the project, which are not reported as ` +
-          `violations: ${root}/out.txt. If the task needs one, grant it, e.g. ` +
-          "`allow: { write: ['../../out.txt'] }`.",
+          `violations: ${root}/out.txt. No grant can cover it: a file grant binds its ` +
+          "directory, which holds the workspace's .git or vx's own files. Have the command " +
+          'write inside the project instead.',
       ])
       expect(existsSync(path.join(root, 'out.txt'))).toBe(false)
     })
