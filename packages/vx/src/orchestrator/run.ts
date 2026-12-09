@@ -1,10 +1,11 @@
 // End-to-end wiring: discover, load configs, build the graph, run with caching.
 // Each step is a sibling file.
 
-import type { InputStability, TaskConfig } from '../config.js'
+import type { InputStability, ProjectConfig, TaskConfig } from '../config.js'
 import {
   type ProjectEntry,
   EMPTY_LOCK,
+  readLockfile,
   inputStabilityEnv,
   LOCK_INVALID,
   lockEntryBroken,
@@ -162,7 +163,6 @@ import {
   namesRemote,
   openRemotes,
   outputWallsOf,
-  type LockedProjectAt,
   prepareRunLocked,
   type PreparedRun,
 } from './prepare.js'
@@ -994,6 +994,7 @@ async function runOnBus(
     }
     if (sandboxed.some(surelyRuns)) prewarm()
     const keyed = keyedProjects(nodes, prepared.keyOnly)
+    const locked = lockedProjectsOf(workspaceRoot, prepared.projects)
     const readable = readableDeps(nodes, prepared.keyOnly)
     const outputDirSnapshots: OutputDirSnapshot[] = []
     const snapshotsLeft = snapshotWhileRunning(cache, outputDirSnapshots)
@@ -1302,11 +1303,11 @@ async function runOnBus(
       fingerprintWatch,
       keyedProjects: keyed,
       readableDeps: readable,
-      outputOwners: outputOwners(prepared.lockedProjects, workspaceRoot, nodes),
+      outputOwners: outputOwners(locked, workspaceRoot, nodes),
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
       // Every locked project: a scoped run (`vx run web#build`) loads only its
       // closure, and a link into another project read "it is no project".
-      projectAt: async (rel) => projectAtDir(rel, workspaceRoot, await prepared.lockedProjects()),
+      projectAt: async (rel) => projectAtDir(rel, workspaceRoot, await locked()),
       outputDirSnapshots,
       deferSave: saveLane.defer,
       deferredSaves,
@@ -3059,6 +3060,39 @@ async function graphHistory(
  * run's: a task run alone still must not write another's output, nor read
  * it without the edge. Built from the lock on the first refusal, once a run.
  */
+/** A locked project as a sandbox note reads it: its name, absolute dir and recorded config. */
+interface LockedProjectAt {
+  readonly name: string
+  readonly dir: string
+  readonly config: ProjectConfig
+}
+
+/**
+ * Every locked project, read from the lock on first ask: a scoped run
+ * (`vx run web#build`) loads only its closure, and a sandbox note naming
+ * another project or task read "it is no project". The lock as written,
+ * never a config load: a note must not fail the run (a sparse checkout
+ * refuses a load of what it left out). Never throws: the loaded projects then.
+ */
+function lockedProjectsOf(
+  workspaceRoot: string,
+  loaded: ReadonlyMap<string, ProjectEntry>,
+): () => Promise<readonly LockedProjectAt[]> {
+  let all: Promise<readonly LockedProjectAt[]> | undefined
+  return () =>
+    (all ??= readLockfile(workspaceRoot)
+      .then((lock) =>
+        lock === null
+          ? [...loaded.values()]
+          : Object.entries(lock.projects).map(([dir, p]) => ({
+              name: p.name,
+              dir: path.join(workspaceRoot, dir),
+              config: p.config ?? { tasks: {} },
+            })),
+      )
+      .catch(() => [...loaded.values()]))
+}
+
 function outputOwners(
   lockedProjects: () => Promise<readonly LockedProjectAt[]>,
   workspaceRoot: string,

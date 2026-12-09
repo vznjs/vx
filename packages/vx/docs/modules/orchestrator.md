@@ -841,7 +841,8 @@ keyed set for the task when it declares `inputs`, cached or not
 persistent path too: a server with inputs is keyed, and an e2e folds it). A reported denial under a linked package
 the request withheld gets one more line beside it
 (`withheldLinkLine`): the package, where it is linked, and the ways to
-key it (a `dependsOn` edge names the project id at the target, `projectAt`;
+key it (a `dependsOn` edge names the project id at the target, `projectAt`,
+asked of the lock so a one-task run names a project it left unloaded;
 a target that is no project gets only the grant and `inputs.workspaceFiles`).
 Before the executor is called, the key's files outside the project
 (`inputs.workspaceFiles`, `outsideProject`) are held against the request
@@ -865,7 +866,7 @@ A write refused in a dependency's declared outputs (the request's
 `dependencyReads` and `dependencyReported`) gets none either: that
 project's task writes them, and the runtime's note says so
 (`upstreamWritesHint`). Nor does one in another locked task's
-declared output (`RunContext.outputOwners`, built on first use), and a
+declared output (`RunContext.outputOwners`, built from the lock on first use), and a
 folder grant that would reach one is narrowed to the task's own files:
 `othersOutputsHint` names the output and its task.
 
