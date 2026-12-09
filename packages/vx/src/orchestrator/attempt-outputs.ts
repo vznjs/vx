@@ -30,6 +30,7 @@ import { warnOf } from '../report/index.js'
 import {
   anyTaskGlob,
   asTrees,
+  braceAlternatives,
   isLiteralPattern,
   literalPath,
   lstatOrAbsent,
@@ -571,8 +572,11 @@ function outputMatches(
   const kept = (rel: string): boolean =>
     !takenBack(rel) && !excluded(rel) && !nested.some((n) => rel === n || rel.startsWith(`${n}/`))
   for (const g of positive) {
-    if (matchesAny(base, g, kept)) continue
-    if (literalPath(normalizeGlob(g)) === null) optional.push(g)
+    // `{out/,lib/}` with `out` a file and `lib/` a folder matched, and the
+    // save took the file a folder was declared for: as `out/` alone, it fails.
+    if (folderWrittenAsFile(base, [g]).length > 0) required.push(g)
+    else if (matchesAny(base, g, kept)) continue
+    else if (literalPath(normalizeGlob(g)) === null) optional.push(g)
     else required.push(g)
   }
   return { required, optional, declared: positive.length }
@@ -631,7 +635,20 @@ function firstMatch(
   glob: string,
   kept: (rel: string) => boolean,
 ): string | true | null {
-  // `out/` names a folder: a file of that name is no match (M 2026-11-24).
+  // `out/` names a folder: a file of that name is no match (M 2026-11-24),
+  // as each alternative of `{out/,lib/}` does.
+  for (const alt of braceAlternatives(glob)) {
+    const hit = firstMatchOne(base, alt, kept)
+    if (hit !== null) return hit
+  }
+  return null
+}
+
+function firstMatchOne(
+  base: string,
+  glob: string,
+  kept: (rel: string) => boolean,
+): string | true | null {
   const folder = glob.endsWith('/')
   for (const tree of asTrees([glob])) {
     if (isLiteralPattern(tree)) {
@@ -720,7 +737,7 @@ function isDir(abs: string): boolean {
  * file, not the folder they declare: why such a glob matched nothing.
  */
 export function folderWrittenAsFile(base: string, globs: readonly string[]): string[] {
-  return globs.flatMap((g) => {
+  return globs.flatMap(braceAlternatives).flatMap((g) => {
     if (!g.endsWith('/')) return []
     const rel = stripTrailingSlash(normalizeGlob(g))
     const abs = path.join(base, rel)
