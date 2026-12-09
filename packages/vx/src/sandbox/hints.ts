@@ -254,7 +254,27 @@ export function outsideWritesHint(
     const dir = path.dirname(p)
     return isDir(p) ? `${p}/` : atOrUnder(home, dir) || atOrUnder(project, dir) ? p : `${dir}/`
   }
-  const grants = [...new Set(paths.filter((p) => !scratchTemp(p)).map(grantOf))].filter(
+  // On Linux a file grant binds its directory, and vx refuses a bind that
+  // holds the workspace's `.git` or `.vx`: a task writing a root
+  // `tsconfig.tsbuildinfo` was told to grant `../root.tsbuildinfo`, and
+  // following that the next run refused the grant (2026-12-09).
+  const walledDir = (g: string): boolean => {
+    if (process.platform !== 'linux' || g.endsWith('/')) return false
+    const dir = path.dirname(g)
+    return (
+      atOrUnder(project, dir) &&
+      (walls.includes(dir) || statOrAbsent(path.join(dir, '.git')) !== undefined)
+    )
+  }
+  const unbindable = paths.filter((p) => !scratchTemp(p) && walledDir(grantOf(p)))
+  const grants = [
+    ...new Set(
+      paths
+        .filter((p) => !scratchTemp(p))
+        .map(grantOf)
+        .filter((g) => !walledDir(g)),
+    ),
+  ].filter(
     (g, _, all) =>
       !all.some(
         (o) => o !== g && o.endsWith('/') && atOrUnder(g.replace(/\/$/, ''), o.slice(0, -1)),
@@ -271,11 +291,23 @@ export function outsideWritesHint(
   const one = grants.length === 1
   const dirs = grants.every((g) => g.endsWith('/'))
   const what = dirs ? (one ? 'its directory' : 'their directories') : one ? 'it' : 'them'
+  const noGrant =
+    unbindable.length === 0
+      ? ''
+      : ` No grant can cover ${
+          grants.length > 0
+            ? unbindable.slice(0, 3).join(', ')
+            : unbindable.length === 1
+              ? 'it'
+              : 'them'
+        }: a file grant binds its ` +
+        `directory, which holds the workspace's .git or vx's own files. Have the command ` +
+        `write inside the project instead.`
   const line =
     grants.length === 0
-      ? `${refused}${temp}`
+      ? `${refused}${noGrant}${temp}`
       : `${refused} If the task needs ${one ? 'one' : 'them'}, grant ${what}, e.g. ` +
-        `\`allow: { write: [${spelled.join(', ')}] }\`.${temp}`
+        `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${temp}`
   return { timestamp: new Date(), hint: true, line }
 }
 
