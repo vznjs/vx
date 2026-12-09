@@ -200,6 +200,8 @@ describe('a root output glob with no literal directory', () => {
     ['*.tgz', '/*.tgz\n'],
     ['**/*.tgz', '*.tgz\n'],
     ['**/*.tgz', '**/*.tgz\n'],
+    // Each brace alternative as an entry of its own.
+    ['{*.tgz,*.zip}', '*.tgz\n*.zip\n'],
   ] as const) {
     it(`${out} with ${JSON.stringify(ignore.trim())} ignored keys up front, unchanged by the build`, async () => {
       const root = await at(out, ignore)
@@ -220,6 +222,7 @@ describe('a root output glob with no literal directory', () => {
     ['a one-character rule', '*.tgz', '?.tgz\n__vx_probe__.tgz\n', {}],
     ['a root-only rule beside a deep glob', '**/*.tgz', '/*.tgz\n', {}],
     ['a file a ! line takes back', '*.tgz', '*.tgz\n!keep.tgz\n', { 'keep.tgz': 'k' }],
+    ['a brace one alternative of which is not ignored', '{*.tgz,*.zip}', '*.tgz\n', {}],
   ] as const) {
     it(`CONTROL: ${why} is still an overlap`, async () => {
       const root = await at(out, ignore, files)

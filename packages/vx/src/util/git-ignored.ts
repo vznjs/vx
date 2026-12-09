@@ -32,12 +32,32 @@ const FRESH = '__vx_probe__'
  * the rule git names for each probe is one of `rules`: the name pattern
  * itself matches every name the glob does, where `pkg-*.tgz` or `?.tgz`
  * would ignore the probe and not `a.tgz`. Null when no few paths stand for
- * the glob (`*.{js,ts}`): undecided, the output overlaps as before.
+ * the glob (`[ab]/dist`): undecided, the output overlaps as before.
  * `dir`: the glob's literal directory, where a listed file it matches lies.
  */
-export function ignoreProbes(
-  glob: string,
-): { paths: string[]; deep: boolean; dir: string; rules?: string[] } | null {
+interface IgnoreProbe {
+  paths: string[]
+  deep: boolean
+  dir: string
+  rules?: string[]
+}
+
+/**
+ * The probes of each brace alternative of a root-relative output glob, as of
+ * one glob each: `{dist,types}/**` is ignored whole when `dist/**` and
+ * `types/**` are. Null when any alternative has none.
+ */
+export function ignoreProbes(glob: string): IgnoreProbe[] | null {
+  const out: IgnoreProbe[] = []
+  for (const alt of braceAlternatives(glob)) {
+    const ask = probesOne(alt)
+    if (ask === null) return null
+    out.push(ask)
+  }
+  return out
+}
+
+function probesOne(glob: string): IgnoreProbe | null {
   const segs = normalizeGlob(glob).split('/')
   // An escaped part names itself (`\{x\}` is the folder `{x}`, as a project
   // folder is spelled once rebased to the root), asked of git unescaped.
@@ -403,18 +423,22 @@ export function wholeIgnored(
   const out = new Set<string>()
   if (ignored === null) return out
   for (const g of globs) {
-    const ask = ignoreProbes(g)
-    if (ask === null || !ask.paths.every((p) => ignored.has(p))) continue
-    const rules = ask.rules
-    if (
-      rules !== undefined &&
-      !ask.paths.every((p) => rules.includes(rulesOf.get(ignored)?.get(p) ?? ''))
-    )
-      continue
-    if (ask.deep && listedMatch(g)) continue
+    const asks = ignoreProbes(g)
+    if (asks === null || !asks.every((ask) => askIgnored(ask, ignored))) continue
+    if (asks.some((ask) => ask.deep) && listedMatch(g)) continue
     out.add(g)
   }
   return out
+}
+
+/** Whether git ignores every path `ask` names, by a rule that stands for the glob. */
+function askIgnored(ask: IgnoreProbe, ignored: ReadonlySet<string>): boolean {
+  if (!ask.paths.every((p) => ignored.has(p))) return false
+  const rules = ask.rules
+  return (
+    rules === undefined ||
+    ask.paths.every((p) => rules.includes(rulesOf.get(ignored)?.get(p) ?? ''))
+  )
 }
 
 /**

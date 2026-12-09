@@ -500,7 +500,7 @@ export function askIgnoredOutputs(
   nodes: ReadonlyMap<string, TaskNode>,
 ): (files: GitFilesCache) => Promise<void> {
   if (gated.size === 0) return async () => {}
-  const paths = [...gated.keys()].flatMap((g) => ignoreProbes(g)?.paths ?? [])
+  const paths = [...gated.keys()].flatMap((g) => (ignoreProbes(g) ?? []).flatMap((a) => a.paths))
   if (paths.length === 0) return async () => {}
   const dirs = namedDirs(nodes, workspaceRoot)
   const asked: Promise<{ hit: Set<string> | null; dirs: readonly string[] }> =

@@ -2107,7 +2107,7 @@ function refuseOverlaps(
     return
   }
   const globs = new Set([...left.keys(), ...decoupled.keys()])
-  const asks = [...globs].map(ignoreProbes)
+  const asks = [...globs].flatMap((g) => ignoreProbes(g) ?? [])
   const prefixes = new Set<string>()
   for (const list of left.values()) {
     for (const o of list) for (const p of o.prefixes) if (p !== '') prefixes.add(p).add(`${p}/`)
@@ -2117,15 +2117,10 @@ function refuseOverlaps(
       for (const { prefix: p } of o.reach) if (p !== '') prefixes.add(p).add(`${p}/`)
     }
   }
-  const ignored = checkIgnoreSync(workspaceRoot, [
-    ...asks.flatMap((a) => a?.paths ?? []),
-    ...prefixes,
-  ])
+  const ignored = checkIgnoreSync(workspaceRoot, [...asks.flatMap((a) => a.paths), ...prefixes])
   let listed: string[] | null | undefined
   const pass = wholeIgnored(globs, ignored, (g) => {
-    listed ??= listedSync(workspaceRoot, [
-      ...new Set(asks.flatMap((a) => (a?.deep === true ? [a.dir] : []))),
-    ])
+    listed ??= listedSync(workspaceRoot, [...new Set(asks.flatMap((a) => (a.deep ? [a.dir] : [])))])
     return listed === null || listed.some((f) => taskGlob(g).match(f))
   })
   const named = (p: string): boolean =>
