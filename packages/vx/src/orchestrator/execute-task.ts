@@ -7,6 +7,7 @@ import {
   type TaskInputComponent,
 } from '../cache/index.js'
 import { type TaskExecutor } from '../exec/index.js'
+import type { OutputOwner } from '../sandbox/index.js'
 import { isGroupTask, type TaskNode, type TaskOutcome } from '../graph/index.js'
 import type { CommandWindows } from './command-windows.js'
 import { type OutputDirSnapshot, type SaveFacts } from './miss-save.js'
@@ -138,6 +139,8 @@ export interface RunContext {
    * (keyed-projects.ts `readableDeps`). Absent: none.
    */
   readableDeps?: (node: TaskNode) => readonly TaskNode[]
+  /** The other tasks of a task's project with declared outputs, for a refused sandbox write's note. */
+  outputOwners?: (node: TaskNode) => readonly OutputOwner[]
   /**
    * The projects nested in a keyed one, by its dir (keyed-projects.ts
    * `nestedDirsOf`): walled from a task granted that linked package.

@@ -2677,6 +2677,9 @@ pack: {
 - A refused write to a dependency's declared outputs gets no grant: that
   task writes them. Run it, without `--exclude-dependencies`, or keep the
   task from rebuilding it (`tsc -p`, not `tsc -b`).
+- A refused write to another task's declared output, in its own project,
+  gets no grant either: a note names the output and its task. A task
+  writes only its own outputs, so give it a path of its own.
 - `read: ['../../tsconfig.base.json']`: a read the wall hid of a path the
   host has is named with the grant, as the tool said only "not found".
 - `inputs: { workspaceFiles: ['tsconfig.base.json'] }`: a cached task is

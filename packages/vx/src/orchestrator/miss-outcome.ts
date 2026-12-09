@@ -15,7 +15,12 @@ import { type Attempts, queuedTiming } from './attempt.js'
 import type { KeyCheck } from './input-recheck.js'
 import type { MissRun } from './miss-run.js'
 import { failedOutputLog } from './output-log.js'
-import { misrootedWriteHint, rootFileWriteHint, sandboxFix } from '../sandbox/index.js'
+import {
+  misrootedWriteHint,
+  othersOutputsHint,
+  rootFileWriteHint,
+  sandboxFix,
+} from '../sandbox/index.js'
 import { newFilesIgnoredSync } from '../util/index.js'
 
 export function missOutcome(
@@ -49,12 +54,20 @@ export function missOutcome(
     )
   }
 
+  const owners = violations.length === 0 ? [] : (args.run.outputOwners?.(node) ?? [])
   const notes =
     violations.length === 0
       ? []
       : [
           misrootedWriteHint(violations, node.projectDir, args.run.workspaceRoot),
           rootFileWriteHint(violations, node.projectDir, args.run.workspaceRoot),
+          othersOutputsHint(
+            violations,
+            node.projectDir,
+            args.run.workspaceRoot,
+            owners,
+            m.sandbox.upstreamOutputs,
+          ),
         ].filter((n) => n !== undefined)
   const finalViolations = notes.length === 0 ? violations : [...violations, ...notes]
   const keepsWhole = policy.save || args.run.keepRun !== undefined
@@ -144,6 +157,7 @@ export function missOutcome(
       args.nestedProjectDirs,
       node.config.exec?.sandbox?.allow?.read,
       ignoredIn(args.run, node.projectDir),
+      owners,
     )
     if (fix !== undefined) sandbox.fix = fix
     outcome.sandbox = sandbox

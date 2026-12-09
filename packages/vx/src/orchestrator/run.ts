@@ -89,6 +89,8 @@ import {
   SecretBroker,
   thrownMessage,
   owedIfStranded,
+  relPosix,
+  rootedGlob,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 
@@ -99,7 +101,7 @@ function printTimings(): void {
 }
 import { detectColors, type ColorSupport } from '../ui/index.js'
 import { keyedProjects, nestedDirsOf, readableDeps } from './keyed-projects.js'
-import { commandWriteReach, prepareSandbox } from '../sandbox/index.js'
+import { commandWriteReach, type OutputOwner, prepareSandbox } from '../sandbox/index.js'
 import {
   recordOutputDirSnapshots,
   snapshotWhileRunning,
@@ -1299,6 +1301,7 @@ async function runOnBus(
       fingerprintWatch,
       keyedProjects: keyed,
       readableDeps: readable,
+      outputOwners: outputOwners(prepared.projects.values(), workspaceRoot),
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
       projectAt: (rel) => projectAtDir(rel, workspaceRoot, prepared.projects.values()),
       outputDirSnapshots,
@@ -3046,4 +3049,31 @@ async function graphHistory(
     // History is observability: an unreadable one knows no task.
   }
   return out
+}
+
+/**
+ * The other tasks' declared outputs, from every locked task, not only the
+ * run's: a task run alone still must not write another's output. Built on
+ * the first refused write, once a run.
+ */
+function outputOwners(
+  projects: Iterable<ProjectEntry>,
+  workspaceRoot: string,
+): (node: TaskNode) => readonly OutputOwner[] {
+  let all: OutputOwner[] | undefined
+  const build = (): OutputOwner[] => {
+    const owners: OutputOwner[] = []
+    for (const p of projects) {
+      const rel = relPosix(workspaceRoot, p.dir)
+      for (const [task, config] of Object.entries(p.config.tasks ?? {})) {
+        const files = [
+          ...(config.outputs?.files ?? []).map((g) => rootedGlob(rel, g)),
+          ...(config.outputs?.workspaceFiles ?? []),
+        ]
+        if (files.length > 0) owners.push({ id: `${p.name}#${task}`, files })
+      }
+    }
+    return owners
+  }
+  return (node) => (all ??= build()).filter((o) => o.id !== node.id)
 }

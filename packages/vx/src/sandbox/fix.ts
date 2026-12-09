@@ -256,6 +256,81 @@ function kindOf(v: SandboxViolation, entryOf: EntryOf): Kind | undefined {
   return undefined
 }
 
+/** A task and its declared outputs, as globs from the workspace root. */
+export interface OutputOwner {
+  readonly id: string
+  readonly files: readonly string[]
+}
+
+interface Owners {
+  /** The task whose declared outputs hold an absolute path, or a directory of one. */
+  of: (abs: string) => string | undefined
+  /** Whether a write grant, as the fix spells it from the project, reaches into an owned output. */
+  reached: (grant: string) => boolean
+}
+
+function ownersIn(others: readonly OutputOwner[], dirs: Dirs): Owners {
+  const matchers = others.map((o) => ({ id: o.id, holds: keyedBy(o.files) }))
+  const heads = others.flatMap((o) =>
+    o.files
+      .filter((g) => !g.startsWith('!'))
+      .map((g) => {
+        const h = staticPrefix(g)
+        return h === '.' ? '' : h
+      }),
+  )
+  return {
+    of: (abs) => {
+      if (matchers.length === 0 || !atOrUnder(abs, dirs.root) || abs === dirs.root) return undefined
+      const rel = relPosix(dirs.root, abs)
+      return matchers.find((m) => m.holds(rel) || m.holds(`${rel}/_`))?.id
+    },
+    reached: (grant) => {
+      if (heads.length === 0 || !inProject(grant) || !(grant === '.' || grant.endsWith('/')))
+        return false
+      const dir = relPosix(dirs.root, path.join(dirs.project, grant))
+      return heads.some((h) => dir === '' || h === dir || h.startsWith(`${dir}/`))
+    },
+  }
+}
+
+/**
+ * The note for a refused write into another task's declared output: that
+ * output is its owner's, and a grant would let this task rewrite it behind
+ * the task that saved it. What vx recorded, and the lock's outputs alone. A
+ * dependency's output has its own note (`upstreamWritesHint`).
+ */
+export function othersOutputsHint(
+  violations: readonly SandboxViolation[],
+  projectDir: string,
+  workspaceRoot: string,
+  others: readonly OutputOwner[],
+  upstream: readonly string[] = [],
+): SandboxViolation | undefined {
+  const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
+  const owners = ownersIn(others, dirs)
+  const ups = upstream.map(toRealPath)
+  const entryOf = entriesOnce()
+  const hit = new Map<string, string>()
+  for (const v of violations) {
+    if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== 'write') continue
+    if (ups.some((u) => atOrUnder(v.path!, u))) continue
+    const id = owners.of(v.path)
+    if (id !== undefined && !hit.has(v.path)) hit.set(v.path, id)
+  }
+  if (hit.size === 0) return undefined
+  const named = [...hit].slice(0, 3).map(([p, id]) => `${grantPath(p, dirs)} (${id}'s)`)
+  const more = hit.size > 3 ? ` and ${hit.size - 3} more` : ''
+  return {
+    timestamp: new Date(),
+    hint: true,
+    line:
+      `vx: the task wrote another task's declared output: ${named.join(', ')}${more}. A task ` +
+      'writes only its own outputs: give it its own path for what it writes and declare that ' +
+      'in its outputs. A write grant there is not the fix.',
+  }
+}
+
 export function sandboxFix(
   violations: readonly SandboxViolation[],
   projectDir: string,
@@ -291,6 +366,8 @@ export function sandboxFix(
    * git lists everything, as for a committed output.
    */
   ignored?: (dir: string) => boolean,
+  /** The project's other tasks' declared outputs: a write there is never a grant here. */
+  others: readonly OutputOwner[] = [],
 ): SandboxFix | undefined {
   const fix: Record<Kind | 'withheld' | 'inputs' | 'workspaceFiles', Set<string>> = {
     read: new Set(),
@@ -313,6 +390,16 @@ export function sandboxFix(
   let markers: string[] | undefined
   let stores: string[] | undefined
   const entryOf = entriesOnce()
+  const owners = ownersIn(others, dirs)
+  // What each widened write grant was made for: one reaching into another
+  // task's output is narrowed back to the files themselves.
+  const madeFor = new Map<string, string[]>()
+  const grantWrite = (grant: string, file: string | undefined): void => {
+    fix.write.add(grant)
+    const list = madeFor.get(grant)
+    if (list === undefined) madeFor.set(grant, file === undefined ? [] : [file])
+    else if (file !== undefined) list.push(file)
+  }
   const keyed =
     inputs === undefined
       ? undefined
@@ -371,6 +458,7 @@ export function sandboxFix(
         if (!keyed.workspaceFiles(wsRel)) fix.workspaceFiles.add(taskGlobOf(wsRel))
       }
     } else if (upstream.some((u) => atOrUnder(v.path!, toRealPath(u)))) continue
+    else if (owners.of(v.path) !== undefined) continue
     else if (misrooted(v.path, dirs) !== undefined) {
       // No write grant: the files belong where the tool missed its root.
       // What it looked for is the grant (`misrootedWriteHint`).
@@ -392,19 +480,28 @@ export function sandboxFix(
       // directory is the grant, the project as `.`. So is where a move or
       // link lands: a file bound in place is no name a rename can replace.
       const dir = path.dirname(v.path)
-      fix.write.add(dir === dirs.project ? '.' : writeGrant(dir, dirs, true, readsInput, outDirs))
+      grantWrite(
+        dir === dirs.project ? '.' : writeGrant(dir, dirs, true, readsInput, outDirs),
+        v.path,
+      )
     } else {
       const isDir = v.line.startsWith('mkdir') || entryOf(v) === 'dir'
       const grant = writeGrant(v.path, dirs, isDir, readsInput, outDirs)
-      fix.write.add(
+      grantWrite(
         !isDir &&
           listsProject &&
           path.dirname(v.path) === dirs.project &&
           placeheld(v, output, entryOf)
           ? '.'
           : grant,
+        isDir ? undefined : v.path,
       )
     }
+  }
+  for (const [grant, made] of madeFor) {
+    if (!owners.reached(grant)) continue
+    fix.write.delete(grant)
+    for (const f of made) fix.write.add(grantPath(f, dirs))
   }
   // A refused `mkdir` and the file the task then failed to open under it
   // (a test's new snapshot): the directory's grant covers the file.
