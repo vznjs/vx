@@ -19,6 +19,7 @@ import {
 } from '../graph/index.js'
 import { type CacheLayer, freshProbe, type GitFilesCache, namedOutright } from '../cache/index.js'
 import {
+  braceAlternatives,
   checkIgnore,
   ignoreProbes,
   isLiteralPattern,
@@ -796,7 +797,8 @@ export function dependsOnSiblingOutputs(
 
 /**
  * `readable`, plus each output git ignores whole that a positive entry of
- * `inputs` starts inside: its literal prefix at or below the output's.
+ * `inputs` starts inside: its literal prefix at or below the output's, per
+ * brace alternative of each.
  */
 function withNamedIgnored(
   inputs: readonly string[],
@@ -804,15 +806,22 @@ function withNamedIgnored(
   readable: readonly string[],
 ): readonly string[] {
   if (readable.length === outputs.length) return readable
+  // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
+  // starts inside an ignored `dist` as `dist/**` does.
   const named = outputs.filter((o) => {
     if (readable.includes(o)) return false
-    const at = literalPrefix(o)
-    if (at === '') return false
-    return inputs.some((g) => {
-      if (g.startsWith('!')) return false
-      const p = literalPrefix(g)
-      return p === at || p.startsWith(`${at}/`)
-    })
+    const ats = braceAlternatives(o)
+      .map(literalPrefix)
+      .filter((at) => at !== '')
+    if (ats.length === 0) return false
+    return inputs.some(
+      (g) =>
+        !g.startsWith('!') &&
+        braceAlternatives(g).some((alt) => {
+          const p = literalPrefix(alt)
+          return ats.some((at) => p === at || p.startsWith(`${at}/`))
+        }),
+    )
   })
   return named.length === 0 ? readable : [...readable, ...named]
 }

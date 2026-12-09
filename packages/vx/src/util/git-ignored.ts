@@ -21,20 +21,7 @@ import { executablePath } from './which.js'
 /** A directory name no ignore rule names, standing for one a task may create. */
 const FRESH = '__vx_probe__'
 
-/**
- * The paths git is asked about for a root-relative output glob: when git
- * ignores each, it ignores every untracked path the glob can match. `deep`:
- * the glob reaches below them (a `dist` at any depth is asked as `dist/` and
- * a fresh `__vx_probe__/dist/`), so a listed file it matches must be looked
- * for too (a tracked one, or one a `!` rule takes back). A glob with no
- * literal directory whose one wildcard part is a name of `*` and `?` (`*.tgz`,
- * at the root or at any depth) is asked as a fresh name it matches, and holds only when
- * the rule git names for each probe is one of `rules`: the name pattern
- * itself matches every name the glob does, where `pkg-*.tgz` or `?.tgz`
- * would ignore the probe and not `a.tgz`. Null when no few paths stand for
- * the glob (`[ab]/dist`): undecided, the output overlaps as before.
- * `dir`: the glob's literal directory, where a listed file it matches lies.
- */
+/** What git is asked for one brace alternative of an output glob: see `probesOne`. */
 interface IgnoreProbe {
   paths: string[]
   deep: boolean
@@ -57,6 +44,20 @@ export function ignoreProbes(glob: string): IgnoreProbe[] | null {
   return out
 }
 
+/**
+ * The paths git is asked about for a root-relative output glob: when git
+ * ignores each, it ignores every untracked path the glob can match. `deep`:
+ * the glob reaches below them (a `dist` at any depth is asked as `dist/` and
+ * a fresh `__vx_probe__/dist/`), so a listed file it matches must be looked
+ * for too (a tracked one, or one a `!` rule takes back). A glob with no
+ * literal directory whose one wildcard part is a name of `*` and `?` (`*.tgz`,
+ * at the root or at any depth) is asked as a fresh name it matches, and holds only when
+ * the rule git names for each probe is one of `rules`: the name pattern
+ * itself matches every name the glob does, where `pkg-*.tgz` or `?.tgz`
+ * would ignore the probe and not `a.tgz`. Null when no few paths stand for
+ * the glob (`[ab]/dist`): undecided, the output overlaps as before.
+ * `dir`: the glob's literal directory, where a listed file it matches lies.
+ */
 function probesOne(glob: string): IgnoreProbe | null {
   const segs = normalizeGlob(glob).split('/')
   // An escaped part names itself (`\{x\}` is the folder `{x}`, as a project

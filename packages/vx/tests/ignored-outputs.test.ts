@@ -143,6 +143,47 @@ describe('an output git ignores is no overlap', () => {
   }, 30_000)
 })
 
+// A reader whose glob starts inside an ignored output keys its bytes, so its
+// key waits for the producer. Read per brace alternative, as `vx lock`
+// reads it: `{dist,src}/**` was keyed up front, before the build rewrote dist.
+// A sandboxed producer, whose writes are its outputs alone, is the one the
+// gate narrows to them.
+describe('a glob naming an ignored output keeps its key waiting, per brace alternative', () => {
+  const braced = (outputs: string, inputs: string): string => `export default { tasks: {
+  build: {
+    exec: { command: 'mkdir -p dist && cp src/a.txt dist/a.txt', sandbox: {} },
+    inputs: { files: ['src/**'] }, outputs: { files: [${outputs}] }, cache: true,
+  },
+  test: {
+    dependsOn: ['build'],
+    exec: { command: 'cat dist/a.txt' },
+    inputs: { files: [${inputs}], tasks: [] }, outputs: { files: [] }, cache: true,
+  },
+} }`
+  for (const [outputs, inputs, waits] of [
+    ["'dist/**'", "'dist/**'", true],
+    // CONTROL: a sandboxed producer writes only its outputs; src/** keys up front.
+    ["'dist/**'", "'src/**'", false],
+    ["'dist/**'", "'{dist,src}/**'", true],
+    ["'dist/**'", "'{./dist/a.txt,src/a.txt}'", true],
+    ["'{dist,types}/**'", "'dist/**'", true],
+    ["'{dist,types}/**'", "'{src,types}/**'", true],
+  ] as const) {
+    it(`${inputs} over ${outputs}${waits ? '' : ' keys up front'}`, async () => {
+      const root = await makeWorkspace({ prefix: 'vx-ignored-brace-' })
+      try {
+        await addProject(root, 'app', {
+          files: { 'src/a.txt': 'A1', '.gitignore': 'dist/\ntypes/\n' },
+          config: braced(outputs, inputs),
+        })
+        expect((await upfrontKey(root)) === null).toBe(waits)
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    }, 30_000)
+  }
+})
+
 // A root output glob with no literal directory (`*.tgz`, `**/*.tsbuildinfo`)
 // had no path to ask git of, so `vx lock` refused a `**` reader beside it
 // even with the glob itself in .gitignore. Git now names the rule that

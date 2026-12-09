@@ -2052,9 +2052,12 @@ interface Overlap {
   prefixes: string[]
   /**
    * Each of the reader's globs that reaches it, with its fixed prefix (one in an
-   * ignored path is walked, so keys what it matches) and whether it covers it whole.
+   * ignored path is walked, so keys what it matches) and the output's
+   * alternatives it covers whole.
    */
-  reach: { glob: string; prefix: string; covers: boolean }[]
+  reach: { glob: string; prefix: string; covers: string[] }[]
+  /** The output's brace alternatives, each to be covered by a keying glob. */
+  parts: string[]
   refuse: () => UserError
   /** The refusal when the reader depends on the writer unfolded, yet `glob` keys none of the output. */
   unkeyed: (glob: string) => UserError
@@ -2134,8 +2137,9 @@ function refuseOverlaps(
       // A glob in an ignored path keys what it matches; one that is not keys
       // none of it, unless a keying glob covers the whole output.
       const blind = o.reach.find((r) => !named(r.prefix))
-      if (blind !== undefined && !o.reach.some((r) => r.covers && named(r.prefix)))
-        throw o.unkeyed(blind.glob)
+      const keyed = (part: string): boolean =>
+        o.reach.some((r) => named(r.prefix) && r.covers.includes(part))
+      if (blind !== undefined && !o.parts.every(keyed)) throw o.unkeyed(blind.glob)
     }
   }
 }
@@ -2214,7 +2218,7 @@ function takenBack(
   return verdict
 }
 
-/** A glob's brace alternatives, each normalized: asked per reader-writer pair, split once. */
+/** A glob's brace alternatives, each normalized: asked per reader-writer pair, split once per glob string, which the configs bound. */
 const alternatives = new Map<string, string[]>()
 function alternativesOf(glob: string): string[] {
   let alts = alternatives.get(glob)
@@ -2258,6 +2262,7 @@ function readsOutputs(
     // names the ignored `dist` as `dist/**` does, and `{tsconfig.json,package.json}`
     // is two files, not a pattern that may write in `**\/dist`.
     const parts = (g: string): string[] => alternativesOf(g).filter(meets)
+    const mineParts = alternativesOf(mine)
     for (const gi of reader.globs) {
       const hit = parts(gi)
       if (hit.length === 0) continue
@@ -2278,9 +2283,10 @@ function readsOutputs(
           parts(glob).map((alt) => ({
             glob,
             prefix: rootless(staticPrefix(readerAt + alt)),
-            covers: alt === mine || covers(alt, mine),
+            covers: mineParts.filter((m) => alt === m || covers(alt, m)),
           })),
         ),
+        parts: mineParts,
         refuse: () =>
           new UserError(
             `${reader.node.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +

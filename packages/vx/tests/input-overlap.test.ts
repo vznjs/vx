@@ -406,10 +406,10 @@ describe('input overlaps end to end', () => {
     // it. It was refused with the edge and passed without one.
     const root = await makeWorkspace({ prefix: 'vx-upfront-brace-' })
     try {
-      const reader = (files: string, edge: boolean) => `export default { tasks: {
+      const reader = (files: string, edge: boolean, out = 'dist/**') => `export default { tasks: {
         build: {
           exec: { command: 'mkdir -p dist && cp src/a.txt dist/a.txt' },
-          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+          inputs: { files: ['src/**'] }, outputs: { files: ['${out}'] }, cache: true,
         },
         lint: {
           ${edge ? "dependsOn: ['build']," : ''}
@@ -418,7 +418,7 @@ describe('input overlaps end to end', () => {
         },
       } }`
       await addProject(root, 'app', {
-        files: { 'src/a.txt': 'A1', '.gitignore': 'dist/\nout.txt\n' },
+        files: { 'src/a.txt': 'A1', '.gitignore': 'dist/\ntypes/\nout.txt\n' },
         config: reader("['dist/**']", true),
       })
       const lock = () =>
@@ -438,6 +438,16 @@ describe('input overlaps end to end', () => {
         expect(refused.stderr.toString()).toContain(
           "a task's key must not read the outputs of a task it does not depend on",
         )
+      }
+      // A brace output is keyed whole when its alternatives are named between
+      // them, beside a glob that names none of it.
+      for (const [files, code] of [
+        ["['{dist,types}/**', '**/*.d.ts']", 0],
+        ["['dist/**', 'types/**', '**/*.d.ts']", 0],
+        ["['dist/**', '**/*.d.ts']", 1],
+      ] as const) {
+        await Bun.write(cfg, reader(files, true, '{dist,types}/**'))
+        expect([files, lock().exitCode]).toEqual([files, code])
       }
     } finally {
       await rm(root, { recursive: true, force: true })
