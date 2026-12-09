@@ -2215,7 +2215,7 @@ interface SandboxIgnore {
   reported, never resolved elsewhere.
 - `node --test` under `sandbox: {}`: it lists that empty directory,
   finds no test file and passes. A task with `inputs` that passes so
-  gets a note saying its directory was hidden.
+  gets a warning saying its directory was hidden.
 - `~/.cache`, `/etc`, the toolchain: the read wall is the workspace root,
   so paths outside it stay readable.
 - `inputs: { runtime: ['node -v'] }`: a path outside the workspace is in
@@ -2701,8 +2701,9 @@ pack: {
   a root `tsconfig.base.json` emits other code; either saved under a key
   that says it saw the file.
 - A hidden workspace file the key does not hold fails nothing; a cached
-  task that passes gets a note naming it (Prettier missing a root
+  task that passes gets a warning naming it (Prettier missing a root
   `.prettierrc` checks on its defaults).
+- That warning shows in a run of many tasks too, counted in the footer.
 - To reach a workspace path outside the project (a shared fixture),
   declare it. A path outside the workspace is not walled (see Baseline).
 

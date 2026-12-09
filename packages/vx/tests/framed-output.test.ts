@@ -852,6 +852,17 @@ describe('persistent task framing', () => {
     ).toBe('└─ @vzn/vx#fmt ── (1.23s) failed (exit 1)')
   })
 
+  it("a pass's notes render no section: the run warned them", () => {
+    const n = node('app#build', 'vite build')
+    expect(
+      formatFrameClose(n, {
+        ...outcome('app#build', 'success', { durationMs: 1234 }),
+        node: n,
+        sandbox: { violations: 0, lines: ['vx: the sandbox hid paths outside the project …'] },
+      }),
+    ).toBe('└─ app#build ── (1.23s) success')
+  })
+
   it('collapses repeated records to unique lines, verbatim', () => {
     // A task's children trip the same denial many times. Only unique lines
     // are printed, and printed UNCHANGED — a violation is evidence, and the

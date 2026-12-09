@@ -70,6 +70,12 @@ export function missOutcome(
           ),
         ].filter((n) => n !== undefined)
   const finalViolations = notes.length === 0 ? violations : [...violations, ...notes]
+  // A pass the sandbox doubts (a hidden workspace file it looked for, a cwd
+  // it saw empty) is a misdeclared task: a warning, or `vx run build --all`
+  // printed no passing task's notes and the footer read clean.
+  if (exitCode === 0 && finalViolations.length > 0 && finalViolations.every((v) => v.hint === true))
+    for (const line of new Set(finalViolations.map((v) => secrets.text(v.line))))
+      warnOf(log)(`[vx] ${node.id}: ${line.replace(/^vx: /, '')}`)
   const keepsWhole = policy.save || args.run.keepRun !== undefined
   const base = { node, exitCode, durationMs: ran.spentMs, hash }
   const outcome: TaskOutcome =
