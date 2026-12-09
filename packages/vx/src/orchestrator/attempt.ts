@@ -762,13 +762,16 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
         ),
       ]
   // Where its writes went instead: a mistyped output folder (`build/**`
-  // for `dist/`) was told it "wrote none of its outputs, drop it".
+  // for `dist/`) was told only that it "wrote none of its outputs". Not
+  // beside a clause that names the declared output's own cause.
   const wrote =
     elsewhere ||
     cfg.exec?.sandbox === undefined ||
+    files.length + inNested.length + unsaved.length + special.length + reached.length > 0 ||
+    facts.bracket !== undefined ||
     // Some matched: a file it wrote may be one of those.
     [...policy.outputs, ...policy.wsOutputs].some((g) => !g.startsWith('!') && !missing.includes(g))
-      ? []
+      ? { files: [], more: false }
       : writtenUnderGrants(
           node.projectDir,
           cfg.exec.sandbox.allow?.write ?? [],
@@ -782,21 +785,20 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
     (noWrite
       ? ` — the task is sandboxed and declares no exec.sandbox.allow.write, so its writes never reached disk`
       : '') +
-    // Nx and Turbo cache whichever outputs exist, so an Nx test target's
-    // coverage dir, written only with coverage on, failed every other run.
-    (wrote.length > 0
-      ? ` — it wrote ${wrote.slice(0, 3).map(printable).join(', ')}` +
-        `${wrote.length > 3 ? ` and ${wrote.length - 3} more` : ''}, which no output declares: ` +
-        `declare where it writes`
+    (wrote.files.length > 0
+      ? ` — it wrote ${wrote.files.slice(0, 3).map(printable).join(', ')}` +
+        `${wrote.files.length > 3 || wrote.more ? ' and more' : ''} under its write grants: ` +
+        `if that is its output, declare it in outputs`
       : '') +
-    (unlisted && wrote.length === 0
+    (unlisted
       ? ` — the sandbox grants no read of the project's folder, only what exec.sandbox.allow.read ` +
         `names, so a command that lists it (a build's include, a test runner) found nothing else: ` +
         `grant read: ['.'], or what it lists`
       : '') +
+    // Nx and Turbo cache whichever outputs exist, so an Nx test target's
+    // coverage dir, written only with coverage on, failed every other run.
     (!noWrite &&
     !unlisted &&
-    wrote.length === 0 &&
     facts.wroteNone === true &&
     // A look-alike glob's hint is the cause, not a sometimes-written output.
     facts.bracket === undefined &&

@@ -57,10 +57,20 @@ describe.skipIf(!available)('the missing-output failure of a sandboxed task', ()
   it('names what it wrote under its grants instead', async () => {
     const cmd = 'mkdir -p dist && cp src/a.txt dist/a.js'
     const said =
-      '[vx] app#build: outputs matched no files (build/**) — the command exited 0 but never wrote it, so the task fails and nothing is cached: write it, or fix the pattern — it wrote dist/a.js, which no output declares: declare where it writes'
-    expect(await warnings(", write: ['dist/']", "['.']", cmd)).toEqual([said])
-    // The folder it could not list is no cause here: it wrote.
-    expect(await warnings(", write: ['dist/']", "['src/a.txt']", cmd)).toEqual([said])
+      '[vx] app#build: outputs matched no files (build/**) — the command exited 0 but never wrote it, so the task fails and nothing is cached: write it, or fix the pattern — it wrote dist/a.js under its write grants: if that is its output, declare it in outputs'
+    const sometimes =
+      ' — it wrote none of its outputs: one written only sometimes (test coverage, written only with coverage on) cannot be declared, so drop it from outputs or run the command so it writes it'
+    expect(await warnings(", write: ['dist/']", "['.']", cmd)).toEqual([said + sometimes])
+    // A glob grant is walked from its folder.
+    expect(await warnings(", write: ['dist/**']", "['.']", cmd)).toEqual([said + sometimes])
+    // CONTROL: a cache under node_modules is no output to name.
+    expect(
+      await warnings(
+        ", write: ['node_modules/.c/']",
+        "['.']",
+        'mkdir -p node_modules/.c && echo > node_modules/.c/x',
+      ),
+    ).toEqual([said.replace(/ — it wrote dist.*$/, '') + sometimes])
   })
 
   // `tsc -b` granted only its tsconfig.json (the previous run's fix line)

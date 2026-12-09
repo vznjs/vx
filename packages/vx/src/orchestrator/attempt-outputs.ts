@@ -31,6 +31,7 @@ import {
   anyTaskGlob,
   asTrees,
   braceAlternatives,
+  grantPrefix,
   isLiteralPattern,
   literalPath,
   lstatOrAbsent,
@@ -759,18 +760,21 @@ function linksToDir(abs: string): boolean {
  * The files a sandboxed task wrote under its own write grants inside the
  * project since `sinceMs`: where its writes went when its declared outputs
  * matched nothing (`dist/` written, `build/**` declared). What the disk
- * holds under the grants, no tool's word. At most `cap` walked entries.
+ * holds under the grants, no tool's word. A glob grant is walked from its
+ * literal folder; installed packages and their caches (`node_modules`) are
+ * never named. At most `cap` files are looked at: `more` says it stopped.
  */
 export function writtenUnderGrants(
   projectDir: string,
   grants: readonly string[],
   sinceMs: number,
   cap = 2000,
-): string[] {
+): { files: string[]; more: boolean } {
   const found = new Set<string>()
-  let walked = 0
+  let seen = 0
+  let more = false
   const walk = (abs: string): void => {
-    if (walked++ > cap) return
+    if (more) return
     let st
     try {
       st = lstatSync(abs)
@@ -778,6 +782,7 @@ export function writtenUnderGrants(
       return
     }
     if (st.isDirectory()) {
+      if (path.basename(abs) === 'node_modules') return
       let names: string[]
       try {
         names = readdirSync(abs)
@@ -785,13 +790,17 @@ export function writtenUnderGrants(
         return
       }
       for (const n of names) walk(path.join(abs, n))
-    } else if (st.isFile() && st.mtimeMs >= sinceMs) found.add(path.relative(projectDir, abs))
+    } else if (st.isFile()) {
+      if (seen++ >= cap) more = true
+      else if (st.mtimeMs >= sinceMs) found.add(path.relative(projectDir, abs))
+    }
   }
   for (const g of grants) {
     if (g === '' || path.isAbsolute(g) || g.startsWith('~')) continue
-    const abs = path.resolve(projectDir, g)
+    const abs = path.resolve(projectDir, grantPrefix(g))
     if (abs === projectDir || !abs.startsWith(`${projectDir}${path.sep}`)) continue
+    if (abs.split(path.sep).includes('node_modules')) continue
     walk(abs)
   }
-  return [...found].sort()
+  return { files: [...found].sort(), more }
 }
