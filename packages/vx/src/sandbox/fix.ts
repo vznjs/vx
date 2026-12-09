@@ -260,17 +260,21 @@ function kindOf(v: SandboxViolation, entryOf: EntryOf): Kind | undefined {
 export interface OutputOwner {
   readonly id: string
   readonly files: readonly string[]
+  /** In the reader's `dependsOn` closure: a read there is ordered, and `vx lock` lets its key name it. */
+  readonly dependency?: boolean
 }
 
 interface Owners {
   /** The task whose declared outputs hold an absolute path, or a directory of one. */
   of: (abs: string) => string | undefined
+  /** As `of`, for a read: a dependency's output is no other task's. */
+  ofRead: (abs: string) => string | undefined
   /** Whether a write grant, as the fix spells it from the project, reaches into an owned output. */
   reached: (grant: string) => boolean
 }
 
 function ownersIn(others: readonly OutputOwner[], dirs: Dirs): Owners {
-  const matchers = others.map((o) => ({ id: o.id, holds: keyedBy(o.files) }))
+  const matchers = others.map((o) => ({ id: o.id, holds: keyedBy(o.files), dep: o.dependency }))
   const heads = others.flatMap((o) =>
     o.files
       .filter((g) => !g.startsWith('!'))
@@ -279,12 +283,15 @@ function ownersIn(others: readonly OutputOwner[], dirs: Dirs): Owners {
         return h === '.' ? '' : h
       }),
   )
+  const find = (abs: string, read: boolean): string | undefined => {
+    if (matchers.length === 0 || !atOrUnder(abs, dirs.root) || abs === dirs.root) return undefined
+    const rel = relPosix(dirs.root, abs)
+    return matchers.find((m) => !(read && m.dep === true) && (m.holds(rel) || m.holds(`${rel}/_`)))
+      ?.id
+  }
   return {
-    of: (abs) => {
-      if (matchers.length === 0 || !atOrUnder(abs, dirs.root) || abs === dirs.root) return undefined
-      const rel = relPosix(dirs.root, abs)
-      return matchers.find((m) => m.holds(rel) || m.holds(`${rel}/_`))?.id
-    },
+    of: (abs) => find(abs, false),
+    ofRead: (abs) => find(abs, true),
     reached: (grant) => {
       if (heads.length === 0 || !inProject(grant) || !(grant === '.' || grant.endsWith('/')))
         return false
@@ -298,7 +305,9 @@ function ownersIn(others: readonly OutputOwner[], dirs: Dirs): Owners {
  * The note for a refused write into another task's declared output: that
  * output is its owner's, and a grant would let this task rewrite it behind
  * the task that saved it. What vx recorded, and the lock's outputs alone. A
- * dependency's output has its own note (`upstreamWritesHint`).
+ * dependency's output has its own note (`upstreamWritesHint`). With `kind`
+ * 'read', a refused read of one outside the `dependsOn` closure: only that
+ * edge keys it, as `vx lock` refuses it in `inputs`.
  */
 export function othersOutputsHint(
   violations: readonly SandboxViolation[],
@@ -306,6 +315,7 @@ export function othersOutputsHint(
   workspaceRoot: string,
   others: readonly OutputOwner[],
   upstream: readonly string[] = [],
+  kind: 'read' | 'write' = 'write',
 ): SandboxViolation | undefined {
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
   const owners = ownersIn(others, dirs)
@@ -313,21 +323,26 @@ export function othersOutputsHint(
   const entryOf = entriesOnce()
   const hit = new Map<string, string>()
   for (const v of violations) {
-    if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== 'write') continue
+    if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== kind) continue
     if (ups.some((u) => atOrUnder(v.path!, u))) continue
-    const id = owners.of(v.path)
+    const id = kind === 'read' ? owners.ofRead(v.path) : owners.of(v.path)
     if (id !== undefined && !hit.has(v.path)) hit.set(v.path, id)
   }
   if (hit.size === 0) return undefined
   const named = [...hit].slice(0, 3).map(([p, id]) => `${grantPath(p, dirs)} (${id}'s)`)
   const more = hit.size > 3 ? ` and ${hit.size - 3} more` : ''
+  const ids = [...new Set(hit.values())]
   return {
     timestamp: new Date(),
     hint: true,
     line:
-      `vx: the task wrote another task's declared output: ${named.join(', ')}${more}. A task ` +
-      'writes only its own outputs: give it its own path for what it writes and declare that ' +
-      'in its outputs. A write grant there is not the fix.',
+      kind === 'write'
+        ? `vx: the task wrote another task's declared output: ${named.join(', ')}${more}. A task ` +
+          'writes only its own outputs: give it its own path for what it writes and declare that ' +
+          'in its outputs. A write grant there is not the fix.'
+        : `vx: the task read another task's declared output: ${named.join(', ')}${more}. If ` +
+          `its output depends on them, depend on ${ids.join(', ')} (\`dependsOn\`): that edge ` +
+          'keys them, and `vx lock` refuses them in inputs without it.',
   }
 }
 
@@ -391,6 +406,7 @@ export function sandboxFix(
   let stores: string[] | undefined
   const entryOf = entriesOnce()
   const owners = ownersIn(others, dirs)
+  const ups = upstream.map(toRealPath)
   // What each widened write grant was made for: one reaching into another
   // task's output is narrowed back to the files themselves.
   const madeFor = new Map<string, string[]>()
@@ -444,6 +460,10 @@ export function sandboxFix(
       // target alone stays unreachable, and the fix named it again forever.
       if (v.via !== undefined) fix.read.add(grantFor(v.via, dirs, 'read'))
       if (keyed === undefined) continue
+      // Another task's output, not a dependency's: if the output depends on
+      // it, the edge keys it (`othersOutputsHint`). Named in workspaceFiles,
+      // `vx lock` refused it and the fix named it again forever.
+      if (owners.ofRead(v.path) !== undefined && !ups.some((u) => atOrUnder(v.path!, u))) continue
       // A repository is no input: git lists nothing in one, so no glob keys
       // it, and `vx lock` refuses a `.git` segment at any depth (Next probes
       // the project's own `.git`).
