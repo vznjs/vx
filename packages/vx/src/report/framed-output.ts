@@ -1145,6 +1145,8 @@ function hang(prefix: string, cmd: string): string {
 function violationSection(outcome: TaskOutcome, colors: ColorSupport): string[] {
   const vlines = outcome.sandbox?.lines
   if (!vlines || vlines.length === 0) return []
+  // A pass's notes are the run's warnings (miss-outcome.ts), said once.
+  if (outcome.status === 'success' && outcome.sandbox?.violations === 0) return []
   // Unique lines only (children trip the same denial repeatedly), printed
   // verbatim: a violation is evidence. Control bytes excepted, as `\xNN`: a
   // path named `ESC ]0;…` retitled the terminal. The outcome keeps every

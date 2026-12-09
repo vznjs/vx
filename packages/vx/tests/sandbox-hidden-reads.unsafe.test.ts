@@ -294,6 +294,32 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
     },
   )
 
+  // `vx run build --all` prints no passing task's frame, so that note was
+  // never seen and the footer read clean (vite missing a root
+  // `postcss.config.js`, 2026-12-09). It is the run's warning now.
+  it.skipIf(process.platform !== 'linux')(
+    'a pass that names a hidden file warns, in a run of many tasks too',
+    async () => {
+      await addProject(root, 'app', {
+        config: cached('(cat < ../../tsconfig.base.json || echo fallback) > out.txt', ['.'], []),
+      })
+      await addProject(root, 'lib', { config: cached('echo ok > out.txt', ['.'], []) })
+      const warned: string[] = []
+      const r = await run({
+        cwd: root,
+        tasks: ['t'],
+        log: { ...quiet, warn: (l: string) => warned.push(l) },
+      })
+      expect(r.outcomes.map((o) => o.status)).toEqual(['success', 'success'])
+      expect(warned.filter((l) => l.includes('sandbox'))).toEqual([
+        `[vx] app#t: the sandbox hid paths outside the project that exist on this machine, which ` +
+          `are not reported as violations: ${root}/tsconfig.base.json. If the task reads one, grant ` +
+          "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`, and, if the output depends " +
+          "on it, key it: `inputs: { workspaceFiles: ['tsconfig.base.json'] }`.",
+      ])
+    },
+  )
+
   it('CONTROL: a pass that reads only its own project names nothing', async () => {
     await addProject(root, 'app', {
       config: cached('(cat < ../../absent.json || echo fallback) > out.txt', ['.'], []),

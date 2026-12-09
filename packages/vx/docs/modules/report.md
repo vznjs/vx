@@ -619,7 +619,9 @@ The block format is:
 - **`├─ SANDBOX VIOLATIONS (n)` section:** when present — unique
   lines, verbatim, with the header in error red. `n` counts denials,
   not vx's own `vx:` notes; a section holding only notes is headed
-  `SANDBOX`. The buffered renderer
+  `SANDBOX`. A pass's notes render no section: they are the run's
+  warnings (`miss-outcome.ts`), so a run of many tasks shows them too.
+  The buffered renderer
   and the live frame share one builder, so a focused run shows it too
 - **Bottom line:** `└─ <task-id> ── (<duration>) <status tag>`
 
