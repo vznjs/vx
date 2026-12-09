@@ -1301,7 +1301,7 @@ async function runOnBus(
       fingerprintWatch,
       keyedProjects: keyed,
       readableDeps: readable,
-      outputOwners: outputOwners(prepared.projects.values(), workspaceRoot),
+      outputOwners: outputOwners(prepared.projects.values(), workspaceRoot, nodes),
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
       projectAt: (rel) => projectAtDir(rel, workspaceRoot, prepared.projects.values()),
       outputDirSnapshots,
@@ -3059,6 +3059,7 @@ async function graphHistory(
 function outputOwners(
   projects: Iterable<ProjectEntry>,
   workspaceRoot: string,
+  nodes: ReadonlyMap<string, TaskNode>,
 ): (node: TaskNode) => readonly OutputOwner[] {
   let all: OutputOwner[] | undefined
   const build = (): OutputOwner[] => {
@@ -3075,5 +3076,23 @@ function outputOwners(
     }
     return owners
   }
-  return (node) => (all ??= build()).filter((o) => o.id !== node.id)
+  // The `dependsOn` closure, as `vx lock` walks it for an input over an output.
+  const closure = (node: TaskNode): Set<string> => {
+    const seen = new Set<string>()
+    const todo = [node]
+    for (let n = todo.pop(); n !== undefined; n = todo.pop())
+      for (const d of n.deps)
+        if (!seen.has(d)) {
+          seen.add(d)
+          const next = nodes.get(d)
+          if (next !== undefined) todo.push(next)
+        }
+    return seen
+  }
+  return (node) => {
+    const deps = closure(node)
+    return (all ??= build())
+      .filter((o) => o.id !== node.id)
+      .map((o) => (deps.has(o.id) ? { ...o, dependency: true } : o))
+  }
 }

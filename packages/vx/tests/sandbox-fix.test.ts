@@ -968,6 +968,21 @@ describe("a read of another task's declared output", () => {
     ])
     expect(note([read('packages/ui/dist/index.js')], upstream)).toBeUndefined()
   })
+
+  // Ordered but not read (left out of inputs.tasks), or a file it has not
+  // written: no bind, yet `vx lock` keys it in workspaceFiles.
+  it('leaves an output in the dependsOn closure to the key', () => {
+    const dep = [{ ...owners[0]!, dependency: true }]
+    const reads = [read('packages/ui/dist/index.js')]
+    expect(
+      sandboxFix(reads, project(), dir, undefined, inputs, [], undefined, [], [], undefined, dep)
+        ?.workspaceFiles,
+    ).toEqual(['packages/ui/dist/index.js'])
+    expect(othersOutputsHint(reads, project(), dir, dep, [], 'read')).toBeUndefined()
+    // A write there is still not this task's.
+    const wrote = [v('openat(x) = a write no grant covers', ['write'], reads[0]!.path!)]
+    expect(othersOutputsHint(wrote, project(), dir, dep)?.line).toContain("ui#build's")
+  })
 })
 
 // create-t3-turbo's `build` (tsc, outputs `.cache/tsbuildinfo.json` and

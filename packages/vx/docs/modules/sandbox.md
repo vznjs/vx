@@ -1887,6 +1887,7 @@ export function rootFileWriteHint(
 export interface OutputOwner {
   readonly id: string
   readonly files: readonly string[]
+  readonly dependency?: boolean // in the reader's dependsOn closure: a read there is no other task's
 }
 // a refused write (or, kind 'read', read) of another task's declared output: names it and its task;
 // a read's note names the dependsOn edge that keys it (a dependency's output has its own note)
