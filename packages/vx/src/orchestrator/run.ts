@@ -162,6 +162,7 @@ import {
   namesRemote,
   openRemotes,
   outputWallsOf,
+  type LockedProjectAt,
   prepareRunLocked,
   type PreparedRun,
 } from './prepare.js'
@@ -1301,12 +1302,11 @@ async function runOnBus(
       fingerprintWatch,
       keyedProjects: keyed,
       readableDeps: readable,
-      outputOwners: outputOwners(prepared.allProjects, workspaceRoot, nodes),
+      outputOwners: outputOwners(prepared.lockedProjects, workspaceRoot, nodes),
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
       // Every locked project: a scoped run (`vx run web#build`) loads only its
       // closure, and a link into another project read "it is no project".
-      projectAt: async (rel) =>
-        projectAtDir(rel, workspaceRoot, (await prepared.allProjects()).values()),
+      projectAt: async (rel) => projectAtDir(rel, workspaceRoot, await prepared.lockedProjects()),
       outputDirSnapshots,
       deferSave: saveLane.defer,
       deferredSaves,
@@ -3056,18 +3056,18 @@ async function graphHistory(
 
 /**
  * The other tasks' declared outputs, from every locked task, not only the
- * run's: a task run alone still must not write another's output. Built on
- * the first refused write, once a run.
+ * run's: a task run alone still must not write another's output, nor read
+ * it without the edge. Built from the lock on the first refusal, once a run.
  */
 function outputOwners(
-  allProjects: () => Promise<ReadonlyMap<string, ProjectEntry>>,
+  lockedProjects: () => Promise<readonly LockedProjectAt[]>,
   workspaceRoot: string,
   nodes: ReadonlyMap<string, TaskNode>,
 ): (node: TaskNode) => Promise<readonly OutputOwner[]> {
   let all: Promise<OutputOwner[]> | undefined
   const build = async (): Promise<OutputOwner[]> => {
     const owners: OutputOwner[] = []
-    for (const p of (await allProjects()).values()) {
+    for (const p of await lockedProjects()) {
       const rel = relPosix(workspaceRoot, p.dir)
       for (const [task, config] of Object.entries(p.config.tasks ?? {})) {
         const files = [

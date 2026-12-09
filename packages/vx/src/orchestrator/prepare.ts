@@ -3,7 +3,7 @@
 
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
-import type { InputStability, WorkspaceConfig } from '../config.js'
+import type { InputStability, ProjectConfig, WorkspaceConfig } from '../config.js'
 import {
   beginRun,
   forgetEnvMatches,
@@ -108,6 +108,13 @@ import { type Logger, warnOf } from '../report/index.js'
 import type { CoreRunOptions, RunOptions } from './options.js'
 import { resolveSetting, runRules, settingEnv } from '../settings.js'
 
+/** A locked project as a sandbox note reads it: its name, absolute dir and recorded config. */
+export interface LockedProjectAt {
+  readonly name: string
+  readonly dir: string
+  readonly config: ProjectConfig
+}
+
 export interface PreparedRun {
   workspaceRoot: string
   workspaceConfig: WorkspaceConfig | null
@@ -172,10 +179,11 @@ export interface PreparedRun {
   /** The loaded projects: the whole workspace, or a scoped run's closure. */
   projects: ReadonlyMap<string, ProjectEntry>
   /**
-   * Every locked project, loaded on first ask: a sandbox note names another
-   * task or project a scoped run left out (`vx run web#build`). Once a run.
+   * Every locked project, read from the lock on first ask: a sandbox note
+   * names another task or project a scoped run left unloaded (`vx run
+   * web#build`). Once a run; never throws (the loaded projects then).
    */
-  allProjects: () => Promise<ReadonlyMap<string, ProjectEntry>>
+  lockedProjects: () => Promise<readonly LockedProjectAt[]>
   /** What a typo is measured against: `projects`, or every project when a `pkg#task` named none loaded. */
   hintProjects: ReadonlyMap<string, ProjectEntry>
   /**
@@ -291,12 +299,21 @@ export async function prepareRunLocked(
       unresolvedTasks: asked.unresolvedTasks,
       declaredElsewhere: asked.declaredElsewhere,
       projects: load.projects,
-      allProjects: (() => {
-        let all: Promise<ReadonlyMap<string, ProjectEntry>> | undefined
+      lockedProjects: (() => {
+        // The lock as written, never a config load: a note must not fail
+        // the run (a sparse checkout refuses a load of what it left out).
+        let all: Promise<readonly LockedProjectAt[]> | undefined
         return () =>
-          (all ??= asked.partialLoad
-            ? load.everyProject().then((l) => l.projects)
-            : Promise.resolve(load.projects))
+          (all ??= ws
+            .readLock()
+            .then((lock) =>
+              Object.entries(lock.projects).map(([dir, p]) => ({
+                name: p.name,
+                dir: path.join(workspaceRoot, dir),
+                config: p.config ?? { tasks: {} },
+              })),
+            )
+            .catch(() => [...load.projects.values()]))
       })(),
       hintProjects: asked.hintProjects,
       anyProjectConfig: load.projectsWithConfigs.length > 0,
