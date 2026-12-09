@@ -968,23 +968,28 @@ async function onlyConfigFile(dir: string, root: string): Promise<string | null>
 // only with them). A filter, another task or a shell operator leaves the
 // script alone: its words would not reach every package's task as written.
 const TURBO_RUN =
-  /^(?:(?:npx|bunx|yarn|pnpm(?: exec)?)\s+)?turbo(?:\s+run)?\s+(\S+)((?:\s+--?\S+)*?)\s+--\s+(\S.*)$/
-const SELECTS = /^(-F|--filter|--affected|--only)(=|$)/
+  /^(?:(?:npx|bunx|yarn|pnpm(?: exec)?)\s+)?turbo(?:\s+run)?\s+(\S+)((?:\s+\S+)*?)\s+--\s+(\S.*)$/
+// Flags that pick packages (Turbo 1's `--scope` and `--since` too) or run nothing.
+const SELECTS = /^(-F|--filter|--affected|--only|--scope|--since|--dry|--dry-run|--graph)(=|$)/
+// Turbo's flags whose value may be the next word.
+const VALUED = /^--(concurrency|log-order|output-logs|ui|cache-dir|env-mode|log-prefix|cache)$/
+// The root shell expanded these before Turbo forwarded the words; in a
+// package's command they would expand again, there.
+const SHELL = /[&|;<>$`\n*?[\]{}~#\\"']/
 
 function forwardedArgs(pkg: unknown): Map<string, string> {
   const out = new Map<string, string>()
   const scripts = isRecord(pkg) && isRecord(pkg['scripts']) ? pkg['scripts'] : {}
   for (const [name, script] of Object.entries(scripts)) {
-    if (typeof script !== 'string') continue
+    if (typeof script !== 'string' || SHELL.test(script)) continue
     const m = TURBO_RUN.exec(script.trim())
-    if (m === null || m[1] !== name || /[&|;<>$`\n]/.test(m[3]!)) continue
-    if (
-      m[2]!
-        .trim()
-        .split(/\s+/)
-        .some((f) => f !== '' && (SELECTS.test(f) || !f.startsWith('--')))
-    )
-      continue
+    if (m === null || m[1] !== name) continue
+    const flags = m[2]!
+      .trim()
+      .split(/\s+/)
+      .filter((f) => f !== '')
+    const plain = (f: string, i: number) => f.startsWith('--') || VALUED.test(flags[i - 1] ?? '')
+    if (flags.some((f, i) => SELECTS.test(f) || !plain(f, i))) continue
     out.set(name, m[3]!.trim())
   }
   return out
@@ -1497,7 +1502,7 @@ export async function mapTurboWorkspace(
       }
       // Turbo runs `<pm> run <name>`: the hooks fold only where the manager runs them.
       const passed = meta === rootMeta ? undefined : forwarded.get(name)
-      const command =
+      const base =
         override ??
         scriptCommand(
           name,
@@ -1507,7 +1512,8 @@ export async function mapTurboWorkspace(
           runsScriptHooks(meta.dir, hookMemo) ?? false,
           opts.manifestField === undefined ||
             opts.filesRead?.(meta.dir).has('npm_lifecycle_event') === true,
-        ) + (passed === undefined ? '' : ` ${passed}`)
+        )
+      const command = override !== undefined || passed === undefined ? base : `${base} ${passed}`
       if (defFor(name)!['interruptible'] === true) interruptible.push(`${meta.name}#${name}`)
       const mapped = buildTask(
         globalPrepended,
@@ -1529,7 +1535,7 @@ export async function mapTurboWorkspace(
         inferredOf.get(meta.name) ?? [],
       )
       if (override === undefined && mapped.task !== null)
-        npmScriptEnv(mapped.task, name, command === script, meta, opts)
+        npmScriptEnv(mapped.task, name, base, base === script, meta, opts)
       tasks.push(mapped)
     }
     excludeSiblingOutputs(resolveSharedOutputs(tasks), true, meta.dir)
@@ -1913,6 +1919,8 @@ function sidecarId(entry: string, own: string, rootName: string | undefined): st
 function npmScriptEnv(
   task: Record<string, unknown>,
   script: string,
+  /** The command before a root script's forwarded words. */
+  base: string,
   unfolded: boolean,
   meta: PackageMeta,
   opts: MapTurboOptions,
@@ -1930,7 +1938,7 @@ function npmScriptEnv(
     ...(opts.filesRead?.(meta.dir) ?? []),
   ])
   // `yarn run <name>` sets its own.
-  const live = opts.manifestField === undefined && exec.command !== yarnRun(script)
+  const live = opts.manifestField === undefined && base !== yarnRun(script)
   const wanted = (v: string) => named.has(v) || live
   const field = (path: string, value: string, text = false): unknown =>
     opts.manifestField?.(path, text) ?? value

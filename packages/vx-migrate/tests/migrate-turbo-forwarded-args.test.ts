@@ -17,7 +17,10 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-async function commands(rootScripts: Record<string, string>): Promise<Record<string, unknown>> {
+async function tasks(
+  rootScripts: Record<string, string>,
+  scripts: Record<string, string> = { lint: 'eslint', build: 'tsc', test: 'vitest run' },
+): Promise<Record<string, Record<string, unknown> | null>> {
   await writeFile(
     path.join(root, 'package.json'),
     JSON.stringify({ name: 'root', scripts: rootScripts }),
@@ -34,7 +37,7 @@ async function commands(rootScripts: Record<string, string>): Promise<Record<str
       dir,
       packageJson: {
         name: 'a',
-        scripts: { lint: 'eslint', build: 'tsc', test: 'vitest run' },
+        scripts,
       } as never,
       configPath: null,
     },
@@ -42,8 +45,16 @@ async function commands(rootScripts: Record<string, string>): Promise<Record<str
   const plan = await migrateTurbo(root, metas)
   const a = plan.projects.find((p) => p.name === 'a')!
   return Object.fromEntries(
-    a.tasks.map((t) => [t.name, (t.task?.['exec'] as { command?: unknown })?.command]),
+    a.tasks.map((t) => [t.name, t.task?.['exec'] as Record<string, unknown> | null]),
   )
+}
+
+async function commands(
+  rootScripts: Record<string, string>,
+  scripts?: Record<string, string>,
+): Promise<Record<string, unknown>> {
+  const t = await tasks(rootScripts, scripts)
+  return Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v?.['command']]))
 }
 
 it("carries the words a root script forwards to its own task's command", async () => {
@@ -62,4 +73,36 @@ it("carries the words a root script forwards to its own task's command", async (
 it('leaves a command alone when the forwarded words hold a shell operator', async () => {
   const c = await commands({ lint: 'turbo run lint -- --cache && echo done' })
   expect(c['lint']).toBe('eslint')
+})
+
+it('reads a turbo flag whose value is the next word', async () => {
+  const c = await commands({ lint: 'turbo run lint --concurrency 4 -- --cache' })
+  expect(c['lint']).toBe('eslint --cache')
+})
+
+it('leaves a command alone when the flags hold an operator or pick packages', async () => {
+  expect((await commands({ lint: 'turbo run lint --continue;echo -- --fix' }))['lint']).toBe(
+    'eslint',
+  )
+  expect((await commands({ lint: 'turbo run lint --scope=a -- --fix' }))['lint']).toBe('eslint')
+  expect((await commands({ lint: 'turbo run lint -- --ignore-pattern *.gen.ts' }))['lint']).toBe(
+    'eslint',
+  )
+})
+
+it('hands the words to the script body, never its hooks', async () => {
+  const c = await commands(
+    { lint: 'turbo run lint -- --cache' },
+    { prelint: 'echo pre', lint: 'eslint' },
+  )
+  expect(c['lint']).toEndWith('\nvx_script --cache')
+})
+
+it('keeps the event a script reads when words are forwarded', async () => {
+  const t = await tasks(
+    { lint: 'turbo run lint -- --cache' },
+    { lint: 'echo $npm_lifecycle_event' },
+  )
+  expect(t['lint']?.['command']).toBe('echo $npm_lifecycle_event --cache')
+  expect(JSON.stringify(t['lint']?.['env'])).toContain('npm_lifecycle_event')
 })
