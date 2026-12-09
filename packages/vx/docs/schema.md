@@ -3269,7 +3269,7 @@ interface CacheSettings {
 - Git is asked, never a `.gitignore` read: `git check-ignore` on the output's directory (for `**/dist/**`, `dist/` and a fresh `__vx_probe__/dist/`).
 - No tracked or listed file may match the output, so a tracked output is still refused.
 - `'*.js'`, a glob no few paths stand for, is refused as before.
-- `'{dist,types}/**'` is ignored whole when each alternative is, as two entries would be.
+- Each alternative of `'{dist,types}/**'` is read as its own entry: with only `dist` ignored, `dist` is an ignored output and `types` is not.
 - `vx lock` asks git once for every overlapped output. A run asks once beside its git walk, so a rule changed after the lock keys the reader late until the next `vx lock` refuses it.
 - Exempt: a task's own outputs, a task with no `inputs`, and a group. An uncached task with inputs is held to it: its inputs key its dependants.
 

@@ -85,7 +85,9 @@ function projectWriteGlobs(
   const outputsOf = new Map<string, string[]>()
   const boundedWriters = new Set<string>()
   for (const n of nodes.values()) {
-    let files = n.config.outputs?.files ?? []
+    // Each brace alternative is its own output, as `vx lock` reads them: with
+    // only `dist` ignored, `{dist,zz}` is an ignored `dist` and a `zz`.
+    let files = (n.config.outputs?.files ?? []).flatMap(outputAlternatives)
     if (
       n.config.exec?.sandbox !== undefined &&
       undeclaredWriteReach(n, workspaceRoot) === 'project'
@@ -103,6 +105,10 @@ function projectWriteGlobs(
   }
   return { outputsOf, boundedWriters }
 }
+
+/** A positive output's brace alternatives; a `!` entry as written. */
+const outputAlternatives = (glob: string): string[] =>
+  glob.startsWith('!') ? [glob] : braceAlternatives(glob)
 
 /** Whether any task's key leaves a dependency out (`inputs.tasks`). */
 function anyTaskFilter(nodes: ReadonlyMap<string, TaskNode>): boolean {
@@ -441,7 +447,9 @@ export function gatedOutputs(
     if (files === undefined || files.length === 0) continue
     let po = outputsOf.get(n.projectName)
     if (po === undefined) outputsOf.set(n.projectName, (po = new ProjectOutputs()))
-    for (const glob of files) if (!glob.startsWith('!')) po.add(glob, literalPrefix(glob))
+    for (const glob of files)
+      if (!glob.startsWith('!'))
+        for (const alt of braceAlternatives(glob)) po.add(alt, literalPrefix(alt))
   }
   if (outputsOf.size === 0) return out
   for (const n of nodes.values()) {
@@ -471,7 +479,7 @@ export function gatedOutputs(
         const files = m.config.outputs?.files
         if (files === undefined || files.length === 0) continue
         const rel = relPosix(workspaceRoot, m.projectDir)
-        for (const glob of files) {
+        for (const glob of files.flatMap(outputAlternatives)) {
           if (glob.startsWith('!')) continue
           const rooted = rel === '' ? glob : `${rel}/${glob}`
           if (owner.has(rooted)) continue
