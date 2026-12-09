@@ -11,7 +11,7 @@ import {
 } from '../exec/index.js'
 import type { TaskNode } from '../graph/index.js'
 import type { Logger } from '../report/index.js'
-import type { Placeholder, WithheldLink } from '../sandbox/index.js'
+import type { OutputOwner, Placeholder, WithheldLink } from '../sandbox/index.js'
 import {
   heldSecrets,
   killGraceMs,
@@ -39,6 +39,8 @@ export interface AttemptSandbox {
   withheld: WithheldLink[]
   /** The dependencies' outputs: a write refused there is granted no fix. */
   upstreamOutputs: string[]
+  /** The other locked tasks' declared outputs, asked only after a refusal (`outputOwners`). */
+  owners?: readonly OutputOwner[]
   /** Its executor listed them where it ran: `upstreamOutputs` is read here only after a refusal. */
   listedThere?: boolean
   /**

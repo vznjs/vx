@@ -171,6 +171,11 @@ export interface PreparedRun {
   declaredElsewhere: readonly string[]
   /** The loaded projects: the whole workspace, or a scoped run's closure. */
   projects: ReadonlyMap<string, ProjectEntry>
+  /**
+   * Every locked project, loaded on first ask: a sandbox note names another
+   * task or project a scoped run left out (`vx run web#build`). Once a run.
+   */
+  allProjects: () => Promise<ReadonlyMap<string, ProjectEntry>>
   /** What a typo is measured against: `projects`, or every project when a `pkg#task` named none loaded. */
   hintProjects: ReadonlyMap<string, ProjectEntry>
   /**
@@ -286,6 +291,13 @@ export async function prepareRunLocked(
       unresolvedTasks: asked.unresolvedTasks,
       declaredElsewhere: asked.declaredElsewhere,
       projects: load.projects,
+      allProjects: (() => {
+        let all: Promise<ReadonlyMap<string, ProjectEntry>> | undefined
+        return () =>
+          (all ??= asked.partialLoad
+            ? load.everyProject().then((l) => l.projects)
+            : Promise.resolve(load.projects))
+      })(),
       hintProjects: asked.hintProjects,
       anyProjectConfig: load.projectsWithConfigs.length > 0,
       taskless: asked.taskless,

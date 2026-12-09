@@ -1301,9 +1301,12 @@ async function runOnBus(
       fingerprintWatch,
       keyedProjects: keyed,
       readableDeps: readable,
-      outputOwners: outputOwners(prepared.projects.values(), workspaceRoot, nodes),
+      outputOwners: outputOwners(prepared.allProjects, workspaceRoot, nodes),
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
-      projectAt: (rel) => projectAtDir(rel, workspaceRoot, prepared.projects.values()),
+      // Every locked project: a scoped run (`vx run web#build`) loads only its
+      // closure, and a link into another project read "it is no project".
+      projectAt: async (rel) =>
+        projectAtDir(rel, workspaceRoot, (await prepared.allProjects()).values()),
       outputDirSnapshots,
       deferSave: saveLane.defer,
       deferredSaves,
@@ -3057,14 +3060,14 @@ async function graphHistory(
  * the first refused write, once a run.
  */
 function outputOwners(
-  projects: Iterable<ProjectEntry>,
+  allProjects: () => Promise<ReadonlyMap<string, ProjectEntry>>,
   workspaceRoot: string,
   nodes: ReadonlyMap<string, TaskNode>,
-): (node: TaskNode) => readonly OutputOwner[] {
-  let all: OutputOwner[] | undefined
-  const build = (): OutputOwner[] => {
+): (node: TaskNode) => Promise<readonly OutputOwner[]> {
+  let all: Promise<OutputOwner[]> | undefined
+  const build = async (): Promise<OutputOwner[]> => {
     const owners: OutputOwner[] = []
-    for (const p of projects) {
+    for (const p of (await allProjects()).values()) {
       const rel = relPosix(workspaceRoot, p.dir)
       for (const [task, config] of Object.entries(p.config.tasks ?? {})) {
         const files = [
@@ -3089,9 +3092,9 @@ function outputOwners(
         }
     return seen
   }
-  return (node) => {
+  return async (node) => {
     const deps = closure(node)
-    return (all ??= build())
+    return (await (all ??= build()))
       .filter((o) => o.id !== node.id)
       .map((o) => (deps.has(o.id) ? { ...o, dependency: true } : o))
   }

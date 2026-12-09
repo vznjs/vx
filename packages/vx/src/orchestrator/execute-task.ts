@@ -139,8 +139,8 @@ export interface RunContext {
    * (keyed-projects.ts `readableDeps`). Absent: none.
    */
   readableDeps?: (node: TaskNode) => readonly TaskNode[]
-  /** The other tasks of a task's project with declared outputs, for a refused sandbox write's note. */
-  outputOwners?: (node: TaskNode) => readonly OutputOwner[]
+  /** Every other locked task with declared outputs, for a refused sandbox read's or write's note. */
+  outputOwners?: (node: TaskNode) => Promise<readonly OutputOwner[]>
   /**
    * The projects nested in a keyed one, by its dir (keyed-projects.ts
    * `nestedDirsOf`): walled from a task granted that linked package.
@@ -152,7 +152,7 @@ export interface RunContext {
    * (run.ts `projectAtDir`): what a withheld link's hint names for its
    * `dependsOn` edge. Absent: none is one.
    */
-  projectAt?: (rel: string) => string | undefined
+  projectAt?: (rel: string) => Promise<string | undefined>
   /**
    * Run-scoped list the miss path appends its output-directory snapshot
    * request to, taken at run end (run.ts) instead of right after the save:

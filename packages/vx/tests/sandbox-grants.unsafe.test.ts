@@ -28,6 +28,7 @@ import {
 } from '../src/sandbox/violations.js'
 import { type RunSummary } from '../src/orchestrator/index.js'
 import { run } from './helpers/orchestrator.js'
+import { vx } from './helpers/vx.js'
 // SRT's own strip and glob compiler: what a macOS grant covers is its answer.
 import { removeTrailingGlobSuffix } from '@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-utils.js'
 import { globToRegex } from '@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js'
@@ -1081,6 +1082,40 @@ describe.skipIf(!available || process.platform !== 'linux')(
             'sources), or grant and key the files yourself ' +
             '(`allow.read` plus `inputs.workspaceFiles`).',
         )
+      },
+      TIMEOUT,
+    )
+
+    // The CLI loads a one-task run's closure only: a package the app imports
+    // through the root's hoisted link without declaring it is outside it,
+    // and the line read "it is no project, so no `dependsOn` edge can key it".
+    it(
+      'the hint names an undeclared hoisted project in a run of one task from the CLI',
+      async () => {
+        await addProject(fixture.root, '@x/core', {
+          files: { 'index.js': 'export const core = "core 1"\n' },
+          config: `export default { tasks: { source: { exec: { command: 'true' },
+            inputs: { files: ['*.js'] }, outputs: { files: [] }, cache: true } } }`,
+        })
+        await addProject(fixture.root, '@x/app', {
+          files: {
+            'src/check.js':
+              'import { core } from "@x/core"\nawait Bun.write("dist/out.txt", core)\n',
+          },
+          config: `export default { tasks: { test: {
+            exec: { command: 'mkdir -p dist && bun src/check.js',
+              sandbox: { allow: { read: ['.'], write: ['dist/'] } } },
+            inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+        })
+        await mkdir(path.join(fixture.root, 'node_modules', '@x'), { recursive: true })
+        await symlink(
+          '../../packages/x-core',
+          path.join(fixture.root, 'node_modules', '@x', 'core'),
+        )
+        const r = await vx(fixture.root, ['run', '@x/app#test'])
+        expect(r.code).toBe(1)
+        expect(r.text).toContain('its key includes no task of @x/core')
+        expect(r.text).not.toContain('it is no project')
       },
       TIMEOUT,
     )

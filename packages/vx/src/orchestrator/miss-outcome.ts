@@ -54,7 +54,7 @@ export function missOutcome(
     )
   }
 
-  const owners = violations.length === 0 ? [] : (args.run.outputOwners?.(node) ?? [])
+  const owners = m.sandbox.owners ?? []
   const notes =
     violations.length === 0
       ? []

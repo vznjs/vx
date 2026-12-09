@@ -400,6 +400,8 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   }
   if (m.sandbox.listedThere === true && m.sandbox.violations.length > 0)
     m.sandbox.upstreamOutputs = await upstreamOutputsHere(m)
+  if (m.sandbox.violations.length > 0)
+    m.sandbox.owners = (await args.run.outputOwners?.(node)) ?? []
   return missOutcome(m, ran, check, save, { startNs: wallclockStartNs, endNs: wallclockEndNs })
 }
 
