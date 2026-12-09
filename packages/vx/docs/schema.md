@@ -1901,8 +1901,8 @@ each path.
 
 - `dist` and `dist/` name the whole tree, as `dist/**` does.
 - `dist/` names a folder: a file named `dist` matches nothing, and the task
-  fails saying a folder was declared and a file was written. Each
-  alternative of `{dist,types}/` or `{dist/,types/}` names a folder too.
+  fails saying a folder was declared and a file was written.
+- Each alternative of `{dist,types}/` or `{dist/,types/}` names a folder too.
 - `./dist/**` is `dist/**`: a leading `./` is dropped.
 - `.` alone is refused: write `**`.
 - `.vx/x`, `.git/x` and `vx.lock.json` are refused: vx never saves, cleans
