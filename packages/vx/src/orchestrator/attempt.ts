@@ -36,6 +36,7 @@ import {
   outputsStep,
   specialOutputs,
   unsavedOutputMatches,
+  writtenUnderGrants,
 } from './attempt-outputs.js'
 import { buildRequest } from './attempt-request.js'
 import { backdateUnsaved } from './input-recheck.js'
@@ -760,6 +761,20 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
           null,
         ),
       ]
+  // Where its writes went instead: a mistyped output folder (`build/**`
+  // for `dist/`) was told it "wrote none of its outputs, drop it".
+  const wrote =
+    elsewhere ||
+    cfg.exec?.sandbox === undefined ||
+    // Some matched: a file it wrote may be one of those.
+    [...policy.outputs, ...policy.wsOutputs].some((g) => !g.startsWith('!') && !missing.includes(g))
+      ? []
+      : writtenUnderGrants(
+          node.projectDir,
+          cfg.exec.sandbox.allow?.write ?? [],
+          // A coarse filesystem clock stamps a write up to a second early.
+          Date.now() - res.durationMs - 2000,
+        )
   const line =
     `[vx] ${node.id}: outputs matched no files (${missing.join(', ')}) — the command exited 0 ` +
     `but never wrote ${missing.length === 1 ? 'it' : 'them'}, so the task fails${policy.cacheable ? ' and nothing is cached' : ''}: ` +
@@ -769,13 +784,19 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
       : '') +
     // Nx and Turbo cache whichever outputs exist, so an Nx test target's
     // coverage dir, written only with coverage on, failed every other run.
-    (unlisted
+    (wrote.length > 0
+      ? ` — it wrote ${wrote.slice(0, 3).map(printable).join(', ')}` +
+        `${wrote.length > 3 ? ` and ${wrote.length - 3} more` : ''}, which no output declares: ` +
+        `declare where it writes`
+      : '') +
+    (unlisted && wrote.length === 0
       ? ` — the sandbox grants no read of the project's folder, only what exec.sandbox.allow.read ` +
         `names, so a command that lists it (a build's include, a test runner) found nothing else: ` +
         `grant read: ['.'], or what it lists`
       : '') +
     (!noWrite &&
     !unlisted &&
+    wrote.length === 0 &&
     facts.wroteNone === true &&
     // A look-alike glob's hint is the cause, not a sometimes-written output.
     facts.bracket === undefined &&

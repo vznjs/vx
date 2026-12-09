@@ -6,7 +6,7 @@
 // the pass never wrote, if a literal path, fails it (`missingOutputs`).
 
 import path from 'node:path'
-import { readdirSync } from 'node:fs'
+import { lstatSync, readdirSync } from 'node:fs'
 import {
   cleanOutputPaths,
   cleanOutputs,
@@ -753,4 +753,45 @@ function linksToDir(abs: string): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * The files a sandboxed task wrote under its own write grants inside the
+ * project since `sinceMs`: where its writes went when its declared outputs
+ * matched nothing (`dist/` written, `build/**` declared). What the disk
+ * holds under the grants, no tool's word. At most `cap` walked entries.
+ */
+export function writtenUnderGrants(
+  projectDir: string,
+  grants: readonly string[],
+  sinceMs: number,
+  cap = 2000,
+): string[] {
+  const found = new Set<string>()
+  let walked = 0
+  const walk = (abs: string): void => {
+    if (walked++ > cap) return
+    let st
+    try {
+      st = lstatSync(abs)
+    } catch {
+      return
+    }
+    if (st.isDirectory()) {
+      let names: string[]
+      try {
+        names = readdirSync(abs)
+      } catch {
+        return
+      }
+      for (const n of names) walk(path.join(abs, n))
+    } else if (st.isFile() && st.mtimeMs >= sinceMs) found.add(path.relative(projectDir, abs))
+  }
+  for (const g of grants) {
+    if (g === '' || path.isAbsolute(g) || g.startsWith('~')) continue
+    const abs = path.resolve(projectDir, g)
+    if (abs === projectDir || !abs.startsWith(`${projectDir}${path.sep}`)) continue
+    walk(abs)
+  }
+  return [...found].sort()
 }
