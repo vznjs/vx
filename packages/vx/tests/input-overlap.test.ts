@@ -429,7 +429,14 @@ describe('input overlaps end to end', () => {
           env: { ...process.env, VX_LOCK_REVIEW_FILES: 'false' },
         })
       const cfg = path.join(root, 'packages/app/vx.config.mjs')
-      for (const files of ["['dist/**']", "['{dist,src}/**']", "['{./dist,src}']"]) {
+      // Whatever its place in the list: a glob ahead that names no ignored path
+      // left `dist/**` unread.
+      for (const files of [
+        "['dist/**']",
+        "['{dist,src}/**']",
+        "['{./dist,src}']",
+        "['**/*.js', 'dist/**']",
+      ]) {
         await Bun.write(cfg, reader(files, true))
         expect([files, lock().exitCode]).toEqual([files, 0])
         await Bun.write(cfg, reader(files, false))

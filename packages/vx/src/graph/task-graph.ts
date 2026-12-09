@@ -1951,7 +1951,7 @@ function detectInputOverlaps(nodes: Map<string, TaskNode>, workspaceRoot?: strin
   const filesWriters: TaskNode[] = []
   let projectReaders = false
   let rootReaders = false
-  const memo: TakeBackMemo = { bySide: new Map(), byList: new Map() }
+  const memo: TakeBackMemo = { bySide: new Map(), byList: new Map(), files: new Map() }
   const found: Found = new Map()
   const bucket = (name: string): Side[] => {
     let list = byProject.get(name)
@@ -2048,7 +2048,7 @@ function readsRootedOutputs(
 interface Overlap {
   reader: TaskNode
   writer: TaskNode
-  /** The fixed prefix of each of the glob's brace alternatives that meets the output. */
+  /** The fixed prefix of each of the reader's globs, per brace alternative, that meets the output. */
   prefixes: string[]
   /**
    * Each of the reader's globs that reaches it, with its fixed prefix (one in an
@@ -2185,7 +2185,12 @@ interface TakeBack {
   list: string[]
   verdicts: Map<string, boolean>
 }
-type TakeBackMemo = { bySide: Map<Side, TakeBack>; byList: Map<string, TakeBack> }
+type TakeBackMemo = {
+  bySide: Map<Side, TakeBack>
+  byList: Map<string, TakeBack>
+  /** Whether a path is a file, stated once per build: every writer glob asks again. */
+  files: Map<string, boolean>
+}
 
 function takenBack(
   memo: TakeBackMemo,
@@ -2216,6 +2221,12 @@ function takenBack(
   let verdict = tb.verdicts.get(go)
   if (verdict === undefined) tb.verdicts.set(go, (verdict = outputTakenBack(go, tb.list)))
   return verdict
+}
+
+function fileIn(memo: TakeBackMemo, p: string): boolean {
+  let file = memo.files.get(p)
+  if (file === undefined) memo.files.set(p, (file = isFile(p)))
+  return file
 }
 
 /** A glob's brace alternatives, each normalized: asked per reader-writer pair, split once per glob string, which the configs bound. */
@@ -2257,7 +2268,7 @@ function readsOutputs(
         (writer.at ?? '') !== '' ||
         !isLiteralPattern(g) ||
         outputCovers(go, g) ||
-        !isFile(path.join(reader.node.projectDir, g)))
+        !fileIn(memo, path.join(reader.node.projectDir, g)))
     // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
     // names the ignored `dist` as `dist/**` does, and `{tsconfig.json,package.json}`
     // is two files, not a pattern that may write in `**\/dist`.
@@ -2278,7 +2289,9 @@ function readsOutputs(
       list.push({
         reader: reader.node,
         writer: writer.node,
-        prefixes: hit.map((alt) => rootless(staticPrefix(readerAt + alt))),
+        // Every glob that reaches it: `['**/*.js', 'dist/**']` names the
+        // ignored `dist` as `{**/*.js,dist/**}` does.
+        prefixes: reader.globs.flatMap(parts).map((alt) => rootless(staticPrefix(readerAt + alt))),
         reach: reader.globs.flatMap((glob) =>
           parts(glob).map((alt) => ({
             glob,
