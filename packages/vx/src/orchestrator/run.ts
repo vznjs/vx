@@ -99,7 +99,7 @@ function printTimings(): void {
 }
 import { detectColors, type ColorSupport } from '../ui/index.js'
 import { keyedProjects, nestedDirsOf, readableDeps } from './keyed-projects.js'
-import { commandWriteReach, prepareSandbox } from '../sandbox/index.js'
+import { commandWriteReach, type OutputOwner, prepareSandbox } from '../sandbox/index.js'
 import {
   recordOutputDirSnapshots,
   snapshotWhileRunning,
@@ -1299,6 +1299,7 @@ async function runOnBus(
       fingerprintWatch,
       keyedProjects: keyed,
       readableDeps: readable,
+      outputOwners: outputOwners(prepared.projects.values()),
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
       projectAt: (rel) => projectAtDir(rel, workspaceRoot, prepared.projects.values()),
       outputDirSnapshots,
@@ -3046,4 +3047,24 @@ async function graphHistory(
     // History is observability: an unreadable one knows no task.
   }
   return out
+}
+
+/**
+ * Each task's project siblings that declare `outputs.files`, from every
+ * locked task, not only the run's: a task run alone still must not write
+ * another's output. Built once a run.
+ */
+function outputOwners(
+  projects: Iterable<ProjectEntry>,
+): (node: TaskNode) => readonly OutputOwner[] {
+  const byProject = new Map<string, OutputOwner[]>()
+  for (const p of projects) {
+    const owners: OutputOwner[] = []
+    for (const [task, config] of Object.entries(p.config.tasks ?? {})) {
+      const files = config.outputs?.files ?? []
+      if (files.length > 0) owners.push({ id: `${p.name}#${task}`, files })
+    }
+    if (owners.length > 0) byProject.set(p.name, owners)
+  }
+  return (node) => (byProject.get(node.projectName) ?? []).filter((o) => o.id !== node.id)
 }

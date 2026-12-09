@@ -864,7 +864,9 @@ names those lockfiles as reads and keys, and `misrootedWriteHint` says why.
 A write refused in a dependency's declared outputs (the request's
 `dependencyReads` and `dependencyReported`) gets none either: that
 project's task writes them, and the runtime's note says so
-(`upstreamWritesHint`).
+(`upstreamWritesHint`). Nor does one in a declared output of another
+task of the project, locked or in the run (`RunContext.outputOwners`):
+`othersOutputsHint` names the output and its task.
 
 ### Verdict
 

@@ -3,7 +3,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import type { SandboxViolation } from '../src/exec/index.js'
-import { misrootedWriteHint, rootFileWriteHint, sandboxFix } from '../src/sandbox/fix.js'
+import {
+  misrootedWriteHint,
+  othersOutputsHint,
+  rootFileWriteHint,
+  sandboxFix,
+} from '../src/sandbox/fix.js'
 import { CREDENTIAL_STORES } from '../src/sandbox/request.js'
 import { refusedWrites } from '../src/sandbox/violations.js'
 import { anyTaskGlob } from '../src/util/index.js'
@@ -853,5 +858,53 @@ describe('sandboxFix', () => {
     expect(sandboxFix([other], project, dir, undefined, undefined, [], outputs)?.write).toEqual([
       '../a/dist/o.js',
     ])
+  })
+})
+
+// create-t3-turbo's `typecheck` (incremental, no emit) writes
+// .cache/tsbuildinfo.json, its sibling `build`'s declared output. The fix
+// line granted `.cache/`, and with it typecheck rewrote build's output
+// behind it, silently.
+describe("a write into another task's declared output", () => {
+  const at = (p: string) => path.join(dir, p)
+  const owners = [{ id: 'db#build', files: ['.cache/tsbuildinfo.json', 'dist/**'] }]
+  const wrote = (): SandboxViolation[] => [
+    v(
+      'openat(.cache/tsbuildinfo.json) = a write no grant covers',
+      ['write'],
+      at('.cache/tsbuildinfo.json'),
+    ),
+    v('openat(.tsc/x) = a write no grant covers', ['write'], at('.tsc/x')),
+  ]
+
+  it('gets no grant, and a note naming the owner', () => {
+    expect(
+      sandboxFix(
+        wrote(),
+        dir,
+        path.dirname(dir),
+        undefined,
+        undefined,
+        [],
+        undefined,
+        [],
+        [],
+        undefined,
+        owners,
+      ),
+    ).toEqual({
+      write: ['.tsc/'],
+    })
+    expect(othersOutputsHint(wrote(), dir, owners)?.line).toBe(
+      "vx: the task wrote another task's declared output: .cache/tsbuildinfo.json (db#build's). " +
+        'A task writes only its own outputs: give it its own path for what it writes and declare ' +
+        'that in its outputs. A write grant there is not the fix.',
+    )
+  })
+
+  it('is no note where no other task declares the path', () => {
+    expect(
+      othersOutputsHint(wrote(), dir, [{ id: 'db#build', files: ['dist/**'] }]),
+    ).toBeUndefined()
   })
 })

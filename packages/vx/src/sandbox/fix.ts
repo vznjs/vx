@@ -256,6 +256,57 @@ function kindOf(v: SandboxViolation, entryOf: EntryOf): Kind | undefined {
   return undefined
 }
 
+/** A task of the project and its declared `outputs.files`. */
+export interface OutputOwner {
+  readonly id: string
+  readonly files: readonly string[]
+}
+
+/** The task whose declared outputs hold an absolute path of the project, if any. */
+function ownerOf(
+  others: readonly OutputOwner[],
+  projectDir: string,
+): (abs: string) => string | undefined {
+  const matchers = others.map((o) => ({ id: o.id, holds: keyedBy(o.files) }))
+  return (abs) => {
+    if (matchers.length === 0 || !atOrUnder(abs, projectDir) || abs === projectDir) return undefined
+    const rel = relPosix(projectDir, abs)
+    return matchers.find((m) => m.holds(rel))?.id
+  }
+}
+
+/**
+ * The note for a refused write into another task's declared output: that
+ * output is its owner's, and a grant would let this task rewrite it behind
+ * the task that saved it. What vx recorded, and the lock's outputs alone.
+ */
+export function othersOutputsHint(
+  violations: readonly SandboxViolation[],
+  projectDir: string,
+  others: readonly OutputOwner[],
+): SandboxViolation | undefined {
+  const project = toRealPath(projectDir)
+  const owner = ownerOf(others, project)
+  const entryOf = entriesOnce()
+  const hit = new Map<string, string>()
+  for (const v of violations) {
+    if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== 'write') continue
+    const id = owner(v.path)
+    if (id !== undefined && !hit.has(v.path)) hit.set(v.path, id)
+  }
+  if (hit.size === 0) return undefined
+  const named = [...hit].slice(0, 3).map(([p, id]) => `${relPosix(project, p)} (${id}'s)`)
+  const more = hit.size > 3 ? ` and ${hit.size - 3} more` : ''
+  return {
+    timestamp: new Date(),
+    hint: true,
+    line:
+      `vx: the task wrote another task's declared output: ${named.join(', ')}${more}. A task ` +
+      'writes only its own outputs: give it its own path for what it writes and declare that ' +
+      'in its outputs. A write grant there is not the fix.',
+  }
+}
+
 export function sandboxFix(
   violations: readonly SandboxViolation[],
   projectDir: string,
@@ -291,6 +342,8 @@ export function sandboxFix(
    * git lists everything, as for a committed output.
    */
   ignored?: (dir: string) => boolean,
+  /** The project's other tasks' declared outputs: a write there is never a grant here. */
+  others: readonly OutputOwner[] = [],
 ): SandboxFix | undefined {
   const fix: Record<Kind | 'withheld' | 'inputs' | 'workspaceFiles', Set<string>> = {
     read: new Set(),
@@ -313,6 +366,7 @@ export function sandboxFix(
   let markers: string[] | undefined
   let stores: string[] | undefined
   const entryOf = entriesOnce()
+  const ownedBy = ownerOf(others, dirs.project)
   const keyed =
     inputs === undefined
       ? undefined
@@ -371,6 +425,7 @@ export function sandboxFix(
         if (!keyed.workspaceFiles(wsRel)) fix.workspaceFiles.add(taskGlobOf(wsRel))
       }
     } else if (upstream.some((u) => atOrUnder(v.path!, toRealPath(u)))) continue
+    else if (ownedBy(v.path) !== undefined) continue
     else if (misrooted(v.path, dirs) !== undefined) {
       // No write grant: the files belong where the tool missed its root.
       // What it looked for is the grant (`misrootedWriteHint`).
