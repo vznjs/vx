@@ -306,6 +306,7 @@ export function othersOutputsHint(
   workspaceRoot: string,
   others: readonly OutputOwner[],
   upstream: readonly string[] = [],
+  kind: 'read' | 'write' = 'write',
 ): SandboxViolation | undefined {
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
   const owners = ownersIn(others, dirs)
@@ -313,7 +314,7 @@ export function othersOutputsHint(
   const entryOf = entriesOnce()
   const hit = new Map<string, string>()
   for (const v of violations) {
-    if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== 'write') continue
+    if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== kind) continue
     if (ups.some((u) => atOrUnder(v.path!, u))) continue
     const id = owners.of(v.path)
     if (id !== undefined && !hit.has(v.path)) hit.set(v.path, id)
@@ -321,13 +322,18 @@ export function othersOutputsHint(
   if (hit.size === 0) return undefined
   const named = [...hit].slice(0, 3).map(([p, id]) => `${grantPath(p, dirs)} (${id}'s)`)
   const more = hit.size > 3 ? ` and ${hit.size - 3} more` : ''
+  const ids = [...new Set(hit.values())]
   return {
     timestamp: new Date(),
     hint: true,
     line:
-      `vx: the task wrote another task's declared output: ${named.join(', ')}${more}. A task ` +
-      'writes only its own outputs: give it its own path for what it writes and declare that ' +
-      'in its outputs. A write grant there is not the fix.',
+      kind === 'write'
+        ? `vx: the task wrote another task's declared output: ${named.join(', ')}${more}. A task ` +
+          'writes only its own outputs: give it its own path for what it writes and declare that ' +
+          'in its outputs. A write grant there is not the fix.'
+        : `vx: the task read another task's declared output: ${named.join(', ')}${more}. If ` +
+          `its output depends on them, depend on ${ids.join(', ')} (\`dependsOn\`): that edge ` +
+          'keys them, and `vx lock` refuses them in inputs without it.',
   }
 }
 
@@ -391,6 +397,7 @@ export function sandboxFix(
   let stores: string[] | undefined
   const entryOf = entriesOnce()
   const owners = ownersIn(others, dirs)
+  const ups = upstream.map(toRealPath)
   // What each widened write grant was made for: one reaching into another
   // task's output is narrowed back to the files themselves.
   const madeFor = new Map<string, string[]>()
@@ -444,6 +451,10 @@ export function sandboxFix(
       // target alone stays unreachable, and the fix named it again forever.
       if (v.via !== undefined) fix.read.add(grantFor(v.via, dirs, 'read'))
       if (keyed === undefined) continue
+      // Another task's output, not a dependency's: if the output depends on
+      // it, the edge keys it (`othersOutputsHint`). Named in workspaceFiles,
+      // `vx lock` refused it and the fix named it again forever.
+      if (owners.of(v.path) !== undefined && !ups.some((u) => atOrUnder(v.path!, u))) continue
       // A repository is no input: git lists nothing in one, so no glob keys
       // it, and `vx lock` refuses a `.git` segment at any depth (Next probes
       // the project's own `.git`).

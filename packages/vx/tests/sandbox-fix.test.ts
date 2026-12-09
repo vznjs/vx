@@ -922,6 +922,54 @@ describe("a write into another task's declared output", () => {
   })
 })
 
+// A web app's vite build read `packages/ui/dist` through its node_modules
+// link, with no edge to ui#build. The fix line named that dist for
+// inputs.workspaceFiles, which `vx lock` refuses (another task's output):
+// applied as given, the run refused, and the fix named it again forever.
+describe("a read of another task's declared output", () => {
+  const project = () => path.join(dir, 'apps', 'web')
+  const owners = [{ id: 'ui#build', files: ['packages/ui/dist/**'] }]
+  const read = (p: string) => v('deny(1) file-read-data', ['read'], path.join(dir, p))
+  const inputs = { files: ['src/**'] }
+  const fixOf = (violations: SandboxViolation[], upstream: string[] = []) =>
+    sandboxFix(
+      violations,
+      project(),
+      dir,
+      undefined,
+      inputs,
+      upstream,
+      undefined,
+      [],
+      [],
+      undefined,
+      owners,
+    )
+  const note = (violations: SandboxViolation[], upstream: string[] = []) =>
+    othersOutputsHint(violations, project(), dir, owners, upstream, 'read')?.line
+
+  it('is no input, and the note names the edge', () => {
+    const reads = [read('packages/ui/dist/index.js'), read('packages/ui/package.json')]
+    expect(fixOf(reads)).toEqual({
+      read: ['../../packages/ui/dist/index.js', '../../packages/ui/package.json'],
+      workspaceFiles: ['packages/ui/package.json'],
+    })
+    expect(note(reads)).toBe(
+      "vx: the task read another task's declared output: ../../packages/ui/dist/index.js " +
+        "(ui#build's). If its output depends on them, depend on ui#build (`dependsOn`): that " +
+        'edge keys them, and `vx lock` refuses them in inputs without it.',
+    )
+  })
+
+  it("leaves a dependency's output alone", () => {
+    const upstream = [path.join(dir, 'packages/ui/dist')]
+    expect(fixOf([read('packages/ui/dist/index.js')], upstream)?.workspaceFiles).toEqual([
+      'packages/ui/dist/index.js',
+    ])
+    expect(note([read('packages/ui/dist/index.js')], upstream)).toBeUndefined()
+  })
+})
+
 // create-t3-turbo's `build` (tsc, outputs `.cache/tsbuildinfo.json` and
 // `dist/**`) reads its old tsbuildinfo, then writes it. The fix keyed the
 // task's own output as an input, which vx never keys, and granted a read

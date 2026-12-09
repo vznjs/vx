@@ -68,6 +68,14 @@ export function missOutcome(
             owners,
             m.sandbox.upstreamOutputs,
           ),
+          othersOutputsHint(
+            violations,
+            node.projectDir,
+            args.run.workspaceRoot,
+            owners,
+            m.sandbox.upstreamOutputs,
+            'read',
+          ),
         ].filter((n) => n !== undefined)
   const finalViolations = notes.length === 0 ? violations : [...violations, ...notes]
   // A pass the sandbox doubts (a hidden workspace file it looked for, a cwd

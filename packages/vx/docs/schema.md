@@ -2682,6 +2682,9 @@ pack: {
 - A refused write to another task's declared output, in its own project,
   gets no grant either: a note names the output and its task. A task
   writes only its own outputs, so give it a path of its own.
+- A refused read of another task's declared output gets the read grant,
+  never an `inputs` entry (`vx lock` refuses one): a note names the
+  `dependsOn` edge that keys it.
 - `read: ['../../tsconfig.base.json']`: a read the wall hid of a path the
   host has is named with the grant, as the tool said only "not found".
 - `inputs: { workspaceFiles: ['tsconfig.base.json'] }`: a cached task is
