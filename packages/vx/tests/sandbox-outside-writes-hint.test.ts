@@ -68,9 +68,35 @@ describe('the refused outside writes hint', () => {
   // root's directory: every project's sources made writable (2026-11-23).
   it('a file in a directory holding the project is its own grant', () => {
     const ws = path.join(base, 'ws')
-    expect(hint([`${ws}/bun.lock`, `${ws}/dist/.stamp`], [])).toEndWith(
+    const line = outsideWritesHint(
+      [`${ws}/apps/shared.txt`, `${ws}/dist/.stamp`],
+      new Set(),
+      [ws],
+      `${ws}/apps/web`,
+    ).line
+    expect(line).toEndWith(
       'If the task needs them, grant them, e.g. ' +
-        `\`allow: { write: ['../bun.lock', '../dist/'] }\`.`,
+        `\`allow: { write: ['../shared.txt', '../../dist/'] }\`.`,
+    )
+  })
+
+  // On Linux a file grant binds its directory, and a bind holding the
+  // workspace's .git or .vx is refused: `../root.tsbuildinfo`, followed,
+  // failed the next run on the grant (2026-12-09).
+  it.if(process.platform === 'linux')('names no grant vx would refuse at the root', () => {
+    const ws = path.join(base, 'ws')
+    const line = hint([`${ws}/root.tsbuildinfo`, `${ws}/dist/.stamp`], [])
+    expect(line).not.toContain("'../root.tsbuildinfo'")
+    expect(line).toEndWith(
+      "If the task needs one, grant its directory, e.g. `allow: { write: ['../dist/'] }`. " +
+        `No grant can cover ${ws}/root.tsbuildinfo: a file grant binds its directory, which ` +
+        "holds the workspace's .git or vx's own files. Have the command write inside the " +
+        'project instead.',
+    )
+    expect(hint([`${ws}/root.tsbuildinfo`], [])).toEndWith(
+      `${ws}/root.tsbuildinfo. No grant can cover it: a file grant binds its directory, which ` +
+        "holds the workspace's .git or vx's own files. Have the command write inside the " +
+        'project instead.',
     )
   })
 
