@@ -2281,8 +2281,13 @@ function readsOutputs(
     for (const gi of reader.globs) {
       const hit = parts(gi)
       if (hit.length === 0) continue
+      const local = (g: string): string =>
+        writer.at === undefined || writer.at === '' ? g : g.slice(writer.at.length + 1)
+      // The alternative it meets, beside the entry: each is refused alone.
       const shown =
-        writer.at === undefined || writer.at === '' ? whole : whole.slice(writer.at.length + 1)
+        alternativesOf(whole).length === 1
+          ? JSON.stringify(local(whole))
+          : `${JSON.stringify(local(whole))} (its ${JSON.stringify(local(go))})`
       const out = at !== '' && mine.startsWith(at) ? mine.slice(at.length) : mine
       // `!out` that takes back the whole entry is refused in turn: name only
       // the other way out.
@@ -2307,7 +2312,7 @@ function readsOutputs(
         refuse: () =>
           new UserError(
             `${reader.node.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
-              `${writer.node.id}'s output ${JSON.stringify(shown)} — ` +
+              `${writer.node.id}'s output ${shown} — ` +
               // "or depend on it" told a task that already did to do it.
               (reader.node.deps.includes(writer.node.id)
                 ? `it depends on ${writer.node.id}, whose key its own already includes. ` +
@@ -2331,7 +2336,7 @@ function readsOutputs(
           ]
           return new UserError(
             `${reader.node.id} reads ${JSON.stringify(glob.slice(at.length))} in inputs.${field}, which matches ` +
-              `${writer.node.id}'s output ${JSON.stringify(shown)} — git ignores that output and a glob keys ` +
+              `${writer.node.id}'s output ${shown} — git ignores that output and a glob keys ` +
               `no ignored file, so with ${writer.node.id} left out of its key, its key never sees ` +
               `those bytes. Key it: ${fixes.join(', or ')}.`,
             'VX_E_INPUT_IS_OUTPUT',

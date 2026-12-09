@@ -168,6 +168,8 @@ describe('a glob naming an ignored output keeps its key waiting, per brace alter
     ["'dist/**'", "'{./dist/a.txt,src/a.txt}'", true],
     ["'{dist,types}/**'", "'dist/**'", true],
     ["'{dist,types}/**'", "'{src,types}/**'", true],
+    // Each output alternative is its own: `{dist,zz}/**` reached every glob.
+    ["'{dist,zz}/**'", "'src/**'", false],
   ] as const) {
     it(`${inputs} over ${outputs}${waits ? '' : ' keys up front'}`, async () => {
       const root = await makeWorkspace({ prefix: 'vx-ignored-brace-' })

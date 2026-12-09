@@ -381,7 +381,12 @@ describe('input overlaps end to end', () => {
       const braced = (files: string) =>
         reader(files).replace("files: ['src/generated.ts']", "files: ['{src/generated.ts,zz}']")
       await Bun.write(cfg, braced("['src/**']"))
-      expect(lock().stderr.toString()).toContain(
+      const braceRefused = lock()
+      expect(braceRefused.exitCode).toBe(1)
+      expect(braceRefused.stderr.toString()).toContain(
+        'output "{src/generated.ts,zz}" (its "src/generated.ts") — git ignores that output',
+      )
+      expect(braceRefused.stderr.toString()).toContain(
         'Key it: add "src/generated.ts" to app#build\'s inputs.files',
       )
       await Bun.write(cfg, braced("['src/**', 'src/generated.ts']"))
