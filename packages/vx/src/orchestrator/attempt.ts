@@ -36,6 +36,7 @@ import {
   outputsStep,
   specialOutputs,
   unsavedOutputMatches,
+  writtenUnderGrants,
 } from './attempt-outputs.js'
 import { buildRequest } from './attempt-request.js'
 import { backdateUnsaved } from './input-recheck.js'
@@ -760,6 +761,23 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
           null,
         ),
       ]
+  // Where its writes went instead: a mistyped output folder (`build/**`
+  // for `dist/`) was told only that it "wrote none of its outputs". Not
+  // beside a clause that names the declared output's own cause.
+  const wrote =
+    elsewhere ||
+    cfg.exec?.sandbox === undefined ||
+    files.length + inNested.length + unsaved.length + special.length + reached.length > 0 ||
+    facts.bracket !== undefined ||
+    // Some matched: a file it wrote may be one of those.
+    [...policy.outputs, ...policy.wsOutputs].some((g) => !g.startsWith('!') && !missing.includes(g))
+      ? { files: [], more: false }
+      : writtenUnderGrants(
+          node.projectDir,
+          cfg.exec.sandbox.allow?.write ?? [],
+          // A coarse filesystem clock stamps a write up to a second early.
+          Date.now() - res.durationMs - 2000,
+        )
   const line =
     `[vx] ${node.id}: outputs matched no files (${missing.join(', ')}) — the command exited 0 ` +
     `but never wrote ${missing.length === 1 ? 'it' : 'them'}, so the task fails${policy.cacheable ? ' and nothing is cached' : ''}: ` +
@@ -767,13 +785,18 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
     (noWrite
       ? ` — the task is sandboxed and declares no exec.sandbox.allow.write, so its writes never reached disk`
       : '') +
-    // Nx and Turbo cache whichever outputs exist, so an Nx test target's
-    // coverage dir, written only with coverage on, failed every other run.
+    (wrote.files.length > 0
+      ? ` — it wrote ${wrote.files.slice(0, 3).map(printable).join(', ')}` +
+        `${wrote.files.length > 3 || wrote.more ? ' and more' : ''} under its write grants: ` +
+        `if that is its output, declare it in outputs`
+      : '') +
     (unlisted
       ? ` — the sandbox grants no read of the project's folder, only what exec.sandbox.allow.read ` +
         `names, so a command that lists it (a build's include, a test runner) found nothing else: ` +
         `grant read: ['.'], or what it lists`
       : '') +
+    // Nx and Turbo cache whichever outputs exist, so an Nx test target's
+    // coverage dir, written only with coverage on, failed every other run.
     (!noWrite &&
     !unlisted &&
     facts.wroteNone === true &&

@@ -21,11 +21,11 @@ describe.skipIf(!available)('the missing-output failure of a sandboxed task', ()
     await rm(root, { recursive: true, force: true })
   })
 
-  const warnings = async (write: string, read = "['.']"): Promise<string[]> => {
+  const warnings = async (write: string, read = "['.']", command = 'true'): Promise<string[]> => {
     await addProject(root, 'app', {
       files: { 'src/a.txt': 'a' },
       config: `export default { tasks: { build: {
-        exec: { command: 'true', sandbox: { allow: { read: ${read}${write} } } },
+        exec: { command: '${command}', sandbox: { allow: { read: ${read}${write} } } },
         inputs: { files: ['src/**'] }, outputs: { files: ['build/**'] }, cache: true,
       } } }`,
     })
@@ -50,6 +50,27 @@ describe.skipIf(!available)('the missing-output failure of a sandboxed task', ()
     expect(await warnings(", write: ['build']")).toEqual([
       '[vx] app#build: outputs matched no files (build/**) — the command exited 0 but never wrote it, so the task fails and nothing is cached: write it, or fix the pattern — it wrote none of its outputs: one written only sometimes (test coverage, written only with coverage on) cannot be declared, so drop it from outputs or run the command so it writes it',
     ])
+  })
+
+  // `build/**` declared, `dist/` written: the line said it "wrote none of
+  // its outputs" and to drop it, though the sandbox let it write `dist/`.
+  it('names what it wrote under its grants instead', async () => {
+    const cmd = 'mkdir -p dist && cp src/a.txt dist/a.js'
+    const said =
+      '[vx] app#build: outputs matched no files (build/**) — the command exited 0 but never wrote it, so the task fails and nothing is cached: write it, or fix the pattern — it wrote dist/a.js under its write grants: if that is its output, declare it in outputs'
+    const sometimes =
+      ' — it wrote none of its outputs: one written only sometimes (test coverage, written only with coverage on) cannot be declared, so drop it from outputs or run the command so it writes it'
+    expect(await warnings(", write: ['dist/']", "['.']", cmd)).toEqual([said + sometimes])
+    // A glob grant is walked from its folder.
+    expect(await warnings(", write: ['dist/**']", "['.']", cmd)).toEqual([said + sometimes])
+    // CONTROL: a cache under node_modules is no output to name.
+    expect(
+      await warnings(
+        ", write: ['node_modules/.c/']",
+        "['.']",
+        'mkdir -p node_modules/.c && echo > node_modules/.c/x',
+      ),
+    ).toEqual([said.replace(/ — it wrote dist.*$/, '') + sometimes])
   })
 
   // `tsc -b` granted only its tsconfig.json (the previous run's fix line)
