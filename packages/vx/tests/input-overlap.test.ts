@@ -391,6 +391,25 @@ describe('input overlaps end to end', () => {
       )
       await Bun.write(cfg, braced("['src/**', 'src/generated.ts']"))
       expect(lock().exitCode).toBe(0)
+      // A wildcard folder git cannot be asked about may be the ignored one:
+      // `s?c/generated.ts` passed and replayed it.
+      await Bun.write(
+        cfg,
+        reader("['src/**']").replace("files: ['src/generated.ts']", "files: ['s?c/generated.ts']"),
+      )
+      const wild = lock()
+      expect(wild.exitCode).toBe(1)
+      expect(wild.stderr.toString()).toContain('git may ignore that output')
+      expect(wild.stderr.toString()).toContain('Key it: fold app#gen into its inputs.tasks\n')
+      // An escaped folder is literal: git was asked about it.
+      await Bun.write(
+        cfg,
+        reader("['src/**', 'sr\\\\[c\\\\]/generated.ts']").replace(
+          "files: ['src/generated.ts']",
+          "files: ['sr\\\\[c\\\\]/generated.ts']",
+        ),
+      )
+      expect(lock().exitCode).toBe(0)
       await Bun.write(cfg, reader("['src/**', 'src/generated.ts']"))
       expect(lock().exitCode).toBe(0)
       // A literal naming one file of an ignored folder keys only that file.
