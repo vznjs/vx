@@ -2132,13 +2132,12 @@ function refuseOverlaps(
     for (const o of list) if (!pass.has(g) || o.prefixes.some(named)) throw o.refuse()
   }
   for (const [g, list] of decoupled) {
+    // Not ignored whole: the key waits and hashes the bytes. A wildcard folder
+    // (`d*/o`) may be an ignored `dist` git was not asked about, and a glob
+    // keys no ignored file: held as ignored. Without git nothing is ignored.
+    const unknown = !pass.has(g) && ignored !== null && wildFolder(g)
+    if (!pass.has(g) && !unknown) continue
     for (const o of list) {
-      // Not ignored whole, git's answer stands for every file only when
-      // each folder on the way is named: the key waits and hashes the bytes.
-      // A wildcard folder (`d*/o`) may be an ignored `dist`, and a glob keys
-      // no ignored file: held as ignored.
-      const unknown = !pass.has(g) && (ignored === null || wildFolders(g))
-      if (!pass.has(g) && !unknown) continue
       // A glob in an ignored path keys what it matches; one that is not keys
       // none of it, unless a keying glob covers the whole output.
       const blind = o.reach.find((r) => !named(r.prefix))
@@ -2149,14 +2148,18 @@ function refuseOverlaps(
   }
 }
 
-/** Whether git cannot answer for every file of `glob`: no probe, or a wildcard folder above its last segment. */
-function wildFolders(glob: string): boolean {
-  if (ignoreProbes(glob) === null) return true
+/**
+ * Whether git's answer about `glob` may miss an ignored folder: a wildcard
+ * folder above its last segment (`d*\/o` over an ignored `dist`), asked of
+ * only the literal folder above it. `**` is asked deep; an escaped segment
+ * is literal.
+ */
+function wildFolder(glob: string): boolean {
   return alternativesOf(glob).some((a) =>
     a
       .split('/')
       .slice(0, -1)
-      .some((seg) => seg !== '**' && !isLiteralPattern(seg)),
+      .some((seg) => seg !== '**' && literalPath(seg) === null),
   )
 }
 
@@ -2342,7 +2345,8 @@ function readsOutputs(
         unkeyed: (glob, unknown) => {
           const fixes = [
             // A name with no folder of its own (`**/*.gen.ts`) is walked nowhere: only folding keys it.
-            ...(rootless(staticPrefix(out)) === ''
+            // Nor one git may ignore unasked: no glob keys it, named or not.
+            ...(unknown || rootless(staticPrefix(out)) === ''
               ? []
               : [`add ${JSON.stringify(out)} to ${reader.node.id}'s inputs.${field}`]),
             // inputs.tasks names direct dependencies only.
@@ -2354,7 +2358,7 @@ function readsOutputs(
             `${reader.node.id} reads ${JSON.stringify(glob.slice(at.length))} in inputs.${field}, which matches ` +
               `${writer.node.id}'s output ${shown} — ` +
               (unknown
-                ? 'git may ignore that output (git cannot be asked about a wildcard folder) and a glob keys '
+                ? 'git may ignore that output (vx cannot ask git about a wildcard folder) and a glob keys '
                 : 'git ignores that output and a glob keys ') +
               `no ignored file, so with ${writer.node.id} left out of its key, its key never sees ` +
               `those bytes. Key it: ${fixes.join(', or ')}.`,
