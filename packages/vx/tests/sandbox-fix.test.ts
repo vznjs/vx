@@ -867,44 +867,57 @@ describe('sandboxFix', () => {
 // behind it, silently.
 describe("a write into another task's declared output", () => {
   const at = (p: string) => path.join(dir, p)
-  const owners = [{ id: 'db#build', files: ['.cache/tsbuildinfo.json', 'dist/**'] }]
-  const wrote = (): SandboxViolation[] => [
-    v(
-      'openat(.cache/tsbuildinfo.json) = a write no grant covers',
-      ['write'],
-      at('.cache/tsbuildinfo.json'),
-    ),
-    v('openat(.tsc/x) = a write no grant covers', ['write'], at('.tsc/x')),
+  const root = () => path.dirname(dir)
+  const owners = () => [
+    {
+      id: 'db#build',
+      files: ['.cache/tsbuildinfo.json', 'dist/**'].map((g) => `${path.basename(dir)}/${g}`),
+    },
   ]
+  const write = (rel: string, line = 'openat'): SandboxViolation =>
+    v(`${line}(${rel}) = a write no grant covers`, ['write'], at(rel))
+  const fixOf = (violations: SandboxViolation[], upstream: string[] = []) =>
+    sandboxFix(
+      violations,
+      dir,
+      root(),
+      undefined,
+      undefined,
+      upstream,
+      undefined,
+      [],
+      [],
+      undefined,
+      owners(),
+    )
+  const note = (violations: SandboxViolation[], upstream: string[] = []) =>
+    othersOutputsHint(violations, dir, root(), owners(), upstream)?.line
 
   it('gets no grant, and a note naming the owner', () => {
-    expect(
-      sandboxFix(
-        wrote(),
-        dir,
-        path.dirname(dir),
-        undefined,
-        undefined,
-        [],
-        undefined,
-        [],
-        [],
-        undefined,
-        owners,
-      ),
-    ).toEqual({
-      write: ['.tsc/'],
-    })
-    expect(othersOutputsHint(wrote(), dir, owners)?.line).toBe(
+    const wrote = [write('.cache/tsbuildinfo.json'), write('.tsc/x')]
+    expect(fixOf(wrote)).toEqual({ write: ['.tsc/'] })
+    expect(note(wrote)).toBe(
       "vx: the task wrote another task's declared output: .cache/tsbuildinfo.json (db#build's). " +
         'A task writes only its own outputs: give it its own path for what it writes and declare ' +
         'that in its outputs. A write grant there is not the fix.',
     )
   })
 
-  it('is no note where no other task declares the path', () => {
-    expect(
-      othersOutputsHint(wrote(), dir, [{ id: 'db#build', files: ['dist/**'] }]),
-    ).toBeUndefined()
+  it("narrows a folder grant that would reach the owner's file", () => {
+    // `.cache/` for the task's own file would cover build's too.
+    expect(fixOf([write('.cache/eslintcache'), write('.cache/tsbuildinfo.json')])).toEqual({
+      write: ['.cache/eslintcache'],
+    })
+    expect(fixOf([write('.cache', 'mkdir')])).toBeUndefined()
+  })
+
+  it("holds a folder of the owner's output as its", () => {
+    expect(fixOf([write('dist', 'mkdir'), write('dist/x')])).toBeUndefined()
+    expect(note([write('dist/x')])).toContain('dist/x (db#build')
+  })
+
+  it("leaves a dependency's output to its own note, and an unowned path alone", () => {
+    expect(note([write('dist/x')], [at('dist')])).toBeUndefined()
+    expect(note([write('.tsc/x')])).toBeUndefined()
   })
 })

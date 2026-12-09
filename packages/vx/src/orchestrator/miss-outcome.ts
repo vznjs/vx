@@ -61,7 +61,13 @@ export function missOutcome(
       : [
           misrootedWriteHint(violations, node.projectDir, args.run.workspaceRoot),
           rootFileWriteHint(violations, node.projectDir, args.run.workspaceRoot),
-          othersOutputsHint(violations, node.projectDir, owners),
+          othersOutputsHint(
+            violations,
+            node.projectDir,
+            args.run.workspaceRoot,
+            owners,
+            m.sandbox.upstreamOutputs,
+          ),
         ].filter((n) => n !== undefined)
   const finalViolations = notes.length === 0 ? violations : [...violations, ...notes]
   const keepsWhole = policy.save || args.run.keepRun !== undefined

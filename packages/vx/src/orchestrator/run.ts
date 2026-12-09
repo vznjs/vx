@@ -89,6 +89,8 @@ import {
   SecretBroker,
   thrownMessage,
   owedIfStranded,
+  relPosix,
+  rootedGlob,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 
@@ -1299,7 +1301,7 @@ async function runOnBus(
       fingerprintWatch,
       keyedProjects: keyed,
       readableDeps: readable,
-      outputOwners: outputOwners(prepared.projects.values()),
+      outputOwners: outputOwners(prepared.projects.values(), workspaceRoot),
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
       projectAt: (rel) => projectAtDir(rel, workspaceRoot, prepared.projects.values()),
       outputDirSnapshots,
@@ -3050,21 +3052,28 @@ async function graphHistory(
 }
 
 /**
- * Each task's project siblings that declare `outputs.files`, from every
- * locked task, not only the run's: a task run alone still must not write
- * another's output. Built once a run.
+ * The other tasks' declared outputs, from every locked task, not only the
+ * run's: a task run alone still must not write another's output. Built on
+ * the first refused write, once a run.
  */
 function outputOwners(
   projects: Iterable<ProjectEntry>,
+  workspaceRoot: string,
 ): (node: TaskNode) => readonly OutputOwner[] {
-  const byProject = new Map<string, OutputOwner[]>()
-  for (const p of projects) {
+  let all: OutputOwner[] | undefined
+  const build = (): OutputOwner[] => {
     const owners: OutputOwner[] = []
-    for (const [task, config] of Object.entries(p.config.tasks ?? {})) {
-      const files = config.outputs?.files ?? []
-      if (files.length > 0) owners.push({ id: `${p.name}#${task}`, files })
+    for (const p of projects) {
+      const rel = relPosix(workspaceRoot, p.dir)
+      for (const [task, config] of Object.entries(p.config.tasks ?? {})) {
+        const files = [
+          ...(config.outputs?.files ?? []).map((g) => rootedGlob(rel, g)),
+          ...(config.outputs?.workspaceFiles ?? []),
+        ]
+        if (files.length > 0) owners.push({ id: `${p.name}#${task}`, files })
+      }
     }
-    if (owners.length > 0) byProject.set(p.name, owners)
+    return owners
   }
-  return (node) => (byProject.get(node.projectName) ?? []).filter((o) => o.id !== node.id)
+  return (node) => (all ??= build()).filter((o) => o.id !== node.id)
 }
