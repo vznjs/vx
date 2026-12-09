@@ -762,6 +762,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-migrate/migrate-turbo-env-named',
     'vx-migrate/migrate-turbo-env-wildcard',
     'vx-migrate/migrate-turbo-folded-tracked-output',
+    'vx-migrate/migrate-turbo-forwarded-args',
     'vx-migrate/migrate-turbo-framework-env',
     'vx-migrate/migrate-turbo-interruptible',
     'vx-migrate/migrate-turbo-lockfile-note',
