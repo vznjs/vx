@@ -1951,7 +1951,7 @@ function detectInputOverlaps(nodes: Map<string, TaskNode>, workspaceRoot?: strin
   const filesWriters: TaskNode[] = []
   let projectReaders = false
   let rootReaders = false
-  const memo: TakeBackMemo = { bySide: new Map(), byList: new Map() }
+  const memo: TakeBackMemo = { bySide: new Map(), byList: new Map(), files: new Map() }
   const found: Found = new Map()
   const bucket = (name: string): Side[] => {
     let list = byProject.get(name)
@@ -2044,16 +2044,20 @@ function readsRootedOutputs(
   }
 }
 
-/** One reader of another task's output: the reader's glob's fixed prefix, root-relative. */
+/** One reader of another task's output: where the reader's glob reaches it, root-relative. */
 interface Overlap {
   reader: TaskNode
   writer: TaskNode
-  prefix: string
+  /** The fixed prefix of each of the reader's globs, per brace alternative, that meets the output. */
+  prefixes: string[]
   /**
    * Each of the reader's globs that reaches it, with its fixed prefix (one in an
-   * ignored path is walked, so keys what it matches) and whether it covers it whole.
+   * ignored path is walked, so keys what it matches) and the output's
+   * alternatives it covers whole.
    */
-  reach: { glob: string; prefix: string; covers: boolean }[]
+  reach: { glob: string; prefix: string; covers: string[] }[]
+  /** The output's brace alternatives, each to be covered by a keying glob. */
+  parts: string[]
   refuse: () => UserError
   /** The refusal when the reader depends on the writer unfolded, yet `glob` keys none of the output. */
   unkeyed: (glob: string) => UserError
@@ -2106,31 +2110,26 @@ function refuseOverlaps(
     return
   }
   const globs = new Set([...left.keys(), ...decoupled.keys()])
-  const asks = [...globs].map(ignoreProbes)
+  const asks = [...globs].flatMap((g) => ignoreProbes(g) ?? [])
   const prefixes = new Set<string>()
   for (const list of left.values()) {
-    for (const o of list) if (o.prefix !== '') prefixes.add(o.prefix).add(`${o.prefix}/`)
+    for (const o of list) for (const p of o.prefixes) if (p !== '') prefixes.add(p).add(`${p}/`)
   }
   for (const list of decoupled.values()) {
     for (const o of list) {
       for (const { prefix: p } of o.reach) if (p !== '') prefixes.add(p).add(`${p}/`)
     }
   }
-  const ignored = checkIgnoreSync(workspaceRoot, [
-    ...asks.flatMap((a) => a?.paths ?? []),
-    ...prefixes,
-  ])
+  const ignored = checkIgnoreSync(workspaceRoot, [...asks.flatMap((a) => a.paths), ...prefixes])
   let listed: string[] | null | undefined
   const pass = wholeIgnored(globs, ignored, (g) => {
-    listed ??= listedSync(workspaceRoot, [
-      ...new Set(asks.flatMap((a) => (a?.deep === true ? [a.dir] : []))),
-    ])
+    listed ??= listedSync(workspaceRoot, [...new Set(asks.flatMap((a) => (a.deep ? [a.dir] : [])))])
     return listed === null || listed.some((f) => taskGlob(g).match(f))
   })
   const named = (p: string): boolean =>
     p !== '' && ignored !== null && (ignored.has(p) || ignored.has(`${p}/`))
   for (const [g, list] of left) {
-    for (const o of list) if (!pass.has(g) || named(o.prefix)) throw o.refuse()
+    for (const o of list) if (!pass.has(g) || o.prefixes.some(named)) throw o.refuse()
   }
   for (const [g, list] of decoupled) {
     for (const o of list) {
@@ -2138,8 +2137,9 @@ function refuseOverlaps(
       // A glob in an ignored path keys what it matches; one that is not keys
       // none of it, unless a keying glob covers the whole output.
       const blind = o.reach.find((r) => !named(r.prefix))
-      if (blind !== undefined && !o.reach.some((r) => r.covers && named(r.prefix)))
-        throw o.unkeyed(blind.glob)
+      const keyed = (part: string): boolean =>
+        o.reach.some((r) => named(r.prefix) && r.covers.includes(part))
+      if (blind !== undefined && !o.parts.every(keyed)) throw o.unkeyed(blind.glob)
     }
   }
 }
@@ -2185,7 +2185,12 @@ interface TakeBack {
   list: string[]
   verdicts: Map<string, boolean>
 }
-type TakeBackMemo = { bySide: Map<Side, TakeBack>; byList: Map<string, TakeBack> }
+type TakeBackMemo = {
+  bySide: Map<Side, TakeBack>
+  byList: Map<string, TakeBack>
+  /** Whether a path is a file, stated once per build: every writer glob asks again. */
+  files: Map<string, boolean>
+}
 
 function takenBack(
   memo: TakeBackMemo,
@@ -2218,6 +2223,21 @@ function takenBack(
   return verdict
 }
 
+function fileIn(memo: TakeBackMemo, p: string): boolean {
+  let file = memo.files.get(p)
+  if (file === undefined) memo.files.set(p, (file = isFile(p)))
+  return file
+}
+
+/** A glob's brace alternatives, each normalized: asked per reader-writer pair, split once per glob string, which the configs bound. */
+const alternatives = new Map<string, string[]>()
+function alternativesOf(glob: string): string[] {
+  let alts = alternatives.get(glob)
+  if (alts === undefined)
+    alternatives.set(glob, (alts = braceAlternatives(glob).map(normalizeGlob)))
+  return alts
+}
+
 function readsOutputs(
   memo: TakeBackMemo,
   found: Found,
@@ -2248,13 +2268,18 @@ function readsOutputs(
         (writer.at ?? '') !== '' ||
         !isLiteralPattern(g) ||
         outputCovers(go, g) ||
-        !isFile(path.join(reader.node.projectDir, g)))
+        !fileIn(memo, path.join(reader.node.projectDir, g)))
+    // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
+    // names the ignored `dist` as `dist/**` does, and `{tsconfig.json,package.json}`
+    // is two files, not a pattern that may write in `**\/dist`.
+    const parts = (g: string): string[] => alternativesOf(g).filter(meets)
+    const mineParts = alternativesOf(mine)
     for (const gi of reader.globs) {
-      if (!meets(gi)) continue
+      const hit = parts(gi)
+      if (hit.length === 0) continue
       const shown =
         writer.at === undefined || writer.at === '' ? go : go.slice(writer.at.length + 1)
       const out = at !== '' && mine.startsWith(at) ? mine.slice(at.length) : mine
-      const prefix = staticPrefix(readerAt + gi)
       // `!out` that takes back the whole entry is refused in turn: name only
       // the other way out.
       const exclude = outputTakenBack(gi.slice(at.length), [out])
@@ -2264,12 +2289,17 @@ function readsOutputs(
       list.push({
         reader: reader.node,
         writer: writer.node,
-        prefix: prefix === '.' ? '' : prefix,
-        reach: reader.globs.filter(meets).map((glob) => ({
-          glob,
-          prefix: rootless(staticPrefix(readerAt + glob)),
-          covers: glob === mine || covers(glob, mine),
-        })),
+        // Every glob that reaches it: `['**/*.js', 'dist/**']` names the
+        // ignored `dist` as `{**/*.js,dist/**}` does.
+        prefixes: reader.globs.flatMap(parts).map((alt) => rootless(staticPrefix(readerAt + alt))),
+        reach: reader.globs.flatMap((glob) =>
+          parts(glob).map((alt) => ({
+            glob,
+            prefix: rootless(staticPrefix(readerAt + alt)),
+            covers: mineParts.filter((m) => alt === m || covers(alt, m)),
+          })),
+        ),
+        parts: mineParts,
         refuse: () =>
           new UserError(
             `${reader.node.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +

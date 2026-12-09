@@ -117,6 +117,14 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     expect(refusal(graph, undefined, { app: dir })).toBeNull()
     // CONTROL: with no such file the literal may be a folder holding a dist.
     expect(refusal(graph)).toMatch(/^app#check reads "tsconfig\.json"/)
+    // A brace of such files is each file alone.
+    await writeFile(path.join(dir, 'package.json'), '{}')
+    const braced = app({
+      build: task(['src/**'], ['**/dist']),
+      check: task(['{tsconfig.json,./package.json}'], []),
+    })
+    expect(refusal(braced, undefined, { app: dir })).toBeNull()
+    expect(refusal(braced)).toMatch(/^app#check reads "\{tsconfig\.json,\.\/package\.json\}"/)
     await rm(dir, { recursive: true })
   })
 
@@ -388,6 +396,66 @@ describe('input overlaps end to end', () => {
       await Bun.write(cfg, reader("['src/**']"))
       await Bun.write(path.join(root, 'packages/app/.gitignore'), '')
       expect(lock().exitCode).toBe(0)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('reads a brace naming an ignored output as each alternative alone', async () => {
+    // `{dist,src}/**` names the ignored `dist` as `dist/**` does: the key walks
+    // it. It was refused with the edge and passed without one.
+    const root = await makeWorkspace({ prefix: 'vx-upfront-brace-' })
+    try {
+      const reader = (files: string, edge: boolean, out = 'dist/**') => `export default { tasks: {
+        build: {
+          exec: { command: 'mkdir -p dist && cp src/a.txt dist/a.txt' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['${out}'] }, cache: true,
+        },
+        lint: {
+          ${edge ? "dependsOn: ['build']," : ''}
+          exec: { command: 'cat dist/a.txt > out.txt' },
+          inputs: { files: ${files}, tasks: [] }, outputs: { files: ['out.txt'] }, cache: true,
+        },
+      } }`
+      await addProject(root, 'app', {
+        files: { 'src/a.txt': 'A1', '.gitignore': 'dist/\ntypes/\nout.txt\n' },
+        config: reader("['dist/**']", true),
+      })
+      const lock = () =>
+        Bun.spawnSync({
+          cmd: [process.execPath, path.join(import.meta.dir, '..', 'src', 'bin.ts'), 'lock'],
+          cwd: root,
+          stderr: 'pipe',
+          env: { ...process.env, VX_LOCK_REVIEW_FILES: 'false' },
+        })
+      const cfg = path.join(root, 'packages/app/vx.config.mjs')
+      // Whatever its place in the list: a glob ahead that names no ignored path
+      // left `dist/**` unread.
+      for (const files of [
+        "['dist/**']",
+        "['{dist,src}/**']",
+        "['{./dist,src}']",
+        "['**/*.js', 'dist/**']",
+      ]) {
+        await Bun.write(cfg, reader(files, true))
+        expect([files, lock().exitCode]).toEqual([files, 0])
+        await Bun.write(cfg, reader(files, false))
+        const refused = lock()
+        expect([files, refused.exitCode]).toEqual([files, 1])
+        expect(refused.stderr.toString()).toContain(
+          "a task's key must not read the outputs of a task it does not depend on",
+        )
+      }
+      // A brace output is keyed whole when its alternatives are named between
+      // them, beside a glob that names none of it.
+      for (const [files, code] of [
+        ["['{dist,types}/**', '**/*.d.ts']", 0],
+        ["['dist/**', 'types/**', '**/*.d.ts']", 0],
+        ["['dist/**', '**/*.d.ts']", 1],
+      ] as const) {
+        await Bun.write(cfg, reader(files, true, '{dist,types}/**'))
+        expect([files, lock().exitCode]).toEqual([files, code])
+      }
     } finally {
       await rm(root, { recursive: true, force: true })
     }

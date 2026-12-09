@@ -2174,7 +2174,7 @@ tracked file is not ignored.
 ```ts
 export function ignoreProbes(
   glob: string,
-): { paths: string[]; deep: boolean; dir: string; rules?: string[] } | null
+): { paths: string[]; deep: boolean; dir: string; rules?: string[] }[] | null
 export async function checkIgnore(
   cwd: string,
   paths: readonly string[],
@@ -2205,8 +2205,9 @@ export function ignoredByGlobs(
 export function ignoredInputLine(task: string, rel: string, glob: string): string
 ```
 
-- `ignoreProbes`: the paths that stand for a root-relative glob: its
-  literal directory (`dist/**` → `dist/`), a literal path as itself, and
+- `ignoreProbes`: for each brace alternative of a root-relative glob,
+  the paths that stand for it (`{dist,types}/**` is ignored whole when
+  both alternatives are): its literal directory (`dist/**` → `dist/`), a literal path as itself, and
   for `**/<name>…` the name at the prefix and under a fresh
   `__vx_probe__/` (a directory a task may create). `deep` marks the last:
   a file below them (a tracked one, or one a `!` rule takes back) must be
@@ -2216,7 +2217,7 @@ export function ignoredInputLine(task: string, rel: string, glob: string): strin
   and under `__vx_probe__/` for `**`), deep, with `rules`: the rule texts
   git must name for each probe (the name pattern itself, `**/` or, at the
   root only, `/` before it), since `pkg-*.tgz` ignores the probe and not
-  `a.tgz`. Null when no few paths stand (`*.{js,ts}`).
+  `a.tgz`. Null when no few paths stand for some alternative (`[ab]/dist`).
 - `checkIgnore` / `checkIgnoreSync`: one `git check-ignore --stdin -z -v`;
   a path a `!` rule matched last is dropped, and the rule beside each
   ignored path is kept for `wholeIgnored`; null when git cannot answer
