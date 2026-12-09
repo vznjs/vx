@@ -2691,7 +2691,7 @@ function didYouMean(
         // run of it would be refused in turn.
         if (selected !== undefined && !selected.some((p) => tasksOf(projects.get(p)).includes(t)))
           lists.add(
-            `Only projects outside the selection declare it — ${byFilter ? 'widen --filter to include them, or drop it' : 'pass --all, or a --filter that includes them'}.`,
+            `Only projects outside the selection declare ${t} — ${byFilter ? 'widen --filter to include them, or drop it' : 'pass --all, or a --filter that includes them'}.`,
           )
       }
       // A name outside the selection is already said, with `--all`.
