@@ -166,7 +166,7 @@ describe('task selection', () => {
       await addProject('c', ['typecheck'])
       const one = await run({ cwd: root, projects: ['a'], tasks: ['typechek'], log: silent() })
       expect(one.refused).toBe(
-        'no projects declare task(s): typechek. Did you mean typecheck? Only projects outside the selection declare it — pass --all, or a --filter that includes them.',
+        'no projects declare task(s): typechek. Did you mean typecheck? Only projects outside the selection declare typecheck — pass --all, or a --filter that includes them.',
       )
       const filtered = await run({
         cwd: root,
@@ -176,7 +176,7 @@ describe('task selection', () => {
         log: silent(),
       })
       expect(filtered.refused).toContain(
-        'Only projects outside the selection declare it — widen --filter to include them, or drop it.',
+        'Only projects outside the selection declare typecheck — widen --filter to include them, or drop it.',
       )
       // CONTROL: a near-miss the selection declares keeps the plain hint.
       const own = await run({ cwd: root, projects: ['b'], tasks: ['typechek'], log: silent() })
