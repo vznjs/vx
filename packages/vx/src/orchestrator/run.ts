@@ -3055,11 +3055,6 @@ async function graphHistory(
   return out
 }
 
-/**
- * The other tasks' declared outputs, from every locked task, not only the
- * run's: a task run alone still must not write another's output, nor read
- * it without the edge. Built from the lock on the first refusal, once a run.
- */
 /** A locked project as a sandbox note reads it: its name, absolute dir and recorded config. */
 interface LockedProjectAt {
   readonly name: string
@@ -3093,6 +3088,11 @@ function lockedProjectsOf(
       .catch(() => [...loaded.values()]))
 }
 
+/**
+ * The other tasks' declared outputs, from every locked task, not only the
+ * run's: a task run alone still must not write another's output, nor read
+ * it without the edge. Built from the lock on the first refusal, once a run.
+ */
 function outputOwners(
   lockedProjects: () => Promise<readonly LockedProjectAt[]>,
   workspaceRoot: string,
