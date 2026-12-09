@@ -272,7 +272,12 @@ interface Owners {
 function ownersIn(others: readonly OutputOwner[], dirs: Dirs): Owners {
   const matchers = others.map((o) => ({ id: o.id, holds: keyedBy(o.files) }))
   const heads = others.flatMap((o) =>
-    o.files.filter((g) => !g.startsWith('!')).map((g) => literalHead(g)),
+    o.files
+      .filter((g) => !g.startsWith('!'))
+      .map((g) => {
+        const h = staticPrefix(g)
+        return h === '.' ? '' : h
+      }),
   )
   return {
     of: (abs) => {
@@ -287,16 +292,6 @@ function ownersIn(others: readonly OutputOwner[], dirs: Dirs): Owners {
       return heads.some((h) => dir === '' || h === dir || h.startsWith(`${dir}/`))
     },
   }
-}
-
-/** A glob's literal folders before its first wildcard: `p/.cache/x.json` for itself. */
-function literalHead(glob: string): string {
-  const parts: string[] = []
-  for (const seg of glob.replace(/^\.\//, '').split('/')) {
-    if (/[*?[\]{}\\]/.test(seg)) break
-    parts.push(seg)
-  }
-  return parts.join('/')
 }
 
 /**

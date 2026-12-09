@@ -1866,6 +1866,7 @@ export function sandboxFix(
   nested?: readonly string[], // projects nested in this one: a read there is named for inputs.workspaceFiles
   reads?: readonly string[], // its allow.read as written
   ignored?: (dir: string) => boolean, // whether git ignores new files in a project directory (miss-outcome asks git, once a run each)
+  others?: readonly OutputOwner[], // other tasks' declared outputs: a write there is never a grant, and a folder grant reaching one is narrowed to the files
 ): NonNullable<TaskOutcome['sandboxFix']> | undefined
 // a refused write at the workspace root that the project's own config meant
 export function misrootedWriteHint(
@@ -1878,6 +1879,19 @@ export function rootFileWriteHint(
   violations,
   projectDir,
   workspaceRoot,
+): SandboxViolation | undefined
+// a task and its declared outputs, as globs from the workspace root (run.ts builds them from the lock)
+export interface OutputOwner {
+  readonly id: string
+  readonly files: readonly string[]
+}
+// a refused write into another task's declared output: names it and its task (a dependency's has its own note)
+export function othersOutputsHint(
+  violations,
+  projectDir,
+  workspaceRoot,
+  others,
+  upstream?,
 ): SandboxViolation | undefined
 ```
 
