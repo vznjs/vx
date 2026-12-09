@@ -91,6 +91,8 @@ describe('a declared literal output that matches no files', () => {
           inputs: { files: ['src/**'] }, outputs: { files: ['out3/'] }, cache: true },
         slashbrace: { exec: { command: 'echo x > out4' },
           inputs: { files: ['src/**'] }, outputs: { files: ['{out4/,zz4/}'] }, cache: true },
+        slashhalf: { exec: { command: 'echo x > out6 && mkdir -p zz6 && echo y > zz6/a' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['{out6/,zz6/}'] }, cache: true },
         slashbraced: { exec: { command: 'echo x > out5' },
           inputs: { files: ['src/**'] }, outputs: { files: ['{out5,zz5}/'] }, cache: true },
         page: { exec: { command: 'mkdir -p site/assets && echo p > site/index.html && echo a > site/assets/a.js' },

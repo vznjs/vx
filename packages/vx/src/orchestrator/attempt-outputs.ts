@@ -572,8 +572,11 @@ function outputMatches(
   const kept = (rel: string): boolean =>
     !takenBack(rel) && !excluded(rel) && !nested.some((n) => rel === n || rel.startsWith(`${n}/`))
   for (const g of positive) {
-    if (matchesAny(base, g, kept)) continue
-    if (literalPath(normalizeGlob(g)) === null) optional.push(g)
+    // `{out/,lib/}` with `out` a file and `lib/` a folder matched, and the
+    // save took the file a folder was declared for: as `out/` alone, it fails.
+    if (folderWrittenAsFile(base, [g]).length > 0) required.push(g)
+    else if (matchesAny(base, g, kept)) continue
+    else if (literalPath(normalizeGlob(g)) === null) optional.push(g)
     else required.push(g)
   }
   return { required, optional, declared: positive.length }
