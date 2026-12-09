@@ -38,7 +38,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a violation line', 
   }
 
   it('masks a secret in the path it names', async () => {
-    expect(await lines('DEPLOY_KEY')).toEqual([`${REFUSED} ${root}/packages/out-***. ${grant('out-***')}`])
+    expect(await lines('DEPLOY_KEY')).toEqual([
+      `${REFUSED} ${root}/packages/out-***. ${grant('out-***')}`,
+    ])
   })
 
   it('CONTROL: a value under a plain name is printed as the task spelled it', async () => {
