@@ -393,6 +393,49 @@ describe('input overlaps end to end', () => {
     }
   }, 30_000)
 
+  it('reads a brace naming an ignored output as each alternative alone', async () => {
+    // `{dist,src}/**` names the ignored `dist` as `dist/**` does: the key walks
+    // it. It was refused with the edge and passed without one.
+    const root = await makeWorkspace({ prefix: 'vx-upfront-brace-' })
+    try {
+      const reader = (files: string, edge: boolean) => `export default { tasks: {
+        build: {
+          exec: { command: 'mkdir -p dist && cp src/a.txt dist/a.txt' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+        },
+        lint: {
+          ${edge ? "dependsOn: ['build']," : ''}
+          exec: { command: 'cat dist/a.txt > out.txt' },
+          inputs: { files: ${files}, tasks: [] }, outputs: { files: ['out.txt'] }, cache: true,
+        },
+      } }`
+      await addProject(root, 'app', {
+        files: { 'src/a.txt': 'A1', '.gitignore': 'dist/\nout.txt\n' },
+        config: reader("['dist/**']", true),
+      })
+      const lock = () =>
+        Bun.spawnSync({
+          cmd: [process.execPath, path.join(import.meta.dir, '..', 'src', 'bin.ts'), 'lock'],
+          cwd: root,
+          stderr: 'pipe',
+          env: { ...process.env, VX_LOCK_REVIEW_FILES: 'false' },
+        })
+      const cfg = path.join(root, 'packages/app/vx.config.mjs')
+      for (const files of ["['dist/**']", "['{dist,src}/**']", "['{./dist,src}']"]) {
+        await Bun.write(cfg, reader(files, true))
+        expect([files, lock().exitCode]).toEqual([files, 0])
+        await Bun.write(cfg, reader(files, false))
+        const refused = lock()
+        expect([files, refused.exitCode]).toEqual([files, 1])
+        expect(refused.stderr.toString()).toContain(
+          "a task's key must not read the outputs of a task it does not depend on",
+        )
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it("the default build a config's project gets reads `**` beside its tasks' outputs and loads", async () => {
     const root = await makeWorkspace({ prefix: 'vx-upfront-default-', edges: { app: ['lib'] } })
     try {

@@ -3260,6 +3260,7 @@ interface CacheSettings {
 - Only the part of an output in the reader's project counts: another task's `workspaceFiles: ['*/gen/**']` is this project's `gen/**`, so `'!gen/**'` clears it.
 - `'**/*'` beside a gitignored `**/dist/**` passes and keys up front: a key reads only what git lists.
 - `'dist/**'` starts in the ignored path: naming it reads it, so the check applies.
+- `'{dist,src}/**'` names it too: each brace alternative counts on its own.
 - `inputs: { tasks: ['gen'] }` leaving the producer `build` out: a reader may read the outputs of a task in its `dependsOn` closure that its key does not fold.
 - A producer folded by a folded task counts as folded.
 - Such a key waits for the producer and hashes the bytes it wrote, so a producer rerun with identical output still hits.

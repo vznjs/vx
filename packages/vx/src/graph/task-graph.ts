@@ -2048,7 +2048,8 @@ function readsRootedOutputs(
 interface Overlap {
   reader: TaskNode
   writer: TaskNode
-  prefix: string
+  /** Each fixed prefix of the glob's brace alternatives that meet the output. */
+  prefixes: string[]
   /**
    * Each of the reader's globs that reaches it, with its fixed prefix (one in an
    * ignored path is walked, so keys what it matches) and whether it covers it whole.
@@ -2109,7 +2110,7 @@ function refuseOverlaps(
   const asks = [...globs].map(ignoreProbes)
   const prefixes = new Set<string>()
   for (const list of left.values()) {
-    for (const o of list) if (o.prefix !== '') prefixes.add(o.prefix).add(`${o.prefix}/`)
+    for (const o of list) for (const p of o.prefixes) if (p !== '') prefixes.add(p).add(`${p}/`)
   }
   for (const list of decoupled.values()) {
     for (const o of list) {
@@ -2130,7 +2131,7 @@ function refuseOverlaps(
   const named = (p: string): boolean =>
     p !== '' && ignored !== null && (ignored.has(p) || ignored.has(`${p}/`))
   for (const [g, list] of left) {
-    for (const o of list) if (!pass.has(g) || named(o.prefix)) throw o.refuse()
+    for (const o of list) if (!pass.has(g) || o.prefixes.some(named)) throw o.refuse()
   }
   for (const [g, list] of decoupled) {
     for (const o of list) {
@@ -2254,7 +2255,13 @@ function readsOutputs(
       const shown =
         writer.at === undefined || writer.at === '' ? go : go.slice(writer.at.length + 1)
       const out = at !== '' && mine.startsWith(at) ? mine.slice(at.length) : mine
-      const prefix = staticPrefix(readerAt + gi)
+      // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
+      // names the ignored `dist` as `dist/**` does.
+      const parts = (g: string): string[] => {
+        const alts = braceAlternatives(g).map(normalizeGlob)
+        const hit = alts.filter(meets)
+        return hit.length > 0 ? hit : alts
+      }
       // `!out` that takes back the whole entry is refused in turn: name only
       // the other way out.
       const exclude = outputTakenBack(gi.slice(at.length), [out])
@@ -2264,12 +2271,14 @@ function readsOutputs(
       list.push({
         reader: reader.node,
         writer: writer.node,
-        prefix: prefix === '.' ? '' : prefix,
-        reach: reader.globs.filter(meets).map((glob) => ({
-          glob,
-          prefix: rootless(staticPrefix(readerAt + glob)),
-          covers: glob === mine || covers(glob, mine),
-        })),
+        prefixes: parts(gi).map((alt) => rootless(staticPrefix(readerAt + alt))),
+        reach: reader.globs.filter(meets).flatMap((glob) =>
+          parts(glob).map((alt) => ({
+            glob,
+            prefix: rootless(staticPrefix(readerAt + alt)),
+            covers: alt === mine || covers(alt, mine),
+          })),
+        ),
         refuse: () =>
           new UserError(
             `${reader.node.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
