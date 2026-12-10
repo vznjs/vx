@@ -1308,7 +1308,11 @@ async function runOnBus(
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
       unkeyedIgnoredOf: unkeyedIgnoredOf(
         ignoredUnder,
-        projectTasksOf(prepared.projects),
+        () =>
+          [...prepared.projects.values()].map((p) => ({
+            dir: p.dir,
+            tasks: Object.values(p.config.tasks ?? {}),
+          })),
         workspaceRoot,
       ),
       // Every locked project: a scoped run (`vx run web#build`) loads only its

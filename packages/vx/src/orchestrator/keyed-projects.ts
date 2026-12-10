@@ -5,6 +5,7 @@
 // is decided — on the graph, before any hash exists, through the same
 // selection the hash path applies (`selectFoldedDeps`).
 
+import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import type { TaskConfig } from '../config.js'
 import { foldedDeps, isGroupTask, type FoldCandidate, type TaskNode } from '../graph/index.js'
@@ -122,54 +123,77 @@ export function nestedDirsOf(
 
 /**
  * A run's lookup of the paths git ignores in a project, by its directory,
- * that no task of it names: neither in its outputs (a dependant reads
- * those as `dependencyReads` grants them) nor under a narrower input glob
- * (a directory of ignored files a glob names is keyed). No key answers for
- * them, and no hit lays them: `dist/` a producer wrote under
- * `outputs: { files: [] }` held the last build of any branch, and a
+ * that no key answers for. No hit lays them: `dist/` a producer wrote
+ * under `outputs: { files: [] }` held the last build of any branch, and a
  * dependant granted that package whole read it and cached what it made.
- * `node_modules` stays: the package's own imports resolve there. A task
- * whose outputs may lie anywhere in its project (`*.tsbuildinfo`) walls
- * nothing there. Git is asked each time: a task before this one may have
- * written there.
+ *
+ * Left out: a path under any task's declared output, from any project
+ * (`dependencyReads` grants what a dependant may read of those); an input
+ * glob's head git ignores whole, which the glob then keys; and
+ * `node_modules`, where the package's own imports resolve. An ignored
+ * directory holding one of those is split around it. A path under a
+ * narrower input glob is walled: a glob keys no ignored file. Where an
+ * output may lie anywhere (`*.tsbuildinfo`), nothing is walled.
+ *
+ * Git is asked on each request, never memoized: a task before this one
+ * may have written there, and the run's own enumeration ran before it
+ * (~2 ms a package, measured 2026-12-10, in parallel).
  */
 export function unkeyedIgnoredOf(
   ignoredIn: (dir: string) => Promise<readonly string[]>,
-  tasksOf: (projectDir: string) => readonly TaskConfig[],
+  projects: () => Iterable<{ readonly dir: string; readonly tasks: readonly TaskConfig[] }>,
   workspaceRoot: string,
 ): (projectDir: string) => Promise<readonly string[]> {
-  const claims = new Map<string, readonly string[] | undefined>()
-  const claimsOf = (dir: string): readonly string[] | undefined => {
-    if (claims.has(dir)) return claims.get(dir)
-    const named: string[] = []
-    let anywhere = false
-    const heads = (base: string, globs: readonly string[] | undefined, output: boolean): void => {
+  let claims: { outputs: string[]; inputs: string[]; anywhere: string[] } | undefined
+  const claimed = () => {
+    if (claims !== undefined) return claims
+    const c: { outputs: string[]; inputs: string[]; anywhere: string[] } = {
+      outputs: [],
+      inputs: [],
+      anywhere: [],
+    }
+    const add = (base: string, globs: readonly string[] | undefined, output: boolean): void => {
       for (const g of globs ?? []) {
         if (g.startsWith('!')) continue
         const head = grantPrefix(g)
-        if (head === '.' || head === '' || head === '/') anywhere ||= output && base === dir
-        else named.push(path.join(base, head))
+        const at = head === '.' || head === '' ? base : path.join(base, head)
+        if (output) (at === base ? c.anywhere : c.outputs).push(at)
+        else c.inputs.push(at)
       }
     }
-    for (const t of tasksOf(dir)) {
-      heads(dir, t.outputs?.files, true)
-      heads(workspaceRoot, t.outputs?.workspaceFiles, true)
-      heads(dir, t.inputs?.files, false)
-      heads(workspaceRoot, t.inputs?.workspaceFiles, false)
+    for (const { dir, tasks } of projects()) {
+      for (const t of tasks) {
+        add(dir, t.outputs?.files, true)
+        add(workspaceRoot, t.outputs?.workspaceFiles, true)
+        add(dir, t.inputs?.files, false)
+        add(workspaceRoot, t.inputs?.workspaceFiles, false)
+      }
     }
-    const out = anywhere ? undefined : named
-    claims.set(dir, out)
-    return out
+    return (claims = c)
   }
-  const meets = (a: string, b: string): boolean =>
-    a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep)
+  const under = (p: string, d: string): boolean => p === d || p.startsWith(d + path.sep)
   return async (dir) => {
-    const named = claimsOf(dir)
-    if (named === undefined) return []
-    return (await ignoredIn(dir)).filter(
-      (p) =>
-        !path.relative(dir, p).split(path.sep).includes('node_modules') &&
-        !named.some((n) => meets(p, n)),
-    )
+    const c = claimed()
+    if (c.anywhere.some((a) => under(dir, a) || under(a, dir))) return []
+    const walls: string[] = []
+    const visit = (p: string): void => {
+      if (c.outputs.some((o) => under(p, o)) || c.inputs.includes(p)) return
+      if (![...c.outputs, ...c.inputs].some((h) => h !== p && under(h, p))) {
+        walls.push(p)
+        return
+      }
+      let names: string[]
+      try {
+        names = readdirSync(p)
+      } catch {
+        walls.push(p)
+        return
+      }
+      for (const n of names) if (n !== 'node_modules') visit(path.join(p, n))
+    }
+    for (const p of await ignoredIn(dir)) {
+      if (!path.relative(dir, p).split(path.sep).includes('node_modules')) visit(p)
+    }
+    return walls
   }
 }

@@ -1016,7 +1016,7 @@ export function nestedDirsOf(
 ): (projectDir: string) => readonly string[]
 export function unkeyedIgnoredOf(
   ignoredIn: (dir: string) => Promise<readonly string[]>,
-  tasksOf: (projectDir: string) => readonly TaskConfig[],
+  projects: () => Iterable<{ readonly dir: string; readonly tasks: readonly TaskConfig[] }>,
   workspaceRoot: string,
 ): (projectDir: string) => Promise<readonly string[]>
 ```
@@ -1027,13 +1027,17 @@ walled from them, since its key stops at a nested project
 (`sandbox/request.ts`).
 
 `unkeyedIgnoredOf` is the paths git ignores in a keyed project that no
-task of it names in its outputs or under a narrower input glob
-(`RunContext.unkeyedIgnoredOf`), less `node_modules`. No key answers for
-them and no hit lays them: `dist/` written under `outputs: { files: [] }`
-held another branch's build after a switch. Walled the same way. Git is
-asked per sandboxed request (`ignoredUnder`), since a task earlier in the
-run may have written there; a task whose outputs may lie anywhere in its
-project walls nothing.
+key answers for (`RunContext.unkeyedIgnoredOf`). No hit lays them:
+`dist/` written under `outputs: { files: [] }` held another branch's
+build after a switch. Walled the same way.
+
+- Left out: what any project's task declares in its outputs, an input
+  glob's head git ignores whole (the glob keys it), and `node_modules`.
+  An ignored directory holding one is split around it.
+- A path under a narrower input glob is walled: a glob keys no ignored
+  file. Where an output may lie anywhere (`*.tsbuildinfo`), none is.
+- Git is asked per sandboxed request (`ignoredUnder`, ~2 ms a package):
+  a task earlier in the run may have written there.
 
 `readableDeps` is the one-step version for outputs: the exec tasks a
 task's key folds directly, through a group to its members. A sandboxed

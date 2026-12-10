@@ -2571,8 +2571,8 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   your own `allow` grants never depend on it.
 - An edge to `ui#build` (inputs `src/**`) covers a read of
   `ui/README.md` too: the key answers for the package, not the file.
-- Not its git-ignored files that no task of `ui` declares in its
-  outputs: no key answers for them, and no hit lays them.
+- Not its git-ignored files that no task declares in its outputs: no
+  key answers for them, and no hit lays them.
 - `ui#build` with `outputs: { files: [] }` writing `dist/`: after a
   branch switch `dist/` held the other branch's build, and a dependant
   read it.
