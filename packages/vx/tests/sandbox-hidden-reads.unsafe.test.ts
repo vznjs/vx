@@ -211,11 +211,11 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
   // Following its first fix line (`read: ['go.mod']`), `go build ./...`
   // listed the project, found no package, built nothing and passed, cached
   // under a key folding every Go file.
-  const hollow = async (read: string[]) => {
+  const hollow = async (read: string[], cache = true) => {
     const app = await addProject(root, 'app', {
       config: `export default { tasks: { t: {
         exec: { command: 'ls > /dev/null', sandbox: { allow: { read: ${JSON.stringify(read)} } } },
-        cache: true, inputs: { files: ['src/**', 'package.json'] }, outputs: { files: [] },
+        cache: ${cache}, inputs: { files: ['src/**', 'package.json'] }, outputs: { files: [] },
       } } }\n`,
     })
     await mkdir(path.join(app, 'src'))
@@ -229,11 +229,38 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
       'success',
       [
         `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-          `files its key holds, so it never saw them and the pass may be hollow: ` +
+          `its inputs, so it never saw them and the pass may be hollow: ` +
           `${root}/packages/app (it hid src). If the task reads what they hold, grant the ` +
           "folder, e.g. `allow: { read: ['.'] }`.",
       ],
     ])
+  })
+
+  // A test task is often uncached: green having tested nothing is the same
+  // miss. vx keys no file list for it, so it is resolved when asked.
+  it('is named beside an uncached pass by its input files', async () => {
+    expect(await hollow(['package.json'], false)).toEqual([
+      'success',
+      [
+        `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+          `its inputs, so it never saw them and the pass may be hollow: ` +
+          `${root}/packages/app (it hid src). If the task reads what they hold, grant the ` +
+          "folder, e.g. `allow: { read: ['.'] }`.",
+      ],
+    ])
+  })
+
+  it('CONTROL: an uncached pass that hid no input file names nothing', async () => {
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { t: {
+        exec: { command: 'ls src > /dev/null; ls > /dev/null', sandbox: { allow: { read: ['package.json', 'src/main.go'] } } },
+        inputs: { files: ['**/*.go', '!src/gen/**', 'package.json'] },
+      } } }\n`,
+      files: { 'src/main.go': '', 'src/gen/g.go': '', 'docs/notes.md': '' },
+    })
+    expect(app).toBeTruthy()
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
   })
 
   it('names the workspace root project with no grant for it on a pass', async () => {

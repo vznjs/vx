@@ -266,8 +266,7 @@ export async function addHints(
     exitCode === 0 &&
     process.platform === 'linux' &&
     args.keyRoot !== undefined &&
-    args.keyedFiles !== undefined &&
-    args.keyedFiles.length > 0 &&
+    ((args.keyedFiles?.length ?? 0) > 0 || args.inputFiles !== undefined) &&
     denials.listed.length > 0
   ) {
     const project = toRealPath(args.reportWithin)
@@ -285,14 +284,13 @@ export async function addHints(
     ).filter((p) => atOrUnder(p.dir, project))
     if (partial.length > 0) {
       const root = toRealPath(args.keyRoot)
-      const keyed = new Set<string>()
-      for (const f of args.keyedFiles)
-        for (let p = f.path; p !== '.' && p !== '' && !keyed.has(p); p = path.posix.dirname(p))
-          keyed.add(p)
+      const keyed = inputsAt(
+        args.keyedFiles?.map((f) => f.path) ?? (await args.inputFiles?.().catch(() => [])) ?? [],
+      )
       const unseen = partial
         .map(({ dir, hidden }) => ({
           dir,
-          hidden: hidden.filter((n) => keyed.has(relPosix(root, path.join(dir, n)))),
+          hidden: hidden.filter((n) => keyed(relPosix(root, path.join(dir, n)))),
         }))
         .filter((p) => p.hidden.length > 0)
       if (unseen.length > 0)
@@ -532,6 +530,14 @@ function listedInPart(
   return out.sort((a, b) => b.dir.length - a.dir.length || (a.dir < b.dir ? -1 : 1))
 }
 
+/** Whether a workspace-relative path is, or holds, one of the task's input files. */
+function inputsAt(files: readonly string[]): (rel: string) => boolean {
+  const keyed = new Set<string>()
+  for (const f of files)
+    for (let p = f; p !== '.' && p !== '' && !keyed.has(p); p = path.posix.dirname(p)) keyed.add(p)
+  return (rel) => keyed.has(rel)
+}
+
 /**
  * The note for folders listed in part: each and what it hid, deepest
  * first, and a grant of the deepest that is not the workspace root (an
@@ -555,7 +561,7 @@ function listedInPartHint(
   const folder = partial.find((p) => p.dir !== top)?.dir
   const said = passed
     ? `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-      `files its key holds, so it never saw them and the pass may be hollow: ` +
+      `its inputs, so it never saw them and the pass may be hollow: ` +
       `${each.join(', ')}${more}.`
     : `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
       `there, and no violation names that: ${each.join(', ')}${more}.`

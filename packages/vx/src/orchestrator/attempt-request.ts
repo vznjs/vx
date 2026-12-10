@@ -4,6 +4,8 @@ import type { ExecuteRequest } from '../exec/index.js'
 import { dependencyReads, sandboxRequestFor } from '../sandbox/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
+import { describeTaskInputs } from './task-hash.js'
+import { hashArgsOf } from './execute-args.js'
 
 export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteRequest> {
   const { args, policy, stream, secrets } = m
@@ -136,7 +138,17 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
           }),
         }
       : sb.sandbox
-  return { ...base, sandbox, signal: m.signal.request(local) }
+  // An uncached task keys no file list up front: resolved only when the
+  // note on a hollow pass asks (the resolution is memoized for its key).
+  const inputFiles =
+    local && !policy.cacheable && node.config.inputs !== undefined
+      ? async () => (await describeTaskInputs(hashArgsOf(args))).inputs.files.map((f) => f.path)
+      : undefined
+  return {
+    ...base,
+    sandbox: inputFiles === undefined ? sandbox : { ...sandbox, inputFiles },
+    signal: m.signal.request(local),
+  }
 }
 
 /**

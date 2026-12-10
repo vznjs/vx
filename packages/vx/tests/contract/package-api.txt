@@ -946,6 +946,7 @@ export interface ExecuteSandbox {
   readonly dependencyReported?: readonly string[]
   readonly readableDeps?: readonly ReadableOutputs[]
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
+  readonly inputFiles?: () => Promise<readonly string[]>
 }
 == type ExecutorCapabilities (src/exec/executor.ts)
 export interface ExecutorCapabilities {
