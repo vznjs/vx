@@ -2793,6 +2793,9 @@ pack: {
 - `.bashrc`, `.zshrc`, `.gitconfig`, `.mcp.json`, `.vscode/`, `.idea/`,
   `.git/hooks`, `.git/config`: inside a write grant these stay read-only,
   three levels below the workspace root, ignored by git or not.
+- Started in a project's folder, vx stands in the workspace root while
+  a run with a sandboxed task lasts, so these are judged from there and
+  no stub of them appears in that folder while a task runs.
 - A failed task that tried to write one gets a note naming it (Linux): no
   grant makes it writable, so the task writes it elsewhere.
 

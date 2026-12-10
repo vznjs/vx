@@ -152,7 +152,9 @@ export interface RunSummary {
    installed here and removed (`detach`) in a `finally`.
 6. **Sandbox prepare.** `prepareSandbox(nodes)` — null when no node
    declares `exec.sandbox`; otherwise an armer whose probe + init run on
-   the first sandboxed execution (sandbox-request.md).
+   the first sandboxed execution (sandbox-request.md), and `standAtRoot`
+   moves vx into the workspace root when it was started below it, back
+   in the run's `finally`.
 7. **`markSurfacedDeps(nodes)`** — transparent-group display marking;
    the footer run context is built (there is no top-of-run header).
 8. **Cache acceleration.** LayeredCache → `startRemotePrefetch`
