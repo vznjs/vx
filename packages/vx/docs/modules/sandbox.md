@@ -705,10 +705,15 @@ untraced stat of `src` beside only its refused `~/.cache/biome` write.
 Nor does the note on reads hidden outside the project: Vitest, its
 `package.json` granted, was told only of the root's it walked up for.
 After them, on Linux, a failure names each folder it listed (the
-observer's `L` lines) that its mounts show only in part, with what it
-hid and the folder's grant: never one outside the walls, nor `.git`, a
-walled path or a credential among what it hid, nor the cwd once its note
-is said.
+observer's `L` lines, `O_PATH` opens left out) that its mounts show only
+in part, with what it hid: never one outside the walls, nor `.git`, a
+walled path, a credential or a path the hidden-reads note names among
+what it hid, nor the cwd or under it once its note is said. A glob grant
+shows each folder on the way to what it may match. The grant named is
+the deepest folder's, never the workspace root's (it reads every
+project). At most 64 folders are read, after the cheap tests on the
+traced paths: a failed shard may list thousands, and each `realpath`
+holds the loop a DTE worker's heartbeat needs.
 Two notes come on a pass of a task with `inputs`. One: its sandbox
 declares no read in its cwd and grants none covering it, so it saw that
 cwd empty. `node --test` there found no test file, exited 0, and the
@@ -872,7 +877,7 @@ What it writes to descriptor 5, the log vx reads at the task's end:
 
 - each write-intent call as `W <call> "<path>"`, which `observedWrites`
   turns into the `deny <call> <path>` records `refusedWrites` judges.
-- each folder opened to list (`O_DIRECTORY`) that will open, as
+- each folder opened to list (`O_DIRECTORY`, not `O_PATH`) that will open, as
   `L "<path>"`: `listedFolders` reads them, and a failed task's note names
   each one its mounts show only in part, with what it hid. A folder above
   a grant lists only that grant, and `go test` in a module with

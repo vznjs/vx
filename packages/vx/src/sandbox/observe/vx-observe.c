@@ -665,10 +665,11 @@ static void observe(int listener, const struct notif *q, int reads) {
     r = probe(pid, abs1, n1, flags & 7,
               c->nr == NR_faccessat2 ? (int)(u32)q->args[3] & (AT_EACCESS | AT_SYMLINK_NOFOLLOW) : 0);
   const char *e = refusal(r);
-  /* A folder opened to list it, named whole: the mounts show only what
-   * is granted there, and a tool that finds nothing says so in its own
-   * words (go's `replace ../`). The runtime compares it on a failure. */
-  if (r == 0 && c->kind == OPEN && (flags & O_DIRECTORY)) {
+  /* A folder opened to list it (not O_PATH, which reads no entry), named
+   * whole: the mounts show only what is granted there, and a tool that
+   * finds nothing says so in its own words (go's `replace ../`). The
+   * runtime compares it on a failure. */
+  if (r == 0 && c->kind == OPEN && (flags & (O_DIRECTORY | O_PATH)) == O_DIRECTORY) {
     puts_("L ");
     putq(abs1, n1);
     puts_("\n");

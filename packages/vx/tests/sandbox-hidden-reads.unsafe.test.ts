@@ -184,6 +184,30 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     expect(await outcome('ls ../../lib', ['.', '../../lib/a.txt'])).toEqual(['success', []])
   })
 
+  // An agent applies a suggested grant as given, and the root's reads
+  // every project: a walk up that listed the root gets none.
+  it('names the workspace root it listed with no grant for it', async () => {
+    const [status, lines] = await outcome('ls ../.. | grep -qx lib', ['.'])
+    expect(status).toBe('failed')
+    expect(lines).toHaveLength(1)
+    expect((lines as string[])[0]).toStartWith(
+      `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
+        `there, and no violation names that: ${root} (it hid `,
+    )
+    expect((lines as string[])[0]).toEndWith(
+      'If the task reads what they hold, grant what it reads there.',
+    )
+  })
+
+  it('CONTROL: a folder a glob grant shows whole is not named', async () => {
+    await mkdir(path.join(root, 'lib', 'sub'))
+    await writeFile(path.join(root, 'lib', 'sub', 'c.txt'), 'c\n')
+    expect(await outcome('ls ../../lib && false', ['.', '../../lib/**/*.txt'])).toEqual([
+      'failed',
+      [],
+    ])
+  })
+
   it('CONTROL: a folder granted whole is not named beside a failure', async () => {
     expect(await outcome('ls ../../lib && false', ['.', '../../lib'])).toEqual(['failed', []])
   })
