@@ -1772,7 +1772,7 @@ export function mayWriteFingerprint(
   linked head, its bind made the head a folder and the head's link failed
   the task unrun). cJSON's `build/libcjson.so.1 -> libcjson.so.1.7.19`
   was hidden beside a non-output, and its tests' loader met ENOENT
-  (2026-12-10). Each link the reads are
+  (2026-12-10); seatbelt still refuses it. Each link the reads are
   spelled through in the workspace is laid as a link
   (`dependencyReadLinks`, through `readGrantLinks`): SRT bound `real`
   alone, and the dependant met ENOENT at `out/`. On macOS seatbelt
