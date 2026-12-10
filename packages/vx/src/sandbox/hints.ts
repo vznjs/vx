@@ -387,14 +387,17 @@ export function outsideWritesHint(
       (walls.includes(dir) || statOrAbsent(path.join(dir, '.git')) !== undefined)
     )
   }
+  // The repository's own data is sealed: `git status` refreshing its index
+  // wrote `.git/index.lock`, and the grant this named was refused.
+  const gitData = paths.filter((p) => p.split(path.sep).includes('.git'))
   const unbindable = paths.filter((p) => {
-    const g = scratchTemp(p) ? undefined : grantOf(p)
+    const g = scratchTemp(p) || gitData.includes(p) ? undefined : grantOf(p)
     return g !== undefined && walledDir(g)
   })
   const grants = [
     ...new Set(
       paths
-        .filter((p) => !scratchTemp(p))
+        .filter((p) => !scratchTemp(p) && !gitData.includes(p))
         .map(grantOf)
         .filter((g): g is string => g !== undefined && !walledDir(g)),
     ),
@@ -432,11 +435,16 @@ export function outsideWritesHint(
       ? ''
       : ` No grant can cover ${[...othersNear].slice(0, 3).join(', ')}: it is in, or its ` +
         `folder holds, another task's declared output. Have the command write a path of its own.`
+  const git =
+    gitData.length === 0
+      ? ''
+      : ` No grant can cover ${gitData.slice(0, 3).join(', ')}: the repository's git data ` +
+        `stays read-only in every task.`
   const line =
     grants.length === 0
-      ? `${refused}${noGrant}${near}${temp}`
+      ? `${refused}${noGrant}${near}${git}${temp}`
       : `${refused} If the task needs ${one ? 'one' : 'them'}, grant ${what}, e.g. ` +
-        `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${near}${temp}`
+        `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${near}${git}${temp}`
   return { timestamp: new Date(), hint: true, line }
 }
 
