@@ -225,7 +225,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
           `vx: the task read files git ignores that no task declares in its outputs: ` +
             `packages/x-b/dist/b.js. No key holds them and no hit lays them, so after a branch ` +
             `switch they can be another branch's. If @x/b#build writes them and this task's ` +
-            `output depends on them, declare them in that task's outputs.`,
+            `output depends on them, declare them in that task's outputs; a cache, list in ` +
+            `this task's exec.sandbox.ignore.read.`,
         )
       },
       TIMEOUT,
@@ -293,7 +294,31 @@ describe.skipIf(!available || process.platform !== 'linux')(
           `vx: the task read files git ignores that no task declares in its outputs: ` +
             `packages/x-b/dist/b.js. No key holds them and no hit lays them, so after a branch ` +
             `switch they can be another branch's. If @x/b#build writes them and this task's ` +
-            `output depends on them, declare them in that task's outputs.`,
+            `output depends on them, declare them in that task's outputs; a cache, list in ` +
+            `this task's exec.sandbox.ignore.read.`,
+        )
+      },
+      TIMEOUT,
+    )
+
+    // Python's `__pycache__` beside a dependency's sources: a cache its
+    // importers read, which no task should declare.
+    it(
+      'CONTROL: a read the task lists in ignore.read is not noted',
+      async () => {
+        const { app } = await producer([])
+        await rm(path.join(app, 'node_modules'), { recursive: true })
+        await writeFile(
+          path.join(app, 'vx.config.mjs'),
+          granted(['^build']).replace(
+            "write: ['dist/'] }",
+            "write: ['dist/'] }, ignore: { read: ['../x-b/dist/**'] }",
+          ),
+        )
+        const r = await runTest()
+        expectOk(r, fixture)
+        expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
+          expect.stringContaining('git ignores'),
         )
       },
       TIMEOUT,

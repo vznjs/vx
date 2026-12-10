@@ -981,6 +981,9 @@ export function unkeyedReadsNote(
 ): SandboxViolation | undefined {
   const unkeyed = args.unkeyedReads ?? []
   if (unkeyed.length === 0 || trace.length === 0) return undefined
+  // `ignore.read` says a read is no finding: a dependency's `__pycache__`
+  // its importers read is a cache, its key the sources'.
+  const ignored = (args.config.ignore?.read ?? []).map((pat) => new Bun.Glob(pat))
   const real = realPathOnce()
   const listed = folderOnce()
   const read = new Map<string, readonly string[]>()
@@ -995,7 +998,8 @@ export function unkeyedReadsNote(
     if (read.has(p)) continue
     const u = unkeyed.find((x) => atOrUnder(p, x.path))
     // A folder listed is a walk, not a read (`othersOutputReadsNote`).
-    if (u !== undefined && !listed(c.syscall, p)) read.set(p, u.tasks)
+    if (u !== undefined && !listed(c.syscall, p) && !ignored.some((g) => g.match(p)))
+      read.set(p, u.tasks)
   }
   if (read.size === 0) return undefined
   const root = args.keyRoot ?? args.cwd
@@ -1010,7 +1014,8 @@ export function unkeyedReadsNote(
       `vx: the task read files git ignores that no task declares in its outputs: ` +
       `${shown.slice(0, 3).join(', ')}${more}. No key holds them and no hit lays them, so ` +
       `after a branch switch they can be another branch's. If ${who} writes them and this ` +
-      `task's output depends on them, declare them in that task's outputs.`,
+      `task's output depends on them, declare them in that task's outputs; a cache, list ` +
+      `in this task's exec.sandbox.ignore.read.`,
   }
 }
 

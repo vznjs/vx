@@ -808,7 +808,9 @@ task declares (`unkeyedReadsNote`, `ExecuteSandbox.unkeyedReads`, M
 no hit laid it, and after a branch switch a dependant read the other
 branch's build. The note names the files and the tasks that may write
 them. A keyed project an `allow.read` grant reaches counts too: `tsc -b`
-with `read: ['../core']` read core's undeclared `lib/` unnoted. A task with such a path in reach traces its granted reads too
+with `read: ['../core']` read core's undeclared `lib/` unnoted. A read
+`ignore.read` lists is no finding: Python's `__pycache__` beside a
+dependency's sources is a cache every importer reads. A task with such a path in reach traces its granted reads too
 (the same ~4%), and only on Linux is git asked for those paths.
 Other unkeyed reads stay silent.
 
