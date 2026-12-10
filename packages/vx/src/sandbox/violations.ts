@@ -494,6 +494,13 @@ export function missingFolderWrites(trace: string): Set<string> {
   return out
 }
 
+/** The paths a command opened to truncate (the observer's `T` lines). */
+export function truncatedWrites(trace: string): Set<string> {
+  const out = new Set<string>()
+  for (const m of trace.matchAll(/^T "(.*)"$/gm)) out.add(path.posix.normalize(cStringPath(m[1]!)))
+  return out
+}
+
 /** The folders a command opened to list (the observer's `L` lines), each once. */
 export function listedFolders(trace: string): string[] {
   const out = new Set<string>()
@@ -1196,9 +1203,10 @@ export function refusedWrites(
    * zap's `TestOpenFails` opens `./non-existent-dir/file` to see it fail;
    * judged a refused write, the green task failed, and the grant its fix
    * named made the folder, so the test failed instead. Not under a folder
-   * the task asked to make.
+   * the task asked to make. With the paths it opened to truncate (`T`
+   * lines): a touch never truncates, so such an open is no touch's.
    */
-  host?: { missing: ReadonlySet<string> },
+  host?: { missing: ReadonlySet<string>; truncated?: ReadonlySet<string> },
 ): SandboxViolation[] {
   const real = realPathOnce()
   const binds = new Set(writable.map((w) => real(absolutize(w))))
@@ -1309,11 +1317,14 @@ export function refusedWrites(
     // every run until `--force`.
     if (!bound && TIMES.test(syscall) && inSandbox(abs, binds, readable)) continue
     // So did the open of an existing file such a change follows: the
-    // touch's own first try.
+    // touch's own first try. Not a truncating one: tsc 7 rebuilding an
+    // out-of-date dependency opens its buildinfo O_TRUNC, is refused, and
+    // sets its time; read as a touch, the failed task named nothing.
     if (
       !bound &&
       OPENS.test(syscall) &&
       timed.has(abs) &&
+      host?.truncated?.has(raw) !== true &&
       exists(abs) &&
       inSandbox(abs, binds, readable)
     )

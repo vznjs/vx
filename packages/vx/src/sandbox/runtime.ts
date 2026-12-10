@@ -99,6 +99,7 @@ import {
   keptReadOnly,
   listedFolders,
   missingFolderWrites,
+  truncatedWrites,
   observedWrites,
   parseStraceViolations,
   refusedConnections,
@@ -1141,7 +1142,9 @@ async function attemptDenials(
           [...baselines.allowRead, ...bindableReads(args.config.allowRead)],
           { entries: prepared.heldEntries, granted: args.config.allowWrite },
           args.cwd,
-          prepared.wrap.observed ? { missing: missingFolderWrites(trace) } : undefined,
+          prepared.wrap.observed
+            ? { missing: missingFolderWrites(trace), truncated: truncatedWrites(trace) }
+            : undefined,
         )
       : []
   const linuxViolations: SandboxViolation[] =
