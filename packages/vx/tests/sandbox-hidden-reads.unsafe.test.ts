@@ -113,8 +113,42 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('v2\n')
   })
 
-  it('CONTROL: never beside a passing task', async () => {
-    expect(await outcome('cat < ../../tsconfig.base.json || true')).toEqual(['success', []])
+  // A program a task ran loaded `libcjson.so.1` from a dependency's
+  // dependency, found it hidden, took the system's older copy and passed
+  // on the wrong library, named nowhere. A pass is named too, cached or not.
+  it('is named beside a passing task too', async () => {
+    expect(await outcome('cat < ../../tsconfig.base.json || true')).toEqual([
+      'success',
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/tsconfig.base.json. If the task reads one, grant ` +
+          "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`.",
+      ],
+    ])
+  })
+
+  // `libcjson.so.1 -> libcjson.so.1.7.19`: the note named the target, whose
+  // grant left the link hidden, so the same note came back.
+  it('through a link names the link, whose grant shows it', async () => {
+    await mkdir(path.join(root, 'lib'))
+    await writeFile(path.join(root, 'lib/libx.so.1.2'), 'REAL\n')
+    await symlink('libx.so.1.2', path.join(root, 'lib/libx.so.1'))
+    expect(await outcome('cat < ../../lib/libx.so.1 || true')).toEqual([
+      'success',
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/lib/libx.so.1. If the task reads one, grant ` +
+          "it, e.g. `allow: { read: ['../../lib/libx.so.1'] }`.",
+      ],
+    ])
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: { exec: {
+        command: 'grep -q REAL ../../lib/libx.so.1',
+        sandbox: { allow: { read: ['.', '../../lib/libx.so.1'] } },
+      } } } }\n`,
+    })
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
   })
 
   it('CONTROL: a path the host lacks too is the tool’s own miss', async () => {

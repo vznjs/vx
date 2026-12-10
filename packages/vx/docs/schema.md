@@ -2723,9 +2723,11 @@ pack: {
 - Why: oxlint without its config passes on defaults, and a build missing
   a root `tsconfig.base.json` emits other code; either saved under a key
   that says it saw the file.
-- A hidden workspace file the key does not hold fails nothing; a cached
-  task that passes gets a warning naming it (Prettier missing a root
-  `.prettierrc` checks on its defaults).
+- A hidden workspace file the key does not hold fails nothing; a task
+  that passes gets a warning naming it, cached or not (Prettier missing a
+  root `.prettierrc` checks on its defaults).
+- Read through a link, it names the link (`libx.so.1`, not
+  `libx.so.1.2`): a grant of the target alone leaves the link hidden.
 - So does one that listed a folder of its project the sandbox showed in
   part, hiding its inputs (Linux): `go build ./...` with only `go.mod`
   granted built nothing and passed.

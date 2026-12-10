@@ -233,12 +233,15 @@ export async function addHints(
 
   // A pass that looked for a workspace file the wall hid: Prettier in a
   // project found no root `.prettierrc`, checked on its defaults, and the
-  // pass was saved; plain, it failed. Only a task with inputs, and only
-  // files in the workspace: outside it the wall hides credentials alone. A
-  // walled path (`.git`) has no grant to give, and a directory's grant
-  // would key all of it.
-  if (exitCode === 0 && args.keyRoot !== undefined) {
-    const root = toRealPath(args.keyRoot)
+  // pass was saved; plain, it failed. An uncached task too: a program a
+  // task ran loaded `libcjson.so.1` from a dependency's dependency, found
+  // it hidden, fell back to the system's older copy, and passed on the
+  // wrong library. Only files in the workspace: outside it the wall hides
+  // credentials alone. A walled path (`.git`) has no grant to give, and a
+  // directory's grant would key all of it.
+  const workspace = args.keyRoot ?? args.baseDenyRead[0]
+  if (exitCode === 0 && workspace !== undefined) {
+    const root = toRealPath(workspace)
     const walls = baselines.denyRead.map(toRealPath)
     const hidden = hiddenReadsOutside(recorded, {
       within: args.reportWithin,

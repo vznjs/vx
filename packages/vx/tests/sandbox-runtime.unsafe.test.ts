@@ -524,7 +524,15 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
         `,
       })
       const r = await run({ cwd: fixture.root, tasks: ['peek'], log: collectingLogger(fixture) })
-      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
+      // It passes, and the sibling's file it found hidden is named (macOS
+      // reads a fast pass's log once, with no wait, so may have no record).
+      const lines = r.outcomes[0]?.sandbox?.lines ?? []
+      expect([r.outcomes[0]?.status, process.platform === 'linux' ? lines.length : 1]).toEqual([
+        'success',
+        1,
+      ])
+      for (const l of lines)
+        expect(l).toContain('secret/token.txt. If the task reads one, grant it')
       expect(await readFile(path.join(dir, 'out.txt'), 'utf8')).toBe('none\nhost\n')
     },
     TIMEOUT,
