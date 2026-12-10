@@ -359,6 +359,30 @@ describe('the walls a darwin config reaches', () => {
     ]).toEqual([{ read: [], write: walls }, undefined])
   })
 
+  // `read: ['src/*']` over `src/sub/a.txt`: Linux binds `src/sub` whole,
+  // and SRT's exact regex showed the folder and nothing in it, so a task
+  // passed on Linux and failed on a Mac (2026-12-11). Writes already were.
+  it('a glob matching a folder reads it whole, as on Linux', () => {
+    const r = asDarwin(() =>
+      resolveSandboxConfig({ allow: { read: ['src/*'], write: ['out/*'] } }, dir, []),
+    )
+    const profile = wrapCommandWithSandboxMacOS({
+      command: 'true',
+      needsNetworkRestriction: false,
+      readConfig: { denyOnly: [dir], allowWithinDeny: [...r.allowRead] },
+      writeConfig: { allowOnly: [...r.allowWrite], denyWithinAllow: [] },
+    })
+    const rx = [...profile.matchAll(/\(regex ("(?:[^"\\]|\\.)*")\)/g)]
+      .map((m) => JSON.parse(m[1]!) as string)
+      .filter((x) => x.startsWith(`^${dir}/src`))
+      .map((x) => new RegExp(x))
+    expect(
+      [`${dir}/src/a.ts`, `${dir}/src/sub`, `${dir}/src/sub/a.txt`, `${dir}/lib/a.ts`].map((f) =>
+        rx.some((x) => x.test(f)),
+      ),
+    ).toEqual([true, true, true, false])
+  })
+
   it('a grant inside a wall spelled with escaped brackets keeps its path', () => {
     const wall = path.join(dir, 'packages/[legacy]')
     const grant = 'packages/\\[legacy\\]/src'

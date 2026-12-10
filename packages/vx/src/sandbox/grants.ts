@@ -321,7 +321,9 @@ export function resolveSandboxConfig(
       (a.read ?? []).flatMap(grantAlternatives).map((p) => {
         for (const l of readLinkSpellings(p, projectDir, cfg.hermetic === true, root))
           if (!linkedReads.some((o) => o.at === l.at)) linkedReads.push(l)
-        return resolve(p)
+        const real = resolve(p)
+        // An escaped bracket names a path, which SRT reads as a subpath.
+        return namedPath(real) === undefined ? wholeOnMac(real) : real
       }),
       walls,
     ),
@@ -331,16 +333,9 @@ export function resolveSandboxConfig(
         assertWriteStaysHome(p, real, projectDir, walls)
         const link = linkSpelling(p, real, projectDir, root)
         if (link !== undefined) linked.push(link)
-        // A directory a write glob matches is writable whole, as Linux's
-        // bind of the hit makes it: `<glob>/**` collapses below into the
-        // glob and its subtree. SRT compiles a glob as an exact regex, so
         // `/tmp/pnpm-store-operation-locks-*/` covered the directory and
-        // not the lock file pnpm 12 opens inside it.
-        return process.platform !== 'linux' &&
-          !isMountableLiteral(real) &&
-          !/\/\*\*(?:\/\*)?$/.test(real)
-          ? `${real}/**`
-          : real
+        // not the lock file pnpm 12 opens inside it (`wholeOnMac`).
+        return wholeOnMac(real)
       }),
       walls,
       pending,
@@ -405,6 +400,19 @@ export function resolveSandboxConfig(
     }
   }
   return r
+}
+
+/**
+ * A directory a glob matches is granted whole, as Linux's bind of the hit
+ * makes it: `<glob>/**` collapses below into the glob and its subtree.
+ * SRT compiles a glob as an exact regex, so on macOS `read: ['src/*']`
+ * showed `src/sub` and nothing in it, where Linux read all of it, and a
+ * task passed on one and failed on the other (2026-12-11).
+ */
+function wholeOnMac(real: string): string {
+  return process.platform !== 'linux' && !isMountableLiteral(real) && !/\/\*\*(?:\/\*)?$/.test(real)
+    ? `${real}/**`
+    : real
 }
 
 /**

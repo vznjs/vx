@@ -2426,6 +2426,9 @@ export default defineProject({
   to `<dir>`, so this lets a task list its own directory.
 - `write: ['.*.tmp/**']`: a `<dir>` that is itself a glob keeps its
   subtree (what is inside each match).
+- `read: ['src/*']` matching a folder `src/sub` grants all of it, on both
+  platforms, as a write glob does. The key does not follow: an input
+  `src/*` holds no file in `src/sub`.
 - `read: ['pages/\\[id\\].tsx']`: `[id]` is a class, as in a task glob,
   so a Next.js route is granted escaped.
 - `read: ['c{a,b}']` grants `ca` and `cb`, on both platforms; a range,
