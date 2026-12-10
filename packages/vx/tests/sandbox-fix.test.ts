@@ -899,7 +899,8 @@ describe("a write into another task's declared output", () => {
     expect(note(wrote)).toBe(
       "vx: the task wrote another task's declared output: .cache/tsbuildinfo.json (db#build's). " +
         'A task writes only its own outputs: give it its own path for what it writes and declare ' +
-        'that in its outputs. A write grant there is not the fix.',
+        'that in its outputs, or, if it redoes that work, depend on db#build (`dependsOn`) so it ' +
+        'runs first. A write grant there is not the fix.',
     )
   })
 
