@@ -2744,6 +2744,9 @@ pack: {
   a root project leaves it out too.
 - A project in a submodule grants the repository its `.git` file names:
   `read: ['.', '../../.git/modules/packages/sub']`.
+- In a linked git worktree the workspace's `.git` is a file naming a git
+  dir outside it: the same `read: ['.', '../../.git']` grants that git
+  dir too, read only, and nothing else of the main checkout.
 - On Linux a task whose grants name a `.git` gets
   `GIT_DISCOVERY_ACROSS_FILESYSTEM=1` (a value the task sets wins), as
   each sandbox mount stops git's discovery.

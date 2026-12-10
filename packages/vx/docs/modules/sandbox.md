@@ -1902,7 +1902,10 @@ node_modules`, `-> ../b`) is judged by its target the same way: bound
   own) are sealed walls and read denies on both platforms; the top-level
   and a worktree's main checkout are denied around the workspace and the
   write grants (`denyAround`), unless the tree holds home
-  (`sandbox-outside-git.unsafe.test.ts`).
+  (`sandbox-outside-git.unsafe.test.ts`). A read grant of a worktree's
+  `.git` file grants both dirs, read only, as `.git` grants the
+  repository in the main checkout: before, git there said "not a git
+  repository" and vx named nothing (2026-12-10).
 
 ### Tests
 
