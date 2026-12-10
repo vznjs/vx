@@ -4,7 +4,7 @@
 // committed bytes through it — the main checkout's working tree too — into
 // an output no key answered for: a stale hit.
 import { existsSync, realpathSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -153,4 +153,61 @@ describe.skipIf(!available)('a sandboxed task and a git dir outside the workspac
       tree: false,
     })
   })
+
+  // `git status` over a stale index writes `index.lock` in the git dir: a
+  // task that failed after it was told to grant `../../.git/` (in a
+  // worktree, the git dir outside the workspace), which vx refuses.
+  const refusedGitWrite = async (ws: string): Promise<string[]> => {
+    const lines: string[] = []
+    const r = await run({
+      cwd: ws,
+      tasks: ['a#t'],
+      log: { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} },
+    })
+    for (const l of r.outcomes[0]?.sandbox?.lines ?? [])
+      if (l.includes('refused writes outside the project')) lines.push(l)
+    return lines
+  }
+  const gitStatus = async (main: string): Promise<void> => {
+    await addProject(main, 'a', {
+      config: `export default { tasks: { t: { exec: {
+        command: 'git status --short >/dev/null; false',
+        sandbox: { allow: { read: ['.', '../../.git'] } },
+      } } } }\n`,
+      files: { 'f.txt': 'x\n' },
+    })
+    const git = gitIn(main)
+    git('add', '-A')
+    git('commit', '-qm', 'init')
+  }
+  const stale = (ws: string) => {
+    const later = new Date(Date.now() + 5000)
+    return utimes(path.join(ws, 'packages/a/f.txt'), later, later)
+  }
+  const NOTE = (lock: string) =>
+    'vx: the sandbox refused writes outside the project, which are not reported as ' +
+    `violations: ${lock}. No grant can cover ${lock}: the repository's git data stays ` +
+    'read-only in every task.'
+
+  it.skipIf(process.platform !== 'linux')(
+    "names no grant for a refused write to git's data",
+    async () => {
+      const main = await makeWorkspace({ dir: tmp, git: 'init' })
+      await gitStatus(main)
+      await stale(main)
+      expect(await refusedGitWrite(main)).toEqual([NOTE(`${main}/.git/index.lock`)])
+    },
+  )
+
+  it.skipIf(process.platform !== 'linux')(
+    "names no grant for a refused write to git's data, in a linked worktree",
+    async () => {
+      const main = await makeWorkspace({ dir: tmp, git: 'init' })
+      await gitStatus(main)
+      const wt = path.join(tmp, 'wt')
+      gitIn(main)('worktree', 'add', '-q', '--detach', wt)
+      await stale(wt)
+      expect(await refusedGitWrite(wt)).toEqual([NOTE(`${main}/.git/worktrees/wt/index.lock`)])
+    },
+  )
 })
