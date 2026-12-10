@@ -93,6 +93,27 @@ describe('sandboxFix', () => {
     expect(fix?.write).toEqual(['__tests__/__snapshots__/', '__tests__/__snapshotsx'])
   })
 
+  // A resolver stats a hidden linked package's folder, then probes its
+  // package.json: the folder's grant and key cover the file, and the fix
+  // named both (honojs/middleware's zod-openapi tests).
+  it('names no read or input under a folder it names already', () => {
+    const project = path.join(dir, 'packages', 'b')
+    const at = (p: string) => path.join(dir, p)
+    mkdirSync(at('packages/a'), { recursive: true })
+    writeFileSync(at('packages/a/package.json'), '')
+    const fix = sandboxFix(
+      [
+        v('statx(node_modules/a) = -1 ENOENT', ['read'], at('packages/a')),
+        v('access(node_modules/a/package.json) = -1 ENOENT', ['read'], at('packages/a/package.json')),
+      ],
+      project,
+      dir,
+      undefined,
+      { files: ['src/**'] },
+    )
+    expect(fix).toEqual({ read: ['../a'], workspaceFiles: ['packages/a'] })
+  })
+
   // The proxy refuses a host on `deny.network` whatever `allow.network`
   // says: the fix named `network: ['example.com']`, already allowed.
   it('suggests no network grant for a host the deny list or its own shape refuses', () => {
@@ -253,7 +274,7 @@ describe('sandboxFix', () => {
     const read = (p: string) => v('deny(1) file-read-data', ['read'], path.join(dir, p))
     const denials = [read('.git'), read('.git/HEAD'), read('tsconfig.json')]
     expect(sandboxFix(denials, dir, dir, undefined, { files: ['src/**'] })).toEqual({
-      read: ['.git', '.git/HEAD', 'tsconfig.json'],
+      read: ['.git', 'tsconfig.json'],
       inputs: ['tsconfig.json'],
     })
   })
