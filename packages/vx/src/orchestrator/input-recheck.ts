@@ -444,7 +444,7 @@ export async function backdateOutputs(
 }
 
 /**
- * The command changed an undeclared untracked file in its project
+ * The command changed an undeclared ignored file in its project
  * (`undeclared-state.ts`). One a sandbox let it write none of is another
  * process's. One another command of the project may have written while
  * this one ran cannot be told from this one's write: still not saved, and
