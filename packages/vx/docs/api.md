@@ -3063,6 +3063,7 @@ export interface SandboxViolation {
   hint?: true
   path?: string
   via?: string
+  link?: string
   opened?: 'read' | 'write'
   entry?: 'file' | 'dir' | 'missing'
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo')[]

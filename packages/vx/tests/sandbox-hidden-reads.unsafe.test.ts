@@ -113,8 +113,78 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('v2\n')
   })
 
-  it('CONTROL: never beside a passing task', async () => {
-    expect(await outcome('cat < ../../tsconfig.base.json || true')).toEqual(['success', []])
+  // A program a task ran loaded `libcjson.so.1` from a dependency's
+  // dependency, found it hidden, took the system's older copy and passed
+  // on the wrong library, named nowhere. A pass is named too, cached or not.
+  it('is named beside a passing task too', async () => {
+    expect(await outcome('cat < ../../tsconfig.base.json || true')).toEqual([
+      'success',
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/tsconfig.base.json. If the task reads one, grant ` +
+          "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`.",
+      ],
+    ])
+  })
+
+  // `libcjson.so.1 -> libcjson.so.1.7.19`: the note named the target, whose
+  // grant left the link hidden, so the same note came back.
+  it('through a link names the link, whose grant shows it', async () => {
+    await mkdir(path.join(root, 'lib'))
+    await writeFile(path.join(root, 'lib/libx.so.1.2'), 'REAL\n')
+    await symlink('libx.so.1.2', path.join(root, 'lib/libx.so.1'))
+    expect(await outcome('cat < ../../lib/libx.so.1 || true')).toEqual([
+      'success',
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/lib/libx.so.1. If the task reads one, grant ` +
+          "it, e.g. `allow: { read: ['../../lib/libx.so.1'] }`.",
+      ],
+    ])
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: { exec: {
+        command: 'grep -q REAL ../../lib/libx.so.1',
+        sandbox: { allow: { read: ['.', '../../lib/libx.so.1'] } },
+      } } } }\n`,
+    })
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
+  })
+
+  it('through a folder link names the file as opened, whose grant shows it', async () => {
+    await mkdir(path.join(root, 'real-shared'))
+    await writeFile(path.join(root, 'real-shared/cfg.json'), 'REAL\n')
+    await symlink('real-shared', path.join(root, 'shared'))
+    expect(await outcome('cat < ../../shared/cfg.json || true')).toEqual([
+      'success',
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/shared/cfg.json. If the task reads one, grant ` +
+          "it, e.g. `allow: { read: ['../../shared/cfg.json'] }`.",
+      ],
+    ])
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: { exec: {
+        command: 'grep -q REAL ../../shared/cfg.json',
+        sandbox: { allow: { read: ['.', '../../shared/cfg.json'] } },
+      } } } }\n`,
+    })
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
+  })
+
+  // oxfmt asks git for ignore rules: every lint task in a worktree was
+  // told to grant `.git` (a file there) and `.git/info/exclude`.
+  it('CONTROL: the repository’s own data is not named on a pass', async () => {
+    git(root, 'init', '-q')
+    await writeFile(path.join(root, '.git/info/exclude'), '# x\n')
+    expect(await outcome('cat < ../../.git/info/exclude || true')).toEqual(['success', []])
+  })
+
+  it('CONTROL: a link to a credential file is not named on a pass', async () => {
+    await writeFile(path.join(root, '.env'), 'SECRET=1\n')
+    await symlink('.env', path.join(root, 'local.cfg'))
+    expect(await outcome('cat < ../../local.cfg || true')).toEqual(['success', []])
   })
 
   it('CONTROL: a path the host lacks too is the tool’s own miss', async () => {

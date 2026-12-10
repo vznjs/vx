@@ -759,9 +759,14 @@ reaches is failed before it runs (execute-task.ts, `keyedOutsideGrants`), on bot
 trace records no stat, and oxlint `statx`es its `.oxlintrc.json` before
 opening it, so with the file hidden it passed on its defaults and was
 saved under a key holding the file. A hidden read of a workspace file
-the key does not hold fails nothing, but a cached task that passes gets
-the note naming it: Prettier in a project, the root `.prettierrc`
-hidden, checked on its defaults and passed where a plain run failed.
+the key does not hold fails nothing, but a task that passes gets the
+note naming it: Prettier in a project, the root `.prettierrc` hidden,
+checked on its defaults and passed where a plain run failed. An
+uncached one too: a program a task ran loaded `libcjson.so.1` from a
+dependency's dependency, found it hidden, took the system's older copy
+and passed on the wrong library (2026-12-10). A read through a hidden
+link names the link (the violation's `link`), not its target, whose
+grant left the link hidden.
 Only files: a folder listed or a `.git` probed is no read to key. On
 macOS a fast pass may have no record yet (its log is read once, with no wait).
 

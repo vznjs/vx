@@ -233,27 +233,40 @@ export async function addHints(
 
   // A pass that looked for a workspace file the wall hid: Prettier in a
   // project found no root `.prettierrc`, checked on its defaults, and the
-  // pass was saved; plain, it failed. Only a task with inputs, and only
-  // files in the workspace: outside it the wall hides credentials alone. A
-  // walled path (`.git`) has no grant to give, and a directory's grant
-  // would key all of it.
-  if (exitCode === 0 && args.keyRoot !== undefined) {
-    const root = toRealPath(args.keyRoot)
+  // pass was saved; plain, it failed. An uncached task too: a program a
+  // task ran loaded `libcjson.so.1` from a dependency's dependency, found
+  // it hidden, fell back to the system's older copy, and passed on the
+  // wrong library. Only files in the workspace: outside it the wall hides
+  // credentials alone. A walled path (`.git`) has no grant to give, and a
+  // directory's grant would key all of it.
+  const workspace = args.keyRoot ?? args.baseDenyRead[0]
+  if (exitCode === 0 && workspace !== undefined) {
+    const root = toRealPath(workspace)
     const walls = baselines.denyRead.map(toRealPath)
     const hidden = hiddenReadsOutside(recorded, {
       within: args.reportWithin,
       linked: args.reportLinked,
       config: args.config,
       skip: [taskTmpRoot()],
-    }).filter(
-      (p) =>
+    }).filter((p) => {
+      // Named through a link, judged by its target too: `local -> .env`.
+      const real = toRealPath(p)
+      return (
         atOrUnder(p, root) &&
-        !walls.some((w) => atOrUnder(p, w) && !atOrUnder(root, w)) &&
-        // A dependency that probed `.env` and swallowed the miss must not be
-        // told how to reach it (fix.ts, Security 2026-10-12).
-        !isCredential(p, []) &&
-        statOrAbsent(p)?.isFile() === true,
-    )
+        // The repository's own data (`.git/info/exclude`, a worktree's
+        // `.git` file) is walled: git and the tools that ask it for ignore
+        // rules probe it, and it holds nothing to grant a pass.
+        !p.split(path.sep).includes('.git') &&
+        [p, real].every(
+          (q) =>
+            !walls.some((w) => atOrUnder(q, w) && !atOrUnder(root, w)) &&
+            // A dependency that probed `.env` and swallowed the miss must not
+            // be told how to reach it (fix.ts, Security 2026-10-12).
+            !isCredential(q, []),
+        ) &&
+        statOrAbsent(p)?.isFile() === true
+      )
+    })
     if (hidden.length > 0)
       violations.push(hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args)))
   }
@@ -656,7 +669,15 @@ function hiddenReadsHint(
   const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
   const project = toRealPath(within)
   const deny = walled.map(toRealPath)
-  const grantable = paths.find((p) => !deny.some((w) => atOrUnder(p, w) && !atOrUnder(project, w)))
+  // Named through a link, judged by its target too: `cfg -> ../../.env`
+  // read as `cfg` must not be granted as if it were no credential.
+  const grantable = paths.find((p) =>
+    [p, toRealPath(p)].every(
+      (q) =>
+        !deny.some((w) => atOrUnder(q, w) && !atOrUnder(project, w)) &&
+        (q === p || !isCredential(q, [])),
+    ),
+  )
   const said =
     `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
     `not reported as violations: ${shown}${more}.`

@@ -645,7 +645,8 @@ export async function parseStraceViolations(
     // libs / /proc / /sys / etc. probes are not interesting violations.
     if (!denyAnchors.some((root) => atOrUnder(abs, root))) continue
     // Skip paths the user explicitly allowed (and their descendants).
-    const via = lexical === abs ? undefined : hiddenLink(lexical, abs, mounted, denyAnchors)
+    const hid = lexical === abs ? undefined : hiddenLink(lexical, abs, mounted, denyAnchors)
+    const via = hid?.holder
     if (isUnderAny(abs, allowAbs) && via === undefined) continue
     // A grant bound as its children around a wall still grants the
     // directory: a file missing there is the task's own missing file. A
@@ -697,7 +698,7 @@ export async function parseStraceViolations(
             // can silence it. A readlink only reads.
             ignorable: READLINKS.has(syscall) ? ['read'] : ['read', 'write'],
             ...(syscall === 'openat' ? { opened: writes === true ? 'write' : 'read' } : {}),
-            ...(via === undefined ? {} : { via }),
+            ...(hid === undefined ? {} : { via: hid.holder, link: hid.link }),
           },
     )
   }
@@ -722,7 +723,7 @@ function hiddenLink(
   real: string,
   mounted: Set<string>,
   anchors: readonly string[],
-): string | undefined {
+): { holder: string; link: string } | undefined {
   if (!existsSync(real)) return undefined
   let at = lexical
   for (let up = path.dirname(at); up !== at; at = up, up = path.dirname(at)) {
@@ -733,7 +734,8 @@ function hiddenLink(
       continue
     }
     const holder = toRealPath(up)
-    if (anchors.some((a) => atOrUnder(holder, a)) && !isUnderAny(holder, mounted)) return holder
+    if (anchors.some((a) => atOrUnder(holder, a)) && !isUnderAny(holder, mounted))
+      return { holder, link: path.join(holder, path.basename(at), path.relative(at, lexical)) }
   }
   return undefined
 }
@@ -880,7 +882,9 @@ export function hiddenReadsOutside(
   const skip = opts.skip.map(toRealPath)
   const found = new Map<string, boolean>()
   for (const v of filterIgnored(describe(violations), opts.config.ignore)) {
-    const p = v.path
+    // Through a hidden link the link is what to grant: a grant of its
+    // target alone left it hidden, and the same note came back.
+    const p = v.link ?? v.path
     if (p === undefined || v.hint === true || !v.ignorable?.includes('read') || reported(v))
       continue
     if (found.has(p) || atOrUnder(home, p) || skip.some((s) => atOrUnder(p, s))) continue
