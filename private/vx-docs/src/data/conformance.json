@@ -1241,19 +1241,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1968,
-        "can": 1968,
-        "of": 2037
+        "pass": 1970,
+        "can": 1970,
+        "of": 2039
       },
       "correctness": {
-        "pass": 1637,
-        "can": 1637,
-        "of": 1698
+        "pass": 1638,
+        "can": 1638,
+        "of": 1699
       },
       "efficiency": {
-        "pass": 331,
-        "can": 331,
-        "of": 339
+        "pass": 332,
+        "can": 332,
+        "of": 340
       },
       "graph": {
         "pass": 288,
@@ -1296,9 +1296,9 @@
         "of": 145
       },
       "sandbox": {
-        "pass": 132,
-        "can": 132,
-        "of": 132
+        "pass": 134,
+        "can": 134,
+        "of": 134
       },
       "watch": {
         "pass": 127,
@@ -1310,17 +1310,17 @@
       "all": {
         "pass": 1326,
         "can": 1733,
-        "of": 2037
+        "of": 2039
       },
       "correctness": {
         "pass": 1080,
         "can": 1410,
-        "of": 1698
+        "of": 1699
       },
       "efficiency": {
         "pass": 246,
         "can": 323,
-        "of": 339
+        "of": 340
       },
       "graph": {
         "pass": 186,
@@ -1365,7 +1365,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 132
+        "of": 134
       },
       "watch": {
         "pass": 109,
@@ -1377,17 +1377,17 @@
       "all": {
         "pass": 1349,
         "can": 1773,
-        "of": 2037
+        "of": 2039
       },
       "correctness": {
         "pass": 1061,
         "can": 1440,
-        "of": 1698
+        "of": 1699
       },
       "efficiency": {
         "pass": 288,
         "can": 333,
-        "of": 339
+        "of": 340
       },
       "graph": {
         "pass": 228,
@@ -1432,7 +1432,7 @@
       "sandbox": {
         "pass": 0,
         "can": 1,
-        "of": 132
+        "of": 134
       },
       "watch": {
         "pass": 99,
@@ -1444,17 +1444,17 @@
       "all": {
         "pass": 980,
         "can": 1337,
-        "of": 2037
+        "of": 2039
       },
       "correctness": {
         "pass": 823,
         "can": 1123,
-        "of": 1698
+        "of": 1699
       },
       "efficiency": {
         "pass": 157,
         "can": 214,
-        "of": 339
+        "of": 340
       },
       "graph": {
         "pass": 172,
@@ -1499,7 +1499,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 132
+        "of": 134
       },
       "watch": {
         "pass": 0,
@@ -1509,19 +1509,19 @@
     },
     "nix": {
       "all": {
-        "pass": 1058,
-        "can": 1340,
-        "of": 2037
+        "pass": 1059,
+        "can": 1342,
+        "of": 2039
       },
       "correctness": {
         "pass": 909,
-        "can": 1152,
-        "of": 1698
+        "can": 1153,
+        "of": 1699
       },
       "efficiency": {
-        "pass": 149,
-        "can": 188,
-        "of": 339
+        "pass": 150,
+        "can": 189,
+        "of": 340
       },
       "graph": {
         "pass": 101,
@@ -1564,9 +1564,9 @@
         "of": 145
       },
       "sandbox": {
-        "pass": 97,
-        "can": 132,
-        "of": 132
+        "pass": 98,
+        "can": 134,
+        "of": 134
       },
       "watch": {
         "pass": 0,
@@ -1578,17 +1578,17 @@
       "all": {
         "pass": 1211,
         "can": 1649,
-        "of": 2037
+        "of": 2039
       },
       "correctness": {
         "pass": 968,
         "can": 1359,
-        "of": 1698
+        "of": 1699
       },
       "efficiency": {
         "pass": 243,
         "can": 290,
-        "of": 339
+        "of": 340
       },
       "graph": {
         "pass": 179,
@@ -1633,7 +1633,7 @@
       "sandbox": {
         "pass": 0,
         "can": 0,
-        "of": 132
+        "of": 134
       },
       "watch": {
         "pass": 0,
@@ -44844,6 +44844,78 @@
         "moon": {
           "status": "n/a",
           "detail": "moon keeps no task from files, network or home it never declared."
+        }
+      }
+    },
+    {
+      "id": "sandbox/fallback-on-lstat-hidden-file-fails",
+      "ref": "ofy8hs",
+      "category": "sandbox",
+      "kind": "correctness",
+      "title": "An isolated task that only looks at an undeclared file, without opening it, still fails",
+      "why": "Many tools look for a config file before they read it, and a look that finds nothing ends the search with no open at all. The file exists; only the sandbox hides it, so the fallback is not what the task really builds. Passing would cache that fallback under a key that never saw the file.",
+      "from": [
+        "sandbox-hidden-reads.unsafe"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "n/a",
+          "detail": "moon keeps no task from files, network or home it never declared."
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "succeeded, expected a failure"
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx keeps no task from files, network or home it never declared."
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo keeps no task from files, network or home it never declared."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task keeps no task from files, network or home it never declared."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "sandbox/started-in-project-folder-replays",
+      "ref": "per3q8",
+      "category": "sandbox",
+      "kind": "efficiency",
+      "title": "An isolated task run from inside its project folder replays on the next run",
+      "why": "People run the tool from the folder they work in. Isolation must not leave anything in that folder while a task runs, or a task keyed on its whole folder sees a different folder every time and never replays. Run twice with nothing changed, the second run must replay.",
+      "from": [
+        "sandbox-deny-scan.unsafe"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "n/a",
+          "detail": "moon keeps no task from files, network or home it never declared."
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx keeps no task from files, network or home it never declared."
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo keeps no task from files, network or home it never declared."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task keeps no task from files, network or home it never declared."
+        },
+        "vx": {
+          "status": "pass"
         }
       }
     },
