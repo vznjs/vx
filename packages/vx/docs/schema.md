@@ -2699,7 +2699,7 @@ pack: {
   it redoes that task's work, a `dependsOn` edge to it so it runs first.
 - A dependency the sandbox withholds is named beside a refused read
   under it, not beside a refused write there.
-- A refused read of another task's declared output gets the read grant,
+- A refused or hidden read of another task's declared output gets the read grant,
   never an `inputs` entry (`vx lock` refuses one): a note names the
   `dependsOn` edge that keys it.
 - `read: ['../../tsconfig.base.json']`: a read the wall hid of a path the

@@ -113,6 +113,40 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('v2\n')
   })
 
+  // Another task's output, read with no edge: the note told a cached task
+  // to key it in `inputs.workspaceFiles`, which `vx lock` refuses, and a
+  // follower of the note looped (2026-12-10). The edge keys it.
+  it("names the edge, not a key entry, for another task's output", async () => {
+    await addProject(root, 'lib', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'mkdir -p out && echo L > out/x.txt' },
+        cache: true, inputs: { files: [] }, outputs: { files: ['out/**'] },
+      } } }\n`,
+    })
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: {
+        exec: { command: 'cat < ../lib/out/x.txt > out.txt',
+          sandbox: { allow: { read: ['.'], write: ['out.txt'] } } },
+        cache: true, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] },
+      } } }\n`,
+    })
+    expect((await run({ cwd: root, tasks: ['lib#build'], log: quiet })).outcomes[0]?.status).toBe(
+      'success',
+    )
+    const r = await run({ cwd: root, tasks: ['app#t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines]).toEqual([
+      'failed',
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/packages/lib/out/x.txt. If the task reads one, ` +
+          "grant it, e.g. `allow: { read: ['../lib/out/x.txt'] }`.",
+        "vx: the task read another task's declared output: ../lib/out/x.txt (lib#build's). If " +
+          'its output depends on them, depend on lib#build (`dependsOn`): that edge keys them, ' +
+          'and `vx lock` refuses them in inputs without it.',
+      ],
+    ])
+  })
+
   // A program a task ran loaded `libcjson.so.1` from a dependency's
   // dependency, found it hidden, took the system's older copy and passed
   // on the wrong library, named nowhere. A pass is named too, cached or not.

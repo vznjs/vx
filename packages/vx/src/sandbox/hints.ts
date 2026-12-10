@@ -117,10 +117,8 @@ export async function addHints(
       skip: [taskTmpRoot()],
     })
     const hiddenNote =
-      hidden.length > 0
-        ? hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args))
-        : undefined
-    if (hiddenNote !== undefined) violations.push(hiddenNote)
+      hidden.length > 0 ? await hiddenReadsNotes(hidden, args, baselines.denyRead) : undefined
+    if (hiddenNote !== undefined) violations.push(...hiddenNote)
     let cwdNoted = false
     if (process.platform === 'linux') {
       // Last, and only when nothing else was said (or, below, beside reads
@@ -160,7 +158,8 @@ export async function addHints(
       // ~/.cache/biome, which it survives) say why `src` stat-ed missing,
       // nor a read hidden there: Vitest, its package.json granted, walked
       // up for the root's and found no test file in the cwd.
-      const said = violations.filter((v) => v !== outsideNote && v !== hiddenNote).length > 0
+      const said =
+        violations.filter((v) => v !== outsideNote && !(hiddenNote ?? []).includes(v)).length > 0
       if ((!said || besideReads) && !granted.some((g) => atOrUnder(cwd, g))) {
         const inside = [
           ...new Set(
@@ -268,7 +267,7 @@ export async function addHints(
       )
     })
     if (hidden.length > 0)
-      violations.push(hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args)))
+      violations.push(...(await hiddenReadsNotes(hidden, args, baselines.denyRead)))
   }
 
   // A pass after listing a folder of its project that the sandbox showed
@@ -664,6 +663,8 @@ function hiddenReadsHint(
   walled: readonly string[],
   within: string,
   key: KeyScope | undefined,
+  /** The paths a key entry may name; another task's output is keyed by its edge alone. */
+  keyable: readonly string[] = paths,
 ): SandboxViolation {
   const shown = paths.slice(0, 5).join(', ')
   const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
@@ -689,8 +690,47 @@ function hiddenReadsHint(
         ? `${said} They are walled on purpose, so vx suggests no grant for them.`
         : `${said} If the task reads one, grant it, e.g. ` +
           `\`allow: { read: [${jsString(grantSpelling(grantable, walled, within))}] }\`` +
-          `${keyEntryHint(grantable, within, key)}.`,
+          `${keyEntryHint(grantable, within, keyable.includes(grantable) ? key : undefined)}.`,
   }
+}
+
+/**
+ * `hiddenReadsHint`, and for another task's declared output among the
+ * paths, the edge that keys it in place of an `inputs` entry: `vx lock`
+ * refuses one there, and a follower of the note looped (2026-12-10, as
+ * #6220 for a reported read). A dependency's output is keyed by its edge
+ * already, so it is named for no key either.
+ */
+async function hiddenReadsNotes(
+  hidden: readonly string[],
+  args: SandboxedRunArgs,
+  walled: readonly string[],
+): Promise<SandboxViolation[]> {
+  const key = keyOf(args)
+  if (key === undefined || args.outputOwners === undefined)
+    return [hiddenReadsHint(hidden, walled, args.reportWithin, key)]
+  // A note never breaks a run: with no owners known it keys as before.
+  const known = await args.outputOwners().catch(() => undefined)
+  if (known === undefined) return [hiddenReadsHint(hidden, walled, args.reportWithin, key)]
+  const others = othersOutputsAt(known.owners, args.reportWithin, known.root)
+  const owned = new Set(hidden.filter((p) => others.of(p) !== undefined))
+  if (owned.size === 0) return [hiddenReadsHint(hidden, walled, args.reportWithin, key)]
+  const rest = hidden.filter((p) => !owned.has(p))
+  const notes = [
+    // Granted, each is read; keyed, only its edge.
+    hiddenReadsHint(hidden, walled, args.reportWithin, key, rest),
+  ]
+  const theirs = [...owned].filter((p) => others.of(p)?.dependency !== true)
+  const records = theirs.map((p): SandboxViolation => ({
+    line: '',
+    timestamp: new Date(),
+    path: p,
+    ignorable: ['read'],
+    opened: 'read',
+  }))
+  const edge = othersOutputsHint(records, args.reportWithin, known.root, known.owners, [], 'read')
+  if (edge !== undefined) notes.push(edge)
+  return notes
 }
 
 /**
