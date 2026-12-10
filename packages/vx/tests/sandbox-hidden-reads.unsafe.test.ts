@@ -116,7 +116,15 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
   // Another task's output, read with no edge: the note told a cached task
   // to key it in `inputs.workspaceFiles`, which `vx lock` refuses, and a
   // follower of the note looped (2026-12-10). The edge keys it.
-  it("names the edge, not a key entry, for another task's output", async () => {
+  const HID = (paths: string, grant: string, key = '') =>
+    `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+    `not reported as violations: ${paths}. If the task reads one, grant it, e.g. ` +
+    `\`allow: { read: ['${grant}'] }\`${key}.`
+  const EDGE =
+    "vx: the task read another task's declared output: ../lib/out/x.txt (lib#build's). If " +
+    'its output depends on them, depend on lib#build (`dependsOn`): that edge keys them, ' +
+    'and `vx lock` refuses them in inputs without it.'
+  const others = async (command: string, dependsOn: string[] = []) => {
     await addProject(root, 'lib', {
       config: `export default { tasks: { build: {
         exec: { command: 'mkdir -p out && echo L > out/x.txt' },
@@ -125,8 +133,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     })
     await addProject(root, 'app', {
       config: `export default { tasks: { t: {
-        exec: { command: 'cat < ../lib/out/x.txt > out.txt',
+        exec: { command: ${JSON.stringify(command)},
           sandbox: { allow: { read: ['.'], write: ['out.txt'] } } },
+        dependsOn: ${JSON.stringify(dependsOn)},
         cache: true, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] },
       } } }\n`,
     })
@@ -134,17 +143,52 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
       'success',
     )
     const r = await run({ cwd: root, tasks: ['app#t'], log: quiet })
-    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines]).toEqual([
+    const t = r.outcomes.find((o) => o.node.id === 'app#t')
+    return [t?.status, t?.sandbox?.lines ?? []]
+  }
+  const x = () => `${root}/packages/lib/out/x.txt`
+
+  it("names the edge, not a key entry, for another task's output", async () => {
+    expect(await others('cat < ../lib/out/x.txt > out.txt')).toEqual([
       'failed',
+      [HID(x(), '../lib/out/x.txt'), EDGE],
+    ])
+  })
+
+  it("names the edge beside a pass that read another task's output", async () => {
+    expect(await others('(cat < ../lib/out/x.txt || true) > out.txt')).toEqual([
+      'success',
+      [HID(x(), '../lib/out/x.txt'), EDGE],
+    ])
+  })
+
+  it('keys a plain file read beside one, with the grant of that file', async () => {
+    expect(
+      await others('(cat ../lib/out/x.txt ../../tsconfig.base.json || true) > out.txt'),
+    ).toEqual([
+      'success',
       [
-        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
-          `not reported as violations: ${root}/packages/lib/out/x.txt. If the task reads one, ` +
-          "grant it, e.g. `allow: { read: ['../lib/out/x.txt'] }`.",
-        "vx: the task read another task's declared output: ../lib/out/x.txt (lib#build's). If " +
-          'its output depends on them, depend on lib#build (`dependsOn`): that edge keys them, ' +
-          'and `vx lock` refuses them in inputs without it.',
+        HID(
+          `${x()}, ${root}/tsconfig.base.json`,
+          '../../tsconfig.base.json',
+          ", and, if the output depends on it, key it: `inputs: { workspaceFiles: ['tsconfig.base.json'] }`",
+        ),
+        EDGE,
       ],
     ])
+  })
+
+  it("names the edge for a link to another task's output", async () => {
+    await symlink('packages/lib/out/x.txt', path.join(root, 'x.txt'))
+    expect(await others('cat < ../../x.txt > out.txt')).toEqual([
+      'failed',
+      [HID(`${root}/x.txt`, '../../x.txt'), EDGE],
+    ])
+  })
+
+  // The sandbox shows a dependency's output, and its edge keys it.
+  it("CONTROL: a dependency's output is no hidden read", async () => {
+    expect(await others('cat < ../lib/out/x.txt > out.txt', ['lib#build'])).toEqual(['success', []])
   })
 
   // A program a task ran loaded `libcjson.so.1` from a dependency's

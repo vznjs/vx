@@ -672,13 +672,14 @@ function hiddenReadsHint(
   const deny = walled.map(toRealPath)
   // Named through a link, judged by its target too: `cfg -> ../../.env`
   // read as `cfg` must not be granted as if it were no credential.
-  const grantable = paths.find((p) =>
+  const open = (p: string) =>
     [p, toRealPath(p)].every(
       (q) =>
         !deny.some((w) => atOrUnder(q, w) && !atOrUnder(project, w)) &&
         (q === p || !isCredential(q, [])),
-    ),
-  )
+    )
+  // A path a key entry may name first, so the example keys what needs it.
+  const grantable = paths.find((p) => open(p) && keyable.includes(p)) ?? paths.find(open)
   const said =
     `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
     `not reported as violations: ${shown}${more}.`
@@ -707,24 +708,38 @@ async function hiddenReadsNotes(
   walled: readonly string[],
 ): Promise<SandboxViolation[]> {
   const key = keyOf(args)
-  if (key === undefined || args.outputOwners === undefined)
-    return [hiddenReadsHint(hidden, walled, args.reportWithin, key)]
+  const plain = () => [hiddenReadsHint(hidden, walled, args.reportWithin, key)]
+  // The lock's owners are asked only for a path in the workspace.
+  if (
+    key === undefined ||
+    args.outputOwners === undefined ||
+    !hidden.some((p) => atOrUnder(p, toRealPath(key.root)))
+  )
+    return plain()
   // A note never breaks a run: with no owners known it keys as before.
   const known = await args.outputOwners().catch(() => undefined)
-  if (known === undefined) return [hiddenReadsHint(hidden, walled, args.reportWithin, key)]
+  if (known === undefined) return plain()
   const others = othersOutputsAt(known.owners, args.reportWithin, known.root)
-  const owned = new Set(hidden.filter((p) => others.of(p) !== undefined))
-  if (owned.size === 0) return [hiddenReadsHint(hidden, walled, args.reportWithin, key)]
+  // Through a link, by its target too; a folder, by any output in it.
+  const owned = new Set(
+    hidden.filter(
+      (p) =>
+        others.of(p) !== undefined ||
+        others.of(toRealPath(p)) !== undefined ||
+        (statOrAbsent(p)?.isDirectory() === true && others.reached(toRealPath(p))),
+    ),
+  )
+  if (owned.size === 0) return plain()
   const rest = hidden.filter((p) => !owned.has(p))
   const notes = [
     // Granted, each is read; keyed, only its edge.
     hiddenReadsHint(hidden, walled, args.reportWithin, key, rest),
   ]
-  const theirs = [...owned].filter((p) => others.of(p)?.dependency !== true)
-  const records = theirs.map((p): SandboxViolation => ({
+  // `othersOutputsHint` names the owners outside the `dependsOn` closure.
+  const records = [...owned].map((p): SandboxViolation => ({
     line: '',
     timestamp: new Date(),
-    path: p,
+    path: others.of(p) === undefined ? toRealPath(p) : p,
     ignorable: ['read'],
     opened: 'read',
   }))
