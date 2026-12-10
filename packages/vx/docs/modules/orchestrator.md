@@ -150,9 +150,10 @@ export interface RunSummary {
    `runStop` (`run-stop.ts`): the run's one abort, the `liveChildren` set
    and `persistentRegistry` map, and the SIGINT/SIGTERM/SIGHUP handlers,
    installed here and removed (`detach`) in a `finally`.
-6. **Sandbox prepare.** `prepareSandbox(nodes)` — null when no node
+6. **Sandbox prepare.** `prepareSandbox(nodes, workspaceRoot)` — null when no node
    declares `exec.sandbox`; otherwise an armer whose probe + init run on
-   the first sandboxed execution (sandbox-request.md).
+   the first sandboxed execution, with vx moved into the workspace root
+   when it was started below it (sandbox-request.md).
 7. **`markSurfacedDeps(nodes)`** — transparent-group display marking;
    the footer run context is built (there is no top-of-run header).
 8. **Cache acceleration.** LayeredCache → `startRemotePrefetch`

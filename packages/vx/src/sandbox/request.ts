@@ -148,7 +148,11 @@ export function sandboxRunUnion(nodes: Iterable<SandboxedNode>): SandboxRunUnion
  * the task's side creates), lifts
  * it for the run. macOS keeps per-task precision through vx's own rules.
  */
-export function prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | null {
+export function prepareSandbox(
+  nodes: Iterable<SandboxedNode>,
+  /** The run's workspace root: vx stands there once a task is sandboxed (`standAtRoot`). */
+  workspaceRoot?: string,
+): SandboxArmer | null {
   const union = sandboxRunUnion(nodes)
   if (union === null) return null
   const { domains, deniedDomains, unixSockets, gitConfig, weakerNested, weakerAny } = union
@@ -161,6 +165,7 @@ export function prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | n
     arm() {
       pending ??= (async () => {
         try {
+          if (workspaceRoot !== undefined) standAtRoot(workspaceRoot)
           const avail = await probeSandbox({ weakerNested })
           if (!avail.available) throw new UserError(`sandbox not available: ${avail.reason}`)
           await initSandbox({
@@ -186,6 +191,27 @@ export function prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | n
       return pending
     },
   }
+}
+
+/**
+ * Moves vx into the workspace root when it was started below it. The
+ * runtime denies its dangerous names (`.bashrc`, `.vscode`, …) in the
+ * process's cwd, and bwrap makes each one missing there on the host to
+ * mount over: run from a project whose root file grant binds it writable
+ * (`tsconfig.tsbuildinfo`), the stubs came and went in the user's folder
+ * during every task, and one under `inputs` left the task unsaved.
+ * vx's own scan (`scopedMandatoryDenies`) takes the cwd for the root too.
+ * Every path a run reads is resolved by then.
+ */
+function standAtRoot(workspaceRoot: string): void {
+  let here: string
+  try {
+    here = toRealPath(process.cwd())
+  } catch {
+    return
+  }
+  const root = toRealPath(workspaceRoot)
+  if (here !== root && atOrUnder(here, root)) process.chdir(root)
 }
 
 /**

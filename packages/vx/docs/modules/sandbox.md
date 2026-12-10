@@ -108,6 +108,13 @@ into `node_modules` and counts a symlink by its name, so such a file inside a wr
 A deny whose path holds a glob character reaches SRT marked literal
 (`literalReadPaths`), and a root with one keeps SRT's own depth-3 scan. `sandbox-deny-scan.unsafe.test.ts` holds the binds
 equal to SRT's whole-root scan for three grant sets.
+Both take the process's cwd for the root, so the armer moves vx there
+first (`standAtRoot`) when it was started below it. SRT also denies its
+names in that cwd, and bwrap makes each one missing on the host to mount
+over: a run started in a project whose root file grant binds it writable
+(`tsconfig.tsbuildinfo`) had `.bashrc`, `.vscode` and the rest come and
+go in the user's folder during every task, and a task whose `inputs`
+held them was never saved (2026-12-10).
 A failed task's write one of these denies refused gets a note naming the file
 (`keptReadOnly`): a task whose grant held a `.bashrc` failed with the
 tool's `Read-only file system` alone (2026-12-10).
@@ -1488,9 +1495,10 @@ no job under dash).
 
 ### Integration points
 
-- `src/orchestrator/run.ts` calls `prepareSandbox(nodes)`
+- `src/orchestrator/run.ts` calls `prepareSandbox(nodes, workspaceRoot)`
   (`sandbox/request.ts`): null when no node declares `exec.sandbox`,
-  else an armer whose `arm()` runs `probeSandbox` + `initSandbox` once,
+  else an armer whose `arm()` moves vx into the workspace root when it
+  stands below it, then runs `probeSandbox` + `initSandbox` once,
   on the first sandboxed execution (`execute-task.ts` awaits it before
   the request), or earlier when one is sure to execute (C-76).
   `resetSandbox` runs at the end if it was armed.
@@ -1662,7 +1670,10 @@ export interface SandboxArmer {
   arm(): Promise<void>
   readonly armed: boolean
 }
-export function prepareSandbox(nodes: Iterable<TaskNode>): SandboxArmer | null
+export function prepareSandbox(
+  nodes: Iterable<TaskNode>,
+  workspaceRoot?: string,
+): SandboxArmer | null
 
 export interface SandboxRunUnion {
   domains: string[] // every sandboxed task's `allow.network` list, deduped

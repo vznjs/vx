@@ -966,7 +966,7 @@ async function runOnBus(
       )
     }
 
-    const sandboxArmer = prepareSandbox(nodes.values())
+    const sandboxArmer = prepareSandbox(nodes.values(), workspaceRoot)
     // The sandbox probe is ~220 ms of spawns, paid by the first sandboxed task.
     // A task no cache can answer is sure to run, so start the probe now, under
     // the classify. The task's `arm()` rethrows a refusal, and the run's end
