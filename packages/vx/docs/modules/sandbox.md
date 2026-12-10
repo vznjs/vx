@@ -1904,6 +1904,15 @@ export function othersOutputsHint(
   upstream?,
   kind?,
 ): SandboxViolation | undefined
+// the runtime's note of writes refused outside the project, less the paths in another task's
+// declared output (a sibling's root `dist/packages/<name>/`): those come back as write records
+// for othersOutputsHint, which names the owner instead of a grant
+export function othersWritesOutside(
+  violations,
+  projectDir,
+  workspaceRoot,
+  others,
+): { violations: SandboxViolation[]; theirs: SandboxViolation[] }
 ```
 
 On Linux a file written in the workspace root (`.eslintcache`,

@@ -867,7 +867,9 @@ project's task writes them, and the runtime's note says so
 (`upstreamWritesHint`). Nor does one in another locked task's
 declared output (`RunContext.outputOwners`, built from the lock on first use), and a
 folder grant that would reach one is narrowed to the task's own files:
-`othersOutputsHint` names the output and its task.
+`othersOutputsHint` names the output and its task. A write refused
+outside the project into one leaves the runtime's grant note too
+(`othersWritesOutside`, by the note's `paths`).
 
 ### Verdict
 

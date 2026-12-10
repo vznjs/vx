@@ -22,6 +22,7 @@ import {
   taskGlobOf,
 } from '../util/index.js'
 import { credentialStorePaths } from './request.js'
+import { outsideWritesHint } from './hints.js'
 
 type Kind = Exclude<keyof SandboxFix, 'withheld' | 'inputs' | 'workspaceFiles'>
 
@@ -345,6 +346,47 @@ export function othersOutputsHint(
           `its output depends on them, depend on ${ids.join(', ')} (\`dependsOn\`): that edge ` +
           'keys them, and `vx lock` refuses them in inputs without it.',
   }
+}
+
+/**
+ * The refused writes outside the project that land in another task's
+ * declared output, out of the note that would grant them: a sibling's
+ * `outDir` copied into hono's otel package wrote oidc-auth's
+ * `dist/packages/oidc-auth/`, the note said to grant it, and the two
+ * tasks then wrote one folder (a cached run and a forced one disagreed).
+ * They come back as write records for `othersOutputsHint`, which names
+ * the owner; the note keeps the rest.
+ */
+export function othersWritesOutside(
+  violations: readonly SandboxViolation[],
+  projectDir: string,
+  workspaceRoot: string,
+  others: readonly OutputOwner[],
+): { violations: SandboxViolation[]; theirs: SandboxViolation[] } {
+  const owners = ownersIn(others, {
+    project: toRealPath(projectDir),
+    root: toRealPath(workspaceRoot),
+  })
+  const theirs: SandboxViolation[] = []
+  const kept: SandboxViolation[] = []
+  for (const v of violations) {
+    const owned = v.paths?.filter((p) => owners.of(p) !== undefined) ?? []
+    if (owned.length === 0) {
+      kept.push(v)
+      continue
+    }
+    for (const p of owned)
+      theirs.push({
+        line: '',
+        timestamp: v.timestamp,
+        path: p,
+        opened: 'write',
+        ignorable: ['write'],
+      })
+    const rest = v.paths!.filter((p) => !owned.includes(p))
+    if (rest.length > 0) kept.push(outsideWritesHint(rest, new Set(), [workspaceRoot], projectDir))
+  }
+  return { violations: kept, theirs }
 }
 
 export function sandboxFix(

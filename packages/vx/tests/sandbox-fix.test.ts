@@ -6,9 +6,11 @@ import type { SandboxViolation } from '../src/exec/index.js'
 import {
   misrootedWriteHint,
   othersOutputsHint,
+  othersWritesOutside,
   rootFileWriteHint,
   sandboxFix,
 } from '../src/sandbox/fix.js'
+import { outsideWritesHint } from '../src/sandbox/hints.js'
 import { CREDENTIAL_STORES } from '../src/sandbox/request.js'
 import { refusedWrites } from '../src/sandbox/violations.js'
 import { anyTaskGlob } from '../src/util/index.js'
@@ -945,6 +947,47 @@ describe("a write into another task's declared output", () => {
   it("leaves a dependency's output to its own note, and an unowned path alone", () => {
     expect(note([write('dist/x')], [at('dist')])).toBeUndefined()
     expect(note([write('.tsc/x')])).toBeUndefined()
+  })
+})
+
+// hono middleware: otel's tsconfig.spec.json kept oidc-auth's copied
+// `outDir`, so otel's tsc wrote `dist/packages/oidc-auth/` at the root,
+// oidc-auth's declared output. The note for writes refused outside the
+// project said to grant it, and the two tasks then wrote one folder.
+describe("a write outside the project into another task's declared output", () => {
+  const project = () => path.join(dir, 'packages', 'otel')
+  const owners = [{ id: 'oidc-auth#check', files: ['dist/packages/oidc-auth/**'] }]
+  const ours = () => path.join(dir, 'dist', 'packages', 'otel', 'x.d.ts')
+  const theirs = () => path.join(dir, 'dist', 'packages', 'oidc-auth', 'src', 'x.d.ts')
+  const outside = (paths: string[]) => outsideWritesHint(paths, new Set(), [dir], project())
+
+  it('is no grant in the note, and the owner is named', () => {
+    const { violations, theirs: records } = othersWritesOutside(
+      [outside([theirs(), ours()])],
+      project(),
+      dir,
+      owners,
+    )
+    expect(violations.map((x) => x.line)).toEqual([
+      'vx: the sandbox refused writes outside the project, which are not reported as violations: ' +
+        `${ours()}. If the task needs one, grant its directory, e.g. ` +
+        "`allow: { write: ['../../dist/packages/otel/'] }`.",
+    ])
+    expect(othersOutputsHint(records, project(), dir, owners)?.line).toStartWith(
+      "vx: the task wrote another task's declared output: " +
+        "../../dist/packages/oidc-auth/src/x.d.ts (oidc-auth#check's).",
+    )
+  })
+
+  it("drops the note when every path is another task's", () => {
+    const { violations, theirs: records } = othersWritesOutside(
+      [outside([theirs()])],
+      project(),
+      dir,
+      owners,
+    )
+    expect(violations).toEqual([])
+    expect(records.map((x) => x.path)).toEqual([theirs()])
   })
 })
 

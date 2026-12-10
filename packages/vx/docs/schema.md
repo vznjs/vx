@@ -2681,8 +2681,9 @@ pack: {
   task from rebuilding it.
 - A refused read of the task's own output the clean took (`tsc`'s old
   build info) is not named for `inputs`, nor as a read its write grant gives.
-- A refused write to another task's declared output, in its own project,
-  gets no grant either: a note names the output and its task.
+- A refused write to another task's declared output gets no grant
+  either, in its own project or outside it (`dist/packages/<name>/` at
+  the root): a note names the output and its task.
 - A task writes only its own outputs: give it a path of its own, or, if
   it redoes that task's work, a `dependsOn` edge to it so it runs first.
 - A dependency the sandbox withholds is named beside a refused read

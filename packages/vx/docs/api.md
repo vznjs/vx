@@ -3045,6 +3045,7 @@ export interface SandboxViolation {
   timestamp: Date
   target?: string
   hint?: true
+  paths?: readonly string[]
   path?: string
   via?: string
   opened?: 'read' | 'write'

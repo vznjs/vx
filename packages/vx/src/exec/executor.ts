@@ -90,6 +90,12 @@ export interface SandboxViolation {
    * never counted as one.
    */
   hint?: true
+  /**
+   * A note's own paths, absolute: the writes it names refused outside the
+   * project, so a reader that knows the other tasks' outputs can take
+   * theirs out of its grant.
+   */
+  paths?: readonly string[]
   /** Absolute, when `target` is a path at all. */
   path?: string
   /**

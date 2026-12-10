@@ -308,7 +308,7 @@ export function outsideWritesHint(
       ? `${refused}${noGrant}${temp}`
       : `${refused} If the task needs ${one ? 'one' : 'them'}, grant ${what}, e.g. ` +
         `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${temp}`
-  return { timestamp: new Date(), hint: true, line }
+  return { timestamp: new Date(), hint: true, line, paths }
 }
 
 /**
