@@ -811,7 +811,8 @@ them. A task with such a path in reach traces its granted reads too
 Other unkeyed reads stay silent.
 
 Neither note names a folder listed: `tsc --noEmit` lists `dist/` on
-its way past it, which reads none of the files there.
+its way past it, which reads none of the files there. Nor a glob's
+folder looked for before it was there (`dist` of `dist/**`).
 
 A cached task whose key holds a file outside the project that no grant
 reaches is failed before it runs (execute-task.ts, `keyedOutsideGrants`), on both platforms: the

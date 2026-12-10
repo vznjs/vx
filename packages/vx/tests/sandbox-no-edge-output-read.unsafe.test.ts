@@ -165,6 +165,43 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       TIMEOUT,
     )
 
+    // The same before `build` made the folder: on a fresh checkout the
+    // type check ran first.
+    it(
+      'CONTROL: a folder looked for before it was there is no miss',
+      async () => {
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            test: {
+              exec: {
+                command: 'ls dist 2>/dev/null; true',
+                sandbox: { allow: { read: ['.'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        const r = await run({
+          cwd: fixture.root,
+          tasks: ['p#test'],
+          log: collectingLogger(fixture),
+        })
+        const t = r.outcomes.find((o) => o.node.id === 'p#test')
+        expect([t?.status, t?.sandbox?.lines ?? []]).toEqual(['success', []])
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: with the edge, says nothing',
       async () => {
