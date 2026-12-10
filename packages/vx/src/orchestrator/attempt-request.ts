@@ -108,6 +108,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
         ...(c.linkedWrites ?? []).flatMap((l) => [l.link, l.target]),
       ]
     : undefined
+  const owners = args.run.outputOwners
   const sandbox = there
     ? {
         ...sb.sandbox,
@@ -126,7 +127,15 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
               ],
         ),
       }
-    : sb.sandbox
+    : local && owners !== undefined
+      ? {
+          ...sb.sandbox,
+          outputOwners: async () => ({
+            root: args.run.workspaceRoot,
+            owners: await owners(node),
+          }),
+        }
+      : sb.sandbox
   return { ...base, sandbox, signal: m.signal.request(local) }
 }
 

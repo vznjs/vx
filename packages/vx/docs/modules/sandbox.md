@@ -1889,11 +1889,14 @@ export function rootFileWriteHint(
   workspaceRoot,
 ): SandboxViolation | undefined
 // a task and its declared outputs, as globs from the workspace root (run.ts builds them from the lock)
-export interface OutputOwner {
-  readonly id: string
-  readonly files: readonly string[]
-  readonly dependency?: boolean // in the reader's dependsOn closure: a read there is no other task's
+export type OutputOwner = OutputOwnerOf // { id, files, dependency? }: dependency = in the reader's dependsOn closure
+// other tasks' outputs for the runtime's note of writes refused outside the project
+// (`ExecuteSandbox.outputOwners`): the owner of a path, and whether a folder grant reaches one
+export interface OthersOutputs {
+  of: (abs: string) => { id: string; dependency: boolean } | undefined
+  reached: (dir: string) => boolean
 }
+export function othersOutputsAt(others, projectDir, workspaceRoot): OthersOutputs
 // a refused write (or, kind 'read', read) of another task's declared output: names it and its task;
 // a read's note names the dependsOn edge that keys it (a dependency's output has its own note)
 export function othersOutputsHint(
@@ -1904,15 +1907,6 @@ export function othersOutputsHint(
   upstream?,
   kind?,
 ): SandboxViolation | undefined
-// the runtime's note of writes refused outside the project, less the paths in another task's
-// declared output (a sibling's root `dist/packages/<name>/`): those come back as write records
-// for othersOutputsHint, which names the owner instead of a grant
-export function othersWritesOutside(
-  violations,
-  projectDir,
-  workspaceRoot,
-  others,
-): { violations: SandboxViolation[]; theirs: SandboxViolation[] }
 ```
 
 On Linux a file written in the workspace root (`.eslintcache`,

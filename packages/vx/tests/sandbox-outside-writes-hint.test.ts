@@ -5,6 +5,7 @@ import { realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
+import { othersOutputsAt } from '../src/sandbox/fix.js'
 import { outsideWritesHint } from '../src/sandbox/hints.js'
 
 describe('the refused outside writes hint', () => {
@@ -104,5 +105,53 @@ describe('the refused outside writes hint', () => {
     expect(hint([`${home}/.cache/tool/f`], [])).toEndWith(
       "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.cache/tool/'] }`.",
     )
+  })
+})
+
+// hono middleware: otel's tsc wrote `dist/packages/oidc-auth/` (oidc-auth's
+// declared output) and `dist/packages/tsbuildinfo` beside it. A grant of
+// `dist/packages/` for the second would reach oidc-auth's output again.
+describe('the refused outside writes hint beside other tasks outputs', () => {
+  const ws = `/vx-outside-writes-others-${process.pid}`
+  const project = path.join(ws, 'packages', 'otel')
+  const others = othersOutputsAt(
+    [
+      { id: 'oidc-auth#check', files: ['dist/packages/oidc-auth/**'] },
+      { id: 'lib#build', files: ['out/lib/**'], dependency: true },
+    ],
+    project,
+    ws,
+  )
+
+  it('knows the owner of a path, and whether the writer depends on it', () => {
+    expect(others.of(`${ws}/dist/packages/oidc-auth/src/x.d.ts`)).toEqual({
+      id: 'oidc-auth#check',
+      dependency: false,
+    })
+    expect(others.of(`${ws}/out/lib/x.js`)).toEqual({ id: 'lib#build', dependency: true })
+    expect(others.of(`${ws}/dist/packages/otel/x.d.ts`)).toBeUndefined()
+  })
+
+  it('narrows a folder grant holding another task output to the file', () => {
+    const line = outsideWritesHint(
+      [`${ws}/dist/packages/tsbuildinfo`, `${ws}/dist/packages/otel`],
+      new Set([`${ws}/dist/packages/otel`]),
+      [ws],
+      project,
+      others.reached,
+    ).line
+    expect(line).toEndWith(
+      "e.g. `allow: { write: ['../../dist/packages/tsbuildinfo', '../../dist/packages/otel/'] }`.",
+    )
+  })
+
+  it('CONTROL: with no other outputs there, the folder is the grant', () => {
+    const line = outsideWritesHint(
+      [`${ws}/dist/packages/tsbuildinfo`],
+      new Set(),
+      [ws],
+      project,
+    ).line
+    expect(line).toEndWith("e.g. `allow: { write: ['../../dist/packages/'] }`.")
   })
 })

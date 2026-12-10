@@ -847,6 +847,7 @@ export interface ExecuteSandbox {
   readonly dependencyReads?: readonly string[]
   readonly dependencyReported?: readonly string[]
   readonly readableDeps?: readonly ReadableOutputs[]
+  readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
 }
 ```
 
@@ -1861,6 +1862,20 @@ rows through the globs, so a source file beside outputs is no stray.
 
 ```ts
 export function outputDirPrefixes(globs: readonly string[]): string[] | null
+```
+
+## `OutputOwnerOf`
+
+type · `src/exec/executor.ts`
+
+A task and its declared outputs, as globs from the workspace root (`ExecuteSandbox.outputOwners`).
+
+```ts
+export interface OutputOwnerOf {
+  readonly id: string
+  readonly files: readonly string[]
+  readonly dependency?: boolean
+}
 ```
 
 ## `outputsMissingFacts`
@@ -3045,7 +3060,6 @@ export interface SandboxViolation {
   timestamp: Date
   target?: string
   hint?: true
-  paths?: readonly string[]
   path?: string
   via?: string
   opened?: 'read' | 'write'

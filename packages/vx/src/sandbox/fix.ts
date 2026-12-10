@@ -6,7 +6,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import type { InputsConfig, TaskOutputs } from '../config.js'
-import type { SandboxViolation } from '../exec/index.js'
+import type { OutputOwnerOf, SandboxViolation } from '../exec/index.js'
 import { atOrUnder, isCredential, MOUNT_WILDCARDS, toRealPath } from './paths.js'
 import type { SandboxFix } from '../graph/index.js'
 import {
@@ -22,7 +22,6 @@ import {
   taskGlobOf,
 } from '../util/index.js'
 import { credentialStorePaths } from './request.js'
-import { outsideWritesHint } from './hints.js'
 
 type Kind = Exclude<keyof SandboxFix, 'withheld' | 'inputs' | 'workspaceFiles'>
 
@@ -257,13 +256,12 @@ function kindOf(v: SandboxViolation, entryOf: EntryOf): Kind | undefined {
   return undefined
 }
 
-/** A task and its declared outputs, as globs from the workspace root. */
-export interface OutputOwner {
-  readonly id: string
-  readonly files: readonly string[]
-  /** In the reader's `dependsOn` closure: a read there is ordered, and `vx lock` lets its key name it. */
-  readonly dependency?: boolean
-}
+/**
+ * A task and its declared outputs, as globs from the workspace root. In
+ * the reader's `dependsOn` closure (`dependency`), a read there is ordered,
+ * and `vx lock` lets its key name it.
+ */
+export type OutputOwner = OutputOwnerOf
 
 interface Owners {
   /** The task whose declared outputs hold an absolute path, or a directory of one. */
@@ -298,6 +296,41 @@ function ownersIn(others: readonly OutputOwner[], dirs: Dirs): Owners {
         return false
       const dir = relPosix(dirs.root, path.join(dirs.project, grant))
       return heads.some((h) => dir === '' || h === dir || h.startsWith(`${dir}/`))
+    },
+  }
+}
+
+/** Other tasks' declared outputs, as a note of writes refused outside the project asks. */
+export interface OthersOutputs {
+  /** The task whose declared outputs hold an absolute path, and whether the writer depends on it. */
+  of: (abs: string) => { id: string; dependency: boolean } | undefined
+  /** Whether a folder grant there (absolute) would reach into one. */
+  reached: (dir: string) => boolean
+}
+
+export function othersOutputsAt(
+  others: readonly OutputOwner[],
+  projectDir: string,
+  workspaceRoot: string,
+): OthersOutputs {
+  const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
+  const owners = ownersIn(others, dirs)
+  const heads = others.flatMap((o) =>
+    o.files.filter((g) => !g.startsWith('!')).map((g) => staticPrefix(g)),
+  )
+  return {
+    of: (abs) => {
+      const id = owners.of(abs)
+      if (id === undefined) return undefined
+      return { id, dependency: others.find((o) => o.id === id)?.dependency === true }
+    },
+    reached: (dir) => {
+      if (!atOrUnder(dir, dirs.root)) return false
+      const rel = relPosix(dirs.root, dir)
+      return (
+        owners.of(dir) !== undefined ||
+        heads.some((h) => rel === '' || h === '.' || h === rel || h.startsWith(`${rel}/`))
+      )
     },
   }
 }
@@ -346,47 +379,6 @@ export function othersOutputsHint(
           `its output depends on them, depend on ${ids.join(', ')} (\`dependsOn\`): that edge ` +
           'keys them, and `vx lock` refuses them in inputs without it.',
   }
-}
-
-/**
- * The refused writes outside the project that land in another task's
- * declared output, out of the note that would grant them: a sibling's
- * `outDir` copied into hono's otel package wrote oidc-auth's
- * `dist/packages/oidc-auth/`, the note said to grant it, and the two
- * tasks then wrote one folder (a cached run and a forced one disagreed).
- * They come back as write records for `othersOutputsHint`, which names
- * the owner; the note keeps the rest.
- */
-export function othersWritesOutside(
-  violations: readonly SandboxViolation[],
-  projectDir: string,
-  workspaceRoot: string,
-  others: readonly OutputOwner[],
-): { violations: SandboxViolation[]; theirs: SandboxViolation[] } {
-  const owners = ownersIn(others, {
-    project: toRealPath(projectDir),
-    root: toRealPath(workspaceRoot),
-  })
-  const theirs: SandboxViolation[] = []
-  const kept: SandboxViolation[] = []
-  for (const v of violations) {
-    const owned = v.paths?.filter((p) => owners.of(p) !== undefined) ?? []
-    if (owned.length === 0) {
-      kept.push(v)
-      continue
-    }
-    for (const p of owned)
-      theirs.push({
-        line: '',
-        timestamp: v.timestamp,
-        path: p,
-        opened: 'write',
-        ignorable: ['write'],
-      })
-    const rest = v.paths!.filter((p) => !owned.includes(p))
-    if (rest.length > 0) kept.push(outsideWritesHint(rest, new Set(), [workspaceRoot], projectDir))
-  }
-  return { violations: kept, theirs }
 }
 
 export function sandboxFix(

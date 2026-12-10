@@ -18,7 +18,6 @@ import { failedOutputLog } from './output-log.js'
 import {
   misrootedWriteHint,
   othersOutputsHint,
-  othersWritesOutside,
   rootFileWriteHint,
   sandboxFix,
 } from '../sandbox/index.js'
@@ -56,10 +55,6 @@ export function missOutcome(
   }
 
   const owners = m.sandbox.owners ?? []
-  const outside =
-    owners.length === 0
-      ? { violations, theirs: [] }
-      : othersWritesOutside(violations, node.projectDir, args.run.workspaceRoot, owners)
   const notes =
     violations.length === 0
       ? []
@@ -67,7 +62,7 @@ export function missOutcome(
           misrootedWriteHint(violations, node.projectDir, args.run.workspaceRoot),
           rootFileWriteHint(violations, node.projectDir, args.run.workspaceRoot),
           othersOutputsHint(
-            [...violations, ...outside.theirs],
+            violations,
             node.projectDir,
             args.run.workspaceRoot,
             owners,
@@ -82,8 +77,7 @@ export function missOutcome(
             'read',
           ),
         ].filter((n) => n !== undefined)
-  const finalViolations =
-    notes.length === 0 ? outside.violations : [...outside.violations, ...notes]
+  const finalViolations = notes.length === 0 ? violations : [...violations, ...notes]
   // A pass the sandbox doubts (a hidden workspace file it looked for, a cwd
   // it saw empty) is a misdeclared task: a warning, or `vx run build --all`
   // printed no passing task's notes and the footer read clean.

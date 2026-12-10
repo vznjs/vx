@@ -74,6 +74,9 @@ export function localExecutor(): TaskExecutor {
         ...(req.sandbox.keyRoot !== undefined ? { keyRoot: req.sandbox.keyRoot } : {}),
         ...(req.sandbox.keyNested !== undefined ? { keyNested: req.sandbox.keyNested } : {}),
         ownedOutputs: ownedOutputDirs(req.cwd, req.outputs.files),
+        ...(req.sandbox.outputOwners !== undefined
+          ? { outputOwners: req.sandbox.outputOwners }
+          : {}),
         upstreamOutputs: [
           ...(req.sandbox.dependencyReads ?? []),
           ...(req.sandbox.dependencyReported ?? []),
