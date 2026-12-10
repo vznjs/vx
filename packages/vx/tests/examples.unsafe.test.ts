@@ -360,13 +360,7 @@ it('each starter that commits its locks commits the ones vx lock writes', () => 
       if (now === readFileSync(shippedAt, 'utf8')) continue
       if (process.env['VX_UPDATE_CONTRACT'] === '1' && process.env['CI'] !== 'true')
         writeFileSync(shippedAt, now)
-      else {
-        // The first line that differs: CI's lock can differ from a local one.
-        const was = readFileSync(shippedAt, 'utf8').split('\n')
-        const line = now.split('\n').findIndex((l, i) => l !== was[i])
-        stale.push(`examples/${name}/${f}:${line + 1} ${now.split('\n')[line]}`)
-        console.error(`--- examples/${name}/${f} as vx lock writes it:\n${now}---`)
-      }
+      else stale.push(`examples/${name}/${f}`)
     }
   expect(committedLocks.size).toBeGreaterThan(0)
   expect(stale).toEqual([])
