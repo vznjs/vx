@@ -445,10 +445,18 @@ export function readOnlyMasks(
   writable?: string,
 ): string
 // Linux, `allow.writeRoot`: the root's walls laid after its bind over its
-// mask (`.vx` read-only, the rest a tmpfs), the read grants inside them on
-// top, and SRT's masks of config files the root lacks left out (bwrap made
-// each on the host)
-export function withRootWalls(wrapped: string, rootWrite, reads: readonly string[]): string
+// mask (`.vx` read-only, the rest a tmpfs), the read grants inside them and
+// the root's config files on top; SRT's masks of config files the root
+// lacks left out (bwrap made each on the host), returned as `unmasked`: one
+// the task makes is removed and fails it (runtime's `plantedAtRoot`). No
+// root bind in the line: refused, never laid open
+export function withRootWalls(
+  wrapped: string,
+  rootWrite,
+  reads: readonly string[],
+): { wrapped: string; unmasked: string[] }
+// `allow.writeRoot`: the root's config files SRT keeps read-only, there and not
+export function rootConfigPaths(root: string): { present: string[]; missing: string[] }
 
 // sandbox/violations.ts: what a trace or a seatbelt log reports
 export interface DeniedCall {

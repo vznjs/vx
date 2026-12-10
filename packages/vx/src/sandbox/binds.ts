@@ -26,7 +26,8 @@ import {
   toRealPath,
   unique,
 } from './paths.js'
-import { lstatOrAbsent, notify, statOrAbsent } from '../util/index.js'
+import { lstatOrAbsent, notify, statOrAbsent, UserError } from '../util/index.js'
+import { rootConfigPaths } from './deny-scan.js'
 import { removeStage, renameDirAcross, STAGE_PUT_BACK } from '../cache/index.js'
 import { shellQuote } from '../exec/index.js'
 import type { ResolvedSandboxConfig } from '../exec/index.js'
@@ -168,19 +169,29 @@ export function withPunchedLinks(
  * SRT binds no read under a write. `.vx` is shown read-only; every other wall is a tmpfs, made
  * read-only with the masks (`readOnlyMasks`). And without SRT's masks of
  * config files the root lacks (`.bashrc`, `.vscode`): bwrap made each one
- * on the host to mount over, in the user's own folder, for every task, as
- * a write grant elsewhere shows a missing one too.
+ * on the host to mount over, in the user's own folder, for every task.
+ * Those are `unmasked`: one the task makes is refused after it ends
+ * (`plantedAtRoot`). Nor SRT's binds inside a hidden wall (`.git/config`):
+ * they showed what the wall hides. A line with no root bind to lay them
+ * after is refused: the root would be writable with no wall.
  */
 export function withRootWalls(
   wrapped: string,
   rootWrite: ResolvedSandboxConfig['rootWrite'],
   reads: readonly string[],
-): string {
-  if (rootWrite === undefined) return wrapped
+): { wrapped: string; unmasked: string[] } {
+  if (rootWrite === undefined) return { wrapped, unmasked: [] }
   const { root, walls } = rootWrite
+  const config = rootConfigPaths(root)
+  const unmasked = config.missing
+  const hidden = walls.filter(
+    (d) => d !== path.join(root, '.vx') && lstatOrAbsent(d)?.isDirectory() === true,
+  )
   const shown = [...new Set(reads)]
     .filter((r) => walls.some((w) => atOrUnder(r, w)) && lstatOrAbsent(r) !== undefined)
     .sort((a, b) => a.length - b.length)
+  const unseen = (t: string): boolean =>
+    hidden.some((d) => atOrUnder(t, d)) && !shown.some((r) => atOrUnder(t, r))
   const words = [...wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)]
   let out = ''
   let at = 0
@@ -211,23 +222,26 @@ export function withRootWalls(
               : ` --ro-bind /dev/null ${shellQuote(d)}`,
         )
         .join('')
-      out += shown.map((r) => ` --ro-bind ${shellQuote(r)} ${shellQuote(r)}`).join('')
+      out += [...shown, ...config.present]
+        .map((r) => ` --ro-bind ${shellQuote(r)} ${shellQuote(r)}`)
+        .join('')
       laid = true
       continue
     }
-    if (
-      laid &&
-      op === '--ro-bind' &&
-      target !== undefined &&
-      path.dirname(target) === root &&
-      lstatOrAbsent(target) === undefined
-    ) {
+    if (laid && op === '--ro-bind' && target !== undefined) {
+      const missing = path.dirname(target) === root && lstatOrAbsent(target) === undefined
+      if (!missing && !unseen(target)) continue
       out += wrapped.slice(at, w.index)
       at = words[i + 2]!.index + words[i + 2]![0].length
       i += 2
     }
   }
-  return out + wrapped.slice(at)
+  if (!laid)
+    throw new UserError(
+      `exec.sandbox.allow.writeRoot: the sandbox's mounts hold no bind of ${root} to keep ` +
+        `.git, .vx and the other projects read-only under, so the task is not run`,
+    )
+  return { wrapped: out + wrapped.slice(at), unmasked }
 }
 
 /**
@@ -648,7 +662,10 @@ export function buildCustomConfig(
       allowRead,
       allowWrite,
       // macOS: seatbelt takes a deny after the grant. Linux lays them itself (`withRootWalls`).
-      denyWrite: process.platform === 'darwin' ? [...(c.rootWrite?.walls ?? [])] : [],
+      denyWrite:
+        process.platform === 'darwin'
+          ? [...(c.rootWrite?.walls ?? []), ...(c.rootWrite?.absent ?? [])]
+          : [],
       ...(c.gitConfig !== undefined ? { allowGitConfig: c.gitConfig } : {}),
     },
   }

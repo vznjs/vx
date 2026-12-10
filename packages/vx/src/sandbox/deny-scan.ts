@@ -39,6 +39,39 @@ const DANGEROUS_FILES = new Set([
 /** SRT's `getDangerousDirectories()`: a hit is any file below one. */
 const DANGEROUS_DIRS = ['.vscode', '.idea', '.claude/commands', '.claude/agents']
 
+/**
+ * `allow.writeRoot`: the config files and folders SRT keeps read-only at
+ * the top of its scan, in `root`: those there (`present`, by any case, as
+ * SRT matches them) and those not (`missing`). SRT scans from the cwd, so
+ * vx lays these itself.
+ */
+export function rootConfigPaths(root: string): { present: string[]; missing: string[] } {
+  let names: string[]
+  try {
+    names = readdirSync(root)
+  } catch {
+    names = []
+  }
+  const present: string[] = []
+  const missing: string[] = []
+  for (const want of [...DANGEROUS_FILES, '.vscode', '.idea']) {
+    const have = names.filter((n) => lower(n) === want)
+    if (have.length === 0) missing.push(path.join(root, want))
+    for (const n of have) present.push(path.join(root, n))
+  }
+  for (const rel of ['.claude/commands', '.claude/agents']) {
+    const p = path.join(root, rel)
+    let there = true
+    try {
+      lstatSync(p)
+    } catch {
+      there = false
+    }
+    ;(there ? present : missing).push(p)
+  }
+  return { present, missing }
+}
+
 /** The write paths SRT adds to every wrap (`getDefaultWritePaths`); `/dev` never holds a hit. */
 export function srtDefaultWritePaths(): string[] {
   const home = homedir()

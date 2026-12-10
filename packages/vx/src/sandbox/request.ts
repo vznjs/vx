@@ -1057,9 +1057,11 @@ function wallOff(
   // they did, each at the start.
   const writeGlobs = config.writeGlobs?.filter((g) => wallOf(globDir(g)) === undefined)
   if (writeRoot) {
-    const kept = [...new Set([...walls, path.join(home, '.vx')])]
-      .filter((w) => w !== home && atOrUnder(w, home) && lstatOrAbsent(w) !== undefined)
+    const under = [...new Set([...walls, path.join(home, '.vx')])]
+      .filter((w) => w !== home && atOrUnder(w, home))
       .sort((a, b) => a.length - b.length)
+    const kept = under.filter((w) => lstatOrAbsent(w) !== undefined)
+    const absent = under.filter((w) => !kept.includes(w))
     // Linux: the root's bind shows what a read grant under it would, and
     // a read bind there is read-only, laid over the write.
     const shown =
@@ -1069,7 +1071,7 @@ function wallOff(
     return {
       ...config,
       allowRead: shown,
-      rootWrite: { root: home, walls: kept },
+      rootWrite: { root: home, walls: kept, absent },
       ...(writeGlobs === undefined ? {} : { writeGlobs }),
       ...(reads.length === 0 ? {} : { walled: { reads, walls } }),
     }

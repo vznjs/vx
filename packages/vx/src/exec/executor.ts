@@ -49,7 +49,12 @@ export interface ResolvedSandboxConfig {
    * `walls` kept back: hidden on Linux unless a read grant shows them,
    * never writable (`.git`, `.vx`, vx's cache, the other projects).
    */
-  rootWrite?: { root: string; walls: readonly string[] }
+  rootWrite?: {
+    root: string
+    walls: readonly string[]
+    /** The walls missing when the task started (`.git` of a workspace below the git top): one it makes is refused. */
+    absent: readonly string[]
+  }
   weakerWhenNested?: boolean
   weakerNetworkIsolation?: boolean
   /** Reads outside the workspace are refused too (`hermeticReads`). */

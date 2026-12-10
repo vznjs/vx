@@ -66,6 +66,56 @@ describe.skipIf(!available)('allow.writeRoot', () => {
       )
   })
 
+  // An agent's `.mcp.json` planted in the root runs unsandboxed in the
+  // next session. SRT masks a missing one, which bwrap made on the host.
+  it.skipIf(process.platform !== 'linux')(
+    'refuses a config file the task makes in the root, and removes it',
+    async () => {
+      const [status, lines] = await outcome('echo "{}" > .mcp.json && mkdir .vscode')
+      expect(status).toBe('failed')
+      expect([
+        existsSync(path.join(root, '.mcp.json')),
+        existsSync(path.join(root, '.vscode')),
+      ]).toEqual([false, false])
+      expect((lines as string[]).join('\n')).toContain(
+        'vx: the task made `.mcp.json`, `.vscode` in the workspace root',
+      )
+    },
+  )
+
+  it('keeps a config file the root holds read-only', async () => {
+    await mkdir(path.join(root, '.vscode'))
+    await writeFile(path.join(root, '.vscode/settings.json'), '{}\n')
+    expect((await outcome('echo x > .vscode/settings.json'))[0]).toBe('failed')
+    expect(await readFile(path.join(root, '.vscode/settings.json'), 'utf8')).toBe('{}\n')
+  })
+
+  // Below the git top, or before `git init`, the root has no `.git`: one
+  // the task made would be the repository the next host `git` finds.
+  it.skipIf(process.platform !== 'linux')(
+    'refuses a .git the task makes below the git top, and removes it',
+    async () => {
+      const ws = realpathSync(
+        await makeWorkspace({ dir: root, prefix: 'ws-', workspaceFile: false, git: false }),
+      )
+      await writeFile(
+        path.join(ws, 'vx.config.mjs'),
+        `export default { tasks: { t: { exec: { command: 'mkdir -p .git/hooks',
+          sandbox: { allow: { read: ['.'], writeRoot: true } } } } } }\n`,
+      )
+      const r = await run({ cwd: ws, tasks: ['//#t'], log: quiet })
+      expect(r.outcomes.map((o) => o.status)).toEqual(['failed'])
+      expect(existsSync(path.join(ws, '.git'))).toBe(false)
+    },
+  )
+
+  it('hides .git unless a read grant shows it', async () => {
+    expect((await outcome('cat .git/config'))[0]).toBe('failed')
+    expect(
+      (await outcome('cat .git/config >/dev/null', "read: ['.', '.git'], writeRoot: true"))[0],
+    ).toBe('success')
+  })
+
   it('hides another project from a read', async () => {
     expect((await outcome('cat packages/q/q.txt'))[0]).toBe('failed')
   })
