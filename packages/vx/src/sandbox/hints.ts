@@ -871,7 +871,10 @@ export async function othersOutputReadsNote(
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
     if (!heads.some((h) => atOrUnder(spelled, h))) continue
     if (!miss) {
-      read.add(real(spelled))
+      // A folder listed is a walk, not a read of what it holds: `tsc
+      // --noEmit` lists `dist/` on its way past it (react-router).
+      const p = real(spelled)
+      if (statOrAbsent(p)?.isDirectory() !== true) read.add(p)
       continue
     }
     // Missing on the host too, or made since the task started (the build
@@ -925,6 +928,8 @@ export function unkeyedReadsNote(
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
     if (!spelled.split(path.sep).some((s) => names.has(s))) continue
     const p = real(spelled)
+    // A folder listed is a walk, not a read (`othersOutputReadsNote`).
+    if (statOrAbsent(p)?.isDirectory() === true) continue
     const u = unkeyed.find((x) => atOrUnder(p, x.path))
     if (u !== undefined && !read.has(p)) read.set(p, u.tasks)
   }

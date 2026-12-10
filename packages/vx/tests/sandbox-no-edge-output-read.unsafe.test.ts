@@ -133,6 +133,38 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       TIMEOUT,
     )
 
+    // `tsc --noEmit` lists `dist/` on its way past it: react-router's
+    // type checks were each told to depend on the build.
+    it(
+      'CONTROL: a folder listed is no read',
+      async () => {
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            test: {
+              exec: { command: 'ls dist >/dev/null', sandbox: { allow: { read: ['.'] } } },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        const log = collectingLogger(fixture)
+        expect((await run({ cwd: fixture.root, tasks: ['p#build'], log })).ok).toBe(true)
+        const r = await run({ cwd: fixture.root, tasks: ['p#test'], log })
+        const t = r.outcomes.find((o) => o.node.id === 'p#test')
+        expect([t?.status, t?.sandbox?.lines ?? []]).toEqual(['success', []])
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: with the edge, says nothing',
       async () => {
