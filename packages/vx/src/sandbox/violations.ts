@@ -487,6 +487,13 @@ export function deniedCalls(text: string, cwd?: string, reads = false): DeniedCa
 /** Distinct calls `parseStraceViolations` judges between yields to the event loop. */
 const JUDGED_PER_TURN = 500
 
+/** The paths a write named whose folder the task found missing (the observer's `N` lines). */
+export function missingFolderWrites(trace: string): Set<string> {
+  const out = new Set<string>()
+  for (const m of trace.matchAll(/^N "(.*)"$/gm)) out.add(path.posix.normalize(cStringPath(m[1]!)))
+  return out
+}
+
 /** The folders a command opened to list (the observer's `L` lines), each once. */
 export function listedFolders(trace: string): string[] {
   const out = new Set<string>()
@@ -1068,13 +1075,15 @@ export function refusedWrites(
   /** The task's cwd: bwrap makes it and the path to it, so a mkdir there is no write. */
   cwd?: string,
   /**
-   * The records are this machine's: a call whose folder is missing here
-   * met ENOENT, as it would with no sandbox. zap's `TestOpenFails` opens
-   * `./non-existent-dir/file` to see it fail; judged a refused write, the
-   * green task failed, and the grant its fix named made the folder, so the
-   * test failed instead. Not under a folder the task asked to make.
+   * The records are this machine's, with the paths whose folder the task
+   * found missing as it wrote (the observer's `N` lines). A call whose
+   * folder is missing here too met ENOENT, as it would with no sandbox:
+   * zap's `TestOpenFails` opens `./non-existent-dir/file` to see it fail;
+   * judged a refused write, the green task failed, and the grant its fix
+   * named made the folder, so the test failed instead. Not under a folder
+   * the task asked to make.
    */
-  host = false,
+  host?: { missing: ReadonlySet<string> },
 ): SandboxViolation[] {
   const real = realPathOnce()
   const binds = new Set(writable.map((w) => real(absolutize(w))))
@@ -1115,11 +1124,18 @@ export function refusedWrites(
   }
   // The folders the task asked for: `mkdir -p gen/a` stops at the refused
   // `gen`, and its write of `gen/a/x` is still the one it wanted.
+  // So are a link's and a move's destination (a move is recorded source first).
   const made = new Set<string>()
+  let from = false
   for (const record of records) {
-    const m = /^deny (mkdir\S*) (\/.*)$/s.exec(record)
-    if (m !== null) made.add(path.join(real(path.dirname(m[2]!)), path.basename(m[2]!)))
+    const m = /^deny (\S+) (\/.*)$/s.exec(record)
+    if (m === null) continue
+    const isSource: boolean = MOVES.test(m[1]!) && !from
+    from = isSource
+    if (/^(?:mkdir|symlink)/.test(m[1]!) || (MOVES.test(m[1]!) && !isSource))
+      made.add(path.join(real(path.dirname(m[2]!)), path.basename(m[2]!)))
   }
+  const missing = new Map<string, boolean>()
   let source = false
   for (const record of records) {
     const m = /^deny (\S+) (\/.*)$/s.exec(record)
@@ -1187,7 +1203,7 @@ export function refusedWrites(
       inSandbox(abs, binds, readable)
     )
       continue
-    if (host && unmadeParent(abs, made)) continue
+    if (host?.missing.has(raw) === true && unmadeParent(abs, made, missing)) continue
     const key = `${syscall}|${abs}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -1244,13 +1260,23 @@ function inSandbox(abs: string, binds: Set<string>, readable: readonly string[])
   )
 }
 
-/** Whether a folder above `abs` is missing here, and none the task asked to make. */
-function unmadeParent(abs: string, made: ReadonlySet<string>): boolean {
-  let dir = path.dirname(abs)
-  if (exists(dir)) return false
-  for (; !exists(dir) && dir !== path.dirname(dir); dir = path.dirname(dir))
+/** Whether the folder above `abs` is missing here, and none the task asked to make. */
+function unmadeParent(
+  abs: string,
+  made: ReadonlySet<string>,
+  /** Each folder's answer, asked once. */
+  missing: Map<string, boolean>,
+): boolean {
+  const gone = (dir: string): boolean => {
+    let m = missing.get(dir)
+    if (m === undefined) missing.set(dir, (m = !exists(dir)))
+    return m
+  }
+  for (let dir = path.dirname(abs); gone(dir); dir = path.dirname(dir)) {
     if (made.has(dir)) return false
-  return true
+    if (dir === path.dirname(dir)) break
+  }
+  return gone(path.dirname(abs))
 }
 
 function exists(p: string): boolean {

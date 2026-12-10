@@ -442,6 +442,8 @@ export function deniedCalls(text: string, cwd?: string, reads?: boolean): Denied
 export function observedWrites(trace: string, permitted?): string[]
 // the observer's `L "<path>"` lines: the folders a command opened to list, each once
 export function listedFolders(trace: string): string[]
+// the observer's `N "<path>"` lines: the writes whose folder the task found missing
+export function missingFolderWrites(trace: string): Set<string>
 export function parseStraceViolations(
   log, // the trace's path, or `{ text }` already read
   args,
@@ -459,7 +461,7 @@ export function refusedWrites(
   readable?: readonly string[], // what the sandbox mounts readable: a mkdir, openat2 or timestamp change there wrote nothing
   widened?: { entries; granted }, // `widenedEntries` at task start and the write grants: a write there is judged by the grants
   cwd?: string, // the task's cwd: a mkdir of it or above it wrote nothing (bwrap made the path)
-  host?: boolean, // the records are this machine's: a call under a folder missing here, none the task asked to make, wrote nothing
+  host?: { missing }, // this run's records, and the paths whose folder the task found missing (`N` lines): missing here too, none the task asked to make, wrote nothing
 ): SandboxViolation[]
 // the writes refused past the wall, as paths: a failed task's hint
 export function refusedWritesOutside(violations, opts: { within; linked?; config; skip }): string[]
@@ -884,6 +886,10 @@ What it writes to descriptor 5, the log vx reads at the task's end:
 
 - each write-intent call as `W <call> "<path>"`, which `observedWrites`
   turns into the `deny <call> <path>` records `refusedWrites` judges.
+- after a write's line, when the folder it names is missing where the
+  task looks, `N "<path>"`: `missingFolderWrites` reads them, and
+  `refusedWrites` leaves out such a write if the folder is missing on the
+  host too (it fails with no sandbox).
 - each folder opened to list (`O_DIRECTORY`, not `O_PATH`) that will open, as
   `L "<path>"`: `listedFolders` reads them, and a failed task's note names
   each one its mounts show only in part, with what it hid. A folder above
@@ -1123,13 +1129,16 @@ express; the alternative is a declared output the task cannot produce.
 macOS matches paths rather than mounting, so the grant stays exact there.
 
 `refusedWrites` judging the run's own records (`host`) leaves out a call
-under a folder missing on this machine: it met `ENOENT`, as it would with
-no sandbox. zap's `TestOpenFails` opens `./non-existent-dir/file` to see
-it fail; judged a refused write, the green task failed, and the grant its
-fix named made the folder, so the test failed instead (2026-12-10). A
-folder the task asked to make (a refused `mkdir` above the call) keeps
-it: `mkdir -p gen/a` stops at `gen`, and its write of `gen/a/x` names
-the grant it wanted.
+whose folder the task found missing as it wrote (the observer's `N`
+line) and that is missing on this machine too: it met `ENOENT`, as it
+would with no sandbox. zap's `TestOpenFails` opens
+`./non-existent-dir/file` to see it fail; judged a refused write, the
+green task failed, and the grant its fix named made the folder, so the
+test failed instead (2026-12-10). Asked of the host alone, at the end, a
+folder removed meanwhile would pass for one never there. A folder the
+task asked to make (a refused `mkdir`, `symlink`, or a move or link
+landing there) keeps the call: `mkdir -p gen/a` stops at `gen`, and its
+write of `gen/a/x` names the grant it wanted.
 
 A read under the widened directory is never refused either: a task
 granted `write: ['out.txt']` read an undeclared `secret.txt` with no

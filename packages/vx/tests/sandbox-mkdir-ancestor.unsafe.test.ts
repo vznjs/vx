@@ -85,16 +85,25 @@ describe('refusedWrites › under a folder missing here', () => {
   afterEach(() => rm(p, { recursive: true, force: true }))
 
   it('is no refusal on this host, unless the task asked to make the folder', () => {
-    const at = (records: string[]) =>
-      refusedWrites(records, [], [], [], undefined, undefined, true).map((v) => v.target)
+    const all = [`${p}/nd/file`, `${p}/nd/sub`, `${p}/gen/a/x`, `${p}/new/x`, `${p}/x`]
+    const at = (records: string[], missing = all) =>
+      refusedWrites(records, [], [], [], undefined, undefined, {
+        missing: new Set(missing),
+      }).map((v) => v.target)
     expect(at([`deny openat ${p}/nd/file`])).toEqual([])
     expect(at([`deny mkdir ${p}/nd/sub`])).toEqual([])
     expect(at([`deny mkdir ${p}/gen`, `deny openat ${p}/gen/a/x`])).toEqual([
       `${p}/gen`,
       `${p}/gen/a/x`,
     ])
+    // A folder a move made: `mv .tmp new` then a write in it.
+    expect(at([`deny rename ${p}/.tmp`, `deny rename ${p}/new`, `deny openat ${p}/new/x`])).toEqual(
+      [`${p}/.tmp`, `${p}/new`, `${p}/new/x`],
+    )
     expect(at([`deny openat ${p}/x`])).toEqual([`${p}/x`])
-    // CONTROL: records not of this host are judged as before.
+    // CONTROL: a folder the task saw as it wrote is judged as before,
+    // missing here or not (removed meanwhile).
+    expect(at([`deny openat ${p}/nd/file`], [])).toEqual([`${p}/nd/file`])
     expect(refusedWrites([`deny openat ${p}/nd/file`], []).map((v) => v.target)).toEqual([
       `${p}/nd/file`,
     ])
