@@ -914,6 +914,7 @@ export async function othersOutputReadsNote(
   const listed = folderOnce()
   const read = new Set<string>()
   const missed = new Set<string>()
+  const absent = new Set<string>()
   for (const c of deniedCalls(trace, args.cwd, true)) {
     // A refused read has its own note (`hiddenReadsNotes`). A miss is one
     // only where a read would have found the file: no PATH search
@@ -939,9 +940,14 @@ export async function othersOutputReadsNote(
     }
     if (st?.isDirectory() === true || folders.has(spelled)) continue
     if (wrote.some((w) => atOrUnder(w, spelled))) continue
-    if (st === undefined || st.ctimeMs >= startedAt)
-      missed.add(path.join(real(path.dirname(spelled)), path.basename(spelled)))
+    const p = path.join(real(path.dirname(spelled)), path.basename(spelled))
+    if (st === undefined) absent.add(p)
+    else if (st.ctimeMs >= startedAt) missed.add(p)
   }
+  // The files the build then made lead: a resolver's guesses the host
+  // never had (`server.ts`, `server.tsx` beside the `server.js` it wanted)
+  // came first and hid it among 165 more (solid).
+  for (const p of absent) missed.add(p)
   // `othersOutputsHint` names only an owner outside the dependsOn closure.
   const records = (paths: Set<string>) =>
     [...paths].map((p): SandboxViolation => ({

@@ -133,6 +133,46 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       TIMEOUT,
     )
 
+    // A resolver guessing `server.ts`, `server.tsx` beside the `server.js`
+    // the build then made hid that one among 165 guesses (solid).
+    it(
+      'names first what the build then made',
+      async () => {
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'sleep 0.5; mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            test: {
+              exec: {
+                command: 'cat dist/a.txt dist/b.txt dist/c.txt dist/d.txt dist/o.txt; s=$?; sleep 1.5; exit $s',
+                sandbox: { allow: { read: ['.'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        const r = await run({
+          cwd: fixture.root,
+          tasks: ['p#build', 'p#test'],
+          log: collectingLogger(fixture),
+        })
+        const t = r.outcomes.find((o) => o.node.id === 'p#test')
+        expect(t?.sandbox?.lines?.[0]).toStartWith(
+          "vx: the task looked for another task's declared output before it was there: " +
+            "dist/o.txt (p#build's), dist/a.txt (p#build's)",
+        )
+      },
+      TIMEOUT,
+    )
+
     // `tsc --noEmit` lists `dist/` on its way past it: react-router's
     // type checks were each told to depend on the build.
     it(
