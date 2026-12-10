@@ -1087,17 +1087,24 @@ export function keptReadOnly(
   const real = realPathOnce()
   // A kept `.bashrc` may be a link: the write names the link, its deny the target.
   const byName = (p: string): string => path.join(real(path.dirname(p)), path.basename(p))
-  const denies = kept.flatMap((k) => [byName(k), real(k)])
+  // Its target only as itself: a linked `.idea -> ../shared` keeps the
+  // link, not every file of the folder it names.
+  const denies = kept.map(byName)
+  const targets = new Set(kept.map((k) => real(k)))
   const said = new Set(named)
   const hit = new Set<string>()
+  // A link or a move is recorded source first: a source is read, not written.
+  let from = false
   for (const record of records) {
     const m = /^deny (\S+) (\/.*)$/s.exec(record)
     if (m === null) continue
-    if (OPEN_EITHER.test(m[1]!)) continue
+    const source: boolean = MOVES.test(m[1]!) && !from
+    from = source
+    if (OPEN_EITHER.test(m[1]!) || (source && m[1]!.startsWith('link'))) continue
     const abs = byName(m[2]!)
     if (said.has(abs) || said.has(real(m[2]!))) continue
     if (m[1]!.startsWith('mkdir') && exists(abs)) continue
-    if (denies.some((d) => atOrUnder(abs, d))) hit.add(abs)
+    if (denies.some((d) => atOrUnder(abs, d)) || targets.has(real(m[2]!))) hit.add(abs)
   }
   if (hit.size === 0) return []
   const home = real(cwd)
@@ -1108,9 +1115,10 @@ export function keptReadOnly(
   })
   const more = hit.size > 5 ? ` and ${hit.size - 5} more` : ''
   const line =
-    `vx: the sandbox keeps ${shown.join(', ')}${more} read-only inside the write grant, as it ` +
-    'keeps every shell, git, editor and agent config file there (`.bashrc`, `.gitconfig`, ' +
-    '`.vscode/`, `.mcp.json`, …): no grant makes one writable. Have the task write it elsewhere.'
+    `vx: the task tried to write ${shown.join(', ')}${more}, which the sandbox keeps read-only ` +
+    'inside the write grant, as it keeps every shell, git, editor and agent config file there ' +
+    '(`.bashrc`, `.gitconfig`, `.vscode/`, `.mcp.json`, …): no grant makes one writable. If ' +
+    'the task needs that write, have it write elsewhere.'
   return [{ line, timestamp: new Date(), hint: true }]
 }
 

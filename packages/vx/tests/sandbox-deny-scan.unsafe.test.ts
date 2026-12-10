@@ -194,6 +194,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
       } } } }\n`,
     })
     // The scan reaches three levels: `packages/app/.bashrc`.
+    rmSync(path.join(dir, '.bashrc'), { force: true })
     writeFileSync(path.join(dir, '.bashrc'), 'kept\n')
     after()
     const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
@@ -204,9 +205,10 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
     expect(await outcome('echo x > .bashrc')).toEqual([
       'failed',
       [
-        'vx: the sandbox keeps `.bashrc` read-only inside the write grant, as it keeps every ' +
-          'shell, git, editor and agent config file there (`.bashrc`, `.gitconfig`, `.vscode/`, ' +
-          '`.mcp.json`, …): no grant makes one writable. Have the task write it elsewhere.',
+        'vx: the task tried to write `.bashrc`, which the sandbox keeps read-only inside the ' +
+          'write grant, as it keeps every shell, git, editor and agent config file there ' +
+          '(`.bashrc`, `.gitconfig`, `.vscode/`, `.mcp.json`, …): no grant makes one writable. ' +
+          'If the task needs that write, have it write elsewhere.',
       ],
     ])
   }, 30_000)
@@ -225,7 +227,13 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
       symlinkSync('rc.txt', path.join(dir, '.bashrc'))
     })
     expect(status[0]).toBe('failed')
-    expect(status[1][0]).toStartWith('vx: the sandbox keeps `.bashrc` read-only')
+    expect(status[1][0]).toStartWith('vx: the task tried to write `.bashrc`, which')
+  }, 30_000)
+
+  // A hard link FROM it reads it: `ln .bashrc x` is no write of it.
+  it('CONTROL: linking from it is not named', async () => {
+    const [status, lines] = await outcome('ln .bashrc ../bashrc-copy; exit 1')
+    expect([status, lines.filter((l) => l.includes('read-only inside'))]).toEqual(['failed', []])
   }, 30_000)
 
   it('CONTROL: a write beside it is not named', async () => {
