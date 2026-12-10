@@ -278,6 +278,7 @@ export type {
   ExecuteSandbox,
   ExecutorCapabilities,
   MachineReport,
+  OutputOwnerOf,
   ReadableOutputs,
   ResolvedSandboxConfig,
   ServerSpec,

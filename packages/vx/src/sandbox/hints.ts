@@ -5,23 +5,24 @@ import path from 'node:path'
 import os from 'node:os'
 import type { SandboxViolation } from '../exec/index.js'
 import { relPosix, statOrAbsent, taskGlobOf } from '../util/index.js'
-import { atOrUnder, isCredential, toRealPath } from './paths.js'
+import { atOrUnder, isCredential, jsString, toRealPath } from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
 import { hiddenReadsOutside, refusedWritesOutside } from './violations.js'
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
 import { taskTmpRoot } from './tmp.js'
+import { othersOutputsAt, othersOutputsHint, type OthersOutputs } from './fix.js'
 
 /**
  * vx's own notes beside the denials, each a `hint` never counted as one,
  * and all but the upstream note on a failure only, so none can redden a
  * pass. Pushed onto `denials.violations`.
  */
-export function addHints(
+export async function addHints(
   args: SandboxedRunArgs,
   ended: Ended,
   denials: Denials,
   baselines: Wrap['baselines'],
-): void {
+): Promise<void> {
   const { exitCode } = ended
   const { recorded, violations, grantedRead } = denials
   // A write refused past the wall is not a violation (nothing a key reads),
@@ -47,12 +48,41 @@ export function addHints(
       skip: [taskTmpRoot(), ...srtDefaultWritePaths()],
     })
     for (const p of refused.filter(isUpstream)) upstreamWrites.add(p)
-    const outside = refused.filter((p) => !isUpstream(p))
+    let outside = refused.filter((p) => !isUpstream(p))
+    // Another task's declared output is its owner's: no grant there
+    // (hono's otel kept oidc-auth's `outDir`, `dist/packages/oidc-auth/` at
+    // the root; granted, the two tasks wrote one folder).
+    let others: OthersOutputs | undefined
+    if (outside.length > 0 && args.outputOwners !== undefined) {
+      // A note never breaks a run: with no owners known it grants as before.
+      const known = await args.outputOwners().catch(() => undefined)
+      if (known !== undefined) {
+        others = othersOutputsAt(known.owners, args.reportWithin, known.root)
+        // A dependency's output stays in the note, granted nothing (below).
+        const owned = outside.map((p) => others!.of(p))
+        const theirs = outside.filter((_, i) => owned[i] !== undefined && !owned[i]!.dependency)
+        outside = outside.filter((_, i) => owned[i] === undefined || owned[i]!.dependency)
+        const records = theirs.map((p): SandboxViolation => ({
+          line: '',
+          timestamp: new Date(),
+          path: p,
+          ignorable: ['write'],
+        }))
+        const note = othersOutputsHint(records, args.reportWithin, known.root, known.owners)
+        if (note !== undefined) violations.push(note)
+      }
+    }
     if (outside.length > 0) {
       const made = new Set(
         recorded.filter((v) => /^mkdir(?:at)?\(/.test(v.line)).map((v) => v.path),
       )
-      outsideNote = outsideWritesHint(outside, made, baselines.denyRead, args.reportWithin)
+      outsideNote = outsideWritesHint(
+        outside,
+        made,
+        baselines.denyRead,
+        args.reportWithin,
+        others?.reached,
+      )
       violations.push(outsideNote)
     }
   }
@@ -217,6 +247,8 @@ export function outsideWritesHint(
   made: ReadonlySet<string | undefined>,
   walled: readonly string[],
   within: string,
+  /** Whether a folder grant (absolute) would reach another task's declared output. */
+  othersIn: (dir: string) => boolean = () => false,
 ): SandboxViolation {
   const shown = paths.slice(0, 5).join(', ')
   const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
@@ -248,11 +280,22 @@ export function outsideWritesHint(
   // Nor a directory holding the project: a task writing `../shared.txt`
   // was told to grant `../`, every sibling project writable.
   const project = toRealPath(within)
-  const grantOf = (p: string): string => {
+  const folderOf = (p: string): string => {
     const cache = toolCache(p)
     if (cache !== undefined && (cache !== p || isDir(p))) return `${cache}/`
     const dir = path.dirname(p)
     return isDir(p) ? `${p}/` : atOrUnder(home, dir) || atOrUnder(project, dir) ? p : `${dir}/`
+  }
+  // A folder holding another task's output narrows to the file written.
+  // None where the file is in one, the task made a folder, or on Linux,
+  // where a file grant binds its folder.
+  const othersNear = new Set<string>()
+  const grantOf = (p: string): string | undefined => {
+    const g = folderOf(p)
+    if (!othersIn(g.endsWith('/') ? g.slice(0, -1) : g)) return g
+    if (!isDir(p) && process.platform !== 'linux' && !othersIn(p)) return p
+    othersNear.add(p)
+    return undefined
   }
   // On Linux a file grant binds its directory, and vx refuses a bind that
   // holds the workspace's `.git` or `.vx`: a task writing a root
@@ -266,13 +309,16 @@ export function outsideWritesHint(
       (walls.includes(dir) || statOrAbsent(path.join(dir, '.git')) !== undefined)
     )
   }
-  const unbindable = paths.filter((p) => !scratchTemp(p) && walledDir(grantOf(p)))
+  const unbindable = paths.filter((p) => {
+    const g = scratchTemp(p) ? undefined : grantOf(p)
+    return g !== undefined && walledDir(g)
+  })
   const grants = [
     ...new Set(
       paths
         .filter((p) => !scratchTemp(p))
         .map(grantOf)
-        .filter((g) => !walledDir(g)),
+        .filter((g): g is string => g !== undefined && !walledDir(g)),
     ),
   ].filter(
     (g, _, all) =>
@@ -303,11 +349,16 @@ export function outsideWritesHint(
         }: a file grant binds its ` +
         `directory, which holds the workspace's .git or vx's own files. Have the command ` +
         `write inside the project instead.`
+  const near =
+    othersNear.size === 0
+      ? ''
+      : ` No grant can cover ${[...othersNear].slice(0, 3).join(', ')}: it is in, or its ` +
+        `folder holds, another task's declared output. Have the command write a path of its own.`
   const line =
     grants.length === 0
-      ? `${refused}${noGrant}${temp}`
+      ? `${refused}${noGrant}${near}${temp}`
       : `${refused} If the task needs ${one ? 'one' : 'them'}, grant ${what}, e.g. ` +
-        `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${temp}`
+        `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${near}${temp}`
   return { timestamp: new Date(), hint: true, line }
 }
 
@@ -373,13 +424,6 @@ function keyEntryHint(p: string, within: string, key: KeyScope | undefined): str
  */
 const GIT_KEY =
   ", and, if the output depends on it, key what it reads there: `inputs: { runtime: ['git rev-parse HEAD'] }`"
-
-/**
- * A path as a JS string literal a config can take: a quote or a backslash
- * in it is escaped, so the escape in a key entry `\!cfg` survives being pasted.
- */
-export const jsString = (p: string): string =>
-  p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`
 
 /** The host's shared temp directories, canonical: what a fixed temp path in a tool names. */
 function hostTempRoots(): string[] {

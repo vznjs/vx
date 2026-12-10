@@ -67,6 +67,7 @@ import {
   spawnGuarded,
   treeToken,
   VX_RUN_TREE_ENV,
+  type ExecuteSandbox,
 } from '../exec/index.js'
 import { observePath } from './seccomp-helper.js'
 import { taskShell, POST_EXIT_DRAIN_MS, UserError, xxh3hex } from '../util/index.js'
@@ -216,6 +217,8 @@ export interface SandboxedRunArgs {
    * task may write or rely on what is in them while it runs.
    */
   readonly ownedOutputs?: readonly string[]
+  /** `ExecuteSandbox.outputOwners`. */
+  readonly outputOwners?: ExecuteSandbox['outputOwners']
   /**
    * User-declared sandbox block (after path-resolution). Path lists are
    * unioned with the baselines; bool/object fields fall through to SRT.
@@ -1195,7 +1198,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
   // Linux: the write observer's records arrive over a socket, not with the
   // exit; `takeRecords(true)` waits until all it sent are read.
   const denials = await attemptDenials(args, prepared, await takeRecords(true), straceLog)
-  addHints(args, ended, denials, baselines)
+  await addHints(args, ended, denials, baselines)
   afterCommand(SandboxManager)
   const { exitCode, timeout, looked, signs } = ended
   const { observed } = prepared.wrap

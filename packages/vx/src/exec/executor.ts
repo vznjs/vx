@@ -162,6 +162,21 @@ export interface ExecuteSandbox {
    * listed where the task runs, once they are restored there.
    */
   readonly readableDeps?: readonly ReadableOutputs[]
+  /**
+   * The other locked tasks' declared outputs (globs from `root`), asked
+   * only once a write was refused outside the project: a write into one
+   * is its owner's, never a grant. Only in this process; a request sent
+   * elsewhere goes without it.
+   */
+  readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
+}
+
+/** A task and its declared outputs, as globs from the workspace root (`ExecuteSandbox.outputOwners`). */
+export interface OutputOwnerOf {
+  readonly id: string
+  readonly files: readonly string[]
+  /** In the writer's `dependsOn` closure. */
+  readonly dependency?: boolean
 }
 
 /** A dependency whose declared outputs a sandboxed task may read (`ExecuteSandbox.readableDeps`). */

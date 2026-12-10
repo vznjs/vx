@@ -945,6 +945,7 @@ export interface ExecuteSandbox {
   readonly dependencyReads?: readonly string[]
   readonly dependencyReported?: readonly string[]
   readonly readableDeps?: readonly ReadableOutputs[]
+  readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
 }
 == type ExecutorCapabilities (src/exec/executor.ts)
 export interface ExecutorCapabilities {
@@ -1480,6 +1481,12 @@ export interface OutputFileRow {
   mtimeMs: number
   ino?: number
   ctimeMs?: number
+}
+== type OutputOwnerOf (src/exec/executor.ts)
+export interface OutputOwnerOf {
+  readonly id: string
+  readonly files: readonly string[]
+  readonly dependency?: boolean
 }
 == type OutputSet (src/orchestrator/attempt-outputs.ts)
 export interface OutputSet {

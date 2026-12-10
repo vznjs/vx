@@ -46,6 +46,7 @@ export {
   type ExecuteRequest,
   type ExecuteResult,
   type ExecuteSandbox,
+  type OutputOwnerOf,
   type ReadableOutputs,
   type InputFile,
   type MachineReport,

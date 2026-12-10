@@ -310,3 +310,10 @@ export function isCredential(abs: string, stores: readonly string[]): boolean {
   if (base === '.env' || base.startsWith('.env.')) return true
   return stores.some((d) => abs === d || abs.startsWith(d + path.sep))
 }
+
+/**
+ * A path as a JS string literal a config can take: a quote or a backslash
+ * in it is escaped, so the escape in a key entry `\!cfg` survives being pasted.
+ */
+export const jsString = (p: string): string =>
+  p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`

@@ -533,6 +533,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'sandbox-odd-names.unsafe',
     'sandbox-open-flags',
     'sandbox-openat2.unsafe',
+    'sandbox-others-outputs-outside.unsafe',
     'sandbox-output-link.unsafe',
     'sandbox-outside-git.unsafe',
     'sandbox-outside-writes-hint',
