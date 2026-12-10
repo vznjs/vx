@@ -2750,6 +2750,8 @@ pack: {
   repository's, read only.
 - As in the main checkout, git then reads every project's committed
   bytes; the main checkout's files stay hidden.
+- A workspace in a folder of the repository grants the `.git` at the
+  worktree's top the same way: `read: ['.', '../../../.git']`.
 - On Linux a task whose grants name a `.git` gets
   `GIT_DISCOVERY_ACROSS_FILESYSTEM=1` (a value the task sets wins), as
   each sandbox mount stops git's discovery.

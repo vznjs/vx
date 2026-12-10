@@ -287,6 +287,9 @@ export async function sandboxRequestFor(
   const git = outsideGit(workspaceRoot)
   const sealed = [
     path.join(workspaceRoot, '.git'),
+    // A worktree's `.git` file above the workspace: rewritten, it points
+    // the host's git somewhere else.
+    ...(git.top === toRealPath(workspaceRoot) ? [] : [path.join(git.top, '.git')]),
     ...git.dirs,
     path.join(workspaceRoot, '.vx', 'cache'),
     ...(cacheDir !== undefined &&
@@ -319,12 +322,16 @@ export async function sandboxRequestFor(
   // A linked worktree's `.git` is a file naming its git dir outside the
   // workspace. Granted, it grants that repository, as `.git` does in the
   // main checkout; git there answered "not a git repository" (2026-12-10).
-  const ownGit = path.join(workspaceRoot, '.git')
+  // At the worktree's top, above a workspace below it, too.
+  const ownGit = path.join(git.top, '.git')
   const gitRead =
     git.dirs.length > 0 &&
     config.allowRead.some((r) => r === ownGit || toRealPath(r) === toRealPath(ownGit)) &&
     lstatOrAbsent(ownGit)?.isFile() === true
-  if (gitRead) config = { ...config, allowRead: [...config.allowRead, ...git.dirs] }
+  const gitReads = gitRead
+    ? [...git.dirs, ...(atOrUnder(ownGit, toRealPath(workspaceRoot)) ? [] : [ownGit])]
+    : []
+  if (gitRead) config = { ...config, allowRead: [...config.allowRead, ...gitReads] }
   const request: NonNullable<ExecuteRequest['sandbox']> = {
     // Only what the task declared, plus node_modules and the outputs of
     // the tasks its key folds (`dependencyReads`). Write paths are
@@ -354,10 +361,7 @@ export async function sandboxRequestFor(
             ...linkedWalls,
           ]
         : [workspaceRoot, ...(gitRead ? [] : git.dirs)]),
-      ...(await gitTrees(workspaceRoot, git.trees, [
-        ...config.allowWrite,
-        ...(gitRead ? git.dirs : []),
-      ])),
+      ...(await gitTrees(workspaceRoot, git.trees, [...config.allowWrite, ...gitReads])),
       ...(await credentialStores(workspaceRoot, config.allowWrite)),
       ...(await vxStores(workspaceRoot, config.allowWrite, cacheDir)),
     ],
@@ -1265,6 +1269,8 @@ interface OutsideGit {
   dirs: string[]
   /** The top-level above the workspace, a linked worktree's main checkout: denied around it. */
   trees: string[]
+  /** The work tree's top-level: the workspace, or a folder above it. */
+  top: string
 }
 
 /**
@@ -1279,7 +1285,7 @@ interface OutsideGit {
  */
 function outsideGit(workspaceRoot: string): OutsideGit {
   const facts = repoFacts(workspaceRoot)
-  if (facts === null) return { dirs: [], trees: [] }
+  if (facts === null) return { dirs: [], trees: [], top: workspaceRoot }
   const root = toRealPath(workspaceRoot)
   const common = toRealPath(path.resolve(root, facts.commonDir))
   const dirs = [...new Set([toRealPath(facts.gitDir), common])].filter(
@@ -1288,10 +1294,11 @@ function outsideGit(workspaceRoot: string): OutsideGit {
   const home = toRealPath(process.env['HOME'] || homedir())
   // A common dir named `.git` sits in the main checkout; a bare one has none.
   const main = path.basename(common) === '.git' ? [path.dirname(common)] : []
-  const trees = [...new Set([repoRootOf(root, facts.prefix), ...main])].filter(
+  const top = repoRootOf(root, facts.prefix)
+  const trees = [...new Set([top, ...main])].filter(
     (t) => !atOrUnder(t, root) && !atOrUnder(home, t),
   )
-  return { dirs, trees }
+  return { dirs, trees, top }
 }
 
 /** The repository's git data the sandbox seals: the workspace's `.git` and the git dirs outside it. */
