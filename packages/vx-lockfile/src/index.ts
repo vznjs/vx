@@ -755,7 +755,11 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
       const tasks = config.tasks ?? {}
       for (const [name, task] of Object.entries(tasks)) {
         const inputs = task.inputs
-        if (inputs === undefined || inputs.files.includes(file)) continue
+        // A task naming its external dependencies keys them by name: its
+        // manifest's dependency fields reach it through those names, and any
+        // other field only when its own inputs list the file.
+        if (inputs === undefined || inputs.external !== undefined || inputs.files.includes(file))
+          continue
         // Its author took the manifest back (`!**/*.json`), and core refuses a
         // literal a `!` entry takes back: appended, `vx lock` refused.
         if (inputs.files.some((g) => g.startsWith('!') && new Bun.Glob(g.slice(1)).match(file)))

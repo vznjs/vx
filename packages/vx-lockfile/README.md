@@ -424,7 +424,7 @@ So any edit to a workspace manifest re-keys every project and selects every proj
 
 Each task's inputs include its project's manifest, so an edit to `package.json` re-keys that project's tasks.
 
-Every task with `inputs` of a project the lockfile lists, cached or not, gets its literal manifest appended to `inputs.files` (the `project` stage).
+Every task with `inputs` of a project the lockfile lists, cached or not, gets its literal manifest appended to `inputs.files` (the `project` stage). A task setting `inputs.external` does not: its dependencies key it by name, and it lists the manifest itself when its command reads it.
 
 Through `^` keys, the edit also re-keys its dependants.
 

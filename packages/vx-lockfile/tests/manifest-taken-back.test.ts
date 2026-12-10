@@ -30,7 +30,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-it('a task that takes back its own manifest does not get it appended', async () => {
+it('a task that takes back its own manifest, or names its external dependencies, does not get it appended', async () => {
   root = await mkdtemp(path.join(tmpdir(), 'vx-lockfile-taken-back-'))
   const dir = path.join(root, 'packages', 'a')
   await mkdir(path.join(dir, 'src'), { recursive: true })
@@ -47,6 +47,7 @@ it('a task that takes back its own manifest does not get it appended', async () 
       star: ${task("['src/**', '!*']")},
       named: ${task("['src/**', '!package.json']")},
       kept: ${task("['src/**', '!src/*.json']")},
+      external: { exec: { command: 'echo ok' }, inputs: { files: ['src/**'], external: ['*'] }, outputs: { files: [] }, cache: true },
     } }\n`,
   )
   await writeFile(path.join(root, 'bun.lock'), BUN)
@@ -56,12 +57,18 @@ it('a task that takes back its own manifest does not get it appended', async () 
   )
   Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
   const log = new Proxy({}, { get: () => () => {} }) as Logger
-  const plan = await planRun({ cwd: root, tasks: ['json', 'star', 'named', 'kept'], log })
+  const plan = await planRun({
+    cwd: root,
+    tasks: ['json', 'star', 'named', 'kept', 'external'],
+    log,
+  })
   const files = Object.fromEntries(plan.tasks.map((t) => [t.node.id, t.node.config.inputs?.files]))
   expect(files).toEqual({
     'a#json': ['**/*', '!**/*.json'],
     'a#star': ['src/**', '!*'],
     'a#named': ['src/**', '!package.json'],
     'a#kept': ['src/**', '!src/*.json', 'package.json'],
+    // Its dependencies key it by name; the manifest only when it lists it.
+    'a#external': ['src/**'],
   })
 })

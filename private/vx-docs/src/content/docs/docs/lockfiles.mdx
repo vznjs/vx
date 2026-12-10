@@ -244,7 +244,7 @@ Entries apply in order and the last match wins, as in `inputs.tasks`. `*` matche
 - The names are the ones `package.json` declares, in any dependency field, of this project or the root.
 - A workspace package is a name like any other: it brings what that package depends on. Its own files reach the key through `dependsOn`.
 - The lockfile's install-wide settings (overrides, patches no package names) and the install settings files stay in every key, `[]` included.
-- `package.json` stays in `inputs.files`: an edit to it re-runs the task. Add `!package.json` to leave it out.
+- The field leaves `package.json` out of the task's inputs: its dependency ranges reach the key through the names. List `package.json` in `inputs.files` when the command reads it.
 - `--affected` selects the task only when a name it lists moved.
 - `vx lock` refuses a name no `package.json` declares (a typo, a package only another depends on), a `!` entry that takes nothing back, and a list starting with `!`.
 - Yarn 1, pnpm with `excludeLinksFromLockfile` and `scope: 'workspace'` key no single dependency: `vx lock` refuses the field there.
@@ -346,8 +346,10 @@ Every project's key also holds the root's own dependencies.
 
 ### Install settings in every key
 
-Each plugin also adds a project's manifest (`package.json`, or under `pnpm()` a `package.json5` or
-`package.yaml`) to its tasks' inputs, and its manager's install settings to every key:
+Each plugin adds a project's manifest (`package.json`, or under `pnpm()` a `package.json5` or
+`package.yaml`) to its tasks' inputs, except a task setting `inputs.external`.
+
+It also adds its manager's install settings to every key:
 
 | Plugin | Install settings in the key |
 | --- | --- |
