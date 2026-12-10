@@ -537,6 +537,13 @@ export function sandboxFix(
     for (const g of fix[k])
       if (dirsNamed.some((d) => d !== g && (g.startsWith(d) || `${g}/` === d))) fix[k].delete(g)
   }
+  // A missing package's folder and the file probed in it (a resolver's
+  // stat of `../b`, then `../b/package.json`): a read grant, or an input
+  // entry, naming a path covers what lies under it.
+  for (const k of ['read', 'workspaceFiles'] as const) {
+    const named = [...fix[k]].filter(isLiteralPattern)
+    for (const g of fix[k]) if (named.some((d) => g.startsWith(`${d}/`))) fix[k].delete(g)
+  }
   // A tool that makes a directory atomically makes `<name><random>` first and
   // renames it (`cargo build`'s `targetoAvQw2`). With `<name>/` granted, vx
   // makes it before the run and the tool makes no temp; granted, the temp's
