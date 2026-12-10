@@ -34,7 +34,7 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       await rm(fixture.root, { recursive: true, force: true })
     })
 
-    const lines = async (dependsOn: string) => {
+    const lines = async (dependsOn: string, built = true) => {
       await addProject(fixture.root, 'p', {
         files: { 'src/a.txt': 'A\n' },
         config: `export default { tasks: {
@@ -57,14 +57,16 @@ describe.skipIf(process.platform !== 'linux' || !available)(
           },
         } }\n`,
       })
-      const built = await run({
-        cwd: fixture.root,
-        tasks: ['p#build'],
-        log: collectingLogger(fixture),
-      })
-      expect(built.ok).toBe(true)
+      if (built) {
+        const b = await run({
+          cwd: fixture.root,
+          tasks: ['p#build'],
+          log: collectingLogger(fixture),
+        })
+        expect(b.ok).toBe(true)
+      }
       const r = await run({ cwd: fixture.root, tasks: ['p#test'], log: collectingLogger(fixture) })
-      expect(r.ok).toBe(true)
+      expect(r.ok).toBe(built)
       return r.outcomes.find((o) => o.node.id === 'p#test')?.sandbox?.lines ?? []
     }
 
@@ -72,6 +74,16 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       'warns and names the edge',
       async () => {
         expect(await lines('')).toContain(NOTE)
+      },
+      TIMEOUT,
+    )
+
+    // Run before `build` had written it, the test failed `No such file`
+    // and vx said nothing: the miss names the edge too.
+    it(
+      'names the edge when the output was not there yet',
+      async () => {
+        expect(await lines('', false)).toContain(NOTE)
       },
       TIMEOUT,
     )

@@ -860,9 +860,14 @@ export async function othersOutputReadsNote(
   const read = new Set<string>()
   for (const c of deniedCalls(trace, args.cwd, true)) {
     // Granted reads only: a refused one has its note (`hiddenReadsNotes`).
-    if (c.read !== true || c.errno !== '') continue
+    // A miss the host shares is one too: a `test` with no edge ran before
+    // `build` wrote `dist/a.js`, failed `No such file`, and vx said nothing.
+    const miss = c.errno === 'ENOENT' && c.writes !== true
+    if (c.read !== true && !miss) continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
-    if (heads.some((h) => atOrUnder(spelled, h))) read.add(real(spelled))
+    if (!heads.some((h) => atOrUnder(spelled, h))) continue
+    if (miss && statOrAbsent(spelled) !== undefined) continue
+    read.add(real(spelled))
   }
   // `othersOutputsHint` names only an owner outside the dependsOn closure.
   const records = [...read].map((p): SandboxViolation => ({
