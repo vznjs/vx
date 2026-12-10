@@ -5,7 +5,7 @@ import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import type { OutputOwnerOf, SandboxViolation } from '../exec/index.js'
-import { relPosix, staticPrefix, statOrAbsent, taskGlobOf } from '../util/index.js'
+import { lstatOrAbsent, relPosix, staticPrefix, statOrAbsent, taskGlobOf } from '../util/index.js'
 import {
   absolutize,
   atOrUnder,
@@ -322,7 +322,7 @@ export async function addHints(
     }
   }
   // Last: the notes above ask whether nothing else was said.
-  if (denials.othersRead !== undefined) violations.push(denials.othersRead)
+  if (denials.othersRead !== undefined) violations.push(...denials.othersRead)
   if (denials.unkeyedRead !== undefined) violations.push(denials.unkeyedRead)
 }
 
@@ -836,20 +836,23 @@ export async function readsOthersOutputs(
 }
 
 /**
- * The note for a granted read of another task's declared output with no
+ * The notes for a granted read of another task's declared output with no
  * `dependsOn` path to that task: a `test` granted `read: ['.']` read its
  * project's `dist/` while `build` was still writing it, and once `build`
  * had run, cached what it read under a key that holds no part of it
- * (M 2026-12-10, "warn and name the edge"). Linux only: macOS logs no
- * granted read. Asked only where `readsOthersOutputs` traced the reads.
+ * (M 2026-12-10, "warn and name the edge"). And for a miss there: a `test`
+ * that ran before `build` wrote `dist/a.js` failed `No such file`, and vx
+ * said nothing. Linux only: macOS logs no granted read. Asked only where
+ * `readsOthersOutputs` traced the reads.
  */
 export async function othersOutputReadsNote(
   trace: string,
   args: SandboxedRunArgs,
-): Promise<SandboxViolation | undefined> {
-  if (args.outputOwners === undefined || trace.length === 0) return undefined
+  startedAt: number,
+): Promise<SandboxViolation[]> {
+  if (args.outputOwners === undefined || trace.length === 0) return []
   const known = await args.outputOwners().catch(() => undefined)
-  if (known === undefined) return undefined
+  if (known === undefined) return []
   // A path under no head is passed by its spelling, before a realpath:
   // a lint's 15,000 opens cost ~40 ms more resolved one by one.
   const heads = [
@@ -858,21 +861,44 @@ export async function othersOutputReadsNote(
   ]
   const real = realPathOnce()
   const read = new Set<string>()
+  const missed = new Set<string>()
   for (const c of deniedCalls(trace, args.cwd, true)) {
-    // Granted reads only: a refused one has its note (`hiddenReadsNotes`).
-    if (c.read !== true || c.errno !== '') continue
+    // A refused read has its own note (`hiddenReadsNotes`). A miss is one
+    // only where a read would have found the file: no PATH search
+    // (`execve`), no `chdir`, no open to write.
+    const miss = c.errno === 'ENOENT' && c.writes !== true && !NOT_READS.has(c.syscall)
+    if (c.read !== true && !miss) continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
-    if (heads.some((h) => atOrUnder(spelled, h))) read.add(real(spelled))
+    if (!heads.some((h) => atOrUnder(spelled, h))) continue
+    if (!miss) {
+      read.add(real(spelled))
+      continue
+    }
+    // Missing on the host too, or made since the task started (the build
+    // it raced): a file the host had all along was hidden, not missed.
+    // A path the task made unreadable (EACCES, ELOOP) is skipped, not the note.
+    let st: ReturnType<typeof lstatOrAbsent>
+    try {
+      st = lstatOrAbsent(spelled)
+    } catch {
+      continue
+    }
+    if (st === undefined || st.ctimeMs >= startedAt)
+      missed.add(path.join(real(path.dirname(spelled)), path.basename(spelled)))
   }
   // `othersOutputsHint` names only an owner outside the dependsOn closure.
-  const records = [...read].map((p): SandboxViolation => ({
-    line: '',
-    timestamp: new Date(),
-    path: p,
-    ignorable: ['read'],
-    opened: 'read',
-  }))
-  return othersOutputsHint(records, args.reportWithin, known.root, known.owners, [], 'read')
+  const records = (paths: Set<string>) =>
+    [...paths].map((p): SandboxViolation => ({
+      line: '',
+      timestamp: new Date(),
+      path: p,
+      ignorable: ['read'],
+      opened: 'read',
+    }))
+  return [
+    othersOutputsHint(records(read), args.reportWithin, known.root, known.owners, [], 'read'),
+    othersOutputsHint(records(missed), args.reportWithin, known.root, known.owners, [], 'missed'),
+  ].filter((v) => v !== undefined)
 }
 
 /**
@@ -918,3 +944,6 @@ export function unkeyedReadsNote(
       `task's output depends on them, declare them in that task's outputs.`,
   }
 }
+
+/** The calls whose miss is no read: a PATH search, a cwd change. */
+const NOT_READS = new Set(['execve', 'chdir'])

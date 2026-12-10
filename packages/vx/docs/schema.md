@@ -2715,6 +2715,7 @@ pack: {
   refuses one): a note names the `dependsOn` edge that keys it.
 - A granted read of another task's declared output, with no `dependsOn`
   path to that task, is a run warning naming that edge (Linux).
+- So is a miss there: a `test` run before `build` wrote `dist/`.
 - `read: ['../../tsconfig.base.json']`: a read the wall hid of a path the
   host has is named with the grant, as the tool said only "not found".
 - `inputs: { workspaceFiles: ['tsconfig.base.json'] }`: a cached task is
