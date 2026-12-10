@@ -94,6 +94,7 @@ import {
 } from './paths.js'
 import { scopedMandatoryDenies, srtDefaultWritePaths } from './deny-scan.js'
 import {
+  listedFolders,
   observedWrites,
   parseStraceViolations,
   refusedConnections,
@@ -1037,6 +1038,8 @@ export interface Denials {
   violations: SandboxViolation[]
   /** The baselines' reads and the task's own. */
   grantedRead: string[]
+  /** The folders the command opened to list (Linux, vx's observer only). */
+  listed: string[]
 }
 
 /**
@@ -1131,7 +1134,8 @@ async function attemptDenials(
     linked: args.reportLinked,
     config: args.config,
   })
-  return { recorded, violations, grantedRead }
+  const listed = prepared.wrap.observed ? listedFolders(trace) : []
+  return { recorded, violations, grantedRead, listed }
 }
 
 /**

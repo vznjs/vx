@@ -19,6 +19,8 @@
  *     <pid> openat(AT_FDCWD, "</abs/path>", O_RDONLY) = 3
  *   a call that writes, creates, removes, renames or changes a path, whole:
  *     W <call> "</abs/path>"
+ *   a folder opened to list (O_DIRECTORY) that will open, whole:
+ *     L "</abs/path>"
  *
  * A relative path's directory is the caller's cwd or directory
  * descriptor, read from /proc; every path is escaped as a C string. A
@@ -60,6 +62,7 @@ enum {
   NR_truncate = 76, NR_chmod = 90, NR_chown = 92, NR_lchown = 94, NR_utime = 132, NR_utimes = 235,
 };
 #define O_NOFOLLOW 0400000
+#define O_DIRECTORY 0200000
 #elif defined(__aarch64__)
 #define ARCH 0xC00000B7u
 enum {
@@ -73,6 +76,7 @@ enum {
   NR_fchownat = 54, NR_utimensat = 88,
 };
 #define O_NOFOLLOW 0100000
+#define O_DIRECTORY 040000
 #else
 #error "vx-observe builds for x86_64 and aarch64"
 #endif
@@ -661,6 +665,15 @@ static void observe(int listener, const struct notif *q, int reads) {
     r = probe(pid, abs1, n1, flags & 7,
               c->nr == NR_faccessat2 ? (int)(u32)q->args[3] & (AT_EACCESS | AT_SYMLINK_NOFOLLOW) : 0);
   const char *e = refusal(r);
+  /* A folder opened to list it (not O_PATH, which reads no entry), named
+   * whole: the mounts show only what is granted there, and a tool that
+   * finds nothing says so in its own words (go's `replace ../`). The
+   * runtime compares it on a failure. */
+  if (r == 0 && c->kind == OPEN && (flags & (O_DIRECTORY | O_PATH)) == O_DIRECTORY) {
+    puts_("L ");
+    putq(abs1, n1);
+    puts_("\n");
+  }
   if (e == 0 && !(reads && c->kind == OPEN && r == 0)) return;
   /* A read that worked is named whole: there is no spelling to show. */
   head(q, c, abs1, n1, e != 0 ? dir1 : 0);

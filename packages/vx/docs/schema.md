@@ -2701,6 +2701,11 @@ pack: {
   stale hit.
 - `'\\!cfg'` for a file named `!cfg`, `'golib/**'` for a directory: how
   that key entry is spelled.
+- On Linux a folder above a grant lists only that grant. A failed task
+  that listed one is told the folder and what it hid (`go test` with
+  `replace … => ../` saw no Go file there).
+- The grant named is the deepest folder's, never the workspace root's:
+  that reads every project.
 - On Linux an `lstat` goes unseen: watching it costs every task about
   5%. A tool that only lstats a hidden file finds nothing, says "not
   found", and vx names nothing. Grant the path the tool names.
