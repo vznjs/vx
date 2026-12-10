@@ -54,7 +54,7 @@ typedef long i64;
 #define ARCH 0xC000003Eu
 enum {
   NR_read = 0, NR_write = 1, NR_close = 3, NR_ioctl = 16, NR_pipe2 = 293, NR_clone = 56,
-  NR_execve = 59, NR_chdir = 80, NR_statx = 332, NR_newfstatat = 262, NR_stat = 4, NR_statfs = 137, NR_exit_group = 231, NR_wait4 = 61, NR_kill = 62, NR_getpid = 39,
+  NR_execve = 59, NR_chdir = 80, NR_statx = 332, NR_newfstatat = 262, NR_stat = 4, NR_lstat = 6, NR_statfs = 137, NR_exit_group = 231, NR_wait4 = 61, NR_kill = 62, NR_getpid = 39,
   NR_prctl = 157, NR_seccomp = 317, NR_process_vm_readv = 310, NR_readlinkat = 267,
   NR_faccessat = 269, NR_faccessat2 = 439, NR_ppoll = 271, NR_rt_sigprocmask = 14,
   NR_signalfd4 = 289, NR_fcntl = 72, NR_openat = 257, NR_openat2 = 437,
@@ -67,6 +67,7 @@ enum {
 };
 #define O_NOFOLLOW 0400000
 #define O_DIRECTORY 0200000
+#define LSTAT(nr) ((nr) == NR_lstat ? AT_SYMLINK_NOFOLLOW : 0)
 #elif defined(__aarch64__)
 #define ARCH 0xC00000B7u
 enum {
@@ -81,6 +82,7 @@ enum {
 };
 #define O_NOFOLLOW 0100000
 #define O_DIRECTORY 040000
+#define LSTAT(nr) 0
 #else
 #error "vx-observe builds for x86_64 and aarch64"
 #endif
@@ -201,10 +203,11 @@ static const struct call CALLS[] = {
   {NR_faccessat, "faccessat", ACCESS, 1, -1, 2, 0, -1},
   {NR_faccessat2, "faccessat2", ACCESS, 1, -1, 2, 0, -1},
   /* A stat that finds nothing is a refused read: uutils cat (Ubuntu 26)
-   * statx-es a file before it opens it, and on ENOENT never opens. Only
-   * one that follows links: that is the look before a read (`cat`,
-   * `test -e`). An lstat is a walk, git's of its whole index, and a round
-   * trip each cost a test shard 10%. */
+   * statx-es a file before it opens it, and on ENOENT never opens. An
+   * lstat too: vite's tsconfig lookup lstats `../../tsconfig.build.json`,
+   * meets ENOENT and never opens it, and the task failed named nowhere.
+   * Its round trip costs tsc -b ~5%, a walk (git status, find) far more:
+   * see docs/modules/sandbox.md (M, 2026-12-10). */
   {NR_statx, "statx", STAT, 1, -1, 2, 0, -1},
   {NR_newfstatat, "newfstatat", STAT, 1, -1, 3, 0, -1},
   {NR_readlinkat, "readlinkat", READLINK, 1, -1, -1, 0, -1},
@@ -225,6 +228,7 @@ static const struct call CALLS[] = {
   {NR_open, "open", OPEN, 0, -1, 1, -1, -1},
   {NR_access, "access", ACCESS, 0, -1, 1, -1, -1},
   {NR_stat, "stat", STAT, 0, -1, -1, -1, -1},
+  {NR_lstat, "lstat", STAT, 0, -1, -1, -1, -1},
   {NR_readlink, "readlink", READLINK, 0, -1, -1, -1, -1},
   {NR_creat, "creat", WRITE, 0, -1, -1, -1, -1},
   {NR_unlink, "unlink", WRITE, 0, -1, -1, -1, -1},
@@ -261,8 +265,7 @@ struct prog {
 };
 
 /* load arch; other arch: allow. load nr; x32: allow. a stat of a
- * descriptor or a link (AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW): allow. each
- * call: notify. allow. */
+ * descriptor (AT_EMPTY_PATH): allow. each call: notify. allow. */
 static int filter(struct insn *f) {
   int n = 0;
   f[n++] = (struct insn){0x20, 0, 0, 4};
@@ -275,7 +278,7 @@ static int filter(struct insn *f) {
 #endif
   /* fstat is a statx or newfstatat of "" with AT_EMPTY_PATH, made by
    * nearly every program: it names no path, so it skips the supervisor's
-   * round trip, as an lstat does (CALLS). The kernel ignores AT_EMPTY_PATH
+   * round trip. The kernel ignores AT_EMPTY_PATH
    * beside a path that is not empty, so a caller passing both is not
    * observed: the filter cannot read the path, and the round trip on
    * every fstat is the cost the flag saves. The flags are an int: the
@@ -286,7 +289,7 @@ static int filter(struct insn *f) {
     f[n++] = (struct insn){0x15, 0, 2, (u32)CALLS[i].nr};
     f[n++] = (struct insn){0x20, 0, 0, (u32)(16 + 8 * CALLS[i].flags)};
     at[m++] = n;
-    f[n++] = (struct insn){0x45, 0, 0, AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW};
+    f[n++] = (struct insn){0x45, 0, 0, AT_EMPTY_PATH};
   }
   for (int i = 0; i < NCALLS; i++)
     f[n++] = (struct insn){0x15, (u8)(NCALLS - i), 0, (u32)CALLS[i].nr};
@@ -527,8 +530,16 @@ static const char *theirs(int pid, const char *path, u64 n) {
 static long probe(int pid, const char *path, u64 n, int mode, int flags) {
   path = theirs(pid, path, n);
   long r = S4(NR_faccessat2, AT_FDCWD, path, mode, flags);
-  if (r == -ENOSYS) r = S3(NR_faccessat, AT_FDCWD, path, mode);
-  return r;
+  if (r != -ENOSYS) return r;
+  /* Before 5.8 no faccessat2, and faccessat takes no flags: it would
+   * follow the link an lstat asked about. A stat on the path says the
+   * same for F_OK, the mode a stat's probe asks; an O_NOFOLLOW open asks
+   * R_OK, which a stat cannot answer. */
+  if (mode == F_OK && (flags & AT_SYMLINK_NOFOLLOW)) {
+    u64 st[32];
+    return S4(NR_newfstatat, AT_FDCWD, path, (long)st, AT_SYMLINK_NOFOLLOW);
+  }
+  return S3(NR_faccessat, AT_FDCWD, path, mode);
 }
 
 /* Whether an open of `path`, which access() allows, is refused all the
@@ -694,7 +705,9 @@ static void observe(int listener, const struct notif *q, int reads) {
     if (r == 0 && !(flags & O_PATH) && masked(pid, abs1, n1, flags & O_NOFOLLOW)) r = -EACCES;
   }
   else if (c->kind == EXEC || c->kind == CHDIR) r = probe(pid, abs1, n1, X_OK, AT_EACCESS);
-  else if (c->kind == STAT) r = probe(pid, abs1, n1, F_OK, 0);
+  /* An lstat asks for the link, not what it points at. */
+  else if (c->kind == STAT)
+    r = probe(pid, abs1, n1, F_OK, c->flags >= 0 ? flags & AT_SYMLINK_NOFOLLOW : LSTAT(c->nr));
   else
     r = probe(pid, abs1, n1, flags & 7,
               c->nr == NR_faccessat2 ? (int)(u32)q->args[3] & (AT_EACCESS | AT_SYMLINK_NOFOLLOW) : 0);

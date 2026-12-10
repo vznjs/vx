@@ -2725,9 +2725,8 @@ pack: {
   `replace … => ../` saw no Go file there).
 - The grant named is the deepest folder's, never the workspace root's:
   that reads every project.
-- On Linux an `lstat` goes unseen: watching it costs every task about
-  5%. A tool that only lstats a hidden file finds nothing, says "not
-  found", and vx names nothing. Grant the path the tool names.
+- A tool that only lstats a hidden file (vite's tsconfig lookup) is
+  named too, as a read would be.
 - `inputs: { workspaceFiles: ['.oxlintrc.json'] }` beside `read: ['.']`:
   a cached task whose key holds a file no grant reaches fails before it
   runs, naming the read to grant.
@@ -2767,7 +2766,7 @@ pack: {
   each sandbox mount stops git's discovery.
 - `git rev-parse`, `git log` then answer as outside. `git status` calls a
   file the task may not read deleted, so `git describe --dirty` says
-  dirty on a clean tree.
+  dirty on a clean tree, and the pass's warning names those files.
 - A refused write to git's data (`.git/index.lock`, which `git status`
   writes to refresh its index) gets no grant in a failed task's note:
   the repository stays read-only in every task.
