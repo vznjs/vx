@@ -6,7 +6,7 @@
 
 import type { TaskConfig } from '../config.js'
 import { isDefaultBuild } from '../graph/index.js'
-import { nxProjectTarget, projectNamed, shellQuote } from '../orchestrator/index.js'
+import { projectNamed, shellQuote } from '../orchestrator/index.js'
 import { findWorkspaceRoot, type ProjectMeta } from '../workspace/index.js'
 import { nearest } from '../util/index.js'
 import { findCwdProject } from './select.js'
@@ -53,19 +53,6 @@ export async function taskVerbHint(
   return task === command
     ? `\`${command}\` is a task here, not a command (did you mean ${run}?)`
     : `unknown command: ${command}, a typo of the task \`${task}\` (did you mean ${run}?)`
-}
-
-/**
- * `vx run web:build` outside a project, as `nx run web:build` is typed:
- * the `vx run` of each name that is Nx's `project:target` here, or null.
- */
-export async function nxTargetHint(tasks: readonly string[], cwd: string): Promise<string | null> {
-  if (!tasks.some((t) => t.includes(':'))) return null
-  const projects = await workspaceProjects(cwd)
-  if (projects === null) return null
-  const specs = tasks.map((t) => nxProjectTarget(t, projects))
-  if (specs.some((s) => s === undefined)) return null
-  return `\`${tasks.join(' ')}\` is Nx's project:target (did you mean vx run ${specs.map((s) => shellQuote(s!)).join(' ')}?)`
 }
 
 /**

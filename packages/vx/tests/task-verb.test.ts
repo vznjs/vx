@@ -126,39 +126,21 @@ describe('a task typed as a verb', () => {
     expect(err.split('\n')[0]).toBe('✗ vx  unknown command: deploy')
   })
 
-  it("Nx's `project:target` on vx run names the `project#task` it means", () => {
-    const run = (cwd: string, ...args: string[]): [number, string, string] => {
-      const p = Bun.spawnSync({ cmd: [process.execPath, BIN, 'run', ...args], cwd })
-      return [p.exitCode, p.stdout.toString(), p.stderr.toString()]
+  // vx reads no tool's spelling (M 2026-12-09): `app:build` is a task's
+  // name, as `build:prod` is, never another tool's project:target.
+  it('a colon in a task name is no project:target', () => {
+    const run = (...args: string[]): string => {
+      const p = Bun.spawnSync({ cmd: [process.execPath, BIN, 'run', ...args], cwd: root })
+      return p.stderr.toString()
     }
-    expect(run(root, 'app:build', 'lib:dev')).toEqual([
-      1,
-      '',
-      noticed(
-        "vx run: `app:build lib:dev` is Nx's project:target (did you mean vx run app#build lib#dev?)\n",
-      ),
-    ])
-    expect(run(root, 'app:build', '--all')[2]).toBe(
-      noticed('vx run: no projects declare task(s): app:build. Did you mean app#build?\n'),
-    )
-    expect(run(path.join(root, 'packages', 'lib'), 'lib:build')[2]).toBe(
-      noticed('vx run: no projects declare task(s): lib:build. Did you mean lib#build?\n'),
-    )
-    // A task the project does not declare is no Nx spelling: the plain lines stand.
-    expect(run(root, 'app:nope')[2]).toBe(
+    expect(run('app:build', 'lib:dev')).toBe(
       noticed(
         'vx run: not inside a project: run from a project directory, or pass --all or --filter <pattern> (see `vx run --help`)\n',
       ),
     )
-    expect(run(root, 'app:nope', '--all')[2]).toBe(
+    expect(run('app:build', '--all')).toBe(
       noticed(
-        'vx run: no projects declare task(s): app:nope. Tasks: build, dev. A run reads the lock: after editing a vx.config, run `vx lock`.\n',
-      ),
-    )
-    // Nor does one the project inherits from Object.prototype.
-    expect(run(root, 'app:toString')[2]).toBe(
-      noticed(
-        'vx run: not inside a project: run from a project directory, or pass --all or --filter <pattern> (see `vx run --help`)\n',
+        'vx run: no projects declare task(s): app:build. Tasks: build, dev. A run reads the lock: after editing a vx.config, run `vx lock`.\n',
       ),
     )
   })
@@ -189,19 +171,16 @@ describe('a task typed as a verb', () => {
     )
   })
 
-  // nx-examples names `@nx-example/cart` `cart`, and its users type
-  // `nx run cart:build` and `nx build cart`. And a `pkg#task` run loads
-  // pkg alone, so a typo'd pkg was measured against nothing: no hint.
-  it("Nx's short name for a scoped package, and a typo'd package, are hinted", async () => {
+  // A scoped package's short name (`cart` for `@nx-example/cart`). And a
+  // `pkg#task` run loads pkg alone, so a typo'd pkg was measured against
+  // nothing: no hint.
+  it("a scoped package's short name, and a typo'd package, are hinted", async () => {
     const web = await addProject(root, '@s/web', TASKS)
     const run = (...args: string[]): string[] => {
       const p = Bun.spawnSync({ cmd: [process.execPath, BIN, 'run', ...args], cwd: root })
       return [p.stdout.toString(), p.stderr.toString()]
     }
     try {
-      expect(run('web:build')[1]).toBe(
-        noticed("vx run: `web:build` is Nx's project:target (did you mean vx run @s/web#build?)\n"),
-      )
       expect(run('web#build')[1]).toBe(
         noticed('vx run: no projects declare task(s): web#build. Did you mean @s/web#build?\n'),
       )

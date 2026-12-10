@@ -40,9 +40,6 @@ import { type InputFact, movedInput } from './task-hash.js'
 import { forgetUndeclaredWrites } from './task-process.js'
 import { declareStateHint, stateChanged, type stampUndeclaredState } from './undeclared-state.js'
 
-/** A test snapshot's path: jest's and vitest's `__snapshots__/`, or a `.snap` file. */
-const SNAPSHOT = /(?:^|[\\/])__snapshots__[\\/]|\.snap$/
-
 /** What the re-check found; read by the outcome. */
 export interface KeyCheck {
   /** The key no longer describes the bytes on disk (`TaskOutcome.cache.unkeyed`). */
@@ -270,14 +267,10 @@ export async function keyStillTrue(
                   ? // What a link reaches moved, not the link: "declare it in
                     // outputs" named the link, which the task never wrote.
                     '; it is a link, and what lies behind it changed: declare that in the outputs of the task that writes there, and depend on that task'
-                  : // `jest -u`: a snapshot the task checks against is committed, as
-                    // a new one is, never an output or a mutable input.
-                    SNAPSHOT.test(moved)
-                    ? '; it is a test snapshot the task updated: commit it'
-                    : '; if the task generates it, declare it in outputs' +
-                      (stability.strategy !== 'mutable'
-                        ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
-                        : ''))
+                  : '; if the task generates it, declare it in outputs' +
+                    (stability.strategy !== 'mutable'
+                      ? "; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }"
+                      : ''))
   if (stability.severity === 'error') {
     warnOf(log)(
       `[vx] ${node.id}: ${what} — ` +
