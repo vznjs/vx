@@ -574,7 +574,11 @@ function buildGraph(
       const name = installName(p)
       const ws = dir.slice(0, Math.max(0, dir.length - `/node_modules/${name}`.length))
       if (dir === joinPosix(ws, `node_modules/${name}`) && ws !== '' && lock.workspaces.has(ws)) {
-        if (!index.has(dir)) node(dir, `copy\0${dir}\0${files.get(dir) ?? ''}`)
+        // Every entry of one `file:` source lists every workspace's copy: the
+        // copy is one node, wired once, or a third workspace adding the
+        // dependency moved the others' per-name digests.
+        if (index.has(dir)) continue
+        node(dir, `copy\0${dir}\0${files.get(dir) ?? ''}`)
         ownCopies.push([ws, name, index.get(dir)!])
       } else material[index.get(p)!] += `\nfile\0${files.get(dir) ?? ''}`
     }

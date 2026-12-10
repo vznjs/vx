@@ -179,3 +179,36 @@ x@^1.0.0:
 `
   expect(yarn.importerExternal(yarn.parseLockfile(classic))).toBeUndefined()
 })
+
+it("bun: a third workspace adding a file: dependency moves no other's name", () => {
+  const lock = (bDeps: string, bEntry: string) => `{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": { "name": "root" },
+    "packages/a": { "name": "a", "version": "0.0.0", "dependencies": { "x": "file:../../vendor/x" } },
+    "packages/b": { "name": "b", "version": "0.0.0"${bDeps} },
+    "packages/c": { "name": "c", "version": "0.0.0", "dependencies": { "x": "file:../../vendor/x" } },
+  },
+  "packages": {
+    "a": ["a@workspace:packages/a"],
+    "b": ["b@workspace:packages/b"],
+    "c": ["c@workspace:packages/c"],
+    "a/x": ["x@file:vendor/x", {}],${bEntry}
+    "c/x": ["x@file:vendor/x", {}],
+  }
+}`
+  const parts = (text: string) => {
+    const l = bun.parseLockfile(text)
+    const files = new Map(bun.fileDeps(l).map((dir) => [dir, 'h']))
+    return bun.importerExternal(l, files)!
+  }
+  const before = parts(lock('', ''))
+  const after = parts(
+    lock(
+      ', "dependencies": { "x": "file:../../vendor/x" }',
+      '\n    "b/x": ["x@file:vendor/x", {}],',
+    ),
+  )
+  for (const dir of ['packages/a', 'packages/c'])
+    expect(after.get(dir)!.names.get('x')).toBe(before.get(dir)!.names.get('x'))
+})
