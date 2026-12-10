@@ -908,8 +908,11 @@ export async function othersOutputReadsNote(
     ...otherHeads(known.owners, known.root, false, true),
   ])
   // A path looked for to write there (`tsc` stats `dist/sessions`, then
-  // makes it) is a write, which has its own note.
-  const wrote = observedWrites(trace).map((r) => r.slice(r.indexOf(' ', 'deny '.length) + 1))
+  // makes it) is a write, which has its own note. Read once a miss asks:
+  // a pass over a test shard's 150 MB trace took ~90-190 ms (solid).
+  let wrote: string[] | undefined
+  const written = (): string[] =>
+    (wrote ??= observedWrites(trace).map((r) => r.slice(r.indexOf(' ', 'deny '.length) + 1)))
   const real = realPathOnce()
   const listed = folderOnce()
   const read = new Set<string>()
@@ -939,7 +942,7 @@ export async function othersOutputReadsNote(
       continue
     }
     if (st?.isDirectory() === true || folders.has(spelled)) continue
-    if (wrote.some((w) => atOrUnder(w, spelled))) continue
+    if (written().some((w) => atOrUnder(w, spelled))) continue
     const p = path.join(real(path.dirname(spelled)), path.basename(spelled))
     if (st === undefined) absent.add(p)
     else if (st.ctimeMs >= startedAt) missed.add(p)
