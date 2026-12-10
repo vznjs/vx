@@ -428,24 +428,30 @@ export function outsideWritesHint(
 }
 
 /**
- * The note for writes refused in a dependency's declared outputs: that
- * project's own task writes them, so the remedy is to run it, or to keep
- * this task from rebuilding it, never a grant to write there.
+ * The note for writes refused in a dependency's declared outputs: never a
+ * grant there. If the task rebuilds them, run that task or keep this one
+ * from rebuilding; if they are its own files under that task's glob
+ * (`ctest` writes `build/Testing/` beside CMake's `build/**`, and was told
+ * only to run its dependencies, which it did), move them or take them out
+ * of that task's outputs.
  */
 function upstreamWritesHint(paths: readonly string[], within: string): SandboxViolation {
   const real = toRealPath(within)
-  const shown = paths
+  const top = paths.filter((p) => !paths.some((q) => q !== p && atOrUnder(p, q)))
+  const shown = top
     .slice(0, 5)
     .map((p) => path.relative(real, p))
     .join(', ')
-  const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
+  const more = top.length > 5 ? ` and ${top.length - 5} more` : ''
   return {
     timestamp: new Date(),
     hint: true,
     line:
-      `vx: the task tried to write a dependency's declared outputs (${shown}${more}), which that ` +
-      `project's own task writes. Run it with its dependencies (drop --exclude-dependencies), ` +
-      `or keep the task from rebuilding them; a write grant there is not the fix.`,
+      `vx: the task tried to write in a dependency's declared outputs (${shown}${more}), which ` +
+      `that task's outputs claim; a write grant there is not the fix. If it rebuilds them, run ` +
+      `it with its dependencies (drop --exclude-dependencies) or keep it from rebuilding them. ` +
+      `If they are its own files, have the command write elsewhere, or take them out of that ` +
+      `task's outputs (a \`!\` entry in its \`outputs.files\`) and grant them here.`,
   }
 }
 
