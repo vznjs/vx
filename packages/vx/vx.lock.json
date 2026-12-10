@@ -6981,6 +6981,7 @@
         "env": {
           "passThrough": [
             "VX_RELEASE_SHA",
+            "VX_RELEASE_AS",
             "GITHUB_REPOSITORY",
             "GH_TOKEN"
           ],

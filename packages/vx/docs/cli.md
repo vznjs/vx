@@ -3933,8 +3933,9 @@ notes from the Conventional Commits since the last tag, and dispatches
 - The release is created as a draft: this repo's releases are immutable,
   and take assets only before they are published.
 - `npm.yml` publishes the draft after its last upload.
-- Below 0.1.0, every release is a patch. Cutting 0.1.0 is the owner's, by
-  hand.
+- Below 0.1.0, every release is a patch. Cutting 0.1.0 is the owner's:
+  dispatch with `version` set to `0.1.0`. A `version` not above the last
+  tag is refused.
 - A breaking change is `type!:` or a `BREAKING CHANGE:` footer. From 1.0
   a breaking change is a major.
 - The notes: breaking changes first, then `feat`, `fix` and `perf`, the

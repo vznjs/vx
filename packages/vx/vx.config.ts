@@ -575,7 +575,7 @@ const releaseTasks = {
     exec: {
       command: 'bun scripts/auto-release.ts',
       env: {
-        passThrough: ['VX_RELEASE_SHA', 'GITHUB_REPOSITORY', 'GH_TOKEN'],
+        passThrough: ['VX_RELEASE_SHA', 'VX_RELEASE_AS', 'GITHUB_REPOSITORY', 'GH_TOKEN'],
         secret: ['GH_TOKEN'],
       },
       sandbox: {

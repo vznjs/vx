@@ -6,7 +6,7 @@ name: Auto release
 # and refuses one CI did not pass. It tags it with the next version and
 # creates the GitHub release, both from the Conventional Commits since the
 # last tag (packages/vx/scripts/release-notes.ts: from 0.1.0, which the
-# owner cuts by hand, a feat or a breaking change is a minor before 1.0,
+# owner cuts with the `version` input, a feat or a breaking change is a minor before 1.0,
 # the rest a patch), then dispatches npm.yml on the tag.
 #
 # A commit is released only when the last release is its ancestor, so an
@@ -19,6 +19,10 @@ on:
     inputs:
       sha:
         description: 'Commit on main to release; empty releases the newest one whose CI went green.'
+        required: false
+        default: ''
+      version:
+        description: 'Version to release as (0.1.0); empty derives it from the commits.'
         required: false
         default: ''
 
@@ -56,5 +60,6 @@ jobs:
       - name: Release
         env:
           VX_RELEASE_SHA: ${{ inputs.sha }}
+          VX_RELEASE_AS: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: bun packages/vx/src/bin.ts run release.github.tag --filter @vzn/vx
