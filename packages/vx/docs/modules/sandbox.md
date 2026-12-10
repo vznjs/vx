@@ -745,7 +745,9 @@ grant: an agent applies a suggestion as given, and `cat ~/.npmrc` was
 told to grant `../../home/.npmrc` until 2026-11-08. For a cached task
 (`keyRoot`) a grant inside the workspace comes with the
 `inputs.workspaceFiles` entry that keys it: applied alone, the grant
-read the file unkeyed and an edit there was a stale hit. Inside the
+read the file unkeyed and an edit there was a stale hit. Another task's
+declared output gets no entry (`vx lock` refuses one) but the note
+naming its `dependsOn` edge (`hiddenReadsNotes`, 2026-12-10). Inside the
 project it is `inputs.files`, except in a project nested in it
 (`keyNested`): `vx lock` refuses a `files` glob into one, so a root
 `tsc -b` reading a member was told an entry it could not declare. The entry is
