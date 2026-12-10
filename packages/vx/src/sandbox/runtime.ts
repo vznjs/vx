@@ -99,13 +99,13 @@ import {
   keptReadOnly,
   listedFolders,
   missingFolderWrites,
-  truncatedWrites,
   observedWrites,
   parseStraceViolations,
   refusedConnections,
   refusedWrites,
   removedMounts,
   reportableViolations,
+  truncatedWrites,
 } from './violations.js'
 import {
   type TraceForm,

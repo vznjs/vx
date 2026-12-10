@@ -906,7 +906,10 @@ What it writes to descriptor 5, the log vx reads at the task's end:
   host too (it fails with no sandbox).
 - after an open's write line, when it truncates (`O_TRUNC`, an
   `openat2`'s too), `T "<path>"`: `truncatedWrites` reads them, and
-  `refusedWrites` never takes such an open for a touch's first try.
+  `refusedWrites` takes such an open for no touch's first try and such an
+  `openat2` for no read. Under the strace fallback no record holds the
+  flags, so there a refused truncating open before a time change is
+  still read as a touch.
 - each folder opened to list (`O_DIRECTORY`, not `O_PATH`) that will open, as
   `L "<path>"`: `listedFolders` reads them, and a failed task's note names
   each one its mounts show only in part, with what it hid. A folder above

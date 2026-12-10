@@ -22,7 +22,7 @@ const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {}
 const script = `import ctypes, os, sys
 libc = ctypes.CDLL(None, use_errno=True)
 class How(ctypes.Structure): _fields_ = [('flags', ctypes.c_uint64), ('mode', ctypes.c_uint64), ('resolve', ctypes.c_uint64)]
-how = How(os.O_RDONLY, 0, 0)
+how = How(os.O_WRONLY | os.O_TRUNC if len(sys.argv) > 2 else os.O_RDONLY, 0, 0)
 fd = libc.syscall(437, -100, sys.argv[1].encode(), ctypes.byref(how), ctypes.sizeof(how))
 if fd < 0: sys.exit(1)
 sys.stdout.write(os.read(fd, 64).decode())
@@ -37,10 +37,10 @@ describe.skipIf(!available || python === null || process.platform !== 'linux')(
     })
     afterEach(() => rm(root, { recursive: true, force: true }))
 
-    const outcome = async (read: string[]) => {
+    const outcome = async (read: string[], truncate = false) => {
       const dir = await addProject(root, 'app', {
         config: `export default { tasks: { t: { exec: {
-        command: '${python} -I o2.py deep/f.txt > out.txt',
+        command: '${python} -I o2.py deep/f.txt${truncate ? ' t' : ''} > out.txt',
         sandbox: { allow: { read: ${JSON.stringify(read)}, write: ['out.txt'] } },
       } } } }\n`,
       })
@@ -58,6 +58,12 @@ describe.skipIf(!available || python === null || process.platform !== 'linux')(
 
     it('fails where none does, and the fix names a read grant', async () => {
       expect(await outcome(['o2.py'])).toEqual(['failed', 1, { read: ['deep/f.txt'] }])
+    })
+
+    // vx's observer reads the flags: one that truncates is a write, refused
+    // where only a read grant covers it, and named so (2026-12-10).
+    it('a truncating one refused under a read grant is a write', async () => {
+      expect(await outcome(['o2.py', 'deep/'], true)).toEqual(['failed', 1, { write: ['deep/'] }])
     })
   },
 )

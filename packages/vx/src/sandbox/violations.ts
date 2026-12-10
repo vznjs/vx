@@ -1215,7 +1215,7 @@ export function refusedWrites(
   const cwdReal = cwd === undefined ? undefined : real(cwd)
   // Whether a write `binds` covers lands under a widened directory where
   // no grant covers it, and so is reported (see above).
-  const undeclared = (syscall: string, abs: string): boolean => {
+  const undeclared = (syscall: string, abs: string, raw: string): boolean => {
     for (const [dir, entries] of widened?.entries ?? []) {
       if (abs === dir || !atOrUnder(abs, dir)) continue
       if (isUnderAny(abs, granted)) return false
@@ -1223,8 +1223,11 @@ export function refusedWrites(
       if (!entries.has(top)) return exists(abs) && !(syscall.startsWith('mkdir') && abs !== top)
       if (syscall.startsWith('mkdir')) return false
       // A granted read as a link's source, or as an `openat2` (read or
-      // write, `OPEN_EITHER`): the read the grant allows.
-      const reads = syscall.startsWith('link') || OPEN_EITHER.test(syscall)
+      // write, `OPEN_EITHER`): the read the grant allows. Not one the
+      // observer saw truncate: that wrote.
+      const reads =
+        syscall.startsWith('link') ||
+        (OPEN_EITHER.test(syscall) && host?.truncated?.has(raw) !== true)
       return !(reads && readable.some((r) => atOrUnder(abs, r)))
     }
     return false
@@ -1291,7 +1294,7 @@ export function refusedWrites(
     // sandbox/deep-glob-output-passes).
     if (bound && syscall.startsWith('mkdir') && scratch.some((g) => holdsMatchUnder(abs, g)))
       continue
-    if (bound && !undeclared(syscall, abs)) continue
+    if (bound && !undeclared(syscall, abs, raw)) continue
     const moved = bound && MOVES.test(syscall)
     // A directory a write bind lies in exists, since bwrap made it to mount
     // the bind: `mkdir -p node_modules/.cache/tool` under a grant of
@@ -1308,7 +1311,8 @@ export function refusedWrites(
     // A write where the sandbox can read met the read-only bind and
     // landed nothing; a read there was granted. Either way, nothing to say:
     // judged a write, a granted `openat2(O_RDONLY)` failed a clean task.
-    const either = OPEN_EITHER.test(syscall)
+    // One the observer saw truncate is a write, wherever it was refused.
+    const either = OPEN_EITHER.test(syscall) && host?.truncated?.has(raw) !== true
     if (!bound && either && inSandbox(abs, binds, readable)) continue
     // A timestamp change there met the read-only bind too: no byte and no
     // time moved. `tsc -b` touches an up-to-date dependency's buildinfo when
