@@ -4,7 +4,7 @@
 
 import { readlinkSync, realpathSync } from 'node:fs'
 import path from 'node:path'
-import { braceAlternatives } from '../util/index.js'
+import { braceAlternatives, lstatOrAbsent } from '../util/index.js'
 
 /**
  * The wildcard alphabet of a GRANT — what decides whether a declared read or
@@ -272,31 +272,76 @@ export function loopbackPorts(network: true | readonly string[] | undefined): nu
 /**
  * Whether a sandboxed task may read `file`: it lies under no denial (the
  * rest of the host is mounted read-only), or under a read grant, a write
- * grant or a baseline read, by its canonical path. A path no grant holds
- * under a denial is not there inside the sandbox, which the shell reports
- * as "not found": a PATH search is a stat, which the trace does not stop on.
+ * grant or a baseline read, and so does every link on its way, judged
+ * where the link lies. A path no grant holds under a denial is not there
+ * inside the sandbox, which the shell reports as "not found": a PATH
+ * search is a stat, which the trace does not stop on.
  */
-export function sandboxReads(
-  sandbox: {
-    readonly baseAllowRead: readonly string[]
-    readonly baseDenyRead: readonly string[]
-    readonly config: {
-      readonly allowRead: readonly string[]
-      readonly allowWrite: readonly string[]
-      /** Denies the whole host, not only `baseDenyRead`: only a grant reads. */
-      readonly hermetic?: boolean
+export function sandboxReads(sandbox: SandboxView, file: string): boolean {
+  const reads = readsOf(sandbox)
+  // `../.venv/bin/python` links to the host's python, which any task
+  // reads, but the root's `.venv` holding the link was hidden, and the
+  // verdict blamed the binary's missing `#!` line. A folder link on the
+  // way (`tools -> /opt/tools`) is judged the same.
+  let rest = path.resolve(file).split(path.sep).filter(Boolean)
+  let at: string = path.sep
+  for (let hops = 0; rest.length > 0;) {
+    const next = path.join(at, rest.shift()!)
+    if (lstatOrAbsent(next)?.isSymbolicLink() !== true) {
+      at = next
+      continue
     }
-  },
-  file: string,
-): boolean {
-  const real = toRealPath(file)
-  const under = (g: string): boolean => atOrUnder(real, toRealPath(g))
-  return (
-    (sandbox.config.hermetic !== true && !sandbox.baseDenyRead.some(under)) ||
-    [...sandbox.baseAllowRead, ...sandbox.config.allowRead, ...sandbox.config.allowWrite].some(
-      under,
+    if (!reads(next) || ++hops > 40) return false
+    let target: string
+    try {
+      target = readlinkSync(next)
+    } catch {
+      return false
+    }
+    rest = [...path.resolve(at, target).split(path.sep).filter(Boolean), ...rest]
+    at = path.sep
+  }
+  return reads(at)
+}
+
+/** What `sandboxReads` reads of a sandbox. */
+interface SandboxView {
+  readonly baseAllowRead: readonly string[]
+  readonly baseDenyRead: readonly string[]
+  readonly config: {
+    readonly allowRead: readonly string[]
+    readonly allowWrite: readonly string[]
+    /** Denies the whole host, not only `baseDenyRead`: only a grant reads. */
+    readonly hermetic?: boolean
+    /** The links a grant spelled through, laid where they lie (`readLinkSpellings`). */
+    readonly linkedReads?: readonly { readonly at: string }[]
+  }
+}
+
+/** A sandbox's read test on canonical paths, its grants resolved once (the verdict asks often). */
+const readers = new WeakMap<SandboxView, (at: string) => boolean>()
+function readsOf(sandbox: SandboxView): (at: string) => boolean {
+  let reads = readers.get(sandbox)
+  if (reads === undefined) {
+    const grants = [
+      ...sandbox.baseAllowRead,
+      ...sandbox.config.allowRead,
+      ...sandbox.config.allowWrite,
+    ].map(toRealPath)
+    const denied = sandbox.baseDenyRead.map(toRealPath)
+    const hermetic = sandbox.config.hermetic === true
+    const laid = new Set(
+      (sandbox.config.linkedReads ?? []).map((l) =>
+        path.join(toRealPath(path.dirname(l.at)), path.basename(l.at)),
+      ),
     )
-  )
+    reads = (at) =>
+      (!hermetic && !denied.some((d) => atOrUnder(at, d))) ||
+      laid.has(at) ||
+      grants.some((g) => atOrUnder(at, g))
+    readers.set(sandbox, reads)
+  }
+  return reads
 }
 
 // A denial in a credential store is never turned into a grant: an agent
