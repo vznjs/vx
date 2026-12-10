@@ -1261,9 +1261,10 @@ sits at the task's directory (its later `--remount-ro` would cover the
 staging), or for a task whose directory a grant
 binds itself (`write: ['.']`, a file grant there). There the removal is
 refused, and the task empties the grant instead (`rm -rf dist/*`; X-90, `sandbox-grant-remove.unsafe.test.ts`).
-A removal or rename of such a grant, or of a write glob's folder, gets a
-note naming it and what works (`removedMounts`): the tool's `Read-only
-file system` was all a failed task said (2026-12-10).
+A failed task that removed or renamed such a grant, or a write glob's
+folder, gets a note naming it and what works (`removedMounts`): emptying
+it, or claiming it whole where that would stage it (`stageableGrants`).
+The tool's `Read-only file system` was all it said (2026-12-10).
 
 On every platform a directory grant is there when the task starts: vx
 makes one that names nothing so the sandbox can mount it, so a plain

@@ -23,6 +23,7 @@ import { initSandbox, resetSandbox } from '../src/sandbox/session.js'
 import { resolveSandboxConfig } from '../src/sandbox/grants.js'
 import { stagedOutputs } from '../src/sandbox/binds.js'
 import { runSandboxed } from '../src/sandbox/runtime.js'
+import { removedMounts } from '../src/sandbox/violations.js'
 import { taskTmpRoot } from '../src/sandbox/tmp.js'
 import { STAGE_PUT_BACK, sweepStaging } from '../src/cache/index.js'
 import { run as runVx } from './helpers/orchestrator.js'
@@ -311,22 +312,21 @@ describe.skipIf(!available || process.platform !== 'linux')(
 
     // The refusal was the tool's `Read-only file system` alone, no word
     // from vx (2026-12-10): it names the grant and what works instead.
-    const said = (outputs: boolean): string =>
+    const said = (claim: boolean): string =>
       'vx: the task removed or replaced `dist`, which the sandbox mounts in place for a write ' +
-      'grant; a mount cannot be removed, so the call failed. Remove what is inside instead ' +
+      'grant; a mount cannot be removed, so the call failed. Instead, remove what is inside ' +
       '(`rm -rf dist/*`)' +
-      (outputs
-        ? ', or claim the whole folder in outputs (`dist/**`), which vx lets the task remove.'
-        : '.')
+      (claim ? ' or claim `dist/**` in outputs, which lets the task remove it.' : '.')
 
     // A file grant in the task's directory binds the directory itself:
     // nothing is staged, and the removal is refused.
     it('refuses the removal where the task directory is bound', async () => {
       await app('rm -rf dist && echo new > dist/new.js', "'dist/', 'out.txt'", owned)
       const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      // Claimed whole already, and still not staged: no claim to offer.
       expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines]).toEqual([
         'failed',
-        [said(true)],
+        [said(false)],
       ])
     }, 30_000)
 
@@ -349,6 +349,27 @@ describe.skipIf(!available || process.platform !== 'linux')(
         'failed',
         said(false),
       ])
+    }, 30_000)
+
+    // A move onto it is refused the same way: the observer records a
+    // move's source and destination.
+    it('names a grant the task moved a folder onto', async () => {
+      const dir = await app('true', "'dist/'")
+      const lines = removedMounts(
+        [`deny renameat ${dir}/tmp`, `deny renameat ${dir}/dist`],
+        [`${dir}/dist`],
+        [],
+        dir,
+        () => [`${dir}/dist`],
+      ).map((v) => v.line)
+      expect(lines).toEqual([said(true)])
+    })
+
+    // A command that survives the refusal ends as it would outside: nothing to say.
+    it('CONTROL: a removal the command survives is not named', async () => {
+      await app('rm -rf dist 2>/dev/null; echo new > dist/new.js', "'dist/'")
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
     }, 30_000)
 
     it('CONTROL: emptying the grant is no removal', async () => {

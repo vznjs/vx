@@ -1021,15 +1021,16 @@ function hostKey(target: string): string {
  */
 export function removedMounts(
   records: readonly string[],
-  /** What the sandbox binds writable, and the write grants as declared. */
-  mounts: { bound: readonly string[]; granted: readonly string[] },
+  /** What the sandbox binds writable: the write grants and the write globs' folders. */
+  mounts: readonly string[],
   staged: readonly string[],
   cwd: string,
+  /** The grants claiming whole in outputs would stage (`stageableGrants`). */
+  stageable: () => readonly string[],
 ): SandboxViolation[] {
   const real = realPathOnce()
   const free = new Set(staged.map((d) => real(d)))
-  const grants = mounts.granted.map((m) => real(absolutize(m)))
-  const bound = new Set(mounts.bound.map((m) => real(absolutize(m))).filter((m) => !free.has(m)))
+  const bound = new Set(mounts.map((m) => real(absolutize(m))).filter((m) => !free.has(m)))
   if (bound.size === 0) return []
   const hit = new Set<string>()
   for (const record of records) {
@@ -1040,25 +1041,30 @@ export function removedMounts(
   }
   if (hit.size === 0) return []
   const home = real(cwd)
-  const named = [...hit].map((abs) => {
+  const shown = (abs: string): string => {
     const rel = path.relative(home, abs)
-    return printable(rel === '' || rel.startsWith('..') ? abs : rel)
+    return printable(rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) ? abs : rel)
+  }
+  // Each folder its own advice: its contents, or, where claiming it whole
+  // would stage it, `<it>/**` in outputs.
+  const could = new Set(stageable().map((d) => real(d)))
+  const advice = [...hit].map((abs) => {
+    if (lstatOrAbsent(abs)?.isDirectory() !== true) return `write over \`${shown(abs)}\``
+    // Pasted as is: `rm -rf my out/*` removes `my` and all of `out`.
+    const at = /^[\w./@+-]+$/.test(shown(abs))
+      ? shown(abs)
+      : `'${shown(abs).replaceAll("'", `'\\''`)}'`
+    return (
+      `remove what is inside (\`rm -rf ${at}/*\`)` +
+      (could.has(abs)
+        ? ` or claim \`${shown(abs)}/**\` in outputs, which lets the task remove it`
+        : '')
+    )
   })
-  const dirs = [...hit].filter((abs) => lstatOrAbsent(abs)?.isDirectory() === true)
-  // A folder grant in the task's own directory the outputs claim whole is
-  // staged; a write glob's folder, or a file grant's, is not.
-  const claimable = dirs.find((d) => path.dirname(d) === home && grants.includes(d))
-  const inside = dirs.length > 0 ? path.relative(home, dirs[0]!) || '.' : undefined
   const line =
-    `vx: the task removed or replaced ${named.map((n) => `\`${n}\``).join(', ')}, which the ` +
-    'sandbox mounts in place for a write grant; a mount cannot be removed, so the call failed.' +
-    (inside === undefined
-      ? ' Write over it instead.'
-      : ` Remove what is inside instead (\`rm -rf ${inside}/*\`)` +
-        (claimable === undefined
-          ? '.'
-          : `, or claim the whole folder in outputs (\`${path.relative(home, claimable)}/**\`), ` +
-            'which vx lets the task remove.'))
+    `vx: the task removed or replaced ${[...hit].map((a) => `\`${shown(a)}\``).join(', ')}, ` +
+    'which the sandbox mounts in place for a write grant; a mount cannot be removed, so the ' +
+    `call failed. Instead, ${advice.join('; ')}.`
   return [{ line, timestamp: new Date(), hint: true }]
 }
 
