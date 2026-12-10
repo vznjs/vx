@@ -206,7 +206,8 @@ static const struct call CALLS[] = {
    * statx-es a file before it opens it, and on ENOENT never opens. An
    * lstat too: vite's tsconfig lookup lstats `../../tsconfig.build.json`,
    * meets ENOENT and never opens it, and the task failed named nowhere.
-   * Its round trip costs a sandboxed task ~5% (M, 2026-12-10). */
+   * Its round trip costs tsc -b ~5%, a walk (git status, find) far more:
+   * see docs/modules/sandbox.md (M, 2026-12-10). */
   {NR_statx, "statx", STAT, 1, -1, 2, 0, -1},
   {NR_newfstatat, "newfstatat", STAT, 1, -1, 3, 0, -1},
   {NR_readlinkat, "readlinkat", READLINK, 1, -1, -1, 0, -1},
@@ -529,8 +530,15 @@ static const char *theirs(int pid, const char *path, u64 n) {
 static long probe(int pid, const char *path, u64 n, int mode, int flags) {
   path = theirs(pid, path, n);
   long r = S4(NR_faccessat2, AT_FDCWD, path, mode, flags);
-  if (r == -ENOSYS) r = S3(NR_faccessat, AT_FDCWD, path, mode);
-  return r;
+  if (r != -ENOSYS) return r;
+  /* Before 5.8 no faccessat2, and faccessat takes no flags: it would
+   * follow the link an lstat asked about. A stat on the path says the
+   * same for F_OK, the only mode a stat's probe asks. */
+  if (flags & AT_SYMLINK_NOFOLLOW) {
+    u64 st[32];
+    return S4(NR_newfstatat, AT_FDCWD, path, (long)st, AT_SYMLINK_NOFOLLOW);
+  }
+  return S3(NR_faccessat, AT_FDCWD, path, mode);
 }
 
 /* Whether an open of `path`, which access() allows, is refused all the

@@ -2756,7 +2756,7 @@ pack: {
   each sandbox mount stops git's discovery.
 - `git rev-parse`, `git log` then answer as outside. `git status` calls a
   file the task may not read deleted, so `git describe --dirty` says
-  dirty on a clean tree.
+  dirty on a clean tree, and the pass's warning names those files.
 - A refused write to git's data (`.git/index.lock`, which `git status`
   writes to refresh its index) gets no grant in a failed task's note:
   the repository stays read-only in every task.

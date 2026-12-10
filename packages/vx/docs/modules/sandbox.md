@@ -893,7 +893,7 @@ What it writes to descriptor 5, the log vx reads at the task's end:
 
 - a read call that will fail (`openat`, `open`, `execve`, `access`,
   `faccessat`, `faccessat2`, `readlink`, `readlinkat`, `chdir`, and a
-  `statx`, `newfstatat` or `stat` that follows links), as a
+  `statx`, `newfstatat`, `stat` or `lstat`), as a
   strace line, so `deniedCalls` parses both. The path is as the caller
   spelled it; a relative one's directory is named as `strace -y` names it
   (`openat(AT_FDCWD</its/cwd>, "f", …)`), or by a `chdir` line before a

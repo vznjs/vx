@@ -716,10 +716,32 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     // ENOENT and never opens it: the task failed named nowhere (hono,
     // 2026-12-10). An lstat is observed too.
     ['ls -d', 'ls -d tsconfig.json >/dev/null 2>&1 || echo default'],
+    // The old `lstat` call itself, which glibc no longer makes.
+    ...(process.arch === 'x64'
+      ? [
+          [
+            'lstat(2)',
+            `perl -e '$p = "tsconfig.json"; $b = "\\0" x 256; exit(syscall(6, $p, $b) == -1)' || echo default`,
+          ],
+        ]
+      : []),
   ])('a fallback past a hidden file fails: %s', async (_, command) => {
     const [status, lines] = await outcome(command)
     expect(status).toBe('failed')
     expect((lines as string[]).join('\n')).toMatch(/stat.*tsconfig\.json\) = -1 ENOENT/)
+  })
+
+  it('CONTROL: an lstat of a link whose target is hidden is no refusal', async () => {
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: { exec: {
+        command: 'ls -d src/lnk && echo seen',
+        sandbox: { allow: { read: ['src/'] } },
+      } } } }\n`,
+      files: { 'tsconfig.json': '{}\n', 'src/a.ts': '' },
+    })
+    await symlink('../tsconfig.json', path.join(root, 'packages/app/src/lnk'))
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
   })
 
   // uutils `mkdir -p` statx-es each level before it makes it: the folder

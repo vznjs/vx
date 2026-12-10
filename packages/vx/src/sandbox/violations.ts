@@ -50,7 +50,7 @@ import type { SandboxedRunArgs } from './runtime.js'
  * task's cwd (set by Bun.spawn).
  */
 const SYSCALLS =
-  'openat|open|execve|faccessat2|faccessat|access|statx|newfstatat|stat|readlinkat|readlink'
+  'openat|open|execve|faccessat2|faccessat|access|statx|newfstatat|lstat|stat|readlinkat|readlink'
 const QUOTED = '"((?:[^"\\\\]|\\\\.)+)"'
 // The directory descriptor a call names, `-y`'s path included: taken up to
 // the `, "` that opens the path argument, since a directory's name may hold
@@ -70,8 +70,8 @@ const STRACE_UNFINISHED_RE = new RegExp(
   `^(\\d+)\\s+(${SYSCALLS})\\((?:${DIRFD})?${QUOTED}${ARGS}<unfinished`,
 )
 const STRACE_RESUMED_RE = new RegExp(`^(\\d+)\\s+<\\.\\.\\. (${SYSCALLS}) resumed>.*?${FAILED}`)
-/** The stats the observer reports: each follows links. */
-const STATS = new Set(['statx', 'newfstatat', 'stat'])
+/** The stats the observer reports, an lstat too. */
+const STATS = new Set(['statx', 'newfstatat', 'stat', 'lstat'])
 /**
  * The calls that ask whether a path is there rather than read it. A
  * `chdir` creates nothing: one into a directory the host lacks (`mkdir -p`
@@ -85,6 +85,7 @@ const PROBES = new Set([
   'statx',
   'newfstatat',
   'stat',
+  'lstat',
   'chdir',
   'readlinkat',
   'readlink',
