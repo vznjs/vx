@@ -432,6 +432,8 @@ sandbox: {
 
 `ignore` grants nothing: the file stays refused. Use it only when the task's result does not need the file.
 
+`ignore.read` also quiets the warning for a dependency's undeclared files the task read, such as its `__pycache__`.
+
 <Takeaway>keep the report to the violations that matter.</Takeaway>
 
 ### Publish with a token

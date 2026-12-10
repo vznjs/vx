@@ -981,6 +981,12 @@ export function unkeyedReadsNote(
 ): SandboxViolation | undefined {
   const unkeyed = args.unkeyedReads ?? []
   if (unkeyed.length === 0 || trace.length === 0) return undefined
+  // `ignore.read` says a read is no finding: a dependency's `__pycache__`
+  // its importers read is a cache, its key the sources'. A path is listed
+  // as itself too: `[id]` in one is no class (`matchesIgnore`).
+  const patterns = args.config.ignore?.read ?? []
+  const globs = patterns.map((pat) => new Bun.Glob(pat))
+  const ignored = (p: string): boolean => patterns.includes(p) || globs.some((g) => g.match(p))
   const real = realPathOnce()
   const listed = folderOnce()
   const read = new Map<string, readonly string[]>()
@@ -995,7 +1001,7 @@ export function unkeyedReadsNote(
     if (read.has(p)) continue
     const u = unkeyed.find((x) => atOrUnder(p, x.path))
     // A folder listed is a walk, not a read (`othersOutputReadsNote`).
-    if (u !== undefined && !listed(c.syscall, p)) read.set(p, u.tasks)
+    if (u !== undefined && !listed(c.syscall, p) && !ignored(p)) read.set(p, u.tasks)
   }
   if (read.size === 0) return undefined
   const root = args.keyRoot ?? args.cwd
@@ -1003,6 +1009,9 @@ export function unkeyedReadsNote(
   const more = shown.length > 3 ? ` and ${shown.length - 3} more` : ''
   const tasks = [...new Set([...read.values()].flat())].sort()
   const who = tasks.length === 0 ? 'a task' : tasks.join(' or ')
+  // Ready to paste: `ignore.read` starts at the project folder.
+  const first = [...read.keys()].sort()[0]!
+  const cache = `${relPosix(toRealPath(args.reportWithin), path.dirname(first))}/**`
   return {
     timestamp: new Date(),
     hint: true,
@@ -1010,7 +1019,8 @@ export function unkeyedReadsNote(
       `vx: the task read files git ignores that no task declares in its outputs: ` +
       `${shown.slice(0, 3).join(', ')}${more}. No key holds them and no hit lays them, so ` +
       `after a branch switch they can be another branch's. If ${who} writes them and this ` +
-      `task's output depends on them, declare them in that task's outputs.`,
+      `task's output depends on them, declare them in that task's outputs; if they are a ` +
+      `cache, list them in this task's \`exec.sandbox.ignore.read\`, e.g. '${cache}'.`,
   }
 }
 
