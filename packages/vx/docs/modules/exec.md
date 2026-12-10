@@ -645,7 +645,9 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   (each an `OutputOwnerOf { id; files; dependency? }`, the other tasks'
   declared outputs, asked once a write was refused outside the project);
   for an uncached task with `inputs` in a local run, `inputFiles` (its
-  input files, resolved only when the note on a hollow pass asks).
+  input files, resolved only when the note on a hollow pass asks); in a
+  local Linux run, `unkeyedReads` (a linked dependency's ignored paths no task
+  declares, each with the folded tasks of its project: a read is noted).
   An executor that ships the
   sandbox elsewhere receives the narrowed `baseAllowRead`; enforcing it
   is its own.

@@ -778,7 +778,16 @@ read its project's `dist/`, raced `build`, and cached old bytes under a
 key holding none of them. Linux only (macOS logs no granted read). Only
 a task whose read grants reach such an output traces its granted reads
 (`readsOthersOutputs`): measured ~4% on a task opening 15,000 files,
-nothing for any other task. Other unkeyed reads stay silent.
+nothing for any other task.
+
+So is a granted read of a linked dependency's file git ignores that no
+task declares (`unkeyedReadsNote`, `ExecuteSandbox.unkeyedReads`, M
+2026-12-10): `ui#build` under `outputs: { files: [] }` wrote `dist/`,
+no hit laid it, and after a branch switch a dependant read the other
+branch's build. The note names the files and the tasks that may write
+them. A task with such a path in reach traces its granted reads too
+(the same ~4%), and only on Linux is git asked for those paths.
+Other unkeyed reads stay silent.
 
 A cached task whose key holds a file outside the project that no grant
 reaches is failed before it runs (execute-task.ts, `keyedOutsideGrants`), on both platforms: the
@@ -1697,6 +1706,7 @@ export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']> // the request's sandbox half
   placeholders: Placeholder[] // the empty files created for a literal write grant that named nothing yet
   withheld: WithheldLink[] // the linked packages a cached task was denied
+  unkeyed: Array<{ dir: string; path: string }> // a granted package's ignored paths no task declares (canonical)
 }
 export interface Placeholder {
   path: string
@@ -1718,6 +1728,7 @@ export async function sandboxRequestFor(
   dependencyOutputs?: readonly string[], // dependencyReads().reads: the dependencies' outputs it may read
   dependencyReported?: readonly string[], // dependencyReads().reported: heads whose refused reads are reported
   nestedOf?: (projectDir: string) => readonly string[], // keyed-projects.ts nestedDirsOf: a granted package's nested projects
+  ignoredOf?: (projectDir: string) => Promise<readonly string[]>, // keyed-projects.ts unkeyedIgnoredOf: its ignored paths no task declares
 ): Promise<SandboxRequest>
 export interface DependencyReads {
   readonly reads: readonly string[] // the paths to bind: output files, or directories wholly outputs

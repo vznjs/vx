@@ -172,7 +172,13 @@ import {
   darwinGrantRules,
   injectProfileRules,
 } from './seatbelt.js'
-import { readableUnder, addHints, othersOutputReadsNote, readsOthersOutputs } from './hints.js'
+import {
+  readableUnder,
+  addHints,
+  othersOutputReadsNote,
+  readsOthersOutputs,
+  unkeyedReadsNote,
+} from './hints.js'
 
 export interface SandboxedRunArgs {
   command: string
@@ -230,6 +236,8 @@ export interface SandboxedRunArgs {
   readonly keyedFiles?: readonly InputFile[]
   /** `ExecuteSandbox.inputFiles`: an uncached task's, for the same note. */
   readonly inputFiles?: () => Promise<readonly string[]>
+  /** `ExecuteSandbox.unkeyedReads`: a read of one is noted (`unkeyedReadsNote`). */
+  readonly unkeyedReads?: ExecuteSandbox['unkeyedReads']
   /**
    * User-declared sandbox block (after path-resolution). Path lists are
    * unioned with the baselines; bool/object fields fall through to SRT.
@@ -827,8 +835,11 @@ async function prepareAttempt(
 ): Promise<{ prepared: Prepared } | { result: AttemptResult }> {
   const trace = await traceFor(args.config.weakerWhenNested === true)
   const widened = widenedEntries(args.config.allowWrite)
+  // A linked dependency's undeclared files lie in a grant by construction.
   const othersTraced =
-    trace !== false && (await readsOthersOutputs(args, args.config.allowRead).catch(() => false))
+    trace !== false &&
+    ((args.unkeyedReads?.length ?? 0) > 0 ||
+      (await readsOthersOutputs(args, args.config.allowRead).catch(() => false)))
   const tracePaths = trace && (widened.size > 0 || othersTraced)
   let wrap: Wrap
   try {
@@ -1076,6 +1087,8 @@ export interface Denials {
   listed: string[]
   /** Linux: its granted reads of another task's declared output, no edge to it (`othersOutputReadsNote`). */
   othersRead?: SandboxViolation
+  /** Linux: its granted reads of a dependency's ignored files no task declares (`unkeyedReadsNote`). */
+  unkeyedRead?: SandboxViolation
 }
 
 /**
@@ -1191,6 +1204,10 @@ async function attemptDenials(
   const othersRead = prepared.othersTraced
     ? await othersOutputReadsNote(trace, args).catch(() => undefined)
     : undefined
+  let unkeyedRead: SandboxViolation | undefined
+  try {
+    unkeyedRead = prepared.othersTraced ? unkeyedReadsNote(trace, args) : undefined
+  } catch {}
   if (straceLog) {
     // Listed until the unlink lands, as the run lock's taking (item 868).
     await unlink(straceLog).catch(() => undefined)
@@ -1212,6 +1229,7 @@ async function attemptDenials(
     grantedRead,
     listed,
     ...(othersRead === undefined ? {} : { othersRead }),
+    ...(unkeyedRead === undefined ? {} : { unkeyedRead }),
   }
 }
 

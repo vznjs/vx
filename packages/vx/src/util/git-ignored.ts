@@ -226,6 +226,41 @@ export function newFilesIgnoredSync(cwd: string, dir: string): boolean {
 }
 
 /**
+ * What git ignores in `dir`, absolute: a directory it ignores whole is
+ * named as itself, never walked. Asked when a sandboxed task is about to
+ * run, after the tasks before it wrote what they write: the run's own
+ * enumeration ran before them. Empty when git cannot say.
+ */
+export async function ignoredUnder(dir: string): Promise<string[]> {
+  try {
+    const p = Bun.spawn({
+      cmd: [
+        executablePath('git'),
+        ...gitCaseArgs(dir),
+        'ls-files',
+        '-z',
+        '--others',
+        '--ignored',
+        '--exclude-standard',
+        '--directory',
+      ],
+      env: gitEnv(),
+      cwd: dir,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited])
+    if (code !== 0) return []
+    return out
+      .split('\0')
+      .filter((e) => e !== '')
+      .map((e) => path.join(dir, e.endsWith('/') ? e.slice(0, -1) : e))
+  } catch {
+    return []
+  }
+}
+
+/**
  * What git lists under `dirs` (relative to `cwd`): tracked files and the
  * untracked ones it does not ignore, the set a key filters. Null when git
  * cannot say. A run has it from its enumeration; this is `vx lock`'s.

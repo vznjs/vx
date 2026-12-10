@@ -5,7 +5,11 @@
 // is decided — on the graph, before any hash exists, through the same
 // selection the hash path applies (`selectFoldedDeps`).
 
+import { readdirSync } from 'node:fs'
+import path from 'node:path'
+import type { TaskConfig } from '../config.js'
 import { foldedDeps, isGroupTask, type FoldCandidate, type TaskNode } from '../graph/index.js'
+import { grantPrefix } from '../util/index.js'
 
 /**
  * A run's keyed-set lookup: for a task, the directories of every project
@@ -114,5 +118,85 @@ export function nestedDirsOf(
       }
     }
     return byDir.get(dir) ?? []
+  }
+}
+
+/**
+ * A run's lookup of the paths git ignores in a project, by its directory,
+ * that no key answers for. No hit lays them: `dist/` a producer wrote
+ * under `outputs: { files: [] }` held the last build of any branch, and a
+ * dependant granted that package whole read it and cached what it made.
+ * A read of one is noted, never refused: a task may keep its own cache
+ * undeclared (M 2026-12-10, "maybe it should be a warn").
+ *
+ * Left out: a path under any task's declared output, from any project
+ * (`dependencyReads` grants what a dependant may read of those); an input
+ * glob's head git ignores whole, which the glob then keys; and
+ * `node_modules`, where the package's own imports resolve. An ignored
+ * directory holding one of those is split around it. A path under a
+ * narrower input glob is named: a glob keys no ignored file. Where an
+ * output may lie anywhere (`*.tsbuildinfo`), none is.
+ *
+ * Git is asked on each request, never memoized: a task before this one
+ * may have written there, and the run's own enumeration ran before it
+ * (~2 ms a package, measured 2026-12-10, in parallel).
+ */
+export function unkeyedIgnoredOf(
+  ignoredIn: (dir: string) => Promise<readonly string[]>,
+  projects: () => Promise<
+    Iterable<{ readonly dir: string; readonly tasks: readonly TaskConfig[] }>
+  >,
+  workspaceRoot: string,
+): (projectDir: string) => Promise<readonly string[]> {
+  let claims: Promise<{ outputs: string[]; inputs: string[]; anywhere: string[] }> | undefined
+  const claimed = async () => {
+    const c: { outputs: string[]; inputs: string[]; anywhere: string[] } = {
+      outputs: [],
+      inputs: [],
+      anywhere: [],
+    }
+    const add = (base: string, globs: readonly string[] | undefined, output: boolean): void => {
+      for (const g of globs ?? []) {
+        if (g.startsWith('!')) continue
+        const head = grantPrefix(g)
+        const at = head === '.' || head === '' ? base : path.join(base, head)
+        if (output) (at === base ? c.anywhere : c.outputs).push(at)
+        else c.inputs.push(at)
+      }
+    }
+    for (const { dir, tasks } of await projects()) {
+      for (const t of tasks) {
+        add(dir, t.outputs?.files, true)
+        add(workspaceRoot, t.outputs?.workspaceFiles, true)
+        add(dir, t.inputs?.files, false)
+        add(workspaceRoot, t.inputs?.workspaceFiles, false)
+      }
+    }
+    return c
+  }
+  const under = (p: string, d: string): boolean => p === d || p.startsWith(d + path.sep)
+  return async (dir) => {
+    const c = await (claims ??= claimed())
+    if (c.anywhere.some((a) => under(dir, a) || under(a, dir))) return []
+    const walls: string[] = []
+    const visit = (p: string): void => {
+      if (c.outputs.some((o) => under(p, o)) || c.inputs.includes(p)) return
+      if (![...c.outputs, ...c.inputs].some((h) => h !== p && under(h, p))) {
+        walls.push(p)
+        return
+      }
+      let names: string[]
+      try {
+        names = readdirSync(p)
+      } catch {
+        walls.push(p)
+        return
+      }
+      for (const n of names) if (n !== 'node_modules') visit(path.join(p, n))
+    }
+    for (const p of await ignoredIn(dir)) {
+      if (!path.relative(dir, p).split(path.sep).includes('node_modules')) visit(p)
+    }
+    return walls
   }
 }

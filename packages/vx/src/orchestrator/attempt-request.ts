@@ -97,6 +97,8 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     deps.reads,
     deps.reported,
     args.run.nestedDirsOf,
+    // Noted only from Linux's trace: elsewhere git is not asked.
+    local && process.platform === 'linux' ? args.run.unkeyedIgnoredOf : undefined,
   )
   m.sandbox.placeholders = sb.placeholders
   m.sandbox.withheld = sb.withheld
@@ -136,6 +138,14 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
           // Asked before the spawn and again after it: walked once.
           outputOwners: () =>
             (ownersOf ??= owners(node).then((o) => ({ root: args.run.workspaceRoot, owners: o }))),
+          ...(sb.unkeyed.length === 0
+            ? {}
+            : {
+                unkeyedReads: sb.unkeyed.map((u) => ({
+                  path: u.path,
+                  tasks: readable.filter((d) => d.projectDir === u.dir).map((d) => d.id),
+                })),
+              }),
         }
       : sb.sandbox
   // An uncached task keys no file list up front: resolved only when the

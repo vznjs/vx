@@ -6,12 +6,13 @@
 // denied. So the walk is held twice: row by row on hand-built graphs (R3),
 // and against the key itself, computed by `run()` (R4).
 
-import { appendFile, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import type { TaskConfig } from '../src/config.js'
 import type { TaskNode } from '../src/graph/index.js'
-import { keyedProjects } from '../src/orchestrator/keyed-projects.js'
+import { keyedProjects, unkeyedIgnoredOf } from '../src/orchestrator/keyed-projects.js'
 import { prepareRun } from './helpers/orchestrator.js'
 import { run } from './helpers/orchestrator.js'
 import {
@@ -533,4 +534,63 @@ describe('K(T) under --exclude-dependencies', () => {
     },
     TIMEOUT,
   )
+})
+
+// What a dependant granted a keyed package whole is warned of reading: the
+// ignored paths no key answers for. `dist/` under `outputs: { files: [] }`
+// was laid by no hit and held another branch's build.
+describe('unkeyedIgnoredOf', () => {
+  let root: string
+  let ui: string
+  beforeAll(async () => {
+    root = await mkdtemp(path.join(tmpdir(), 'vx-unkeyed-'))
+    ui = path.join(root, 'ui')
+    for (const d of ['dist/client', 'dist/server', 'gen/x', 'gen/y', 'src/generated'])
+      await mkdir(path.join(ui, d), { recursive: true })
+  })
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+  const ignored = () =>
+    ['dist', 'node_modules', 'lib/node_modules', 'gen', 'src/generated'].map((p) =>
+      path.join(ui, p),
+    )
+  const unkeyed = async (tasks: Partial<TaskConfig>[], others: Partial<TaskConfig>[] = []) =>
+    (
+      await unkeyedIgnoredOf(
+        async () => ignored(),
+        async () => [
+          { dir: ui, tasks: tasks as TaskConfig[] },
+          { dir: path.join(root, 'app'), tasks: others as TaskConfig[] },
+        ],
+        root,
+      )(ui)
+    ).map((p) => p.slice(ui.length + 1))
+
+  it('names what no task names, never node_modules', async () => {
+    expect(await unkeyed([{ outputs: { files: [] } }])).toEqual(['dist', 'gen', 'src/generated'])
+  })
+
+  it('leaves a declared output and an ignored input head, split around them', async () => {
+    const t = { outputs: { files: ['dist/client/**'] }, inputs: { files: ['gen/x/**'] } }
+    expect((await unkeyed([t])).sort()).toEqual(['dist/server', 'gen/y', 'src/generated'])
+  })
+
+  // A glob keys no ignored file: `src/**` does not key `src/generated`.
+  it('names an ignored path under a narrower input glob', async () => {
+    expect(
+      await unkeyed([{ inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } }]),
+    ).toEqual(['gen', 'src/generated'])
+  })
+
+  it("leaves another project's task's declared output there", async () => {
+    expect(await unkeyed([], [{ outputs: { files: [], workspaceFiles: ['ui/gen/**'] } }])).toEqual([
+      'dist',
+      'src/generated',
+    ])
+  })
+
+  it('names nothing where an output may lie anywhere in the project', async () => {
+    expect(await unkeyed([{ outputs: { files: ['*.tsbuildinfo'] } }])).toEqual([])
+  })
 })
