@@ -104,7 +104,11 @@ describe('sandboxFix', () => {
     const fix = sandboxFix(
       [
         v('statx(node_modules/a) = -1 ENOENT', ['read'], at('packages/a')),
-        v('access(node_modules/a/package.json) = -1 ENOENT', ['read'], at('packages/a/package.json')),
+        v(
+          'access(node_modules/a/package.json) = -1 ENOENT',
+          ['read'],
+          at('packages/a/package.json'),
+        ),
       ],
       project,
       dir,

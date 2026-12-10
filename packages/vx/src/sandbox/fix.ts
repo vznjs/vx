@@ -541,7 +541,7 @@ export function sandboxFix(
   // stat of `../b`, then `../b/package.json`): a read grant, or an input
   // entry, naming a path covers what lies under it.
   for (const k of ['read', 'workspaceFiles'] as const) {
-    const named = [...fix[k]].filter((g) => !/[*?[{]/.test(g))
+    const named = [...fix[k]].filter(isLiteralPattern)
     for (const g of fix[k]) if (named.some((d) => g.startsWith(`${d}/`))) fix[k].delete(g)
   }
   // A tool that makes a directory atomically makes `<name><random>` first and
