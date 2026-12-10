@@ -4,7 +4,7 @@
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import type { InputFile, SandboxViolation } from '../exec/index.js'
+import type { SandboxViolation } from '../exec/index.js'
 import { relPosix, statOrAbsent, taskGlobOf } from '../util/index.js'
 import { atOrUnder, isCredential, jsString, toRealPath, wildcardAt } from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
@@ -266,7 +266,7 @@ export async function addHints(
     exitCode === 0 &&
     process.platform === 'linux' &&
     args.keyRoot !== undefined &&
-    ((args.keyedFiles?.length ?? 0) > 0 || (args.inputGlobs?.length ?? 0) > 0) &&
+    ((args.keyedFiles?.length ?? 0) > 0 || args.inputFiles !== undefined) &&
     denials.listed.length > 0
   ) {
     const project = toRealPath(args.reportWithin)
@@ -284,7 +284,9 @@ export async function addHints(
     ).filter((p) => atOrUnder(p.dir, project))
     if (partial.length > 0) {
       const root = toRealPath(args.keyRoot)
-      const keyed = inputsAt(args.keyedFiles ?? [], args.inputGlobs ?? [])
+      const keyed = inputsAt(
+        args.keyedFiles?.map((f) => f.path) ?? (await args.inputFiles?.().catch(() => [])) ?? [],
+      )
       const unseen = partial
         .map(({ dir, hidden }) => ({
           dir,
@@ -528,28 +530,12 @@ function listedInPart(
   return out.sort((a, b) => b.dir.length - a.dir.length || (a.dir < b.dir ? -1 : 1))
 }
 
-/**
- * Whether a workspace-relative path is, or holds, one of a task's inputs:
- * a cached task's keyed files, or an uncached one's declared globs (no
- * file list is keyed for it), a folder holding what a glob may match.
- */
-function inputsAt(files: readonly InputFile[], globs: readonly string[]): (rel: string) => boolean {
+/** Whether a workspace-relative path is, or holds, one of the task's input files. */
+function inputsAt(files: readonly string[]): (rel: string) => boolean {
   const keyed = new Set<string>()
   for (const f of files)
-    for (let p = f.path; p !== '.' && p !== '' && !keyed.has(p); p = path.posix.dirname(p))
-      keyed.add(p)
-  const segs = globs.map((g) => g.split('/').map((s) => (s === '**' ? s : new Bun.Glob(s))))
-  return (rel) =>
-    keyed.has(rel) ||
-    segs.some((g) => {
-      const parts = rel.split('/')
-      for (let i = 0; i < parts.length; i++) {
-        const s = g[i]
-        if (s === '**') return true
-        if (s === undefined || !s.match(parts[i]!)) return false
-      }
-      return true
-    })
+    for (let p = f; p !== '.' && p !== '' && !keyed.has(p); p = path.posix.dirname(p)) keyed.add(p)
+  return (rel) => keyed.has(rel)
 }
 
 /**

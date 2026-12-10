@@ -644,8 +644,8 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   executor with `dependencyOutputs`; for a local run, `outputOwners`
   (each an `OutputOwnerOf { id; files; dependency? }`, the other tasks'
   declared outputs, asked once a write was refused outside the project);
-  for an uncached task with `inputs`, `inputGlobs` (its globs from the
-  workspace root, `!` entries left out, for the note on a hollow pass).
+  for an uncached task with `inputs` in a local run, `inputFiles` (its
+  input files, resolved only when the note on a hollow pass asks).
   An executor that ships the
   sandbox elsewhere receives the narrowed `baseAllowRead`; enforcing it
   is its own.

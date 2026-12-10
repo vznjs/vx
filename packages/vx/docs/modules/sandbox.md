@@ -722,7 +722,7 @@ looked for a workspace file the wall hid (vite and a root
 `postcss.config.js`). A task on Linux gets a third: it listed a folder of its
 project the sandbox showed in part, hiding its inputs: a cached task's
 keyed files (`TaskInputs.files`, handed over as `keyedFiles`), an
-uncached one's declared globs (`ExecuteSandbox.inputGlobs`). With only
+uncached one's input files, resolved only then (`ExecuteSandbox.inputFiles`). With only
 `go.mod` granted, the fix line for its first read, `go build ./...`
 found no package, built nothing and passed. Each is a run warning,
 `[vx] <task>: …`, counted in the footer: `vx run build --all` prints no

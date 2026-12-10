@@ -223,8 +223,8 @@ export interface SandboxedRunArgs {
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   /** A cached task's keyed files (`TaskInputs.files`, workspace-relative), for the note on a hollow pass. */
   readonly keyedFiles?: readonly InputFile[]
-  /** `ExecuteSandbox.inputGlobs`: an uncached task's, for the same note. */
-  readonly inputGlobs?: readonly string[]
+  /** `ExecuteSandbox.inputFiles`: an uncached task's, for the same note. */
+  readonly inputFiles?: () => Promise<readonly string[]>
   /**
    * User-declared sandbox block (after path-resolution). Path lists are
    * unioned with the baselines; bool/object fields fall through to SRT.
