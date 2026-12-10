@@ -323,7 +323,7 @@ export async function sandboxRequestFor(
   const gitRead =
     git.dirs.length > 0 &&
     config.allowRead.some((r) => r === ownGit || toRealPath(r) === toRealPath(ownGit)) &&
-    lstatSync(ownGit, { throwIfNoEntry: false })?.isFile() === true
+    lstatOrAbsent(ownGit)?.isFile() === true
   if (gitRead) config = { ...config, allowRead: [...config.allowRead, ...git.dirs] }
   const request: NonNullable<ExecuteRequest['sandbox']> = {
     // Only what the task declared, plus node_modules and the outputs of
