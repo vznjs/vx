@@ -3,7 +3,7 @@
 // (bwrap cannot bind a path that does not exist). Shared by the cached path
 // (through the executor) and the persistent path (spawned in execute-task).
 
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { lstat, mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
@@ -478,7 +478,10 @@ export interface DependencyReads {
  * directory every file under it is, else its children's binds. `whole`
  * says it was bound itself; `undefined` is a missing path. A link is a
  * leaf: bound alone it would grant its target, which may be no output, so
- * it is granted only inside a directory bound whole. The glob's head is the
+ * it is granted only inside a directory bound whole, or when its target is
+ * an output file of the same task: cJSON's `libcjson.so.1` ->
+ * `libcjson.so.1.7.19`, under `build/**` beside a `!build/Testing/**`,
+ * was hidden and its tests' loader met ENOENT. The glob's head is the
  * exception: `out -> real` under `out/**` makes every file in `real` an
  * output, so a head linked to a directory inside `base` is walked as one.
  */
@@ -491,9 +494,13 @@ async function outputBinds(
   const st = await lstat(abs).catch(() => undefined)
   if (st === undefined) return undefined
   if (st.isDirectory() || (st.isSymbolicLink() && (await linkedDirIn(abs, base))))
-    return { ...outputDirBinds(abs, rel, isOutput), dir: true }
+    return { ...outputDirBinds(abs, rel, isOutput, base), dir: true }
   const whole = isOutput(rel)
-  return { binds: whole && !st.isSymbolicLink() ? [abs] : [], whole, dir: false }
+  return {
+    binds: whole && (!st.isSymbolicLink() || linksToOutput(abs, base, isOutput)) ? [abs] : [],
+    whole,
+    dir: false,
+  }
 }
 
 /** Whether the link at `abs` leads to a directory strictly inside `base`. */
@@ -506,11 +513,28 @@ async function linkedDirIn(abs: string, base: string): Promise<boolean> {
   return (await stat(real).catch(() => undefined))?.isDirectory() === true
 }
 
+/** Whether the link at `abs` leads to a file inside `base` that `isOutput` takes. */
+function linksToOutput(abs: string, base: string, isOutput: (rel: string) => boolean): boolean {
+  const real = toRealPath(abs)
+  const home = toRealPath(base)
+  if (real === abs || !atOrUnder(real, home) || real === home) return false
+  return isOutput(path.relative(home, real).split(path.sep).join('/')) && isFile(real)
+}
+
+function isFile(p: string): boolean {
+  try {
+    return statSync(p).isFile()
+  } catch {
+    return false
+  }
+}
+
 /** `outputBinds` for a directory. */
 function outputDirBinds(
   abs: string,
   rel: string,
   isOutput: (rel: string) => boolean,
+  base: string,
 ): { binds: string[]; whole: boolean } {
   const binds: string[] = []
   let whole = true
@@ -518,11 +542,11 @@ function outputDirBinds(
     const childRel = `${rel}/${e.name}`
     const childAbs = `${abs}/${e.name}`
     if (e.isDirectory()) {
-      const child = outputDirBinds(childAbs, childRel, isOutput)
+      const child = outputDirBinds(childAbs, childRel, isOutput, base)
       binds.push(...child.binds)
       whole &&= child.whole
     } else if (isOutput(childRel)) {
-      if (!e.isSymbolicLink()) binds.push(childAbs)
+      if (!e.isSymbolicLink() || linksToOutput(childAbs, base, isOutput)) binds.push(childAbs)
     } else whole = false
   }
   return { binds: whole ? [abs] : binds, whole }

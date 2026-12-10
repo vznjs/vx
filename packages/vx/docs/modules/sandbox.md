@@ -1764,7 +1764,9 @@ export function mayWriteFingerprint(
   `reported` is each head walked, added to the request's `reportLinked`:
   a refused read there is a file beside the outputs. A link is bound only
   inside a directory bound whole (alone, its target would be bound),
-  save a glob's head linked to a directory in the dependency's project
+  or when it points at an output file of the same task in its project
+  (cJSON's `build/libcjson.so.1 -> libcjson.so.1.7.19`, hidden beside a
+  non-output, so its tests' loader met ENOENT, 2026-12-10), save a glob's head linked to a directory in the dependency's project
   (`out -> real` under `out/**`), walked as one. Each link the reads are
   spelled through in the workspace is laid as a link
   (`dependencyReadLinks`, through `readGrantLinks`): SRT bound `real`

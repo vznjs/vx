@@ -309,6 +309,66 @@ describe.skipIf(!available)('a dependency’s non-output files stay hidden', () 
   }
 })
 
+// cJSON's `build/libcjson.so.1` -> `libcjson.so.1.7.19`: a link among a
+// dependency's outputs was bound only inside a directory bound whole, so
+// beside a non-output file it was hidden, and its tests' loader met ENOENT.
+// A link to an output file of the same task is granted; one to anything
+// else stays hidden (bound, it would grant its target).
+describe.skipIf(!available)('a link among a dependency’s outputs', () => {
+  let fixture: Fixture
+  beforeEach(async () => {
+    fixture = await makeWorkspace()
+  })
+  afterEach(async () => {
+    await rm(fixture.root, { recursive: true, force: true })
+  })
+
+  it(
+    'to an output file is readable; to a non-output stays hidden',
+    async () => {
+      await addProject(fixture.root, 'tools', {
+        files: { 'src/s.txt': 'SRC\n' },
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p lib && echo REAL > lib/libx.so.1.2 && ln -s libx.so.1.2 lib/libx.so.1 && ln -s libx.so.1 lib/libx.so && ln -s ../src/s.txt lib/libleak.so && echo LOG > lib/build.log' },
+                inputs: { files: ['src/**'] },
+                outputs: { files: ['lib/libx.so*', 'lib/libleak.so'] },
+                cache: true,
+              },
+            },
+          }
+        `,
+      })
+      const READ = [
+        'read a 2>/dev/null < ../tools/lib/libx.so && echo "A$a" || echo NOA',
+        'read b 2>/dev/null < ../tools/lib/libx.so.1 && echo "B$b" || echo NOB',
+        'read c 2>/dev/null < ../tools/lib/libleak.so && echo "C$c" || echo NOC',
+      ].join('; ')
+      await addProject(fixture.root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              use: {
+                exec: { command: ${JSON.stringify(READ)}, sandbox: { allow: { read: ['.'] } } },
+                dependsOn: ['tools#gen'],
+              },
+            },
+          }
+        `,
+      })
+      await run({ cwd: fixture.root, tasks: ['use'], log: collectingLogger(fixture) })
+      const seen = fixture.log
+        .flatMap((l) => l.split('\n'))
+        .map((l) => l.trim())
+        .filter((l) => /^(AREAL|NOA|BREAL|NOB|CSRC|NOC)$/.test(l))
+      expect(seen).toEqual(['AREAL', 'BREAL', 'NOC'])
+    },
+    TIMEOUT,
+  )
+})
+
 describe.skipIf(!available)('a hermetic task runs a program its dependency built', () => {
   let fixture: Fixture
 
