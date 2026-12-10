@@ -1276,7 +1276,9 @@ stamped, no such build was ever saved. vx names no tool's file. A dotenv
 file (`.env`, `.env.local`) is the user's settings, never state: named,
 the fix would have the clean delete it and the cache store its secrets.
 A directory git ignores whole (`.cache/`, `node_modules/`) is not looked
-into. A miss costs a stat per such file; a hit, nothing. A file
+into. So state kept anywhere else is the task's to declare, in its
+outputs, or a miss may save what it built from it. A miss costs a stat
+per such file; a hit, nothing. A file
 the command creates is not listed, so a first build is still saved
 (`tests/undeclared-state.test.ts`). The rule guards a partial output, so
 a task that declares no outputs is exempt (`eslint --cache`, `tsc

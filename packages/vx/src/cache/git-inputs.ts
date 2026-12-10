@@ -3225,7 +3225,7 @@ export async function applyGitEnumeration(
   const check = checkBlobSizes(enumeration, memo)
   const { trusted } = enumeration
   let { all } = enumeration
-  let untracked = enumeration.untracked ?? []
+  const untracked = enumeration.untracked ?? []
   // The listing starts before the run holds its cache folder, so git could
   // meet `cache.lock` there before the folder's `*` .gitignore: the first
   // run keyed it and the next one missed.
@@ -3235,10 +3235,7 @@ export async function applyGitEnumeration(
   if (vxOwn.length > 0 && untracked.length > 0) {
     const inVx = (rel: string): boolean => vxOwn.some((d) => rel === d || rel.startsWith(`${d}/`))
     const dropped = new Set(untracked.filter(inVx))
-    if (dropped.size > 0) {
-      untracked = untracked.filter((rel) => !dropped.has(rel))
-      all = all.filter((rel) => !dropped.has(rel))
-    }
+    if (dropped.size > 0) all = all.filter((rel) => !dropped.has(rel))
   }
   cache.setWorktreeDirty(enumeration.dirty)
   cache.setGitVars(enumeration.vars)

@@ -2,8 +2,9 @@
 // its output survives the clean before a miss and is never restored by a
 // hit.
 // An incremental tool keeps its state there (`tsc -b`'s
-// `tsconfig.tsbuildinfo`): after vx deleted `dist/`, the state still said
-// the outputs were built, so `tsc` emitted only the changed file, exited 0,
+// `tsconfig.tsbuildinfo`, where git ignores it): after vx deleted `dist/`,
+// the state still said the outputs were built, so `tsc` emitted only the
+// changed file, exited 0,
 // and the partial `dist/` was saved and spread through a shared cache. The
 // run cannot see a read, but it can see such a file change while the task
 // ran, or outputs come out empty beside one; either result is not saved.
