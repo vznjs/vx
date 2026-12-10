@@ -2590,7 +2590,7 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   whole. Elsewhere each output file is granted alone, and a read of a
   file beside them is refused and reported.
 - On Linux a link to an output file of the same task is granted
-  (`libx.so.1 -> libx.so.1.2`); macOS still refuses it.
+  (`libx.so.1 -> libx.so.1.2`).
 - Any other link is granted only inside a directory granted whole:
   alone it would grant its target.
 - About 300 files under a 100-character path: each file granted alone is
