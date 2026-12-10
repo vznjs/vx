@@ -9,9 +9,10 @@ import {
   inputStabilityEnv,
   LOCK_INVALID,
   lockEntryBroken,
+  PROJECT_CONFIG_FILENAMES,
   startDeferredBuilds,
 } from '../workspace/index.js'
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fsClockNow } from '../memo/index.js'
 import {
@@ -2613,6 +2614,7 @@ async function unresolvedHint(
     !near.startsWith(' Did you mean') &&
     !near.includes(NO_TASK) &&
     !near.includes(' is a project: ') &&
+    !near.includes(' is not in the lock: ') &&
     ownDefaultBuild(prepared.declaredElsewhere, selected, prepared.projects) === ''
       ? LOCK_HINT
       : ''
@@ -2741,6 +2743,21 @@ function didYouMean(
         lists.add(
           `${proj} is not the project ${form}, though they look the same: the two are written in different Unicode forms (NFC and NFD). Set \`name\` in its vx.config to the form you type.`,
         )
+        continue
+      }
+      // A project added since the last `vx lock`: by edit distance,
+      // `packages/c` hinted `packages/a#build`.
+      const dir = path.resolve(root, proj)
+      const rel = path.relative(root, dir)
+      const config =
+        rel.startsWith('..') ||
+        path.isAbsolute(rel) ||
+        projectNamed(proj, projects) !== undefined ||
+        projectAtDir(proj, root, projects.values()) !== undefined
+          ? undefined
+          : PROJECT_CONFIG_FILENAMES.find((n) => existsSync(path.join(dir, n)))
+      if (config !== undefined) {
+        lists.add(`${path.join(rel, config)} is not in the lock: run \`vx lock\`.`)
         continue
       }
       // A project's directory first: by edit distance, `p/a` hinted `p/b`.

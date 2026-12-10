@@ -4,10 +4,16 @@
 // does it. It stays a refusal: a verb that runs whatever task shares its
 // name would change meaning the day a plugin declares that verb.
 
+import { existsSync } from 'node:fs'
+import path from 'node:path'
 import type { TaskConfig } from '../config.js'
 import { isDefaultBuild } from '../graph/index.js'
 import { nxProjectTarget, projectNamed, shellQuote } from '../orchestrator/index.js'
-import { findWorkspaceRoot, type ProjectMeta } from '../workspace/index.js'
+import {
+  findWorkspaceRoot,
+  PROJECT_CONFIG_FILENAMES,
+  type ProjectMeta,
+} from '../workspace/index.js'
 import { nearest } from '../util/index.js'
 import { findCwdProject } from './select.js'
 import { discoverCliProjects, loadCliProjects } from './workspace-config.js'
@@ -96,6 +102,25 @@ export async function projectNameHint(
       return `${t} is a project: name one of its tasks, as ${own.slice(0, 3).join(', ')}`
   }
   return null
+}
+
+/**
+ * `vx run build` in a project added since the last `vx lock`: the refusal
+ * said "not inside a project" beside its vx.config. The nearest config from
+ * `cwd` up to the workspace root, said as not in the lock, or null. Error
+ * path only: its existence, never its contents.
+ */
+export async function unlockedConfigHint(cwd: string): Promise<string | null> {
+  const root = await findWorkspaceRoot(cwd).catch(() => null)
+  if (root === null) return null
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    const rel = path.relative(root, dir)
+    if (rel.startsWith('..') || path.isAbsolute(rel)) return null
+    const name = PROJECT_CONFIG_FILENAMES.find((n) => existsSync(path.join(dir, n)))
+    if (name !== undefined)
+      return `${path.join(rel, name)} is not in the lock: run \`vx lock\`, which a run reads its projects from`
+    if (rel === '') return null
+  }
 }
 
 /**

@@ -118,6 +118,8 @@ nowhere. So `vx run lint test e2e` fails on CI the day `e2e` is renamed.
 - `Tasks: build, test.`: nothing is close, so the refusal lists what
   exists.
 - `No project is named zzz; projects: a, b.`: an unknown `pkg`.
+- ``packages/c/vx.config.ts is not in the lock: run `vx lock`.``: `pkg`
+  is a directory with a vx.config the lock does not hold yet.
 - `a's tasks: build, test.`: a known `pkg` without that task.
 - ``No project declares a task yet: add one under `tasks` in a vx.config,
 then run `vx lock`.``: no task anywhere, as right after `vx init`.
@@ -343,6 +345,8 @@ vx run build --all                 # every project that declares build
 <div class="vx-deeper-body">
 
 - The default errors when the current directory is not inside a project.
+- Inside a directory whose vx.config the lock does not hold yet, it says
+  so: `not inside a project: packages/c/vx.config.ts is not in the lock`.
 - `--affected` picks the tasks the change touches, and those whose
   `dependsOn` closure holds one.
 - It follows the edges their keys fold (`inputs.tasks`).
