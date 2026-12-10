@@ -1869,6 +1869,8 @@ and a failed task gets an error annotation.
 - A command that exited 0 but left an output glob matching nothing:
   `failed (exited 0, no file matched <glob>)`.
 - A sandboxed task names its violation count, as every surface labels a failure.
+- A command that exited 0 and failed on its violations alone:
+  `failed (exited 0, 1 sandbox violation)`.
 - In every output mode there, a task's own text (a frame, a server's
   output since ready) is fenced in `::stop-commands::`.
 - So a line it prints never becomes a workflow command.

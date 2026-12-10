@@ -2019,7 +2019,7 @@ describe('the sandbox post judges a violation against the grants', () => {
     const src = (rel: string): string =>
       readFileSync(path.resolve(import.meta.dir, '..', 'src', rel), 'utf8')
     expect(src('orchestrator/attempt.ts')).toContain(
-      'if (policy.sandboxed && violations.some((v) => v.hint !== true) && code === 0) code = 1',
+      'if (policy.sandboxed && violations.some((v) => v.hint !== true) && code === 0) {',
     )
     expect(src('sandbox/request.ts')).toContain('reportWithin: node.projectDir')
     const post = readFileSync(path.join(DOCS, 'blog', 'the-sandbox.md'), 'utf8').replace(

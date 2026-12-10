@@ -102,6 +102,9 @@ export function missOutcome(
           ...(check.movedFails === undefined && m.outputsMissing !== undefined
             ? { outputsMissing: m.outputsMissing }
             : {}),
+          ...(check.movedFails === undefined && m.sandboxFailed === true
+            ? { sandboxFailed: true as const }
+            : {}),
         }
   outcome.timing = queuedTiming(wallclock, ran.firstQueuedMs, ran.queuedMs)
   if (ran.attempts > 1 || ran.failedAttempts.length > 0) {

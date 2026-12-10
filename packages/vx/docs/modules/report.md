@@ -124,7 +124,9 @@ the mode; `ci: true` whenever `CI` is truthy.
   reason, `failed (timed out, exit 143)`; a persistent task that never
   became ready, `never ready: …`; a command that exited 0 but left an
   output glob matching nothing, `failed (exited 0, no file matched <glob>)`;
-  a sandboxed task its violation count).
+  a sandboxed task its violation count, and one whose exit 0 failed on
+  the violations alone `failed (exited 0, 1 sandbox violation)`,
+  `OutcomeView.sandboxFailed`).
   The views that defer a failure's frame to the run's end (`errors-only`,
   `broad`, `focused`) write the same annotation above it, with `gha`.
 - **`focused`** — requested non-group nodes stream stdout/stderr raw

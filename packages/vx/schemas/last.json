@@ -214,6 +214,10 @@
                   "items": { "type": "string" },
                   "description": "the declared output globs an exit 0 left matching no file: why the task failed"
                 },
+                "sandboxFailed": {
+                  "const": true,
+                  "description": "the command exited 0 and the sandbox's refusals alone failed it; the exit is vx's 1"
+                },
                 "storedDurationMs": {
                   "type": "number",
                   "description": "on a hit: the run time the entry was stored with, the work the hit skipped"

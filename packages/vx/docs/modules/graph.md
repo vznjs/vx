@@ -566,6 +566,7 @@ interface FailureFacts { // failed only
   notReady?: 'timeout' | 'exited' | 'spawn' // failed persistent task: why it never became ready
   inputMoved?: string // failed by inputs.stability.severity 'error': the input that changed ('' unnamed)
   outputsMissing?: readonly string[] // failed by vx's exit 1: the output globs an exit 0 left matching nothing
+  sandboxFailed?: true // failed by vx's exit 1: an exit 0 the sandbox's refusals alone failed
   restoreFailed?: true // a hit whose restore threw; in no cache count
   failedOutput?: string // failed command: its output log (output-log.ts), first 8 KiB + last 56 KiB, masked
 }

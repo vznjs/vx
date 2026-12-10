@@ -305,6 +305,11 @@ interface FailureFacts {
    * which failed it. The exit is vx's 1.
    */
   outputsMissing?: readonly string[]
+  /**
+   * The command exited 0 and the sandbox's refusals alone failed it. The
+   * exit is vx's 1.
+   */
+  sandboxFailed?: true
   /** A cache hit whose restore threw: no command ran, and it is in no cache column. */
   restoreFailed?: true
   /**
