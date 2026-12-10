@@ -236,6 +236,22 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     ])
   })
 
+  it('names the workspace root project with no grant for it on a pass', async () => {
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default { tasks: { t: {
+        exec: { command: 'ls > /dev/null', sandbox: { allow: { read: ['package.json'] } } },
+        cache: true, inputs: { files: ['lib/**'] }, outputs: { files: [] },
+      } } }\n`,
+    )
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    const lines = r.outcomes[0]?.sandbox?.lines ?? []
+    expect([r.outcomes[0]?.status, lines.length]).toEqual(['success', 1])
+    expect(lines[0]).toStartWith(`vx: the task passed after listing folders`)
+    expect(lines[0]).toContain(`${root} (it hid lib)`)
+    expect(lines[0]).toEndWith('If the task reads what they hold, grant what it reads there.')
+  })
+
   it('CONTROL: a cached pass that saw its project whole names nothing', async () => {
     expect(await hollow(['.'])).toEqual(['success', []])
   })

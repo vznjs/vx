@@ -272,7 +272,8 @@ export async function addHints(
   ) {
     const project = toRealPath(args.reportWithin)
     const partial = listedInPart(
-      denials.listed.filter((d) => atOrUnder(d, project)),
+      // As traced or resolved: the cheap cut before listedInPart's capped reads.
+      denials.listed.filter((d) => atOrUnder(d, args.reportWithin) || atOrUnder(d, project)),
       {
         granted: [...grantedRead, ...(args.config.walled?.reads ?? []), ...args.config.allowWrite],
         walls: [...baselines.denyRead, ...(args.config.walled?.walls ?? [])],
@@ -295,7 +296,7 @@ export async function addHints(
         }))
         .filter((p) => p.hidden.length > 0)
       if (unseen.length > 0)
-        violations.push(listedInPartHint(unseen, args.reportWithin, undefined, undefined, true))
+        violations.push(listedInPartHint(unseen, args.reportWithin, args.keyRoot, undefined, true))
     }
   }
 }
