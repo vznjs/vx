@@ -147,6 +147,7 @@ const OUTCOME_VIEW: Required<Omit<OutcomeView, 'isGroup'>> = {
   noCache: true,
   restoreFailed: true,
   outputsMissing: ['dist/**'],
+  sandboxFailed: true,
   storedDurationMs: 2,
   storedCpuMs: 3,
   storedPeakRssBytes: 4,
