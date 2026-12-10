@@ -211,11 +211,11 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
   // Following its first fix line (`read: ['go.mod']`), `go build ./...`
   // listed the project, found no package, built nothing and passed, cached
   // under a key folding every Go file.
-  const hollow = async (read: string[]) => {
+  const hollow = async (read: string[], cache = true) => {
     const app = await addProject(root, 'app', {
       config: `export default { tasks: { t: {
         exec: { command: 'ls > /dev/null', sandbox: { allow: { read: ${JSON.stringify(read)} } } },
-        cache: true, inputs: { files: ['src/**', 'package.json'] }, outputs: { files: [] },
+        cache: ${cache}, inputs: { files: ['src/**', 'package.json'] }, outputs: { files: [] },
       } } }\n`,
     })
     await mkdir(path.join(app, 'src'))
@@ -229,11 +229,31 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
       'success',
       [
         `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-          `files its key holds, so it never saw them and the pass may be hollow: ` +
+          `its inputs, so it never saw them and the pass may be hollow: ` +
           `${root}/packages/app (it hid src). If the task reads what they hold, grant the ` +
           "folder, e.g. `allow: { read: ['.'] }`.",
       ],
     ])
+  })
+
+  // A test task is often uncached: green having tested nothing is the same
+  // miss. vx keys no file list for it, so its declared globs are asked.
+  it('is named beside an uncached pass by its declared input globs', async () => {
+    expect(await hollow(['package.json'], false)).toEqual([
+      'success',
+      [
+        `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+          `its inputs, so it never saw them and the pass may be hollow: ` +
+          `${root}/packages/app (it hid src). If the task reads what they hold, grant the ` +
+          "folder, e.g. `allow: { read: ['.'] }`.",
+      ],
+    ])
+  })
+
+  it('CONTROL: an uncached pass whose hidden entries no input glob reaches names nothing', async () => {
+    await mkdir(path.join(root, 'packages', 'app', 'notes'), { recursive: true })
+    await writeFile(path.join(root, 'packages', 'app', 'notes', 'n.md'), 'n\n')
+    expect(await hollow(['package.json', 'src/'], false)).toEqual(['success', []])
   })
 
   it('names the workspace root project with no grant for it on a pass', async () => {

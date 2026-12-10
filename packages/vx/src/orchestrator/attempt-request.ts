@@ -1,6 +1,8 @@
 // The request one attempt hands its executor.
 
+import path from 'node:path'
 import type { ExecuteRequest } from '../exec/index.js'
+import { relPosix } from '../util/index.js'
 import { dependencyReads, sandboxRequestFor } from '../sandbox/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
@@ -136,7 +138,21 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
           }),
         }
       : sb.sandbox
-  return { ...base, sandbox, signal: m.signal.request(local) }
+  const inputs = policy.cacheable ? undefined : node.config.inputs
+  const globs =
+    inputs === undefined
+      ? []
+      : [
+          ...inputs.files.map((f) =>
+            path.posix.join(relPosix(args.run.workspaceRoot, node.projectDir), f),
+          ),
+          ...(inputs.workspaceFiles ?? []),
+        ].filter((g) => !g.startsWith('!') && !g.includes('/!'))
+  return {
+    ...base,
+    sandbox: globs.length === 0 ? sandbox : { ...sandbox, inputGlobs: globs },
+    signal: m.signal.request(local),
+  }
 }
 
 /**

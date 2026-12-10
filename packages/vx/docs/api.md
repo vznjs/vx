@@ -848,6 +848,7 @@ export interface ExecuteSandbox {
   readonly dependencyReported?: readonly string[]
   readonly readableDeps?: readonly ReadableOutputs[]
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
+  readonly inputGlobs?: readonly string[]
 }
 ```
 

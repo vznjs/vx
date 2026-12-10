@@ -4,7 +4,7 @@
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import type { SandboxViolation } from '../exec/index.js'
+import type { InputFile, SandboxViolation } from '../exec/index.js'
 import { relPosix, statOrAbsent, taskGlobOf } from '../util/index.js'
 import { atOrUnder, isCredential, jsString, toRealPath, wildcardAt } from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
@@ -266,8 +266,7 @@ export async function addHints(
     exitCode === 0 &&
     process.platform === 'linux' &&
     args.keyRoot !== undefined &&
-    args.keyedFiles !== undefined &&
-    args.keyedFiles.length > 0 &&
+    ((args.keyedFiles?.length ?? 0) > 0 || (args.inputGlobs?.length ?? 0) > 0) &&
     denials.listed.length > 0
   ) {
     const project = toRealPath(args.reportWithin)
@@ -285,14 +284,11 @@ export async function addHints(
     ).filter((p) => atOrUnder(p.dir, project))
     if (partial.length > 0) {
       const root = toRealPath(args.keyRoot)
-      const keyed = new Set<string>()
-      for (const f of args.keyedFiles)
-        for (let p = f.path; p !== '.' && p !== '' && !keyed.has(p); p = path.posix.dirname(p))
-          keyed.add(p)
+      const keyed = inputsAt(args.keyedFiles ?? [], args.inputGlobs ?? [])
       const unseen = partial
         .map(({ dir, hidden }) => ({
           dir,
-          hidden: hidden.filter((n) => keyed.has(relPosix(root, path.join(dir, n)))),
+          hidden: hidden.filter((n) => keyed(relPosix(root, path.join(dir, n)))),
         }))
         .filter((p) => p.hidden.length > 0)
       if (unseen.length > 0)
@@ -533,6 +529,30 @@ function listedInPart(
 }
 
 /**
+ * Whether a workspace-relative path is, or holds, one of a task's inputs:
+ * a cached task's keyed files, or an uncached one's declared globs (no
+ * file list is keyed for it), a folder holding what a glob may match.
+ */
+function inputsAt(files: readonly InputFile[], globs: readonly string[]): (rel: string) => boolean {
+  const keyed = new Set<string>()
+  for (const f of files)
+    for (let p = f.path; p !== '.' && p !== '' && !keyed.has(p); p = path.posix.dirname(p))
+      keyed.add(p)
+  const segs = globs.map((g) => g.split('/').map((s) => (s === '**' ? s : new Bun.Glob(s))))
+  return (rel) =>
+    keyed.has(rel) ||
+    segs.some((g) => {
+      const parts = rel.split('/')
+      for (let i = 0; i < parts.length; i++) {
+        const s = g[i]
+        if (s === '**') return true
+        if (s === undefined || !s.match(parts[i]!)) return false
+      }
+      return true
+    })
+}
+
+/**
  * The note for folders listed in part: each and what it hid, deepest
  * first, and a grant of the deepest that is not the workspace root (an
  * agent applies a suggestion as given, and the root's grant reads every
@@ -555,7 +575,7 @@ function listedInPartHint(
   const folder = partial.find((p) => p.dir !== top)?.dir
   const said = passed
     ? `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-      `files its key holds, so it never saw them and the pass may be hollow: ` +
+      `its inputs, so it never saw them and the pass may be hollow: ` +
       `${each.join(', ')}${more}.`
     : `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
       `there, and no violation names that: ${each.join(', ')}${more}.`

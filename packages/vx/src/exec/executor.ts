@@ -169,6 +169,12 @@ export interface ExecuteSandbox {
    * elsewhere goes without it.
    */
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
+  /**
+   * An uncached task's declared input globs, from the workspace root, its
+   * `!` entries left out: no file list is keyed for it, so the note on a
+   * pass that never saw its inputs asks these.
+   */
+  readonly inputGlobs?: readonly string[]
 }
 
 /** A task and its declared outputs, as globs from the workspace root (`ExecuteSandbox.outputOwners`). */
