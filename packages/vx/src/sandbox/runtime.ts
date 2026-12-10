@@ -792,6 +792,8 @@ interface Prepared {
   heldEntries: Map<string, Set<string>>
   /** `widened`, plus each glob's directory no read grant shows: whose reads are judged. */
   readJudged: Map<string, Set<string>>
+  /** Its grants reach another task's output with no edge: its granted reads were traced for it. */
+  othersTraced: boolean
 }
 
 /**
@@ -825,9 +827,9 @@ async function prepareAttempt(
 ): Promise<{ prepared: Prepared } | { result: AttemptResult }> {
   const trace = await traceFor(args.config.weakerWhenNested === true)
   const widened = widenedEntries(args.config.allowWrite)
-  const tracePaths =
-    trace &&
-    (widened.size > 0 || (await readsOthersOutputs(args, args.config.allowRead).catch(() => false)))
+  const othersTraced =
+    trace !== false && (await readsOthersOutputs(args, args.config.allowRead).catch(() => false))
+  const tracePaths = trace && (widened.size > 0 || othersTraced)
   let wrap: Wrap
   try {
     wrap = await wrapSandboxedCommand({
@@ -858,7 +860,7 @@ async function prepareAttempt(
     const entries = heldEntries.get(dir)
     if (entries !== undefined) readJudged.set(dir, entries)
   }
-  return { prepared: { wrap, widened, heldEntries, readJudged } }
+  return { prepared: { wrap, widened, heldEntries, readJudged, othersTraced } }
 }
 
 /** The sandboxed command, spawned, and the trace log it writes. */
@@ -1186,10 +1188,9 @@ async function attemptDenials(
         ]
       : []
   // A note never breaks a run.
-  const othersRead =
-    process.platform === 'linux'
-      ? await othersOutputReadsNote(trace, args).catch(() => undefined)
-      : undefined
+  const othersRead = prepared.othersTraced
+    ? await othersOutputReadsNote(trace, args).catch(() => undefined)
+    : undefined
   if (straceLog) {
     // Listed until the unlink lands, as the run lock's taking (item 868).
     await unlink(straceLog).catch(() => undefined)

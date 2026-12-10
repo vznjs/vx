@@ -165,10 +165,10 @@ export interface ExecuteSandbox {
    */
   readonly readableDeps?: readonly ReadableOutputs[]
   /**
-   * The other locked tasks' declared outputs (globs from `root`), asked
-   * only once a write was refused outside the project: a write into one
-   * is its owner's, never a grant. Only in this process; a request sent
-   * elsewhere goes without it.
+   * The other locked tasks' declared outputs (globs from `root`): a write
+   * into one is its owner's, never a grant, and on Linux a granted read of
+   * one with no `dependsOn` edge is noted (asked before the spawn). Only in
+   * this process; a request sent elsewhere goes without it.
    */
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
   /**

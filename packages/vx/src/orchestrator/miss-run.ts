@@ -39,7 +39,7 @@ export interface AttemptSandbox {
   withheld: WithheldLink[]
   /** The dependencies' outputs: a write refused there is granted no fix. */
   upstreamOutputs: string[]
-  /** The other locked tasks' declared outputs, asked only after a refusal (`outputOwners`). */
+  /** The other locked tasks' declared outputs, built once a run (`outputOwners`). */
   owners?: readonly OutputOwner[]
   /** Its executor listed them where it ran: `upstreamOutputs` is read here only after a refusal. */
   listedThere?: boolean

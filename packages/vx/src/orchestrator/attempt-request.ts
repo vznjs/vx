@@ -1,6 +1,6 @@
 // The request one attempt hands its executor.
 
-import type { ExecuteRequest } from '../exec/index.js'
+import type { ExecuteRequest, OutputOwnerOf } from '../exec/index.js'
 import { dependencyReads, sandboxRequestFor } from '../sandbox/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
@@ -111,6 +111,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
       ]
     : undefined
   const owners = args.run.outputOwners
+  let ownersOf: Promise<{ root: string; owners: readonly OutputOwnerOf[] }> | undefined
   const sandbox = there
     ? {
         ...sb.sandbox,
@@ -132,10 +133,9 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     : local && owners !== undefined
       ? {
           ...sb.sandbox,
-          outputOwners: async () => ({
-            root: args.run.workspaceRoot,
-            owners: await owners(node),
-          }),
+          // Asked before the spawn and again after it: walked once.
+          outputOwners: () =>
+            (ownersOf ??= owners(node).then((o) => ({ root: args.run.workspaceRoot, owners: o }))),
         }
       : sb.sandbox
   // An uncached task keys no file list up front: resolved only when the

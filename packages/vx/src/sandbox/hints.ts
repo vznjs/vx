@@ -6,7 +6,15 @@ import path from 'node:path'
 import os from 'node:os'
 import type { OutputOwnerOf, SandboxViolation } from '../exec/index.js'
 import { relPosix, staticPrefix, statOrAbsent, taskGlobOf } from '../util/index.js'
-import { absolutize, atOrUnder, isCredential, jsString, toRealPath, wildcardAt } from './paths.js'
+import {
+  absolutize,
+  atOrUnder,
+  isCredential,
+  jsString,
+  realPathOnce,
+  toRealPath,
+  wildcardAt,
+} from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
 import { deniedCalls, hiddenReadsOutside, refusedWritesOutside } from './violations.js'
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
@@ -794,16 +802,18 @@ export function readableUnder(dir: string, granted: readonly string[]): boolean 
   })
 }
 
-/** Where each output of a task outside the dependsOn closure starts. */
+/**
+ * Where each output of a task outside the dependsOn closure starts. A head
+ * of `.` (`**\/*.tsbuildinfo` at the root) is left out: it reaches every
+ * grant, and would trace every task's reads to note a rare one.
+ */
 function otherHeads(owners: readonly OutputOwnerOf[], root: string, real = true): string[] {
   const at = real ? toRealPath(root) : root
   return owners
     .filter((o) => o.dependency !== true)
-    .flatMap((o) => o.files.filter((g) => !g.startsWith('!')))
-    .map((g) => {
-      const head = path.join(at, staticPrefix(g).replace(/^\.$/, ''))
-      return real ? toRealPath(head) : head
-    })
+    .flatMap((o) => o.files.filter((g) => !g.startsWith('!')).map((g) => staticPrefix(g)))
+    .filter((h) => h !== '.' && h !== '')
+    .map((h) => (real ? toRealPath(path.join(at, h)) : path.join(at, h)))
 }
 
 /**
@@ -839,22 +849,21 @@ export async function othersOutputReadsNote(
   if (args.outputOwners === undefined || trace.length === 0) return undefined
   const known = await args.outputOwners().catch(() => undefined)
   if (known === undefined) return undefined
-  const others = othersOutputsAt(known.owners, args.reportWithin, known.root)
-  // A path under no head is passed by its spelling, before a realpath per
-  // read: a lint's 15,000 opens cost ~40 ms more resolved one by one.
+  // A path under no head is passed by its spelling, before a realpath:
+  // a lint's 15,000 opens cost ~40 ms more resolved one by one.
   const heads = [
     ...otherHeads(known.owners, known.root),
     ...otherHeads(known.owners, known.root, false),
   ]
+  const real = realPathOnce()
   const read = new Set<string>()
   for (const c of deniedCalls(trace, args.cwd, true)) {
-    if (c.read !== true) continue
+    // Granted reads only: a refused one has its note (`hiddenReadsNotes`).
+    if (c.read !== true || c.errno !== '') continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
-    if (!heads.some((h) => atOrUnder(spelled, h))) continue
-    const abs = toRealPath(spelled)
-    const owner = others.of(abs)
-    if (owner !== undefined && !owner.dependency) read.add(abs)
+    if (heads.some((h) => atOrUnder(spelled, h))) read.add(real(spelled))
   }
+  // `othersOutputsHint` names only an owner outside the dependsOn closure.
   const records = [...read].map((p): SandboxViolation => ({
     line: '',
     timestamp: new Date(),
