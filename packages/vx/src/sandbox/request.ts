@@ -310,31 +310,32 @@ export async function sandboxRequestFor(
   // `outputs: { files: [] }` held another branch's build after a switch.
   // So is a keyed project a read grant reaches: `tsc -b` with
   // `read: ['../core']` built against core's undeclared `lib/` from
-  // another branch.
-  const readGrants = (sandbox.allow?.read ?? [])
-    .filter((r) => !r.startsWith('!'))
-    .map((r) => toRealPath(path.resolve(node.projectDir, expandHome(grantPrefix(r)))))
-  const reached = [
-    ...new Set([
-      ...links.keyedGranted,
-      ...[...(keyed ?? [])].filter((d) => {
-        const real = toRealPath(d)
-        // A nested project is walled from its parent's own grants.
-        const covered = (r: string): boolean => atOrUnder(real, r) && !atOrUnder(real, home)
-        return real !== home && readGrants.some((r) => covered(r) || atOrUnder(r, real))
-      }),
-    ]),
-  ]
-  const unkeyed =
-    keyed === undefined || ignoredOf === undefined
-      ? []
-      : (
-          await Promise.all(
-            reached.map(async (dir) =>
-              (await ignoredOf(dir)).map((p) => ({ dir, path: toRealPath(p) })),
-            ),
-          )
-        ).flat()
+  // another branch. Not one holding this project (the root's), which every
+  // grant is under, nor one nested in it, walled from its grants; and not
+  // a nested project of the one reached, whose files no task there writes.
+  const unkeyedOf = async (dir: string, nestedIn: readonly string[]) =>
+    (await ignoredOf!(dir))
+      .map((p) => ({ dir, path: toRealPath(p) }))
+      .filter((u) => !nestedIn.some((n) => atOrUnder(u.path, n)))
+  const unkeyed: Array<{ dir: string; path: string }> = []
+  if (keyed !== undefined && ignoredOf !== undefined) {
+    const readGrants = (sandbox.allow?.read ?? [])
+      .filter((r) => !r.startsWith('!'))
+      .map((r) => toRealPath(path.resolve(node.projectDir, expandHome(grantPrefix(r)))))
+      // One inside the project reaches no other: no keyed dir is resolved.
+      .filter((r) => !atOrUnder(r, home))
+    const byGrant = (readGrants.length === 0 ? [] : [...keyed]).filter((d) => {
+      if (links.keyedGranted.includes(d)) return false
+      const real = toRealPath(d)
+      if (atOrUnder(home, real) || atOrUnder(real, home)) return false
+      return readGrants.some((r) => atOrUnder(real, r) || atOrUnder(r, real))
+    })
+    const found = await Promise.all([
+      ...links.keyedGranted.map((d) => unkeyedOf(d, nestedOf(d).map(toRealPath))),
+      ...byGrant.map((d) => unkeyedOf(d, nestedOf(d).map(toRealPath))),
+    ])
+    unkeyed.push(...found.flat())
+  }
   const depDirs = [
     ...links.granted.flatMap((g) => punchWalls(g, linkedWalls)),
     ...dependencyOutputs,
@@ -740,7 +741,7 @@ export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']>
   placeholders: Placeholder[]
   withheld: WithheldLink[]
-  /** A granted package's ignored paths no task declares (canonical), by its dir as vx holds it. */
+  /** Ignored paths no task declares in a keyed project a link or read grant reaches (canonical), by its dir as vx holds it. */
   unkeyed: Array<{ dir: string; path: string }>
 }
 

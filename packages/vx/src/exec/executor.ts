@@ -189,7 +189,7 @@ export interface ExecuteSandbox {
    */
   readonly inputFiles?: () => Promise<readonly string[]>
   /**
-   * Paths git ignores in a linked dependency the task may read that no
+   * Paths git ignores in a keyed project a link or read grant reaches that no
    * task declares (absolute, canonical), each with the folded tasks of its
    * project (who may write it): no hit lays them, so on Linux a read of
    * one is noted. Only in this process, like `outputOwners`.

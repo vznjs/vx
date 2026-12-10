@@ -860,7 +860,7 @@ async function prepareAttempt(
 ): Promise<{ prepared: Prepared } | { result: AttemptResult }> {
   const trace = await traceFor(args.config.weakerWhenNested === true)
   const widened = widenedEntries(args.config.allowWrite)
-  // A linked dependency's undeclared files lie in a grant by construction.
+  // A reached dependency's undeclared files lie in a grant by construction.
   const othersTraced =
     trace !== false &&
     ((args.unkeyedReads?.length ?? 0) > 0 ||

@@ -300,6 +300,27 @@ describe.skipIf(!available || process.platform !== 'linux')(
     )
 
     it(
+      'CONTROL: a project nested in the one a grant reaches is not its to declare',
+      async () => {
+        const { app } = await producer([])
+        await rm(path.join(app, 'node_modules'), { recursive: true })
+        const tools = path.join(fixture.root, 'packages/x-b/tools')
+        await mkdir(path.join(tools, 'dist'), { recursive: true })
+        await writeFile(path.join(tools, 'dist/t.js'), 't\n')
+        await writeFile(path.join(tools, 'vx.config.mjs'), 'export default { tasks: {} }\n')
+        await writeFile(
+          path.join(app, 'vx.config.mjs'),
+          granted(['^build']).replace('../x-b/dist/b.js', '../x-b/tools/dist/t.js'),
+        )
+        const r = await runTest()
+        expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
+          expect.stringContaining('git ignores'),
+        )
+      },
+      TIMEOUT,
+    )
+
+    it(
       'CONTROL: a grant of a project no key folds notes nothing',
       async () => {
         const { app } = await producer([])

@@ -967,7 +967,8 @@ export async function othersOutputReadsNote(
 }
 
 /**
- * The note for a granted read of a linked dependency's file git ignores
+ * The note for a granted read of a keyed dependency's file git ignores,
+ * reached by a link or a read grant,
  * and no task declares (`ExecuteSandbox.unkeyedReads`): no key holds it
  * and no hit lays it, so `dist/` written under `outputs: { files: [] }`
  * held another branch's build after a switch, and the reader cached what
@@ -1001,7 +1002,7 @@ export function unkeyedReadsNote(
   const shown = [...read.keys()].sort().map((p) => relPosix(toRealPath(root), p))
   const more = shown.length > 3 ? ` and ${shown.length - 3} more` : ''
   const tasks = [...new Set([...read.values()].flat())].sort()
-  const who = tasks.length === 0 ? 'the task that writes them' : tasks.join(' or ')
+  const who = tasks.length === 0 ? 'a task' : tasks.join(' or ')
   return {
     timestamp: new Date(),
     hint: true,
