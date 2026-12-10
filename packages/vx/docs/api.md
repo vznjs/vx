@@ -1807,6 +1807,7 @@ export interface OutcomeView {
   notReady?: 'timeout' | 'exited' | 'spawn'
   inputMoved?: string
   outputsMissing?: readonly string[]
+  sandboxFailed?: true
   blockedBy?: string
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string }
   admissionHeldMs?: number

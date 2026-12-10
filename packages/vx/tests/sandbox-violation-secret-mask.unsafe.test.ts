@@ -6,6 +6,7 @@ import { realpathSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { decodeOutputLog } from '../src/orchestrator/output-log.js'
+import { outcomeLabel, projectOutcome } from '../src/report/events.js'
 import { run } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -82,5 +83,36 @@ describe.skipIf(!available || process.platform !== 'linux')('a retry after a vio
       .map((c) => c.text)
       .join('')
     expect(kept).toContain(`${root}/packages/p/undeclared`)
+  })
+})
+
+// A shell that exited 0 and failed on a refused read alone was labelled
+// `failed (exit 1, 1 sandbox violation)`: the reader looked for a command
+// failure that never happened.
+describe.skipIf(!available || process.platform !== 'linux')('an exit 0 the sandbox failed', () => {
+  let root: string
+  beforeEach(async () => {
+    root = realpathSync(await makeWorkspace({ prefix: 'vx-violation-exit0-' }))
+  })
+  afterEach(() => rm(root, { recursive: true, force: true }))
+
+  const label = async (command: string) => {
+    await addProject(root, 'p', {
+      config: `export default { tasks: { build: { exec: {
+        command: '${command}',
+        sandbox: { allow: { read: ['src/'] } },
+      } } } }\n`,
+      files: { 'src/a': 'a', 'notes.md': 'n' },
+    })
+    const r = await run({ cwd: root, tasks: ['build'], log: quiet })
+    return outcomeLabel(projectOutcome(r.outcomes[0]!))
+  }
+
+  it('says the command exited 0', async () => {
+    expect(await label('cat notes.md; true')).toBe('failed (exited 0, 1 sandbox violation)')
+  })
+
+  it('CONTROL: a command that failed keeps its exit', async () => {
+    expect(await label('cat notes.md')).toBe('failed (exit 1, 1 sandbox violation)')
   })
 })

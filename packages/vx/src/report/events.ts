@@ -285,6 +285,8 @@ export interface OutcomeView {
   inputMoved?: string
   /** The output globs an exit 0 left matching nothing (see `TaskOutcome`). */
   outputsMissing?: readonly string[]
+  /** The command exited 0 and the sandbox's refusals alone failed it (see `TaskOutcome`). */
+  sandboxFailed?: true
   /** A skipped task: the failed (or aborted) task at the root of the block
    *  (see `TaskOutcome`); absent for fail-fast's skip, which nothing blocked. */
   blockedBy?: string
@@ -355,6 +357,7 @@ export function outcomeLabel(
         | 'notReady'
         | 'inputMoved'
         | 'outputsMissing'
+        | 'sandboxFailed'
         | 'blockedBy'
         | 'otherPlatform'
       >,
@@ -367,6 +370,16 @@ export function outcomeLabel(
   if (o.status === 'failed') {
     const violations = 'taskId' in o ? o.sandboxViolations : o.sandbox?.violations
     if (o.outputsMissing !== undefined) return missingOutputsLabel(o.outputsMissing, violations)
+    // The shell's exit 0 failed on the refusals alone: `exit 1` names
+    // nothing the command did.
+    if (
+      o.sandboxFailed === true &&
+      o.timedOut !== true &&
+      o.notReady === undefined &&
+      violations !== undefined &&
+      violations > 0
+    )
+      return `failed (exited 0, ${violations} sandbox violation${violations === 1 ? '' : 's'})`
     return failedLabel(o.exitCode, o.timedOut, violations, o.notReady, o.inputMoved)
   }
   if (o.status === 'skipped') return skippedLabel(o)
@@ -497,6 +510,7 @@ export function projectOutcome(outcome: TaskOutcome): OutcomeView {
   if (outcome.notReady !== undefined) view.notReady = outcome.notReady
   if (outcome.inputMoved !== undefined) view.inputMoved = outcome.inputMoved
   if (outcome.outputsMissing !== undefined) view.outputsMissing = outcome.outputsMissing
+  if (outcome.sandboxFailed === true) view.sandboxFailed = true
   if (outcome.blockedBy !== undefined) view.blockedBy = outcome.blockedBy
   if (outcome.otherPlatform !== undefined) view.otherPlatform = outcome.otherPlatform
   if (outcome.cache?.restored !== undefined) view.restored = outcome.cache.restored

@@ -537,7 +537,11 @@ async function classifyExit(
   // something the key never folded is not a safe thing to replay. A task
   // that survives the denial is the dangerous case: the run that succeeds
   // and caches a wrong result.
-  if (policy.sandboxed && violations.some((v) => v.hint !== true) && code === 0) code = 1
+  m.sandboxFailed = undefined
+  if (policy.sandboxed && violations.some((v) => v.hint !== true) && code === 0) {
+    code = 1
+    m.sandboxFailed = true
+  }
   // A child SIGTERMed for exceeding the timeout is a genuine failure: a line
   // says so. One that outlived the grace died of the SIGKILL, and the line
   // names that.

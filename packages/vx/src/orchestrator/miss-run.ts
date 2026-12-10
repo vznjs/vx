@@ -77,6 +77,8 @@ export interface MissRun {
   state?: StateStamps | undefined
   /** The output globs the last attempt's exit 0 left matching nothing, which failed it. */
   outputsMissing?: readonly string[] | undefined
+  /** The last attempt's command exited 0 and only the sandbox's refusals failed it. */
+  sandboxFailed?: true | undefined
 }
 
 /** The attempt before this one, which stands if this one is withdrawn. */
