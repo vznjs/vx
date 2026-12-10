@@ -1308,11 +1308,10 @@ async function runOnBus(
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
       unkeyedIgnoredOf: unkeyedIgnoredOf(
         ignoredUnder,
-        () =>
-          [...prepared.projects.values()].map((p) => ({
-            dir: p.dir,
-            tasks: Object.values(p.config.tasks ?? {}),
-          })),
+        // Every locked project: one outside a scoped run's closure may
+        // declare an output inside a dependency (`outputs.workspaceFiles`).
+        async () =>
+          (await locked()).map((p) => ({ dir: p.dir, tasks: Object.values(p.config.tasks ?? {}) })),
         workspaceRoot,
       ),
       // Every locked project: a scoped run (`vx run web#build`) loads only its

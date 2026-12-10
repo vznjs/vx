@@ -1204,7 +1204,10 @@ async function attemptDenials(
   const othersRead = prepared.othersTraced
     ? await othersOutputReadsNote(trace, args).catch(() => undefined)
     : undefined
-  const unkeyedRead = prepared.othersTraced ? unkeyedReadsNote(trace, args) : undefined
+  let unkeyedRead: SandboxViolation | undefined
+  try {
+    unkeyedRead = prepared.othersTraced ? unkeyedReadsNote(trace, args) : undefined
+  } catch {}
   if (straceLog) {
     // Listed until the unlink lands, as the run lock's taking (item 868).
     await unlink(straceLog).catch(() => undefined)

@@ -536,7 +536,7 @@ describe('K(T) under --exclude-dependencies', () => {
   )
 })
 
-// What a dependant granted a keyed package whole is walled from: the
+// What a dependant granted a keyed package whole is warned of reading: the
 // ignored paths no key answers for. `dist/` under `outputs: { files: [] }`
 // was laid by no hit and held another branch's build.
 describe('unkeyedIgnoredOf', () => {
@@ -555,11 +555,11 @@ describe('unkeyedIgnoredOf', () => {
     ['dist', 'node_modules', 'lib/node_modules', 'gen', 'src/generated'].map((p) =>
       path.join(ui, p),
     )
-  const walls = async (tasks: Partial<TaskConfig>[], others: Partial<TaskConfig>[] = []) =>
+  const unkeyed = async (tasks: Partial<TaskConfig>[], others: Partial<TaskConfig>[] = []) =>
     (
       await unkeyedIgnoredOf(
         async () => ignored(),
-        () => [
+        async () => [
           { dir: ui, tasks: tasks as TaskConfig[] },
           { dir: path.join(root, 'app'), tasks: others as TaskConfig[] },
         ],
@@ -567,30 +567,30 @@ describe('unkeyedIgnoredOf', () => {
       )(ui)
     ).map((p) => path.relative(ui, p))
 
-  it('walls what no task names, never node_modules', async () => {
-    expect(await walls([{ outputs: { files: [] } }])).toEqual(['dist', 'gen', 'src/generated'])
+  it('names what no task names, never node_modules', async () => {
+    expect(await unkeyed([{ outputs: { files: [] } }])).toEqual(['dist', 'gen', 'src/generated'])
   })
 
   it('leaves a declared output and an ignored input head, split around them', async () => {
     const t = { outputs: { files: ['dist/client/**'] }, inputs: { files: ['gen/x/**'] } }
-    expect((await walls([t])).sort()).toEqual(['dist/server', 'gen/y', 'src/generated'])
+    expect((await unkeyed([t])).sort()).toEqual(['dist/server', 'gen/y', 'src/generated'])
   })
 
   // A glob keys no ignored file: `src/**` does not key `src/generated`.
-  it('walls an ignored path under a narrower input glob', async () => {
+  it('names an ignored path under a narrower input glob', async () => {
     expect(
-      await walls([{ inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } }]),
+      await unkeyed([{ inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } }]),
     ).toEqual(['gen', 'src/generated'])
   })
 
   it("leaves another project's task's declared output there", async () => {
-    expect(await walls([], [{ outputs: { files: [], workspaceFiles: ['ui/gen/**'] } }])).toEqual([
+    expect(await unkeyed([], [{ outputs: { files: [], workspaceFiles: ['ui/gen/**'] } }])).toEqual([
       'dist',
       'src/generated',
     ])
   })
 
-  it('walls nothing where an output may lie anywhere in the project', async () => {
-    expect(await walls([{ outputs: { files: ['*.tsbuildinfo'] } }])).toEqual([])
+  it('names nothing where an output may lie anywhere in the project', async () => {
+    expect(await unkeyed([{ outputs: { files: ['*.tsbuildinfo'] } }])).toEqual([])
   })
 })

@@ -777,7 +777,8 @@ task declares (`unkeyedReadsNote`, `ExecuteSandbox.unkeyedReads`, M
 2026-12-10): `ui#build` under `outputs: { files: [] }` wrote `dist/`,
 no hit laid it, and after a branch switch a dependant read the other
 branch's build. The note names the files and the tasks that may write
-them. A task with such a path in reach traces its granted reads too.
+them. A task with such a path in reach traces its granted reads too
+(the same ~4%), and only on Linux is git asked for those paths.
 Other unkeyed reads stay silent.
 
 A cached task whose key holds a file outside the project that no grant

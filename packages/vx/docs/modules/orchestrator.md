@@ -1021,7 +1021,9 @@ export function nestedDirsOf(
 ): (projectDir: string) => readonly string[]
 export function unkeyedIgnoredOf(
   ignoredIn: (dir: string) => Promise<readonly string[]>,
-  projects: () => Iterable<{ readonly dir: string; readonly tasks: readonly TaskConfig[] }>,
+  projects: () => Promise<
+    Iterable<{ readonly dir: string; readonly tasks: readonly TaskConfig[] }>
+  >,
   workspaceRoot: string,
 ): (projectDir: string) => Promise<readonly string[]>
 ```

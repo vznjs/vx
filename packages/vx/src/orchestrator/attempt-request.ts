@@ -97,7 +97,8 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     deps.reads,
     deps.reported,
     args.run.nestedDirsOf,
-    local ? args.run.unkeyedIgnoredOf : undefined,
+    // Noted only from Linux's trace: elsewhere git is not asked.
+    local && process.platform === 'linux' ? args.run.unkeyedIgnoredOf : undefined,
   )
   m.sandbox.placeholders = sb.placeholders
   m.sandbox.withheld = sb.withheld

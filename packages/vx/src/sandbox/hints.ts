@@ -891,9 +891,14 @@ export function unkeyedReadsNote(
   if (unkeyed.length === 0 || trace.length === 0) return undefined
   const real = realPathOnce()
   const read = new Map<string, readonly string[]>()
+  // Resolved only where a segment names one (`dist`): a lint's 15,000
+  // opens cost ~40 ms more resolved one by one (`othersOutputReadsNote`).
+  const names = new Set(unkeyed.map((u) => path.basename(u.path)))
   for (const c of deniedCalls(trace, args.cwd, true)) {
     if (c.read !== true || c.errno !== '') continue
-    const p = real(absolutize(c.rawPath, c.dir ?? args.cwd))
+    const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
+    if (!spelled.split(path.sep).some((s) => names.has(s))) continue
+    const p = real(spelled)
     const u = unkeyed.find((x) => atOrUnder(p, x.path))
     if (u !== undefined && !read.has(p)) read.set(p, u.tasks)
   }

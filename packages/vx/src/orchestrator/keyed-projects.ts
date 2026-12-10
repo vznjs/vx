@@ -143,12 +143,13 @@ export function nestedDirsOf(
  */
 export function unkeyedIgnoredOf(
   ignoredIn: (dir: string) => Promise<readonly string[]>,
-  projects: () => Iterable<{ readonly dir: string; readonly tasks: readonly TaskConfig[] }>,
+  projects: () => Promise<
+    Iterable<{ readonly dir: string; readonly tasks: readonly TaskConfig[] }>
+  >,
   workspaceRoot: string,
 ): (projectDir: string) => Promise<readonly string[]> {
-  let claims: { outputs: string[]; inputs: string[]; anywhere: string[] } | undefined
-  const claimed = () => {
-    if (claims !== undefined) return claims
+  let claims: Promise<{ outputs: string[]; inputs: string[]; anywhere: string[] }> | undefined
+  const claimed = async () => {
     const c: { outputs: string[]; inputs: string[]; anywhere: string[] } = {
       outputs: [],
       inputs: [],
@@ -163,7 +164,7 @@ export function unkeyedIgnoredOf(
         else c.inputs.push(at)
       }
     }
-    for (const { dir, tasks } of projects()) {
+    for (const { dir, tasks } of await projects()) {
       for (const t of tasks) {
         add(dir, t.outputs?.files, true)
         add(workspaceRoot, t.outputs?.workspaceFiles, true)
@@ -171,11 +172,11 @@ export function unkeyedIgnoredOf(
         add(workspaceRoot, t.inputs?.workspaceFiles, false)
       }
     }
-    return (claims = c)
+    return c
   }
   const under = (p: string, d: string): boolean => p === d || p.startsWith(d + path.sep)
   return async (dir) => {
-    const c = claimed()
+    const c = await (claims ??= claimed())
     if (c.anywhere.some((a) => under(dir, a) || under(a, dir))) return []
     const walls: string[] = []
     const visit = (p: string): void => {
