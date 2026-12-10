@@ -5,11 +5,11 @@ description: vx remembers what a task made and skips the work when nothing it re
 
 import Demo from '../../../components/Demo.astro'
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
-import { cacheKey } from '../../../components/docs/pictures.js'
-import { runEnds, cacheHome } from '../../../components/docs/pictures/caching.js'
+import { cacheHome } from '../../../components/docs/pictures/caching.js'
 import { Aside } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Compare, Takeaway, NextStep } from '../../../components/learn'
 import ErrorFinder from '../../../components/docs/troubleshooting/ErrorFinder.astro'
+import { CacheDecide } from '../../../components/story'
 
 Run a build twice. The second time, vx does no work: it puts back what the first run made.
 
@@ -154,11 +154,9 @@ vx lock
   tasks it depends on. Same inputs, same key.
 </Concept>
 
-<Diagram {...cacheKey} />
+A stored key is a **hit**. Then vx looks at the outputs on disk, and ends the task with one of three words. Pick a case:
 
-A stored key is a **hit**. Then vx looks at the outputs on disk, and ends the task with one of three words:
-
-<Diagram {...runEnds} />
+<CacheDecide />
 
 <Takeaway>read the last word of a run and know what vx did.</Takeaway>
 

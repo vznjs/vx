@@ -7,7 +7,8 @@ import { Aside, Badge, Tabs, TabItem } from '@astrojs/starlight/components'
 import Timeline from '../../../components/running/Timeline.astro'
 import ProjectMap from '../../../components/running/ProjectMap.astro'
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
-import { cacheKey, taskGraph } from '../../../components/docs/pictures.js'
+import { taskGraph } from '../../../components/docs/pictures.js'
+import { TaskFiles } from '../../../components/story'
 import GraphExplorer from '../../../components/demos/GraphExplorer.astro'
 import demoPlan from '../../../components/demos/model/graph-explorer-demo.json'
 import DependsOn from '../../../components/demos/DependsOn.astro'
@@ -260,7 +261,7 @@ build: {
 vx hashes the inputs into a **key**. A key it has seen restores the
 outputs instead of running:
 
-<Diagram {...cacheKey} />
+<TaskFiles />
 
 Give `web`'s build the same three fields, then run it twice. The second
 run finds both keys:

@@ -13,6 +13,7 @@ import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep }
 import { RunTimeline } from '../../../components/play'
 import RunPicker from '../../../components/demos/RunPicker.astro'
 import ErrorFinder from '../../../components/docs/troubleshooting/ErrorFinder.astro'
+import { Affected } from '../../../components/story'
 
 `vx run <task>` runs a task, and every task it needs first.
 
@@ -462,6 +463,8 @@ git checkout -b feature
 echo "export const size = 'lg'" >> packages/ui/src/index.ts
 echo "export const port = 3000" >> packages/api/src/index.ts
 ```
+
+<Affected />
 
 `--affected` runs only the tasks your change can reach. Add `--dry` to
 see the list first:

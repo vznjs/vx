@@ -1,0 +1,100 @@
+---
+// A cached task's files, as a story: vx hashes the inputs into a key,
+// clears the declared outputs, runs the command, then stores what it wrote
+// under the key. @demo/ui#build: inputs src/** and vite.config.ts, output
+// dist/index.js.
+import Story from './Story.astro'
+import { bar, st, swaps } from './st'
+
+const say = [
+  'vx hashes the files in inputs into a key: 3f9a. notes.md is not in inputs, so it is not in the key.',
+  'The key is new, so the task will run. vx first clears the outputs it declares: dist/index.js.',
+  'vite build runs and writes dist/index.js.',
+  'vx stores dist/index.js under 3f9a. The next run with that key copies it back instead.',
+]
+---
+
+<Story
+  title="A task's files"
+  steps={['Hash', 'Clear', 'Run', 'Store']}
+  hold={[3000, 2600, 3400, 4200]}
+  label="vx hashes the inputs src/index.ts, src/button.ts and vite.config.ts into key 3f9a; notes.md is not an input. It clears the output dist/index.js, runs vite build, which writes dist/index.js, and stores it under 3f9a."
+  legend={[
+    ['on', 'what the step touches'],
+    ['hit', 'stored in the cache'],
+  ]}
+  caption="@demo/ui#build with inputs src/** and vite.config.ts, and output dist/index.js."
+>
+  <div class="cd">
+    <div>
+      <span class="st-h">packages/ui</span>
+      <ul class="st-list">
+        <li {...st({ base: 'st-row', 1: 'on', 2: '' })}>src/index.ts<span class="st-tag">input</span></li>
+        <li {...st({ base: 'st-row', 1: 'on', 2: '' })}>src/button.ts<span class="st-tag">input</span></li>
+        <li {...st({ base: 'st-row', 1: 'on', 2: '' })}>vite.config.ts<span class="st-tag">input</span></li>
+        <li class="st-row dim">notes.md<span class="st-tag">not an input</span></li>
+        <li {...st({ base: 'st-row', 1: '', 2: 'on dim', 3: 'on', 4: '' })}>
+          dist/index.js
+          <span class="st-tag">
+            {swaps({ 1: 'output', 2: 'cleared', 3: 'written', 4: 'output' }).map((w) => (
+              <span {...w.attrs}>{w.text}</span>
+            ))}
+          </span>
+        </li>
+      </ul>
+    </div>
+    <div class="cd-split" aria-hidden="true" />
+    <div>
+      <span class="st-h">Key</span>
+      <div {...st({ base: 'st-row cd-key', 1: 'on', 2: '' })}>
+        3f9a…<span class="st-tag">new</span>
+      </div>
+      <span class="st-h cd-gap">Command</span>
+      <span class="st-track">
+        <span {...st({ base: 'st-bar key', 1: '', 3: 'run' })} style={`${bar(0, 1, 1)};--st-pace:2000ms`}>
+          <span>vite build</span>
+        </span>
+      </span>
+      <span class="st-h cd-gap">Cache</span>
+      <ul class="st-list">
+        <li class="st-row dim">a02e…<span class="st-tag">dist/index.js</span></li>
+        <li {...st({ base: 'st-row', 1: 'gone', 4: 'hit' })}>3f9a…<span class="st-tag">dist/index.js</span></li>
+      </ul>
+    </div>
+  </div>
+  {
+    say.map((s, k) => (
+      <p class="st-say" data-say={k + 1} hidden={k < 3}>
+        {s}
+      </p>
+    ))
+  }
+</Story>
+
+<style is:global>
+  .cd {
+    display: grid;
+    grid-template-columns: 1fr 1px 1fr;
+    gap: 1.5rem;
+  }
+  .cd-split {
+    border-left: 1px dashed var(--vx-border);
+  }
+  .vx-story .cd-gap {
+    margin-top: 1.25rem;
+  }
+  .vx-story .cd-key {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  @media (max-width: 40rem) {
+    .cd {
+      grid-template-columns: 1fr;
+      gap: 1.25rem;
+    }
+    .cd-split {
+      border-left: 0;
+      border-top: 1px dashed var(--vx-border);
+    }
+  }
+</style>

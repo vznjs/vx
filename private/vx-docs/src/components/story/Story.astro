@@ -1,0 +1,180 @@
+---
+// An animated story: a concept told in two to four steps that play in turn
+// when the reader scrolls to it, with a Replay button and the steps as pills
+// to jump between. Choices, when given, swap in another scene (the same
+// steps, another case). An illustration of the ideal case, not a recording
+// (M 12-07). Built at the last step, so a reader without JavaScript, or one
+// who asks for reduced motion, sees how it ends; pills still step through.
+//
+// A scene is the default slot: one `<div data-choice="<id>">` per choice
+// (or plain markup with none), each holding `<p data-say="<step>">` lines
+// and elements that spread `st()` (./st.ts) to change at each step.
+import './story.css'
+
+interface Props {
+  title: string
+  /** The steps' names, in order. */
+  steps: string[]
+  /** How long each step holds before the next, in ms. */
+  hold?: number[]
+  /** `[id, label]` per choice; the first is shown first. */
+  choices?: Array<[string, string]>
+  /** What the story shows, for a reader who cannot see it. */
+  label: string
+  /** The legend: `[class, words]` per swatch. */
+  legend?: Array<[string, string]>
+  /** One sentence under the card: what the story shows. */
+  caption: string
+}
+
+const { title, steps, hold = [], choices = [], label, legend = [], caption } = Astro.props
+const last = steps.length
+---
+
+<figure
+  class="vx-story not-content"
+  data-story
+  data-step={last}
+  data-choice={choices[0]?.[0]}
+  data-hold={steps.map((_, i) => hold[i] ?? 2600).join(',')}
+  aria-label={label}
+>
+  <div class="st-card">
+    <div class="st-head">
+      <span class="st-title">{title}</span>
+      <ol class="st-steps" aria-label="Steps">
+        {
+          steps.map((s, i) => (
+            <li>
+              <button type="button" data-goto={i + 1} aria-current={i + 1 === last ? 'step' : undefined}>
+                <span class="st-n">{i + 1}</span>
+                <span class="st-name">{s}</span>
+              </button>
+            </li>
+          ))
+        }
+      </ol>
+      <button type="button" class="st-replay" data-replay hidden>Replay</button>
+    </div>
+    <div class="st-body">
+      {
+        choices.length > 0 && (
+          <div class="st-choices" role="group" aria-label="Case">
+            {choices.map(([id, text], i) => (
+              <button type="button" data-pick={id} aria-pressed={String(i === 0)}>
+                {text}
+              </button>
+            ))}
+          </div>
+        )
+      }
+      <slot />
+    </div>
+    {
+      legend.length > 0 && (
+        <p class="st-legend">
+          {legend.map(([cls, words]) => (
+            <span>
+              <span class={`st-swatch ${cls}`} />
+              {words}
+            </span>
+          ))}
+        </p>
+      )
+    }
+  </div>
+  <figcaption>{caption}</figcaption>
+</figure>
+
+<script>
+  const still = matchMedia('(prefers-reduced-motion: reduce)')
+
+  for (const root of document.querySelectorAll<HTMLElement>('[data-story]')) {
+    const pills = [...root.querySelectorAll<HTMLButtonElement>('[data-goto]')]
+    const last = pills.length
+    const hold = (root.dataset.hold ?? '').split(',').map(Number)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let step = last
+
+    const scene = (): HTMLElement =>
+      root.querySelector<HTMLElement>(`[data-choice="${root.dataset.choice}"]`) ?? root
+
+    const show = (k: number) => {
+      step = k
+      root.dataset.step = String(k)
+      for (const el of scene().querySelectorAll<HTMLElement | SVGElement>('[data-base]')) {
+        let cls = el.dataset.base ?? ''
+        for (let i = k; i >= 1; i--) {
+          const at = el.getAttribute(`data-s${i}`)
+          if (at === null) continue
+          if (at !== '') cls += ` ${at}`
+          break
+        }
+        el.setAttribute('class', cls)
+      }
+      for (const say of scene().querySelectorAll<HTMLElement>('[data-say]')) say.hidden = Number(say.dataset.say) !== k
+      for (const p of pills) {
+        if (Number(p.dataset.goto) === k) p.setAttribute('aria-current', 'step')
+        else p.removeAttribute('aria-current')
+      }
+    }
+
+    // Back to step 1 without the transitions running backwards.
+    const snap = (k: number) => {
+      root.classList.add('st-snap')
+      show(k)
+      void root.offsetWidth
+      root.classList.remove('st-snap')
+    }
+
+    const stop = () => {
+      if (timer !== undefined) clearTimeout(timer)
+      timer = undefined
+    }
+
+    const play = () => {
+      stop()
+      if (still.matches) return snap(last)
+      snap(1)
+      const next = () => {
+        if (step >= last) return stop()
+        timer = setTimeout(() => {
+          show(step + 1)
+          next()
+        }, hold[step - 1])
+      }
+      next()
+    }
+
+    for (const p of pills)
+      p.addEventListener('click', () => {
+        stop()
+        const k = Number(p.dataset.goto)
+        if (k < step) snap(k)
+        else show(k)
+      })
+    for (const b of root.querySelectorAll<HTMLButtonElement>('[data-pick]'))
+      b.addEventListener('click', () => {
+        root.dataset.choice = b.dataset.pick
+        for (const s of root.querySelectorAll<HTMLElement>('[data-choice]'))
+          s.hidden = s.dataset.choice !== root.dataset.choice
+        for (const o of root.querySelectorAll<HTMLButtonElement>('[data-pick]'))
+          o.setAttribute('aria-pressed', String(o === b))
+        play()
+      })
+    const replay = root.querySelector<HTMLButtonElement>('[data-replay]')!
+    replay.hidden = false
+    replay.addEventListener('click', play)
+
+    // Play once, when the reader scrolls to it.
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return
+        seen.disconnect()
+        play()
+      },
+      { threshold: 0.35 },
+    )
+    seen.observe(root)
+  }
+</script>

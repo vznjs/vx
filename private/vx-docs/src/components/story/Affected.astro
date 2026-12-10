@@ -1,0 +1,247 @@
+---
+// What `--affected` runs, as a story: git names the changed files, the
+// changed project and every project that uses it are affected, then the
+// tasks that read the change, or wait on a task that does, are marked. The
+// story workspace: web and admin use ui; api stands alone; each has build,
+// test (dependsOn ^build) and lint, all reading src/**.
+import Story from './Story.astro'
+import { st, swaps } from './st'
+
+type Project = 'web' | 'admin' | 'api' | 'ui'
+type Case = 'ui' | 'web' | 'api'
+const USES: Record<Project, Project[]> = { web: ['ui'], admin: ['ui'], api: [], ui: [] }
+const usedBy = (p: Project) => (Object.keys(USES) as Project[]).filter((q) => USES[q].includes(p))
+const TASKS = ['build', 'test', 'lint'] as const
+const cases: Array<[Case, string]> = [
+  ['ui', 'Edit ui/src'],
+  ['web', 'Edit web/src'],
+  ['api', 'Edit api/src'],
+]
+const affected = (c: Case, p: Project) => p === c || usedBy(c).includes(p)
+// The changed project's every task reads src/**; a project that uses it
+// gets only the tasks that wait on its build (build and test, via ^build).
+const marked = (c: Case, p: Project, t: string) => p === c || (affected(c, p) && t !== 'lint')
+const count = (c: Case) => (Object.keys(USES) as Project[]).reduce((n, p) => n + TASKS.filter((t) => marked(c, p, t)).length, 0)
+const say: Record<Case, [string, string, string]> = {
+  ui: [
+    'git names one changed file: packages/ui/src/index.ts.',
+    'ui changed, and web and admin use it: three projects are affected. api is not.',
+    'ui’s tasks read the file. web’s and admin’s build and test wait on ui#build, so they run too. Their lint does not.',
+  ],
+  web: [
+    'git names one changed file: packages/web/src/main.ts.',
+    'Nothing uses web, so web alone is affected.',
+    'web’s three tasks read the file. Nothing in ui changed, so none of ui’s tasks runs again.',
+  ],
+  api: [
+    'git names one changed file: packages/api/src/index.ts.',
+    'api stands alone: no project uses it.',
+    'api’s three tasks run. The other nine are left out.',
+  ],
+}
+const file: Record<Case, string> = { ui: 'src/index.ts', web: 'src/main.ts', api: 'src/index.ts' }
+const order: Project[] = ['web', 'admin', 'api', 'ui']
+// Where each card sits: left and top as shares of the drawing, wide and on a
+// phone. The edges run from a user's bottom to the used project's top.
+const W = { w: 30, h: 104, H: 290, at: { web: [2, 0], admin: [35, 0], api: [68, 0], ui: [18.5, 180] } }
+const N = { w: 47, h: 122, H: 470, at: { web: [0, 0], admin: [53, 0], ui: [26.5, 172], api: [26.5, 348] } }
+type Layout = typeof W
+const edges = (l: Layout) =>
+  (Object.keys(USES) as Project[]).flatMap((p) =>
+    USES[p].map((q) => {
+      const [px, py] = l.at[p] as [number, number]
+      const [qx, qy] = l.at[q] as [number, number]
+      return { from: p, to: q, d: `M${px + l.w / 2} ${py + l.h} L${qx + l.w / 2} ${qy}` }
+    }),
+  )
+const place = (l: Layout, p: Project) => {
+  const [x, y] = l.at[p] as [number, number]
+  return `${x}%;${y}px`
+}
+---
+
+<Story
+  title="What --affected runs"
+  steps={['Diff', 'Projects', 'Tasks']}
+  hold={[2400, 2800, 4200]}
+  choices={cases}
+  label="An edit in ui affects ui, web and admin: ui's three tasks plus web's and admin's build and test, 7 of 12. An edit in web affects only web's three tasks. An edit in api affects only api's three tasks."
+  legend={[
+    ['changed', 'changed file'],
+    ['on', 'affected'],
+  ]}
+  caption="git names the changed files. vx follows them to the projects that use them, then marks only the tasks that read the change or wait on a task that does."
+>
+  {
+    cases.map(([c], i) => (
+      <div data-choice={c} hidden={i > 0}>
+        <div class="af">
+          {[W, N].map((l, wide) => (
+            <svg class={wide === 0 ? 'af-wide' : 'af-narrow'} viewBox={`0 0 100 ${l.H}`} preserveAspectRatio="none" aria-hidden="true">
+              {edges(l).map((e) => (
+                <path {...st({ base: 'af-edge', 1: '', 2: affected(c, e.from) && affected(c, e.to) ? 'on' : '' })} d={e.d} vector-effect="non-scaling-stroke" />
+              ))}
+            </svg>
+          ))}
+          {order.map((p) => {
+            const [wx, wy] = place(W, p).split(';')
+            const [nx, ny] = place(N, p).split(';')
+            return (
+              <div
+                {...st({ base: 'af-card', 1: p === c ? 'on' : '', 2: affected(c, p) ? 'on' : 'dim' })}
+                style={`--wx:${wx};--wy:${wy};--nx:${nx};--ny:${ny}`}
+              >
+                <span class="af-name">
+                  @demo/{p}
+                  {p === c && <span class="af-edit">{file[c]}</span>}
+                </span>
+                <span class="af-uses">
+                  {USES[p].length > 0 ? `uses ${USES[p].join(', ')}` : usedBy(p).length > 0 ? `used by ${usedBy(p).join(', ')}` : 'used by none'}
+                </span>
+                <span class="af-tasks">
+                  {TASKS.map((t) => (
+                    <span {...st({ base: 'af-task', 1: '', 3: marked(c, p, t) ? 'on' : '' })}>{t}</span>
+                  ))}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+        <p class="af-count">
+          Tasks to run{' '}
+          <strong>
+            {swaps({ 1: '—', 3: `${count(c)} of 12` }).map((w) => (
+              <span {...w.attrs}>{w.text}</span>
+            ))}
+          </strong>
+        </p>
+        {say[c].map((s, k) => (
+          <p class="st-say" data-say={k + 1} hidden={k < 2}>
+            {s}
+          </p>
+        ))}
+      </div>
+    ))
+  }
+</Story>
+
+<style is:global>
+  .af {
+    position: relative;
+    height: 290px;
+  }
+  .af svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+  .af-narrow {
+    display: none;
+  }
+  .af-edge {
+    fill: none;
+    stroke: var(--vx-border);
+    stroke-width: 1.5;
+    transition: stroke 0.4s ease;
+  }
+  .vx-story .af-edge.on {
+    stroke: var(--vx-accent);
+    background: none;
+  }
+  .af-card {
+    position: absolute;
+    left: var(--wx);
+    top: var(--wy);
+    width: 30%;
+    height: 104px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--vx-border);
+    border-radius: 8px;
+    background: var(--vx-bg);
+    transition:
+      opacity 0.4s ease,
+      border-color 0.4s ease,
+      background 0.4s ease;
+  }
+  .af-name {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-family: var(--vx-mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--vx-fg);
+  }
+  .af-edit {
+    font-family: var(--vx-font-body);
+    font-size: 0.72rem;
+    font-weight: 400;
+    color: var(--vx-warn);
+  }
+  .af-uses {
+    font-size: 0.75rem;
+    color: var(--vx-muted);
+  }
+  .af-tasks {
+    display: flex;
+    gap: 0.3rem;
+    margin-top: auto;
+  }
+  .af-task {
+    padding: 0.1rem 0.45rem;
+    border: 1px solid var(--vx-border);
+    border-radius: 4px;
+    background: var(--vx-surface);
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    color: var(--vx-muted);
+    transition:
+      border-color 0.4s ease,
+      background 0.4s ease,
+      color 0.4s ease;
+  }
+  .vx-story .af-count {
+    margin: 1.25rem 0 0;
+    font-size: 0.85rem;
+    color: var(--vx-muted);
+  }
+  .af-count strong {
+    font-family: var(--vx-mono);
+    color: var(--vx-fg);
+  }
+  @media (max-width: 40rem) {
+    .af {
+      height: 470px;
+    }
+    .af-wide {
+      display: none;
+    }
+    .af-narrow {
+      display: block;
+    }
+    .af-card {
+      left: var(--nx);
+      top: var(--ny);
+      width: 47%;
+      height: 122px;
+      padding: 0.5rem 0.6rem;
+    }
+    .af-name {
+      flex-wrap: wrap;
+      row-gap: 0.1rem;
+    }
+    .af-name {
+      font-size: 12px;
+    }
+    .af-edit {
+      flex-basis: 100%;
+    }
+  }
+</style>

@@ -1,0 +1,523 @@
+/* The look of every story (Story.astro): a quiet card. A head with the
+   title, the steps and Replay; a body; a footer with the legend; the
+   caption under the card. Neutral greys carry everything; the accent marks
+   only what the step is about, and green only a cache hit. No fills that
+   shout, no bounce: motion is a fade, a colour change or a bar growing. */
+
+.vx-story {
+  --st-pace: 2400ms;
+  --st-line: var(--vx-border);
+  --st-quiet: var(--vx-surface);
+  margin: 2.5rem 0;
+  font-family: var(--vx-font-body);
+}
+.sl-markdown-content .vx-story {
+  margin-block: 2.5rem;
+}
+.st-card {
+  border: 1px solid var(--st-line);
+  border-radius: 12px;
+  background: var(--vx-bg);
+  overflow: hidden;
+}
+.vx-story > figcaption {
+  margin: 0.75rem 0.25rem 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--vx-muted);
+}
+
+/* Head: title left, steps and Replay right. */
+.st-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--st-line);
+}
+.st-title {
+  flex: 1 1 auto;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--vx-fg);
+}
+.st-steps {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.st-steps li {
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
+.st-steps li + li::before {
+  content: '';
+  width: 0.9rem;
+  margin: 0 0.4rem;
+  border-top: 1px solid var(--st-line);
+}
+.vx-story button {
+  font: inherit;
+  cursor: pointer;
+}
+.vx-story button:focus-visible {
+  outline: 2px solid var(--vx-link);
+  outline-offset: 2px;
+}
+.vx-story .st-steps button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0;
+  border: 0;
+  background: none;
+  font-size: 0.85rem;
+  color: var(--vx-muted);
+}
+.st-n {
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: var(--st-quiet);
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  transition:
+    background 0.3s ease,
+    color 0.3s ease;
+}
+.st-steps button[aria-current='step'] {
+  color: var(--vx-fg);
+}
+.st-steps button[aria-current='step'] .st-n {
+  background: var(--vx-accent);
+  color: var(--vx-on-accent);
+}
+.vx-story .st-replay {
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var(--st-line);
+  border-radius: 6px;
+  background: var(--vx-bg);
+  font-size: 0.85rem;
+  color: var(--vx-fg);
+}
+.st-replay[hidden] {
+  display: none;
+}
+
+/* Body. */
+.st-body {
+  padding: 1.5rem 1.25rem 1.25rem;
+}
+.st-body [data-choice][hidden] {
+  display: none;
+}
+
+/* The case switch: one segmented control. */
+.st-choices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 0 1.5rem;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--st-quiet);
+}
+.vx-story .st-choices button {
+  padding: 0.3rem 0.75rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: 0.85rem;
+  color: var(--vx-muted);
+}
+.st-choices button[aria-pressed='true'] {
+  background: var(--vx-bg);
+  color: var(--vx-fg);
+  box-shadow: 0 0 0 1px var(--st-line);
+}
+
+/* The one sentence under a scene: what this step shows. */
+.vx-story .st-say {
+  min-height: 3em;
+  margin: 1.25rem 0 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--vx-text);
+}
+.vx-story .st-say[hidden] {
+  display: none;
+}
+
+/* A label over a group. */
+.st-h {
+  display: block;
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  color: var(--vx-muted);
+}
+
+/* A row: a file, a task or a cache entry, with a quiet tag on the right. */
+.st-list {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.st-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2rem;
+  margin: 0;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--st-line);
+  border-radius: 6px;
+  background: var(--st-quiet);
+  font-family: var(--vx-mono);
+  font-size: 12.5px;
+  color: var(--vx-text);
+  transition:
+    opacity 0.4s ease,
+    border-color 0.4s ease,
+    background 0.4s ease,
+    color 0.4s ease;
+}
+.st-tag {
+  font-family: var(--vx-font-body);
+  font-size: 0.75rem;
+  color: var(--vx-muted);
+  white-space: nowrap;
+}
+
+/* States any part can take. */
+.vx-story .on {
+  border-color: color-mix(in srgb, var(--vx-accent) 55%, var(--st-line));
+  background: color-mix(in srgb, var(--vx-accent) 7%, var(--vx-bg));
+  color: var(--vx-fg);
+}
+.vx-story .on .st-tag {
+  color: var(--vx-accent);
+}
+.vx-story .hit {
+  border-color: color-mix(in srgb, var(--vx-ok) 55%, var(--st-line));
+  background: color-mix(in srgb, var(--vx-ok) 7%, var(--vx-bg));
+  color: var(--vx-fg);
+}
+.vx-story .hit .st-tag {
+  color: var(--vx-ok);
+}
+.vx-story .changed .st-tag {
+  color: var(--vx-warn);
+}
+.vx-story .dim {
+  opacity: 0.4;
+}
+.vx-story .gone {
+  opacity: 0;
+}
+.st-fade {
+  transition: opacity 0.4s ease;
+}
+
+/* A tag that changes its words: only the one the step wears shows. */
+.vx-story .st-swap.later {
+  display: none;
+}
+
+/* Lanes of bars: one lane per slot or worker; a bar grows from its start
+   for as long as it runs, so a step that runs them plays the run. */
+.st-lanes {
+  display: grid;
+  gap: 0.4rem;
+}
+.st-lane {
+  display: grid;
+  grid-template-columns: 4rem 1fr;
+  align-items: center;
+  gap: 0.75rem;
+}
+.st-who {
+  font-size: 0.8rem;
+  color: var(--vx-muted);
+  white-space: nowrap;
+  text-align: right;
+}
+.st-track {
+  display: block;
+  position: relative;
+  height: 1.9rem;
+  border: 1px solid var(--st-line);
+  border-radius: 6px;
+  background: var(--st-quiet);
+  overflow: hidden;
+}
+.st-bar {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: calc(var(--x) * 100%);
+  width: 0;
+  box-shadow: inset 0 0 0 1px var(--vx-bg);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  font-family: var(--vx-mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+  color: var(--vx-text);
+  background: color-mix(in srgb, var(--vx-muted) 28%, var(--vx-bg));
+  transition: width calc(var(--w) * var(--st-pace)) linear calc(var(--x) * var(--st-pace));
+}
+.st-bar > span {
+  min-width: 0;
+  padding: 0 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-bar.run {
+  width: calc(var(--w) * 100%);
+}
+.vx-story .st-bar.work {
+  background: var(--vx-link);
+  color: var(--vx-bg);
+}
+.vx-story .st-bar.key {
+  background: var(--vx-accent);
+  color: var(--vx-on-accent);
+}
+.vx-story .st-bar.hit {
+  background: var(--vx-ok);
+  color: var(--vx-on-accent);
+}
+/* The ticks under the lanes, and the line where the run ends. */
+.st-axis {
+  position: relative;
+  display: block;
+  height: 1rem;
+  font-size: 0.75rem;
+  color: var(--vx-muted);
+}
+.st-axis span {
+  position: absolute;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.st-axis .first {
+  transform: none;
+}
+.st-axis .last {
+  transform: translateX(-100%);
+}
+.st-end {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--x) * 100%);
+  border-left: 1.5px dashed var(--vx-fg);
+  opacity: 0;
+  transition: opacity 0.3s ease calc(var(--x) * var(--st-pace));
+}
+.st-end.run {
+  opacity: 0.7;
+}
+
+/* Footer: the legend. */
+.vx-story .st-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.25rem;
+  margin: 0;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--st-line);
+  font-size: 0.8rem;
+  color: var(--vx-muted);
+}
+.st-swatch {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.4rem;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--vx-muted) 28%, var(--vx-bg));
+}
+.vx-story .st-swatch.on,
+.vx-story .st-swatch.key {
+  background: var(--vx-accent);
+}
+.vx-story .st-swatch.work {
+  background: var(--vx-link);
+}
+.vx-story .st-swatch.hit {
+  background: var(--vx-ok);
+}
+.vx-story .st-swatch.changed {
+  background: var(--vx-warn);
+}
+
+@media (max-width: 40rem) {
+  .vx-story {
+    margin-inline: -0.5rem;
+  }
+  .st-head,
+  .st-body,
+  .vx-story .st-legend {
+    padding-inline: 0.9rem;
+  }
+  .st-title {
+    flex-basis: 100%;
+  }
+  .vx-story .st-steps button:not([aria-current='step']) .st-name {
+    display: none;
+  }
+  .st-steps li + li::before {
+    width: 0.6rem;
+    margin: 0 0.3rem;
+  }
+  .st-lane {
+    grid-template-columns: 2.75rem 1fr;
+    gap: 0.4rem;
+  }
+  .st-bar {
+    font-size: 10.5px;
+  }
+  .st-bar > span {
+    padding: 0 0.3rem;
+  }
+}
+
+/* Back to step 1 at once, and no motion for a reader who asks for none. */
+.st-snap *,
+.st-snap *::before {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vx-story *,
+  .vx-story *::before {
+    transition: none !important;
+  }
+}
+
+/* Pictures: a story drawn in SVG, once wide and once for a phone. Boxes are
+   quiet outlines; a state tints the outline and the text, never a block of
+   colour. Arrows draw in when their step comes. */
+.sv {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.sv-narrow {
+  display: none;
+}
+@media (max-width: 40rem) {
+  .sv-wide {
+    display: none;
+  }
+  .sv-narrow {
+    display: block;
+  }
+}
+.sv text {
+  font-family: var(--vx-mono);
+  font-size: 14px;
+  fill: var(--vx-text);
+  dominant-baseline: central;
+}
+.sv .sv-small,
+.sv .sv-note {
+  font-family: var(--vx-font-body);
+  font-size: 12px;
+  fill: var(--vx-muted);
+}
+.sv .sv-big {
+  font-size: 20px;
+  font-weight: 600;
+  fill: var(--vx-fg);
+}
+.sv-box rect,
+.sv-out rect {
+  fill: var(--vx-surface);
+  stroke: var(--vx-border);
+  stroke-width: 1;
+  transition:
+    stroke 0.4s ease,
+    fill 0.4s ease;
+}
+.sv-frame rect {
+  fill: none;
+  stroke: var(--vx-border);
+  stroke-dasharray: 4 4;
+}
+.sv-box,
+.sv-out,
+.sv-fade,
+.sv-arrow {
+  transition: opacity 0.4s ease;
+}
+.vx-story .sv-box.on rect,
+.vx-story .sv-out.on rect {
+  stroke: var(--vx-accent);
+  fill: color-mix(in srgb, var(--vx-accent) 8%, var(--vx-surface));
+}
+.vx-story .sv-box.hit rect,
+.vx-story .sv-out.hit rect {
+  stroke: var(--vx-ok);
+  fill: color-mix(in srgb, var(--vx-ok) 8%, var(--vx-surface));
+}
+.vx-story .sv-box.miss rect {
+  stroke: var(--vx-warn);
+}
+.vx-story .sv-box.changed .sv-note {
+  fill: var(--vx-warn);
+}
+.vx-story .sv-box.hit .sv-note {
+  fill: var(--vx-ok);
+}
+.sv .sv-word {
+  font-family: var(--vx-font-body);
+  font-size: 12px;
+  fill: var(--vx-muted);
+  transition:
+    fill 0.4s ease,
+    opacity 0.4s ease;
+}
+.vx-story .sv-word.on {
+  fill: var(--vx-accent);
+}
+.sv-out text {
+  font-family: var(--vx-font-body);
+  fill: var(--vx-fg);
+}
+.sv-arrow {
+  fill: none;
+  stroke: var(--vx-border);
+  stroke-width: 1.5;
+  marker-end: none;
+  transition:
+    stroke 0.4s ease,
+    opacity 0.4s ease;
+}
+.vx-story .sv-arrow.on {
+  stroke: var(--vx-accent);
+}
+.vx-story .sv-box.dim,
+.vx-story .sv-fade.dim {
+  opacity: 0.35;
+}
+@media (max-width: 40rem) {
+  .sv-out text {
+    font-size: 13px;
+  }
+}
+.vx-story .sv-box.changed rect {
+  stroke: var(--vx-warn);
+}

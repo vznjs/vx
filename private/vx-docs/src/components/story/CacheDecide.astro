@@ -1,0 +1,187 @@
+---
+// The cache as three runs of the same four tasks, drawn as a timeline:
+// the first run does all the work, the second takes everything from the
+// cache, and after an edit in web only web's tasks run again. Bars are
+// work; a hit is a sliver marked "from cache".
+import Story from './Story.astro'
+import { st } from './st'
+
+const END = 3000
+// [task, start, length] per run, in ms. ui#test and ui#build start at once;
+// web's tasks wait on ui#build (^build).
+type Bar = [start: number, length: number, hit: boolean]
+const TASKS = ['ui#build', 'ui#test', 'web#build', 'web#test'] as const
+const RUNS: Array<{ name: string; bars: Bar[]; wall: string; ran: number }> = [
+  {
+    name: 'First run',
+    bars: [
+      [0, 1400, false],
+      [0, 1000, false],
+      [1400, 1600, false],
+      [1400, 1200, false],
+    ],
+    wall: '3.0 s',
+    ran: 4,
+  },
+  {
+    name: 'Run again',
+    bars: [
+      [0, 40, true],
+      [0, 40, true],
+      [40, 40, true],
+      [40, 40, true],
+    ],
+    wall: '80 ms',
+    ran: 0,
+  },
+  {
+    name: 'Edit web',
+    bars: [
+      [0, 40, true],
+      [0, 40, true],
+      [40, 1600, false],
+      [40, 1200, false],
+    ],
+    wall: '1.6 s',
+    ran: 2,
+  },
+]
+const say = [
+  'The first run does the work: four tasks, 3 seconds. vx stores what each one wrote under its key.',
+  'Nothing changed, so every key is stored. vx puts the outputs back and runs nothing: 80 ms.',
+  'An edit in packages/web changes only web’s keys. ui comes from the cache; web’s two tasks run.',
+]
+const pct = (ms: number) => `${((ms / END) * 100).toFixed(2)}%`
+const hide = (k: number) => {
+  const s: Record<number, string> = {}
+  for (let i = 1; i <= RUNS.length; i++) s[i] = i === k ? 'run' : 'off'
+  return s
+}
+---
+
+<Story
+  title="The cache, run by run"
+  steps={RUNS.map((r) => r.name)}
+  hold={[4200, 3000, 4600]}
+  label="First run: ui#build, ui#test, web#build and web#test run, 3 seconds. Run again: all four come from the cache, 80 ms. After an edit in packages/web: ui's two tasks come from the cache and web's two run, 1.6 seconds."
+  legend={[
+    ['work', 'ran'],
+    ['hit', 'from cache'],
+  ]}
+  caption="The same four tasks of @demo/ui and @demo/web, run three times. A task runs only when something it reads has changed."
+>
+  <div class="cr-top">
+    <span class="st-h">Tasks</span>
+    <span class="cr-stat">
+      {
+        RUNS.map((r, k) => (
+          <span {...st({ base: 'cr-swap', ...hide(k + 1) })}>
+            <strong>{r.wall}</strong> · {r.ran} of 4 ran
+          </span>
+        ))
+      }
+    </span>
+  </div>
+  <div class="st-lanes">
+    {
+      TASKS.map((t, i) => (
+        <div class="st-lane cr-lane">
+          <span class="st-who">{t}</span>
+          <span class="st-track">
+            {RUNS.map((r, k) => {
+              const [start, len, hit] = r.bars[i]!
+              return (
+                <>
+                  <span
+                    {...st({ base: `st-bar ${hit ? 'hit' : 'work'}`, ...hide(k + 1) })}
+                    style={`--x:${start / END};--w:${Math.max(len, 30) / END}`}
+                  >
+                    {!hit && <span>{(len / 1000).toFixed(1)} s</span>}
+                  </span>
+                  {hit && (
+                    <span {...st({ base: 'cr-hit', ...hide(k + 1) })} style={`left:calc(${pct(start + len)} + 6px)`}>
+                      from cache
+                    </span>
+                  )}
+                </>
+              )
+            })}
+          </span>
+        </div>
+      ))
+    }
+    <div class="st-lane cr-lane">
+      <span class="st-who"></span>
+      <span class="st-axis">
+        {
+          [0, 1000, 2000, 3000].map((ms) => (
+            <span class={ms === 0 ? 'first' : ms === END ? 'last' : undefined} style={`left:${pct(ms)}`}>
+              {ms / 1000} s
+            </span>
+          ))
+        }
+      </span>
+    </div>
+  </div>
+  {
+    say.map((s, k) => (
+      <p class="st-say" data-say={k + 1} hidden={k < RUNS.length - 1}>
+        {s}
+      </p>
+    ))
+  }
+</Story>
+
+<style is:global>
+  .cr-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 0.75rem;
+  }
+  .cr-top .st-h {
+    margin: 0;
+  }
+  .cr-stat {
+    font-size: 0.85rem;
+    color: var(--vx-muted);
+  }
+  .cr-stat strong {
+    font-family: var(--vx-mono);
+    font-size: 1rem;
+    color: var(--vx-fg);
+  }
+  .vx-story .cr-swap.off,
+  .vx-story .st-bar.off,
+  .vx-story .cr-hit.off {
+    display: none;
+  }
+  .vx-story .cr-lane {
+    grid-template-columns: 5.5rem 1fr;
+  }
+  .vx-story .cr-lane .st-who {
+    font-family: var(--vx-mono);
+    font-size: 12px;
+  }
+  .cr-hit {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 0.75rem;
+    color: var(--vx-ok);
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.3s ease 0.2s;
+  }
+  .cr-hit.run {
+    opacity: 1;
+  }
+  @media (max-width: 40rem) {
+    .vx-story .cr-lane {
+      grid-template-columns: 4.6rem 1fr;
+    }
+    .vx-story .cr-lane .st-who {
+      font-size: 11px;
+    }
+  }
+</style>
