@@ -151,6 +151,34 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
   })
 
+  it('through a folder link names the file as opened, whose grant shows it', async () => {
+    await mkdir(path.join(root, 'real-shared'))
+    await writeFile(path.join(root, 'real-shared/cfg.json'), 'REAL\n')
+    await symlink('real-shared', path.join(root, 'shared'))
+    expect(await outcome('cat < ../../shared/cfg.json || true')).toEqual([
+      'success',
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/shared/cfg.json. If the task reads one, grant ` +
+          "it, e.g. `allow: { read: ['../../shared/cfg.json'] }`.",
+      ],
+    ])
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: { exec: {
+        command: 'grep -q REAL ../../shared/cfg.json',
+        sandbox: { allow: { read: ['.', '../../shared/cfg.json'] } },
+      } } } }\n`,
+    })
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
+  })
+
+  it('CONTROL: a link to a credential file is not named on a pass', async () => {
+    await writeFile(path.join(root, '.env'), 'SECRET=1\n')
+    await symlink('.env', path.join(root, 'local.cfg'))
+    expect(await outcome('cat < ../../local.cfg || true')).toEqual(['success', []])
+  })
+
   it('CONTROL: a path the host lacks too is the tool’s own miss', async () => {
     expect(await outcome('cat < ../../nope.json')).toEqual(['failed', []])
   })

@@ -98,7 +98,7 @@ export interface SandboxViolation {
    * leaves it hidden.
    */
   via?: string
-  /** Linux: with `via`, that link, at its folder's real path: the grant that shows it. */
+  /** Linux: with `via`, the path as opened through that link, from its folder's real path: the grant that shows it. */
   link?: string
   /**
    * Linux: what a refused `openat`'s flags asked for; for an `openat2`,

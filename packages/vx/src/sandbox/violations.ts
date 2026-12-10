@@ -735,7 +735,7 @@ function hiddenLink(
     }
     const holder = toRealPath(up)
     if (anchors.some((a) => atOrUnder(holder, a)) && !isUnderAny(holder, mounted))
-      return { holder, link: path.join(holder, path.basename(at)) }
+      return { holder, link: path.join(holder, path.basename(at), path.relative(at, lexical)) }
   }
   return undefined
 }

@@ -248,15 +248,21 @@ export async function addHints(
       linked: args.reportLinked,
       config: args.config,
       skip: [taskTmpRoot()],
-    }).filter(
-      (p) =>
+    }).filter((p) => {
+      // Named through a link, judged by its target too: `local -> .env`.
+      const real = toRealPath(p)
+      return (
         atOrUnder(p, root) &&
-        !walls.some((w) => atOrUnder(p, w) && !atOrUnder(root, w)) &&
-        // A dependency that probed `.env` and swallowed the miss must not be
-        // told how to reach it (fix.ts, Security 2026-10-12).
-        !isCredential(p, []) &&
-        statOrAbsent(p)?.isFile() === true,
-    )
+        [p, real].every(
+          (q) =>
+            !walls.some((w) => atOrUnder(q, w) && !atOrUnder(root, w)) &&
+            // A dependency that probed `.env` and swallowed the miss must not
+            // be told how to reach it (fix.ts, Security 2026-10-12).
+            !isCredential(q, []),
+        ) &&
+        statOrAbsent(p)?.isFile() === true
+      )
+    })
     if (hidden.length > 0)
       violations.push(hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args)))
   }
@@ -659,7 +665,10 @@ function hiddenReadsHint(
   const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
   const project = toRealPath(within)
   const deny = walled.map(toRealPath)
-  const grantable = paths.find((p) => !deny.some((w) => atOrUnder(p, w) && !atOrUnder(project, w)))
+  // Named through a link, judged by its target too.
+  const grantable = paths.find((p) =>
+    [p, toRealPath(p)].every((q) => !deny.some((w) => atOrUnder(q, w) && !atOrUnder(project, w))),
+  )
   const said =
     `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
     `not reported as violations: ${shown}${more}.`
