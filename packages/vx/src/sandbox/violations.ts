@@ -1067,6 +1067,14 @@ export function refusedWrites(
   },
   /** The task's cwd: bwrap makes it and the path to it, so a mkdir there is no write. */
   cwd?: string,
+  /**
+   * The records are this machine's: a call whose folder is missing here
+   * met ENOENT, as it would with no sandbox. zap's `TestOpenFails` opens
+   * `./non-existent-dir/file` to see it fail; judged a refused write, the
+   * green task failed, and the grant its fix named made the folder, so the
+   * test failed instead. Not under a folder the task asked to make.
+   */
+  host = false,
 ): SandboxViolation[] {
   const real = realPathOnce()
   const binds = new Set(writable.map((w) => real(absolutize(w))))
@@ -1104,6 +1112,13 @@ export function refusedWrites(
   for (const record of records) {
     const m = /^deny (\S+) (\/.*)$/s.exec(record)
     if (m !== null && TIMES.test(m[1]!)) timed.add(real(m[2]!))
+  }
+  // The folders the task asked for: `mkdir -p gen/a` stops at the refused
+  // `gen`, and its write of `gen/a/x` is still the one it wanted.
+  const made = new Set<string>()
+  for (const record of records) {
+    const m = /^deny (mkdir\S*) (\/.*)$/s.exec(record)
+    if (m !== null) made.add(path.join(real(path.dirname(m[2]!)), path.basename(m[2]!)))
   }
   let source = false
   for (const record of records) {
@@ -1172,6 +1187,7 @@ export function refusedWrites(
       inSandbox(abs, binds, readable)
     )
       continue
+    if (host && unmadeParent(abs, made)) continue
     const key = `${syscall}|${abs}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -1226,6 +1242,15 @@ function inSandbox(abs: string, binds: Set<string>, readable: readonly string[])
     readable.some((r) => atOrUnder(r, abs) && exists(r)) ||
     (readable.some((r) => atOrUnder(abs, r)) && exists(abs))
   )
+}
+
+/** Whether a folder above `abs` is missing here, and none the task asked to make. */
+function unmadeParent(abs: string, made: ReadonlySet<string>): boolean {
+  let dir = path.dirname(abs)
+  if (exists(dir)) return false
+  for (; !exists(dir) && dir !== path.dirname(dir); dir = path.dirname(dir))
+    if (made.has(dir)) return false
+  return true
 }
 
 function exists(p: string): boolean {

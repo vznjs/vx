@@ -1121,6 +1121,7 @@ async function attemptDenials(
             [...baselines.allowRead, ...bindableReads(args.config.allowRead)],
             { entries: prepared.heldEntries, granted: args.config.allowWrite },
             args.cwd,
+            true,
           ),
           ...refusedConnections(records.map((v) => v.line)),
         ]

@@ -459,6 +459,7 @@ export function refusedWrites(
   readable?: readonly string[], // what the sandbox mounts readable: a mkdir, openat2 or timestamp change there wrote nothing
   widened?: { entries; granted }, // `widenedEntries` at task start and the write grants: a write there is judged by the grants
   cwd?: string, // the task's cwd: a mkdir of it or above it wrote nothing (bwrap made the path)
+  host?: boolean, // the records are this machine's: a call under a folder missing here, none the task asked to make, wrote nothing
 ): SandboxViolation[]
 // the writes refused past the wall, as paths: a failed task's hint
 export function refusedWritesOutside(violations, opts: { within; linked?; config; skip }): string[]
@@ -1120,6 +1121,15 @@ directory ON LINUX ONLY. It is a widening — the task may write that
 file's siblings — and it is the narrowest thing the mechanism can
 express; the alternative is a declared output the task cannot produce.
 macOS matches paths rather than mounting, so the grant stays exact there.
+
+`refusedWrites` judging the run's own records (`host`) leaves out a call
+under a folder missing on this machine: it met `ENOENT`, as it would with
+no sandbox. zap's `TestOpenFails` opens `./non-existent-dir/file` to see
+it fail; judged a refused write, the green task failed, and the grant its
+fix named made the folder, so the test failed instead (2026-12-10). A
+folder the task asked to make (a refused `mkdir` above the call) keeps
+it: `mkdir -p gen/a` stops at `gen`, and its write of `gen/a/x` names
+the grant it wanted.
 
 A read under the widened directory is never refused either: a task
 granted `write: ['out.txt']` read an undeclared `secret.txt` with no
