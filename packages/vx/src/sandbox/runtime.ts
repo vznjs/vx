@@ -85,6 +85,7 @@ import {
   widenedEntries,
   withLinkedWrites,
   stagedOutputs,
+  stageableGrants,
 } from './binds.js'
 import {
   atOrUnder,
@@ -101,6 +102,7 @@ import {
   parseStraceViolations,
   refusedConnections,
   refusedWrites,
+  removedMounts,
   reportableViolations,
 } from './violations.js'
 import {
@@ -303,6 +305,10 @@ export async function wrapSandboxedCommand(
   held: { dirs: string[]; globs: string[]; unshown: string[] }
   /** Moves the output directories staged for the task back (`stagedOutputs`): once, after it ends. */
   unstage?: () => void
+  /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
+  staged: readonly string[]
+  /** The write grants that would be staged were they claimed whole (`stageableGrants`). */
+  stageable: () => readonly string[]
   /** The command reads its polite signals off fd 3: spawn it with one and `signalThrough` it. */
   forwardsSignals: boolean
   /** The command writes its trace to fd TRACE_FD: spawn it with the log there. */
@@ -556,6 +562,17 @@ async function wrapIn(
           owned: args.ownedOutputs ?? [],
           tag,
         })
+  const beforeStage = wrapped
+  const stageable = (): string[] =>
+    args.server === true
+      ? []
+      : stageableGrants(beforeStage, {
+          cwd: baselines.cwd,
+          allowRead: filesystem.allowRead!,
+          allowWrite: filesystem.allowWrite,
+          granted: args.config.allowWrite,
+          linked: args.config.linkedWrites,
+        })
   if (staged !== undefined) wrapped = staged.wrapped
   return {
     wrapped,
@@ -566,6 +583,8 @@ async function wrapIn(
     scratch,
     held: globsHeld,
     ...(staged === undefined ? {} : { unstage: staged.restore }),
+    staged: staged?.dirs ?? [],
+    stageable,
     forwardsSignals: grouped.forwards,
     traced: grouped.traced,
     observed: grouped.traced && typeof grouped.trace === 'object',
@@ -1077,6 +1096,8 @@ async function attemptDenials(
   prepared: Prepared,
   records: readonly SandboxViolation[],
   straceLog: string | undefined,
+  /** The command failed: a removal it survived changed nothing to note. */
+  failed: boolean,
 ): Promise<Denials> {
   const { baselines, scratch, held } = prepared.wrap
   const grantedRead = [...baselines.allowRead, ...args.config.allowRead]
@@ -1096,6 +1117,18 @@ async function attemptDenials(
           .text()
           .catch(() => '')
       : ''
+  // Keyed by what SRT wrapped, the in-sandbox group wrapper included, not
+  // by the tagged command macOS is keyed by. Under vx's observer the writes
+  // are in the trace, not the store.
+  const writeRecords =
+    process.platform !== 'linux'
+      ? []
+      : prepared.wrap.observed
+        ? observedWrites(trace, {
+            writable: (await loadSrt()).getDefaultWritePaths(),
+            within: args.cwd,
+          })
+        : records.map((v) => v.line)
   const linuxViolations: SandboxViolation[] =
     process.platform === 'linux'
       ? [
@@ -1108,15 +1141,7 @@ async function attemptDenials(
               ).catch(() => [])
             : []),
           ...refusedWrites(
-            // Keyed by what SRT wrapped, the in-sandbox group wrapper
-            // included, not by the tagged command macOS is keyed by. Under
-            // vx's observer the writes are in the trace, not the store.
-            prepared.wrap.observed
-              ? observedWrites(trace, {
-                  writable: (await loadSrt()).getDefaultWritePaths(),
-                  within: args.cwd,
-                })
-              : records.map((v) => v.line),
+            writeRecords,
             [...bindableWrites(args.config.allowWrite), ...held.dirs],
             [...scratch, ...held.globs],
             [...baselines.allowRead, ...bindableReads(args.config.allowRead)],
@@ -1125,6 +1150,15 @@ async function attemptDenials(
             prepared.wrap.observed ? { missing: missingFolderWrites(trace) } : undefined,
           ),
           ...refusedConnections(records.map((v) => v.line)),
+          ...(failed
+            ? removedMounts(
+                writeRecords,
+                [...bindableWrites(args.config.allowWrite), ...held.dirs],
+                prepared.wrap.staged,
+                args.cwd,
+                prepared.wrap.stageable,
+              )
+            : []),
         ]
       : []
   if (straceLog) {
@@ -1208,7 +1242,13 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
   }
   // Linux: the write observer's records arrive over a socket, not with the
   // exit; `takeRecords(true)` waits until all it sent are read.
-  const denials = await attemptDenials(args, prepared, await takeRecords(true), straceLog)
+  const denials = await attemptDenials(
+    args,
+    prepared,
+    await takeRecords(true),
+    straceLog,
+    ended.exitCode !== 0,
+  )
   await addHints(args, ended, denials, baselines)
   afterCommand(SandboxManager)
   const { exitCode, timeout, looked, signs } = ended

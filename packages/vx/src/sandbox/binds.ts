@@ -644,40 +644,32 @@ export function readOnlyMasks(wrapped: string, scratch: readonly string[] = []):
 const unquoted = (word: string): string =>
   word.replace(/'([^']*)'|"([^"]*)"/g, (_, a: string | undefined, b: string | undefined) => a ?? b!)
 
-/**
- * Linux: the task's output directories, staged so the task may remove
- * them. A write grant is a bind, and a mount point cannot be removed:
- * `rm -rf dist && tsc` under `dist/` met "Read-only file system"
- * (conformance sandbox/clean-and-rebuild-output-dir-passes). Where the
- * task's directory is held by a read-only mask (no grant binds it, or
- * anything above it), each granted directory there that the task's
- * outputs claim whole (`dist/**`) is linked, file by file, into a stage
- * of vx's own (`.vx/tmp/<pid>-<tag>`, on the workspace's filesystem), and
- * the stage is bound AS the task's directory, under the binds of its
- * other grants; the output directory is then a plain directory inside it.
- * The host's directory stays as it was meanwhile: a concurrent task still
- * reads it, and a killed run loses nothing (its stage is swept). After the
- * task each staged directory replaces the host's (the host's goes when
- * the task removed it and made none); the rest (mount points bwrap made,
- * a stray write vx reports) goes with the stage. Returns the line and the
- * restore, which throws when a replace fails, or undefined where nothing
- * is staged.
- */
-export function stagedOutputs(
+type StageOpts = {
+  cwd: string
+  allowRead: readonly string[]
+  allowWrite: readonly string[]
+  /** The write grants as the task declared them, canonical. */
+  granted: readonly string[]
+  /** Grants spelled through a link: bound at the link too, so left in place. */
+  linked?: readonly { link: string; target: string }[] | undefined
+  /** Directories the task's outputs claim whole: nothing else is staged. */
+  owned: readonly string[]
+  tag: string
+}
+
+/** Where `stagedOutputs` would stage, and the line's words to rewrite; undefined where nowhere. */
+function stagePlan(
   wrapped: string,
-  opts: {
-    cwd: string
-    allowRead: readonly string[]
-    allowWrite: readonly string[]
-    /** The write grants as the task declared them, canonical. */
-    granted: readonly string[]
-    /** Grants spelled through a link: bound at the link too, so left in place. */
-    linked?: readonly { link: string; target: string }[] | undefined
-    /** Directories the task's outputs claim whole: nothing else is staged. */
-    owned: readonly string[]
-    tag: string
-  },
-): { wrapped: string; restore: () => void } | undefined {
+  opts: Omit<StageOpts, 'tag'>,
+):
+  | {
+      dirs: string[]
+      words: RegExpMatchArray[]
+      end: number
+      mask: { at: number; path: string }
+      stageRoot: string
+    }
+  | undefined {
   const { cwd } = opts
   if (process.platform !== 'linux') return undefined
   // The task's directory is bound itself, or under a bind: nothing to stage there.
@@ -738,6 +730,44 @@ export function stagedOutputs(
   const mask = masks[0]!
   const stageRoot = nearestVx(cwd)
   if (stageRoot === undefined) return undefined
+  return { dirs, words, end, mask, stageRoot }
+}
+
+/**
+ * The write grants `stagedOutputs` would stage if the outputs claimed
+ * them whole: where claiming one lets the task remove it.
+ */
+export function stageableGrants(wrapped: string, opts: Omit<StageOpts, 'tag' | 'owned'>): string[] {
+  return stagePlan(wrapped, { ...opts, owned: opts.granted })?.dirs ?? []
+}
+
+/**
+ * Linux: the task's output directories, staged so the task may remove
+ * them. A write grant is a bind, and a mount point cannot be removed:
+ * `rm -rf dist && tsc` under `dist/` met "Read-only file system"
+ * (conformance sandbox/clean-and-rebuild-output-dir-passes). Where the
+ * task's directory is held by a read-only mask (no grant binds it, or
+ * anything above it), each granted directory there that the task's
+ * outputs claim whole (`dist/**`) is linked, file by file, into a stage
+ * of vx's own (`.vx/tmp/<pid>-<tag>`, on the workspace's filesystem), and
+ * the stage is bound AS the task's directory, under the binds of its
+ * other grants; the output directory is then a plain directory inside it.
+ * The host's directory stays as it was meanwhile: a concurrent task still
+ * reads it, and a killed run loses nothing (its stage is swept). After the
+ * task each staged directory replaces the host's (the host's goes when
+ * the task removed it and made none); the rest (mount points bwrap made,
+ * a stray write vx reports) goes with the stage. Returns the line and the
+ * restore, which throws when a replace fails, or undefined where nothing
+ * is staged.
+ */
+export function stagedOutputs(
+  wrapped: string,
+  opts: StageOpts,
+): { wrapped: string; restore: () => void; dirs: readonly string[] } | undefined {
+  const plan = stagePlan(wrapped, opts)
+  if (plan === undefined) return undefined
+  const { dirs, words, end, mask, stageRoot } = plan
+  const { cwd } = opts
   // Named as a restore's staging is, so a killed run's is swept (`sweepStaging`).
   const stage = path.join(stageRoot, 'tmp', `${process.pid.toString(36)}-${opts.tag}`)
   const restore = (): void => {
@@ -818,7 +848,7 @@ export function stagedOutputs(
     }
   }
   out += wrapped.slice(last)
-  return { wrapped: out, restore }
+  return { wrapped: out, restore, dirs }
 }
 
 /** The `.vx` nearest above `dir`: the workspace's, which `sweepStaging` sweeps. */
