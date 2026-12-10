@@ -106,7 +106,7 @@ export function withLinkedWrites(
   binds: ReadonlyArray<readonly [string, string]>,
 ): string {
   if (binds.length === 0) return wrapped
-  for (const m of wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)) {
+  for (const m of wrapped.matchAll(SHELL_WORD)) {
     if (m[0] !== '--') continue
     const words = binds.map(([s, a]) => `--bind ${shellQuote(s)} ${shellQuote(a)} `).join('')
     return `${wrapped.slice(0, m.index)}${words}${wrapped.slice(m.index)}`
@@ -154,7 +154,7 @@ export function withPunchedLinks(
   links: ReadonlyArray<readonly [string, string]>,
 ): string {
   if (links.length === 0) return wrapped
-  for (const m of wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)) {
+  for (const m of wrapped.matchAll(SHELL_WORD)) {
     if (m[0] !== '--') continue
     const words = links.map(([t, a]) => `--symlink ${shellQuote(t)} ${shellQuote(a)} `).join('')
     return `${wrapped.slice(0, m.index)}${words}${wrapped.slice(m.index)}`
@@ -192,7 +192,7 @@ export function withRootWalls(
     .sort((a, b) => a.length - b.length)
   const unseen = (t: string): boolean =>
     hidden.some((d) => atOrUnder(t, d)) && !shown.some((r) => atOrUnder(t, r))
-  const words = [...wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)]
+  const words = [...wrapped.matchAll(SHELL_WORD)]
   let out = ''
   let at = 0
   let masked = false
@@ -296,7 +296,7 @@ function wallParents(root: string, walls: readonly string[]): Array<[string, str
  */
 export function withCwd(wrapped: string, cwd: string | undefined): string {
   if (cwd === undefined) return wrapped
-  for (const m of wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)) {
+  for (const m of wrapped.matchAll(SHELL_WORD)) {
     if (m[0] !== '--') continue
     return `${wrapped.slice(0, m.index)}--dir ${shellQuote(cwd)} ${wrapped.slice(m.index)}`
   }
@@ -741,8 +741,8 @@ export function buildCustomConfig(
  * where seatbelt refuses the same write. Now it is `EROFS` on both, and a
  * failed task's hint names the path. The mask a `scratch` glob's writes
  * land in stays writable: that is the grant (`scratchWrites`). Placed
- * before the `--` that ends bwrap's options; the words are SRT's own
- * quoting, copied as they are.
+ * before the `--` that ends bwrap's options; the words are SRT's quoting
+ * or vx's `shellQuote`, copied as they are.
  */
 export function readOnlyMasks(
   wrapped: string,
@@ -752,7 +752,7 @@ export function readOnlyMasks(
 ): string {
   const masks: string[] = []
   let prev = ''
-  for (const m of wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)) {
+  for (const m of wrapped.matchAll(SHELL_WORD)) {
     if (m[0] === '--') {
       const held = scratch.map((g) => {
         const dir = toRealPath(globDir(g))
@@ -770,9 +770,20 @@ export function readOnlyMasks(
   return wrapped
 }
 
-/** A word as SRT's `quote` spells it, read back: single-quoted runs and `"'"`. */
+/**
+ * A word of a bwrap line: SRT's `quote` spells a `'` as `'"'"'`, vx's
+ * `shellQuote` as `'\''`. Without the backslash, a workspace path holding
+ * a `'` split the line's words wrong, and `allow.writeRoot` laid its walls
+ * mid-word: the task died on the shell's own syntax error.
+ */
+const SHELL_WORD = /(?:'[^']*'|"[^"]*"|\\.|[^\s'"\\])+/g
+
+/** A word as SRT's `quote` or `shellQuote` spells it, read back. */
 const unquoted = (word: string): string =>
-  word.replace(/'([^']*)'|"([^"]*)"/g, (_, a: string | undefined, b: string | undefined) => a ?? b!)
+  word.replace(
+    /'([^']*)'|"([^"]*)"|\\(.)/g,
+    (_, a: string | undefined, b: string | undefined, c: string | undefined) => a ?? b ?? c!,
+  )
 
 type StageOpts = {
   cwd: string
@@ -821,7 +832,7 @@ function stagePlan(
     }
   })
   if (dirs.length === 0) return undefined
-  const words = [...wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)]
+  const words = [...wrapped.matchAll(SHELL_WORD)]
   const end = words.findIndex((w) => w[0] === '--')
   if (end === -1) return undefined
   // Only a directory the line names nowhere but in its own write bind is

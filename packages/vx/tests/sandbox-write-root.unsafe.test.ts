@@ -51,6 +51,27 @@ describe.skipIf(!available || process.platform !== 'linux')('allow.writeRoot', (
     expect(await readFile(path.join(root, 'a.out'), 'utf8')).toBe('x\n')
   })
 
+  // A `'` in the workspace's path split the bwrap line's words wrong
+  // (`shellQuote` spells it `'\''`), and the walls landed mid-word: the
+  // task died on the shell's own syntax error.
+  it("writes at a root whose path holds a ' or a space", async () => {
+    const odd = realpathSync(
+      await makeWorkspace({ prefix: "vx-write-root-it's x-", workspaceFile: false }),
+    )
+    try {
+      await writeFile(
+        path.join(odd, 'vx.config.mjs'),
+        `export default { tasks: { t: { exec: { command: 'echo x > a.out',
+          sandbox: { allow: { read: ['.'], writeRoot: true } } } } } }\n`,
+      )
+      const r = await run({ cwd: odd, tasks: ['//#t'], log: quiet })
+      expect(r.outcomes[0]?.status).toBe('success')
+      expect(await readFile(path.join(odd, 'a.out'), 'utf8')).toBe('x\n')
+    } finally {
+      await rm(odd, { recursive: true, force: true })
+    }
+  })
+
   it.each([
     ['.git', '.git/vx-planted'],
     ['.vx', '.vx/vx-planted'],
