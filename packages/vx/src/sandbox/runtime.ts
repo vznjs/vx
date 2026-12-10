@@ -101,6 +101,7 @@ import {
   parseStraceViolations,
   refusedConnections,
   refusedWrites,
+  removedMounts,
   reportableViolations,
 } from './violations.js'
 import {
@@ -303,6 +304,8 @@ export async function wrapSandboxedCommand(
   held: { dirs: string[]; globs: string[]; unshown: string[] }
   /** Moves the output directories staged for the task back (`stagedOutputs`): once, after it ends. */
   unstage?: () => void
+  /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
+  staged: readonly string[]
   /** The command reads its polite signals off fd 3: spawn it with one and `signalThrough` it. */
   forwardsSignals: boolean
   /** The command writes its trace to fd TRACE_FD: spawn it with the log there. */
@@ -566,6 +569,7 @@ async function wrapIn(
     scratch,
     held: globsHeld,
     ...(staged === undefined ? {} : { unstage: staged.restore }),
+    staged: staged?.dirs ?? [],
     forwardsSignals: grouped.forwards,
     traced: grouped.traced,
     observed: grouped.traced && typeof grouped.trace === 'object',
@@ -1096,6 +1100,18 @@ async function attemptDenials(
           .text()
           .catch(() => '')
       : ''
+  // Keyed by what SRT wrapped, the in-sandbox group wrapper included, not
+  // by the tagged command macOS is keyed by. Under vx's observer the writes
+  // are in the trace, not the store.
+  const writeRecords =
+    process.platform !== 'linux'
+      ? []
+      : prepared.wrap.observed
+        ? observedWrites(trace, {
+            writable: (await loadSrt()).getDefaultWritePaths(),
+            within: args.cwd,
+          })
+        : records.map((v) => v.line)
   const linuxViolations: SandboxViolation[] =
     process.platform === 'linux'
       ? [
@@ -1108,15 +1124,7 @@ async function attemptDenials(
               ).catch(() => [])
             : []),
           ...refusedWrites(
-            // Keyed by what SRT wrapped, the in-sandbox group wrapper
-            // included, not by the tagged command macOS is keyed by. Under
-            // vx's observer the writes are in the trace, not the store.
-            prepared.wrap.observed
-              ? observedWrites(trace, {
-                  writable: (await loadSrt()).getDefaultWritePaths(),
-                  within: args.cwd,
-                })
-              : records.map((v) => v.line),
+            writeRecords,
             [...bindableWrites(args.config.allowWrite), ...held.dirs],
             [...scratch, ...held.globs],
             [...baselines.allowRead, ...bindableReads(args.config.allowRead)],
@@ -1125,6 +1133,15 @@ async function attemptDenials(
             prepared.wrap.observed ? { missing: missingFolderWrites(trace) } : undefined,
           ),
           ...refusedConnections(records.map((v) => v.line)),
+          ...removedMounts(
+            writeRecords,
+            {
+              bound: [...bindableWrites(args.config.allowWrite), ...held.dirs],
+              granted: args.config.allowWrite,
+            },
+            prepared.wrap.staged,
+            args.cwd,
+          ),
         ]
       : []
   if (straceLog) {

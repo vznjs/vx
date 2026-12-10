@@ -228,7 +228,10 @@ describe.skipIf(!available || process.platform !== 'linux')(
     it('lets the task remove and rebuild it, and reports a write beside it', async () => {
       const dir = await app('rm -rf dist && mkdir dist && echo new > dist/new.js', "'dist/'", owned)
       const ok = await runVx({ cwd: root, tasks: ['t'], log: quiet })
-      expect(ok.outcomes[0]?.status).toBe('success')
+      expect([ok.outcomes[0]?.status, ok.outcomes[0]?.sandbox?.lines ?? []]).toEqual([
+        'success',
+        [],
+      ])
       expect(readdirSync(path.join(dir, 'dist'))).toEqual(['new.js'])
       expect(
         readdirSync(path.join(root, '.vx', 'tmp')).filter((n) => /-[0-9a-f]{16}$/.test(n)),
@@ -306,12 +309,25 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect([readdirSync(path.join(dir, 'dist')), existsSync(stage)]).toEqual([['old.js'], false])
     })
 
+    // The refusal was the tool's `Read-only file system` alone, no word
+    // from vx (2026-12-10): it names the grant and what works instead.
+    const said = (outputs: boolean): string =>
+      'vx: the task removed or replaced `dist`, which the sandbox mounts in place for a write ' +
+      'grant; a mount cannot be removed, so the call failed. Remove what is inside instead ' +
+      '(`rm -rf dist/*`)' +
+      (outputs
+        ? ', or claim the whole folder in outputs (`dist/**`), which vx lets the task remove.'
+        : '.')
+
     // A file grant in the task's directory binds the directory itself:
     // nothing is staged, and the removal is refused.
     it('refuses the removal where the task directory is bound', async () => {
       await app('rm -rf dist && echo new > dist/new.js', "'dist/', 'out.txt'", owned)
       const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
-      expect(r.outcomes[0]?.status).toBe('failed')
+      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines]).toEqual([
+        'failed',
+        [said(true)],
+      ])
     }, 30_000)
 
     // A grant no output claims whole may be another task's to read while
@@ -319,7 +335,26 @@ describe.skipIf(!available || process.platform !== 'linux')(
     it('refuses the removal of a grant no output claims', async () => {
       await app('rm -rf dist && echo new > dist/new.js', "'dist/'")
       const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
-      expect(r.outcomes[0]?.status).toBe('failed')
+      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines]).toEqual([
+        'failed',
+        [said(true)],
+      ])
+    }, 30_000)
+
+    // A write glob's folder is a mount too, and claiming it stages nothing.
+    it('names a write glob’s folder the task removed', async () => {
+      await app('rm -rf dist && mkdir -p dist && echo new > dist/new.js', "'dist/*.js'")
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines?.at(-1)]).toEqual([
+        'failed',
+        said(false),
+      ])
+    }, 30_000)
+
+    it('CONTROL: emptying the grant is no removal', async () => {
+      await app('rm -rf dist/* && echo new > dist/new.js', "'dist/'")
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
     }, 30_000)
   },
 )

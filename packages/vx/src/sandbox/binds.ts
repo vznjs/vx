@@ -677,7 +677,7 @@ export function stagedOutputs(
     owned: readonly string[]
     tag: string
   },
-): { wrapped: string; restore: () => void } | undefined {
+): { wrapped: string; restore: () => void; dirs: readonly string[] } | undefined {
   const { cwd } = opts
   if (process.platform !== 'linux') return undefined
   // The task's directory is bound itself, or under a bind: nothing to stage there.
@@ -818,7 +818,7 @@ export function stagedOutputs(
     }
   }
   out += wrapped.slice(last)
-  return { wrapped: out, restore }
+  return { wrapped: out, restore, dirs }
 }
 
 /** The `.vx` nearest above `dir`: the workspace's, which `sweepStaging` sweeps. */

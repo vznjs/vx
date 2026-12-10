@@ -1012,6 +1012,57 @@ function hostKey(target: string): string {
 }
 
 /**
+ * Linux: the write grants the task tried to remove or replace. A grant
+ * bound in place is a mount point, which no call removes or renames over:
+ * under `write: ['out/']` and `outputs: { files: ['out/*.js'] }`,
+ * `rm -rf out && …` failed with `Read-only file system` and no word from
+ * vx (2026-12-10). The grants staged for the task (`stagedOutputs`) it may
+ * remove. One note, a hint: the call wrote nothing a grant does not cover.
+ */
+export function removedMounts(
+  records: readonly string[],
+  /** What the sandbox binds writable, and the write grants as declared. */
+  mounts: { bound: readonly string[]; granted: readonly string[] },
+  staged: readonly string[],
+  cwd: string,
+): SandboxViolation[] {
+  const real = realPathOnce()
+  const free = new Set(staged.map((d) => real(d)))
+  const grants = mounts.granted.map((m) => real(absolutize(m)))
+  const bound = new Set(mounts.bound.map((m) => real(absolutize(m))).filter((m) => !free.has(m)))
+  if (bound.size === 0) return []
+  const hit = new Set<string>()
+  for (const record of records) {
+    const m = /^deny (\S+) (\/.*)$/s.exec(record)
+    if (m === null || !/^(?:unlink|rmdir|rename)/.test(m[1]!)) continue
+    const abs = path.join(real(path.dirname(m[2]!)), path.basename(m[2]!))
+    if (bound.has(abs)) hit.add(abs)
+  }
+  if (hit.size === 0) return []
+  const home = real(cwd)
+  const named = [...hit].map((abs) => {
+    const rel = path.relative(home, abs)
+    return printable(rel === '' || rel.startsWith('..') ? abs : rel)
+  })
+  const dirs = [...hit].filter((abs) => lstatOrAbsent(abs)?.isDirectory() === true)
+  // A folder grant in the task's own directory the outputs claim whole is
+  // staged; a write glob's folder, or a file grant's, is not.
+  const claimable = dirs.find((d) => path.dirname(d) === home && grants.includes(d))
+  const inside = dirs.length > 0 ? path.relative(home, dirs[0]!) || '.' : undefined
+  const line =
+    `vx: the task removed or replaced ${named.map((n) => `\`${n}\``).join(', ')}, which the ` +
+    'sandbox mounts in place for a write grant; a mount cannot be removed, so the call failed.' +
+    (inside === undefined
+      ? ' Write over it instead.'
+      : ` Remove what is inside instead (\`rm -rf ${inside}/*\`)` +
+        (claimable === undefined
+          ? '.'
+          : `, or claim the whole folder in outputs (\`${path.relative(home, claimable)}/**\`), ` +
+            'which vx lets the task remove.'))
+  return [{ line, timestamp: new Date(), hint: true }]
+}
+
+/**
  * Linux: the connections the proxy refused, from the store records. Only
  * the write observer's records were read there, so a task denied a host
  * failed with its own `403` and no report, and one that survived the
