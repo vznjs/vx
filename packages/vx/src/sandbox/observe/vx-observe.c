@@ -21,6 +21,8 @@
  *     W <call> "</abs/path>"
  *   after a write's line, when the folder it names is missing, whole:
  *     N "</abs/path>"
+ *   after an open's write line, when it truncates (O_TRUNC), whole:
+ *     T "</abs/path>"
  *   a folder opened to list (O_DIRECTORY) that will open, whole:
  *     L "</abs/path>"
  *
@@ -612,6 +614,10 @@ static void observe(int listener, const struct notif *q, int reads) {
   u64 n1 = path_of(q, c->path, c->dirfd, abs1, &dir1);
   u64 n2 = path_of(q, c->path2, c->dirfd2, abs2, &dir2);
   int flags = c->flags >= 0 ? (int)(u32)q->args[c->flags] : 0;
+  /* A truncating open is a write a touch never makes (`T`): tsc 7 opens
+   * an out-of-date dependency's buildinfo O_TRUNC, is refused, and sets
+   * its time, which alone reads as a touch. */
+  int trunc = c->kind == OPEN && (flags & O_TRUNC);
   /* An openat2's flags lie in its struct open_how, first, where the
    * filter cannot look and we can. One with no write intent is an openat
    * (same arguments): judged a write, a read that worked went unreported
@@ -619,9 +625,12 @@ static void observe(int listener, const struct notif *q, int reads) {
   if (c->kind == OPEN2 && q->args[2] != 0) {
     u64 how = 0;
     struct iovec l = {&how, sizeof how}, r = {(void *)q->args[2], sizeof how};
-    if (S6(NR_process_vm_readv, (int)q->pid, &l, 1, &r, 1, 0) == (long)sizeof how && !(how & WRITE_MASK)) {
-      c = find(NR_openat);
-      flags = (int)how;
+    if (S6(NR_process_vm_readv, (int)q->pid, &l, 1, &r, 1, 0) == (long)sizeof how) {
+      trunc = (how & O_TRUNC) != 0;
+      if (!(how & WRITE_MASK)) {
+        c = find(NR_openat);
+        flags = (int)how;
+      }
     }
   }
   /* The caller may be gone and its pid another's: what was read is its only if it still waits. */
@@ -636,6 +645,11 @@ static void observe(int listener, const struct notif *q, int reads) {
       puts_(" ");
       putq(a, n);
       puts_("\n");
+      if (trunc) {
+        puts_("T ");
+        putq(a, n);
+        puts_("\n");
+      }
       /* Its folder missing where the task looks: the call meets ENOENT,
        * as it would with no sandbox if the folder is missing there too
        * (zap's test opens `./non-existent-dir/file` to see it fail). The

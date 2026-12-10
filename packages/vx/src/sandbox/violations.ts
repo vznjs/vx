@@ -494,6 +494,13 @@ export function missingFolderWrites(trace: string): Set<string> {
   return out
 }
 
+/** The paths a command opened to truncate (the observer's `T` lines). */
+export function truncatedWrites(trace: string): Set<string> {
+  const out = new Set<string>()
+  for (const m of trace.matchAll(/^T "(.*)"$/gm)) out.add(path.posix.normalize(cStringPath(m[1]!)))
+  return out
+}
+
 /** The folders a command opened to list (the observer's `L` lines), each once. */
 export function listedFolders(trace: string): string[] {
   const out = new Set<string>()
@@ -1196,9 +1203,10 @@ export function refusedWrites(
    * zap's `TestOpenFails` opens `./non-existent-dir/file` to see it fail;
    * judged a refused write, the green task failed, and the grant its fix
    * named made the folder, so the test failed instead. Not under a folder
-   * the task asked to make.
+   * the task asked to make. With the paths it opened to truncate (`T`
+   * lines): a touch never truncates, so such an open is no touch's.
    */
-  host?: { missing: ReadonlySet<string> },
+  host?: { missing: ReadonlySet<string>; truncated?: ReadonlySet<string> },
 ): SandboxViolation[] {
   const real = realPathOnce()
   const binds = new Set(writable.map((w) => real(absolutize(w))))
@@ -1207,7 +1215,7 @@ export function refusedWrites(
   const cwdReal = cwd === undefined ? undefined : real(cwd)
   // Whether a write `binds` covers lands under a widened directory where
   // no grant covers it, and so is reported (see above).
-  const undeclared = (syscall: string, abs: string): boolean => {
+  const undeclared = (syscall: string, abs: string, raw: string): boolean => {
     for (const [dir, entries] of widened?.entries ?? []) {
       if (abs === dir || !atOrUnder(abs, dir)) continue
       if (isUnderAny(abs, granted)) return false
@@ -1215,8 +1223,11 @@ export function refusedWrites(
       if (!entries.has(top)) return exists(abs) && !(syscall.startsWith('mkdir') && abs !== top)
       if (syscall.startsWith('mkdir')) return false
       // A granted read as a link's source, or as an `openat2` (read or
-      // write, `OPEN_EITHER`): the read the grant allows.
-      const reads = syscall.startsWith('link') || OPEN_EITHER.test(syscall)
+      // write, `OPEN_EITHER`): the read the grant allows. Not one the
+      // observer saw truncate: that wrote.
+      const reads =
+        syscall.startsWith('link') ||
+        (OPEN_EITHER.test(syscall) && host?.truncated?.has(raw) !== true)
       return !(reads && readable.some((r) => atOrUnder(abs, r)))
     }
     return false
@@ -1283,7 +1294,7 @@ export function refusedWrites(
     // sandbox/deep-glob-output-passes).
     if (bound && syscall.startsWith('mkdir') && scratch.some((g) => holdsMatchUnder(abs, g)))
       continue
-    if (bound && !undeclared(syscall, abs)) continue
+    if (bound && !undeclared(syscall, abs, raw)) continue
     const moved = bound && MOVES.test(syscall)
     // A directory a write bind lies in exists, since bwrap made it to mount
     // the bind: `mkdir -p node_modules/.cache/tool` under a grant of
@@ -1300,7 +1311,8 @@ export function refusedWrites(
     // A write where the sandbox can read met the read-only bind and
     // landed nothing; a read there was granted. Either way, nothing to say:
     // judged a write, a granted `openat2(O_RDONLY)` failed a clean task.
-    const either = OPEN_EITHER.test(syscall)
+    // One the observer saw truncate is a write, wherever it was refused.
+    const either = OPEN_EITHER.test(syscall) && host?.truncated?.has(raw) !== true
     if (!bound && either && inSandbox(abs, binds, readable)) continue
     // A timestamp change there met the read-only bind too: no byte and no
     // time moved. `tsc -b` touches an up-to-date dependency's buildinfo when
@@ -1309,11 +1321,14 @@ export function refusedWrites(
     // every run until `--force`.
     if (!bound && TIMES.test(syscall) && inSandbox(abs, binds, readable)) continue
     // So did the open of an existing file such a change follows: the
-    // touch's own first try.
+    // touch's own first try. Not a truncating one: tsc 7 rebuilding an
+    // out-of-date dependency opens its buildinfo O_TRUNC, is refused, and
+    // sets its time; read as a touch, the failed task named nothing.
     if (
       !bound &&
       OPENS.test(syscall) &&
       timed.has(abs) &&
+      host?.truncated?.has(raw) !== true &&
       exists(abs) &&
       inSandbox(abs, binds, readable)
     )

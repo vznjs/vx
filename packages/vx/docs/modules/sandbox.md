@@ -447,6 +447,8 @@ export function observedWrites(trace: string, permitted?): string[]
 export function listedFolders(trace: string): string[]
 // the observer's `N "<path>"` lines: the writes whose folder the task found missing
 export function missingFolderWrites(trace: string): Set<string>
+// the observer's `T "<path>"` lines: the opens that truncate, which no touch makes
+export function truncatedWrites(trace: string): Set<string>
 export function parseStraceViolations(
   log, // the trace's path, or `{ text }` already read
   args,
@@ -464,7 +466,7 @@ export function refusedWrites(
   readable?: readonly string[], // what the sandbox mounts readable: a mkdir, openat2 or timestamp change there wrote nothing
   widened?: { entries; granted }, // `widenedEntries` at task start and the write grants: a write there is judged by the grants
   cwd?: string, // the task's cwd: a mkdir of it or above it wrote nothing (bwrap made the path)
-  host?: { missing }, // this run's records, and the paths whose folder the task found missing (`N` lines): missing here too, none the task asked to make, wrote nothing
+  host?: { missing; truncated? }, // this run's records, and the paths whose folder the task found missing (`N` lines): missing here too, none the task asked to make, wrote nothing; the paths it opened to truncate (`T` lines): no touch's open
 ): SandboxViolation[]
 // the writes refused past the wall, as paths: a failed task's hint
 export function refusedWritesOutside(violations, opts: { within; linked?; config; skip }): string[]
@@ -902,6 +904,12 @@ What it writes to descriptor 5, the log vx reads at the task's end:
   task looks, `N "<path>"`: `missingFolderWrites` reads them, and
   `refusedWrites` leaves out such a write if the folder is missing on the
   host too (it fails with no sandbox).
+- after an open's write line, when it truncates (`O_TRUNC`, an
+  `openat2`'s too), `T "<path>"`: `truncatedWrites` reads them, and
+  `refusedWrites` takes such an open for no touch's first try and such an
+  `openat2` for no read. Under the strace fallback no record holds the
+  flags, so there a refused truncating open before a time change is
+  still read as a touch.
 - each folder opened to list (`O_DIRECTORY`, not `O_PATH`) that will open, as
   `L "<path>"`: `listedFolders` reads them, and a failed task's note names
   each one its mounts show only in part, with what it hid. A folder above
@@ -1195,8 +1203,12 @@ dependant failed every run until `--force` (2026-11-12,
 `openat` of an existing file a refused timestamp change of the same path
 follows: `touch` opens its file for writing first, GNU's without `-c`,
 uutils' (Ubuntu 26.04) with it too, and on the refusal sets the times by
-path. On macOS a seatbelt `file-write-times` denial on a path a read
-grant covers is dropped the same way.
+path. Not one that truncates (the observer's `T` lines): a touch never
+does, and tsc 7, rebuilding a dependency it found out of date, opens its
+buildinfo `O_TRUNC`, is refused and sets its time; read as a touch, the
+failed task named nothing (2026-12-10). On macOS a seatbelt
+`file-write-times` denial on a path a read grant covers is dropped the
+same way.
 
 The directory is writable in full too, and a hard link reads without an
 open: `ln -f README.md out.txt` beside `write: ['out.txt']` passed

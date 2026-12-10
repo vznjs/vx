@@ -166,6 +166,41 @@ describe.skipIf(!available)('a sandboxed task reads the outputs it depends on', 
     TIMEOUT,
   )
 
+  // tsc 7 (a Go binary) rebuilding a dependency it found out of date
+  // opens its buildinfo with O_TRUNC, is refused, and sets the file's
+  // time: read as a touch, the failed dependant named nothing (tsref,
+  // 2026-12-10). A touch never truncates; a truncating open is a write.
+  it.skipIf(process.platform !== 'linux')(
+    'a refused truncating write before a timestamp change is named',
+    async () => {
+      await addProject(fixture.root, 'tools', {
+        files: { 'src/s.txt': 'SRC\n' },
+        config: `export default { tasks: { node: {
+          exec: { command: 'echo OUT > tool.info' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['tool.info'] }, cache: true,
+        } } }`,
+      })
+      const rel = '../tools/tool.info'
+      const write = `true 2>/dev/null > ${rel}; touch -c ${rel} 2>/dev/null; exit 1`
+      await addProject(fixture.root, 'app', {
+        files: { 'src/a.txt': 'A\n' },
+        config: `export default { tasks: { use: {
+          exec: { command: ${JSON.stringify(write)}, sandbox: { allow: { read: ['.'] } } },
+          dependsOn: ['tools#node'],
+        } } }`,
+      })
+      const r = await run({ cwd: fixture.root, tasks: ['use'], log: collectingLogger(fixture) })
+      const lines = r.outcomes.find((o) => o.node.id === 'app#use')?.sandbox?.lines ?? []
+      expect(lines.filter((l) => l.includes('declared outputs'))).toEqual([
+        "vx: the task tried to write in a dependency's declared outputs (../tools/tool.info), " +
+          "which the dependency's task writes; a write grant there is not the fix. If this task " +
+          'rebuilds them, run it with its dependencies (drop --exclude-dependencies) or keep it ' +
+          'from rebuilding them.',
+      ])
+    },
+    TIMEOUT,
+  )
+
   // `out -> real` under `out/**`: the walk met the link and bound nothing
   // (a link is a leaf), and the link itself lay in the walled project, so
   // the dependant met ENOENT at the outputs it depends on. Linux only:
