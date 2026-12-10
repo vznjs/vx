@@ -225,8 +225,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
           `vx: the task read files git ignores that no task declares in its outputs: ` +
             `packages/x-b/dist/b.js. No key holds them and no hit lays them, so after a branch ` +
             `switch they can be another branch's. If @x/b#build writes them and this task's ` +
-            `output depends on them, declare them in that task's outputs; a cache, list in ` +
-            `this task's exec.sandbox.ignore.read.`,
+            `output depends on them, declare them in that task's outputs; if they are a cache, ` +
+            `list them in this task's \`exec.sandbox.ignore.read\`, e.g. '../x-b/dist/**'.`,
         )
       },
       TIMEOUT,
@@ -294,8 +294,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
           `vx: the task read files git ignores that no task declares in its outputs: ` +
             `packages/x-b/dist/b.js. No key holds them and no hit lays them, so after a branch ` +
             `switch they can be another branch's. If @x/b#build writes them and this task's ` +
-            `output depends on them, declare them in that task's outputs; a cache, list in ` +
-            `this task's exec.sandbox.ignore.read.`,
+            `output depends on them, declare them in that task's outputs; if they are a cache, ` +
+            `list them in this task's \`exec.sandbox.ignore.read\`, e.g. '../x-b/dist/**'.`,
         )
       },
       TIMEOUT,
@@ -318,6 +318,27 @@ describe.skipIf(!available || process.platform !== 'linux')(
         const r = await runTest()
         expectOk(r, fixture)
         expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
+          expect.stringContaining('git ignores'),
+        )
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'an ignore.read naming other paths leaves the note',
+      async () => {
+        const { app } = await producer([])
+        await rm(path.join(app, 'node_modules'), { recursive: true })
+        await writeFile(
+          path.join(app, 'vx.config.mjs'),
+          granted(['^build']).replace(
+            "write: ['dist/'] }",
+            "write: ['dist/'] }, ignore: { read: ['../x-b/dist/**/__pycache__/**'] }",
+          ),
+        )
+        const r = await runTest()
+        expectOk(r, fixture)
+        expect(testOutcome(r)?.sandbox?.lines ?? []).toContainEqual(
           expect.stringContaining('git ignores'),
         )
       },
