@@ -406,6 +406,8 @@ describe.skipIf(!available)('a hermetic task runs a program its dependency built
       expect(use.sandbox?.fix?.write).toBeUndefined()
       const lines = use.sandbox?.lines ?? []
       expect(lines.filter((l) => l.includes('outside the project'))).toEqual([])
+      // In another project: no `!` entry and grant to offer.
+      expect(lines.filter((l) => l.includes("this task's own files"))).toEqual([])
       const named = lines
         .filter((l) => l.includes("a dependency's declared outputs"))
         .map((l) => ['../tools/out/bin/tool.txt', '../tools/root.txt'].every((p) => l.includes(p)))
@@ -454,8 +456,9 @@ describe.skipIf(!available)('a hermetic task runs a program its dependency built
         expect(
           (t.sandbox?.lines ?? []).find((l) => l.includes("a dependency's declared outputs")),
         ).toContain(
-          'If they are its own files, have the command write elsewhere, or take them out of ' +
-            "that task's outputs (a `!` entry in its `outputs.files`) and grant them here.",
+          "If they are this task's own files, have the command write elsewhere, or take them out " +
+            "of the dependency's outputs (a `!` entry in its `outputs.files`) and grant them to " +
+            'this task.',
         )
       await build(`['build/**', '!build/Testing/**']`, `['build/Testing/']`)
       r = await run({ cwd: fixture.root, tasks: ['test'], log: collectingLogger(fixture) })

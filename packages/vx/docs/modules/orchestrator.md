@@ -864,7 +864,10 @@ names those lockfiles as reads and keys, and `misrootedWriteHint` says why.
 A write refused in a dependency's declared outputs (the request's
 `dependencyReads` and `dependencyReported`) gets none either: that
 project's task writes them, and the runtime's note says so
-(`upstreamWritesHint`). Nor does one in another locked task's
+(`upstreamWritesHint`). When they are in the task's own project, the
+note also offers the way out for files of its own there (`ctest`'s
+`build/Testing/` under CMake's `build/**`): a `!` entry in the
+dependency's outputs, and a grant to the task. Nor does one in another locked task's
 declared output (`RunContext.outputOwners`, built from the lock on first use), and a
 folder grant that would reach one is narrowed to the task's own files:
 `othersOutputsHint` names the output and its task. A local run hands the
