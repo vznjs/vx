@@ -1132,6 +1132,18 @@ async function attemptDenials(
             within: args.cwd,
           })
         : records.map((v) => v.line)
+  const refused =
+    process.platform === 'linux'
+      ? refusedWrites(
+          writeRecords,
+          [...bindableWrites(args.config.allowWrite), ...held.dirs],
+          [...scratch, ...held.globs],
+          [...baselines.allowRead, ...bindableReads(args.config.allowRead)],
+          { entries: prepared.heldEntries, granted: args.config.allowWrite },
+          args.cwd,
+          prepared.wrap.observed ? { missing: missingFolderWrites(trace) } : undefined,
+        )
+      : []
   const linuxViolations: SandboxViolation[] =
     process.platform === 'linux'
       ? [
@@ -1143,17 +1155,16 @@ async function attemptDenials(
                 prepared.readJudged,
               ).catch(() => [])
             : []),
-          ...refusedWrites(
-            writeRecords,
-            [...bindableWrites(args.config.allowWrite), ...held.dirs],
-            [...scratch, ...held.globs],
-            [...baselines.allowRead, ...bindableReads(args.config.allowRead)],
-            { entries: prepared.heldEntries, granted: args.config.allowWrite },
-            args.cwd,
-            prepared.wrap.observed ? { missing: missingFolderWrites(trace) } : undefined,
-          ),
+          ...refused,
           ...refusedConnections(records.map((v) => v.line)),
-          ...keptReadOnly(writeRecords, prepared.wrap.kept, args.cwd),
+          // A refusal already named above (a widened folder's) keeps its own line.
+          ...(failed
+            ? keptReadOnly(
+                writeRecords.filter((r) => !refused.some((v) => r.endsWith(` ${v.target}`))),
+                prepared.wrap.kept,
+                args.cwd,
+              )
+            : []),
           ...(failed
             ? removedMounts(
                 writeRecords,

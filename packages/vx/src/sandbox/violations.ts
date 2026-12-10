@@ -1071,9 +1071,10 @@ export function removedMounts(
 /**
  * Linux: the writes the sandbox's mandatory denies refused inside a write
  * grant: a shell, git, editor or agent config file (`scopedMandatoryDenies`)
- * stays read-only whatever the grant says. A task whose output folder held
- * `.vscode/settings.json` failed with `Read-only file system` and no word
- * from vx (2026-12-10). A hint: no grant can cover it.
+ * stays read-only whatever the grant says. A task whose grant held a
+ * `.bashrc` failed writing it with `Read-only file system` and no word
+ * from vx (2026-12-10). A hint: no grant can cover it. An `openat2` may be
+ * a read (`OPEN_EITHER`), and a mkdir of a folder there wrote nothing.
  */
 export function keptReadOnly(
   records: readonly string[],
@@ -1087,14 +1088,17 @@ export function keptReadOnly(
   for (const record of records) {
     const m = /^deny (\S+) (\/.*)$/s.exec(record)
     if (m === null) continue
+    if (OPEN_EITHER.test(m[1]!)) continue
     const abs = path.join(real(path.dirname(m[2]!)), path.basename(m[2]!))
+    if (m[1]!.startsWith('mkdir') && exists(abs)) continue
     if (denies.some((d) => atOrUnder(abs, d))) hit.add(abs)
   }
   if (hit.size === 0) return []
   const home = real(cwd)
   const shown = [...hit].slice(0, 5).map((abs) => {
     const rel = path.relative(home, abs)
-    return `\`${printable(rel === '..' || rel.startsWith(`..${path.sep}`) ? abs : rel)}\``
+    const outside = rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`)
+    return `\`${printable(outside ? abs : rel)}\``
   })
   const more = hit.size > 5 ? ` and ${hit.size - 5} more` : ''
   const line =

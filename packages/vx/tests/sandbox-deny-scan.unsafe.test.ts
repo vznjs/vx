@@ -199,6 +199,11 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
     ])
   }, 30_000)
 
+  // Swallowed, the refusal changed nothing the task reports.
+  it('CONTROL: a write the task survived is not named', async () => {
+    expect(await outcome('echo x > .bashrc || true')).toEqual(['success', []])
+  }, 30_000)
+
   it('CONTROL: a write beside it is not named', async () => {
     expect(await outcome('echo x > a.js')).toEqual(['success', []])
   }, 30_000)
