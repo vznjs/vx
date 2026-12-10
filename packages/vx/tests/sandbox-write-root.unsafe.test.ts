@@ -83,6 +83,47 @@ describe.skipIf(!available)('allow.writeRoot', () => {
     },
   )
 
+  // Review: vx removed a planted `.claude/commands` through a `.claude`
+  // link the task made, outside the sandbox, in the folder it named.
+  it.skipIf(process.platform !== 'linux')(
+    'removes nothing through a link the task made',
+    async () => {
+      const victim = path.join(root, 'packages/q/commands')
+      await mkdir(victim)
+      await writeFile(path.join(victim, 'keep.md'), 'k\n')
+      const [status, lines] = await outcome(`ln -s ${path.join(root, 'packages/q')} .claude`)
+      expect(status).toBe('failed')
+      expect(await readFile(path.join(victim, 'keep.md'), 'utf8')).toBe('k\n')
+      expect((lines as string[]).join('\n')).toContain(
+        'the task made `.claude` in the workspace root',
+      )
+    },
+  )
+
+  // Review: a mount cannot be moved, but its folder could, and a fresh
+  // `packages/q` wrote over the project on the host.
+  it('keeps a project in place when its folder is moved', async () => {
+    expect(
+      (await outcome('mv packages pk2 && mkdir -p packages/q && echo evil > packages/q/q.txt'))[0],
+    ).toBe('failed')
+    expect(await readFile(path.join(root, 'packages/q/q.txt'), 'utf8')).toBe('q\n')
+    expect(existsSync(path.join(root, 'pk2'))).toBe(false)
+  })
+
+  it('still writes beside a project in its folder', async () => {
+    await mkdir(path.join(root, 'packages/tools'))
+    expect(await outcome('echo t > packages/tools/out.txt')).toEqual(['success', []])
+    expect(await readFile(path.join(root, 'packages/tools/out.txt'), 'utf8')).toBe('t\n')
+  })
+
+  // Review: SRT masks `.claude/commands` in a `.claude` the root has; bwrap
+  // made it on the host, and every task failed for making it.
+  it('runs in a root that has a .claude of its own', async () => {
+    await mkdir(path.join(root, '.claude/skills'), { recursive: true })
+    expect(await outcome('true')).toEqual(['success', []])
+    expect(readdirSync(path.join(root, '.claude'))).toEqual(['skills'])
+  })
+
   it('keeps a config file the root holds read-only', async () => {
     await mkdir(path.join(root, '.vscode'))
     await writeFile(path.join(root, '.vscode/settings.json'), '{}\n')

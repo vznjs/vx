@@ -1271,7 +1271,14 @@ async function plantedAtRoot(
   if (rootWrite === undefined) return []
   const made = unmasked.filter((p) => lstatOrAbsent(p) !== undefined)
   if (made.length === 0) return []
-  for (const p of made) await rm(p, { recursive: true, force: true })
+  // Removed only where every folder above it is the folder it names: a
+  // `.claude` the task made a link to another folder would have vx remove
+  // that folder's `commands` outside the sandbox.
+  let left = 0
+  for (const p of made)
+    if (toRealPath(path.dirname(p)) === path.dirname(p))
+      await rm(p, { recursive: true, force: true })
+    else left++
   const shown = made.map((p) => `\`${printable(path.relative(rootWrite.root, p))}\``).join(', ')
   return [
     {
@@ -1279,8 +1286,11 @@ async function plantedAtRoot(
       path: made[0]!,
       line:
         `vx: the task made ${shown} in the workspace root, where \`allow.writeRoot\` lets it ` +
-        `make no shell, git, editor or agent config file, nor .git or .vx: vx removed ` +
-        `${made.length === 1 ? 'it' : 'them'}. If the task needs that write, have it write elsewhere.`,
+        `make no shell, git, editor or agent config file, nor .git or .vx: ` +
+        (left === 0
+          ? `vx removed ${made.length === 1 ? 'it' : 'them'}`
+          : 'remove what it made, which a link leads out of the root') +
+        '. If the task needs that write, have it write elsewhere.',
     },
   ]
 }

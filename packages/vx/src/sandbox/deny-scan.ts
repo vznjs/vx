@@ -59,16 +59,20 @@ export function rootConfigPaths(root: string): { present: string[]; missing: str
     if (have.length === 0) missing.push(path.join(root, want))
     for (const n of have) present.push(path.join(root, n))
   }
-  for (const rel of ['.claude/commands', '.claude/agents']) {
-    const p = path.join(root, rel)
-    let there = true
-    try {
-      lstatSync(p)
-    } catch {
-      there = false
+  // A `.claude` the root lacks is watched whole: made a link, its
+  // `commands` would lie outside the root.
+  if (!names.includes('.claude')) missing.push(path.join(root, '.claude'))
+  else
+    for (const rel of ['.claude/commands', '.claude/agents']) {
+      const p = path.join(root, rel)
+      let there = true
+      try {
+        lstatSync(p)
+      } catch {
+        there = false
+      }
+      ;(there ? present : missing).push(p)
     }
-    ;(there ? present : missing).push(p)
-  }
   return { present, missing }
 }
 

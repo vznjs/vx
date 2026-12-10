@@ -213,6 +213,14 @@ export function withRootWalls(
       const end = words[i + 2]!.index + words[i + 2]![0].length
       out += wrapped.slice(at, end)
       at = end
+      out += wallParents(root, walls)
+        .map(([dir, open]) =>
+          [
+            ` --ro-bind ${shellQuote(dir)} ${shellQuote(dir)}`,
+            ...open.map((c) => ` --bind ${shellQuote(c)} ${shellQuote(c)}`),
+          ].join(''),
+        )
+        .join('')
       out += walls
         .map((d) =>
           d === path.join(root, '.vx')
@@ -229,7 +237,8 @@ export function withRootWalls(
       continue
     }
     if (laid && op === '--ro-bind' && target !== undefined) {
-      const missing = path.dirname(target) === root && lstatOrAbsent(target) === undefined
+      // At any depth: SRT masks `.claude/commands` in a `.claude` the root has.
+      const missing = atOrUnder(target, root) && lstatOrAbsent(target) === undefined
       if (!missing && !unseen(target)) continue
       out += wrapped.slice(at, w.index)
       at = words[i + 2]!.index + words[i + 2]![0].length
@@ -242,6 +251,39 @@ export function withRootWalls(
         `.git, .vx and the other projects read-only under, so the task is not run`,
     )
   return { wrapped: out + wrapped.slice(at), unmasked }
+}
+
+/**
+ * `allow.writeRoot`: each folder between the root and a wall below its top
+ * (`packages` above `packages/a`), with its entries a write may still reach.
+ * A mount cannot be moved, but its folder could: `mv packages pk2` and a
+ * fresh `packages/a` wrote into the project's place on the host. So each
+ * such folder is bound read-only, and its other folders and files
+ * writable again, shallowest first. A link is left as it is: its target is
+ * judged where it lies.
+ */
+function wallParents(root: string, walls: readonly string[]): Array<[string, string[]]> {
+  const above = new Set<string>()
+  for (const w of walls)
+    for (let d = path.dirname(w); d !== root && atOrUnder(d, root); d = path.dirname(d))
+      above.add(d)
+  return [...above]
+    .sort((a, b) => a.length - b.length)
+    .map((dir) => {
+      let names: string[] = []
+      try {
+        names = readdirSync(dir)
+      } catch {
+        // Gone or unreadable: bound read-only all the same, nothing opened under it.
+      }
+      const open = names
+        .map((n) => path.join(dir, n))
+        .filter(
+          (c) =>
+            !above.has(c) && !walls.includes(c) && lstatOrAbsent(c)?.isSymbolicLink() === false,
+        )
+      return [dir, open]
+    })
 }
 
 /**
