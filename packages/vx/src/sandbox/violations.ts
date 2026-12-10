@@ -1069,6 +1069,42 @@ export function removedMounts(
 }
 
 /**
+ * Linux: the writes the sandbox's mandatory denies refused inside a write
+ * grant: a shell, git, editor or agent config file (`scopedMandatoryDenies`)
+ * stays read-only whatever the grant says. A task whose output folder held
+ * `.vscode/settings.json` failed with `Read-only file system` and no word
+ * from vx (2026-12-10). A hint: no grant can cover it.
+ */
+export function keptReadOnly(
+  records: readonly string[],
+  kept: readonly string[],
+  cwd: string,
+): SandboxViolation[] {
+  if (kept.length === 0) return []
+  const real = realPathOnce()
+  const denies = kept.map((k) => real(k))
+  const hit = new Set<string>()
+  for (const record of records) {
+    const m = /^deny (\S+) (\/.*)$/s.exec(record)
+    if (m === null) continue
+    const abs = path.join(real(path.dirname(m[2]!)), path.basename(m[2]!))
+    if (denies.some((d) => atOrUnder(abs, d))) hit.add(abs)
+  }
+  if (hit.size === 0) return []
+  const home = real(cwd)
+  const shown = [...hit].slice(0, 5).map((abs) => {
+    const rel = path.relative(home, abs)
+    return `\`${printable(rel === '..' || rel.startsWith(`..${path.sep}`) ? abs : rel)}\``
+  })
+  const more = hit.size > 5 ? ` and ${hit.size - 5} more` : ''
+  const line =
+    `vx: the sandbox keeps ${shown.join(', ')}${more} read-only inside the write grant, as it ` +
+    'keeps every shell, git, editor and agent config file there (`.bashrc`, `.gitconfig`, ' +
+    '`.vscode/`, `.mcp.json`, …): no grant makes one writable. Have the task write it elsewhere.'
+  return [{ line, timestamp: new Date(), hint: true }]
+}
+
+/**
  * Linux: the connections the proxy refused, from the store records. Only
  * the write observer's records were read there, so a task denied a host
  * failed with its own `403` and no report, and one that survived the

@@ -17,6 +17,8 @@ import { resolveSandboxConfig } from '../src/sandbox/grants.js'
 import { wrapSandboxedCommand } from '../src/sandbox/runtime.js'
 import { scopedMandatoryDenies, srtDefaultWritePaths } from '../src/sandbox/deny-scan.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
+import { run as runVx } from './helpers/orchestrator.js'
+import { addProject, makeWorkspace } from './helpers/workspace.js'
 
 const available = await sandboxAvailable('sandbox deny-scan test')
 
@@ -155,4 +157,49 @@ describe.skipIf(!available || process.platform !== 'linux')('the scoped deny sca
       spy.mockRestore()
     }
   })
+})
+
+// A config file the deny keeps read-only inside a write grant failed its
+// task with the tool's `Read-only file system` and no word from vx
+// (2026-12-10): the refusal is named, with no grant to offer.
+describe.skipIf(!available || process.platform !== 'linux')('a write the deny kept', () => {
+  let root = ''
+  let prevCwd = ''
+  beforeAll(async () => {
+    root = realpathSync(await makeWorkspace({ prefix: 'vx-denykept-' }))
+    prevCwd = process.cwd()
+    process.chdir(root)
+  })
+  afterAll(() => {
+    process.chdir(prevCwd)
+    rmSync(root, { recursive: true, force: true })
+  })
+  const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
+  const outcome = async (command: string): Promise<[string | undefined, string[]]> => {
+    const dir = await addProject(root, 'app', {
+      config: `export default { tasks: { t: { exec: {
+        command: '${command}',
+        sandbox: { allow: { write: ['.'] } },
+      } } } }\n`,
+    })
+    // The scan reaches three levels: `packages/app/.bashrc`.
+    writeFileSync(path.join(dir, '.bashrc'), 'kept\n')
+    const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+    return [r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]
+  }
+
+  it('is named, with no grant to offer', async () => {
+    expect(await outcome('echo x > .bashrc')).toEqual([
+      'failed',
+      [
+        'vx: the sandbox keeps `.bashrc` read-only inside the write grant, as it keeps every ' +
+          'shell, git, editor and agent config file there (`.bashrc`, `.gitconfig`, `.vscode/`, ' +
+          '`.mcp.json`, …): no grant makes one writable. Have the task write it elsewhere.',
+      ],
+    ])
+  }, 30_000)
+
+  it('CONTROL: a write beside it is not named', async () => {
+    expect(await outcome('echo x > a.js')).toEqual(['success', []])
+  }, 30_000)
 })

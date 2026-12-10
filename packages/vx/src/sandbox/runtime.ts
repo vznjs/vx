@@ -102,6 +102,7 @@ import {
   parseStraceViolations,
   refusedConnections,
   refusedWrites,
+  keptReadOnly,
   removedMounts,
   reportableViolations,
 } from './violations.js'
@@ -307,6 +308,8 @@ export async function wrapSandboxedCommand(
   unstage?: () => void
   /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
   staged: readonly string[]
+  /** The mandatory write denies under the write grants (`scopedMandatoryDenies`). */
+  kept: readonly string[]
   /** The write grants that would be staged were they claimed whole (`stageableGrants`). */
   stageable: () => readonly string[]
   /** The command reads its polite signals off fd 3: spawn it with one and `signalThrough` it. */
@@ -399,15 +402,14 @@ async function wrapIn(
   // `echo x > /dev/stdout` failed EPERM (X-113). `/dev/fd/N` reopens only a
   // descriptor the task already holds.
   if (process.platform === 'darwin') filesystem.allowWrite.push('/dev/fd')
-  if (scopedDenyScan) {
-    filesystem.denyWrite.push(
-      ...scopedMandatoryDenies(
+  const kept = scopedDenyScan
+    ? scopedMandatoryDenies(
         process.cwd(),
         [...srtDefaultWritePaths(), ...filesystem.allowWrite],
         args.config.gitConfig === true,
-      ),
-    )
-  }
+      )
+    : []
+  filesystem.denyWrite.push(...kept)
   // Seatbelt re-allows a read inside a denied region only by name; on Linux
   // a read grant over a write path would remount it read-only.
   if (process.platform === 'darwin') allowRead.push(toRealPath(tmp))
@@ -584,6 +586,7 @@ async function wrapIn(
     held: globsHeld,
     ...(staged === undefined ? {} : { unstage: staged.restore }),
     staged: staged?.dirs ?? [],
+    kept,
     stageable,
     forwardsSignals: grouped.forwards,
     traced: grouped.traced,
@@ -1150,6 +1153,7 @@ async function attemptDenials(
             prepared.wrap.observed ? { missing: missingFolderWrites(trace) } : undefined,
           ),
           ...refusedConnections(records.map((v) => v.line)),
+          ...keptReadOnly(writeRecords, prepared.wrap.kept, args.cwd),
           ...(failed
             ? removedMounts(
                 writeRecords,
