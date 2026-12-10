@@ -95,9 +95,11 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     deps.reads,
     deps.reported,
     args.run.nestedDirsOf,
+    args.run.unkeyedIgnoredOf,
   )
   m.sandbox.placeholders = sb.placeholders
   m.sandbox.withheld = sb.withheld
+  m.sandbox.unkeyed = sb.unkeyed
   m.sandbox.upstreamOutputs = [...deps.reads, ...deps.reported]
   m.sandbox.listedThere = there
   const c = sb.sandbox.config

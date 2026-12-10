@@ -148,6 +148,12 @@ export interface RunContext {
    */
   nestedDirsOf?: (projectDir: string) => readonly string[]
   /**
+   * The paths git ignores in a keyed project that no task of it names, by
+   * its dir (keyed-projects.ts `unkeyedIgnoredOf`): walled from a task
+   * granted that linked package. Absent: none.
+   */
+  unkeyedIgnoredOf?: (projectDir: string) => Promise<readonly string[]>
+  /**
    * The id of the project whose directory a workspace-relative path is
    * (run.ts `projectAtDir`): what a withheld link's hint names for its
    * `dependsOn` edge. Absent: none is one.

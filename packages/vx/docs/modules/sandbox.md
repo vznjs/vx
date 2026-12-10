@@ -1605,6 +1605,7 @@ export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']> // the request's sandbox half
   placeholders: Placeholder[] // the empty files created for a literal write grant that named nothing yet
   withheld: WithheldLink[] // the linked packages a cached task was denied
+  unkeyed: string[] // a granted package's ignored paths no task names, walled (canonical)
 }
 export interface Placeholder {
   path: string
@@ -1626,6 +1627,7 @@ export async function sandboxRequestFor(
   dependencyOutputs?: readonly string[], // dependencyReads().reads: the dependencies' outputs it may read
   dependencyReported?: readonly string[], // dependencyReads().reported: heads whose refused reads are reported
   nestedOf?: (projectDir: string) => readonly string[], // keyed-projects.ts nestedDirsOf: a granted package's nested projects
+  ignoredOf?: (projectDir: string) => Promise<readonly string[]>, // keyed-projects.ts unkeyedIgnoredOf: its ignored paths no task names
 ): Promise<SandboxRequest>
 export interface DependencyReads {
   readonly reads: readonly string[] // the paths to bind: output files, or directories wholly outputs
@@ -1658,6 +1660,11 @@ export function placeholderSweeper(placeholders: readonly Placeholder[]): () => 
 // Whether `abs` is a placeholder this process made, as made or swept: neither vx watch nor another task's key re-check reads it as an edit
 export function isPlaceholder(abs: string): boolean
 export function untouchedPlaceholderLine(projectDir: string, placeholder: string): string
+export function reachedUnkeyed(
+  unkeyed: readonly string[],
+  violations: readonly SandboxViolation[],
+): string[]
+export function unkeyedReadLine(taskId: string, wall: string, workspaceRoot: string): string
 export function reachedWithheld(
   withheld: readonly WithheldLink[],
   violations: readonly SandboxViolation[],
@@ -1746,6 +1753,11 @@ export function mayWriteFingerprint(
   `dependsOn` edge to a task of `project`, the id of the project at the
   target, or, always and alone when no project is there, `allow.read`
   plus `inputs.workspaceFiles`.
+- `reachedUnkeyed` names the walled ignored paths a reported denial lies
+  under; execute-task appends `unkeyedReadLine` for each: declare it in
+  the writing task's outputs and depend on it. The fix line leaves those
+  denials out: a glob reaches no ignored file, so no grant or `inputs`
+  entry keys one.
 - `undeclaredWriteReach` says where a task that ran a command may have
   written files no declaration names (item 743): `'none'` for a cached
   task (held to its declared outputs), a group, or a sandboxed task with
@@ -1798,7 +1810,9 @@ node_modules`, `-> ../b`) is judged by its target the same way: bound
   in `keyed` (keyed-projects.ts: the projects whose tasks the key folds);
   every other one is withheld. A granted one's nested projects
   (`nestedOf`) are walled unless keyed too: its key stops at them, so a
-  read of `node_modules/b/c/x` and an edit there was a stale hit. On
+  read of `node_modules/b/c/x` and an edit there was a stale hit. So
+  are its ignored paths no task names (`ignoredOf`, returned as
+  `unkeyed`): no hit lays them. On
   Linux the grant is punched around them (`punchWalls`); on macOS they
   are denied. A target outside the root is outside the
   deny anchor, so granting it is a no-op. Both sides of every comparison

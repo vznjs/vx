@@ -37,6 +37,8 @@ export interface AttemptSandbox {
   placeholders: Placeholder[]
   /** The linked workspace packages withheld: the key does not answer for them. */
   withheld: WithheldLink[]
+  /** The ignored paths of a granted package no task names, walled (`SandboxRequest.unkeyed`). */
+  unkeyed: string[]
   /** The dependencies' outputs: a write refused there is granted no fix. */
   upstreamOutputs: string[]
   /** The other locked tasks' declared outputs, asked only after a refusal (`outputOwners`). */

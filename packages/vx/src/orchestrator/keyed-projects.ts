@@ -5,7 +5,10 @@
 // is decided — on the graph, before any hash exists, through the same
 // selection the hash path applies (`selectFoldedDeps`).
 
+import path from 'node:path'
+import type { TaskConfig } from '../config.js'
 import { foldedDeps, isGroupTask, type FoldCandidate, type TaskNode } from '../graph/index.js'
+import { grantPrefix } from '../util/index.js'
 
 /**
  * A run's keyed-set lookup: for a task, the directories of every project
@@ -114,5 +117,59 @@ export function nestedDirsOf(
       }
     }
     return byDir.get(dir) ?? []
+  }
+}
+
+/**
+ * A run's lookup of the paths git ignores in a project, by its directory,
+ * that no task of it names: neither in its outputs (a dependant reads
+ * those as `dependencyReads` grants them) nor under a narrower input glob
+ * (a directory of ignored files a glob names is keyed). No key answers for
+ * them, and no hit lays them: `dist/` a producer wrote under
+ * `outputs: { files: [] }` held the last build of any branch, and a
+ * dependant granted that package whole read it and cached what it made.
+ * `node_modules` stays: the package's own imports resolve there. A task
+ * whose outputs may lie anywhere in its project (`*.tsbuildinfo`) walls
+ * nothing there. Git is asked each time: a task before this one may have
+ * written there.
+ */
+export function unkeyedIgnoredOf(
+  ignoredIn: (dir: string) => Promise<readonly string[]>,
+  tasksOf: (projectDir: string) => readonly TaskConfig[],
+  workspaceRoot: string,
+): (projectDir: string) => Promise<readonly string[]> {
+  const claims = new Map<string, readonly string[] | undefined>()
+  const claimsOf = (dir: string): readonly string[] | undefined => {
+    if (claims.has(dir)) return claims.get(dir)
+    const named: string[] = []
+    let anywhere = false
+    const heads = (base: string, globs: readonly string[] | undefined, output: boolean): void => {
+      for (const g of globs ?? []) {
+        if (g.startsWith('!')) continue
+        const head = grantPrefix(g)
+        if (head === '.' || head === '' || head === '/') anywhere ||= output && base === dir
+        else named.push(path.join(base, head))
+      }
+    }
+    for (const t of tasksOf(dir)) {
+      heads(dir, t.outputs?.files, true)
+      heads(workspaceRoot, t.outputs?.workspaceFiles, true)
+      heads(dir, t.inputs?.files, false)
+      heads(workspaceRoot, t.inputs?.workspaceFiles, false)
+    }
+    const out = anywhere ? undefined : named
+    claims.set(dir, out)
+    return out
+  }
+  const meets = (a: string, b: string): boolean =>
+    a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep)
+  return async (dir) => {
+    const named = claimsOf(dir)
+    if (named === undefined) return []
+    return (await ignoredIn(dir)).filter(
+      (p) =>
+        !path.relative(dir, p).split(path.sep).includes('node_modules') &&
+        !named.some((n) => meets(p, n)),
+    )
   }
 }

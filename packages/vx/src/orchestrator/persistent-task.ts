@@ -151,6 +151,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
       deps.reads,
       deps.reported,
       args.run.nestedDirsOf,
+      args.run.unkeyedIgnoredOf,
     )
     placeholders = sb.placeholders
     serverSandbox = sb.sandbox

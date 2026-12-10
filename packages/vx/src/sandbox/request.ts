@@ -234,6 +234,8 @@ export async function sandboxRequestFor(
   dependencyReported: readonly string[] = [],
   /** The projects nested in a keyed one, by its dir (keyed-projects.ts `nestedDirsOf`). */
   nestedOf: (projectDir: string) => readonly string[] = () => [],
+  /** The paths git ignores in a keyed one that no task of it names (keyed-projects.ts `unkeyedIgnoredOf`). */
+  ignoredOf: (projectDir: string) => Promise<readonly string[]> = async () => [],
 ): Promise<SandboxRequest> {
   // The runtime reads a path holding a bracket as a pattern: on Linux it
   // mounted no such write path (B-60); seatbelt's rules compile it as a
@@ -265,13 +267,23 @@ export async function sandboxRequestFor(
   // whose files its key never folds (a glob stops at a nested project):
   // an edit there was a stale hit. Walled unless the key answers for them
   // too; reported, as a withheld package is.
+  // So were its ignored files no task names: `dist/` written under
+  // `outputs: { files: [] }` is laid by no hit, and after a branch switch
+  // a dependant read the old build and cached what it made.
+  const unkeyed =
+    keyed === undefined
+      ? []
+      : (await Promise.all(links.keyedGranted.map(ignoredOf))).flat().map(toRealPath)
   const linkedWalls =
     keyed === undefined
       ? []
-      : links.keyedGranted
-          .flatMap(nestedOf)
-          .filter((d) => !keyed.has(d))
-          .map(toRealPath)
+      : [
+          ...links.keyedGranted
+            .flatMap(nestedOf)
+            .filter((d) => !keyed.has(d))
+            .map(toRealPath),
+          ...unkeyed,
+        ]
   const depDirs = [
     ...links.granted.flatMap((g) => punchWalls(g, linkedWalls)),
     ...dependencyOutputs,
@@ -372,7 +384,7 @@ export async function sandboxRequestFor(
     ...(dependencyOutputs.length === 0 ? {} : { dependencyReads: [...dependencyOutputs] }),
     ...(dependencyReported.length === 0 ? {} : { dependencyReported: [...dependencyReported] }),
   }
-  return { sandbox: request, placeholders, withheld: links.withheld }
+  return { sandbox: request, placeholders, withheld: links.withheld, unkeyed }
 }
 
 /**
@@ -540,6 +552,8 @@ export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']>
   placeholders: Placeholder[]
   withheld: WithheldLink[]
+  /** The paths git ignores in a granted package that no task of it names, walled: canonical. */
+  unkeyed: string[]
 }
 
 /** An empty file vx created for a bind, and its mtime at creation. */
@@ -725,6 +739,30 @@ export function withheldLinkLine(
     : `${read}its key includes no task of ${project}, so an edit there would not re-run ` +
         `it. Add a \`dependsOn\` edge that reaches one (\`^build\`, or \`${project}#build\` ` +
         `where it keys its sources), or ${yourself}`
+}
+
+/** The walled ignored paths (`SandboxRequest.unkeyed`) a reported denial lies under. */
+export function reachedUnkeyed(
+  unkeyed: readonly string[],
+  violations: readonly SandboxViolation[],
+): string[] {
+  return unkeyed.filter((u) =>
+    violations.some((v) => v.hint !== true && v.path !== undefined && atOrUnder(v.path, u)),
+  )
+}
+
+/**
+ * The line a task denied a dependency's ignored path gets beside the
+ * denial. Granted and keyed as a read elsewhere is (`inputs.workspaceFiles`),
+ * it still keyed nothing: a glob reaches no ignored file.
+ */
+export function unkeyedReadLine(taskId: string, wall: string, workspaceRoot: string): string {
+  return (
+    `vx: ${taskId} read ${relPosix(toRealPath(workspaceRoot), wall)}, which git ignores and ` +
+    `no task of its project declares in its outputs: no key answers for it and no hit lays ` +
+    `it, so it can hold another branch's build. Declare it in the outputs of the task that ` +
+    `writes it, and depend on that task.`
+  )
 }
 
 /** The withheld dependencies a reported denial lies under: each earns its hint. */

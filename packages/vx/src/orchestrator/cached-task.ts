@@ -218,6 +218,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
       violations: [],
       placeholders: [],
       withheld: [],
+      unkeyed: [],
       upstreamOutputs: [],
       writes: undefined,
     },

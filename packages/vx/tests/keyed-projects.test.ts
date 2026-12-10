@@ -11,7 +11,7 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import type { TaskConfig } from '../src/config.js'
 import type { TaskNode } from '../src/graph/index.js'
-import { keyedProjects } from '../src/orchestrator/keyed-projects.js'
+import { keyedProjects, unkeyedIgnoredOf } from '../src/orchestrator/keyed-projects.js'
 import { prepareRun } from './helpers/orchestrator.js'
 import { run } from './helpers/orchestrator.js'
 import {
@@ -533,4 +533,31 @@ describe('K(T) under --exclude-dependencies', () => {
     },
     TIMEOUT,
   )
+})
+
+// What a dependant granted a keyed package whole is walled from: the
+// ignored paths no task of it names. `dist/` under `outputs: { files: [] }`
+// was laid by no hit and held another branch's build.
+describe('unkeyedIgnoredOf', () => {
+  const ui = '/ws/ui'
+  const ignored = ['/ws/ui/dist', '/ws/ui/node_modules', '/ws/ui/lib/node_modules', '/ws/ui/gen']
+  const walls = (tasks: Partial<TaskConfig>[]) =>
+    unkeyedIgnoredOf(
+      async () => ignored,
+      () => tasks as TaskConfig[],
+      '/ws',
+    )(ui)
+
+  it('walls what no task names, never node_modules', async () => {
+    expect(await walls([{ outputs: { files: [] } }])).toEqual(['/ws/ui/dist', '/ws/ui/gen'])
+  })
+
+  it('leaves a declared output, an input head and what holds them', async () => {
+    const t = { outputs: { files: ['dist/**'] }, inputs: { files: ['gen/x/*.ts'] } }
+    expect(await walls([t])).toEqual([])
+  })
+
+  it('walls nothing where an output may lie anywhere in the project', async () => {
+    expect(await walls([{ outputs: { files: ['*.tsbuildinfo'] } }])).toEqual([])
+  })
 })

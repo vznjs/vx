@@ -47,8 +47,10 @@ import { executorLabel, nameExecutorFailure, watchedExecute } from './plugin-hos
 import { lockedDirGone } from './projects.js'
 import {
   commandWriteReach,
+  reachedUnkeyed,
   reachedWithheld,
   sweepPlaceholders,
+  unkeyedReadLine,
   untouchedPlaceholderLine,
   withheldLinkLine,
 } from '../sandbox/index.js'
@@ -509,6 +511,13 @@ async function classifyExit(
       timestamp: new Date(),
       hint: true,
       line: withheldLinkLine(node.id, w, await args.run.projectAt?.(w.target)),
+    })
+  }
+  for (const u of reachedUnkeyed(m.sandbox.unkeyed, violations)) {
+    violations.push({
+      timestamp: new Date(),
+      hint: true,
+      line: unkeyedReadLine(node.id, u, args.run.workspaceRoot),
     })
   }
   // A placeholder the task never wrote is not its output: take it back

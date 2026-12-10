@@ -5,8 +5,8 @@
 // up-to-date stale hit. A `read: ['.']` punched around `dist/` bound the
 // link by its target the same way. A linked package the key does answer
 // for was bound whole too, its nested project included, whose files that
-// key never folds (globs stop at a nested project). Linux-only for the
-// strace line.
+// key never folds (globs stop at a nested project), and its ignored files
+// no task declares, which no hit lays. Linux-only for the strace line.
 import { realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -186,6 +186,64 @@ describe.skipIf(!available || process.platform !== 'linux')(
         } finally {
           await rm(outside, { recursive: true, force: true })
         }
+      },
+      TIMEOUT,
+    )
+
+    /**
+     * `@x/b#build` writing `dist/b.js` (git-ignored) under `outputs`, and
+     * `@x/app` linked to it: returns `@x/b`'s dir.
+     */
+    const producer = async (outputs: string[]) => {
+      await writeFile(path.join(fixture.root, '.gitignore'), 'dist/\nnode_modules/\n')
+      const b = await addProject(fixture.root, '@x/b', {
+        files: { 'src/index.js': 'b 1\n', 'node_modules/dep/index.js': 'dep\n' },
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && cp src/index.js dist/b.js', sandbox: { allow: { read: ['src/**'], write: ['dist/'] } } }, inputs: { files: ['src/**'] }, outputs: { files: ${JSON.stringify(outputs)} }, cache: true } } }`,
+      })
+      const app = await addProject(fixture.root, '@x/app', {
+        files: { 'src/index.js': '' },
+        config: appConfig('node_modules/@x/b/dist/b.js', 'src/**', ['^build']),
+      })
+      await mkdir(path.join(app, 'node_modules', '@x'), { recursive: true })
+      await symlink('../../../x-b', path.join(app, 'node_modules', '@x', 'b'))
+      return { b, app }
+    }
+
+    // `outputs: { files: [] }` beside a `dist/` the task writes: no hit lays
+    // it, so after a branch switch `dist/` held the other branch's build,
+    // `@x/b#build` hit, and `@x/app#test` read the old build and cached it.
+    it(
+      "a keyed linked package's ignored path no task declares is walled, the read named",
+      async () => {
+        const { b } = await producer([])
+        const r = await runTest()
+        const t = testOutcome(r)
+        expect(t?.status).toBe('failed')
+        expect(t?.sandbox?.lines).toContain(
+          `vx: @x/app#test read packages/x-b/dist, which git ignores and no task of its project ` +
+            `declares in its outputs: no key answers for it and no hit lays it, so it can ` +
+            `hold another branch's build. Declare it in the outputs of the task that writes ` +
+            `it, and depend on that task.`,
+        )
+        // No grant nor `inputs` entry keys an ignored file: none is offered.
+        expect(t?.sandbox?.fix).toBeUndefined()
+        expect(await readFile(path.join(b, 'dist', 'b.js'), 'utf8')).toBe('b 1\n')
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'CONTROL: the ignored path declared in its outputs is read, its node_modules too',
+      async () => {
+        const { app } = await producer(['dist/**'])
+        expectOk(await runTest(), fixture)
+        expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('b 1\n')
+        await writeFile(
+          path.join(app, 'vx.config.mjs'),
+          appConfig('node_modules/@x/b/node_modules/dep/index.js', 'src/**', ['^build']),
+        )
+        expectOk(await runTest(), fixture)
+        expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('dep\n')
       },
       TIMEOUT,
     )

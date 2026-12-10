@@ -1014,12 +1014,26 @@ export function nestedDirsOf(
   keyOnly: ReadonlyMap<string, TaskNode>,
   nestedDirsByProject: ReadonlyMap<string, readonly string[]>,
 ): (projectDir: string) => readonly string[]
+export function unkeyedIgnoredOf(
+  ignoredIn: (dir: string) => Promise<readonly string[]>,
+  tasksOf: (projectDir: string) => readonly TaskConfig[],
+  workspaceRoot: string,
+): (projectDir: string) => Promise<readonly string[]>
 ```
 
 `nestedDirsOf` is the projects nested in a keyed one, by its directory
 (`RunContext.nestedDirsOf`): a task granted that linked package is
 walled from them, since its key stops at a nested project
 (`sandbox/request.ts`).
+
+`unkeyedIgnoredOf` is the paths git ignores in a keyed project that no
+task of it names in its outputs or under a narrower input glob
+(`RunContext.unkeyedIgnoredOf`), less `node_modules`. No key answers for
+them and no hit lays them: `dist/` written under `outputs: { files: [] }`
+held another branch's build after a switch. Walled the same way. Git is
+asked per sandboxed request (`ignoredUnder`), since a task earlier in the
+run may have written there; a task whose outputs may lie anywhere in its
+project walls nothing.
 
 `readableDeps` is the one-step version for outputs: the exec tasks a
 task's key folds directly, through a group to its members. A sandboxed

@@ -16,6 +16,7 @@ import type { KeyCheck } from './input-recheck.js'
 import type { MissRun } from './miss-run.js'
 import { failedOutputLog } from './output-log.js'
 import {
+  atOrUnder,
   misrootedWriteHint,
   othersOutputsHint,
   rootFileWriteHint,
@@ -163,8 +164,15 @@ export function missOutcome(
       // A denied path is the task's own spelling, a secret in it too.
       lines: finalViolations.map((v) => secrets.text(v.line)),
     }
+    // A read of a dependency's ignored path is keyed by no grant nor
+    // `inputs` entry: its own line names the outputs entry instead.
+    const unkeyed = m.sandbox.unkeyed
     const fix = sandboxFix(
-      finalViolations,
+      unkeyed.length === 0
+        ? finalViolations
+        : finalViolations.filter(
+            (v) => v.path === undefined || !unkeyed.some((u) => atOrUnder(v.path!, u)),
+          ),
       node.projectDir,
       args.run.workspaceRoot,
       (t) => secrets.text(t),
