@@ -315,8 +315,12 @@ export function othersOutputsAt(
 ): OthersOutputs {
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
   const owners = ownersIn(others, dirs)
+  // A head of `.` (`**/*.tsbuildinfo`) names no folder: `of` judges it.
   const heads = others.flatMap((o) =>
-    o.files.filter((g) => !g.startsWith('!')).map((g) => staticPrefix(g)),
+    o.files
+      .filter((g) => !g.startsWith('!'))
+      .map((g) => staticPrefix(g))
+      .filter((h) => h !== '.' && h !== ''),
   )
   return {
     of: (abs) => {
@@ -329,7 +333,7 @@ export function othersOutputsAt(
       const rel = relPosix(dirs.root, dir)
       return (
         owners.of(dir) !== undefined ||
-        heads.some((h) => rel === '' || h === '.' || h === rel || h.startsWith(`${rel}/`))
+        heads.some((h) => rel === '' || h === rel || h.startsWith(`${rel}/`))
       )
     },
   }

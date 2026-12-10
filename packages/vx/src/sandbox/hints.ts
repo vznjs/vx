@@ -54,24 +54,23 @@ export async function addHints(
     // the root; granted, the two tasks wrote one folder).
     let others: OthersOutputs | undefined
     if (outside.length > 0 && args.outputOwners !== undefined) {
-      const { root, owners } = await args.outputOwners()
-      others = othersOutputsAt(owners, args.reportWithin, root)
-      const theirs: string[] = []
-      for (const p of outside) {
-        const owner = others.of(p)
-        if (owner === undefined) continue
-        if (owner.dependency) upstreamWrites.add(p)
-        else theirs.push(p)
+      // A note never breaks a run: with no owners known it grants as before.
+      const known = await args.outputOwners().catch(() => undefined)
+      if (known !== undefined) {
+        others = othersOutputsAt(known.owners, args.reportWithin, known.root)
+        // A dependency's output stays in the note, granted nothing (below).
+        const owned = outside.map((p) => others!.of(p))
+        const theirs = outside.filter((_, i) => owned[i] !== undefined && !owned[i]!.dependency)
+        outside = outside.filter((_, i) => owned[i] === undefined || owned[i]!.dependency)
+        const records = theirs.map((p): SandboxViolation => ({
+          line: '',
+          timestamp: new Date(),
+          path: p,
+          ignorable: ['write'],
+        }))
+        const note = othersOutputsHint(records, args.reportWithin, known.root, known.owners)
+        if (note !== undefined) violations.push(note)
       }
-      outside = outside.filter((p) => others!.of(p) === undefined)
-      const records = theirs.map((p): SandboxViolation => ({
-        line: '',
-        timestamp: new Date(),
-        path: p,
-        ignorable: ['write'],
-      }))
-      const note = othersOutputsHint(records, args.reportWithin, root, owners)
-      if (note !== undefined) violations.push(note)
     }
     if (outside.length > 0) {
       const made = new Set(
@@ -287,12 +286,16 @@ export function outsideWritesHint(
     const dir = path.dirname(p)
     return isDir(p) ? `${p}/` : atOrUnder(home, dir) || atOrUnder(project, dir) ? p : `${dir}/`
   }
-  // A folder holding another task's output narrows to the file written,
-  // and a folder of the task's own holding one takes no grant.
+  // A folder holding another task's output narrows to the file written.
+  // None where the file is in one, the task made a folder, or on Linux,
+  // where a file grant binds its folder.
+  const othersNear = new Set<string>()
   const grantOf = (p: string): string | undefined => {
     const g = folderOf(p)
-    if (!g.endsWith('/') || !othersIn(g.slice(0, -1))) return g
-    return isDir(p) ? undefined : p
+    if (!othersIn(g.endsWith('/') ? g.slice(0, -1) : g)) return g
+    if (!isDir(p) && process.platform !== 'linux' && !othersIn(p)) return p
+    othersNear.add(p)
+    return undefined
   }
   // On Linux a file grant binds its directory, and vx refuses a bind that
   // holds the workspace's `.git` or `.vx`: a task writing a root
@@ -346,11 +349,16 @@ export function outsideWritesHint(
         }: a file grant binds its ` +
         `directory, which holds the workspace's .git or vx's own files. Have the command ` +
         `write inside the project instead.`
+  const near =
+    othersNear.size === 0
+      ? ''
+      : ` No grant can cover ${[...othersNear].slice(0, 3).join(', ')}: it is in, or its ` +
+        `folder holds, another task's declared output. Have the command write a path of its own.`
   const line =
     grants.length === 0
-      ? `${refused}${noGrant}${temp}`
+      ? `${refused}${noGrant}${near}${temp}`
       : `${refused} If the task needs ${one ? 'one' : 'them'}, grant ${what}, e.g. ` +
-        `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${temp}`
+        `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${near}${temp}`
   return { timestamp: new Date(), hint: true, line }
 }
 

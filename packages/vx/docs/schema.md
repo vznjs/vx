@@ -2684,7 +2684,9 @@ pack: {
 - A refused write to another task's declared output gets no grant
   either, in its own project or outside it (`dist/packages/<name>/` at
   the root): a note names the output and its task.
-- A folder grant that would reach one narrows to the file written.
+- A folder grant that would reach one narrows to the file written on
+  macOS. On Linux a file grant binds its folder, so the note grants none
+  there and says why.
 - A task writes only its own outputs: give it a path of its own, or, if
   it redoes that task's work, a `dependsOn` edge to it so it runs first.
 - A dependency the sandbox withholds is named beside a refused read

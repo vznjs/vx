@@ -132,7 +132,7 @@ describe('the refused outside writes hint beside other tasks outputs', () => {
     expect(others.of(`${ws}/dist/packages/otel/x.d.ts`)).toBeUndefined()
   })
 
-  it('narrows a folder grant holding another task output to the file', () => {
+  it('grants no folder holding another task output', () => {
     const line = outsideWritesHint(
       [`${ws}/dist/packages/tsbuildinfo`, `${ws}/dist/packages/otel`],
       new Set([`${ws}/dist/packages/otel`]),
@@ -140,9 +140,35 @@ describe('the refused outside writes hint beside other tasks outputs', () => {
       project,
       others.reached,
     ).line
-    expect(line).toEndWith(
-      "e.g. `allow: { write: ['../../dist/packages/tsbuildinfo', '../../dist/packages/otel/'] }`.",
-    )
+    // On Linux a file grant binds its folder: the file is no narrower.
+    const granted =
+      process.platform === 'linux'
+        ? "'../../dist/packages/otel/'"
+        : "'../../dist/packages/tsbuildinfo', '../../dist/packages/otel/'"
+    expect(line).toContain(`e.g. \`allow: { write: [${granted}] }\`.`)
+    if (process.platform === 'linux')
+      expect(line).toContain(
+        `No grant can cover ${ws}/dist/packages/tsbuildinfo: it is in, or its folder holds, ` +
+          "another task's declared output.",
+      )
+  })
+
+  it("names a dependency's output and grants it nothing", () => {
+    const line = outsideWritesHint(
+      [`${ws}/out/lib/x.js`],
+      new Set(),
+      [ws],
+      project,
+      others.reached,
+    ).line
+    expect(line).not.toContain('allow:')
+    expect(line).toContain(`No grant can cover ${ws}/out/lib/x.js`)
+  })
+
+  it('reads a root-wide glob by its matches, not as every folder', () => {
+    const wide = othersOutputsAt([{ id: 'root#tsc', files: ['**/*.tsbuildinfo'] }], project, ws)
+    expect(wide.reached(`${ws}/tmp-out`)).toBe(false)
+    expect(wide.reached(`${ws}/tmp-out/a.tsbuildinfo`)).toBe(true)
   })
 
   it('CONTROL: with no other outputs there, the folder is the grant', () => {
