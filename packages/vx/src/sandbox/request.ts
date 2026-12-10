@@ -319,11 +319,11 @@ export async function sandboxRequestFor(
   // A linked worktree's `.git` is a file naming its git dir outside the
   // workspace. Granted, it grants that repository, as `.git` does in the
   // main checkout; git there answered "not a git repository" (2026-12-10).
-  const ownGit = toRealPath(path.join(workspaceRoot, '.git'))
+  const ownGit = path.join(workspaceRoot, '.git')
   const gitRead =
     git.dirs.length > 0 &&
-    lstatSync(ownGit, { throwIfNoEntry: false })?.isFile() === true &&
-    config.allowRead.some((r) => toRealPath(r) === ownGit)
+    config.allowRead.some((r) => r === ownGit || toRealPath(r) === toRealPath(ownGit)) &&
+    lstatSync(ownGit, { throwIfNoEntry: false })?.isFile() === true
   if (gitRead) config = { ...config, allowRead: [...config.allowRead, ...git.dirs] }
   const request: NonNullable<ExecuteRequest['sandbox']> = {
     // Only what the task declared, plus node_modules and the outputs of
@@ -1308,9 +1308,9 @@ async function gitTrees(
   return (await Promise.all(trees.map((t) => denyAround(t, keep)))).flat()
 }
 
-/** `dir` denied, or its entries no write grant lies under or at when one is inside it. */
-async function denyAround(dir: string, writes: readonly string[]): Promise<string[]> {
-  const inside = writes.filter((w) => atOrUnder(w, dir))
+/** `dir` denied, or its entries no kept path (a grant) lies under or at when one is inside it. */
+async function denyAround(dir: string, keep: readonly string[]): Promise<string[]> {
+  const inside = keep.filter((w) => atOrUnder(w, dir))
   if (inside.length === 0) return [dir]
   if (inside.includes(dir)) return []
   const entries = await readdir(dir).catch(() => [])

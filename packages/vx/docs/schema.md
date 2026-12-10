@@ -2293,6 +2293,7 @@ The credential stores:
   workspace, and `git --git-dir` there would read any project's bytes.
 - `write: ['../../.git/x']` reaching that git dir or common dir is
   refused: both are denied and sealed like the workspace's own `.git`.
+  A granted worktree `.git` file makes both readable, never writable.
 - `../sibling/` in the same git top-level: the top-level's other
   contents, and a worktree's main checkout, are denied around the
   workspace and the task's write grants.
@@ -2744,9 +2745,11 @@ pack: {
   a root project leaves it out too.
 - A project in a submodule grants the repository its `.git` file names:
   `read: ['.', '../../.git/modules/packages/sub']`.
-- In a linked git worktree the workspace's `.git` is a file naming a git
-  dir outside it: the same `read: ['.', '../../.git']` grants that git
-  dir too, read only, and nothing else of the main checkout.
+- In a linked git worktree `.git` is a file naming a git dir outside
+  the workspace: `read: ['.', '../../.git']` grants it and the
+  repository's, read only.
+- As in the main checkout, git then reads every project's committed
+  bytes; the main checkout's files stay hidden.
 - On Linux a task whose grants name a `.git` gets
   `GIT_DISCOVERY_ACROSS_FILESYSTEM=1` (a value the task sets wins), as
   each sandbox mount stops git's discovery.
