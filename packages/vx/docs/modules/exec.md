@@ -641,7 +641,10 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   `inputs.workspaceFiles` too, since `inputs.files` stops there),
   `dependencyReads` and `dependencyReported` (the dependencies' outputs
   it may read, listed here), or in their place `readableDeps` for an
-  executor with `dependencyOutputs`. An executor that ships the
+  executor with `dependencyOutputs`; for a local run, `outputOwners`
+  (each an `OutputOwnerOf { id; files; dependency? }`, the other tasks'
+  declared outputs, asked once a write was refused outside the project).
+  An executor that ships the
   sandbox elsewhere receives the narrowed `baseAllowRead`; enforcing it
   is its own.
 - `TaskInputs` — everything the cache key folds, WITH values: `files`
