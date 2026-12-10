@@ -48,6 +48,40 @@ describe('a script the sandbox hides', () => {
     ]).toEqual([true, true, true, false, false, false])
   })
 
+  // `../.venv/bin/python -> /usr/bin/python3`: the target any task reads,
+  // the root's `.venv` holding the link hidden. The verdict read the ELF
+  // behind it and blamed a missing `#!` line.
+  it('is hidden when a link to a readable file lies where no grant reads', async () => {
+    const venv = path.join(dir, '.venv', 'bin')
+    await mkdir(venv, { recursive: true })
+    const host = path.join(`${dir}-host`, 'python3')
+    await mkdir(path.dirname(host), { recursive: true })
+    await writeFile(host, '\x7fELF')
+    await chmod(host, 0o755)
+    await symlink(host, path.join(venv, 'python'))
+    const app = path.join(dir, 'src')
+    const hidden = (f: string) => !sandboxReads(sandbox([app]), f)
+    try {
+      expect(
+        shellVerdict({
+          code: 127,
+          command: 'mkdir -p out && ../.venv/bin/python x.py',
+          cwd: app,
+          bins: [],
+          hidden,
+          stderr: '/usr/bin/sh: 1: ../.venv/bin/python: not found\n',
+        }),
+      ).toBe(
+        `[vx] exit 127 is the shell's "not found": ../.venv/bin/python exists, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
+      )
+      expect(sandboxReads(sandbox([app, path.join(dir, '.venv')]), path.join(venv, 'python'))).toBe(
+        true,
+      )
+    } finally {
+      await rm(`${dir}-host`, { recursive: true, force: true })
+    }
+  })
+
   // Only the workspace root and the credential stores are denied: a tool
   // outside them (`/opt/tool/bin/x`) runs, and its missing `#!`
   // interpreter is the verdict, not a grant it never needed.

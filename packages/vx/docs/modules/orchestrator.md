@@ -898,7 +898,9 @@ resolved path), a directory, not executable by this user, a `#!` line ending in 
 exist, or no `#!` line at all (the loader refused a binary). For a
 sandboxed task a file the host has under a denial no grant reads
 (`sandboxReads`) is named as hidden by the sandbox: it is not there inside, and the
-`#!` line was blamed (B-66). Probed
+`#!` line was blamed (B-66). So is a link in a hidden folder to a file
+any task reads: `../.venv/bin/python` in the root's `.venv` was blamed
+for the host python's missing `#!` line (2026-12-10). Probed
 2026-09-16: dash and bash 5 exit 127 for a missing interpreter and
 blame the file (bash 3.2 names the interpreter itself; macOS runs
 tasks under dash since Q-2, so vx names it there too). An exit above 128

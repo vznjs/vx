@@ -4,7 +4,7 @@
 
 import { readlinkSync, realpathSync } from 'node:fs'
 import path from 'node:path'
-import { braceAlternatives } from '../util/index.js'
+import { braceAlternatives, lstatOrAbsent } from '../util/index.js'
 
 /**
  * The wildcard alphabet of a GRANT — what decides whether a declared read or
@@ -289,14 +289,32 @@ export function sandboxReads(
   },
   file: string,
 ): boolean {
-  const real = toRealPath(file)
-  const under = (g: string): boolean => atOrUnder(real, toRealPath(g))
-  return (
-    (sandbox.config.hermetic !== true && !sandbox.baseDenyRead.some(under)) ||
-    [...sandbox.baseAllowRead, ...sandbox.config.allowRead, ...sandbox.config.allowWrite].some(
-      under,
-    )
-  )
+  const grants = [
+    ...sandbox.baseAllowRead,
+    ...sandbox.config.allowRead,
+    ...sandbox.config.allowWrite,
+  ].map(toRealPath)
+  const denied = sandbox.baseDenyRead.map(toRealPath)
+  const reads = (at: string): boolean =>
+    (sandbox.config.hermetic !== true && !denied.some((d) => atOrUnder(at, d))) ||
+    grants.some((g) => atOrUnder(at, g))
+  // Each link on the way is read where it lies: `../.venv/bin/python`
+  // links to the host's python, which any task reads, but the root's
+  // `.venv` holding the link was hidden, and the verdict blamed the
+  // binary's missing `#!` line.
+  let at = file
+  for (let hop = 0; hop < 40; hop++) {
+    const where = path.join(toRealPath(path.dirname(at)), path.basename(at))
+    if (!reads(where)) return false
+    const link = lstatOrAbsent(where)
+    if (link?.isSymbolicLink() !== true) return true
+    try {
+      at = path.resolve(path.dirname(where), readlinkSync(where))
+    } catch {
+      return true
+    }
+  }
+  return reads(toRealPath(file))
 }
 
 // A denial in a credential store is never turned into a grant: an agent
