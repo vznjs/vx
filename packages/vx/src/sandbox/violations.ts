@@ -487,6 +487,13 @@ export function deniedCalls(text: string, cwd?: string, reads = false): DeniedCa
 /** Distinct calls `parseStraceViolations` judges between yields to the event loop. */
 const JUDGED_PER_TURN = 500
 
+/** The folders a command opened to list (the observer's `L` lines), each once. */
+export function listedFolders(trace: string): string[] {
+  const out = new Set<string>()
+  for (const m of trace.matchAll(/^L "(.*)"$/gm)) out.add(path.posix.normalize(cStringPath(m[1]!)))
+  return [...out]
+}
+
 /**
  * The write-intent calls vx's observer reported (`W <call> "<path>"`, the
  * path a C string as strace spells one), as the records `refusedWrites`

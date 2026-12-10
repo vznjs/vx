@@ -122,6 +122,73 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
   })
 })
 
+// A folder above a grant lists only that grant on Linux (bwrap builds the
+// path to it), so a tool that lists it finds nothing else and says so in
+// its own words: `go test` in a module with `replace … => ../` saw no Go
+// file in the parent module's folder and failed with no line from vx
+// (uber-go/zap's exp, 2026-12-10). A failed task names such folders.
+describe.skipIf(!available || process.platform !== 'linux')('a folder listed in part', () => {
+  let root: string
+  beforeEach(async () => {
+    root = realpathSync(await makeWorkspace({ prefix: 'vx-listed-part-' }))
+    await mkdir(path.join(root, 'lib'))
+    await writeFile(path.join(root, 'lib', 'a.txt'), 'a\n')
+    await writeFile(path.join(root, 'lib', 'b.txt'), 'b\n')
+  })
+  afterEach(() => rm(root, { recursive: true, force: true }))
+
+  const outcome = async (command: string, read: string[], cache = false) => {
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: {
+        exec: { command: ${JSON.stringify(command)}, sandbox: { allow: { read: ${JSON.stringify(read)} } } },
+        ${cache ? "cache: true, inputs: { files: ['package.json'] }, outputs: { files: [] }," : ''}
+      } } }\n`,
+    })
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    return [r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]
+  }
+
+  it('is named beside a failed task, with what it hid and the grant', async () => {
+    expect(await outcome('ls ../../lib | grep -qx b.txt', ['.', '../../lib/a.txt'])).toEqual([
+      'failed',
+      [
+        `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
+          `there, and no violation names that: ${root}/lib (it hid b.txt). If the task reads ` +
+          "what they hold, grant the folder, e.g. `allow: { read: ['../../lib'] }`.",
+      ],
+    ])
+  })
+
+  it('beside a cached task names the key entry too, and the grant applied passes', async () => {
+    const [status, lines] = await outcome(
+      'ls ../../lib | grep -qx b.txt',
+      ['.', '../../lib/a.txt'],
+      true,
+    )
+    expect([status, lines]).toEqual([
+      'failed',
+      [
+        `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
+          `there, and no violation names that: ${root}/lib (it hid b.txt). If the task reads ` +
+          "what they hold, grant the folder, e.g. `allow: { read: ['../../lib'] }`, and, if the " +
+          "output depends on it, key it: `inputs: { workspaceFiles: ['lib/**'] }`.",
+      ],
+    ])
+    expect(await outcome('ls ../../lib | grep -qx b.txt', ['.', '../../lib'])).toEqual([
+      'success',
+      [],
+    ])
+  })
+
+  it('CONTROL: never beside a passing task', async () => {
+    expect(await outcome('ls ../../lib', ['.', '../../lib/a.txt'])).toEqual(['success', []])
+  })
+
+  it('CONTROL: a folder granted whole is not named beside a failure', async () => {
+    expect(await outcome('ls ../../lib && false', ['.', '../../lib'])).toEqual(['failed', []])
+  })
+})
+
 // The hint named a credential store as the grant to add: `cat ~/.npmrc`
 // got `allow: { read: ['../../home/dot/npmrc'] }`, its link's target, and
 // an agent applies a suggested grant as given. A store, vx's own `~/.vx`

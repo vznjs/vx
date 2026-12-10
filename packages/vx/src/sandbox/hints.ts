@@ -1,11 +1,12 @@
 // vx's notes beside a task's denials: what to grant, key or move. Each is
 // a `hint`, never a denial of its own.
 
+import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import type { SandboxViolation } from '../exec/index.js'
 import { relPosix, statOrAbsent, taskGlobOf } from '../util/index.js'
-import { atOrUnder, isCredential, jsString, toRealPath } from './paths.js'
+import { atOrUnder, isCredential, jsString, MOUNT_WILDCARDS, toRealPath } from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
 import { hiddenReadsOutside, refusedWritesOutside } from './violations.js'
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
@@ -119,6 +120,7 @@ export async function addHints(
         ? hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args))
         : undefined
     if (hiddenNote !== undefined) violations.push(hiddenNote)
+    let cwdNoted = false
     if (process.platform === 'linux') {
       // Last, and only when nothing else was said (or, below, beside reads
       // refused in the cwd): a grant inside the cwd lists it (bwrap builds
@@ -167,6 +169,7 @@ export async function addHints(
               .map((g) => relPosix(cwd, g)),
           ),
         ]
+        cwdNoted = true
         violations.push({
           timestamp: new Date(),
           hint: true,
@@ -182,6 +185,15 @@ export async function addHints(
                 "`sandbox: { allow: { read: ['.'] } }`.",
         })
       }
+      const partial = listedInPart(denials.listed, {
+        granted: [...grantedRead, ...(args.config.walled?.reads ?? []), ...args.config.allowWrite],
+        walls: [...baselines.denyRead, ...(args.config.walled?.walls ?? [])],
+        within: args.reportWithin,
+        // The cwd note above says it for the cwd.
+        skip: cwdNoted ? [args.cwd] : [],
+      })
+      if (partial.length > 0)
+        violations.push(listedInPartHint(partial, args.reportWithin, keyOf(args)))
     }
   }
 
@@ -381,6 +393,89 @@ function upstreamWritesHint(paths: readonly string[], within: string): SandboxVi
       `vx: the task tried to write a dependency's declared outputs (${shown}${more}), which that ` +
       `project's own task writes. Run it with its dependencies (drop --exclude-dependencies), ` +
       `or keep the task from rebuilding them; a write grant there is not the fix.`,
+  }
+}
+
+/**
+ * Linux: the folders a task listed that its mounts show only in part.
+ * bwrap builds the path to each grant, so a folder above one lists only
+ * what is granted there, and a tool that finds nothing in it says so in
+ * its own words: `go test` in a module with `replace … => ../` listed the
+ * parent module's folder, found no Go file, and failed with no line from
+ * vx. Only folders inside the walls (outside them all is readable), and
+ * never a walled path, `.git` or a credential among what they hid.
+ */
+function listedInPart(
+  listed: readonly string[],
+  opts: {
+    granted: readonly string[]
+    walls: readonly string[]
+    within: string
+    skip: readonly string[]
+  },
+): { dir: string; hidden: string[] }[] {
+  if (listed.length === 0) return []
+  const project = toRealPath(opts.within)
+  const walls = opts.walls.map(toRealPath)
+  const skip = opts.skip.map(toRealPath)
+  const literal: string[] = []
+  const globs: { head: string; glob: InstanceType<typeof Bun.Glob> }[] = []
+  for (const g of opts.granted) {
+    const at = g.search(MOUNT_WILDCARDS)
+    if (at === -1) literal.push(toRealPath(g))
+    else {
+      const head = g.slice(0, at)
+      globs.push({
+        head: toRealPath(head.slice(0, head.lastIndexOf('/')) || '/'),
+        glob: new Bun.Glob(g),
+      })
+    }
+  }
+  const shown = (p: string): boolean =>
+    literal.some((g) => atOrUnder(p, g) || atOrUnder(g, p)) ||
+    globs.some((g) => atOrUnder(g.head, p) || g.glob.match(p))
+  const walledOff = (p: string): boolean =>
+    walls.some((w) => atOrUnder(p, w) && !atOrUnder(project, w))
+  const out: { dir: string; hidden: string[] }[] = []
+  for (const dir of new Set(listed.map(toRealPath))) {
+    if (skip.includes(dir) || !walls.some((w) => atOrUnder(dir, w))) continue
+    if (walledOff(dir) || literal.some((g) => atOrUnder(dir, g))) continue
+    let names: string[]
+    try {
+      names = readdirSync(dir).sort()
+    } catch {
+      continue
+    }
+    const hidden = names.filter((n) => {
+      const p = path.join(dir, n)
+      return n !== '.git' && !shown(p) && !walledOff(p) && !isCredential(p, [])
+    })
+    if (hidden.length > 0) out.push({ dir, hidden })
+  }
+  return out.sort((a, b) => a.dir.length - b.dir.length || (a.dir < b.dir ? -1 : 1))
+}
+
+/** The note for folders listed in part: each and what it hid, and a grant of the first. */
+function listedInPartHint(
+  partial: readonly { dir: string; hidden: readonly string[] }[],
+  within: string,
+  key: KeyScope | undefined,
+): SandboxViolation {
+  const each = partial.slice(0, 3).map(({ dir, hidden }) => {
+    const more = hidden.length > 4 ? ` and ${hidden.length - 4} more` : ''
+    return `${dir} (it hid ${hidden.slice(0, 4).join(', ')}${more})`
+  })
+  const more = partial.length > 3 ? ` and ${partial.length - 3} more` : ''
+  const first = partial[0]!.dir
+  const grant = path.relative(toRealPath(within), first) || '.'
+  return {
+    timestamp: new Date(),
+    hint: true,
+    line:
+      `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
+      `there, and no violation names that: ${each.join(', ')}${more}. If the task reads ` +
+      `what they hold, grant the folder, e.g. \`allow: { read: [${jsString(grant)}] }\`` +
+      `${keyEntryHint(first, within, key)}.`,
   }
 }
 
