@@ -2664,11 +2664,6 @@ function didYouMean(
   const lists = new Set<string>()
   for (const spec of unresolved) {
     const at = spec.indexOf('#')
-    const nx = nxProjectTarget(spec, projects)
-    if (nx !== undefined) {
-      hints.add(nx)
-      continue
-    }
     if (at < 0) {
       // A project's name where a task goes (`vx run lib`): it listed every
       // task and said to run `vx lock`.
@@ -2787,26 +2782,8 @@ const lookAlike = (typed: string, what: string, form: string): string =>
   `${typed} is not ${what} ${form}, though they look the same: the two are written in different Unicode forms (NFC and NFD).`
 
 /**
- * Nx's `project:target` (`nx run web:build`) as vx spells it, `web#build`,
- * when that project declares that task; a name with a colon is otherwise
- * a task of its own (`build:prod`).
- */
-export function nxProjectTarget(
-  spec: string,
-  projects: ReadonlyMap<string, ProjectEntry>,
-): string | undefined {
-  const colon = spec.indexOf(':')
-  if (colon <= 0 || spec.includes('#')) return undefined
-  const [typed, task] = [spec.slice(0, colon), spec.slice(colon + 1)]
-  const project = projectNamed(typed, projects)
-  return project === undefined || declaredTask(projects.get(project)?.config, task) === undefined
-    ? undefined
-    : `${project}#${task}`
-}
-
-/**
  * The project a typed name means: itself, else the one project whose scoped
- * name ends in it (`nx run cart:build` for `@nx-example/cart`).
+ * name ends in it (`cart` for `@nx-example/cart`).
  */
 export function projectNamed(
   typed: string,

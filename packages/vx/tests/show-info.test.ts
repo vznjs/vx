@@ -270,12 +270,10 @@ describe('vx show (e2e)', () => {
       expect(r.code).toBe(1)
       expect(r.err).toContain('unknown project or task: "buidl"')
       expect(r.err).toContain('build')
-      // Nx's `nx show projects` is a bare `vx show`. CONTROL: `buidl` says nothing of it.
-      expect(r.err).not.toContain('nx show')
-      const nx = await vx(root, ['show', 'projects'])
-      expect(nx.err).toContain(
-        'unknown project or task: "projects" (`nx show projects` is `vx show` here)',
-      )
+      // vx reads no tool's spelling: `projects` is a name like any other.
+      const named = await vx(root, ['show', 'projects'])
+      expect(named.err).toContain('unknown project or task: "projects"; projects and tasks:')
+      expect(named.err).not.toContain('nx show')
     },
     TIMEOUT,
   )
@@ -824,10 +822,10 @@ describe('parseShowArgs', () => {
     expect(parseShowArgs(['a', 'b']).error).toBe('unexpected argument: b (see `vx show --help`)')
   })
 
-  // Nx's `nx show project app` was "unexpected argument: app".
-  it("names vx show <name> for Nx's show project <name>", () => {
+  // vx reads no tool's spelling: `project app` is two arguments.
+  it('reads `project <name>` as any two arguments', () => {
     expect(parseShowArgs(['project', 'app']).error).toBe(
-      '`nx show project app` is `vx show app` here',
+      'unexpected argument: app (see `vx show --help`)',
     )
   })
 })

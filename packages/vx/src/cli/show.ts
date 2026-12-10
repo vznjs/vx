@@ -77,9 +77,6 @@ export function parseShowArgs(args: readonly string[]): ShowArgs {
       if (out.affected === '') return { ...out, error: `${AFFECTED_EMPTY}${seeHelp('show')}` }
     } else if (a.startsWith('-'))
       return { ...out, error: `unknown flag: ${a}${flagHint('show', a)}${seeHelp('show')}` }
-    else if (out.target === 'project')
-      // Nx's spelling: `nx show project <name>`.
-      return { ...out, error: `\`nx show project ${a}\` is \`vx show ${shellQuote(a)}\` here` }
     else if (out.target !== undefined)
       return { ...out, error: `unexpected argument: ${a}${seeHelp('show')}` }
     // An empty name is a part of every name: its "did you mean" listed the
@@ -259,9 +256,7 @@ export async function showCmd(args: readonly string[]): Promise<number> {
       for (const p of projects.values())
         for (const [t, task] of Object.entries(p.config.tasks ?? {}))
           if (declares(task)) names.add(t)
-      // `nx show projects` lists them; here a bare `vx show` does.
-      const nx = projectName === 'projects' ? ' (`nx show projects` is `vx show` here)' : ''
-      const unknown = `vx show: unknown project or task: "${projectName}"${nx}${atDir(projectName!, '') ?? suggest(projectName!, [...byName.keys(), ...names], '', 'projects and tasks')}`
+      const unknown = `vx show: unknown project or task: "${projectName}"${atDir(projectName!, '') ?? suggest(projectName!, [...byName.keys(), ...names], '', 'projects and tasks')}`
       const base =
         parsed.spacedBase === projectName
           ? `${unknown.endsWith('.') ? '' : '.'} \`--affected\` takes its base with '=': --affected=${projectName}`

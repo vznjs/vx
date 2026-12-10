@@ -6,7 +6,6 @@ export {
   runCore,
   planRun,
   planCore,
-  nxProjectTarget,
   projectAtDir,
   projectNamed,
   nestedRunRefusal,
