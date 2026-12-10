@@ -253,6 +253,10 @@ export async function addHints(
       const real = toRealPath(p)
       return (
         atOrUnder(p, root) &&
+        // The repository's own data (`.git/info/exclude`, a worktree's
+        // `.git` file) is walled: git and the tools that ask it for ignore
+        // rules probe it, and it holds nothing to grant a pass.
+        !p.split(path.sep).includes('.git') &&
         [p, real].every(
           (q) =>
             !walls.some((w) => atOrUnder(q, w) && !atOrUnder(root, w)) &&

@@ -173,6 +173,14 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
   })
 
+  // oxfmt asks git for ignore rules: every lint task in a worktree was
+  // told to grant `.git` (a file there) and `.git/info/exclude`.
+  it('CONTROL: the repository’s own data is not named on a pass', async () => {
+    git(root, 'init', '-q')
+    await writeFile(path.join(root, '.git/info/exclude'), '# x\n')
+    expect(await outcome('cat < ../../.git/info/exclude || true')).toEqual(['success', []])
+  })
+
   it('CONTROL: a link to a credential file is not named on a pass', async () => {
     await writeFile(path.join(root, '.env'), 'SECRET=1\n')
     await symlink('.env', path.join(root, 'local.cfg'))

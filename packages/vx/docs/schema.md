@@ -2726,6 +2726,7 @@ pack: {
 - A hidden workspace file the key does not hold fails nothing; a task
   that passes gets a warning naming it, cached or not (Prettier missing a
   root `.prettierrc` checks on its defaults).
+- Never `.git` data or a credential file, nor a link to one.
 - Read through a link, it names the link (`libx.so.1`, not
   `libx.so.1.2`): a grant of the target alone leaves the link hidden.
 - So does one that listed a folder of its project the sandbox showed in
