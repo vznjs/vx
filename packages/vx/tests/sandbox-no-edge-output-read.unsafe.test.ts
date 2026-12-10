@@ -4,6 +4,7 @@
 // holds none of it, so a source edit replayed the old bytes. It passed
 // silently; it now warns and names the edge (M 2026-12-10).
 import { rm } from 'node:fs/promises'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject } from './helpers/workspace.js'
@@ -21,6 +22,11 @@ const NOTE =
   "vx: the task read another task's declared output: dist/o.txt (p#build's). If its output " +
   'depends on them, depend on p#build (`dependsOn`): that edge keys them, and `vx lock` ' +
   'refuses them in inputs without it.'
+
+const MISSED =
+  "vx: the task looked for another task's declared output before it was there: dist/o.txt " +
+  "(p#build's). If it needs them, depend on p#build (`dependsOn`) so it runs first: that " +
+  'edge keys them too.'
 
 // Linux: macOS logs no granted read.
 describe.skipIf(process.platform !== 'linux' || !available)(
@@ -83,7 +89,46 @@ describe.skipIf(process.platform !== 'linux' || !available)(
     it(
       'names the edge when the output was not there yet',
       async () => {
-        expect(await lines('', false)).toContain(NOTE)
+        expect(await lines('', false)).toContain(MISSED)
+      },
+      TIMEOUT,
+    )
+
+    // Both in one run, `build` writing while `test` looked: by the note the
+    // file was there, and the miss read as a hidden file's.
+    it(
+      'names the edge when the output came during the task',
+      async () => {
+        await lines('', false)
+        await rm(path.join(fixture.root, 'packages/p/dist'), { recursive: true, force: true })
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'sleep 0.5; mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            test: {
+              exec: {
+                command: 'cat dist/o.txt; s=$?; sleep 1.5; exit $s',
+                sandbox: { allow: { read: ['.'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        const r = await run({
+          cwd: fixture.root,
+          tasks: ['p#build', 'p#test'],
+          log: collectingLogger(fixture),
+        })
+        const t = r.outcomes.find((o) => o.node.id === 'p#test')
+        expect([t?.status, t?.sandbox?.lines ?? []]).toEqual(['failed', [MISSED]])
       },
       TIMEOUT,
     )

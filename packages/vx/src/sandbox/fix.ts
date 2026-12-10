@@ -345,7 +345,8 @@ export function othersOutputsAt(
  * the task that saved it. What vx recorded, and the lock's outputs alone. A
  * dependency's output has its own note (`upstreamWritesHint`). With `kind`
  * 'read', a refused read of one outside the `dependsOn` closure: only that
- * edge keys it, as `vx lock` refuses it in `inputs`.
+ * edge keys it, as `vx lock` refuses it in `inputs`. With 'missed', a
+ * look for one before its owner wrote it.
  */
 export function othersOutputsHint(
   violations: readonly SandboxViolation[],
@@ -353,7 +354,7 @@ export function othersOutputsHint(
   workspaceRoot: string,
   others: readonly OutputOwner[],
   upstream: readonly string[] = [],
-  kind: 'read' | 'write' = 'write',
+  kind: 'read' | 'write' | 'missed' = 'write',
 ): SandboxViolation | undefined {
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
   const owners = ownersIn(others, dirs)
@@ -361,9 +362,10 @@ export function othersOutputsHint(
   const entryOf = entriesOnce()
   const hit = new Map<string, string>()
   for (const v of violations) {
-    if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== kind) continue
+    const want = kind === 'write' ? 'write' : 'read'
+    if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== want) continue
     if (ups.some((u) => atOrUnder(v.path!, u))) continue
-    const id = kind === 'read' ? owners.ofRead(v.path) : owners.of(v.path)
+    const id = kind === 'write' ? owners.of(v.path) : owners.ofRead(v.path)
     if (id !== undefined && !hit.has(v.path)) hit.set(v.path, id)
   }
   if (hit.size === 0) return undefined
@@ -379,9 +381,13 @@ export function othersOutputsHint(
           'writes only its own outputs: give it its own path for what it writes and declare that ' +
           `in its outputs, or, if it redoes that work, depend on ${ids.join(', ')} (\`dependsOn\`) ` +
           'so it runs first. A write grant there is not the fix.'
-        : `vx: the task read another task's declared output: ${named.join(', ')}${more}. If ` +
-          `its output depends on them, depend on ${ids.join(', ')} (\`dependsOn\`): that edge ` +
-          'keys them, and `vx lock` refuses them in inputs without it.',
+        : kind === 'missed'
+          ? `vx: the task looked for another task's declared output before it was there: ` +
+            `${named.join(', ')}${more}. If it needs them, depend on ${ids.join(', ')} ` +
+            '(`dependsOn`) so it runs first: that edge keys them too.'
+          : `vx: the task read another task's declared output: ${named.join(', ')}${more}. If ` +
+            `its output depends on them, depend on ${ids.join(', ')} (\`dependsOn\`): that edge ` +
+            'keys them, and `vx lock` refuses them in inputs without it.',
   }
 }
 

@@ -825,6 +825,8 @@ interface Prepared {
   readJudged: Map<string, Set<string>>
   /** Its grants reach another task's output with no edge: its granted reads were traced for it. */
   othersTraced: boolean
+  /** When the command was about to start: a file made after it the task could not have read. */
+  startedAt: number
 }
 
 /**
@@ -894,7 +896,9 @@ async function prepareAttempt(
     const entries = heldEntries.get(dir)
     if (entries !== undefined) readJudged.set(dir, entries)
   }
-  return { prepared: { wrap, widened, heldEntries, readJudged, othersTraced } }
+  return {
+    prepared: { wrap, widened, heldEntries, readJudged, othersTraced, startedAt: Date.now() },
+  }
 }
 
 /** The sandboxed command, spawned, and the trace log it writes. */
@@ -1108,8 +1112,8 @@ export interface Denials {
   grantedRead: string[]
   /** The folders the command opened to list (Linux, vx's observer only). */
   listed: string[]
-  /** Linux: its granted reads of another task's declared output, no edge to it (`othersOutputReadsNote`). */
-  othersRead?: SandboxViolation
+  /** Linux: its reads and misses of another task's declared output, no edge to it (`othersOutputReadsNote`). */
+  othersRead?: SandboxViolation[]
   /** Linux: its granted reads of a dependency's ignored files no task declares (`unkeyedReadsNote`). */
   unkeyedRead?: SandboxViolation
 }
@@ -1226,7 +1230,7 @@ async function attemptDenials(
       : []
   // A note never breaks a run.
   const othersRead = prepared.othersTraced
-    ? await othersOutputReadsNote(trace, args).catch(() => undefined)
+    ? await othersOutputReadsNote(trace, args, prepared.startedAt).catch(() => undefined)
     : undefined
   let unkeyedRead: SandboxViolation | undefined
   try {
