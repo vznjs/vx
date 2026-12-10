@@ -722,7 +722,10 @@ export function rootFileWriteHint(
     line:
       `vx: no write grant covers a file in the workspace root (${shown}${more}): a file's grant ` +
       `binds its directory, and the root holds .git. Have the tool write it in a directory ` +
-      `(its cache or output option), and grant that directory.`,
+      `(its cache or output option), and grant that directory` +
+      (dirs.project === dirs.root
+        ? ', or let the task write the root: `sandbox: { allow: { writeRoot: true } }`.'
+        : '.'),
   }
 }
 

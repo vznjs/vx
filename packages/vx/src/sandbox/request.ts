@@ -344,7 +344,20 @@ export async function sandboxRequestFor(
       : []),
   ].map(toRealPath)
   const walls = [...nested.map(toRealPath), ...sealed]
-  const resolved = resolveSandboxConfig(sandbox, node.projectDir, walls, workspaceRoot)
+  // `allow.writeRoot`: a root project's `make` writes its objects beside
+  // its sources, and every grant there binds the root, which holds `.git`.
+  // The root is bound writable, the walls kept back (`rootWalls`). Only the
+  // root's own project: another's would reach its siblings.
+  const writeRoot = sandbox.allow?.writeRoot === true
+  if (writeRoot && home !== toRealPath(workspaceRoot))
+    throw new UserError(
+      `exec.sandbox.allow.writeRoot: only a task of the workspace root's own project may ` +
+        `write there; ${node.projectDir} is another project, whose writes stay in its folder`,
+    )
+  const declared = resolveSandboxConfig(sandbox, node.projectDir, walls, workspaceRoot)
+  const resolved = writeRoot
+    ? { ...declared, allowWrite: [...declared.allowWrite, toRealPath(workspaceRoot)] }
+    : declared
   refuseStoreWrites(resolved, workspaceRoot, cacheDir)
   // Made before the walls judge the binds: a directory grant naming nothing
   // yet (`dist/`, `dist/**`) was judged as a file, its bind its parent, and
@@ -355,7 +368,7 @@ export async function sandboxRequestFor(
   )
   let config: ResolvedSandboxConfig
   try {
-    config = wallOff(resolved, workspaceRoot, walls, sealed)
+    config = wallOff(resolved, workspaceRoot, walls, sealed, writeRoot)
   } catch (err) {
     await sweepPlaceholders(placeholders)
     throw err
@@ -1013,6 +1026,7 @@ function wallOff(
   workspaceRoot: string,
   walls: readonly string[],
   sealed: readonly string[],
+  writeRoot = false,
 ): ResolvedSandboxConfig {
   const home = toRealPath(workspaceRoot)
   // A bind outside the workspace is the user's own path (`/tmp/x`,
@@ -1023,6 +1037,7 @@ function wallOff(
       ? (walls.find((w) => atOrUnder(w, bind)) ?? sealed.find((w) => atOrUnder(bind, w)))
       : sealed.find((w) => !atOrUnder(w, home) && (atOrUnder(w, bind) || atOrUnder(bind, w)))
   for (const bind of bindableWrites(config.allowWrite)) {
+    if (writeRoot && bind === home) continue
     const wall = wallOf(bind)
     if (wall === undefined) continue
     throw new UserError(
@@ -1041,6 +1056,24 @@ function wallOff(
   // in a root project would bind `.git` writable. Its matches then bind as
   // they did, each at the start.
   const writeGlobs = config.writeGlobs?.filter((g) => wallOf(globDir(g)) === undefined)
+  if (writeRoot) {
+    const kept = [...new Set([...walls, path.join(home, '.vx')])]
+      .filter((w) => w !== home && atOrUnder(w, home) && lstatOrAbsent(w) !== undefined)
+      .sort((a, b) => a.length - b.length)
+    // Linux: the root's bind shows what a read grant under it would, and
+    // a read bind there is read-only, laid over the write.
+    const shown =
+      process.platform === 'linux'
+        ? allowRead.filter((r) => !atOrUnder(r, home) || kept.some((w) => atOrUnder(r, w)))
+        : allowRead
+    return {
+      ...config,
+      allowRead: shown,
+      rootWrite: { root: home, walls: kept },
+      ...(writeGlobs === undefined ? {} : { writeGlobs }),
+      ...(reads.length === 0 ? {} : { walled: { reads, walls } }),
+    }
+  }
   return {
     ...config,
     allowRead,

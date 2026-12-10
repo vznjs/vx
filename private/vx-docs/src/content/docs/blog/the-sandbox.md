@@ -60,6 +60,7 @@ and has no network. Most tasks start with `sandbox: { allow: { read:
 | `unixSockets`  | unix sockets                                                      |
 | `systemInfo`   | named system values                                               |
 | `gitConfig`    | writing `.git/config`, for this task only                         |
+| `writeRoot`    | writing the workspace root, for the root's own project            |
 | `machLookup`   | macOS services                                                    |
 | `pty`          | a terminal, on macOS                                              |
 

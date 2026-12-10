@@ -162,6 +162,75 @@ export function withPunchedLinks(
 }
 
 /**
+ * Linux, `allow.writeRoot`: SRT's bwrap line with the root's walls laid
+ * just after the root's own bind over its mask, and each read grant inside
+ * one (a dependency's outputs in another project, a granted `.git`) on top:
+ * SRT binds no read under a write. `.vx` is shown read-only; every other wall is a tmpfs, made
+ * read-only with the masks (`readOnlyMasks`). And without SRT's masks of
+ * config files the root lacks (`.bashrc`, `.vscode`): bwrap made each one
+ * on the host to mount over, in the user's own folder, for every task, as
+ * a write grant elsewhere shows a missing one too.
+ */
+export function withRootWalls(
+  wrapped: string,
+  rootWrite: ResolvedSandboxConfig['rootWrite'],
+  reads: readonly string[],
+): string {
+  if (rootWrite === undefined) return wrapped
+  const { root, walls } = rootWrite
+  const shown = [...new Set(reads)]
+    .filter((r) => walls.some((w) => atOrUnder(r, w)) && lstatOrAbsent(r) !== undefined)
+    .sort((a, b) => a.length - b.length)
+  const words = [...wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)]
+  let out = ''
+  let at = 0
+  let masked = false
+  let laid = false
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!
+    if (w[0] === '--') break
+    const op = w[0]
+    const target = words[i + 2] === undefined ? undefined : unquoted(words[i + 2]![0])
+    if (op === '--tmpfs' && unquoted(words[i + 1]?.[0] ?? '') === root) masked = true
+    if (
+      !laid &&
+      masked &&
+      op === '--bind' &&
+      target === root &&
+      unquoted(words[i + 1]![0]) === root
+    ) {
+      const end = words[i + 2]!.index + words[i + 2]![0].length
+      out += wrapped.slice(at, end)
+      at = end
+      out += walls
+        .map((d) =>
+          d === path.join(root, '.vx')
+            ? ` --ro-bind ${shellQuote(d)} ${shellQuote(d)}`
+            : lstatOrAbsent(d)?.isDirectory() === true
+              ? ` --tmpfs ${shellQuote(d)}`
+              : ` --ro-bind /dev/null ${shellQuote(d)}`,
+        )
+        .join('')
+      out += shown.map((r) => ` --ro-bind ${shellQuote(r)} ${shellQuote(r)}`).join('')
+      laid = true
+      continue
+    }
+    if (
+      laid &&
+      op === '--ro-bind' &&
+      target !== undefined &&
+      path.dirname(target) === root &&
+      lstatOrAbsent(target) === undefined
+    ) {
+      out += wrapped.slice(at, w.index)
+      at = words[i + 2]!.index + words[i + 2]![0].length
+      i += 2
+    }
+  }
+  return out + wrapped.slice(at)
+}
+
+/**
  * Linux: the denied cwd made inside the tmpfs that hides it. bwrap enters
  * the old cwd only if it exists in the new root, else `$HOME`, with no
  * word; SRT (0.0.81) lays no mount at a deny an ancestor's tmpfs already
@@ -578,7 +647,8 @@ export function buildCustomConfig(
       denyRead,
       allowRead,
       allowWrite,
-      denyWrite: [],
+      // macOS: seatbelt takes a deny after the grant. Linux lays them itself (`withRootWalls`).
+      denyWrite: process.platform === 'darwin' ? [...(c.rootWrite?.walls ?? [])] : [],
       ...(c.gitConfig !== undefined ? { allowGitConfig: c.gitConfig } : {}),
     },
   }
@@ -619,7 +689,12 @@ export function buildCustomConfig(
  * before the `--` that ends bwrap's options; the words are SRT's own
  * quoting, copied as they are.
  */
-export function readOnlyMasks(wrapped: string, scratch: readonly string[] = []): string {
+export function readOnlyMasks(
+  wrapped: string,
+  scratch: readonly string[] = [],
+  /** `allow.writeRoot`'s root: its mask lies under the root's own bind, which the remount would reach. */
+  writable?: string,
+): string {
   const masks: string[] = []
   let prev = ''
   for (const m of wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)) {
@@ -629,7 +704,7 @@ export function readOnlyMasks(wrapped: string, scratch: readonly string[] = []):
         const holding = masks.filter((w) => atOrUnder(dir, unquoted(w)))
         return holding.sort((a, b) => unquoted(b).length - unquoted(a).length)[0]
       })
-      const ro = masks.filter((w) => !held.includes(w))
+      const ro = masks.filter((w) => !held.includes(w) && unquoted(w) !== writable)
       if (ro.length === 0) return wrapped
       const words = ro.map((w) => `--remount-ro ${w} `).join('')
       return `${wrapped.slice(0, m.index)}${words}${wrapped.slice(m.index)}`

@@ -2506,7 +2506,7 @@ const SANDBOX_FIELDS = new Set([
 ])
 const GRANT_PATH_FIELDS = ['read', 'write'] as const
 const GRANT_NAME_FIELDS = ['systemInfo', 'machLookup'] as const
-const GRANT_BOOL_FIELDS = ['pty', 'gitConfig'] as const
+const GRANT_BOOL_FIELDS = ['pty', 'gitConfig', 'writeRoot'] as const
 const GRANT_FIELDS = new Set<string>([
   ...GRANT_PATH_FIELDS,
   ...GRANT_NAME_FIELDS,

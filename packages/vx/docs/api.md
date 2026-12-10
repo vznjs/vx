@@ -2565,6 +2565,7 @@ export interface ResolvedSandboxConfig {
   machLookup?: readonly string[]
   pty?: boolean
   gitConfig?: boolean
+  rootWrite?: { root: string; walls: readonly string[] }
   weakerWhenNested?: boolean
   weakerNetworkIsolation?: boolean
   hermetic?: boolean
@@ -3034,6 +3035,7 @@ export interface SandboxGrants {
   machLookup?: readonly string[]
   pty?: boolean
   gitConfig?: boolean
+  writeRoot?: boolean
 }
 ```
 

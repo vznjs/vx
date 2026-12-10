@@ -1090,8 +1090,10 @@ export function keptReadOnly(
   cwd: string,
   /** What another line already names (`refusedWrites`' targets): one line a refusal. */
   named: readonly string[] = [],
+  /** `allow.writeRoot`'s walls (`.git`, `.vx`, the other projects), absolute and real. */
+  walls: readonly string[] = [],
 ): SandboxViolation[] {
-  if (kept.length === 0) return []
+  if (kept.length + walls.length === 0) return []
   const real = realPathOnce()
   // A kept `.bashrc` may be a link: the write names the link, its deny the target.
   const byName = (p: string): string => path.join(real(path.dirname(p)), path.basename(p))
@@ -1112,22 +1114,51 @@ export function keptReadOnly(
     const abs = byName(m[2]!)
     if (said.has(abs) || said.has(real(m[2]!))) continue
     if (m[1]!.startsWith('mkdir') && exists(abs)) continue
-    if (denies.some((d) => atOrUnder(abs, d)) || targets.has(real(m[2]!))) hit.add(abs)
+    if (
+      denies.some((d) => atOrUnder(abs, d)) ||
+      targets.has(real(m[2]!)) ||
+      walls.some((w) => atOrUnder(abs, w))
+    )
+      hit.add(abs)
   }
   if (hit.size === 0) return []
-  const home = real(cwd)
-  const shown = [...hit].slice(0, 5).map((abs) => {
+  const walled = [...hit].filter((abs) => walls.some((w) => atOrUnder(abs, w)))
+  const rest = [...hit].filter((abs) => !walled.includes(abs))
+  return [
+    ...(walled.length === 0
+      ? []
+      : [
+          keptLine(
+            walled,
+            cwd,
+            'under `allow.writeRoot`, as it keeps `.git`, `.vx` and the other projects there',
+          ),
+        ]),
+    ...(rest.length === 0
+      ? []
+      : [
+          keptLine(
+            rest,
+            cwd,
+            'inside the write grant, as it keeps every shell, git, editor and agent config file ' +
+              'there (`.bashrc`, `.gitconfig`, `.vscode/`, `.mcp.json`, …)',
+          ),
+        ]),
+  ]
+}
+
+function keptLine(hit: readonly string[], cwd: string, why: string): SandboxViolation {
+  const home = toRealPath(cwd)
+  const shown = hit.slice(0, 5).map((abs) => {
     const rel = path.relative(home, abs)
     const outside = rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`)
     return `\`${printable(outside ? abs : rel)}\``
   })
-  const more = hit.size > 5 ? ` and ${hit.size - 5} more` : ''
+  const more = hit.length > 5 ? ` and ${hit.length - 5} more` : ''
   const line =
     `vx: the task tried to write ${shown.join(', ')}${more}, which the sandbox keeps read-only ` +
-    'inside the write grant, as it keeps every shell, git, editor and agent config file there ' +
-    '(`.bashrc`, `.gitconfig`, `.vscode/`, `.mcp.json`, …): no grant makes one writable. If ' +
-    'the task needs that write, have it write elsewhere.'
-  return [{ line, timestamp: new Date(), hint: true }]
+    `${why}: no grant makes one writable. If the task needs that write, have it write elsewhere.`
+  return { line, timestamp: new Date(), hint: true }
 }
 
 /**

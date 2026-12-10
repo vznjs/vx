@@ -81,6 +81,7 @@ import {
   punchedLinks,
   withPunchedLinks,
   readOnlyMasks,
+  withRootWalls,
   withCwd,
   widenedEntries,
   withLinkedWrites,
@@ -551,7 +552,7 @@ async function wrapIn(
     )
     wrapped =
       (gitGranted ? 'GIT_DISCOVERY_ACROSS_FILESYSTEM=${GIT_DISCOVERY_ACROSS_FILESYSTEM-1} ' : '') +
-      `exec ${readOnlyMasks(withCwd(withPunchedLinks(withLinkedWrites(wrapped, linkedWriteBinds(args.config.linkedWrites)), laid), cwdDenied ? baselines.cwd : undefined), scratch)}`
+      `exec ${readOnlyMasks(withCwd(withPunchedLinks(withLinkedWrites(withRootWalls(wrapped, args.config.rootWrite, allowRead), linkedWriteBinds(args.config.linkedWrites)), laid), cwdDenied ? baselines.cwd : undefined), scratch, args.config.rootWrite?.root)}`
   }
   if (process.platform === 'linux' && !hostHasIpv6())
     wrapped = `SOCAT_DEFAULT_LISTEN_IP=4 ${wrapped}`
@@ -1187,6 +1188,7 @@ async function attemptDenials(
                 prepared.wrap.kept,
                 args.cwd,
                 refused.flatMap((v) => (v.target === undefined ? [] : [v.target])),
+                args.config.rootWrite?.walls,
               )
             : []),
           ...(failed

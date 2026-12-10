@@ -167,6 +167,7 @@ const SANDBOX = [
 ] as const satisfies readonly Keys<SandboxConfig>[]
 const GRANTS = [
   'gitConfig',
+  'writeRoot',
   'localBinding',
   'machLookup',
   'network',

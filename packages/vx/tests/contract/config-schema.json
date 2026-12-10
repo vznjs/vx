@@ -4475,7 +4475,8 @@
         "read",
         "systemInfo",
         "unixSockets",
-        "write"
+        "write",
+        "writeRoot"
       ],
       "tasks.*.exec.sandbox.deny": ["network"],
       "tasks.*.exec.sandbox.ignore": ["network", "read", "systemInfo", "write"],
@@ -5265,7 +5266,7 @@
           "[\"A=B\"]",
           "[\"A*\"]"
         ],
-        "$CONFIG: tasks.t.exec.sandbox.allow has unknown field \"x\" (allowed: gitConfig, localBinding, machLookup, network, pty, read, systemInfo, unixSockets, write)": [
+        "$CONFIG: tasks.t.exec.sandbox.allow has unknown field \"x\" (allowed: gitConfig, localBinding, machLookup, network, pty, read, systemInfo, unixSockets, write, writeRoot)": [
           "{\"x\":\"y\"}"
         ]
       },
@@ -5571,6 +5572,40 @@
       "tasks.*.exec.sandbox.allow.gitConfig": {
         "ok": ["<absent>", "true", "false"],
         "$CONFIG: tasks.t.exec.sandbox.allow.gitConfig must be a boolean": [
+          "null",
+          "0",
+          "1",
+          "1.5",
+          "-1",
+          "65536",
+          "2147483648",
+          "\"\"",
+          "\"x\"",
+          "\"(\"",
+          "\"30d\"",
+          "\"10G\"",
+          "\"10\"",
+          "[]",
+          "[\"x\"]",
+          "[\"\"]",
+          "[1]",
+          "[3000]",
+          "[\"/x\"]",
+          "[\"!/x\"]",
+          "[\"../x\"]",
+          "[\"!x\"]",
+          "[\"!!x\",\"y\"]",
+          "[\".\"]",
+          "[\"**\"]",
+          "[\"A=B\"]",
+          "[\"A*\"]",
+          "{}",
+          "{\"x\":\"y\"}"
+        ]
+      },
+      "tasks.*.exec.sandbox.allow.writeRoot": {
+        "ok": ["<absent>", "true", "false"],
+        "$CONFIG: tasks.t.exec.sandbox.allow.writeRoot must be a boolean": [
           "null",
           "0",
           "1",
