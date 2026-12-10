@@ -876,7 +876,13 @@ export async function othersOutputReadsNote(
     }
     // Missing on the host too, or made since the task started (the build
     // it raced): a file the host had all along was hidden, not missed.
-    const st = lstatOrAbsent(spelled)
+    // A path the task made unreadable (EACCES, ELOOP) is skipped, not the note.
+    let st: ReturnType<typeof lstatOrAbsent>
+    try {
+      st = lstatOrAbsent(spelled)
+    } catch {
+      continue
+    }
     if (st === undefined || st.ctimeMs >= startedAt)
       missed.add(path.join(real(path.dirname(spelled)), path.basename(spelled)))
   }
