@@ -202,6 +202,46 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       TIMEOUT,
     )
 
+    // `tsc` writing declarations into the build's `dist/` stats
+    // `dist/sessions` before it makes it: a write, with its own note
+    // (react-router).
+    it(
+      'CONTROL: a path looked for to write there is no miss',
+      async () => {
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            test: {
+              exec: {
+                command: 'test -d dist/sub || mkdir dist/sub 2>/dev/null; true',
+                sandbox: { allow: { read: ['.'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        const log = collectingLogger(fixture)
+        expect((await run({ cwd: fixture.root, tasks: ['p#build'], log })).ok).toBe(true)
+        const r = await run({ cwd: fixture.root, tasks: ['p#test'], log })
+        const t = r.outcomes.find((o) => o.node.id === 'p#test')
+        // Failed by the refused write, which names the edge itself.
+        const lines = t?.sandbox?.lines ?? []
+        expect(t?.status).toBe('failed')
+        expect(lines).toContainEqual(expect.stringContaining('wrote another task'))
+        expect(lines).not.toContainEqual(expect.stringContaining('looked for'))
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: with the edge, says nothing',
       async () => {

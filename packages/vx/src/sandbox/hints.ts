@@ -16,7 +16,12 @@ import {
   wildcardAt,
 } from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
-import { deniedCalls, hiddenReadsOutside, refusedWritesOutside } from './violations.js'
+import {
+  deniedCalls,
+  hiddenReadsOutside,
+  observedWrites,
+  refusedWritesOutside,
+} from './violations.js'
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
 import { taskTmpRoot } from './tmp.js'
 import { gitDataDirs } from './request.js'
@@ -902,6 +907,9 @@ export async function othersOutputReadsNote(
     ...otherHeads(known.owners, known.root, true, true),
     ...otherHeads(known.owners, known.root, false, true),
   ])
+  // A path looked for to write there (`tsc` stats `dist/sessions`, then
+  // makes it) is a write, which has its own note.
+  const wrote = observedWrites(trace).map((r) => r.slice(r.indexOf(' ', 'deny '.length) + 1))
   const real = realPathOnce()
   const listed = folderOnce()
   const read = new Set<string>()
@@ -930,6 +938,7 @@ export async function othersOutputReadsNote(
       continue
     }
     if (st?.isDirectory() === true || folders.has(spelled)) continue
+    if (wrote.some((w) => atOrUnder(w, spelled))) continue
     if (st === undefined || st.ctimeMs >= startedAt)
       missed.add(path.join(real(path.dirname(spelled)), path.basename(spelled)))
   }
