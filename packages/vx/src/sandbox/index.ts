@@ -22,6 +22,7 @@ export {
   mayWriteFingerprint,
   placeholderSweeper,
   prepareSandbox,
+  standAtRoot,
   reachedWithheld,
   sandboxRequestFor,
   sweepPlaceholders,

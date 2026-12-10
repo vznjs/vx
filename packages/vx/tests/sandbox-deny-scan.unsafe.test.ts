@@ -10,6 +10,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -27,6 +28,7 @@ import { scopedMandatoryDenies, srtDefaultWritePaths } from '../src/sandbox/deny
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { run as runVx } from './helpers/orchestrator.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { BIN } from './helpers/vx.js'
 
 const available = await sandboxAvailable('sandbox deny-scan test')
 
@@ -239,4 +241,70 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
   it('CONTROL: a write beside it is not named', async () => {
     expect(await outcome('echo x > a.js')).toEqual(['success', []])
   }, 30_000)
+})
+
+// The runtime denies the dangerous names (`.bashrc`, `.vscode`, …) in the
+// process's cwd, and bwrap makes each one missing there on the host to
+// mount over. Run from a project, whose root file grant binds it
+// writable, the stubs came and went in the user's folder during every
+// task, and one under `inputs` made the task "changed after its key was
+// taken", never saved (tsc's `tsconfig.tsbuildinfo` grant, 2026-12-10).
+describe.skipIf(!available || process.platform !== 'linux')('a run started in a project', () => {
+  it('stubs nothing there, and the task is saved', async () => {
+    const root = realpathSync(await makeWorkspace({ prefix: 'vx-denycwd-' }))
+    try {
+      const dir = await addProject(root, 'app', {
+        files: { 'src/a.txt': 'A\n' },
+        config: `export default { tasks: { t: {
+          exec: { command: 'ls -A > out.txt', sandbox: { allow: { read: ['.'], write: ['out.txt'] } } },
+          inputs: { files: ['**', '!out.txt'] }, outputs: { files: ['out.txt'] }, cache: true,
+        } } }\n`,
+      })
+      const vx = (args: string[], cwd: string) =>
+        Bun.spawnSync({
+          cmd: [process.execPath, BIN, ...args],
+          cwd,
+          stdout: 'pipe',
+          stderr: 'pipe',
+        })
+      expect(vx(['lock'], root).exitCode).toBe(0)
+      const first = vx(['run', 't'], dir)
+      const second = vx(['run', 't', '--dry', '--format', 'json'], dir)
+      expect({
+        listed: readFileSync(path.join(dir, 'out.txt'), 'utf8').split('\n').filter(Boolean),
+        first: first.exitCode,
+        saved: JSON.parse(second.stdout.toString()).tasks?.[0]?.cacheStatus,
+      }).toEqual({
+        listed: ['out.txt', 'package.json', 'src', 'vx.config.mjs', 'vx.lock.json'],
+        first: 0,
+        saved: 'hit-local',
+      })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  // In process, the cwd it moved is moved back.
+  it('in process, leaves the cwd where it found it', async () => {
+    const root = realpathSync(await makeWorkspace({ prefix: 'vx-denycwd-' }))
+    const prev = process.cwd()
+    try {
+      const dir = await addProject(root, 'app', {
+        config: `export default { tasks: { t: {
+          exec: { command: 'ls -A > out.txt', sandbox: { allow: { read: ['.'], write: ['out.txt'] } } },
+        } } }\n`,
+      })
+      process.chdir(dir)
+      const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect([r.ok, process.cwd(), readFileSync(path.join(dir, 'out.txt'), 'utf8')]).toEqual([
+        true,
+        dir,
+        'out.txt\npackage.json\nvx.config.mjs\n',
+      ])
+    } finally {
+      process.chdir(prev)
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 60_000)
 })

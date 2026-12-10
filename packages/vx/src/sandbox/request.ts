@@ -189,6 +189,36 @@ export function prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | n
 }
 
 /**
+ * Moves vx into the workspace root when it was started below it, for a
+ * run with a sandboxed task; the returned function moves it back. The
+ * runtime denies its dangerous names (`.bashrc`, `.vscode`, …) in the
+ * process's cwd, and bwrap makes each one missing there on the host to
+ * mount over: run from a project whose root file grant binds it writable
+ * (`tsconfig.tsbuildinfo`), the stubs came and went in the user's folder
+ * during every task, and one under `inputs` left the task unsaved. vx's
+ * own scan (`scopedMandatoryDenies`) takes the cwd for the root too. A
+ * cwd it cannot read or leave stays: the move is no reason to fail a run.
+ */
+export function standAtRoot(workspaceRoot: string): () => void {
+  try {
+    const here = process.cwd()
+    const root = toRealPath(workspaceRoot)
+    const real = toRealPath(here)
+    if (real === root || !atOrUnder(real, root)) return () => {}
+    process.chdir(root)
+    return () => {
+      try {
+        if (process.cwd() === root) process.chdir(here)
+      } catch {
+        // gone meanwhile: stay at the root
+      }
+    }
+  } catch {
+    return () => {}
+  }
+}
+
+/**
  * The sandbox half of an `ExecuteRequest` for one task, shared by the
  * cached path (through the executor) and the persistent path (spawned here).
  *

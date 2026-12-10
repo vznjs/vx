@@ -525,6 +525,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'sandbox-mount-race.unsafe',
     'sandbox-network-patterns.unsafe',
     'sandbox-network-per-task.unsafe',
+    'sandbox-no-edge-output-read.unsafe',
     'sandbox-node-modules-link.unsafe',
     'sandbox-noscan-dir.unsafe',
     'sandbox-noscan-gone.unsafe',

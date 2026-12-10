@@ -108,6 +108,14 @@ into `node_modules` and counts a symlink by its name, so such a file inside a wr
 A deny whose path holds a glob character reaches SRT marked literal
 (`literalReadPaths`), and a root with one keeps SRT's own depth-3 scan. `sandbox-deny-scan.unsafe.test.ts` holds the binds
 equal to SRT's whole-root scan for three grant sets.
+Both take the process's cwd for the root, so a run with a sandboxed
+task moves vx there before its first task (`standAtRoot`) when it was
+started below it, and back at its end. SRT also denies its
+names in that cwd, and bwrap makes each one missing on the host to mount
+over: a run started in a project whose root file grant binds it writable
+(`tsconfig.tsbuildinfo`) had `.bashrc`, `.vscode` and the rest come and
+go in the user's folder during every task, and a task whose `inputs`
+held them was never saved (2026-12-10).
 A failed task's write one of these denies refused gets a note naming the file
 (`keptReadOnly`): a task whose grant held a `.bashrc` failed with the
 tool's `Read-only file system` alone (2026-12-10).
@@ -1681,6 +1689,8 @@ export interface SandboxArmer {
   readonly armed: boolean
 }
 export function prepareSandbox(nodes: Iterable<TaskNode>): SandboxArmer | null
+// vx moved into the workspace root when it stands below it; returns the move back
+export function standAtRoot(workspaceRoot: string): () => void
 
 export interface SandboxRunUnion {
   domains: string[] // every sandboxed task's `allow.network` list, deduped
