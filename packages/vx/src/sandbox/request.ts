@@ -287,6 +287,9 @@ export async function sandboxRequestFor(
   const git = outsideGit(workspaceRoot)
   const sealed = [
     path.join(workspaceRoot, '.git'),
+    // A worktree's `.git` file above the workspace: rewritten, it points
+    // the host's git somewhere else.
+    ...(git.top === toRealPath(workspaceRoot) ? [] : [path.join(git.top, '.git')]),
     ...git.dirs,
     path.join(workspaceRoot, '.vx', 'cache'),
     ...(cacheDir !== undefined &&

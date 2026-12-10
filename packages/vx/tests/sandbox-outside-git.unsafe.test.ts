@@ -231,6 +231,9 @@ describe.skipIf(!available)('a sandboxed task and a git dir outside the workspac
     const git = gitIn(repo)
     git('add', '-A')
     git('commit', '-qm', 'init')
+    // CONTROL: the main checkout, where that `.git` is the git dir itself.
+    const [inMain, mainOut] = await said(main)
+    expect({ inMain, head: mainOut.includes('HEAD-OK') }).toEqual({ inMain: 'success', head: true })
     const wt = path.join(tmp, 'wt')
     git('worktree', 'add', '-q', '--detach', wt)
     const [status, out] = await said(path.join(wt, path.basename(main)))
@@ -239,5 +242,26 @@ describe.skipIf(!available)('a sandboxed task and a git dir outside the workspac
       head: true,
       tree: false,
     })
+  })
+
+  it("refuses a write grant of a worktree's .git file above the workspace", async () => {
+    const repo = path.join(tmp, 'repo')
+    await mkdir(repo)
+    gitInit(repo)
+    const main = await makeWorkspace({ dir: repo, git: false })
+    await addProject(main, 'a', {})
+    const git = gitIn(repo)
+    git('add', '-A')
+    git('commit', '-qm', 'init')
+    const wt = path.join(tmp, 'wt')
+    git('worktree', 'add', '-q', '--detach', wt)
+    const ws = path.join(wt, path.basename(main))
+    const asked = sandboxRequestFor(
+      { projectDir: path.join(ws, 'packages', 'a') },
+      { allow: { read: ['.'], write: [`${wt}/.git`] } },
+      ws,
+      undefined,
+    )
+    await expect(asked).rejects.toThrow('writable')
   })
 })
