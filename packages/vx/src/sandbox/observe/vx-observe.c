@@ -533,8 +533,9 @@ static long probe(int pid, const char *path, u64 n, int mode, int flags) {
   if (r != -ENOSYS) return r;
   /* Before 5.8 no faccessat2, and faccessat takes no flags: it would
    * follow the link an lstat asked about. A stat on the path says the
-   * same for F_OK, the only mode a stat's probe asks. */
-  if (flags & AT_SYMLINK_NOFOLLOW) {
+   * same for F_OK, the mode a stat's probe asks; an O_NOFOLLOW open asks
+   * R_OK, which a stat cannot answer. */
+  if (mode == F_OK && (flags & AT_SYMLINK_NOFOLLOW)) {
     u64 st[32];
     return S4(NR_newfstatat, AT_FDCWD, path, (long)st, AT_SYMLINK_NOFOLLOW);
   }
