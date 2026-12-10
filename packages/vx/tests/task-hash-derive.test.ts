@@ -382,6 +382,7 @@ describe('computeTaskHash — what the config contributes', () => {
           localBinding: true,
           network: true,
           unixSockets: true,
+          writeRoot: true,
         },
       ],
       DENY_FIELDS: ['exec.sandbox.deny', { network: ['example.com'] }],

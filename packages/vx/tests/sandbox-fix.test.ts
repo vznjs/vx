@@ -314,7 +314,8 @@ describe('sandboxFix', () => {
       expect(rootFileWriteHint(denials, dir, dir)?.line).toBe(
         "vx: no write grant covers a file in the workspace root (.eslintcache): a file's grant " +
           'binds its directory, and the root holds .git. Have the tool write it in a directory ' +
-          '(its cache or output option), and grant that directory.',
+          '(its cache or output option), and grant that directory, or let the task write the ' +
+          'root: `sandbox: { allow: { writeRoot: true } }`.',
       )
       // CONTROL: in a member project the file is the project's own.
       const app = path.join(dir, 'packages', 'app')

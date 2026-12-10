@@ -1309,6 +1309,8 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
       machLookup: '[]',
       pty: 'false',
       gitConfig: 'false',
+      // `true` only in the root's own project (sandbox-write-root.unsafe.test.ts).
+      writeRoot: 'false',
     }
     const deny: Record<string, string> = { network: `['blocked.example.com']` }
     const render = (o: Record<string, string>): string =>

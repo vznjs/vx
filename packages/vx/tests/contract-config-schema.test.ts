@@ -191,6 +191,7 @@ const LEVEL_TYPES: Record<'workspace' | 'project', Record<string, string[]>> = {
       machLookup: true,
       pty: true,
       gitConfig: true,
+      writeRoot: true,
     }),
     'tasks.*.exec.sandbox.ignore': keys<SandboxIgnore>({
       read: true,
@@ -298,6 +299,7 @@ function projectSeed(): Record<string, unknown> {
     machLookup: ['com.apple.x'],
     pty: true,
     gitConfig: false,
+    writeRoot: false,
   }
   const ignore = {
     read: grants.read,

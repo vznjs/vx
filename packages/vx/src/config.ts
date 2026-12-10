@@ -517,6 +517,12 @@ export interface SandboxGrants {
   pty?: boolean
   /** Write to `.git/config`. Most build tools should not. */
   gitConfig?: boolean
+  /**
+   * Write anywhere in the workspace root's folder (a `make` that writes
+   * its objects beside the sources). Only a task of the root's own
+   * project. `.git`, `.vx` and the other projects stay read-only.
+   */
+  writeRoot?: boolean
 }
 
 export interface SandboxDenials {
