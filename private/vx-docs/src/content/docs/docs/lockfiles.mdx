@@ -205,22 +205,28 @@ One project: `@demo/web`. Its slice moved; `@demo/ui`'s did not.
 A task keys every dependency its project and the root declare. List the ones it reads in
 `inputs.external`, and a bump of any other leaves it cached.
 
-```ts title="packages/web/vx.config.ts" ins={4}
-build: {
-  exec: { command: 'vite build' },
-  inputs: { files: ['src/**'], external: ['vite', 'clsx'] },
-  outputs: { files: ['dist/**'] },
-  cache: true,
-},
+```ts title="packages/web/vx.config.ts" ins={7}
+import { defineProject } from '@vzn/vx/config'
+
+export default defineProject({
+  tasks: {
+    build: {
+      exec: { command: 'vite build' },
+      inputs: { files: ['src/**'], external: ['vite', 'clsx'] },
+      outputs: { files: ['dist/**'] },
+      cache: true,
+    },
+  },
+})
 ```
 
 Each name brings everything it depends on: a bump deep under `vite` still runs `build`.
 
 ```ansi title="bump ms in the root package.json"
-[2m$[0m vx run build test --all --output-logs hash-only
+[2m$[0m vx run build test --all --output-logs hash-only
 
-
-[38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m7c3b3918710df9bb[0m
+[38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2ma8d83a050a64e167[0m
+[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m [2m136e7dc9c2e8515e[0m
 ```
 
 `build` is **up-to-date**: `ms` is not in its list. `test` lists nothing, so it keys every dependency and runs.

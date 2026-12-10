@@ -849,6 +849,14 @@ export function nonJsonMessage(configPath: string, found: NonJsonValue): string
 
 // bracket-literal.ts: `vx lock` refuses a glob whose `[…]` class, read literally, names an existing path
 export function checkBracketLiterals(root: string, projects: Iterable<ProjectEntry>): void
+
+// external.ts: `inputs.external`
+// whether `name` is in the selection: in order, last match wins, `!`
+// excludes, `*` any characters; undefined patterns select every name
+export function externalSelects(patterns: readonly string[] | undefined, name: string): boolean
+// the entries that do nothing over the declared names: an exact name none
+// is, a `!` that takes back nothing (`vx lock` refuses them)
+export function deadExternal(patterns: readonly string[], names: readonly string[]): string[]
 ```
 
 `validateProjectConfig` is the one boundary three readers cross with the
@@ -1189,17 +1197,6 @@ export function applyFilters(opts: ApplyFiltersOptions): Set<string>
 ### Separation of concerns
 
 `parseFilter` and `applyFilters` are **pure** — no FS, no spawn.
-
-### `src/workspace/external.ts` — `inputs.external`
-
-```ts
-// whether `name` is in the selection: in order, last match wins, `!`
-// excludes, `*` any characters; undefined patterns select every name
-export function externalSelects(patterns: readonly string[] | undefined, name: string): boolean
-// the entries that do nothing over the declared names: an exact name none
-// is, a `!` that takes back nothing (`vx lock` refuses them)
-export function deadExternal(patterns: readonly string[], names: readonly string[]): string[]
-```
 
 The git-relative `[<since>]` form is parsed into a `gitSince` field,
 alone or after a name or `{dir}` selector it narrows (`@scope/*[main]`,

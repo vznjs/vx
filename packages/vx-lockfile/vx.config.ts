@@ -10,6 +10,7 @@ const SHARDS: readonly (readonly string[])[] = [
   [
     'bun-patch-installed',
     'dependency-names',
+    'external-per-name',
     'extra-in-project',
     'file-dir-dep',
     'installed-layout',

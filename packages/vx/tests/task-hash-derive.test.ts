@@ -354,6 +354,7 @@ describe('computeTaskHash — what the config contributes', () => {
           tasks: ['^build'],
           runtime: ['echo a'],
           workspaceRuntime: ['echo a'],
+          external: ['x'],
           stability: { severity: 'error' },
         },
       ],
