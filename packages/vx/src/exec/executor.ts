@@ -177,6 +177,13 @@ export interface ExecuteSandbox {
    * keyed for it up front. Only in this process, like `outputOwners`.
    */
   readonly inputFiles?: () => Promise<readonly string[]>
+  /**
+   * Paths git ignores in a linked dependency the task may read that no
+   * task declares (absolute, canonical), each with the folded tasks of its
+   * project (who may write it): no hit lays them, so on Linux a read of
+   * one is noted. Only in this process, like `outputOwners`.
+   */
+  readonly unkeyedReads?: readonly { readonly path: string; readonly tasks: readonly string[] }[]
 }
 
 /** A task and its declared outputs, as globs from the workspace root (`ExecuteSandbox.outputOwners`). */

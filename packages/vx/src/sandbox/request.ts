@@ -234,6 +234,8 @@ export async function sandboxRequestFor(
   dependencyReported: readonly string[] = [],
   /** The projects nested in a keyed one, by its dir (keyed-projects.ts `nestedDirsOf`). */
   nestedOf: (projectDir: string) => readonly string[] = () => [],
+  /** The paths git ignores in a keyed one that no task names (keyed-projects.ts `unkeyedIgnoredOf`). */
+  ignoredOf?: (projectDir: string) => Promise<readonly string[]>,
 ): Promise<SandboxRequest> {
   // The runtime reads a path holding a bracket as a pattern: on Linux it
   // mounted no such write path (B-60); seatbelt's rules compile it as a
@@ -272,6 +274,20 @@ export async function sandboxRequestFor(
           .flatMap(nestedOf)
           .filter((d) => !keyed.has(d))
           .map(toRealPath)
+  // Its ignored files no task declares stay readable (a task may keep its
+  // own cache undeclared), but no hit lays them: a read is noted
+  // (`unkeyedReadsNote`), the dependency's `dist/` under
+  // `outputs: { files: [] }` held another branch's build after a switch.
+  const unkeyed =
+    keyed === undefined || ignoredOf === undefined
+      ? []
+      : (
+          await Promise.all(
+            links.keyedGranted.map(async (dir) =>
+              (await ignoredOf(dir)).map((p) => ({ dir, path: toRealPath(p) })),
+            ),
+          )
+        ).flat()
   const depDirs = [
     ...links.granted.flatMap((g) => punchWalls(g, linkedWalls)),
     ...dependencyOutputs,
@@ -395,7 +411,7 @@ export async function sandboxRequestFor(
     ...(dependencyOutputs.length === 0 ? {} : { dependencyReads: [...dependencyOutputs] }),
     ...(dependencyReported.length === 0 ? {} : { dependencyReported: [...dependencyReported] }),
   }
-  return { sandbox: request, placeholders, withheld: links.withheld }
+  return { sandbox: request, placeholders, withheld: links.withheld, unkeyed }
 }
 
 /**
@@ -658,6 +674,8 @@ export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']>
   placeholders: Placeholder[]
   withheld: WithheldLink[]
+  /** A granted package's ignored paths no task declares (canonical), by its dir as vx holds it. */
+  unkeyed: Array<{ dir: string; path: string }>
 }
 
 /** An empty file vx created for a bind, and its mtime at creation. */

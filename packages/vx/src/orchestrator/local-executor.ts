@@ -79,6 +79,9 @@ export function localExecutor(): TaskExecutor {
           : {}),
         ...(req.inputs !== undefined ? { keyedFiles: req.inputs.files } : {}),
         ...(req.sandbox.inputFiles !== undefined ? { inputFiles: req.sandbox.inputFiles } : {}),
+        ...(req.sandbox.unkeyedReads !== undefined
+          ? { unkeyedReads: req.sandbox.unkeyedReads }
+          : {}),
         upstreamOutputs: [
           ...(req.sandbox.dependencyReads ?? []),
           ...(req.sandbox.dependencyReported ?? []),

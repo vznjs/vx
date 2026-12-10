@@ -92,6 +92,7 @@ import {
   owedIfStranded,
   relPosix,
   rootedGlob,
+  ignoredUnder,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 
@@ -101,7 +102,7 @@ function printTimings(): void {
   if (lines !== undefined) ui.print('err', ui.trace(lines))
 }
 import { detectColors, type ColorSupport } from '../ui/index.js'
-import { keyedProjects, nestedDirsOf, readableDeps } from './keyed-projects.js'
+import { keyedProjects, nestedDirsOf, readableDeps, unkeyedIgnoredOf } from './keyed-projects.js'
 import { commandWriteReach, type OutputOwner, prepareSandbox } from '../sandbox/index.js'
 import {
   recordOutputDirSnapshots,
@@ -1305,6 +1306,15 @@ async function runOnBus(
       readableDeps: readable,
       outputOwners: outputOwners(locked, workspaceRoot, nodes),
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
+      unkeyedIgnoredOf: unkeyedIgnoredOf(
+        ignoredUnder,
+        () =>
+          [...prepared.projects.values()].map((p) => ({
+            dir: p.dir,
+            tasks: Object.values(p.config.tasks ?? {}),
+          })),
+        workspaceRoot,
+      ),
       // Every locked project: a scoped run (`vx run web#build`) loads only its
       // closure, and a link into another project read "it is no project".
       projectAt: async (rel) => projectAtDir(rel, workspaceRoot, await locked()),

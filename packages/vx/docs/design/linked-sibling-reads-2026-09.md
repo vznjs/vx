@@ -260,6 +260,11 @@ a project's own files ("the check is only as narrow as the grant"). It
 is now stated for P too. Reading P's outputs is covered, because
 `P#build`'s key determines them.
 
+> **Corrected 2026-12-10:** only its DECLARED outputs. `dist/` written
+> under `outputs: { files: [] }` is laid by no hit, so after a branch
+> switch it held the other branch's build and T cached what it made from
+> it. A read of P's ignored paths no task names is noted (`unkeyedIgnoredOf`).
+
 ## Recommendation
 
 (b). Core's implicit dependency grant is bounded by what the task's key

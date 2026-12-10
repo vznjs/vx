@@ -323,6 +323,7 @@ export async function addHints(
   }
   // Last: the notes above ask whether nothing else was said.
   if (denials.othersRead !== undefined) violations.push(denials.othersRead)
+  if (denials.unkeyedRead !== undefined) violations.push(denials.unkeyedRead)
 }
 
 /**
@@ -872,4 +873,43 @@ export async function othersOutputReadsNote(
     opened: 'read',
   }))
   return othersOutputsHint(records, args.reportWithin, known.root, known.owners, [], 'read')
+}
+
+/**
+ * The note for a granted read of a linked dependency's file git ignores
+ * and no task declares (`ExecuteSandbox.unkeyedReads`): no key holds it
+ * and no hit lays it, so `dist/` written under `outputs: { files: [] }`
+ * held another branch's build after a switch, and the reader cached what
+ * it made from it. A note, never a refusal: a task may keep its own cache
+ * undeclared (M 2026-12-10). Linux only, as `othersOutputReadsNote`.
+ */
+export function unkeyedReadsNote(
+  trace: string,
+  args: SandboxedRunArgs,
+): SandboxViolation | undefined {
+  const unkeyed = args.unkeyedReads ?? []
+  if (unkeyed.length === 0 || trace.length === 0) return undefined
+  const real = realPathOnce()
+  const read = new Map<string, readonly string[]>()
+  for (const c of deniedCalls(trace, args.cwd, true)) {
+    if (c.read !== true || c.errno !== '') continue
+    const p = real(absolutize(c.rawPath, c.dir ?? args.cwd))
+    const u = unkeyed.find((x) => atOrUnder(p, x.path))
+    if (u !== undefined && !read.has(p)) read.set(p, u.tasks)
+  }
+  if (read.size === 0) return undefined
+  const root = args.keyRoot ?? args.cwd
+  const shown = [...read.keys()].sort().map((p) => relPosix(toRealPath(root), p))
+  const more = shown.length > 3 ? ` and ${shown.length - 3} more` : ''
+  const tasks = [...new Set([...read.values()].flat())].sort()
+  const who = tasks.length === 0 ? 'the task that writes them' : tasks.join(' or ')
+  return {
+    timestamp: new Date(),
+    hint: true,
+    line:
+      `vx: the task read files git ignores that no task declares in its outputs: ` +
+      `${shown.slice(0, 3).join(', ')}${more}. No key holds them and no hit lays them, so ` +
+      `after a branch switch they can be another branch's. If ${who} writes them and this ` +
+      `task's output depends on them, declare them in that task's outputs.`,
+  }
 }

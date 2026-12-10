@@ -2185,6 +2185,7 @@ export function checkIgnoreSync(
   byRules?: boolean,
 ): Set<string> | null
 export function newFilesIgnoredSync(cwd: string, dir: string): boolean
+export async function ignoredUnder(dir: string): Promise<string[]>
 export function listedSync(cwd: string, dirs: readonly string[]): string[] | null
 export function skipWorktreeSync(cwd: string, rel: string): string | null
 export function sparseCheckoutSet(cwd: string): boolean
@@ -2229,6 +2230,9 @@ export function ignoredInputLine(task: string, rel: string, glob: string): strin
 - `newFilesIgnoredSync`: whether git ignores a fresh `__vx_probe__` in a
   directory, so its own `.gitignore` (`*`) counts, which the directory asked
   whole skips. For a failed sandboxed task's fix line (`miss-outcome.ts`).
+- `ignoredUnder`: `git ls-files --others --ignored --exclude-standard
+--directory` in a directory, absolute, an ignored directory named
+  whole. For a sandboxed task's walls (`unkeyedIgnoredOf`).
 - `listedSync`: `git ls-files --cached --others --exclude-standard` under
   `dirs`, for `vx lock`; a run reads its own enumeration instead.
 - `skipWorktreeSync`: `git ls-files -t --full-name` of one path: its

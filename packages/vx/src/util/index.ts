@@ -150,6 +150,7 @@ export {
   ignoredByGlobs,
   ignoredInputLine,
   ignoreProbes,
+  ignoredUnder,
   listedSync,
   newFilesIgnoredSync,
   skipWorktreeSync,
