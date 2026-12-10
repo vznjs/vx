@@ -1227,11 +1227,10 @@ describe('an input file added during the run', () => {
     TIMEOUT,
   )
 
-  // `jest -u` rewrote a committed snapshot: the line said to declare it in
-  // outputs or set the stability to mutable, neither of which a file the
-  // task checks against is. It is committed, as a new one is.
+  // vx reads no tool's file names (M 2026-12-08): a committed snapshot the
+  // task rewrote gets the line any committed input it rewrote gets.
   it(
-    'a committed snapshot the task updated: the line says to commit it',
+    'a committed snapshot the task updated: the line names no tool',
     async () => {
       await addProject(root, 'app', {
         config: ADDS(`echo v2 > src/__snapshots__/a.snap; ${BUILD}`),
@@ -1242,7 +1241,7 @@ describe('an input file added during the run', () => {
       await writeFile(path.join(root, 'packages', 'app', 'go'), '')
       await runTask('build')
       expect(status.filter((l) => MOVED.test(l))).toEqual([
-        '[vx] app#build: `packages/app/src/__snapshots__/a.snap` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; it is a test snapshot the task updated: commit it',
+        "[vx] app#build: `packages/app/src/__snapshots__/a.snap` changed after its key was taken — the result stands, but is not saved under a key that no longer describes it; if the task generates it, declare it in outputs; if it rewrites it in place, set inputs.stability: { strategy: 'mutable' }",
       ])
     },
     TIMEOUT,
