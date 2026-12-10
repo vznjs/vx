@@ -585,6 +585,7 @@ function taskRows(raw: TaskConfig): ui.FieldRow[] {
     add('inputs.workspaceFiles', list(inputs.workspaceFiles))
     add('inputs.env', list(inputs.env))
     add('inputs.tasks', list(inputs.tasks))
+    add('inputs.external', list(inputs.external))
     add('inputs.runtime', list(inputs.runtime))
     add('inputs.workspaceRuntime', list(inputs.workspaceRuntime))
     add('inputs.stability.strategy', inputs.stability?.strategy)

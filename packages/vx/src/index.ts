@@ -205,6 +205,7 @@ export {
   reachDigests,
   type LockfileClaimHooks,
   type LockfileClaimOptions,
+  type ExternalDigests,
   type ReachGraph,
 } from './orchestrator/index.js'
 export type {
@@ -221,6 +222,7 @@ export type {
   ArtifactTask,
   CacheFacts,
   TaskArtifacts,
+  ExternalMoved,
   FingerprintChange,
   FingerprintDigests,
   FingerprintClaim,

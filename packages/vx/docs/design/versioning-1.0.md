@@ -74,7 +74,7 @@ the values it takes and each refusal's exact words are recorded in
 | `tasks.<name>.exec.sandbox.allow`  | `gitConfig`, `localBinding`, `machLookup`, `network`, `pty`, `read`, `systemInfo`, `unixSockets`, `write`       |
 | `tasks.<name>.exec.sandbox.deny`   | `network`                                                                                                       |
 | `tasks.<name>.exec.sandbox.ignore` | `network`, `read`, `systemInfo`, `write`                                                                        |
-| `tasks.<name>.inputs`              | `env`, `files`, `runtime`, `stability`, `tasks`, `workspaceFiles`, `workspaceRuntime`                           |
+| `tasks.<name>.inputs`              | `env`, `external`, `files`, `runtime`, `stability`, `tasks`, `workspaceFiles`, `workspaceRuntime`               |
 | `tasks.<name>.inputs.stability`    | `severity`, `strategy`                                                                                          |
 | `tasks.<name>.outputs`             | `clean`, `files`, `workspaceFiles`                                                                              |
 

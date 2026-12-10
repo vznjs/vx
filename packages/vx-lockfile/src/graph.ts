@@ -111,3 +111,86 @@ export function newGraph(): {
   }
   return { index, material, edges, node }
 }
+
+/**
+ * What each declared name of an importer brings, for a task's
+ * `inputs.external`: the nodes its edges reach and the material only it
+ * adds (an unresolved spec, a copy's content, which field declares it).
+ */
+export type NamedEdges = Map<number, Map<string, { targets: number[]; material: string }>>
+
+/** Records that `name`, declared by the importer at `from`, brings `target` and/or `material`. */
+export function tagName(
+  named: NamedEdges,
+  from: number,
+  name: string,
+  target?: number,
+  material?: string,
+): void {
+  let byName = named.get(from)
+  if (byName === undefined) named.set(from, (byName = new Map()))
+  let held = byName.get(name)
+  if (held === undefined) byName.set(name, (held = { targets: [], material: '' }))
+  if (target !== undefined) held.targets.push(target)
+  if (material !== undefined) held.material += `\n${material}`
+}
+
+/** `sectionsOf`'s lines (`field\0name`) by name. */
+export function sectionsByName(sections: string | undefined): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const line of (sections ?? '').split('\n')) {
+    if (line === '') continue
+    const name = line.slice(line.indexOf('\0') + 1)
+    out.set(name, out.has(name) ? `${out.get(name)}\n${line}` : line)
+  }
+  return out
+}
+
+const hex = (s: string): string => Bun.hash.xxHash3(s).toString(16).padStart(16, '0')
+
+/**
+ * Each importer's external digests (`LockfileClaimOptions.external`) over
+ * the graph `importerDigests` folded: a name is its material and its
+ * targets' reach digests; `install` is the global digest, the importer's
+ * own material (`own`, what it holds beyond its names) and every edge no
+ * name claims (an extension, a link the parser added after). An edge a
+ * name claims that the final graph no longer holds (an override that
+ * rewired it) cannot be told apart, so that importer keys every name on
+ * its whole reach: never narrower than the graph.
+ */
+export function externalDigests(
+  edges: readonly (readonly number[])[],
+  reach: readonly string[],
+  importers: ReadonlyMap<string, number>,
+  own: ReadonlyMap<number, string>,
+  named: NamedEdges,
+  global: string,
+): Map<string, { install: string; names: Map<string, string> }> {
+  const out = new Map<string, { install: string; names: Map<string, string> }>()
+  for (const [dir, i] of importers) {
+    const byName = named.get(i) ?? new Map<string, { targets: number[]; material: string }>()
+    const left = new Map<number, number>()
+    for (const t of edges[i]!) left.set(t, (left.get(t) ?? 0) + 1)
+    let rewired = false
+    for (const { targets } of byName.values())
+      for (const t of targets) {
+        const n = left.get(t) ?? 0
+        if (n === 0) rewired = true
+        else left.set(t, n - 1)
+      }
+    const names = new Map<string, string>()
+    if (rewired) {
+      const whole = hex(`${global}\0${reach[i]!}`)
+      for (const name of byName.keys()) names.set(name, whole)
+      out.set(dir, { install: whole, names })
+      continue
+    }
+    for (const [name, { targets, material }] of byName) {
+      const reached = targets.map((t) => reach[t]!).sort()
+      names.set(name, hex(`${name}\0${material}\0${reached.join('\0')}`))
+    }
+    const loose = [...left].flatMap(([t, n]) => Array.from({ length: n }, () => reach[t]!)).sort()
+    out.set(dir, { install: hex(`${global}\0${own.get(i) ?? ''}\0${loose.join('\0')}`), names })
+  }
+  return out
+}

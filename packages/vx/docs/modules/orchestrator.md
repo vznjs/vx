@@ -1405,6 +1405,17 @@ export interface LockfileClaimHooks<L = unknown> {
   }): Promise<ReadonlyMap<string, ReadonlySet<string>> | undefined>
 }
 export function lockfileClaim<L = unknown>(options: LockfileClaimOptions<L>): LockfileClaimHooks<L>
+// `LockfileClaimOptions.external`'s answer: member dir → what every name
+// shares and each declared name's digest of what it reaches
+export type ExternalDigests = ReadonlyMap<
+  string,
+  { readonly install: string; readonly names: ReadonlyMap<string, string> }
+>
+// an `affected` entry naming the dependency names that moved a project
+export interface ExternalMoved {
+  readonly project: string
+  readonly moved: readonly string[]
+}
 
 // an extra file's content hash ('' when absent; a directory: every file under
 // it but node_modules and .git), read once per run through `hashes`
@@ -3703,7 +3714,10 @@ nothing runs and caches here.
   digests, the hash they came from and each extra file they read with
   its hash now (`hashExtra`, as a run checks it; `undefined` when it
   keeps none), a malformed answer or an unknown project name refused by
-  name.
+  name;
+  `claimedExternal(plugin, file, ctx)` → each project's external
+  dependency names (`undefined` when the claimant keys none), which
+  `vx lock` holds `inputs.external` to.
 - `resolveExecutors(plugins, ctx)` → `TaskExecutor[]` (ordered, the
   local executor last; the first to accept a task runs it; a throwing
   factory aborts).

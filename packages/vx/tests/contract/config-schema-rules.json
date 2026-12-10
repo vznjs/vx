@@ -17,7 +17,7 @@
   "group task": {
     "alone": {
       "cache=true": "$CONFIG: tasks.t: `cache` needs `exec` — a task with no command produces nothing to cache",
-      "inputs={\"files\":[\"src/**\"],\"workspaceFiles\":[\"tsconfig.json\"],\"env\":[\"A\"],\"tasks\":[],\"runtime\":[\"node -v\"],\"workspaceRuntime\":[\"bun -v\"],\"stability\":{\"strategy\":\"mutable\",\"severity\":\"error\"}}": "$CONFIG: tasks.t.inputs.stability needs `exec` — a task with no command runs nothing that could write its inputs",
+      "inputs={\"files\":[\"src/**\"],\"workspaceFiles\":[\"tsconfig.json\"],\"env\":[\"A\"],\"tasks\":[],\"external\":[\"*\"],\"runtime\":[\"node -v\"],\"workspaceRuntime\":[\"bun -v\"],\"stability\":{\"strategy\":\"mutable\",\"severity\":\"error\"}}": "$CONFIG: tasks.t.inputs.stability needs `exec` — a task with no command runs nothing that could write its inputs",
       "inputs={\"files\":[]}": "$CONFIG: tasks.t: a task with no `exec` needs non-empty `inputs` — add `exec`, or drop `inputs` to make it a group",
       "outputs={\"files\":[\"dist/**\"],\"workspaceFiles\":[\"out/**\"],\"clean\":false}": "$CONFIG: tasks.t.outputs needs `exec` — a task with no command writes nothing",
       "outputs={\"files\":[]}": "$CONFIG: tasks.t.outputs needs `exec` — a task with no command writes nothing"

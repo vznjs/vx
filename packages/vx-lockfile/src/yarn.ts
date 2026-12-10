@@ -12,7 +12,14 @@
 // one digest is the root's reach through every entry the file resolves.
 
 import { reachDigests } from '@vzn/vx'
-import { type LockfileImporter, reachedImporters, withTransitive } from './graph.js'
+import {
+  externalDigests,
+  type LockfileImporter,
+  type NamedEdges,
+  reachedImporters,
+  tagName,
+  withTransitive,
+} from './graph.js'
 import { depsOf, record, stable } from './json.js'
 import { joinPosix, resolvePosix } from './posix.js'
 import { parseSyml } from './syml.js'
@@ -815,6 +822,15 @@ export function importerDigests(
   extensions: readonly Extension[] = BUILTIN,
   resolutions: readonly Resolution[] = [],
   catalogs: Catalogs = new Map(),
+  /** Handed the folded graph and what each workspace's names bring (`importerExternal`). */
+  sink?: (g: {
+    edges: number[][]
+    reach: string[]
+    importers: Map<string, number>
+    own: Map<number, string>
+    tags: NamedEdges
+    global: string
+  }) => void,
 ): ReadonlyMap<string, string> {
   const index = new Map<string, number>()
   const material: string[] = []
@@ -840,12 +856,23 @@ export function importerDigests(
     )
     edges.push([])
   }
+  const workspaceIds = new Set(lock.workspaces.values())
+  const tags: NamedEdges = new Map()
+  const own = new Map<number, string>()
   for (const [id, e] of lock.entries) {
     const from = index.get(id)!
+    const importer = workspaceIds.has(id)
+    if (importer) own.set(from, material[from]!)
     for (const [name, range] of e.deps) {
       const targets = resolveDescriptor(lock, id, name, range, catalogs)
-      for (const target of targets) edges[from]!.push(index.get(target)!)
-      if (targets.length === 0) material[from] += `\nunresolved\0${name}\0${range}`
+      for (const target of targets) {
+        edges[from]!.push(index.get(target)!)
+        if (importer) tagName(tags, from, name, index.get(target)!)
+      }
+      if (targets.length === 0) {
+        material[from] += `\nunresolved\0${name}\0${range}`
+        if (importer) tagName(tags, from, name, undefined, `unresolved\0${range}`)
+      } else if (importer) tagName(tags, from, name, undefined, `range\0${range}`)
     }
   }
   if (lock.generation === 'berry') {
@@ -883,5 +910,33 @@ export function importerDigests(
     return out
   }
   for (const [dir, id] of lock.workspaces) out.set(dir, fold(digests[index.get(id)!]!))
+  sink?.({
+    edges,
+    reach: digests,
+    importers: new Map([...lock.workspaces].map(([dir, id]) => [dir, index.get(id)!])),
+    own,
+    tags,
+    global,
+  })
   return out
+}
+
+/**
+ * Each workspace's external digests (`LockfileClaimOptions.external`),
+ * over the graph `importerDigests` folds; undefined for classic, which
+ * records no workspace's dependencies.
+ */
+export function importerExternal(
+  lock: Lockfile,
+  files: ReadonlyMap<string, string> = new Map(),
+  extensions: readonly Extension[] = BUILTIN,
+  resolutions: readonly Resolution[] = [],
+  catalogs: Catalogs = new Map(),
+): ReturnType<typeof externalDigests> | undefined {
+  if (lock.generation !== 'berry') return undefined
+  let external: ReturnType<typeof externalDigests> | undefined
+  importerDigests(lock, files, extensions, resolutions, catalogs, (g) => {
+    external = externalDigests(g.edges, g.reach, g.importers, g.own, g.tags, g.global)
+  })
+  return external
 }

@@ -1189,6 +1189,18 @@ export function applyFilters(opts: ApplyFiltersOptions): Set<string>
 ### Separation of concerns
 
 `parseFilter` and `applyFilters` are **pure** — no FS, no spawn.
+
+### `src/workspace/external.ts` — `inputs.external`
+
+```ts
+// whether `name` is in the selection: in order, last match wins, `!`
+// excludes, `*` any characters; undefined patterns select every name
+export function externalSelects(patterns: readonly string[] | undefined, name: string): boolean
+// the entries that do nothing over the declared names: an exact name none
+// is, a `!` that takes back nothing (`vx lock` refuses them)
+export function deadExternal(patterns: readonly string[], names: readonly string[]): string[]
+```
+
 The git-relative `[<since>]` form is parsed into a `gitSince` field,
 alone or after a name or `{dir}` selector it narrows (`@scope/*[main]`,
 `{./apps/*}[HEAD~1]`: the selected packages that changed, D-44; an
@@ -1279,6 +1291,7 @@ export interface AffectedChanges {
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its untracked changed paths, project-relative
   untracked?: ReadonlySet<string> // the changed paths git tracks neither now nor at the base, workspace-relative
   configTasks?: ReadonlyMap<string, ReadonlySet<string>> // project → the tasks its config edit moved in .vx/projects.lock (not whole)
+  externalMoved?: ReadonlyMap<string, ReadonlySet<string>> // project whole only through a claim → the dependency names that moved it ('' shared)
   workspaceKeyed?: string // the workspace config (or import) that moved while a key plugin claims no file: every keyed task
 }
 export function affectedChanges(args: AffectedArgs, perTask?: boolean): Promise<AffectedChanges> // perTask false: affectedProjects' set only

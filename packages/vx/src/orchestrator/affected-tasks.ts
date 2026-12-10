@@ -21,6 +21,7 @@ import {
 } from '../graph/index.js'
 import {
   type AffectedChanges,
+  externalSelects,
   LOCKFILE_NAME,
   type PackageGraph,
   PROJECT_CONFIG_FILENAMES,
@@ -191,8 +192,16 @@ export function affectedRoots(
       if (seeds !== null) seeds.set(n.id, { ...inProject(n.projectName, rel), kind: 'input' })
       return true
     }
-    // Its key's material moved for the whole project (a lockfile claim).
-    if (whole.has(n.projectName)) {
+    // Its key's material moved for the whole project (a lockfile claim),
+    // or, for a task keying some of its external dependencies, one of those.
+    const moved = changes.externalMoved?.get(n.projectName)
+    const external = task.inputs?.external
+    if (
+      whole.has(n.projectName) &&
+      (moved === undefined ||
+        external === undefined ||
+        [...moved].some((name) => name === '' || externalSelects(external, name)))
+    ) {
       seeds?.set(n.id, inProject(n.projectName, undefined))
       return true
     }

@@ -103,6 +103,7 @@ export {
   type PluginSetupContext,
   type RunReport,
   type RunReportTask,
+  type ExternalMoved,
   type FingerprintChange,
   type FingerprintDigests,
   type FingerprintClaim,
@@ -123,6 +124,7 @@ export {
   claimedAffected,
   claimedExtraFiles,
   claimedDigests,
+  claimedExternal,
   fingerprintClaims,
   hasHook,
   pluginFailure,
@@ -139,6 +141,7 @@ export {
   withRecordedExtras,
   type LockfileClaimHooks,
   type LockfileClaimOptions,
+  type ExternalDigests,
   type ReachGraph,
 } from './lockfile-claim.js'
 export { subscribeTelemetry, type TelemetryHandle } from './telemetry-host.js'

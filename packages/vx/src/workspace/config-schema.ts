@@ -5,6 +5,7 @@
 // loader, the lockfile's frozen path and the plugin `project` stage all
 // cross.
 
+import { validateExternal } from './external.js'
 import path from 'node:path'
 import {
   PLATFORMS,
@@ -1224,6 +1225,8 @@ function validateInputs(inputs: unknown, task: TaskConfig, where: string): void 
     assertTaskFiltersNotNegationOnly(taskFilters, `${where}.inputs.tasks`)
     assertFilterNamesDeclaredDeps(taskFilters, task.dependsOn, where)
   }
+  const external = (inputs as { external?: unknown }).external
+  if (external !== undefined) validateExternal(external, where)
   for (const field of ['runtime', 'workspaceRuntime'] as const) {
     const list = (inputs as Record<string, unknown>)[field]
     if (list !== undefined) {
@@ -1365,6 +1368,7 @@ const INPUT_FIELDS = new Set([
   'workspaceFiles',
   'env',
   'tasks',
+  'external',
   'runtime',
   'workspaceRuntime',
   'stability',

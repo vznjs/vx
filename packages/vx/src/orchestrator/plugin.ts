@@ -478,7 +478,10 @@ export interface FingerprintClaim {
   affected(
     change: FingerprintChange,
     ctx: FingerprintContext,
-  ): Iterable<string> | undefined | Promise<Iterable<string> | undefined>
+  ):
+    | Iterable<string | ExternalMoved>
+    | undefined
+    | Promise<Iterable<string | ExternalMoved> | undefined>
   /**
    * Files a claimed file names that the plugin's key also reads (`bun.lock`
    * patches, a `file:` dependency's dir). A change to one asks `affected`
@@ -503,6 +506,26 @@ export interface FingerprintClaim {
     file: string,
     ctx: FingerprintContext,
   ): FingerprintDigests | undefined | Promise<FingerprintDigests | undefined>
+  /**
+   * Each project's external dependency names (its own and the root's
+   * declared ones), which a task's `inputs.external` selects from:
+   * `vx lock` refuses an entry naming none. Absent, or `undefined`, when
+   * the claimant keys no name: a task listing `inputs.external` is refused.
+   */
+  external?(
+    file: string,
+    ctx: FingerprintContext,
+  ): Promise<Readonly<Record<string, readonly string[]>> | undefined>
+}
+
+/**
+ * An `affected` entry that says which dependency names moved the project
+ * (`''` for what they all share): a task listing `inputs.external` is
+ * affected only through a name it selects. A plain name moved all of them.
+ */
+export interface ExternalMoved {
+  readonly project: string
+  readonly moved: readonly string[]
 }
 
 /** `FingerprintClaim.digests`' answer. */

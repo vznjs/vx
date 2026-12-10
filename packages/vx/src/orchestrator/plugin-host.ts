@@ -34,6 +34,7 @@ import type {
   ExecutorContext,
   FingerprintChange,
   FingerprintDigests,
+  ExternalMoved,
   FingerprintContext,
   GraphHookContext,
   KeyHookContext,
@@ -467,9 +468,36 @@ export async function claimedAffected(
   plugin: VxPlugin,
   change: FingerprintChange,
   ctx: FingerprintContext,
-): Promise<Set<string> | undefined> {
+): Promise<Array<string | ExternalMoved> | undefined> {
   const answer = await safe(plugin, 'fingerprint', () => plugin.fingerprint!.affected(change, ctx))
   return projectNames(plugin, answer, ctx)
+}
+
+/**
+ * `FingerprintClaim.external`'s answer for `file`: project name → its
+ * external dependency names; `undefined` when the claimant keys no name.
+ */
+export async function claimedExternal(
+  plugin: VxPlugin,
+  file: string,
+  ctx: FingerprintContext,
+): Promise<ReadonlyMap<string, readonly string[]> | undefined> {
+  const external = plugin.fingerprint?.external
+  if (external === undefined) return undefined
+  const answer: unknown = await safe(plugin, 'fingerprint', () =>
+    external.call(plugin.fingerprint, file, ctx),
+  )
+  if (answer === undefined) return undefined
+  return reading(plugin, 'fingerprint', () => {
+    if (typeof answer !== 'object' || answer === null) throw new Error('external: not an object')
+    const out = new Map<string, readonly string[]>()
+    for (const [name, list] of Object.entries(answer)) {
+      if (!Array.isArray(list) || list.some((n) => typeof n !== 'string'))
+        throw new Error(`external: ${JSON.stringify(name)} is not a list of names`)
+      out.set(name, list as string[])
+    }
+    return out
+  })
 }
 
 /**
@@ -542,7 +570,7 @@ async function projectNames(
   plugin: VxPlugin,
   answer: unknown,
   ctx: FingerprintContext,
-): Promise<Set<string> | undefined> {
+): Promise<Array<string | ExternalMoved> | undefined> {
   if (answer === undefined) return undefined
   // A lazy list (a generator) runs the plugin's code as it is read.
   const read = reading(plugin, 'fingerprint', () => {
@@ -560,11 +588,24 @@ async function projectNames(
     }
     return [...(answer as Iterable<unknown>)]
   })
-  const names = new Set<string>()
+  const names: Array<string | ExternalMoved> = []
   // A name no project carries selected nothing, and the tasks it meant to
   // select did not run, with no word said.
   const known = new Set(ctx.projects.map((p) => p.name))
-  for (const name of read) {
+  for (const entry of read) {
+    const moved = (entry as Partial<ExternalMoved> | null)?.moved
+    const name =
+      typeof entry === 'object' && entry !== null
+        ? (entry as Partial<ExternalMoved>).project
+        : entry
+    if (
+      typeof entry === 'object' &&
+      (!Array.isArray(moved) || moved.some((n) => typeof n !== 'string'))
+    ) {
+      throw new UserError(
+        `plugin '${plugin.name}' failed in fingerprint: affected entry ${describeValue(entry)} needs \`moved\`, a list of names`,
+      )
+    }
     if (typeof name !== 'string') {
       throw new UserError(
         `plugin '${plugin.name}' failed in fingerprint: affected project ${describeValue(name)} is not a name`,
@@ -575,7 +616,7 @@ async function projectNames(
         `plugin '${plugin.name}' failed in fingerprint: affected project ${JSON.stringify(name)} is not a project in this workspace`,
       )
     }
-    names.add(name)
+    names.push(typeof entry === 'string' ? name : { project: name, moved: [...moved!] })
   }
   return names
 }

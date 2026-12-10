@@ -200,6 +200,57 @@ One project: `@demo/web`. Its slice moved; `@demo/ui`'s did not.
 
 <Takeaway>run CI on a dependency bump without rebuilding the whole workspace.</Takeaway>
 
+## Key a task on some dependencies
+
+A task keys every dependency its project and the root declare. List the ones it reads in
+`inputs.external`, and a bump of any other leaves it cached.
+
+```ts title="packages/web/vx.config.ts" ins={4}
+build: {
+  exec: { command: 'vite build' },
+  inputs: { files: ['src/**'], external: ['vite', 'clsx'] },
+  outputs: { files: ['dist/**'] },
+  cache: true,
+},
+```
+
+Each name brings everything it depends on: a bump deep under `vite` still runs `build`.
+
+```ansi title="bump ms in the root package.json"
+[2m$[0m vx run build test --all --output-logs hash-only
+
+
+[38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m7c3b3918710df9bb[0m
+```
+
+`build` is **up-to-date**: `ms` is not in its list. `test` lists nothing, so it keys every dependency and runs.
+
+| Write                        | Means                                   |
+| ---------------------------- | --------------------------------------- |
+| `['react', 'react-dom']`     | those two, and what they depend on      |
+| `['@types/*']`               | every name that starts with `@types/`   |
+| `['*', '!lodash']`           | all but `lodash`                        |
+| `[]`                         | none                                    |
+| left out                     | all, as `['*']`                         |
+
+Entries apply in order and the last match wins, as in `inputs.tasks`. `*` matches any characters.
+
+<Aside type="caution" title="List what the task reads">
+  A package the task loads but you left out (a plugin its config imports) does not re-run it. `vx why` names each listed package that moved.
+</Aside>
+
+<Deeper level="details" title="Every rule">
+
+- The names are the ones `package.json` declares, in any dependency field, of this project or the root.
+- A workspace package is a name like any other: it brings what that package depends on. Its own files reach the key through `dependsOn`.
+- The lockfile's install-wide settings (overrides, patches no package names) and the install settings files stay in every key, `[]` included.
+- `package.json` stays in `inputs.files`: an edit to it re-runs the task. Add `!package.json` to leave it out.
+- `--affected` selects the task only when a name it lists moved.
+- `vx lock` refuses a name no `package.json` declares (a typo, a package only another depends on), a `!` entry that takes nothing back, and a list starting with `!`.
+- Yarn 1, pnpm with `excludeLinksFromLockfile` and `scope: 'workspace'` key no single dependency: `vx lock` refuses the field there.
+
+</Deeper>
+
 <Deeper level="patterns" title="Common setups">
 
 ### One key for the whole lockfile

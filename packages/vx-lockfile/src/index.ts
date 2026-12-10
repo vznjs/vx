@@ -34,6 +34,7 @@ import {
   refuseUnknownOptions,
   UserError,
   type DiscoveredProject,
+  type ExternalDigests,
   type LockfileClaimHooks,
   type PluginOptionKinds,
   type ProjectMeta,
@@ -120,6 +121,12 @@ interface Manager {
     root: string,
   ) => ReadonlyMap<string, string>
   readonly importers: (text: string) => ReadonlyMap<string, LockfileImporter>
+  /** Each importer's dependencies by declared name, for `inputs.external`; undefined when the file records none per importer. */
+  readonly external?: (
+    text: string,
+    files: ReadonlyMap<string, string>,
+    root: string,
+  ) => ExternalDigests | undefined
   /** Each importer's dependency names the file records, whatever they resolve to. */
   readonly recorded: (text: string) => ReadonlyMap<string, ReadonlyMap<string, unknown>>
   /** `root`: the workspace root; `affected`: `--affected` asks, not the key. */
@@ -220,6 +227,12 @@ const MANAGERS = {
         files,
         pnpmSettings().hoistedLinker(pnpmWorkspaceYaml(root), readText(path.join(root, '.npmrc'))),
       ),
+    external: (t, files, root) =>
+      pnpmLock().importerExternal(
+        pnpmParse(t),
+        files,
+        pnpmSettings().hoistedLinker(pnpmWorkspaceYaml(root), readText(path.join(root, '.npmrc'))),
+      ),
     importers: (t) => pnpmLock().importerLinks(pnpmParse(t)),
     extraFiles: (t, root) => [
       ...pnpmLock().fileDeps(pnpmParse(t)),
@@ -265,6 +278,7 @@ const MANAGERS = {
       fix: 'run `bun install --save-text-lockfile` to write bun.lock',
     },
     digest: (t, files) => bunLock().importerDigests(bunParse(t), files),
+    external: (t, files) => bunLock().importerExternal(bunParse(t), files),
     importers: (t) => bunLock().importerLinks(bunParse(t)),
     recorded: (t) => bunParse(t).workspaces,
     // Bun leaves out a manifest with no name, as build output's
@@ -279,6 +293,7 @@ const MANAGERS = {
     // npm reads npm-shrinkwrap.json over package-lock.json when both exist.
     files: ['npm-shrinkwrap.json', 'package-lock.json'],
     digest: (t, files) => npmLock().importerDigests(npmParse(t), files),
+    external: (t, files) => npmLock().importerExternal(npmParse(t), files),
     importers: (t) => npmLock().importerLinks(npmParse(t)),
     extraFiles: (t) => npmParse(t).fileDirs,
     recorded: (t) => {
@@ -309,6 +324,18 @@ const MANAGERS = {
         files,
         yarnLock().packageExtensions(rc),
         resolutions,
+        yarnLock().catalogsOf(rc),
+      )
+    },
+    external: (t, files, root) => {
+      const lock = yarnParse(t)
+      if (lock.generation !== 'berry') return undefined
+      const rc = readText(path.join(root, yarnLock().YARNRC))
+      return yarnLock().importerExternal(
+        lock,
+        files,
+        yarnLock().packageExtensions(rc),
+        yarnLock().resolutionsOf(readText(path.join(root, 'package.json'))),
         yarnLock().catalogsOf(rc),
       )
     },
@@ -449,6 +476,13 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
       digest: guarded((text: string, files: ReadonlyMap<string, string>) =>
         manager.digest(text, files, root),
       ),
+      ...(manager.external !== undefined
+        ? {
+            external: guarded((text: string, files: ReadonlyMap<string, string>) =>
+              manager.external!(text, files, root),
+            ),
+          }
+        : {}),
     })
   }
   // One part name for every file: `npm shrinkwrap` renames the lockfile,
@@ -540,6 +574,11 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
         claimsAt(ctx.workspaceRoot)
           .find((c) => c.file === file)
           ?.claim.fingerprint.digests?.(file, ctx),
+      // The names a task's `inputs.external` selects from, for `vx lock`.
+      external: async (file, ctx) =>
+        claimsAt(ctx.workspaceRoot)
+          .find((c) => c.file === file)
+          ?.claim.fingerprint.external?.(file, ctx),
       // The files the key hashes, so the key's own claim answers, from its
       // memo when it holds these bytes: `--affected` asks about every
       // changed path, and a classic `link:` to a workspace named without

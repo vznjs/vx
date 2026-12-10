@@ -130,6 +130,7 @@ const ENV = ['define', 'passThrough', 'secret'] as const satisfies readonly Keys
 const STABILITY = ['severity', 'strategy'] as const satisfies readonly Keys<InputStability>[]
 const INPUTS = [
   'env',
+  'external',
   'files',
   'runtime',
   'stability',

@@ -4481,6 +4481,7 @@
       "tasks.*.exec.sandbox.ignore": ["network", "read", "systemInfo", "write"],
       "tasks.*.inputs": [
         "env",
+        "external",
         "files",
         "runtime",
         "stability",
@@ -6134,7 +6135,7 @@
           "\"10G\"",
           "\"10\""
         ],
-        "$CONFIG: tasks.c.inputs must be an object (fields: env, files, runtime, stability, tasks, workspaceFiles, workspaceRuntime), not an array — did you mean `{ files: [...] }`?": [
+        "$CONFIG: tasks.c.inputs must be an object (fields: env, external, files, runtime, stability, tasks, workspaceFiles, workspaceRuntime), not an array — did you mean `{ files: [...] }`?": [
           "[]",
           "[\"x\"]",
           "[\"\"]",
@@ -6151,7 +6152,7 @@
           "[\"A*\"]"
         ],
         "$CONFIG: tasks.c.inputs.files must be an array of glob strings": ["{}"],
-        "$CONFIG: tasks.c.inputs has unknown field \"x\" (allowed: env, files, runtime, stability, tasks, workspaceFiles, workspaceRuntime)": [
+        "$CONFIG: tasks.c.inputs has unknown field \"x\" (allowed: env, external, files, runtime, stability, tasks, workspaceFiles, workspaceRuntime)": [
           "{\"x\":\"y\"}"
         ],
         "ok": ["<seed>"]
@@ -6350,6 +6351,40 @@
         "$CONFIG: tasks.c.inputs.tasks: \"A=B\" names no task in tasks.c.dependsOn (none declared) — it would match nothing and fold no upstream hash, decoupling the task from its dependencies. `name` is this project's task, `^name` its dependencies', `pkg#name` one project's. Fix the name, or use [] to decouple on purpose.": [
           "[\"A=B\"]"
         ]
+      },
+      "tasks.*.inputs.external": {
+        "ok": ["<absent>", "[]", "[\"x\"]", "[\"**\"]", "[\"A*\"]", "[\"*\"]"],
+        "$CONFIG: tasks.c.inputs.external must be an array of dependency names — `external: ['react', '@types/*', '!@types/node']`": [
+          "null",
+          "true",
+          "false",
+          "0",
+          "1",
+          "1.5",
+          "-1",
+          "65536",
+          "2147483648",
+          "\"\"",
+          "\"x\"",
+          "\"(\"",
+          "\"30d\"",
+          "\"10G\"",
+          "\"10\"",
+          "[1]",
+          "[3000]",
+          "{}",
+          "{\"x\":\"y\"}"
+        ],
+        "$CONFIG: tasks.c.inputs.external: \"\" is no dependency name": ["[\"\"]"],
+        "$CONFIG: tasks.c.inputs.external: \"/x\" is no dependency name": ["[\"/x\"]"],
+        "$CONFIG: tasks.c.inputs.external: \"!/x\" is no dependency name": ["[\"!/x\"]"],
+        "$CONFIG: tasks.c.inputs.external: \"../x\" is no dependency name": ["[\"../x\"]"],
+        "$CONFIG: tasks.c.inputs.external: \"!x\" comes first, so it takes back nothing — entries apply in order; put what it excludes from first, e.g. ['*', \"!x\"]": [
+          "[\"!x\"]"
+        ],
+        "$CONFIG: tasks.c.inputs.external: \"!!x\" is no dependency name": ["[\"!!x\",\"y\"]"],
+        "$CONFIG: tasks.c.inputs.external: \".\" is no dependency name": ["[\".\"]"],
+        "$CONFIG: tasks.c.inputs.external: \"A=B\" is no dependency name": ["[\"A=B\"]"]
       },
       "tasks.*.inputs.runtime": {
         "ok": [

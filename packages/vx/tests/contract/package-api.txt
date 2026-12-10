@@ -465,6 +465,7 @@ export interface AffectedChanges {
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   untracked?: ReadonlySet<string>
   configTasks?: ReadonlyMap<string, ReadonlySet<string>>
+  externalMoved?: ReadonlyMap<string, ReadonlySet<string>>
   workspaceKeyed?: string
 }
 == type AffectedReason (src/orchestrator/affected-tasks.ts)
@@ -968,6 +969,15 @@ export interface ExecutorContext extends BaseContext {
   readonly artifacts: TaskArtifacts
   cacheFacts(): Promise<CacheFacts>
 }
+== type ExternalDigests (src/orchestrator/lockfile-claim.ts)
+export type ExternalDigests = ReadonlyMap<
+  string,
+  { readonly install: string; readonly names: ReadonlyMap<string, string> }
+== type ExternalMoved (src/orchestrator/plugin.ts)
+export interface ExternalMoved {
+  readonly project: string
+  readonly moved: readonly string[]
+}
 == type FailedAttempt (src/orchestrator/telemetry.ts)
 export interface FailedAttempt {
   endedAt: number
@@ -1010,7 +1020,10 @@ export interface FingerprintClaim {
   affected(
     change: FingerprintChange,
     ctx: FingerprintContext,
-  ): Iterable<string> | undefined | Promise<Iterable<string> | undefined>
+  ):
+    | Iterable<string | ExternalMoved>
+    | undefined
+    | Promise<Iterable<string | ExternalMoved> | undefined>
   extraFiles?(
     file: string,
     bytes: Uint8Array,
@@ -1020,6 +1033,10 @@ export interface FingerprintClaim {
     file: string,
     ctx: FingerprintContext,
   ): FingerprintDigests | undefined | Promise<FingerprintDigests | undefined>
+  external?(
+    file: string,
+    ctx: FingerprintContext,
+  ): Promise<Readonly<Record<string, readonly string[]>> | undefined>
 }
 == type FingerprintContext (src/orchestrator/plugin.ts)
 export interface FingerprintContext extends BaseContext {
@@ -1130,6 +1147,7 @@ export interface InputsConfig {
   workspaceFiles?: readonly string[]
   env?: readonly string[]
   tasks?: readonly string[]
+  external?: readonly string[]
   runtime?: readonly string[]
   workspaceRuntime?: readonly string[]
   stability?: InputStability
@@ -1247,6 +1265,10 @@ export interface LockfileClaimOptions<L = unknown> {
   readonly part?: string
   readonly links?: (text: string) => ReadonlyMap<string, L>
   readonly recorded?: (text: string) => ReadonlyMap<string, readonly string[]>
+  readonly external?: (
+    text: string,
+    files: ReadonlyMap<string, string>,
+  ) => ExternalDigests | undefined
 }
 == type LockSettings (src/config.ts)
 export interface LockSettings {
