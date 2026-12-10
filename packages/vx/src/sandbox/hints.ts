@@ -28,9 +28,10 @@ export async function addHints(
   const { recorded, violations, grantedRead } = denials
   // A write refused past the wall is not a violation (nothing a key reads),
   // but it may be why the task failed. A write refused in a dependency's
-  // outputs is that project's task's work, never a grant here: `tsc -b`
-  // under --exclude-dependencies rebuilt its upstream, and the hints named
-  // `write: ['../p00/']`.
+  // outputs is that task's work, never a grant here while its glob takes
+  // it: `tsc -b` under --exclude-dependencies rebuilt its upstream, and the
+  // hints named `write: ['../p00/']`. This task's own files there are
+  // granted once a `!` entry takes them out (`upstreamWritesHint`).
   const upstream = (args.upstreamOutputs ?? []).map(toRealPath)
   const isUpstream = (p: string | undefined): p is string =>
     p !== undefined && upstream.some((u) => atOrUnder(p, u))
@@ -428,24 +429,36 @@ export function outsideWritesHint(
 }
 
 /**
- * The note for writes refused in a dependency's declared outputs: that
- * project's own task writes them, so the remedy is to run it, or to keep
- * this task from rebuilding it, never a grant to write there.
+ * The note for writes refused in a dependency's declared outputs: never a
+ * grant there while that task's glob takes them. If this task rebuilds
+ * them, run that task or keep this one from rebuilding; if they are its
+ * own files in its own project (`ctest` writes `build/Testing/` beside
+ * CMake's `build/**`, and was told only to run its dependencies, which it
+ * did), move them, or take them out of that task's outputs and grant them.
  */
 function upstreamWritesHint(paths: readonly string[], within: string): SandboxViolation {
   const real = toRealPath(within)
-  const shown = paths
+  const top: string[] = []
+  for (const p of [...paths].sort())
+    if (top.length === 0 || !atOrUnder(p, top[top.length - 1]!)) top.push(p)
+  const shown = top
     .slice(0, 5)
     .map((p) => path.relative(real, p))
     .join(', ')
-  const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
+  const more = top.length > 5 ? ` and ${top.length - 5} more` : ''
+  const said =
+    `vx: the task tried to write in a dependency's declared outputs (${shown}${more}), which ` +
+    `the dependency's task writes; a write grant there is not the fix. If this task rebuilds ` +
+    `them, run it with its dependencies (drop --exclude-dependencies) or keep it from ` +
+    `rebuilding them.`
   return {
     timestamp: new Date(),
     hint: true,
-    line:
-      `vx: the task tried to write a dependency's declared outputs (${shown}${more}), which that ` +
-      `project's own task writes. Run it with its dependencies (drop --exclude-dependencies), ` +
-      `or keep the task from rebuilding them; a write grant there is not the fix.`,
+    line: top.every((p) => atOrUnder(p, real))
+      ? `${said} If they are this task's own files, have the command write elsewhere, or take ` +
+        `them out of the dependency's outputs (a \`!\` entry in its \`outputs.files\`) and ` +
+        `grant them to this task.`
+      : said,
   }
 }
 

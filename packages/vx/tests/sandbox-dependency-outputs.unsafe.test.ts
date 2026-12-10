@@ -406,6 +406,8 @@ describe.skipIf(!available)('a hermetic task runs a program its dependency built
       expect(use.sandbox?.fix?.write).toBeUndefined()
       const lines = use.sandbox?.lines ?? []
       expect(lines.filter((l) => l.includes('outside the project'))).toEqual([])
+      // In another project: no `!` entry and grant to offer.
+      expect(lines.filter((l) => l.includes("this task's own files"))).toEqual([])
       const named = lines
         .filter((l) => l.includes("a dependency's declared outputs"))
         .map((l) => ['../tools/out/bin/tool.txt', '../tools/root.txt'].every((p) => l.includes(p)))
@@ -414,6 +416,54 @@ describe.skipIf(!available)('a hermetic task runs a program its dependency built
       // check is that no write grant is offered, above.
       if (process.platform === 'linux')
         expect(named.join() === 'true' ? named : { named, lines, log: fixture.log }).toEqual([true])
+    },
+    TIMEOUT,
+  )
+
+  // `ctest` writes `build/Testing/` beside CMake's `build/**`: its own
+  // files, under the build task's glob. Told only to run its dependencies,
+  // which it did, it had no way on; a `!` entry there and a grant here is.
+  it(
+    'a new file of its own under their glob is named a way out',
+    async () => {
+      const build = (outputs: string, write: string) =>
+        addProject(fixture.root, 'tools', {
+          config: `
+          export default {
+            tasks: {
+              build: {
+                exec: { command: 'mkdir -p build && echo B > build/bin.txt' },
+                inputs: { files: [] },
+                outputs: { files: ${outputs} },
+                cache: true,
+              },
+              test: {
+                exec: {
+                  command: 'mkdir -p build/Testing && echo LOG > build/Testing/last.log',
+                  sandbox: { allow: { read: ['.'], write: ${write} } },
+                },
+                dependsOn: ['build'],
+              },
+            },
+          }
+        `,
+        })
+      await build(`['build/**']`, '[]')
+      let r = await run({ cwd: fixture.root, tasks: ['test'], log: collectingLogger(fixture) })
+      let t = r.outcomes.find((o) => o.node.id === 'tools#test')!
+      expect(t.status).toBe('failed')
+      if (process.platform === 'linux')
+        expect(
+          (t.sandbox?.lines ?? []).find((l) => l.includes("a dependency's declared outputs")),
+        ).toContain(
+          "If they are this task's own files, have the command write elsewhere, or take them out " +
+            "of the dependency's outputs (a `!` entry in its `outputs.files`) and grant them to " +
+            'this task.',
+        )
+      await build(`['build/**', '!build/Testing/**']`, `['build/Testing/']`)
+      r = await run({ cwd: fixture.root, tasks: ['test'], log: collectingLogger(fixture) })
+      t = r.outcomes.find((o) => o.node.id === 'tools#test')!
+      expect(t.status).toBe('success')
     },
     TIMEOUT,
   )

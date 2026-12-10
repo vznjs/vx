@@ -2682,6 +2682,9 @@ pack: {
 - A refused write to a dependency's declared outputs gets no grant: that
   task writes them. Run it, without `--exclude-dependencies`, or keep the
   task from rebuilding it.
+- If they are the task's own files (`ctest` writing `build/Testing/` under
+  CMake's `build/**`), take them out of that task's outputs with a `!`
+  entry and grant them here, or write elsewhere.
 - A refused read of the task's own output the clean took (`tsc`'s old
   build info) is not named for `inputs`, nor as a read its write grant gives.
 - A refused write to another task's declared output gets no grant
