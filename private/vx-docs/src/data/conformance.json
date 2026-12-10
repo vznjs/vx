@@ -36135,8 +36135,8 @@
       "ref": "hbttns",
       "category": "outputs",
       "kind": "correctness",
-      "title": "An incremental tool’s state file git does not ignore never leaves a partial build in the cache",
-      "why": "A `.gitignore` that names `dist` but not `*.tsbuildinfo` leaves `tsc -b`’s state untracked, not ignored. It is still state: emptied `dist`, kept state, and the next build emits one changed file. A tool that guards only ignored state stores that partial `dist`, and a fresh checkout restores it.",
+      "title": "An incremental tool’s state file declared as an output never leaves a partial build in the cache",
+      "why": "A `.gitignore` that names `dist` but not `*.tsbuildinfo` leaves `tsc -b`’s state untracked. Keeping that state in step with `dist` is the tool’s job, or the task’s: it declares `tsconfig.tsbuildinfo` as an output, so the state is cleared, saved and restored with `dist`. A tool that clears `dist` but keeps the state anyway, or restores one without the other, stores or lays a partial build.",
       "from": [
         "undeclared-state"
       ],
