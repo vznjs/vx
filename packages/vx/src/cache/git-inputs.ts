@@ -26,7 +26,6 @@ import {
   rmSync,
   utimesSync,
   writeFileSync,
-  type Dirent,
   type Stats,
 } from 'node:fs'
 import {
@@ -381,41 +380,6 @@ interface IgnoredListing {
    * outright, asked beside the enumeration (`answerNewFilesIgnored`).
    */
   answered?: ReadonlyMap<string, boolean>
-  /** The `.tsbuildinfo` files under each ignored directory, root-relative, walked once. */
-  buildInfo?: Map<string, string[]>
-}
-
-// Entries one ignored directory's walk visits at most: a `target/` or a
-// `.next/` of 100k files is not walked whole on every miss.
-const BUILD_INFO_WALK_CAP = 20_000
-
-/**
- * The `.tsbuildinfo` files under `rel` (root-relative, ending in `/`), an
- * ignored directory git names whole. In a `node_modules` only its own
- * dot directories (`.tmp`, `.cache`) are walked, never a package; links
- * are not followed.
- */
-function buildInfoUnder(root: string, rel: string): string[] {
-  const out: string[] = []
-  const stack = [rel.slice(0, -1)]
-  let seen = 0
-  while (stack.length > 0 && seen < BUILD_INFO_WALK_CAP) {
-    const dir = stack.pop()!
-    let entries: Dirent[]
-    try {
-      entries = readdirSync(path.join(root, dir), { withFileTypes: true })
-    } catch {
-      continue
-    }
-    const modules = path.posix.basename(dir) === 'node_modules'
-    for (const e of entries) {
-      seen++
-      if (modules && (!e.name.startsWith('.') || e.name === '.bin' || e.name === '.pnpm')) continue
-      if (e.isDirectory()) stack.push(`${dir}/${e.name}`)
-      else if (e.isFile() && e.name.endsWith('.tsbuildinfo')) out.push(`${dir}/${e.name}`)
-    }
-  }
-  return out
 }
 
 /**
@@ -695,32 +659,6 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /** What `git status --ignored=matching` named, root-relative and sorted, and the root. */
   private ignored: IgnoredListing | null = null
-  /** What `git status` named untracked (not ignored), root-relative and sorted, and the root. */
-  private untracked: { root: string; paths: readonly string[] } | null = null
-
-  setUntracked(root: string, paths: readonly string[]): void {
-    this.untracked = { root, paths: [...paths].sort() }
-  }
-
-  /**
-   * The files `git status` named untracked, and not ignored, under `dir`
-   * (absolute), absolute. Empty when no enumeration listed them.
-   */
-  untrackedFilesIn(dir: string): string[] {
-    const u = this.untracked
-    if (u === null || u.paths.length === 0) return []
-    const rel = relPosix(u.root, dir)
-    if (rel.startsWith('../')) return []
-    const under = rel === '' ? '' : `${rel}/`
-    const out: string[] = []
-    for (let i = lowerBoundOf(u.paths, under); i < u.paths.length; i++) {
-      const p = u.paths[i]!
-      if (!p.startsWith(under)) break
-      if (!p.endsWith('/')) out.push(path.join(u.root, p))
-    }
-    return out
-  }
-
   setIgnored(root: string, paths: readonly string[]): void {
     const base =
       path.sep === '/' && path.isAbsolute(root) && path.normalize(root) === root
@@ -732,10 +670,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   /**
-   * The ignored files `git status` named under `dir` (absolute), absolute:
-   * of an ignored directory, named whole, only the `.tsbuildinfo` files
-   * under it (`buildInfoUnder`), found once per enumeration. Empty when
-   * no enumeration listed them.
+   * The ignored files `git status` named under `dir` (absolute), absolute;
+   * not an ignored directory it names whole. Empty when no enumeration
+   * listed them.
    */
   ignoredFilesIn(dir: string): string[] {
     const ig = this.ignored
@@ -747,14 +684,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const out: string[] = []
     for (let i = lo; i < ig.paths.length && ig.paths[i]!.startsWith(under); i++) {
       const p = ig.paths[i]!
-      if (!p.endsWith('/')) {
-        out.push(path.join(ig.root, p))
-        continue
-      }
-      ig.buildInfo ??= new Map()
-      let found = ig.buildInfo.get(p)
-      if (found === undefined) ig.buildInfo.set(p, (found = buildInfoUnder(ig.root, p)))
-      for (const f of found) out.push(path.join(ig.root, f))
+      if (!p.endsWith('/')) out.push(path.join(ig.root, p))
     }
     return out
   }
@@ -3295,7 +3225,7 @@ export async function applyGitEnumeration(
   const check = checkBlobSizes(enumeration, memo)
   const { trusted } = enumeration
   let { all } = enumeration
-  let untracked = enumeration.untracked ?? []
+  const untracked = enumeration.untracked ?? []
   // The listing starts before the run holds its cache folder, so git could
   // meet `cache.lock` there before the folder's `*` .gitignore: the first
   // run keyed it and the next one missed.
@@ -3305,15 +3235,11 @@ export async function applyGitEnumeration(
   if (vxOwn.length > 0 && untracked.length > 0) {
     const inVx = (rel: string): boolean => vxOwn.some((d) => rel === d || rel.startsWith(`${d}/`))
     const dropped = new Set(untracked.filter(inVx))
-    if (dropped.size > 0) {
-      untracked = untracked.filter((rel) => !dropped.has(rel))
-      all = all.filter((rel) => !dropped.has(rel))
-    }
+    if (dropped.size > 0) all = all.filter((rel) => !dropped.has(rel))
   }
   cache.setWorktreeDirty(enumeration.dirty)
   cache.setGitVars(enumeration.vars)
   cache.setIgnored(workspaceRoot, enumeration.ignored)
-  cache.setUntracked(workspaceRoot, untracked)
   cache.enumeratedAtMs = enumeration.startedAtMs
   cache.markUndecodable(enumeration.undecodable.map((rel) => path.join(workspaceRoot, rel)))
   // Sort once, then each project's files are a contiguous range found

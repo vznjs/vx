@@ -26,7 +26,8 @@ import {
   toRealPath,
   unique,
 } from './paths.js'
-import { lstatOrAbsent, notify, statOrAbsent } from '../util/index.js'
+import { lstatOrAbsent, notify, statOrAbsent, UserError } from '../util/index.js'
+import { rootConfigPaths } from './deny-scan.js'
 import { removeStage, renameDirAcross, STAGE_PUT_BACK } from '../cache/index.js'
 import { shellQuote } from '../exec/index.js'
 import type { ResolvedSandboxConfig } from '../exec/index.js'
@@ -105,7 +106,7 @@ export function withLinkedWrites(
   binds: ReadonlyArray<readonly [string, string]>,
 ): string {
   if (binds.length === 0) return wrapped
-  for (const m of wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)) {
+  for (const m of wrapped.matchAll(SHELL_WORD)) {
     if (m[0] !== '--') continue
     const words = binds.map(([s, a]) => `--bind ${shellQuote(s)} ${shellQuote(a)} `).join('')
     return `${wrapped.slice(0, m.index)}${words}${wrapped.slice(m.index)}`
@@ -153,12 +154,136 @@ export function withPunchedLinks(
   links: ReadonlyArray<readonly [string, string]>,
 ): string {
   if (links.length === 0) return wrapped
-  for (const m of wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)) {
+  for (const m of wrapped.matchAll(SHELL_WORD)) {
     if (m[0] !== '--') continue
     const words = links.map(([t, a]) => `--symlink ${shellQuote(t)} ${shellQuote(a)} `).join('')
     return `${wrapped.slice(0, m.index)}${words}${wrapped.slice(m.index)}`
   }
   return wrapped
+}
+
+/**
+ * Linux, `allow.writeRoot`: SRT's bwrap line with the root's walls laid
+ * just after the root's own bind over its mask, and each read grant inside
+ * one (a dependency's outputs in another project, a granted `.git`) on top:
+ * SRT binds no read under a write. `.vx` is shown read-only; every other wall is a tmpfs, made
+ * read-only with the masks (`readOnlyMasks`). And without SRT's masks of
+ * config files the root lacks (`.bashrc`, `.vscode`): bwrap made each one
+ * on the host to mount over, in the user's own folder, for every task.
+ * Those are `unmasked`: one the task makes is refused after it ends
+ * (`plantedAtRoot`). Nor SRT's binds inside a hidden wall (`.git/config`):
+ * they showed what the wall hides. A line with no root bind to lay them
+ * after is refused: the root would be writable with no wall.
+ */
+export function withRootWalls(
+  wrapped: string,
+  rootWrite: ResolvedSandboxConfig['rootWrite'],
+  reads: readonly string[],
+): { wrapped: string; unmasked: string[] } {
+  if (rootWrite === undefined) return { wrapped, unmasked: [] }
+  const { root, walls } = rootWrite
+  const config = rootConfigPaths(root)
+  const unmasked = config.missing
+  const hidden = walls.filter(
+    (d) => d !== path.join(root, '.vx') && lstatOrAbsent(d)?.isDirectory() === true,
+  )
+  const shown = [...new Set(reads)]
+    .filter((r) => walls.some((w) => atOrUnder(r, w)) && lstatOrAbsent(r) !== undefined)
+    .sort((a, b) => a.length - b.length)
+  const unseen = (t: string): boolean =>
+    hidden.some((d) => atOrUnder(t, d)) && !shown.some((r) => atOrUnder(t, r))
+  const words = [...wrapped.matchAll(SHELL_WORD)]
+  let out = ''
+  let at = 0
+  let masked = false
+  let laid = false
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!
+    if (w[0] === '--') break
+    const op = w[0]
+    const target = words[i + 2] === undefined ? undefined : unquoted(words[i + 2]![0])
+    if (op === '--tmpfs' && unquoted(words[i + 1]?.[0] ?? '') === root) masked = true
+    if (
+      !laid &&
+      masked &&
+      op === '--bind' &&
+      target === root &&
+      unquoted(words[i + 1]![0]) === root
+    ) {
+      const end = words[i + 2]!.index + words[i + 2]![0].length
+      out += wrapped.slice(at, end)
+      at = end
+      out += wallParents(root, walls)
+        .map(([dir, open]) =>
+          [
+            ` --ro-bind ${shellQuote(dir)} ${shellQuote(dir)}`,
+            ...open.map((c) => ` --bind ${shellQuote(c)} ${shellQuote(c)}`),
+          ].join(''),
+        )
+        .join('')
+      out += walls
+        .map((d) =>
+          d === path.join(root, '.vx')
+            ? ` --ro-bind ${shellQuote(d)} ${shellQuote(d)}`
+            : lstatOrAbsent(d)?.isDirectory() === true
+              ? ` --tmpfs ${shellQuote(d)}`
+              : ` --ro-bind /dev/null ${shellQuote(d)}`,
+        )
+        .join('')
+      out += [...shown, ...config.present]
+        .map((r) => ` --ro-bind ${shellQuote(r)} ${shellQuote(r)}`)
+        .join('')
+      laid = true
+      continue
+    }
+    if (laid && op === '--ro-bind' && target !== undefined) {
+      // At any depth: SRT masks `.claude/commands` in a `.claude` the root has.
+      const missing = atOrUnder(target, root) && lstatOrAbsent(target) === undefined
+      if (!missing && !unseen(target)) continue
+      out += wrapped.slice(at, w.index)
+      at = words[i + 2]!.index + words[i + 2]![0].length
+      i += 2
+    }
+  }
+  if (!laid)
+    throw new UserError(
+      `exec.sandbox.allow.writeRoot: the sandbox's mounts hold no bind of ${root} to keep ` +
+        `.git, .vx and the other projects read-only under, so the task is not run`,
+    )
+  return { wrapped: out + wrapped.slice(at), unmasked }
+}
+
+/**
+ * `allow.writeRoot`: each folder between the root and a wall below its top
+ * (`packages` above `packages/a`), with its entries a write may still reach.
+ * A mount cannot be moved, but its folder could: `mv packages pk2` and a
+ * fresh `packages/a` wrote into the project's place on the host. So each
+ * such folder is bound read-only, and its other folders and files
+ * writable again, shallowest first. A link is left as it is: its target is
+ * judged where it lies.
+ */
+function wallParents(root: string, walls: readonly string[]): Array<[string, string[]]> {
+  const above = new Set<string>()
+  for (const w of walls)
+    for (let d = path.dirname(w); d !== root && atOrUnder(d, root); d = path.dirname(d))
+      above.add(d)
+  return [...above]
+    .sort((a, b) => a.length - b.length)
+    .map((dir) => {
+      let names: string[] = []
+      try {
+        names = readdirSync(dir)
+      } catch {
+        // Gone or unreadable: bound read-only all the same, nothing opened under it.
+      }
+      const open = names
+        .map((n) => path.join(dir, n))
+        .filter(
+          (c) =>
+            !above.has(c) && !walls.includes(c) && lstatOrAbsent(c)?.isSymbolicLink() === false,
+        )
+      return [dir, open]
+    })
 }
 
 /**
@@ -171,7 +296,7 @@ export function withPunchedLinks(
  */
 export function withCwd(wrapped: string, cwd: string | undefined): string {
   if (cwd === undefined) return wrapped
-  for (const m of wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)) {
+  for (const m of wrapped.matchAll(SHELL_WORD)) {
     if (m[0] !== '--') continue
     return `${wrapped.slice(0, m.index)}--dir ${shellQuote(cwd)} ${wrapped.slice(m.index)}`
   }
@@ -616,20 +741,25 @@ export function buildCustomConfig(
  * where seatbelt refuses the same write. Now it is `EROFS` on both, and a
  * failed task's hint names the path. The mask a `scratch` glob's writes
  * land in stays writable: that is the grant (`scratchWrites`). Placed
- * before the `--` that ends bwrap's options; the words are SRT's own
- * quoting, copied as they are.
+ * before the `--` that ends bwrap's options; the words are SRT's quoting
+ * or vx's `shellQuote`, copied as they are.
  */
-export function readOnlyMasks(wrapped: string, scratch: readonly string[] = []): string {
+export function readOnlyMasks(
+  wrapped: string,
+  scratch: readonly string[] = [],
+  /** `allow.writeRoot`'s root: its mask lies under the root's own bind, which the remount would reach. */
+  writable?: string,
+): string {
   const masks: string[] = []
   let prev = ''
-  for (const m of wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)) {
+  for (const m of wrapped.matchAll(SHELL_WORD)) {
     if (m[0] === '--') {
       const held = scratch.map((g) => {
         const dir = toRealPath(globDir(g))
         const holding = masks.filter((w) => atOrUnder(dir, unquoted(w)))
         return holding.sort((a, b) => unquoted(b).length - unquoted(a).length)[0]
       })
-      const ro = masks.filter((w) => !held.includes(w))
+      const ro = masks.filter((w) => !held.includes(w) && unquoted(w) !== writable)
       if (ro.length === 0) return wrapped
       const words = ro.map((w) => `--remount-ro ${w} `).join('')
       return `${wrapped.slice(0, m.index)}${words}${wrapped.slice(m.index)}`
@@ -640,9 +770,20 @@ export function readOnlyMasks(wrapped: string, scratch: readonly string[] = []):
   return wrapped
 }
 
-/** A word as SRT's `quote` spells it, read back: single-quoted runs and `"'"`. */
+/**
+ * A word of a bwrap line: SRT's `quote` spells a `'` as `'"'"'`, vx's
+ * `shellQuote` as `'\''`. Without the backslash, a workspace path holding
+ * a `'` split the line's words wrong, and `allow.writeRoot` laid its walls
+ * mid-word: the task died on the shell's own syntax error.
+ */
+const SHELL_WORD = /(?:'[^']*'|"[^"]*"|\\.|[^\s'"\\])+/g
+
+/** A word as SRT's `quote` or `shellQuote` spells it, read back. */
 const unquoted = (word: string): string =>
-  word.replace(/'([^']*)'|"([^"]*)"/g, (_, a: string | undefined, b: string | undefined) => a ?? b!)
+  word.replace(
+    /'([^']*)'|"([^"]*)"|\\(.)/g,
+    (_, a: string | undefined, b: string | undefined, c: string | undefined) => a ?? b ?? c!,
+  )
 
 type StageOpts = {
   cwd: string
@@ -691,7 +832,7 @@ function stagePlan(
     }
   })
   if (dirs.length === 0) return undefined
-  const words = [...wrapped.matchAll(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g)]
+  const words = [...wrapped.matchAll(SHELL_WORD)]
   const end = words.findIndex((w) => w[0] === '--')
   if (end === -1) return undefined
   // Only a directory the line names nowhere but in its own write bind is

@@ -4,6 +4,7 @@
 // holds none of it, so a source edit replayed the old bytes. It passed
 // silently; it now warns and names the edge (M 2026-12-10).
 import { rm } from 'node:fs/promises'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject } from './helpers/workspace.js'
@@ -22,6 +23,11 @@ const NOTE =
   'depends on them, depend on p#build (`dependsOn`): that edge keys them, and `vx lock` ' +
   'refuses them in inputs without it.'
 
+const MISSED =
+  "vx: the task looked for another task's declared output before it was there: dist/o.txt " +
+  "(p#build's). If it needs them, depend on p#build (`dependsOn`) so it runs first: that " +
+  'edge keys them too.'
+
 // Linux: macOS logs no granted read.
 describe.skipIf(process.platform !== 'linux' || !available)(
   "a granted read of another task's output with no edge",
@@ -34,7 +40,7 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       await rm(fixture.root, { recursive: true, force: true })
     })
 
-    const lines = async (dependsOn: string) => {
+    const lines = async (dependsOn: string, built = true) => {
       await addProject(fixture.root, 'p', {
         files: { 'src/a.txt': 'A\n' },
         config: `export default { tasks: {
@@ -57,14 +63,16 @@ describe.skipIf(process.platform !== 'linux' || !available)(
           },
         } }\n`,
       })
-      const built = await run({
-        cwd: fixture.root,
-        tasks: ['p#build'],
-        log: collectingLogger(fixture),
-      })
-      expect(built.ok).toBe(true)
+      if (built) {
+        const b = await run({
+          cwd: fixture.root,
+          tasks: ['p#build'],
+          log: collectingLogger(fixture),
+        })
+        expect(b.ok).toBe(true)
+      }
       const r = await run({ cwd: fixture.root, tasks: ['p#test'], log: collectingLogger(fixture) })
-      expect(r.ok).toBe(true)
+      expect(r.ok).toBe(built)
       return r.outcomes.find((o) => o.node.id === 'p#test')?.sandbox?.lines ?? []
     }
 
@@ -72,6 +80,204 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       'warns and names the edge',
       async () => {
         expect(await lines('')).toContain(NOTE)
+      },
+      TIMEOUT,
+    )
+
+    // Run before `build` had written it, the test failed `No such file`
+    // and vx said nothing: the miss names the edge too.
+    it(
+      'names the edge when the output was not there yet',
+      async () => {
+        expect(await lines('', false)).toContain(MISSED)
+      },
+      TIMEOUT,
+    )
+
+    // Both in one run, `build` writing while `test` looked: by the note the
+    // file was there, and the miss read as a hidden file's.
+    it(
+      'names the edge when the output came during the task',
+      async () => {
+        await lines('', false)
+        await rm(path.join(fixture.root, 'packages/p/dist'), { recursive: true, force: true })
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'sleep 0.5; mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            test: {
+              exec: {
+                command: 'cat dist/o.txt; s=$?; sleep 1.5; exit $s',
+                sandbox: { allow: { read: ['.'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        const r = await run({
+          cwd: fixture.root,
+          tasks: ['p#build', 'p#test'],
+          log: collectingLogger(fixture),
+        })
+        const t = r.outcomes.find((o) => o.node.id === 'p#test')
+        expect([t?.status, t?.sandbox?.lines ?? []]).toEqual(['failed', [MISSED]])
+      },
+      TIMEOUT,
+    )
+
+    // A resolver guessing `server.ts`, `server.tsx` beside the `server.js`
+    // the build then made hid that one among 165 guesses (solid).
+    it(
+      'names first what the build then made',
+      async () => {
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'sleep 0.5; mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            test: {
+              exec: {
+                command: 'cat dist/a.txt dist/b.txt dist/c.txt dist/d.txt dist/o.txt; s=$?; sleep 1.5; exit $s',
+                sandbox: { allow: { read: ['.'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        const r = await run({
+          cwd: fixture.root,
+          tasks: ['p#build', 'p#test'],
+          log: collectingLogger(fixture),
+        })
+        const t = r.outcomes.find((o) => o.node.id === 'p#test')
+        expect(t?.sandbox?.lines?.[0]).toStartWith(
+          "vx: the task looked for another task's declared output before it was there: " +
+            "dist/o.txt (p#build's), dist/a.txt (p#build's)",
+        )
+      },
+      TIMEOUT,
+    )
+
+    // `tsc --noEmit` lists `dist/` on its way past it: react-router's
+    // type checks were each told to depend on the build.
+    it(
+      'CONTROL: a folder listed is no read',
+      async () => {
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            test: {
+              exec: { command: 'ls dist >/dev/null', sandbox: { allow: { read: ['.'] } } },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        const log = collectingLogger(fixture)
+        expect((await run({ cwd: fixture.root, tasks: ['p#build'], log })).ok).toBe(true)
+        const r = await run({ cwd: fixture.root, tasks: ['p#test'], log })
+        const t = r.outcomes.find((o) => o.node.id === 'p#test')
+        expect([t?.status, t?.sandbox?.lines ?? []]).toEqual(['success', []])
+      },
+      TIMEOUT,
+    )
+
+    // The same before `build` made the folder: on a fresh checkout the
+    // type check ran first.
+    it(
+      'CONTROL: a folder looked for before it was there is no miss',
+      async () => {
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            test: {
+              exec: {
+                command: 'ls dist 2>/dev/null; true',
+                sandbox: { allow: { read: ['.'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        const r = await run({
+          cwd: fixture.root,
+          tasks: ['p#test'],
+          log: collectingLogger(fixture),
+        })
+        const t = r.outcomes.find((o) => o.node.id === 'p#test')
+        expect([t?.status, t?.sandbox?.lines ?? []]).toEqual(['success', []])
+      },
+      TIMEOUT,
+    )
+
+    // `tsc` writing declarations into the build's `dist/` stats
+    // `dist/sessions` before it makes it: a write, with its own note
+    // (react-router).
+    it(
+      'CONTROL: a path looked for to write there is no miss',
+      async () => {
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            test: {
+              exec: {
+                command: 'test -d dist/sub || mkdir dist/sub 2>/dev/null; true',
+                sandbox: { allow: { read: ['.'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        const log = collectingLogger(fixture)
+        expect((await run({ cwd: fixture.root, tasks: ['p#build'], log })).ok).toBe(true)
+        const r = await run({ cwd: fixture.root, tasks: ['p#test'], log })
+        const t = r.outcomes.find((o) => o.node.id === 'p#test')
+        // Failed by the refused write, which names the edge itself.
+        const lines = t?.sandbox?.lines ?? []
+        expect(t?.status).toBe('failed')
+        expect(lines).toContainEqual(expect.stringContaining('wrote another task'))
+        expect(lines).not.toContainEqual(expect.stringContaining('looked for'))
       },
       TIMEOUT,
     )

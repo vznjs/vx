@@ -5,7 +5,7 @@ import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import type { OutputOwnerOf, SandboxViolation } from '../exec/index.js'
-import { relPosix, staticPrefix, statOrAbsent, taskGlobOf } from '../util/index.js'
+import { lstatOrAbsent, relPosix, staticPrefix, statOrAbsent, taskGlobOf } from '../util/index.js'
 import {
   absolutize,
   atOrUnder,
@@ -16,7 +16,12 @@ import {
   wildcardAt,
 } from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
-import { deniedCalls, hiddenReadsOutside, refusedWritesOutside } from './violations.js'
+import {
+  deniedCalls,
+  hiddenReadsOutside,
+  observedWrites,
+  refusedWritesOutside,
+} from './violations.js'
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
 import { taskTmpRoot } from './tmp.js'
 import { gitDataDirs } from './request.js'
@@ -322,7 +327,7 @@ export async function addHints(
     }
   }
   // Last: the notes above ask whether nothing else was said.
-  if (denials.othersRead !== undefined) violations.push(denials.othersRead)
+  if (denials.othersRead !== undefined) violations.push(...denials.othersRead)
   if (denials.unkeyedRead !== undefined) violations.push(denials.unkeyedRead)
 }
 
@@ -808,11 +813,22 @@ export function readableUnder(dir: string, granted: readonly string[]): boolean 
  * of `.` (`**\/*.tsbuildinfo` at the root) is left out: it reaches every
  * grant, and would trace every task's reads to note a rare one.
  */
-function otherHeads(owners: readonly OutputOwnerOf[], root: string, real = true): string[] {
+function otherHeads(
+  owners: readonly OutputOwnerOf[],
+  root: string,
+  real = true,
+  folders = false,
+): string[] {
   const at = real ? toRealPath(root) : root
   return owners
     .filter((o) => o.dependency !== true)
-    .flatMap((o) => o.files.filter((g) => !g.startsWith('!')).map((g) => staticPrefix(g)))
+    .flatMap((o) =>
+      o.files
+        .filter((g) => !g.startsWith('!'))
+        .map((g) => [g, staticPrefix(g)] as const)
+        .filter(([g, h]) => !folders || h !== g)
+        .map(([, h]) => h),
+    )
     .filter((h) => h !== '.' && h !== '')
     .map((h) => (real ? toRealPath(path.join(at, h)) : path.join(at, h)))
 }
@@ -836,47 +852,123 @@ export async function readsOthersOutputs(
 }
 
 /**
- * The note for a granted read of another task's declared output with no
+ * Whether a granted call opened a folder, asked of the host once a path: a
+ * folder listed is a walk, not a read of what it holds (`tsc --noEmit`
+ * lists a dependency's `dist/` on its way past it, react-router). A
+ * `readlink` reads the link, wherever it leads. A path the host cannot
+ * stat (EACCES, ELOOP) counts as a file: one path, not the whole note.
+ */
+function folderOnce(): (syscall: string, p: string) => boolean {
+  const seen = new Map<string, boolean>()
+  return (syscall, p) => {
+    if (syscall === 'readlink' || syscall === 'readlinkat') return false
+    let dir = seen.get(p)
+    if (dir === undefined) {
+      try {
+        dir = statOrAbsent(p)?.isDirectory() === true
+      } catch {
+        dir = false
+      }
+      seen.set(p, dir)
+    }
+    return dir
+  }
+}
+
+/**
+ * The notes for a granted read of another task's declared output with no
  * `dependsOn` path to that task: a `test` granted `read: ['.']` read its
  * project's `dist/` while `build` was still writing it, and once `build`
  * had run, cached what it read under a key that holds no part of it
- * (M 2026-12-10, "warn and name the edge"). Linux only: macOS logs no
- * granted read. Asked only where `readsOthersOutputs` traced the reads.
+ * (M 2026-12-10, "warn and name the edge"). And for a miss there: a `test`
+ * that ran before `build` wrote `dist/a.js` failed `No such file`, and vx
+ * said nothing. Linux only: macOS logs no granted read. Asked only where
+ * `readsOthersOutputs` traced the reads.
  */
 export async function othersOutputReadsNote(
   trace: string,
   args: SandboxedRunArgs,
-): Promise<SandboxViolation | undefined> {
-  if (args.outputOwners === undefined || trace.length === 0) return undefined
+  startedAt: number,
+): Promise<SandboxViolation[]> {
+  if (args.outputOwners === undefined || trace.length === 0) return []
   const known = await args.outputOwners().catch(() => undefined)
-  if (known === undefined) return undefined
+  if (known === undefined) return []
   // A path under no head is passed by its spelling, before a realpath:
   // a lint's 15,000 opens cost ~40 ms more resolved one by one.
   const heads = [
     ...otherHeads(known.owners, known.root),
     ...otherHeads(known.owners, known.root, false),
   ]
+  // The folder a glob's files lie in (`dist` of `dist/**`), looked for
+  // before it was there, is a walk, not a miss of an output: a type check
+  // ran beside the build on a fresh checkout. The host may lack it, so it
+  // is told by the glob, not by a stat.
+  const folders = new Set([
+    ...otherHeads(known.owners, known.root, true, true),
+    ...otherHeads(known.owners, known.root, false, true),
+  ])
+  // A path looked for to write there (`tsc` stats `dist/sessions`, then
+  // makes it) is a write, which has its own note. Read once a miss asks:
+  // a pass over a test shard's 150 MB trace took ~90-190 ms (solid).
+  let wrote: string[] | undefined
+  const written = (): string[] =>
+    (wrote ??= observedWrites(trace).map((r) => r.slice(r.indexOf(' ', 'deny '.length) + 1)))
   const real = realPathOnce()
+  const listed = folderOnce()
   const read = new Set<string>()
+  const missed = new Set<string>()
+  const absent = new Set<string>()
   for (const c of deniedCalls(trace, args.cwd, true)) {
-    // Granted reads only: a refused one has its note (`hiddenReadsNotes`).
-    if (c.read !== true || c.errno !== '') continue
+    // A refused read has its own note (`hiddenReadsNotes`). A miss is one
+    // only where a read would have found the file: no PATH search
+    // (`execve`), no `chdir`, no open to write.
+    const miss = c.errno === 'ENOENT' && c.writes !== true && !NOT_READS.has(c.syscall)
+    if (c.read !== true && !miss) continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
-    if (heads.some((h) => atOrUnder(spelled, h))) read.add(real(spelled))
+    if (!heads.some((h) => atOrUnder(spelled, h))) continue
+    if (!miss) {
+      const p = real(spelled)
+      if (read.has(p) || listed(c.syscall, p)) continue
+      read.add(p)
+      continue
+    }
+    // Missing on the host too, or made since the task started (the build
+    // it raced): a file the host had all along was hidden, not missed.
+    // A path the task made unreadable (EACCES, ELOOP) is skipped, not the note.
+    let st: ReturnType<typeof lstatOrAbsent>
+    try {
+      st = lstatOrAbsent(spelled)
+    } catch {
+      continue
+    }
+    if (st?.isDirectory() === true || folders.has(spelled)) continue
+    if (written().some((w) => atOrUnder(w, spelled))) continue
+    const p = path.join(real(path.dirname(spelled)), path.basename(spelled))
+    if (st === undefined) absent.add(p)
+    else if (st.ctimeMs >= startedAt) missed.add(p)
   }
+  // The files the build then made lead: a resolver's guesses the host
+  // never had (`server.ts`, `server.tsx` beside the `server.js` it wanted)
+  // came first and hid it among 165 more (solid).
+  for (const p of absent) missed.add(p)
   // `othersOutputsHint` names only an owner outside the dependsOn closure.
-  const records = [...read].map((p): SandboxViolation => ({
-    line: '',
-    timestamp: new Date(),
-    path: p,
-    ignorable: ['read'],
-    opened: 'read',
-  }))
-  return othersOutputsHint(records, args.reportWithin, known.root, known.owners, [], 'read')
+  const records = (paths: Set<string>) =>
+    [...paths].map((p): SandboxViolation => ({
+      line: '',
+      timestamp: new Date(),
+      path: p,
+      ignorable: ['read'],
+      opened: 'read',
+    }))
+  return [
+    othersOutputsHint(records(read), args.reportWithin, known.root, known.owners, [], 'read'),
+    othersOutputsHint(records(missed), args.reportWithin, known.root, known.owners, [], 'missed'),
+  ].filter((v) => v !== undefined)
 }
 
 /**
- * The note for a granted read of a linked dependency's file git ignores
+ * The note for a granted read of a keyed dependency's file git ignores,
+ * reached by a link or a read grant,
  * and no task declares (`ExecuteSandbox.unkeyedReads`): no key holds it
  * and no hit lays it, so `dist/` written under `outputs: { files: [] }`
  * held another branch's build after a switch, and the reader cached what
@@ -890,6 +982,7 @@ export function unkeyedReadsNote(
   const unkeyed = args.unkeyedReads ?? []
   if (unkeyed.length === 0 || trace.length === 0) return undefined
   const real = realPathOnce()
+  const listed = folderOnce()
   const read = new Map<string, readonly string[]>()
   // Resolved only where a segment names one (`dist`): a lint's 15,000
   // opens cost ~40 ms more resolved one by one (`othersOutputReadsNote`).
@@ -899,15 +992,17 @@ export function unkeyedReadsNote(
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
     if (!spelled.split(path.sep).some((s) => names.has(s))) continue
     const p = real(spelled)
+    if (read.has(p)) continue
     const u = unkeyed.find((x) => atOrUnder(p, x.path))
-    if (u !== undefined && !read.has(p)) read.set(p, u.tasks)
+    // A folder listed is a walk, not a read (`othersOutputReadsNote`).
+    if (u !== undefined && !listed(c.syscall, p)) read.set(p, u.tasks)
   }
   if (read.size === 0) return undefined
   const root = args.keyRoot ?? args.cwd
   const shown = [...read.keys()].sort().map((p) => relPosix(toRealPath(root), p))
   const more = shown.length > 3 ? ` and ${shown.length - 3} more` : ''
   const tasks = [...new Set([...read.values()].flat())].sort()
-  const who = tasks.length === 0 ? 'the task that writes them' : tasks.join(' or ')
+  const who = tasks.length === 0 ? 'a task' : tasks.join(' or ')
   return {
     timestamp: new Date(),
     hint: true,
@@ -918,3 +1013,6 @@ export function unkeyedReadsNote(
       `task's output depends on them, declare them in that task's outputs.`,
   }
 }
+
+/** The calls whose miss is no read: a PATH search, a cwd change. */
+const NOT_READS = new Set(['execve', 'chdir'])

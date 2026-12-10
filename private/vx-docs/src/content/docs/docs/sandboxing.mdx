@@ -554,6 +554,7 @@ Every key starts closed: no paths, no hosts, `false`.
 | `machLookup` | macOS services a tool looks up. `machLookup: ['com.apple.FSEvents']` |
 | `pty` | a terminal, for a tool that needs one. `pty: true` |
 | `gitConfig` | write the repository's `.git/config`, for this task only. `gitConfig: true` |
+| `writeRoot` | write anywhere in the workspace root, for a task of the root's own project (a `make` writing objects beside its sources). Linux only. `.git`, `.vx` and the other projects stay read-only. `writeRoot: true` |
 
 `deny` takes `network`, the same host patterns, plus a bare `*` (every host). `ignore` takes patterns per kind of violation; relative ones start at the project folder.
 

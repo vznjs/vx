@@ -44,6 +44,17 @@ export interface ResolvedSandboxConfig {
   machLookup?: readonly string[]
   pty?: boolean
   gitConfig?: boolean
+  /**
+   * `allow.writeRoot`: the workspace `root` is bound writable, and its
+   * `walls` kept back: hidden on Linux unless a read grant shows them,
+   * never writable (`.git`, `.vx`, vx's cache, the other projects).
+   */
+  rootWrite?: {
+    root: string
+    walls: readonly string[]
+    /** The walls missing when the task started (`.git` of a workspace below the git top): one it makes is refused. */
+    absent: readonly string[]
+  }
   weakerWhenNested?: boolean
   weakerNetworkIsolation?: boolean
   /** Reads outside the workspace are refused too (`hermeticReads`). */
@@ -178,7 +189,7 @@ export interface ExecuteSandbox {
    */
   readonly inputFiles?: () => Promise<readonly string[]>
   /**
-   * Paths git ignores in a linked dependency the task may read that no
+   * Paths git ignores in a keyed project a link or read grant reaches that no
    * task declares (absolute, canonical), each with the folded tasks of its
    * project (who may write it): no hit lays them, so on Linux a read of
    * one is noted. Only in this process, like `outputOwners`.

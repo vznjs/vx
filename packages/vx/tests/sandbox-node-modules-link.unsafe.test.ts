@@ -251,6 +251,92 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
+    // react-router: `tsc --noEmit` lists a dependency's `dist/` on its way
+    // past it. A folder listed is a walk, not a read of what it holds.
+    it(
+      "CONTROL: a keyed linked package's ignored folder listed is not noted",
+      async () => {
+        const { app } = await producer([])
+        await writeFile(
+          path.join(app, 'vx.config.mjs'),
+          appConfig('src/index.js', 'src/**', ['^build']).replace(
+            'cat < src/index.js',
+            'ls node_modules/@x/b/dist >/dev/null && cat < src/index.js',
+          ),
+        )
+        const r = await runTest()
+        expectOk(r, fixture)
+        expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
+          expect.stringContaining('git ignores'),
+        )
+      },
+      TIMEOUT,
+    )
+
+    // `tsc -b` with `read: ['../core']` built against core's undeclared,
+    // ignored `lib/`: reached by a grant, not a link, it went unnoted.
+    const granted = (dependsOn: string[]) =>
+      appConfig('../x-b/dist/b.js', 'src/**', dependsOn).replace(
+        "read: ['src/**']",
+        "read: ['src/**', '../x-b']",
+      )
+
+    it(
+      "a read through a grant of a keyed project's ignored file no task declares is noted",
+      async () => {
+        const { app } = await producer([])
+        await rm(path.join(app, 'node_modules'), { recursive: true })
+        await writeFile(path.join(app, 'vx.config.mjs'), granted(['^build']))
+        const r = await runTest()
+        expectOk(r, fixture)
+        expect(testOutcome(r)?.sandbox?.lines).toContain(
+          `vx: the task read files git ignores that no task declares in its outputs: ` +
+            `packages/x-b/dist/b.js. No key holds them and no hit lays them, so after a branch ` +
+            `switch they can be another branch's. If @x/b#build writes them and this task's ` +
+            `output depends on them, declare them in that task's outputs.`,
+        )
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'CONTROL: a project nested in the one a grant reaches is not its to declare',
+      async () => {
+        const { app } = await producer([])
+        await rm(path.join(app, 'node_modules'), { recursive: true })
+        const tools = path.join(fixture.root, 'packages/x-b/tools')
+        await mkdir(path.join(tools, 'dist'), { recursive: true })
+        await writeFile(path.join(tools, 'dist/t.js'), 't\n')
+        await writeFile(path.join(tools, 'vx.config.mjs'), 'export default { tasks: {} }\n')
+        await writeFile(
+          path.join(app, 'vx.config.mjs'),
+          granted(['^build']).replace('../x-b/dist/b.js', '../x-b/tools/dist/t.js'),
+        )
+        const r = await runTest()
+        expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
+          expect.stringContaining('git ignores'),
+        )
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'CONTROL: a grant of a project no key folds notes nothing',
+      async () => {
+        const { app } = await producer([])
+        await rm(path.join(app, 'node_modules'), { recursive: true })
+        await mkdir(path.join(fixture.root, 'packages/x-b/dist'), { recursive: true })
+        await writeFile(path.join(fixture.root, 'packages/x-b/dist/b.js'), 'b 0\n')
+        await writeFile(path.join(app, 'vx.config.mjs'), granted([]))
+        const r = await runTest()
+        expectOk(r, fixture)
+        expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
+          expect.stringContaining('git ignores'),
+        )
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: the keyed linked package itself stays readable',
       async () => {

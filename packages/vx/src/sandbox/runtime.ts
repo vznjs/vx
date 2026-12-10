@@ -33,7 +33,7 @@
 
 import path from 'node:path'
 import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { unlink } from 'node:fs/promises'
+import { rm, unlink } from 'node:fs/promises'
 import {
   armTimeout,
   drainOrAbort,
@@ -71,7 +71,14 @@ import {
   type InputFile,
 } from '../exec/index.js'
 import { observePath } from './seccomp-helper.js'
-import { taskShell, POST_EXIT_DRAIN_MS, UserError, xxh3hex } from '../util/index.js'
+import {
+  lstatOrAbsent,
+  printable,
+  taskShell,
+  POST_EXIT_DRAIN_MS,
+  UserError,
+  xxh3hex,
+} from '../util/index.js'
 import {
   bindableReads,
   bindableWrites,
@@ -81,6 +88,7 @@ import {
   punchedLinks,
   withPunchedLinks,
   readOnlyMasks,
+  withRootWalls,
   withCwd,
   widenedEntries,
   withLinkedWrites,
@@ -319,6 +327,8 @@ export async function wrapSandboxedCommand(
   staged: readonly string[]
   /** The mandatory write denies under the write grants (`scopedMandatoryDenies`). */
   kept: readonly string[]
+  /** `allow.writeRoot`: what the root lacked and SRT's masks would have held (`plantedAtRoot`). */
+  unmasked: readonly string[]
   /** The write grants that would be staged were they claimed whole (`stageableGrants`). */
   stageable: () => readonly string[]
   /** The command reads its polite signals off fd 3: spawn it with one and `signalThrough` it. */
@@ -545,13 +555,25 @@ async function wrapIn(
   const laid = links.filter(
     ([, at], i) => !bound.has(at) && links.findIndex(([, a]) => a === at) === i,
   )
+  let rooted = wrapped
+  let unmasked: string[] = []
+  if (process.platform === 'linux' && args.config.rootWrite !== undefined) {
+    try {
+      ;({ wrapped: rooted, unmasked } = withRootWalls(wrapped, args.config.rootWrite, allowRead))
+    } catch (err) {
+      releaseBridges(tag)
+      afterCommand(SandboxManager)
+      throw err
+    }
+    unmasked.push(...args.config.rootWrite.absent)
+  }
   if (process.platform === 'linux' && /^\S*bwrap /.test(wrapped)) {
     const gitGranted = [...args.config.allowRead, ...args.config.allowWrite].some((g) =>
       g.split(/[\\/]/).includes('.git'),
     )
     wrapped =
       (gitGranted ? 'GIT_DISCOVERY_ACROSS_FILESYSTEM=${GIT_DISCOVERY_ACROSS_FILESYSTEM-1} ' : '') +
-      `exec ${readOnlyMasks(withCwd(withPunchedLinks(withLinkedWrites(wrapped, linkedWriteBinds(args.config.linkedWrites)), laid), cwdDenied ? baselines.cwd : undefined), scratch)}`
+      `exec ${readOnlyMasks(withCwd(withPunchedLinks(withLinkedWrites(rooted, linkedWriteBinds(args.config.linkedWrites)), laid), cwdDenied ? baselines.cwd : undefined), scratch, args.config.rootWrite?.root)}`
   }
   if (process.platform === 'linux' && !hostHasIpv6())
     wrapped = `SOCAT_DEFAULT_LISTEN_IP=4 ${wrapped}`
@@ -596,6 +618,7 @@ async function wrapIn(
     ...(staged === undefined ? {} : { unstage: staged.restore }),
     staged: staged?.dirs ?? [],
     kept,
+    unmasked,
     stageable,
     forwardsSignals: grouped.forwards,
     traced: grouped.traced,
@@ -802,6 +825,8 @@ interface Prepared {
   readJudged: Map<string, Set<string>>
   /** Its grants reach another task's output with no edge: its granted reads were traced for it. */
   othersTraced: boolean
+  /** When the command was about to start: a file made after it the task could not have read. */
+  startedAt: number
 }
 
 /**
@@ -835,7 +860,7 @@ async function prepareAttempt(
 ): Promise<{ prepared: Prepared } | { result: AttemptResult }> {
   const trace = await traceFor(args.config.weakerWhenNested === true)
   const widened = widenedEntries(args.config.allowWrite)
-  // A linked dependency's undeclared files lie in a grant by construction.
+  // A reached dependency's undeclared files lie in a grant by construction.
   const othersTraced =
     trace !== false &&
     ((args.unkeyedReads?.length ?? 0) > 0 ||
@@ -871,7 +896,9 @@ async function prepareAttempt(
     const entries = heldEntries.get(dir)
     if (entries !== undefined) readJudged.set(dir, entries)
   }
-  return { prepared: { wrap, widened, heldEntries, readJudged, othersTraced } }
+  return {
+    prepared: { wrap, widened, heldEntries, readJudged, othersTraced, startedAt: Date.now() },
+  }
 }
 
 /** The sandboxed command, spawned, and the trace log it writes. */
@@ -1085,8 +1112,8 @@ export interface Denials {
   grantedRead: string[]
   /** The folders the command opened to list (Linux, vx's observer only). */
   listed: string[]
-  /** Linux: its granted reads of another task's declared output, no edge to it (`othersOutputReadsNote`). */
-  othersRead?: SandboxViolation
+  /** Linux: its reads and misses of another task's declared output, no edge to it (`othersOutputReadsNote`). */
+  othersRead?: SandboxViolation[]
   /** Linux: its granted reads of a dependency's ignored files no task declares (`unkeyedReadsNote`). */
   unkeyedRead?: SandboxViolation
 }
@@ -1187,6 +1214,7 @@ async function attemptDenials(
                 prepared.wrap.kept,
                 args.cwd,
                 refused.flatMap((v) => (v.target === undefined ? [] : [v.target])),
+                args.config.rootWrite?.walls,
               )
             : []),
           ...(failed
@@ -1202,7 +1230,7 @@ async function attemptDenials(
       : []
   // A note never breaks a run.
   const othersRead = prepared.othersTraced
-    ? await othersOutputReadsNote(trace, args).catch(() => undefined)
+    ? await othersOutputReadsNote(trace, args, prepared.startedAt).catch(() => undefined)
     : undefined
   let unkeyedRead: SandboxViolation | undefined
   try {
@@ -1231,6 +1259,44 @@ async function attemptDenials(
     ...(othersRead === undefined ? {} : { othersRead }),
     ...(unkeyedRead === undefined ? {} : { unkeyedRead }),
   }
+}
+
+/**
+ * Linux, `allow.writeRoot`: what the root lacked when the task started and
+ * the sandbox would have masked (an agent's `.mcp.json`, `.bashrc`, a
+ * workspace's own `.git` below the git top) that the task made. Masked,
+ * bwrap made each on the host for every task; made by the task, the next
+ * editor or agent session loads it. Removed, and the task fails naming it.
+ */
+async function plantedAtRoot(
+  unmasked: readonly string[],
+  rootWrite: ResolvedSandboxConfig['rootWrite'],
+): Promise<SandboxViolation[]> {
+  if (rootWrite === undefined) return []
+  const made = unmasked.filter((p) => lstatOrAbsent(p) !== undefined)
+  if (made.length === 0) return []
+  // Removed only where every folder above it is the folder it names: a
+  // `.claude` the task made a link to another folder would have vx remove
+  // that folder's `commands` outside the sandbox.
+  let left = 0
+  for (const p of made)
+    if (toRealPath(path.dirname(p)) === path.dirname(p))
+      await rm(p, { recursive: true, force: true })
+    else left++
+  const shown = made.map((p) => `\`${printable(path.relative(rootWrite.root, p))}\``).join(', ')
+  return [
+    {
+      timestamp: new Date(),
+      path: made[0]!,
+      line:
+        `vx: the task made ${shown} in the workspace root, where \`allow.writeRoot\` lets it ` +
+        `make no shell, git, editor or agent config file, nor .git or .vx: ` +
+        (left === 0
+          ? `vx removed ${made.length === 1 ? 'it' : 'them'}`
+          : 'remove what it made, which a link leads out of the root') +
+        '. If the task needs that write, have it write elsewhere.',
+    },
+  ]
 }
 
 /**
@@ -1303,6 +1369,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     straceLog,
     ended.exitCode !== 0,
   )
+  denials.violations.push(...(await plantedAtRoot(prepared.wrap.unmasked, args.config.rootWrite)))
   await addHints(args, ended, denials, baselines)
   afterCommand(SandboxManager)
   const { exitCode, timeout, looked, signs } = ended

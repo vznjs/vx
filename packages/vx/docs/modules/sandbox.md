@@ -177,6 +177,7 @@ exec: {
       machLookup?: string[]   // macOS
       pty?: boolean
       gitConfig?: boolean
+      writeRoot?: boolean     // the root's own project: the root bound writable, its walls kept back
     },
     deny?: { network?: string[] },
     ignore?: { read?, write?, systemInfo?, network? }, // what to leave out of the report
@@ -436,8 +437,26 @@ export const globDir: (glob: string) => string
 // The SRT customConfig: the baselines merged with the resolved block
 export function buildCustomConfig(args, baselines): SrtCustomConfig
 // Linux: SRT's bwrap line with its --tmpfs masks remounted read-only, the
-// deepest one a scratch glob's directory lies in left writable
-export function readOnlyMasks(wrapped: string, scratch?: readonly string[]): string
+// deepest one a scratch glob's directory lies in left writable, and so is
+// `allow.writeRoot`'s root (`writable`), whose own bind lies over its mask
+export function readOnlyMasks(
+  wrapped: string,
+  scratch?: readonly string[],
+  writable?: string,
+): string
+// Linux, `allow.writeRoot`: the root's walls laid after its bind over its
+// mask (`.vx` read-only, the rest a tmpfs), the read grants inside them and
+// the root's config files on top; SRT's masks of config files the root
+// lacks left out (bwrap made each on the host), returned as `unmasked`: one
+// the task makes is removed and fails it (runtime's `plantedAtRoot`). No
+// root bind in the line: refused, never laid open
+export function withRootWalls(
+  wrapped: string,
+  rootWrite,
+  reads: readonly string[],
+): { wrapped: string; unmasked: string[] }
+// `allow.writeRoot`: the root's config files SRT keeps read-only, there and not
+export function rootConfigPaths(root: string): { present: string[]; missing: string[] }
 
 // sandbox/violations.ts: what a trace or a seatbelt log reports
 export interface DeniedCall {
@@ -778,16 +797,26 @@ read its project's `dist/`, raced `build`, and cached old bytes under a
 key holding none of them. Linux only (macOS logs no granted read). Only
 a task whose read grants reach such an output traces its granted reads
 (`readsOthersOutputs`): measured ~4% on a task opening 15,000 files,
-nothing for any other task.
+nothing for any other task. A miss the host shares is named too: a
+`test` that ran before `build` wrote `dist/a.js` failed `No such file`
+with no word from vx. Files the build then made are named before a
+resolver's guesses the host never had (`server.ts` beside `server.js`).
 
 So is a granted read of a linked dependency's file git ignores that no
 task declares (`unkeyedReadsNote`, `ExecuteSandbox.unkeyedReads`, M
 2026-12-10): `ui#build` under `outputs: { files: [] }` wrote `dist/`,
 no hit laid it, and after a branch switch a dependant read the other
 branch's build. The note names the files and the tasks that may write
-them. A task with such a path in reach traces its granted reads too
+them. A keyed project an `allow.read` grant reaches counts too: `tsc -b`
+with `read: ['../core']` read core's undeclared `lib/` unnoted. A task with such a path in reach traces its granted reads too
 (the same ~4%), and only on Linux is git asked for those paths.
 Other unkeyed reads stay silent.
+
+Neither note names a folder listed: `tsc --noEmit` lists `dist/` on
+its way past it, which reads none of the files there. Nor a glob's
+folder looked for before it was there (`dist` of `dist/**`), nor a
+path looked for to write there (`tsc` stats `dist/sessions`, then makes
+it): the write has its own note.
 
 A cached task whose key holds a file outside the project that no grant
 reaches is failed before it runs (execute-task.ts, `keyedOutsideGrants`), on both platforms: the
@@ -1710,7 +1739,7 @@ export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']> // the request's sandbox half
   placeholders: Placeholder[] // the empty files created for a literal write grant that named nothing yet
   withheld: WithheldLink[] // the linked packages a cached task was denied
-  unkeyed: Array<{ dir: string; path: string }> // a granted package's ignored paths no task declares (canonical)
+  unkeyed: Array<{ dir: string; path: string }> // ignored paths no task declares in a keyed project a link or read grant reaches (canonical)
 }
 export interface Placeholder {
   path: string

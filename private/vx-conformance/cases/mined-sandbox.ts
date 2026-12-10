@@ -612,6 +612,41 @@ const reads: Case[] = [
     },
     steps: passes({ [out('a')]: '{}\n' }),
   }),
+  sandboxCase({
+    id: 'sandbox/fallback-on-lstat-hidden-file-fails',
+    title:
+      'An isolated task that only looks at an undeclared file, without opening it, still fails',
+    why: 'Many tools look for a config file before they read it, and a look that finds nothing ends the search with no open at all. The file exists; only the sandbox hides it, so the fallback is not what the task really builds. Passing would cache that fallback under a key that never saw the file.',
+    from: ['sandbox-hidden-reads.unsafe'],
+    workspace: isoOne(
+      'mkdir -p dist && { ls -d config.txt >/dev/null 2>&1 && echo found || echo default; } > dist/out.txt',
+      {},
+      { 'config.txt': 'real\n' },
+    ),
+    steps: fails(),
+  }),
+
+  sandboxCase({
+    id: 'sandbox/started-in-project-folder-replays',
+    kind: 'efficiency',
+    title: 'An isolated task run from inside its project folder replays on the next run',
+    why: 'People run the tool from the folder they work in. Isolation must not leave anything in that folder while a task runs, or a task keyed on its whole folder sees a different folder every time and never replays. Run twice with nothing changed, the second run must replay.',
+    from: ['sandbox-deny-scan.unsafe'],
+    workspace: isoOne(
+      'mkdir -p dist && cat src/a.txt > dist/out.txt && echo i > build.info',
+      {},
+      {},
+      { inputs: ['**', '!dist/**', '!build.info'], outputs: ['dist/**', 'build.info'] },
+    ),
+    steps: [
+      { run: 'build', cwd: A, expect: { exit: 0, files: { [out('a')]: 'a\n' } } },
+      {
+        run: 'build',
+        cwd: A,
+        expect: { exit: 0, notRan: ['a#build'], files: { [out('a')]: 'a\n' } },
+      },
+    ],
+  }),
 ]
 
 const deps: Case[] = [

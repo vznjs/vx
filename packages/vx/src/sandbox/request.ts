@@ -308,16 +308,34 @@ export async function sandboxRequestFor(
   // own cache undeclared), but no hit lays them: a read is noted
   // (`unkeyedReadsNote`), the dependency's `dist/` under
   // `outputs: { files: [] }` held another branch's build after a switch.
-  const unkeyed =
-    keyed === undefined || ignoredOf === undefined
-      ? []
-      : (
-          await Promise.all(
-            links.keyedGranted.map(async (dir) =>
-              (await ignoredOf(dir)).map((p) => ({ dir, path: toRealPath(p) })),
-            ),
-          )
-        ).flat()
+  // So is a keyed project a read grant reaches: `tsc -b` with
+  // `read: ['../core']` built against core's undeclared `lib/` from
+  // another branch. Not one holding this project (the root's), which every
+  // grant is under, nor one nested in it, walled from its grants; and not
+  // a nested project of the one reached, whose files no task there writes.
+  const unkeyedOf = async (dir: string, nestedIn: readonly string[]) =>
+    (await ignoredOf!(dir))
+      .map((p) => ({ dir, path: toRealPath(p) }))
+      .filter((u) => !nestedIn.some((n) => atOrUnder(u.path, n)))
+  const unkeyed: Array<{ dir: string; path: string }> = []
+  if (keyed !== undefined && ignoredOf !== undefined) {
+    const readGrants = (sandbox.allow?.read ?? [])
+      .filter((r) => !r.startsWith('!'))
+      .map((r) => toRealPath(path.resolve(node.projectDir, expandHome(grantPrefix(r)))))
+      // One inside the project reaches no other: no keyed dir is resolved.
+      .filter((r) => !atOrUnder(r, home))
+    const byGrant = (readGrants.length === 0 ? [] : [...keyed]).filter((d) => {
+      if (links.keyedGranted.includes(d)) return false
+      const real = toRealPath(d)
+      if (atOrUnder(home, real) || atOrUnder(real, home)) return false
+      return readGrants.some((r) => atOrUnder(real, r) || atOrUnder(r, real))
+    })
+    const found = await Promise.all([
+      ...links.keyedGranted.map((d) => unkeyedOf(d, nestedOf(d).map(toRealPath))),
+      ...byGrant.map((d) => unkeyedOf(d, nestedOf(d).map(toRealPath))),
+    ])
+    unkeyed.push(...found.flat())
+  }
   const depDirs = [
     ...links.granted.flatMap((g) => punchWalls(g, linkedWalls)),
     ...dependencyOutputs,
@@ -344,7 +362,26 @@ export async function sandboxRequestFor(
       : []),
   ].map(toRealPath)
   const walls = [...nested.map(toRealPath), ...sealed]
-  const resolved = resolveSandboxConfig(sandbox, node.projectDir, walls, workspaceRoot)
+  // `allow.writeRoot`: a root project's `make` writes its objects beside
+  // its sources, and every grant there binds the root, which holds `.git`.
+  // The root is bound writable, the walls kept back (`rootWalls`). Only the
+  // root's own project: another's would reach its siblings.
+  const writeRoot = sandbox.allow?.writeRoot === true
+  // Proven on Linux only: seatbelt has no mounts to lay the walls back
+  // with, and on a Mac in CI a root config file stayed writable.
+  if (writeRoot && process.platform !== 'linux')
+    throw new UserError(
+      'exec.sandbox.allow.writeRoot: Linux only; on macOS grant the paths the task writes instead',
+    )
+  if (writeRoot && home !== toRealPath(workspaceRoot))
+    throw new UserError(
+      `exec.sandbox.allow.writeRoot: only a task of the workspace root's own project may ` +
+        `write there; ${node.projectDir} is another project, whose writes stay in its folder`,
+    )
+  const declared = resolveSandboxConfig(sandbox, node.projectDir, walls, workspaceRoot)
+  const resolved = writeRoot
+    ? { ...declared, allowWrite: [...declared.allowWrite, toRealPath(workspaceRoot)] }
+    : declared
   refuseStoreWrites(resolved, workspaceRoot, cacheDir)
   // Made before the walls judge the binds: a directory grant naming nothing
   // yet (`dist/`, `dist/**`) was judged as a file, its bind its parent, and
@@ -355,7 +392,7 @@ export async function sandboxRequestFor(
   )
   let config: ResolvedSandboxConfig
   try {
-    config = wallOff(resolved, workspaceRoot, walls, sealed)
+    config = wallOff(resolved, workspaceRoot, walls, sealed, writeRoot)
   } catch (err) {
     await sweepPlaceholders(placeholders)
     throw err
@@ -704,7 +741,7 @@ export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']>
   placeholders: Placeholder[]
   withheld: WithheldLink[]
-  /** A granted package's ignored paths no task declares (canonical), by its dir as vx holds it. */
+  /** Ignored paths no task declares in a keyed project a link or read grant reaches (canonical), by its dir as vx holds it. */
   unkeyed: Array<{ dir: string; path: string }>
 }
 
@@ -1013,6 +1050,7 @@ function wallOff(
   workspaceRoot: string,
   walls: readonly string[],
   sealed: readonly string[],
+  writeRoot = false,
 ): ResolvedSandboxConfig {
   const home = toRealPath(workspaceRoot)
   // A bind outside the workspace is the user's own path (`/tmp/x`,
@@ -1023,6 +1061,7 @@ function wallOff(
       ? (walls.find((w) => atOrUnder(w, bind)) ?? sealed.find((w) => atOrUnder(bind, w)))
       : sealed.find((w) => !atOrUnder(w, home) && (atOrUnder(w, bind) || atOrUnder(bind, w)))
   for (const bind of bindableWrites(config.allowWrite)) {
+    if (writeRoot && bind === home) continue
     const wall = wallOf(bind)
     if (wall === undefined) continue
     throw new UserError(
@@ -1041,6 +1080,26 @@ function wallOff(
   // in a root project would bind `.git` writable. Its matches then bind as
   // they did, each at the start.
   const writeGlobs = config.writeGlobs?.filter((g) => wallOf(globDir(g)) === undefined)
+  if (writeRoot) {
+    const under = [...new Set([...walls, path.join(home, '.vx')])]
+      .filter((w) => w !== home && atOrUnder(w, home))
+      .sort((a, b) => a.length - b.length)
+    const kept = under.filter((w) => lstatOrAbsent(w) !== undefined)
+    const absent = under.filter((w) => !kept.includes(w))
+    // Linux: the root's bind shows what a read grant under it would, and
+    // a read bind there is read-only, laid over the write.
+    const shown =
+      process.platform === 'linux'
+        ? allowRead.filter((r) => !atOrUnder(r, home) || kept.some((w) => atOrUnder(r, w)))
+        : allowRead
+    return {
+      ...config,
+      allowRead: shown,
+      rootWrite: { root: home, walls: kept, absent },
+      ...(writeGlobs === undefined ? {} : { writeGlobs }),
+      ...(reads.length === 0 ? {} : { walled: { reads, walls } }),
+    }
+  }
   return {
     ...config,
     allowRead,
