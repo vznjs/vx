@@ -2585,6 +2585,8 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 - On Linux such a read is a run warning naming the files and the tasks
   that may write them: declare them in that task's outputs. The run
   still passes, since a task may keep its own cache undeclared.
+- The same for a dependency's project your own `allow.read` grants
+  (`read: ['../core']`).
 
 **Reading a dependency's outputs**
 
