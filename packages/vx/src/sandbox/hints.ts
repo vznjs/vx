@@ -669,9 +669,14 @@ function hiddenReadsHint(
   const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
   const project = toRealPath(within)
   const deny = walled.map(toRealPath)
-  // Named through a link, judged by its target too.
+  // Named through a link, judged by its target too: `cfg -> ../../.env`
+  // read as `cfg` must not be granted as if it were no credential.
   const grantable = paths.find((p) =>
-    [p, toRealPath(p)].every((q) => !deny.some((w) => atOrUnder(q, w) && !atOrUnder(project, w))),
+    [p, toRealPath(p)].every(
+      (q) =>
+        !deny.some((w) => atOrUnder(q, w) && !atOrUnder(project, w)) &&
+        (q === p || !isCredential(q, [])),
+    ),
   )
   const said =
     `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
