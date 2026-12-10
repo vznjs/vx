@@ -298,6 +298,54 @@ function registry(version: string, via = false): WorkspaceSpec {
 }
 const FROM_INSTALLED = 'vx-lockfile/installed-tree'
 
+const FROM_EXTERNAL = ['inputs-external', 'vx-lockfile/external-per-name']
+
+/**
+ * a → xx (vendor/xx → z, vendor/z1) and y; a's build reads z through xx and
+ * is keyed on `xx` alone. c → y, keyed on all it installs. The root may override z.
+ */
+function externalNamed(y = 'y1', overrides?: Record<string, string>): WorkspaceSpec {
+  const projects: WorkspaceSpec['projects'] = {
+    a: {
+      tasks: {
+        build: {
+          command: 'mkdir -p dist && cat node_modules/xx/../z/v.txt > dist/out.txt',
+          inputs: ['src/**'],
+          outputs: ['dist/**'],
+          external: ['xx'],
+        },
+      },
+      files: {
+        'package.json': manifest('a', {
+          xx: 'file:../../vendor/xx',
+          y: `file:../../vendor/${y}`,
+        }),
+        'src/a.txt': 'a\n',
+      },
+    },
+    c: {
+      ...reader('c', { y: `file:../../vendor/${y}` }, 'cat node_modules/y/v.txt'),
+    },
+  }
+  return {
+    projects,
+    files: {
+      ...vendored('xx', 'xx', { z: 'file:../z1' }),
+      ...vendored('z1', 'z'),
+      ...vendored('z2', 'z'),
+      ...vendored('y1', 'y'),
+      ...vendored('y2', 'y'),
+      'package.json': rootManifest(projects, overrides ? { overrides } : {}),
+    },
+  }
+}
+/** Both projects move to y2. */
+const bumpYNamed = [
+  { write: { 'packages/a/package.json': externalNamed('y2').projects.a!.files!['package.json']! } },
+  { write: { 'packages/c/package.json': externalNamed('y2').projects.c!.files!['package.json']! } },
+  { install: true as const },
+]
+
 export default [
   defineCase({
     id: 'inputs/lockfile-dependency-change-reruns',
@@ -1208,6 +1256,70 @@ export default [
       { run: 'build', expect: { orRefused: true } },
       { install: true },
       { run: 'build', expect: { exit: 0, files: { [out('app')]: 'confdep 1.1.0\n' } } },
+    ],
+  }),
+
+  defineCase({
+    id: 'inputs/external-unnamed-dependency-change-replays',
+    category: 'inputs',
+    kind: 'efficiency',
+    title:
+      'A change to an installed package a task does not name among its external dependencies replays it',
+    why: 'A task that names the packages it uses says the rest cannot change its output. Here `a`’s build reads only `xx`, so a new `y` leaves it as it was, while `c`, keyed on all it installs, runs again. A runner that keys every task on all of its project’s packages reruns a lint or a test after each bump of a package it never loads.',
+    from: FROM_EXTERNAL,
+    needs: ['external-dependencies'],
+    workspace: externalNamed(),
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [out('a')]: 'z1\n', [out('c')]: 'y1\n' } } },
+      ...bumpYNamed,
+      {
+        run: 'build',
+        expect: { exit: 0, ran: ['c#build'], notRan: ['a#build'], files: { [out('c')]: 'y2\n' } },
+      },
+    ],
+  }),
+
+  defineCase({
+    id: 'inputs/external-named-dependency-transitive-change-reruns',
+    category: 'inputs',
+    kind: 'correctness',
+    title: 'A change to what a named external dependency installs in turn runs the task again',
+    why: 'Naming a package keys the task on that package and on everything it installs, since that is what loading it runs. Here an override swaps `z`, which `xx` installs, and `a`’s build reads it. A runner that keys only the named package’s own version replays a build made with the old `z`, under a green run.',
+    from: FROM_EXTERNAL,
+    needs: ['external-dependencies'],
+    workspace: externalNamed(),
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [out('a')]: 'z1\n' } } },
+      {
+        write: {
+          'package.json': rootManifest(externalNamed().projects, {
+            overrides: { z: 'file:./vendor/z2' },
+          }),
+        },
+      },
+      { install: true },
+      { run: 'build', expect: { exit: 0, ran: ['a#build'], files: { [out('a')]: 'z2\n' } } },
+    ],
+  }),
+
+  defineCase({
+    id: 'affected/external-unnamed-dependency-change-skips-task',
+    category: 'affected',
+    kind: 'efficiency',
+    title:
+      'A committed change to a package a task does not name among its external dependencies leaves that task out of affected',
+    why: 'Affected answers which tasks a change can reach, without running them. `a` installs the new `y`, but its build names only `xx`, so the change cannot reach it; `c`, keyed on all it installs, is selected. A runner that selects every task of a project whose packages moved runs work whose result it could have told was the same.',
+    from: FROM_EXTERNAL,
+    needs: ['external-dependencies'],
+    workspace: externalNamed(),
+    steps: [
+      ...bumpYNamed,
+      { commit: 'bump y' },
+      {
+        affected: 'build',
+        base: 'HEAD~1',
+        expect: { exit: 0, ran: ['c#build'], notRan: ['a#build'] },
+      },
     ],
   }),
 ]

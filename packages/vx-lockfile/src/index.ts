@@ -13,8 +13,9 @@
 // importer's digest into every project: the root's tools are on every
 // task's PATH), the memo (one parse per file content, edges included),
 // the per-run read and the diff are core's. The plugin also claims the
-// manager's install settings, folded whole into every task, and adds
-// each importer's `package.json` to its tasks' inputs.
+// manager's install settings, folded whole into every task. A task's
+// inputs are only what its config lists: a task reading `package.json`
+// lists it (`**` covers it).
 //
 // Imports core only through the public `@vzn/vx` specifier.
 import {
@@ -34,9 +35,9 @@ import {
   refuseUnknownOptions,
   UserError,
   type DiscoveredProject,
+  type ExternalDigests,
   type LockfileClaimHooks,
   type PluginOptionKinds,
-  type ProjectMeta,
   definePlugin,
   jsonErrorAt,
   lockfileClaim,
@@ -120,6 +121,12 @@ interface Manager {
     root: string,
   ) => ReadonlyMap<string, string>
   readonly importers: (text: string) => ReadonlyMap<string, LockfileImporter>
+  /** Each importer's dependencies by declared name, for `inputs.external`; undefined when the file records none per importer. */
+  readonly external?: (
+    text: string,
+    files: ReadonlyMap<string, string>,
+    root: string,
+  ) => ExternalDigests | undefined
   /** Each importer's dependency names the file records, whatever they resolve to. */
   readonly recorded: (text: string) => ReadonlyMap<string, ReadonlyMap<string, unknown>>
   /** `root`: the workspace root; `affected`: `--affected` asks, not the key. */
@@ -220,6 +227,12 @@ const MANAGERS = {
         files,
         pnpmSettings().hoistedLinker(pnpmWorkspaceYaml(root), readText(path.join(root, '.npmrc'))),
       ),
+    external: (t, files, root) =>
+      pnpmLock().importerExternal(
+        pnpmParse(t),
+        files,
+        pnpmSettings().hoistedLinker(pnpmWorkspaceYaml(root), readText(path.join(root, '.npmrc'))),
+      ),
     importers: (t) => pnpmLock().importerLinks(pnpmParse(t)),
     extraFiles: (t, root) => [
       ...pnpmLock().fileDeps(pnpmParse(t)),
@@ -265,6 +278,7 @@ const MANAGERS = {
       fix: 'run `bun install --save-text-lockfile` to write bun.lock',
     },
     digest: (t, files) => bunLock().importerDigests(bunParse(t), files),
+    external: (t, files) => bunLock().importerExternal(bunParse(t), files),
     importers: (t) => bunLock().importerLinks(bunParse(t)),
     recorded: (t) => bunParse(t).workspaces,
     // Bun leaves out a manifest with no name, as build output's
@@ -279,6 +293,7 @@ const MANAGERS = {
     // npm reads npm-shrinkwrap.json over package-lock.json when both exist.
     files: ['npm-shrinkwrap.json', 'package-lock.json'],
     digest: (t, files) => npmLock().importerDigests(npmParse(t), files),
+    external: (t, files) => npmLock().importerExternal(npmParse(t), files),
     importers: (t) => npmLock().importerLinks(npmParse(t)),
     extraFiles: (t) => npmParse(t).fileDirs,
     recorded: (t) => {
@@ -309,6 +324,18 @@ const MANAGERS = {
         files,
         yarnLock().packageExtensions(rc),
         resolutions,
+        yarnLock().catalogsOf(rc),
+      )
+    },
+    external: (t, files, root) => {
+      const lock = yarnParse(t)
+      if (lock.generation !== 'berry') return undefined
+      const rc = readText(path.join(root, yarnLock().YARNRC))
+      return yarnLock().importerExternal(
+        lock,
+        files,
+        yarnLock().packageExtensions(rc),
+        yarnLock().resolutionsOf(readText(path.join(root, 'package.json'))),
         yarnLock().catalogsOf(rc),
       )
     },
@@ -449,6 +476,13 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
       digest: guarded((text: string, files: ReadonlyMap<string, string>) =>
         manager.digest(text, files, root),
       ),
+      ...(manager.external !== undefined
+        ? {
+            external: guarded((text: string, files: ReadonlyMap<string, string>) =>
+              manager.external!(text, files, root),
+            ),
+          }
+        : {}),
     })
   }
   // One part name for every file: `npm shrinkwrap` renames the lockfile,
@@ -501,16 +535,6 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
     await refuseUnreadable(ctx.workspaceRoot)
     return undefined
   }
-  const importersOf = async (
-    ctx: { readonly workspaceRoot: string; readonly cacheDir: string },
-    manifest: (dir: string) => Promise<Record<string, unknown> | null>,
-  ): Promise<ReadonlyMap<string, LockfileImporter> | undefined> =>
-    (await readImporters(ctx, manifest))?.importers
-  // Per run: core hands every `project` visit of one run the same array.
-  const perRun = new WeakMap<
-    readonly ProjectMeta[],
-    Promise<ReadonlyMap<string, LockfileImporter> | undefined>
-  >()
   const settingsPerRun = new WeakMap<object, Promise<Record<string, string>>>()
   const refusedPerRun = new WeakMap<object, Promise<void>>()
   const installedPerRun = new WeakMap<object, Promise<void>>()
@@ -540,6 +564,11 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
         claimsAt(ctx.workspaceRoot)
           .find((c) => c.file === file)
           ?.claim.fingerprint.digests?.(file, ctx),
+      // The names a task's `inputs.external` selects from, for `vx lock`.
+      external: async (file, ctx) =>
+        claimsAt(ctx.workspaceRoot)
+          .find((c) => c.file === file)
+          ?.claim.fingerprint.external?.(file, ctx),
       // The files the key hashes, so the key's own claim answers, from its
       // memo when it holds these bytes: `--affected` asks about every
       // changed path, and a classic `link:` to a workspace named without
@@ -697,36 +726,6 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
         manifest,
         new Set(ctx.projects.map((p) => importerOf(ctx.workspaceRoot, p.dir))),
       )
-    },
-    async project(config, ctx) {
-      let importers = perRun.get(ctx.projects)
-      if (importers === undefined) {
-        importers = importersOf(
-          ctx,
-          manifestReader(ctx.workspaceRoot, manifests, manager.jsoncManifests === true),
-        )
-        perRun.set(ctx.projects, importers)
-      }
-      if ((await importers)?.has(importerOf(ctx.workspaceRoot, ctx.dir)) !== true) return
-      // A stat per project, and only where a manifest may have another name.
-      const file =
-        manifests.length === 1
-          ? manifests[0]
-          : (manifests.find((f) => existsSync(path.join(ctx.dir, f))) ?? manifests[0])
-      const tasks = config.tasks ?? {}
-      for (const [name, task] of Object.entries(tasks)) {
-        const inputs = task.inputs
-        if (inputs === undefined || inputs.files.includes(file)) continue
-        // Its author took the manifest back (`!**/*.json`), and core refuses a
-        // literal a `!` entry takes back: appended, `vx lock` refused.
-        if (inputs.files.some((g) => g.startsWith('!') && new Bun.Glob(g.slice(1)).match(file)))
-          continue
-        // A copy: a loaded config may be shared or frozen.
-        tasks[name] = {
-          ...task,
-          inputs: { ...inputs, files: [...inputs.files, file] },
-        }
-      }
     },
   })
 }

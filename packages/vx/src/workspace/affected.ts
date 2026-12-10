@@ -139,13 +139,15 @@ export interface AffectedArgs {
 
 export interface FingerprintClaims {
   readonly files: ReadonlySet<string>
-  /** Project names a change to a claimed file affects; `undefined` = all. */
+  /** Project names a change to a claimed file affects (with the dependency names that moved it, when the claimant says); `undefined` = all. */
   affected(change: {
     file: string
     before: Uint8Array | null
     after: Uint8Array | null
     extras?: ReadonlyMap<string, { before: Uint8Array | null; after: Uint8Array | null }>
-  }): Promise<ReadonlySet<string> | undefined>
+  }): Promise<
+    Iterable<string | { readonly project: string; readonly moved: readonly string[] }> | undefined
+  >
   /** The files a claimed file names that its claimant keys too; absent = it reads none. */
   extraFiles?(file: string, bytes: Uint8Array): Promise<readonly string[] | undefined>
   /**
@@ -277,6 +279,12 @@ export interface AffectedChanges {
    */
   configTasks?: ReadonlyMap<string, ReadonlySet<string>>
   /**
+   * Per project in `whole` only through a lockfile claim, the external
+   * dependency names that moved it (`''`: what they all share). A task
+   * listing `inputs.external` is affected only through a name it selects.
+   */
+  externalMoved?: ReadonlyMap<string, ReadonlySet<string>>
+  /**
    * The workspace config, or a file it imports, that changed while a `key`
    * plugin claims no file: that plugin may key from what the config hands
    * it, so per task the edit reaches every keyed task.
@@ -320,20 +328,27 @@ export async function affectedChanges(
   if (rules.includes(ATTRIBUTES)) return everything(ATTRIBUTES)
   const extrasBy = await claimedExtras(args, diff)
   if (typeof extrasBy === 'string') return everything(extrasBy)
-  const claimedOwned = await claimedOwners(args, diff, extrasBy)
+  const externalMoved = new Map<string, Set<string> | null>()
+  const claimedOwned = await claimedOwners(args, diff, extrasBy, externalMoved)
   if (typeof claimedOwned === 'string') return everything(claimedOwned)
   for (const rule of rules) {
     const dir = path.posix.dirname(rule)
     for (const p of diff.projects) {
       const key = lockKey(diff.rootDir, p.dir)
-      if ((key === dir || key.startsWith(`${dir}/`)) && !claimedOwned.has(p.name)) {
-        claimedOwned.set(p.name, rule)
+      if (key === dir || key.startsWith(`${dir}/`)) {
+        if (!claimedOwned.has(p.name)) claimedOwned.set(p.name, rule)
+        externalMoved.set(p.name, null)
       }
     }
   }
   const owners = await pathOwners(args, diff, claimedOwned, perTask)
   if (typeof owners === 'string') return everything(owners)
-  const { owned, whole, paths, dirLinksIn, untrackedIn, untrackedSet, configTasks } = owners
+  const { owned, whole, otherWhole, paths, dirLinksIn, untrackedIn, untrackedSet, configTasks } =
+    owners
+  // The projects only a claim moved, by the names it said moved them.
+  const externalOnly = new Map<string, ReadonlySet<string>>()
+  for (const [name, moved] of externalMoved)
+    if (moved !== null && !otherWhole.has(name)) externalOnly.set(name, moved)
 
   // Per task, the workspace config reaches a task only through a `key` plugin
   // claiming no file; asked once, and only when it matters.
@@ -378,6 +393,7 @@ export async function affectedChanges(
     ...(untrackedIn.size > 0 ? { untrackedIn } : {}),
     ...(untrackedSet.size > 0 ? { untracked: untrackedSet } : {}),
     ...(configTasks.size > 0 ? { configTasks } : {}),
+    ...(externalOnly.size > 0 ? { externalMoved: externalOnly } : {}),
     ...(workspaceKeyed !== undefined ? { workspaceKeyed } : {}),
   })
   if (changed.length === 0 || args.workspaceGlobOwners === undefined) return done()
@@ -716,6 +732,8 @@ async function claimedOwners(
   args: AffectedArgs,
   diff: Diff,
   extrasBy: ExtrasBy,
+  /** Project → the dependency names that moved it, while every claim that named it said which. */
+  externalMoved: Map<string, Set<string> | null>,
 ): Promise<Map<string, string> | string> {
   const { base, changed } = diff
   const claimedOwned = new Map<string, string>()
@@ -764,7 +782,14 @@ async function claimedOwners(
         ? file
         : path.posix.normalize([...extras.keys()][0]!).replace(/\/+$/, '')
     if (answer === undefined) return why
-    for (const name of answer) if (!claimedOwned.has(name)) claimedOwned.set(name, why)
+    for (const entry of answer) {
+      const name = typeof entry === 'string' ? entry : entry.project
+      if (!claimedOwned.has(name)) claimedOwned.set(name, why)
+      const held = externalMoved.get(name)
+      if (typeof entry === 'string' || held === null) externalMoved.set(name, null)
+      else if (held === undefined) externalMoved.set(name, new Set(entry.moved))
+      else for (const n of entry.moved) held.add(n)
+    }
   }
   return claimedOwned
 }
@@ -794,6 +819,12 @@ async function pathOwners(
   const untrackedSet = new Set(untracked.filter((rel) => !tracked.has(rel)))
   const untrackedIn = new Map<string, Set<string>>()
   const whole = new Set<string>(claimedOwned.keys())
+  // What moved a project whole for a reason other than a claim's answer.
+  const otherWhole = new Set<string>()
+  const addWhole = (name: string): void => {
+    whole.add(name)
+    otherWhole.add(name)
+  }
   const owned = projectsContaining(
     args.workspaceRoot,
     changed,
@@ -816,7 +847,7 @@ async function pathOwners(
             if (links) links.add(rel)
             else dirLinksIn.set(name, new Set([rel]))
           },
-          repo: (name) => whole.add(name),
+          repo: (name) => addWhole(name),
         }
       : undefined,
   )
@@ -853,7 +884,7 @@ async function pathOwners(
         configTasks.set(p.name, moved)
         continue
       }
-      whole.add(p.name)
+      addWhole(p.name)
       lockMoved.push(p.name)
     }
   }
@@ -863,12 +894,17 @@ async function pathOwners(
   // With no record on either side, nothing is marked from it.
   const edgesMoved: string[] = []
   if (diffed.paths.includes(DEPENDENCIES_LOCK_NAME) || untracked.includes(DEPENDENCIES_LOCK_NAME)) {
-    const edgesBy = (lock: DependenciesLock | null): Map<string, string> | null => {
+    const edgesBy = (
+      lock: DependenciesLock | null,
+    ): Map<string, { edges: string; digests: Map<string, string | undefined> }> | null => {
       if (lock === null) return null
       return new Map(
         lock.names.map((n) => [
           n,
-          JSON.stringify([lock.edges(n), lock.files.map((f, i) => [f, lock.digest(n, i)])]),
+          {
+            edges: JSON.stringify(lock.edges(n)),
+            digests: new Map(lock.files.map((f, i) => [f, lock.digest(n, i)])),
+          },
         ]),
       )
     }
@@ -885,10 +921,24 @@ async function pathOwners(
     )
     if (before !== null && after !== null)
       for (const p of projects) {
-        if (!before.has(p.name) || before.get(p.name) === after.get(p.name)) continue
+        const was = before.get(p.name)
+        const now = after.get(p.name)
+        if (was === undefined) continue
+        const files = new Set([...was.digests.keys(), ...(now?.digests.keys() ?? [])])
+        const movedFiles = [...files].filter((f) => was.digests.get(f) !== now?.digests.get(f))
+        if (now !== undefined && was.edges === now.edges && movedFiles.length === 0) continue
         owned.add(p.name)
-        whole.add(p.name)
         edgesMoved.push(p.name)
+        // A digest that moved with its claimed file is that claim's to
+        // answer, by name too (`inputs.external`): only another reason
+        // moves the project whole past it.
+        if (
+          now !== undefined &&
+          was.edges === now.edges &&
+          movedFiles.every((f) => changed.includes(f))
+        )
+          whole.add(p.name)
+        else addWhole(p.name)
       }
   }
 
@@ -913,19 +963,19 @@ async function pathOwners(
       const held = dependantsOf(recorded, entry.name).filter((n) => names.has(n))
       for (const name of held) {
         owned.add(name)
-        whole.add(name)
+        addWhole(name)
         if (!claimedOwned.has(name)) claimedOwned.set(name, gone)
       }
     }
     for (const name of parentsOfNewNested(args.workspaceRoot, atBase, projects)) {
       owned.add(name)
-      whole.add(name)
+      addWhole(name)
     }
   }
   for (const name of lockMoved) if (!claimedOwned.has(name)) claimedOwned.set(name, LOCKFILE_NAME)
   for (const name of edgesMoved)
     if (!claimedOwned.has(name)) claimedOwned.set(name, DEPENDENCIES_LOCK_NAME)
-  return { owned, whole, paths, dirLinksIn, untrackedIn, untrackedSet, configTasks }
+  return { owned, whole, otherWhole, paths, dirLinksIn, untrackedIn, untrackedSet, configTasks }
 }
 
 /**

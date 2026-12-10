@@ -10,6 +10,7 @@ const SHARDS: readonly (readonly string[])[] = [
   [
     'bun-patch-installed',
     'dependency-names',
+    'external-per-name',
     'extra-in-project',
     'file-dir-dep',
     'installed-layout',
@@ -112,7 +113,7 @@ export default defineProject({
     build: {
       description: 'nothing to build — consumed as source',
       dependsOn: ['^build'],
-      inputs: { files: ['src/**'] },
+      inputs: { files: ['package.json', 'src/**'] },
     },
 
     // What @vzn/vx-docs reads from this package through its node_modules

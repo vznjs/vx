@@ -541,8 +541,9 @@ describe('pnpm()', () => {
       ],
     })
     const bytes = (s: string) => new TextEncoder().encode(s)
-    const affected = (plugin = pnpm(), before: string | null, after: string | null) =>
-      plugin.fingerprint!.affected(
+    // The project names: an entry may say which dependency names moved it.
+    const affected = async (plugin = pnpm(), before: string | null, after: string | null) => {
+      const answer = await plugin.fingerprint!.affected(
         {
           file: 'pnpm-lock.yaml',
           before: before === null ? null : bytes(before),
@@ -550,6 +551,10 @@ describe('pnpm()', () => {
         },
         ctx('/ws'),
       )
+      return answer === undefined
+        ? undefined
+        : [...answer].map((e) => (typeof e === 'string' ? e : e.project))
+    }
 
     it('names the projects whose digest moved, following links', async () => {
       expect([...(await affected(pnpm(), v9(), v9({ bar: '2.0.1' })))!]).toEqual(['a'])

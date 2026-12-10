@@ -5230,7 +5230,7 @@ vx show @demo/web#build
   [2mdir          [0m  [38;2;203;213;225mpackages/web[0m
   [2mcommand      [0m  [38;2;203;213;225mvite build[0m
   [2mdependsOn    [0m  [38;2;203;213;225m^build[0m
-  [2minputs.files [0m  [38;2;203;213;225msrc/**, vite.config.ts, package.json[0m
+  [2minputs.files [0m  [38;2;203;213;225msrc/**, vite.config.ts[0m
   [2moutputs.files[0m  [38;2;203;213;225mdist/**[0m
   [2mcache        [0m  [38;2;203;213;225myes[0m
 ```
@@ -5442,7 +5442,7 @@ vx info
   [2mgit status cache[0m  [38;2;203;213;225mcore.fsmonitor, core.untrackedCache off[0m
   [2mworkspace root  [0m  [38;2;203;213;225m/work/demo[0m
   [2mprojects        [0m  [38;2;203;213;225m2 (6 tasks)[0m
-  [2mplugins         [0m  [38;2;203;213;225m1 — @vzn/vx-lockfile (discover, project, key, fingerprint)[0m
+  [2mplugins         [0m  [38;2;203;213;225m1 — @vzn/vx-lockfile (discover, key, fingerprint)[0m
   [2mworkers         [0m  [38;2;203;213;225m4 — the CPU count[0m
   [2mmemory          [0m  [38;2;203;213;225m13 GB usable — cgroup limit; the machine has 16 GB[0m
   [2mcache dir       [0m  [38;2;203;213;225m/work/demo/.vx/cache (440 KB, this workspace's run history)[0m
@@ -5740,7 +5740,7 @@ vx why @demo/web#build
   [2mprevious[0m  [38;2;203;213;225m2026-11-23T20:12:14.536Z · cache-hit · up-to-date · key 1b6ebb2fcb825864[0m
   [2mverdict [0m  [38;2;234;179;8mcache key changed: upstream @demo/ui#build[0m
 
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m1 of 9[0m[4m[58;2;110;118;129m                                                                                                   [0m
+[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m1 of 8[0m[4m[58;2;110;118;129m                                                                                                   [0m
   [2mchange   kind      name            before → after[0m
   [38;2;234;179;8mchanged[0m  [38;2;203;213;225mupstream[0m  [1m@demo/ui#build[0m  [38;2;203;213;225m656b167cdd4cb280 → ed5b74f0328f56f9[0m
 

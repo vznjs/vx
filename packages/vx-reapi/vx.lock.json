@@ -12,9 +12,9 @@
       ],
       "inputs": {
         "files": [
+          "package.json",
           "src/**",
-          "protos/**",
-          "package.json"
+          "protos/**"
         ]
       }
     },
@@ -184,8 +184,8 @@
       },
       "inputs": {
         "files": [
-          "tests/helpers/bazel-remote.sh",
-          "package.json"
+          "package.json",
+          "tests/helpers/bazel-remote.sh"
         ]
       }
     },
@@ -199,9 +199,9 @@
       },
       "inputs": {
         "files": [
+          "package.json",
           "tests/helpers/nativelink.sh",
-          "tests/helpers/nativelink-exec.json5",
-          "package.json"
+          "tests/helpers/nativelink-exec.json5"
         ]
       }
     },
@@ -284,8 +284,7 @@
       ],
       "inputs": {
         "files": [
-          "**/*",
-          "package.json"
+          "**/*"
         ]
       },
       "outputs": {

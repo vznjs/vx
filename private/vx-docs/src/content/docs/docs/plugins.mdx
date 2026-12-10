@@ -60,7 +60,7 @@ vx info
   [2mvx              [0m  [38;2;203;213;225m0.0.664[0m
   [2mworkspace root  [0m  [38;2;203;213;225m/home/me/demo[0m
   [2mprojects        [0m  [38;2;203;213;225m2 (6 tasks)[0m
-  [2mplugins         [0m  [38;2;203;213;225m2 — @vzn/vx-lockfile (discover, project, key, fingerprint); @vzn/vx-otel (telemetry)[0m
+  [2mplugins         [0m  [38;2;203;213;225m2 — @vzn/vx-lockfile (discover, key, fingerprint); @vzn/vx-otel (telemetry)[0m
 ```
 
 Read the **plugins** line: both plugins load, and each names the parts of a run it changes.
@@ -256,7 +256,7 @@ one changes ([Write a plugin](../writing-plugins/)).
 
 | Package | Plugin API names | What you get |
 | --- | --- | --- |
-| [`@vzn/vx-lockfile`](../../plugins/vx-lockfile/) | `discover`, `project`, `fingerprint`, `key` | `pnpm()`, `bun()`, `npm()`, `yarn()`: [Lockfiles](../lockfiles/) |
+| [`@vzn/vx-lockfile`](../../plugins/vx-lockfile/) | `discover`, `fingerprint`, `key` | `pnpm()`, `bun()`, `npm()`, `yarn()`: [Lockfiles](../lockfiles/) |
 | [`@vzn/vx-cache`](../../plugins/vx-cache/) | `cache` | `vxCache()`: a [remote cache](../remote-cache/) on your cache server |
 | [`@vzn/vx-otel`](../../plugins/vx-otel/) | `telemetry` | `otel()`: [traces, metrics and logs](#opentelemetry) |
 | [`@vzn/vx-ci`](../../plugins/vx-ci/) | `config`, `telemetry` (`github()`), `commands` | `github()`, `gitlab()`: [CI](../ci/) summaries and branch caches |

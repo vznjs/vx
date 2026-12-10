@@ -137,16 +137,14 @@ it('reads no manifest name that is not there', async () => {
   }
 })
 
-it("its manifest is its tasks' input, and an edit to it re-keys them", async () => {
+it("a manifest is no task's input unless the task lists it", async () => {
   const before = await plan()
-  expect(before.get('p#build')!.node.config.inputs?.files).toEqual(['src/**', 'package.yaml'])
-  expect(before.get('r#build')!.node.config.inputs?.files).toEqual(['src/**', 'package.json5'])
-  // CONTROL: a package.json member keeps package.json.
-  expect(before.get('q#build')!.node.config.inputs?.files).toEqual(['src/**', 'package.json'])
+  expect(before.get('p#build')!.node.config.inputs?.files).toEqual(['src/**'])
+  expect(before.get('r#build')!.node.config.inputs?.files).toEqual(['src/**'])
+  expect(before.get('q#build')!.node.config.inputs?.files).toEqual(['src/**'])
   await writeFile(path.join(root, 'packages/p/package.yaml'), `${MANIFESTS.p[1]}description: x\n`)
   const after = await plan()
-  expect(after.get('p#build')!.hash).not.toBe(before.get('p#build')!.hash)
-  expect(after.get('r#build')!.hash).toBe(before.get('r#build')!.hash)
+  expect(after.get('p#build')!.hash).toBe(before.get('p#build')!.hash)
 })
 
 it('a package.yaml member the lockfile lacks refuses until the install', async () => {

@@ -39,13 +39,13 @@ package-manager parts come from a plugin.
 | Upstream task hashes (cascade)         | yes          | yes                    | yes    | `src/cache/layer.ts` (`upstreamHashes`)       |
 | Workspace lockfile                     | yes          | yes                    | plugin | `@vzn/vx-lockfile` (`VxPlugin.fingerprint`)   |
 | Forwarded CLI args (after `--`)        | yes          | yes                    | yes    | `src/cache/layer.ts` (`forwardArgs`)          |
-| Project `package.json` bytes           | via lockfile | `externalDependencies` | plugin | `@vzn/vx-lockfile` (an input file)            |
+| Project `package.json` bytes           | via lockfile | `externalDependencies` | yes    | an input the task lists (`**` covers it)      |
 
-Core keys no package file (2026-10-14): the lockfile and each
-project's `package.json` key a task through `@vzn/vx-lockfile`, which
-claims the lockfile and adds `package.json` to every cached task's
-inputs, so narrow `inputs.files` like `['src/**']` doesn't miss a
-`package.json` dep bump.
+Core keys no package file (2026-10-14): the lockfile keys a task
+through `@vzn/vx-lockfile`, which claims it, so a dependency bump moves
+the key whatever `inputs.files` says. `package.json` itself keys a task
+only as an input it lists (2026-12-10): `**` covers it, `['src/**']`
+leaves it out.
 
 The two **divergences** from Turbo's recipe — TypeScript-resolved
 config hash and per-task forwarded-args fold — are documented in
@@ -141,7 +141,7 @@ Turbo-aware cache server can transit our blobs unchanged.
 | Independent siblings continue past failure                    | Turbo `--continue=dependencies-successful`         | `src/graph/scheduler.ts`                                                    |
 | Persistent / long-running tasks (dev servers)                 | Turbo `persistent`, Nx `continuous`                | `src/exec/runner.ts` (`runPersistent`) + `src/orchestrator/execute-task.ts` |
 | Project-local `node_modules/.bin` on PATH                     | Turbo + pnpm                                       | `src/exec/env.ts` (`binPaths`)                                              |
-| Project-`package.json` invalidation, by a plugin              | Turbo (via lockfile) + Nx (`externalDependencies`) | `@vzn/vx-lockfile` (its `project` stage lists it as an input)               |
+| Project-`package.json` invalidation, as a listed input        | Turbo (via lockfile) + Nx (`externalDependencies`) | an input the task lists; dependency changes via `@vzn/vx-lockfile`'s key    |
 
 ### Output handling
 

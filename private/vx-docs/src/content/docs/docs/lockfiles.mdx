@@ -53,7 +53,7 @@ Commit `.vx/dependencies.lock` with `bun.lock`.
 ```ansi title="the run after the bump"
 [2m$[0m vx run build --all --output-logs hash-only
 
-[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m015fafebd5c79866[0m
+[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m922c5b5c2c3746a7[0m
 ```
 
 `@demo/web#build`: **success**, it ran. `ms` is in no other project's slice, so nothing else would run for it.
@@ -65,18 +65,16 @@ Commit `.vx/dependencies.lock` with `bun.lock`.
 [2m$[0m vx why @demo/web#build
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhy[0m[4m[58;2;110;118;129m [2m@demo/web#build[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mrun     [0m  [38;2;203;213;225m01a20ada-d783-758b-8d78-73888323937e[0m
-  [2mthis run[0m  [38;2;203;213;225m2026-11-24T00:00:43.975Z · success · executed · key 015fafebd5c79866[0m
-  [2mprevious[0m  [38;2;203;213;225m2026-11-24T00:00:42.500Z · success · executed · key 8086e9b39e69bb6e[0m
-  [2mverdict [0m  [38;2;234;179;8mcache key changed: file packages/web/package.json, plugin @vzn/vx-lockfile/bun[0m
+  [2mrun     [0m  [38;2;203;213;225m01a26214-8972-75e1-bcdb-2be430b985f2[0m
+  [2mthis run[0m  [38;2;203;213;225m2026-12-10T22:30:42.825Z · success · executed · key 922c5b5c2c3746a7[0m
+  [2mprevious[0m  [38;2;203;213;225m2026-12-10T22:30:42.432Z · success · executed · key 4fd57912a584ebc2[0m
+  [2mverdict [0m  [38;2;234;179;8mcache key changed: plugin @vzn/vx-lockfile/bun[0m
 
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m2 of 14[0m[4m[58;2;110;118;129m                                                                                                  [0m
-  [2mchange   kind    name                       before → after[0m
-  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mfile[0m    [1mpackages/web/package.json[0m  [38;2;203;213;225mec44c4adf668f3980b3664ca06a57cc46f83841e → 9cf8e5029dc79f67f0407111c692e4a5cbc5ec74[0m
-  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mplugin[0m  [1m@vzn/vx-lockfile/bun[0m       [38;2;203;213;225m959df18d7b23a108 → 3c8928513b0613d3[0m
+[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m1 of 5[0m[4m[58;2;110;118;129m                                                                                                   [0m
+  [2mchange   kind    name                  before → after[0m
+  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mplugin[0m  [1m@vzn/vx-lockfile/bun[0m  [38;2;203;213;225mf37a91c0a5460a03 → 89490d5a5b05df9d[0m
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat to do[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [2mfile    [0m  [38;2;203;213;225man edit re-runs by design; a file the task does not read belongs out of inputs.files[0m
   [2mplugin  [0m  [38;2;203;213;225m@vzn/vx-lockfile keys on bun.lock, bunfig.toml, .npmrc: what this task reads of them moved; that plugin decides what goes into the key[0m
 ```
 
@@ -143,7 +141,7 @@ A slice goes into the keys of that project's tasks only.
 ```ansi title="bump ms in @demo/web"
 [2m$[0m vx run build --all --output-logs hash-only
 
-[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m015fafebd5c79866[0m
+[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m922c5b5c2c3746a7[0m
 ```
 
 ```ansi title="bump clsx in @demo/ui"
@@ -199,6 +197,65 @@ projects whose slice moved are affected.
 One project: `@demo/web`. Its slice moved; `@demo/ui`'s did not.
 
 <Takeaway>run CI on a dependency bump without rebuilding the whole workspace.</Takeaway>
+
+## Key a task on some dependencies
+
+A task keys every dependency its project and the root declare. List the ones it reads in
+`inputs.external`, and a bump of any other leaves it cached.
+
+```ts title="packages/web/vx.config.ts" ins={7}
+import { defineProject } from '@vzn/vx/config'
+
+export default defineProject({
+  tasks: {
+    build: {
+      exec: { command: 'vite build' },
+      inputs: { files: ['src/**'], external: ['vite', 'clsx'] },
+      outputs: { files: ['dist/**'] },
+      cache: true,
+    },
+  },
+})
+```
+
+Each name brings everything it depends on: a bump deep under `vite` still runs `build`.
+
+```ansi title="bump ms in the root package.json"
+[2m$[0m vx run build test --all --output-logs hash-only
+
+[38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2ma8d83a050a64e167[0m
+[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m [2m136e7dc9c2e8515e[0m
+```
+
+`build` is **up-to-date**: `ms` is not in its list. `test` lists nothing, so it keys every dependency and runs.
+
+| Write                        | Means                                   |
+| ---------------------------- | --------------------------------------- |
+| `['react', 'react-dom']`     | those two, and what they depend on      |
+| `['@types/*']`               | every name that starts with `@types/`   |
+| `['*', '!lodash']`           | all but `lodash`                        |
+| `[]`                         | none                                    |
+| left out                     | all, as `['*']`                         |
+
+Entries apply in order and the last match wins, as in `inputs.tasks`. `*` matches any characters.
+
+<Aside type="caution" title="List what the task reads">
+  A package the task loads but you left out (a plugin its config imports) does not re-run it. `vx why` names each listed package that moved.
+</Aside>
+
+<Deeper level="details" title="Every rule">
+
+- The names are the ones `package.json` declares, in any dependency field, of this project or the root.
+- A workspace package is a name like any other: it brings what that package depends on. Its own files reach the key through `dependsOn`.
+- The lockfile's install-wide settings (overrides, patches no package names) and the install settings files stay in every key, `[]` included.
+- `package.json` keys the task only when its `inputs.files` cover it (`**` does), and then whole: a range edit there re-runs it. A lockfile-only update moves only the names that changed.
+- `--affected` selects the task only when a name it lists moved.
+- `vx lock` refuses a name no `package.json` declares (a typo, a package only another depends on), a `!` entry that takes nothing back, and a list starting with `!`.
+- Yarn 1, pnpm with `excludeLinksFromLockfile` and `scope: 'workspace'` key no single dependency: `vx lock` refuses the field there.
+
+</Deeper>
+
+<Takeaway>keep a task cached when a package it never loads is bumped.</Takeaway>
 
 <Deeper level="patterns" title="Common setups">
 
@@ -293,8 +350,8 @@ Every project's key also holds the root's own dependencies.
 
 ### Install settings in every key
 
-Each plugin also adds a project's manifest (`package.json`, or under `pnpm()` a `package.json5` or
-`package.yaml`) to its tasks' inputs, and its manager's install settings to every key:
+A project's `package.json` keys a task only when its `inputs.files` cover it: `**` does,
+`src/**` does not. Each plugin adds its manager's install settings to every key:
 
 | Plugin | Install settings in the key |
 | --- | --- |

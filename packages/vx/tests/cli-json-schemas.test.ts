@@ -50,6 +50,7 @@ import { formatPlanJson, type PlanTaskJson } from '../src/cli/plan-format.js'
 import type { TaskStats } from '../src/cli/last.js'
 import { docsIn } from './helpers/docs-pages.js'
 import { declaredPaths, validate } from './helpers/json-schema.js'
+import { CORE_INDEX } from './helpers/core-index.js'
 import { edgesSource, PLUGIN_IMPORT, pluginSource } from './helpers/plugin.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 import { vxSync } from './helpers/vx.js'
@@ -115,6 +116,7 @@ const KITCHEN = `export default {
         tasks: ['*'],
         runtime: ['echo r'],
         workspaceRuntime: ['echo w'],
+        external: ['x'],
         stability: { strategy: 'mutable', severity: 'error' },
       },
       outputs: { files: ['dist/**'], workspaceFiles: ['out.txt'], clean: false },
@@ -127,6 +129,20 @@ const KITCHEN = `export default {
     ask: { exec: { command: 'true', interactive: true } },
   },
 }`
+
+// A claim keying dependencies by name, so the kitchen's `inputs.external` is printed.
+const EXTERNAL_CLAIM = `import { lockfileClaim } from ${JSON.stringify(CORE_INDEX)}
+const names = (text) => new Map(text.split('\\n').filter((l) => l !== '').map((l) => {
+  const [dir, ...pairs] = l.split(' ')
+  return [dir, new Map(pairs.map((p) => p.split('=')))]
+}))
+const claim = lockfileClaim({
+  file: 'deps.lock',
+  version: 1,
+  digest: (text) => new Map([...names(text)].map(([dir, m]) => [dir, JSON.stringify([...m])])),
+  external: (text) => new Map([...names(text)].map(([dir, m]) => [dir, { install: '', names: m }])),
+})
+`
 
 const TASK_VIEW: Required<TaskView> = {
   id: 'lib#build',
@@ -223,8 +239,9 @@ beforeAll(async () => {
   // so a setting's source reads \`plugin\` (the schema refused it).
   await Bun.write(
     path.join(root, '.vx/workspace.mjs'),
-    `${PLUGIN_IMPORT}export default { plugins: [${pluginSource('noop', "{ setup() {}, config(ws) { ws.run = { ...ws.run, timeout: '9m' } } }")}, ${edgesSource({ app: ['lib'] })}], pipelines: { ci: { tasks: ['build'], filter: ['app...'] } } }\n`,
+    `${PLUGIN_IMPORT}${EXTERNAL_CLAIM}export default { plugins: [${pluginSource('noop', "{ setup() {}, config(ws) { ws.run = { ...ws.run, timeout: '9m' } } }")}, ${edgesSource({ app: ['lib'] })}, ${pluginSource('claim', '{ fingerprint: claim.fingerprint, key: claim.key }')}], pipelines: { ci: { tasks: ['build'], filter: ['app...'] } } }\n`,
   )
+  await writeFile(path.join(root, 'deps.lock'), 'packages/kitchen x=1\n')
   expect(vx(['run', 'build', '--filter', 'app...']).code).toBe(0)
   expect(vx(['run', 'lib#stamp']).code).toBe(0)
   expect(vx(['run', 'build', '--filter', 'app...']).code).toBe(0)
@@ -913,6 +930,7 @@ describe('each schema object is its source type', () => {
         runtime: true,
         workspaceRuntime: true,
         stability: true,
+        external: true,
       }),
     )
     expect(def('show', 'taskConfig', 'properties', 'outputs')).toEqual(

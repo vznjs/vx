@@ -28,7 +28,7 @@ export default defineProject({
     // reaches the site's tasks.
     site: {
       description: 'the real-repo rows the site prints',
-      inputs: { files: ['real-repos.json'] },
+      inputs: { files: ['package.json', 'real-repos.json'] },
     },
 
     perf: {

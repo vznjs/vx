@@ -65,7 +65,7 @@ export default defineProject({
     build: {
       description: 'nothing to build — consumed as source',
       dependsOn: ['^build'],
-      inputs: { files: ['src/**'] },
+      inputs: { files: ['package.json', 'src/**'] },
     },
 
     // What @vzn/vx-docs reads from this package through its node_modules

@@ -73,8 +73,7 @@
       ],
       "inputs": {
         "files": [
-          "**/*",
-          "package.json"
+          "**/*"
         ]
       },
       "outputs": {

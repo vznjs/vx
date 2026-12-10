@@ -9,8 +9,8 @@
       "description": "the real-repo rows the site prints",
       "inputs": {
         "files": [
-          "real-repos.json",
-          "package.json"
+          "package.json",
+          "real-repos.json"
         ]
       }
     },
@@ -354,8 +354,7 @@
       ],
       "inputs": {
         "files": [
-          "**/*",
-          "package.json"
+          "**/*"
         ]
       },
       "outputs": {

@@ -12,8 +12,8 @@
       ],
       "inputs": {
         "files": [
-          "src/**",
-          "package.json"
+          "package.json",
+          "src/**"
         ]
       }
     },
@@ -30,11 +30,11 @@
       "description": "the test helpers this package's dependants import",
       "inputs": {
         "files": [
+          "package.json",
           "tests/testing.ts",
           "tests/issuer.ts",
           "tests/mem-blobs.ts",
-          "tests/conformance.ts",
-          "package.json"
+          "tests/conformance.ts"
         ]
       }
     },
@@ -107,8 +107,7 @@
       ],
       "inputs": {
         "files": [
-          "**/*",
-          "package.json"
+          "**/*"
         ]
       },
       "outputs": {
@@ -174,10 +173,10 @@
       ],
       "inputs": {
         "files": [
+          "package.json",
           "Dockerfile",
           "src/**",
-          "tests/**",
-          "package.json"
+          "tests/**"
         ],
         "workspaceFiles": [
           "packages/vx-devtools/package.json",

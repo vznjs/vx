@@ -726,6 +726,15 @@ export interface InputsConfig {
    */
   tasks?: readonly string[]
   /**
+   * Which external dependencies (declared by this project or the root and
+   * resolved by a lockfile plugin) the key folds, by name: `*` matches any
+   * characters, `!` excludes, applied in order, last wins. Each name brings
+   * everything it reaches. Omitted → all (`['*']`); `[]` → none. The
+   * install-wide part (overrides, settings) is always folded. Needs a
+   * lockfile plugin that keys per project.
+   */
+  external?: readonly string[]
+  /**
    * Shell commands run in the project dir at hash time; their trimmed
    * stdout and stderr fold into the key. Deduped per (dir, command) per
    * run; a non-zero exit fails the run. The commands are locked, the

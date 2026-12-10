@@ -1335,6 +1335,7 @@ interface InputsConfig {
   runtime?: readonly string[] // optional; project-dir shell commands
   workspaceRuntime?: readonly string[] // optional; workspace-root shell commands
   tasks?: readonly string[] // optional; same micro-syntax as dependsOn
+  external?: readonly string[] // optional; dependency names, `*` and `!`
   stability?: InputStability // optional
 }
 ```
@@ -1698,6 +1699,43 @@ Use `[]` when a task waits for another only for order: tests that run after `bui
 - The same holds when it also matches a direct dependency (`dependsOn: ['build', 'build.a']`). Name the group, or depend on the member directly.
 - `a ↔ b` with the default `build`: `dependsOn: ['build']` in `a` reaches `a#build` and `b#build`. A default `build` on a cycle includes none of the cycle's builds.
 - `'build'` or `'a#build'` then picks the edges past `a#build` too: picking it alone left the key unmoved by an edit in `b`.
+
+</div>
+</details>
+
+##### `inputs.external` (optional, default = all)
+
+Which external dependencies count toward this task's key, by name.
+
+```ts
+build: {
+  exec: { command: 'vite build' },
+  inputs: { files: ['src/**'], external: ['vite', 'clsx'] },
+}
+```
+
+| Write              | Means                                   |
+| ------------------ | --------------------------------------- |
+| `['vite', 'clsx']` | those two, each with what it depends on |
+| `['@types/*']`     | every name starting `@types/`           |
+| `['*', '!lodash']` | all but `lodash`                        |
+| `[]`               | none                                    |
+
+Default: every dependency this project and the root declare, as `['*']`.
+
+<details class="vx-deeper" data-level="3">
+<summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
+<div class="vx-deeper-body">
+
+- A lockfile plugin that keys each project answers the names: those this project's and the root's manifests declare, in any dependency field. A workspace package is a name like any other.
+- Each name brings what it reaches; a name both declare brings both. What every name shares (install-wide settings, patches naming no package) stays in the key, `[]` included.
+- Entries apply in order, last match wins; `!` excludes; `*` is the only wildcard and matches any characters, `/` included.
+- `vx why` names each part: `@vzn/vx-lockfile/bun:clsx`.
+- `--affected` selects the task only through a name it lists, or the shared part.
+- `package.json` keys the task only when `inputs.files` covers it (`**` does), and then whole. A lockfile-only update moves only the names that changed.
+- Refused when the config loads: a non-array, an empty or duplicate entry, whitespace, `=`, `..`, a leading `.` or `/`, `?[]{}`, and a list whose first entry is a `!`.
+- Refused by `vx lock`: an exact name nothing declares (a typo, a package only a dependency depends on), and a `!` entry that takes back nothing. A `*` pattern may match none.
+- Also refused by `vx lock`: the field with no plugin that keys names (Yarn 1, pnpm's `excludeLinksFromLockfile`, `scope: 'workspace'`).
 
 </div>
 </details>
@@ -3925,6 +3963,9 @@ The messages you meet most:
 | `<list>: "<name>" — * is the only wildcard in env names`                                                                                                            | `?`, `[]` or `{}` in an env name.                                                                                                                                                                                                                                              |
 | `inputs.runtime must be an array of non-empty shell command strings with no NUL`                                                                                    | An entry that is not a string, is blank (whitespace alone runs as a no-op) or holds a NUL.                                                                                                                                                                                     |
 | `inputs.workspaceRuntime must be an array of non-empty shell command strings with no NUL`                                                                           | An entry that is not a string, is blank (whitespace alone runs as a no-op) or holds a NUL.                                                                                                                                                                                     |
+| `inputs.external must be an array of dependency names`                                                                                                              | A non-array, or an entry that is not a string.                                                                                                                                                                                                                                 |
+| `inputs.external: "<entry>" is no dependency name`                                                                                                                  | An empty entry, whitespace, `=`, `..`, a leading `.` or `/`.                                                                                                                                                                                                                   |
+| `inputs.external: "<entry>" comes first, so it takes back nothing`                                                                                                  | The list starts with a `!` entry.                                                                                                                                                                                                                                              |
 | `inputs.tasks must be an array of non-empty strings`                                                                                                                | An entry that is not a string or is empty, or a bare string for the list.                                                                                                                                                                                                      |
 | `inputs.tasks: "<name>" names no task in <task>.dependsOn`                                                                                                          | An exact entry no `dependsOn` entry of its form names.                                                                                                                                                                                                                         |
 | `inputs.tasks: every entry is a negation, which selects NOTHING`                                                                                                    | Only `!` entries: a `!` entry only takes back what a positive entry selected.                                                                                                                                                                                                  |

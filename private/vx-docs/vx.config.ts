@@ -146,7 +146,7 @@ export default defineProject({
         },
       },
       inputs: {
-        files: ['scripts/import-docs.ts'],
+        files: ['package.json', 'scripts/import-docs.ts'],
       },
       outputs: { files: IMPORTED },
       cache: true,
@@ -178,7 +178,7 @@ export default defineProject({
         },
       },
       inputs: {
-        files: ['scripts/bench-data.ts', 'src/bench/format.ts'],
+        files: ['package.json', 'scripts/bench-data.ts', 'src/bench/format.ts'],
       },
       outputs: { files: ['measured/bench.json'] },
       cache: true,

@@ -9,8 +9,7 @@
       },
       "inputs": {
         "files": [
-          "src/**",
-          "package.json"
+          "src/**"
         ]
       },
       "outputs": {
@@ -29,8 +28,7 @@
       },
       "inputs": {
         "files": [
-          "tests/**",
-          "package.json"
+          "tests/**"
         ]
       },
       "outputs": {

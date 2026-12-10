@@ -36,8 +36,8 @@ opt _out_ via `cache: false`. We chose the strictest of the three.
 Core keys no package file: no `package.json`, lockfile or install
 setting is a part of its own. A `package.json` keys a task as an input
 it lists (step 11), a lockfile or install setting as a plugin's key
-material (step 9); `@vzn/vx-lockfile`'s `bun()`, `pnpm()`, `npm()` and
-`yarn()` add both. Without a lockfile plugin an install moves no key, so
+material (step 9), as `@vzn/vx-lockfile`'s `bun()`, `pnpm()`, `npm()` and
+`yarn()` add them. Without a lockfile plugin an install moves no key, so
 a JS workspace declares one (`vx init` and `@vzn/vx-migrate` write it).
 
 The cache key for one task is a **16-hex xxHash3 digest**, seed-chained
@@ -1567,7 +1567,7 @@ A task's cache becomes invalid when any of these change:
 | Any package manager updates a lockfile (`pnpm`, `npm`, `yarn`, `bun`)                                                                    | step 9 — the `key` material of the plugin that claims it (`@vzn/vx-lockfile`: only the projects whose dependency closure moved); **NOT a trigger** with no such plugin, since core keys no package file |
 | Edit an install setting (`.npmrc`, `bunfig.toml`, `pnpm-workspace.yaml`, `.yarnrc.yml`, `.yarnrc`)                                       | step 9 — the claiming lockfile plugin folds it whole into every task; **NOT a trigger** without one                                                                                                     |
 | Edit `package.json`'s `workspaces` field                                                                                                 | membership: a project that joins or leaves changes which projects exist and which nested dirs its parent's globs exclude (step 11)                                                                      |
-| Edit the project's `package.json` (dep / version / scripts change)                                                                       | step 11 — an input file of every cached task when `@vzn/vx-lockfile` is declared (it adds `package.json` to `inputs.files`), or when a task lists it; **NOT a trigger** otherwise                       |
+| Edit the project's `package.json` (dep / version / scripts change)                                                                       | step 11 — when a task's inputs list it (`**` does); a dependency change re-keys through the lockfile; **NOT a trigger** otherwise                                                                       |
 | Edit the task's `vx.config.ts`                                                                                                           | step 3 (task config hash)                                                                                                                                                                               |
 | Edit a config file that the task config imports                                                                                          | step 3 once `vx lock` evaluates it again: a run reads the lock and checks no imported file                                                                                                              |
 | Change CLI `forwardArgs` (after `--`)                                                                                                    | step 4                                                                                                                                                                                                  |

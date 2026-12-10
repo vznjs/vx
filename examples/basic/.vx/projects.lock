@@ -1,15 +1,15 @@
 {"version":10}
 app	{"path":"packages/app"}
-#2ly5fxw
-{"cache":true,"dependsOn":["^build"],"exec":{"command":"bun build src/main.js --outfile dist/app.js"},"inputs":{"files":["src/**","package.json"]},"outputs":{"files":["dist/**"]}}
+#gdt7mk8
+{"cache":true,"dependsOn":["^build"],"exec":{"command":"bun build src/main.js --outfile dist/app.js"},"inputs":{"files":["src/**"]},"outputs":{"files":["dist/**"]}}
 	build
 #w1kodr5
 {"dependsOn":["build","test"]}
 	ci
-#3m7y962
-{"cache":true,"dependsOn":["build"],"exec":{"command":"sh tests/main.sh"},"inputs":{"files":["tests/**","package.json"]},"outputs":{"files":[]}}
+#3tf8fk0
+{"cache":true,"dependsOn":["build"],"exec":{"command":"sh tests/main.sh"},"inputs":{"files":["tests/**"]},"outputs":{"files":[]}}
 	test
 lib	{"path":"packages/lib"}
-#1k8ks7f
-{"cache":true,"exec":{"command":"mkdir -p dist && cp src/*.js dist/"},"inputs":{"files":["src/**","package.json"]},"outputs":{"files":["dist/**"]}}
+#2oskfgu
+{"cache":true,"exec":{"command":"mkdir -p dist && cp src/*.js dist/"},"inputs":{"files":["src/**"]},"outputs":{"files":["dist/**"]}}
 	build

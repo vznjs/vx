@@ -105,8 +105,7 @@
           "!src/content/docs/cli/**",
           "!src/content/docs/schema/**",
           "!public/_img/**",
-          "!dist/**",
-          "package.json"
+          "!dist/**"
         ]
       },
       "outputs": {
@@ -138,8 +137,8 @@
       },
       "inputs": {
         "files": [
-          "scripts/import-docs.ts",
-          "package.json"
+          "package.json",
+          "scripts/import-docs.ts"
         ]
       },
       "outputs": {
@@ -205,9 +204,9 @@
       },
       "inputs": {
         "files": [
+          "package.json",
           "scripts/bench-data.ts",
-          "src/bench/format.ts",
-          "package.json"
+          "src/bench/format.ts"
         ]
       },
       "outputs": {
@@ -409,8 +408,7 @@
           "!src/content/docs/cli/**",
           "!src/content/docs/schema/**",
           "!public/_img/**",
-          "!dist/**",
-          "package.json"
+          "!dist/**"
         ]
       },
       "outputs": {

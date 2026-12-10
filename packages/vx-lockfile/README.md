@@ -11,7 +11,6 @@ So `pnpm update foo` (or `bun add`, `npm install`, `yarn up`) re-keys only the p
 Each plugin also:
 
 - gives vx the **projects, names and edges the lockfile records** (`discover`);
-- adds each package's manifest to its cached tasks' inputs: `package.json`, or under `pnpm()` a `package.json5` or `package.yaml` where it has none, as pnpm reads them;
 - hashes the manager's install settings into every task.
 
 It has no dependencies. It uses Bun's own YAML and JSONC parsers, and yarn's own readers (classic, and berry's).
@@ -422,15 +421,9 @@ So any edit to a workspace manifest re-keys every project and selects every proj
 
 ## The manifest as an input
 
-Each task's inputs include its project's manifest, so an edit to `package.json` re-keys that project's tasks.
+The plugin adds nothing to a task's inputs. A task whose command reads `package.json` lists it, and `**` covers it; `src/**` does not.
 
-Every task with `inputs` of a project the lockfile lists, cached or not, gets its literal manifest appended to `inputs.files` (the `project` stage).
-
-Through `^` keys, the edit also re-keys its dependants.
-
-The manifest is `package.json`. Under `pnpm()` it is `package.json5` or `package.yaml` where the package has no `package.json`, as pnpm reads them (one stat per project a run).
-
-A task with no `inputs` stays keyless. One whose inputs already name its manifest is left alone, and so is one whose own `!` entry takes it back (`!**/*.json`): core refuses a literal a negation takes back.
+A dependency change still re-keys every task of the projects it reaches, through the lockfile, whatever `inputs.files` says.
 
 A task that rewrites its own `package.json` with the same bytes (tsdown) keeps its hits under `inputs.stability: { strategy: 'mutable' }`.
 

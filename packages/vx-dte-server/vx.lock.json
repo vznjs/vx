@@ -12,8 +12,8 @@
       ],
       "inputs": {
         "files": [
-          "src/**",
-          "package.json"
+          "package.json",
+          "src/**"
         ]
       }
     },
@@ -96,8 +96,7 @@
       ],
       "inputs": {
         "files": [
-          "**/*",
-          "package.json"
+          "**/*"
         ]
       },
       "outputs": {
@@ -163,11 +162,11 @@
       ],
       "inputs": {
         "files": [
+          "package.json",
           "Dockerfile",
           "src/**",
           "tests/docker/**",
-          "tests/conformance.ts",
-          "package.json"
+          "tests/conformance.ts"
         ],
         "workspaceFiles": [
           "packages/vx-devtools/package.json",

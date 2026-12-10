@@ -72,8 +72,7 @@
       ],
       "inputs": {
         "files": [
-          "**/*",
-          "package.json"
+          "**/*"
         ]
       },
       "outputs": {
@@ -129,9 +128,9 @@
       ],
       "inputs": {
         "files": [
+          "package.json",
           "compose.yaml",
-          "tests/smoke.sh",
-          "package.json"
+          "tests/smoke.sh"
         ],
         "workspaceFiles": [
           "packages/vx-dte-server/Dockerfile",

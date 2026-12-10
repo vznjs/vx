@@ -8,7 +8,15 @@
 // ancestor directory's, else `node_modules/d` — Node's own walk.
 
 import { reachDigests } from '@vzn/vx'
-import { type LockfileImporter, reachedImporters, withTransitive } from './graph.js'
+import {
+  externalDigests,
+  type LockfileImporter,
+  type NamedEdges,
+  reachedImporters,
+  sectionsByName,
+  tagName,
+  withTransitive,
+} from './graph.js'
 import { depsOf, peerOnly, record, sectionsOf } from './json.js'
 
 // The graph the digest built from this parse, for `importerLinks`: `vx
@@ -227,7 +235,13 @@ export function importerDigests(
 function buildGraph(
   lock: Lockfile,
   files: ReadonlyMap<string, string>,
-): { index: Map<string, number>; material: string[]; edges: number[][] } {
+): {
+  index: Map<string, number>
+  material: string[]
+  edges: number[][]
+  tags: NamedEdges
+  own: Map<number, string>
+} {
   const index = new Map<string, number>()
   const material: string[] = []
   const edges: number[][] = []
@@ -259,8 +273,18 @@ function buildGraph(
     }
     if (i !== undefined) material[i] += own
   }
+  // What an importer holds beyond its names, and what each of those brings.
+  const tags: NamedEdges = new Map()
+  const own = new Map<number, string>()
+  for (const [p, e] of lock.packages) {
+    if (p !== '' && !e.isWorkspace) continue
+    const i = index.get(p)!
+    own.set(i, material[i]!.replace(`\nsections\0${e.sections}`, ''))
+    for (const [name, line] of sectionsByName(e.sections)) tagName(tags, i, name, undefined, line)
+  }
   for (const [p, e] of lock.packages) {
     const from = index.get(p)!
+    const importer = own.has(from)
     if (e.link !== undefined) {
       const target = index.get(e.link)
       if (target !== undefined) edges[from]!.push(target)
@@ -269,11 +293,29 @@ function buildGraph(
     }
     for (const [name, spec] of e.deps) {
       const target = resolve(lock, p, name)
-      if (target !== undefined) edges[from]!.push(index.get(target)!)
-      else material[from] += `\nunresolved\0${name}\0${spec}`
+      if (target !== undefined) {
+        edges[from]!.push(index.get(target)!)
+        if (importer) tagName(tags, from, name, index.get(target)!)
+      } else {
+        material[from] += `\nunresolved\0${name}\0${spec}`
+        if (importer) tagName(tags, from, name, undefined, `unresolved\0${spec}`)
+      }
     }
   }
-  return { index, material, edges }
+  return { index, material, edges, tags, own }
+}
+
+/** Each importer's external digests (`LockfileClaimOptions.external`), over the graph `importerDigests` folds. */
+export function importerExternal(
+  lock: Lockfile,
+  files: ReadonlyMap<string, string> = new Map(),
+): ReturnType<typeof externalDigests> {
+  const { index, material, edges, tags, own } = buildGraph(lock, files)
+  const importers = new Map<string, number>()
+  for (const [p, e] of lock.packages)
+    if (p === '' || e.isWorkspace) importers.set(p === '' ? '.' : p, index.get(p)!)
+  const global = Bun.hash.xxHash3(lock.global).toString(16).padStart(16, '0')
+  return externalDigests(edges, reachDigests({ material, edges }), importers, own, tags, global)
 }
 
 /**

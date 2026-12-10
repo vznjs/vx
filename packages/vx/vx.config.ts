@@ -639,7 +639,7 @@ export default defineProject({
     build: {
       description:
         'nothing to build — core is consumed as source; the release binaries are compile',
-      inputs: { files: ['src/**', 'tsconfig.json'] },
+      inputs: { files: ['package.json', 'src/**', 'tsconfig.json'] },
     },
 
     // What only a push to main runs (.vx/workspace.ts's `main` pipeline).
@@ -690,6 +690,7 @@ export default defineProject({
       description: 'the files the site reads from core besides src',
       inputs: {
         files: [
+          'package.json',
           'docs/*.md',
           'docs/modules/*.md',
           'docs/design/*.md',
@@ -706,7 +707,7 @@ export default defineProject({
     // never run, its key reaches their test and lint tasks (`^testing`).
     testing: {
       description: "the test helpers core's dependants import",
-      inputs: { files: ['tests/helpers/**'] },
+      inputs: { files: ['package.json', 'tests/helpers/**'] },
     },
 
     lint: {

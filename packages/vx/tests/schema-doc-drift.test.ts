@@ -305,6 +305,43 @@ const CASES: Array<[string, () => string | null | Promise<string | null>]> = [
     () => validated({ tasks: { b: { ...ok, outputs: { files: [] }, cache: true } } }),
   ],
   [
+    'inputs.external must be an array of dependency names',
+    () =>
+      validated({
+        tasks: {
+          b: { ...ok, inputs: { files: [], external: 'x' }, outputs: { files: [] }, cache: true },
+        },
+      }),
+  ],
+  [
+    'inputs.external: "<entry>" is no dependency name',
+    () =>
+      validated({
+        tasks: {
+          b: {
+            ...ok,
+            inputs: { files: [], external: ['../x'] },
+            outputs: { files: [] },
+            cache: true,
+          },
+        },
+      }),
+  ],
+  [
+    'inputs.external: "<entry>" comes first, so it takes back nothing',
+    () =>
+      validated({
+        tasks: {
+          b: {
+            ...ok,
+            inputs: { files: [], external: ['!x'] },
+            outputs: { files: [] },
+            cache: true,
+          },
+        },
+      }),
+  ],
+  [
     'inputs.files must be an array',
     () =>
       validated({

@@ -11,7 +11,16 @@
 // Bun.JSONC is the parser: no dependency, and the file is Bun's own.
 
 import { reachDigests } from '@vzn/vx'
-import { type LockfileImporter, newGraph, reachedImporters, withTransitive } from './graph.js'
+import {
+  externalDigests,
+  type LockfileImporter,
+  type NamedEdges,
+  newGraph,
+  reachedImporters,
+  sectionsByName,
+  tagName,
+  withTransitive,
+} from './graph.js'
 import { depsOf, peerOnly, record, sectionsOf, stable, type Json } from './json.js'
 import { joinPosix, resolvePosix } from './posix.js'
 
@@ -521,6 +530,19 @@ export function importerDigests(
   return out
 }
 
+/** Each importer's external digests (`LockfileClaimOptions.external`), over the graph `importerDigests` folds. */
+export function importerExternal(
+  lock: Lockfile,
+  files: ReadonlyMap<string, string> = new Map(),
+): ReturnType<typeof externalDigests> {
+  const g = buildGraph(lock, files)
+  const { material, edges, importers, loose, named, own } = g
+  const globalMaterial =
+    loose.length === 0 ? lock.global : `${lock.global}\0${JSON.stringify(loose)}`
+  const global = Bun.hash.xxHash3(globalMaterial).toString(16).padStart(16, '0')
+  return externalDigests(edges, reachDigests({ material, edges }), importers, own, named, global)
+}
+
 /** The lockfile as one graph, each importer's node by dir, and the patches naming no entry. */
 function buildGraph(
   lock: Lockfile,
@@ -531,8 +553,12 @@ function buildGraph(
   edges: number[][]
   importers: Map<string, number>
   loose: [string, string, string][]
+  named: NamedEdges
+  own: Map<number, string>
 } {
   const { index, material, edges, node } = newGraph()
+  const named: NamedEdges = new Map()
+  const own = new Map<number, string>()
   // The name a package is installed under and what it is, not where: a re-hoist
   // (`is-odd/is-number` → `is-number`, one version) re-keyed every project
   // reaching it with the same bytes installed. Where it sits still decides what
@@ -548,7 +574,11 @@ function buildGraph(
       const name = installName(p)
       const ws = dir.slice(0, Math.max(0, dir.length - `/node_modules/${name}`.length))
       if (dir === joinPosix(ws, `node_modules/${name}`) && ws !== '' && lock.workspaces.has(ws)) {
-        if (!index.has(dir)) node(dir, `copy\0${dir}\0${files.get(dir) ?? ''}`)
+        // Every entry of one `file:` source lists every workspace's copy: the
+        // copy is one node, wired once, or a third workspace adding the
+        // dependency moved the others' per-name digests.
+        if (index.has(dir)) continue
+        node(dir, `copy\0${dir}\0${files.get(dir) ?? ''}`)
         ownCopies.push([ws, name, index.get(dir)!])
       } else material[index.get(p)!] += `\nfile\0${files.get(dir) ?? ''}`
     }
@@ -579,8 +609,12 @@ function buildGraph(
     if (list === undefined) copies.set(name, [i])
     else list.push(i)
   }
-  const peerCopies = (from: number, peers: ReadonlySet<string>): void => {
-    for (const name of peers) for (const i of copies.get(name) ?? []) edges[from]!.push(i)
+  const peerCopies = (from: number, peers: ReadonlySet<string>, tag = false): void => {
+    for (const name of peers)
+      for (const i of copies.get(name) ?? []) {
+        edges[from]!.push(i)
+        if (tag) tagName(named, from, name, i)
+      }
   }
   for (const [p, e] of lock.packages) {
     const from = index.get(p)!
@@ -598,18 +632,26 @@ function buildGraph(
     // Its dir, as pnpm's importers fold theirs. And its version: `bun pm pack`
     // writes it in place of a dependent's `workspace:*`, so a bump left the
     // dependent's tarball replayed.
-    const own = node(
+    const at = node(
       `workspace\0${dir}`,
       `workspace\0${dir}\nsections\0${lock.workspaceSections.get(dir)}\nversion\0${lock.workspaceVersions.get(dir) ?? ''}`,
     )
-    importers.set(dir, own)
+    importers.set(dir, at)
+    own.set(at, `workspace\0${dir}\nversion\0${lock.workspaceVersions.get(dir) ?? ''}`)
+    for (const [name, line] of sectionsByName(lock.workspaceSections.get(dir)))
+      tagName(named, at, name, undefined, line)
     const from = importerFrom(lock, dir)
     for (const [name, spec] of deps) {
       const target = resolve(lock, from, name)
-      if (target !== undefined) edges[own]!.push(index.get(target)!)
-      else material[own] += `\nunresolved\0${name}\0${spec}`
+      if (target !== undefined) {
+        edges[at]!.push(index.get(target)!)
+        tagName(named, at, name, index.get(target)!)
+      } else {
+        material[at] += `\nunresolved\0${name}\0${spec}`
+        tagName(named, at, name, undefined, `unresolved\0${spec}`)
+      }
     }
-    peerCopies(own, lock.workspacePeers.get(dir)!)
+    peerCopies(at, lock.workspacePeers.get(dir)!, true)
   }
   // Its workspace reads it, and so does a workspace below it that asks for
   // the name and has no copy of its own (it hashes as none): Node looks up
@@ -622,7 +664,10 @@ function buildGraph(
   for (const [dir, name, copy] of ownCopies) {
     for (const [w, deps] of lock.workspaces) {
       const below = w.startsWith(`${dir}/`) && deps.has(name) && !owns.has(`${w}\0${name}`)
-      if (w === dir || below) edges[importers.get(w)!]!.push(copy)
+      if (w === dir || below) {
+        edges[importers.get(w)!]!.push(copy)
+        tagName(named, importers.get(w)!, name, copy)
+      }
     }
   }
   // A workspace package's node carries no dependencies of its own — they
@@ -633,7 +678,7 @@ function buildGraph(
     const target = dir === undefined ? undefined : importers.get(dir)
     if (target !== undefined) edges[index.get(p)!]!.push(target)
   }
-  return { index, material, edges, importers, loose }
+  return { index, material, edges, importers, loose, named, own }
 }
 
 /** The name a package key installs under: its last segment, scope included. */

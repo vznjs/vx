@@ -13,7 +13,16 @@
 
 import path from 'node:path'
 import { reachDigests } from '@vzn/vx'
-import { type LockfileImporter, newGraph, reachedImporters, withTransitive } from './graph.js'
+import {
+  externalDigests,
+  type LockfileImporter,
+  type NamedEdges,
+  newGraph,
+  reachedImporters,
+  sectionsByName,
+  tagName,
+  withTransitive,
+} from './graph.js'
 import { type Json, readUtf8, record, sectionsOf, stable } from './json.js'
 import { topLevel, v13Document } from './pnpm-blocks.js'
 import { fromV13 } from './pnpm-v13.js'
@@ -301,6 +310,28 @@ function patchOf(lock: Lockfile, snapshot: string): string {
 }
 
 /**
+ * Each importer's external digests (`LockfileClaimOptions.external`), over
+ * the graph `importerDigests` folds. Undefined when the file leaves out
+ * the importers' links (`excludeLinksFromLockfile`): then each digest
+ * folds them all, and no name stands for what it reaches.
+ */
+export function importerExternal(
+  lock: Lockfile,
+  files: ReadonlyMap<string, string> = new Map(),
+  hoisted = false,
+): ReturnType<typeof externalDigests> | undefined {
+  if (lock.excludesLinks) return undefined
+  const g = buildGraph(lock, files)
+  const folded = hoisted ? withVariants(lock, g) : g
+  const importers = new Map(
+    [...lock.importers.keys()].map((dir) => [dir, g.index.get(importerNode(dir))!]),
+  )
+  const own = new Map([...importers].map(([dir, i]) => [i, importerNode(dir)]))
+  const global = Bun.hash.xxHash3(lock.global).toString(16).padStart(16, '0')
+  return externalDigests(folded.edges, reachDigests(folded), importers, own, g.tags, global)
+}
+
+/**
  * Every importer's digest: the lockfile as one graph (importers and
  * snapshots alike), each node's material its identity, and core's
  * `reachDigests` folding what every node reaches (components, so pnpm's
@@ -387,6 +418,8 @@ interface Graph {
   readonly material: string[]
   /** out-edges, by index */
   readonly edges: number[][]
+  /** what each importer's declared names bring (`externalDigests`) */
+  readonly tags: NamedEdges
 }
 
 function importerNode(dir: string): string {
@@ -562,14 +595,22 @@ function buildGraph(lock: Lockfile, files: ReadonlyMap<string, string>): Graph {
       .sort()
       .join('\0')}`
   }
+  const tags: NamedEdges = new Map()
   for (const [dir, deps] of lock.importers) {
     const from = index.get(importerNode(dir))!
     named(from, deps)
+    for (const [name, line] of sectionsByName(lock.sections.get(dir)))
+      tagName(tags, from, name, undefined, line)
     for (const [name, version] of deps) {
+      const e0 = edges[from]!.length
+      const m0 = material[from]!.length
       link(from, `importer ${dir}`, dir, name, version)
       for (const copy of fileCopies(lock, dir, name, version)) {
         material[from] += `\ncopy\0${copy}\0${files.get(copy) ?? ''}`
       }
+      // What this name alone brought: its edges and the material it added.
+      for (const t of edges[from]!.slice(e0)) tagName(tags, from, name, t)
+      tagName(tags, from, name, undefined, `version\0${version}${material[from]!.slice(m0)}`)
     }
   }
   for (const [key, deps] of lock.snapshots) {
@@ -577,7 +618,7 @@ function buildGraph(lock: Lockfile, files: ReadonlyMap<string, string>): Graph {
     named(from, deps)
     for (const [name, version] of deps) link(from, key, '.', name, version)
   }
-  return { index, material, edges }
+  return { index, material, edges, tags }
 }
 
 /**

@@ -193,6 +193,10 @@
               "$ref": "#/$defs/stringList",
               "description": "commands whose output is keyed, run at the workspace root"
             },
+            "external": {
+              "$ref": "#/$defs/stringList",
+              "description": "the external dependencies whose resolution is keyed, by name, as written; absent: all of them"
+            },
             "stability": {
               "type": "object",
               "description": "what a run does when an input changes while the task runs",

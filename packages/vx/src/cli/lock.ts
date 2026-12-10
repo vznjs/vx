@@ -19,6 +19,7 @@ import {
   addedByPlugin,
   applyGraphStage,
   claimedDigests,
+  claimedExternal,
   lockDiscovery,
   withRecordedExtras,
   fingerprintClaims,
@@ -91,6 +92,7 @@ import {
   type Lockfile,
   type ProjectMeta,
   pathName,
+  deadExternal,
 } from '../workspace/index.js'
 import { taskEdgesFrom } from './select.js'
 import { loadCliWorkspace, warnToStderr } from './workspace-config.js'
@@ -456,6 +458,12 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
       return answer?.asRecorded === true ? answer.projects : undefined
     }
     checkBracketLiterals(root, projects.values())
+    await checkExternal(projects.values(), claims, {
+      workspaceRoot: root,
+      cacheDir,
+      warn,
+      projects: metas,
+    })
     const badNetwork = await networkPatternRefusal(projects.values())
     if (badNetwork !== undefined) throw new UserError(badNetwork, 'VX_E_LOCK')
     const names = new Set<string>()
@@ -1602,4 +1610,45 @@ async function checkLock(root: string, json: boolean): Promise<number> {
   const mapped = bare.length === 0 ? '' : `; mapped by a plugin: ${bareNames(bare)}`
   ui.print('out', ui.status('ok', 'vx lock --check', `up to date (${audited}${mapped})`))
   return 0
+}
+
+/**
+ * Each task's `inputs.external` against what the lockfile claims answer: a
+ * task listing it with no claimant that keys names, or an entry that does
+ * nothing over the project's declared names (a typo, a transitive package),
+ * is refused here, where the config is named, not left to key nothing.
+ */
+async function checkExternal(
+  entries: Iterable<{ name: string; config: ProjectConfig }>,
+  claims: ReturnType<typeof fingerprintClaims>,
+  ctx: Parameters<typeof claimedExternal>[2],
+): Promise<void> {
+  const wanting = [...entries].flatMap((e) =>
+    Object.entries(e.config.tasks ?? {})
+      .filter(([, t]) => t.inputs?.external !== undefined)
+      .map(([task, t]) => ({ project: e.name, task, patterns: t.inputs!.external! })),
+  )
+  if (wanting.length === 0) return
+  const answers = (
+    await Promise.all([...claims].map(([file, plugin]) => claimedExternal(plugin, file, ctx)))
+  ).filter((a) => a !== undefined)
+  for (const { project, task, patterns } of wanting) {
+    const at = `${project}#${task}.inputs.external`
+    if (answers.length === 0)
+      throw new UserError(
+        `${at}: no plugin keys this project's dependencies by name — declare a lockfile plugin that keys each project on its own dependencies, or drop inputs.external`,
+        'VX_E_LOCK',
+      )
+    const names = [...new Set(answers.flatMap((a) => a.get(project) ?? []))].sort()
+    const dead = deadExternal(patterns, names)
+    if (dead.length > 0) {
+      const shown = names.length > 12 ? `${names.slice(0, 12).join(', ')}, …` : names.join(', ')
+      throw new UserError(
+        `${at}: ${dead.map((d) => JSON.stringify(d)).join(', ')} ${dead.length === 1 ? 'does' : 'do'} nothing — ` +
+          `an entry names a dependency this project or the root declares, and a \`!\` entry takes back one an earlier entry selected ` +
+          `(declared: ${shown === '' ? 'none' : shown})`,
+        'VX_E_LOCK',
+      )
+    }
+  }
 }

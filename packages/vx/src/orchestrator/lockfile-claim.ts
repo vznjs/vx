@@ -29,9 +29,10 @@ import {
   writeLockfileMemo,
 } from '../memo/index.js'
 import { relPosix, UserError, xxh3, xxh3hex } from '../util/index.js'
-import { BASE_SIDE } from '../workspace/index.js'
+import { BASE_SIDE, externalSelects } from '../workspace/index.js'
 import type { TaskNode } from '../graph/index.js'
 import type {
+  ExternalMoved,
   FingerprintChange,
   FingerprintClaim,
   FingerprintContext,
@@ -93,7 +94,26 @@ export interface LockfileClaimOptions<L = unknown> {
    * per distinct content.
    */
   readonly recorded?: (text: string) => ReadonlyMap<string, readonly string[]>
+  /**
+   * Each member's external dependencies by declared name, for a task's
+   * `inputs.external`: member directory → `install`, what every name
+   * shares (the install-wide settings, and what the member's node holds
+   * beyond its names), and `names`, each declared name → a digest of what
+   * it reaches. Undefined for a file that records no dependencies per
+   * member (yarn 1): a task listing `external` is then refused at `vx lock`.
+   * Called once per distinct content, as `digest` is.
+   */
+  readonly external?: (
+    text: string,
+    files: ReadonlyMap<string, string>,
+  ) => ExternalDigests | undefined
 }
+
+/** `LockfileClaimOptions.external`'s answer: member directory → its external dependencies. */
+export type ExternalDigests = ReadonlyMap<
+  string,
+  { readonly install: string; readonly names: ReadonlyMap<string, string> }
+>
 
 /** What a lockfile plugin spreads into `definePlugin` (`fingerprint`, `key`), and `links` for its own stages. */
 export interface LockfileClaimHooks<L = unknown> {
@@ -363,6 +383,12 @@ export function lockfileClaim<L = unknown>(
   }
   // Per run: every `key` call of one run gets the same context object.
   const perRun = new WeakMap<object, Promise<Digests<L>>>()
+  const externalPerRun = new WeakMap<object, Promise<ExternalDigests | undefined>>()
+  // Per workspace root: the last external digests, by the `lock` they are of.
+  const externalSeen = new Map<string, { lock: string; external: ExternalDigests | undefined }>()
+  // Its own memo row: the digests by name live beside, not in, the
+  // claimant's row, which a run reads without them.
+  const externalClaimant = xxh3hex(`${claimant}\0external`)
   const lockedPerRun = new WeakMap<
     object,
     Promise<((dir: string) => string | undefined) | undefined>
@@ -573,6 +599,68 @@ export function lockfileClaim<L = unknown>(
     asOfSeen.set(ctx.workspaceRoot, { identity, memo })
     return answer(memo)
   }
+  /**
+   * `external`'s answer for the file and its extra files as `d` read them;
+   * undefined when the plugin keys no name. The memo keeps it by `d.lock`,
+   * so a warm run parses nothing.
+   */
+  const externalOf = async (
+    workspaceRoot: string,
+    cacheDir: string,
+    d: Digests<L>,
+    run: ExtraHashes | undefined,
+  ): Promise<ExternalDigests | undefined> => {
+    const ext = options.external
+    if (ext === undefined || d.lock === '') return undefined
+    const last = externalSeen.get(workspaceRoot)
+    if (last?.lock === d.lock) return last.external
+    let external: ExternalDigests | undefined
+    const memo = readLockfileMemo(cacheDir, file, externalClaimant)
+    if (memo !== undefined && memo.version === version && memo.lock === d.lock) {
+      const held = memo.edges as Record<string, [string, Record<string, string>]> | null
+      external =
+        held === null || Object.hasOwn(held, '\0none')
+          ? undefined
+          : new Map(
+              Object.entries(held).map(([m, [install, names]]) => [
+                m,
+                { install, names: new Map(Object.entries(names)) },
+              ]),
+            )
+    } else {
+      const bytes = await Bun.file(path.join(workspaceRoot, file)).bytes()
+      const files = new Map(
+        await Promise.all(
+          d.extras.map(async (rel) => [rel, await hashExtra(workspaceRoot, rel, run)] as const),
+        ),
+      )
+      external = ext(decode(bytes), files)
+      writeLockfileMemo(cacheDir, file, externalClaimant, {
+        version,
+        lock: d.lock,
+        extras: {},
+        importers: null,
+        edges:
+          external === undefined
+            ? { '\0none': true }
+            : Object.fromEntries(
+                [...external].map(([m, e]) => [m, [e.install, Object.fromEntries(e.names)]]),
+              ),
+      })
+    }
+    externalSeen.set(workspaceRoot, { lock: d.lock, external })
+    return external
+  }
+  const externalOnce = (ctx: KeyHookContext): Promise<ExternalDigests | undefined> => {
+    let p = externalPerRun.get(ctx)
+    if (p === undefined) {
+      p = loadOnce(ctx).then((d) =>
+        externalOf(ctx.workspaceRoot, ctx.cacheDir, d, extraHashesOf(ctx)),
+      )
+      externalPerRun.set(ctx, p)
+    }
+    return p
+  }
   const loadOnce = (ctx: KeyHookContext): Promise<Digests<L>> => {
     let p = perRun.get(ctx)
     if (p === undefined) {
@@ -616,13 +704,47 @@ export function lockfileClaim<L = unknown>(
         }
         const before = sideOf(change.before, 'before', BASE_SIDE)
         const after = sideOf(change.after, 'after', `in the working tree`)
-        const names: string[] = []
+        // By name too, for a task that keys on some of them
+        // (`inputs.external`): the parts its key folds, on each side.
+        const ext = options.external
+        const externalOn = (bytes: Uint8Array, pick: 'before' | 'after') =>
+          ext === undefined ? undefined : ext(decode(bytes), extrasOf(pick))
+        const extBefore = externalOn(change.before, 'before')
+        const extAfter = extBefore === undefined ? undefined : externalOn(change.after, 'after')
+        const names: Array<string | ExternalMoved> = []
         for (const p of ctx.projects) {
           const member = memberOf(ctx.workspaceRoot, p.dir)
-          if (digestFor(before, member) !== digestFor(after, member)) names.push(p.name)
+          const whole = digestFor(before, member) !== digestFor(after, member)
+          if (extBefore === undefined || extAfter === undefined) {
+            if (whole) names.push(p.name)
+            continue
+          }
+          const was = externalParts(extBefore, member, undefined)
+          const now = externalParts(extAfter, member, undefined)
+          const moved = [...new Set([...Object.keys(was), ...Object.keys(now)])]
+            .filter((n) => was[n] !== now[n])
+            .sort()
+          if (whole || moved.length > 0) names.push({ project: p.name, moved })
         }
         return names
       },
+      ...(options.external !== undefined && scope === 'project'
+        ? {
+            async external(_file: string, ctx: FingerprintContext) {
+              const d = await load(ctx.workspaceRoot, ctx.cacheDir, false, extraHashesOf(ctx))
+              const ext = await externalOf(ctx.workspaceRoot, ctx.cacheDir, d, extraHashesOf(ctx))
+              if (ext === undefined) return undefined
+              return Object.fromEntries(
+                ctx.projects.map((p) => [
+                  p.name,
+                  Object.keys(externalParts(ext, memberOf(ctx.workspaceRoot, p.dir), undefined))
+                    .filter((n) => n !== '')
+                    .sort(),
+                ]),
+              )
+            },
+          }
+        : {}),
       // What `vx lock` commits and a run checks against: memoized by the
       // file's hash, so a warm run parses nothing.
       async digests(_file: string, ctx: FingerprintContext) {
@@ -659,6 +781,17 @@ export function lockfileClaim<L = unknown>(
     },
     async key(task, ctx) {
       if (scope === 'project') {
+        // A key asked of a bare node (a test, a plugin probing) has no config.
+        const patterns = (task.config as TaskNode['config'] | undefined)?.inputs?.external
+        if (patterns !== undefined && options.external !== undefined) {
+          const ext = await externalOnce(ctx)
+          if (ext !== undefined) {
+            const parts = externalParts(ext, memberOf(ctx.workspaceRoot, task.projectDir), patterns)
+            return Object.fromEntries(
+              Object.entries(parts).map(([n, v]) => [n === '' ? part : `${part}:${n}`, v]),
+            )
+          }
+        }
         const digestOf = await lockedOnce(ctx)
         const digest = digestOf?.(task.projectDir)
         return digest === undefined ? undefined : { [part]: digest }
@@ -698,6 +831,40 @@ function digestFor(members: ReadonlyMap<string, string>, member: string): string
   if (own === undefined) return root ?? 'no-importer'
   if (root === undefined || dir === '.') return own
   return xxh3hex(`${own}\0${root}`)
+}
+
+/**
+ * A project's external parts, as `digestFor` folds its digest: its nearest
+ * listed member's and the root's. `''` is what every name shares (the
+ * install part); each other key a declared name `patterns` selects (all
+ * when undefined), a name both declare folding both.
+ */
+function externalParts(
+  ext: ExternalDigests,
+  member: string,
+  patterns: readonly string[] | undefined,
+): Record<string, string> {
+  let dir = member
+  while (dir !== '.' && !ext.has(dir)) {
+    const slash = dir.lastIndexOf('/')
+    dir = slash === -1 ? '.' : dir.slice(0, slash)
+  }
+  const own = ext.get(dir)
+  const root = dir === '.' ? undefined : ext.get('.')
+  const out: Record<string, string> = {}
+  if (own === undefined) {
+    out[''] = 'no-importer'
+    return out
+  }
+  out[''] = root === undefined ? own.install : xxh3hex(`${own.install}\0${root.install}`)
+  const names = [...new Set([...own.names.keys(), ...(root?.names.keys() ?? [])])].sort()
+  for (const name of names) {
+    if (!externalSelects(patterns, name)) continue
+    const a = own.names.get(name)
+    const b = root?.names.get(name)
+    out[name] = a !== undefined && b !== undefined ? xxh3hex(`${a}\0${b}`) : (a ?? b)!
+  }
+  return out
 }
 
 /** The lockfile's member path for a project directory: `.` for the root, POSIX otherwise. */

@@ -6,8 +6,7 @@
       },
       "inputs": {
         "files": [
-          "src/**",
-          "package.json"
+          "src/**"
         ]
       },
       "outputs": {
