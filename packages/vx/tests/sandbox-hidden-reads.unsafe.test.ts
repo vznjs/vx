@@ -702,8 +702,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     return [r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]
   }
   // tsc prints its diagnostics on stdout; most tools, on stderr. `ls -d`
-  // looks without following links, a stat the observer lets through, as
-  // tsc's own stat goes untraced under strace.
+  // looks without following links.
   const tsc = (file: string, to = '') =>
     `ls -d ${file} >/dev/null 2>&1 || { echo "error TS5058: The specified path does not exist: '${file}'." ${to}; exit 1; }`
 
@@ -713,6 +712,10 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
   it.each([
     ['test -e', '[ -e tsconfig.json ] || echo default'],
     ['stat -L', 'stat -L tsconfig.json >/dev/null 2>&1 || echo default'],
+    // vite's tsconfig lookup lstats `../../tsconfig.build.json`, meets
+    // ENOENT and never opens it: the task failed named nowhere (hono,
+    // 2026-12-10). An lstat is observed too.
+    ['ls -d', 'ls -d tsconfig.json >/dev/null 2>&1 || echo default'],
   ])('a fallback past a hidden file fails: %s', async (_, command) => {
     const [status, lines] = await outcome(command)
     expect(status).toBe('failed')

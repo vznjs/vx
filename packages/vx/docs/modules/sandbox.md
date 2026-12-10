@@ -654,7 +654,7 @@ only where the host has the path; `EACCES` and `EPERM` always count. A
 `chdir` is judged as a probe: `mkdir -p gen/deep`, refused at `gen`, then
 cds into it, and that `ENOENT` was reported, judged a write (nothing on
 the host) and fixed with a file grant `gen` that vx refuses beside `gen/`. The
-stat family stays untraced by strace (the observer reports a following
+stat family stays untraced by strace (the observer reports a
 stat, § The observer): a stop per stat cost `oxlint --type-aware`
 19% (min of 7, 679 → 811 ms) and `git status` 30% (57 → 74), where the
 execs and probes cost nothing measurable (688 and 58). Tracing it was tried
@@ -931,12 +931,16 @@ A stat that follows links is the look before a read: Ubuntu 26's `cat`
 (uutils) `statx`es a file and, on ENOENT, never opens it, so
 `cat cfg || echo default` passed and cached the fallback (the
 conformance case `sandbox/fallback-on-hidden-file-fails`, 2026-11-30).
-The filter lets an fstat (`AT_EMPTY_PATH`) and an lstat
-(`AT_SYMLINK_NOFOLLOW`) through without a round trip: an lstat is a
-walk, git's of its whole index, and a round trip each cost a core test
-shard 10% (min of 4); with them through, 2% (15.46 → 15.82 s, min of 5),
-`ls -lR` of 1,467 files and Bun booting vx unchanged. So `ls`, `find`
-and `[ -L ]` on a hidden path still go unreported.
+The filter lets an fstat (`AT_EMPTY_PATH`) through without a round
+trip: it names no path. An lstat makes one since 2026-12-10: vite's
+tsconfig lookup lstats `../../tsconfig.build.json`, meets ENOENT and
+never opens it, and hono's tests failed in 40 of 45 packages with no line
+from vx. The cost, accepted (M): `tsc -b` over 45 packages 12.2 → 12.8 s
+(min of 5). A walk pays most: `git status` over 3,000 files five times
+633 → 1,064 ms, `find` and `ls -lR` there 456 → 855 ms (min of 7). Its probe
+asks without following the link (`AT_SYMLINK_NOFOLLOW`), so `ls`,
+`find` and `[ -L ]` on a hidden path are reported, and a link whose
+target is hidden is not.
 
 The kernel allows one listener a filter chain, so vx leaves the runtime's
 own write observer out of that task's wrap (its socket's bind and
