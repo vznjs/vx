@@ -2697,11 +2697,9 @@ pack: {
   stale hit.
 - `'\\!cfg'` for a file named `!cfg`, `'golib/**'` for a directory: how
   that key entry is spelled.
-- "does not exist", "could not find", "No rule to make target": on Linux
-  a path a failed task's output calls missing, hidden by the wall but on
-  the host, is named the same way (some stats go unseen).
-- A cached task is then told the key entry too: `inputs.files` in the
-  project, `inputs.workspaceFiles` elsewhere in the workspace.
+- On Linux an `lstat` goes unseen: watching it costs every task about
+  5%. A tool that only lstats a hidden file finds nothing, says "not
+  found", and vx names nothing. Grant the path the tool names.
 - `inputs: { workspaceFiles: ['.oxlintrc.json'] }` beside `read: ['.']`:
   a cached task whose key holds a file no grant reaches fails before it
   runs, naming the read to grant.
