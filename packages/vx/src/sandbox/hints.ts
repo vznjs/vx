@@ -16,7 +16,12 @@ import {
   wildcardAt,
 } from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
-import { deniedCalls, hiddenReadsOutside, refusedWritesOutside } from './violations.js'
+import {
+  deniedCalls,
+  hiddenReadsOutside,
+  observedWrites,
+  refusedWritesOutside,
+} from './violations.js'
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
 import { taskTmpRoot } from './tmp.js'
 import { gitDataDirs } from './request.js'
@@ -808,11 +813,22 @@ export function readableUnder(dir: string, granted: readonly string[]): boolean 
  * of `.` (`**\/*.tsbuildinfo` at the root) is left out: it reaches every
  * grant, and would trace every task's reads to note a rare one.
  */
-function otherHeads(owners: readonly OutputOwnerOf[], root: string, real = true): string[] {
+function otherHeads(
+  owners: readonly OutputOwnerOf[],
+  root: string,
+  real = true,
+  folders = false,
+): string[] {
   const at = real ? toRealPath(root) : root
   return owners
     .filter((o) => o.dependency !== true)
-    .flatMap((o) => o.files.filter((g) => !g.startsWith('!')).map((g) => staticPrefix(g)))
+    .flatMap((o) =>
+      o.files
+        .filter((g) => !g.startsWith('!'))
+        .map((g) => [g, staticPrefix(g)] as const)
+        .filter(([g, h]) => !folders || h !== g)
+        .map(([, h]) => h),
+    )
     .filter((h) => h !== '.' && h !== '')
     .map((h) => (real ? toRealPath(path.join(at, h)) : path.join(at, h)))
 }
@@ -833,6 +849,30 @@ export async function readsOthersOutputs(
   const heads = otherHeads(known.owners, known.root)
   const granted = grantedRead.map((g) => toRealPath(absolutize(g, args.cwd)))
   return heads.some((h) => granted.some((g) => atOrUnder(h, g) || atOrUnder(g, h)))
+}
+
+/**
+ * Whether a granted call opened a folder, asked of the host once a path: a
+ * folder listed is a walk, not a read of what it holds (`tsc --noEmit`
+ * lists a dependency's `dist/` on its way past it, react-router). A
+ * `readlink` reads the link, wherever it leads. A path the host cannot
+ * stat (EACCES, ELOOP) counts as a file: one path, not the whole note.
+ */
+function folderOnce(): (syscall: string, p: string) => boolean {
+  const seen = new Map<string, boolean>()
+  return (syscall, p) => {
+    if (syscall === 'readlink' || syscall === 'readlinkat') return false
+    let dir = seen.get(p)
+    if (dir === undefined) {
+      try {
+        dir = statOrAbsent(p)?.isDirectory() === true
+      } catch {
+        dir = false
+      }
+      seen.set(p, dir)
+    }
+    return dir
+  }
 }
 
 /**
@@ -859,7 +899,19 @@ export async function othersOutputReadsNote(
     ...otherHeads(known.owners, known.root),
     ...otherHeads(known.owners, known.root, false),
   ]
+  // The folder a glob's files lie in (`dist` of `dist/**`), looked for
+  // before it was there, is a walk, not a miss of an output: a type check
+  // ran beside the build on a fresh checkout. The host may lack it, so it
+  // is told by the glob, not by a stat.
+  const folders = new Set([
+    ...otherHeads(known.owners, known.root, true, true),
+    ...otherHeads(known.owners, known.root, false, true),
+  ])
+  // A path looked for to write there (`tsc` stats `dist/sessions`, then
+  // makes it) is a write, which has its own note.
+  const wrote = observedWrites(trace).map((r) => r.slice(r.indexOf(' ', 'deny '.length) + 1))
   const real = realPathOnce()
+  const listed = folderOnce()
   const read = new Set<string>()
   const missed = new Set<string>()
   for (const c of deniedCalls(trace, args.cwd, true)) {
@@ -871,7 +923,9 @@ export async function othersOutputReadsNote(
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
     if (!heads.some((h) => atOrUnder(spelled, h))) continue
     if (!miss) {
-      read.add(real(spelled))
+      const p = real(spelled)
+      if (read.has(p) || listed(c.syscall, p)) continue
+      read.add(p)
       continue
     }
     // Missing on the host too, or made since the task started (the build
@@ -883,6 +937,8 @@ export async function othersOutputReadsNote(
     } catch {
       continue
     }
+    if (st?.isDirectory() === true || folders.has(spelled)) continue
+    if (wrote.some((w) => atOrUnder(w, spelled))) continue
     if (st === undefined || st.ctimeMs >= startedAt)
       missed.add(path.join(real(path.dirname(spelled)), path.basename(spelled)))
   }
@@ -916,6 +972,7 @@ export function unkeyedReadsNote(
   const unkeyed = args.unkeyedReads ?? []
   if (unkeyed.length === 0 || trace.length === 0) return undefined
   const real = realPathOnce()
+  const listed = folderOnce()
   const read = new Map<string, readonly string[]>()
   // Resolved only where a segment names one (`dist`): a lint's 15,000
   // opens cost ~40 ms more resolved one by one (`othersOutputReadsNote`).
@@ -925,8 +982,10 @@ export function unkeyedReadsNote(
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
     if (!spelled.split(path.sep).some((s) => names.has(s))) continue
     const p = real(spelled)
+    if (read.has(p)) continue
     const u = unkeyed.find((x) => atOrUnder(p, x.path))
-    if (u !== undefined && !read.has(p)) read.set(p, u.tasks)
+    // A folder listed is a walk, not a read (`othersOutputReadsNote`).
+    if (u !== undefined && !listed(c.syscall, p)) read.set(p, u.tasks)
   }
   if (read.size === 0) return undefined
   const root = args.keyRoot ?? args.cwd

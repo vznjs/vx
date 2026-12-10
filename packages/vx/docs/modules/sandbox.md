@@ -810,6 +810,12 @@ them. A task with such a path in reach traces its granted reads too
 (the same ~4%), and only on Linux is git asked for those paths.
 Other unkeyed reads stay silent.
 
+Neither note names a folder listed: `tsc --noEmit` lists `dist/` on
+its way past it, which reads none of the files there. Nor a glob's
+folder looked for before it was there (`dist` of `dist/**`), nor a
+path looked for to write there (`tsc` stats `dist/sessions`, then makes
+it): the write has its own note.
+
 A cached task whose key holds a file outside the project that no grant
 reaches is failed before it runs (execute-task.ts, `keyedOutsideGrants`), on both platforms: the
 trace records no stat, and oxlint `statx`es its `.oxlintrc.json` before

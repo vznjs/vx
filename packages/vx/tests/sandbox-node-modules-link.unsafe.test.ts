@@ -251,6 +251,28 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
+    // react-router: `tsc --noEmit` lists a dependency's `dist/` on its way
+    // past it. A folder listed is a walk, not a read of what it holds.
+    it(
+      "CONTROL: a keyed linked package's ignored folder listed is not noted",
+      async () => {
+        const { app } = await producer([])
+        await writeFile(
+          path.join(app, 'vx.config.mjs'),
+          appConfig('src/index.js', 'src/**', ['^build']).replace(
+            'cat < src/index.js',
+            'ls node_modules/@x/b/dist >/dev/null && cat < src/index.js',
+          ),
+        )
+        const r = await runTest()
+        expectOk(r, fixture)
+        expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
+          expect.stringContaining('git ignores'),
+        )
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: the keyed linked package itself stays readable',
       async () => {
