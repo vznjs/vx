@@ -741,8 +741,8 @@ export function buildCustomConfig(
  * where seatbelt refuses the same write. Now it is `EROFS` on both, and a
  * failed task's hint names the path. The mask a `scratch` glob's writes
  * land in stays writable: that is the grant (`scratchWrites`). Placed
- * before the `--` that ends bwrap's options; the words are SRT's own
- * quoting, copied as they are.
+ * before the `--` that ends bwrap's options; the words are SRT's quoting
+ * or vx's `shellQuote`, copied as they are.
  */
 export function readOnlyMasks(
   wrapped: string,
