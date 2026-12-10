@@ -2703,6 +2703,8 @@ pack: {
 - A refused read of another task's declared output, or a cached task's
   hidden one, gets the read grant, never an `inputs` entry (`vx lock`
   refuses one): a note names the `dependsOn` edge that keys it.
+- A granted read of another task's declared output, with no `dependsOn`
+  path to that task, is a run warning naming that edge (Linux).
 - `read: ['../../tsconfig.base.json']`: a read the wall hid of a path the
   host has is named with the grant, as the tool said only "not found".
 - `inputs: { workspaceFiles: ['tsconfig.base.json'] }`: a cached task is

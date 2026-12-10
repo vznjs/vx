@@ -1,0 +1,87 @@
+// A `test` granted `read: ['.']` read its project's `dist/`, which `build`
+// declares, with no `dependsOn` path to `build`: run alone it raced the
+// build, and once `build` had run it cached what it read under a key that
+// holds none of it, so a source edit replayed the old bytes. It passed
+// silently; it now warns and names the edge (M 2026-12-10).
+import { rm } from 'node:fs/promises'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { sandboxAvailable } from './helpers/sandbox-gate.js'
+import { addProject } from './helpers/workspace.js'
+import { run } from './helpers/orchestrator.js'
+import {
+  TIMEOUT,
+  type Fixture,
+  collectingLogger,
+  makeWorkspace,
+} from './helpers/sandbox-fixture.js'
+
+const available = await sandboxAvailable('sandbox no-edge output read test')
+
+const NOTE =
+  "vx: the task read another task's declared output: dist/o.txt (p#build's). If its output " +
+  'depends on them, depend on p#build (`dependsOn`): that edge keys them, and `vx lock` ' +
+  'refuses them in inputs without it.'
+
+// Linux: macOS logs no granted read.
+describe.skipIf(process.platform !== 'linux' || !available)(
+  "a granted read of another task's output with no edge",
+  () => {
+    let fixture: Fixture
+    beforeEach(async () => {
+      fixture = await makeWorkspace()
+    })
+    afterEach(async () => {
+      await rm(fixture.root, { recursive: true, force: true })
+    })
+
+    const lines = async (dependsOn: string) => {
+      await addProject(fixture.root, 'p', {
+        files: { 'src/a.txt': 'A\n' },
+        config: `export default { tasks: {
+          build: {
+            exec: {
+              command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+              sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+            },
+            inputs: { files: ['src/**'] },
+            outputs: { files: ['dist/**'] },
+          },
+          test: {
+            ${dependsOn}
+            exec: {
+              command: 'mkdir -p out && cat dist/o.txt > out/t.txt',
+              sandbox: { allow: { read: ['.'], write: ['out/'] } },
+            },
+            inputs: { files: ['src/**'] },
+            outputs: { files: ['out/**'] },
+          },
+        } }\n`,
+      })
+      const built = await run({
+        cwd: fixture.root,
+        tasks: ['p#build'],
+        log: collectingLogger(fixture),
+      })
+      expect(built.ok).toBe(true)
+      const r = await run({ cwd: fixture.root, tasks: ['p#test'], log: collectingLogger(fixture) })
+      expect(r.ok).toBe(true)
+      return r.outcomes.find((o) => o.node.id === 'p#test')?.sandbox?.lines ?? []
+    }
+
+    it(
+      'warns and names the edge',
+      async () => {
+        expect(await lines('')).toContain(NOTE)
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'CONTROL: with the edge, says nothing',
+      async () => {
+        expect((await lines("dependsOn: ['build'],")).join('\n')).not.toContain('declared output')
+      },
+      TIMEOUT,
+    )
+  },
+)

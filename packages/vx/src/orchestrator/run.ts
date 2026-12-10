@@ -3078,7 +3078,7 @@ function lockedProjectsOf(
 /**
  * The other tasks' declared outputs, from every locked task, not only the
  * run's: a task run alone still must not write another's output, nor read
- * it without the edge. Built from the lock on the first refusal, once a run.
+ * it without the edge. Built from the lock when first asked, once a run.
  */
 function outputOwners(
   lockedProjects: () => Promise<readonly LockedProjectAt[]>,
