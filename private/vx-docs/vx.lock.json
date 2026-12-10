@@ -10,6 +10,11 @@
       "exec": {
         "command": "oxlint --type-aware --type-check astro.config.mjs scripts src/bench src/components src/conformance src/nav src/pages src/plugins tests",
         "sandbox": {
+          "ignore": {
+            "read": [
+              "../../.gitignore"
+            ]
+          },
           "allow": {
             "read": [
               "**/*"
@@ -55,6 +60,11 @@
       "exec": {
         "command": "oxfmt --check .",
         "sandbox": {
+          "ignore": {
+            "read": [
+              "../../.gitignore"
+            ]
+          },
           "allow": {
             "read": [
               "**/*"
