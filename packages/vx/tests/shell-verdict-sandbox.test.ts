@@ -77,8 +77,25 @@ describe('a script the sandbox hides', () => {
       expect(sandboxReads(sandbox([app, path.join(dir, '.venv')]), path.join(venv, 'python'))).toBe(
         true,
       )
+      // A folder link on the way, `tools -> <host>`, is judged where it lies too.
+      await symlink(`${dir}-host`, path.join(dir, 'tools'))
+      expect([
+        sandboxReads(sandbox([app]), path.join(dir, 'tools', 'python3')),
+        sandboxReads(
+          {
+            ...sandbox([app, `${dir}-host`]),
+            config: {
+              allowRead: [app, `${dir}-host`],
+              allowWrite: [],
+              linkedReads: [{ at: path.join(dir, 'tools') }],
+            },
+          },
+          path.join(dir, 'tools', 'python3'),
+        ),
+      ]).toEqual([false, true])
     } finally {
       await rm(`${dir}-host`, { recursive: true, force: true })
+      await rm(path.join(dir, 'tools'), { force: true })
     }
   })
 
