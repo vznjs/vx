@@ -68,6 +68,7 @@ import {
   treeToken,
   VX_RUN_TREE_ENV,
   type ExecuteSandbox,
+  type InputFile,
 } from '../exec/index.js'
 import { observePath } from './seccomp-helper.js'
 import { taskShell, POST_EXIT_DRAIN_MS, UserError, xxh3hex } from '../util/index.js'
@@ -220,6 +221,8 @@ export interface SandboxedRunArgs {
   readonly ownedOutputs?: readonly string[]
   /** `ExecuteSandbox.outputOwners`. */
   readonly outputOwners?: ExecuteSandbox['outputOwners']
+  /** A cached task's keyed files (`TaskInputs.files`, workspace-relative), for the note on a hollow pass. */
+  readonly keyedFiles?: readonly InputFile[]
   /**
    * User-declared sandbox block (after path-resolution). Path lists are
    * unioned with the baselines; bool/object fields fall through to SRT.

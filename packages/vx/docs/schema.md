@@ -2718,6 +2718,9 @@ pack: {
 - A hidden workspace file the key does not hold fails nothing; a cached
   task that passes gets a warning naming it (Prettier missing a root
   `.prettierrc` checks on its defaults).
+- So does one that listed a folder of its project the sandbox showed in
+  part, hiding files its key holds (Linux): `go build ./...` with only
+  `go.mod` granted built nothing and passed.
 - That warning shows in a run of many tasks too, counted in the footer.
 - To reach a workspace path outside the project (a shared fixture),
   declare it. A path outside the workspace is not walled (see Baseline).
