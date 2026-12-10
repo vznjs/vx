@@ -210,4 +210,34 @@ describe.skipIf(!available)('a sandboxed task and a git dir outside the workspac
       expect(await refusedGitWrite(wt)).toEqual([NOTE(`${main}/.git/worktrees/wt/index.lock`)])
     },
   )
+
+  // A JS workspace in a folder of a polyglot repository: in a worktree
+  // its `.git` file is at the worktree's top, above the workspace.
+  it('reads the repository through a granted .git file above the workspace, in a linked worktree', async () => {
+    const repo = path.join(tmp, 'repo')
+    await mkdir(repo)
+    gitInit(repo)
+    const main = await makeWorkspace({ dir: repo, git: false })
+    await addProject(main, 'a', {
+      config: `export default { tasks: { t: { exec: {
+        command: ${JSON.stringify(
+          `git rev-parse --verify -q HEAD >/dev/null && echo HEAD-OK; ` +
+            `cat ${main}/packages/b/src/secret 2>/dev/null | sed s/SECRET/TREE/; true`,
+        )},
+        sandbox: { allow: { read: ['.', '../../../.git'] } },
+      } } } }\n`,
+    })
+    await addProject(main, 'b', { files: { 'src/secret': 'SECRET\n' } })
+    const git = gitIn(repo)
+    git('add', '-A')
+    git('commit', '-qm', 'init')
+    const wt = path.join(tmp, 'wt')
+    git('worktree', 'add', '-q', '--detach', wt)
+    const [status, out] = await said(path.join(wt, path.basename(main)))
+    expect({ status, head: out.includes('HEAD-OK'), tree: out.includes('TREE') }).toEqual({
+      status: 'success',
+      head: true,
+      tree: false,
+    })
+  })
 })
