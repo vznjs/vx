@@ -124,4 +124,33 @@ describe.skipIf(!available)('a sandboxed task and a git dir outside the workspac
       tree: out.includes('TREE'),
     }).toEqual({ status: 'success', own: true, secret: false, tree: false })
   })
+
+  // `read: ['.', '../../.git']` stamps a version in the main checkout; in
+  // a worktree `.git` is a file naming its git dir outside the workspace,
+  // walled, and git said "not a git repository" with no vx line.
+  it('reads the repository through a granted .git file, in a linked worktree, and no more', async () => {
+    const main = await makeWorkspace({ dir: tmp, git: 'init' })
+    await addProject(main, 'a', {
+      config: `export default { tasks: { t: { exec: {
+        command: ${JSON.stringify(
+          `git rev-parse --verify -q HEAD >/dev/null && echo HEAD-OK; ` +
+            `cat ${main}/packages/b/src/secret 2>/dev/null | sed s/SECRET/TREE/; true`,
+        )},
+        sandbox: { allow: { read: ['.', '../../.git'] } },
+      } } } }\n`,
+      files: { 'src/own': 'OWN\n' },
+    })
+    await addProject(main, 'b', { files: { 'src/secret': 'SECRET\n' } })
+    const git = gitIn(main)
+    git('add', '-A')
+    git('commit', '-qm', 'init')
+    const wt = path.join(tmp, 'wt')
+    git('worktree', 'add', '-q', '--detach', wt)
+    const [status, out] = await said(wt)
+    expect({ status, head: out.includes('HEAD-OK'), tree: out.includes('TREE') }).toEqual({
+      status: 'success',
+      head: true,
+      tree: false,
+    })
+  })
 })

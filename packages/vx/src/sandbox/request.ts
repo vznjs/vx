@@ -316,6 +316,15 @@ export async function sandboxRequestFor(
   )
   if (depLinks.length > 0)
     config = { ...config, linkedReads: [...(config.linkedReads ?? []), ...depLinks] }
+  // A linked worktree's `.git` is a file naming its git dir outside the
+  // workspace. Granted, it grants that repository, as `.git` does in the
+  // main checkout; git there answered "not a git repository" (2026-12-10).
+  const ownGit = path.join(workspaceRoot, '.git')
+  const gitRead =
+    git.dirs.length > 0 &&
+    config.allowRead.some((r) => r === ownGit || toRealPath(r) === toRealPath(ownGit)) &&
+    lstatOrAbsent(ownGit)?.isFile() === true
+  if (gitRead) config = { ...config, allowRead: [...config.allowRead, ...git.dirs] }
   const request: NonNullable<ExecuteRequest['sandbox']> = {
     // Only what the task declared, plus node_modules and the outputs of
     // the tasks its key folds (`dependencyReads`). Write paths are
@@ -336,9 +345,19 @@ export async function sandboxRequestFor(
     // could copy a key into an output the cache shares (L-41).
     baseDenyRead: [
       ...(process.platform === 'darwin'
-        ? [workspaceRoot, ...walls, ...linkedWalls]
-        : [workspaceRoot, ...git.dirs]),
-      ...(await gitTrees(workspaceRoot, git.trees, config.allowWrite)),
+        ? [
+            workspaceRoot,
+            // Granted, a git dir must not be denied again: seatbelt takes a
+            // deny strictly inside a grant after it, and the worktree's own
+            // git dir lies inside the common dir.
+            ...walls.filter((w) => !gitRead || !git.dirs.includes(w)),
+            ...linkedWalls,
+          ]
+        : [workspaceRoot, ...(gitRead ? [] : git.dirs)]),
+      ...(await gitTrees(workspaceRoot, git.trees, [
+        ...config.allowWrite,
+        ...(gitRead ? git.dirs : []),
+      ])),
       ...(await credentialStores(workspaceRoot, config.allowWrite)),
       ...(await vxStores(workspaceRoot, config.allowWrite, cacheDir)),
     ],
@@ -1282,15 +1301,16 @@ function outsideGit(workspaceRoot: string): OutsideGit {
 async function gitTrees(
   workspaceRoot: string,
   trees: readonly string[],
-  writes: readonly string[],
+  /** The write grants, and a git dir a granted `.git` file names. */
+  grants: readonly string[],
 ): Promise<string[]> {
-  const keep = [toRealPath(workspaceRoot), ...writes]
+  const keep = [toRealPath(workspaceRoot), ...grants]
   return (await Promise.all(trees.map((t) => denyAround(t, keep)))).flat()
 }
 
-/** `dir` denied, or its entries no write grant lies under or at when one is inside it. */
-async function denyAround(dir: string, writes: readonly string[]): Promise<string[]> {
-  const inside = writes.filter((w) => atOrUnder(w, dir))
+/** `dir` denied, or its entries no kept path (a grant) lies under or at when one is inside it. */
+async function denyAround(dir: string, keep: readonly string[]): Promise<string[]> {
+  const inside = keep.filter((w) => atOrUnder(w, dir))
   if (inside.length === 0) return [dir]
   if (inside.includes(dir)) return []
   const entries = await readdir(dir).catch(() => [])
