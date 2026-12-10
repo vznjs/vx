@@ -56,6 +56,7 @@ export interface AffectedChanges {
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   untracked?: ReadonlySet<string>
   configTasks?: ReadonlyMap<string, ReadonlySet<string>>
+  externalMoved?: ReadonlyMap<string, ReadonlySet<string>>
   workspaceKeyed?: string
 }
 ```
@@ -911,6 +912,33 @@ itself.
 export function exitSignal(code: number): string | undefined
 ```
 
+## `ExternalDigests`
+
+type · `src/orchestrator/lockfile-claim.ts`
+
+`LockfileClaimOptions.external`'s answer: member directory → its external dependencies.
+
+```ts
+export type ExternalDigests = ReadonlyMap<
+  string,
+  { readonly install: string; readonly names: ReadonlyMap<string, string> }
+```
+
+## `ExternalMoved`
+
+type · `src/orchestrator/plugin.ts`
+
+An `affected` entry that says which dependency names moved the project
+(`''` for what they all share): a task listing `inputs.external` is
+affected only through a name it selects. A plain name moved all of them.
+
+```ts
+export interface ExternalMoved {
+  readonly project: string
+  readonly moved: readonly string[]
+}
+```
+
 ## `FailedAttempt`
 
 type · `src/orchestrator/telemetry.ts`
@@ -986,7 +1014,10 @@ export interface FingerprintClaim {
   affected(
     change: FingerprintChange,
     ctx: FingerprintContext,
-  ): Iterable<string> | undefined | Promise<Iterable<string> | undefined>
+  ):
+    | Iterable<string | ExternalMoved>
+    | undefined
+    | Promise<Iterable<string | ExternalMoved> | undefined>
   extraFiles?(
     file: string,
     bytes: Uint8Array,
@@ -996,6 +1027,10 @@ export interface FingerprintClaim {
     file: string,
     ctx: FingerprintContext,
   ): FingerprintDigests | undefined | Promise<FingerprintDigests | undefined>
+  external?(
+    file: string,
+    ctx: FingerprintContext,
+  ): Promise<Readonly<Record<string, readonly string[]>> | undefined>
 }
 ```
 
@@ -1176,6 +1211,7 @@ export interface InputsConfig {
   workspaceFiles?: readonly string[]
   env?: readonly string[]
   tasks?: readonly string[]
+  external?: readonly string[]
   runtime?: readonly string[]
   workspaceRuntime?: readonly string[]
   stability?: InputStability
@@ -1472,6 +1508,10 @@ export interface LockfileClaimOptions<L = unknown> {
   readonly part?: string
   readonly links?: (text: string) => ReadonlyMap<string, L>
   readonly recorded?: (text: string) => ReadonlyMap<string, readonly string[]>
+  readonly external?: (
+    text: string,
+    files: ReadonlyMap<string, string>,
+  ) => ExternalDigests | undefined
 }
 ```
 

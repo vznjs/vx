@@ -146,8 +146,7 @@ export interface FingerprintClaims {
     after: Uint8Array | null
     extras?: ReadonlyMap<string, { before: Uint8Array | null; after: Uint8Array | null }>
   }): Promise<
-    | ReadonlyArray<string | { readonly project: string; readonly moved: readonly string[] }>
-    | undefined
+    Iterable<string | { readonly project: string; readonly moved: readonly string[] }> | undefined
   >
   /** The files a claimed file names that its claimant keys too; absent = it reads none. */
   extraFiles?(file: string, bytes: Uint8Array): Promise<readonly string[] | undefined>
