@@ -11,6 +11,7 @@ import { srtDefaultWritePaths } from './deny-scan.js'
 import { hiddenReadsOutside, refusedWritesOutside } from './violations.js'
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
 import { taskTmpRoot } from './tmp.js'
+import { gitDataDirs } from './request.js'
 import { othersOutputsAt, othersOutputsHint, type OthersOutputs } from './fix.js'
 
 /**
@@ -78,12 +79,14 @@ export async function addHints(
       const made = new Set(
         recorded.filter((v) => /^mkdir(?:at)?\(/.test(v.line)).map((v) => v.path),
       )
+      const root = args.keyRoot ?? args.baseDenyRead[0]
       outsideNote = outsideWritesHint(
         outside,
         made,
         baselines.denyRead,
         args.reportWithin,
         others?.reached,
+        root === undefined ? [] : gitDataDirs(root),
       )
       violations.push(outsideNote)
     }
@@ -327,6 +330,8 @@ export function outsideWritesHint(
   within: string,
   /** Whether a folder grant (absolute) would reach another task's declared output. */
   othersIn: (dir: string) => boolean = () => false,
+  /** The repository's git data, sealed (`gitDataDirs`): no grant there. */
+  gitDirs: readonly string[] = [],
 ): SandboxViolation {
   const shown = paths.slice(0, 5).join(', ')
   const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
@@ -387,14 +392,17 @@ export function outsideWritesHint(
       (walls.includes(dir) || statOrAbsent(path.join(dir, '.git')) !== undefined)
     )
   }
+  // The repository's own data is sealed: `git status` refreshing its index
+  // wrote `.git/index.lock`, and the grant this named was refused.
+  const gitData = paths.filter((p) => gitDirs.some((d) => atOrUnder(p, d)))
   const unbindable = paths.filter((p) => {
-    const g = scratchTemp(p) ? undefined : grantOf(p)
+    const g = scratchTemp(p) || gitData.includes(p) ? undefined : grantOf(p)
     return g !== undefined && walledDir(g)
   })
   const grants = [
     ...new Set(
       paths
-        .filter((p) => !scratchTemp(p))
+        .filter((p) => !scratchTemp(p) && !gitData.includes(p))
         .map(grantOf)
         .filter((g): g is string => g !== undefined && !walledDir(g)),
     ),
@@ -404,7 +412,7 @@ export function outsideWritesHint(
         (o) => o !== g && o.endsWith('/') && atOrUnder(g.replace(/\/$/, ''), o.slice(0, -1)),
       ),
   )
-  const temp = paths.some(scratchTemp)
+  const temp = paths.some((p) => scratchTemp(p) && !gitData.includes(p))
     ? ` The task has its own temp directory, empty at its start: write under ` +
       `$TMPDIR (os.tmpdir() in Node and Bun) instead of a fixed path.`
     : ''
@@ -432,11 +440,16 @@ export function outsideWritesHint(
       ? ''
       : ` No grant can cover ${[...othersNear].slice(0, 3).join(', ')}: it is in, or its ` +
         `folder holds, another task's declared output. Have the command write a path of its own.`
+  const git =
+    gitData.length === 0
+      ? ''
+      : ` No grant can cover ${gitData.slice(0, 3).join(', ')}: the repository's git data ` +
+        `stays read-only in every task.`
   const line =
     grants.length === 0
-      ? `${refused}${noGrant}${near}${temp}`
+      ? `${refused}${noGrant}${near}${git}${temp}`
       : `${refused} If the task needs ${one ? 'one' : 'them'}, grant ${what}, e.g. ` +
-        `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${near}${temp}`
+        `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${near}${git}${temp}`
   return { timestamp: new Date(), hint: true, line }
 }
 

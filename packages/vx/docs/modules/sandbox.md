@@ -757,7 +757,9 @@ which raw is a negation that keyed nothing.
 The refused-writes note never names a grant vx refuses: on Linux a file
 grant binds its directory, and a bind holding the workspace's `.git` or
 `.vx` is refused, so a file at the workspace root (`../root.tsbuildinfo`)
-gets no grant, only the advice to write inside the project.
+gets no grant, only the advice to write inside the project. Nor does a
+write to git's data: `git status` refreshing its index wrote
+`.git/index.lock`, and the note granted `../../.git/` (2026-12-10).
 
 A cached task whose key holds a file outside the project that no grant
 reaches is failed before it runs (execute-task.ts, `keyedOutsideGrants`), on both platforms: the

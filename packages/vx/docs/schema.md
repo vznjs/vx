@@ -2756,6 +2756,9 @@ pack: {
 - `git rev-parse`, `git log` then answer as outside. `git status` calls a
   file the task may not read deleted, so `git describe --dirty` says
   dirty on a clean tree.
+- A refused write to git's data (`.git/index.lock`, which `git status`
+  writes to refresh its index) gets no grant in a failed task's note:
+  the repository stays read-only in every task.
 - `read: ['../..', '../../.git']`: a version stamp needs the whole
   workspace readable.
 - `inputs: { workspaceRuntime: ['git describe --always --dirty'] }`: git's

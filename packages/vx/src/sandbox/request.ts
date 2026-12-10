@@ -1294,6 +1294,11 @@ function outsideGit(workspaceRoot: string): OutsideGit {
   return { dirs, trees }
 }
 
+/** The repository's git data the sandbox seals: the workspace's `.git` and the git dirs outside it. */
+export function gitDataDirs(workspaceRoot: string): string[] {
+  return [toRealPath(path.join(workspaceRoot, '.git')), ...outsideGit(workspaceRoot).dirs]
+}
+
 /**
  * Each tree denied around the workspace and the task's write grants: the
  * top-level's other contents are another workspace's, not this one's.
