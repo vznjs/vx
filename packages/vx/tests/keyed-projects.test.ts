@@ -565,7 +565,7 @@ describe('unkeyedIgnoredOf', () => {
         ],
         root,
       )(ui)
-    ).map((p) => path.relative(ui, p))
+    ).map((p) => p.slice(ui.length + 1))
 
   it('names what no task names, never node_modules', async () => {
     expect(await unkeyed([{ outputs: { files: [] } }])).toEqual(['dist', 'gen', 'src/generated'])
