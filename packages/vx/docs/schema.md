@@ -2732,9 +2732,9 @@ pack: {
   workspace readable.
 - `inputs: { workspaceRuntime: ['git describe --always --dirty'] }`: git's
   `HEAD` is in no key, so such a task is uncached or keys it like this.
-- `fatal: not a git repository`: the task fails with a hint naming the
-  `.git` grant, or saying it lies outside the workspace, walled on
-  purpose.
+- `fatal: not a git repository`: no violation names it. Each sandbox
+  mount stops git's discovery before it looks for `.git`, and vx reads
+  none of git's words. Grant the `.git` as above.
 
 **A root found by a hidden file**
 
