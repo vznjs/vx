@@ -125,7 +125,7 @@ export default defineProject({
     build: {
       description: 'nothing to build — consumed as source',
       dependsOn: ['^build'],
-      inputs: { files: ['src/**', 'protos/**'] },
+      inputs: { files: ['package.json', 'src/**', 'protos/**'] },
     },
 
     test: {
@@ -171,7 +171,7 @@ export default defineProject({
         command: 'sh tests/helpers/bazel-remote.sh',
         persistent: { readyWhen: 'Starting gRPC server' },
       },
-      inputs: { files: ['tests/helpers/bazel-remote.sh'] },
+      inputs: { files: ['package.json', 'tests/helpers/bazel-remote.sh'] },
     },
 
     'test.bun.live.exec': {
@@ -180,7 +180,13 @@ export default defineProject({
         command: 'sh tests/helpers/nativelink.sh',
         persistent: { readyWhen: 'Worker registered' },
       },
-      inputs: { files: ['tests/helpers/nativelink.sh', 'tests/helpers/nativelink-exec.json5'] },
+      inputs: {
+        files: [
+          'package.json',
+          'tests/helpers/nativelink.sh',
+          'tests/helpers/nativelink-exec.json5',
+        ],
+      },
     },
 
     // What @vzn/vx-docs reads from this package through its node_modules

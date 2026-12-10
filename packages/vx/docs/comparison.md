@@ -125,7 +125,7 @@ vite-task `/crates/vite_task/src/cli/mod.rs`; vx `src/cli/run.ts`.
 | Workspace-level env inputs                                                  | `globalEnv`, `globalPassThroughEnv`                  | workspace `namedInputs` + `inputs`                       | (no)                               | rejected by design — TS presets compose                                                                                             |
 | Output declarations                                                         | `outputs: [...]`                                     | `outputs: [...]`                                         | `output: glob` or `{pattern,base}` | `outputs.files: string[]`                                                                                                           |
 | Output cleaning before exec / restore                                       | (no — additive)                                      | (no — additive)                                          | (via materialized artifacts)       | **yes** — strict                                                                                                                    |
-| Implicit-dependency hash (project `package.json`)                           | yes — `package.json` is a default input              | `externalDependencies`                                   | (via lockfile)                     | via `@vzn/vx-lockfile` — an input of every cached task                                                                              |
+| Implicit-dependency hash (project `package.json`)                           | yes — `package.json` is a default input              | `externalDependencies`                                   | (via lockfile)                     | when a task lists it (`**` does); dependencies via `@vzn/vx-lockfile`                                                               |
 | Lockfile-aware invalidation (only the projects a dependency change reaches) | per package: the lockfile changes that affect it     | yes — pruned lockfile per project, in the daemon's graph | (whole lockfile)                   | **`@vzn/vx-lockfile`** — per-project closure digest, recorded by `vx lock` and held to the lockfile's hash; `--affected` follows it |
 | Resolved-config hash (captures TS imports)                                  | —                                                    | —                                                        | —                                  | **yes** — `node.config` JSON hashed                                                                                                 |
 | Persistent / long-running tasks (dev servers)                               | `persistent`, `interruptible`, `interactive`, `with` | `continuous`                                             | (handled outside graph)            | `exec.persistent.readyWhen`, `exec.interactive`                                                                                     |
@@ -414,10 +414,10 @@ Things `@vzn/vx` does that the others don't:
   into the cache key because the post-evaluation object is what we
   serialize. Turbo and Nx hash the static JSON file and miss anything
   computed at config-load time.
-- **Project `package.json` as a plugin's input.** Core keys no package
-  file; `@vzn/vx-lockfile` adds each project's
-  `package.json` to its cached tasks' inputs, so narrow `inputs.files`
-  like `['src/**']` doesn't miss dep / version-bump invalidation.
+- **Project `package.json` only as a listed input.** Neither core nor
+  `@vzn/vx-lockfile` adds it: a task reading it lists it (`**` covers
+  it). A dependency bump re-keys through the lockfile whatever
+  `inputs.files` says.
 - **Lockfile-aware invalidation as a plugin.** `@vzn/vx-lockfile` claims
   the lockfile (pnpm, bun, npm, yarn) and keys each project on its own resolved closure
   (name, version, peers, integrity, patches, `link:` reach), so

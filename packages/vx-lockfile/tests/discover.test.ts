@@ -808,16 +808,14 @@ describe('vx run with bun() declared', () => {
     expect(tasks.get('d#build')!.deps).toEqual([])
   })
 
-  it("adds each importer's package.json to its cached tasks' inputs, once", async () => {
+  // M 2026-12-10: a task's inputs are what its config lists; one that
+  // reads package.json lists it (`**` covers it).
+  it("leaves each task's inputs as its config lists them", async () => {
     const tasks = new Map((await plan()).tasks.map((t) => [t.node.id, t.node]))
-    expect(tasks.get('a#build')!.config.inputs?.files).toEqual(['src/**', 'package.json'])
+    expect(tasks.get('a#build')!.config.inputs?.files).toEqual(['src/**'])
     expect(tasks.get('e#build')!.config.inputs?.files).toEqual(['package.json', 'src/**'])
-    // A project outside the workspaces is no importer: nothing added,
-    // and no name given, so its path names it.
     expect(tasks.get('tools/f#build')!.config.inputs?.files).toEqual(['src/**'])
-    // An uncached task is keyed all the same, and gains no cache block:
-    // caching stays opt-in.
-    expect(tasks.get('a#lint')!.config.inputs?.files).toEqual(['src/**', 'package.json'])
+    expect(tasks.get('a#lint')!.config.inputs?.files).toEqual(['src/**'])
     expect(tasks.get('a#lint')!.config.cache).toBeUndefined()
   })
 
@@ -831,7 +829,7 @@ describe('vx run with bun() declared', () => {
     expect(ids.filter((id) => id.startsWith('g#'))).toEqual([])
   })
 
-  it('an edited package.json re-keys its own tasks and none elsewhere', async () => {
+  it('an edited package.json re-keys no task whose inputs leave it out', async () => {
     const hashes = async () =>
       Object.fromEntries((await plan()).tasks.map((t) => [t.node.id, t.hash]))
     const before = await hashes()
@@ -843,9 +841,7 @@ describe('vx run with bun() declared', () => {
     const moved = Object.keys(after).filter(
       (id) => after[id] !== before[id] && id.endsWith('#build'),
     )
-    // a builds after b, so its key includes b's: the cascade, not the
-    // input. The root installs b too; that keys no other project.
-    expect(moved.sort()).toEqual(['a#build', 'b#build'])
+    expect(moved).toEqual([])
   })
 
   // Core reads no manifest edge and diffs no manifest: the dependency an
@@ -882,8 +878,6 @@ describe('vx run with bun() declared', () => {
     )
   })
 
-  // package.json is an input now; under the default `immutable` the entry
-  // was withheld before it was one too, since core keyed the file already.
   it('a task rewriting its own package.json identically still hits (tsdown), as `mutable` allows', async () => {
     await writeFile(
       path.join(root, 'packages', 'b', 'vx.config.mjs'),
@@ -898,9 +892,9 @@ describe('vx run with bun() declared', () => {
   })
 })
 
-// Core keys no package file: `package.json` reaches a key only as the
-// input bun() adds. The same edit, the same workspace, with and without it.
-describe('a package.json edit re-keys a cached task only through the plugin', () => {
+// Neither core nor bun() keys a package file: `package.json` reaches a key
+// only as an input the task lists. The same edit, with and without the plugin.
+describe('a package.json edit re-keys a cached task only through its inputs', () => {
   const setup = async (plugins: string[]): Promise<void> => {
     await writeFile(
       path.join(root, 'package.json'),
@@ -934,11 +928,12 @@ describe('a package.json edit re-keys a cached task only through the plugin', ()
       JSON.stringify({ name: 'b', version: '1.0.1' }),
     )
 
-  it('with bun() declared, the edit moves the key', async () => {
+  it('with bun() declared, the edit moves no key', async () => {
     await setup(['bun()'])
     const before = await bKey()
+    expect(before).toBeDefined()
     await bump()
-    expect(await bKey()).not.toBe(before)
+    expect(await bKey()).toBe(before)
   })
 
   it('with no plugin declared, the edit moves no key', async () => {

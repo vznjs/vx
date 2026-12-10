@@ -13,8 +13,9 @@
 // importer's digest into every project: the root's tools are on every
 // task's PATH), the memo (one parse per file content, edges included),
 // the per-run read and the diff are core's. The plugin also claims the
-// manager's install settings, folded whole into every task, and adds
-// each importer's `package.json` to its tasks' inputs.
+// manager's install settings, folded whole into every task. A task's
+// inputs are only what its config lists: a task reading `package.json`
+// lists it (`**` covers it).
 //
 // Imports core only through the public `@vzn/vx` specifier.
 import {
@@ -37,7 +38,6 @@ import {
   type ExternalDigests,
   type LockfileClaimHooks,
   type PluginOptionKinds,
-  type ProjectMeta,
   definePlugin,
   jsonErrorAt,
   lockfileClaim,
@@ -535,16 +535,6 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
     await refuseUnreadable(ctx.workspaceRoot)
     return undefined
   }
-  const importersOf = async (
-    ctx: { readonly workspaceRoot: string; readonly cacheDir: string },
-    manifest: (dir: string) => Promise<Record<string, unknown> | null>,
-  ): Promise<ReadonlyMap<string, LockfileImporter> | undefined> =>
-    (await readImporters(ctx, manifest))?.importers
-  // Per run: core hands every `project` visit of one run the same array.
-  const perRun = new WeakMap<
-    readonly ProjectMeta[],
-    Promise<ReadonlyMap<string, LockfileImporter> | undefined>
-  >()
   const settingsPerRun = new WeakMap<object, Promise<Record<string, string>>>()
   const refusedPerRun = new WeakMap<object, Promise<void>>()
   const installedPerRun = new WeakMap<object, Promise<void>>()
@@ -736,40 +726,6 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
         manifest,
         new Set(ctx.projects.map((p) => importerOf(ctx.workspaceRoot, p.dir))),
       )
-    },
-    async project(config, ctx) {
-      let importers = perRun.get(ctx.projects)
-      if (importers === undefined) {
-        importers = importersOf(
-          ctx,
-          manifestReader(ctx.workspaceRoot, manifests, manager.jsoncManifests === true),
-        )
-        perRun.set(ctx.projects, importers)
-      }
-      if ((await importers)?.has(importerOf(ctx.workspaceRoot, ctx.dir)) !== true) return
-      // A stat per project, and only where a manifest may have another name.
-      const file =
-        manifests.length === 1
-          ? manifests[0]
-          : (manifests.find((f) => existsSync(path.join(ctx.dir, f))) ?? manifests[0])
-      const tasks = config.tasks ?? {}
-      for (const [name, task] of Object.entries(tasks)) {
-        const inputs = task.inputs
-        // A task naming its external dependencies keys them by name: its
-        // manifest's dependency fields reach it through those names, and any
-        // other field only when its own inputs list the file.
-        if (inputs === undefined || inputs.external !== undefined || inputs.files.includes(file))
-          continue
-        // Its author took the manifest back (`!**/*.json`), and core refuses a
-        // literal a `!` entry takes back: appended, `vx lock` refused.
-        if (inputs.files.some((g) => g.startsWith('!') && new Bun.Glob(g.slice(1)).match(file)))
-          continue
-        // A copy: a loaded config may be shared or frozen.
-        tasks[name] = {
-          ...task,
-          inputs: { ...inputs, files: [...inputs.files, file] },
-        }
-      }
     },
   })
 }

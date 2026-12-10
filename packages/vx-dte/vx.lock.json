@@ -12,8 +12,8 @@
       ],
       "inputs": {
         "files": [
-          "src/**",
-          "package.json"
+          "package.json",
+          "src/**"
         ]
       }
     },
@@ -107,8 +107,7 @@
       ],
       "inputs": {
         "files": [
-          "**/*",
-          "package.json"
+          "**/*"
         ]
       },
       "outputs": {

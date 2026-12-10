@@ -1,7 +1,7 @@
-// A task whose own `!` entry takes back its manifest (`!**/*.json`) got the
-// manifest appended all the same, and core refuses a literal a negation
-// takes back: `vx lock` refused the workspace over a file its author never
-// wrote. The author excluded it, so the plugin leaves that task alone.
+// The plugin appends no manifest to any task (M 2026-12-10): a task's
+// inputs are what its config lists. A `!` entry taking back the manifest
+// (`!**/*.json`) once made `vx lock` refuse over a file its author never
+// wrote; with nothing appended, every shape loads as written.
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -30,7 +30,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-it('a task that takes back its own manifest, or names its external dependencies, does not get it appended', async () => {
+it('no task gets its manifest appended, whatever its inputs say', async () => {
   root = await mkdtemp(path.join(tmpdir(), 'vx-lockfile-taken-back-'))
   const dir = path.join(root, 'packages', 'a')
   await mkdir(path.join(dir, 'src'), { recursive: true })
@@ -67,8 +67,7 @@ it('a task that takes back its own manifest, or names its external dependencies,
     'a#json': ['**/*', '!**/*.json'],
     'a#star': ['src/**', '!*'],
     'a#named': ['src/**', '!package.json'],
-    'a#kept': ['src/**', '!src/*.json', 'package.json'],
-    // Its dependencies key it by name; the manifest only when it lists it.
+    'a#kept': ['src/**', '!src/*.json'],
     'a#external': ['src/**'],
   })
 })

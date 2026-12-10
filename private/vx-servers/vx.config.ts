@@ -71,7 +71,7 @@ export default defineProject({
       exec: { command: 'sh tests/smoke.sh' },
       dependsOn: ['install'],
       inputs: {
-        files: ['compose.yaml', 'tests/smoke.sh'],
+        files: ['package.json', 'compose.yaml', 'tests/smoke.sh'],
         workspaceFiles: [
           'packages/vx-dte-server/Dockerfile',
           'packages/vx-dte-server/src/**',

@@ -9,7 +9,7 @@ export default defineProject({
     build: {
       description: 'nothing to build — consumed as source',
       dependsOn: ['^build'],
-      inputs: { files: ['src/**'] },
+      inputs: { files: ['package.json', 'src/**'] },
     },
 
     // What @vzn/vx-docs reads from this package through its node_modules
@@ -107,7 +107,7 @@ export default defineProject({
       exec: { command: 'sh tests/docker/smoke.sh' },
       dependsOn: ['install'],
       inputs: {
-        files: ['Dockerfile', 'src/**', 'tests/docker/**', 'tests/conformance.ts'],
+        files: ['package.json', 'Dockerfile', 'src/**', 'tests/docker/**', 'tests/conformance.ts'],
         workspaceFiles: ['packages/vx-devtools/package.json', 'packages/vx-devtools/src/**'],
       },
       outputs: { files: [] },

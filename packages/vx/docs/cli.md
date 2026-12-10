@@ -5442,7 +5442,7 @@ vx info
   [2mgit status cache[0m  [38;2;203;213;225mcore.fsmonitor, core.untrackedCache off[0m
   [2mworkspace root  [0m  [38;2;203;213;225m/work/demo[0m
   [2mprojects        [0m  [38;2;203;213;225m2 (6 tasks)[0m
-  [2mplugins         [0m  [38;2;203;213;225m1 — @vzn/vx-lockfile (discover, project, key, fingerprint)[0m
+  [2mplugins         [0m  [38;2;203;213;225m1 — @vzn/vx-lockfile (discover, key, fingerprint)[0m
   [2mworkers         [0m  [38;2;203;213;225m4 — the CPU count[0m
   [2mmemory          [0m  [38;2;203;213;225m13 GB usable — cgroup limit; the machine has 16 GB[0m
   [2mcache dir       [0m  [38;2;203;213;225m/work/demo/.vx/cache (440 KB, this workspace's run history)[0m

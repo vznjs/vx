@@ -1732,7 +1732,7 @@ Default: every dependency this project and the root declare, as `['*']`.
 - Entries apply in order, last match wins; `!` excludes; `*` is the only wildcard and matches any characters, `/` included.
 - `vx why` names each part: `@vzn/vx-lockfile/bun:clsx`.
 - `--affected` selects the task only through a name it lists, or the shared part.
-- A lockfile plugin adds no manifest to this task's `inputs.files`: list `package.json` when the command reads it.
+- `package.json` keys the task only when `inputs.files` covers it (`**` does), and then whole. A lockfile-only update moves only the names that changed.
 - Refused when the config loads: a non-array, an empty or duplicate entry, whitespace, `=`, `..`, a leading `.` or `/`, `?[]{}`, and a list whose first entry is a `!`.
 - Refused by `vx lock`: an exact name nothing declares (a typo, a package only a dependency depends on), and a `!` entry that takes back nothing. A `*` pattern may match none.
 - Also refused by `vx lock`: the field with no plugin that keys names (Yarn 1, pnpm's `excludeLinksFromLockfile`, `scope: 'workspace'`).
