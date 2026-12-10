@@ -1431,7 +1431,11 @@ On macOS a collapsed `<glob>/**` keeps `<glob>/**/*` beside the
 directory: seatbelt reads a glob as an exact regex and a literal as a
 subpath, so `.*.tmp` alone covered the directory and nothing inside it,
 and SRT strips a trailing `/**` before compiling, so `<glob>/**` was the
-same regex again.
+same regex again. Every write glob and every read glob in the workspace is
+taken that way (`wholeOnMac`), as Linux binds a folder a glob matches
+whole: `read: ['src/*']` passed on Linux and failed on a Mac. A read glob
+outside the workspace stays exact: a credential store is a plain deny,
+which a later regex allow (`~/.cache/*/**/*`) would read past.
 
 A write refused OUTSIDE the project is no violation (nothing a key
 reads), but it may be why the task failed: a failed task gets one note

@@ -361,7 +361,7 @@ describe('the walls a darwin config reaches', () => {
 
   // `read: ['src/*']` over `src/sub/a.txt`: Linux binds `src/sub` whole,
   // and SRT's exact regex showed the folder and nothing in it, so a task
-  // passed on Linux and failed on a Mac (2026-12-11). Writes already were.
+  // passed on Linux and failed on a Mac (2026-12-10). Writes already were.
   it('a glob matching a folder reads it whole, as on Linux', () => {
     const r = asDarwin(() =>
       resolveSandboxConfig({ allow: { read: ['src/*'], write: ['out/*'] } }, dir, []),
@@ -381,6 +381,16 @@ describe('the walls a darwin config reaches', () => {
         rx.some((x) => x.test(f)),
       ),
     ).toEqual([true, true, true, false])
+  })
+
+  it('a glob taken whole still stops at a wall, and outside the workspace stays exact', () => {
+    const wall = path.join(dir, 'src', 'nested')
+    const r = asDarwin(() => resolveSandboxConfig({ allow: { read: ['src/*'] } }, dir, [wall]))
+    expect(darwinWallRules(r, [])).toContainEqual(expect.stringContaining(wall))
+    const home = asDarwin(() =>
+      resolveSandboxConfig({ allow: { read: [`${dir}-home/*`] } }, dir, [], dir),
+    )
+    expect(home.allowRead).toEqual([`${dir}-home/*`])
   })
 
   it('a grant inside a wall spelled with escaped brackets keeps its path', () => {

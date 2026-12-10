@@ -323,7 +323,12 @@ export function resolveSandboxConfig(
           if (!linkedReads.some((o) => o.at === l.at)) linkedReads.push(l)
         const real = resolve(p)
         // An escaped bracket names a path, which SRT reads as a subpath.
-        return namedPath(real) === undefined ? wholeOnMac(real) : real
+        // Only in the workspace, whose walls the profile denies last: a
+        // credential store is a plain deny, and `~/.cache/*` taken whole
+        // would read past it.
+        return namedPath(real) === undefined && atOrUnder(real, toRealPath(root))
+          ? wholeOnMac(real)
+          : real
       }),
       walls,
     ),
@@ -407,7 +412,7 @@ export function resolveSandboxConfig(
  * makes it: `<glob>/**` collapses below into the glob and its subtree.
  * SRT compiles a glob as an exact regex, so on macOS `read: ['src/*']`
  * showed `src/sub` and nothing in it, where Linux read all of it, and a
- * task passed on one and failed on the other (2026-12-11).
+ * task passed on one and failed on the other (2026-12-10).
  */
 function wholeOnMac(real: string): string {
   return process.platform !== 'linux' && !isMountableLiteral(real) && !/\/\*\*(?:\/\*)?$/.test(real)
