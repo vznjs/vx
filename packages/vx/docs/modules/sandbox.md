@@ -108,6 +108,9 @@ into `node_modules` and counts a symlink by its name, so such a file inside a wr
 A deny whose path holds a glob character reaches SRT marked literal
 (`literalReadPaths`), and a root with one keeps SRT's own depth-3 scan. `sandbox-deny-scan.unsafe.test.ts` holds the binds
 equal to SRT's whole-root scan for three grant sets.
+A failed task's write one of these denies refused gets a note naming the file
+(`keptReadOnly`): a task whose grant held a `.bashrc` failed with the
+tool's `Read-only file system` alone (2026-12-10).
 
 SRT still spawned its `rg` on every wrap for those root entries, and
 cannot skip it. At depth 1 a hit lies in the root, which SRT keeps only

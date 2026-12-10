@@ -2782,6 +2782,8 @@ pack: {
 - `.bashrc`, `.zshrc`, `.gitconfig`, `.mcp.json`, `.vscode/`, `.idea/`,
   `.git/hooks`, `.git/config`: inside a write grant these stay read-only,
   three levels below the workspace root, ignored by git or not.
+- A failed task that tried to write one gets a note naming it (Linux): no
+  grant makes it writable, so the task writes it elsewhere.
 
 **Paths vx cannot sandbox**
 

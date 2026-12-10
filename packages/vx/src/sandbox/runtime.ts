@@ -96,6 +96,7 @@ import {
 } from './paths.js'
 import { scopedMandatoryDenies, srtDefaultWritePaths } from './deny-scan.js'
 import {
+  keptReadOnly,
   listedFolders,
   missingFolderWrites,
   observedWrites,
@@ -307,6 +308,8 @@ export async function wrapSandboxedCommand(
   unstage?: () => void
   /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
   staged: readonly string[]
+  /** The mandatory write denies under the write grants (`scopedMandatoryDenies`). */
+  kept: readonly string[]
   /** The write grants that would be staged were they claimed whole (`stageableGrants`). */
   stageable: () => readonly string[]
   /** The command reads its polite signals off fd 3: spawn it with one and `signalThrough` it. */
@@ -399,15 +402,14 @@ async function wrapIn(
   // `echo x > /dev/stdout` failed EPERM (X-113). `/dev/fd/N` reopens only a
   // descriptor the task already holds.
   if (process.platform === 'darwin') filesystem.allowWrite.push('/dev/fd')
-  if (scopedDenyScan) {
-    filesystem.denyWrite.push(
-      ...scopedMandatoryDenies(
+  const kept = scopedDenyScan
+    ? scopedMandatoryDenies(
         process.cwd(),
         [...srtDefaultWritePaths(), ...filesystem.allowWrite],
         args.config.gitConfig === true,
-      ),
-    )
-  }
+      )
+    : []
+  filesystem.denyWrite.push(...kept)
   // Seatbelt re-allows a read inside a denied region only by name; on Linux
   // a read grant over a write path would remount it read-only.
   if (process.platform === 'darwin') allowRead.push(toRealPath(tmp))
@@ -584,6 +586,7 @@ async function wrapIn(
     held: globsHeld,
     ...(staged === undefined ? {} : { unstage: staged.restore }),
     staged: staged?.dirs ?? [],
+    kept,
     stageable,
     forwardsSignals: grouped.forwards,
     traced: grouped.traced,
@@ -1129,6 +1132,18 @@ async function attemptDenials(
             within: args.cwd,
           })
         : records.map((v) => v.line)
+  const refused =
+    process.platform === 'linux'
+      ? refusedWrites(
+          writeRecords,
+          [...bindableWrites(args.config.allowWrite), ...held.dirs],
+          [...scratch, ...held.globs],
+          [...baselines.allowRead, ...bindableReads(args.config.allowRead)],
+          { entries: prepared.heldEntries, granted: args.config.allowWrite },
+          args.cwd,
+          prepared.wrap.observed ? { missing: missingFolderWrites(trace) } : undefined,
+        )
+      : []
   const linuxViolations: SandboxViolation[] =
     process.platform === 'linux'
       ? [
@@ -1140,16 +1155,17 @@ async function attemptDenials(
                 prepared.readJudged,
               ).catch(() => [])
             : []),
-          ...refusedWrites(
-            writeRecords,
-            [...bindableWrites(args.config.allowWrite), ...held.dirs],
-            [...scratch, ...held.globs],
-            [...baselines.allowRead, ...bindableReads(args.config.allowRead)],
-            { entries: prepared.heldEntries, granted: args.config.allowWrite },
-            args.cwd,
-            prepared.wrap.observed ? { missing: missingFolderWrites(trace) } : undefined,
-          ),
+          ...refused,
           ...refusedConnections(records.map((v) => v.line)),
+          // A refusal already named above (a widened folder's) keeps its own line.
+          ...(failed
+            ? keptReadOnly(
+                writeRecords,
+                prepared.wrap.kept,
+                args.cwd,
+                refused.flatMap((v) => (v.target === undefined ? [] : [v.target])),
+              )
+            : []),
           ...(failed
             ? removedMounts(
                 writeRecords,
