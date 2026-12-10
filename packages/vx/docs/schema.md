@@ -2678,12 +2678,15 @@ pack: {
   directory.
 - A refused write to a dependency's declared outputs gets no grant: that
   task writes them. Run it, without `--exclude-dependencies`, or keep the
-  task from rebuilding it (`tsc -p`, not `tsc -b`).
+  task from rebuilding it.
 - A refused read of the task's own output the clean took (`tsc`'s old
   build info) is not named for `inputs`, nor as a read its write grant gives.
 - A refused write to another task's declared output, in its own project,
-  gets no grant either: a note names the output and its task. A task
-  writes only its own outputs, so give it a path of its own.
+  gets no grant either: a note names the output and its task.
+- A task writes only its own outputs: give it a path of its own, or, if
+  it redoes that task's work, a `dependsOn` edge to it so it runs first.
+- A dependency the sandbox withholds is named beside a refused read
+  under it, not beside a refused write there.
 - A refused read of another task's declared output gets the read grant,
   never an `inputs` entry (`vx lock` refuses one): a note names the
   `dependsOn` edge that keys it.

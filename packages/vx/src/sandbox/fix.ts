@@ -339,7 +339,8 @@ export function othersOutputsHint(
       kind === 'write'
         ? `vx: the task wrote another task's declared output: ${named.join(', ')}${more}. A task ` +
           'writes only its own outputs: give it its own path for what it writes and declare that ' +
-          'in its outputs. A write grant there is not the fix.'
+          `in its outputs, or, if it redoes that work, depend on ${ids.join(', ')} (\`dependsOn\`) ` +
+          'so it runs first. A write grant there is not the fix.'
         : `vx: the task read another task's declared output: ${named.join(', ')}${more}. If ` +
           `its output depends on them, depend on ${ids.join(', ')} (\`dependsOn\`): that edge ` +
           'keys them, and `vx lock` refuses them in inputs without it.',

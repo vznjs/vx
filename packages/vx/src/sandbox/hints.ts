@@ -329,8 +329,7 @@ function upstreamWritesHint(paths: readonly string[], within: string): SandboxVi
     line:
       `vx: the task tried to write a dependency's declared outputs (${shown}${more}), which that ` +
       `project's own task writes. Run it with its dependencies (drop --exclude-dependencies), ` +
-      `or keep the task from rebuilding them (\`tsc -p\`, not \`tsc -b\`); a write grant there ` +
-      `is not the fix.`,
+      `or keep the task from rebuilding them; a write grant there is not the fix.`,
   }
 }
 

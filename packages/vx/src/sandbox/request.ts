@@ -727,13 +727,20 @@ export function withheldLinkLine(
         `where it keys its sources), or ${yourself}`
 }
 
-/** The withheld dependencies a reported denial lies under: each earns its hint. */
+/**
+ * The withheld dependencies a reported read denial lies under: each earns
+ * its hint. A write there is no read the key misses: `tsc -b` building a
+ * referenced package it was granted and keyed to read was told to grant
+ * and key it, beside the write's own note.
+ */
 export function reachedWithheld(
   withheld: readonly WithheldLink[],
   violations: readonly SandboxViolation[],
 ): WithheldLink[] {
+  const read = (v: SandboxViolation): boolean =>
+    v.ignorable === undefined || v.ignorable.includes('read')
   return withheld.filter((w) =>
-    violations.some((v) => v.path !== undefined && atOrUnder(v.path, w.dir)),
+    violations.some((v) => v.path !== undefined && read(v) && atOrUnder(v.path, w.dir)),
   )
 }
 
