@@ -15,6 +15,11 @@
       "exec": {
         "command": "oxlint --type-aware --type-check --ignore-pattern node_modules",
         "sandbox": {
+          "ignore": {
+            "read": [
+              "../../.gitignore"
+            ]
+          },
           "allow": {
             "read": [
               "**/*"
@@ -49,6 +54,11 @@
       "exec": {
         "command": "oxfmt --check .",
         "sandbox": {
+          "ignore": {
+            "read": [
+              "../../.gitignore"
+            ]
+          },
           "allow": {
             "read": [
               "**/*"

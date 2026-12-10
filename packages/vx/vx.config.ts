@@ -726,6 +726,7 @@ export default defineProject({
       exec: {
         command: 'oxlint --type-aware --type-check --ignore-pattern node_modules',
         sandbox: {
+          ignore: { read: ['../../.gitignore', '../../tsconfig.json'] },
           allow: {
             systemInfo: ['vfs.disk-space'],
             read: ['.'],
@@ -745,6 +746,7 @@ export default defineProject({
       exec: {
         command: 'oxfmt --check .',
         sandbox: {
+          ignore: { read: ['../../.gitignore'] },
           allow: {
             systemInfo: ['vfs.disk-space'],
             read: ['.'],
@@ -767,6 +769,7 @@ export default defineProject({
       exec: {
         command: 'oxfmt .',
         sandbox: {
+          ignore: { read: ['../../.gitignore'] },
           allow: {
             systemInfo: ['vfs.disk-space'],
             read: ['.'],

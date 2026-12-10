@@ -66,6 +66,7 @@ export default defineProject({
         command:
           'oxlint --type-aware --type-check astro.config.mjs scripts src/bench src/components src/conformance src/nav src/pages src/plugins tests',
         sandbox: {
+          ignore: { read: ['../../.gitignore'] },
           allow: {
             read: ['**/*'],
             systemInfo: ['vfs.disk-space'],
@@ -110,7 +111,10 @@ export default defineProject({
       description: 'oxfmt --check (no rewrite; CI-safe)',
       exec: {
         command: 'oxfmt --check .',
-        sandbox: { allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] } },
+        sandbox: {
+          ignore: { read: ['../../.gitignore'] },
+          allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] },
+        },
       },
       dependsOn: ['install'],
       inputs: {

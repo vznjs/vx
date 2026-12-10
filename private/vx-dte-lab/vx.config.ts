@@ -25,7 +25,10 @@ export default defineProject({
       description: 'oxlint with tsgolint-backed type-aware checks',
       exec: {
         command: 'oxlint --type-aware --type-check --ignore-pattern node_modules',
-        sandbox: { allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] } },
+        sandbox: {
+          ignore: { read: ['../../.gitignore'] },
+          allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] },
+        },
       },
       dependsOn: [...SOURCES],
       inputs: {
@@ -39,7 +42,10 @@ export default defineProject({
       description: 'oxfmt --check (no rewrite; CI-safe)',
       exec: {
         command: 'oxfmt --check .',
-        sandbox: { allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] } },
+        sandbox: {
+          ignore: { read: ['../../.gitignore'] },
+          allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] },
+        },
       },
       dependsOn: ['install'],
       inputs: { files: ['**/*'] },
