@@ -4,11 +4,11 @@
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import type { SandboxViolation } from '../exec/index.js'
-import { relPosix, statOrAbsent, taskGlobOf } from '../util/index.js'
-import { atOrUnder, isCredential, jsString, toRealPath, wildcardAt } from './paths.js'
+import type { OutputOwnerOf, SandboxViolation } from '../exec/index.js'
+import { relPosix, staticPrefix, statOrAbsent, taskGlobOf } from '../util/index.js'
+import { absolutize, atOrUnder, isCredential, jsString, toRealPath, wildcardAt } from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
-import { hiddenReadsOutside, refusedWritesOutside } from './violations.js'
+import { deniedCalls, hiddenReadsOutside, refusedWritesOutside } from './violations.js'
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
 import { taskTmpRoot } from './tmp.js'
 import { gitDataDirs } from './request.js'
@@ -313,6 +313,8 @@ export async function addHints(
         violations.push(listedInPartHint(unseen, args.reportWithin, args.keyRoot, undefined, true))
     }
   }
+  // Last: the notes above ask whether nothing else was said.
+  if (denials.othersRead !== undefined) violations.push(denials.othersRead)
 }
 
 /**
@@ -790,4 +792,75 @@ export function readableUnder(dir: string, granted: readonly string[]): boolean 
     // grants no parent, so on macOS the cwd itself must be covered.
     return atOrUnder(target, g) || (process.platform === 'linux' && atOrUnder(g, target))
   })
+}
+
+/** Where each output of a task outside the dependsOn closure starts. */
+function otherHeads(owners: readonly OutputOwnerOf[], root: string, real = true): string[] {
+  const at = real ? toRealPath(root) : root
+  return owners
+    .filter((o) => o.dependency !== true)
+    .flatMap((o) => o.files.filter((g) => !g.startsWith('!')))
+    .map((g) => {
+      const head = path.join(at, staticPrefix(g).replace(/^\.$/, ''))
+      return real ? toRealPath(head) : head
+    })
+}
+
+/**
+ * Whether a grant reaches another task's declared output with no
+ * `dependsOn` path to it: only then are a task's granted reads traced
+ * (`tracePaths`) for `othersOutputReadsNote`, so a task with none pays
+ * nothing. Asked before the command runs.
+ */
+export async function readsOthersOutputs(
+  args: SandboxedRunArgs,
+  grantedRead: readonly string[],
+): Promise<boolean> {
+  if (process.platform !== 'linux' || args.outputOwners === undefined) return false
+  const known = await args.outputOwners().catch(() => undefined)
+  if (known === undefined) return false
+  const heads = otherHeads(known.owners, known.root)
+  const granted = grantedRead.map((g) => toRealPath(absolutize(g, args.cwd)))
+  return heads.some((h) => granted.some((g) => atOrUnder(h, g) || atOrUnder(g, h)))
+}
+
+/**
+ * The note for a granted read of another task's declared output with no
+ * `dependsOn` path to that task: a `test` granted `read: ['.']` read its
+ * project's `dist/` while `build` was still writing it, and once `build`
+ * had run, cached what it read under a key that holds no part of it
+ * (M 2026-12-10, "warn and name the edge"). Linux only: macOS logs no
+ * granted read. Asked only where `readsOthersOutputs` traced the reads.
+ */
+export async function othersOutputReadsNote(
+  trace: string,
+  args: SandboxedRunArgs,
+): Promise<SandboxViolation | undefined> {
+  if (args.outputOwners === undefined || trace.length === 0) return undefined
+  const known = await args.outputOwners().catch(() => undefined)
+  if (known === undefined) return undefined
+  const others = othersOutputsAt(known.owners, args.reportWithin, known.root)
+  // A path under no head is passed by its spelling, before a realpath per
+  // read: a lint's 15,000 opens cost ~40 ms more resolved one by one.
+  const heads = [
+    ...otherHeads(known.owners, known.root),
+    ...otherHeads(known.owners, known.root, false),
+  ]
+  const read = new Set<string>()
+  for (const c of deniedCalls(trace, args.cwd, true)) {
+    if (c.read !== true) continue
+    const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
+    if (!heads.some((h) => atOrUnder(spelled, h))) continue
+    const abs = toRealPath(spelled)
+    const owner = others.of(abs)
+    if (owner !== undefined && !owner.dependency) read.add(abs)
+  }
+  const records = [...read].map((p): SandboxViolation => ({
+    line: '',
+    timestamp: new Date(),
+    path: p,
+    ignorable: ['read'],
+    opened: 'read',
+  }))
+  return othersOutputsHint(records, args.reportWithin, known.root, known.owners, [], 'read')
 }

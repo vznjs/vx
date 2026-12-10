@@ -172,7 +172,7 @@ import {
   darwinGrantRules,
   injectProfileRules,
 } from './seatbelt.js'
-import { readableUnder, addHints } from './hints.js'
+import { readableUnder, addHints, othersOutputReadsNote, readsOthersOutputs } from './hints.js'
 
 export interface SandboxedRunArgs {
   command: string
@@ -825,12 +825,15 @@ async function prepareAttempt(
 ): Promise<{ prepared: Prepared } | { result: AttemptResult }> {
   const trace = await traceFor(args.config.weakerWhenNested === true)
   const widened = widenedEntries(args.config.allowWrite)
+  const tracePaths =
+    trace &&
+    (widened.size > 0 || (await readsOthersOutputs(args, args.config.allowRead).catch(() => false)))
   let wrap: Wrap
   try {
     wrap = await wrapSandboxedCommand({
       ...args,
       ...(trace ? { trace } : {}),
-      ...(trace && widened.size > 0 ? { tracePaths: true } : {}),
+      ...(tracePaths ? { tracePaths: true } : {}),
     })
   } catch (err) {
     if ((err as { code?: unknown } | undefined)?.code !== 'command_too_long') throw err
@@ -1069,6 +1072,8 @@ export interface Denials {
   grantedRead: string[]
   /** The folders the command opened to list (Linux, vx's observer only). */
   listed: string[]
+  /** Linux: its granted reads of another task's declared output, no edge to it (`othersOutputReadsNote`). */
+  othersRead?: SandboxViolation
 }
 
 /**
@@ -1180,6 +1185,11 @@ async function attemptDenials(
             : []),
         ]
       : []
+  // A note never breaks a run.
+  const othersRead =
+    process.platform === 'linux'
+      ? await othersOutputReadsNote(trace, args).catch(() => undefined)
+      : undefined
   if (straceLog) {
     // Listed until the unlink lands, as the run lock's taking (item 868).
     await unlink(straceLog).catch(() => undefined)
@@ -1195,7 +1205,13 @@ async function attemptDenials(
     config: args.config,
   })
   const listed = prepared.wrap.observed ? listedFolders(trace) : []
-  return { recorded, violations, grantedRead, listed }
+  return {
+    recorded,
+    violations,
+    grantedRead,
+    listed,
+    ...(othersRead === undefined ? {} : { othersRead }),
+  }
 }
 
 /**

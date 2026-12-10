@@ -763,6 +763,15 @@ gets no grant, only the advice to write inside the project. Nor does a
 write to git's data: `git status` refreshing its index wrote
 `.git/index.lock`, and the note granted `../../.git/` (2026-12-10).
 
+A granted read of another task's declared output, with no `dependsOn`
+path to that task, is a run warning naming the edge to add
+(`othersOutputReadsNote`, M 2026-12-10): `test` granted `read: ['.']`
+read its project's `dist/`, raced `build`, and cached old bytes under a
+key holding none of them. Linux only (macOS logs no granted read). Only
+a task whose read grants reach such an output traces its granted reads
+(`readsOthersOutputs`): measured ~4% on a task opening 15,000 files,
+nothing for any other task. Other unkeyed reads stay silent.
+
 A cached task whose key holds a file outside the project that no grant
 reaches is failed before it runs (execute-task.ts, `keyedOutsideGrants`), on both platforms: the
 trace records no stat, and oxlint `statx`es its `.oxlintrc.json` before
