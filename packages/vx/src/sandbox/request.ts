@@ -3,7 +3,7 @@
 // (bwrap cannot bind a path that does not exist). Shared by the cached path
 // (through the executor) and the persistent path (spawned in execute-task).
 
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readlinkSync, statSync } from 'node:fs'
 import { lstat, mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
@@ -412,6 +412,8 @@ export async function dependencyReads(
     ] as const
     for (const [base, globs, scope] of scopes) {
       const isOutput = restorableOutput(globs, scope)
+      let real: string | undefined
+      const links: OutputLinks = { isOutput, home: () => (real ??= toRealPath(base)) }
       for (const glob of globs) {
         if (glob.startsWith('!')) continue
         const head = grantPrefix(glob)
@@ -421,7 +423,7 @@ export async function dependencyReads(
           continue
         }
         const abs = path.join(base, head)
-        const found = await outputBinds(abs, head, isOutput, base)
+        const found = await outputBinds(abs, head, links, base)
         if (found === undefined) continue
         found.binds.forEach(add)
         if (found.dir) reported.add(abs)
@@ -478,26 +480,41 @@ export interface DependencyReads {
  * directory every file under it is, else its children's binds. `whole`
  * says it was bound itself; `undefined` is a missing path. A link is a
  * leaf: bound alone it would grant its target, which may be no output, so
- * it is granted only inside a directory bound whole, or when its target is
- * an output file of the same task: cJSON's `libcjson.so.1` ->
- * `libcjson.so.1.7.19`, under `build/**` beside a `!build/Testing/**`,
- * was hidden and its tests' loader met ENOENT. The glob's head is the
+ * it is granted only inside a directory bound whole, or when each hop of
+ * it, spelled as the outputs are, is an output and it ends at a file in
+ * the project: cJSON's `libcjson.so.1` -> `libcjson.so.1.7.19`, under
+ * `build/**` beside a `!build/Testing/**`, was hidden and its tests'
+ * loader met ENOENT. The glob's head is the
  * exception: `out -> real` under `out/**` makes every file in `real` an
  * output, so a head linked to a directory inside `base` is walked as one.
  */
 async function outputBinds(
   abs: string,
   rel: string,
-  isOutput: (rel: string) => boolean,
+  links: OutputLinks,
   base: string,
 ): Promise<{ binds: string[]; whole: boolean; dir: boolean } | undefined> {
+  const { isOutput } = links
   const st = await lstat(abs).catch(() => undefined)
   if (st === undefined) return undefined
   if (st.isDirectory() || (st.isSymbolicLink() && (await linkedDirIn(abs, base))))
-    return { ...outputDirBinds(abs, rel, isOutput, base), dir: true }
+    return {
+      ...outputDirBinds(
+        abs,
+        rel,
+        st.isSymbolicLink() ? { ...links, head: { real: toRealPath(abs), rel } } : links,
+      ),
+      dir: true,
+    }
   const whole = isOutput(rel)
   return {
-    binds: whole && (!st.isSymbolicLink() || linksToOutput(abs, base, isOutput)) ? [abs] : [],
+    binds: !whole
+      ? []
+      : !st.isSymbolicLink()
+        ? [abs]
+        : linksToOutput(abs, rel, links)
+          ? [linkAt(abs)]
+          : [],
     whole,
     dir: false,
   }
@@ -513,12 +530,65 @@ async function linkedDirIn(abs: string, base: string): Promise<boolean> {
   return (await stat(real).catch(() => undefined))?.isDirectory() === true
 }
 
-/** Whether the link at `abs` leads to a file inside `base` that `isOutput` takes. */
-function linksToOutput(abs: string, base: string, isOutput: (rel: string) => boolean): boolean {
-  const real = toRealPath(abs)
-  const home = toRealPath(base)
-  if (real === abs || !atOrUnder(real, home) || real === home) return false
-  return isOutput(path.relative(home, real).split(path.sep).join('/')) && isFile(real)
+/** What tells a dependency's output link from one that would grant more. */
+interface OutputLinks {
+  isOutput: (rel: string) => boolean
+  /** The project's real path, resolved once. */
+  home: () => string
+  /** A glob's head linked to a folder of the project: its real path, and its spelling. */
+  head?: { real: string; rel: string }
+}
+
+/**
+ * Whether the link at `abs` (`rel` as the outputs spell it) leads, hop by
+ * hop through outputs, to a file in the project. Each hop is spelled from
+ * the link's own folder, so a link under a linked head (`out -> real`)
+ * matches `out/**`; the real path must still be a file in the project.
+ */
+function linksToOutput(abs: string, rel: string, links: OutputLinks): boolean {
+  let at = abs
+  let r = rel
+  for (let hop = 0; hop < 8; hop++) {
+    let to: string
+    try {
+      to = readlinkSync(at)
+    } catch {
+      return false
+    }
+    if (path.isAbsolute(to)) return false
+    r = path.posix.normalize(path.posix.join(path.posix.dirname(r), to.split(path.sep).join('/')))
+    if (r === '..' || r.startsWith('../') || !links.isOutput(r)) return false
+    at = path.join(path.dirname(at), to)
+    let link: boolean
+    try {
+      link = lstatSync(at).isSymbolicLink()
+    } catch {
+      return false
+    }
+    if (link) continue
+    // The file it ends at must be an output too: a hop through a folder
+    // link (`lib/sub -> ../src` under `lib/**`) spells an output and
+    // reaches a source.
+    const real = toRealPath(abs)
+    const home = links.home()
+    if (real === home || !atOrUnder(real, home)) return false
+    const { head } = links
+    const spelled =
+      head !== undefined && atOrUnder(real, head.real)
+        ? path.posix.join(head.rel, path.relative(head.real, real).split(path.sep).join('/'))
+        : path.relative(home, real).split(path.sep).join('/')
+    return links.isOutput(spelled) && isFile(real)
+  }
+  return false
+}
+
+/**
+ * A link spelled through its real folder: the sandbox binds a link where it
+ * is spelled, and through a linked head (`out -> real`) that made `out` a
+ * folder, so laying the head's link then failed the task unrun.
+ */
+function linkAt(abs: string): string {
+  return path.join(toRealPath(path.dirname(abs)), path.basename(abs))
 }
 
 function isFile(p: string): boolean {
@@ -533,20 +603,21 @@ function isFile(p: string): boolean {
 function outputDirBinds(
   abs: string,
   rel: string,
-  isOutput: (rel: string) => boolean,
-  base: string,
+  links: OutputLinks,
 ): { binds: string[]; whole: boolean } {
+  const { isOutput } = links
   const binds: string[] = []
   let whole = true
   for (const e of readdirSync(abs, { withFileTypes: true })) {
     const childRel = `${rel}/${e.name}`
     const childAbs = `${abs}/${e.name}`
     if (e.isDirectory()) {
-      const child = outputDirBinds(childAbs, childRel, isOutput, base)
+      const child = outputDirBinds(childAbs, childRel, links)
       binds.push(...child.binds)
       whole &&= child.whole
     } else if (isOutput(childRel)) {
-      if (!e.isSymbolicLink() || linksToOutput(childAbs, base, isOutput)) binds.push(childAbs)
+      if (!e.isSymbolicLink()) binds.push(childAbs)
+      else if (linksToOutput(childAbs, childRel, links)) binds.push(linkAt(childAbs))
     } else whole = false
   }
   return { binds: whole ? [abs] : binds, whole }

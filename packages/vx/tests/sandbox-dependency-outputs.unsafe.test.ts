@@ -326,7 +326,7 @@ describe.skipIf(!available)('a link among a dependency’s outputs', () => {
   it(
     'to an output file is readable; to a non-output stays hidden',
     async () => {
-      await addProject(fixture.root, 'tools', {
+      const tools = await addProject(fixture.root, 'tools', {
         files: { 'src/s.txt': 'SRC\n' },
         config: `
           export default {
@@ -358,12 +358,88 @@ describe.skipIf(!available)('a link among a dependency’s outputs', () => {
           }
         `,
       })
+      const seen = async () => {
+        fixture.log.length = 0
+        await run({ cwd: fixture.root, tasks: ['use'], log: collectingLogger(fixture) })
+        return fixture.log
+          .flatMap((l) => l.split('\n'))
+          .map((l) => l.trim())
+          .filter((l) => /^(AREAL|NOA|BREAL|NOB|CSRC|NOC)$/.test(l))
+      }
+      expect(await seen()).toEqual(['AREAL', 'BREAL', 'NOC'])
+      // Restored from the cache, the links read the same.
+      await rm(path.join(tools, 'lib'), { recursive: true })
+      expect(await seen()).toEqual(['AREAL', 'BREAL', 'NOC'])
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'through a folder link to a source stays hidden',
+    async () => {
+      await addProject(fixture.root, 'tools', {
+        files: { 'src/s.txt': 'SRC\n' },
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p lib && ln -s ../src lib/sub && ln -s sub/s.txt lib/libsub.so && echo LOG > lib/build.log' },
+                inputs: { files: [] },
+                outputs: { files: ['lib/**', '!lib/build.log'] },
+              },
+            },
+          }
+        `,
+      })
+      await addProject(fixture.root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              use: {
+                exec: { command: 'read c 2>/dev/null < ../tools/lib/libsub.so && echo "C$c" || echo NOC; read d 2>/dev/null < ../tools/src/s.txt && echo "D$d" || echo NOD', sandbox: { allow: { read: ['.'] } } },
+                dependsOn: ['tools#gen'],
+              },
+            },
+          }
+        `,
+      })
       await run({ cwd: fixture.root, tasks: ['use'], log: collectingLogger(fixture) })
-      const seen = fixture.log
-        .flatMap((l) => l.split('\n'))
-        .map((l) => l.trim())
-        .filter((l) => /^(AREAL|NOA|BREAL|NOB|CSRC|NOC)$/.test(l))
-      expect(seen).toEqual(['AREAL', 'BREAL', 'NOC'])
+      const lines = fixture.log.flatMap((l) => l.split('\n')).map((l) => l.trim())
+      expect(lines.filter((l) => /^(CSRC|NOC|DSRC|NOD)$/.test(l))).toEqual(['NOC', 'NOD'])
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'under a glob head linked to a folder of the project',
+    async () => {
+      await addProject(fixture.root, 'tools', {
+        config: `
+          export default {
+            tasks: {
+              gen: {
+                exec: { command: 'mkdir -p real && ln -sfn real out && echo REAL > real/libx.so.1.2 && ln -s libx.so.1.2 real/libx.so.1 && echo LOG > real/build.log' },
+                inputs: { files: [] },
+                outputs: { files: ['out/**', '!out/build.log'] },
+              },
+            },
+          }
+        `,
+      })
+      await addProject(fixture.root, 'app', {
+        config: `
+          export default {
+            tasks: {
+              use: {
+                exec: { command: 'cat ../tools/out/libx.so.1', sandbox: { allow: { read: ['.'] } } },
+                dependsOn: ['tools#gen'],
+              },
+            },
+          }
+        `,
+      })
+      const r = await run({ cwd: fixture.root, tasks: ['use'], log: collectingLogger(fixture) })
+      expect([r.ok, fixture.log.join('\n')]).toEqual([true, expect.stringContaining('REAL')])
     },
     TIMEOUT,
   )
