@@ -21,6 +21,8 @@ export const turbo: Adapter = {
   // A task always keys on its dependencies' hashes, and nothing keeps a
   // command from the files, network or home it never declared.
   lacks: {
+    'external-dependencies':
+      'No turbo.json task key names which installed packages key a task; each package is keyed on all of its own.',
     'folder-output':
       'Turborepo’s `outputs` are globs; its docs give a trailing slash no meaning of its own, so `dist/` is not declared a folder.',
     mutex:

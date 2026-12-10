@@ -375,6 +375,8 @@ export const nix: Adapter = {
     return out.trim().split(' ').at(-1)!
   },
   lacks: {
+    'external-dependencies':
+      'A derivation is keyed on every input it is given; nothing narrows it to some installed packages by name.',
     'folder-output':
       'A derivation’s output is its whole `$out`; there is no output path to declare as a folder.',
     mutex:

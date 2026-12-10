@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 391,
+    "ported": 394,
     "rest": {
       "pending": [
         "affected-config-tasks",
@@ -242,22 +242,21 @@
         "sandbox-arg-too-long.unsafe",
         "sandbox-canary-home.unsafe",
         "sandbox-deny-scan",
-        "sandbox-dns-hint.unsafe",
         "sandbox-fd-records",
         "sandbox-git-discovery.unsafe",
-        "sandbox-grant-exists-hint",
         "sandbox-hint",
         "sandbox-host-helpers.unsafe",
         "sandbox-host-services.unsafe",
-        "sandbox-loopback-hint.unsafe",
         "sandbox-loopback-reach.unsafe",
         "sandbox-mount-race.unsafe",
         "sandbox-network-patterns.unsafe",
+        "sandbox-no-edge-output-read.unsafe",
         "sandbox-noscan-dir.unsafe",
         "sandbox-noscan-gone.unsafe",
         "sandbox-observer-drain.unsafe",
         "sandbox-odd-names.unsafe",
         "sandbox-openat2.unsafe",
+        "sandbox-others-outputs-outside.unsafe",
         "sandbox-outside-git.unsafe",
         "sandbox-port-bridge-ready.unsafe",
         "sandbox-port-held.unsafe",
@@ -272,7 +271,6 @@
         "sandbox-tracer-retry.unsafe",
         "sandbox-uncached-link.unsafe",
         "sandbox-unchecked-rewriter.unsafe",
-        "sandbox-unix-socket-hint.unsafe",
         "sandbox-violation-secret-mask.unsafe",
         "sandbox-weaker-nested.unsafe",
         "schedule-refine",
@@ -350,6 +348,7 @@
         "vx-dte/docker",
         "vx-dte/entry-at",
         "vx-dte/fixture",
+        "vx-dte/graph-fixture",
         "vx-dte/forecast",
         "vx-dte/github",
         "vx-dte/gitlab",
@@ -373,6 +372,7 @@
         "vx-dte/seal",
         "vx-dte/server-fit",
         "vx-dte/sim",
+        "vx-dte/sim-line",
         "vx-dte/sim-theory",
         "vx-dte/trace",
         "vx-dte/tree",
@@ -502,7 +502,6 @@
         "vx-migrate/nx-forward-todo",
         "vx-migrate/nx-forwarded-output-option",
         "vx-migrate/nx-graph-edges",
-        "vx-migrate/nx-helpers-sweep",
         "vx-migrate/nx-ignored-outputs-machine",
         "vx-migrate/nx-init-e2e-live",
         "vx-migrate/nx-input-keyed-group",
@@ -734,6 +733,8 @@
         "write-through-link",
         "vx-cache-service/allow",
         "vx-cache-service/wrangler",
+        "vx-dte-lab/lab",
+        "vx-dte-lab/replay",
         "vx-dte-service/wrangler",
         "vx-history-service/allow",
         "vx-plugin-examples/distribute/distribute",
@@ -809,6 +810,7 @@
         "events",
         "exec-word-quotes",
         "execute-task",
+        "external-patterns",
         "extra-moved-mid-run",
         "exit-before-stop.unsafe",
         "footer-time-lock-wait",
@@ -1032,12 +1034,16 @@
         "watch-cycle-clock",
         "watch-edit-before-arm",
         "watch-ignore-submodule",
+        "watch-judge-extras-link",
         "watch-judge-large-file",
         "watch-judge-label",
+        "watch-judge-retry",
         "watch-loop-dump",
+        "watch-loop-retry",
         "watch-one-stream",
         "watch-own-output",
         "watch-pool-close",
+        "watch-relock-dependencies",
         "watch-server-blame",
         "watch-timing",
         "watch-tracked-output-notice",
@@ -1241,19 +1247,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1968,
-        "can": 1968,
-        "of": 2037
+        "pass": 1971,
+        "can": 1971,
+        "of": 2040
       },
       "correctness": {
-        "pass": 1637,
-        "can": 1637,
-        "of": 1698
+        "pass": 1638,
+        "can": 1638,
+        "of": 1699
       },
       "efficiency": {
-        "pass": 331,
-        "can": 331,
-        "of": 339
+        "pass": 333,
+        "can": 333,
+        "of": 341
       },
       "graph": {
         "pass": 288,
@@ -1266,9 +1272,9 @@
         "of": 153
       },
       "affected": {
-        "pass": 194,
-        "can": 194,
-        "of": 194
+        "pass": 195,
+        "can": 195,
+        "of": 195
       },
       "cache": {
         "pass": 113,
@@ -1276,9 +1282,9 @@
         "of": 136
       },
       "inputs": {
-        "pass": 484,
-        "can": 484,
-        "of": 497
+        "pass": 486,
+        "can": 486,
+        "of": 499
       },
       "outputs": {
         "pass": 316,
@@ -1310,17 +1316,17 @@
       "all": {
         "pass": 1326,
         "can": 1733,
-        "of": 2037
+        "of": 2040
       },
       "correctness": {
         "pass": 1080,
         "can": 1410,
-        "of": 1698
+        "of": 1699
       },
       "efficiency": {
         "pass": 246,
         "can": 323,
-        "of": 339
+        "of": 341
       },
       "graph": {
         "pass": 186,
@@ -1335,7 +1341,7 @@
       "affected": {
         "pass": 149,
         "can": 193,
-        "of": 194
+        "of": 195
       },
       "cache": {
         "pass": 90,
@@ -1345,7 +1351,7 @@
       "inputs": {
         "pass": 342,
         "can": 480,
-        "of": 497
+        "of": 499
       },
       "outputs": {
         "pass": 240,
@@ -1375,19 +1381,19 @@
     },
     "nx": {
       "all": {
-        "pass": 1349,
-        "can": 1773,
-        "of": 2037
+        "pass": 1351,
+        "can": 1776,
+        "of": 2040
       },
       "correctness": {
-        "pass": 1061,
-        "can": 1440,
-        "of": 1698
+        "pass": 1062,
+        "can": 1441,
+        "of": 1699
       },
       "efficiency": {
-        "pass": 288,
-        "can": 333,
-        "of": 339
+        "pass": 289,
+        "can": 335,
+        "of": 341
       },
       "graph": {
         "pass": 228,
@@ -1401,8 +1407,8 @@
       },
       "affected": {
         "pass": 130,
-        "can": 194,
-        "of": 194
+        "can": 195,
+        "of": 195
       },
       "cache": {
         "pass": 82,
@@ -1410,9 +1416,9 @@
         "of": 136
       },
       "inputs": {
-        "pass": 347,
-        "can": 497,
-        "of": 497
+        "pass": 349,
+        "can": 499,
+        "of": 499
       },
       "outputs": {
         "pass": 229,
@@ -1444,17 +1450,17 @@
       "all": {
         "pass": 980,
         "can": 1337,
-        "of": 2037
+        "of": 2040
       },
       "correctness": {
         "pass": 823,
         "can": 1123,
-        "of": 1698
+        "of": 1699
       },
       "efficiency": {
         "pass": 157,
         "can": 214,
-        "of": 339
+        "of": 341
       },
       "graph": {
         "pass": 172,
@@ -1469,7 +1475,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 194
+        "of": 195
       },
       "cache": {
         "pass": 74,
@@ -1479,7 +1485,7 @@
       "inputs": {
         "pass": 315,
         "can": 481,
-        "of": 497
+        "of": 499
       },
       "outputs": {
         "pass": 213,
@@ -1511,17 +1517,17 @@
       "all": {
         "pass": 1058,
         "can": 1340,
-        "of": 2037
+        "of": 2040
       },
       "correctness": {
         "pass": 909,
         "can": 1152,
-        "of": 1698
+        "of": 1699
       },
       "efficiency": {
         "pass": 149,
         "can": 188,
-        "of": 339
+        "of": 341
       },
       "graph": {
         "pass": 101,
@@ -1536,7 +1542,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 194
+        "of": 195
       },
       "cache": {
         "pass": 86,
@@ -1546,7 +1552,7 @@
       "inputs": {
         "pass": 348,
         "can": 437,
-        "of": 497
+        "of": 499
       },
       "outputs": {
         "pass": 238,
@@ -1578,17 +1584,17 @@
       "all": {
         "pass": 1211,
         "can": 1649,
-        "of": 2037
+        "of": 2040
       },
       "correctness": {
         "pass": 968,
         "can": 1359,
-        "of": 1698
+        "of": 1699
       },
       "efficiency": {
         "pass": 243,
         "can": 290,
-        "of": 339
+        "of": 341
       },
       "graph": {
         "pass": 179,
@@ -1603,7 +1609,7 @@
       "affected": {
         "pass": 153,
         "can": 194,
-        "of": 194
+        "of": 195
       },
       "cache": {
         "pass": 87,
@@ -1613,7 +1619,7 @@
       "inputs": {
         "pass": 352,
         "can": 497,
-        "of": 497
+        "of": 499
       },
       "outputs": {
         "pass": 196,
@@ -22970,6 +22976,116 @@
           "status": "fail",
           "step": 7,
           "detail": "packages/app/dist/out.txt is \"confdep 1.0.0\\n\", expected \"confdep 1.1.0\\n\""
+        }
+      }
+    },
+    {
+      "id": "inputs/external-unnamed-dependency-change-replays",
+      "ref": "2ogxlw",
+      "category": "inputs",
+      "kind": "efficiency",
+      "title": "A change to an installed package a task does not name among its external dependencies replays it",
+      "why": "A task that names the packages it uses says the rest cannot change its output. Here `a`’s build reads only `xx`, so a new `y` leaves it as it was, while `c`, keyed on all it installs, runs again. A runner that keys every task on all of its project’s packages reruns a lint or a test after each bump of a package it never loads.",
+      "from": [
+        "inputs-external",
+        "vx-lockfile/external-per-name"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "No turbo.json task key names which installed packages key a task; each package is keyed on all of its own."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "No Vite Task setting names which installed packages key a task."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is keyed on every input it is given; nothing narrows it to some installed packages by name. Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "No moon task setting names which installed packages key a task; inputs are files, globs and variables."
+        }
+      }
+    },
+    {
+      "id": "inputs/external-named-dependency-transitive-change-reruns",
+      "ref": "97ugss",
+      "category": "inputs",
+      "kind": "correctness",
+      "title": "A change to what a named external dependency installs in turn runs the task again",
+      "why": "Naming a package keys the task on that package and on everything it installs, since that is what loading it runs. Here an override swaps `z`, which `xx` installs, and `a`’s build reads it. A runner that keys only the named package’s own version replays a build made with the old `z`, under a green run.",
+      "from": [
+        "inputs-external",
+        "vx-lockfile/external-per-name"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "No turbo.json task key names which installed packages key a task; each package is keyed on all of its own."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "No Vite Task setting names which installed packages key a task."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is keyed on every input it is given; nothing narrows it to some installed packages by name. Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "No moon task setting names which installed packages key a task; inputs are files, globs and variables."
+        }
+      }
+    },
+    {
+      "id": "affected/external-unnamed-dependency-change-skips-task",
+      "ref": "i8q85k",
+      "category": "affected",
+      "kind": "efficiency",
+      "title": "A committed change to a package a task does not name among its external dependencies leaves that task out of affected",
+      "why": "Affected answers which tasks a change can reach, without running them. `a` installs the new `y`, but its build names only `xx`, so the change cannot reach it; `c`, keyed on all it installs, is selected. A runner that selects every task of a project whose packages moved runs work whose result it could have told was the same.",
+      "from": [
+        "inputs-external",
+        "vx-lockfile/external-per-name"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "No turbo.json task key names which installed packages key a task; each package is keyed on all of its own."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 5,
+          "detail": "ran a#build, expected it replayed or left out"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "No Vite Task setting names which installed packages key a task. Vite Task does not select tasks by what git says changed."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is keyed on every input it is given; nothing narrows it to some installed packages by name. Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix. nix-build builds the attributes it is named: no git change selects them."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "No moon task setting names which installed packages key a task; inputs are files, globs and variables."
         }
       }
     },

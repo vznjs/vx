@@ -136,6 +136,7 @@ export const vx: Adapter = {
                       ...(spec.runtime ? { workspaceRuntime: spec.runtime } : {}),
                       ...(spec.env ? { env: spec.env } : {}),
                       ...(spec.dependencyInputs === false ? { tasks: [] } : {}),
+                      ...(spec.external ? { external: spec.external } : {}),
                     },
                   }
                 : {}),

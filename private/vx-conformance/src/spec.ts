@@ -57,6 +57,8 @@ export interface TaskSpec {
   persistent?: true | { ready: string } | { port: number }
   /** `false`: what the task depends on runs first, but its inputs never key this task. Default: they do. */
   dependencyInputs?: false
+  /** The project's installed dependencies, by name, that key the task, with what they install in turn. Omitted: every one. */
+  external?: string[]
   /**
    * The command runs isolated: it may read only its inputs (and its
    * dependencies' installs and declared outputs) plus `read`, write only its outputs plus
@@ -342,6 +344,8 @@ export type Feature =
   | 'any-char-task-name'
   /** A dependency ordered first whose inputs do not key the task. */
   | 'dependency-inputs-off'
+  /** A task keyed on only some of its project's installed dependencies, named (`external`). */
+  | 'external-dependencies'
   /** A task kept from reading, writing and reaching what it does not declare. */
   | 'sandbox'
   /** A run that stays up and runs tasks again on each edit. */

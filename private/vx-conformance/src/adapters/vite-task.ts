@@ -19,6 +19,7 @@ export const viteTask: Adapter = {
   // dependsOn names tasks exactly; a task has no time limit, no retries, and
   // is never a long-running process the run stops.
   lacks: {
+    'external-dependencies': 'No Vite Task setting names which installed packages key a task.',
     'folder-output':
       'Vite Task’s docs give a trailing slash in an output no meaning, so nothing declares an output a folder.',
     mutex: 'No Vite Task setting keeps two tasks from running at the same time.',

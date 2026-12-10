@@ -133,6 +133,8 @@ export const nx: Adapter = {
                 .filter((d) => d.startsWith('^'))
                 .map((d) => (d.includes('*') ? '^default' : `${d}-inputs`)),
               ...(spec.env ?? []).map((e) => ({ env: e })),
+              // Nx's own idiom: the named npm packages, and what they install, key the target.
+              ...(spec.external ? [{ externalDependencies: spec.external }] : []),
             ],
             ...(spec.outputs || spec.rootOutputs
               ? {

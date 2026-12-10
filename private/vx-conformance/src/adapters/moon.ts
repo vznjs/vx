@@ -159,6 +159,8 @@ export const moon: Adapter = {
   pkg: '@moonrepo/cli',
   bins: [],
   lacks: {
+    'external-dependencies':
+      'No moon task setting names which installed packages key a task; inputs are files, globs and variables.',
     'folder-output':
       'moon’s `outputs` take files and folders alike; its docs give a trailing slash no meaning of its own, so `dist/` is not declared a folder.',
     // The next four from moon's maintainer (moonrepo/moon#2818).
