@@ -72,6 +72,44 @@ describe('refusedWrites › a mkdir of a directory the task can see', () => {
   })
 })
 
+// zap's `TestOpenFails` opens `./non-existent-dir/file` to see it fail.
+// Judged a refused write, the green task failed, and the grant the fix
+// named made the folder, so the test failed instead. A call under a folder
+// missing on this machine fails with no sandbox too, unless the task asked
+// to make that folder (`mkdir -p gen/a` stops at the refused `gen`).
+describe('refusedWrites › under a folder missing here', () => {
+  let p: string
+  beforeEach(async () => {
+    p = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-missing-dir-')))
+  })
+  afterEach(() => rm(p, { recursive: true, force: true }))
+
+  it('is no refusal on this host, unless the task asked to make the folder', () => {
+    const all = [`${p}/nd/file`, `${p}/nd/sub`, `${p}/gen/a/x`, `${p}/new/x`, `${p}/x`]
+    const at = (records: string[], missing = all) =>
+      refusedWrites(records, [], [], [], undefined, undefined, {
+        missing: new Set(missing),
+      }).map((v) => v.target)
+    expect(at([`deny openat ${p}/nd/file`])).toEqual([])
+    expect(at([`deny mkdir ${p}/nd/sub`])).toEqual([])
+    expect(at([`deny mkdir ${p}/gen`, `deny openat ${p}/gen/a/x`])).toEqual([
+      `${p}/gen`,
+      `${p}/gen/a/x`,
+    ])
+    // A folder a move made: `mv .tmp new` then a write in it.
+    expect(at([`deny rename ${p}/.tmp`, `deny rename ${p}/new`, `deny openat ${p}/new/x`])).toEqual(
+      [`${p}/.tmp`, `${p}/new`, `${p}/new/x`],
+    )
+    expect(at([`deny openat ${p}/x`])).toEqual([`${p}/x`])
+    // CONTROL: a folder the task saw as it wrote is judged as before,
+    // missing here or not (removed meanwhile).
+    expect(at([`deny openat ${p}/nd/file`], [])).toEqual([`${p}/nd/file`])
+    expect(refusedWrites([`deny openat ${p}/nd/file`], []).map((v) => v.target)).toEqual([
+      `${p}/nd/file`,
+    ])
+  })
+})
+
 const available = await sandboxAvailable('sandbox mkdir ancestor test')
 const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
 
@@ -104,6 +142,20 @@ describe.skipIf(!available || process.platform !== 'linux')(
     it('CONTROL: fails when it is not', async () => {
       const [status, count] = await outcome([])
       expect([status, (count as number) > 0]).toEqual(['failed', true])
+    })
+
+    it('a write expected to fail under a missing folder passes', async () => {
+      await addProject(root, 'app', {
+        config: `export default { tasks: { t: { exec: {
+        command: 'if echo x > nd/file; then exit 1; fi',
+        sandbox: { allow: { read: ['.'] } },
+      } } } }\n`,
+      })
+      const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.violations ?? 0]).toEqual([
+        'success',
+        0,
+      ])
     })
 
     it('mkdir -p of a directory a read grant shows passes; of a new one, fails', async () => {

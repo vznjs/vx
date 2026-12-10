@@ -2441,6 +2441,9 @@ export default defineProject({
 - vx then removes the empty file it made, as it removes any placeholder
   the task never wrote, so an unwritten one is never archived as an
   output.
+- A write under a folder missing on this machine is no refusal: it
+  fails with no sandbox too. A test that opens `missing-dir/file` to see
+  it fail passes, unless the task also tried to make that folder.
 - `write: ['out.txt']` at a single-package workspace's root: refused if
   its bind would make `.git`, `.vx/cache`, the cache directory or a
   nested project writable.

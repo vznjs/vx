@@ -19,6 +19,8 @@
  *     <pid> openat(AT_FDCWD, "</abs/path>", O_RDONLY) = 3
  *   a call that writes, creates, removes, renames or changes a path, whole:
  *     W <call> "</abs/path>"
+ *   after a write's line, when the folder it names is missing, whole:
+ *     N "</abs/path>"
  *   a folder opened to list (O_DIRECTORY) that will open, whole:
  *     L "</abs/path>"
  *
@@ -628,11 +630,29 @@ static void observe(int listener, const struct notif *q, int reads) {
     for (int k = 0; k < 2; k++) {
       u64 n = k == 0 ? n1 : n2;
       if (n == 0) continue;
+      char *a = k == 0 ? abs1 : abs2;
       puts_("W ");
       puts_(c->name);
       puts_(" ");
-      putq(k == 0 ? abs1 : abs2, n);
+      putq(a, n);
       puts_("\n");
+      /* Its folder missing where the task looks: the call meets ENOENT,
+       * as it would with no sandbox if the folder is missing there too
+       * (zap's test opens `./non-existent-dir/file` to see it fail). The
+       * runtime asks the host at the end; asked then alone, a folder
+       * removed meanwhile would pass for one never there. */
+      u64 d = n;
+      while (d > 0 && a[d - 1] != '/') d--;
+      if (d > 1) {
+        a[d - 1] = 0;
+        long r = probe((int)q->pid, a, d - 1, F_OK, 0);
+        a[d - 1] = '/';
+        if (r == -ENOENT) {
+          puts_("N ");
+          putq(a, n);
+          puts_("\n");
+        }
+      }
     }
     return;
   }

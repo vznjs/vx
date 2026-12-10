@@ -96,6 +96,7 @@ import {
 import { scopedMandatoryDenies, srtDefaultWritePaths } from './deny-scan.js'
 import {
   listedFolders,
+  missingFolderWrites,
   observedWrites,
   parseStraceViolations,
   refusedConnections,
@@ -1121,6 +1122,7 @@ async function attemptDenials(
             [...baselines.allowRead, ...bindableReads(args.config.allowRead)],
             { entries: prepared.heldEntries, granted: args.config.allowWrite },
             args.cwd,
+            prepared.wrap.observed ? { missing: missingFolderWrites(trace) } : undefined,
           ),
           ...refusedConnections(records.map((v) => v.line)),
         ]
