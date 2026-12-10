@@ -96,13 +96,13 @@ import {
 } from './paths.js'
 import { scopedMandatoryDenies, srtDefaultWritePaths } from './deny-scan.js'
 import {
+  keptReadOnly,
   listedFolders,
   missingFolderWrites,
   observedWrites,
   parseStraceViolations,
   refusedConnections,
   refusedWrites,
-  keptReadOnly,
   removedMounts,
   reportableViolations,
 } from './violations.js'
@@ -1160,9 +1160,10 @@ async function attemptDenials(
           // A refusal already named above (a widened folder's) keeps its own line.
           ...(failed
             ? keptReadOnly(
-                writeRecords.filter((r) => !refused.some((v) => r.endsWith(` ${v.target}`))),
+                writeRecords,
                 prepared.wrap.kept,
                 args.cwd,
+                refused.flatMap((v) => (v.target === undefined ? [] : [v.target])),
               )
             : []),
           ...(failed

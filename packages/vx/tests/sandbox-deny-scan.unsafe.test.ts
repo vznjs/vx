@@ -7,7 +7,15 @@
 // node_modules, no symlinks: there the scoped walk is stricter, which
 // sandbox-deny-scan.test.ts holds).
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from 'bun:test'
@@ -175,7 +183,10 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
     rmSync(root, { recursive: true, force: true })
   })
   const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
-  const outcome = async (command: string): Promise<[string | undefined, string[]]> => {
+  const outcome = async (
+    command: string,
+    after: () => void = () => {},
+  ): Promise<[string | undefined, string[]]> => {
     const dir = await addProject(root, 'app', {
       config: `export default { tasks: { t: { exec: {
         command: '${command}',
@@ -184,6 +195,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
     })
     // The scan reaches three levels: `packages/app/.bashrc`.
     writeFileSync(path.join(dir, '.bashrc'), 'kept\n')
+    after()
     const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
     return [r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]
   }
@@ -202,6 +214,18 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
   // Swallowed, the refusal changed nothing the task reports.
   it('CONTROL: a write the task survived is not named', async () => {
     expect(await outcome('echo x > .bashrc || true')).toEqual(['success', []])
+  }, 30_000)
+
+  // A kept file that is a link: its deny is the target, the write the name.
+  it('is named when it is a link', async () => {
+    const dir = path.join(root, 'packages', 'app')
+    const status = await outcome('echo x > .bashrc', () => {
+      writeFileSync(path.join(dir, 'rc.txt'), 'kept\n')
+      rmSync(path.join(dir, '.bashrc'), { force: true })
+      symlinkSync('rc.txt', path.join(dir, '.bashrc'))
+    })
+    expect(status[0]).toBe('failed')
+    expect(status[1][0]).toStartWith('vx: the sandbox keeps `.bashrc` read-only')
   }, 30_000)
 
   it('CONTROL: a write beside it is not named', async () => {

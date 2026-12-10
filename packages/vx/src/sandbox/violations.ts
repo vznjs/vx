@@ -1080,16 +1080,22 @@ export function keptReadOnly(
   records: readonly string[],
   kept: readonly string[],
   cwd: string,
+  /** What another line already names (`refusedWrites`' targets): one line a refusal. */
+  named: readonly string[] = [],
 ): SandboxViolation[] {
   if (kept.length === 0) return []
   const real = realPathOnce()
-  const denies = kept.map((k) => real(k))
+  // A kept `.bashrc` may be a link: the write names the link, its deny the target.
+  const byName = (p: string): string => path.join(real(path.dirname(p)), path.basename(p))
+  const denies = kept.flatMap((k) => [byName(k), real(k)])
+  const said = new Set(named)
   const hit = new Set<string>()
   for (const record of records) {
     const m = /^deny (\S+) (\/.*)$/s.exec(record)
     if (m === null) continue
     if (OPEN_EITHER.test(m[1]!)) continue
-    const abs = path.join(real(path.dirname(m[2]!)), path.basename(m[2]!))
+    const abs = byName(m[2]!)
+    if (said.has(abs) || said.has(real(m[2]!))) continue
     if (m[1]!.startsWith('mkdir') && exists(abs)) continue
     if (denies.some((d) => atOrUnder(abs, d))) hit.add(abs)
   }
