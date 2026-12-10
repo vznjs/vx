@@ -349,6 +349,12 @@ export async function sandboxRequestFor(
   // The root is bound writable, the walls kept back (`rootWalls`). Only the
   // root's own project: another's would reach its siblings.
   const writeRoot = sandbox.allow?.writeRoot === true
+  // Proven on Linux only: seatbelt has no mounts to lay the walls back
+  // with, and on a Mac in CI a root config file stayed writable.
+  if (writeRoot && process.platform !== 'linux')
+    throw new UserError(
+      'exec.sandbox.allow.writeRoot: Linux only; on macOS grant the paths the task writes instead',
+    )
   if (writeRoot && home !== toRealPath(workspaceRoot))
     throw new UserError(
       `exec.sandbox.allow.writeRoot: only a task of the workspace root's own project may ` +

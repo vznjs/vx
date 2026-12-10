@@ -703,11 +703,7 @@ export function buildCustomConfig(
       denyRead,
       allowRead,
       allowWrite,
-      // macOS: seatbelt takes a deny after the grant. Linux lays them itself (`withRootWalls`).
-      denyWrite:
-        process.platform === 'darwin'
-          ? [...(c.rootWrite?.walls ?? []), ...(c.rootWrite?.absent ?? [])]
-          : [],
+      denyWrite: [],
       ...(c.gitConfig !== undefined ? { allowGitConfig: c.gitConfig } : {}),
     },
   }

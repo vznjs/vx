@@ -16,7 +16,7 @@ import { makeWorkspace } from './helpers/workspace.js'
 const available = await sandboxAvailable('sandbox write root test')
 const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
 
-describe.skipIf(!available)('allow.writeRoot', () => {
+describe.skipIf(!available || process.platform !== 'linux')('allow.writeRoot', () => {
   let root: string
   beforeEach(async () => {
     root = realpathSync(await makeWorkspace({ prefix: 'vx-write-root-', workspaceFile: false }))
@@ -68,37 +68,31 @@ describe.skipIf(!available)('allow.writeRoot', () => {
 
   // An agent's `.mcp.json` planted in the root runs unsandboxed in the
   // next session. SRT masks a missing one, which bwrap made on the host.
-  it.skipIf(process.platform !== 'linux')(
-    'refuses a config file the task makes in the root, and removes it',
-    async () => {
-      const [status, lines] = await outcome('echo "{}" > .mcp.json && mkdir .vscode')
-      expect(status).toBe('failed')
-      expect([
-        existsSync(path.join(root, '.mcp.json')),
-        existsSync(path.join(root, '.vscode')),
-      ]).toEqual([false, false])
-      expect((lines as string[]).join('\n')).toContain(
-        'vx: the task made `.mcp.json`, `.vscode` in the workspace root',
-      )
-    },
-  )
+  it('refuses a config file the task makes in the root, and removes it', async () => {
+    const [status, lines] = await outcome('echo "{}" > .mcp.json && mkdir .vscode')
+    expect(status).toBe('failed')
+    expect([
+      existsSync(path.join(root, '.mcp.json')),
+      existsSync(path.join(root, '.vscode')),
+    ]).toEqual([false, false])
+    expect((lines as string[]).join('\n')).toContain(
+      'vx: the task made `.mcp.json`, `.vscode` in the workspace root',
+    )
+  })
 
   // Review: vx removed a planted `.claude/commands` through a `.claude`
   // link the task made, outside the sandbox, in the folder it named.
-  it.skipIf(process.platform !== 'linux')(
-    'removes nothing through a link the task made',
-    async () => {
-      const victim = path.join(root, 'packages/q/commands')
-      await mkdir(victim)
-      await writeFile(path.join(victim, 'keep.md'), 'k\n')
-      const [status, lines] = await outcome(`ln -s ${path.join(root, 'packages/q')} .claude`)
-      expect(status).toBe('failed')
-      expect(await readFile(path.join(victim, 'keep.md'), 'utf8')).toBe('k\n')
-      expect((lines as string[]).join('\n')).toContain(
-        'the task made `.claude` in the workspace root',
-      )
-    },
-  )
+  it('removes nothing through a link the task made', async () => {
+    const victim = path.join(root, 'packages/q/commands')
+    await mkdir(victim)
+    await writeFile(path.join(victim, 'keep.md'), 'k\n')
+    const [status, lines] = await outcome(`ln -s ${path.join(root, 'packages/q')} .claude`)
+    expect(status).toBe('failed')
+    expect(await readFile(path.join(victim, 'keep.md'), 'utf8')).toBe('k\n')
+    expect((lines as string[]).join('\n')).toContain(
+      'the task made `.claude` in the workspace root',
+    )
+  })
 
   // Review: a mount cannot be moved, but its folder could, and a fresh
   // `packages/q` wrote over the project on the host.
@@ -133,22 +127,19 @@ describe.skipIf(!available)('allow.writeRoot', () => {
 
   // Below the git top, or before `git init`, the root has no `.git`: one
   // the task made would be the repository the next host `git` finds.
-  it.skipIf(process.platform !== 'linux')(
-    'refuses a .git the task makes below the git top, and removes it',
-    async () => {
-      const ws = realpathSync(
-        await makeWorkspace({ dir: root, prefix: 'ws-', workspaceFile: false, git: false }),
-      )
-      await writeFile(
-        path.join(ws, 'vx.config.mjs'),
-        `export default { tasks: { t: { exec: { command: 'mkdir -p .git/hooks',
+  it('refuses a .git the task makes below the git top, and removes it', async () => {
+    const ws = realpathSync(
+      await makeWorkspace({ dir: root, prefix: 'ws-', workspaceFile: false, git: false }),
+    )
+    await writeFile(
+      path.join(ws, 'vx.config.mjs'),
+      `export default { tasks: { t: { exec: { command: 'mkdir -p .git/hooks',
           sandbox: { allow: { read: ['.'], writeRoot: true } } } } } }\n`,
-      )
-      const r = await run({ cwd: ws, tasks: ['//#t'], log: quiet })
-      expect(r.outcomes.map((o) => o.status)).toEqual(['failed'])
-      expect(existsSync(path.join(ws, '.git'))).toBe(false)
-    },
-  )
+    )
+    const r = await run({ cwd: ws, tasks: ['//#t'], log: quiet })
+    expect(r.outcomes.map((o) => o.status)).toEqual(['failed'])
+    expect(existsSync(path.join(ws, '.git'))).toBe(false)
+  })
 
   it('hides .git unless a read grant shows it', async () => {
     expect((await outcome('cat .git/config'))[0]).toBe('failed')
@@ -204,5 +195,28 @@ describe.skipIf(!available)('allow.writeRoot', () => {
     const r = await run({ cwd: root, tasks: ['//#t'], log: silentLogger(fx) })
     expect(r.outcomes.map((o) => o.status)).toEqual(['failed'])
     expect(fx.log.join('\n')).toContain(`the grant binding ${root} would make`)
+  })
+})
+
+// Seatbelt has no mounts to lay the walls back with: on a Mac in CI a
+// root config file stayed writable under the flag, so macOS refuses it.
+describe.skipIf(!available || process.platform !== 'darwin')('allow.writeRoot on macOS', () => {
+  it('is refused', async () => {
+    const root = realpathSync(
+      await makeWorkspace({ prefix: 'vx-write-root-', workspaceFile: false }),
+    )
+    try {
+      await writeFile(
+        path.join(root, 'vx.config.mjs'),
+        `export default { tasks: { t: { exec: { command: 'true',
+          sandbox: { allow: { writeRoot: true } } } } } }\n`,
+      )
+      const r = await run({ cwd: root, tasks: ['//#t'], log: quiet }).catch((e: Error) => e)
+      expect(String(r instanceof Error ? r.message : JSON.stringify(r))).toContain(
+        'exec.sandbox.allow.writeRoot: Linux only',
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })
