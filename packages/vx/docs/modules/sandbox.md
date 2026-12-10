@@ -799,7 +799,8 @@ a task whose read grants reach such an output traces its granted reads
 (`readsOthersOutputs`): measured ~4% on a task opening 15,000 files,
 nothing for any other task. A miss the host shares is named too: a
 `test` that ran before `build` wrote `dist/a.js` failed `No such file`
-with no word from vx.
+with no word from vx. Files the build then made are named before a
+resolver's guesses the host never had (`server.ts` beside `server.js`).
 
 So is a granted read of a linked dependency's file git ignores that no
 task declares (`unkeyedReadsNote`, `ExecuteSandbox.unkeyedReads`, M
