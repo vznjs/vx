@@ -55,7 +55,7 @@ export function solve(
   const s = revive(json)
   const tasks = s.tasks
   const byId = new Map(tasks.map((t) => [t.id, t]))
-  const ms = (t: SimTask): number => t.ran?.ms ?? 0
+  const own = (t: SimTask): number => t.ran?.ms ?? 0
   const after = (t: SimTask): number => t.ran?.afterMs ?? 0
   const hit = (t: SimTask): number =>
     t.cache && t.ran === undefined ? (s.options.restoreMs ?? 0) : 0
@@ -70,7 +70,26 @@ export function solve(
         s.warmUps?.find((w) => w.size === z.name && w.k === k)?.ms ?? z.startupMs,
     }))
     .sort((a, b) => a.cores - b.cores)
+  const widest = new Map<string, number>()
+  for (const z of kinds) widest.set(z.platform, Math.max(widest.get(z.platform) ?? 0, z.cores))
+  // A task wider than every kind runs on the widest, as the sim runs it: stretched, its
+  // cores' work in that many cores' time.
+  const ms = (t: SimTask): number =>
+    own(t) * Math.max(1, coresOf(t) / (widest.get(platformOf(s, t)) ?? Infinity))
   const deps = new Map(tasks.map((t) => [t.id, t.deps.filter((d) => byId.has(d))]))
+  // The tasks an uncached task left files for read them where it ran (the sim's `reads`).
+  const readsOf = new Map<string, string[]>()
+  const reads = (id: string): string[] => {
+    let r = readsOf.get(id)
+    if (r !== undefined) return r
+    const out = new Set<string>()
+    for (const d of deps.get(id)!) {
+      if (byId.get(d)!.leaves === true) out.add(d)
+      for (const x of reads(d)) out.add(x)
+    }
+    readsOf.set(id, (r = [...out]))
+    return r
+  }
   const dependants = new Map<string, string[]>(tasks.map((t) => [t.id, []]))
   for (const [id, ds] of deps) for (const d of ds) dependants.get(d)!.push(id)
   // The longest chain from each task to the end, itself included: no run ends sooner.
@@ -88,9 +107,7 @@ export function solve(
   const quickest = new Map<string, number>()
   for (const z of kinds)
     quickest.set(z.platform, Math.min(quickest.get(z.platform) ?? Infinity, z.startup(1)))
-  const widest = new Map<string, number>()
-  for (const z of kinds) widest.set(z.platform, Math.max(widest.get(z.platform) ?? 0, z.cores))
-  const work = new Map(tasks.map((t) => [t.id, runs(t) ? ms(t) * coresOf(t) : 0]))
+  const work = new Map(tasks.map((t) => [t.id, runs(t) ? own(t) * coresOf(t) : 0]))
 
   const end = new Map<string, number>()
   const slots: Slot[] = []
@@ -219,6 +236,12 @@ export function solve(
       const n = Math.ceil(need - 1e-9)
       const from = ready(t)
       const p = platformOf(s, t)
+      // Where the files it reads are: there, or nowhere (running their task again is never sooner).
+      const on = new Set(
+        reads(t.id).flatMap((u) => slots.filter((x) => x.id === u).map((x) => x.worker)),
+      )
+      if (on.size > 1) continue
+      const pinned = on.size === 1 ? [...on][0] : undefined
       const tryOn = (w: Worker, fresh: boolean): void => {
         const lo = fresh ? Math.max(from, w.startup) : Math.max(from, w.first)
         // Cores with the same bookings are the same choice; the soonest free are tried first.
@@ -258,7 +281,8 @@ export function solve(
               i >= r && i < r + n ? [...row, { from: start, to: start + ms(t) }] : row,
             )
             if (fresh) w.first = start
-            w.last = Math.max(w.last, start + ms(t) + after(t))
+            // Its save (`afterMs`) goes on without the worker: the cores free at the command's end.
+            w.last = Math.max(w.last, start + ms(t))
             end.set(t.id, start + ms(t) + after(t))
             slots.push({
               id: t.id,
@@ -286,12 +310,16 @@ export function solve(
         }
       }
       for (const w of workers)
-        if (w.platform === p && w.cores >= need) {
+        if (
+          w.platform === p &&
+          w.cores >= need &&
+          (pinned === undefined || pinned === `${w.kind}#${w.k}`)
+        ) {
           tryOn(w, false)
           if (moves > budget) return
         }
       for (const z of kinds) {
-        if (z.platform !== p || z.cores < need) continue
+        if (pinned !== undefined || z.platform !== p || z.cores < need) continue
         // A kind's max is how many run at once: one that left frees its place.
         const same = workers.filter((w) => w.kind === z.name)
         const k = same.length + 1

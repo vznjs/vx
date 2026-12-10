@@ -52,6 +52,9 @@ export function score(cases: readonly BestCase[]): Score[] {
   return out
 }
 
+/** Gaps this small are the sim's steps (it decides a ms or two after an event), not a choice. */
+export const SAME_MS = 5
+
 /** How far a run is from the best, in the order that decides: 0 is the best. */
 export const gap = (x: Score): [number, number, number] => [
   Math.max(0, x.wallMs - x.best.wallMs),
@@ -62,7 +65,7 @@ export const gap = (x: Score): [number, number, number] => [
 if (import.meta.main) {
   const { cases } = JSON.parse(readFileSync(BEST, 'utf8')) as { cases: BestCase[] }
   const rows = score(cases)
-  const at = rows.filter((x) => x.broken.length === 0 && gap(x).every((g) => g < 0.5))
+  const at = rows.filter((x) => x.broken.length === 0 && gap(x).every((g) => g < SAME_MS))
   const broken = rows.filter((x) => x.broken.length > 0)
   const off = rows
     .filter((x) => x.broken.length === 0 && !at.includes(x))
@@ -72,12 +75,12 @@ if (import.meta.main) {
     `${rows.length} runs: ${at.length} at the best, ${off.length} behind, ${broken.length} break a rule`,
   )
   console.log(
-    `behind on wall ${off.filter((x) => gap(x)[0] >= 0.5).length}, on CPU only ${off.filter((x) => gap(x)[0] < 0.5 && gap(x)[1] >= 0.5).length}, on workers only ${off.filter((x) => gap(x)[0] < 0.5 && gap(x)[1] < 0.5).length}`,
+    `behind on wall ${off.filter((x) => gap(x)[0] >= SAME_MS).length}, on CPU only ${off.filter((x) => gap(x)[0] < SAME_MS && gap(x)[1] >= SAME_MS).length}, on workers only ${off.filter((x) => gap(x)[0] < SAME_MS && gap(x)[1] < SAME_MS).length}`,
   )
   for (const x of process.argv.includes('--all') ? off : off.slice(0, 20)) {
     const [w, c, n] = gap(x)
     console.log(
-      `${x.name} [${x.change || 'as is'}] ${x.history ? 'history' : 'no history'}: wall ${s(x.wallMs)} vs ${s(x.best.wallMs)}${w >= 0.5 ? ` +${s(w)}` : ''}, CPU ${(x.heldCoreMs / 1000).toFixed(1)} vs ${(x.best.heldCoreMs / 1000).toFixed(1)} core·s, workers ${x.workers} vs ${x.best.workers}${n > 0 && w < 0.5 && c < 0.5 ? ' (+workers)' : ''}`,
+      `${x.name} [${x.change || 'as is'}] ${x.history ? 'history' : 'no history'}: wall ${s(x.wallMs)} vs ${s(x.best.wallMs)}${w >= SAME_MS ? ` +${s(w)}` : ''}, CPU ${(x.heldCoreMs / 1000).toFixed(1)} vs ${(x.best.heldCoreMs / 1000).toFixed(1)} core·s, workers ${x.workers} vs ${x.best.workers}${n > 0 && w < SAME_MS && c < SAME_MS ? ' (+workers)' : ''}`,
     )
   }
   for (const x of broken.slice(0, 10))
