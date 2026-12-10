@@ -308,12 +308,29 @@ export async function sandboxRequestFor(
   // own cache undeclared), but no hit lays them: a read is noted
   // (`unkeyedReadsNote`), the dependency's `dist/` under
   // `outputs: { files: [] }` held another branch's build after a switch.
+  // So is a keyed project a read grant reaches: `tsc -b` with
+  // `read: ['../core']` built against core's undeclared `lib/` from
+  // another branch.
+  const readGrants = (sandbox.allow?.read ?? [])
+    .filter((r) => !r.startsWith('!'))
+    .map((r) => toRealPath(path.resolve(node.projectDir, expandHome(grantPrefix(r)))))
+  const reached = [
+    ...new Set([
+      ...links.keyedGranted,
+      ...[...(keyed ?? [])].filter((d) => {
+        const real = toRealPath(d)
+        // A nested project is walled from its parent's own grants.
+        const covered = (r: string): boolean => atOrUnder(real, r) && !atOrUnder(real, home)
+        return real !== home && readGrants.some((r) => covered(r) || atOrUnder(r, real))
+      }),
+    ]),
+  ]
   const unkeyed =
     keyed === undefined || ignoredOf === undefined
       ? []
       : (
           await Promise.all(
-            links.keyedGranted.map(async (dir) =>
+            reached.map(async (dir) =>
               (await ignoredOf(dir)).map((p) => ({ dir, path: toRealPath(p) })),
             ),
           )

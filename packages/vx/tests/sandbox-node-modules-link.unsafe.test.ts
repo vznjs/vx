@@ -273,6 +273,49 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
+    // `tsc -b` with `read: ['../core']` built against core's undeclared,
+    // ignored `lib/`: reached by a grant, not a link, it went unnoted.
+    const granted = (dependsOn: string[]) =>
+      appConfig('../x-b/dist/b.js', 'src/**', dependsOn).replace(
+        "read: ['src/**']",
+        "read: ['src/**', '../x-b']",
+      )
+
+    it(
+      "a read through a grant of a keyed project's ignored file no task declares is noted",
+      async () => {
+        const { app } = await producer([])
+        await rm(path.join(app, 'node_modules'), { recursive: true })
+        await writeFile(path.join(app, 'vx.config.mjs'), granted(['^build']))
+        const r = await runTest()
+        expectOk(r, fixture)
+        expect(testOutcome(r)?.sandbox?.lines).toContain(
+          `vx: the task read files git ignores that no task declares in its outputs: ` +
+            `packages/x-b/dist/b.js. No key holds them and no hit lays them, so after a branch ` +
+            `switch they can be another branch's. If @x/b#build writes them and this task's ` +
+            `output depends on them, declare them in that task's outputs.`,
+        )
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'CONTROL: a grant of a project no key folds notes nothing',
+      async () => {
+        const { app } = await producer([])
+        await rm(path.join(app, 'node_modules'), { recursive: true })
+        await mkdir(path.join(fixture.root, 'packages/x-b/dist'), { recursive: true })
+        await writeFile(path.join(fixture.root, 'packages/x-b/dist/b.js'), 'b 0\n')
+        await writeFile(path.join(app, 'vx.config.mjs'), granted([]))
+        const r = await runTest()
+        expectOk(r, fixture)
+        expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
+          expect.stringContaining('git ignores'),
+        )
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: the keyed linked package itself stays readable',
       async () => {

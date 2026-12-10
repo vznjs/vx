@@ -807,7 +807,8 @@ task declares (`unkeyedReadsNote`, `ExecuteSandbox.unkeyedReads`, M
 2026-12-10): `ui#build` under `outputs: { files: [] }` wrote `dist/`,
 no hit laid it, and after a branch switch a dependant read the other
 branch's build. The note names the files and the tasks that may write
-them. A task with such a path in reach traces its granted reads too
+them. A keyed project an `allow.read` grant reaches counts too: `tsc -b`
+with `read: ['../core']` read core's undeclared `lib/` unnoted. A task with such a path in reach traces its granted reads too
 (the same ~4%), and only on Linux is git asked for those paths.
 Other unkeyed reads stay silent.
 
@@ -1738,7 +1739,7 @@ export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']> // the request's sandbox half
   placeholders: Placeholder[] // the empty files created for a literal write grant that named nothing yet
   withheld: WithheldLink[] // the linked packages a cached task was denied
-  unkeyed: Array<{ dir: string; path: string }> // a granted package's ignored paths no task declares (canonical)
+  unkeyed: Array<{ dir: string; path: string }> // ignored paths no task declares in a keyed project a link or read grant reaches (canonical)
 }
 export interface Placeholder {
   path: string
