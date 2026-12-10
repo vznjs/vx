@@ -206,6 +206,7 @@ export async function addHints(
     }
   }
 
+  let cwdPassNoted = false
   // A pass in a cwd the sandbox lists empty: `node --test` under
   // `sandbox: {}` found no test file, exited 0, and the hollow pass was
   // saved under a key folding files it never saw. Only a task with inputs
@@ -216,7 +217,8 @@ export async function addHints(
     const declaresNone = !args.config.allowRead.some((g) =>
       atOrUnder(toRealPath(path.resolve(args.cwd, g)), cwd),
     )
-    if (declaresNone && !granted.some((g) => atOrUnder(cwd, g)))
+    if (declaresNone && !granted.some((g) => atOrUnder(cwd, g))) {
+      cwdPassNoted = true
       violations.push({
         timestamp: new Date(),
         hint: true,
@@ -225,6 +227,7 @@ export async function addHints(
           `(${args.cwd}): it saw that directory empty, so a test runner finds no test file and ` +
           "passes. If it reads its project, grant it: `sandbox: { allow: { read: ['.'] } }`.",
       })
+    }
   }
 
   // A pass that looked for a workspace file the wall hid: Prettier in a
@@ -252,6 +255,49 @@ export async function addHints(
     )
     if (hidden.length > 0)
       violations.push(hiddenReadsHint(hidden, baselines.denyRead, args.reportWithin, keyOf(args)))
+  }
+
+  // A pass after listing a folder of its project that the sandbox showed
+  // in part, hiding files the key holds: with only `go.mod` granted (the
+  // fix line for its first refused read), `go build ./...` listed the
+  // project, found no package, built nothing, passed and was cached under
+  // a key folding every Go file. A cached task only (its keyed files).
+  if (
+    exitCode === 0 &&
+    process.platform === 'linux' &&
+    args.keyRoot !== undefined &&
+    args.keyedFiles !== undefined &&
+    args.keyedFiles.length > 0 &&
+    denials.listed.length > 0
+  ) {
+    const project = toRealPath(args.reportWithin)
+    const partial = listedInPart(
+      // As traced or resolved: the cheap cut before listedInPart's capped reads.
+      denials.listed.filter((d) => atOrUnder(d, args.reportWithin) || atOrUnder(d, project)),
+      {
+        granted: [...grantedRead, ...(args.config.walled?.reads ?? []), ...args.config.allowWrite],
+        walls: [...baselines.denyRead, ...(args.config.walled?.walls ?? [])],
+        within: args.reportWithin,
+        // The note above says it for the cwd.
+        skip: cwdPassNoted ? [args.cwd] : [],
+        named: [],
+      },
+    ).filter((p) => atOrUnder(p.dir, project))
+    if (partial.length > 0) {
+      const root = toRealPath(args.keyRoot)
+      const keyed = new Set<string>()
+      for (const f of args.keyedFiles)
+        for (let p = f.path; p !== '.' && p !== '' && !keyed.has(p); p = path.posix.dirname(p))
+          keyed.add(p)
+      const unseen = partial
+        .map(({ dir, hidden }) => ({
+          dir,
+          hidden: hidden.filter((n) => keyed.has(relPosix(root, path.join(dir, n)))),
+        }))
+        .filter((p) => p.hidden.length > 0)
+      if (unseen.length > 0)
+        violations.push(listedInPartHint(unseen, args.reportWithin, args.keyRoot, undefined, true))
+    }
   }
 }
 
@@ -497,6 +543,8 @@ function listedInPartHint(
   within: string,
   root: string | undefined,
   key: KeyScope | undefined,
+  /** A pass: what it hid is keyed, so the pass may have skipped it. */
+  passed = false,
 ): SandboxViolation {
   const each = partial.slice(0, 3).map(({ dir, hidden }) => {
     const more = hidden.length > 4 ? ` and ${hidden.length - 4} more` : ''
@@ -505,9 +553,12 @@ function listedInPartHint(
   const more = partial.length > 3 ? ` and ${partial.length - 3} more` : ''
   const top = root === undefined ? undefined : toRealPath(root)
   const folder = partial.find((p) => p.dir !== top)?.dir
-  const said =
-    `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
-    `there, and no violation names that: ${each.join(', ')}${more}.`
+  const said = passed
+    ? `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+      `files its key holds, so it never saw them and the pass may be hollow: ` +
+      `${each.join(', ')}${more}.`
+    : `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
+      `there, and no violation names that: ${each.join(', ')}${more}.`
   return {
     timestamp: new Date(),
     hint: true,

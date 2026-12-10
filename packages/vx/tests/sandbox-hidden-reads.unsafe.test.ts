@@ -208,6 +208,54 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     ])
   })
 
+  // Following its first fix line (`read: ['go.mod']`), `go build ./...`
+  // listed the project, found no package, built nothing and passed, cached
+  // under a key folding every Go file.
+  const hollow = async (read: string[]) => {
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { t: {
+        exec: { command: 'ls > /dev/null', sandbox: { allow: { read: ${JSON.stringify(read)} } } },
+        cache: true, inputs: { files: ['src/**', 'package.json'] }, outputs: { files: [] },
+      } } }\n`,
+    })
+    await mkdir(path.join(app, 'src'))
+    await writeFile(path.join(app, 'src', 'main.go'), 'package main\n')
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    return [r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]
+  }
+
+  it('is named beside a cached pass that listed its project and missed keyed files', async () => {
+    expect(await hollow(['package.json'])).toEqual([
+      'success',
+      [
+        `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+          `files its key holds, so it never saw them and the pass may be hollow: ` +
+          `${root}/packages/app (it hid src). If the task reads what they hold, grant the ` +
+          "folder, e.g. `allow: { read: ['.'] }`.",
+      ],
+    ])
+  })
+
+  it('names the workspace root project with no grant for it on a pass', async () => {
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default { tasks: { t: {
+        exec: { command: 'ls > /dev/null', sandbox: { allow: { read: ['package.json'] } } },
+        cache: true, inputs: { files: ['lib/**'] }, outputs: { files: [] },
+      } } }\n`,
+    )
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    const lines = r.outcomes[0]?.sandbox?.lines ?? []
+    expect([r.outcomes[0]?.status, lines.length]).toEqual(['success', 1])
+    expect(lines[0]).toStartWith(`vx: the task passed after listing folders`)
+    expect(lines[0]).toContain(`${root} (it hid lib)`)
+    expect(lines[0]).toEndWith('If the task reads what they hold, grant what it reads there.')
+  })
+
+  it('CONTROL: a cached pass that saw its project whole names nothing', async () => {
+    expect(await hollow(['.'])).toEqual(['success', []])
+  })
+
   it('CONTROL: a folder granted whole is not named beside a failure', async () => {
     expect(await outcome('ls ../../lib && false', ['.', '../../lib'])).toEqual(['failed', []])
   })
