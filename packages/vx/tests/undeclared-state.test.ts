@@ -61,24 +61,26 @@ it(
   TIMEOUT,
 )
 
-// A `.gitignore` naming `dist` and not `*.tsbuildinfo` (ev3, 2026-11-12):
-// the state is untracked, not ignored, and the partial `dist/` was saved.
-it(
-  'a miss that rewrites an undeclared untracked file is not saved',
-  async () => {
+// Untracked or committed, a file is not stamped, whatever its name: vx
+// names no tool's file (M, 2026-12-10). Until then an untracked or
+// committed `.tsbuildinfo` was.
+it.each([
+  ['untracked', false],
+  ['committed', true],
+])(
+  'a miss that rewrites an undeclared %s file is saved',
+  async (_kind: string, commit: boolean) => {
     const { root, app } = await workspace("['dist/**']", 'dist/\n', 'x.tsbuildinfo')
     const fx = { root, log: [] as string[], err: [] as string[] }
     const opts = { cwd: root, tasks: ['build'], log: silentLogger(fx) }
     expect((await run(opts)).outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([
       ['success', true],
     ])
+    if (commit) gitInitCommit(root)
     await writeFile(path.join(app, 'src/a.txt'), 'a2')
     const second = await run(opts)
-    expect(await readdir(path.join(app, 'dist'))).toEqual(['a.txt'])
-    expect(second.outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([['success', undefined]])
-    expect(fx.log.join('\n')).toContain(
-      'app#build: x.tsbuildinfo changed while the task ran, but the task declares it neither input nor output',
-    )
+    expect(second.outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([['success', true]])
+    expect(fx.log.join('\n')).not.toContain('neither input nor output')
   },
   TIMEOUT,
 )
@@ -87,7 +89,7 @@ it(
 // `.astro/types.d.ts` with no `.gitignore` entry): stamped, no build of
 // such a project was ever saved (2026-11-12).
 it(
-  'an untracked file rewritten each build that is no .tsbuildinfo does not withhold the save',
+  'an untracked file rewritten each build does not withhold the save',
   async () => {
     const root = await makeWorkspace({ prefix: 'vx-undeclared-state-' })
     made.push(root)
@@ -106,29 +108,6 @@ it(
     const second = await run(opts)
     expect(second.outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([['success', true]])
     expect(fx.log.join('\n')).not.toContain('neither input nor output')
-  },
-  TIMEOUT,
-)
-
-// Unignored, `git add -A` commits the state: tracked, and stamped as long
-// as it is a `.tsbuildinfo`.
-it(
-  'a miss that rewrites a committed .tsbuildinfo is not saved',
-  async () => {
-    const { root, app } = await workspace("['dist/**']", 'dist/\n', 'x.tsbuildinfo')
-    const fx = { root, log: [] as string[], err: [] as string[] }
-    const opts = { cwd: root, tasks: ['build'], log: silentLogger(fx) }
-    expect((await run(opts)).outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([
-      ['success', true],
-    ])
-    gitInitCommit(root)
-    await writeFile(path.join(app, 'src/a.txt'), 'a2')
-    const second = await run(opts)
-    expect(await readdir(path.join(app, 'dist'))).toEqual(['a.txt'])
-    expect(second.outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([['success', undefined]])
-    expect(fx.log.join('\n')).toContain(
-      'app#build: x.tsbuildinfo changed while the task ran, but the task declares it neither input nor output',
-    )
   },
   TIMEOUT,
 )
@@ -158,71 +137,6 @@ it(
       ['success', true],
     ])
     expect(fx.log.join('\n')).not.toContain('neither input nor output')
-  },
-  TIMEOUT,
-)
-
-// Vite's template runs `tsc -b` with `noEmit`, its buildinfo in
-// `node_modules/.tmp` (ev1, 2026-11-12). Not incremental, tsc writes only
-// its roots and version there and builds the whole project: no state.
-// An incremental one whose build emits nothing (create-vue's `vue-tsc
-// --build`, composite with noEmit) keeps every root pending emit.
-it.each([
-  ['non-incremental', '"root":["../../src/a.txt"]'],
-  [
-    'noEmit composite',
-    '"fileNames":["../../src/a.txt"],"root":[1],"affectedFilesPendingEmit":[[1,17]]',
-  ],
-])(
-  'a %s tsbuildinfo rewritten each build does not withhold the save',
-  async (_kind: string, fields: string) => {
-    const root = await makeWorkspace({ prefix: 'vx-undeclared-state-' })
-    made.push(root)
-    const info = `{${fields},"version":"5.9.3","at":"'$(date +%s%N)'"}`
-    const app = await addProject(root, 'app', {
-      files: { 'src/a.txt': 'a', '.gitignore': 'dist/\nnode_modules/\n' },
-      config: `export default { tasks: { build: {
-        exec: { command: ${JSON.stringify(`mkdir -p node_modules/.tmp dist && echo '${info}' > node_modules/.tmp/tsconfig.app.tsbuildinfo && cp src/a.txt dist/`)} },
-        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
-      } } }`,
-    })
-    const fx = { root, log: [] as string[], err: [] as string[] }
-    const opts = { cwd: root, tasks: ['build'], log: silentLogger(fx) }
-    expect((await run(opts)).outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([
-      ['success', true],
-    ])
-    await writeFile(path.join(app, 'src/a.txt'), 'a2')
-    expect((await run(opts)).outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([
-      ['success', true],
-    ])
-    expect(fx.log.join('\n')).not.toContain('neither input nor output')
-  },
-  TIMEOUT,
-)
-
-// The same shape emitting: a root not pending emit is one it claims built.
-it(
-  'an incremental tsbuildinfo that records an emit still withholds the save',
-  async () => {
-    const root = await makeWorkspace({ prefix: 'vx-undeclared-state-' })
-    made.push(root)
-    const info = `{"fileNames":["../../src/a.txt"],"root":[1],"version":"5.9.3","at":"'$(date +%s%N)'"}`
-    const app = await addProject(root, 'app', {
-      files: { 'src/a.txt': 'a', '.gitignore': 'dist/\nnode_modules/\n' },
-      config: `export default { tasks: { build: {
-        exec: { command: ${JSON.stringify(`mkdir -p node_modules/.tmp dist && echo '${info}' > node_modules/.tmp/tsconfig.app.tsbuildinfo && cp src/a.txt dist/`)} },
-        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
-      } } }`,
-    })
-    const fx = { root, log: [] as string[], err: [] as string[] }
-    const opts = { cwd: root, tasks: ['build'], log: silentLogger(fx) }
-    expect((await run(opts)).outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([
-      ['success', true],
-    ])
-    await writeFile(path.join(app, 'src/a.txt'), 'a2')
-    expect((await run(opts)).outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([
-      ['success', undefined],
-    ])
   },
   TIMEOUT,
 )
@@ -393,17 +307,15 @@ it(
   TIMEOUT,
 )
 
-// `git status` names a directory it ignores whole, never its files: the
-// state inside (`tsBuildInfoFile: 'node_modules/.tmp/…'`, a `.cache/`)
-// went unseen and the partial `dist/` was saved (regr1112 repro2). Only
-// `.tsbuildinfo` files are looked for there: a bundler's cache dir
-// (`.next/cache`, `node_modules/.cache/webpack`) is rewritten on every
-// build without cutting its outputs short.
+// `git status` names a directory it ignores whole, never its files, and vx
+// does not look into it: a bundler's cache there (`.next/cache`,
+// `node_modules/.cache`) is rewritten on every build. Until 2026-12-10 the
+// `.tsbuildinfo` files there were looked for; vx names no tool's file.
 it.each([
   ['.cache/tsconfig.tsbuildinfo', '.cache/'],
   ['node_modules/.tmp/tsconfig.tsbuildinfo', 'node_modules/'],
 ])(
-  'state %s inside a directory git ignores whole withholds the save',
+  'state %s inside a directory git ignores whole does not withhold the save',
   async (state, ignore) => {
     const root = await makeWorkspace({ prefix: 'vx-undeclared-state-' })
     made.push(root)
@@ -423,9 +335,8 @@ it.each([
     ])
     await writeFile(path.join(app, 'src/a.txt'), 'a2')
     const second = await run(opts)
-    expect(await readdir(path.join(app, 'dist'))).toEqual(['a.txt'])
-    expect(second.outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([['success', undefined]])
-    expect(fx.log.join('\n')).toContain(`app#build: ${state} changed while the task ran`)
+    expect(second.outcomes.map((o) => [o.status, o.cache?.saved])).toEqual([['success', true]])
+    expect(fx.log.join('\n')).not.toContain('neither input nor output')
   },
   TIMEOUT,
 )

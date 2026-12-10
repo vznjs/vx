@@ -1232,7 +1232,7 @@ export function stampUndeclaredState(args: {
   nestedProjectDirs: readonly string[]
   gitFilesCache: GitFilesCache | undefined
   projectTasks: readonly TaskConfig[]
-}): StateStamps // the files `git status` listed ignored in the project, and its untracked or committed .tsbuildinfo files, neither input nor output; none when the task declares no outputs
+}): StateStamps // the files `git status` listed ignored in the project, neither input nor output; none when the task declares no outputs
 export function stateChanged(stamps: StateStamps, projectDir: string): string[] // changed and still there, project-relative
 export function stateLeft(stamps: StateStamps, projectDir: string): string[] // still there, project-relative
 export function declareStateHint(rels: readonly string[], alongside?: string): string // the way out: declare them in outputs.files (of the task that writes them, when `alongside` ran with it)
@@ -1284,10 +1284,11 @@ reads what the save left, still decides in the slot.
 
 ### Undeclared state (2026-11-12)
 
-A git-ignored file in the task's project (or a `.tsbuildinfo`, untracked
-or committed) that is neither an input nor an output survives the clean and is never restored by a hit; an
-incremental tool keeps its state there (`tsc -b`'s
-`tsconfig.tsbuildinfo` beside the tsconfig). With `dist/` cleaned and
+A git-ignored file in the task's project that is neither an input nor an
+output survives the clean and is never restored by a hit; an incremental
+tool keeps its state there (an ignored `tsconfig.tsbuildinfo` beside the
+tsconfig). Untracked and committed files are not stamped: vx names no
+tool's file (2026-12-10). With `dist/` cleaned and
 the state still calling it built, tsc emitted only the changed file,
 exited 0, and the partial `dist/` was saved. `execute-task` stamps such
 files before the command (`stampUndeclaredState`: the run's one
