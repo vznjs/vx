@@ -148,11 +148,7 @@ export function sandboxRunUnion(nodes: Iterable<SandboxedNode>): SandboxRunUnion
  * the task's side creates), lifts
  * it for the run. macOS keeps per-task precision through vx's own rules.
  */
-export function prepareSandbox(
-  nodes: Iterable<SandboxedNode>,
-  /** The run's workspace root: vx stands there once a task is sandboxed (`standAtRoot`). */
-  workspaceRoot?: string,
-): SandboxArmer | null {
+export function prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | null {
   const union = sandboxRunUnion(nodes)
   if (union === null) return null
   const { domains, deniedDomains, unixSockets, gitConfig, weakerNested, weakerAny } = union
@@ -165,7 +161,6 @@ export function prepareSandbox(
     arm() {
       pending ??= (async () => {
         try {
-          if (workspaceRoot !== undefined) standAtRoot(workspaceRoot)
           const avail = await probeSandbox({ weakerNested })
           if (!avail.available) throw new UserError(`sandbox not available: ${avail.reason}`)
           await initSandbox({
@@ -194,24 +189,33 @@ export function prepareSandbox(
 }
 
 /**
- * Moves vx into the workspace root when it was started below it. The
+ * Moves vx into the workspace root when it was started below it, for a
+ * run with a sandboxed task; the returned function moves it back. The
  * runtime denies its dangerous names (`.bashrc`, `.vscode`, …) in the
  * process's cwd, and bwrap makes each one missing there on the host to
  * mount over: run from a project whose root file grant binds it writable
  * (`tsconfig.tsbuildinfo`), the stubs came and went in the user's folder
- * during every task, and one under `inputs` left the task unsaved.
- * vx's own scan (`scopedMandatoryDenies`) takes the cwd for the root too.
- * Every path a run reads is resolved by then.
+ * during every task, and one under `inputs` left the task unsaved. vx's
+ * own scan (`scopedMandatoryDenies`) takes the cwd for the root too. A
+ * cwd it cannot read or leave stays: the move is no reason to fail a run.
  */
-function standAtRoot(workspaceRoot: string): void {
-  let here: string
+export function standAtRoot(workspaceRoot: string): () => void {
   try {
-    here = toRealPath(process.cwd())
+    const here = process.cwd()
+    const root = toRealPath(workspaceRoot)
+    const real = toRealPath(here)
+    if (real === root || !atOrUnder(real, root)) return () => {}
+    process.chdir(root)
+    return () => {
+      try {
+        if (process.cwd() === root) process.chdir(here)
+      } catch {
+        // gone meanwhile: stay at the root
+      }
+    }
   } catch {
-    return
+    return () => {}
   }
-  const root = toRealPath(workspaceRoot)
-  if (here !== root && atOrUnder(here, root)) process.chdir(root)
 }
 
 /**

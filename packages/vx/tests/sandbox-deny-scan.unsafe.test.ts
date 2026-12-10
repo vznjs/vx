@@ -283,4 +283,28 @@ describe.skipIf(!available || process.platform !== 'linux')('a run started in a 
       rmSync(root, { recursive: true, force: true })
     }
   }, 60_000)
+
+  // In process, the cwd it moved is moved back.
+  it('in process, leaves the cwd where it found it', async () => {
+    const root = realpathSync(await makeWorkspace({ prefix: 'vx-denycwd-' }))
+    const prev = process.cwd()
+    try {
+      const dir = await addProject(root, 'app', {
+        config: `export default { tasks: { t: {
+          exec: { command: 'ls -A > out.txt', sandbox: { allow: { read: ['.'], write: ['out.txt'] } } },
+        } } }\n`,
+      })
+      process.chdir(dir)
+      const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect([r.ok, process.cwd(), readFileSync(path.join(dir, 'out.txt'), 'utf8')]).toEqual([
+        true,
+        dir,
+        'out.txt\npackage.json\nvx.config.mjs\n',
+      ])
+    } finally {
+      process.chdir(prev)
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 60_000)
 })

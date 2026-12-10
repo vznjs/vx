@@ -102,7 +102,12 @@ function printTimings(): void {
 }
 import { detectColors, type ColorSupport } from '../ui/index.js'
 import { keyedProjects, nestedDirsOf, readableDeps } from './keyed-projects.js'
-import { commandWriteReach, type OutputOwner, prepareSandbox } from '../sandbox/index.js'
+import {
+  commandWriteReach,
+  type OutputOwner,
+  prepareSandbox,
+  standAtRoot,
+} from '../sandbox/index.js'
 import {
   recordOutputDirSnapshots,
   snapshotWhileRunning,
@@ -862,6 +867,7 @@ async function runOnBus(
   /** A foreground server outlives the lock: `vx last --live` still answers until it ends. */
   let liveOutlivesLock = false
   let unfold = (): void => {}
+  let leaveRoot = (): void => {}
   let cacheClosed = false
   // Stops the snapshots the run takes while it goes; every exit, before the close.
   let stopSnapshots: (() => Promise<unknown>) | undefined
@@ -966,7 +972,10 @@ async function runOnBus(
       )
     }
 
-    const sandboxArmer = prepareSandbox(nodes.values(), workspaceRoot)
+    const sandboxArmer = prepareSandbox(nodes.values())
+    // Before any task, so every sandboxed task of the run, hit or miss, and
+    // each plugin hook see one cwd; moved back at the run's end.
+    if (sandboxArmer !== null) leaveRoot = standAtRoot(workspaceRoot)
     // The sandbox probe is ~220 ms of spawns, paid by the first sandboxed task.
     // A task no cache can answer is sure to run, so start the probe now, under
     // the classify. The task's `arm()` rethrows a refusal, and the run's end
@@ -2272,6 +2281,7 @@ async function runOnBus(
       // teardown must not throw on the way out
     }
     await stop.aborting?.catch(() => {})
+    leaveRoot()
     // Last: a process signal waits for this before it exits.
     stop.left()
   }
