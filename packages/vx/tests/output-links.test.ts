@@ -168,7 +168,7 @@ it.skipIf(process.platform === 'win32')(
     const sys = await workspace('rm -rf dist && mkdir -p dist && ln -s /usr/bin/env dist/python')
     const venv = await build(sys.root)
     expect(venv.out + venv.err).toMatch(
-      /output dist\/python is a symlink to \/usr\/bin\/env, an absolute path outside the workspace: vx restores a link as written, and a project's outputs stay in its workspace — emit a file there \(a copy, e\.g\. `python -m venv --copies`\), or take it back with a '!' entry/,
+      /output dist\/python is a symlink to \/usr\/bin\/env, an absolute path outside the workspace: vx restores a link as written, and a project's outputs stay in its workspace — emit a file there \(a copy\), or take it back with a '!' entry/,
     )
     // Every restore refuses a link into .git, so a save that kept one
     // stored an entry no machine could hit.

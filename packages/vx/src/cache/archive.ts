@@ -358,7 +358,7 @@ export async function planArtifact(args: PackArgs): Promise<ArtifactPlan> {
       // "make it relative" is no fix to suggest.
       if (path.isAbsolute(to) && args.root !== undefined && !inside(to, args.root)) {
         throw new UserError(
-          `${shown} is a symlink to ${to}, an absolute path outside the workspace: vx restores a link as written, and a project's outputs stay in its workspace — emit a file there (a copy, e.g. \`python -m venv --copies\`), or take it back with a '!' entry`,
+          `${shown} is a symlink to ${to}, an absolute path outside the workspace: vx restores a link as written, and a project's outputs stay in its workspace — emit a file there (a copy), or take it back with a '!' entry`,
         )
       }
       // One into the workspace is kept as the relative link that lands on the
