@@ -564,6 +564,7 @@ Every key starts closed: no paths, no hosts, `false`.
 
 - **Relative** paths start at the project folder. `~/` is your home. `~user/` is refused.
 - **Globs** work in `read` and `write`. `[id]` is a character class: grant `pages/\\[id\\].tsx` escaped.
+- **A glob matches exactly what it says.** `src/*` gives the folder `src/sub`, not the files in it. Write `src/**` for a folder's contents.
 - **A literal write path is a file.** vx creates it empty before the task starts. Spell a folder `coverage/`, or the task's `mkdir` fails.
 - **A write glob outside the project** covers only files there when the task starts on Linux. Grant its folder instead.
 
