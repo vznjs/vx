@@ -681,13 +681,13 @@ function keyEntryHint(p: string, within: string, key: KeyScope | undefined): str
   return `, and, if the output depends on it, key it: \`inputs: { ${field}: [${jsString(glob)}] }\``
 }
 
+/** What under .git names the commit checked out: `git rev-parse HEAD` keys a read there. */
+const GIT_COMMIT_FILES = /^(?:HEAD|ORIG_HEAD|FETCH_HEAD|packed-refs|refs|logs|objects)$/
+
 /**
  * A cached task's key entry for what it reads under .git: `vx lock` refuses
  * a glob there (git never lists it), so a command's answer keys it.
  */
-/** What under .git names the commit checked out: `git rev-parse HEAD` keys a read there. */
-const GIT_COMMIT_FILES = /^(?:HEAD|ORIG_HEAD|FETCH_HEAD|packed-refs|refs|logs|objects)$/
-
 const GIT_KEY =
   ", and, if the output depends on it, key what it reads there: `inputs: { runtime: ['git rev-parse HEAD'] }`"
 
