@@ -73,6 +73,7 @@ import {
 import { observePath } from './seccomp-helper.js'
 import {
   lstatOrAbsent,
+  statOrAbsent,
   printable,
   taskShell,
   POST_EXIT_DRAIN_MS,
@@ -1193,7 +1194,9 @@ async function attemptDenials(
           prepared.wrap.observed
             ? { missing: missingFolderWrites(trace), truncated: truncatedWrites(trace) }
             : undefined,
-          baselines.denyRead,
+          // A file deny an exact read grant lifts mounts nothing (SRT's
+          // `liftedFile`): only a folder's tmpfs wipes a grant above it.
+          baselines.denyRead.filter((d) => statOrAbsent(d)?.isDirectory() === true),
         )
       : []
   const linuxViolations: SandboxViolation[] =
