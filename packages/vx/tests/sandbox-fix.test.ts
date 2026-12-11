@@ -201,6 +201,50 @@ describe('sandboxFix', () => {
     expect(sandboxFix(denials, dir, dir)?.inputs).toBeUndefined()
   })
 
+  // `cargo build` with no write grant: it read the fingerprints it then
+  // wrote, linked the binary it renamed into place, and probed the ignored
+  // `target` it renamed into place for libraries. The fix keyed them all, and
+  // the task, writing its own inputs, was never saved again.
+  it('names no input for a file the task found missing and then made where git ignores it', () => {
+    const at = (p: string) => path.join(dir, p)
+    const read = (p: string) => v(`openat(${p}) = -1 ENOENT`, ['read'], at(p))
+    const denials = [
+      read('target/fp/bin'),
+      v('openat(target/fp/bin) = a write no grant covers', ['write'], at('target/fp/bin')),
+      v('readlink(target/deps/app-1) = -1 ENOENT', ['read'], at('target/deps/app-1')),
+      v('rename(target/deps/app-1) = a link or move', ['write'], at('target/deps/app-1')),
+      v('linkat(target/deps/app-1) = a link or move', ['read'], at('target/deps/app-1')),
+      read('target/deps/libc.so.6'),
+      v('rename(target) = a link or move no grant covers', ['write'], at('target')),
+      // CONTROL: a file it found missing and never made, one under a folder
+      // it made with `mkdir`, and one it made where git lists new files (a
+      // default config the user then edits) are still named.
+      read('cfg.toml'),
+      v('mkdir(gen) = -1 EROFS', ['write'], at('gen')),
+      read('gen/a.json'),
+      read('tsconfig.json'),
+      v('openat(tsconfig.json) = a write no grant covers', ['write'], at('tsconfig.json')),
+      // CONTROL: in an ignored folder, one it looked for and then deleted,
+      // and one under the source of a move, are still named.
+      read('cache/gone.json'),
+      v('unlinkat(cache/gone.json) = a write no grant covers', ['write'], at('cache/gone.json')),
+      v('rename(old) = a link or move', ['read', 'write'], at('old')),
+      read('old/x.json'),
+    ]
+    const ignored = (d: string) => /^(?:target|gen|old|cache)(?:\/|$)/.test(d)
+    const fix = (ig?: (d: string) => boolean) =>
+      sandboxFix(denials, dir, dir, undefined, { files: ['src/**'] }, [], {}, [], [], ig)?.inputs
+    expect(fix(ignored)).toEqual([
+      'cache/gone.json',
+      'cfg.toml',
+      'gen/a.json',
+      'old/x.json',
+      'tsconfig.json',
+    ])
+    // CONTROL: where git lists new files under `target`, each is named.
+    expect(fix(() => false)).toContain('target/fp/bin')
+  })
+
   // Vite probes `public` with `access`: with `public/**` already an input,
   // the fix told the user to add `public` to inputs.files, which keys nothing
   // more.

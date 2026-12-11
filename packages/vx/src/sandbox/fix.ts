@@ -559,6 +559,37 @@ export function sandboxFix(
     const as = repeatsRoot ? doubledAs(v) : undefined
     return as !== undefined && as !== '/' && (atOrUnder(as, dirs.root) || atOrUnder(dirs.root, as))
   }
+  // A file the task found missing and then wrote, or found missing under a
+  // folder it moved into place, in a folder git ignores, is its own work,
+  // never its input: `cargo build` reads the fingerprints it then writes,
+  // links the binary it wrote, and probes the ignored `target` it renamed
+  // into place for libraries; the fix keyed them, and the task, writing its
+  // own inputs, was never saved again. Where git lists new files it is still
+  // named: a default `tsconfig.json` a tool writes once is then the user's to
+  // edit. Missing is the trace's ENOENT (Linux binds a file grant's folder,
+  // so a refused write is on disk after the run) or the host's word (macOS).
+  // A folder moved into place is Linux's: seatbelt names no move.
+  const absent = new Set<string>()
+  const wrote = new Set<string>()
+  const movedIn: string[] = []
+  for (const v of violations) {
+    if (v.hint === true || v.target === undefined || v.path === undefined) continue
+    const kind = kindOf(v, entryOf)
+    if (kind === 'read') {
+      if (/ = -1 ENOENT(?:\s|$)/.test(v.line) || entryOf(v) === 'missing') absent.add(v.path)
+      continue
+    }
+    // Made: written, created or where a move or link lands, not its source.
+    // Not a delete, a mode or a time: a file looked for and then removed is
+    // no work of its own.
+    if (kind !== 'write' || v.ignorable?.length !== 1 || !MAKES.test(v.line)) continue
+    wrote.add(v.path)
+    if (v.line.startsWith('rename')) movedIn.push(v.path)
+  }
+  const ownWork = (abs: string, rel: string): boolean =>
+    absent.has(abs) &&
+    (wrote.has(abs) || movedIn.some((m) => abs !== m && atOrUnder(abs, m))) &&
+    ignored?.(path.posix.dirname(rel)) === true
   for (const v of violations) {
     if (v.hint === true || v.target === undefined) continue
     const kind = kindOf(v, entryOf)
@@ -604,6 +635,7 @@ export function sandboxFix(
       // follower looped.
       if (outDirs.includes(rel)) continue
       if (inProject(rel) && !nested.some((d) => atOrUnder(v.path!, toRealPath(d)))) {
+        if (ownWork(v.path, rel)) continue
         // The project itself as an entry is refused by `vx lock`: its
         // listing is keyed by everything under it.
         if (!keyed.files(rel) && !keysContents(keyed.files, rel, v, entryOf))
@@ -699,6 +731,9 @@ export function sandboxFix(
     if (fix[k].size > 0) out[k] = [...new Set([...fix[k]].map(mask))].sort()
   return Object.keys(out).length > 0 ? out : undefined
 }
+
+/** A refused call that makes a file: Linux's syscall, or seatbelt's create. */
+const MAKES = /^(?:openat2?|open|creat|rename\w*|link\w*|symlink\w*|mknod\w*)\(|file-write-create/
 
 /**
  * Whether `temp` is `name` and a temp suffix in the same directory: 6 to 8
