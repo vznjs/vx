@@ -1112,7 +1112,13 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
               tasks: {
                 entry: {
                   exec: {
-                    command: 'test -d src/sub && test -z "$(ls -A src/sub)" && cat src/top.txt',
+                    command: 'test -d src/sub && cat src/top.txt',
+                    sandbox: { allow: { read: ['src/*'] } },
+                  },
+                },
+                deep: {
+                  exec: {
+                    command: 'cat src/sub/a.txt',
                     sandbox: { allow: { read: ['src/*'] } },
                   },
                 },
@@ -1147,6 +1153,12 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
           log: collectingLogger(fixture),
         })
         expectOk(e, fixture)
+        const d = await run({
+          cwd: fixture.root,
+          tasks: ['wglob#deep'],
+          log: collectingLogger(fixture),
+        })
+        expect(d.ok).toBe(false)
         const ew = await run({
           cwd: fixture.root,
           tasks: ['wglob#entryWrite'],

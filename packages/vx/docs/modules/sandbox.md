@@ -197,8 +197,7 @@ a mount. `<dir>/**` and `<dir>/**/*` collapse to `<dir>` on both, so
 what it says, read or write, on both (2026-12-11): `src/*` over the
 folder `src/sub` gives its entry, never what is inside, as seatbelt's
 exact match does. Linux makes such a folder empty and read-only where
-nothing else shows it (`globEntries`). `src/**` names the contents, so
-pnpm 12's lock directory is `/tmp/pnpm-store-operation-locks-*/**`.
+nothing else shows it (`globEntries`). `src/**` names the contents.
 
 There is **no inheritance** from `.vx/workspace.ts`, and nothing is
 derived from `cache`. The single grant core makes is dependencies:

@@ -4,6 +4,8 @@
 // history and cannot be edited. tests/site-upgrading.unsafe.test.ts holds every
 // paragraph of the release list to the site's readability rules.
 export const SAY: Readonly<Record<string, string>> = {
+  'fix(sandbox)!: match a glob grant exactly on Linux and macOS':
+    "A sandbox glob grant gives a folder it matches, not its contents. On Linux `read: ['src/*']` does not read `src/sub/a.txt`. On macOS a write glob does not cover what is in a folder it matches.\n\nWrite `src/**` for a folder's contents.",
   'refactor(workspace)!: drop prettier, biome and eslint logic from init':
     '`vx init` and `vx-migrate` do not run a formatter or write `.prettierignore`. They name no biome or eslint lines.\n\n`ApplyMigrationArgs.written` is gone. Format or ignore the written configs with your own tools.',
   'fix(history)!: keep a row for a task a stop or --fail-fast killed':
