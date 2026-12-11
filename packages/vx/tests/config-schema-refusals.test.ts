@@ -1295,9 +1295,7 @@ describe('workspace fields another runner spells elsewhere (D-38)', () => {
       }
       return undefined
     }
-    expect(where('pipeline')).toBe(
-      "vx spells it each package's `vx.config` `tasks`",
-    )
+    expect(where('pipeline')).toBe("vx spells it each package's `vx.config` `tasks`")
     expect(where('remoteCache')).toBe(
       'vx spells it a cache plugin in `plugins` (`turboCache()` or `nxCache()` from `@vzn/vx-migrate`)',
     )
@@ -1382,7 +1380,7 @@ describe('workspace fields another runner spells elsewhere (D-38)', () => {
   })
 })
 
-describe('another tool\'s glob tokens are plain text (D-50)', () => {
+describe("another tool's glob tokens are plain text (D-50)", () => {
   // vx reads no other tool's spelling: `$TURBO_DEFAULT$` is a file name,
   // and `{projectRoot}` meets the one-alternative brace rule any glob does.
   it('loads them as globs', () => {

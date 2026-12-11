@@ -16,9 +16,7 @@ it("names vx's home for a project key another tool spells (D-99)", () => {
   expect(where('scripts')).toBe(
     "vx spells it `tasks` (a script is a task's `exec.command`; `vx init` writes them from package.json)",
   )
-  expect(where('pipeline')).toBe(
-    'vx spells it `tasks`',
-  )
+  expect(where('pipeline')).toBe('vx spells it `tasks`')
   expect(where('namedInputs')).toBe(
     'vx spells it a module the vx.config imports, spread into `inputs.files`',
   )

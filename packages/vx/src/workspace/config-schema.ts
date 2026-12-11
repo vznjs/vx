@@ -810,8 +810,7 @@ function validateTask(
       throw new UserError(
         typeof dependsOn === 'string'
           ? `${where}.dependsOn must be an array — write dependsOn: [${JSON.stringify(dependsOn)}]`
-          : `${where}.dependsOn must be an array of strings ` +
-              `('name', '^name', 'pkg#name')`,
+          : `${where}.dependsOn must be an array of strings ` + `('name', '^name', 'pkg#name')`,
       )
     }
   }
@@ -1405,8 +1404,7 @@ const FOREIGN_FIELDS: ReadonlyMap<ReadonlySet<string>, Readonly<Record<string, s
       persistent: '`exec.persistent: {}`',
       // Nx's target keys (project.json) and Turbo's `outputLogs`.
       continuous: '`exec.persistent: {}`',
-      executor:
-        '`exec.command`: vx runs one shell command',
+      executor: '`exec.command`: vx runs one shell command',
       options: '`exec.command` (a run-commands `options.command`) and `exec.env`',
       outputLogs: 'the `--output-logs` flag of `vx run`',
       // Turbo's `interactive` / `with`, Nx's `cwd` / `parallelism` /
