@@ -1809,6 +1809,23 @@ describe('resolveSandboxConfig', () => {
     },
   )
 
+  // `config/**` names what is inside the folder `config`: over the FILE
+  // `config` it gave the file, which inputs `config/**` do not key, so an
+  // edit to it replayed the old output.
+  it('a read of `<path>/**` over a file grants nothing', async () => {
+    const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-sbx-file-')))
+    try {
+      await mkdir(path.join(root, 'dir'))
+      await writeFile(path.join(root, 'config'), '')
+      const r = resolveSandboxConfig({ allow: { read: ['config/**', 'dir/**', 'gone/**'] } }, root)
+      expect(r.allowRead).toEqual([path.join(root, 'dir'), path.join(root, 'gone')])
+      const w = resolveSandboxConfig({ allow: { write: ['config/**'] } }, root)
+      expect(w.allowWrite).toContain(path.join(root, 'config'))
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it.skipIf(process.platform !== 'linux')(
     'a write grant that matched something says nothing; one that matched nothing says so once',
     async () => {

@@ -493,6 +493,9 @@ function expandGrants(
     const m = /^(.*?)\/\*\*(?:\/\*)?$/.exec(p)
     if (m === null) return [{ p, whole: false }]
     const dir = m[1]!
+    // A file `<d>/**` holds nothing to read: `config/**` over the file
+    // `config` gave it, which inputs `config/**` do not key.
+    if (read && isMountableLiteral(dir) && statOrAbsent(dir)?.isDirectory() === false) return []
     if (process.platform === 'linux' || isMountableLiteral(dir)) return [{ p: dir, whole: true }]
     const named = namedPath(dir)
     const keep =
