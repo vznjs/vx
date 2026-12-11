@@ -411,6 +411,10 @@ export function resolveSandboxConfig(
   return r
 }
 
+/** What `darwinAncestorRules` cannot spell: an escape, a quote, a control character. */
+// eslint-disable-next-line no-control-regex -- the control range is the point
+const UNSPELLED = /["'\\\x00-\x1f\x7f]/
+
 /**
  * Grant paths, with globs handled per platform.
  *
@@ -448,10 +452,6 @@ export function resolveSandboxConfig(
  * NOT `isLiteralPattern`: its docblock says why the brace is not a wildcard
  * to a grant.
  */
-/** What `darwinAncestorRules` cannot spell: an escape, a quote, a control character. */
-// eslint-disable-next-line no-control-regex -- the control range is the point
-const UNSPELLED = /["'\\\x00-\x1f\x7f]/
-
 function expandGrants(
   paths: readonly string[],
   walls: readonly string[],
