@@ -1013,7 +1013,22 @@ describe("a read of another task's declared output", () => {
     })
     // A write there is still not this task's.
     const wrote = [v('openat(x) = a write no grant covers', ['write'], reads[0]!.path!)]
-    expect(othersOutputsHint(wrote, project(), dir, dep)?.line).toContain("ui#build's")
+    // It runs first already: no edge to add.
+    expect(othersOutputsHint(wrote, project(), dir, dep)?.line).toBe(
+      'vx: the task wrote the declared output of a task it depends on: ' +
+        "../../packages/ui/dist/index.js (ui#build's). ui#build writes them: give this task its " +
+        'own path for what it writes and declare that in its outputs, or keep it from redoing ' +
+        'that work. A write grant there is not the fix.',
+    )
+    // Beside another task's: the edge only to that one.
+    const both = [...dep, { id: 'api#build', files: ['packages/api/dist/**'] }]
+    const two = [
+      ...wrote,
+      v('openat(y) = a write no grant covers', ['write'], path.join(dir, 'packages/api/dist/a.js')),
+    ]
+    expect(othersOutputsHint(two, project(), dir, both)?.line).toContain(
+      'depend on api#build (`dependsOn`) so it runs first (it depends on ui#build already).',
+    )
   })
 })
 

@@ -2780,6 +2780,8 @@ pack: {
   there and says why.
 - A task writes only its own outputs: give it a path of its own, or, if
   it redoes that task's work, a `dependsOn` edge to it so it runs first.
+  One it depends on already, through a task between or one its
+  `inputs.tasks` leaves out, is named without that edge.
 - A dependency the sandbox withholds is named beside a refused read
   under it, not beside a refused write there.
 - A refused read of another task's declared output, or a cached task's

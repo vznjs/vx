@@ -351,7 +351,9 @@ export function othersOutputsAt(
  * The note for a refused write into another task's declared output: that
  * output is its owner's, and a grant would let this task rewrite it behind
  * the task that saved it. What vx recorded, and the lock's outputs alone. A
- * dependency's output has its own note (`upstreamWritesHint`). With `kind`
+ * readable dependency's output has its own note (`upstreamWritesHint`); one
+ * outside `upstream` (behind a task between, or left out of `inputs.tasks`)
+ * is named here with no edge to add. With `kind`
  * 'read', a refused read of one outside the `dependsOn` closure: only that
  * edge keys it, as `vx lock` refuses it in `inputs`. With 'missed', a
  * look for one before its owner wrote it.
@@ -380,15 +382,28 @@ export function othersOutputsHint(
   const named = [...hit].slice(0, 3).map(([p, id]) => `${grantPath(p, dirs)} (${id}'s)`)
   const more = hit.size > 3 ? ` and ${hit.size - 3} more` : ''
   const ids = [...new Set(hit.values())]
+  // One it depends on already runs first: no edge to add (a task between,
+  // or an `inputs.tasks` that leaves it out, keeps it from `upstream`).
+  const unordered = ids.filter((id) => others.find((o) => o.id === id)?.dependency !== true)
+  const ordered = ids.filter((id) => !unordered.includes(id))
+  const many = ids.length > 1
   return {
     timestamp: new Date(),
     hint: true,
     line:
       kind === 'write'
-        ? `vx: the task wrote another task's declared output: ${named.join(', ')}${more}. A task ` +
-          'writes only its own outputs: give it its own path for what it writes and declare that ' +
-          `in its outputs, or, if it redoes that work, depend on ${ids.join(', ')} (\`dependsOn\`) ` +
-          'so it runs first. A write grant there is not the fix.'
+        ? unordered.length === 0
+          ? `vx: the task wrote the declared output of ${many ? 'tasks' : 'a task'} it depends ` +
+            `on: ${named.join(', ')}${more}. ${ids.join(', ')} ${many ? 'write' : 'writes'} ` +
+            'them: give this task its own path for what it ' +
+            'writes and declare that in its outputs, or keep it from redoing that work. A write ' +
+            'grant there is not the fix.'
+          : `vx: the task wrote another task's declared output: ${named.join(', ')}${more}. A ` +
+            'task writes only its own outputs: give it its own path for what it writes and ' +
+            `declare that in its outputs, or, if it redoes that work, depend on ` +
+            `${unordered.join(', ')} (\`dependsOn\`) so it runs first` +
+            `${ordered.length > 0 ? ` (it depends on ${ordered.join(', ')} already)` : ''}. ` +
+            'A write grant there is not the fix.'
         : kind === 'missed'
           ? `vx: the task looked for another task's declared output before it was there: ` +
             `${named.join(', ')}${more}. If it needs them, depend on ${ids.join(', ')} ` +
