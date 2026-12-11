@@ -548,6 +548,19 @@ const reads: Case[] = [
   }),
 
   sandboxCase({
+    id: 'sandbox/folder-contents-grant-over-a-file-hidden',
+    title: 'An isolated task granted `cfg/**` cannot read `cfg` when it is a file',
+    why: '`cfg/**` names what is inside a folder `cfg`. When `cfg` is a file there is nothing inside it, and inputs `cfg/**` key nothing. A grant that let the file in would read bytes no key covers, and an edit to it would replay a stale result.',
+    from: ['sandbox-grants.unsafe'],
+    workspace: isoOne(
+      'mkdir -p dist && cat cfg > dist/out.txt',
+      { read: ['cfg/**'] },
+      { cfg: '1\n' },
+    ),
+    steps: fails(),
+  }),
+
+  sandboxCase({
     id: 'sandbox/glob-grant-skips-link-out-of-project',
     title: 'A glob grant in a project does not reach another project through a link it matches',
     why: 'A link named `shared` that points into another project matches `*`, but following it reads files the user never meant to grant. Those files key nothing here, so an edit there replays a stale result. A glob reaches no further through a link than a folder grant would.',
