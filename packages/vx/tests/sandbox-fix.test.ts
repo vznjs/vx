@@ -1072,6 +1072,27 @@ describe("a read of the task's own declared output", () => {
     expect(fix).toEqual({ write: ['.cache/'] })
   })
 
+  // `vite build` checks `dist` to empty it, then makes it. The clean leaves
+  // the empty folder on the host, the sandbox shows none: the fix keyed
+  // `dist`, which `vx lock` refuses as the task's own output.
+  it("is no input when it is an output glob's folder, emptied by the clean", () => {
+    const at = (p: string) => path.join(dir, p)
+    mkdirSync(at('dist'))
+    const fix = sandboxFix(
+      [
+        v(`access(${at('dist')}) = -1 ENOENT  [${at('dist')}]`, ['read', 'write'], at('dist')),
+        v(`mkdir(${at('dist')}) = a write no grant covers  [${at('dist')}]`, ['write'], at('dist')),
+      ],
+      dir,
+      path.dirname(dir),
+      undefined,
+      { files: ['src/**'] },
+      [],
+      { files: ['dist/**'] },
+    )
+    expect(fix).toEqual({ write: ['dist/'] })
+  })
+
   it('is still named when it is there at the end: a committed file the clean spares', () => {
     const at = (p: string) => path.join(dir, p)
     mkdirSync(at('lib'))

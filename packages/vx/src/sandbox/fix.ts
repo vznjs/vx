@@ -598,6 +598,11 @@ export function sandboxFix(
       // its input: tsc reads its old build info before writing it. A file
       // there at the end (committed, spared by the clean) is still named.
       if (inProject(rel) && output(rel) && entryOf(v) === 'missing') continue
+      // So is the folder an output glob names (`dist` of `dist/**`), there or
+      // not (the clean empties it): Vite checks it to empty it, the fix keyed
+      // it, and `vx lock` refused the input as the task's own output, so a
+      // follower looped.
+      if (outDirs.includes(rel)) continue
       if (inProject(rel) && !nested.some((d) => atOrUnder(v.path!, toRealPath(d)))) {
         // The project itself as an entry is refused by `vx lock`: its
         // listing is keyed by everything under it.
@@ -682,7 +687,8 @@ export function sandboxFix(
   const writes = [...fix.write].map(bare)
   for (const g of fix.read) {
     const r = bare(g)
-    if (writes.some((w) => w === r || (w.endsWith('/') && r.startsWith(w)))) fix.read.delete(g)
+    if (writes.some((w) => w === r || w === `${r}/` || (w.endsWith('/') && r.startsWith(w))))
+      fix.read.delete(g)
   }
   // The project named whole (`placeheld`, a listing of its directory) covers
   // every grant of that kind in it.

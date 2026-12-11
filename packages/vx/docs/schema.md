@@ -2776,6 +2776,7 @@ pack: {
   entry and grant them here, or write elsewhere.
 - A refused read of the task's own output the clean took (`tsc`'s old
   build info) is not named for `inputs`, nor as a read its write grant gives.
+- Nor is the folder an output glob names (`dist` of `dist/**`).
 - A refused write to another task's declared output gets no grant
   either, in its own project or outside it (`dist/packages/<name>/` at
   the root): a note names the output and its task.
