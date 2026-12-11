@@ -271,6 +271,12 @@ describe('darwinAncestorRules', () => {
     ])
   })
 
+  it('lists nothing below a negated class, which macOS does not grant', () => {
+    expect(darwinAncestorRules({ allowRead: ['/w/a/[!_]*/x'], allowWrite: [] }, ['/w'])).toEqual([
+      '(allow file-read-data (literal "/w/a"))',
+    ])
+  })
+
   it('skips a name a seatbelt string cannot hold, rather than failing the task', () => {
     expect(darwinAncestorRules({ allowRead: ['/w/a"b/x'], allowWrite: [] }, ['/w'])).toEqual([])
   })

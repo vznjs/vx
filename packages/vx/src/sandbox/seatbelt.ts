@@ -371,7 +371,8 @@ export function darwinAncestorRules(
     const cut = head.lastIndexOf('/')
     const top = named !== undefined ? path.dirname(named) : head.slice(0, cut) || '/'
     for (let d = top; inside(d); d = path.dirname(d)) literals.add(d)
-    if (named !== undefined || g.includes('\\')) continue
+    // A negated class is no grant on macOS (`seatbeltSpells`): no listing below it.
+    if (named !== undefined || g.includes('\\') || NEGATED_CLASS.test(g)) continue
     let re = top === '/' ? '' : regexLiteral(top)
     for (const part of g
       .slice(cut + 1)
