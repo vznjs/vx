@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Refuse a sandbox grant that starts with `!`
+
+`vx lock` refuses a sandbox grant that starts with `!`: a grant excludes nothing. Drop the `!` entry and grant only what the task reads.
+
 ### Match a glob grant exactly on Linux and macOS
 
 A sandbox glob grant gives a folder it matches, not its contents. On Linux `read: ['src/*']` does not read `src/sub/a.txt`. On macOS a write glob does not cover what is in a folder it matches.

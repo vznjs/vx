@@ -1132,6 +1132,17 @@ describe('sandbox refusals the sweep found unheld (item 653)', () => {
       { allow: { write: [''] } },
       `${W}.sandbox.allow.write must be an array of non-empty strings`,
     ],
+    // A grant has no exclusion: `!d/x` beside `d/**` granted all of `d`.
+    [
+      'an allow.read exclusion',
+      { allow: { read: ['d/**', '!d/x'] } },
+      `${W}.sandbox.allow.read: "!d/x" starts with '!', but a grant excludes nothing: grant only what the task reads`,
+    ],
+    [
+      'an allow.write exclusion',
+      { allow: { write: ['!out/x'] } },
+      `${W}.sandbox.allow.write: "!out/x" starts with '!', but a grant excludes nothing: grant only what the task reads`,
+    ],
     [
       'allow.systemInfo',
       { allow: { systemInfo: 'hw' } },
