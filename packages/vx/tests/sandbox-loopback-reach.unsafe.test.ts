@@ -173,6 +173,37 @@ describe.skipIf(!available || Bun.which('curl') === null)(
       TIMEOUT,
     )
 
+    // The relay's listener in the task's namespace has no capability to
+    // bind below 1024: the client met an empty loopback after ~6 s, and vx
+    // said nothing.
+    it.skipIf(process.platform !== 'linux')(
+      'a granted port below 1024 is refused, naming it',
+      async () => {
+        await addProject(fixture.root, 'web', {
+          config: `
+            export default {
+              tasks: {
+                client: {
+                  exec: {
+                    command: 'curl -sS --max-time 3 http://localhost:80/',
+                    sandbox: { allow: { network: ['localhost:80'] } },
+                  },
+                },
+              },
+            }
+          `,
+        })
+        const started = performance.now()
+        const r = await clientRun()
+        expect([
+          r.outcomes.find((o) => o.node.id === 'web#client')?.status,
+          fixture.log.join('\n').includes("network 'localhost:80' names a port below 1024"),
+          performance.now() - started < 5_000,
+        ]).toEqual(['failed', true, true])
+      },
+      TIMEOUT,
+    )
+
     it(
       'control: no grant, or another port granted, is refused',
       async () => {

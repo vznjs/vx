@@ -445,6 +445,17 @@ async function wrapIn(
     process.platform === 'linux'
       ? loopbackPorts(args.config.network).filter((p) => !ports.includes(p))
       : []
+  // The task's side of a reached port listens in its own namespace with
+  // every capability dropped, so below 1024 its bind fails: the client met
+  // an empty loopback after the listen wait's ~6 s, and vx said nothing.
+  const low = reach.filter((p) => p < 1024)
+  if (low.length > 0) {
+    throw new UserError(
+      `sandbox: network 'localhost:${low[0]}' names a port below 1024, which the Linux ` +
+        `sandbox cannot listen on to relay the host's server, so a client could not reach it; ` +
+        `serve on a port of 1024 or above`,
+    )
+  }
   await bridgesGone(ports)
   // Before the wrap, which holds the runtime's stub cleanup until `afterCommand`.
   const held = portsHeld(ports)
