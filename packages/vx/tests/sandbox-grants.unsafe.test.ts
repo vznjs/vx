@@ -2467,7 +2467,7 @@ describe('reportableViolations', () => {
     ])
     // Exact (M, 2026-12-11): `.*.tmp` is the folder, not what is inside.
     const exact = refusedWrites(records, [`${PROJ}/dist`], [`${PROJ}/.*.tmp`])
-    expect([...new Set(exact.map((v) => v.path))].sort()).toEqual([
+    expect([...new Set(exact.map((v) => v.path))].sort((a, b) => (a! < b! ? -1 : 1))).toEqual([
       `${PROJ}/.a.tmp/bun`,
       `${PROJ}/other.tmp.txt`,
     ])
