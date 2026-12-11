@@ -1812,6 +1812,23 @@ describe('resolveSandboxConfig', () => {
   // `config/**` names what is inside the folder `config`: over the FILE
   // `config` it gave the file, which inputs `config/**` do not key, so an
   // edit to it replayed the old output.
+  // `src/*/` is `src/*/**` to a task glob: resolved, the slash went and the
+  // grant gave the file `src/a.txt`, which inputs `src/*/` do not key.
+  it('a glob grant ending in a slash names what is inside each folder it matches', async () => {
+    const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-sbx-slash-')))
+    try {
+      await mkdir(path.join(root, 'src', 'sub'), { recursive: true })
+      await writeFile(path.join(root, 'src', 'a.txt'), '')
+      const r = resolveSandboxConfig({ allow: { read: ['src/*/'] } }, root)
+      expect([r.allowRead, r.globEntries]).toEqual([[path.join(root, 'src', 'sub')], undefined])
+      // A literal keeps its meaning: the path itself, file or folder.
+      const lit = resolveSandboxConfig({ allow: { read: ['src/a.txt/', 'src/'] } }, root)
+      expect(lit.allowRead).toEqual([path.join(root, 'src', 'a.txt'), path.join(root, 'src')])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('a read of `<path>/**` over a file grants nothing', async () => {
     const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-sbx-file-')))
     try {

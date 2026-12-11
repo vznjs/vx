@@ -38,7 +38,12 @@ export function grantAlternatives(grant: string): string[] {
   return braceAlternatives(grant).map((g) =>
     isMountableLiteral(g)
       ? g.replace(/\\(.)/g, (escaped, c: string) => ('{},'.includes(c) ? c : escaped))
-      : g,
+      : // `src/*/` is `src/*/**`, as a task glob reads it: resolved, the
+        // slash went and the grant gave the file `src/a.txt`, which inputs
+        // `src/*/` do not key.
+        g.endsWith('/')
+        ? `${g}**`
+        : g,
   )
 }
 
