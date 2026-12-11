@@ -98,3 +98,20 @@ it.skipIf(process.platform !== 'linux')(
     ])
   },
 )
+
+// A task that FAILED on such a touch in its own project (`touch src/stamp`
+// under `read: ['.']`) had only `Read-only file system`: no line named it.
+// A dependency's buildinfo outside the project stays unnamed, as above.
+it.skipIf(process.platform !== 'linux')(
+  'a failed task names a refused touch in its own project',
+  () => {
+    const file = path.join(dir, 'src', 'i.js')
+    const readable = [dir]
+    const touch = [`deny openat ${file}`, `deny utimensat ${file}`]
+    const judged = (cwd: string, failed: boolean) =>
+      refusedWrites(touch, [], [], readable, undefined, cwd, undefined, [], failed).length
+    expect([judged(dir, true), judged(dir, false), judged(path.join(dir, 'other'), true)]).toEqual([
+      2, 0, 0,
+    ])
+  },
+)

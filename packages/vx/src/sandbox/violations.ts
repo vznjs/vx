@@ -1242,6 +1242,8 @@ export function refusedWrites(
   host?: { missing: ReadonlySet<string>; truncated?: ReadonlySet<string> },
   /** The sandbox's read denies, canonical: a write grant above one binds nothing in it (`heldBy`). */
   denies: readonly string[] = [],
+  /** The command failed: a refused touch in its own project is named then (`touchedOwn`). */
+  failed = false,
 ): SandboxViolation[] {
   const real = realPathOnce()
   const binds = new Set(writable.map((w) => real(absolutize(w))))
@@ -1354,7 +1356,10 @@ export function refusedWrites(
     // its sources are newer (a branch switched and back, the dependency a
     // hit), and swallows the refusal; judged a write, the dependant failed
     // every run until `--force`.
-    if (!bound && TIMES.test(syscall) && inSandbox(abs, binds, readable)) continue
+    // A task that failed on one in its own project (`touch src/stamp`
+    // under `read: ['.']`) had only `Read-only file system` to go on.
+    const touchedOwn = failed && cwdReal !== undefined && atOrUnder(abs, cwdReal)
+    if (!bound && TIMES.test(syscall) && !touchedOwn && inSandbox(abs, binds, readable)) continue
     // So did the open of an existing file such a change follows: the
     // touch's own first try. Not a truncating one: tsc 7 rebuilding an
     // out-of-date dependency opens its buildinfo O_TRUNC, is refused, and
@@ -1363,6 +1368,7 @@ export function refusedWrites(
       !bound &&
       OPENS.test(syscall) &&
       timed.has(abs) &&
+      !touchedOwn &&
       host?.truncated?.has(raw) !== true &&
       exists(abs) &&
       inSandbox(abs, binds, readable)

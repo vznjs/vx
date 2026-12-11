@@ -497,6 +497,7 @@ export function refusedWrites(
   cwd?: string, // the task's cwd: a mkdir of it or above it wrote nothing (bwrap made the path)
   host?: { missing; truncated? }, // this run's records, and the paths whose folder the task found missing (`N` lines): missing here too, none the task asked to make, wrote nothing; the paths it opened to truncate (`T` lines): no touch's open
   denies?: readonly string[], // the sandbox's folder denies: a write grant above one binds nothing in it
+  failed?: boolean, // the command failed: a refused touch in its own project is named then
 ): SandboxViolation[]
 // the writes refused past the wall, as paths: a failed task's hint
 export function refusedWritesOutside(violations, opts: { within; linked?; config; skip }): string[]
