@@ -1859,7 +1859,8 @@ export function mayWriteFingerprint(
 - `sandboxRequestFor` builds the sandbox half of one request, plus the
   placeholders.
 - `dependencyReads` lists what a task may read of the outputs of the
-  tasks its key folds (`readableDeps`, keyed-projects.ts): the files their
+  dependencies its key folds, through a group to its members, never past
+  an exec task (`readableDeps`, keyed-projects.ts): the files their
   globs take (`restorableOutput`, so a `!` entry takes one back), a
   directory whole where every file under it is one. Binding each glob's
   head whole granted every file beside the outputs too (an untracked

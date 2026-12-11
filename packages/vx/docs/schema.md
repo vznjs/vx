@@ -2663,6 +2663,10 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 - `dependsOn: ['tools#node']`: a sandboxed task may read the declared
   `outputs` of every task its key folds (as `inputs.tasks` selects
   them), in any project, `hermetic` or not.
+- Only its own dependencies, a group's members included: not past
+  another task with a command. In `test → gen → build` the key holds
+  `build`'s, yet `test` reads `build`'s outputs only with a read grant,
+  or a `dependsOn` edge to `build`.
 - `../tools/out/bin/node`: so one project serves a tool to the rest. The
   key moves with every file that made it, so the read replays nothing
   stale.
