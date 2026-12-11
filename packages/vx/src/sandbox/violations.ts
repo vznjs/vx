@@ -577,11 +577,11 @@ export async function parseStraceViolations(
   // counts its scratch): cp's probe of its destination there failed a task
   // on its own output. One a read bind holds is readable; one outside the
   // workspace, never reported.
-  const pendingWrites = (args.config.pendingWrites ?? []).map(globOf)
+  const pendingWrites = writeGlobsOf(args.config.pendingWrites ?? [])
   // A miss where a write glob reaches is the task's own missing file, as
   // a pending one's is: `cp a logs/new.log` under `logs/*.log` opens
   // without `O_CREAT` first (conformance sandbox/write-glob-grant-new-file-passes).
-  const writeGlobs = (args.config.writeGlobs ?? []).map(globOf)
+  const writeGlobs = writeGlobsOf(args.config.writeGlobs ?? [])
   const denyAnchors = baselines.denyRead.map((p) => toRealPath(absolutize(p)))
   const mounted = new Set([
     ...allowAbs,
@@ -1243,7 +1243,7 @@ export function refusedWrites(
   const real = realPathOnce()
   const binds = new Set(writable.map((w) => real(absolutize(w))))
   const granted = new Set((widened?.granted ?? []).map((w) => real(absolutize(w))))
-  const globs = scratch.map(globOf)
+  const globs = writeGlobsOf(scratch)
   const cwdReal = cwd === undefined ? undefined : real(cwd)
   // Whether a write `binds` covers lands under a widened directory where
   // no grant covers it, and so is reported (see above).
@@ -1468,10 +1468,28 @@ function holdsMatchUnder(dir: string, glob: string): boolean {
 }
 
 /** `p`, or a directory holding it, matches one of `globs`. */
-function underGlob(p: string, globs: readonly InstanceType<typeof Bun.Glob>[]): boolean {
+function underGlob(p: string, globs: readonly WriteGlob[]): boolean {
   if (globs.length === 0) return false
+  if (globs.some((g) => !g.whole && g.glob.match(p))) return true
+  const whole = globs.filter((g) => g.whole)
+  if (whole.length === 0) return false
   for (let at = p; ; at = path.dirname(at)) {
-    if (globs.some((g) => g.match(at))) return true
+    if (whole.some((g) => g.glob.match(at))) return true
     if (path.dirname(at) === at) return false
   }
+}
+
+/**
+ * A write glob as the judges read it: exactly what it matches (M,
+ * 2026-12-11), so `gen/*` covers the folder `gen/sub` and nothing in it;
+ * `<d>/**` covers `<d>` and all beneath.
+ */
+type WriteGlob = { glob: InstanceType<typeof Bun.Glob>; whole: boolean }
+
+function writeGlobsOf(patterns: readonly string[]): WriteGlob[] {
+  return patterns.map((p) =>
+    p.endsWith('/**')
+      ? { glob: globOf(p.slice(0, -3)), whole: true }
+      : { glob: globOf(p), whole: false },
+  )
 }

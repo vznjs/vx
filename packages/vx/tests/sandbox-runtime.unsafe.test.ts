@@ -1106,7 +1106,7 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
       mkdirSync(`${stem}-1`)
       try {
         await addProject(fixture.root, 'wglob', {
-          files: { 'src/top.txt': 'top', 'src/sub/a.txt': 'deep' },
+          files: { 'src/top.txt': 'top', 'src/sub/a.txt': 'deep', 'gen/sub/keep': '' },
           config: `
             export default {
               tasks: {
@@ -1120,6 +1120,15 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
                   exec: {
                     command: 'test -d ${stem}-1 && echo x > ${stem}-1/entry.lock',
                     sandbox: { allow: { read: ['.'], write: ['${stem}-*/'] } },
+                  },
+                },
+                // A read grant over the glob's folder binds it writable
+                // (punchedWriteGlobs); a write inside a matched folder is
+                // still refused, as on macOS.
+                inside: {
+                  exec: {
+                    command: 'echo x > gen/top && echo x > gen/sub/x',
+                    sandbox: { allow: { read: ['.'], write: ['gen/*'] } },
                   },
                 },
                 whole: {
@@ -1145,6 +1154,12 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
         })
         expect(ew.ok).toBe(false)
         expect(existsSync(`${stem}-1/entry.lock`)).toBe(false)
+        const i = await run({
+          cwd: fixture.root,
+          tasks: ['wglob#inside'],
+          log: collectingLogger(fixture),
+        })
+        expect(i.ok).toBe(false)
         const w = await run({
           cwd: fixture.root,
           tasks: ['wglob#whole'],

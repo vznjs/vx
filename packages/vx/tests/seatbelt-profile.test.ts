@@ -365,12 +365,8 @@ describe('the walls a darwin config reaches', () => {
     const r = asDarwin(() =>
       resolveSandboxConfig({ allow: { read: [grant], write: [grant] } }, dir, [wall]),
     )
-    // It names one path, as a literal does: no `/**` is added, so it reaches
-    // no wall and needs no carve-out.
-    expect([r.allowWrite, r.wallsReached, darwinWallRules(r, [])]).toEqual([
-      [path.join(dir, grant)],
-      undefined,
-      [],
+    expect(darwinWallRules(r, [])).toEqual([
+      `(deny file-write* (require-all (subpath "${wall}") (require-not (subpath "${wall}/src"))))`,
     ])
   })
 })

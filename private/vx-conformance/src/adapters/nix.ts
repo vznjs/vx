@@ -118,7 +118,8 @@ export function globRegexes(
       .replace(/(^|\/)\.(?=\/|$)/g, '$1')
       .replace(/^\/+/, '')
       .replace(/\/+$/, '')
-    const whole = !exact || !/[*?[{]/.test(body.slice(body.lastIndexOf('/') + 1))
+    // Braces are alternatives and an escaped bracket a name: vx binds both whole.
+    const whole = !exact || !/(?<!\\)[*?[]/.test(body.slice(body.lastIndexOf('/') + 1))
     return `${prefix}${globBody(body)}${whole ? '(/.*)?' : ''}`
   }
   return {

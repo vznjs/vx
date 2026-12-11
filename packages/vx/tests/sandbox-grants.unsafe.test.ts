@@ -2453,7 +2453,7 @@ describe('reportableViolations', () => {
     expect(outside).toEqual([`${home}/.cache/tool`])
   })
 
-  it('a write under a scratch glob, or in a directory it matches, is granted', () => {
+  it('a write a scratch glob matches is granted; one inside a folder it matches needs `/**`', () => {
     const records = [
       `deny mkdirat ${PROJ}/.a.tmp`,
       `deny openat ${PROJ}/.a.tmp/bun`,
@@ -2462,8 +2462,14 @@ describe('reportableViolations', () => {
       `deny renameat2 ${PROJ}/dist/bun`,
       `deny unlinkat ${PROJ}/.a.tmp`,
     ]
-    expect(lines(refusedWrites(records, [`${PROJ}/dist`], [`${PROJ}/.*.tmp`]))).toEqual([
+    expect(lines(refusedWrites(records, [`${PROJ}/dist`], [`${PROJ}/.*.tmp/**`]))).toEqual([
       `openat(${PROJ}/other.tmp.txt) = a write no grant covers  [${PROJ}/other.tmp.txt]`,
+    ])
+    // Exact (M, 2026-12-11): `.*.tmp` is the folder, not what is inside.
+    const exact = refusedWrites(records, [`${PROJ}/dist`], [`${PROJ}/.*.tmp`])
+    expect([...new Set(exact.map((v) => v.path))].sort()).toEqual([
+      `${PROJ}/.a.tmp/bun`,
+      `${PROJ}/other.tmp.txt`,
     ])
     // CONTROL: with no scratch glob each record outside `dist` is refused.
     expect(refusedWrites(records, [`${PROJ}/dist`]).length).toBe(5)
