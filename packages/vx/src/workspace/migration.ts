@@ -3,14 +3,7 @@
 // reads the same whoever wrote it. Core knows no source format: a mapper
 // returns a `MigrationPlan` and this does the rest.
 
-import {
-  existsSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { workspaceFileWritten } from '../handoff.js'
@@ -253,177 +246,6 @@ export interface WorkspacePlugin {
 
 export type MigrationFormat = 'ts' | 'mjs'
 
-type TscJudge = {
-  /** The tsconfigs in the config's directory that compile it, workspace-relative. */
-  readonly configs: readonly string[]
-  readonly how: 'all' | 'include'
-  /** The first one's `rootDir`, when the config lies outside it. */
-  readonly outsideRoot: string | undefined
-}
-
-/**
- * Which `tsconfig*.json` beside a written config would compile it: one with
- * no `include` or `files` takes every `.ts` beside it, so an emitting
- * build's output moves (`dist/main.js` becomes `dist/src/main.js`, and a
- * NestJS app no longer starts) or, under `rootDir`, stops with TS6059. An
- * `include` that reaches it (cal.com's `["."]`) takes it too, and emits it
- * beside the build. Not only `tsconfig.json`: an Nx library's is a solution
- * file (`"files": []`), and its `tsconfig.lib.json`, which `ngc -p` builds
- * with `isolatedDeclarations`, stopped on the config (analog, TS9037).
- * Compiler options follow `extends`; `include`, `exclude` and `files` only
- * within the directory, since a base elsewhere resolves them from there.
- */
-function tscTakers(root: string, abs: string): TscJudge | undefined {
-  const name = path.basename(abs)
-  if (!/\.[mc]?ts$/.test(name)) return undefined
-  const dir = path.dirname(abs)
-  const read = (file: string): Record<string, unknown> | undefined => {
-    try {
-      const parsed: unknown = Bun.JSONC.parse(readFileSync(file, 'utf8'))
-      return typeof parsed === 'object' && parsed !== null
-        ? (parsed as Record<string, unknown>)
-        : undefined
-    } catch {
-      return undefined
-    }
-  }
-  // tsc reads an entry with no wildcard and no extension as a directory.
-  const reaches = (entry: unknown): boolean => {
-    if (typeof entry !== 'string') return false
-    const e = entry.replace(/^\.\//, '').replace(/\/$/, '')
-    const glob =
-      e === '' || e === '.' ? '**/*' : /[*?]/.test(e) || path.extname(e) !== '' ? e : `${e}/**/*`
-    return new Bun.Glob(glob).match(name)
-  }
-  const judge = (
-    file: string,
-  ): { how: 'all' | 'include'; outsideRoot: string | undefined } | undefined => {
-    const options: Record<string, unknown> = {}
-    const lists: Record<string, unknown> = {}
-    let foreign = false
-    const seen = new Set<string>()
-    for (let at: string | undefined = file; at !== undefined && !seen.has(at);) {
-      seen.add(at)
-      const c = read(at)
-      if (c === undefined) {
-        if (at === file) return undefined
-        break
-      }
-      for (const [k, v] of Object.entries((c['compilerOptions'] ?? {}) as Record<string, unknown>))
-        if (!(k in options)) options[k] = v
-      for (const k of ['include', 'exclude', 'files'])
-        if (!(k in lists) && c[k] !== undefined) {
-          lists[k] = c[k]
-          if (path.dirname(at) !== dir) foreign = true
-        }
-      const ext = c['extends']
-      at =
-        typeof ext === 'string' && (ext.startsWith('.') || path.isAbsolute(ext))
-          ? path.resolve(path.dirname(at), ext.endsWith('.json') ? ext : `${ext}.json`)
-          : undefined
-    }
-    if (foreign) return undefined
-    // A `rootDir` the config lies outside stops tsc even with `noEmit`:
-    // vercel/ai's 80 packages set `rootDir: "src"`, and every
-    // `tsc --noEmit` type-check failed on the written config.
-    const rootDir = options['rootDir']
-    const outsideRoot =
-      typeof rootDir === 'string' &&
-      !(
-        path.resolve(dir, rootDir) === dir ||
-        dir.startsWith(`${path.resolve(dir, rootDir)}${path.sep}`)
-      )
-    const emits =
-      options['noEmit'] !== true &&
-      (typeof options['outDir'] === 'string' || typeof rootDir === 'string')
-    if (!emits && !outsideRoot) return undefined
-    const exclude = lists['exclude']
-    if (Array.isArray(exclude) && exclude.some((e) => e === name || e === `./${name}`))
-      return undefined
-    const include = lists['include']
-    const how =
-      include === undefined
-        ? lists['files'] === undefined
-          ? 'all'
-          : undefined
-        : Array.isArray(include) && include.some(reaches)
-          ? 'include'
-          : undefined
-    return how === undefined
-      ? undefined
-      : { how, outsideRoot: outsideRoot ? (rootDir as string) : undefined }
-  }
-  let names: string[] = []
-  try {
-    names = readdirSync(dir).filter((n) => /^tsconfig.*\.json$/.test(n))
-  } catch {
-    return undefined
-  }
-  const first = ['tsconfig.json', 'tsconfig.build.json']
-  names.sort((x, y) => {
-    const [i, j] = [first.indexOf(x), first.indexOf(y)]
-    return (i < 0 ? first.length : i) - (j < 0 ? first.length : j) || (x < y ? -1 : x > y ? 1 : 0)
-  })
-  // A base the directory's other tsconfigs extend, each naming its own
-  // files, is what an editor reads, not what a build compiles: an Angular
-  // app's tsconfig.json under tsconfig.app.json and tsconfig.spec.json
-  // (TanStack/store, TanStack/form: ten false notes).
-  const extenders = (n: string): Record<string, unknown>[] =>
-    names.flatMap((m) => {
-      const c = m === n ? undefined : read(path.join(dir, m))
-      const ext = c?.['extends']
-      if (typeof ext !== 'string' || !ext.startsWith('.')) return []
-      const to = path.resolve(dir, ext.endsWith('.json') ? ext : `${ext}.json`)
-      return to === path.join(dir, n) ? [c!] : []
-    })
-  const base = (n: string): boolean => {
-    const ext = extenders(n)
-    return (
-      ext.length > 0 && ext.every((c) => c['files'] !== undefined || c['include'] !== undefined)
-    )
-  }
-  const takers = names.flatMap((n) => {
-    const v = judge(path.join(dir, n))
-    return v === undefined || (v.how === 'all' && v.outsideRoot === undefined && base(n))
-      ? []
-      : [{ file: n, ...v }]
-  })
-  const lead = takers[0]
-  if (lead === undefined) return undefined
-  return {
-    configs: takers.map((t) => relPosix(root, path.join(dir, t.file))),
-    how: lead.how,
-    outsideRoot: lead.outsideRoot,
-  }
-}
-
-/** The note for each directory whose `tsc` would compile the config written there (`tscTakers`). */
-export function tscCompilesConfigNotes(root: string, written: readonly string[]): string[] {
-  const notes: string[] = []
-  for (const abs of written) {
-    const t = tscTakers(root, abs)
-    if (t === undefined) continue
-    const name = path.basename(abs)
-    const where = t.configs.join(' and ')
-    const one = t.configs.length === 1
-    notes.push(
-      t.outsideRoot !== undefined
-        ? (t.how === 'all'
-            ? `${where} ${one ? 'names' : 'name'} no "include", so tsc compiles `
-            : `${where}'s "include" takes `) +
-            `${relPosix(root, abs)}, outside its "rootDir" ${JSON.stringify(t.outsideRoot)}, and stops ` +
-            `(TS6059): add "${name}" to "exclude" there`
-        : t.how === 'all'
-          ? `${where} ${one ? 'names' : 'name'} no "include", so tsc compiles ` +
-            `${relPosix(root, abs)} too and its output moves (dist/main.js becomes dist/src/main.js): ` +
-            `add "${name}" to "exclude" there`
-          : `${where}'s "include" takes ${relPosix(root, abs)}, so tsc compiles it into the ` +
-            `build's output: add "${name}" to "exclude" there`,
-    )
-  }
-  return notes
-}
-
 /**
  * What a migration did, for `report` to draw: the files a dry run shows,
  * the counts and lines of each row, the lock's answer, the next step.
@@ -646,23 +468,7 @@ export async function writeMigration(
   const next = steps.length === 0 ? run : `${steps.join(', ')}, then ${run}`
   const emptyReason = empty ? args.emptyReason : undefined
   const example = empty && (args.example ?? emptyReason === undefined)
-  const excluded = dry
-    ? []
-    : excludeFromTsc(
-        root,
-        files.map((f) => f.abs),
-      )
-  const notes = [
-    ...(args.notes ?? []),
-    ...excluded,
-    ...tscCompilesConfigNotes(
-      root,
-      files.map((f) => f.abs),
-    ),
-    ...ignoredNote,
-    ...plan.headerNotes,
-    ...plan.notes,
-  ]
+  const notes = [...(args.notes ?? []), ...ignoredNote, ...plan.headerNotes, ...plan.notes]
   if (args.json === true) {
     return {
       json: `${JSON.stringify({
@@ -727,61 +533,6 @@ function lockAnswer(answer: unknown): { code: number; said: string } {
   )
     return { code: a.code, said: a.said }
   return { code: 1, said: 'vx lock: the migration tool answered no result: run `vx lock`\n' }
-}
-/**
- * What `vx init`'s starter settles in other tools' files after writing
- * `written`, as `writeMigration` does: the config joins its tsconfig's
- * `exclude`.
- */
-export function settleToolFiles(root: string, written: readonly string[]): string[] {
-  return excludeFromTsc(root, written)
-}
-
-/**
- * Adds a written config to the `exclude` its package's tsconfig already
- * lists, where tsc would compile it: tldraw's editor (`rootDir: src`, no
- * `include`) stopped at TS6059 on the first `vx run`. A tsconfig with no
- * `exclude` keeps tsc's default one, which a new list would replace: there
- * the note says what to add. Returns what it changed.
- */
-function excludeFromTsc(root: string, written: readonly string[]): string[] {
-  const changed: string[] = []
-  for (const abs of written) {
-    const name = path.basename(abs)
-    for (const rel of tscTakers(root, abs)?.configs ?? []) {
-      const file = path.join(root, rel)
-      if (!existsSync(file) || lstatSync(file).isSymbolicLink()) continue
-      const text = readFileSync(file, 'utf8')
-      const next = withExcluded(text, name)
-      if (next === undefined) continue
-      writeFileSync(file, next)
-      changed.push(relPosix(root, file))
-    }
-  }
-  return changed.length === 0
-    ? []
-    : [`added the config to "exclude" in ${changed.join(', ')}, so tsc does not compile it`]
-}
-
-/** `text` with `name` first in its one `"exclude"` array; undefined where that is not certain. */
-function withExcluded(text: string, name: string): string | undefined {
-  const at = [...text.matchAll(/"exclude"\s*:\s*\[/g)]
-  if (at.length !== 1) return undefined
-  const open = at[0]!.index + at[0]![0].length
-  const indent = /^\r?\n([ \t]*)\S/.exec(text.slice(open))
-  const rest = text.slice(open).trimStart()
-  const entry = JSON.stringify(name)
-  const insert =
-    indent !== null ? `\n${indent[1]}${entry},` : rest.startsWith(']') ? entry : `${entry}, `
-  const next = text.slice(0, open) + insert + text.slice(open)
-  try {
-    const parsed = Bun.JSONC.parse(next) as { exclude?: unknown }
-    const before = Bun.JSONC.parse(text) as { exclude?: unknown }
-    if (!Array.isArray(before.exclude) || before.exclude.includes(name)) return undefined
-    return Array.isArray(parsed.exclude) && parsed.exclude[0] === name ? next : undefined
-  } catch {
-    return undefined
-  }
 }
 
 /**

@@ -2331,13 +2331,6 @@ export function renderWorkspace(
   plugins: readonly WorkspacePlugin[],
 ): string
 export function isStarterConfig(file: string): boolean
-// A note per written `vx.config.ts` an emitting `tsc` beside it would compile
-// (a tsconfig.json with no `include` or `files`: a NestJS app's output moves).
-// `vx init` and a migration print them.
-export function tscCompilesConfigNotes(root: string, written: readonly string[]): string[]
-// After `vx init` writes its starter: the config joins the tsconfig's
-// `exclude`, as a migration does. The notes.
-export function settleToolFiles(root: string, written: readonly string[]): string[]
 // The note for the written files `.gitignore` drops (`vx init` and a migration).
 export function ignoredNotes(root: string, relPaths: readonly string[], dry: boolean): string[]
 export function quoteTsLiteral(s: string): string
