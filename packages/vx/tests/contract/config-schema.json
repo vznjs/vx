@@ -5277,10 +5277,7 @@
           "[]",
           "[\"x\"]",
           "[\"/x\"]",
-          "[\"!/x\"]",
           "[\"../x\"]",
-          "[\"!x\"]",
-          "[\"!!x\",\"y\"]",
           "[\".\"]",
           "[\"**\"]",
           "[\"A=B\"]",
@@ -5307,6 +5304,15 @@
           "[3000]",
           "{}",
           "{\"x\":\"y\"}"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.allow.read: \"!/x\" starts with '!', but a grant excludes nothing: grant only what the task reads": [
+          "[\"!/x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.allow.read: \"!x\" starts with '!', but a grant excludes nothing: grant only what the task reads": [
+          "[\"!x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.allow.read: \"!!x\" starts with '!', but a grant excludes nothing: grant only what the task reads": [
+          "[\"!!x\",\"y\"]"
         ]
       },
       "tasks.*.exec.sandbox.allow.write": {
@@ -5315,10 +5321,7 @@
           "[]",
           "[\"x\"]",
           "[\"/x\"]",
-          "[\"!/x\"]",
           "[\"../x\"]",
-          "[\"!x\"]",
-          "[\"!!x\",\"y\"]",
           "[\".\"]",
           "[\"**\"]",
           "[\"A=B\"]",
@@ -5346,6 +5349,15 @@
           "[3000]",
           "{}",
           "{\"x\":\"y\"}"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.allow.write: \"!/x\" starts with '!', but a grant excludes nothing: grant only what the task reads": [
+          "[\"!/x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.allow.write: \"!x\" starts with '!', but a grant excludes nothing: grant only what the task reads": [
+          "[\"!x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.allow.write: \"!!x\" starts with '!', but a grant excludes nothing: grant only what the task reads": [
+          "[\"!!x\",\"y\"]"
         ]
       },
       "tasks.*.exec.sandbox.allow.network": {
