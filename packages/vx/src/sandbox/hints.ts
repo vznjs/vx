@@ -899,12 +899,13 @@ export async function othersOutputReadsNote(
   if (args.outputOwners === undefined || trace.length === 0) return []
   const known = await args.outputOwners().catch(() => undefined)
   if (known === undefined) return []
-  // A path under no head is passed by its spelling, before a realpath:
-  // a lint's 15,000 opens cost ~40 ms more resolved one by one.
+  // A path under no head, with no segment naming a head's folder, is passed
+  // before a realpath: a lint's 15,000 opens cost ~40 ms more resolved one by one.
   const heads = [
     ...otherHeads(known.owners, known.root),
     ...otherHeads(known.owners, known.root, false),
   ]
+  const names = new Set(heads.map((h) => path.basename(h)))
   // The folder a glob's files lie in (`dist` of `dist/**`), looked for
   // before it was there, is a walk, not a miss of an output: a type check
   // ran beside the build on a fresh checkout. The host may lack it, so it
@@ -920,6 +921,8 @@ export async function othersOutputReadsNote(
   const written = (): string[] =>
     (wrote ??= observedWrites(trace).map((r) => r.slice(r.indexOf(' ', 'deny '.length) + 1)))
   const real = realPathOnce()
+  // By its folder resolved, which a suite's thousands of opens share.
+  const resolved = (p: string): string => path.join(real(path.dirname(p)), path.basename(p))
   const listed = folderOnce()
   const read = new Set<string>()
   const missed = new Set<string>()
@@ -931,7 +934,17 @@ export async function othersOutputReadsNote(
     const miss = c.errno === 'ENOENT' && c.writes !== true && !NOT_READS.has(c.syscall)
     if (c.read !== true && !miss) continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
-    if (!heads.some((h) => atOrUnder(spelled, h))) continue
+    // A plain spelling is judged as spelled. One through `..` (a relative
+    // open is spelled from the cwd: `q/../p/dist/o`), or under no head
+    // (a link: `node_modules/p` to `../../p`), is judged by its folder
+    // resolved, where a segment names a head's folder, as
+    // `unkeyedReadsNote` does.
+    let at = trimSep(spelled)
+    if (at !== path.normalize(at) || !heads.some((h) => atOrUnder(at, h))) {
+      if (!at.split(path.sep).some((s) => names.has(s))) continue
+      at = resolved(at)
+      if (!heads.some((h) => atOrUnder(at, h))) continue
+    }
     if (!miss) {
       const p = real(spelled)
       if (read.has(p) || listed(c.syscall, p)) continue
@@ -947,9 +960,9 @@ export async function othersOutputReadsNote(
     } catch {
       continue
     }
-    if (st?.isDirectory() === true || folders.has(spelled)) continue
-    if (written().some((w) => atOrUnder(w, spelled))) continue
-    const p = path.join(real(path.dirname(spelled)), path.basename(spelled))
+    if (st?.isDirectory() === true || folders.has(at)) continue
+    if (written().some((w) => atOrUnder(w, at) || atOrUnder(resolved(w), at))) continue
+    const p = resolved(spelled)
     if (st === undefined) absent.add(p)
     else if (st.ctimeMs >= startedAt) missed.add(p)
   }
@@ -1054,3 +1067,6 @@ export function unkeyedReadsNote(
 
 /** The calls whose miss is no read: a PATH search, a cwd change. */
 const NOT_READS = new Set(['execve', 'chdir'])
+
+/** `p` without a trailing separator: `dist/` looked for is the folder `dist`. */
+const trimSep = (p: string): string => (p.length > 1 && p.endsWith(path.sep) ? p.slice(0, -1) : p)

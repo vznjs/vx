@@ -3,7 +3,7 @@
 // build, and once `build` had run it cached what it read under a key that
 // holds none of it, so a source edit replayed the old bytes. It passed
 // silently; it now warns and names the edge (M 2026-12-10).
-import { rm } from 'node:fs/promises'
+import { mkdir, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
@@ -344,6 +344,40 @@ describe.skipIf(process.platform !== 'linux' || !available)(
             "none of: dist/o.txt (p#build's). If its output depends on them, depend on p#build " +
             '(`dependsOn`), as a task between leaves it out of its key: its key then moves with theirs.',
         )
+      },
+      TIMEOUT,
+    )
+
+    // A read from another project is spelled from the cwd in the trace
+    // (`q/../p/dist/o.txt`), or through a link (`node_modules/p`): judged
+    // by that spelling, it lay under no output and went unnamed.
+    it.each(['../p/dist/o.txt', 'node_modules/p/dist/o.txt'])(
+      "names another project's output read as %s",
+      async (spelled) => {
+        const dir = await addProject(fixture.root, 'q', {
+          files: { 't.txt': 'T\n' },
+          config: `export default { tasks: {
+            test: {
+              exec: { command: 'cat ${spelled}', sandbox: { allow: { read: ['.', '../p/dist/'] } } },
+              inputs: { files: ['t.txt'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        await mkdir(path.join(dir, 'node_modules'))
+        await symlink('../../p', path.join(dir, 'node_modules', 'p'))
+        const q = async () => {
+          const r = await run({
+            cwd: fixture.root,
+            tasks: ['q#test'],
+            log: collectingLogger(fixture),
+          })
+          return r.outcomes.find((o) => o.node.id === 'q#test')?.sandbox?.lines ?? []
+        }
+        await lines('', false)
+        expect(await q()).toContain(MISSED.replace('dist/o.txt', '../p/dist/o.txt'))
+        await lines('')
+        expect(await q()).toContain(NOTE.replace('dist/o.txt', '../p/dist/o.txt'))
       },
       TIMEOUT,
     )
