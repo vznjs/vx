@@ -1136,16 +1136,23 @@ function configDiff(locked: unknown, now: unknown, at = '', out: string[] = []):
     }
     return out
   }
-  out.push(`${at}: ${diffValue(locked)} → ${diffValue(now)}`)
+  const [was, is] = [locked, now].map((v) =>
+    // Masked before the cut: a value cut short no longer matches whole, and
+    // its head showed (`"A_KEY":"sup3rsecre…`).
+    v === undefined ? '(none)' : maskedLine(JSON.stringify(v)),
+  ) as [string, string]
+  // Both cut from where they part: two long values alike in their first 60
+  // characters showed the same text on both sides of the arrow.
+  let same = 0
+  while (same < was.length && was[same] === is[same]) same++
+  const from = was.length > 60 || is.length > 60 ? Math.max(0, same - 20) : 0
+  out.push(`${at}: ${cut(was, from)} → ${cut(is, from)}`)
   return out
 }
 
-function diffValue(v: unknown): string {
-  if (v === undefined) return '(none)'
-  // Masked before the cut: a value cut short no longer matches whole, and
-  // its head showed (`"A_KEY":"sup3rsecre…`).
-  const s = maskedLine(JSON.stringify(v))
-  return s.length > 60 ? `${s.slice(0, 59)}…` : s
+function cut(s: string, from: number): string {
+  const head = from > 0 ? `…${s.slice(from)}` : s
+  return head.length > 60 ? `${head.slice(0, 59)}…` : head
 }
 
 /**
