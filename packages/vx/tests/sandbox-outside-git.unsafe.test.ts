@@ -125,6 +125,36 @@ describe.skipIf(!available)('a sandboxed task and a git dir outside the workspac
     }).toEqual({ status: 'success', own: true, secret: false, tree: false })
   })
 
+  // A worktree inside its main checkout (`.claude/worktrees/<name>`): each
+  // of the checkout's files was a /dev/null that a tool walking up for a
+  // `package.json` opened, got EACCES and failed on. Now absent, as the
+  // workspace's own walled files are.
+  it.skipIf(process.platform !== 'linux')(
+    'hides a main checkout around a worktree inside it as absent',
+    async () => {
+      const main = await makeWorkspace({ dir: tmp, git: 'init' })
+      await writeFile(path.join(main, 'root.json'), '{}\n')
+      await writeFile(path.join(main, '.gitignore'), '.claude\n')
+      await projects(
+        main,
+        `test -e ${main}/root.json && echo SEEN || echo ABSENT; ` +
+          `cat ${main}/packages/b/src/secret 2>/dev/null | sed s/SECRET/TREE/`,
+      )
+      const git = gitIn(main)
+      git('add', '-A')
+      git('commit', '-qm', 'init')
+      const wt = path.join(main, '.claude', 'worktrees', 'w')
+      git('worktree', 'add', '-q', '--detach', wt)
+      const [status, out] = await said(wt)
+      expect({
+        status,
+        own: out.includes('OWN'),
+        absent: out.includes('ABSENT'),
+        tree: out.includes('TREE'),
+      }).toEqual({ status: 'success', own: true, absent: true, tree: false })
+    },
+  )
+
   // `read: ['.', '../../.git']` stamps a version in the main checkout; in
   // a worktree `.git` is a file naming its git dir outside the workspace,
   // walled, and git said "not a git repository" with no vx line.

@@ -1438,8 +1438,16 @@ async function gitTrees(
   /** The write grants, and a git dir a granted `.git` file names. */
   grants: readonly string[],
 ): Promise<string[]> {
+  // Linux: a tree is one tmpfs, which SRT lays the workspace and every
+  // grant back over, as it does the workspace root: its files then read as
+  // absent. Denied entry by entry, each was a /dev/null that a tool walking
+  // up for a `package.json` opened, got EACCES and failed on, in a worktree
+  // inside its main checkout (`.claude/worktrees/<name>`) only.
+  // Its entries stay listed too, as walls the notes name no grant into:
+  // SRT lays no mount under the tree's own.
   const keep = [toRealPath(workspaceRoot), ...grants]
-  return (await Promise.all(trees.map((t) => denyAround(t, keep)))).flat()
+  const around = (await Promise.all(trees.map((t) => denyAround(t, keep)))).flat()
+  return process.platform === 'linux' ? [...trees, ...around] : around
 }
 
 /** `dir` denied, or its entries no kept path (a grant) lies under or at when one is inside it. */
