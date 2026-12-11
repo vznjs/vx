@@ -120,6 +120,45 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('v2\n')
   })
 
+  // A project in a submodule reads its HEAD in `.git/modules/<path>`: the
+  // note keyed it by `cat`, which holds only the branch, so a commit there
+  // replayed the old output.
+  it('keys a submodule git dir HEAD by the commit and grants its git dir', async () => {
+    git(root, 'init', '-q')
+    const cached = (read: string[], runtime: string[]) =>
+      `export default { tasks: { t: {
+        exec: { command: 'git log -1 --format=%s > out.txt',
+          sandbox: { allow: { read: ${JSON.stringify(read)}, write: ['out.txt'] } } },
+        cache: true,
+        inputs: { files: ['src/**'], runtime: ${JSON.stringify(runtime)} },
+        outputs: { files: ['out.txt'] },
+      } } }\n`
+    const app = await addProject(root, 'app', { config: cached(['.'], []) })
+    await mkdir(path.join(root, '.git', 'modules', 'packages'), { recursive: true })
+    git(
+      app,
+      'init',
+      '-q',
+      '--separate-git-dir',
+      path.join(root, '.git', 'modules', 'packages', 'app'),
+    )
+    git(app, 'commit', '-q', '--allow-empty', '-m', 'one')
+    const t = async () => (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]
+    const line = (await t())?.sandbox?.lines?.find((l) => l.includes('.git/modules'))
+    expect(line).toEndWith(
+      "grant it, e.g. `allow: { read: ['../../.git/modules/packages/app'] }`, and, if the " +
+        "output depends on it, key what it reads there: `inputs: { runtime: ['git rev-parse HEAD'] }`.",
+    )
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      cached(['.', '../../.git/modules/packages/app'], ['git rev-parse HEAD']),
+    )
+    expect((await t())?.status).toBe('success')
+    git(app, 'commit', '-q', '--allow-empty', '-m', 'two')
+    expect((await t())?.status).toBe('success')
+    expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('two\n')
+  })
+
   // The key entry named `!cfg` raw: applied as given it was a negation that
   // keyed nothing, so an edit replayed the old bytes.
   it('names a file that starts with ! by an escaped key entry, which re-runs on an edit', async () => {

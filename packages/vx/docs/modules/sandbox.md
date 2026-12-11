@@ -1379,7 +1379,9 @@ cached task keys what it reads there by
 under `.git`, which git never lists (`sandbox-hidden-reads.unsafe.test.ts`).
 A file there that names no commit (`.git/info/exclude`) is keyed by what
 it holds, `cat ../../.git/info/exclude`: HEAD missed every commit and
-never saw an edit to it.
+never saw an edit to it. A submodule's `HEAD` in `.git/modules/<path>`
+is its git dir's, keyed by `git rev-parse HEAD` with that git dir
+granted: `cat` held only the branch, and a commit replayed the old output.
 
 ### A write grant that mounts nothing
 

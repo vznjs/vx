@@ -662,14 +662,11 @@ function keyEntryHint(p: string, within: string, key: KeyScope | undefined): str
   const own = atOrUnder(p, project) && !key.nested.some((d) => atOrUnder(p, toRealPath(d)))
   const [field, base] = own ? ['files', project] : ['workspaceFiles', root]
   const rel = relPosix(base, p)
-  const segs = rel.split('/')
-  const at = segs.indexOf('.git')
-  if (at !== -1) {
+  if (rel.split('/').includes('.git')) {
     // A file that is no commit's name (`.git/info/exclude`, a linter's
     // ignore list) is keyed by what it holds: `git rev-parse HEAD` missed
     // every commit and never saw an edit there.
-    const named = segs[at + 1]
-    if (statOrAbsent(p)?.isFile() === true && !GIT_COMMIT_FILES.test(named ?? ''))
+    if (statOrAbsent(p)?.isFile() === true && !namesCommit(p))
       return (
         ', and, if the output depends on it, key what it holds: ' +
         `\`inputs: { runtime: [${jsString(`cat ${shellQuote(relPosix(project, p))}`)}] }\``
@@ -683,6 +680,39 @@ function keyEntryHint(p: string, within: string, key: KeyScope | undefined): str
 
 /** What under .git names the commit checked out: `git rev-parse HEAD` keys a read there. */
 const GIT_COMMIT_FILES = /^(?:HEAD|ORIG_HEAD|FETCH_HEAD|packed-refs|refs|logs|objects)$/
+
+/**
+ * The git dir holding `p`, a path under a `.git`: the nearest folder above
+ * it with a `HEAD` file and objects (or a worktree's `commondir`). A
+ * submodule's (`.git/modules/<path>`) and a linked worktree's
+ * (`.git/worktrees/<name>`) lie below the `.git`, so the name after `.git`
+ * said `modules` for their `HEAD`, keyed by `cat`.
+ */
+function gitDirOf(p: string): string | undefined {
+  for (let dir = path.dirname(p); path.basename(dir) !== ''; dir = path.dirname(dir)) {
+    // `logs/` holds a `HEAD` too (the reflog): a git dir has objects or a commondir.
+    if (
+      statOrAbsent(path.join(dir, 'HEAD'))?.isFile() === true &&
+      (statOrAbsent(path.join(dir, 'objects')) ?? statOrAbsent(path.join(dir, 'commondir'))) !==
+        undefined
+    )
+      return dir
+    if (path.basename(dir) === '.git') return undefined
+  }
+  return undefined
+}
+
+/** What grants `p`: for a commit's name, its whole git dir, which git reads with it. */
+function gitGrant(p: string): string {
+  return namesCommit(p) ? (gitDirOf(p) ?? p) : p
+}
+
+/** Does `p`, under a `.git`, name the commit checked out (its git dir's `HEAD`, refs, objects)? */
+function namesCommit(p: string): boolean {
+  const dir = gitDirOf(p)
+  if (dir === undefined) return false
+  return GIT_COMMIT_FILES.test(path.relative(dir, p).split(path.sep)[0] ?? '')
+}
 
 /**
  * A cached task's key entry for what it reads under .git: `vx lock` refuses
@@ -738,7 +768,7 @@ function hiddenReadsHint(
       grantable === undefined
         ? `${said} They are walled on purpose, so vx suggests no grant for them.`
         : `${said} If the task reads one, grant it, e.g. ` +
-          `\`allow: { read: [${jsString(grantSpelling(grantable, walled, within))}] }\`` +
+          `\`allow: { read: [${jsString(grantSpelling(gitGrant(grantable), walled, within))}] }\`` +
           `${keyEntryHint(grantable, within, keyable.includes(grantable) ? key : undefined)}.`,
   }
 }
