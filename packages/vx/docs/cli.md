@@ -6394,8 +6394,9 @@ log in its cache entry, so a passing task's log reads too.
 - That happens when a `--force` run saves over the entry it finds.
 - Or when a key is pruned and saved again, or saved by two checkouts of
   one store at once: it holds the later run's output.
-- No log kept: an uncached task that passed, a skip, or a failed task
-  past the newest 50 failed runs. Only then does stderr name the 50.
+- No log kept: an uncached task that passed, a cached one its run did
+  not save (`not saved` in the footer), a skip, or a failed task past the
+  newest 50 failed runs. Only then does stderr name the 50.
 - Then stdout is empty and stderr says so, exit 0.
 - `c#after did not run: c#gate blocked it (vx last --log c#gate)`: a
   skip names what blocked it.
