@@ -4,7 +4,7 @@
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import type { OutputOwnerOf, SandboxViolation } from '../exec/index.js'
+import { shellQuote, type OutputOwnerOf, type SandboxViolation } from '../exec/index.js'
 import { lstatOrAbsent, relPosix, staticPrefix, statOrAbsent, taskGlobOf } from '../util/index.js'
 import {
   absolutize,
@@ -662,13 +662,27 @@ function keyEntryHint(p: string, within: string, key: KeyScope | undefined): str
   const own = atOrUnder(p, project) && !key.nested.some((d) => atOrUnder(p, toRealPath(d)))
   const [field, base] = own ? ['files', project] : ['workspaceFiles', root]
   const rel = relPosix(base, p)
-  if (rel.split('/').includes('.git')) {
+  const segs = rel.split('/')
+  const at = segs.indexOf('.git')
+  if (at !== -1) {
+    // A file that is no commit's name (`.git/info/exclude`, a linter's
+    // ignore list) is keyed by what it holds: `git rev-parse HEAD` missed
+    // every commit and never saw an edit there.
+    const named = segs[at + 1]
+    if (statOrAbsent(p)?.isFile() === true && !GIT_COMMIT_FILES.test(named ?? ''))
+      return (
+        ', and, if the output depends on it, key what it holds: ' +
+        `\`inputs: { runtime: [${jsString(`cat ${shellQuote(relPosix(project, p))}`)}] }\``
+      )
     return GIT_KEY
   }
   const dir = statOrAbsent(p)?.isDirectory() === true
   const glob = rel === '' ? '**' : dir ? `${taskGlobOf(rel)}/**` : taskGlobOf(rel)
   return `, and, if the output depends on it, key it: \`inputs: { ${field}: [${jsString(glob)}] }\``
 }
+
+/** What under .git names the commit checked out: `git rev-parse HEAD` keys a read there. */
+const GIT_COMMIT_FILES = /^(?:HEAD|ORIG_HEAD|FETCH_HEAD|packed-refs|refs|logs|objects)$/
 
 /**
  * A cached task's key entry for what it reads under .git: `vx lock` refuses
