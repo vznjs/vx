@@ -3116,10 +3116,19 @@ function outputOwners(
   // in `keyOnly`, its edge in the dependant's `excludedUpstream`, and the
   // `orderOnly` edges it adds name nothing `dependsOn` does.
   const nodeOf = (id: string): TaskNode | undefined => nodes.get(id) ?? keyOnly.get(id)
-  const depsOf = (n: TaskNode): string[] => [
+  // Asked of each node once per task's walk: learned once per run.
+  const memo = <T>(f: (n: TaskNode) => T): ((n: TaskNode) => T) => {
+    const seen = new Map<string, T>()
+    return (n) => {
+      let v = seen.get(n.id)
+      if (v === undefined) seen.set(n.id, (v = f(n)))
+      return v
+    }
+  }
+  const depsOf = memo((n): readonly string[] => [
     ...keyedDeps(n),
     ...(n.excludedUpstream ?? []).map((u) => u.node.id),
-  ]
+  ])
   // The `dependsOn` closure, as `vx lock` walks it for an input over an output.
   const closure = (node: TaskNode, next: (n: TaskNode) => readonly string[]): Set<string> => {
     const seen = new Set<string>()
@@ -3136,8 +3145,9 @@ function outputOwners(
   // The part of it a key on the way folds: `inputs.tasks: []` keeps the
   // order and cuts the key link, so a cached task's read of that output
   // replays old bytes.
-  const foldedNext = (n: TaskNode): string[] =>
-    foldedDeps(n, (id) => nodeOf(id)!).map((c) => c.node.id)
+  const foldedNext = memo((n): readonly string[] =>
+    foldedDeps(n, (id) => nodeOf(id)!).map((c) => c.node.id),
+  )
   const folded = (node: TaskNode): Set<string> | undefined => {
     try {
       return closure(node, foldedNext)
