@@ -2503,6 +2503,9 @@ export default defineProject({
 - vx then removes the empty file it made, as it removes any placeholder
   the task never wrote, so an unwritten one is never archived as an
   output.
+- A refused `touch` of a file the task can read changes nothing. On
+  Linux a failed task gets a note naming it in its own project; a tool
+  that swallows it passes.
 - A write under a folder missing on this machine is no refusal: it
   fails with no sandbox too. A test that opens `missing-dir/file` to see
   it fail passes, unless the task also tried to make that folder.

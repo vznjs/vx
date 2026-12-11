@@ -1197,6 +1197,7 @@ async function attemptDenials(
           // A file deny an exact read grant lifts mounts nothing (SRT's
           // `liftedFile`): only a folder's tmpfs wipes a grant above it.
           baselines.denyRead.filter((d) => statOrAbsent(d)?.isDirectory() === true),
+          failed,
         )
       : []
   const linuxViolations: SandboxViolation[] =
