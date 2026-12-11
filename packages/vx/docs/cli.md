@@ -4481,12 +4481,9 @@ In a Turborepo or Nx workspace, it maps their config instead.
   link to a file, a link to nothing, or a link that loops.
 - A root `package.json` that does not parse is refused, by file, line
   and column, before anything is written.
-- A `note` row names each `tsconfig*.json` beside a written
-  `vx.config.ts` that would compile it (no `include`, an `outDir`).
-- The build's output would move. That covers an Nx library's
-  `tsconfig.lib.json` beside a solution `tsconfig.json`.
-- Options are read through `extends`.
-- The fix: add the file to that tsconfig's `exclude`, or pass `--mjs`.
+- Another tool's files are left as they were: a tsconfig that would
+  compile the written `vx.config.ts` is yours to settle (its `exclude`,
+  or `--mjs`).
 
 </div>
 </details>
@@ -4636,9 +4633,8 @@ edges.
 
 **Other tools' files**
 
-- Where a package's tsconfig would compile the config it wrote and lists
-  an `exclude`, the config joins that list. With none, a note says to add
-  one.
+- It edits no other tool's file: a tsconfig that would compile a
+  written config is yours to settle.
 - Beside a `.moon/workspace.yml`, a note says moon's tasks are not
   migrated: vx reads no moon config.
 - A note names each written file `.gitignore` drops, and how to keep

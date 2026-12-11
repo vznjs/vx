@@ -12,7 +12,6 @@ import {
   quoteTsLiteral,
   renderWorkspace,
   starterProject,
-  tscCompilesConfigNotes,
   type ApplyMigrationArgs,
   type GeneratedTask,
   type MigrationPlan,
@@ -97,128 +96,6 @@ describe('quoteTsLiteral', () => {
     const file = path.join(root, 'controls.mjs')
     writeFileSync(file, `export default ${lit}\n`)
     expect((await import(file)).default).toBe(raw)
-  })
-})
-
-// A NestJS app's `nest build` (tsc, no `include`) took the `vx.config.ts`
-// written at its root: `dist/main.js` became `dist/src/main.js` and the app
-// no longer started, with no word from vx.
-describe('tscCompilesConfigNotes', () => {
-  let dir = ''
-  beforeEach(() => {
-    dir = mkdtempSync(path.join(os.tmpdir(), 'vx-tsc-note-'))
-  })
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
-  const notes = (tsconfig: string, build?: string, name = 'vx.config.ts'): string[] => {
-    writeFileSync(path.join(dir, 'tsconfig.json'), tsconfig)
-    if (build !== undefined) writeFileSync(path.join(dir, 'tsconfig.build.json'), build)
-    return tscCompilesConfigNotes(dir, [path.join(dir, name)])
-  }
-
-  it('names each tsconfig that would compile the written config', () => {
-    expect(
-      notes(
-        `{ // as nest new writes it\n "compilerOptions": { "outDir": "./dist", }, }`,
-        `{ "extends": "./tsconfig.json", "exclude": ["node_modules", "dist"] }`,
-      ),
-    ).toEqual([
-      'tsconfig.json and tsconfig.build.json name no "include", so tsc compiles vx.config.ts too ' +
-        'and its output moves (dist/main.js becomes dist/src/main.js): add "vx.config.ts" to "exclude" there',
-    ])
-  })
-
-  // cal.com's platform packages: `"include": ["."]` took the vx.config.mts
-  // written there into every build, with no word from vx.
-  it('names an include that reaches the config, a .mts one too', () => {
-    const out = `"compilerOptions": { "outDir": "./dist" }`
-    for (const include of ['["."]', '["./"]', '["**/*"]', '["*.mts", "src"]'])
-      expect(notes(`{ ${out}, "include": ${include} }`, undefined, 'vx.config.mts')).toEqual([
-        `tsconfig.json's "include" takes vx.config.mts, so tsc compiles it into the build's output: ` +
-          'add "vx.config.mts" to "exclude" there',
-      ])
-    expect(notes(`{ ${out}, "include": ["src", "*.d.ts"] }`, undefined, 'vx.config.mts')).toEqual(
-      [],
-    )
-    expect(
-      notes(
-        `{ ${out}, "include": ["."], "exclude": ["vx.config.mts"] }`,
-        undefined,
-        'vx.config.mts',
-      ),
-    ).toEqual([])
-  })
-
-  // vercel/ai: 80 packages set `rootDir: "src"` with no "include", and
-  // every `tsc --noEmit` type-check stopped on the written config (TS6059)
-  // while the note said only that an output moves, or, with noEmit, nothing.
-  it('names a rootDir the config lies outside, noEmit or not', () => {
-    const said =
-      'tsconfig.json names no "include", so tsc compiles vx.config.ts, outside its "rootDir" ' +
-      '"src", and stops (TS6059): add "vx.config.ts" to "exclude" there'
-    expect(notes(`{ "compilerOptions": { "rootDir": "src", "outDir": "dist" } }`)).toEqual([said])
-    expect(notes(`{ "compilerOptions": { "rootDir": "src", "noEmit": true } }`)).toEqual([said])
-    // CONTROL: a rootDir that holds it.
-    expect(notes(`{ "compilerOptions": { "rootDir": ".", "noEmit": true } }`)).toEqual([])
-  })
-
-  // analog: an Nx library's tsconfig.json is a solution file ("files": []);
-  // tsconfig.lib.json, which `ngc -p tsconfig.lib.prod.json` builds, took
-  // the written config in with `include: ["**/*.ts"]` and stopped (TS9037
-  // under isolatedDeclarations), with no word from vx.
-  it('names a tsconfig.lib.json beside a solution tsconfig.json, through extends', () => {
-    writeFileSync(
-      path.join(dir, 'tsconfig.lib.json'),
-      `{ "extends": "./tsconfig.json", "compilerOptions": { "outDir": "../../dist/out-tsc", "rootDir": "." },
-         "exclude": ["**/*.spec.ts"], "include": ["**/*.ts"] }`,
-    )
-    writeFileSync(
-      path.join(dir, 'tsconfig.lib.prod.json'),
-      `{ "extends": "./tsconfig.lib.json", "exclude": ["**/*.spec.ts"], "include": ["**/*.ts"] }`,
-    )
-    writeFileSync(
-      path.join(dir, 'tsconfig.spec.json'),
-      `{ "extends": "./tsconfig.json", "compilerOptions": { "outDir": "out" }, "include": ["**/*.spec.ts"] }`,
-    )
-    expect(
-      notes(`{ "files": [], "include": [], "references": [{ "path": "./tsconfig.lib.json" }] }`),
-    ).toEqual([
-      `tsconfig.lib.json and tsconfig.lib.prod.json's "include" takes vx.config.ts, so tsc compiles it ` +
-        `into the build's output: add "vx.config.ts" to "exclude" there`,
-    ])
-  })
-
-  // TanStack/store and TanStack/form: each Angular example's tsconfig.json
-  // (outDir, no "include") is the base tsconfig.app.json and
-  // tsconfig.spec.json extend, each naming its files; `ng build` compiles
-  // those, and the note claimed an output that never moves.
-  it('says nothing of a base every sibling extends with its own files', () => {
-    const angular = `{ "compilerOptions": { "outDir": "./dist/out-tsc" } }`
-    writeFileSync(
-      path.join(dir, 'tsconfig.app.json'),
-      `{ "extends": "./tsconfig.json", "files": ["src/main.ts"], "include": ["src/**/*.d.ts"] }`,
-    )
-    writeFileSync(
-      path.join(dir, 'tsconfig.spec.json'),
-      `{ "extends": "./tsconfig.json", "include": ["src/**/*.spec.ts"] }`,
-    )
-    expect(notes(angular)).toEqual([])
-    // CONTROL: a sibling that adds no file list compiles what the base does.
-    writeFileSync(
-      path.join(dir, 'tsconfig.spec.json'),
-      `{ "extends": "./tsconfig.json", "exclude": ["dist"] }`,
-    )
-    expect(notes(angular)).toHaveLength(1)
-  })
-
-  it('says nothing where tsc leaves the config alone', () => {
-    const out = `"compilerOptions": { "outDir": "dist" }`
-    expect(notes(`{ ${out}, "include": ["src"] }`)).toEqual([])
-    expect(notes(`{ ${out}, "files": ["src/main.ts"] }`)).toEqual([])
-    expect(notes(`{ ${out}, "exclude": ["vx.config.ts"] }`)).toEqual([])
-    expect(notes(`{ "compilerOptions": { "outDir": "dist", "noEmit": true } }`)).toEqual([])
-    expect(notes(`{ "compilerOptions": { "strict": true } }`)).toEqual([])
-    expect(notes(`{ ${out} }`, undefined, 'vx.config.mjs')).toEqual([])
-    expect(notes(`not json`)).toEqual([])
   })
 })
 
@@ -609,48 +486,16 @@ describe('a written config passes the repo’s own checks', () => {
     )
   })
 
-  // tldraw's editor: `rootDir: src` and no `include`, so tsc compiled the
-  // config and stopped at TS6059 on the first run. Its `exclude` list is
-  // tsc's whole exclude, so the config joins it; with none, a new list would
-  // drop tsc's default one, and only the note speaks.
-  it("adds the config to a tsconfig's own exclude list, and only notes one with none", async () => {
-    const tsconfig = (dir: string, text: string) => {
-      mkdirSync(path.join(root, dir), { recursive: true })
-      writeFileSync(path.join(root, dir, 'tsconfig.json'), text)
-    }
-    const listed =
-      '{\n\t// built by tsc\n\t"exclude": [\n\t\t"dist",\n\t],\n\t"compilerOptions": { "rootDir": "src" }\n}\n'
-    tsconfig('a', listed)
-    tsconfig('b', '{ "exclude": [], "compilerOptions": { "outDir": "dist" } }\n')
-    tsconfig('c', '{ "compilerOptions": { "rootDir": "src" } }\n')
-    const metas = ['a', 'b', 'c'].map((name) => ({
-      name,
-      dir: path.join(root, name),
-      configPath: null,
-      esModule: true,
-    }))
-    expect(
-      await apply(
-        plan([
-          ['a', [task('build', exec('tsc'))]],
-          ['b', [task('build', exec('tsc'))]],
-          ['c', [task('build', exec('tsc'))]],
-        ]),
-        { metas },
-      ),
-    ).toBe(0)
-    expect(readFileSync(path.join(root, 'a', 'tsconfig.json'), 'utf8')).toBe(
-      '{\n\t// built by tsc\n\t"exclude": [\n\t\t"vx.config.ts",\n\t\t"dist",\n\t],\n\t"compilerOptions": { "rootDir": "src" }\n}\n',
-    )
-    expect(readFileSync(path.join(root, 'b', 'tsconfig.json'), 'utf8')).toBe(
-      '{ "exclude": ["vx.config.ts"], "compilerOptions": { "outDir": "dist" } }\n',
-    )
-    expect(readFileSync(path.join(root, 'c', 'tsconfig.json'), 'utf8')).toBe(
-      '{ "compilerOptions": { "rootDir": "src" } }\n',
-    )
-    expect(stdout).toContain('added the config to "exclude" in a/tsconfig.json, b/tsconfig.json')
-    expect(stdout).toContain('c/tsconfig.json names no "include"')
-    expect(stdout).not.toContain('a/tsconfig.json names no "include"')
+  // M 2026-12-08: vx makes no tool compatible with it. A tsconfig that
+  // would compile the written config is the user's to settle.
+  it('leaves each tsconfig as it was and names none', async () => {
+    mkdirSync(path.join(root, 'a'), { recursive: true })
+    const listed = '{ "exclude": ["dist"], "compilerOptions": { "rootDir": "src" } }\n'
+    writeFileSync(path.join(root, 'a', 'tsconfig.json'), listed)
+    const metas = [{ name: 'a', dir: path.join(root, 'a'), configPath: null, esModule: true }]
+    expect(await apply(plan([['a', [task('build', exec('tsc'))]]]), { metas })).toBe(0)
+    expect(readFileSync(path.join(root, 'a', 'tsconfig.json'), 'utf8')).toBe(listed)
+    expect(stdout).not.toContain('tsconfig')
   })
 })
 

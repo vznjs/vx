@@ -88,9 +88,9 @@ describe('vx init with no package.json', () => {
     ])
   })
 
-  // vx-migrate settled tsc's files, init alone did not: tsc compiled the
-  // config. M 2026-12-07: prettier's, biome's and eslint's are left alone.
-  it("settles tsc's files, never prettier's, biome's or eslint's", async () => {
+  // M 2026-12-07: prettier's, biome's and eslint's are left alone; M
+  // 2026-12-08: vx makes no tool compatible with it, tsc's files included.
+  it("leaves every tool's files alone, tsc's too", async () => {
     const root = await tmp('vx-init-tools-')
     await writeFile(path.join(root, '.prettierignore'), 'dist\n')
     await writeFile(path.join(root, 'biome.json'), '{}\n')
@@ -98,18 +98,15 @@ describe('vx init with no package.json', () => {
       path.join(root, 'eslint.config.mjs'),
       'export default [{ languageOptions: { parserOptions: { projectService: true } } }]\n',
     )
-    await writeFile(
-      path.join(root, 'tsconfig.json'),
-      '{ "compilerOptions": { "outDir": "dist" }, "exclude": ["node_modules"] }\n',
-    )
+    const tsconfig = '{ "compilerOptions": { "outDir": "dist" }, "exclude": ["node_modules"] }\n'
+    await writeFile(path.join(root, 'tsconfig.json'), tsconfig)
     const r = await vx(root, ['init'])
     expect([r.code, r.err]).toEqual([0, ''])
     expect([
       await readFile(path.join(root, '.prettierignore'), 'utf8'),
-      JSON.parse(await readFile(path.join(root, 'tsconfig.json'), 'utf8')).exclude,
-    ]).toEqual(['dist\n', ['vx.config.ts', 'node_modules']])
-    expect(r.out).toContain('added the config to "exclude" in tsconfig.json')
-    expect(r.out).not.toMatch(/prettier|biome|eslint/)
+      await readFile(path.join(root, 'tsconfig.json'), 'utf8'),
+    ]).toEqual(['dist\n', tsconfig])
+    expect(r.out).not.toMatch(/prettier|biome|eslint|tsconfig|tsc/)
   })
 
   it('names the written files .gitignore drops', async () => {

@@ -46,9 +46,7 @@ import {
   readLockfile,
   REVIEW_FILE,
   renderWorkspace,
-  settleToolFiles,
   starterProject,
-  tscCompilesConfigNotes,
   WORKSPACE_CONFIG_FILENAMES,
 } from '../workspace/index.js'
 
@@ -669,7 +667,6 @@ async function starter(
   const gitInit =
     root === process.cwd() ? 'git init' : `git init ${path.relative(process.cwd(), root)}`
   const next = `${noGit ? `${gitInit}, ` : ''}${hasScripts(pkgRoot) ? `${migrateHint(args.mjs === true, pkgRoot ?? root)} to make package.json scripts tasks, or ${declare}` : declare}`
-  const written = files.map((f) => path.join(root, f.path))
   const notes = [
     ...unreadRunnerNotes(root),
     ...keptWithoutPluginNotes(root, kept, plugin, pkgRoot),
@@ -679,9 +676,6 @@ async function starter(
       args.dry || args.json === true,
     ),
   ]
-  // Settled after the write, as vx-migrate settles them: a dry run names
-  // what tsc would compile.
-  if (args.json === true || args.dry) notes.push(...tscCompilesConfigNotes(root, written))
   if (args.json === true) {
     ui.data(
       'out',
@@ -724,7 +718,6 @@ async function starter(
     )
   }
   for (const f of replaced) await unlink(path.join(root, f))
-  notes.push(...settleToolFiles(root, written), ...tscCompilesConfigNotes(root, written))
   if (notes.length > 0) rows.push(['note', ...notes])
   // The lock that follows loads the workspace file just written.
   workspaceFileWritten()
