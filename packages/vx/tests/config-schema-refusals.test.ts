@@ -1390,6 +1390,9 @@ describe('another tool\'s glob tokens are plain text (D-50)', () => {
     expect(cacheRefusal({ files: ['**', '{projectRoot}/src/**'] })).toContain(
       'holds a brace with one alternative',
     )
+    // An output that matches nothing fails its run and caches nothing
+    // ("no file matched"), so it loads like any glob.
+    expect(cacheRefusal({ files: ['**'] }, { files: ['{options.outputPath}'] })).toBeNull()
   })
 
   it('a glob starting with ^ is refused; a bare name stays a path (D-51)', () => {
