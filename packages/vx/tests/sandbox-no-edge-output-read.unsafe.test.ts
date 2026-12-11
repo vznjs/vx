@@ -40,7 +40,7 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       await rm(fixture.root, { recursive: true, force: true })
     })
 
-    const lines = async (dependsOn: string, built = true) => {
+    const lines = async (dependsOn: string, built = true, excludeDependencies?: 'all') => {
       await addProject(fixture.root, 'p', {
         files: { 'src/a.txt': 'A\n' },
         config: `export default { tasks: {
@@ -71,7 +71,12 @@ describe.skipIf(process.platform !== 'linux' || !available)(
         })
         expect(b.ok).toBe(true)
       }
-      const r = await run({ cwd: fixture.root, tasks: ['p#test'], log: collectingLogger(fixture) })
+      const r = await run({
+        cwd: fixture.root,
+        tasks: ['p#test'],
+        log: collectingLogger(fixture),
+        ...(excludeDependencies === undefined ? {} : { excludeDependencies }),
+      })
       expect(r.ok).toBe(built)
       return r.outcomes.find((o) => o.node.id === 'p#test')?.sandbox?.lines ?? []
     }
@@ -290,7 +295,13 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       async () => {
         const note = async (
           tasks: string,
-          { files = "['test/**']", cache = true, through = false, group = false } = {},
+          {
+            files = "['test/**']",
+            cache = true,
+            through = false,
+            group = false,
+            exclude = false,
+          } = {},
         ) => {
           await addProject(fixture.root, 'p', {
             files: { 'src/a.txt': 'A\n', 'test/t.txt': 'T\n' },
@@ -321,8 +332,9 @@ describe.skipIf(process.platform !== 'linux' || !available)(
           })
           const r = await run({
             cwd: fixture.root,
-            tasks: ['p#test'],
+            tasks: exclude ? ['p#test', 'p#build'] : ['p#test'],
             log: collectingLogger(fixture),
+            ...(exclude ? { excludeDependencies: ['mid'], cacheFlags: { force: true } } : {}),
           })
           return r.outcomes.find((o) => o.node.id === 'p#test')?.sandbox?.lines ?? []
         }
@@ -356,6 +368,12 @@ describe.skipIf(process.platform !== 'linux' || !available)(
             "none of: dist/o.txt (p#build's). If its output depends on them, depend on p#build " +
             '(`dependsOn`), as a task between leaves it out of its key: its key then moves with theirs.',
         )
+        // `--exclude-dependencies=mid` with build still run: the note is a
+        // full run's, though mid's dropped edge left test ordered on build.
+        for (const tasks of ["['mid']", '[]'])
+          expect((await note(tasks, { through: true, exclude: true })).join('\n')).toContain(
+            "none of: dist/o.txt (p#build's). If its output depends on them, depend on p#build",
+          )
       },
       TIMEOUT,
     )
@@ -398,6 +416,11 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       'CONTROL: with the edge, says nothing',
       async () => {
         expect((await lines("dependsOn: ['build'],")).join('\n')).not.toContain('declared output')
+        // `--exclude-dependencies` drops the edge from the schedule, not the
+        // config: told to add it, a user finds it there already.
+        expect((await lines("dependsOn: ['build'],", true, 'all')).join('\n')).not.toContain(
+          'declared output',
+        )
       },
       TIMEOUT,
     )

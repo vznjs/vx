@@ -61,6 +61,7 @@ import {
   declaredTask,
   foldedDeps,
   isGroupTask,
+  keyedDeps,
   markSurfacedDeps,
   runGraph,
   taskDefinitions,
@@ -1314,7 +1315,7 @@ async function runOnBus(
       fingerprintWatch,
       keyedProjects: keyed,
       readableDeps: readable,
-      outputOwners: outputOwners(locked, workspaceRoot, nodes),
+      outputOwners: outputOwners(locked, workspaceRoot, nodes, prepared.keyOnly),
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
       unkeyedIgnoredOf: unkeyedIgnoredOf(
         ignoredUnder,
@@ -3094,6 +3095,7 @@ function outputOwners(
   lockedProjects: () => Promise<readonly LockedProjectAt[]>,
   workspaceRoot: string,
   nodes: ReadonlyMap<string, TaskNode>,
+  keyOnly: ReadonlyMap<string, TaskNode>,
 ): (node: TaskNode) => Promise<readonly OutputOwner[]> {
   let all: Promise<OutputOwner[]> | undefined
   const build = async (): Promise<OutputOwner[]> => {
@@ -3110,6 +3112,14 @@ function outputOwners(
     }
     return owners
   }
+  // The config's own edges: `--exclude-dependencies` keeps a dropped task
+  // in `keyOnly`, its edge in the dependant's `excludedUpstream`, and the
+  // `orderOnly` edges it adds name nothing `dependsOn` does.
+  const nodeOf = (id: string): TaskNode | undefined => nodes.get(id) ?? keyOnly.get(id)
+  const depsOf = (n: TaskNode): string[] => [
+    ...keyedDeps(n),
+    ...(n.excludedUpstream ?? []).map((u) => u.node.id),
+  ]
   // The `dependsOn` closure, as `vx lock` walks it for an input over an output.
   const closure = (node: TaskNode, next: (n: TaskNode) => readonly string[]): Set<string> => {
     const seen = new Set<string>()
@@ -3118,19 +3128,16 @@ function outputOwners(
       for (const d of next(n))
         if (!seen.has(d)) {
           seen.add(d)
-          const dep = nodes.get(d)
+          const dep = nodeOf(d)
           if (dep !== undefined) todo.push(dep)
         }
     return seen
   }
   // The part of it a key on the way folds: `inputs.tasks: []` keeps the
   // order and cuts the key link, so a cached task's read of that output
-  // replays old bytes. An `orderOnly` dependency is folded by the derived
-  // key of the task `--exclude-dependencies` dropped between.
-  const foldedNext = (n: TaskNode): string[] => [
-    ...foldedDeps(n, (id) => nodes.get(id)!).map((c) => c.node.id),
-    ...(n.orderOnly ?? []),
-  ]
+  // replays old bytes.
+  const foldedNext = (n: TaskNode): string[] =>
+    foldedDeps(n, (id) => nodeOf(id)!).map((c) => c.node.id)
   const folded = (node: TaskNode): Set<string> | undefined => {
     if (node.config.cache !== true) return undefined
     try {
@@ -3140,7 +3147,7 @@ function outputOwners(
     }
   }
   return async (node) => {
-    const deps = closure(node, (n) => n.deps)
+    const deps = closure(node, depsOf)
     const keyed = folded(node)
     // Behind a direct dependency its own `inputs.tasks` leaves out, by
     // that dependency: counted, its key folds what its own folds (a group
@@ -3148,11 +3155,11 @@ function outputOwners(
     // each id tagged by the first to reach it; one a task between cuts
     // stays `upstream`.
     const via = new Map<string, string>()
-    const todo = keyed === undefined ? [] : node.deps.filter((d) => !keyed.has(d))
+    const todo = keyed === undefined ? [] : depsOf(node).filter((d) => !keyed.has(d))
     for (const d of todo) via.set(d, d)
     try {
       for (let i = 0; i < todo.length; i++) {
-        const n = nodes.get(todo[i]!)
+        const n = nodeOf(todo[i]!)
         for (const c of n === undefined ? [] : foldedNext(n))
           if (!via.has(c)) {
             via.set(c, via.get(todo[i]!)!)
