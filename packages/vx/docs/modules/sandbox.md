@@ -1815,6 +1815,7 @@ export function withheldLinkLine(
   taskId: string,
   w: WithheldLink,
   project: string | undefined,
+  cut?: string, // a direct dependency there that inputs.tasks leaves out
 ): string
 
 export type WriteReach = 'none' | 'project' | 'workspace'

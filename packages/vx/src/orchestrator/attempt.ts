@@ -505,10 +505,13 @@ async function classifyExit(
   // ENOENT; the line beside it names the package and how to key it. Only
   // with a denial there, so it never reddens a pass.
   for (const w of reachedWithheld(m.sandbox.withheld, violations)) {
+    const project = await args.run.projectAt?.(w.target)
+    const cut =
+      project === undefined ? undefined : node.deps.find((d) => d.startsWith(`${project}#`))
     violations.push({
       timestamp: new Date(),
       hint: true,
-      line: withheldLinkLine(node.id, w, await args.run.projectAt?.(w.target)),
+      line: withheldLinkLine(node.id, w, project, cut),
     })
   }
   // A placeholder the task never wrote is not its output: take it back
