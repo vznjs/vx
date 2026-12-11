@@ -845,7 +845,7 @@ the request withheld gets one more line beside it
 key it (a `dependsOn` edge names the project id at the target, `projectAt`,
 asked of the lock so a one-task run names a project it left unloaded;
 a target that is no project gets only the grant and `inputs.workspaceFiles`;
-a direct dependency there that `inputs.tasks` leaves out is named to count instead).
+a task there behind a dependency its `inputs.tasks` leaves out, as `outputOwners` tags it, names that dependency to count instead).
 Before the executor is called, the key's files outside the project
 (`inputs.workspaceFiles`, `outsideProject`) are held against the request
 (`keyedOutsideGrants`, sandbox-runtime.md): a file no grant reaches is

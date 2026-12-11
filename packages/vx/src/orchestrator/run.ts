@@ -3127,13 +3127,14 @@ function outputOwners(
   // order and cuts the key link, so a cached task's read of that output
   // replays old bytes. An `orderOnly` dependency is folded by the derived
   // key of the task `--exclude-dependencies` dropped between.
+  const foldedNext = (n: TaskNode): string[] => [
+    ...foldedDeps(n, (id) => nodes.get(id)!).map((c) => c.node.id),
+    ...(n.orderOnly ?? []),
+  ]
   const folded = (node: TaskNode): Set<string> | undefined => {
     if (node.config.cache !== true) return undefined
     try {
-      return closure(node, (n) => [
-        ...foldedDeps(n, (id) => nodes.get(id)!).map((c) => c.node.id),
-        ...(n.orderOnly ?? []),
-      ])
+      return closure(node, foldedNext)
     } catch {
       return undefined // a dependency outside the run: no note, as before
     }
@@ -3141,14 +3142,34 @@ function outputOwners(
   return async (node) => {
     const deps = closure(node, (n) => n.deps)
     const keyed = folded(node)
+    // Behind a direct dependency its own `inputs.tasks` leaves out, by
+    // that dependency: counted, its key folds what its own folds (a group
+    // between, its members). One walk from them all along folded edges,
+    // each id tagged by the first to reach it; one a task between cuts
+    // stays `upstream`.
+    const via = new Map<string, string>()
+    const todo = keyed === undefined ? [] : node.deps.filter((d) => !keyed.has(d))
+    for (const d of todo) via.set(d, d)
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        const n = nodes.get(todo[i]!)
+        for (const c of n === undefined ? [] : foldedNext(n))
+          if (!via.has(c)) {
+            via.set(c, via.get(todo[i]!)!)
+            todo.push(c)
+          }
+      }
+    } catch {
+      // A dependency outside the run: what was tagged stands.
+    }
     return (await (all ??= build()))
       .filter((o) => o.id !== node.id)
-      .map((o) =>
-        !deps.has(o.id)
-          ? o
-          : keyed === undefined || keyed.has(o.id)
-            ? { ...o, dependency: true }
-            : { ...o, dependency: true, unkeyed: node.deps.includes(o.id) ? 'here' : 'upstream' },
-      )
+      .map((o): OutputOwner => {
+        if (!deps.has(o.id)) return o
+        if (keyed === undefined || keyed.has(o.id)) return { ...o, dependency: true }
+        const d = via.get(o.id)
+        if (d === undefined) return { ...o, dependency: true, unkeyed: 'upstream' }
+        return { ...o, dependency: true, unkeyed: 'here', ...(d === o.id ? {} : { via: d }) }
+      })
   }
 }

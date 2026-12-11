@@ -881,6 +881,47 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(second?.sandbox?.lines).toEqual(expected)
     }
 
+    // `inputs.tasks: []` cut the `^source` edge it had, or a group over it:
+    // told to add an edge that reaches ui, a follower added the one it had.
+    it.each([
+      ['^source', '@x/ui#source'],
+      ['g', '@x/app#g'],
+    ])(
+      'the hint names the edge `inputs.tasks` cut (%s), to count there',
+      async (dep, cut) => {
+        const { app, ui } = await workspace('project', { cache: true, dependsOn: [dep] })
+        await writeFile(
+          path.join(ui, 'vx.config.mjs'),
+          `export default { tasks: { source: { exec: { command: 'mkdir -p gen && echo 1 > gen/x' },
+            inputs: { files: ['src/**'] }, outputs: { files: ['gen/**'] }, cache: true } } }`,
+        )
+        const config = appConfig('project', { cache: true, dependsOn: [dep] }).replace(
+          'tasks: {',
+          "tasks: { g: { dependsOn: ['^source'] },",
+        )
+        await writeFile(
+          path.join(app, 'vx.config.mjs'),
+          config.replace("files: ['src/**'] }", "files: ['src/**'], tasks: [] }"),
+        )
+        const r = testOutcome(await runTest())
+        expect(r?.status).toBe('failed')
+        expect(r?.sandbox?.lines?.at(-1)).toBe(
+          'vx: @x/app#test read `packages/x-ui` (linked at `packages/x-app/node_modules/@x/ui`), ' +
+            `and its key includes no task of @x/ui: it depends on ${cut}, which its ` +
+            `\`inputs.tasks\` leaves out, so an edit there would not re-run it. Count ${cut} ` +
+            'in `inputs.tasks`, or grant and key the files yourself ' +
+            '(`allow.read` plus `inputs.workspaceFiles`).',
+        )
+        // Followed, the read is granted and keyed.
+        await writeFile(
+          path.join(app, 'vx.config.mjs'),
+          config.replace("files: ['src/**'] }", `files: ['src/**'], tasks: ['${cut}'] }`),
+        )
+        expectOk(await runTest(), fixture)
+      },
+      TIMEOUT,
+    )
+
     // Titles spelled out: the site's proof list links the first by name.
     it(
       'an unkeyed sibling is withheld and the read reported, with the hint (root link)',

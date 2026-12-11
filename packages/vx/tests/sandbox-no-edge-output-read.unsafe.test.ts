@@ -290,7 +290,7 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       async () => {
         const note = async (
           tasks: string,
-          { files = "['test/**']", cache = true, through = false } = {},
+          { files = "['test/**']", cache = true, through = false, group = false } = {},
         ) => {
           await addProject(fixture.root, 'p', {
             files: { 'src/a.txt': 'A\n', 'test/t.txt': 'T\n' },
@@ -303,6 +303,7 @@ describe.skipIf(process.platform !== 'linux' || !available)(
                 inputs: { files: ['src/**'] },
                 outputs: { files: ['dist/**'] },
               },
+              g: { dependsOn: ['build'] },
               mid: {
                 dependsOn: ['build'],
                 exec: { command: 'true' },
@@ -310,7 +311,7 @@ describe.skipIf(process.platform !== 'linux' || !available)(
                 outputs: { files: [] },
               },
               test: {
-                dependsOn: ['${through ? 'mid' : 'build'}'],
+                dependsOn: ['${through ? 'mid' : group ? 'g' : 'build'}'],
                 exec: { command: 'cat dist/o.txt', sandbox: { allow: { read: ['.'] } } },
                 inputs: { files: ${files}, tasks: ${tasks} },
                 outputs: { files: [] },
@@ -337,6 +338,17 @@ describe.skipIf(process.platform !== 'linux' || !available)(
         )
         // No key, no hit to replay.
         expect((await note('[]', { cache: false })).join('\n')).not.toContain('declared output')
+        // Its own list cut mid, and mid's cut build: counting mid keys
+        // none of build, so the edge to build comes first.
+        expect((await note('[]', { through: true })).join('\n')).toContain(
+          "none of: dist/o.txt (p#build's). If its output depends on them, depend on p#build",
+        )
+        // A group between passes its members through: it is the one to count.
+        expect(await note('[]', { group: true })).toContain(
+          'vx: the task read the declared output of a task it depends on, which its key folds ' +
+            "none of: dist/o.txt (p#build's). If its output depends on them, count p#g in " +
+            '`inputs.tasks`: its key then moves with theirs.',
+        )
         // Cut by the task between: `tasks: ['build']` here is refused, as
         // `dependsOn` names no `build`.
         expect(await note("['mid']", { through: true })).toContain(

@@ -2639,8 +2639,8 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 - Every other link inside the workspace root is withheld. A read through
   one fails the task, with one line naming the package and the edge that
   would key it.
-- An edge `inputs.tasks` leaves out (`dependsOn: ['^build']` with
-  `tasks: []`) is named as the dependency to count there.
+- An edge `inputs.tasks` leaves out (`dependsOn: ['^build']`, or a group
+  over it, with `tasks: []`) is named as the dependency to count there.
 - `cache` only narrows this grant: a task without it keeps it whole, and
   your own `allow` grants never depend on it.
 - An edge to `ui#build` (inputs `src/**`) covers a read of

@@ -912,8 +912,9 @@ async function linkedDeps(
  * task keys it and only the grant and `inputs.workspaceFiles` do. The
  * link is named as where the package is linked, not the route the read
  * took: a violation holds the resolved path, and the opened spelling is
- * relative to a cwd vx does not see. `cut` is a direct dependency in that
- * project the task's `inputs.tasks` leaves out. Added only when a
+ * relative to a cwd vx does not see. `cut` is the dependency to count: the
+ * task's `inputs.tasks` left it out, and a task there is behind it (a
+ * group over `^build`). Added only when a
  * violation already sits under the target, so it never reddens a pass.
  */
 export function withheldLinkLine(

@@ -1918,6 +1918,7 @@ export interface OutputOwnerOf {
   readonly files: readonly string[]
   readonly dependency?: boolean
   readonly unkeyed?: 'here' | 'upstream'
+  readonly via?: string
 }
 ```
 

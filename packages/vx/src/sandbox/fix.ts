@@ -421,8 +421,10 @@ export function unkeyedOutputsHint(
   const named = [...hit].slice(0, 3).map(([p, id]) => `${grantPath(p, dirs)} (${id}'s)`)
   const more = hit.size > 3 ? ` and ${hit.size - 3} more` : ''
   const ids = [...new Set(hit.values())]
-  const here = ids.filter((id) => unkeyed.find((o) => o.id === id)?.unkeyed === 'here')
-  const upstream = ids.filter((id) => !here.includes(id))
+  const ownerOf = (id: string) => unkeyed.find((o) => o.id === id)
+  const herein = ids.filter((id) => ownerOf(id)?.unkeyed === 'here')
+  const here = [...new Set(herein.map((id) => ownerOf(id)?.via ?? id))]
+  const upstream = ids.filter((id) => !herein.includes(id))
   const fixes = [
     ...(here.length > 0 ? [`count ${here.join(', ')} in \`inputs.tasks\``] : []),
     // An exact entry must be one `dependsOn` names: a task between left

@@ -211,10 +211,12 @@ export interface OutputOwnerOf {
   readonly dependency?: boolean
   /**
    * In that closure of a cached task, but no key on the way folds it:
-   * `here`, a direct dependency its own `inputs.tasks` leaves out;
+   * `here`, behind a direct dependency its own `inputs.tasks` leaves out;
    * `upstream`, one a task between leaves out.
    */
   readonly unkeyed?: 'here' | 'upstream'
+  /** For `here`, the direct dependency to count when it is not this one (a group between). */
+  readonly via?: string
 }
 
 /** A dependency whose declared outputs a sandboxed task may read (`ExecuteSandbox.readableDeps`). */

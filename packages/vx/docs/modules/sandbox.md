@@ -809,7 +809,7 @@ A cached task's read of a dependency's declared output that no key on
 the way folds (`inputs.tasks: []`) is a warning too
 (`unkeyedOutputsHint`): the test ran after `build`, and a hit replayed
 what it made from older bytes. A direct dependency is named to count in
-`inputs.tasks`; one a task between leaves out, to depend on, since an
+`inputs.tasks` (a group between, the group); one a task between leaves out, to depend on, since an
 exact `inputs.tasks` entry must be a `dependsOn` one. A file its own
 `inputs.files` keys is not named.
 
@@ -1815,7 +1815,7 @@ export function withheldLinkLine(
   taskId: string,
   w: WithheldLink,
   project: string | undefined,
-  cut?: string, // a direct dependency there that inputs.tasks leaves out
+  cut?: string, // the dependency to count: inputs.tasks left it out, and a task there is behind it
 ): string
 
 export type WriteReach = 'none' | 'project' | 'workspace'
@@ -2050,7 +2050,7 @@ export function rootFileWriteHint(
   workspaceRoot,
 ): SandboxViolation | undefined
 // a task and its declared outputs, as globs from the workspace root (run.ts builds them from the lock)
-export type OutputOwner = OutputOwnerOf // { id, files, dependency?, unkeyed? }: dependency = in the reader's dependsOn closure, unkeyed = no key on the way folds it ('here' | 'upstream')
+export type OutputOwner = OutputOwnerOf // { id, files, dependency?, unkeyed?, via? }: dependency = in the reader's dependsOn closure, unkeyed = no key on the way folds it ('here' | 'upstream'), via = the direct dependency to count for 'here' (a group between)
 // other tasks' outputs for the runtime's note of writes refused outside the project
 // (`ExecuteSandbox.outputOwners`): the owner of a path, and whether a folder grant reaches one
 export interface OthersOutputs {
