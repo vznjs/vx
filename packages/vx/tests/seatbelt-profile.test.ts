@@ -359,6 +359,21 @@ describe('the walls a darwin config reaches', () => {
     ]).toEqual([{ read: [], write: walls }, undefined])
   })
 
+  // `src/*/**` names what is inside each folder of `src`: as a regex, `src/*`
+  // also matched the file `src/top.txt`, which inputs `src/*/**` never key.
+  // A write keeps it: a task creates the folder (`.*.tmp/**`).
+  it('a read of `<glob>/**` grants what is inside, not a file the glob matches', () => {
+    const at = (g: string) => path.join(dir, g)
+    expect([
+      asDarwin(() => resolveSandboxConfig({ allow: { read: ['src/*/**'] } }, dir).allowRead),
+      asDarwin(() => resolveSandboxConfig({ allow: { write: ['src/*/**'] } }, dir).allowWrite),
+    ]).toEqual([[at('src/*/**/*')], [at('src/*'), at('src/*/**/*')]])
+    // `darwinAncestorRules` cannot spell an escaped grant: its folders stay granted.
+    expect(
+      asDarwin(() => resolveSandboxConfig({ allow: { read: ['p/\\[id\\]-*/**'] } }, dir).allowRead),
+    ).toEqual([at('p/\\[id\\]-*'), at('p/\\[id\\]-*/**/*')])
+  })
+
   it('a grant inside a wall spelled with escaped brackets keeps its path', () => {
     const wall = path.join(dir, 'packages/[legacy]')
     const grant = 'packages/\\[legacy\\]/src'

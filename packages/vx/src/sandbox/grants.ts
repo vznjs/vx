@@ -411,6 +411,10 @@ export function resolveSandboxConfig(
   return r
 }
 
+/** What `darwinAncestorRules` cannot spell: an escape, a quote, a control character. */
+// eslint-disable-next-line no-control-regex -- the control range is the point
+const UNSPELLED = /["'\\\x00-\x1f\x7f]/
+
 /**
  * Grant paths, with globs handled per platform.
  *
@@ -474,37 +478,52 @@ function expandGrants(
   // `/**` before it compiles the regex (`removeTrailingGlobSuffix`), which
   // CI's `cp: .a1.tmp/f: Operation not permitted` showed.
   //
-  // On Linux a collapsed glob's hits are bound whole: the pattern said so.
-  const whole = new Set<string>()
-  const collapsed = paths.flatMap((p) => {
+  // On Linux a collapsed glob's folder hits are bound whole: the pattern
+  // said so. For a read its file hits are not: `src/*/**` names what is
+  // inside each folder of `src`, never the file `src/top.txt`, which
+  // inputs `src/*/**` do not key either, so a read of it replayed a stale
+  // entry. On macOS a read keeps `<d>/**/*` alone for the same reason:
+  // `<d>` as a regex matches a file of that name, and the folders' listing
+  // is granted by `darwinAncestorRules`, except where those rules cannot
+  // spell the grant (an escape, a quote), which keep `<d>`, as a named
+  // folder does. A write keeps `<d>` on both, which a task must create
+  // (the extraction directory above), and the judge reads it so too.
+  const read = unmatched === undefined
+  const collapsed = paths.flatMap((p): Array<{ p: string; whole: boolean }> => {
     const m = /^(.*?)\/\*\*(?:\/\*)?$/.exec(p)
-    if (m === null) return [p]
+    if (m === null) return [{ p, whole: false }]
     const dir = m[1]!
-    whole.add(dir)
-    return process.platform !== 'linux' && !isMountableLiteral(dir) ? [dir, `${dir}/**/*`] : [dir]
+    if (process.platform === 'linux' || isMountableLiteral(dir)) return [{ p: dir, whole: true }]
+    const named = namedPath(dir)
+    const keep =
+      !read ||
+      UNSPELLED.test(dir) ||
+      (named !== undefined && statOrAbsent(named)?.isDirectory() === true)
+    const subtree = { p: `${dir}/**/*`, whole: false }
+    return keep ? [{ p: dir, whole: true }, subtree] : [subtree]
   })
   const isDir = (abs: string): boolean => statOrAbsent(abs)?.isDirectory() === true
   if (process.platform !== 'linux') {
     // Write globs alone are scanned here, for the warning: SRT takes the
     // pattern itself, so read globs pay nothing on macOS.
     if (foldersOnly !== undefined)
-      for (const p of collapsed) {
-        if (isMountableLiteral(p) || whole.has(p) || namedPath(p) !== undefined) continue
+      for (const { p, whole } of collapsed) {
+        if (isMountableLiteral(p) || whole || namedPath(p) !== undefined) continue
         const base = path.dirname(p.slice(0, wildcardAt(p)))
         const hits = [...scanOrNothing(path.relative(base, p), base)]
         if (hits.length > 0 && hits.every((h) => isDir(path.join(base, h)))) foldersOnly.push(p)
       }
-    return collapsed
+    return collapsed.map((c) => c.p)
   }
   const out: string[] = []
-  for (const p of collapsed) {
+  for (const { p, whole } of collapsed) {
     if (isMountableLiteral(p)) {
       out.push(p)
       continue
     }
     // A collapsed `<d>/**` keeps its `/**` for the judges downstream
     // (`underGlob`): `<d>` alone would match the folder's entry only.
-    const spelled = whole.has(p) ? `${p}/**` : p
+    const spelled = whole ? `${p}/**` : p
     patterns?.push(spelled)
     // Anchor the scan at the longest literal prefix so a pattern does not
     // walk the whole filesystem to find its matches.
@@ -539,13 +558,15 @@ function expandGrants(
         walls.some((w) => atOrUnder(w, real))
       )
         continue
+      // A file `<glob>/**` holds nothing to read (`collapsed` above).
+      if (whole && read && !isDir(abs)) continue
       hits++
       // A glob matches exactly what it says on both platforms (M,
       // 2026-12-11): `src/*` over `src/sub` gives the folder's entry, never
       // what is inside, as seatbelt's exact regex does. Bound, the hit was
       // the whole folder, and `inputs: ['src/*']` beside it keyed none of
       // what the task read there. `src/**` names the contents.
-      if (!whole.has(p) && namedPath(p) === undefined && isDir(abs)) {
+      if (!whole && namedPath(p) === undefined && isDir(abs)) {
         entries?.push(abs)
         folders++
         continue

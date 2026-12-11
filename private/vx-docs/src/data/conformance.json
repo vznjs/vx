@@ -1248,14 +1248,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1975,
-        "can": 1975,
-        "of": 2044
+        "pass": 1976,
+        "can": 1976,
+        "of": 2045
       },
       "correctness": {
-        "pass": 1641,
-        "can": 1641,
-        "of": 1702
+        "pass": 1642,
+        "can": 1642,
+        "of": 1703
       },
       "efficiency": {
         "pass": 334,
@@ -1303,9 +1303,9 @@
         "of": 145
       },
       "sandbox": {
-        "pass": 136,
-        "can": 136,
-        "of": 136
+        "pass": 137,
+        "can": 137,
+        "of": 137
       },
       "watch": {
         "pass": 127,
@@ -1317,12 +1317,12 @@
       "all": {
         "pass": 1326,
         "can": 1733,
-        "of": 2044
+        "of": 2045
       },
       "correctness": {
         "pass": 1080,
         "can": 1410,
-        "of": 1702
+        "of": 1703
       },
       "efficiency": {
         "pass": 246,
@@ -1372,7 +1372,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 136
+        "of": 137
       },
       "watch": {
         "pass": 109,
@@ -1384,12 +1384,12 @@
       "all": {
         "pass": 1351,
         "can": 1776,
-        "of": 2044
+        "of": 2045
       },
       "correctness": {
         "pass": 1062,
         "can": 1441,
-        "of": 1702
+        "of": 1703
       },
       "efficiency": {
         "pass": 289,
@@ -1439,7 +1439,7 @@
       "sandbox": {
         "pass": 0,
         "can": 1,
-        "of": 136
+        "of": 137
       },
       "watch": {
         "pass": 99,
@@ -1451,12 +1451,12 @@
       "all": {
         "pass": 980,
         "can": 1337,
-        "of": 2044
+        "of": 2045
       },
       "correctness": {
         "pass": 823,
         "can": 1123,
-        "of": 1702
+        "of": 1703
       },
       "efficiency": {
         "pass": 157,
@@ -1506,7 +1506,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 136
+        "of": 137
       },
       "watch": {
         "pass": 0,
@@ -1516,14 +1516,14 @@
     },
     "nix": {
       "all": {
-        "pass": 1061,
-        "can": 1344,
-        "of": 2044
+        "pass": 1062,
+        "can": 1345,
+        "of": 2045
       },
       "correctness": {
-        "pass": 911,
-        "can": 1155,
-        "of": 1702
+        "pass": 912,
+        "can": 1156,
+        "of": 1703
       },
       "efficiency": {
         "pass": 150,
@@ -1571,9 +1571,9 @@
         "of": 145
       },
       "sandbox": {
-        "pass": 100,
-        "can": 136,
-        "of": 136
+        "pass": 101,
+        "can": 137,
+        "of": 137
       },
       "watch": {
         "pass": 0,
@@ -1585,12 +1585,12 @@
       "all": {
         "pass": 1211,
         "can": 1649,
-        "of": 2044
+        "of": 2045
       },
       "correctness": {
         "pass": 968,
         "can": 1359,
-        "of": 1702
+        "of": 1703
       },
       "efficiency": {
         "pass": 243,
@@ -1640,7 +1640,7 @@
       "sandbox": {
         "pass": 0,
         "can": 0,
-        "of": 136
+        "of": 137
       },
       "watch": {
         "pass": 0,
@@ -44830,6 +44830,42 @@
       "from": [
         "sandbox-runtime.unsafe",
         "sandbox-grants.unsafe"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo keeps no task from files, network or home it never declared."
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx keeps no task from files, network or home it never declared."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task keeps no task from files, network or home it never declared."
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "moon keeps no task from files, network or home it never declared."
+        }
+      }
+    },
+    {
+      "id": "sandbox/inside-folders-grant-file-beside-hidden",
+      "ref": "pp42r0",
+      "category": "sandbox",
+      "kind": "correctness",
+      "title": "An isolated task granted `cfg/*/**` cannot read the file `cfg/a.cfg`",
+      "why": "`cfg/*/**` names what is inside each folder of `cfg`, not a file lying directly in `cfg`. Inputs read the same pattern the same way, so a grant that let the file in would read bytes no key covers, and an edit to it would replay a stale result.",
+      "from": [
+        "sandbox-grants.unsafe",
+        "seatbelt-profile"
       ],
       "outcomes": {
         "vx": {
