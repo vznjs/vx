@@ -282,6 +282,72 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       TIMEOUT,
     )
 
+    // `inputs.tasks: []` keeps the order and cuts the key link: the test
+    // read `dist/` its `build` made, and after a source edit a hit
+    // replayed what it made from the old bytes.
+    it(
+      'warns when the edge is there but no key folds it',
+      async () => {
+        const note = async (
+          tasks: string,
+          { files = "['test/**']", cache = true, through = false } = {},
+        ) => {
+          await addProject(fixture.root, 'p', {
+            files: { 'src/a.txt': 'A\n', 'test/t.txt': 'T\n' },
+            config: `export default { tasks: {
+              build: {
+                exec: {
+                  command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+                  sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+                },
+                inputs: { files: ['src/**'] },
+                outputs: { files: ['dist/**'] },
+              },
+              mid: {
+                dependsOn: ['build'],
+                exec: { command: 'true' },
+                inputs: { files: ['test/**'], tasks: [] },
+                outputs: { files: [] },
+              },
+              test: {
+                dependsOn: ['${through ? 'mid' : 'build'}'],
+                exec: { command: 'cat dist/o.txt', sandbox: { allow: { read: ['.'] } } },
+                inputs: { files: ${files}, tasks: ${tasks} },
+                outputs: { files: [] },
+                cache: ${cache},
+              },
+            } }\n`,
+          })
+          const r = await run({
+            cwd: fixture.root,
+            tasks: ['p#test'],
+            log: collectingLogger(fixture),
+          })
+          return r.outcomes.find((o) => o.node.id === 'p#test')?.sandbox?.lines ?? []
+        }
+        expect(await note('[]')).toContain(
+          'vx: the task read the declared output of a task it depends on, which its key folds ' +
+            "none of: dist/o.txt (p#build's). If its output depends on them, count p#build in " +
+            '`inputs.tasks`: its key then moves with theirs.',
+        )
+        expect((await note("['build']")).join('\n')).not.toContain('declared output')
+        // Its bytes in the key instead, as the docs say for `[]`.
+        expect((await note('[]', { files: "['test/**', 'dist/**']" })).join('\n')).not.toContain(
+          'declared output',
+        )
+        // No key, no hit to replay.
+        expect((await note('[]', { cache: false })).join('\n')).not.toContain('declared output')
+        // Cut by the task between: `tasks: ['build']` here is refused, as
+        // `dependsOn` names no `build`.
+        expect(await note("['mid']", { through: true })).toContain(
+          'vx: the task read the declared output of a task it depends on, which its key folds ' +
+            "none of: dist/o.txt (p#build's). If its output depends on them, depend on p#build " +
+            '(`dependsOn`), as a task between leaves it out of its key: its key then moves with theirs.',
+        )
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: with the edge, says nothing',
       async () => {

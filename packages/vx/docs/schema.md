@@ -1674,6 +1674,7 @@ Use `[]` when a task waits for another only for order: tests that run after `bui
 - A `!` drops only what it names: when two dependencies have equal keys (two groups over the same members), excluding one keeps the other.
 - `['!gen']` is refused: a list of only negations starts empty, so it would count nothing. Write `['*', '^*', '!gen']`, or `[]`.
 - `[]` cuts every key link. `--affected` follows: a change upstream does not select the task, unless its `inputs.files` read that upstream's outputs, whose bytes its key hashes.
+- A cached sandboxed task that reads the output of a dependency `inputs.tasks` leaves out, with no `inputs.files` glob over it, gets a run warning naming the task to count (Linux).
 
 **An exact entry must match `dependsOn`**
 
@@ -2785,6 +2786,8 @@ pack: {
 - A granted read of another task's declared output, with no `dependsOn`
   path to that task, is a run warning naming that edge (Linux).
 - So is a miss there: a `test` run before `build` wrote `dist/`.
+- So is a cached task's read of a dependency's declared output its key
+  folds none of (`inputs.tasks` leaves it out), naming the task to count.
 - `read: ['../../tsconfig.base.json']`: a read the wall hid of a path the
   host has is named with the grant, as the tool said only "not found".
 - `inputs: { workspaceFiles: ['tsconfig.base.json'] }`: a cached task is

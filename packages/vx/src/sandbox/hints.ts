@@ -25,7 +25,12 @@ import {
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
 import { taskTmpRoot } from './tmp.js'
 import { gitDataDirs } from './request.js'
-import { othersOutputsAt, othersOutputsHint, type OthersOutputs } from './fix.js'
+import {
+  othersOutputsAt,
+  othersOutputsHint,
+  unkeyedOutputsHint,
+  type OthersOutputs,
+} from './fix.js'
 
 /**
  * vx's own notes beside the denials, each a `hint` never counted as one,
@@ -809,9 +814,10 @@ export function readableUnder(dir: string, granted: readonly string[]): boolean 
 }
 
 /**
- * Where each output of a task outside the dependsOn closure starts. A head
- * of `.` (`**\/*.tsbuildinfo` at the root) is left out: it reaches every
- * grant, and would trace every task's reads to note a rare one.
+ * Where each output of a task outside the dependsOn closure, or inside it
+ * with no key on the way folding it, starts. A head of `.`
+ * (`**\/*.tsbuildinfo` at the root) is left out: it reaches every grant,
+ * and would trace every task's reads to note a rare one.
  */
 function otherHeads(
   owners: readonly OutputOwnerOf[],
@@ -821,7 +827,7 @@ function otherHeads(
 ): string[] {
   const at = real ? toRealPath(root) : root
   return owners
-    .filter((o) => o.dependency !== true)
+    .filter((o) => o.dependency !== true || o.unkeyed !== undefined)
     .flatMap((o) =>
       o.files
         .filter((g) => !g.startsWith('!'))
@@ -835,7 +841,7 @@ function otherHeads(
 
 /**
  * Whether a grant reaches another task's declared output with no
- * `dependsOn` path to it: only then are a task's granted reads traced
+ * `dependsOn` path to it, or none its key folds: only then are a task's granted reads traced
  * (`tracePaths`) for `othersOutputReadsNote`, so a task with none pays
  * nothing. Asked before the command runs.
  */
@@ -962,8 +968,30 @@ export async function othersOutputReadsNote(
     }))
   return [
     othersOutputsHint(records(read), args.reportWithin, known.root, known.owners, [], 'read'),
+    unkeyedOutputsHint(
+      records(await unkeyedBy(read, args)),
+      args.reportWithin,
+      known.root,
+      known.owners,
+    ),
     othersOutputsHint(records(missed), args.reportWithin, known.root, known.owners, [], 'missed'),
   ].filter((v) => v !== undefined)
+}
+
+/**
+ * The reads no input glob keys: `inputs.tasks: []` with the dependency's
+ * `dist/**` in `inputs.files` keys those bytes, so no note is due there.
+ */
+async function unkeyedBy(read: Set<string>, args: SandboxedRunArgs): Promise<Set<string>> {
+  if (read.size === 0) return read
+  // No key to judge against: no note.
+  if (args.keyRoot === undefined) return new Set()
+  const files =
+    args.keyedFiles?.map((f) => f.path) ?? (await args.inputFiles?.().catch(() => [])) ?? []
+  if (files.length === 0) return read
+  const root = toRealPath(args.keyRoot)
+  const keyed = new Set(files)
+  return new Set([...read].filter((p) => !keyed.has(relPosix(root, p))))
 }
 
 /**

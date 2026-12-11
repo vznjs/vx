@@ -391,6 +391,58 @@ export function othersOutputsHint(
   }
 }
 
+/**
+ * The note for a granted read of a dependency's declared output that no key
+ * on the way folds (`inputs.tasks: []` keeps the order and cuts the key
+ * link): a test read `dist/` its `build` made, and once both had run, a
+ * hit replayed what it made from older bytes. Linux only, as
+ * `othersOutputReadsNote`.
+ */
+export function unkeyedOutputsHint(
+  violations: readonly SandboxViolation[],
+  projectDir: string,
+  workspaceRoot: string,
+  others: readonly OutputOwner[],
+): SandboxViolation | undefined {
+  const unkeyed = others.filter((o) => o.unkeyed !== undefined)
+  if (unkeyed.length === 0) return undefined
+  const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
+  const owners = ownersIn(
+    unkeyed.map((o) => ({ id: o.id, files: o.files })),
+    dirs,
+  )
+  const hit = new Map<string, string>()
+  for (const v of violations) {
+    if (v.path === undefined || hit.has(v.path)) continue
+    const id = owners.ofRead(v.path)
+    if (id !== undefined) hit.set(v.path, id)
+  }
+  if (hit.size === 0) return undefined
+  const named = [...hit].slice(0, 3).map(([p, id]) => `${grantPath(p, dirs)} (${id}'s)`)
+  const more = hit.size > 3 ? ` and ${hit.size - 3} more` : ''
+  const ids = [...new Set(hit.values())]
+  const here = ids.filter((id) => unkeyed.find((o) => o.id === id)?.unkeyed === 'here')
+  const upstream = ids.filter((id) => !here.includes(id))
+  const fixes = [
+    ...(here.length > 0 ? [`count ${here.join(', ')} in \`inputs.tasks\``] : []),
+    // An exact entry must be one `dependsOn` names: a task between left
+    // it out, so the edge comes first.
+    ...(upstream.length > 0
+      ? [
+          `depend on ${upstream.join(', ')} (\`dependsOn\`), as a task between leaves it out of its key`,
+        ]
+      : []),
+  ]
+  return {
+    timestamp: new Date(),
+    hint: true,
+    line:
+      `vx: the task read the declared output of a task it depends on, which its key folds ` +
+      `none of: ${named.join(', ')}${more}. If its output depends on them, ${fixes.join('; ')}: ` +
+      'its key then moves with theirs.',
+  }
+}
+
 export function sandboxFix(
   violations: readonly SandboxViolation[],
   projectDir: string,

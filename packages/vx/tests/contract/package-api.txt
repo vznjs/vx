@@ -1509,6 +1509,7 @@ export interface OutputOwnerOf {
   readonly id: string
   readonly files: readonly string[]
   readonly dependency?: boolean
+  readonly unkeyed?: 'here' | 'upstream'
 }
 == type OutputSet (src/orchestrator/attempt-outputs.ts)
 export interface OutputSet {

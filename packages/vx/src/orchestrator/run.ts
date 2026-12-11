@@ -59,6 +59,7 @@ import { trailable, TrailingOutputs } from './trailing-outputs.js'
 import {
   deadServerBehind,
   declaredTask,
+  foldedDeps,
   isGroupTask,
   markSurfacedDeps,
   runGraph,
@@ -3110,22 +3111,44 @@ function outputOwners(
     return owners
   }
   // The `dependsOn` closure, as `vx lock` walks it for an input over an output.
-  const closure = (node: TaskNode): Set<string> => {
+  const closure = (node: TaskNode, next: (n: TaskNode) => readonly string[]): Set<string> => {
     const seen = new Set<string>()
     const todo = [node]
     for (let n = todo.pop(); n !== undefined; n = todo.pop())
-      for (const d of n.deps)
+      for (const d of next(n))
         if (!seen.has(d)) {
           seen.add(d)
-          const next = nodes.get(d)
-          if (next !== undefined) todo.push(next)
+          const dep = nodes.get(d)
+          if (dep !== undefined) todo.push(dep)
         }
     return seen
   }
+  // The part of it a key on the way folds: `inputs.tasks: []` keeps the
+  // order and cuts the key link, so a cached task's read of that output
+  // replays old bytes. An `orderOnly` dependency is folded by the derived
+  // key of the task `--exclude-dependencies` dropped between.
+  const folded = (node: TaskNode): Set<string> | undefined => {
+    if (node.config.cache !== true) return undefined
+    try {
+      return closure(node, (n) => [
+        ...foldedDeps(n, (id) => nodes.get(id)!).map((c) => c.node.id),
+        ...(n.orderOnly ?? []),
+      ])
+    } catch {
+      return undefined // a dependency outside the run: no note, as before
+    }
+  }
   return async (node) => {
-    const deps = closure(node)
+    const deps = closure(node, (n) => n.deps)
+    const keyed = folded(node)
     return (await (all ??= build()))
       .filter((o) => o.id !== node.id)
-      .map((o) => (deps.has(o.id) ? { ...o, dependency: true } : o))
+      .map((o) =>
+        !deps.has(o.id)
+          ? o
+          : keyed === undefined || keyed.has(o.id)
+            ? { ...o, dependency: true }
+            : { ...o, dependency: true, unkeyed: node.deps.includes(o.id) ? 'here' : 'upstream' },
+      )
   }
 }

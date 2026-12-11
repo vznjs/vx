@@ -805,6 +805,13 @@ nothing for any other task. A miss the host shares is named too: a
 `test` that ran before `build` wrote `dist/a.js` failed `No such file`
 with no word from vx. Files the build then made are named before a
 resolver's guesses the host never had (`server.ts` beside `server.js`).
+A cached task's read of a dependency's declared output that no key on
+the way folds (`inputs.tasks: []`) is a warning too
+(`unkeyedOutputsHint`): the test ran after `build`, and a hit replayed
+what it made from older bytes. A direct dependency is named to count in
+`inputs.tasks`; one a task between leaves out, to depend on, since an
+exact `inputs.tasks` entry must be a `dependsOn` one. A file its own
+`inputs.files` keys is not named.
 
 So is a granted read of a linked dependency's file git ignores that no
 task declares (`unkeyedReadsNote`, `ExecuteSandbox.unkeyedReads`, M
@@ -2042,7 +2049,7 @@ export function rootFileWriteHint(
   workspaceRoot,
 ): SandboxViolation | undefined
 // a task and its declared outputs, as globs from the workspace root (run.ts builds them from the lock)
-export type OutputOwner = OutputOwnerOf // { id, files, dependency? }: dependency = in the reader's dependsOn closure
+export type OutputOwner = OutputOwnerOf // { id, files, dependency?, unkeyed? }: dependency = in the reader's dependsOn closure, unkeyed = no key on the way folds it ('here' | 'upstream')
 // other tasks' outputs for the runtime's note of writes refused outside the project
 // (`ExecuteSandbox.outputOwners`): the owner of a path, and whether a folder grant reaches one
 export interface OthersOutputs {
@@ -2059,6 +2066,14 @@ export function othersOutputsHint(
   others,
   upstream?,
   kind?,
+): SandboxViolation | undefined
+// a granted read of a dependency's declared output no key on the way folds (`unkeyed`):
+// names the task to count in inputs.tasks, or to depend on when a task between cut it
+export function unkeyedOutputsHint(
+  violations,
+  projectDir,
+  workspaceRoot,
+  others,
 ): SandboxViolation | undefined
 ```
 
