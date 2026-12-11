@@ -127,7 +127,7 @@ export interface StreamSnapshot {
 }
 
 export class AttemptStream {
-  /** The attempt's output as the logger got it (masked). */
+  /** The attempt's output, masked apart from the logger's (see `open`). */
   output: BoundedCapture | undefined
   /**
    * The output last ended mid-line: vx's own line (a retry, a timeout, the
@@ -161,22 +161,50 @@ export class AttemptStream {
     this.errTail = ''
     this.tail = ''
     const toOut = (t: string): void => {
-      kept.push(t)
       this.tail = (this.tail + t).slice(-4096)
       if (t.length > 0) this.midLine = !t.endsWith('\n')
       log.taskStdout(node, t)
     }
     const toErr = (t: string): void => {
-      kept.push(t, true)
       if (t.length > 0) this.midLine = !t.endsWith('\n')
       this.errTail = (this.errTail + t).slice(-2048)
       this.tail = (this.tail + t).slice(-4096)
       log.taskStderr(node, t)
     }
+    const keepOut = (t: string): void => kept.push(t)
+    const keepErr = (t: string): void => kept.push(t, true)
     if (secrets) taskLogMasks.set(node, secrets)
     const masked = secrets && maskedStreams(secrets, toOut, toErr)
-    this.flushMasked = () => masked?.end()
-    return { onStdout: masked ? masked.out : toOut, onStderr: masked ? masked.err : toErr }
+    // The capture masks apart, holding a piece that could begin a value
+    // until the next chunk: the live stream lets one go after a pause, and
+    // a first piece under six characters, kept as shown, stayed in the
+    // entry a hit replays and a remote receives.
+    const keptMasked = secrets && maskedStreams(secrets, keepOut, keepErr, null)
+    // Output an executor sends after the flush has no next chunk to wait for.
+    let flushed = false
+    this.flushMasked = () => {
+      flushed = true
+      masked?.end()
+      keptMasked?.end()
+    }
+    if (!masked || !keptMasked) {
+      return {
+        onStdout: (t) => (keepOut(t), toOut(t)),
+        onStderr: (t) => (keepErr(t), toErr(t)),
+      }
+    }
+    return {
+      onStdout: (t) => {
+        keptMasked.out(t)
+        if (flushed) keptMasked.end()
+        masked.out(t)
+      },
+      onStderr: (t) => {
+        keptMasked.err(t)
+        if (flushed) keptMasked.end()
+        masked.err(t)
+      },
+    }
   }
 
   /** A newline when the output last ended mid-line. */

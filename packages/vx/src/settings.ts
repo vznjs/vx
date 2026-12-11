@@ -251,7 +251,7 @@ export const SETTINGS: readonly Setting[] = [
     path: 'cache.artifactCeiling',
     kind: { type: 'size' },
     default: "'1GiB'",
-    doc: 'The largest entry, unpacked, a remote stores or a hit unpacks; a larger one stays on this machine. A remote hit past it is a miss, so every machine sharing a remote needs the same value.',
+    doc: 'The largest entry, unpacked, a remote stores or a hit unpacks; a larger one stays on this machine (not with `store.decompress: false`, which is not cached past it). A remote hit past it is a miss, so every machine sharing a remote needs the same value.',
   },
   {
     path: 'cache.upload.failures',

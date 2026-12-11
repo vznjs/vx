@@ -1917,6 +1917,9 @@ export interface OutputOwnerOf {
   readonly id: string
   readonly files: readonly string[]
   readonly dependency?: boolean
+  readonly folded?: true
+  readonly unkeyed?: 'here' | 'upstream'
+  readonly via?: string
 }
 ```
 

@@ -59,7 +59,9 @@ import { trailable, TrailingOutputs } from './trailing-outputs.js'
 import {
   deadServerBehind,
   declaredTask,
+  foldedDeps,
   isGroupTask,
+  keyedDeps,
   markSurfacedDeps,
   runGraph,
   taskDefinitions,
@@ -1313,7 +1315,7 @@ async function runOnBus(
       fingerprintWatch,
       keyedProjects: keyed,
       readableDeps: readable,
-      outputOwners: outputOwners(locked, workspaceRoot, nodes),
+      outputOwners: outputOwners(locked, workspaceRoot, nodes, prepared.keyOnly),
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
       unkeyedIgnoredOf: unkeyedIgnoredOf(
         ignoredUnder,
@@ -1765,9 +1767,14 @@ async function runOnBus(
     for (const l of trailing.lost)
       warnOf(log)(`[vx] ${l.id} ran, and its files did not come back to this machine: ${l.message}`)
     // Every save has landed: the inputs under them, once more (upstream-inputs.ts).
-    await keyedTasks.sweep(scope, log, (askers) =>
+    const removed = await keyedTasks.sweep(scope, log, (askers) =>
       movedProbes([hashCache.runtime, hashCache.workspaceRuntime], askers),
     )
+    // The footer said `↑` for an entry the sweep took back.
+    for (const id of removed) {
+      const c = outcomes.get(id)?.cache
+      if (c !== undefined) delete c.saved
+    }
     // A dependency's kept outputs a dependant rebuilt over an edit (`tsc -b`
     // builds its references) were dated after it: its next tool run judged
     // itself up to date and saved the old bytes under the edit's key.
@@ -3093,6 +3100,7 @@ function outputOwners(
   lockedProjects: () => Promise<readonly LockedProjectAt[]>,
   workspaceRoot: string,
   nodes: ReadonlyMap<string, TaskNode>,
+  keyOnly: ReadonlyMap<string, TaskNode>,
 ): (node: TaskNode) => Promise<readonly OutputOwner[]> {
   let all: Promise<OutputOwner[]> | undefined
   const build = async (): Promise<OutputOwner[]> => {
@@ -3109,23 +3117,84 @@ function outputOwners(
     }
     return owners
   }
+  // The config's own edges: `--exclude-dependencies` keeps a dropped task
+  // in `keyOnly`, its edge in the dependant's `excludedUpstream`, and the
+  // `orderOnly` edges it adds name nothing `dependsOn` does.
+  const nodeOf = (id: string): TaskNode | undefined => nodes.get(id) ?? keyOnly.get(id)
+  // Asked of each node once per task's walk: learned once per run.
+  const memo = <T>(f: (n: TaskNode) => T): ((n: TaskNode) => T) => {
+    const seen = new Map<string, T>()
+    return (n) => {
+      let v = seen.get(n.id)
+      if (v === undefined) seen.set(n.id, (v = f(n)))
+      return v
+    }
+  }
+  const depsOf = memo((n): readonly string[] => [
+    ...keyedDeps(n),
+    ...(n.excludedUpstream ?? []).map((u) => u.node.id),
+  ])
   // The `dependsOn` closure, as `vx lock` walks it for an input over an output.
-  const closure = (node: TaskNode): Set<string> => {
+  const closure = (node: TaskNode, next: (n: TaskNode) => readonly string[]): Set<string> => {
     const seen = new Set<string>()
     const todo = [node]
     for (let n = todo.pop(); n !== undefined; n = todo.pop())
-      for (const d of n.deps)
+      for (const d of next(n))
         if (!seen.has(d)) {
           seen.add(d)
-          const next = nodes.get(d)
-          if (next !== undefined) todo.push(next)
+          const dep = nodeOf(d)
+          if (dep !== undefined) todo.push(dep)
         }
     return seen
   }
+  // The part of it a key on the way folds: `inputs.tasks: []` keeps the
+  // order and cuts the key link, so a cached task's read of that output
+  // replays old bytes.
+  const foldedNext = memo((n): readonly string[] =>
+    foldedDeps(n, (id) => nodeOf(id)!).map((c) => c.node.id),
+  )
+  const folded = (node: TaskNode): Set<string> | undefined => {
+    try {
+      return closure(node, foldedNext)
+    } catch {
+      return undefined // a dependency outside the run: nothing is told, as before
+    }
+  }
   return async (node) => {
-    const deps = closure(node)
+    const deps = closure(node, depsOf)
+    const keyed = folded(node)
+    // Only a cached task replays what it read: an uncached one gets no note.
+    const cached = node.config.cache === true
+    // Behind a direct dependency its own `inputs.tasks` leaves out, by
+    // that dependency: counted, its key folds what its own folds (a group
+    // between, its members). One walk from them all along folded edges,
+    // each id tagged by the first to reach it; one a task between cuts
+    // stays `upstream`.
+    const via = new Map<string, string>()
+    const todo = keyed === undefined || !cached ? [] : depsOf(node).filter((d) => !keyed.has(d))
+    for (const d of todo) via.set(d, d)
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        const n = nodeOf(todo[i]!)
+        for (const c of n === undefined ? [] : foldedNext(n))
+          if (!via.has(c)) {
+            via.set(c, via.get(todo[i]!)!)
+            todo.push(c)
+          }
+      }
+    } catch {
+      // A dependency outside the run: what was tagged stands.
+    }
     return (await (all ??= build()))
       .filter((o) => o.id !== node.id)
-      .map((o) => (deps.has(o.id) ? { ...o, dependency: true } : o))
+      .map((o): OutputOwner => {
+        if (!deps.has(o.id)) return o
+        if (keyed === undefined) return { ...o, dependency: true }
+        if (keyed.has(o.id)) return { ...o, dependency: true, folded: true }
+        if (!cached) return { ...o, dependency: true }
+        const d = via.get(o.id)
+        if (d === undefined) return { ...o, dependency: true, unkeyed: 'upstream' }
+        return { ...o, dependency: true, unkeyed: 'here', ...(d === o.id ? {} : { via: d }) }
+      })
   }
 }

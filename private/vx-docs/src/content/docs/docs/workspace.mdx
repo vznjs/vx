@@ -536,7 +536,7 @@ Each field, its default, and what it does. "Also" lists its variable and flag.
 | `cache.policy` | CI: every layer reads and writes. Off CI: the remote is read only | Which layers read and write (`'local:rw,remote:r'`). `--no-cache` and `--force` still apply on top. Also: `VX_CACHE_POLICY`, `--cache-policy`. |
 | `cache.download` | `'all'` | Which remote hits land on disk: `'all'`, only the tasks you asked for (`'toplevel'`), or `'none'`. Also: `VX_CACHE_DOWNLOAD`, `--cache-download`. |
 | `cache.upload.failures` | `'ci'` | Which runs keep a failed task's log and outputs in the remote: `'ci'`, `'local'` or `'always'`. |
-| `cache.artifactCeiling` | `'1GiB'` | The largest entry a remote stores or a hit unpacks. A bigger one stays on this machine. Machines sharing a remote set the same value. Also: `VX_CACHE_ARTIFACT_CEILING`. |
+| `cache.artifactCeiling` | `'1GiB'` | The largest entry a remote stores or a hit unpacks. A bigger one stays on this machine, unless `cache.store.decompress` is false. Machines sharing a remote set the same value. Also: `VX_CACHE_ARTIFACT_CEILING`. |
 | `cache.store.embeddings` | `'32KiB'` | An entry up to this size lives inside the cache index. `false`: none does. Also: `VX_CACHE_STORE_EMBEDDINGS`. |
 | `cache.store.decompress` | `true` | Keep a larger entry as plain files, which a hit copies out. Off: one `.tar.zst`. Also: `VX_CACHE_STORE_DECOMPRESS`. |
 | `cache.concurrency.download` | min(96, max(cores × 3, 64)) | Remote downloads at once. Also: `VX_CACHE_CONCURRENCY_DOWNLOAD`, `--cache-concurrency-download`. |

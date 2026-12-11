@@ -6394,8 +6394,9 @@ log in its cache entry, so a passing task's log reads too.
 - That happens when a `--force` run saves over the entry it finds.
 - Or when a key is pruned and saved again, or saved by two checkouts of
   one store at once: it holds the later run's output.
-- No log kept: an uncached task that passed, a skip, or a failed task
-  past the newest 50 failed runs. Only then does stderr name the 50.
+- No log kept: an uncached task that passed, a cached one its run did
+  not save (`not saved` in the footer), a skip, or a failed task past the
+  newest 50 failed runs. Only then does stderr name the 50.
 - Then stdout is empty and stderr says so, exit 0.
 - `c#after did not run: c#gate blocked it (vx last --log c#gate)`: a
   skip names what blocked it.
@@ -6535,6 +6536,8 @@ success  @demo/web#test  1.20s
   listed.
 - `--follow` prints a task's output as `@demo/web#test │ <line>`, each end
   as `success  @demo/web#test  1.20s`, each warning as `warn  …`.
+- A line the task wrote in pieces prints whole; one not ended prints at
+  the task's end, before a warning, or once 64 KiB long.
 - `--follow --format json`: the snapshot line, then one event per line,
   each with a `kind` (`schemas/last.json`'s `event`).
 - A character the socket splits across two reads prints whole, not as
@@ -7085,7 +7088,7 @@ VX_RUN_CONCURRENCY=4 vx run build --all
 | `VX_INPUTS_STABILITY_SEVERITY`    | [`inputs.stability.severity`](schema.md#settings)  | Whether a skipped save warns or fails the task, for tasks without their own.                                                                                                                                                                                                                                                                                                                     |
 | `VX_CACHE_STORE_EMBEDDINGS`       | [`cache.store.embeddings`](schema.md#settings)     | Keep an entry up to this size inside the cache index, one zstd tar, rather than as files; `false` keeps none.                                                                                                                                                                                                                                                                                    |
 | `VX_CACHE_STORE_DECOMPRESS`       | [`cache.store.decompress`](schema.md#settings)     | Keep a larger entry as its plain files, which a hit copies or clones out; off, as one `.tar.zst`.                                                                                                                                                                                                                                                                                                |
-| `VX_CACHE_ARTIFACT_CEILING`       | [`cache.artifactCeiling`](schema.md#settings)      | The largest entry, unpacked, a remote stores or a hit unpacks; a larger one stays on this machine. A remote hit past it is a miss, so every machine sharing a remote needs the same value.                                                                                                                                                                                                       |
+| `VX_CACHE_ARTIFACT_CEILING`       | [`cache.artifactCeiling`](schema.md#settings)      | The largest entry, unpacked, a remote stores or a hit unpacks; a larger one stays on this machine (not with `store.decompress: false`, which is not cached past it). A remote hit past it is a miss, so every machine sharing a remote needs the same value.                                                                                                                                     |
 | `VX_HISTORY_RETENTION`            | [`history.retention`](schema.md#settings)          | `vx cache clean` drops run history and hash memos older than this.                                                                                                                                                                                                                                                                                                                               |
 | `VX_LOCK_REVIEW_FILES`            | [`lock.reviewFiles`](schema.md#settings)           | `vx lock` writes each project's resolved config, pretty, to `vx.lock.json` beside its `vx.config`, for review; vx never reads it.                                                                                                                                                                                                                                                                |
 | `VX_WATCH_POLL`                   | [`watch.poll`](schema.md#settings)                 | Poll for changes from the start instead of the OS watcher.                                                                                                                                                                                                                                                                                                                                       |
@@ -7329,6 +7332,8 @@ The `cache` legend reads per layer: `local 1✓ 1∅ 2↓ 1↑ · remote 3↓ 4�
 - `N miss`, red: ran and saved nothing (it failed, or ran elsewhere).
 - `N not saved`, yellow: ran, succeeded, saved nothing. Each is its own
   segment.
+- An entry the run's end takes back (an input or a probe moved while it
+  ran, said in a warning) is `not saved` too.
 - `N not downloaded`: outputs left in the remote store.
 - Every count shows only when non-zero.
 - `1 no-cache` (as for `vx run dev`): a task with no `cache: true`, or

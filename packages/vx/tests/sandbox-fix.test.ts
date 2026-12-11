@@ -8,6 +8,7 @@ import {
   othersOutputsHint,
   rootFileWriteHint,
   sandboxFix,
+  type OutputOwner,
 } from '../src/sandbox/fix.js'
 import { CREDENTIAL_STORES } from '../src/sandbox/request.js'
 import { refusedWrites } from '../src/sandbox/violations.js'
@@ -1001,14 +1002,33 @@ describe("a read of another task's declared output", () => {
   it('leaves an output in the dependsOn closure to the key', () => {
     const dep = [{ ...owners[0]!, dependency: true }]
     const reads = [read('packages/ui/dist/index.js')]
-    expect(
-      sandboxFix(reads, project(), dir, undefined, inputs, [], undefined, [], [], undefined, dep)
-        ?.workspaceFiles,
-    ).toEqual(['packages/ui/dist/index.js'])
+    const fixWith = (o: OutputOwner[]) =>
+      sandboxFix(reads, project(), dir, undefined, inputs, [], undefined, [], [], undefined, o)
+    expect(fixWith(dep)?.workspaceFiles).toEqual(['packages/ui/dist/index.js'])
     expect(othersOutputsHint(reads, project(), dir, dep, [], 'read')).toBeUndefined()
+    // One its key folds through a task between: `vx lock` refuses the
+    // entry, and the read grant alone is the fix.
+    expect(fixWith([{ ...owners[0]!, dependency: true, folded: true }])).toEqual({
+      read: ['../../packages/ui/dist/index.js'],
+    })
     // A write there is still not this task's.
     const wrote = [v('openat(x) = a write no grant covers', ['write'], reads[0]!.path!)]
-    expect(othersOutputsHint(wrote, project(), dir, dep)?.line).toContain("ui#build's")
+    // It runs first already: no edge to add.
+    expect(othersOutputsHint(wrote, project(), dir, dep)?.line).toBe(
+      'vx: the task wrote the declared output of a task it depends on: ' +
+        "../../packages/ui/dist/index.js (ui#build's). ui#build writes them: give this task its " +
+        'own path for what it writes and declare that in its outputs, or keep it from redoing ' +
+        'that work. A write grant there is not the fix.',
+    )
+    // Beside another task's: the edge only to that one.
+    const both = [...dep, { id: 'api#build', files: ['packages/api/dist/**'] }]
+    const two = [
+      ...wrote,
+      v('openat(y) = a write no grant covers', ['write'], path.join(dir, 'packages/api/dist/a.js')),
+    ]
+    expect(othersOutputsHint(two, project(), dir, both)?.line).toContain(
+      'depend on api#build (`dependsOn`) so it runs first (it depends on ui#build already).',
+    )
   })
 })
 
@@ -1050,6 +1070,27 @@ describe("a read of the task's own declared output", () => {
       ['tsconfig.json'],
     )
     expect(fix).toEqual({ write: ['.cache/'] })
+  })
+
+  // `vite build` checks `dist` to empty it, then makes it. The clean leaves
+  // the empty folder on the host, the sandbox shows none: the fix keyed
+  // `dist`, which `vx lock` refuses as the task's own output.
+  it("is no input when it is an output glob's folder, emptied by the clean", () => {
+    const at = (p: string) => path.join(dir, p)
+    mkdirSync(at('dist'))
+    const fix = sandboxFix(
+      [
+        v(`access(${at('dist')}) = -1 ENOENT  [${at('dist')}]`, ['read', 'write'], at('dist')),
+        v(`mkdir(${at('dist')}) = a write no grant covers  [${at('dist')}]`, ['write'], at('dist')),
+      ],
+      dir,
+      path.dirname(dir),
+      undefined,
+      { files: ['src/**'] },
+      [],
+      { files: ['dist/**'] },
+    )
+    expect(fix).toEqual({ write: ['dist/'] })
   })
 
   it('is still named when it is there at the end: a committed file the clean spares', () => {

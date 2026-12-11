@@ -3,7 +3,7 @@
 // build, and once `build` had run it cached what it read under a key that
 // holds none of it, so a source edit replayed the old bytes. It passed
 // silently; it now warns and names the edge (M 2026-12-10).
-import { rm } from 'node:fs/promises'
+import { mkdir, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
@@ -40,7 +40,7 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       await rm(fixture.root, { recursive: true, force: true })
     })
 
-    const lines = async (dependsOn: string, built = true) => {
+    const lines = async (dependsOn: string, built = true, excludeDependencies?: 'all') => {
       await addProject(fixture.root, 'p', {
         files: { 'src/a.txt': 'A\n' },
         config: `export default { tasks: {
@@ -71,7 +71,12 @@ describe.skipIf(process.platform !== 'linux' || !available)(
         })
         expect(b.ok).toBe(true)
       }
-      const r = await run({ cwd: fixture.root, tasks: ['p#test'], log: collectingLogger(fixture) })
+      const r = await run({
+        cwd: fixture.root,
+        tasks: ['p#test'],
+        log: collectingLogger(fixture),
+        ...(excludeDependencies === undefined ? {} : { excludeDependencies }),
+      })
       expect(r.ok).toBe(built)
       return r.outcomes.find((o) => o.node.id === 'p#test')?.sandbox?.lines ?? []
     }
@@ -282,10 +287,185 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       TIMEOUT,
     )
 
+    // `inputs.tasks: []` keeps the order and cuts the key link: the test
+    // read `dist/` its `build` made, and after a source edit a hit
+    // replayed what it made from the old bytes.
+    it(
+      'warns when the edge is there but no key folds it',
+      async () => {
+        const note = async (
+          tasks: string,
+          {
+            files = "['test/**']",
+            cache = true,
+            through = false,
+            group = false,
+            exclude = false,
+          } = {},
+        ) => {
+          await addProject(fixture.root, 'p', {
+            files: { 'src/a.txt': 'A\n', 'test/t.txt': 'T\n' },
+            config: `export default { tasks: {
+              build: {
+                exec: {
+                  command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+                  sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+                },
+                inputs: { files: ['src/**'] },
+                outputs: { files: ['dist/**'] },
+              },
+              g: { dependsOn: ['build'] },
+              mid: {
+                dependsOn: ['build'],
+                exec: { command: 'true' },
+                inputs: { files: ['test/**'], tasks: [] },
+                outputs: { files: [] },
+              },
+              test: {
+                dependsOn: ['${through ? 'mid' : group ? 'g' : 'build'}'],
+                exec: { command: 'cat dist/o.txt', sandbox: { allow: { read: ['.'] } } },
+                inputs: { files: ${files}, tasks: ${tasks} },
+                outputs: { files: [] },
+                cache: ${cache},
+              },
+            } }\n`,
+          })
+          const r = await run({
+            cwd: fixture.root,
+            tasks: exclude ? ['p#test', 'p#build'] : ['p#test'],
+            log: collectingLogger(fixture),
+            ...(exclude ? { excludeDependencies: ['mid'], cacheFlags: { force: true } } : {}),
+          })
+          return r.outcomes.find((o) => o.node.id === 'p#test')?.sandbox?.lines ?? []
+        }
+        expect(await note('[]')).toContain(
+          'vx: the task read the declared output of a task it depends on, which its key folds ' +
+            "none of: dist/o.txt (p#build's). If its output depends on them, count p#build in " +
+            '`inputs.tasks`: its key then moves with theirs.',
+        )
+        expect((await note("['build']")).join('\n')).not.toContain('declared output')
+        // Its bytes in the key instead, as the docs say for `[]`.
+        expect((await note('[]', { files: "['test/**', 'dist/**']" })).join('\n')).not.toContain(
+          'declared output',
+        )
+        // No key, no hit to replay.
+        expect((await note('[]', { cache: false })).join('\n')).not.toContain('declared output')
+        // Its own list cut mid, and mid's cut build: counting mid keys
+        // none of build, so the edge to build comes first.
+        expect((await note('[]', { through: true })).join('\n')).toContain(
+          "none of: dist/o.txt (p#build's). If its output depends on them, depend on p#build",
+        )
+        // A group between passes its members through: it is the one to count.
+        expect(await note('[]', { group: true })).toContain(
+          'vx: the task read the declared output of a task it depends on, which its key folds ' +
+            "none of: dist/o.txt (p#build's). If its output depends on them, count p#g in " +
+            '`inputs.tasks`: its key then moves with theirs.',
+        )
+        // Cut by the task between: `tasks: ['build']` here is refused, as
+        // `dependsOn` names no `build`.
+        expect(await note("['mid']", { through: true })).toContain(
+          'vx: the task read the declared output of a task it depends on, which its key folds ' +
+            "none of: dist/o.txt (p#build's). If its output depends on them, depend on p#build " +
+            '(`dependsOn`), as a task between leaves it out of its key: its key then moves with theirs.',
+        )
+        // `--exclude-dependencies=mid` with build still run: the note is a
+        // full run's, though mid's dropped edge left test ordered on build.
+        for (const tasks of ["['mid']", '[]'])
+          expect((await note(tasks, { through: true, exclude: true })).join('\n')).toContain(
+            "none of: dist/o.txt (p#build's). If its output depends on them, depend on p#build",
+          )
+      },
+      TIMEOUT,
+    )
+
+    // A read from another project is spelled from the cwd in the trace
+    // (`q/../p/dist/o.txt`), or through a link (`node_modules/p`): judged
+    // by that spelling, it lay under no output and went unnamed.
+    it.each(['../p/dist/o.txt', 'node_modules/p/dist/o.txt'])(
+      "names another project's output read as %s",
+      async (spelled) => {
+        const dir = await addProject(fixture.root, 'q', {
+          files: { 't.txt': 'T\n' },
+          config: `export default { tasks: {
+            test: {
+              exec: { command: 'cat ${spelled}', sandbox: { allow: { read: ['.', '../p/dist/'] } } },
+              inputs: { files: ['t.txt'] },
+              outputs: { files: [] },
+            },
+          } }\n`,
+        })
+        await mkdir(path.join(dir, 'node_modules'))
+        await symlink('../../p', path.join(dir, 'node_modules', 'p'))
+        const q = async () => {
+          const r = await run({
+            cwd: fixture.root,
+            tasks: ['q#test'],
+            log: collectingLogger(fixture),
+          })
+          return r.outcomes.find((o) => o.node.id === 'q#test')?.sandbox?.lines ?? []
+        }
+        await lines('', false)
+        expect(await q()).toContain(MISSED.replace('dist/o.txt', '../p/dist/o.txt'))
+        await lines('')
+        expect(await q()).toContain(NOTE.replace('dist/o.txt', '../p/dist/o.txt'))
+      },
+      TIMEOUT,
+    )
+
+    // t2 → gen → build: t2's key holds build's, so `vx lock` refuses
+    // build's dist in its inputs, and the fix line named it there: a
+    // follower looped. Behind `inputs.tasks: []` it is the key's to name.
+    it(
+      "names no input for a refused read of a dependency's output its key folds",
+      async () => {
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['src/'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            gen: { dependsOn: ['build'], exec: { command: 'true' }, inputs: { files: [] }, outputs: { files: [] } },
+            cut: { dependsOn: ['build'], exec: { command: 'true' }, inputs: { files: [], tasks: [] }, outputs: { files: [] } },
+            t2: {
+              dependsOn: ['gen'],
+              exec: { command: 'cat dist/o.txt', sandbox: { allow: { read: ['src/'] } } },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+              cache: true,
+            },
+            t3: {
+              dependsOn: ['cut'],
+              exec: { command: 'cat dist/o.txt', sandbox: { allow: { read: ['src/'] } } },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+              cache: true,
+            },
+          } }\n`,
+        })
+        const fixOf = async (task: string) => {
+          const r = await run({ cwd: fixture.root, tasks: [task], log: collectingLogger(fixture) })
+          return r.outcomes.find((o) => o.node.id === task)?.sandbox?.fix
+        }
+        expect(await fixOf('p#t2')).toEqual({ read: ['dist/o.txt'] })
+        expect(await fixOf('p#t3')).toEqual({ read: ['dist/o.txt'], inputs: ['dist/o.txt'] })
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: with the edge, says nothing',
       async () => {
         expect((await lines("dependsOn: ['build'],")).join('\n')).not.toContain('declared output')
+        // `--exclude-dependencies` drops the edge from the schedule, not the
+        // config: told to add it, a user finds it there already.
+        expect((await lines("dependsOn: ['build'],", true, 'all')).join('\n')).not.toContain(
+          'declared output',
+        )
       },
       TIMEOUT,
     )

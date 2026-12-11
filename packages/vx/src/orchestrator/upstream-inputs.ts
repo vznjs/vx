@@ -358,28 +358,36 @@ export class KeyedTasks {
    * file stat'd once, and each entry over one written after its task's key
    * was taken removed again. Writes in contract were judged at each save;
    * this catches the rest (a task writing into another project, an editor).
+   * Returns the tasks whose entries it removed: the footer counts them as
+   * not saved.
    */
   async sweep(
     run: RunContext,
     log: Logger,
     probesMoved?: (askers: ReadonlySet<string>) => Promise<ReadonlyMap<string, string>>,
-  ): Promise<void> {
-    if (this.savedHere.length === 0) return
+  ): Promise<ReadonlySet<string>> {
+    const removed = new Set<string>()
+    if (this.savedHere.length === 0) return removed
     const discard = run.cache.discard
-    if (discard === undefined) return
+    if (discard === undefined) return removed
     // A claimed file (a lockfile) a writer outside the run rewrote: every key
     // here folded its old bytes, and any command since may have read the new
     // install. Its time is unknown, so no entry this run saved stands.
     const watch = run.fingerprintWatch
     const claimed = watch?.movedOutside() ?? (await watch?.movedExtras())
     if (claimed !== undefined) {
-      for (const { hash } of this.savedHere) await discard.call(run.cache, hash).catch(() => {})
+      for (const { args, hash } of this.savedHere) {
+        await discard.call(run.cache, hash).then(
+          () => removed.add(args.node.id),
+          () => {},
+        )
+      }
       warnOf(log)(
         `[vx] \`${claimed.join('`, `')}\` changed during the run, which a plugin puts into every key` +
           ` — the results stand, but the ${this.savedHere.length} entries this run saved are dropped:` +
           ` their keys do not name the install they were built against`,
       )
-      return
+      return removed
     }
     const end = span('upstream inputs sweep')
     const under = new Set<string>()
@@ -421,7 +429,10 @@ export class KeyedTasks {
           }
           if (hit === undefined) continue
           gone.add(hash)
-          await discard.call(run.cache, hash).catch(() => {})
+          await discard.call(run.cache, hash).then(
+            () => removed.add(id),
+            () => {},
+          )
           const command = probed.get(hit)!
           const list = by.get(command)
           if (list === undefined) by.set(command, [id])
@@ -460,7 +471,7 @@ export class KeyedTasks {
       if (file !== undefined) moved.set(id, { file, sinceMs: k.atMs })
     }
     end()
-    if (moved.size === 0) return
+    if (moved.size === 0) return removed
     const dropped = new Map<string, string[]>()
     for (const { args, hash } of this.savedHere) {
       if (gone.has(hash)) continue
@@ -478,7 +489,10 @@ export class KeyedTasks {
         }
       }
       if (hit === undefined) continue
-      await discard.call(run.cache, hash).catch(() => {})
+      await discard.call(run.cache, hash).then(
+        () => removed.add(args.node.id),
+        () => {},
+      )
       const list = dropped.get(hit)
       if (list === undefined) dropped.set(hit, [args.node.id])
       else list.push(args.node.id)
@@ -496,6 +510,7 @@ export class KeyedTasks {
           (ownOutputHint(file, `${task}'s`) ?? ''),
       )
     }
+    return removed
   }
 
   /** The tasks `node`'s key folds (`inputs.tasks`): one it does not fold answers for nothing in it. */

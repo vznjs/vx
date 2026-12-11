@@ -209,6 +209,16 @@ export interface OutputOwnerOf {
   readonly files: readonly string[]
   /** In the writer's `dependsOn` closure. */
   readonly dependency?: boolean
+  /** In that closure, and a key on the way folds it: `vx lock` refuses it in `inputs`. */
+  readonly folded?: true
+  /**
+   * In that closure of a cached task, but no key on the way folds it:
+   * `here`, behind a direct dependency its own `inputs.tasks` leaves out;
+   * `upstream`, one a task between leaves out.
+   */
+  readonly unkeyed?: 'here' | 'upstream'
+  /** For `here`, the direct dependency to count when it is not this one (a group between). */
+  readonly via?: string
 }
 
 /** A dependency whose declared outputs a sandboxed task may read (`ExecuteSandbox.readableDeps`). */

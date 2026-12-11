@@ -310,6 +310,23 @@ describe('secretMask', () => {
     expect(got).toEqual(['out:progress ', 'out:hun', 'err:ERROR\n', `out:ter ${MASKED}\n`])
   })
 
+  // A server's capture ended before each line of vx's own, and a server
+  // being killed that then wrote the rest of a held value stored it whole.
+  it('a release with no timer keeps a short piece for the rest of its value', () => {
+    const got: string[] = []
+    const s = maskedStreams(
+      secretMask([{ API_TOKEN: SECRET }])!,
+      (t) => void got.push(t),
+      () => {},
+      null,
+    )
+    s.out(`up ${SECRET.slice(0, 3)}`)
+    s.release()
+    s.out(`${SECRET.slice(3)}\n`)
+    s.end()
+    expect(got.join('')).toBe(`up ${MASKED}\n`)
+  })
+
   it('masks a value split across chunks without emitting its prefix', () => {
     const m = secretMask([{ API_TOKEN: SECRET }])!
     const s = m.stream()
@@ -459,6 +476,44 @@ describe('a secret-named value in what vx prints, stores and exports', () => {
     })
   })
 
+  // The server's capture kept what the terminal got: a first piece under
+  // six characters the live stream let go after a pause stayed in the
+  // failure record `vx last --log` shows.
+  it("a server's stored output masks a short first piece", async () => {
+    await addProject(root, 'srv', {
+      config: `
+        export default {
+          tasks: {
+            dev: {
+              exec: {
+                command: 'printf %s "$API_TOKEN" | head -c 5; sleep 0.2; printf "%s\\n" "$API_TOKEN" | tail -c +6; exit 1',
+                env: { passThrough: ['API_TOKEN'] },
+                persistent: { readyWhen: 'ready' },
+              },
+            },
+          },
+        }
+      `,
+    })
+    await lockWithoutSecret()
+    const quiet = defaultLogger({ enabled: false }, { mode: 'focused' }, { write: () => true })
+    const r = await runFromLock({
+      cwd: root,
+      tasks: ['dev'],
+      projects: ['srv'],
+      log: quiet,
+      handleSignals: false,
+    })
+    const db = new Database(path.join(root, '.vx', 'cache', 'cache.db'), { readonly: true })
+    const stored = (db.query('SELECT output FROM failures').all() as { output: string }[]).map(
+      (row) => row.output,
+    )
+    db.close()
+    expect({ ok: r.ok, rows: stored.length }).toEqual({ ok: false, rows: 1 })
+    expect(stored[0]).not.toContain(SECRET.slice(0, 5))
+    expect(stored[0]).toContain(MASKED)
+  })
+
   it('never shows the value; the miss and the replaying hit print the mask', async () => {
     await lockWithoutSecret()
     const miss = await once()
@@ -520,16 +575,16 @@ describe('a value split by a pause is masked in every stored copy', () => {
     else process.env['API_TOKEN'] = saved
     await rm(root, { recursive: true, force: true })
   })
-  const split = (exit: number, between = ''): string =>
-    `printf %s "$API_TOKEN" | head -c 7; ${between}sleep 0.2; printf "%s\\n" "$API_TOKEN" | tail -c +8; echo done > out.txt; exit ${exit}`
-  const project = (exit: number, between?: string): Promise<string> =>
+  const split = (exit: number, between = '', head = 7): string =>
+    `printf %s "$API_TOKEN" | head -c ${head}; ${between}sleep 0.2; printf "%s\\n" "$API_TOKEN" | tail -c +${head + 1}; echo done > out.txt; exit ${exit}`
+  const project = (exit: number, between?: string, head?: number): Promise<string> =>
     addProject(root, 'p', {
       files: { 'in.txt': 'x' },
       config: `
         export default {
           tasks: {
             t: {
-              exec: { command: ${JSON.stringify(split(exit, between))}, env: { passThrough: ['API_TOKEN'] } },
+              exec: { command: ${JSON.stringify(split(exit, between, head))}, env: { passThrough: ['API_TOKEN'] } },
               inputs: { files: ['in.txt'] }, outputs: { files: ['out.txt'] }, cache: true,
             },
           },
@@ -537,8 +592,8 @@ describe('a value split by a pause is masked in every stored copy', () => {
       `,
     })
   const quiet = defaultLogger({ enabled: false }, { mode: 'focused' }, { write: () => true })
-  const runOnce = async (exit: number, between?: string) => {
-    await project(exit, between)
+  const runOnce = async (exit: number, between?: string, head?: number) => {
+    await project(exit, between, head)
     delete process.env['API_TOKEN']
     await lock(root)
     process.env['API_TOKEN'] = SECRET
@@ -560,6 +615,39 @@ describe('a value split by a pause is masked in every stored copy', () => {
       masked: true,
     })
   })
+
+  // A first piece under six characters shows live, and the capture kept
+  // it as shown: the entry a hit replays and a remote receives, and the
+  // failure record, held `hunte***`. So did a write to the other stream
+  // between the pieces, which let the held piece go.
+  for (const between of ['', 'echo working >&2; '])
+    it(`a first piece under six characters is masked in every stored copy${between ? ', a stderr write between' : ''}`, async () => {
+      const rows = async (exit: number, table: 'entry_stdout' | 'failures'): Promise<string[]> => {
+        await runOnce(exit, between, 5)
+        const db = new Database(path.join(root, '.vx', 'cache', 'cache.db'), { readonly: true })
+        const got =
+          table === 'entry_stdout'
+            ? db
+                .query<{ stdout: Uint8Array }, []>('SELECT stdout FROM entry_stdout')
+                .all()
+                .map((row) => storedLog(row.stdout))
+            : (db.query('SELECT output FROM failures').all() as { output: string }[]).map(
+                (row) => row.output,
+              )
+        db.close()
+        return got
+      }
+      const stdout = (log: string): string =>
+        decodeOutputLog(log)
+          .filter((c) => !c.err)
+          .map((c) => c.text)
+          .join('')
+      expect((await rows(0, 'entry_stdout')).map(stdout)).toEqual([`${MASKED}\n`])
+      const failed = await rows(1, 'failures')
+      expect(failed.length).toBe(1)
+      expect(failed[0]).not.toContain(SECRET.slice(0, 5))
+      expect(failed[0]).toContain(MASKED)
+    })
 
   // A hit replays each stream to its own descriptor, so `vx run t > log`
   // wrote stdout's two pieces into one file whole: a stderr write in the

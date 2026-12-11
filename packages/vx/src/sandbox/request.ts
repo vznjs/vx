@@ -912,22 +912,37 @@ async function linkedDeps(
  * task keys it and only the grant and `inputs.workspaceFiles` do. The
  * link is named as where the package is linked, not the route the read
  * took: a violation holds the resolved path, and the opened spelling is
- * relative to a cwd vx does not see. Added only when a violation already
- * sits under the target, so it never reddens a pass.
+ * relative to a cwd vx does not see. `cut` is the dependency to count: the
+ * task's `inputs.tasks` left it out, and a task there is behind it (a
+ * group over `^build`). Added only when a
+ * violation already sits under the target, so it never reddens a pass.
  */
 export function withheldLinkLine(
   taskId: string,
   w: WithheldLink,
   project: string | undefined,
+  cut?: string,
 ): string {
   const read = `vx: ${taskId} read \`${w.target}\` (linked at \`${w.link}\`), and `
   const yourself = 'grant and key the files yourself (`allow.read` plus `inputs.workspaceFiles`).'
-  return project === undefined
-    ? `${read}it is no project, so no \`dependsOn\` edge can key it and an edit there would ` +
-        `not re-run this task. To read it, ${yourself}`
-    : `${read}its key includes no task of ${project}, so an edit there would not re-run ` +
-        `it. Add a \`dependsOn\` edge that reaches one (\`^build\`, or \`${project}#build\` ` +
-        `where it keys its sources), or ${yourself}`
+  if (project === undefined)
+    return (
+      `${read}it is no project, so no \`dependsOn\` edge can key it and an edit there would ` +
+      `not re-run this task. To read it, ${yourself}`
+    )
+  // The edge is there and `inputs.tasks` cut it: asked for an edge, a
+  // follower added the `^build` it already had.
+  if (cut !== undefined)
+    return (
+      `${read}its key includes no task of ${project}: it depends on ${cut}, which its ` +
+      `\`inputs.tasks\` leaves out, so an edit there would not re-run it. Count ${cut} in ` +
+      `\`inputs.tasks\`, or ${yourself}`
+    )
+  return (
+    `${read}its key includes no task of ${project}, so an edit there would not re-run ` +
+    `it. Add a \`dependsOn\` edge that reaches one (\`^build\`, or \`${project}#build\` ` +
+    `where it keys its sources), or ${yourself}`
+  )
 }
 
 /**

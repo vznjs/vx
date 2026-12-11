@@ -1283,6 +1283,14 @@ describe("a link to the task's own project, or to a directory holding it, is not
         'sources), or grant and key the files yourself (`allow.read` plus ' +
         '`inputs.workspaceFiles`).',
     )
+    // The edge is there and `inputs.tasks` cut it: an edge it has is no fix.
+    expect(withheldLinkLine('packages/app#test', w, 'packages/ui', 'packages/ui#build')).toBe(
+      'vx: packages/app#test read `packages/ui` (linked at `node_modules/@x/ui`), and its key ' +
+        'includes no task of packages/ui: it depends on packages/ui#build, which its ' +
+        '`inputs.tasks` leaves out, so an edit there would not re-run it. Count ' +
+        'packages/ui#build in `inputs.tasks`, or grant and key the files yourself ' +
+        '(`allow.read` plus `inputs.workspaceFiles`).',
+    )
     expect(withheldLinkLine('packages/app#test', w, undefined)).toBe(
       'vx: packages/app#test read `packages/ui` (linked at `node_modules/@x/ui`), and it is no ' +
         'project, so no `dependsOn` edge can key it and an edit there would not re-run this ' +

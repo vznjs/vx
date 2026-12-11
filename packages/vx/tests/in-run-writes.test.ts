@@ -610,8 +610,10 @@ describe('a tool another terminal upgrades while the run uses it', () => {
     'drops the entry: the run after the tool goes back builds with it',
     async () => {
       const app = await fixture()
-      await build(() => writeFile(path.join(root, 'tool.ver'), '2'))
+      const first = await build(() => writeFile(path.join(root, 'tool.ver'), '2'))
       expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('2')
+      // The footer's `↑` said saved an entry the run's end took back.
+      expect(first.outcomes.find((o) => o.node.id === 'app#build')?.cache?.saved).toBeUndefined()
       expect(status.filter((l) => l.includes('tool.ver'))).toEqual([
         "[vx] the probe `cat ../../tool.ver` answered otherwise at the run's end than when keys were taken — the results stand, but the entries of app#build are dropped: their keys do not name what they were built with",
       ])

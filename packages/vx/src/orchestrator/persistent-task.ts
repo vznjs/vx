@@ -184,25 +184,52 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   // never got ready, or died after, kept no output for `vx last --log`.
   const kept = new BoundedCapture(failedOutputHead(), failedOutputTail())
   const say = {
-    out: (t: string): void => {
-      kept.push(t)
-      log.taskStdout(node, t)
-    },
-    err: (t: string): void => {
-      kept.push(t, true)
-      log.taskStderr(node, t)
-    },
+    out: (t: string): void => log.taskStdout(node, t),
+    err: (t: string): void => log.taskStderr(node, t),
   }
   // Whether the server's output ends mid-line, for vx's never-ready note.
   const ends = lineEnds(say.out, say.err)
   // Masked as one: a stream's held tail goes out before the other's next chunk.
   const serverMasked = serverSecrets && maskedStreams(serverSecrets, ends.onStdout!, ends.onStderr!)
+  // The capture masks apart, with no timer, as a one-shot task's does
+  // (`AttemptStream.open`): a short first piece the live stream let go
+  // after a pause stayed in what `vx last --log` shows.
+  const keptMasked =
+    serverSecrets &&
+    maskedStreams(
+      serverSecrets,
+      (t) => kept.push(t),
+      (t) => kept.push(t, true),
+      null,
+    )
+  // vx's own line: kept after what the server wrote, as shown.
+  const note = (t: string): void => {
+    // Not `end`: a server being killed may still write the rest of a value
+    // whose first piece is held, and an end let both pieces out as written.
+    keptMasked?.release()
+    kept.push(t, true)
+    say.err(t)
+  }
+  const keptNow = (): string => {
+    keptMasked?.end()
+    return encodeOutputLog(kept.chunks())
+  }
+  const both = (live: (t: string) => void, keep: (t: string) => void) => (t: string) => {
+    keep(t)
+    live(t)
+  }
   const persistentOpts: Parameters<typeof runPersistent>[0] = {
     command,
     cwd: node.projectDir,
     env,
-    onStdout: serverMasked ? serverMasked.out : ends.onStdout!,
-    onStderr: serverMasked ? serverMasked.err : ends.onStderr!,
+    onStdout:
+      serverMasked && keptMasked
+        ? both(serverMasked.out, keptMasked.out)
+        : both(ends.onStdout!, (t) => kept.push(t)),
+    onStderr:
+      serverMasked && keptMasked
+        ? both(serverMasked.err, keptMasked.err)
+        : both(ends.onStderr!, (t) => kept.push(t, true)),
     ...(args.run.liveChildren !== undefined ? { liveChildren: args.run.liveChildren } : {}),
     ...(args.run.track !== undefined
       ? { onSpawn: (pid: number) => void args.run.track!(node.id, pid) }
@@ -341,18 +368,18 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     // an open line goes first.
     ends.end()
     const paint = args.run.colors ?? { enabled: false }
-    say.err(
+    note(
       ends.own(
         `${tagged('warn', `[vx] ${node.id}: not ready: ${message}${err instanceof PersistentReadyError && err.reason === 'timeout' ? timeoutOwner(taskTimeoutMs(step) !== undefined) : ''}`, paint)}\n`,
       ),
     )
     if (err instanceof PersistentReadyError && err.reason === 'exited')
       for (const line of exitNotes(err.exitCode, spawn.child?.signalCode ?? undefined))
-        say.err(`${tagged('warn', line, paint)}\n`)
+        note(`${tagged('warn', line, paint)}\n`)
     // The server is dead or being torn down, so the sweep on its exit may
     // already be running: ask the shared one rather than starting a second.
     for (const p of await sweptUntouched()) {
-      say.err(`${untouchedPlaceholderLine(node.projectDir, p)}\n`)
+      note(`${untouchedPlaceholderLine(node.projectDir, p)}\n`)
     }
     // The reason rides the outcome (every label reads it), and a child that
     // exited before ready keeps its own exit code rather than a made-up 1. One
@@ -375,7 +402,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
       ...(ready !== undefined ? { notReady: ready.reason } : {}),
       // Its key, as a failed one-shot keeps its own: hash-only and `vx last` read it.
       ...(hash !== undefined ? { hash } : {}),
-      failedOutput: encodeOutputLog(kept.chunks()),
+      failedOutput: keptNow(),
       timing: timing(),
     }
   }
@@ -390,7 +417,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   // Ready, so it spawned: only a failed spawn has no child.
   const child = spawn.child!
   explainServerExit(child, (code) => exitNotes(code, child.signalCode ?? undefined))
-  timeServer(child, spawn.liveMs, () => encodeOutputLog(kept.chunks()))
+  timeServer(child, spawn.liveMs, keptNow)
   args.run.persistentRegistry?.set(node.id, child)
   forgetUndeclaredWrites(
     args.node,

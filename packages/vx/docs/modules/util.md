@@ -1638,8 +1638,8 @@ export function maskedStreams(
   mask: SecretMask,
   emitOut: (text: string) => void,
   emitErr: (text: string) => void,
-  idleMs?: number,
-): { out(chunk: string): void; err(chunk: string): void; end(): void }
+  idleMs?: number | null, // null: no timer, a held tail waits for the next chunk or the end
+): { out(chunk: string): void; err(chunk: string): void; release(): void; end(): void } // release: both held tails, as a pause
 export function maskStreams(
   chunks: ReadonlyArray<{ text: string; err: boolean }>,
   mask: SecretMask | undefined,
@@ -1686,7 +1686,15 @@ plain, the whole value on a single task's terminal. A short piece is kept
 too, as written (`plain`): the rest of a value it begins goes out as
 `***` (`printf 'key=hun'; sleep 0.3; printf 'ter2…'` showed the whole
 value), so only that short head shows live; a longer piece the rest does
-not complete stays masked. What vx stores of the output
+not complete stays masked. The attempt's capture passes its own
+`maskedStreams` with no timer (`idleMs` null, `orchestrator/miss-run.ts`,
+a server's in `persistent-task.ts`), which holds a short piece across the
+other stream's chunk too (`release(true)`), so that short head never
+reaches it: the entry a hit replays and a remote receives held `hun***`.
+A server's capture is released, not ended, before each line of vx's
+own, since the server may still write the rest of a held value.
+The second pass costs ~5 ms a MB of output, paid only when a mask exists
+(20 MB of `seq`: 431 → 557 ms, min of 8). What vx stores of the output
 (`encodeOutputLog`, `failedOutputLog`), a replayed hit and a buffered
 frame (`report/logger.ts`, the CI default) mask each stream's whole
 text again through `spans` (`maskStreams`), a write to the other stream

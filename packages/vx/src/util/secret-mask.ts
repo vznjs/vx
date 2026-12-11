@@ -78,7 +78,7 @@ export interface SecretMask {
    * either: a piece of `MIN_SECRET_CHARS` or more as the mask, which the
    * rest of its value then joins.
    */
-  stream(): { push(chunk: string): string; release(): string; end(): string }
+  stream(): { push(chunk: string): string; release(keepShort?: boolean): string; end(): string }
   /**
    * `spans` over a text given in chunks: each call returns the spans it
    * settled, as offsets into the whole text, the same spans `spans` finds in
@@ -534,11 +534,13 @@ function maskOf(values: ReadonlySet<string>): SecretMask {
           joined = true
           return shownText + MASKED
         },
-        release() {
+        release(keepShort = false) {
           // A piece too short to say much goes out as written, kept so the
           // rest of a value it begins goes out as the mask; a longer one
           // goes out as the mask, kept to join the rest of its value.
           const piece = partialTail(carry)
+          // Or, asked to, stays held whole for the next chunk to complete.
+          if (keepShort && piece === carry.length && piece < MIN_SECRET_CHARS) return ''
           if (piece < MIN_SECRET_CHARS) {
             const rest = out(carry, ghost, spans(carry), plain)
             carry = carry.slice(carry.length - piece)
@@ -648,12 +650,13 @@ export function maskStreams(
  * follows, so a long task's last characters do not wait for its exit. A
  * released piece of `MIN_SECRET_CHARS` or more goes out as the mask, and
  * the rest of its value joins it: a value split by a longer pause is caught
- * unless its first piece is shorter than that.
+ * unless its first piece is shorter than that. `idleMs` null sets no
+ * timer, and a short piece stays held across the other stream's chunk.
  */
 function maskedEmitter(
   mask: SecretMask,
   emit: (text: string) => void,
-  idleMs = 25,
+  idleMs: number | null = 25,
 ): { push(chunk: string): void; release(): void; end(): void } {
   const s = mask.stream()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -663,7 +666,8 @@ function maskedEmitter(
   }
   const release = (): void => {
     stop()
-    const rest = s.release()
+    // With no timer (a store, not a terminal), a short piece stays held.
+    const rest = s.release(idleMs === null)
     if (rest) emit(rest)
   }
   return {
@@ -671,6 +675,7 @@ function maskedEmitter(
       stop()
       const out = s.push(chunk)
       if (out) emit(out)
+      if (idleMs === null) return
       timer = setTimeout(release, idleMs)
       timer.unref?.()
     },
@@ -694,11 +699,17 @@ export function maskedStreams(
   mask: SecretMask,
   emitOut: (text: string) => void,
   emitErr: (text: string) => void,
-  idleMs = 25,
-): { out(chunk: string): void; err(chunk: string): void; end(): void } {
+  idleMs: number | null = 25,
+): { out(chunk: string): void; err(chunk: string): void; release(): void; end(): void } {
   const out = maskedEmitter(mask, emitOut, idleMs)
   const err = maskedEmitter(mask, emitErr, idleMs)
   return {
+    // What both hold, before a line of vx's own: as a pause lets it go, so
+    // with no timer a short piece stays held for the rest of its value.
+    release() {
+      out.release()
+      err.release()
+    },
     out(chunk) {
       err.release()
       out.push(chunk)
