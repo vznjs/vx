@@ -368,6 +368,10 @@ describe('the walls a darwin config reaches', () => {
       asDarwin(() => resolveSandboxConfig({ allow: { read: ['src/*/**'] } }, dir).allowRead),
       asDarwin(() => resolveSandboxConfig({ allow: { write: ['src/*/**'] } }, dir).allowWrite),
     ]).toEqual([[at('src/*/**/*')], [at('src/*'), at('src/*/**/*')]])
+    // `darwinAncestorRules` cannot spell an escaped grant: its folders stay granted.
+    expect(
+      asDarwin(() => resolveSandboxConfig({ allow: { read: ['p/\\[id\\]-*/**'] } }, dir).allowRead),
+    ).toEqual([at('p/\\[id\\]-*'), at('p/\\[id\\]-*/**/*')])
   })
 
   it('a grant inside a wall spelled with escaped brackets keeps its path', () => {

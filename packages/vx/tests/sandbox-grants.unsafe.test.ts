@@ -1793,6 +1793,16 @@ describe('resolveSandboxConfig', () => {
           [path.join(root, 'g', 'sub')],
           undefined,
         ])
+        // Beside `g/*`, which names the file, it stays granted.
+        const both = resolveSandboxConfig({ allow: { read: ['g/*/**', 'g/*'] } }, root)
+        expect([...new Set(both.allowRead)].sort()).toEqual(
+          ['g/.env', 'g/a.txt', 'g/sub'].map((f) => path.join(root, f)),
+        )
+        // A write keeps the file, as macOS's regex does and the judge reads it.
+        const write = resolveSandboxConfig({ allow: { write: ['g/*/**'] } }, root)
+        expect([...write.allowWrite].sort()).toEqual(
+          ['g/.env', 'g/a.txt', 'g/sub'].map((f) => path.join(root, f)),
+        )
       } finally {
         await rm(root, { recursive: true, force: true })
       }
