@@ -2435,6 +2435,8 @@ export default defineProject({
   about once.
 - `write: ['.*.tmp/**']`: a `<dir>` that is itself a glob keeps its
   subtree (what is inside each match).
+- `read: ['src/*/**']`: what is inside each folder of `src`, never a
+  file lying in `src` itself, as inputs read it.
 - `read: ['pages/\\[id\\].tsx']`: `[id]` is a class, as in a task glob,
   so a Next.js route is granted escaped.
 - `read: ['c{a,b}']` grants `ca` and `cb`, on both platforms; a range,

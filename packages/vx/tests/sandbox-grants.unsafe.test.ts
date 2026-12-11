@@ -1786,6 +1786,13 @@ describe('resolveSandboxConfig', () => {
         const whole = resolveSandboxConfig({ allow: { read: ['g/**'] } }, root)
         expect(whole.allowRead).toEqual([path.join(root, 'g')])
         expect(whole.globEntries).toBeUndefined()
+        // `g/*/**` is what is inside each folder of `g`: never the file
+        // `g/a.txt`, which inputs `g/*/**` do not key.
+        const inside = resolveSandboxConfig({ allow: { read: ['g/*/**'] } }, root)
+        expect([inside.allowRead, inside.globEntries]).toEqual([
+          [path.join(root, 'g', 'sub')],
+          undefined,
+        ])
       } finally {
         await rm(root, { recursive: true, force: true })
       }

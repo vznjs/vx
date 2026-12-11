@@ -474,14 +474,25 @@ function expandGrants(
   // `/**` before it compiles the regex (`removeTrailingGlobSuffix`), which
   // CI's `cp: .a1.tmp/f: Operation not permitted` showed.
   //
-  // On Linux a collapsed glob's hits are bound whole: the pattern said so.
+  // On Linux a collapsed glob's folder hits are bound whole: the pattern
+  // said so. Its file hits are not: `src/*/**` names what is inside each
+  // folder of `src`, never the file `src/top.txt`, which inputs
+  // `src/*/**` do not key either, so a read of it replayed a stale entry.
+  // On macOS a read keeps `<d>/**/*` alone for the same reason: `<d>`
+  // as a regex matches a file of that name, and the folders' listing is
+  // granted by `darwinAncestorRules`. A write keeps `<d>`, which a task
+  // must create (the extraction directory above).
   const whole = new Set<string>()
   const collapsed = paths.flatMap((p) => {
     const m = /^(.*?)\/\*\*(?:\/\*)?$/.exec(p)
     if (m === null) return [p]
     const dir = m[1]!
     whole.add(dir)
-    return process.platform !== 'linux' && !isMountableLiteral(dir) ? [dir, `${dir}/**/*`] : [dir]
+    if (process.platform === 'linux' || isMountableLiteral(dir)) return [dir]
+    // A named path (escaped brackets) is one folder: no file to mistake.
+    return unmatched !== undefined || namedPath(dir) !== undefined
+      ? [dir, `${dir}/**/*`]
+      : [`${dir}/**/*`]
   })
   const isDir = (abs: string): boolean => statOrAbsent(abs)?.isDirectory() === true
   if (process.platform !== 'linux') {
@@ -539,6 +550,8 @@ function expandGrants(
         walls.some((w) => atOrUnder(w, real))
       )
         continue
+      // A file `<glob>/**` matches nothing in (`collapsed` above).
+      if (whole.has(p) && !isDir(abs)) continue
       hits++
       // A glob matches exactly what it says on both platforms (M,
       // 2026-12-11): `src/*` over `src/sub` gives the folder's entry, never
