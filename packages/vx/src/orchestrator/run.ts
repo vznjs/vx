@@ -1767,9 +1767,14 @@ async function runOnBus(
     for (const l of trailing.lost)
       warnOf(log)(`[vx] ${l.id} ran, and its files did not come back to this machine: ${l.message}`)
     // Every save has landed: the inputs under them, once more (upstream-inputs.ts).
-    await keyedTasks.sweep(scope, log, (askers) =>
+    const removed = await keyedTasks.sweep(scope, log, (askers) =>
       movedProbes([hashCache.runtime, hashCache.workspaceRuntime], askers),
     )
+    // The footer said `↑` for an entry the sweep took back.
+    for (const id of removed) {
+      const c = outcomes.get(id)?.cache
+      if (c !== undefined) delete c.saved
+    }
     // A dependency's kept outputs a dependant rebuilt over an edit (`tsc -b`
     // builds its references) were dated after it: its next tool run judged
     // itself up to date and saved the old bytes under the edit's key.

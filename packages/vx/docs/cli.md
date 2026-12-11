@@ -7331,6 +7331,8 @@ The `cache` legend reads per layer: `local 1✓ 1∅ 2↓ 1↑ · remote 3↓ 4�
 - `N miss`, red: ran and saved nothing (it failed, or ran elsewhere).
 - `N not saved`, yellow: ran, succeeded, saved nothing. Each is its own
   segment.
+- An entry the run's end takes back (an input or a probe moved while it
+  ran, said in a warning) is `not saved` too.
 - `N not downloaded`: outputs left in the remote store.
 - Every count shows only when non-zero.
 - `1 no-cache` (as for `vx run dev`): a task with no `cache: true`, or
