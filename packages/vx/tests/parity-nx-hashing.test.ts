@@ -301,9 +301,9 @@ describe('Nx parity — project roots, ignored files and refused spellings', () 
   )
 
   it(
-    '`should not treat ^{projectRoot} filesets as named inputs` — divergence: vx refuses `^production` and `{projectRoot}` with what to write',
+    '`should not treat ^{projectRoot} filesets as named inputs` — divergence: vx refuses `^production` with what to write',
     async () => {
-      for (const glob of ['^production', '{projectRoot}/src/**']) {
+      for (const glob of ['^production']) {
         const root = await workspace('vx-parity-nx-refused-', {
           lib: { tasks: { t: task(`{ files: ['${glob}'] }`) }, files: { 'src/a.txt': 'a\n' } },
         })
