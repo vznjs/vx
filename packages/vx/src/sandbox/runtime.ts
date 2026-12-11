@@ -90,6 +90,7 @@ import {
   readOnlyMasks,
   withRootWalls,
   withCwd,
+  withEntries,
   widenedEntries,
   withLinkedWrites,
   stagedOutputs,
@@ -573,7 +574,7 @@ async function wrapIn(
     )
     wrapped =
       (gitGranted ? 'GIT_DISCOVERY_ACROSS_FILESYSTEM=${GIT_DISCOVERY_ACROSS_FILESYSTEM-1} ' : '') +
-      `exec ${readOnlyMasks(withCwd(withPunchedLinks(withLinkedWrites(rooted, linkedWriteBinds(args.config.linkedWrites)), laid), cwdDenied ? baselines.cwd : undefined), scratch, args.config.rootWrite?.root)}`
+      `exec ${readOnlyMasks(withEntries(withCwd(withPunchedLinks(withLinkedWrites(rooted, linkedWriteBinds(args.config.linkedWrites)), laid), cwdDenied ? baselines.cwd : undefined), args.config.globEntries), scratch, args.config.rootWrite?.root)}`
   }
   if (process.platform === 'linux' && !hostHasIpv6())
     wrapped = `SOCAT_DEFAULT_LISTEN_IP=4 ${wrapped}`

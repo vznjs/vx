@@ -2424,6 +2424,15 @@ export default defineProject({
   is expanded when the task starts; a file created later is not covered.
 - `read: ['**/*']`: on both platforms `<dir>/**` and `<dir>/**/*` collapse
   to `<dir>`, so this lets a task list its own directory.
+- `read: ['src/*']` over the folder `src/sub`: a glob matches exactly what
+  it says, so the task sees the folder, not what is inside. On Linux it
+  is empty and read-only. Write `src/**` for the contents.
+- `write: ['/tmp/pnpm-store-operation-locks-*/**']`: the same for writes,
+  so pnpm 12 can open the lock file inside each match.
+- `write: ['gen/*']` over an existing `gen/sub`: a write inside `gen/sub`
+  is refused, even where the folder is mounted writable.
+- A write glob that matches only folders as the task starts is warned
+  about once.
 - `write: ['.*.tmp/**']`: a `<dir>` that is itself a glob keeps its
   subtree (what is inside each match).
 - `read: ['pages/\\[id\\].tsx']`: `[id]` is a class, as in a task glob,

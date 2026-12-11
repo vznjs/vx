@@ -13,6 +13,7 @@ import {
   lstatOrAbsent,
   notify,
   scannable,
+  statOrAbsent,
   UserError,
 } from '../util/index.js'
 import { scratchWrites } from './binds.js'
@@ -316,6 +317,8 @@ export function resolveSandboxConfig(
   const globs: string[] = []
   const linked: Array<{ link: string; target: string }> = []
   const linkedReads: Array<{ at: string; text: string }> = []
+  const entries: string[] = []
+  const foldersOnly: string[] = []
   const r: ResolvedSandboxConfig = {
     allowRead: expandGrants(
       (a.read ?? []).flatMap(grantAlternatives).map((p) => {
@@ -324,6 +327,9 @@ export function resolveSandboxConfig(
         return resolve(p)
       }),
       walls,
+      undefined,
+      undefined,
+      entries,
     ),
     allowWrite: expandGrants(
       (a.write ?? []).flatMap(grantAlternatives).map((p) => {
@@ -331,24 +337,22 @@ export function resolveSandboxConfig(
         assertWriteStaysHome(p, real, projectDir, walls)
         const link = linkSpelling(p, real, projectDir, root)
         if (link !== undefined) linked.push(link)
-        // A directory a write glob matches is writable whole, as Linux's
-        // bind of the hit makes it: `<glob>/**` collapses below into the
-        // glob and its subtree. SRT compiles a glob as an exact regex, so
-        // `/tmp/pnpm-store-operation-locks-*/` covered the directory and
-        // not the lock file pnpm 12 opens inside it.
-        return process.platform !== 'linux' &&
-          !isMountableLiteral(real) &&
-          !/\/\*\*(?:\/\*)?$/.test(real)
-          ? `${real}/**`
-          : real
+        // A path named with escaped brackets is one path, which SRT would
+        // compile as an exact regex: its subtree is added, as a literal's
+        // subpath is (`seatbeltBrackets` does so for reads).
+        return process.platform !== 'linux' && namedPath(real) !== undefined ? `${real}/**` : real
       }),
       walls,
       pending,
       globs,
+      entries,
+      foldersOnly,
     ),
   }
+  for (const g of foldersOnly) writeGlobGivesFolders(g, projectDir)
   if (pending.length > 0) r.pendingWrites = pending
   if (globs.length > 0) r.writeGlobs = globs
+  if (entries.length > 0) r.globEntries = [...new Set(entries)]
   if (linked.length > 0) r.linkedWrites = linked
   if (linkedReads.length > 0) r.linkedReads = linkedReads
   if (process.platform === 'darwin') {
@@ -435,6 +439,11 @@ export function resolveSandboxConfig(
  * matches nothing is ordinary (an optional file, a cache not yet
  * populated), so only writes are reported.
  *
+ * Both: a glob matches exactly what it says (M, 2026-12-11). A folder it
+ * matches is its entry, never what is inside: on Linux it goes to
+ * `entries`, not the binds, and a write glob whose every hit is one is
+ * said once (`writeGlobGivesFolders`). `<d>/**` names the contents.
+ *
  * The classifier is `isMountableLiteral` (sandbox/paths.ts), deliberately
  * NOT `isLiteralPattern`: its docblock says why the brace is not a wildcard
  * to a grant.
@@ -446,6 +455,10 @@ function expandGrants(
   unmatched?: string[],
   /** Write globs only: where every pattern is put, matched or not. */
   patterns?: string[],
+  /** Linux: directories a glob matched, shown as entries only (`globEntries`). */
+  entries?: string[],
+  /** Write globs only: where a pattern whose every hit is a folder is put. */
+  foldersOnly?: string[],
 ): string[] {
   // A pattern covering a directory WHOLE is that directory. `<d>/**/*` and
   // `<d>/**` match everything UNDER `<d>` and never `<d>` itself, so a task
@@ -460,20 +473,39 @@ function expandGrants(
   // the runtime inside it (2026-09-29). Not `<d>/**`: SRT strips a trailing
   // `/**` before it compiles the regex (`removeTrailingGlobSuffix`), which
   // CI's `cp: .a1.tmp/f: Operation not permitted` showed.
+  //
+  // On Linux a collapsed glob's hits are bound whole: the pattern said so.
+  const whole = new Set<string>()
   const collapsed = paths.flatMap((p) => {
     const m = /^(.*?)\/\*\*(?:\/\*)?$/.exec(p)
     if (m === null) return [p]
     const dir = m[1]!
+    whole.add(dir)
     return process.platform !== 'linux' && !isMountableLiteral(dir) ? [dir, `${dir}/**/*`] : [dir]
   })
-  if (process.platform !== 'linux') return collapsed
+  const isDir = (abs: string): boolean => statOrAbsent(abs)?.isDirectory() === true
+  if (process.platform !== 'linux') {
+    // Write globs alone are scanned here, for the warning: SRT takes the
+    // pattern itself, so read globs pay nothing on macOS.
+    if (foldersOnly !== undefined)
+      for (const p of collapsed) {
+        if (isMountableLiteral(p) || whole.has(p) || namedPath(p) !== undefined) continue
+        const base = path.dirname(p.slice(0, wildcardAt(p)))
+        const hits = [...scanOrNothing(path.relative(base, p), base)]
+        if (hits.length > 0 && hits.every((h) => isDir(path.join(base, h)))) foldersOnly.push(p)
+      }
+    return collapsed
+  }
   const out: string[] = []
   for (const p of collapsed) {
     if (isMountableLiteral(p)) {
       out.push(p)
       continue
     }
-    patterns?.push(p)
+    // A collapsed `<d>/**` keeps its `/**` for the judges downstream
+    // (`underGlob`): `<d>` alone would match the folder's entry only.
+    const spelled = whole.has(p) ? `${p}/**` : p
+    patterns?.push(spelled)
     // Anchor the scan at the longest literal prefix so a pattern does not
     // walk the whole filesystem to find its matches.
     const base = path.dirname(p.slice(0, wildcardAt(p)))
@@ -487,6 +519,7 @@ function expandGrants(
     const head = p.slice(0, wildcardAt(p))
     const home = toRealPath(head.endsWith('/') ? head.slice(0, -1) : path.dirname(head))
     let hits = 0
+    let folders = 0
     for (const hit of scanOrNothing(pattern, base)) {
       const abs = path.join(base, hit)
       const real = toRealPath(abs)
@@ -506,10 +539,21 @@ function expandGrants(
         walls.some((w) => atOrUnder(w, real))
       )
         continue
-      out.push(abs)
       hits++
+      // A glob matches exactly what it says on both platforms (M,
+      // 2026-12-11): `src/*` over `src/sub` gives the folder's entry, never
+      // what is inside, as seatbelt's exact regex does. Bound, the hit was
+      // the whole folder, and `inputs: ['src/*']` beside it keyed none of
+      // what the task read there. `src/**` names the contents.
+      if (!whole.has(p) && namedPath(p) === undefined && isDir(abs)) {
+        entries?.push(abs)
+        folders++
+        continue
+      }
+      out.push(abs)
     }
-    if (hits === 0) unmatched?.push(p)
+    if (hits === 0) unmatched?.push(spelled)
+    else if (folders === hits) foldersOnly?.push(p)
   }
   return out
 }
@@ -582,6 +626,28 @@ function writeGrantMatchedNothing(grant: string, within: string): void {
       `\`allow: { write: [${jsString(dir === '.' ? '.' : `${dir}/`)}] }\`\n`,
   })
 }
+
+/**
+ * A write glob that matched only folders, said once: a glob gives a folder
+ * as its entry, so the task's first write inside fails with a bare
+ * `Read-only file system` or `Operation not permitted`. pnpm 12's old
+ * lock directory grant, a glob ending in a slash, is this shape.
+ */
+function writeGlobGivesFolders(grant: string, within: string): void {
+  if (warnedFolderWriteGlob.has(grant)) return
+  warnedFolderWriteGlob.add(grant)
+  const spelled = grantSpelled(grant, within)
+  notify({
+    kind: 'line',
+    tone: 'warn',
+    text:
+      `[vx] sandbox: the write grant ${jsString(spelled)} matches only folders as the task ` +
+      `starts, and a glob gives a folder, not what is inside it, so a write inside one is refused. ` +
+      `For their contents: \`allow: { write: [${jsString(`${spelled.replace(/\/+$/, '')}/**`)}] }\`\n`,
+  })
+}
+
+const warnedFolderWriteGlob = new Set<string>()
 
 /** An absolute grant path as a config spells it: from `within`, from `~`, or whole. */
 function grantSpelled(p: string, within: string): string {

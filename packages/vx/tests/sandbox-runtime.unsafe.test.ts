@@ -1095,31 +1095,89 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
   )
 
   it(
-    'a write glob covers what is inside the directories it matches',
+    'a glob grant gives a folder it matches as an entry, never what is inside',
     async () => {
-      // pnpm 12 opens `/tmp/pnpm-store-operation-locks-<uid>/all-stores.lock`,
-      // granted as `/tmp/pnpm-store-operation-locks-*/`. On macOS the glob
-      // covered the directory alone, and pnpm's install failed on EPERM.
-      // `/tmp` is a link to `/private/tmp` there, the shape the grant meets.
+      // M, 2026-12-11: a glob matches exactly what it says, read and write,
+      // on both platforms; `**` names a folder's contents. pnpm 12 opens
+      // `/tmp/pnpm-store-operation-locks-<uid>/all-stores.lock`, so its
+      // grant is `/tmp/pnpm-store-operation-locks-*/**`. `/tmp` is a link
+      // to `/private/tmp` on macOS, the shape the grant meets.
       const stem = `/tmp/vxwg-${process.pid}-${Date.now()}`
       mkdirSync(`${stem}-1`)
       try {
         await addProject(fixture.root, 'wglob', {
+          files: { 'src/top.txt': 'top', 'src/sub/a.txt': 'deep', 'gen/sub/keep': '' },
           config: `
             export default {
               tasks: {
-                build: {
+                entry: {
                   exec: {
-                    command: 'echo locked > ${stem}-1/all.lock',
+                    command: 'test -d src/sub && cat src/top.txt',
+                    sandbox: { allow: { read: ['src/*'] } },
+                  },
+                },
+                deep: {
+                  exec: {
+                    command: 'cat src/sub/a.txt',
+                    sandbox: { allow: { read: ['src/*'] } },
+                  },
+                },
+                entryWrite: {
+                  exec: {
+                    command: 'test -d ${stem}-1 && echo x > ${stem}-1/entry.lock',
                     sandbox: { allow: { read: ['.'], write: ['${stem}-*/'] } },
+                  },
+                },
+                // A read grant over the glob's folder binds it writable
+                // (punchedWriteGlobs); a write inside a matched folder is
+                // still refused, as on macOS.
+                inside: {
+                  exec: {
+                    command: 'echo x > gen/top && echo x > gen/sub/x',
+                    sandbox: { allow: { read: ['.'], write: ['gen/*'] } },
+                  },
+                },
+                whole: {
+                  exec: {
+                    command: 'cat src/sub/a.txt && echo locked > ${stem}-1/all.lock',
+                    sandbox: { allow: { read: ['src/**'], write: ['${stem}-*/**'] } },
                   },
                 },
               },
             }
           `,
         })
-        const r = await run({ cwd: fixture.root, tasks: ['build'], log: collectingLogger(fixture) })
-        expectOk(r, fixture)
+        const e = await run({
+          cwd: fixture.root,
+          tasks: ['wglob#entry'],
+          log: collectingLogger(fixture),
+        })
+        expectOk(e, fixture)
+        const d = await run({
+          cwd: fixture.root,
+          tasks: ['wglob#deep'],
+          log: collectingLogger(fixture),
+        })
+        expect(d.ok).toBe(false)
+        const ew = await run({
+          cwd: fixture.root,
+          tasks: ['wglob#entryWrite'],
+          log: collectingLogger(fixture),
+        })
+        expect(ew.ok).toBe(false)
+        expect(existsSync(`${stem}-1/entry.lock`)).toBe(false)
+        const i = await run({
+          cwd: fixture.root,
+          tasks: ['wglob#inside'],
+          log: collectingLogger(fixture),
+        })
+        expect(i.ok).toBe(false)
+        const w = await run({
+          cwd: fixture.root,
+          tasks: ['wglob#whole'],
+          log: collectingLogger(fixture),
+        })
+        expectOk(w, fixture)
         expect(readFileSync(`${stem}-1/all.lock`, 'utf8')).toBe('locked\n')
       } finally {
         await rm(`${stem}-1`, { recursive: true, force: true })

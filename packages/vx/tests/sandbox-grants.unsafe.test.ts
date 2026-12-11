@@ -1770,7 +1770,7 @@ describe('resolveSandboxConfig', () => {
   // scan's `dot` and `onlyFiles` options and the warning's own conditions
   // (a hit, once per grant) could each go with the suite green.
   it.skipIf(process.platform !== 'linux')(
-    'a glob grant covers the dotfiles and directories it matches',
+    "a glob grant covers the dotfiles it matches and a folder's entry",
     async () => {
       const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-sbx-scan-')))
       try {
@@ -1779,8 +1779,13 @@ describe('resolveSandboxConfig', () => {
         await writeFile(path.join(root, 'g', 'a.txt'), '')
         const r = resolveSandboxConfig({ allow: { read: ['g/*'] } }, root)
         expect([...r.allowRead].sort()).toEqual(
-          ['g/.env', 'g/a.txt', 'g/sub'].map((f) => path.join(root, f)),
+          ['g/.env', 'g/a.txt'].map((f) => path.join(root, f)),
         )
+        // The folder is its entry only (M, 2026-12-11); `g/**` takes it whole.
+        expect(r.globEntries).toEqual([path.join(root, 'g', 'sub')])
+        const whole = resolveSandboxConfig({ allow: { read: ['g/**'] } }, root)
+        expect(whole.allowRead).toEqual([path.join(root, 'g')])
+        expect(whole.globEntries).toBeUndefined()
       } finally {
         await rm(root, { recursive: true, force: true })
       }
@@ -2448,7 +2453,7 @@ describe('reportableViolations', () => {
     expect(outside).toEqual([`${home}/.cache/tool`])
   })
 
-  it('a write under a scratch glob, or in a directory it matches, is granted', () => {
+  it('a write a scratch glob matches is granted; one inside a folder it matches needs `/**`', () => {
     const records = [
       `deny mkdirat ${PROJ}/.a.tmp`,
       `deny openat ${PROJ}/.a.tmp/bun`,
@@ -2457,8 +2462,14 @@ describe('reportableViolations', () => {
       `deny renameat2 ${PROJ}/dist/bun`,
       `deny unlinkat ${PROJ}/.a.tmp`,
     ]
-    expect(lines(refusedWrites(records, [`${PROJ}/dist`], [`${PROJ}/.*.tmp`]))).toEqual([
+    expect(lines(refusedWrites(records, [`${PROJ}/dist`], [`${PROJ}/.*.tmp/**`]))).toEqual([
       `openat(${PROJ}/other.tmp.txt) = a write no grant covers  [${PROJ}/other.tmp.txt]`,
+    ])
+    // Exact (M, 2026-12-11): `.*.tmp` is the folder, not what is inside.
+    const exact = refusedWrites(records, [`${PROJ}/dist`], [`${PROJ}/.*.tmp`])
+    expect([...new Set(exact.map((v) => v.path))].sort((a, b) => (a! < b! ? -1 : 1))).toEqual([
+      `${PROJ}/.a.tmp/bun`,
+      `${PROJ}/other.tmp.txt`,
     ])
     // CONTROL: with no scratch glob each record outside `dist` is refused.
     expect(refusedWrites(records, [`${PROJ}/dist`]).length).toBe(5)

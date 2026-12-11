@@ -149,8 +149,8 @@ export async function addHints(
       // Only where the sandbox declares no read in the cwd (`sandbox: {}`):
       // one with a grant there reads by name (`cat < banner.txt`), and its
       // one line says all.
-      const declaresNone = !args.config.allowRead.some((g) =>
-        atOrUnder(toRealPath(path.resolve(args.cwd, g)), cwd),
+      const declaresNone = ![...args.config.allowRead, ...(args.config.globEntries ?? [])].some(
+        (g) => atOrUnder(toRealPath(path.resolve(args.cwd, g)), cwd),
       )
       const readInCwd = (v: SandboxViolation): boolean =>
         v.hint !== true &&

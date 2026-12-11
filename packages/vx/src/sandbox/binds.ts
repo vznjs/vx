@@ -295,10 +295,28 @@ function wallParents(root: string, walls: readonly string[]): Array<[string, str
  * read-only remount, so the task enters an empty, read-only directory.
  */
 export function withCwd(wrapped: string, cwd: string | undefined): string {
-  if (cwd === undefined) return wrapped
+  return cwd === undefined ? wrapped : withDirs(wrapped, [cwd])
+}
+
+/**
+ * Linux: each directory a glob grant matched, as an entry only (M,
+ * 2026-12-11: a glob matches exactly what it says). Where a grant or a
+ * bind already shows it, `--dir` finds it there and changes nothing;
+ * under a mask it is made empty and, with the mask, read-only (a scratch
+ * mask stays writable, and what is written there goes with the sandbox).
+ */
+export function withEntries(wrapped: string, entries: readonly string[] | undefined): string {
+  // Seen when the grants resolved: one gone since (an upstream clean)
+  // would have bwrap make it under a read-only bind and fail the spawn.
+  const here = (entries ?? []).filter((d) => statOrAbsent(d)?.isDirectory() === true)
+  return here.length === 0 ? wrapped : withDirs(wrapped, here)
+}
+
+function withDirs(wrapped: string, dirs: readonly string[]): string {
   for (const m of wrapped.matchAll(SHELL_WORD)) {
     if (m[0] !== '--') continue
-    return `${wrapped.slice(0, m.index)}--dir ${shellQuote(cwd)} ${wrapped.slice(m.index)}`
+    const words = dirs.map((d) => `--dir ${shellQuote(d)} `).join('')
+    return `${wrapped.slice(0, m.index)}${words}${wrapped.slice(m.index)}`
   }
   return wrapped
 }

@@ -434,7 +434,8 @@ const releaseTasks = {
               allow: {
                 // The plugin packages are discovered across packages/, and
                 // @vzn/vx ships the repo's README, LICENSE and agent skill.
-                read: ['.', '../*', '../../README.md', '../../LICENSE', '../../skills/'],
+                // `../*` would give each package's folder, not its files.
+                read: ['.', '../**', '../../README.md', '../../LICENSE', '../../skills/'],
                 write: ['dist/npm/'],
               },
             },

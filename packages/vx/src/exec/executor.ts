@@ -32,6 +32,12 @@ export interface ResolvedSandboxConfig {
    * it matches that the task creates lands.
    */
   writeGlobs?: readonly string[]
+  /**
+   * Linux: directories a glob grant matched, made empty and read-only in
+   * the task's view where nothing else shows them (`withEntries`): the
+   * entry, never the contents, as seatbelt's exact match gives.
+   */
+  globEntries?: readonly string[]
   /** Linux: write grants spelled through a link in the project, bound there too (`linkedWriteBinds`). */
   linkedWrites?: readonly { readonly link: string; readonly target: string }[]
   /** Linux: each link a read grant is spelled through in the project, laid as the link it is (`readGrantLinks`). */

@@ -18,6 +18,12 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Match a glob grant exactly on Linux and macOS
+
+A sandbox glob grant gives a folder it matches, not its contents. On Linux `read: ['src/*']` does not read `src/sub/a.txt`. On macOS a write glob does not cover what is in a folder it matches.
+
+Write `src/**` for a folder's contents.
+
 ### Let an affected answer name the moved dependencies
 
 `FingerprintClaim.affected` returns Iterable&lt;string | ExternalMoved>, not Iterable&lt;string>.

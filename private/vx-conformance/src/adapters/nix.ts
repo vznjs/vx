@@ -105,16 +105,23 @@ function globBody(g: string): string {
  * Workspace-root-relative regexes for `globs` under `dir`: a file matches
  * one, or sits in a directory that does. `!` globs go to the exclusions.
  */
-export function globRegexes(dir: string, globs: string[]): { inc: string[]; exc: string[] } {
+export function globRegexes(
+  dir: string,
+  globs: string[],
+  /** A sandbox grant: a glob's last segment matches a folder's entry, not its contents (vx, 2026-12-11). */
+  exact = false,
+): { inc: string[]; exc: string[] } {
   const prefix = dir === '.' ? '' : `${escapeRe(dir)}/`
   // A `.` segment is the directory it sits in: `src/.` is `src`.
-  const re = (g: string) =>
-    `${prefix}${globBody(
-      g
-        .replace(/(^|\/)\.(?=\/|$)/g, '$1')
-        .replace(/^\/+/, '')
-        .replace(/\/+$/, ''),
-    )}(/.*)?`
+  const re = (g: string) => {
+    const body = g
+      .replace(/(^|\/)\.(?=\/|$)/g, '$1')
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
+    // Braces are alternatives and an escaped bracket a name: vx binds both whole.
+    const whole = !exact || !/(?<!\\)[*?[]/.test(body.slice(body.lastIndexOf('/') + 1))
+    return `${prefix}${globBody(body)}${whole ? '(/.*)?' : ''}`
+  }
   return {
     inc: globs.filter((g) => !g.startsWith('!')).map(re),
     exc: globs.filter((g) => g.startsWith('!')).map((g) => re(g.slice(1))),
@@ -160,8 +167,8 @@ function specs(ws: WorkspaceSpec) {
       )
       const outs = [globRegexes(dir, spec.outputs ?? []), globRegexes('.', spec.rootOutputs ?? [])]
       const results = outs.flatMap((o) => o.inc)
-      const pick = (at: string, globs: string[], not: string[]) => {
-        const g = globRegexes(at, globs)
+      const pick = (at: string, globs: string[], not: string[], exact = false) => {
+        const g = globRegexes(at, globs, exact)
         return { inc: g.inc, exc: [...g.exc, ...not] }
       }
       const sel = [
@@ -170,7 +177,9 @@ function specs(ws: WorkspaceSpec) {
           : { tracked: true, ...pick(dir, ['**'], nested) },
         ...(spec.rootInputs ? [{ tracked: false, ...pick('.', spec.rootInputs, []) }] : []),
         // A granted read reaches the sandbox as Nix lets a file in: a source, which keys it.
-        ...(spec.sandbox?.read ? [{ tracked: false, ...pick(dir, spec.sandbox.read, []) }] : []),
+        ...(spec.sandbox?.read
+          ? [{ tracked: false, ...pick(dir, spec.sandbox.read, [], true) }]
+          : []),
       ]
       out[`${name}#${t}`] = {
         name: `${name}-${t}`.replace(/[^A-Za-z0-9+._?=-]/g, '_').replace(/^\./, '_'),

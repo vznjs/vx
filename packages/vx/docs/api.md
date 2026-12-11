@@ -2595,6 +2595,7 @@ export interface ResolvedSandboxConfig {
   allowWrite: readonly string[]
   pendingWrites?: readonly string[]
   writeGlobs?: readonly string[]
+  globEntries?: readonly string[]
   linkedWrites?: readonly { readonly link: string; readonly target: string }[]
   linkedReads?: readonly { readonly at: string; readonly text: string }[]
   network?: true | readonly string[]
