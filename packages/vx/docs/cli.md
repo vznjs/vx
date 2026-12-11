@@ -6536,7 +6536,7 @@ success  @demo/web#test  1.20s
 - `--follow` prints a task's output as `@demo/web#test │ <line>`, each end
   as `success  @demo/web#test  1.20s`, each warning as `warn  …`.
 - A line the task wrote in pieces prints whole; one not ended prints at
-  the task's end, or once 64 KiB long.
+  the task's end, before a warning, or once 64 KiB long.
 - `--follow --format json`: the snapshot line, then one event per line,
   each with a `kind` (`schemas/last.json`'s `event`).
 - A character the socket splits across two reads prints whole, not as

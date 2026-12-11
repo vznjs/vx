@@ -152,7 +152,7 @@ it('a character the socket splits across reads arrives whole', async () => {
 
 // Each chunk printed as its own line broke `printf abc; sleep 1; echo def`
 // into `abc` and `def`.
-it('a followed line split across chunks prints whole, an unended one at its end', async () => {
+it('a followed line split across chunks prints whole, an unended one at its end or a warning', async () => {
   const other = await makeWorkspace({ prefix: 'vx-last-live-lines-' })
   const line = (o: unknown) => `${JSON.stringify(o)}\n`
   const out = (chunk: string) => line({ kind: 'task:stdout', taskId: 'a#t', chunk })
@@ -173,6 +173,8 @@ it('a followed line split across chunks prints whole, an unended one at its end'
             s.flush()
             await Bun.sleep(20)
           }
+          s.write(out('-ready'))
+          s.write(line({ kind: 'run:status', line: 'a warning', warn: true }))
           s.write(
             line({
               kind: 'task:complete',
@@ -196,9 +198,11 @@ it('a followed line split across chunks prints whole, an unended one at its end'
       expect(lines.map((l) => l.trim())).toEqual([
         'a#t │ abcdef',
         'a#t │ xy',
-        'a#t │ tail',
+        // A warning prints below the partial line it came after.
+        'a#t │ tail-ready',
         expect.stringContaining('success  a#t'),
       ])
+      expect(text.indexOf('a#t │ tail-ready')).toBeLessThan(text.indexOf('a warning'))
     } finally {
       srv.stop(true)
     }

@@ -730,7 +730,8 @@ async function printLive(
       const e = parsed(text)
       const event =
         typeof e === 'object' && e !== null ? formatLiveEvent(e as WireEvent, open) : undefined
-      if (event !== undefined) ui.print('out', event)
+      // One print each: blocks in one print stand a blank line apart.
+      for (const b of event === undefined ? [] : [event].flat()) ui.print('out', b)
     }
   }
   const open = new OpenLines()
@@ -854,11 +855,11 @@ class OpenLines {
       return [[taskId, text]]
     }
     this.open.delete(key)
-    if (end < text.length - 1) this.open.set(key, { taskId, text: text.slice(end + 1) })
-    return text
-      .slice(0, end)
-      .split('\n')
-      .map((l) => [taskId, l])
+    const lines = text.slice(0, end).split('\n')
+    const rest = text.slice(end + 1)
+    if (rest.length >= OPEN_LINE_CHARS) lines.push(rest)
+    else if (rest !== '') this.open.set(key, { taskId, text: rest })
+    return lines.map((l) => [taskId, l])
   }
 
   /** What is open, each its own line: of one task, or of every task. */
@@ -877,7 +878,7 @@ const liveLines = (lines: Array<[string, string]>): ui.Inline[] =>
   lines.map(([id, l]): ui.Inline => [ui.id(id), ui.dim(' │ '), ui.tone('plain', l)])
 
 /** One followed event: a task's output under its id, an end, a warning. */
-function formatLiveEvent(e: WireEvent, open: OpenLines): ui.Block | undefined {
+function formatLiveEvent(e: WireEvent, open: OpenLines): ui.Block | ui.Block[] | undefined {
   switch (e.kind) {
     case 'task:stdout':
     case 'task:stderr': {
@@ -891,8 +892,14 @@ function formatLiveEvent(e: WireEvent, open: OpenLines): ui.Block | undefined {
         ui.id(e.outcome.taskId),
         ui.dim(`  ${fmtMs(e.outcome.durationMs)}`),
       ])
-    case 'run:status':
-      return 'warn' in e ? ui.status('warn', 'warn', Bun.stripANSI(e.line)) : undefined
+    case 'run:status': {
+      if (!('warn' in e)) return undefined
+      // A held partial line is older than the warning, as the run's own
+      // kept-server lines are.
+      const held = liveLines(open.flush())
+      const warn = ui.status('warn', 'warn', Bun.stripANSI(e.line))
+      return held.length === 0 ? warn : [ui.text(...held), warn]
+    }
     default:
       return undefined
   }
