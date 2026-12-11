@@ -2592,6 +2592,16 @@ function validateSandbox(sandbox: unknown, where: string): void {
       if (g[f] === undefined) continue
       assertStringArray(g[f], `${where}.sandbox.allow.${f}`)
       assertOwnHome(g[f] as string[], `${where}.sandbox.allow.${f}`)
+      // A task glob's `!` takes back; a grant has no exclusion, so
+      // `['d/**', '!d/x']` granted all of `d` and a path named `!d/x`,
+      // and inputs beside it that took `d/x` back replayed it stale.
+      const neg = (g[f] as string[]).find((p) => p.startsWith('!'))
+      if (neg !== undefined) {
+        throw new UserError(
+          `${where}.sandbox.allow.${f}: ${JSON.stringify(neg)} starts with '!', but a grant ` +
+            `excludes nothing: grant only what the task reads`,
+        )
+      }
     }
     // SRT's Linux observer reports a write's path with each control
     // character turned into a space, so a write a grant holding one covers

@@ -2438,6 +2438,8 @@ export default defineProject({
 - `read: ['src/*/**']`: what is inside each folder of `src`, never a
   file lying in `src` itself, as inputs read it. A write grant keeps
   such a file, since macOS cannot tell it from a folder.
+- `read: ['src/**', '!src/x']` is refused by `vx lock`: a grant
+  excludes nothing, so grant only what the task reads.
 - `read: ['src/*/']` is `src/*/**`, as in a task glob: what is inside
   each folder of `src`, never the file `src/a.txt`.
 - `read: ['cfg/**']` where `cfg` is a file grants nothing: there is
