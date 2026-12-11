@@ -195,8 +195,10 @@ export function canonicalBaselines(
  * Linux: does some mount hold the task's cwd? bwrap enters the old cwd
  * only if it exists in the new root, and otherwise `$HOME`, with no word:
  * a project granted no read ran in the home directory, where `cat x.txt`
- * read `~/x.txt`. A grant at or above the cwd holds it, and so does an
- * existing one below (bwrap builds the path to a bind). When none does,
+ * read `~/x.txt`. A grant at or above the cwd holds it, unless a denied
+ * directory between them wipes it: `write: ['~/']` over a workspace in
+ * home is under the workspace's deny, and the task ran in `$HOME`. An
+ * existing grant below holds it too (bwrap builds the path to a bind). When none does,
  * the cwd is denied instead: an empty directory the task enters, whose
  * reads are refused and reported as the anchor's are. A single-package
  * workspace's cwd is its anchor, denied already; the runtime takes the
@@ -207,10 +209,13 @@ export function cwdMounted(
   fs: {
     allowRead?: readonly string[] | undefined
     allowWrite?: readonly string[] | undefined
+    denyRead?: readonly string[] | undefined
   },
 ): boolean {
+  const wiped = (p: string): boolean =>
+    (fs.denyRead ?? []).some((d) => d !== p && atOrUnder(d, p) && atOrUnder(cwd, d))
   return [...(fs.allowRead ?? []), ...(fs.allowWrite ?? [])].some(
-    (p) => atOrUnder(cwd, p) || (atOrUnder(p, cwd) && existsSync(p)),
+    (p) => (atOrUnder(cwd, p) && !wiped(p)) || (atOrUnder(p, cwd) && existsSync(p)),
   )
 }
 

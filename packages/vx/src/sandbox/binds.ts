@@ -453,7 +453,7 @@ function punchedWriteGlobs(
  */
 export function punchWalls(readPath: string, walls: readonly string[]): string[] {
   if (process.platform !== 'linux') return [readPath]
-  const under = walls.filter((w) => w !== readPath && w.startsWith(readPath + path.sep))
+  const under = walls.filter((w) => w !== readPath && atOrUnder(w, readPath))
   if (under.length === 0) return [readPath]
   let entries: string[]
   try {

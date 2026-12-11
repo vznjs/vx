@@ -764,6 +764,22 @@ describe('a root project stops at the walls: nested projects, .git, .vx', () => 
     },
   )
 
+  // `/` + the separator is `//`, which no wall starts with: `read: ['/']`
+  // went to SRT whole, under the workspace's deny, and the task saw none
+  // of its project and ran in `$HOME`.
+  it.skipIf(process.platform !== 'linux')(
+    'a read grant of / is punched around the walls',
+    async () => {
+      await walled()
+      const r = await sandboxRequestFor(rootNode(), { allow: { read: ['/'] } }, root, undefined, [])
+      expect([
+        r.sandbox.config.allowRead.includes('/'),
+        r.sandbox.config.allowRead.includes(path.join(root, '.git')),
+        r.sandbox.config.allowRead.some((p) => p.startsWith(root + path.sep)),
+      ]).toEqual([false, false, true])
+    },
+  )
+
   it('CONTROL: a leaf project, and a grant naming a wall on purpose, stay whole', async () => {
     await walled()
     const leaf = await sandboxRequestFor(
