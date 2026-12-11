@@ -96,18 +96,19 @@ export const vx: Adapter = {
                               ...(spec.sandbox.hermetic ? { hermetic: true } : {}),
                               allow: {
                                 // A root input or output is declared, so granted: by absolute path, as grants outside the project are.
+                                // A grant excludes nothing (vx lock refuses a `!` one): an input's `!` stays out.
                                 read: [
                                   ...(spec.inputs ?? []),
                                   ...(spec.rootInputs ?? []).map((g) => path.join(dir, g)),
                                   ...(spec.sandbox.read ?? []),
-                                ],
+                                ].filter((g) => !g.startsWith('!')),
                                 // The harness marks an isolated task's start and end there.
                                 write: [
                                   ...(spec.outputs ?? []),
                                   ...(spec.rootOutputs ?? []).map((g) => path.join(dir, g)),
                                   ...(spec.sandbox.write ?? []),
                                   `${path.dirname(path.join(dir, ISOLATED_RAN))}/`,
-                                ],
+                                ].filter((g) => !g.startsWith('!')),
                                 ...(spec.sandbox.network ? { network: spec.sandbox.network } : {}),
                               },
                             },
