@@ -105,8 +105,33 @@ const ESCAPED_WILDCARD = /(?:^|[^\\])(?:\\\\)*\\[*?]/
 
 const warnedUnspellable = new Set<string>()
 
+/**
+ * A class opened by `[!` or `[^`. A task's glob and its inputs read it as
+ * "any character but these"; SRT has no negation and reads the `!` or `^`
+ * as a member, so `src/[!_]*` granted `src/!x` and `src/_private.ts`, which
+ * inputs `src/[!_]*` do not key, and never `src/index.ts`.
+ */
+const NEGATED_CLASS = /(?:^|[^\\])(?:\\\\)*\[[!^][^\]]*\]/
+
 /** Whether seatbelt's SRT can take `grant` as written; said once when not. */
 function seatbeltSpells(grant: string, kind: 'read' | 'write', name: boolean): boolean {
+  const negated = name ? null : NEGATED_CLASS.exec(grant)
+  if (negated !== null) {
+    if (!warnedUnspellable.has(`${kind} ${grant}`)) {
+      warnedUnspellable.add(`${kind} ${grant}`)
+      const at = grant.indexOf('[', negated.index)
+      notify({
+        kind: 'line',
+        tone: 'warn',
+        text:
+          `[vx] sandbox: the ${kind} grant ${grant} holds the negated class ` +
+          `${grant.slice(at, grant.indexOf(']', at) + 1)}, which the macOS sandbox cannot ` +
+          `spell, so it is not granted. List what it should match, or grant the directory ` +
+          `above it: ${grant.slice(0, grant.lastIndexOf(path.sep, at) + 1)}\n`,
+      })
+    }
+    return false
+  }
   const m = name ? /[*?]/.exec(grant) : ESCAPED_WILDCARD.exec(grant)
   if (m === null) return true
   const at = name ? m.index : m.index + m[0].length - 2
@@ -346,7 +371,8 @@ export function darwinAncestorRules(
     const cut = head.lastIndexOf('/')
     const top = named !== undefined ? path.dirname(named) : head.slice(0, cut) || '/'
     for (let d = top; inside(d); d = path.dirname(d)) literals.add(d)
-    if (named !== undefined || g.includes('\\')) continue
+    // A negated class is no grant on macOS (`seatbeltSpells`): no listing below it.
+    if (named !== undefined || g.includes('\\') || NEGATED_CLASS.test(g)) continue
     let re = top === '/' ? '' : regexLiteral(top)
     for (const part of g
       .slice(cut + 1)

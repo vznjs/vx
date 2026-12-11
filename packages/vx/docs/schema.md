@@ -2442,6 +2442,9 @@ export default defineProject({
   nothing inside it, and inputs `cfg/**` key nothing either.
 - `read: ['pages/\\[id\\].tsx']`: `[id]` is a class, as in a task glob,
   so a Next.js route is granted escaped.
+- `read: ['src/[!_]*']`: a negated class works on Linux. The macOS
+  sandbox cannot spell one, so there the grant is left out with a
+  warning: list what it should match instead.
 - `read: ['c{a,b}']` grants `ca` and `cb`, on both platforms; a range,
   `{1..3}`, too.
 - `write: ['g/{a,b}.txt']` is two file grants.
