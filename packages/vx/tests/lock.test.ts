@@ -390,6 +390,26 @@ describe('vx lock (e2e)', () => {
     TIMEOUT,
   )
 
+  // Cut at 60 characters from the start, two long commands alike in their
+  // head showed the same text on both sides of the arrow.
+  it(
+    'a drift line cuts two long values from where they part',
+    async () => {
+      const head = 'echo ' + 'x'.repeat(80)
+      const cfg = (tail: string) =>
+        `export default { tasks: { build: { exec: { command: '${head} ${tail}' } } } }\n`
+      await addProject(root, 'app', cfg('one'))
+      expect((await vx(root, ['lock'], {})).code).toBe(0)
+      await writeFile(path.join(root, 'packages', 'app', 'vx.config.mjs'), cfg('two'))
+      const check = await vx(root, ['lock', '--check'], {})
+      expect(check.code).toBe(1)
+      expect(check.err).toContain(
+        `tasks.build.exec.command: …${'x'.repeat(19)} one" → …${'x'.repeat(19)} two"`,
+      )
+    },
+    TIMEOUT,
+  )
+
   // The drift line cut a long value at 60 characters before masking it, so
   // the whole-value match missed and `"A_KEY":"sup3rsecre…` showed the
   // secret's head.
