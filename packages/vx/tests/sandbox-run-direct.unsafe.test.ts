@@ -462,6 +462,25 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
     ]).toEqual([false, [true]])
   })
 
+  // A write grant above the denied workspace (`~/` over a checkout in
+  // home) is wiped by that deny's tmpfs, yet it counted as holding the cwd:
+  // the task ran in `$HOME`, and its `mkdir out` landed there.
+  it('runs in its own cwd under a write grant above the denied workspace', async () => {
+    const ws = path.join(dir, 'ws')
+    const proj = path.join(ws, 'proj')
+    await mkdir(proj, { recursive: true })
+    const pwd = await runSandboxed(
+      args('pwd', {
+        cwd: proj,
+        baseAllowRead: [],
+        baseDenyRead: [ws],
+        reportWithin: proj,
+        config: resolveSandboxConfig({ allow: { write: [dir] } }, proj),
+      }),
+    )
+    expect([pwd.exitCode, pwd.stdout.trim()]).toEqual([0, proj])
+  })
+
   // SRT reads any Linux read path holding `[` as a glob, where a bracket
   // opens a class: a Next.js route granted by its escaped name matched,
   // was never mounted, and its denial went unreported (a listed grant),
