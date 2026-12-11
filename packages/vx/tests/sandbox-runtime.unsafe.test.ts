@@ -1125,7 +1125,7 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
                 entryWrite: {
                   exec: {
                     command: 'test -d ${stem}-1 && echo x > ${stem}-1/entry.lock',
-                    sandbox: { allow: { read: ['.'], write: ['${stem}-*/'] } },
+                    sandbox: { allow: { read: ['.'], write: ['${stem}-*'] } },
                   },
                 },
                 // A read grant over the glob's folder binds it writable

@@ -561,6 +561,19 @@ const reads: Case[] = [
   }),
 
   sandboxCase({
+    id: 'sandbox/trailing-slash-glob-grant-file-hidden',
+    title: 'An isolated task granted `cfg/*/` cannot read the file `cfg/a.cfg`',
+    why: 'A glob ending in a slash names what is inside each folder it matches, as `cfg/*/**` does. Inputs read `cfg/*/` that way, so the file `cfg/a.cfg` is in no key. A grant that let it in would read bytes no key covers, and an edit to it would replay a stale result.',
+    from: ['sandbox-grants.unsafe'],
+    workspace: isoOne(
+      'mkdir -p dist && cat cfg/a.cfg > dist/out.txt',
+      { read: ['cfg/*/'] },
+      { 'cfg/a.cfg': '1\n', 'cfg/sub/b.cfg': '2\n' },
+    ),
+    steps: fails(),
+  }),
+
+  sandboxCase({
     id: 'sandbox/glob-grant-skips-link-out-of-project',
     title: 'A glob grant in a project does not reach another project through a link it matches',
     why: 'A link named `shared` that points into another project matches `*`, but following it reads files the user never meant to grant. Those files key nothing here, so an edit there replays a stale result. A glob reaches no further through a link than a folder grant would.',
