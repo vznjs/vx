@@ -13,6 +13,7 @@ import {
   lstatOrAbsent,
   notify,
   scannable,
+  statOrAbsent,
   UserError,
 } from '../util/index.js'
 import { scratchWrites } from './binds.js'
@@ -316,21 +317,18 @@ export function resolveSandboxConfig(
   const globs: string[] = []
   const linked: Array<{ link: string; target: string }> = []
   const linkedReads: Array<{ at: string; text: string }> = []
+  const entries: string[] = []
   const r: ResolvedSandboxConfig = {
     allowRead: expandGrants(
       (a.read ?? []).flatMap(grantAlternatives).map((p) => {
         for (const l of readLinkSpellings(p, projectDir, cfg.hermetic === true, root))
           if (!linkedReads.some((o) => o.at === l.at)) linkedReads.push(l)
-        const real = resolve(p)
-        // An escaped bracket names a path, which SRT reads as a subpath.
-        // Only in the workspace, whose walls the profile denies last: a
-        // credential store is a plain deny, and `~/.cache/*` taken whole
-        // would read past it.
-        return namedPath(real) === undefined && atOrUnder(real, toRealPath(root))
-          ? wholeOnMac(real)
-          : real
+        return resolve(p)
       }),
       walls,
+      undefined,
+      undefined,
+      entries,
     ),
     allowWrite: expandGrants(
       (a.write ?? []).flatMap(grantAlternatives).map((p) => {
@@ -338,17 +336,17 @@ export function resolveSandboxConfig(
         assertWriteStaysHome(p, real, projectDir, walls)
         const link = linkSpelling(p, real, projectDir, root)
         if (link !== undefined) linked.push(link)
-        // `/tmp/pnpm-store-operation-locks-*/` covered the directory and
-        // not the lock file pnpm 12 opens inside it (`wholeOnMac`).
-        return wholeOnMac(real)
+        return real
       }),
       walls,
       pending,
       globs,
+      entries,
     ),
   }
   if (pending.length > 0) r.pendingWrites = pending
   if (globs.length > 0) r.writeGlobs = globs
+  if (entries.length > 0) r.globEntries = [...new Set(entries)]
   if (linked.length > 0) r.linkedWrites = linked
   if (linkedReads.length > 0) r.linkedReads = linkedReads
   if (process.platform === 'darwin') {
@@ -408,19 +406,6 @@ export function resolveSandboxConfig(
 }
 
 /**
- * A directory a glob matches is granted whole, as Linux's bind of the hit
- * makes it: `<glob>/**` collapses below into the glob and its subtree.
- * SRT compiles a glob as an exact regex, so on macOS `read: ['src/*']`
- * showed `src/sub` and nothing in it, where Linux read all of it, and a
- * task passed on one and failed on the other (2026-12-10).
- */
-function wholeOnMac(real: string): string {
-  return process.platform !== 'linux' && !isMountableLiteral(real) && !/\/\*\*(?:\/\*)?$/.test(real)
-    ? `${real}/**`
-    : real
-}
-
-/**
  * Grant paths, with globs handled per platform.
  *
  * macOS: SRT's own `pathFilter` turns a glob into `(regex …)` and a literal
@@ -459,6 +444,8 @@ function expandGrants(
   unmatched?: string[],
   /** Write globs only: where every pattern is put, matched or not. */
   patterns?: string[],
+  /** Linux: directories a glob matched, shown as entries only (`globEntries`). */
+  entries?: string[],
 ): string[] {
   // A pattern covering a directory WHOLE is that directory. `<d>/**/*` and
   // `<d>/**` match everything UNDER `<d>` and never `<d>` itself, so a task
@@ -473,10 +460,14 @@ function expandGrants(
   // the runtime inside it (2026-09-29). Not `<d>/**`: SRT strips a trailing
   // `/**` before it compiles the regex (`removeTrailingGlobSuffix`), which
   // CI's `cp: .a1.tmp/f: Operation not permitted` showed.
+  //
+  // On Linux a collapsed glob's hits are bound whole: the pattern said so.
+  const whole = new Set<string>()
   const collapsed = paths.flatMap((p) => {
     const m = /^(.*?)\/\*\*(?:\/\*)?$/.exec(p)
     if (m === null) return [p]
     const dir = m[1]!
+    whole.add(dir)
     return process.platform !== 'linux' && !isMountableLiteral(dir) ? [dir, `${dir}/**/*`] : [dir]
   })
   if (process.platform !== 'linux') return collapsed
@@ -519,8 +510,21 @@ function expandGrants(
         walls.some((w) => atOrUnder(w, real))
       )
         continue
-      out.push(abs)
       hits++
+      // A glob matches exactly what it says on both platforms (M,
+      // 2026-12-11): `src/*` over `src/sub` gives the folder's entry, never
+      // what is inside, as seatbelt's exact regex does. Bound, the hit was
+      // the whole folder, and `inputs: ['src/*']` beside it keyed none of
+      // what the task read there. `src/**` names the contents.
+      if (
+        !whole.has(p) &&
+        namedPath(p) === undefined &&
+        statOrAbsent(abs)?.isDirectory() === true
+      ) {
+        entries?.push(abs)
+        continue
+      }
+      out.push(abs)
     }
     if (hits === 0) unmatched?.push(p)
   }

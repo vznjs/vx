@@ -296,8 +296,8 @@
 #2gnfr6u
 {"description":"tag a green main commit with its next version, release it, dispatch the publish","exec":{"command":"bun scripts/auto-release.ts","env":{"passThrough":["VX_RELEASE_SHA","GITHUB_REPOSITORY","GH_TOKEN"],"secret":["GH_TOKEN"]},"sandbox":{"allow":{"network":["api.github.com"],"read":[".","../../.git"]}}}}
 	release.github.tag
-#bc9tfeo
-{"dependsOn":["release.npm.darwin.prove"],"description":"assemble the darwin npm packages under dist/npm (scripts/build-npm.ts)","exec":{"command":"bun scripts/release.ts assemble darwin","env":{"passThrough":["VX_RELEASE_VERSION"]},"platforms":["darwin-arm64"],"sandbox":{"allow":{"read":[".","../*","../../README.md","../../LICENSE","../../skills/"],"write":["dist/npm/"]}},"timeout":"5m"}}
+#eu785o8
+{"dependsOn":["release.npm.darwin.prove"],"description":"assemble the darwin npm packages under dist/npm (scripts/build-npm.ts)","exec":{"command":"bun scripts/release.ts assemble darwin","env":{"passThrough":["VX_RELEASE_VERSION"]},"platforms":["darwin-arm64"],"sandbox":{"allow":{"read":[".","../**","../../README.md","../../LICENSE","../../skills/"],"write":["dist/npm/"]}},"timeout":"5m"}}
 	release.npm.darwin.assemble
 #nea498t
 {"description":"make sure npm can publish with provenance (>= 11.5.1, sigstore intact)","exec":{"command":"bun scripts/release.ts npm","platforms":["darwin-arm64"],"sandbox":{"allow":{"machLookup":["com.apple.SystemConfiguration.DNSConfiguration"],"network":["registry.npmjs.org"],"read":["."],"write":["dist/npm-cli/","~/.npm/"]}},"timeout":"5m"}}
@@ -308,8 +308,8 @@
 #hlvtnyx
 {"dependsOn":["release.npm.darwin.assemble","release.npm.darwin.check"],"description":"npm publish the darwin packages under dist/npm, skipping any already on the registry","exec":{"command":"bun scripts/release.ts publish darwin","env":{"passThrough":["VX_RELEASE_VERSION","GITHUB_ACTIONS","ACTIONS_ID_TOKEN_REQUEST_URL","ACTIONS_ID_TOKEN_REQUEST_TOKEN","GITHUB_WORKFLOW_REF","GITHUB_REPOSITORY","GITHUB_REPOSITORY_ID","GITHUB_REPOSITORY_OWNER_ID","GITHUB_SERVER_URL","GITHUB_EVENT_NAME","GITHUB_REF","GITHUB_SHA","GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT","RUNNER_ENVIRONMENT"],"secret":["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]},"platforms":["darwin-arm64"],"sandbox":{"allow":{"machLookup":["com.apple.SystemConfiguration.DNSConfiguration"],"network":["registry.npmjs.org","*.actions.githubusercontent.com","fulcio.sigstore.dev","rekor.sigstore.dev","tuf-repo-cdn.sigstore.dev"],"read":["."],"write":["~/.npm/"]}},"timeout":"30m"}}
 	release.npm.darwin.publish
-#2v6cfbg
-{"dependsOn":["release.npm.linux.prove","compile.bun.linux-x64","compile.bun.linux-arm64"],"description":"assemble the linux npm packages under dist/npm (scripts/build-npm.ts)","exec":{"command":"bun scripts/release.ts assemble linux","env":{"passThrough":["VX_RELEASE_VERSION"]},"platforms":["linux-x64"],"sandbox":{"allow":{"read":[".","../*","../../README.md","../../LICENSE","../../skills/"],"write":["dist/npm/"]}},"timeout":"5m"}}
+#tdhdodk
+{"dependsOn":["release.npm.linux.prove","compile.bun.linux-x64","compile.bun.linux-arm64"],"description":"assemble the linux npm packages under dist/npm (scripts/build-npm.ts)","exec":{"command":"bun scripts/release.ts assemble linux","env":{"passThrough":["VX_RELEASE_VERSION"]},"platforms":["linux-x64"],"sandbox":{"allow":{"read":[".","../**","../../README.md","../../LICENSE","../../skills/"],"write":["dist/npm/"]}},"timeout":"5m"}}
 	release.npm.linux.assemble
 #22drpgz
 {"description":"make sure npm can publish with provenance (>= 11.5.1, sigstore intact)","exec":{"command":"bun scripts/release.ts npm","platforms":["linux-x64"],"sandbox":{"allow":{"machLookup":["com.apple.SystemConfiguration.DNSConfiguration"],"network":["registry.npmjs.org"],"read":["."],"write":["dist/npm-cli/","~/.npm/"]}},"timeout":"5m"}}

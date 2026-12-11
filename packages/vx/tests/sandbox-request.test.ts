@@ -492,6 +492,10 @@ describe('a write grant that leaves the project through a link is refused', () =
   })
 })
 
+/** What a read glob shows: the files it binds and the folders it gives as entries. */
+const shown = (c: { allowRead: readonly string[]; globEntries?: readonly string[] }): string[] =>
+  [...c.allowRead, ...(c.globEntries ?? [])].sort()
+
 // On Linux a glob grant is expanded to its hits and each bound, and bwrap
 // binds a link by its target: `read: ['*']` over `shared -> ../b/src` bound
 // project b readable, where `read: ['.']` did not, and a cached task
@@ -504,7 +508,7 @@ describe.skipIf(process.platform !== 'linux')('a glob grant takes no link out of
     await symlink('../b/src', path.join(dir, 'shared'))
     await symlink('real', path.join(dir, 'alias'))
     const r = await sandboxRequestFor(node(), { allow: { read: ['*'] } }, root, undefined)
-    expect([...r.sandbox.config.allowRead].sort()).toEqual(
+    expect(shown(r.sandbox.config)).toEqual(
       ['alias', 'real', 'x.txt'].map((n) => path.join(dir, n)),
     )
   })
@@ -564,8 +568,8 @@ describe('a root project stops at the walls: nested projects, .git, .vx', () => 
       await writeFile(path.join(root, 'packages/b/src/x.ts'), '')
       await writeFile(path.join(root, 'src/y.ts'), '')
       const read = async (grant: string) =>
-        [
-          ...(
+        shown(
+          (
             await sandboxRequestFor(
               rootNode(),
               { allow: { read: [grant] } },
@@ -573,10 +577,11 @@ describe('a root project stops at the walls: nested projects, .git, .vx', () => 
               undefined,
               nested(),
             )
-          ).sandbox.config.allowRead,
-        ].sort()
+          ).sandbox.config,
+        )
+      // A folder holding a wall is its entry only, so nothing in it shows.
       expect(await read('*')).toEqual(
-        ['package.json', 'packages/c', 'src'].map((n) => path.join(root, n)),
+        ['.vx', 'package.json', 'packages', 'src'].map((n) => path.join(root, n)),
       )
       expect(await read('packages/*')).toEqual([path.join(root, 'packages/c')])
       expect(await read('**/*.ts')).toEqual([path.join(root, 'src/y.ts')])
@@ -624,7 +629,7 @@ describe('a root project stops at the walls: nested projects, .git, .vx', () => 
         undefined,
         nested(),
       )
-      expect([...r.sandbox.config.allowRead].sort()).toEqual(
+      expect(shown(r.sandbox.config)).toEqual(
         ['packages/bb', 'packages/c'].map((n) => path.join(root, n)),
       )
     },

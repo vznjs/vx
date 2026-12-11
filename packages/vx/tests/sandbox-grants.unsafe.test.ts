@@ -1770,7 +1770,7 @@ describe('resolveSandboxConfig', () => {
   // scan's `dot` and `onlyFiles` options and the warning's own conditions
   // (a hit, once per grant) could each go with the suite green.
   it.skipIf(process.platform !== 'linux')(
-    'a glob grant covers the dotfiles and directories it matches',
+    "a glob grant covers the dotfiles it matches and a folder's entry",
     async () => {
       const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-sbx-scan-')))
       try {
@@ -1779,8 +1779,13 @@ describe('resolveSandboxConfig', () => {
         await writeFile(path.join(root, 'g', 'a.txt'), '')
         const r = resolveSandboxConfig({ allow: { read: ['g/*'] } }, root)
         expect([...r.allowRead].sort()).toEqual(
-          ['g/.env', 'g/a.txt', 'g/sub'].map((f) => path.join(root, f)),
+          ['g/.env', 'g/a.txt'].map((f) => path.join(root, f)),
         )
+        // The folder is its entry only (M, 2026-12-11); `g/**` takes it whole.
+        expect(r.globEntries).toEqual([path.join(root, 'g', 'sub')])
+        const whole = resolveSandboxConfig({ allow: { read: ['g/**'] } }, root)
+        expect(whole.allowRead).toEqual([path.join(root, 'g')])
+        expect(whole.globEntries).toBeUndefined()
       } finally {
         await rm(root, { recursive: true, force: true })
       }

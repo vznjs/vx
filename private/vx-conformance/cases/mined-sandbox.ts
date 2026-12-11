@@ -500,6 +500,38 @@ const reads: Case[] = [
   }),
 
   sandboxCase({
+    id: 'sandbox/glob-grant-folder-contents-hidden',
+    title: 'An isolated task granted `cfg/*` cannot read a file inside the folder `cfg/sub`',
+    why: 'A glob names exactly what it matches: `cfg/*` matches the folder `cfg/sub`, not the files inside it. Inputs read `cfg/*` the same way, so a grant that opened the whole folder would let in files no key covers, and an edit there replays a stale result. `cfg/**` names the contents.',
+    from: ['sandbox-runtime.unsafe', 'sandbox-grants.unsafe'],
+    workspace: isoOne(
+      'mkdir -p dist && cat cfg/a.cfg cfg/sub/b.cfg > dist/out.txt',
+      { read: ['cfg/*'] },
+      {
+        'cfg/a.cfg': '1\n',
+        'cfg/sub/b.cfg': '2\n',
+      },
+    ),
+    steps: fails(),
+  }),
+
+  sandboxCase({
+    id: 'sandbox/double-star-grant-reads-folder-contents',
+    title: 'An isolated task granted `cfg/**` may read a file inside the folder `cfg/sub`',
+    why: '`**` is how a glob names everything under a folder, at any depth. A grant that stopped at the first level would fail a task that declared exactly what it reads.',
+    from: ['sandbox-runtime.unsafe', 'sandbox-grants.unsafe'],
+    workspace: isoOne(
+      'mkdir -p dist && cat cfg/a.cfg cfg/sub/b.cfg > dist/out.txt',
+      { read: ['cfg/**'] },
+      {
+        'cfg/a.cfg': '1\n',
+        'cfg/sub/b.cfg': '2\n',
+      },
+    ),
+    steps: passes({ [out('a')]: '1\n2\n' }),
+  }),
+
+  sandboxCase({
     id: 'sandbox/glob-grant-skips-link-out-of-project',
     title: 'A glob grant in a project does not reach another project through a link it matches',
     why: 'A link named `shared` that points into another project matches `*`, but following it reads files the user never meant to grant. Those files key nothing here, so an edit there replays a stale result. A glob reaches no further through a link than a folder grant would.',

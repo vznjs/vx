@@ -193,10 +193,12 @@ absolute, and expand `~` against the user's home. Globs are accepted:
 macOS passes the pattern into the policy (so it matches files created
 during the run); Linux expands it at task start, because a grant there is
 a mount. `<dir>/**` and `<dir>/**/*` collapse to `<dir>` on both, so
-`read: ['**/*']` lets a task list its own cwd. A write glob makes each
-directory it matches writable whole on both: Linux binds the hit, and
-macOS grants the glob's subtree beside it, so pnpm 12's lock directory
-grant covers the lock file inside it.
+`read: ['**/*']` lets a task list its own cwd. A glob matches exactly
+what it says, read or write, on both (2026-12-11): `src/*` over the
+folder `src/sub` gives its entry, never what is inside, as seatbelt's
+exact match does. Linux makes such a folder empty and read-only where
+nothing else shows it (`globEntries`). `src/**` names the contents, so
+pnpm 12's lock directory is `/tmp/pnpm-store-operation-locks-*/**`.
 
 There is **no inheritance** from `.vx/workspace.ts`, and nothing is
 derived from `cache`. The single grant core makes is dependencies:
@@ -1431,11 +1433,7 @@ On macOS a collapsed `<glob>/**` keeps `<glob>/**/*` beside the
 directory: seatbelt reads a glob as an exact regex and a literal as a
 subpath, so `.*.tmp` alone covered the directory and nothing inside it,
 and SRT strips a trailing `/**` before compiling, so `<glob>/**` was the
-same regex again. Every write glob and every read glob in the workspace is
-taken that way (`wholeOnMac`), as Linux binds a folder a glob matches
-whole: `read: ['src/*']` passed on Linux and failed on a Mac. A read glob
-outside the workspace stays exact: a credential store is a plain deny,
-which a later regex allow (`~/.cache/*/**/*`) would read past.
+same regex again.
 
 A write refused OUTSIDE the project is no violation (nothing a key
 reads), but it may be why the task failed: a failed task gets one note
