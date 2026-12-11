@@ -41,8 +41,11 @@ export function grantAlternatives(grant: string): string[] {
       : // `src/*/` is `src/*/**`, as a task glob reads it: resolved, the
         // slash went and the grant gave the file `src/a.txt`, which inputs
         // `src/*/` do not key.
+        // `**/` is already everything below: `**`, not `**/**`.
         g.endsWith('/')
-        ? `${g}**`
+        ? g.endsWith('**/')
+          ? g.slice(0, -1)
+          : `${g}**`
         : g,
   )
 }

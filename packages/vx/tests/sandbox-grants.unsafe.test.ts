@@ -1821,6 +1821,10 @@ describe('resolveSandboxConfig', () => {
       await writeFile(path.join(root, 'src', 'a.txt'), '')
       const r = resolveSandboxConfig({ allow: { read: ['src/*/'] } }, root)
       expect([r.allowRead, r.globEntries]).toEqual([[path.join(root, 'src', 'sub')], undefined])
+      // `**/` is everything below, bound whole as `**` is.
+      expect(resolveSandboxConfig({ allow: { read: ['**/'] } }, root).allowRead).toEqual(
+        resolveSandboxConfig({ allow: { read: ['**'] } }, root).allowRead,
+      )
       // A literal keeps its meaning: the path itself, file or folder.
       const lit = resolveSandboxConfig({ allow: { read: ['src/a.txt/', 'src/'] } }, root)
       expect(lit.allowRead).toEqual([path.join(root, 'src', 'a.txt'), path.join(root, 'src')])
