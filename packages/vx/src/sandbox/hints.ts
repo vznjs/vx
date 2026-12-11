@@ -683,13 +683,20 @@ const GIT_COMMIT_FILES = /^(?:HEAD|ORIG_HEAD|FETCH_HEAD|packed-refs|refs|logs|ob
 
 /**
  * The git dir holding `p`, a path under a `.git`: the nearest folder above
- * it with a `HEAD` file. A submodule's (`.git/modules/<path>`) and a
- * linked worktree's (`.git/worktrees/<name>`) lie below the `.git`, so the
- * name after `.git` said `modules` for their `HEAD`, keyed by `cat`.
+ * it with a `HEAD` file and objects (or a worktree's `commondir`). A
+ * submodule's (`.git/modules/<path>`) and a linked worktree's
+ * (`.git/worktrees/<name>`) lie below the `.git`, so the name after `.git`
+ * said `modules` for their `HEAD`, keyed by `cat`.
  */
 function gitDirOf(p: string): string | undefined {
   for (let dir = path.dirname(p); path.basename(dir) !== ''; dir = path.dirname(dir)) {
-    if (statOrAbsent(path.join(dir, 'HEAD'))?.isFile() === true) return dir
+    // `logs/` holds a `HEAD` too (the reflog): a git dir has objects or a commondir.
+    if (
+      statOrAbsent(path.join(dir, 'HEAD'))?.isFile() === true &&
+      (statOrAbsent(path.join(dir, 'objects')) ?? statOrAbsent(path.join(dir, 'commondir'))) !==
+        undefined
+    )
+      return dir
     if (path.basename(dir) === '.git') return undefined
   }
   return undefined
