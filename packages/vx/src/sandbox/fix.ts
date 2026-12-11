@@ -258,8 +258,9 @@ function kindOf(v: SandboxViolation, entryOf: EntryOf): Kind | undefined {
 
 /**
  * A task and its declared outputs, as globs from the workspace root. In
- * the reader's `dependsOn` closure (`dependency`), a read there is ordered,
- * and `vx lock` lets its key name it.
+ * the reader's `dependsOn` closure (`dependency`), a read there is ordered;
+ * `vx lock` lets its key name it only where no key on the way folds that
+ * task (not `folded`).
  */
 export type OutputOwner = OutputOwnerOf
 
@@ -268,12 +269,19 @@ interface Owners {
   of: (abs: string) => string | undefined
   /** As `of`, for a read: a dependency's output is no other task's. */
   ofRead: (abs: string) => string | undefined
+  /** Whether a dependency whose key the reader's folds already declares it. */
+  folded: (abs: string) => boolean
   /** Whether a write grant, as the fix spells it from the project, reaches into an owned output. */
   reached: (grant: string) => boolean
 }
 
 function ownersIn(others: readonly OutputOwner[], dirs: Dirs): Owners {
-  const matchers = others.map((o) => ({ id: o.id, holds: keyedBy(o.files), dep: o.dependency }))
+  const matchers = others.map((o) => ({
+    id: o.id,
+    holds: keyedBy(o.files),
+    dep: o.dependency,
+    folded: o.folded === true,
+  }))
   const heads = others.flatMap((o) =>
     o.files
       .filter((g) => !g.startsWith('!'))
@@ -282,15 +290,15 @@ function ownersIn(others: readonly OutputOwner[], dirs: Dirs): Owners {
         return h === '.' ? '' : h
       }),
   )
-  const find = (abs: string, read: boolean): string | undefined => {
+  const match = (abs: string, take: (m: (typeof matchers)[number]) => boolean) => {
     if (matchers.length === 0 || !atOrUnder(abs, dirs.root) || abs === dirs.root) return undefined
     const rel = relPosix(dirs.root, abs)
-    return matchers.find((m) => !(read && m.dep === true) && (m.holds(rel) || m.holds(`${rel}/_`)))
-      ?.id
+    return matchers.find((m) => take(m) && (m.holds(rel) || m.holds(`${rel}/_`)))
   }
   return {
-    of: (abs) => find(abs, false),
-    ofRead: (abs) => find(abs, true),
+    of: (abs) => match(abs, () => true)?.id,
+    ofRead: (abs) => match(abs, (m) => m.dep !== true)?.id,
+    folded: (abs) => match(abs, (m) => m.folded) !== undefined,
     reached: (grant) => {
       if (heads.length === 0 || !inProject(grant) || !(grant === '.' || grant.endsWith('/')))
         return false
@@ -563,6 +571,10 @@ export function sandboxFix(
       // it, the edge keys it (`othersOutputsHint`). Named in workspaceFiles,
       // `vx lock` refused it and the fix named it again forever.
       if (owners.ofRead(v.path) !== undefined && !ups.some((u) => atOrUnder(v.path!, u))) continue
+      // A dependency's output its key already folds (a task between holds
+      // its edge): the read grant is the fix, and `vx lock` refuses it in
+      // inputs, so a follower of the line looped.
+      if (owners.folded(v.path)) continue
       // A repository is no input: git lists nothing in one, so no glob keys
       // it, and `vx lock` refuses a `.git` segment at any depth (Next probes
       // the project's own `.git`).

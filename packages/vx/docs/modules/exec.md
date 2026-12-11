@@ -642,7 +642,7 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   `dependencyReads` and `dependencyReported` (the dependencies' outputs
   it may read, listed here), or in their place `readableDeps` for an
   executor with `dependencyOutputs`; for a local run, `outputOwners`
-  (each an `OutputOwnerOf { id; files; dependency?; unkeyed?; via? }`, the other tasks'
+  (each an `OutputOwnerOf { id; files; dependency?; folded?; unkeyed?; via? }`, the other tasks'
   declared outputs, asked once a write was refused outside the project);
   for an uncached task with `inputs` in a local run, `inputFiles` (its
   input files, resolved only when the note on a hollow pass asks); in a

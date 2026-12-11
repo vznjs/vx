@@ -2785,6 +2785,8 @@ pack: {
 - A refused read of another task's declared output, or a cached task's
   hidden one, gets the read grant, never an `inputs` entry (`vx lock`
   refuses one): a note names the `dependsOn` edge that keys it.
+- So does a refused read of a dependency's output its key already folds,
+  directly or through a task between: that key moves with it.
 - A granted read of another task's declared output, with no `dependsOn`
   path to that task, is a run warning naming that edge (Linux).
 - So is a miss there: a `test` run before `build` wrote `dist/`.

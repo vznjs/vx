@@ -3139,23 +3139,24 @@ function outputOwners(
   const foldedNext = (n: TaskNode): string[] =>
     foldedDeps(n, (id) => nodeOf(id)!).map((c) => c.node.id)
   const folded = (node: TaskNode): Set<string> | undefined => {
-    if (node.config.cache !== true) return undefined
     try {
       return closure(node, foldedNext)
     } catch {
-      return undefined // a dependency outside the run: no note, as before
+      return undefined // a dependency outside the run: nothing is told, as before
     }
   }
   return async (node) => {
     const deps = closure(node, depsOf)
     const keyed = folded(node)
+    // Only a cached task replays what it read: an uncached one gets no note.
+    const cached = node.config.cache === true
     // Behind a direct dependency its own `inputs.tasks` leaves out, by
     // that dependency: counted, its key folds what its own folds (a group
     // between, its members). One walk from them all along folded edges,
     // each id tagged by the first to reach it; one a task between cuts
     // stays `upstream`.
     const via = new Map<string, string>()
-    const todo = keyed === undefined ? [] : depsOf(node).filter((d) => !keyed.has(d))
+    const todo = keyed === undefined || !cached ? [] : depsOf(node).filter((d) => !keyed.has(d))
     for (const d of todo) via.set(d, d)
     try {
       for (let i = 0; i < todo.length; i++) {
@@ -3173,7 +3174,9 @@ function outputOwners(
       .filter((o) => o.id !== node.id)
       .map((o): OutputOwner => {
         if (!deps.has(o.id)) return o
-        if (keyed === undefined || keyed.has(o.id)) return { ...o, dependency: true }
+        if (keyed === undefined) return { ...o, dependency: true }
+        if (keyed.has(o.id)) return { ...o, dependency: true, folded: true }
+        if (!cached) return { ...o, dependency: true }
         const d = via.get(o.id)
         if (d === undefined) return { ...o, dependency: true, unkeyed: 'upstream' }
         return { ...o, dependency: true, unkeyed: 'here', ...(d === o.id ? {} : { via: d }) }

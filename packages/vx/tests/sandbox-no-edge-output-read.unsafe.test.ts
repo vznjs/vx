@@ -412,6 +412,51 @@ describe.skipIf(process.platform !== 'linux' || !available)(
       TIMEOUT,
     )
 
+    // t2 → gen → build: t2's key holds build's, so `vx lock` refuses
+    // build's dist in its inputs, and the fix line named it there: a
+    // follower looped. Behind `inputs.tasks: []` it is the key's to name.
+    it(
+      "names no input for a refused read of a dependency's output its key folds",
+      async () => {
+        await addProject(fixture.root, 'p', {
+          files: { 'src/a.txt': 'A\n' },
+          config: `export default { tasks: {
+            build: {
+              exec: {
+                command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+                sandbox: { allow: { read: ['src/'], write: ['dist/'] } },
+              },
+              inputs: { files: ['src/**'] },
+              outputs: { files: ['dist/**'] },
+            },
+            gen: { dependsOn: ['build'], exec: { command: 'true' }, inputs: { files: [] }, outputs: { files: [] } },
+            cut: { dependsOn: ['build'], exec: { command: 'true' }, inputs: { files: [], tasks: [] }, outputs: { files: [] } },
+            t2: {
+              dependsOn: ['gen'],
+              exec: { command: 'cat dist/o.txt', sandbox: { allow: { read: ['src/'] } } },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+              cache: true,
+            },
+            t3: {
+              dependsOn: ['cut'],
+              exec: { command: 'cat dist/o.txt', sandbox: { allow: { read: ['src/'] } } },
+              inputs: { files: ['src/**'] },
+              outputs: { files: [] },
+              cache: true,
+            },
+          } }\n`,
+        })
+        const fixOf = async (task: string) => {
+          const r = await run({ cwd: fixture.root, tasks: [task], log: collectingLogger(fixture) })
+          return r.outcomes.find((o) => o.node.id === task)?.sandbox?.fix
+        }
+        expect(await fixOf('p#t2')).toEqual({ read: ['dist/o.txt'] })
+        expect(await fixOf('p#t3')).toEqual({ read: ['dist/o.txt'], inputs: ['dist/o.txt'] })
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: with the edge, says nothing',
       async () => {

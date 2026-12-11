@@ -8,6 +8,7 @@ import {
   othersOutputsHint,
   rootFileWriteHint,
   sandboxFix,
+  type OutputOwner,
 } from '../src/sandbox/fix.js'
 import { CREDENTIAL_STORES } from '../src/sandbox/request.js'
 import { refusedWrites } from '../src/sandbox/violations.js'
@@ -1001,11 +1002,15 @@ describe("a read of another task's declared output", () => {
   it('leaves an output in the dependsOn closure to the key', () => {
     const dep = [{ ...owners[0]!, dependency: true }]
     const reads = [read('packages/ui/dist/index.js')]
-    expect(
-      sandboxFix(reads, project(), dir, undefined, inputs, [], undefined, [], [], undefined, dep)
-        ?.workspaceFiles,
-    ).toEqual(['packages/ui/dist/index.js'])
+    const fixWith = (o: OutputOwner[]) =>
+      sandboxFix(reads, project(), dir, undefined, inputs, [], undefined, [], [], undefined, o)
+    expect(fixWith(dep)?.workspaceFiles).toEqual(['packages/ui/dist/index.js'])
     expect(othersOutputsHint(reads, project(), dir, dep, [], 'read')).toBeUndefined()
+    // One its key folds through a task between: `vx lock` refuses the
+    // entry, and the read grant alone is the fix.
+    expect(fixWith([{ ...owners[0]!, dependency: true, folded: true }])).toEqual({
+      read: ['../../packages/ui/dist/index.js'],
+    })
     // A write there is still not this task's.
     const wrote = [v('openat(x) = a write no grant covers', ['write'], reads[0]!.path!)]
     expect(othersOutputsHint(wrote, project(), dir, dep)?.line).toContain("ui#build's")

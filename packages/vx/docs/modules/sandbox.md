@@ -2050,7 +2050,7 @@ export function rootFileWriteHint(
   workspaceRoot,
 ): SandboxViolation | undefined
 // a task and its declared outputs, as globs from the workspace root (run.ts builds them from the lock)
-export type OutputOwner = OutputOwnerOf // { id, files, dependency?, unkeyed?, via? }: dependency = in the reader's dependsOn closure, unkeyed = no key on the way folds it ('here' | 'upstream'), via = the direct dependency to count for 'here' (a group between)
+export type OutputOwner = OutputOwnerOf // { id, files, dependency?, folded?, unkeyed?, via? }: dependency = in the reader's dependsOn closure, folded = a key on the way folds it, unkeyed = no key on the way folds it ('here' | 'upstream'), via = the direct dependency to count for 'here' (a group between)
 // other tasks' outputs for the runtime's note of writes refused outside the project
 // (`ExecuteSandbox.outputOwners`): the owner of a path, and whether a folder grant reaches one
 export interface OthersOutputs {
