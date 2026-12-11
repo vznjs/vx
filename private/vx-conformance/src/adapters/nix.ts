@@ -121,7 +121,7 @@ export function globRegexes(
     // Braces are alternatives and an escaped bracket a name: vx binds both whole.
     const glob = /(?<!\\)[*?[]/.test(body.slice(body.lastIndexOf('/') + 1))
     // A glob ending in a slash is what is inside each match (`src/*/` is `src/*/**`).
-    if (exact && glob && /\/$/.test(g)) return `${prefix}${globBody(body)}/.*`
+    if (exact && glob && g.endsWith('/')) return `${prefix}${globBody(body)}/.*`
     const whole = !exact || !glob
     return `${prefix}${globBody(body)}${whole ? '(/.*)?' : ''}`
   }
