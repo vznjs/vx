@@ -561,6 +561,27 @@ describe('a seatbelt grant naming a literal star or question mark', () => {
     ).toEqual([true, true, false])
   })
 
+  // SRT has no negated class: `[!_]` was the members `!` and `_`, so the
+  // grant read `_private.ts`, which inputs `[!_]*` never key.
+  it('grants nothing for a negated class, and says so', () => {
+    let rx: RegExp[] = []
+    const said = stderrOf(() => {
+      rx = allowRegexes([], ['/ws/app/[!_]*', '/ws/app/src/[^_]*'], ['/ws/app/out/[!_]*'])
+    })
+    expect(
+      ['/ws/app/_private.ts', '/ws/app/index.ts', '/ws/app/src/_a.ts', '/ws/app/out/_x'].map((p) =>
+        granted(rx, p),
+      ),
+    ).toEqual([false, false, false, false])
+    expect(said).toEqual([
+      expect.stringContaining('write grant /ws/app/out/[!_]* holds the negated class [!_]'),
+      '[vx] sandbox: the read grant /ws/app/[!_]* holds the negated class [!_], which the ' +
+        'macOS sandbox cannot spell, so it is not granted. List what it should match, or ' +
+        'grant the directory above it: /ws/app/\n',
+      expect.stringContaining('read grant /ws/app/src/[^_]* holds the negated class [^_]'),
+    ])
+  })
+
   it('says so once per grant, naming the directory above it', () => {
     const cfg = {
       filesystem: { denyRead: [], allowRead: ['/w/once/x\\?.txt'], allowWrite: [], denyWrite: [] },
