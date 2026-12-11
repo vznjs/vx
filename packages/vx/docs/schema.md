@@ -1426,12 +1426,8 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - `packages/*` in `workspaces`, `pnpm-workspace.yaml` or a `--filter` path keeps the package manager's grammar.
 - `packages/!(x)` there is refused by name: write the exclusion as its own `!packages/x` entry.
 
-**Pasted tokens**
+**A leading `^`**
 
-- `$TURBO_DEFAULT$` is refused in every glob list: write `**` for every file in the project.
-- `$TURBO_ROOT$/tsconfig.json` and `{workspaceRoot}/tsconfig.json` are refused: write `tsconfig.json` in `workspaceFiles`.
-- `{projectRoot}/src/**` is refused: write `src/**`, globs here start at the project already.
-- `{projectName}` and `{options.…}` are refused: write the name or the path itself.
 - `^production`, a glob starting with `^`, is refused: depend on other projects with `dependsOn: ['^build']` and list this project's files here.
 
 **What git ignores**

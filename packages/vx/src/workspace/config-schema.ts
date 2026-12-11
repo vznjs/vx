@@ -493,7 +493,7 @@ export function validateWorkspace(config: WorkspaceConfig, configPath: string): 
         throw new UserError(
           `${configPath}: \`plugins[${i}]\` must be an object` +
             (typeof p === 'string'
-              ? ` — a plugin is what its package's function returns (\`nx()\` from \`@vzn/vx-migrate\`), not a module name`
+              ? ` — a plugin is what its package's function returns, not a module name`
               : typeof p === 'function'
                 ? p.name === ''
                   ? ' — it is a function; call the factory that returns the plugin'
@@ -810,8 +810,7 @@ function validateTask(
       throw new UserError(
         typeof dependsOn === 'string'
           ? `${where}.dependsOn must be an array — write dependsOn: [${JSON.stringify(dependsOn)}]`
-          : `${where}.dependsOn must be an array of strings ` +
-              `(Turbo/Nx micro-syntax: 'name', '^name', 'pkg#name')`,
+          : `${where}.dependsOn must be an array of strings ` + `('name', '^name', 'pkg#name')`,
       )
     }
   }
@@ -1208,7 +1207,7 @@ function validateInputs(inputs: unknown, task: TaskConfig, where: string): void 
     ) {
       throw new UserError(
         `${where}.inputs.tasks must be an array of non-empty strings ` +
-          `(Turbo/Nx micro-syntax: 'name', '^name', 'pkg#name', '*', '^*', '!name')`,
+          `('name', '^name', 'pkg#name', '*', '^*', '!name')`,
       )
     }
     for (const raw of taskFilters as string[]) {
@@ -1405,8 +1404,7 @@ const FOREIGN_FIELDS: ReadonlyMap<ReadonlySet<string>, Readonly<Record<string, s
       persistent: '`exec.persistent: {}`',
       // Nx's target keys (project.json) and Turbo's `outputLogs`.
       continuous: '`exec.persistent: {}`',
-      executor:
-        '`exec.command`: vx runs one shell command (`nx()` from `@vzn/vx-migrate` runs an Nx executor as one)',
+      executor: '`exec.command`: vx runs one shell command',
       options: '`exec.command` (a run-commands `options.command`) and `exec.env`',
       outputLogs: 'the `--output-logs` flag of `vx run`',
       // Turbo's `interactive` / `with`, Nx's `cwd` / `parallelism` /
@@ -1464,7 +1462,7 @@ const FOREIGN_FIELDS: ReadonlyMap<ReadonlySet<string>, Readonly<Record<string, s
       // task's fields one level too high.
       scripts:
         "`tasks` (a script is a task's `exec.command`; `vx init` writes them from package.json)",
-      pipeline: '`tasks` (`@vzn/vx-migrate` writes them from turbo.json)',
+      pipeline: '`tasks`',
       namedInputs: 'a module the vx.config imports, spread into `inputs.files`',
       root: "no field: a project's directory is where its vx.config sits",
       sourceRoot: "a task's `inputs.files`",
@@ -1482,9 +1480,8 @@ const FOREIGN_FIELDS: ReadonlyMap<ReadonlySet<string>, Readonly<Record<string, s
   [
     WORKSPACE_FIELDS,
     {
-      pipeline:
-        "each package's `vx.config` `tasks` (`@vzn/vx-migrate` writes them from turbo.json)",
-      tasks: "each package's `vx.config` `tasks` (`@vzn/vx-migrate` writes them from turbo.json)",
+      pipeline: "each package's `vx.config` `tasks`",
+      tasks: "each package's `vx.config` `tasks`",
       targetDefaults:
         "each package's `vx.config` `tasks`, sharing defaults through an imported module",
       namedInputs: 'a module each `vx.config` imports, spread into `inputs.files`',
@@ -1605,33 +1602,6 @@ function takenBack(globs: readonly unknown[], file: string): boolean {
 }
 
 /**
- * Turbo's and Nx's glob tokens, pasted from turbo.json or project.json.
- * vx expands none of them, so each is a literal that matches no
- * file: an input list of `$TURBO_DEFAULT$` keyed the task on nothing and
- * replayed a stale output after its source changed.
- */
-const FOREIGN_TOKENS: readonly (readonly [string, string])[] = [
-  [
-    '$TURBO_DEFAULT$',
-    'Turbo\'s default input set, which vx does not have — list the files, such as "**" for everything in the project',
-  ],
-  [
-    '$TURBO_ROOT$',
-    "Turbo's workspace root — name the path without it in `workspaceFiles`, which is workspace-root-relative",
-  ],
-  ['{projectRoot}', "Nx's project root — drop it: `files` globs are project-relative already"],
-  [
-    '{options.',
-    'an Nx target option, which vx does not interpolate — write the path the option names',
-  ],
-  ['{projectName}', "Nx's project name, which vx does not interpolate — write the name"],
-  [
-    '{workspaceRoot}',
-    "Nx's workspace root — name the path without it in `workspaceFiles`, which is workspace-root-relative",
-  ],
-]
-
-/**
  * A glob no file name the task means can match, refused before anything
  * reads it: each loaded with one "matched no files" warning, and then the
  * task keyed nothing for it, so an edit replayed a stale hit. A brace
@@ -1702,19 +1672,12 @@ function backwardClassRange(glob: string): [number, string, string] | null {
 }
 
 function assertNoForeignToken(glob: string, where: string): void {
-  // `^production`: Nx's named input of the dependencies. No file
-  // starts with `^` in practice, while a bare `default` can be a directory,
-  // so only the upstream form is refused; the bare one keeps the warning.
+  // `^` opens a dependency in `dependsOn` (`^build`); no file name starts
+  // with it in practice, so here it is a dependency written where files go.
   if ((glob.startsWith('!') ? glob.slice(1) : glob).startsWith('^')) {
     throw new UserError(
-      `${where}: "${glob}" starts with ^, Nx's named input of the dependencies — vx keys a task on its dependencies through \`dependsOn\` (\`^build\`); list this project's files here`,
+      `${where}: "${glob}" starts with ^, which names dependencies in \`dependsOn\` (\`^build\`), not files — list this project's files here`,
     )
-  }
-  for (const [token, meaning] of FOREIGN_TOKENS) {
-    if (glob.includes(token)) {
-      const shown = token.endsWith('.') ? `${token}…}` : token
-      throw new UserError(`${where}: "${glob}" holds ${shown}, ${meaning}`)
-    }
   }
   // A leading `!` is vx's negation, so `!(group)/**` takes back a route group.
   const body = glob.startsWith('!') ? glob.slice(1) : glob
@@ -1836,15 +1799,14 @@ function assertOnce(names: readonly string[], where: string): void {
  * `.`, `./`, `././` (with or without a `!`) name the directory itself, which
  * no matcher expands: the entry selected nothing and said so nowhere.
  * `./src/**
- * Turbo's `!NAME` takes a name back out of a wildcard (`env`,
- * `passThroughEnv`). vx has no wildcards, so the entry was a variable
- * named `!NAME`: nothing excluded, nothing said.
+ * vx has no exclusion in an env list, so `!NAME` was a variable named
+ * `!NAME`: nothing excluded, nothing said.
  */
 function assertNoEnvNegation(names: readonly string[], where: string): void {
   const neg = names.find((n) => n.startsWith('!'))
   if (neg !== undefined) {
     throw new UserError(
-      `${where}: "${neg}" is Turbo's exclusion from a wildcard — vx has none, so leave ${neg.slice(1)} out or narrow the pattern`,
+      `${where}: "${neg}" takes nothing back: vx has no exclusion, so it names a variable "${neg}" — leave ${neg.slice(1)} out or narrow the pattern`,
     )
   }
 }

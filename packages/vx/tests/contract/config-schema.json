@@ -4363,7 +4363,7 @@
           "{}",
           "{\"x\":\"y\"}"
         ],
-        "$CONFIG: `plugins[0]` must be an object — a plugin is what its package's function returns (`nx()` from `@vzn/vx-migrate`), not a module name": [
+        "$CONFIG: `plugins[0]` must be an object — a plugin is what its package's function returns, not a module name": [
           "[\"x\"]",
           "[\"\"]",
           "[\"/x\"]",
@@ -4701,7 +4701,7 @@
           "[\"A*\"]",
           "[\"^t\"]"
         ],
-        "$CONFIG: tasks.t.dependsOn must be an array of strings (Turbo/Nx micro-syntax: 'name', '^name', 'pkg#name')": [
+        "$CONFIG: tasks.t.dependsOn must be an array of strings ('name', '^name', 'pkg#name')": [
           "null",
           "true",
           "false",
@@ -5002,16 +5002,16 @@
         "$CONFIG: tasks.t.exec.env.passThrough: \"/x\" is not a shell variable name ([A-Za-z_][A-Za-z0-9_]*); sh would drop it before the task runs": [
           "[\"/x\"]"
         ],
-        "$CONFIG: tasks.t.exec.env.passThrough: \"!/x\" is Turbo's exclusion from a wildcard — vx has none, so leave /x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.passThrough: \"!/x\" takes nothing back: vx has no exclusion, so it names a variable \"!/x\" — leave /x out or narrow the pattern": [
           "[\"!/x\"]"
         ],
         "$CONFIG: tasks.t.exec.env.passThrough: \"../x\" is not a shell variable name ([A-Za-z_][A-Za-z0-9_]*); sh would drop it before the task runs": [
           "[\"../x\"]"
         ],
-        "$CONFIG: tasks.t.exec.env.passThrough: \"!x\" is Turbo's exclusion from a wildcard — vx has none, so leave x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.passThrough: \"!x\" takes nothing back: vx has no exclusion, so it names a variable \"!x\" — leave x out or narrow the pattern": [
           "[\"!x\"]"
         ],
-        "$CONFIG: tasks.t.exec.env.passThrough: \"!!x\" is Turbo's exclusion from a wildcard — vx has none, so leave !x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.passThrough: \"!!x\" takes nothing back: vx has no exclusion, so it names a variable \"!!x\" — leave !x out or narrow the pattern": [
           "[\"!!x\",\"y\"]"
         ],
         "$CONFIG: tasks.t.exec.env.passThrough: \".\" is not a shell variable name ([A-Za-z_][A-Za-z0-9_]*); sh would drop it before the task runs": [
@@ -5112,13 +5112,13 @@
           "{}",
           "{\"x\":\"y\"}"
         ],
-        "$CONFIG: tasks.t.exec.env.secret: \"!/x\" is Turbo's exclusion from a wildcard — vx has none, so leave /x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.secret: \"!/x\" takes nothing back: vx has no exclusion, so it names a variable \"!/x\" — leave /x out or narrow the pattern": [
           "[\"!/x\"]"
         ],
-        "$CONFIG: tasks.t.exec.env.secret: \"!x\" is Turbo's exclusion from a wildcard — vx has none, so leave x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.secret: \"!x\" takes nothing back: vx has no exclusion, so it names a variable \"!x\" — leave x out or narrow the pattern": [
           "[\"!x\"]"
         ],
-        "$CONFIG: tasks.t.exec.env.secret: \"!!x\" is Turbo's exclusion from a wildcard — vx has none, so leave !x out or narrow the pattern": [
+        "$CONFIG: tasks.t.exec.env.secret: \"!!x\" takes nothing back: vx has no exclusion, so it names a variable \"!!x\" — leave !x out or narrow the pattern": [
           "[\"!!x\",\"y\"]"
         ]
       },
@@ -6337,13 +6337,13 @@
           "{}",
           "{\"x\":\"y\"}"
         ],
-        "$CONFIG: tasks.c.inputs.env: \"!/x\" is Turbo's exclusion from a wildcard — vx has none, so leave /x out or narrow the pattern": [
+        "$CONFIG: tasks.c.inputs.env: \"!/x\" takes nothing back: vx has no exclusion, so it names a variable \"!/x\" — leave /x out or narrow the pattern": [
           "[\"!/x\"]"
         ],
-        "$CONFIG: tasks.c.inputs.env: \"!x\" is Turbo's exclusion from a wildcard — vx has none, so leave x out or narrow the pattern": [
+        "$CONFIG: tasks.c.inputs.env: \"!x\" takes nothing back: vx has no exclusion, so it names a variable \"!x\" — leave x out or narrow the pattern": [
           "[\"!x\"]"
         ],
-        "$CONFIG: tasks.c.inputs.env: \"!!x\" is Turbo's exclusion from a wildcard — vx has none, so leave !x out or narrow the pattern": [
+        "$CONFIG: tasks.c.inputs.env: \"!!x\" takes nothing back: vx has no exclusion, so it names a variable \"!!x\" — leave !x out or narrow the pattern": [
           "[\"!!x\",\"y\"]"
         ],
         "$CONFIG: tasks.c.inputs.env: \"**\" matches every variable: list the names or a prefix (VITE_*)": [
@@ -6352,7 +6352,7 @@
       },
       "tasks.*.inputs.tasks": {
         "ok": ["<absent>", "[]", "[\"**\"]", "[\"A*\"]"],
-        "$CONFIG: tasks.c.inputs.tasks must be an array of non-empty strings (Turbo/Nx micro-syntax: 'name', '^name', 'pkg#name', '*', '^*', '!name')": [
+        "$CONFIG: tasks.c.inputs.tasks must be an array of non-empty strings ('name', '^name', 'pkg#name', '*', '^*', '!name')": [
           "null",
           "true",
           "false",

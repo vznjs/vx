@@ -749,7 +749,7 @@ describe('task refusals the sweep found unheld (item 653)', () => {
       taskRefusal({ exec: { command: 'x' }, ...task })?.split(' — ')[1]
     expect(where({ continuous: true })).toBe('vx spells it `exec.persistent: {}`')
     expect(where({ executor: 'nx:run-commands' })).toBe(
-      'vx spells it `exec.command`: vx runs one shell command (`nx()` from `@vzn/vx-migrate` runs an Nx executor as one)',
+      'vx spells it `exec.command`: vx runs one shell command',
     )
     expect(where({ options: { command: 'x' } })).toBe(
       'vx spells it `exec.command` (a run-commands `options.command`) and `exec.env`',
@@ -1295,9 +1295,7 @@ describe('workspace fields another runner spells elsewhere (D-38)', () => {
       }
       return undefined
     }
-    expect(where('pipeline')).toBe(
-      "vx spells it each package's `vx.config` `tasks` (`@vzn/vx-migrate` writes them from turbo.json)",
-    )
+    expect(where('pipeline')).toBe("vx spells it each package's `vx.config` `tasks`")
     expect(where('remoteCache')).toBe(
       'vx spells it a cache plugin in `plugins` (`turboCache()` or `nxCache()` from `@vzn/vx-migrate`)',
     )
@@ -1336,7 +1334,7 @@ describe('workspace fields another runner spells elsewhere (D-38)', () => {
       return ''
     }
     expect(refusal(['@nx/vite/plugin'])).toBe(
-      ".vx/workspace.ts: `plugins[0]` must be an object — a plugin is what its package's function returns (`nx()` from `@vzn/vx-migrate`), not a module name",
+      ".vx/workspace.ts: `plugins[0]` must be an object — a plugin is what its package's function returns, not a module name",
     )
     // CONTROL: any other non-object keeps the plain refusal.
     expect(refusal([42])).toBe('.vx/workspace.ts: `plugins[0]` must be an object')
@@ -1382,62 +1380,42 @@ describe('workspace fields another runner spells elsewhere (D-38)', () => {
   })
 })
 
-describe("Turbo's and Nx's glob tokens (D-50)", () => {
-  // vx expands none of them: `$TURBO_DEFAULT$` as the input list keyed the
-  // task on no file, and an edited source replayed the old output.
-  it('is refused in each glob list, naming what vx writes instead', () => {
-    expect(cacheRefusal({ files: ['$TURBO_DEFAULT$'] })).toBe(
-      `${CFG}: tasks.t.inputs.files: "$TURBO_DEFAULT$" holds $TURBO_DEFAULT$, Turbo's default input set, which vx does not have — list the files, such as "**" for everything in the project`,
+describe("another tool's glob tokens are plain text (D-50)", () => {
+  // vx reads no other tool's spelling: `$TURBO_DEFAULT$` is a file name,
+  // and `{projectRoot}` meets the one-alternative brace rule any glob does.
+  it('loads them as globs', () => {
+    expect(cacheRefusal({ files: ['$TURBO_DEFAULT$', '$TURBO_ROOT$/a'] })).toBeNull()
+    expect(cacheRefusal({ files: ['**', '{projectRoot}/src/**'] })).toContain(
+      'holds a brace with one alternative',
     )
-    expect(cacheRefusal({ files: ['**', '{projectRoot}/src/**'] })).toBe(
-      `${CFG}: tasks.t.inputs.files: "{projectRoot}/src/**" holds {projectRoot}, Nx's project root — drop it: \`files\` globs are project-relative already`,
-    )
-    expect(cacheRefusal({ files: ['**'], workspaceFiles: ['$TURBO_ROOT$/tsconfig.json'] })).toBe(
-      `${CFG}: tasks.t.inputs.workspaceFiles: "$TURBO_ROOT$/tsconfig.json" holds $TURBO_ROOT$, Turbo's workspace root — name the path without it in \`workspaceFiles\`, which is workspace-root-relative`,
-    )
-    expect(cacheRefusal({ files: ['**'] }, { files: ['{workspaceRoot}/dist/**'] })).toBe(
-      `${CFG}: tasks.t.outputs.files: "{workspaceRoot}/dist/**" holds {workspaceRoot}, Nx's workspace root — name the path without it in \`workspaceFiles\`, which is workspace-root-relative`,
-    )
-    // CONTROL: a brace alternation and a `$` in a name are globs.
-    expect(cacheRefusal({ files: ['{src,lib}/**', 'a$b.txt'] })).toBeNull()
+    // An output that matches nothing fails its run and caches nothing
+    // ("no file matched"), so it loads like any glob.
+    expect(cacheRefusal({ files: ['**'] }, { files: ['{options.outputPath}'] })).toBeNull()
   })
 
-  it("Nx's upstream named input is refused; a bare name stays a path (D-51)", () => {
+  it('a glob starting with ^ is refused; a bare name stays a path (D-51)', () => {
     expect(cacheRefusal({ files: ['default', '^production'] })).toBe(
-      `${CFG}: tasks.t.inputs.files: "^production" starts with ^, Nx's named input of the dependencies — vx keys a task on its dependencies through \`dependsOn\` (\`^build\`); list this project's files here`,
+      `${CFG}: tasks.t.inputs.files: "^production" starts with ^, which names dependencies in \`dependsOn\` (\`^build\`), not files — list this project's files here`,
     )
     expect(cacheRefusal({ files: ['**', '!^default'] })).toContain('"!^default" starts with ^')
     // CONTROL: `default` may be a directory (themes/default), and `^` inside a
     // path is a character.
     expect(cacheRefusal({ files: ['default', 'a^b/**'] })).toBeNull()
   })
-
-  it("Nx's option and project-name interpolations are refused (D-52)", () => {
-    // `{options.outputPath}` as an output matched nothing: the miss saved an
-    // empty artifact and a later hit restored no build.
-    expect(cacheRefusal({ files: ['src/**'] }, { files: ['{options.outputPath}'] })).toBe(
-      `${CFG}: tasks.t.outputs.files: "{options.outputPath}" holds {options.…}, an Nx target option, which vx does not interpolate — write the path the option names`,
-    )
-    expect(cacheRefusal({ files: ['**'] }, { files: ['dist/{projectName}/**'] })).toBe(
-      `${CFG}: tasks.t.outputs.files: "dist/{projectName}/**" holds {projectName}, Nx's project name, which vx does not interpolate — write the name`,
-    )
-    // CONTROL: a brace set whose alternative starts `options` is a glob.
-    expect(cacheRefusal({ files: ['**'] }, { files: ['{options,dist}/**'] })).toBeNull()
-  })
 })
 
-describe("Turbo's env exclusion (D-53)", () => {
-  // `!SECRET` takes a name back out of a Turbo wildcard; vx has none, so it
-  // was a variable named `!SECRET`, and nothing said so.
+describe('an env exclusion (D-53)', () => {
+  // vx has no env exclusion, so `!SECRET` was a variable named `!SECRET`,
+  // and nothing said so.
   it('is refused in each env list', () => {
     expect(cacheRefusal({ files: ['**'], env: ['API_URL', '!SECRET'] })).toBe(
-      `${CFG}: tasks.t.inputs.env: "!SECRET" is Turbo's exclusion from a wildcard — vx has none, so leave SECRET out or narrow the pattern`,
+      `${CFG}: tasks.t.inputs.env: "!SECRET" takes nothing back: vx has no exclusion, so it names a variable "!SECRET" — leave SECRET out or narrow the pattern`,
     )
     expect(taskRefusal({ exec: { command: 'x', env: { passThrough: ['!AWS_KEY'] } } })).toBe(
-      `${CFG}: tasks.t.exec.env.passThrough: "!AWS_KEY" is Turbo's exclusion from a wildcard — vx has none, so leave AWS_KEY out or narrow the pattern`,
+      `${CFG}: tasks.t.exec.env.passThrough: "!AWS_KEY" takes nothing back: vx has no exclusion, so it names a variable "!AWS_KEY" — leave AWS_KEY out or narrow the pattern`,
     )
     expect(taskRefusal({ exec: { command: 'x', env: { secret: ['!TOKEN'] } } })).toContain(
-      'exec.env.secret: "!TOKEN" is Turbo\'s exclusion',
+      'exec.env.secret: "!TOKEN" takes nothing back',
     )
     // CONTROL: a `!` inside a name is the name.
     expect(cacheRefusal({ files: ['**'], env: ['A!B'] })).toBeNull()
