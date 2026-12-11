@@ -2589,6 +2589,8 @@ export default defineProject({
   grants its port.
 - On Linux the task has a network of its own, and vx relays that port
   alone into it. On macOS the profile allows that port alone.
+- On Linux a port below 1024 (`localhost:80`) is refused: the relay's
+  listener in the task's network cannot bind it. Serve on 1024 or above.
 - `network: ['localhost']` reaches no port: a client dials loopback
   directly, never through the proxy that serves the rest of the list.
   Nothing else on loopback is reachable.
