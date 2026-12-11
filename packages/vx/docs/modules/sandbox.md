@@ -2114,6 +2114,14 @@ failed vite's emptyOutDir.
 A read of the project itself (`git status` lists it) names `.`, which
 covers every other read grant in the project, so the fix names `.` alone,
 as it does for a write.
+A file the task found missing and then wrote, or found missing under a
+folder it moved into place, in a folder git ignores, is its own work and
+never named for the key: `cargo build` reads fingerprints it then writes
+and probes the ignored `target` it renamed into place, and keyed, they
+moved under every run, so the task was never saved. Where git lists new
+files it is still named (a default config the user then edits), as is a
+file under a folder made by `mkdir` (one the sandbox hides is refused too).
+A folder moved into place is Linux's alone: seatbelt names no move.
 
 ### Tests
 
