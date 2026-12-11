@@ -1193,6 +1193,7 @@ async function attemptDenials(
           prepared.wrap.observed
             ? { missing: missingFolderWrites(trace), truncated: truncatedWrites(trace) }
             : undefined,
+          baselines.denyRead,
         )
       : []
   const linuxViolations: SandboxViolation[] =

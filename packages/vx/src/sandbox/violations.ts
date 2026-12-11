@@ -9,6 +9,7 @@ import path from 'node:path'
 import {
   absolutize,
   atOrUnder,
+  heldBy,
   globOf,
   isUnderAny,
   localBindingOn,
@@ -655,7 +656,7 @@ export async function parseStraceViolations(
     // Skip paths the user explicitly allowed (and their descendants).
     const hid = lexical === abs ? undefined : hiddenLink(lexical, abs, mounted, denyAnchors)
     const via = hid?.holder
-    if (isUnderAny(abs, allowAbs) && via === undefined) continue
+    if (heldBy(abs, allowAbs, denyAnchors) && via === undefined) continue
     // A grant bound as its children around a wall still grants the
     // directory: a file missing there is the task's own missing file. A
     // root project's `read: ['.']` failed every tool that tries an
@@ -1239,6 +1240,8 @@ export function refusedWrites(
    * lines): a touch never truncates, so such an open is no touch's.
    */
   host?: { missing: ReadonlySet<string>; truncated?: ReadonlySet<string> },
+  /** The sandbox's read denies, canonical: a write grant above one binds nothing in it (`heldBy`). */
+  denies: readonly string[] = [],
 ): SandboxViolation[] {
   const real = realPathOnce()
   const binds = new Set(writable.map((w) => real(absolutize(w))))
@@ -1313,7 +1316,7 @@ export function refusedWrites(
     const abs = NAME_SYSCALL.test(syscall)
       ? path.join(real(path.dirname(raw)), path.basename(raw))
       : real(raw)
-    const bound = isUnderAny(abs, binds)
+    const bound = heldBy(abs, binds, denies)
     if (underGlob(abs, globs)) {
       if (bound || OPEN_EITHER.test(syscall)) continue
       if (/^(?:unlink|rmdir)/.test(syscall) || (moveSource && syscall.startsWith('rename')))

@@ -481,6 +481,27 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
     expect([pwd.exitCode, pwd.stdout.trim()]).toEqual([0, proj])
   })
 
+  // That grant binds nothing in the workspace, yet it counted as covering
+  // the write there: the task failed on `Read-only file system` alone.
+  it('reports a write in the workspace that a grant above it does not bind', async () => {
+    const ws = path.join(dir, 'ws')
+    const proj = path.join(ws, 'proj')
+    await mkdir(proj, { recursive: true })
+    const run = await runSandboxed(
+      args('mkdir out', {
+        cwd: proj,
+        baseAllowRead: [proj],
+        baseDenyRead: [ws],
+        reportWithin: proj,
+        config: resolveSandboxConfig({ allow: { write: [dir] } }, proj),
+      }),
+    )
+    expect([
+      run.exitCode === 0,
+      run.violations.some((v) => v.line.includes(path.join(proj, 'out'))),
+    ]).toEqual([false, true])
+  })
+
   // SRT reads any Linux read path holding `[` as a glob, where a bracket
   // opens a class: a Next.js route granted by its escaped name matched,
   // was never mounted, and its denial went unreported (a listed grant),

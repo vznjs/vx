@@ -2520,7 +2520,8 @@ export default defineProject({
 - `read: ['/']`, or `write: ['~/']` over a checkout in home: a grant at
   or above the workspace still runs the task in its own folder.
 - Such a read shows the workspace around its walls. Such a write makes
-  nothing in the workspace writable.
+  nothing in the workspace writable, and a write refused there gets its
+  `fix:` line.
 - `write: ['target/']` alone for a fresh `cargo build`, which makes
   `target` as `targetoAvQw2` and renames it. The temp name gets no grant:
   with `target/` granted, vx makes it first and the tool makes no temp.
