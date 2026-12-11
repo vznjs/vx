@@ -90,6 +90,36 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     )
   })
 
+  // A linter reads `.git/info/exclude` for its ignore list: keyed by
+  // `git rev-parse HEAD`, it missed on every commit and never saw an edit.
+  it('keys a .git file no commit names by what it holds, which re-runs on an edit', async () => {
+    git(root, 'init', '-q')
+    const exclude = path.join(root, '.git', 'info', 'exclude')
+    await writeFile(exclude, 'v1\n')
+    const cached = (read: string[], runtime: string[]) =>
+      `export default { tasks: { t: {
+        exec: { command: 'cat < ../../.git/info/exclude > out.txt',
+          sandbox: { allow: { read: ${JSON.stringify(read)}, write: ['out.txt'] } } },
+        cache: true,
+        inputs: { files: ['src/**'], runtime: ${JSON.stringify(runtime)} },
+        outputs: { files: ['out.txt'] },
+      } } }\n`
+    const app = await addProject(root, 'app', { config: cached(['.'], []) })
+    const t = async () => (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]
+    const [line] = (await t())?.sandbox?.lines ?? []
+    expect(line).toEndWith(
+      "key what it holds: `inputs: { runtime: ['cat ../../.git/info/exclude'] }`.",
+    )
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      cached(['.', '../../.git/info/exclude'], ['cat ../../.git/info/exclude']),
+    )
+    expect((await t())?.status).toBe('success')
+    await writeFile(exclude, 'v2\n')
+    expect((await t())?.status).toBe('success')
+    expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('v2\n')
+  })
+
   // The key entry named `!cfg` raw: applied as given it was a negation that
   // keyed nothing, so an edit replayed the old bytes.
   it('names a file that starts with ! by an escaped key entry, which re-runs on an edit', async () => {

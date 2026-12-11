@@ -1377,6 +1377,9 @@ the stat family out, so there a task denied `.git` fails with git's own
 cached task keys what it reads there by
 `inputs: { runtime: ['git rev-parse HEAD'] }`: `vx lock` refuses a glob
 under `.git`, which git never lists (`sandbox-hidden-reads.unsafe.test.ts`).
+A file there that names no commit (`.git/info/exclude`) is keyed by what
+it holds, `cat ../../.git/info/exclude`: HEAD missed every commit and
+never saw an edit to it.
 
 ### A write grant that mounts nothing
 
