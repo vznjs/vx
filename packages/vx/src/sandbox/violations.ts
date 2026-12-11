@@ -1242,7 +1242,7 @@ export function refusedWrites(
   host?: { missing: ReadonlySet<string>; truncated?: ReadonlySet<string> },
   /** The sandbox's read denies, canonical: a write grant above one binds nothing in it (`heldBy`). */
   denies: readonly string[] = [],
-  /** The command failed: a refused touch in its own project is named then (`touchedOwn`). */
+  /** The command failed: a refused touch in its own project gets a hint then. */
   failed = false,
 ): SandboxViolation[] {
   const real = realPathOnce()
@@ -1299,6 +1299,7 @@ export function refusedWrites(
       made.add(path.join(real(path.dirname(m[2]!)), path.basename(m[2]!)))
   }
   const missing = new Map<string, boolean>()
+  const touched = new Set<string>()
   let source = false
   for (const record of records) {
     const m = /^deny (\S+) (\/.*)$/s.exec(record)
@@ -1357,9 +1358,14 @@ export function refusedWrites(
     // hit), and swallows the refusal; judged a write, the dependant failed
     // every run until `--force`.
     // A task that failed on one in its own project (`touch src/stamp`
-    // under `read: ['.']`) had only `Read-only file system` to go on.
-    const touchedOwn = failed && cwdReal !== undefined && atOrUnder(abs, cwdReal)
-    if (!bound && TIMES.test(syscall) && !touchedOwn && inSandbox(abs, binds, readable)) continue
+    // under `read: ['.']`) had only `Read-only file system` to go on: a
+    // hint names it then. Not a violation: its fix line would send a
+    // tsc -b that failed on a type error, and swallowed the touch, to grant
+    // a buildinfo (or a nested project, which vx refuses).
+    if (!bound && TIMES.test(syscall) && inSandbox(abs, binds, readable)) {
+      if (failed && cwdReal !== undefined && atOrUnder(abs, cwdReal)) touched.add(abs)
+      continue
+    }
     // So did the open of an existing file such a change follows: the
     // touch's own first try. Not a truncating one: tsc 7 rebuilding an
     // out-of-date dependency opens its buildinfo O_TRUNC, is refused, and
@@ -1368,7 +1374,6 @@ export function refusedWrites(
       !bound &&
       OPENS.test(syscall) &&
       timed.has(abs) &&
-      !touchedOwn &&
       host?.truncated?.has(raw) !== true &&
       exists(abs) &&
       inSandbox(abs, binds, readable)
@@ -1412,6 +1417,16 @@ export function refusedWrites(
       target: abs,
       path: abs,
       ignorable: ['write'],
+    })
+  }
+  if (touched.size > 0) {
+    const named = [...touched].map((p) => path.relative(cwdReal!, p) || '.').join(', ')
+    out.push({
+      line:
+        `vx: the sandbox refused to change the time of ${named}, which it shows read-only; ` +
+        `a write grant lets the task touch it, if the task needs that.`,
+      timestamp: new Date(),
+      hint: true,
     })
   }
   return out

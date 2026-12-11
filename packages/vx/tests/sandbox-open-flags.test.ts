@@ -100,18 +100,28 @@ it.skipIf(process.platform !== 'linux')(
 )
 
 // A task that FAILED on such a touch in its own project (`touch src/stamp`
-// under `read: ['.']`) had only `Read-only file system`: no line named it.
-// A dependency's buildinfo outside the project stays unnamed, as above.
+// under `read: ['.']`) had only `Read-only file system`: a hint names it
+// now, not a violation, whose fix line would send a tsc -b that failed on a
+// type error to grant a buildinfo it swallowed the touch of. A dependency's
+// buildinfo outside the project stays unnamed, as above.
 it.skipIf(process.platform !== 'linux')(
-  'a failed task names a refused touch in its own project',
+  'a failed task gets a hint naming a refused touch in its own project',
   () => {
     const file = path.join(dir, 'src', 'i.js')
     const readable = [dir]
     const touch = [`deny openat ${file}`, `deny utimensat ${file}`]
     const judged = (cwd: string, failed: boolean) =>
-      refusedWrites(touch, [], [], readable, undefined, cwd, undefined, [], failed).length
+      refusedWrites(touch, [], [], readable, undefined, cwd, undefined, [], failed).map((v) => [
+        v.hint === true,
+        v.line,
+      ])
+    const hint =
+      'vx: the sandbox refused to change the time of src/i.js, which it shows read-only; ' +
+      'a write grant lets the task touch it, if the task needs that.'
     expect([judged(dir, true), judged(dir, false), judged(path.join(dir, 'other'), true)]).toEqual([
-      2, 0, 0,
+      [[true, hint]],
+      [],
+      [],
     ])
   },
 )
