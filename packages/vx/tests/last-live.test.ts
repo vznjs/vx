@@ -150,6 +150,63 @@ it('a character the socket splits across reads arrives whole', async () => {
   }
 }, 30_000)
 
+// Each chunk printed as its own line broke `printf abc; sleep 1; echo def`
+// into `abc` and `def`.
+it('a followed line split across chunks prints whole, an unended one at its end', async () => {
+  const other = await makeWorkspace({ prefix: 'vx-last-live-lines-' })
+  const line = (o: unknown) => `${JSON.stringify(o)}\n`
+  const out = (chunk: string) => line({ kind: 'task:stdout', taskId: 'a#t', chunk })
+  try {
+    const srv = Bun.listen({
+      unix: liveSocketPath(other),
+      socket: {
+        async data(s) {
+          s.write(
+            line({
+              live: { runId: 'r', command: 'vx run', pid: 1, startedAt: 0, elapsedMs: 0 },
+              tasks: [],
+              warnings: [],
+            }),
+          )
+          for (const c of ['ab', 'c', 'def\nx', 'y\n', 'tail']) {
+            s.write(out(c))
+            s.flush()
+            await Bun.sleep(20)
+          }
+          s.write(
+            line({
+              kind: 'task:complete',
+              outcome: { taskId: 'a#t', status: 'success', exitCode: 0, durationMs: 1 },
+            }),
+          )
+          s.write(line({ kind: 'run:done' }))
+          s.end()
+        },
+      },
+    })
+    try {
+      const p = Bun.spawn({
+        cmd: [process.execPath, BIN, 'last', '--live', '--follow'],
+        cwd: other,
+        env,
+      })
+      const text = await new Response(p.stdout).text()
+      expect(await p.exited).toBe(0)
+      const lines = text.split('\n').filter((l) => l.includes('a#t'))
+      expect(lines.map((l) => l.trim())).toEqual([
+        'a#t │ abcdef',
+        'a#t │ xy',
+        'a#t │ tail',
+        expect.stringContaining('success  a#t'),
+      ])
+    } finally {
+      srv.stop(true)
+    }
+  } finally {
+    await rm(other, { recursive: true, force: true })
+  }
+}, 30_000)
+
 it('a run in progress: what runs, what ended, what waits, and its warnings', async () => {
   const run = Bun.spawn({
     cmd: [process.execPath, BIN, 'run', 'a#all'],

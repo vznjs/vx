@@ -729,10 +729,11 @@ async function printLive(
     else {
       const e = parsed(text)
       const event =
-        typeof e === 'object' && e !== null ? formatLiveEvent(e as WireEvent) : undefined
+        typeof e === 'object' && e !== null ? formatLiveEvent(e as WireEvent, open) : undefined
       if (event !== undefined) ui.print('out', event)
     }
   }
+  const open = new OpenLines()
   try {
     await Bun.connect({
       unix: liveSocketPath(root),
@@ -765,6 +766,9 @@ async function printLive(
     : setTimeout(() => settle(snapshot !== undefined), LIVE_ANSWER_MS)
   const answered = await done
   clearTimeout(timer)
+  // What a task left open when the stream stopped.
+  const rest = liveLines(open.flush())
+  if (format !== 'json' && rest.length > 0) ui.print('out', ui.text(...rest))
   if (unreadable)
     throw refusal({
       headline: 'the run in progress answered in a form this vx does not read',
@@ -824,19 +828,64 @@ function formatLive(s: LiveSnapshot): ui.Block[] {
   return blocks
 }
 
+/** The longest line a follower holds open, as the run's own merge does. */
+const OPEN_LINE_CHARS = 64 * 1024
+
+/**
+ * Each task's stream's line not yet ended: a chunk ends anywhere, and one
+ * printed as lines broke `printf 'abc'; sleep 1; echo def` into `abc` and
+ * `def`.
+ */
+class OpenLines {
+  private readonly open = new Map<string, { taskId: string; text: string }>()
+
+  /** The lines `chunk` ends, `[taskId, line]`. */
+  take(taskId: string, stream: string, chunk: string): Array<[string, string]> {
+    const key = `${taskId}\0${stream}`
+    const text = (this.open.get(key)?.text ?? '') + chunk
+    const end = text.lastIndexOf('\n')
+    if (end === -1) {
+      // A line that never ends (a progress bar) goes out once this long.
+      if (text.length < OPEN_LINE_CHARS) {
+        this.open.set(key, { taskId, text })
+        return []
+      }
+      this.open.delete(key)
+      return [[taskId, text]]
+    }
+    this.open.delete(key)
+    if (end < text.length - 1) this.open.set(key, { taskId, text: text.slice(end + 1) })
+    return text
+      .slice(0, end)
+      .split('\n')
+      .map((l) => [taskId, l])
+  }
+
+  /** What is open, each its own line: of one task, or of every task. */
+  flush(taskId?: string): Array<[string, string]> {
+    const out: Array<[string, string]> = []
+    for (const [key, o] of this.open)
+      if (taskId === undefined || o.taskId === taskId) {
+        out.push([o.taskId, o.text])
+        this.open.delete(key)
+      }
+    return out
+  }
+}
+
+const liveLines = (lines: Array<[string, string]>): ui.Inline[] =>
+  lines.map(([id, l]): ui.Inline => [ui.id(id), ui.dim(' │ '), ui.tone('plain', l)])
+
 /** One followed event: a task's output under its id, an end, a warning. */
-function formatLiveEvent(e: WireEvent): ui.Block | undefined {
+function formatLiveEvent(e: WireEvent, open: OpenLines): ui.Block | undefined {
   switch (e.kind) {
     case 'task:stdout':
-    case 'task:stderr':
-      return ui.text(
-        ...e.chunk
-          .replace(/\n$/, '')
-          .split('\n')
-          .map((l): ui.Inline => [ui.id(e.taskId), ui.dim(' │ '), ui.tone('plain', l)]),
-      )
+    case 'task:stderr': {
+      const lines = liveLines(open.take(e.taskId, e.kind, e.chunk))
+      return lines.length === 0 ? undefined : ui.text(...lines)
+    }
     case 'task:complete':
-      return ui.text([
+      return ui.text(...liveLines(open.flush(e.outcome.taskId)), [
         ui.tone(e.outcome.status === 'failed' ? 'error' : 'ok', outcomeWord(e.outcome)),
         '  ',
         ui.id(e.outcome.taskId),
