@@ -19,6 +19,7 @@ import {
 import { scratchWrites } from './binds.js'
 import {
   atOrUnder,
+  heldBy,
   grantAlternatives,
   isMountableLiteral,
   wildcardAt,
@@ -212,10 +213,9 @@ export function cwdMounted(
     denyRead?: readonly string[] | undefined
   },
 ): boolean {
-  const wiped = (p: string): boolean =>
-    (fs.denyRead ?? []).some((d) => d !== p && atOrUnder(d, p) && atOrUnder(cwd, d))
-  return [...(fs.allowRead ?? []), ...(fs.allowWrite ?? [])].some(
-    (p) => (atOrUnder(cwd, p) && !wiped(p)) || (atOrUnder(p, cwd) && existsSync(p)),
+  const grants = [...(fs.allowRead ?? []), ...(fs.allowWrite ?? [])]
+  return (
+    heldBy(cwd, grants, fs.denyRead ?? []) || grants.some((p) => atOrUnder(p, cwd) && existsSync(p))
   )
 }
 

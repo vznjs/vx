@@ -252,6 +252,21 @@ export function isUnderAny(abs: string, allow: Set<string>): boolean {
   return false
 }
 
+/**
+ * Linux: does a mount of one of `grants` hold `abs`? A grant above a
+ * denied directory that holds `abs` is wiped by that deny's tmpfs, which
+ * SRT lays after it and re-binds only what lies at or under it:
+ * `write: ['~/']` over a workspace in home binds nothing inside the
+ * workspace.
+ */
+export function heldBy(abs: string, grants: Iterable<string>, denies: readonly string[]): boolean {
+  for (const g of grants) {
+    if (!atOrUnder(abs, g)) continue
+    if (!denies.some((d) => d !== g && atOrUnder(d, g) && atOrUnder(abs, d))) return true
+  }
+  return false
+}
+
 export function unique(arr: readonly string[]): string[] {
   return [...new Set(arr)]
 }
