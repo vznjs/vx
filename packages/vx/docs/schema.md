@@ -2664,9 +2664,9 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   `outputs` of every task its key folds (as `inputs.tasks` selects
   them), in any project, `hermetic` or not.
 - Only its own dependencies, a group's members included: not past
-  another task with a command. In `test → gen → build` the key holds
-  `build`'s, yet `test` reads `build`'s outputs only with a read grant,
-  or a `dependsOn` edge to `build`.
+  another task with a command.
+- In `test → gen → build` the key holds `build`'s, yet `test` reads
+  `build`'s outputs only with a read grant, or a `dependsOn` edge to it.
 - `../tools/out/bin/node`: so one project serves a tool to the rest. The
   key moves with every file that made it, so the read replays nothing
   stale.
@@ -2784,7 +2784,7 @@ pack: {
   there and says why.
 - A task writes only its own outputs: give it a path of its own, or, if
   it redoes that task's work, a `dependsOn` edge to it so it runs first.
-  One it depends on already, through a task between or one its
+- One it depends on already, through a task between or one its
   `inputs.tasks` leaves out, is named without that edge.
 - A dependency the sandbox withholds is named beside a refused read
   under it, not beside a refused write there.
