@@ -310,6 +310,23 @@ describe('secretMask', () => {
     expect(got).toEqual(['out:progress ', 'out:hun', 'err:ERROR\n', `out:ter ${MASKED}\n`])
   })
 
+  // A server's capture ended before each line of vx's own, and a server
+  // being killed that then wrote the rest of a held value stored it whole.
+  it('a release with no timer keeps a short piece for the rest of its value', () => {
+    const got: string[] = []
+    const s = maskedStreams(
+      secretMask([{ API_TOKEN: SECRET }])!,
+      (t) => void got.push(t),
+      () => {},
+      null,
+    )
+    s.out(`up ${SECRET.slice(0, 3)}`)
+    s.release()
+    s.out(`${SECRET.slice(3)}\n`)
+    s.end()
+    expect(got.join('')).toBe(`up ${MASKED}\n`)
+  })
+
   it('masks a value split across chunks without emitting its prefix', () => {
     const m = secretMask([{ API_TOKEN: SECRET }])!
     const s = m.stream()

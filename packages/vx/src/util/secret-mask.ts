@@ -700,10 +700,16 @@ export function maskedStreams(
   emitOut: (text: string) => void,
   emitErr: (text: string) => void,
   idleMs: number | null = 25,
-): { out(chunk: string): void; err(chunk: string): void; end(): void } {
+): { out(chunk: string): void; err(chunk: string): void; release(): void; end(): void } {
   const out = maskedEmitter(mask, emitOut, idleMs)
   const err = maskedEmitter(mask, emitErr, idleMs)
   return {
+    // What both hold, before a line of vx's own: as a pause lets it go, so
+    // with no timer a short piece stays held for the rest of its value.
+    release() {
+      out.release()
+      err.release()
+    },
     out(chunk) {
       err.release()
       out.push(chunk)

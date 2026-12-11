@@ -1639,7 +1639,7 @@ export function maskedStreams(
   emitOut: (text: string) => void,
   emitErr: (text: string) => void,
   idleMs?: number | null, // null: no timer, a held tail waits for the next chunk or the end
-): { out(chunk: string): void; err(chunk: string): void; end(): void }
+): { out(chunk: string): void; err(chunk: string): void; release(): void; end(): void } // release: both held tails, as a pause
 export function maskStreams(
   chunks: ReadonlyArray<{ text: string; err: boolean }>,
   mask: SecretMask | undefined,
@@ -1691,6 +1691,8 @@ not complete stays masked. The attempt's capture passes its own
 a server's in `persistent-task.ts`), which holds a short piece across the
 other stream's chunk too (`release(true)`), so that short head never
 reaches it: the entry a hit replays and a remote receives held `hun***`.
+A server's capture is released, not ended, before each line of vx's
+own, since the server may still write the rest of a held value.
 The second pass costs ~5 ms a MB of output, paid only when a mask exists
 (20 MB of `seq`: 431 → 557 ms, min of 8). What vx stores of the output
 (`encodeOutputLog`, `failedOutputLog`), a replayed hit and a buffered

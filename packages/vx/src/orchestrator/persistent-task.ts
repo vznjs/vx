@@ -204,7 +204,9 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     )
   // vx's own line: kept after what the server wrote, as shown.
   const note = (t: string): void => {
-    keptMasked?.end()
+    // Not `end`: a server being killed may still write the rest of a value
+    // whose first piece is held, and an end let both pieces out as written.
+    keptMasked?.release()
     kept.push(t, true)
     say.err(t)
   }
