@@ -445,17 +445,6 @@ async function wrapIn(
     process.platform === 'linux'
       ? loopbackPorts(args.config.network).filter((p) => !ports.includes(p))
       : []
-  await bridgesGone(ports)
-  // Before the wrap, which holds the runtime's stub cleanup until `afterCommand`.
-  const held = portsHeld(ports)
-  if (held.length > 0) {
-    throw new UserError(
-      `sandbox: localBinding port${held.length === 1 ? '' : 's'} ${held.join(', ')} ` +
-        `${held.length === 1 ? 'is' : 'are'} already in use on this machine, so the task's own ` +
-        `cannot be exposed there and a client would reach the other listener; stop what ` +
-        `holds ${held.length === 1 ? 'it' : 'them'} or list another port`,
-    )
-  }
   // The task's side of a reached port listens in its own namespace with
   // every capability dropped, so below 1024 its bind fails: the client met
   // an empty loopback after the listen wait's ~6 s, and vx said nothing.
@@ -465,6 +454,17 @@ async function wrapIn(
       `sandbox: network 'localhost:${low[0]}' names a port below 1024, which the Linux ` +
         `sandbox cannot listen on to relay the host's server, so a client could not reach it; ` +
         `serve on a port of 1024 or above`,
+    )
+  }
+  await bridgesGone(ports)
+  // Before the wrap, which holds the runtime's stub cleanup until `afterCommand`.
+  const held = portsHeld(ports)
+  if (held.length > 0) {
+    throw new UserError(
+      `sandbox: localBinding port${held.length === 1 ? '' : 's'} ${held.join(', ')} ` +
+        `${held.length === 1 ? 'is' : 'are'} already in use on this machine, so the task's own ` +
+        `cannot be exposed there and a client would reach the other listener; stop what ` +
+        `holds ${held.length === 1 ? 'it' : 'them'} or list another port`,
     )
   }
   const bridged = ports.length > 0 || reach.length > 0
