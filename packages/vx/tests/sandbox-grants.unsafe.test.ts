@@ -2643,6 +2643,32 @@ describe('reportableViolations', () => {
     ])
   })
 
+  it('keeps a write a widened file grant let land outside the project', () => {
+    // `write: ['~/.toolstate']` binds the home folder writable on Linux:
+    // `~/.profile` lands on the host. Dropped at the wall, it went
+    // unreported under a green run. A refused read there stays the wall,
+    // and the task's own temp directory is its own.
+    const HOME = path.join(ROOT, 'home')
+    const cfg = resolveSandboxConfig({}, PROJ)
+    const wrote = (abs: string): SandboxViolation => ({
+      line: `openat(x) = a write no grant covers  [${abs}]`,
+      timestamp: new Date(),
+      target: abs,
+      path: abs,
+      ignorable: ['write'],
+    })
+    const kept = reportableViolations(
+      [
+        wrote(`${HOME}/.profile`),
+        linux(`${HOME}/.missing`),
+        wrote(path.join(ROOT, 'elsewhere', 'x')),
+        wrote(`${HOME}/tmp/scratch`),
+      ],
+      { within: PROJ, widened: [HOME], own: [`${HOME}/tmp`], config: cfg },
+    )
+    expect(lines(kept)).toEqual([`openat(x) = a write no grant covers  [${HOME}/.profile]`])
+  })
+
   it('keeps a record with no path at all — the task can grant it', () => {
     const cfg = resolveSandboxConfig({}, PROJ)
     const kept = reportableViolations([mac('system-info', 'vfs.disk-space')], {

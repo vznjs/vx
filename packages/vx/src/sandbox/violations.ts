@@ -806,21 +806,45 @@ function describeMacViolation(line: string): Partial<SandboxViolation> {
 
 /**
  * The violations a task's report should carry: inside the project or
- * under a withheld dependency (`linked`), minus the loopback denial no
+ * under a withheld dependency (`linked`), a write in a folder a file
+ * write grant opened (`widened`, Linux), minus the loopback denial no
  * config can avoid, minus what the task chose to ignore. Exported so a
  * test can drive it with either platform's line shape without needing
  * that platform.
+ *
+ * `widened` holds the folders outside the project a file grant opened
+ * whole: `write: ['~/.toolstate']` binds the home folder writable, so a
+ * write of `~/.profile` landed on the host, and dropped at the project's
+ * wall it went unreported under a green run.
  */
 export function reportableViolations(
   violations: readonly SandboxViolation[],
-  opts: { within: string; linked?: readonly string[]; config: ResolvedSandboxConfig },
+  opts: {
+    within: string
+    linked?: readonly string[]
+    widened?: readonly string[]
+    /** Under `widened`, still the task's own: its temp directory. */
+    own?: readonly string[]
+    config: ResolvedSandboxConfig
+  },
 ): SandboxViolation[] {
   // A record the producer did not describe is a seatbelt one, straight
   // from SRT's store — parse it here so the filters below never see a
   // platform's line format.
+  const reported = reportedWithin(opts.within, opts.linked ?? [])
+  const widened = opts.widened ?? []
+  const own = opts.own ?? []
   return filterIgnored(
     loopbackNoise(
-      withinReported(describe(violations), opts.within, opts.linked ?? []),
+      describe(violations).filter(
+        (v) =>
+          reported(v) ||
+          (v.path !== undefined &&
+            v.ignorable?.length === 1 &&
+            v.ignorable[0] === 'write' &&
+            widened.some((d) => atOrUnder(v.path!, d)) &&
+            !own.some((d) => atOrUnder(v.path!, d))),
+      ),
       opts.config,
     ),
     opts.config.ignore,
@@ -960,14 +984,6 @@ function loopbackNoise(
  * read that would have been a stale hit, a finding and not the wall.
  * Canonical already: sandbox/request.ts takes them from link targets.
  */
-function withinReported(
-  violations: SandboxViolation[],
-  within: string,
-  linked: readonly string[],
-): SandboxViolation[] {
-  return violations.filter(reportedWithin(within, linked))
-}
-
 function reportedWithin(
   within: string,
   linked: readonly string[],

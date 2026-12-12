@@ -1265,6 +1265,8 @@ async function attemptDenials(
   const violations = reportableViolations(recorded, {
     within: args.reportWithin,
     linked: args.reportLinked,
+    widened: [...prepared.widened.keys()],
+    own: [toRealPath(taskTmpRoot()), ...(await loadSrt()).getDefaultWritePaths()],
     config: args.config,
   })
   const listed = prepared.wrap.observed ? listedFolders(trace) : []
