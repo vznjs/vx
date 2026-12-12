@@ -2,7 +2,10 @@
 // it), so a cycle that restores or rebuilds it starts the next one. After
 // three such cycles the notice said "Declare it in outputs", but it was
 // declared: the fix it offered changed nothing (committed-output flip,
-// 2026-11-18).
+// 2026-11-18). A source file a task's inputs name, saved during each of
+// three slow builds (an editor's autosave), was told "a task rewrites it":
+// declared an output on that advice, an untracked one is cleaned before
+// every run.
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -17,7 +20,7 @@ afterEach(async () => {
   if (dir !== undefined) await rm(dir, { recursive: true, force: true })
 })
 
-async function threeCycles(name: string, declared: boolean): Promise<string[]> {
+async function threeCycles(name: string, declared: boolean, input = false): Promise<string[]> {
   dir = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-output-'))
   const abs = path.join(dir, name)
   await mkdir(path.dirname(abs), { recursive: true })
@@ -35,6 +38,7 @@ async function threeCycles(name: string, declared: boolean): Promise<string[]> {
     existedAtArm: atArm.listed,
     trackedAtArm: atArm.tracked,
     declaredOutput: (p) => declared && p === abs,
+    input: (p) => input && p === abs,
   })
   const printed: string[] = []
   const spy = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
@@ -64,5 +68,11 @@ it('a declared output git tracks is told to leave git, not to be declared', asyn
 it('an undeclared file a task rewrites is still told to declare it', async () => {
   expect(await threeCycles('gen/out.txt', false)).toEqual([
     'vx watch: gen/out.txt has started 3 cycles in a row, written by the cycle before each — a task rewrites it every run. Declare it in outputs (an output never starts a cycle) or add it to .gitignore (a git-ignored path never does); until then every run re-runs.\n',
+  ])
+})
+
+it('a source file an input names, saved during each run, is told it may be the user', async () => {
+  expect(await threeCycles('src/app.ts', false, true)).toEqual([
+    "vx watch: src/app.ts has started 3 cycles in a row, written during the cycle before each, and a task's inputs name it. If you are saving it as the runs go, nothing is wrong; if a task rewrites it every run, declare it in outputs or add it to .gitignore.\n",
   ])
 })
