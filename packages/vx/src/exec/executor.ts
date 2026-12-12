@@ -128,6 +128,12 @@ export interface SandboxViolation {
    * `fix:` grant reads it in place of a look at this machine's disk.
    */
   entry?: 'file' | 'dir' | 'missing'
+  /**
+   * Linux: a write that met a writable bind no grant covers (a file grant
+   * widened to its folder), so it landed on the host: reported wherever
+   * it is, never at the wall.
+   */
+  landed?: true
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo')[]
 }
 

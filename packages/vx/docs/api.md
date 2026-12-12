@@ -3117,6 +3117,7 @@ export interface SandboxViolation {
   link?: string
   opened?: 'read' | 'write'
   entry?: 'file' | 'dir' | 'missing'
+  landed?: true
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo')[]
 }
 ```
