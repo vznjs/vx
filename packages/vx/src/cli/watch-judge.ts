@@ -189,6 +189,8 @@ export interface JudgeContext {
   rereadPending?(): boolean
   /** Whether `abs` is a task's declared output (a tracked one still counts as an edit). */
   declaredOutput?(abs: string): boolean
+  /** Whether a task's `inputs.files` names `abs`: a source file, the user's to save. */
+  input?(abs: string): boolean
 }
 
 export class ChangeJudge {
@@ -426,10 +428,12 @@ export class ChangeJudge {
 
   /**
    * Whether a server still running may have written `abs`: a file in its own
-   * project (not one nested there) that git does not track. A file git tracks
-   * is the user's: three saves of one source file were told to.gitignore it as
-   * a server's write, and so were a file committed since the arm and a new file
-   * in another project.
+   * project (not one nested there) that git does not track and no task's
+   * inputs name. A file git tracks is the user's: three saves of one source
+   * file were told to.gitignore it as a server's write, and so were a file
+   * committed since the arm and a new file in another project. So is one an
+   * input names: three saves of a new source file, not yet added to git,
+   * were told to .gitignore it, and following that took it out of every key.
    */
   private serverMayHaveWritten(abs: string): boolean {
     if (!this.ctx.held()) return false
@@ -439,7 +443,7 @@ export class ChangeJudge {
       !dirs.some((d) => abs.startsWith(d + path.sep) && this.ctx.fenced?.(d, abs) !== true)
     )
       return false
-    return !this.tracked(abs)
+    return !this.tracked(abs) && this.ctx.input?.(abs) !== true
   }
 
   /**

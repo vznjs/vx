@@ -4,7 +4,9 @@
 // is the user's: only an untracked one is blamed on the server. Tracked
 // as git says at the blame, not at the arm: a file committed since was
 // blamed. And only one in a held server's own project: a new file the
-// user saved in another project was.
+// user saved in another project was. Nor one a task's inputs name: a new
+// source file, not yet added to git, was told to .gitignore, which took it
+// out of every key.
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -26,7 +28,11 @@ afterEach(async () => {
  */
 async function threeEdits(
   name: string,
-  opts: { afterArm?: (dir: string) => Promise<void>; serverDirs?: string[] } = {},
+  opts: {
+    afterArm?: (dir: string) => Promise<void>
+    serverDirs?: string[]
+    input?: (abs: string) => boolean
+  } = {},
 ): Promise<string[]> {
   dir = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-blame-'))
   await writeFile(path.join(dir, 'app.ts'), 'v0\n')
@@ -47,6 +53,7 @@ async function threeEdits(
     uncached: () => new Set(),
     existedAtArm: atArm.listed,
     trackedAtArm: atArm.tracked,
+    ...(opts.input !== undefined ? { input: opts.input } : {}),
   })
   const printed: string[] = []
   const spy = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
@@ -97,6 +104,19 @@ it("three saves of a new file outside the held server's project blame no server"
 // Control: in the server's own project, an untracked file is still its.
 it("three writes of an untracked file in the held server's project name it", async () => {
   expect(await threeEdits('web/server.log', { serverDirs: ['web'] })).toEqual([
+    SERVER_NOTICE('web/server.log'),
+  ])
+})
+
+const srcInput = (abs: string): boolean => abs.includes(`${path.sep}src${path.sep}`)
+
+it("three saves of a new source file an input names in the held server's project blame no server", async () => {
+  expect(await threeEdits('web/src/new.ts', { serverDirs: ['web'], input: srcInput })).toEqual([])
+})
+
+// Control: an untracked log beside it, which no input names, is still the server's.
+it("three writes of an untracked file no input names in the held server's project name it", async () => {
+  expect(await threeEdits('web/server.log', { serverDirs: ['web'], input: srcInput })).toEqual([
     SERVER_NOTICE('web/server.log'),
   ])
 })
