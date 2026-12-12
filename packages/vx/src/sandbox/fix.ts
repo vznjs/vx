@@ -16,6 +16,7 @@ import {
   grantPrefix,
   isLiteralPattern,
   lstatOrAbsent,
+  statOrAbsent,
   normalizeGlob,
   relPosix,
   staticPrefix,
@@ -604,6 +605,24 @@ export function sandboxFix(
     wrote.add(v.path)
     if (v.line.startsWith('rename')) movedIn.push(v.path)
   }
+  // Written through a link to a folder the sandbox lacks (`dist -> build`
+  // at the project root): a grant of the target alone leaves the link out,
+  // and the write failed again with no line. A folder link granted for
+  // writing binds at both spellings, so the grant is spelled through it.
+  // Not a link to a file (its grant binds the target's folder over the
+  // link's), nor one into or in a nested project (a grant there is refused).
+  const inNested = (p: string): boolean => nested.some((d) => atOrUnder(p, toRealPath(d)))
+  const writtenAs = (v: SandboxViolation): string => {
+    if (v.via === undefined || v.link === undefined) return v.path!
+    const link = path.join(v.via, path.relative(v.via, v.link).split(path.sep)[0]!)
+    return atOrUnder(link, dirs.project) &&
+      atOrUnder(v.path!, dirs.project) &&
+      !inNested(link) &&
+      !inNested(v.path!) &&
+      statOrAbsent(link)?.isDirectory() === true
+      ? v.link
+      : v.path!
+  }
   const ownWork = (abs: string, rel: string): boolean =>
     absent.has(abs) &&
     (wrote.has(abs) || movedIn.some((m) => abs !== m && atOrUnder(abs, m))) &&
@@ -667,7 +686,6 @@ export function sandboxFix(
               ups.some((u) => atOrUnder(p, u)),
           ) ||
           (inProject(linkRel) && (output(linkRel) || outDirs.includes(linkRel)))
-        const inNested = (p: string): boolean => nested.some((d) => atOrUnder(p, toRealPath(d)))
         if (refused) {
           // Keyed by its target alone.
         } else if (
@@ -738,22 +756,18 @@ export function sandboxFix(
       // file there first, and `ln -s src lnk` then failed "File exists". Its
       // directory is the grant, the project as `.`. So is where a move or
       // link lands: a file bound in place is no name a rename can replace.
-      const dir = path.dirname(v.path)
-      grantWrite(
-        dir === dirs.project ? '.' : writeGrant(dir, dirs, true, readsInput, outDirs),
-        v.path,
-      )
+      const at = writtenAs(v)
+      const dir = path.dirname(at)
+      grantWrite(dir === dirs.project ? '.' : writeGrant(dir, dirs, true, readsInput, outDirs), at)
     } else {
       const isDir = v.line.startsWith('mkdir') || entryOf(v) === 'dir'
-      const grant = writeGrant(v.path, dirs, isDir, readsInput, outDirs)
+      const at = writtenAs(v)
+      const grant = writeGrant(at, dirs, isDir, readsInput, outDirs)
       grantWrite(
-        !isDir &&
-          listsProject &&
-          path.dirname(v.path) === dirs.project &&
-          placeheld(v, output, entryOf)
+        !isDir && listsProject && path.dirname(at) === dirs.project && placeheld(v, output, entryOf)
           ? '.'
           : grant,
-        isDir ? undefined : v.path,
+        isDir ? undefined : at,
       )
     }
   }

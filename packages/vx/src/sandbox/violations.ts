@@ -635,6 +635,7 @@ export async function parseStraceViolations(
     made.add(path.posix.normalize(cStringPath(m[1]!)))
   // What each path on a link chain is, read once for the whole trace.
   const links = new Map<string, string | null>()
+  const laid = laidLinks(args.config)
   for (const { syscall, rawPath, errno, dir, read, writes } of deniedCalls(
     text,
     baselines.cwd,
@@ -658,7 +659,8 @@ export async function parseStraceViolations(
     // (`tools/host.txt -> /etc/hostname`), and the task failed with no line.
     const anchored = denyAnchors.some((root) => atOrUnder(abs, root))
     if (!anchored && lexical === abs) continue
-    const hid = lexical === abs ? undefined : hiddenLink(lexical, abs, mounted, denyAnchors, links)
+    const hid =
+      lexical === abs ? undefined : hiddenLink(lexical, abs, mounted, denyAnchors, links, laid)
     if (!anchored && hid === undefined) continue
     // Skip paths the user explicitly allowed (and their descendants).
     const via = hid?.holder
@@ -740,8 +742,14 @@ function hiddenLink(
   mounted: Set<string>,
   anchors: readonly string[],
   links: Map<string, string | null>,
+  /** The links a grant names, laid as they are (`linkedReads`, `linkedWrites`). */
+  laid: ReadonlySet<string>,
+  /** A write: the file may be new, its folder is there. */
+  write = false,
 ): { holder: string; link: string } | undefined {
-  if (!existsSync(real)) return undefined
+  if (!existsSync(write ? path.dirname(real) : real)) return undefined
+  const hidden = (holder: string): boolean =>
+    anchors.some((a) => atOrUnder(holder, a)) && !isUnderAny(holder, mounted)
   let at = lexical
   for (let up = path.dirname(at); up !== at; at = up, up = path.dirname(at)) {
     try {
@@ -751,17 +759,32 @@ function hiddenLink(
       continue
     }
     const holder = toRealPath(up)
-    if (anchors.some((a) => atOrUnder(holder, a)) && !isUnderAny(holder, mounted))
+    const link = path.join(holder, path.basename(at))
+    // What a grant lays at or below the link, the path passing it, is there:
+    // `gen/sub/` over `gen -> real` lays `gen/sub`, not `gen/other`.
+    const below = path.join(link, path.relative(at, lexical))
+    if (hidden(holder) && ![...laid].some((l) => atOrUnder(l, link) && atOrUnder(below, l)))
       return { holder, link: path.join(holder, path.basename(at), path.relative(at, lexical)) }
   }
   // A link the first one leads to (`lk/a.json -> ../lk2/b.json -> …`) lies
   // on no spelling the task used: with `lk` granted, the open failed on
   // `lk2`, and the granted target dropped it, a failure no line named.
-  for (const { holder, link } of linkHops(lexical, links)) {
-    if (anchors.some((a) => atOrUnder(holder, a)) && !isUnderAny(holder, mounted))
+  for (const { holder, link, at: hop } of linkHops(lexical, links)) {
+    if (hidden(holder) && ![...laid].some((l) => atOrUnder(l, hop) && atOrUnder(link, l)))
       return { holder, link }
   }
   return undefined
+}
+
+/** The links a task's grants lay where they lie, so a path through one is no hidden link. */
+export function laidLinks(config: {
+  readonly linkedReads?: readonly { readonly at: string }[]
+  readonly linkedWrites?: readonly { readonly link: string }[]
+}): Set<string> {
+  return new Set([
+    ...(config.linkedReads ?? []).map((l) => l.at),
+    ...(config.linkedWrites ?? []).map((l) => l.link),
+  ])
 }
 
 /**
@@ -774,8 +797,8 @@ function hiddenLink(
 function linkHops(
   p: string,
   links: Map<string, string | null>,
-): { holder: string; link: string }[] {
-  const hops: { holder: string; link: string }[] = []
+): { holder: string; link: string; at: string }[] {
+  const hops: { holder: string; link: string; at: string }[] = []
   let rest = p.split('/').filter((c) => c !== '' && c !== '.')
   let at = '/'
   for (let steps = 0; rest.length > 0 && hops.length < 40 && steps < 4096; steps++) {
@@ -799,7 +822,7 @@ function linkHops(
       at = next
       continue
     }
-    hops.push({ holder: at, link: path.join(next, ...more) })
+    hops.push({ holder: at, link: path.join(next, ...more), at: next })
     if (to.startsWith('/')) at = '/'
     rest = [...to.split('/').filter((c) => c !== '' && c !== '.'), ...more]
   }
@@ -1342,6 +1365,8 @@ export function refusedWrites(
   denies: readonly string[] = [],
   /** The command failed: a refused touch in its own project gets a hint then. */
   failed = false,
+  /** The links a grant names, laid as they are (`laidLinks`). */
+  laid: ReadonlySet<string> = new Set(),
 ): SandboxViolation[] {
   const real = realPathOnce()
   const binds = new Set(writable.map((w) => real(absolutize(w))))
@@ -1399,6 +1424,9 @@ export function refusedWrites(
   const missing = new Map<string, boolean>()
   const touched = new Set<string>()
   let source = false
+  // What the sandbox lays: a link in a folder outside it is not there.
+  const mounted = new Set([...binds, ...readable.map((r) => real(absolutize(r)))])
+  const links = new Map<string, string | null>()
   for (const record of records) {
     const m = /^deny (\S+) (\/.*)$/s.exec(record)
     if (m === null) continue
@@ -1418,7 +1446,22 @@ export function refusedWrites(
       ? path.join(real(path.dirname(raw)), path.basename(raw))
       : real(raw)
     const bound = heldBy(abs, binds, denies)
-    if (underGlob(abs, globs)) {
+    // Written through a link the sandbox lacks: `dist -> build` at the
+    // project root, `build/` granted. The write met ENOENT, and judged by
+    // where it lands, granted, it failed the task with no line.
+    const through = NAME_SYSCALL.test(syscall) ? path.dirname(raw) : raw
+    const hid =
+      real(through) === through
+        ? undefined
+        : hiddenLink(through, real(through), mounted, denies, links, laid, true)
+    const viaLink =
+      hid === undefined
+        ? {}
+        : {
+            via: hid.holder,
+            link: NAME_SYSCALL.test(syscall) ? path.join(hid.link, path.basename(raw)) : hid.link,
+          }
+    if (underGlob(abs, globs) && hid === undefined) {
       if (bound || OPEN_EITHER.test(syscall)) continue
       if (/^(?:unlink|rmdir)/.test(syscall) || (moveSource && syscall.startsWith('rename')))
         left.delete(abs)
@@ -1430,7 +1473,7 @@ export function refusedWrites(
     // sandbox/deep-glob-output-passes).
     if (bound && syscall.startsWith('mkdir') && scratch.some((g) => holdsMatchUnder(abs, g)))
       continue
-    if (bound && !undeclared(syscall, abs, raw)) continue
+    if (bound && hid === undefined && !undeclared(syscall, abs, raw)) continue
     const moved = bound && MOVES.test(syscall)
     // A directory a write bind lies in exists, since bwrap made it to mount
     // the bind: `mkdir -p node_modules/.cache/tool` under a grant of
@@ -1448,7 +1491,9 @@ export function refusedWrites(
     // landed nothing; a read there was granted. Either way, nothing to say:
     // judged a write, a granted `openat2(O_RDONLY)` failed a clean task.
     // One the observer saw truncate is a write, wherever it was refused.
-    const either = OPEN_EITHER.test(syscall) && host?.truncated?.has(raw) !== true
+    // Through a hidden link it met no bind: what it asked is a write's grant.
+    const either =
+      OPEN_EITHER.test(syscall) && host?.truncated?.has(raw) !== true && hid === undefined
     if (!bound && either && inSandbox(abs, binds, readable)) continue
     // A timestamp change there met the read-only bind too: no byte and no
     // time moved. `tsc -b` touches an up-to-date dependency's buildinfo when
@@ -1478,7 +1523,8 @@ export function refusedWrites(
     )
       continue
     if (host?.missing.has(raw) === true && unmadeParent(abs, made, missing)) continue
-    const key = `${syscall}|${abs}`
+    // Two hidden links to one folder are two grants to name.
+    const key = `${syscall}|${abs}|${hid?.link ?? ''}`
     if (seen.has(key)) continue
     seen.add(key)
     out.push({
@@ -1487,7 +1533,8 @@ export function refusedWrites(
       target: abs,
       path: abs,
       ignorable: ['write'],
-      ...(bound ? { landed: true as const } : {}),
+      ...(bound && hid === undefined ? { landed: true as const } : {}),
+      ...viaLink,
       // A link's source is read, and named for a read while it is there
       // (`sandboxFix`): its bytes reach the output with no open.
       ...(moved
@@ -1509,7 +1556,7 @@ export function refusedWrites(
     })
   }
   for (const [abs, { syscall, raw }] of left) {
-    if (seen.has(`${syscall}|${abs}`)) continue
+    if (seen.has(`${syscall}|${abs}|`)) continue
     out.push({
       line: `${syscall}(${raw}) = a write into the sandbox's scratch, gone when the task ended  [${abs}]`,
       timestamp: new Date(),
