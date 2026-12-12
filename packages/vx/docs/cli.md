@@ -4503,7 +4503,6 @@ vx init --dry
 ```
 
 ```ansi
-  [2mfrom    [0m  [38;2;203;213;225mno turbo.json or nx.json[0m
   [2mdry run [0m  [38;2;203;213;225mnothing written[0m
   [2mfiles   [0m  [38;2;203;213;225m.vx/workspace.ts[0m
             [38;2;203;213;225mvx.config.ts[0m
@@ -4668,8 +4667,8 @@ edges.
 - Its keys: `files` (each path and its whole text), `kept`, `replaced`,
   `todos`, `notes`, `next` and `installs`.
 - `installs` holds the install commands the real run runs.
-- `--native` and `--keep` answer a Turbo or Nx workspace's question, so they
-  are refused here.
+- `--native` and `--keep` are passed to `@vzn/vx-migrate`, so they are
+  refused where it has nothing to migrate.
 - `--format json` without `--dry`, or with `--plugin`, is refused
   (`VX_E_USAGE`).
 
