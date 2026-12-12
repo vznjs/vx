@@ -891,15 +891,12 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
 
   // A write grant's bind reads too: the cwd lists whole, so no note said
   // it lists empty.
-  it.skipIf(process.platform !== 'linux')(
-    'says nothing of the cwd when a write grant covers it',
-    async () => {
-      expect(await outcome(tsc('tsconfig.other.json'), "{ allow: { write: ['.'] } }")).toEqual([
-        'failed',
-        [],
-      ])
-    },
-  )
+  it('says nothing of the cwd when a write grant covers it', async () => {
+    expect(await outcome(tsc('tsconfig.other.json'), "{ allow: { write: ['.'] } }")).toEqual([
+      'failed',
+      [],
+    ])
+  })
 
   // `node --test` under `sandbox: {}` listed its cwd empty, found no test
   // file, exited 0, and the hollow pass was saved under a key folding
@@ -909,7 +906,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     ["{ allow: { read: ['.'] } }", false],
     ["{ allow: { read: ['src/'] } }", false],
     // A write grant's bind reads too: the task read its sources.
-    ["{ allow: { write: ['.'] } }", process.platform !== 'linux'],
+    ["{ allow: { write: ['.'] } }", false],
   ])('says a task with inputs passed in a cwd it lists empty: %s', async (sandbox, said) => {
     await addProject(root, 'app', {
       config: `export default { tasks: { t: {
