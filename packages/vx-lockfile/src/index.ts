@@ -384,8 +384,9 @@ const MANAGERS = {
     // option `.yarnrc` leaves unset from `.npmrc`: `production=true` there
     // dropped every devDependency (probed, yarn 1.22).
     // The root package.json for `workspaces.nohoist`, `installConfig`,
-    // `resolutions` and its dependency ranges, which lay the install out
-    // and the lockfile does not record (yarn-settings.ts).
+    // `resolutions` and its dependency ranges (Berry: the field each sits
+    // in), which lay the install out and the lockfile does not record
+    // (yarn-settings.ts).
     settings: ['.yarnrc.yml', '.yarnrc', '.npmrc', 'package.json'],
     settingsText: (file, text, root) =>
       file === 'package.json'
@@ -1383,7 +1384,6 @@ function pnpmWorkspaceYaml(root: string): string | undefined {
   return text === undefined ? undefined : pnpmSettings().withIncludes(text, root)
 }
 
-/** A file's text, undefined when it cannot be read. Sync: the digest seam is. */
 /**
  * Whether the root's yarn.lock is Berry's, from its head alone: the root
  * package.json folds by it, and the file can be large.
@@ -1404,6 +1404,7 @@ function yarnBerry(root: string): boolean {
   }
 }
 
+/** A file's text, undefined when it cannot be read. Sync: the digest seam is. */
 function readText(file: string): string | undefined {
   try {
     return readUtf8(file)
