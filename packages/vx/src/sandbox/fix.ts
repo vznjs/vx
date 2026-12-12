@@ -608,20 +608,30 @@ export function sandboxFix(
   // Written through a link to a folder the sandbox lacks (`dist -> build`
   // at the project root): a grant of the target alone leaves the link out,
   // and the write failed again with no line. A folder link granted for
-  // writing binds at both spellings, so the grant is spelled through it.
-  // Not a link to a file (its grant binds the target's folder over the
-  // link's), nor one into or in a nested project (a grant there is refused).
+  // writing binds at both spellings, so the grant is spelled through it. A
+  // link to a file is granted as itself: vx lays it, and binds its target's
+  // folder where it is. Not one into or in a nested project (a grant there
+  // is refused).
   const inNested = (p: string): boolean => nested.some((d) => atOrUnder(p, toRealPath(d)))
-  const writtenAs = (v: SandboxViolation): string => {
-    if (v.via === undefined || v.link === undefined) return v.path!
+  const linkOf = (v: SandboxViolation): string | undefined => {
+    if (v.via === undefined || v.link === undefined) return undefined
     const link = path.join(v.via, path.relative(v.via, v.link).split(path.sep)[0]!)
     return atOrUnder(link, dirs.project) &&
       atOrUnder(v.path!, dirs.project) &&
       !inNested(link) &&
-      !inNested(v.path!) &&
-      statOrAbsent(link)?.isDirectory() === true
-      ? v.link
-      : v.path!
+      !inNested(v.path!)
+      ? link
+      : undefined
+  }
+  const writtenAs = (v: SandboxViolation): string => {
+    const link = linkOf(v)
+    return link !== undefined && statOrAbsent(link)?.isDirectory() === true ? v.link! : v.path!
+  }
+  const fileLink = (v: SandboxViolation): string | undefined => {
+    const link = linkOf(v)
+    return link !== undefined && link === v.link && statOrAbsent(link)?.isDirectory() !== true
+      ? link
+      : undefined
   }
   const ownWork = (abs: string, rel: string): boolean =>
     absent.has(abs) &&
@@ -759,6 +769,8 @@ export function sandboxFix(
       const at = writtenAs(v)
       const dir = path.dirname(at)
       grantWrite(dir === dirs.project ? '.' : writeGrant(dir, dirs, true, readsInput, outDirs), at)
+    } else if (fileLink(v) !== undefined) {
+      grantWrite(grantPath(fileLink(v)!, dirs), v.path)
     } else {
       const isDir = v.line.startsWith('mkdir') || entryOf(v) === 'dir'
       const at = writtenAs(v)

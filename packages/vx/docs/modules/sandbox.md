@@ -1194,7 +1194,7 @@ A write through a hidden link is judged the same way (`refusedWrites`):
 `dist -> build` at the project root with `build/` granted met ENOENT,
 granted by where it lands, and failed with no line; with nothing granted
 the fix named `build/`, which still left `dist` out. The fix now spells
-the grant through the link (`dist/`), which binds at both spellings. A
+the grant through the link (`dist/`), which binds at both spellings. A write through a hidden link to a file (`out.txt -> build/out.txt`) is granted as the link itself, which vx lays as a link. A
 link a grant names is laid, and a grant spelled through one (`gen/sub/`) lays what it names
 (`laidLinks`), so a path through it is not hidden (2026-12-12).
 
