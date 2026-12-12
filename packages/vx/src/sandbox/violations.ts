@@ -657,7 +657,7 @@ export async function parseStraceViolations(
     // A link there to a host file is the exception: the link is hidden
     // (`tools/host.txt -> /etc/hostname`), and the task failed with no line.
     const anchored = denyAnchors.some((root) => atOrUnder(abs, root))
-    if (!anchored && !denyAnchors.some((root) => atOrUnder(lexical, root))) continue
+    if (!anchored && lexical === abs) continue
     const hid = lexical === abs ? undefined : hiddenLink(lexical, abs, mounted, denyAnchors, links)
     if (!anchored && hid === undefined) continue
     // Skip paths the user explicitly allowed (and their descendants).
@@ -688,7 +688,8 @@ export async function parseStraceViolations(
       continue
     if (errno === 'ENOENT' && STATS.has(syscall) && made.has(path.posix.normalize(lexical)))
       continue
-    const key = `${syscall}|${abs}|${writes}`
+    // Two hidden links to one file are two grants to name.
+    const key = `${syscall}|${abs}|${writes}|${hid?.link ?? ''}`
     if (seen.has(key)) continue
     seen.add(key)
     // The line is printed verbatim, and the trace's `\033` is decoded: a

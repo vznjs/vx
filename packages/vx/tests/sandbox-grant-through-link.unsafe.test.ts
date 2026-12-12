@@ -39,6 +39,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
     })
     afterEach(async () => {
       await rm(`${root}-ln`, { force: true })
+      await rm(`${root}-host`, { recursive: true, force: true })
       await rm(root, { recursive: true, force: true })
     })
 
@@ -174,19 +175,26 @@ describe.skipIf(!available || process.platform !== 'linux')(
     // hidden link failed the task with no line.
     it('a hidden link to a host file outside the workspace is named', async () => {
       const dir = path.join(root, 'packages', 'app')
-      await mkdir(path.join(dir, 'tools'), { recursive: true })
-      symlinkSync('/etc/hostname', path.join(dir, 'tools', 'host.txt'))
-      expect((await outcome(['out'], 'tools/host.txt'))[0], said).toBe('failed')
+      const host = `${root}-host`
+      await mkdir(host, { recursive: true })
+      await writeFile(path.join(host, 'f.txt'), 'host\n')
+      const linked = async () => {
+        await rm(dir, { recursive: true, force: true })
+        await mkdir(path.join(dir, 'tools'), { recursive: true })
+        symlinkSync(path.join(host, 'f.txt'), path.join(dir, 'tools', 'a.txt'))
+        symlinkSync(path.join(host, 'f.txt'), path.join(dir, 'tools', 'b.txt'))
+      }
+      await linked()
+      expect((await outcome(['out'], 'tools/a.txt; cat tools/b.txt'))[0], said).toBe('failed')
       const r = await run({ cwd: root, tasks: ['t'], log })
-      expect(r.outcomes[0]!.sandbox?.fix?.read, said).toContain('tools/host.txt')
-      await rm(dir, { recursive: true, force: true })
-      await mkdir(path.join(dir, 'tools'), { recursive: true })
-      symlinkSync('/etc/hostname', path.join(dir, 'tools', 'host.txt'))
-      expect(await outcome(['tools/host.txt'], 'tools/host.txt'), said).toEqual([
-        'success',
-        false,
-        await readFile('/etc/hostname', 'utf8'),
-      ])
+      // The links, and no host path: there inside already, and it holds on
+      // this machine alone.
+      expect(r.outcomes[0]!.sandbox?.fix?.read, said).toEqual(['tools/a.txt', 'tools/b.txt'])
+      await linked()
+      expect(
+        await outcome(['tools/a.txt', 'tools/b.txt'], 'tools/a.txt; cat tools/b.txt'),
+        said,
+      ).toEqual(['success', false, 'host\nhost\n'])
     })
 
     it('CONTROL: the link inside a mounted directory reads through', async () => {

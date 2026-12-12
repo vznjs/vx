@@ -637,8 +637,12 @@ export function sandboxFix(
           ? undefined
           : path.join(v.via, path.relative(v.via, v.link).split(path.sep)[0]!)
       const own = grantFor(v.path, dirs, 'read')
-      // The target the task already grants is no line of its own.
-      if (v.via === undefined || !reads.includes(own)) fix.read.add(own)
+      // The target the task already grants is no line of its own, nor a
+      // host file outside the workspace and home, there inside already
+      // (`/usr/bin/python3` of a venv's link): a grant that holds on one
+      // machine alone.
+      const hostOnly = !atOrUnder(v.path, dirs.root) && !atOrUnder(v.path, toRealPath(os.homedir()))
+      if (v.via === undefined || !(reads.includes(own) || hostOnly)) fix.read.add(own)
       if (v.via !== undefined)
         fix.read.add(
           grantFor(
