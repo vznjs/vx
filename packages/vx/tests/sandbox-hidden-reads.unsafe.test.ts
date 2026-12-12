@@ -46,6 +46,34 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     ])
   })
 
+  // Hermetic, the wall is `/`: judged against the workspace wall alone, a
+  // read outside it was dropped, and a failed task said only "No such file
+  // or directory" for a file the host has, naming no grant.
+  it('outside the workspace, under a hermetic wall, is named with the grant', async () => {
+    const outside = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-hermetic-hid-')))
+    try {
+      const file = path.join(outside, 'tool.txt')
+      await writeFile(file, 'x\n')
+      await addProject(root, 'app', {
+        config: `export default { tasks: { t: { exec: {
+          command: 'read t < ${file}',
+          sandbox: { hermetic: true, allow: { read: ['.'] } },
+        } } } }\n`,
+      })
+      const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual([
+        'failed',
+        [
+          `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+            `not reported as violations: ${file}. If the task reads one, grant ` +
+            `it, e.g. \`allow: { read: ['${file}'] }\`.`,
+        ],
+      ])
+    } finally {
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
   // The grant alone, applied as given, read the file unkeyed: an edit to
   // it replayed the old bytes. A cached task is told to key it too.
   it('beside a cached task names the key entry too, and the two applied re-run on an edit', async () => {
