@@ -181,6 +181,22 @@ it(
     // A wildcard may match none.
     await project({ t: task(['x', '@types/*']) })
     expect(vx('lock').code).toBe(0)
+    // A claimant that keys no single name (Yarn 1) is named, not taken for none.
+    await Bun.write(
+      path.join(root, '.vx/workspace.mjs'),
+      localWorkspaceSource(
+        [
+          pluginSource(
+            'org/claim',
+            '{ fingerprint: { ...claim.fingerprint, external: undefined }, key: claim.key }',
+          ),
+        ],
+        CLAIM,
+      ),
+    )
+    const whole = vx('lock')
+    expect(whole.code).not.toBe(0)
+    expect(whole.out).toContain('org/claim keys no single dependency here')
     // No claimant keys names.
     await Bun.write(path.join(root, '.vx/workspace.mjs'), localWorkspaceSource())
     const none = vx('lock')
