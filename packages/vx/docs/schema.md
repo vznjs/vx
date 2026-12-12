@@ -2652,6 +2652,8 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 - `ui#build` with `outputs: { files: [] }` writing `dist/`: after a
   branch switch `dist/` held the other branch's build, and a dependant
   read it.
+- So is a file beside a narrower output glob: `dist/types.d.ts` under
+  `outputs: { files: ['dist/*.js'] }`.
 - On Linux such a read is a run warning naming the files and the tasks
   that may write them: declare them in that task's outputs. The run
   still passes, since a task may keep its own cache undeclared.

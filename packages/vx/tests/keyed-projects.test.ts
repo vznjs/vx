@@ -594,3 +594,54 @@ describe('unkeyedIgnoredOf', () => {
     expect(await unkeyed([{ outputs: { files: ['*.tsbuildinfo'] } }])).toEqual([])
   })
 })
+
+// A narrower output glob leaves the files beside it undeclared: with
+// `dist/*.js` declared, `dist/types.d.ts` a dependant read after a branch
+// switch was the other branch's, and no word said so.
+describe('unkeyedIgnoredOf beside a narrower output glob', () => {
+  let ui: string
+  beforeAll(async () => {
+    ui = await mkdtemp(path.join(tmpdir(), 'vx-unkeyed-beside-'))
+    for (const f of ['dist/ui.js', 'dist/types.d.ts', 'dist/chunks/a.js', 'dist/maps/ui.js.map'])
+      await Bun.write(path.join(ui, f), 'x')
+    await mkdir(path.join(ui, 'dist/cache'), { recursive: true })
+    await Bun.write(path.join(ui, 'dist/cache/state.json'), 'x')
+  })
+  afterAll(async () => {
+    await rm(ui, { recursive: true, force: true })
+  })
+  const unkeyed = async (outputs: string[]) =>
+    (
+      await unkeyedIgnoredOf(
+        async () => [path.join(ui, 'dist')],
+        async () => [{ dir: ui, tasks: [{ outputs: { files: outputs } } as TaskConfig] }],
+        path.dirname(ui),
+      )(ui)
+    )
+      .map((p) => p.slice(ui.length + 1))
+      .sort()
+
+  it('names the files beside it, a folder holding none of its files whole', async () => {
+    expect(await unkeyed(['dist/*.js'])).toEqual([
+      'dist/cache',
+      'dist/chunks',
+      'dist/maps',
+      'dist/types.d.ts',
+    ])
+    expect(await unkeyed(['./dist/**/*.js'])).toEqual([
+      'dist/cache',
+      'dist/maps',
+      'dist/types.d.ts',
+    ])
+  })
+
+  it('names what a `!` entry takes back', async () => {
+    expect(await unkeyed(['dist/**', '!dist/cache/**'])).toEqual(['dist/cache'])
+  })
+
+  it('CONTROL: a folder glob names nothing there', async () => {
+    expect(await unkeyed(['dist/**'])).toEqual([])
+    expect(await unkeyed(['dist'])).toEqual([])
+    expect(await unkeyed(['dist/'])).toEqual([])
+  })
+})

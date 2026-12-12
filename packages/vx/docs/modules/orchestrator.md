@@ -1047,6 +1047,10 @@ keep its own cache undeclared (M 2026-12-10).
 - Left out: what any project's task declares in its outputs, an input
   glob's head git ignores whole (the glob keys it), and `node_modules`.
   An ignored directory holding one is split around it.
+- Inside a declared output's folder, a narrower glob (`dist/*.js`)
+  leaves the files beside it out: they are named file by file, a folder
+  none of whose files is declared whole (walked only there, ~12 ms for
+  10,000 files). A `!` entry's files are named too.
 - A path under a narrower input glob is named: a glob keys no ignored
   file. Where an output may lie anywhere (`*.tsbuildinfo`), none is.
 - Git is asked per sandboxed request (`ignoredUnder`, ~2 ms a package):

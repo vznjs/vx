@@ -5,7 +5,7 @@
 // is decided — on the graph, before any hash exists, through the same
 // selection the hash path applies (`selectFoldedDeps`).
 
-import { readdirSync } from 'node:fs'
+import { lstatSync, readdirSync, type Dirent } from 'node:fs'
 import path from 'node:path'
 import type { TaskConfig } from '../config.js'
 import { foldedDeps, isGroupTask, type FoldCandidate, type TaskNode } from '../graph/index.js'
@@ -148,20 +148,27 @@ export function unkeyedIgnoredOf(
   >,
   workspaceRoot: string,
 ): (projectDir: string) => Promise<readonly string[]> {
-  let claims: Promise<{ outputs: string[]; inputs: string[]; anywhere: string[] }> | undefined
+  let claims: Promise<Claims> | undefined
   const claimed = async () => {
-    const c: { outputs: string[]; inputs: string[]; anywhere: string[] } = {
-      outputs: [],
-      inputs: [],
-      anywhere: [],
-    }
+    const c: Claims = { outputs: [], inputs: [], anywhere: [], globs: [] }
     const add = (base: string, globs: readonly string[] | undefined, output: boolean): void => {
       for (const g of globs ?? []) {
-        if (g.startsWith('!')) continue
-        const head = grantPrefix(g)
+        const neg = g.startsWith('!')
+        const glob = (neg ? g.slice(1) : g).replace(/^(\.\/)+/, '').replace(/\/+$/, '')
+        const head = grantPrefix(glob)
         const at = head === '.' || head === '' ? base : path.join(base, head)
-        if (output) (at === base ? c.anywhere : c.outputs).push(at)
-        else c.inputs.push(at)
+        if (output) {
+          if (at !== base)
+            c.globs.push({
+              base,
+              head: at,
+              glob,
+              neg,
+              whole: glob === head || glob === `${head}/**`,
+            })
+          if (neg) continue
+          ;(at === base ? c.anywhere : c.outputs).push(at)
+        } else if (!neg) c.inputs.push(at)
       }
     }
     for (const { dir, tasks } of await projects()) {
@@ -178,9 +185,48 @@ export function unkeyedIgnoredOf(
   return async (dir) => {
     const c = await (claims ??= claimed())
     if (c.anywhere.some((a) => under(dir, a) || under(a, dir))) return []
+    const matches = (g: OutputGlob, p: string): boolean =>
+      (g.matcher ??= new Bun.Glob(g.glob)).match(path.relative(g.base, p).split(path.sep).join('/'))
+    // Every file below `p` is declared: a folder glob (`dist`, `dist/**`)
+    // holds it, and no `!` entry takes part of it back.
+    const whole = (p: string): boolean =>
+      c.globs.some((g) => !g.neg && g.whole && under(p, g.head)) &&
+      !c.globs.some((g) => g.neg && (under(p, g.head) || under(g.head, p)))
+    const declared = (p: string): boolean =>
+      c.globs.some((g) => !g.neg && under(p, g.head) && matches(g, p)) &&
+      !c.globs.some((g) => g.neg && under(p, g.head) && matches(g, p))
     const walls: string[] = []
+    // Inside a declared output's folder, a narrower glob (`dist/*.js`)
+    // leaves the files beside it undeclared: `dist/types.d.ts` a dependant
+    // read after a branch switch was the other branch's. Named file by
+    // file; a folder none of whose files is declared, whole.
+    const beside = (p: string, folder: boolean): boolean => {
+      if (whole(p)) return false
+      if (!folder) {
+        if (declared(p)) return false
+        walls.push(p)
+        return true
+      }
+      let entries: Dirent[]
+      try {
+        entries = readdirSync(p, { withFileTypes: true })
+      } catch {
+        return false
+      }
+      const at = walls.length
+      let all = entries.length > 0
+      for (const e of entries) {
+        if (e.name === 'node_modules' || !beside(path.join(p, e.name), e.isDirectory())) all = false
+      }
+      if (all) walls.splice(at, walls.length - at, p)
+      return all
+    }
     const visit = (p: string): void => {
-      if (c.outputs.some((o) => under(p, o)) || c.inputs.includes(p)) return
+      if (c.inputs.includes(p)) return
+      if (c.outputs.some((o) => under(p, o))) {
+        beside(p, lstatSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false)
+        return
+      }
       if (![...c.outputs, ...c.inputs].some((h) => h !== p && under(h, p))) {
         walls.push(p)
         return
@@ -199,4 +245,22 @@ export function unkeyedIgnoredOf(
     }
     return walls
   }
+}
+
+/** A declared output glob, by where it starts: its head, a path. */
+interface OutputGlob {
+  base: string
+  head: string
+  glob: string
+  neg: boolean
+  /** It names its head's whole tree (`dist`, `dist/**`). */
+  whole: boolean
+  matcher?: Bun.Glob
+}
+
+interface Claims {
+  outputs: string[]
+  inputs: string[]
+  anywhere: string[]
+  globs: OutputGlob[]
 }
