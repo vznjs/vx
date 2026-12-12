@@ -284,7 +284,7 @@ function linkSpelling(
 }
 
 /** Where `p` lands through every link on it, a dangling last one included. */
-function throughLinks(p: string, hops = 0): string {
+export function throughLinks(p: string, hops = 0): string {
   if (hops > 40) return p
   try {
     return realpathSync(p)

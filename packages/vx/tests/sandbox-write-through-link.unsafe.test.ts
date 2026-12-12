@@ -176,6 +176,38 @@ describe.skipIf(!available || process.platform !== 'linux')(
       }
     })
 
+    // A committed `dist -> build`, `build` git-ignored, dangles in a fresh
+    // clone: making `dist/` met EEXIST, "a file is there", every CI run.
+    it("a folder grant through a dangling link makes the link's target", async () => {
+      for (const [grant, to] of [
+        ['dist/', 'build'],
+        ['dist/**', 'build'],
+        ['dist/', '../../outside'],
+      ] as const) {
+        await rm(path.join(root, 'packages', 'p'), { recursive: true, force: true })
+        const dir = await addProject(root, 'p', {
+          config: `export default { tasks: { t: {
+          exec: { command: 'cat src/a.txt > dist/o', sandbox: { allow: { read: ['src'], write: ['${grant}'] } } },
+          inputs: { files: [] },
+        } } }\n`,
+          files: { 'src/a.txt': 'a\n' },
+        })
+        symlinkSync(to, path.join(dir, 'dist'))
+        said = ''
+        const o = (await run({ cwd: root, tasks: ['t'], log })).outcomes[0]!
+        const got = await readFile(path.join(dir, 'dist', 'o'), 'utf8').catch(() => 'none')
+        const outside = await readFile(path.join(root, 'packages', 'outside'), 'utf8').then(
+          () => 'made',
+          (e: NodeJS.ErrnoException) => e.code,
+        )
+        expect([grant, to, o.status, got, outside], said).toEqual(
+          to === 'build'
+            ? [grant, to, 'success', 'a\n', 'ENOENT']
+            : [grant, to, 'failed', 'none', 'ENOENT'],
+        )
+      }
+    })
+
     it('CONTROL: the grant by its real path lands', async () => {
       const { got } = await outcome({ read: ['.'], write: ['real/'] }, 'real')
       expect(got, said).toEqual(['success', 0, 'a\n'])
