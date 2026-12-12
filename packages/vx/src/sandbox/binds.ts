@@ -76,8 +76,8 @@ export function bindableWrites(paths: readonly string[]): string[] {
  * Linux: each write grant spelled through a link in the project, as the
  * bind that puts it where the task names it: `[source, at]`, the grant's
  * own bind and its twin under the link. A file grant binds its directory,
- * so its twin is the link's; a link that is the file itself sits in the
- * bound directory already and needs none. SRT skips a write path that is
+ * so its twin is the link's; a grant naming a link to a file needs none:
+ * the link is laid as one (`linkedReads`). SRT skips a write path that is
  * a sibling link (it reads one as leaving its tree), so vx lays these
  * itself (`withLinkedWrites`).
  */
@@ -88,6 +88,16 @@ export function linkedWriteBinds(
   const out: Array<readonly [string, string]> = []
   for (const { link, target } of linked) {
     if (holdsGlobChar(target) || holdsGlobChar(link)) continue
+    // The grant names the link itself (`out.txt -> build/out.txt`): its
+    // target's folder bound at the link's covered every file beside it, at
+    // the project root the whole project, sources gone. The link is laid as
+    // a link (`linkedReads`), and the target's folder is bound where it is.
+    // Judged as `resolveSandboxConfig` judged it, when it laid the link.
+    if (
+      lstatOrAbsent(link)?.isSymbolicLink() === true &&
+      statOrAbsent(target)?.isDirectory() !== true
+    )
+      continue
     const source = bindOf(target)
     const at = source === target ? link : path.dirname(link)
     if (at !== source && !out.some(([, a]) => a === at)) out.push([source, at])

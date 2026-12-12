@@ -235,6 +235,33 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(other, said).toEqual(['failed', ['dist/'], ''])
     })
 
+    // `out.txt -> build/out.txt`: the fix named `build/`, and the link, in
+    // the project root no grant mounts, stayed missing: the write failed again.
+    it('a write through a hidden link to a file names the link itself', async () => {
+      const writes = async (write: string[]) => {
+        const dir = path.join(root, 'packages', 'app')
+        await rm(dir, { recursive: true, force: true })
+        await addProject(root, 'app', {
+          config: `export default { tasks: { t: {
+          exec: { command: 'echo x > out.txt', sandbox: { allow: { write: ${JSON.stringify(write)} } } },
+          inputs: { files: [] }, outputs: { files: ['build/out.txt'] }, cache: true,
+        } } }\n`,
+        })
+        await mkdir(path.join(dir, 'build'))
+        symlinkSync('build/out.txt', path.join(dir, 'out.txt'))
+        said = ''
+        const o = (await run({ cwd: root, tasks: ['t'], log })).outcomes[0]!
+        return [
+          o.status,
+          o.sandbox?.fix?.write,
+          await readFile(path.join(dir, 'build', 'out.txt'), 'utf8').catch(() => ''),
+        ]
+      }
+      expect(await writes([]), said).toEqual(['failed', ['out.txt'], ''])
+      expect(await writes(['build/']), said).toEqual(['failed', ['out.txt'], ''])
+      expect(await writes(['out.txt']), said).toEqual(['success', undefined, 'x\n'])
+    })
+
     it('CONTROL: the link inside a mounted directory reads through', async () => {
       expect(await outcome(['.'], 'config.json'), said).toEqual(['success', false, 'real\n'])
     })
