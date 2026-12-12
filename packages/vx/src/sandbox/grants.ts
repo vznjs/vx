@@ -342,6 +342,14 @@ export function resolveSandboxConfig(
         assertWriteStaysHome(p, real, projectDir, walls)
         const link = linkSpelling(p, real, projectDir, root)
         if (link !== undefined) linked.push(link)
+        // A grant naming a link to a file lays the link, as a read grant does.
+        if (
+          link !== undefined &&
+          lstatOrAbsent(link.link)?.isSymbolicLink() === true &&
+          statOrAbsent(link.target)?.isDirectory() !== true
+        )
+          for (const l of readLinkSpellings(p, projectDir, false, root))
+            if (!linkedReads.some((o) => o.at === l.at)) linkedReads.push(l)
         // A path named with escaped brackets is one path, which SRT would
         // compile as an exact regex: its subtree is added, as a literal's
         // subpath is (`seatbeltBrackets` does so for reads).

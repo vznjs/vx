@@ -88,6 +88,15 @@ export function linkedWriteBinds(
   const out: Array<readonly [string, string]> = []
   for (const { link, target } of linked) {
     if (holdsGlobChar(target) || holdsGlobChar(link)) continue
+    // The grant names the link itself (`out.txt -> build/out.txt`): its
+    // target's folder bound at the link's covered every file beside it, at
+    // the project root the whole project, sources gone. The link is laid as
+    // a link (`linkedReads`), and the target's folder is bound where it is.
+    if (
+      lstatOrAbsent(link)?.isSymbolicLink() === true &&
+      statOrAbsent(target)?.isDirectory() !== true
+    )
+      continue
     const source = bindOf(target)
     const at = source === target ? link : path.dirname(link)
     if (at !== source && !out.some(([, a]) => a === at)) out.push([source, at])

@@ -135,6 +135,32 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(warned.filter((w) => w.includes('symlink'))).toEqual([])
     })
 
+    // `out.txt -> build/out.txt`: the grant bound `build` at the link's
+    // folder, here the project, so its sources were gone (`cat: src/a.txt:
+    // No such file`); in `conf/` every file beside the link went.
+    it('a grant naming a link to a file lays the link, its folder intact', async () => {
+      for (const [at, read] of [
+        ['out.txt', ['src', 'conf']],
+        ['conf/out.txt', ['src', 'conf']],
+      ] as const) {
+        await rm(path.join(root, 'packages', 'p'), { recursive: true, force: true })
+        const dir = await addProject(root, 'p', {
+          config: `export default { tasks: { t: {
+          exec: { command: 'cat src/a.txt conf/c.txt > ${at}', sandbox: { allow: { read: ${JSON.stringify(read)}, write: ['${at}'] } } },
+          inputs: { files: [] },
+        } } }\n`,
+          files: { 'src/a.txt': 'a\n', 'conf/c.txt': 'c\n', 'build/out.txt': '' },
+        })
+        symlinkSync(at === 'out.txt' ? 'build/out.txt' : '../build/out.txt', path.join(dir, at))
+        said = ''
+        const o = (await run({ cwd: root, tasks: ['t'], log })).outcomes[0]!
+        expect(
+          [at, o.status, await readFile(path.join(dir, 'build', 'out.txt'), 'utf8')],
+          said,
+        ).toEqual([at, 'success', 'a\nc\n'])
+      }
+    })
+
     it('CONTROL: the grant by its real path lands', async () => {
       const { got } = await outcome({ read: ['.'], write: ['real/'] }, 'real')
       expect(got, said).toEqual(['success', 0, 'a\n'])
