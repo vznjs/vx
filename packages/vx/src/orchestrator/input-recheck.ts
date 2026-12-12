@@ -50,6 +50,8 @@ export interface KeyCheck {
   movedFails?: string
   /** The other command that may have put a moved input back. */
   rewroteBy?: string | undefined
+  /** The moved input is a file only where an executor ran the task: untracked there, absent here. */
+  onlyThere?: boolean
 }
 
 /** The undeclared state the command may write and read back next run, stamped before it. */
@@ -95,8 +97,11 @@ export async function movedSinceKey(
     for (const f of result.changed) {
       const own = relPosix(node.projectDir, path.join(args.run.workspaceRoot, f))
       const projectRel = own.startsWith('../') ? null : own
-      if (declaresInput(node.config, projectRel, f, false, true, dir))
-        return path.join(args.run.workspaceRoot, f)
+      if (declaresInput(node.config, projectRel, f, false, true, dir)) {
+        const abs = path.join(args.run.workspaceRoot, f)
+        check.onlyThere = !existsSync(abs)
+        return abs
+      }
     }
   }
   // Under `'mutable'`, a write during the command that left the key's bytes
@@ -206,10 +211,14 @@ export async function keyStillTrue(
       ? undefined
       : keyed(described!.facts).find((f) => f.path === moved)
   const ctimeOnly = fact !== undefined && (await onlyCtimeMoved(fact, commandFrom, args.run.cache))
-  const what = ctimeOnly
-    ? `${name}'s ctime moved while the task ran, but not its bytes or mtime (a hard link, chmod or chown)`
-    : `${name} changed after its key was taken` +
-      (alongside === undefined ? '' : ` while ${alongside} ran`)
+  // A worker's untracked file was never in the key: "changed after its key
+  // was taken" sent the user looking for a file this checkout never had.
+  const what = check.onlyThere
+    ? `${name} is in the checkout where it ran, untracked there, but not in this one`
+    : ctimeOnly
+      ? `${name}'s ctime moved while the task ran, but not its bytes or mtime (a hard link, chmod or chown)`
+      : `${name} changed after its key was taken` +
+        (alongside === undefined ? '' : ` while ${alongside} ran`)
   // A task that regenerates its own input (TanStack Router's committed
   // `routeTree.gen.ts`, rewritten to the same bytes by every build) is never
   // saved. A file the key read may instead be one the task rewrites in place
@@ -324,8 +333,11 @@ export async function uncachedInputHeld(
       return declaresInput(node.config, own.startsWith('../') ? null : own, f, false, true, dir)
     })
     if (changed === undefined) return
+    const there = existsSync(path.join(args.run.workspaceRoot, changed))
+      ? 'changed while the task ran'
+      : 'is in the checkout where it ran, untracked there, but not in this one'
     warnOf(args.log)(
-      `[vx] ${node.id}: \`${printable(changed)}\` changed while the task ran, ` +
+      `[vx] ${node.id}: \`${printable(changed)}\` ${there}, ` +
         "and inputs.stability.severity is 'error', so the task fails",
     )
     check.movedFails = printable(changed)

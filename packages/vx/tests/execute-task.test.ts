@@ -619,10 +619,16 @@ describe('execute-task — what the outcome and the request carry', () => {
       })
       const run = (changed: string[]) =>
         executeTask({ ...baseArgs(b, uncached, log), executor: elsewhere(changed) })
+      await Bun.write(path.join(b.root, 'proj/src/a.ts'), 'a\n')
       const moved = await run(['proj/src/a.ts'])
       expect([moved.status, moved.exitCode]).toEqual(['failed', 1])
       expect(f.err.join('')).toContain(
         "`proj/src/a.ts` changed while the task ran, and inputs.stability.severity is 'error', so the task fails",
+      )
+      // A file only that checkout holds was never one the task changed.
+      expect((await run(['proj/src/zz.ts'])).status).toBe('failed')
+      expect(f.err.join('')).toContain(
+        '`proj/src/zz.ts` is in the checkout where it ran, untracked there, but not in this one',
       )
       expect((await run(['proj/other.txt'])).status).toBe('success')
       // A committed file it regenerates as its own output is none of its inputs.
@@ -671,7 +677,9 @@ describe('execute-task — what the outcome and the request carry', () => {
         executeTask({ ...baseArgs(b, cached, log), executor: elsewhere(changed) })
       const stray = await run(['proj/src/zz.txt'])
       expect([stray.status, stray.cache?.saved]).toEqual(['success', undefined])
-      expect(f.err.join('')).toContain('`proj/src/zz.txt` changed after its key was taken')
+      expect(f.err.join('')).toContain(
+        '`proj/src/zz.txt` is in the checkout where it ran, untracked there, but not in this one — the result stands',
+      )
       expect(f.err.join('')).not.toContain('declare it in outputs')
       // Under its own outputs it is none of the key's.
       expect((await run(['proj/out/r.txt'])).cache?.saved).toBe(true)
