@@ -32,6 +32,21 @@ interface Dirs {
 }
 
 /**
+ * The credential stores under home, spelled both ways: a recorded path is
+ * real, and with `/home` a link (`/var/home`) a store named through it
+ * matched no write that landed there, so the fix granted `~/.npmrc`.
+ */
+function credentialStoresOf(home: string): string[] {
+  const stores = credentialStorePaths(home)
+  const real = toRealPath(home)
+  if (real === home) return stores
+  const relinked = stores.flatMap((s) =>
+    s.startsWith(home + path.sep) ? [real + s.slice(home.length)] : [],
+  )
+  return [...stores, ...relinked]
+}
+
+/**
  * A path as a grant names it, unescaped: project-relative inside the
  * workspace (`../a/x.js`: an absolute one holds only on the machine that
  * printed it), `~/…` under home, else absolute.
@@ -608,7 +623,7 @@ export function sandboxFix(
     else if (kind === 'network') fix.network.add(v.target.replace(/:\d+$/, ''))
     else if (kind === 'systemInfo') fix.systemInfo.add(v.target)
     else if (v.path === undefined) continue
-    else if (isCredential(v.path, (stores ??= credentialStorePaths(os.homedir()))))
+    else if (isCredential(v.path, (stores ??= credentialStoresOf(os.homedir()))))
       fix.withheld.add(grantPath(v.path, dirs))
     else if (kind === 'read') {
       if (doubled(v)) continue
