@@ -112,7 +112,10 @@ describe.skipIf(!available || process.platform !== 'linux')(
         await outcome(read, 'config.json')
         const r = await run({ cwd: root, tasks: ['t'], log })
         const fix = r.outcomes[0]!.sandbox?.fix?.read
-        expect(fix, said).toEqual(['conf/real.json', 'config.json'])
+        // A target the task grants already is not named again.
+        expect(fix, said).toEqual(
+          read[0] === 'out' ? ['conf/real.json', 'config.json'] : ['config.json'],
+        )
         await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })
         expect(await outcome([...read, ...fix!], 'config.json'), said).toEqual([
           'success',
