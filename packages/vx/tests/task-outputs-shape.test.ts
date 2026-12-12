@@ -64,7 +64,19 @@ describe('cache is the switch; outputs and stability sit beside it', () => {
       'tasks.t.outputs.files: absolute paths are not allowed',
     )
     expect(task({ exec: { command: 'x' }, outputs: { clean: false } })).toBe(
+      `${CFG}: tasks.t.outputs needs \`files\` — what the task writes, \`outputs: { files: [...] }\` (\`[]\` for none)`,
+    )
+    expect(task({ exec: { command: 'x' }, outputs: { files: 'dist/**' } })).toBe(
       `${CFG}: tasks.t.outputs.files must be an array of glob strings`,
+    )
+  })
+
+  it('inputs with no files name the missing field, not its type', () => {
+    expect(task({ exec: { command: 'x' }, inputs: { env: ['CI'] } })).toBe(
+      `${CFG}: tasks.t.inputs needs \`files\` — the project files its key reads, \`inputs: { files: [...] }\` (\`[]\` for none)`,
+    )
+    expect(task({ exec: { command: 'x' }, inputs: { files: 'src/**' } })).toBe(
+      `${CFG}: tasks.t.inputs.files must be an array of glob strings`,
     )
   })
 
