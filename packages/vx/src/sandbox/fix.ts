@@ -745,12 +745,17 @@ export function sandboxFix(
       )
     } else {
       const isDir = v.line.startsWith('mkdir') || entryOf(v) === 'dir'
-      const grant = writeGrant(v.path, dirs, isDir, readsInput, outDirs)
+      // Written through a link the sandbox lacks (`dist -> build` at the
+      // project root): a grant of the target alone leaves the link out, and
+      // the write failed again with no line. A link granted for writing binds
+      // at both spellings, so the grant is spelled through it.
+      const at =
+        v.link !== undefined && atOrUnder(v.link, dirs.project) && atOrUnder(v.path, dirs.project)
+          ? v.link
+          : v.path
+      const grant = writeGrant(at, dirs, isDir, readsInput, outDirs)
       grantWrite(
-        !isDir &&
-          listsProject &&
-          path.dirname(v.path) === dirs.project &&
-          placeheld(v, output, entryOf)
+        !isDir && listsProject && path.dirname(at) === dirs.project && placeheld(v, output, entryOf)
           ? '.'
           : grant,
         isDir ? undefined : v.path,

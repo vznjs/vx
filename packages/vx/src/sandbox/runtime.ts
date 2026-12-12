@@ -113,6 +113,7 @@ import {
   parseStraceViolations,
   refusedConnections,
   refusedWrites,
+  laidLinks,
   removedMounts,
   reportableViolations,
   truncatedWrites,
@@ -1209,6 +1210,7 @@ async function attemptDenials(
           // `liftedFile`): only a folder's tmpfs wipes a grant above it.
           baselines.denyRead.filter((d) => statOrAbsent(d)?.isDirectory() === true),
           failed,
+          laidLinks(args.config),
         )
       : []
   const linuxViolations: SandboxViolation[] =

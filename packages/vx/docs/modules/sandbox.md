@@ -1189,6 +1189,13 @@ it goes in `inputs.files`; one to a file elsewhere in
 `inputs.workspaceFiles`. One to a folder elsewhere keys only its target:
 keyed whole, it would reach ignored files and another project's build. A
 link where an input is refused (an output, `.git`) is not named.
+A write through a hidden link is judged the same way (`refusedWrites`):
+`dist -> build` at the project root with `build/` granted met ENOENT,
+granted by where it lands, and failed with no line; with nothing granted
+the fix named `build/`, which still left `dist` out. The fix now spells
+the grant through the link (`dist/`), which binds at both spellings. A
+link a grant names, or one spelled through (`gen/sub/`), is laid
+(`laidLinks`), so a path through it is not hidden (2026-12-12).
 
 A GLOB grant is expanded on Linux to its hits, each bound, and bwrap binds
 a link by its target: `read: ['*']` over `shared -> ../b/src` bound

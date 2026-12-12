@@ -197,6 +197,36 @@ describe.skipIf(!available || process.platform !== 'linux')(
       ).toEqual(['success', false, 'host\nhost\n'])
     })
 
+    // `dist -> build` at the project root, `outputs: ['dist/**']`: the root
+    // is not mounted, so neither is the link. With `build/` granted the
+    // write met ENOENT, judged by where it lands, granted, and the task
+    // failed with no violation and no fix. With nothing granted, the fix
+    // named `build/`, which led there.
+    it('a write through a hidden link names the link', async () => {
+      const writes = async (write: string[]) => {
+        const dir = path.join(root, 'packages', 'app')
+        await rm(dir, { recursive: true, force: true })
+        await addProject(root, 'app', {
+          config: `export default { tasks: { t: {
+          exec: { command: 'echo x > dist/o', sandbox: { allow: { write: ${JSON.stringify(write)} } } },
+          inputs: { files: [] }, outputs: { files: ['dist/**'] }, cache: true,
+        } } }\n`,
+        })
+        await mkdir(path.join(dir, 'build'))
+        symlinkSync('build', path.join(dir, 'dist'))
+        said = ''
+        const o = (await run({ cwd: root, tasks: ['t'], log })).outcomes[0]!
+        return [
+          o.status,
+          o.sandbox?.fix?.write,
+          await readFile(path.join(dir, 'build', 'o'), 'utf8').catch(() => ''),
+        ]
+      }
+      expect(await writes(['build/']), said).toEqual(['failed', ['dist/'], ''])
+      expect(await writes([]), said).toEqual(['failed', ['dist/'], ''])
+      expect(await writes(['dist/']), said).toEqual(['success', undefined, 'x\n'])
+    })
+
     it('CONTROL: the link inside a mounted directory reads through', async () => {
       expect(await outcome(['.'], 'config.json'), said).toEqual(['success', false, 'real\n'])
     })
