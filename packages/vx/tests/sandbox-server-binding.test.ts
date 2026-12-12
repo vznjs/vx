@@ -13,13 +13,13 @@ const dev = (allow: Record<string, unknown> = { read: ['server.js'] }) => ({
 
 describe('unboundServerLine', () => {
   it('names the port and the server to expose it on', () => {
-    expect(unboundServerLine('web#e2e', ['localhost:5173'], [dev()], 'linux', none)).toContain(
-      'exec.sandbox.allow.localBinding: [5173] on web#dev',
-    )
+    expect(
+      unboundServerLine('web#e2e', { network: ['localhost:5173'] }, [dev()], 'linux', none),
+    ).toContain('exec.sandbox.allow.localBinding: [5173] on web#dev')
     expect(
       unboundServerLine(
         'web#e2e',
-        ['127.0.0.1:5173'],
+        { network: ['127.0.0.1:5173'] },
         [dev({ localBinding: true })],
         'linux',
         none,
@@ -27,15 +27,29 @@ describe('unboundServerLine', () => {
     ).toContain('localBinding: [5173]')
   })
 
+  it('names only the ports nothing holds, each asked alone', () => {
+    const line = unboundServerLine(
+      'web#e2e',
+      { network: ['localhost:3000', 'localhost:5173'] },
+      [dev()],
+      'linux',
+      (p) => (p.length === 1 && p[0] === 3000 ? [3000] : []),
+    )
+    expect(line).toContain('reaches localhost:5173, but')
+    expect(line).toContain('localBinding: [5173]')
+  })
+
   it('names every sandboxed server when it cannot tell which serves it', () => {
     const line = unboundServerLine(
       'web#e2e',
-      ['localhost:5173'],
+      { network: ['localhost:5173'] },
       [dev(), { id: 'api#dev', sandbox: {} }],
       'linux',
       none,
     )
-    expect(line).toContain('its servers web#dev, api#dev run sandboxed')
+    expect(line).toContain(
+      'its servers web#dev, api#dev run sandboxed and bind in their own networks',
+    )
     expect(line).toContain('on the one that serves it')
   })
 
@@ -43,7 +57,7 @@ describe('unboundServerLine', () => {
     expect(
       unboundServerLine(
         'web#e2e',
-        ['localhost:5173'],
+        { network: ['localhost:5173'] },
         [dev({ localBinding: [5173] })],
         'linux',
         none,
@@ -51,18 +65,40 @@ describe('unboundServerLine', () => {
     ).toBeUndefined()
     // An unsandboxed server binds the host's loopback itself.
     expect(
-      unboundServerLine('web#e2e', ['localhost:5173'], [dev(), { id: 'api#dev' }], 'linux', none),
+      unboundServerLine(
+        'web#e2e',
+        { network: ['localhost:5173'] },
+        [dev(), { id: 'api#dev' }],
+        'linux',
+        none,
+      ),
     ).toBeUndefined()
     // Something on the host holds it.
     expect(
-      unboundServerLine('web#e2e', ['localhost:5173'], [dev()], 'linux', (p) => [...p]),
+      unboundServerLine('web#e2e', { network: ['localhost:5173'] }, [dev()], 'linux', (p) => [
+        ...p,
+      ]),
     ).toBeUndefined()
-    expect(unboundServerLine('web#e2e', ['example.com'], [dev()], 'linux', none)).toBeUndefined()
-    expect(unboundServerLine('web#e2e', true, [dev()], 'linux', none)).toBeUndefined()
-    expect(unboundServerLine('web#e2e', ['localhost:5173'], [], 'linux', none)).toBeUndefined()
+    expect(
+      unboundServerLine('web#e2e', { network: ['example.com'] }, [dev()], 'linux', none),
+    ).toBeUndefined()
+    expect(unboundServerLine('web#e2e', { network: true }, [dev()], 'linux', none)).toBeUndefined()
+    expect(
+      unboundServerLine('web#e2e', { network: ['localhost:5173'] }, [], 'linux', none),
+    ).toBeUndefined()
+    // The task binds the port itself (its own preview server).
+    expect(
+      unboundServerLine(
+        'web#e2e',
+        { network: ['localhost:5173'], localBinding: [5173] },
+        [dev()],
+        'linux',
+        none,
+      ),
+    ).toBeUndefined()
     // macOS: the host sees a sandboxed bind.
     expect(
-      unboundServerLine('web#e2e', ['localhost:5173'], [dev()], 'darwin', none),
+      unboundServerLine('web#e2e', { network: ['localhost:5173'] }, [dev()], 'darwin', none),
     ).toBeUndefined()
   })
 })

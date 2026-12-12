@@ -537,12 +537,21 @@ async function classifyExit(
         line: untouchedPlaceholderLine(node.projectDir, p),
       })
     }
-    const beside = policy.sandboxed ? (args.run.serversBehind?.(node) ?? []) : []
+    // Judged with this machine's platform and ports: only a run here, and
+    // only a failure of the task's own (not a timeout, a stop or fail-fast).
+    const ownFailure =
+      res.timedOut !== true &&
+      args.run.stopSignal?.aborted !== true &&
+      args.run.failFast?.aborted !== true
+    const beside =
+      policy.sandboxed && ownFailure && isLocalExecutor(args.executor)
+        ? (args.run.serversBehind?.(node) ?? [])
+        : []
     const unbound =
       beside.length > 0
         ? unboundServerLine(
             node.id,
-            node.config.exec?.sandbox?.allow?.network,
+            node.config.exec?.sandbox?.allow,
             beside.map((s) => ({
               id: s.id,
               ...(s.config.exec?.sandbox === undefined ? {} : { sandbox: s.config.exec.sandbox }),

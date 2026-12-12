@@ -1346,7 +1346,7 @@ async function runOnBus(
       serverReady: serverOut.ready,
       carriedDied: (id) => carriedDead.add(id),
     }
-    if (hasServers) scope.serversBehind = (node) => serversBehind(nodes, node)
+    if (hasServers) scope.serversBehind = (node) => serversBehind(nodes, node, false)
     if (hasServers)
       scope.serverDiedUnder = async (node) => {
         const behind = (pick: (id: string) => boolean): string | undefined => {

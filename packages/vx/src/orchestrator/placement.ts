@@ -95,8 +95,12 @@ function carriable(node: TaskNode, exclusive = false): boolean {
   )
 }
 
-/** The persistent tasks `node` depends on through groups and servers, each after its own. */
-export function serversBehind(nodes: ReadonlyMap<string, TaskNode>, node: TaskNode): TaskNode[] {
+/** The persistent tasks `node` depends on through groups and (unless `throughServers` is false) servers, each after its own. */
+export function serversBehind(
+  nodes: ReadonlyMap<string, TaskNode>,
+  node: TaskNode,
+  throughServers = true,
+): TaskNode[] {
   const out: TaskNode[] = []
   const seen = new Set<string>()
   const visit = (id: string): void => {
@@ -106,7 +110,7 @@ export function serversBehind(nodes: ReadonlyMap<string, TaskNode>, node: TaskNo
     if (dep === undefined) return
     const server = dep.config.exec?.persistent !== undefined
     if (!server && !isGroupTask(dep)) return
-    for (const d of dep.deps) visit(d)
+    if (!server || throughServers) for (const d of dep.deps) visit(d)
     if (server) out.push(dep)
   }
   for (const d of node.deps) visit(d)
