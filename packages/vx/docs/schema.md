@@ -2600,9 +2600,9 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 - `localBinding: [4173]`: a sandboxed server lists its port, so it is
   reachable from outside its own sandbox.
 - On Linux a sandboxed server without that list binds in its own
-  network: it boots, and nothing outside reaches it. A sandboxed task
-  that failed reaching such a port of a server it depends on gets a line
-  naming the `localBinding` to add, and on which server.
+  network: it boots, and nothing outside reaches it.
+- A sandboxed client of it that fails gets a line naming the
+  `localBinding` to add, and on which server.
 
 **Unix sockets**
 
