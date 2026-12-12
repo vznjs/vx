@@ -7,6 +7,7 @@
 // node_modules, no symlinks: there the scoped walk is stricter, which
 // sandbox-deny-scan.test.ts holds).
 
+import { execFileSync } from 'node:child_process'
 import {
   mkdirSync,
   mkdtempSync,
@@ -211,6 +212,31 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
           'write grant, as it keeps every shell, git, editor and agent config file there ' +
           '(`.bashrc`, `.gitconfig`, `.vscode/`, `.mcp.json`, …): no grant makes one writable. ' +
           'If the task needs that write, have it write elsewhere.',
+      ],
+    ])
+  }, 30_000)
+
+  // A project that is its own repository: its `.git/config` is the one
+  // kept file a grant lifts, and the line said no grant could. At the
+  // root's first level: SRT's scan reaches a `.git` no deeper.
+  it("names `allow.gitConfig` for a repository's own `.git/config`", async () => {
+    const dir = path.join(root, 'own')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      path.join(dir, 'vx.config.mjs'),
+      `export default { name: 'own', tasks: { g: { exec: {
+        command: 'git config vx.probe 1',
+        sandbox: { allow: { write: ['.'] } },
+      } } } }\n`,
+    )
+    execFileSync('git', ['init', '-q'], { cwd: dir })
+    const r = await runVx({ cwd: root, tasks: ['own#g'], log: quiet })
+    rmSync(dir, { recursive: true, force: true })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual([
+      'failed',
+      [
+        'vx: the task tried to write `.git/config`, which the sandbox keeps read-only inside ' +
+          'the write grant: `allow: { gitConfig: true }` makes it writable for this task.',
       ],
     ])
   }, 30_000)

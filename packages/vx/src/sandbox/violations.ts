@@ -1137,7 +1137,13 @@ export function keptReadOnly(
   }
   if (hit.size === 0) return []
   const walled = [...hit].filter((abs) => walls.some((w) => atOrUnder(abs, w)))
-  const rest = [...hit].filter((abs) => !walled.includes(abs))
+  // A repository's own `.git/config` is the one kept file a grant lifts:
+  // told "no grant makes one writable", a task in a project that is its
+  // own repository never learned of `allow.gitConfig`.
+  const isGitConfig = (abs: string): boolean =>
+    path.basename(abs) === 'config' && path.basename(path.dirname(abs)) === '.git'
+  const gitConfig = [...hit].filter((abs) => !walled.includes(abs) && isGitConfig(abs))
+  const rest = [...hit].filter((abs) => !walled.includes(abs) && !isGitConfig(abs))
   return [
     ...(walled.length === 0
       ? []
@@ -1158,10 +1164,25 @@ export function keptReadOnly(
               'there (`.bashrc`, `.gitconfig`, `.vscode/`, `.mcp.json`, …)',
           ),
         ]),
+    ...(gitConfig.length === 0
+      ? []
+      : [
+          keptLine(
+            gitConfig,
+            cwd,
+            'inside the write grant',
+            '`allow: { gitConfig: true }` makes it writable for this task.',
+          ),
+        ]),
   ]
 }
 
-function keptLine(hit: readonly string[], cwd: string, why: string): SandboxViolation {
+function keptLine(
+  hit: readonly string[],
+  cwd: string,
+  why: string,
+  remedy = 'no grant makes one writable. If the task needs that write, have it write elsewhere.',
+): SandboxViolation {
   const home = toRealPath(cwd)
   const shown = hit.slice(0, 5).map((abs) => {
     const rel = path.relative(home, abs)
@@ -1171,7 +1192,7 @@ function keptLine(hit: readonly string[], cwd: string, why: string): SandboxViol
   const more = hit.length > 5 ? ` and ${hit.length - 5} more` : ''
   const line =
     `vx: the task tried to write ${shown.join(', ')}${more}, which the sandbox keeps read-only ` +
-    `${why}: no grant makes one writable. If the task needs that write, have it write elsewhere.`
+    `${why}: ${remedy}`
   return { line, timestamp: new Date(), hint: true }
 }
 
