@@ -2706,11 +2706,13 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - That holds outside any project nested in it, and for an ignored file a task names outright.
 - A write the last cycle made is not an edit, read off the later of its mtime and ctime. So an output a cache hit restores is the run's.
 - Unless no command of the cycle may have made it: an edit to `node_modules/.gen/**` after its task ran, while another task held the run, is a cycle.
+- The initial run counts as a cycle: a server booting after the watchers went live writes as the run.
 
 **Dev servers and their writes**
 
 - A dev server the last cycle left running counts as that cycle for as long as it runs.
 - So a log it rewrites in its project is named too, with `.gitignore` as the remedy: a persistent task declares no outputs.
+- A server the cycle under way started counts as that cycle too, ready or not: its boot writes are the cycle's.
 - Only a file in a running server's own project, outside any project nested there, is blamed on it.
 - A file git tracks is never blamed, as git answers when it would be. So a file committed or checked out since watch started counts.
 - Three saves of a source file are yours.

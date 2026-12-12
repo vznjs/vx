@@ -15,6 +15,8 @@ export interface WatchCycle {
   waitsOnReadiness(): boolean
   /** The project directories of the servers in flight. */
   serverDirs(): string[]
+  /** The project directories of every server this cycle started, ready or not. */
+  startedServerDirs(): string[]
   /** Stop the run's own work as a SIGTERM would, sparing the servers it was handed; watch keeps going. */
   interrupt(): void
   readonly interrupted: boolean
@@ -33,6 +35,7 @@ export function watchCycle(
   // id → persistent; a group task has no process and holds nothing up.
   const active = new Map<string, boolean>()
   const dirs = new Map<string, string>()
+  const started = new Set<string>()
   let tasks: number | undefined
   const waitsOnReadiness = (): boolean =>
     active.size > 0 && [...active.values()].every((persistent) => persistent)
@@ -41,6 +44,7 @@ export function watchCycle(
     else if (e.kind === 'task:start' && e.node.config.exec !== undefined) {
       active.set(e.node.id, e.node.config.exec.persistent !== undefined)
       dirs.set(e.node.id, e.node.projectDir)
+      if (e.node.config.exec.persistent !== undefined) started.add(e.node.projectDir)
     } else if (e.kind === 'task:complete') active.delete(e.node.id)
     else return
     if (waitsOnReadiness()) onWaiting()
@@ -49,6 +53,7 @@ export function watchCycle(
     opts: { ...opts, bus, footer: false, signal: AbortSignal.any([stop, own.signal]) },
     waitsOnReadiness,
     serverDirs: () => [...active].filter(([, server]) => server).map(([id]) => dirs.get(id)!),
+    startedServerDirs: () => [...started],
     interrupt: () => own.abort(CYCLE_INTERRUPT),
     get interrupted() {
       return own.signal.aborted

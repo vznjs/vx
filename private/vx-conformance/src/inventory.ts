@@ -258,6 +258,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-restored-output',
     'watch-root-scope',
     'watch-rules',
+    'watch-server-boot-writes',
     'watch-signals',
     'watch-symlink-retarget',
     'watch-transient-file',

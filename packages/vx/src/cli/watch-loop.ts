@@ -413,10 +413,16 @@ class WatchLoop {
       workspaceRoot,
       armedAt,
       clock: () => fsClockNow(this.cacheDir),
-      held: () => this.held !== undefined,
+      // A server this cycle started is the cycle's too: after a cycle whose
+      // server was stopped mid-boot, the next one's boot writes had no server
+      // to own them, each started a cycle, and the server restarted forever.
+      held: () => this.held !== undefined || (this.current?.startedServerDirs().length ?? 0) > 0,
       serverDirs: () => {
         const names = new Set(this.held?.ids.map((id) => id.slice(0, id.lastIndexOf('#'))))
-        return this.watched.filter((p) => names.has(p.name)).map((p) => p.dir)
+        return [
+          ...this.watched.filter((p) => names.has(p.name)).map((p) => p.dir),
+          ...(this.current?.startedServerDirs() ?? []),
+        ]
       },
       uncached: () => this.uncached,
       namedIgnored: () => {
@@ -681,6 +687,11 @@ class WatchLoop {
         let drifted: string | undefined
         if (initial !== undefined) {
           this.held = await initial.held
+          // The run the loop armed behind is its first cycle: what it wrote
+          // after the arm is its own, as a later cycle's is. Unset, a server
+          // booting behind the arm that wrote a git-ignored file beside a task
+          // with no inputs ran one more cycle, which restarted the server.
+          changes.lastCycle = { start: this.args.initialRun.from, end: Date.now() }
           if (initial.failed !== undefined)
             this.failedCycle(initial.failed, this.args.initialRun.from)
           const { keys } = initial
