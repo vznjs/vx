@@ -1506,7 +1506,10 @@ function refuseLinkedIntoInputs(at: string, real: string, inputs: OwnInputs): vo
   // negation is the fix: the refusal named only the link and the outputs.
   const rel = relPosix(realOr(inputs.projectDir), real)
   const negate =
-    rel === '' || rel === '..' || rel.startsWith('../')
+    rel === '' ||
+    rel === '..' ||
+    rel.startsWith('../') ||
+    !holds(inputs.projectDir, inputs.declared?.files)
       ? ''
       : `, or, if no source lives there, take it out of the inputs: '!${taskGlobOf(rel)}/**'`
   throw new UserError(

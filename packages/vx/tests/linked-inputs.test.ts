@@ -236,21 +236,35 @@ describe('a symlinked input keys what it points to', () => {
   it(
     "a directory link holding only the task's own outputs is no input",
     async () => {
-      app = await addProject(root, 'a', {
-        config: `export default { tasks: { build: { exec: { command: 'mkdir -p build && cat src/a.txt > dist/o' }, inputs: { files: ['**', '!build/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
-      })
-      await mkdir(path.join(app, 'src'))
-      await mkdir(path.join(app, 'build'))
-      await writeFile(path.join(app, 'src', 'a.txt'), 'a 1\n')
-      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nbuild/\n')
-      await symlink('build', path.join(app, 'dist'))
-      commit('fixture')
-      expect(statusOf(await build()), said.join('')).toBe('success')
-      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
-      await writeFile(path.join(app, 'src', 'a.txt'), 'a 2\n')
-      expect(statusOf(await build()), said.join('')).toBe('success')
-      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
-      expect(await readFile(path.join(app, 'build', 'o'), 'utf8')).toBe('a 2\n')
+      // `dist/*.js` too: each file is judged by its spelling through the link.
+      for (const [outputs, out] of [
+        ['dist/**', 'o'],
+        ['dist/*.js', 'o.js'],
+      ] as const) {
+        await rm(path.join(root, 'packages'), { recursive: true, force: true })
+        app = await addProject(root, 'a', {
+          config: `export default { tasks: { build: { exec: { command: 'mkdir -p build && cat src/a.txt > dist/${out}' }, inputs: { files: ['**', '!build/**'] }, outputs: { files: ['${outputs}'] }, cache: true } } }`,
+        })
+        await mkdir(path.join(app, 'src'))
+        await mkdir(path.join(app, 'build'))
+        await writeFile(path.join(app, 'src', 'a.txt'), 'a 1\n')
+        await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nbuild/\n')
+        await symlink('build', path.join(app, 'dist'))
+        commit(`fixture ${out}`)
+        const seen: string[] = []
+        for (const edit of [undefined, 'a 2\n']) {
+          if (edit !== undefined) await writeFile(path.join(app, 'src', 'a.txt'), edit)
+          seen.push(statusOf(await build()), statusOf(await build()))
+        }
+        expect([outputs, ...seen], said.join('')).toEqual([
+          outputs,
+          'success',
+          'cache-hit',
+          'success',
+          'cache-hit',
+        ])
+        expect(await readFile(path.join(app, 'build', out), 'utf8')).toBe('a 2\n')
+      }
     },
     TIMEOUT,
   )
