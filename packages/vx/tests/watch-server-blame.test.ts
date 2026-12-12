@@ -4,9 +4,9 @@
 // is the user's: only an untracked one is blamed on the server. Tracked
 // as git says at the blame, not at the arm: a file committed since was
 // blamed. And only one in a held server's own project: a new file the
-// user saved in another project was. Nor one a task's inputs name: a new
-// source file, not yet added to git, was told to .gitignore, which took it
-// out of every key.
+// user saved in another project was. A new source file, not yet added to
+// git, that a task's inputs name was told to .gitignore, which would take
+// it out of every key: the notice says to `git add` it if it is the user's.
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -110,8 +110,10 @@ it("three writes of an untracked file in the held server's project name it", asy
 
 const srcInput = (abs: string): boolean => abs.includes(`${path.sep}src${path.sep}`)
 
-it("three saves of a new source file an input names in the held server's project blame no server", async () => {
-  expect(await threeEdits('web/src/new.ts', { serverDirs: ['web'], input: srcInput })).toEqual([])
+it("three saves of a new source file an input names in the held server's project say to git add it", async () => {
+  expect(await threeEdits('web/src/new.ts', { serverDirs: ['web'], input: srcInput })).toEqual([
+    "vx watch: web/src/new.ts has started 3 cycles in a row, written while a server was running, and a task's inputs name it. If it is your new file, `git add` it (a file git tracks is never a server's); if a persistent task rewrites it, add it to .gitignore.\n",
+  ])
 })
 
 // Control: an untracked log beside it, which no input names, is still the server's.
