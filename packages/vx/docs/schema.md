@@ -2354,8 +2354,9 @@ The credential stores:
   outside the workspace the task reads only what `allow.read` names.
 - `bash`, `setsid`, `strace`, `env`, `socat`, `grep`, `sleep`: vx still
   grants the programs it runs around the command (the task shell and
-  vx's observer too), the libraries they link, and on Linux the
-  loader's index of them, `/etc/ld.so.cache`.
+  vx's observer too), and the libraries they link.
+- `/etc/ld.so.cache`: on Linux, the loader's index of those libraries,
+  granted too.
 - `ldd $(command -v node)`: any other tool is yours to grant, with its
   libraries, so the task cannot lean on the machine unseen.
 - `/usr/bin/python3 -> python3.12`: a grant spelled through links is
