@@ -39,6 +39,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
     })
     afterEach(async () => {
       await rm(`${root}-ln`, { force: true })
+      await rm(`${root}-host`, { recursive: true, force: true })
       await rm(root, { recursive: true, force: true })
     })
 
@@ -167,6 +168,33 @@ describe.skipIf(!available || process.platform !== 'linux')(
       await outcome(['lk', 'm', 'x/y', 'conf/real.json'], 'lk/a.json')
       const r = await run({ cwd: root, tasks: ['t'], log })
       expect(r.outcomes[0]!.sandbox?.fix?.read, said).toContain('x/lk2/b.json')
+    })
+
+    // `tools/host.txt -> /etc/hostname` (a venv's `bin/python` too): the
+    // target lies outside the workspace, where nothing is reported, so the
+    // hidden link failed the task with no line.
+    it('a hidden link to a host file outside the workspace is named', async () => {
+      const dir = path.join(root, 'packages', 'app')
+      const host = `${root}-host`
+      await mkdir(host, { recursive: true })
+      await writeFile(path.join(host, 'f.txt'), 'host\n')
+      const linked = async () => {
+        await rm(dir, { recursive: true, force: true })
+        await mkdir(path.join(dir, 'tools'), { recursive: true })
+        symlinkSync(path.join(host, 'f.txt'), path.join(dir, 'tools', 'a.txt'))
+        symlinkSync(path.join(host, 'f.txt'), path.join(dir, 'tools', 'b.txt'))
+      }
+      await linked()
+      expect((await outcome(['out'], 'tools/a.txt; cat tools/b.txt'))[0], said).toBe('failed')
+      const r = await run({ cwd: root, tasks: ['t'], log })
+      // The links, and no host path: there inside already, and it holds on
+      // this machine alone.
+      expect(r.outcomes[0]!.sandbox?.fix?.read, said).toEqual(['tools/a.txt', 'tools/b.txt'])
+      await linked()
+      expect(
+        await outcome(['tools/a.txt', 'tools/b.txt'], 'tools/a.txt; cat tools/b.txt'),
+        said,
+      ).toEqual(['success', false, 'host\nhost\n'])
     })
 
     it('CONTROL: the link inside a mounted directory reads through', async () => {

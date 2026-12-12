@@ -654,9 +654,13 @@ export async function parseStraceViolations(
       : toRealPath(lexical)
     // Only report paths under the workspace-root deny anchor — system
     // libs / /proc / /sys / etc. probes are not interesting violations.
-    if (!denyAnchors.some((root) => atOrUnder(abs, root))) continue
-    // Skip paths the user explicitly allowed (and their descendants).
+    // A link there to a host file is the exception: the link is hidden
+    // (`tools/host.txt -> /etc/hostname`), and the task failed with no line.
+    const anchored = denyAnchors.some((root) => atOrUnder(abs, root))
+    if (!anchored && lexical === abs) continue
     const hid = lexical === abs ? undefined : hiddenLink(lexical, abs, mounted, denyAnchors, links)
+    if (!anchored && hid === undefined) continue
+    // Skip paths the user explicitly allowed (and their descendants).
     const via = hid?.holder
     if (heldBy(abs, allowAbs, denyAnchors) && via === undefined) continue
     // A grant bound as its children around a wall still grants the
@@ -684,7 +688,8 @@ export async function parseStraceViolations(
       continue
     if (errno === 'ENOENT' && STATS.has(syscall) && made.has(path.posix.normalize(lexical)))
       continue
-    const key = `${syscall}|${abs}|${writes}`
+    // Two hidden links to one file are two grants to name.
+    const key = `${syscall}|${abs}|${writes}|${hid?.link ?? ''}`
     if (seen.has(key)) continue
     seen.add(key)
     // The line is printed verbatim, and the trace's `\033` is decoded: a
