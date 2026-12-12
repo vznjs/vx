@@ -6198,15 +6198,19 @@
           "[\"A=B\"]",
           "[\"A*\"]"
         ],
-        "$CONFIG: tasks.c.inputs.files must be an array of glob strings": ["{}"],
+        "$CONFIG: tasks.c.inputs needs `files` — the project files its key reads, `inputs: { files: [...] }` (`[]` for none)": [
+          "{}"
+        ],
         "$CONFIG: tasks.c.inputs has unknown field \"x\" (allowed: env, external, files, runtime, stability, tasks, workspaceFiles, workspaceRuntime)": [
           "{\"x\":\"y\"}"
         ],
         "ok": ["<seed>"]
       },
       "tasks.*.inputs.files": {
+        "$CONFIG: tasks.c.inputs needs `files` — the project files its key reads, `inputs: { files: [...] }` (`[]` for none)": [
+          "<absent>"
+        ],
         "$CONFIG: tasks.c.inputs.files must be an array of glob strings": [
-          "<absent>",
           "null",
           "true",
           "false",
@@ -6657,15 +6661,19 @@
           "[\"A=B\"]",
           "[\"A*\"]"
         ],
-        "$CONFIG: tasks.c.outputs.files must be an array of glob strings": ["{}"],
+        "$CONFIG: tasks.c.outputs needs `files` — what the task writes, `outputs: { files: [...] }` (`[]` for none)": [
+          "{}"
+        ],
         "$CONFIG: tasks.c.outputs has unknown field \"x\" (allowed: clean, files, workspaceFiles)": [
           "{\"x\":\"y\"}"
         ],
         "ok": ["<seed>"]
       },
       "tasks.*.outputs.files": {
+        "$CONFIG: tasks.c.outputs needs `files` — what the task writes, `outputs: { files: [...] }` (`[]` for none)": [
+          "<absent>"
+        ],
         "$CONFIG: tasks.c.outputs.files must be an array of glob strings": [
-          "<absent>",
           "null",
           "true",
           "false",
