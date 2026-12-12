@@ -254,3 +254,43 @@ it('yarn: a range edit that resolves the same moves no workspace digest', () => 
   // CONTROL: a bump of what it lands on moves it.
   expect(digests({ ...BASE, x: '1.0.1' }).get('packages/c')).not.toBe(before.get('packages/c'))
 })
+
+// A range the file keys no descriptor for (a root `resolutions` override)
+// reaches every entry of its name: there the range is what tells one
+// install from another, so it is keyed.
+it('yarn: an unkeyed range still keys its text', () => {
+  const unkeyed = (range: string) =>
+    yarnLock(BASE).replace(
+      '    b: "workspace:*"\n    x: "npm:^1.0.0"\n',
+      `    b: "workspace:*"\n    x: "${range}"\n`,
+    )
+  const parts = (range: string) => {
+    const l = yarn.parseLockfile(unkeyed(range))
+    return [
+      yarn.importerDigests(l).get('packages/c'),
+      yarn.importerExternal(l)!.get('packages/c')!.names.get('x'),
+    ]
+  }
+  const [d3, x3] = parts('npm:^3.0.0')
+  const [d4, x4] = parts('npm:^4.0.0')
+  expect(d3).not.toBe(d4)
+  expect(x3).not.toBe(x4)
+  expect(parts('npm:^3.0.0')).toEqual([d3, x3])
+})
+
+// A name in both lists at two ranges: Yarn installs the dependency's, and
+// the peer's still reaches what it names.
+it('yarn: a peer beside a dependency at another range keys both', () => {
+  const lock = (x: string) =>
+    yarnLock({ ...BASE, x })
+      .replace(
+        '    b: "workspace:*"\n    x: "npm:^1.0.0"\n',
+        '    b: "workspace:*"\n    x: "npm:^2.0.0"\n  peerDependencies:\n    x: "^1.0.0"\n',
+      )
+      .replace(
+        '"y@npm:^1.0.0":',
+        '"x@npm:^2.0.0":\n  version: 2.0.0\n  resolution: "x@npm:2.0.0"\n  checksum: 10c0/x2\n  languageName: node\n  linkType: hard\n\n"y@npm:^1.0.0":',
+      )
+  const c = (x: string) => yarn.importerDigests(yarn.parseLockfile(lock(x))).get('packages/c')
+  expect(c('1.0.0')).not.toBe(c('1.0.1'))
+})
