@@ -143,6 +143,21 @@ describe.skipIf(!available || process.platform !== 'linux')(
       ])
     })
 
+    // A `..` after a link climbs from where the link led, as the kernel
+    // walks it: `../m/d/../lk2` with `m/d -> ../x/y` is `x/lk2`. Spelled
+    // out, it was `m/lk2`, no such path, and the hidden `x/lk2` went unnamed.
+    it('a chain with a `..` after a link names the folder the kernel reached', async () => {
+      const dir = path.join(root, 'packages', 'app')
+      for (const d of ['lk', 'm', 'x/y', 'x/lk2'])
+        await mkdir(path.join(dir, d), { recursive: true })
+      symlinkSync('../x/y', path.join(dir, 'm', 'd'))
+      symlinkSync('../m/d/../lk2/b.json', path.join(dir, 'lk', 'a.json'))
+      symlinkSync('../../conf/real.json', path.join(dir, 'x', 'lk2', 'b.json'))
+      await outcome(['lk', 'm', 'x/y', 'conf/real.json'], 'lk/a.json')
+      const r = await run({ cwd: root, tasks: ['t'], log })
+      expect(r.outcomes[0]!.sandbox?.fix?.read, said).toContain('x/lk2')
+    })
+
     it('CONTROL: the link inside a mounted directory reads through', async () => {
       expect(await outcome(['.'], 'config.json'), said).toEqual(['success', false, 'real\n'])
     })
