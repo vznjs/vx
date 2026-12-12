@@ -411,7 +411,11 @@ Moving a range between the root and a workspace (root `is-number` `^6` → `^7`,
 
 Yet it moves the root `node_modules` copy that every project without its own resolves.
 
-Any change to them re-keys every project and selects every project under `--affected`. Berry records them on the root workspace's entry, which every project's digest already includes.
+Under yarn 1, any change to them re-keys every project and selects every project under `--affected`.
+
+Berry records them on the root workspace's entry, ranges and what they resolve to. So there only the field each name sits in is read.
+
+A root bump then re-keys what the root's digest reaches. An `inputs.external` that lists none of the root's packages keeps its key.
 
 For the same reason a yarn 1 key reads every workspace's `package.json`. Say `packages/a` moves `is-number` `^6` → `^7` beside `packages/b`'s `^7`.
 

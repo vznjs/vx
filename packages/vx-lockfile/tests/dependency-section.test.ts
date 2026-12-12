@@ -172,3 +172,76 @@ it('yarn: a root dependency moved to devDependencies moves the settings every ta
     packageSettings(pkg('dependencies')),
   )
 })
+
+it('yarn: Berry folds which root field holds a name, not its range', () => {
+  const pkg = (field: Section, range: string) =>
+    JSON.stringify({ name: 'ws', [field]: { 'is-odd': range } })
+  expect(packageSettings(pkg('devDependencies', '^3.0.0'), true)).toBe(
+    packageSettings(pkg('devDependencies', '3.0.1'), true),
+  )
+  expect(packageSettings(pkg('devDependencies', '3.0.1'), true)).not.toBe(
+    packageSettings(pkg('dependencies', '3.0.1'), true),
+  )
+})
+
+// Berry's root entry records the root's ranges and what they resolve to:
+// the range text folded into every task re-ran all of them, an
+// `inputs.external` that names none of the root's packages too, on a
+// root bump (2026-12-12). Yarn 1 records no importer, so its ranges stay.
+it.each([
+  ['berry', false],
+  ['classic', true],
+] as const)("yarn %s: a root range edit moves every task's settings: %p", async (gen, moves) => {
+  const lock =
+    gen === 'berry'
+      ? `__metadata:
+  version: 8
+  cacheKey: 10c0
+
+"a@workspace:packages/a":
+  version: 0.0.0-use.local
+  resolution: "a@workspace:packages/a"
+  languageName: unknown
+  linkType: soft
+
+"ws@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "ws@workspace:."
+  dependencies:
+    is-odd: "npm:3.0.1"
+  languageName: unknown
+  linkType: soft
+
+"is-odd@npm:3.0.1, is-odd@npm:^3.0.0":
+  version: 3.0.1
+  resolution: "is-odd@npm:3.0.1"
+  checksum: 10c0/odd
+  languageName: node
+  linkType: hard
+`
+      : `# yarn lockfile v1
+
+
+is-odd@3.0.1, is-odd@^3.0.0:
+  version "3.0.1"
+  resolved "https://r/is-odd-3.0.1.tgz#abc"
+  integrity sha512-odd
+`
+  await writeFile(path.join(root, 'yarn.lock'), lock)
+  const part = async (range: string) => {
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({
+        name: 'ws',
+        workspaces: ['packages/*'],
+        devDependencies: { 'is-odd': range },
+      }),
+    )
+    const cache = path.join(root, '.vx', 'cache')
+    const key = await lockedKey(plugins.yarn(), root, cache, path.join(root, 'packages', 'a'))
+    return key?.['package.json']
+  }
+  const before = await part('3.0.1')
+  expect(before).toBeDefined()
+  expect((await part('^3.0.0')) !== before).toBe(moves)
+})

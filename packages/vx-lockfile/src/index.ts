@@ -19,11 +19,14 @@
 //
 // Imports core only through the public `@vzn/vx` specifier.
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -150,9 +153,10 @@ interface Manager {
    * The settings text an `--affected` diff compares, where it is not the
    * key's: the key reads Yarn's catalogs through the digest, but the base
    * side's digest reads the working tree's `.yarnrc.yml`, so a catalog edit
-   * selects every project. Default `settingsText`.
+   * selects every project. Default `settingsText`. `root`: the workspace
+   * root, whose yarn.lock says how Yarn folds the root package.json.
    */
-  readonly affectedText?: (file: string, text: string) => string | undefined
+  readonly affectedText?: (file: string, text: string, root?: string) => string | undefined
   /**
    * Whether the manager lists a manifest its workspace globs match;
    * undefined lists every one.
@@ -380,17 +384,20 @@ const MANAGERS = {
     // option `.yarnrc` leaves unset from `.npmrc`: `production=true` there
     // dropped every devDependency (probed, yarn 1.22).
     // The root package.json for `workspaces.nohoist`, `installConfig`,
-    // `resolutions` and its dependency ranges, which lay the install out
-    // and the lockfile does not record (yarn-settings.ts).
+    // `resolutions` and its dependency ranges (Berry: the field each sits
+    // in), which lay the install out and the lockfile does not record
+    // (yarn-settings.ts).
     settings: ['.yarnrc.yml', '.yarnrc', '.npmrc', 'package.json'],
-    settingsText: (file, text) =>
+    settingsText: (file, text, root) =>
       file === 'package.json'
-        ? yarnSettings().packageSettings(text)
+        ? yarnSettings().packageSettings(text, root !== undefined && yarnBerry(root))
         : file === '.yarnrc.yml'
           ? yarnSettings().yarnrcSettings(text)
           : undefined,
-    affectedText: (file, text) =>
-      file === 'package.json' ? yarnSettings().packageSettings(text) : undefined,
+    affectedText: (file, text, root) =>
+      file === 'package.json'
+        ? yarnSettings().packageSettings(text, root !== undefined && yarnBerry(root))
+        : undefined,
     async manifestImporters(t, root, manifest) {
       const lock = yarnParse(t)
       if (lock.generation !== 'classic') return undefined
@@ -547,13 +554,13 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
         const claim = claimsAt(ctx.workspaceRoot, true).find((c) => c.file === change.file)?.claim
         if (claim !== undefined) return claim.fingerprint.affected(change, ctx)
         // An added or removed file moves every install.
-        const folded = (bytes: Uint8Array | null): string | undefined =>
-          bytes === null
-            ? undefined
-            : (manager.affectedText ?? manager.settingsText)?.(
-                change.file,
-                new TextDecoder().decode(bytes),
-              )
+        const folded = (bytes: Uint8Array | null): string | undefined => {
+          if (bytes === null) return undefined
+          const text = new TextDecoder().decode(bytes)
+          return manager.affectedText !== undefined
+            ? manager.affectedText(change.file, text, ctx.workspaceRoot)
+            : manager.settingsText?.(change.file, text)
+        }
         // A file it includes moved: what that file lays out is unknown here.
         if (change.extras !== undefined && change.extras.size > 0) return undefined
         const before = folded(change.before)
@@ -1375,6 +1382,26 @@ export function yarn(options: LockfileOptions = {}): VxPlugin {
 function pnpmWorkspaceYaml(root: string): string | undefined {
   const text = readText(path.join(root, 'pnpm-workspace.yaml'))
   return text === undefined ? undefined : pnpmSettings().withIncludes(text, root)
+}
+
+/**
+ * Whether the root's yarn.lock is Berry's, from its head alone: the root
+ * package.json folds by it, and the file can be large.
+ */
+function yarnBerry(root: string): boolean {
+  let fd: number
+  try {
+    fd = openSync(path.join(root, 'yarn.lock'), 'r')
+  } catch {
+    return false
+  }
+  try {
+    const head = Buffer.alloc(400)
+    const text = head.toString('utf8', 0, readSync(fd, head, 0, 400, 0))
+    return !/^# yarn lockfile v1/m.test(text) && /^(__metadata:|\s*version: \d)/m.test(text)
+  } finally {
+    closeSync(fd)
+  }
 }
 
 /** A file's text, undefined when it cannot be read. Sync: the digest seam is. */

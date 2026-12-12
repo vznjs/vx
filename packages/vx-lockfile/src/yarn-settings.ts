@@ -14,11 +14,13 @@ import { record, stable, type Json } from './json.js'
  * between the root and a workspace (root is-number ^6 → ^7, a's ^7 → ^6)
  * leaves yarn.lock byte for byte and moves the root node_modules copy
  * every project without its own resolves (probed, yarn 1.22). Berry
- * records them on the root workspace's entry, whose digest reaches every
- * task already, so folding them there costs no extra re-key. Undefined
+ * (`berry`) records them on the root workspace's entry, ranges and what
+ * they resolve to, but merges the fields there: only which field holds
+ * each name is folded. Its ranges whole re-keyed every task, an
+ * `inputs.external` that names none of them too, on a root bump. Undefined
  * for a file that does not parse to a mapping, folded whole.
  */
-export function packageSettings(text: string): string | undefined {
+export function packageSettings(text: string, berry = false): string | undefined {
   let doc: unknown
   try {
     doc = JSON.parse(text)
@@ -31,8 +33,12 @@ export function packageSettings(text: string): string | undefined {
   const nohoist = record(map['workspaces'])?.['nohoist']
   if (nohoist !== undefined) kept['nohoist'] = nohoist
   if (map['installConfig'] !== undefined) kept['installConfig'] = map['installConfig']
-  for (const field of ['resolutions', 'dependencies', 'devDependencies', 'optionalDependencies']) {
-    if (map[field] !== undefined) kept[field] = map[field]
+  if (map['resolutions'] !== undefined) kept['resolutions'] = map['resolutions']
+  for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+    const deps = map[field]
+    if (deps === undefined) continue
+    const names = record(deps)
+    kept[field] = berry && names !== undefined ? Object.keys(names).sort() : deps
   }
   return `yarn-package\0${stable(kept)}`
 }
