@@ -118,7 +118,10 @@ go in the user's folder during every task, and a task whose `inputs`
 held them was never saved (2026-12-10).
 A failed task's write one of these denies refused gets a note naming the file
 (`keptReadOnly`): a task whose grant held a `.bashrc` failed with the
-tool's `Read-only file system` alone (2026-12-10).
+tool's `Read-only file system` alone (2026-12-10). A repository's own
+`.git/config` is the one such file a grant lifts, so its note names
+`allow.gitConfig` (it said no grant could, 2026-12-12). The workspace's
+own `.git` is a wall no grant binds, so `gitConfig` never reaches it.
 
 SRT still spawned its `rg` on every wrap for those root entries, and
 cannot skip it. At depth 1 a hit lies in the root, which SRT keeps only

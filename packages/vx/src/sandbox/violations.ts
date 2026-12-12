@@ -1095,8 +1095,10 @@ export function removedMounts(
  * grant: a shell, git, editor or agent config file (`scopedMandatoryDenies`)
  * stays read-only whatever the grant says. A task whose grant held a
  * `.bashrc` failed writing it with `Read-only file system` and no word
- * from vx (2026-12-10). A hint: no grant can cover it. An `openat2` may be
- * a read (`OPEN_EITHER`), and a mkdir of a folder there wrote nothing.
+ * from vx (2026-12-10). A hint: no grant can cover it, but for a
+ * repository's own `.git/config`, which `allow.gitConfig` lifts when the
+ * task has not granted it already. An `openat2` may be a read
+ * (`OPEN_EITHER`), and a mkdir of a folder there wrote nothing.
  */
 export function keptReadOnly(
   records: readonly string[],
@@ -1106,6 +1108,8 @@ export function keptReadOnly(
   named: readonly string[] = [],
   /** `allow.writeRoot`'s walls (`.git`, `.vx`, the other projects), absolute and real. */
   walls: readonly string[] = [],
+  /** The task's `allow.gitConfig`: granted, a kept `.git/config` has no grant left to name. */
+  gitConfigGranted = false,
 ): SandboxViolation[] {
   if (kept.length + walls.length === 0) return []
   const real = realPathOnce()
@@ -1137,7 +1141,16 @@ export function keptReadOnly(
   }
   if (hit.size === 0) return []
   const walled = [...hit].filter((abs) => walls.some((w) => atOrUnder(abs, w)))
-  const rest = [...hit].filter((abs) => !walled.includes(abs))
+  // A repository's own `.git/config` is the one kept file a grant lifts:
+  // told "no grant makes one writable", a task in a project that is its
+  // own repository never learned of `allow.gitConfig`.
+  // Matched without case, as the deny scan's `isHit` matches it.
+  const isGitConfig = (abs: string): boolean =>
+    !gitConfigGranted &&
+    path.basename(abs).toLowerCase() === 'config' &&
+    path.basename(path.dirname(abs)).toLowerCase() === '.git'
+  const gitConfig = [...hit].filter((abs) => !walled.includes(abs) && isGitConfig(abs))
+  const rest = [...hit].filter((abs) => !walled.includes(abs) && !isGitConfig(abs))
   return [
     ...(walled.length === 0
       ? []
@@ -1158,10 +1171,25 @@ export function keptReadOnly(
               'there (`.bashrc`, `.gitconfig`, `.vscode/`, `.mcp.json`, …)',
           ),
         ]),
+    ...(gitConfig.length === 0
+      ? []
+      : [
+          keptLine(
+            gitConfig,
+            cwd,
+            'inside the write grant',
+            '`allow: { gitConfig: true }` makes it writable for this task.',
+          ),
+        ]),
   ]
 }
 
-function keptLine(hit: readonly string[], cwd: string, why: string): SandboxViolation {
+function keptLine(
+  hit: readonly string[],
+  cwd: string,
+  why: string,
+  remedy = 'no grant makes one writable. If the task needs that write, have it write elsewhere.',
+): SandboxViolation {
   const home = toRealPath(cwd)
   const shown = hit.slice(0, 5).map((abs) => {
     const rel = path.relative(home, abs)
@@ -1171,7 +1199,7 @@ function keptLine(hit: readonly string[], cwd: string, why: string): SandboxViol
   const more = hit.length > 5 ? ` and ${hit.length - 5} more` : ''
   const line =
     `vx: the task tried to write ${shown.join(', ')}${more}, which the sandbox keeps read-only ` +
-    `${why}: no grant makes one writable. If the task needs that write, have it write elsewhere.`
+    `${why}: ${remedy}`
   return { line, timestamp: new Date(), hint: true }
 }
 
