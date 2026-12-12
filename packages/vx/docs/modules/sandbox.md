@@ -506,6 +506,7 @@ export function refusedWrites(
   host?: { missing; truncated? }, // this run's records, and the paths whose folder the task found missing (`N` lines): missing here too, none the task asked to make, wrote nothing; the paths it opened to truncate (`T` lines): no touch's open
   denies?: readonly string[], // the sandbox's folder denies: a write grant above one binds nothing in it
   failed?: boolean, // the command failed: a refused touch in its own project gets a hint then
+  laid?: ReadonlySet<string>, // the links a grant lays (`laidLinks`): a write through one is through no hidden link
 ): SandboxViolation[]
 // the writes refused past the wall, as paths: a failed task's hint
 export function refusedWritesOutside(violations, opts: { within; linked?; config; skip }): string[]
