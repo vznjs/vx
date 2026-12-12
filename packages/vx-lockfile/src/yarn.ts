@@ -124,10 +124,11 @@ function parseBerry(text: string): Lockfile {
     // Every field of the entry, so a field this parser has not heard of moves
     // what reaches the entry: reading the resolution and checksum alone dropped
     // the root workspace's `dependenciesMeta` (`built`, `unplugged`), which
-    // governs the whole install. Its dependency lists too: the edges say where
-    // each lands, not under which name, and two aliases swapping targets kept
-    // the key.
-    const material = e
+    // governs the whole install. Of its dependency lists, which list holds each
+    // name; where each lands, under which name (two aliases swapping targets),
+    // `importerDigests` adds once resolved. Their ranges' text installs
+    // nothing: changesets rewriting `^1.0.0` to `^1.0.1` re-keyed dependants.
+    const material = { ...sansDeps(e), lists: Object.fromEntries(listsOf(e)) }
     entries.set(resolution, {
       name: resolution.slice(0, resolution.indexOf('@', 1)),
       version: typeof e['version'] === 'string' ? e['version'] : '',
@@ -893,10 +894,12 @@ export function importerDigests(
     if (importer)
       for (const [name, lines] of e.lists ?? [])
         tagName(tags, from, name, undefined, `lists${lines}`)
+    const lands: string[] = []
     for (const [name, range] of e.deps) {
       const targets = resolveDescriptor(lock, id, name, range, catalogs)
       for (const target of targets) {
         edges[from]!.push(index.get(target)!)
+        lands.push(`\nto\0${name}\0${target}`)
         if (importer) tagName(tags, from, name, index.get(target)!)
       }
       if (targets.length === 0) {
@@ -904,6 +907,7 @@ export function importerDigests(
         if (importer) tagName(tags, from, name, undefined, `unresolved\0${range}`)
       }
     }
+    if (lock.generation === 'berry') material[from] += lands.sort().join('')
   }
   if (lock.generation === 'berry') {
     // A `link:` or `portal:` to a workspace symlinks the workspace itself:

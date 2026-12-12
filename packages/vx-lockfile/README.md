@@ -184,8 +184,9 @@ npm 12 reads only `package-lock.json`. When a leftover `npm-shrinkwrap.json` no 
 The file is `yarn.lock`. Berry is yarn 2+; classic is yarn 1.
 
 - Berry resolves `name@npm:range` descriptors to entries, workspaces included.
-- Each entry hashes every field, its dependency lists included.
+- Each entry hashes every field. Of its dependency lists, it hashes which list holds each name and the entry that name resolves to, not the range's text.
 - So the root workspace's `dependenciesMeta` reaches every project, and two aliases swapping targets re-key.
+- A range rewritten to one that resolves the same (changesets' `^1.0.1` → `^1.0.2` on a workspace) re-keys nothing.
 - `__metadata`'s `version` and `cacheKey` go into every project.
 - Berry records every workspace as `0.0.0-use.local`. So, as under pnpm, a workspace's own version bump re-keys no dependent.
 - A Yarn 4 catalog dependency (`catalog:`, `catalog:<name>`) is recorded as that literal. Its range lives in `.yarnrc.yml`.

@@ -242,3 +242,15 @@ it('yarn: a name keys which lists hold it, and the dependency a peer sits beside
   expect(x(c('    x: "npm:^1.0.0"\n'))).not.toBe(x(c('  peerDependencies:\n    x: "npm:^1.0.0"\n')))
   expect(x(both('npm:^1.0.0'))).toBe(x(both('npm:^1.0.0')))
 })
+
+// The same for the project's whole digest (no `inputs.external`): a range
+// that lands where it did moves no project, as with pnpm, bun and npm.
+it('yarn: a range edit that resolves the same moves no workspace digest', () => {
+  const digests = (v: V) => yarn.importerDigests(yarn.parseLockfile(yarnLock(v)))
+  const before = digests(BASE)
+  const after = digests({ ...BASE, cx: '~1.0.0' })
+  expect(yarnLock({ ...BASE, cx: '~1.0.0' })).toContain('x: "npm:~1.0.0"')
+  for (const [dir, d] of before) expect([dir, after.get(dir)]).toEqual([dir, d])
+  // CONTROL: a bump of what it lands on moves it.
+  expect(digests({ ...BASE, x: '1.0.1' }).get('packages/c')).not.toBe(before.get('packages/c'))
+})
