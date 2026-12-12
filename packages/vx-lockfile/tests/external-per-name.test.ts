@@ -162,7 +162,10 @@ it.each(PARSERS)('%s: a bump moves only the names whose closure holds it', (_, e
 // what every name shares, a range edit re-keyed `external: []` and every
 // other name of the workspace (2026-12-12).
 it.each(PARSERS)('%s: a range edit moves no other name, nor what they share', (_, external) => {
-  expect(moved(external, { cx: '~1.0.0' }).filter((n) => n !== 'x')).toEqual([])
+  const m = moved(external, { cx: '~1.0.0' })
+  expect(m.filter((n) => n !== 'x')).toEqual([])
+  // Yarn keys the range a workspace lists; the others, what it resolves to.
+  if (_ === 'yarn') expect(m).toEqual(['x'])
 })
 
 it.each(PARSERS)('%s: CONTROL: no bump moves nothing', (_, external) => {
@@ -219,4 +222,21 @@ it("bun: a third workspace adding a file: dependency moves no other's name", () 
   )
   for (const dir of ['packages/a', 'packages/c'])
     expect(after.get(dir)!.names.get('x')).toBe(before.get(dir)!.names.get('x'))
+})
+
+// With the lists out of what names share, each name keys its own lists: the
+// merged ranges keep one per name, so a peer beside a dependency hid the
+// dependency's range, and a move between lists changed no part.
+it('yarn: a name keys which lists hold it, at each range', () => {
+  const c = (lists: string) =>
+    yarnLock(BASE).replace(
+      '    b: "workspace:*"\n    x: "npm:^1.0.0"\n',
+      `    b: "workspace:*"\n${lists}`,
+    )
+  const x = (text: string) =>
+    yarn.importerExternal(yarn.parseLockfile(text))!.get('packages/c')!.names.get('x')
+  const both = (dep: string) => c(`    x: "${dep}"\n  peerDependencies:\n    x: "^1.0.0"\n`)
+  expect(x(both('npm:^1.0.0'))).not.toBe(x(both('npm:~1.0.0')))
+  expect(x(c('    x: "npm:^1.0.0"\n'))).not.toBe(x(c('  peerDependencies:\n    x: "npm:^1.0.0"\n')))
+  expect(x(both('npm:^1.0.0'))).toBe(x(both('npm:^1.0.0')))
 })
