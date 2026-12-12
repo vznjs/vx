@@ -617,7 +617,7 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 - A task with `interactive` cannot take a `sandbox`.
 - A persistent task (a dev server) runs inside the same walls, but nothing traces it: a refused read is `ENOENT`, named nowhere.
 - To see what it was refused, run its command once as a normal sandboxed task.
-- On Linux, a tool that only checks a path exists (`existsSync`, `test -e`) is not traced: it sees the file as missing, and no violation names it.
+- On Linux, a tool that only checks a path exists (`existsSync`, `test -e`) sees a hidden file as missing. vx names the file it checked: one in the workspace beside any task, one elsewhere on the machine beside a failed task.
 
 ### Common problems
 
