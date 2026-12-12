@@ -607,7 +607,7 @@ async function starter(
 ): Promise<number> {
   if (args.mode !== undefined) {
     throw new UserError(
-      `vx init: --${args.mode} answers a Turbo or Nx workspace's question, and there is no turbo.json or nx.json here`,
+      `vx init: --${args.mode} is passed to @vzn/vx-migrate, and this repo has nothing for it to migrate`,
       'VX_E_USAGE',
     )
   }
@@ -679,11 +679,11 @@ async function starter(
   if (args.json === true) {
     ui.data(
       'out',
-      `${JSON.stringify({ dry: true, source: 'no turbo.json or nx.json', files, kept, replaced, todos: [], notes, next, installs })}\n`,
+      `${JSON.stringify({ dry: true, source: 'starter', files, kept, replaced, todos: [], notes, next, installs })}\n`,
     )
     return 0
   }
-  const rows: ui.FieldRow[] = [['from', 'no turbo.json or nx.json']]
+  const rows: ui.FieldRow[] = []
   // The files are root-relative: a root above the cwd is named, or they read as written here.
   if (root !== process.cwd()) rows.push(['root', root])
   if (args.dry) rows.push(['dry run', 'nothing written'])

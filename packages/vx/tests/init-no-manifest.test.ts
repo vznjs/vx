@@ -70,7 +70,6 @@ describe('vx init with no package.json', () => {
       ui.render(
         [
           ui.report(`vx init ${VERSION}`, [
-            ['from', 'no turbo.json or nx.json'],
             ['files', '.vx/workspace.ts', 'vx.config.ts', '.vx/.gitignore', '.vx/.gitattributes'],
             ['lock', '1 project config → .vx/projects.lock, .vx/dependencies.lock'],
             null,
@@ -315,12 +314,12 @@ describe('vx init with no package.json', () => {
     ])
   })
 
-  it('--native and --keep answer a Turbo or Nx question, and are refused here', async () => {
+  it("--native and --keep are vx-migrate's, and are refused where it has nothing to migrate", async () => {
     const root = await tmp('vx-init-bare-keep-')
     const r = await vx(root, ['init', '--keep'])
     expect([r.code, r.err, existsSync(path.join(root, '.vx'))]).toEqual([
       1,
-      "✗ vx init  --keep answers a Turbo or Nx workspace's question, and there is no turbo.json or nx.json here\n",
+      '✗ vx init  --keep is passed to @vzn/vx-migrate, and this repo has nothing for it to migrate\n',
       false,
     ])
     // A flag this repo cannot take is usage, not the catch-all VX_E_REFUSED.
@@ -549,7 +548,7 @@ describe('vx init in a repo with a package.json and no Turbo or Nx', () => {
     }
     const r = await vx(proj, ['init', '--dry', '--format', 'json'], env)
     expect([r.code, r.err]).toEqual([0, ''])
-    expect((JSON.parse(r.out) as { source: string }).source).toBe('no turbo.json or nx.json')
+    expect((JSON.parse(r.out) as { source: string }).source).toBe('starter')
   })
 
   // A Bun workspace with scripts got an empty root project and a `next`
