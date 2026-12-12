@@ -2718,6 +2718,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - A file git tracks is never blamed, as git answers when it would be. So a file committed or checked out since watch started counts.
 - Three saves of a source file are yours.
 - A new file not yet added to git in the server's own project looks like the server's write. `git add` it.
+- When a task's `inputs.files` name it, the notice says so and offers both: `git add` it if it is yours, `.gitignore` it if a server rewrites it.
 
 **One root watcher**
 

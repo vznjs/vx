@@ -443,6 +443,7 @@ class WatchLoop {
 
       rereadPending: () => this.reread,
       declaredOutput: (abs) => this.isOutputPath(path.dirname(abs), path.basename(abs)),
+      input: (abs) => this.isInputPath(abs),
     })
     if (args.failed !== undefined) this.failedCycle(args.failed, args.initialRun.from)
     this.oneStream = process.platform === 'darwin' && !args.poll

@@ -189,6 +189,8 @@ export interface JudgeContext {
   rereadPending?(): boolean
   /** Whether `abs` is a task's declared output (a tracked one still counts as an edit). */
   declaredOutput?(abs: string): boolean
+  /** Whether a task's `inputs.files` names `abs`. */
+  input?(abs: string): boolean
 }
 
 export class ChangeJudge {
@@ -427,7 +429,7 @@ export class ChangeJudge {
   /**
    * Whether a server still running may have written `abs`: a file in its own
    * project (not one nested there) that git does not track. A file git tracks
-   * is the user's: three saves of one source file were told to.gitignore it as
+   * is the user's: three saves of one source file were told to .gitignore it as
    * a server's write, and so were a file committed since the arm and a new file
    * in another project.
    */
@@ -646,7 +648,11 @@ export class ChangeJudge {
       ui.say(
         'warn',
         byServer
-          ? `vx watch: ${first} has started 3 cycles in a row, written while a server was running — a persistent task rewrites it. Add it to .gitignore (a git-ignored path never starts a cycle); until then every write starts a cycle.\n`
+          ? // A new source file, not yet added to git, looks the same: told
+            // to .gitignore it, the user would take it out of every key.
+            this.ctx.input?.(firstAbs) === true
+            ? `vx watch: ${first} has started 3 cycles in a row, written while a server was running, and a task's inputs name it. If it is your new file, \`git add\` it (a file git tracks is never a server's); if a persistent task rewrites it, add it to .gitignore.\n`
+            : `vx watch: ${first} has started 3 cycles in a row, written while a server was running — a persistent task rewrites it. Add it to .gitignore (a git-ignored path never starts a cycle); until then every write starts a cycle.\n`
           : this.ctx.declaredOutput?.(firstAbs) === true
             ? `vx watch: ${first} has started 3 cycles in a row, written by the cycle before each. It is a declared output, but git tracks it, so each write counts as an edit. Add it to .gitignore and remove it from git (git rm --cached); until then every run re-runs.\n`
             : `vx watch: ${first} has started 3 cycles in a row, written by the cycle before each — a task rewrites it every run. Declare it in outputs (an output never starts a cycle) or add it to .gitignore (a git-ignored path never does); until then every run re-runs.\n`,
