@@ -2635,6 +2635,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - `.vx/workspace.*` shapes a run (plugins, `config` stage, concurrency) without being any task's input. The cycle after its edit re-reads it.
 - With `.vx/workspace.*` removed, a cycle fails, as `vx run` refuses, until the file is back.
 - A `.gitignore` at the root or in a project's parent folder is a cycle too, and so is `.git/info/exclude`: inputs follow gitignore.
+- Only a file starts a cycle. An `inputs.runtime` probe is asked again in each cycle, so what only its answer sees (an empty commit under `git rev-parse HEAD`) waits for the next edit.
 - The files a claimed file's digests read, as `.vx/dependencies.lock` records them, are watched too, and their edit is a cycle.
 - Those are a `file:` or `link:` dependency's folder, inside the root or not, and a patch file. A re-lock that changes the set re-arms it.
 - A file a config imports from disk, from outside the watched projects (a shared preset), is watched. Its edit re-reads the configs.
