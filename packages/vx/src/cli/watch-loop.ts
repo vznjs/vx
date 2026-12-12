@@ -417,13 +417,7 @@ class WatchLoop {
       // server was stopped mid-boot, the next one's boot writes had no server
       // to own them, each started a cycle, and the server restarted forever.
       held: () => this.held !== undefined || (this.current?.startedServerDirs().length ?? 0) > 0,
-      serverDirs: () => {
-        const names = new Set(this.held?.ids.map((id) => id.slice(0, id.lastIndexOf('#'))))
-        return [
-          ...this.watched.filter((p) => names.has(p.name)).map((p) => p.dir),
-          ...(this.current?.startedServerDirs() ?? []),
-        ]
-      },
+      serverDirs: () => this.serverDirs(),
       uncached: () => this.uncached,
       namedIgnored: () => {
         if (this.reachOf !== this.namedIgnored) {
@@ -565,8 +559,11 @@ class WatchLoop {
       // server forever. A path that stopped the last such cycle, untracked
       // and in a waiting server's project, is the server's own write; not one
       // a task's inputs name: a new source file saved twice while the server
-      // booted was dropped, and the build stayed on the first save.
-      const dirs = c.serverDirs()
+      // booted was dropped, and the build stayed on the first save. Any
+      // server running, not only the ones still booting: a server already up
+      // in one project wrote as another still booted, and stopped that boot
+      // every cycle.
+      const dirs = this.serverDirs()
       const own = changes.changed.filter(
         (p) =>
           dirs.some((d) => p.startsWith(d + path.sep)) &&
@@ -584,6 +581,15 @@ class WatchLoop {
       this.interruptedBy = label
       c.interrupt()
     }, debounceMs())
+  }
+
+  /** The project directories of the servers the last cycle left running and of those the cycle under way started. */
+  private serverDirs(): string[] {
+    const names = new Set(this.held?.ids.map((id) => id.slice(0, id.lastIndexOf('#'))))
+    return [
+      ...this.watched.filter((p) => names.has(p.name)).map((p) => p.dir),
+      ...(this.current?.startedServerDirs() ?? []),
+    ]
   }
 
   private hasWorkspaceFile(): boolean {

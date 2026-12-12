@@ -145,3 +145,39 @@ it('two servers booting in turn, each writing an ignored file, settle', async ()
   await Bun.sleep(4_000)
   expect(await starts(app)).toBe(settled)
 }, 60_000)
+
+// One server up in its project while another still boots in its own: the
+// guard counted only the booting servers' projects, so the first one's
+// write stopped the other's boot every cycle.
+it('a server already up writing while the server of another project boots: they settle', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-watch-server-boot-two-' })
+  made.push(root)
+  const api = await addProject(
+    root,
+    'api',
+    `export default { tasks: {
+      dev: {
+        exec: { command: 'echo s >> starts.txt; sleep 1; mkdir -p .gen; echo $$ > .gen/api.txt; echo up; exec sleep 600', persistent: { readyWhen: 'up' } },
+      },
+      e2e: { exec: { command: 'echo e2e' }, dependsOn: ['dev', 'web#dev'] },
+    } }`,
+  )
+  const web = await addProject(
+    root,
+    'web',
+    `export default { tasks: {
+      dev: {
+        exec: { command: 'echo s >> starts.txt; sleep 2; mkdir -p .gen; echo $$ > .gen/web.txt; echo up; exec sleep 600', persistent: { readyWhen: 'up' } },
+      },
+      e2e: { exec: { command: 'echo e2e' }, dependsOn: ['dev'] },
+    } }`,
+  )
+  for (const dir of [api, web]) await writeFile(path.join(dir, '.gitignore'), '.gen/\nstarts.txt\n')
+  watch = startWatch(root, ['--all'], {}, 'e2e')
+  const w = watch
+  await until(() => w.out().includes('api#e2e'), 'api#e2e to run', 30_000)
+  await Bun.sleep(2_000)
+  const settled = await starts(api)
+  await Bun.sleep(4_000)
+  expect(await starts(api)).toBe(settled)
+}, 60_000)
