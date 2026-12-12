@@ -78,12 +78,12 @@ export function parseLockfile(text: string): Lockfile {
 
 const BERRY_DEP_FIELDS = ['dependencies', 'peerDependencies'] as const
 
-/** Each name's `field\0range` lines: the merged `deps` keeps one range a name's lists hold. */
+/** Which lists hold each name, a line per list: what the resolved targets do not say. */
 function listsOf(e: Record<string, unknown>): Map<string, string> {
   const out = new Map<string, string>()
   for (const field of BERRY_DEP_FIELDS)
-    for (const [name, range] of Object.entries(record(e[field]) ?? {}))
-      out.set(name, `${out.get(name) ?? ''}\n${field}\0${String(range)}`)
+    for (const name of Object.keys(record(e[field]) ?? {}))
+      out.set(name, `${out.get(name) ?? ''}\n${field}`)
   return out
 }
 
@@ -131,7 +131,8 @@ function parseBerry(text: string): Lockfile {
     entries.set(resolution, {
       name: resolution.slice(0, resolution.indexOf('@', 1)),
       version: typeof e['version'] === 'string' ? e['version'] : '',
-      deps: depsOf(e, ['dependencies', 'peerDependencies']),
+      // A name in both lists is installed at its `dependencies` range: last wins.
+      deps: depsOf(e, ['peerDependencies', 'dependencies']),
       installed: depsOf(e, ['dependencies']),
       resolution: `${resolution}\0${stable(material)}`,
       ...(resolution.includes('@workspace:') && {
@@ -901,7 +902,7 @@ export function importerDigests(
       if (targets.length === 0) {
         material[from] += `\nunresolved\0${name}\0${range}`
         if (importer) tagName(tags, from, name, undefined, `unresolved\0${range}`)
-      } else if (importer) tagName(tags, from, name, undefined, `range\0${range}`)
+      }
     }
   }
   if (lock.generation === 'berry') {
