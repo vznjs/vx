@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import type { SandboxViolation } from '../src/exec/index.js'
 import {
   misrootedWriteHint,
@@ -380,6 +380,26 @@ describe('sandboxFix', () => {
       dir,
     )
     expect(fix).toEqual({ write: ['~/'] })
+  })
+
+  // `/home` a link (`/var/home`): the paths a run records are real, and
+  // every home grant printed absolute, true on one machine alone.
+  it('spells home through a linked home as `~/…`', () => {
+    const real = path.join(dir, 'real-home')
+    mkdirSync(real)
+    symlinkSync(real, path.join(dir, 'home'))
+    const home = spyOn(os, 'homedir').mockReturnValue(path.join(dir, 'home'))
+    try {
+      const at = path.join(real, '.toolstate')
+      const fix = sandboxFix(
+        [v(`openat(${at}) = a write no grant covers`, ['write'], at)],
+        path.join(dir, 'src'),
+        path.join(dir, 'src'),
+      )
+      expect(fix).toEqual({ write: ['~/.toolstate'] })
+    } finally {
+      home.mockRestore()
+    }
   })
 
   it('never turns a credential path into a grant', () => {
