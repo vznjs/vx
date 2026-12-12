@@ -9,6 +9,7 @@ import { lstatOrAbsent, relPosix, staticPrefix, statOrAbsent, taskGlobOf } from 
 import {
   absolutize,
   atOrUnder,
+  homeSpelling,
   isCredential,
   jsString,
   realPathOnce,
@@ -367,7 +368,9 @@ export function outsideWritesHint(
   // A home kept under one (a CI container's, an agent's) is home: a tool
   // writes its store there whatever $TMPDIR says.
   const temps = hostTempRoots()
-  const inHome = (p: string): boolean => atOrUnder(p, home) && !temps.includes(home)
+  // A home at the root (`HOME=/`, below) holds every path, the temp roots too.
+  const inHome = (p: string): boolean =>
+    home !== path.parse(home).root && atOrUnder(p, home) && !temps.includes(home)
   const scratchTemp = (p: string): boolean =>
     temps.some((t) => atOrUnder(p, t)) && !walls.some((w) => atOrUnder(p, w)) && !inHome(p)
   const isDir = (p: string): boolean => made.has(p) || statOrAbsent(p)?.isDirectory() === true
@@ -853,12 +856,9 @@ async function hiddenReadsNotes(
  * it), `~/…` under home, else absolute.
  */
 function grantSpelling(p: string, walled: readonly string[], within: string): string {
-  const home = toRealPath(os.homedir())
   return walled.some((w) => atOrUnder(p, toRealPath(w)))
     ? path.relative(toRealPath(within), p) || '.'
-    : atOrUnder(p, home)
-      ? `~${p.slice(home.length)}`
-      : p
+    : (homeSpelling(p) ?? p)
 }
 
 /**

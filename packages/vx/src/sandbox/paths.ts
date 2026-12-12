@@ -3,6 +3,7 @@
 // and the prefix test.
 
 import { readlinkSync, realpathSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { braceAlternatives, lstatOrAbsent } from '../util/index.js'
 
@@ -385,3 +386,16 @@ export function isCredential(abs: string, stores: readonly string[]): boolean {
  */
 export const jsString = (p: string): string =>
   p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`
+
+/**
+ * A real path under home as a committed config spells it, `~` or `~/…`;
+ * undefined outside home. Never for a home at the filesystem root: Docker
+ * sets `HOME=/` for a user with no passwd entry, and every path was then
+ * "in home", `/opt/x` spelled `~opt/`.
+ */
+export function homeSpelling(abs: string): string | undefined {
+  const home = toRealPath(os.homedir())
+  if (home === path.parse(home).root) return undefined
+  if (abs === home) return '~'
+  return abs.startsWith(home + path.sep) ? `~/${abs.slice(home.length + 1)}` : undefined
+}

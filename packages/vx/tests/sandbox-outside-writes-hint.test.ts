@@ -42,6 +42,19 @@ describe('the refused outside writes hint', () => {
     )
   })
 
+  // Docker sets `HOME=/` for a user with no passwd entry: every path was
+  // "in home", and `/opt/x` was granted as `~opt/`.
+  it('spells no path from a home at the root', () => {
+    spyOn(os, 'homedir').mockReturnValue('/')
+    expect(hint(['/opt/vx-probe/x.txt'], [])).toEndWith(
+      "If the task needs one, grant its directory, e.g. `allow: { write: ['/opt/vx-probe/'] }`.",
+    )
+    // And a fixed temp path is still told to use $TMPDIR, not granted the host's temp.
+    expect(hint([path.join(realpathSync(os.tmpdir()), 'vx-probe.txt')], [])).toContain(
+      'write under $TMPDIR',
+    )
+  })
+
   // As for a hidden read: `echo >> ~/.netrc` (denied, so under a wall that
   // holds no project) was told to grant `'../../../../../tmp/h/.netrc'`,
   // and `~/.npmrc` by name.
