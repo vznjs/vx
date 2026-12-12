@@ -56,9 +56,9 @@ Three more companions, split 2026-09-09 as pure code motion:
   `parseStraceViolations`; a call's result is read at its line's end,
   never from an argv string that spells one; `observedWrites` for the
   observer's write lines), the seatbelt record description, and the
-  report filters (`reportableViolations`: inside the project or a
-  withheld linked package, minus loopback noise, minus the task's
-  `ignore`).
+  report filters (`reportableViolations`: inside the project, a
+  withheld linked package, or a write that landed through a widened
+  grant anywhere, minus loopback noise, minus the task's `ignore`).
 - `sandbox/binds.ts` — write grants as bwrap can honour them
   (`bindableWrites`), read grants punched around the write grants
   inside them (`punchWritePaths`), and the SRT custom config.
@@ -486,7 +486,12 @@ export function parseStraceViolations(
 ): Promise<SandboxViolation[]> // widened: `widenedEntries` at task start; none, no read parse. Judges each distinct call once and yields every 500: a worker's heartbeat is not held
 export function reportableViolations(
   violations: readonly SandboxViolation[],
-  opts: { within: string; linked?: readonly string[]; config: ResolvedSandboxConfig },
+  opts: {
+    within: string
+    linked?: readonly string[]
+    own?: readonly string[] // the task's temp root, SRT's write paths: a `landed` write there is its own
+    config: ResolvedSandboxConfig
+  },
 ): SandboxViolation[]
 export function refusedWrites(
   records: readonly string[],
@@ -1300,7 +1305,13 @@ renames; a directory it made holds nothing of its own, so only a new
 one left behind is reported. A report, not a refusal: the write has
 landed by then, and the task fails on it. No new traced call: the
 observer already saw each write, so this costs a `lstat` per new path
-left, nothing where no grant was widened.
+left, nothing where no grant was widened. Outside the project too:
+`write: ['~/.toolstate']` opens the home folder, and `~/.profile`
+written beside it landed on the host while the report kept only the
+project's paths, a green run (2026-12-12). Such a record carries
+`landed` and is reported wherever it is, except in the task's own temp
+root or SRT's write paths. A write the sandbox refused there (a denied
+`~/.ssh`) landed nothing and stays the wall.
 
 macOS has no widened directory, and seatbelt's `file-read*` deny covers a
 link's own `readlink` (SRT re-allows metadata on directories only), so an
