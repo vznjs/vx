@@ -744,7 +744,7 @@
   "watch-root-scope.test.ts": 6379,
   "watch-rules.test.ts": 3291,
   "watch-server-blame.test.ts": 228,
-  "watch-server-boot-writes.test.ts": 40000,
+  "watch-server-boot-writes.test.ts": 50000,
   "watch-signals.test.ts": 10930,
   "watch-symlink-retarget.test.ts": 35,
   "watch-timing.test.ts": 2072,

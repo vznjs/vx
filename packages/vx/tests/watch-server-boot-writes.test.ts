@@ -181,3 +181,29 @@ it('a server already up writing while the server of another project boots: they 
   await Bun.sleep(4_000)
   expect(await starts(api)).toBe(settled)
 }, 60_000)
+
+it('a server whose every boot writes a temp file of a new name settles', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-watch-server-boot-temp-' })
+  made.push(root)
+  // A bundled config imported from a timestamped file, deleted once loaded:
+  // a new name each boot, alive past the judgement window.
+  const app = await addProject(
+    root,
+    'app',
+    `export default { tasks: {
+      dev: {
+        exec: { command: 'echo s >> starts.txt; mkdir -p .gen; t=.gen/cfg-$(date +%s%N).mjs; echo x > $t; sleep 0.5; rm -f $t; sleep 0.3; echo up; exec sleep 600', persistent: { readyWhen: 'up' } },
+      },
+      e2e: { exec: { command: 'echo e2e' }, dependsOn: ['dev'] },
+    } }`,
+  )
+  await writeFile(path.join(app, '.gitignore'), '.gen/\nstarts.txt\n')
+  watch = startWatch(root, ['--all'], {}, 'e2e')
+  const w = watch
+  await until(() => w.out().includes('app#e2e'), 'app#e2e to run', 20_000)
+  await Bun.sleep(3_000)
+  const settled = await starts(app)
+  await Bun.sleep(3_000)
+  expect(await starts(app)).toBe(settled)
+  expect(settled).toBeLessThanOrEqual(2)
+}, 60_000)

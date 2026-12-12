@@ -278,8 +278,8 @@ class WatchLoop {
   /** What stopped a cycle that waited on a server's readiness; the loop runs it next. */
   private interruptedBy: string | undefined
   private interruptTimer: ReturnType<typeof setTimeout> | null = null
-  /** The server's own writes among the paths that stopped the cycles in a row that waited on readiness. */
-  private stoppedLast = new Set<string>()
+  /** Whether a server's own writes stopped one of the cycles in a row that waited on readiness. */
+  private stoppedByOwn = false
   /** Files `heardSinceRun` found inside a command's window, at an arm the initial run was still behind. */
   private inWindowAtArm: string[] = []
   /** Git's index moved between the initial run's start and the arm. */
@@ -571,13 +571,12 @@ class WatchLoop {
           !changes.tracked(p) &&
           !this.isInputPath(p),
       )
-      const again =
-        own.length === changes.changed.length && own.every((p) => this.stoppedLast.has(p))
-      // Every path that stopped one of these cycles in a row, not the last
-      // one's alone: two servers booting one after the other, each writing
-      // a file of its own with new bytes, stopped each boot by the other's
-      // write, and restarted forever.
-      for (const p of own) this.stoppedLast.add(p)
+      // Once such writes stopped a boot, the next boot's are the servers'
+      // too, whatever their names: matched by path, a temp file named anew
+      // each boot (a timestamped config bundle) stopped every boot, and two
+      // servers booting in turn stopped each other's, forever.
+      const again = own.length === changes.changed.length && this.stoppedByOwn
+      if (own.length > 0) this.stoppedByOwn = true
       if (again) return
       this.interruptedBy = label
       c.interrupt()
@@ -743,7 +742,7 @@ class WatchLoop {
         // after the run, under the label of what actually arrived.
         this.current = undefined
         if (this.stop.aborted) break
-        if (this.interruptedBy === undefined) this.stoppedLast = new Set()
+        if (this.interruptedBy === undefined) this.stoppedByOwn = false
         // Only a judgement makes a retry.
         changes.retry = false
         if (this.interruptedBy !== undefined) {
