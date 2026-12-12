@@ -810,6 +810,24 @@ function override(
   }
 }
 
+/** The plain entry a `patch:` entry applies its patch over (its resolution names it), if the file holds it. */
+function patchBase(lock: Lockfile, id: string): string | undefined {
+  const m = /@patch:(.+?)#/.exec(id)
+  if (m === null) return undefined
+  let inner: string
+  try {
+    inner = decodeURIComponent(m[1]!)
+  } catch {
+    inner = m[1]!
+  }
+  for (const at of [inner, npmDefault(inner)]) {
+    if (lock.entries.has(at)) return at
+    const keyed = lock.descriptors.get(at)
+    if (keyed !== undefined && keyed !== id) return keyed
+  }
+  return undefined
+}
+
 /**
  * Every workspace's digest. Berry: one node per entry, workspaces among
  * them, keyed by dir. Classic: the file has no workspace entries, so the
@@ -885,6 +903,10 @@ export function importerDigests(
       const target = linkedDir(lock, dirOf, id)
       if (target !== undefined)
         edges[index.get(id)!]!.push(index.get(lock.workspaces.get(target)!)!)
+      // A patched entry is its plain one plus the patch. Without the edge the
+      // plain entry was an orphan, which `extend` hands every workspace.
+      const base = patchBase(lock, id)
+      if (base !== undefined) edges[index.get(id)!]!.push(index.get(base)!)
     }
     override(lock, index, edges, resolutions)
     extend(lock, index, edges, extensions)
