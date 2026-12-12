@@ -114,6 +114,35 @@ describe.skipIf(!available || process.platform !== 'linux')(
       }
     })
 
+    // `lk/a.json -> ../lk2/b.json -> ../conf/real.json` with `lk` granted:
+    // the second link lies on no spelling the task used, so its hidden
+    // folder went unnamed, the granted target dropped the ENOENT, and the
+    // task failed with no violation and no fix.
+    it('a link the first one leads to, in a hidden folder, is named', async () => {
+      const dir = path.join(root, 'packages', 'app')
+      const chain = async () => {
+        await rm(dir, { recursive: true, force: true })
+        await mkdir(path.join(dir, 'lk'), { recursive: true })
+        await mkdir(path.join(dir, 'lk2'))
+        symlinkSync('../lk2/b.json', path.join(dir, 'lk', 'a.json'))
+        symlinkSync('../conf/real.json', path.join(dir, 'lk2', 'b.json'))
+      }
+      await chain()
+      expect(await outcome(['lk', 'conf/real.json'], 'lk/a.json'), said).toEqual([
+        'failed',
+        true,
+        'default\n',
+      ])
+      const r = await run({ cwd: root, tasks: ['t'], log })
+      expect(r.outcomes[0]!.sandbox?.fix?.read, said).toEqual(['conf/real.json', 'lk2'])
+      await chain()
+      expect(await outcome(['lk', 'lk2', 'conf/real.json'], 'lk/a.json'), said).toEqual([
+        'success',
+        false,
+        'real\n',
+      ])
+    })
+
     it('CONTROL: the link inside a mounted directory reads through', async () => {
       expect(await outcome(['.'], 'config.json'), said).toEqual(['success', false, 'real\n'])
     })

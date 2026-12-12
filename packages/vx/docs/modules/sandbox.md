@@ -1170,7 +1170,10 @@ whose real path is granted and exists on the host is now a violation when
 a link on the opened path sits in the deny anchor in a directory no grant
 mounts (`hiddenLink`). A link in a mounted directory, or outside the
 anchor, is there inside; a target missing on the host is missing outside
-too (`sandbox-grant-through-link.unsafe.test.ts`).
+too (`sandbox-grant-through-link.unsafe.test.ts`). A link the first one
+leads to (`lk/a.json -> ../lk2/b.json -> …`) is on no spelling the task
+used, so the walk follows the chain too: with `lk` granted, the open
+failed on the hidden `lk2` and no line named it (2026-12-12).
 
 A GLOB grant is expanded on Linux to its hits, each bound, and bwrap binds
 a link by its target: `read: ['*']` over `shared -> ../b/src` bound

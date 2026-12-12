@@ -4,7 +4,7 @@
 // task's owner can act on — inside the project, minus the loopback denial
 // no grant can avoid, minus what the task chose to ignore.
 
-import { existsSync, lstatSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs'
 import path from 'node:path'
 import {
   absolutize,
@@ -746,7 +746,50 @@ function hiddenLink(
     if (anchors.some((a) => atOrUnder(holder, a)) && !isUnderAny(holder, mounted))
       return { holder, link: path.join(holder, path.basename(at), path.relative(at, lexical)) }
   }
+  // A link the first one leads to (`lk/a.json -> ../lk2/b.json -> …`) lies
+  // on no spelling the task used: with `lk` granted, the open failed on
+  // `lk2`, and the granted target dropped it, a failure no line named.
+  for (const hop of linkHops(lexical)) {
+    if (anchors.some((a) => atOrUnder(hop.holder, a)) && !isUnderAny(hop.holder, mounted))
+      return hop
+  }
   return undefined
+}
+
+/**
+ * Each link met resolving `p` as the kernel does, with the real directory
+ * holding it and the path as opened through it. Bounded as the kernel's
+ * 40 hops; one that cannot be read ends the walk.
+ */
+function linkHops(p: string): { holder: string; link: string }[] {
+  const hops: { holder: string; link: string }[] = []
+  let rest = p.split('/').filter((c) => c !== '')
+  let at = '/'
+  while (rest.length > 0 && hops.length < 40) {
+    const [name, ...more] = rest
+    const next = path.join(at, name!)
+    let to: string
+    try {
+      if (!lstatSync(next).isSymbolicLink()) {
+        at = next
+        rest = more
+        continue
+      }
+      to = readlinkSync(next, 'utf8')
+    } catch {
+      break
+    }
+    hops.push({ holder: at, link: path.join(next, ...more) })
+    rest = [
+      ...path
+        .resolve(at, to)
+        .split('/')
+        .filter((c) => c !== ''),
+      ...more,
+    ]
+    at = '/'
+  }
+  return hops
 }
 
 /**
