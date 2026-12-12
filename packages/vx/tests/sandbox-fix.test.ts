@@ -370,6 +370,18 @@ describe('sandboxFix', () => {
     },
   )
 
+  // A move in home (`mv ~/.profile ~/.profile.bak`) is granted its folder,
+  // home itself, which printed as `/home/alice/`: true on her machine alone.
+  it('spells home itself as `~/`', () => {
+    const at = path.join(os.homedir(), '.profile')
+    const fix = sandboxFix(
+      [v(`renameat2(${at}) = a link or move no grant covers`, ['write'], at)],
+      dir,
+      dir,
+    )
+    expect(fix).toEqual({ write: ['~/'] })
+  })
+
   it('never turns a credential path into a grant', () => {
     const home = (p: string) => path.join(os.homedir(), p)
     const read = (p: string) => v('deny(1) file-read-data', ['read'], p)
