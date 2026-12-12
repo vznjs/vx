@@ -631,6 +631,24 @@ export function sandboxFix(
       // target alone stays unreachable, and the fix named it again forever.
       if (v.via !== undefined) fix.read.add(grantFor(v.via, dirs, 'read'))
       if (keyed === undefined) continue
+      // The link is an input as its target is: keyed by the target alone, a
+      // link moved to another file replayed the old bytes.
+      if (v.via !== undefined && v.link !== undefined) {
+        const link = path.join(v.via, path.relative(v.via, v.link).split(path.sep)[0]!)
+        const linkRel = grantPath(link, dirs)
+        const target = toRealPath(link)
+        if (
+          inProject(linkRel) &&
+          atOrUnder(target, dirs.project) &&
+          !nested.some((d) => atOrUnder(target, toRealPath(d)) || atOrUnder(link, toRealPath(d)))
+        ) {
+          if (!keyed.files(linkRel)) fix.inputs.add(taskGlobOf(linkRel))
+        } else if (atOrUnder(link, dirs.root)) {
+          // A link out of the project: `inputs.files` refuses it, `workspaceFiles` keys it.
+          const wsRel = relPosix(dirs.root, link)
+          if (!keyed.workspaceFiles(wsRel)) fix.workspaceFiles.add(taskGlobOf(wsRel))
+        }
+      }
       // Another task's output, not a dependency's: if the output depends on
       // it, the edge keys it (`othersOutputsHint`). Named in workspaceFiles,
       // `vx lock` refused it and the fix named it again forever.

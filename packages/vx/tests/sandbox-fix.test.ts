@@ -120,6 +120,36 @@ describe('sandboxFix', () => {
     expect(fix).toEqual({ read: ['../a'], workspaceFiles: ['packages/a'] })
   })
 
+  // A read through a link in a folder the sandbox lacks: the fix keyed the
+  // target alone, so the link moved to another file replayed the old bytes.
+  it('keys the link a read went through, not only its target', () => {
+    const at = (p: string) => path.join(dir, p)
+    const project = at('a')
+    for (const d of ['a/conf', 'a/lk', 'b/shared']) mkdirSync(at(d), { recursive: true })
+    writeFileSync(at('a/conf/app.json'), '')
+    writeFileSync(at('b/shared/s.json'), '')
+    symlinkSync('../conf/app.json', at('a/lk/link.json'))
+    symlinkSync('../../b/shared', at('a/lk/lnkb'))
+    const through = (opened: string, real: string) =>
+      v(`openat(${opened}) = -1 ENOENT`, ['read', 'write'], at(real), {
+        via: at('a/lk'),
+        link: at(`a/${opened}`),
+      })
+    const fix = sandboxFix(
+      [through('lk/link.json', 'a/conf/app.json'), through('lk/lnkb/s.json', 'b/shared/s.json')],
+      project,
+      dir,
+      undefined,
+      { files: ['src/**'] },
+    )
+    expect(fix).toEqual({
+      read: ['../b/shared/s.json', 'conf/app.json', 'lk'],
+      inputs: ['conf/app.json', 'lk/link.json'],
+      // `inputs.files` refuses a link into another project.
+      workspaceFiles: ['a/lk/lnkb', 'b/shared/s.json'],
+    })
+  })
+
   // The proxy refuses a host on `deny.network` whatever `allow.network`
   // says: the fix named `network: ['example.com']`, already allowed.
   it('suggests no network grant for a host the deny list or its own shape refuses', () => {
