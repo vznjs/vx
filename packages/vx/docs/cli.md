@@ -8,11 +8,11 @@ Every `vx` command, flag and output. Each command has its own section below.
 # @vzn/vx, it runs that one (§ Which vx runs):
 npm install -g @vzn/vx
 
-# From source (Bun ≥ 1.4.4):
+# From source (Bun ≥ 1.4.5):
 bun src/bin.ts --version
 ```
 
-vx needs Bun 1.4.4 or newer. The released binary carries its own Bun, so
+vx needs Bun 1.4.5 or newer. The released binary carries its own Bun, so
 this only matters when you run vx from source or through your own Bun.
 
 <details class="vx-deeper" data-level="3">
@@ -5659,7 +5659,7 @@ no second source.
 | `vxPath`                                                             | the file that ran                                                                                                                                                                                                                                                               |
 | `handedOffFrom`                                                      | the vx that handed the call to the project's own, else null                                                                                                                                                                                                                     |
 | `bun`                                                                | Bun's version                                                                                                                                                                                                                                                                   |
-| `bunSupported`                                                       | false below Bun 1.4.4                                                                                                                                                                                                                                                           |
+| `bunSupported`                                                       | false below Bun 1.4.5                                                                                                                                                                                                                                                           |
 | `git`                                                                | git's version, null when not found                                                                                                                                                                                                                                              |
 | `gitStatusCache` (`{ fsmonitor, untrackedCache }`)                   | null when git could not answer                                                                                                                                                                                                                                                  |
 | `workspaceRoot`                                                      | the workspace root                                                                                                                                                                                                                                                              |

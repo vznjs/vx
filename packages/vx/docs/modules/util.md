@@ -1338,7 +1338,7 @@ then answers wrongly, which is this repo's worst failure class — a green exit
 over a wrong answer.
 
 ```ts
-export const MIN_BUN = [1, 4, 0] as const
+export const MIN_BUN = [1, 4, 5] as const
 isUnsupportedBun(version): boolean
 unsupportedBunMessage(version): string
 ```
