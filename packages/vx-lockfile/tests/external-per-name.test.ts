@@ -9,9 +9,10 @@ import * as npm from '../src/npm.js'
 import * as pnpm from '../src/pnpm.js'
 import * as yarn from '../src/yarn.js'
 
-type V = { x: string; y: string }
+/** `cx`: the range c declares for x (default `^1.0.0`, a's too). */
+type V = { x: string; y: string; cx?: string }
 
-const pnpmLock = ({ x, y }: V) => `lockfileVersion: '9.0'
+const pnpmLock = ({ x, y, cx = '^1.0.0' }: V) => `lockfileVersion: '9.0'
 settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
@@ -33,7 +34,7 @@ importers:
         specifier: workspace:*
         version: link:../b
       x:
-        specifier: ^1.0.0
+        specifier: ${cx}
         version: ${x}
 packages:
   x@${x}:
@@ -45,13 +46,13 @@ snapshots:
   y@${y}: {}
 `
 
-const bunLock = ({ x, y }: V) => `{
+const bunLock = ({ x, y, cx = '^1.0.0' }: V) => `{
   "lockfileVersion": 1,
   "workspaces": {
     "": { "name": "root" },
     "packages/a": { "name": "a", "dependencies": { "x": "^1.0.0" } },
     "packages/b": { "name": "b", "dependencies": { "y": "^1.0.0" } },
-    "packages/c": { "name": "c", "dependencies": { "b": "workspace:*", "x": "^1.0.0" } },
+    "packages/c": { "name": "c", "dependencies": { "b": "workspace:*", "x": "${cx}" } },
   },
   "packages": {
     "a": ["a@workspace:packages/a"],
@@ -62,7 +63,7 @@ const bunLock = ({ x, y }: V) => `{
   }
 }`
 
-const npmLock = ({ x, y }: V) =>
+const npmLock = ({ x, y, cx = '^1.0.0' }: V) =>
   JSON.stringify({
     name: 'root',
     lockfileVersion: 3,
@@ -76,11 +77,11 @@ const npmLock = ({ x, y }: V) =>
       'node_modules/y': { version: y, resolved: `https://r/y-${y}.tgz`, integrity: `sha512-y${y}` },
       'packages/a': { name: 'a', version: '1.0.0', dependencies: { x: '^1.0.0' } },
       'packages/b': { name: 'b', version: '1.0.0', dependencies: { y: '^1.0.0' } },
-      'packages/c': { name: 'c', version: '1.0.0', dependencies: { b: '*', x: '^1.0.0' } },
+      'packages/c': { name: 'c', version: '1.0.0', dependencies: { b: '*', x: cx } },
     },
   })
 
-const yarnLock = ({ x, y }: V) => `__metadata:
+const yarnLock = ({ x, y, cx = '^1.0.0' }: V) => `__metadata:
   version: 8
   cacheKey: 10c0
 
@@ -105,7 +106,7 @@ const yarnLock = ({ x, y }: V) => `__metadata:
   resolution: "c@workspace:packages/c"
   dependencies:
     b: "workspace:*"
-    x: "npm:^1.0.0"
+    x: "npm:${cx}"
   languageName: unknown
   linkType: soft
 
@@ -115,7 +116,7 @@ const yarnLock = ({ x, y }: V) => `__metadata:
   languageName: unknown
   linkType: soft
 
-"x@npm:^1.0.0":
+"x@npm:^1.0.0${cx === '^1.0.0' ? '' : `, x@npm:${cx}`}":
   version: ${x}
   resolution: "x@npm:${x}"
   checksum: 10c0/x${x}
@@ -155,6 +156,16 @@ const moved = (external: (v: V) => External | undefined, bump: Partial<V>) => {
 it.each(PARSERS)('%s: a bump moves only the names whose closure holds it', (_, external) => {
   expect(moved(external, { y: '1.0.1' })).toEqual(['b'])
   expect(moved(external, { x: '1.0.1' })).toEqual(['x'])
+})
+
+// Yarn's workspace entry lists its dependencies' ranges: read whole into
+// what every name shares, a range edit re-keyed `external: []` and every
+// other name of the workspace (2026-12-12).
+it.each(PARSERS)('%s: a range edit moves no other name, nor what they share', (_, external) => {
+  const m = moved(external, { cx: '~1.0.0' })
+  expect(m.filter((n) => n !== 'x')).toEqual([])
+  // Yarn keys the range a workspace lists; the others, what it resolves to.
+  if (_ === 'yarn') expect(m).toEqual(['x'])
 })
 
 it.each(PARSERS)('%s: CONTROL: no bump moves nothing', (_, external) => {
@@ -211,4 +222,21 @@ it("bun: a third workspace adding a file: dependency moves no other's name", () 
   )
   for (const dir of ['packages/a', 'packages/c'])
     expect(after.get(dir)!.names.get('x')).toBe(before.get(dir)!.names.get('x'))
+})
+
+// With the lists out of what names share, each name keys its own lists: the
+// merged ranges keep one per name, so a peer beside a dependency hid the
+// dependency's range, and a move between lists changed no part.
+it('yarn: a name keys which lists hold it, at each range', () => {
+  const c = (lists: string) =>
+    yarnLock(BASE).replace(
+      '    b: "workspace:*"\n    x: "npm:^1.0.0"\n',
+      `    b: "workspace:*"\n${lists}`,
+    )
+  const x = (text: string) =>
+    yarn.importerExternal(yarn.parseLockfile(text))!.get('packages/c')!.names.get('x')
+  const both = (dep: string) => c(`    x: "${dep}"\n  peerDependencies:\n    x: "^1.0.0"\n`)
+  expect(x(both('npm:^1.0.0'))).not.toBe(x(both('npm:~1.0.0')))
+  expect(x(c('    x: "npm:^1.0.0"\n'))).not.toBe(x(c('  peerDependencies:\n    x: "npm:^1.0.0"\n')))
+  expect(x(both('npm:^1.0.0'))).toBe(x(both('npm:^1.0.0')))
 })

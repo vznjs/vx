@@ -57,6 +57,14 @@ export interface Entry {
   readonly installed: ReadonlyMap<string, string>
   /** resolution + checksum / version + resolved + integrity */
   readonly resolution: string
+  /**
+   * A berry workspace's entry without its dependency lists: what its names
+   * share. Each name carries its own range, so a range edit moves that name
+   * alone, not `external: []` and every other name.
+   */
+  readonly own?: string
+  /** A berry workspace's `field\0range` lines by name: which list holds each, at which range. */
+  readonly lists?: ReadonlyMap<string, string>
 }
 
 export function parseLockfile(text: string): Lockfile {
@@ -69,6 +77,20 @@ export function parseLockfile(text: string): Lockfile {
 }
 
 const BERRY_DEP_FIELDS = ['dependencies', 'peerDependencies'] as const
+
+/** Each name's `field\0range` lines: the merged `deps` keeps one range a name's lists hold. */
+function listsOf(e: Record<string, unknown>): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const field of BERRY_DEP_FIELDS)
+    for (const [name, range] of Object.entries(record(e[field]) ?? {}))
+      out.set(name, `${out.get(name) ?? ''}\n${field}\0${String(range)}`)
+  return out
+}
+
+const sansDeps = (e: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(e).filter(([k]) => !(BERRY_DEP_FIELDS as readonly string[]).includes(k)),
+  )
 
 function parseBerry(text: string): Lockfile {
   let doc: unknown = parseSyml(text)
@@ -112,6 +134,10 @@ function parseBerry(text: string): Lockfile {
       deps: depsOf(e, ['dependencies', 'peerDependencies']),
       installed: depsOf(e, ['dependencies']),
       resolution: `${resolution}\0${stable(material)}`,
+      ...(resolution.includes('@workspace:') && {
+        own: `${resolution}\0${stable(sansDeps(e))}`,
+        lists: listsOf(e),
+      }),
     })
     // Yarn joins a key's descriptors with ', '; a range's own trailing
     // space is kept (forge's `p-limit: "npm:^3.1.0 "`), or its lookup
@@ -862,7 +888,10 @@ export function importerDigests(
   for (const [id, e] of lock.entries) {
     const from = index.get(id)!
     const importer = workspaceIds.has(id)
-    if (importer) own.set(from, material[from]!)
+    if (importer) own.set(from, e.own ?? material[from]!)
+    if (importer)
+      for (const [name, lines] of e.lists ?? [])
+        tagName(tags, from, name, undefined, `lists${lines}`)
     for (const [name, range] of e.deps) {
       const targets = resolveDescriptor(lock, id, name, range, catalogs)
       for (const target of targets) {
