@@ -737,7 +737,9 @@ fail-on-violation count denials only; the placeholder's note had read
 asks whether a read grant covers the cwd, and on Linux also whether one
 lies inside it: bwrap builds the path to a bind, so the cwd lists, and a
 root's `read: ['.']`, bound as its children around the walls, drew the
-note on every failure (B-20). A grant only inside it (the project's
+note on every failure (B-20). On Linux a write grant covering the cwd
+counts as a read: its bind reads too, and `write: ['.']` or `writeRoot`
+drew the note on a task that read its sources. A grant only inside it (the project's
 `node_modules`, a file) gets the Linux note instead, naming what the cwd
 lists: `bun test` and Vitest scan it, find no test file and fail with no
 read to report. It is said beside reads refused in the cwd too when the
