@@ -1042,8 +1042,9 @@ async function prepareOutputsForBind(
 /**
  * A committed `dist -> build`, `build` git-ignored, dangles in a fresh
  * clone: a `dist/` grant met EEXIST making it ("a file is there"), so every
- * CI run failed. The target of a folder grant's dangling link is made, when
- * it stays in the project and out of its walls. Whether any was.
+ * CI run failed. The target of a folder grant's dangling link, or of one
+ * above it, is made when it stays in the project and out of its walls (a
+ * grant leaving the project keeps the old refusal). Whether any was.
  */
 async function makeLinkTargets(
   projectDir: string,
@@ -1056,15 +1057,34 @@ async function makeLinkTargets(
     if (path.isAbsolute(g) || g.startsWith('~')) continue
     if (isMountableLiteral(g) && !namesDirectory(g)) continue
     const at = path.resolve(projectDir, isMountableLiteral(g) ? g : grantPrefix(g))
-    if ((await lstat(at).catch(() => undefined))?.isSymbolicLink() !== true) continue
     if ((await stat(at).catch(() => undefined)) !== undefined) continue
+    // The link may sit above the grant (`dist/types/` over `dist -> build`).
+    if (!(await linkOnPath(projectDir, at))) continue
     const target = throughLinks(at)
     if (target === home || !atOrUnder(target, home) || walls.some((w) => atOrUnder(target, w)))
       continue
-    await mkdir(target, { recursive: true })
-    made = true
+    // A file or a loop in the way: `prepareOutputsForBind` names it.
+    if (
+      (await mkdir(target, { recursive: true }).then(
+        () => true,
+        () => false,
+      )) === true
+    )
+      made = true
   }
   return made
+}
+
+/** Whether a link stands on the path from `from` down to `to`. */
+async function linkOnPath(from: string, to: string): Promise<boolean> {
+  let at = from
+  for (const part of path.relative(from, to).split(path.sep)) {
+    at = path.join(at, part)
+    const st = await lstat(at).catch(() => undefined)
+    if (st === undefined) return false
+    if (st.isSymbolicLink()) return true
+  }
+  return false
 }
 
 /** The first path from `from` down to `to` that exists and is not a directory. */

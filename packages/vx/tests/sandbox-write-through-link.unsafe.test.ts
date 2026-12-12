@@ -6,7 +6,7 @@
 // telling the user to move the write grant (`real`) out of `.`. A link a
 // read grant's punch meets is laid as a link now (`punchedLinks`).
 import { realpathSync, symlinkSync } from 'node:fs'
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { run } from './helpers/orchestrator.js'
@@ -179,15 +179,18 @@ describe.skipIf(!available || process.platform !== 'linux')(
     // A committed `dist -> build`, `build` git-ignored, dangles in a fresh
     // clone: making `dist/` met EEXIST, "a file is there", every CI run.
     it("a folder grant through a dangling link makes the link's target", async () => {
+      const dirOf = (g: string) => g.replace(/\/(\*\*)?$/, '')
       for (const [grant, to] of [
         ['dist/', 'build'],
         ['dist/**', 'build'],
+        ['dist/types/', 'build'],
+        ['dist/types/**', 'build'],
         ['dist/', '../../outside'],
       ] as const) {
         await rm(path.join(root, 'packages', 'p'), { recursive: true, force: true })
         const dir = await addProject(root, 'p', {
           config: `export default { tasks: { t: {
-          exec: { command: 'cat src/a.txt > dist/o', sandbox: { allow: { read: ['src'], write: ['${grant}'] } } },
+          exec: { command: 'mkdir -p ${dirOf(grant)} && cat src/a.txt > ${dirOf(grant)}/o', sandbox: { allow: { read: ['src'], write: ['${grant}'] } } },
           inputs: { files: [] },
         } } }\n`,
           files: { 'src/a.txt': 'a\n' },
@@ -195,8 +198,9 @@ describe.skipIf(!available || process.platform !== 'linux')(
         symlinkSync(to, path.join(dir, 'dist'))
         said = ''
         const o = (await run({ cwd: root, tasks: ['t'], log })).outcomes[0]!
-        const got = await readFile(path.join(dir, 'dist', 'o'), 'utf8').catch(() => 'none')
-        const outside = await readFile(path.join(root, 'packages', 'outside'), 'utf8').then(
+        const got = await readFile(path.join(dir, dirOf(grant), 'o'), 'utf8').catch(() => 'none')
+        // `../../outside` from `packages/p`: the workspace root's.
+        const outside = await readdir(path.join(root, 'outside')).then(
           () => 'made',
           (e: NodeJS.ErrnoException) => e.code,
         )
