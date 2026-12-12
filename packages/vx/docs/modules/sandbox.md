@@ -737,7 +737,9 @@ fail-on-violation count denials only; the placeholder's note had read
 asks whether a read grant covers the cwd, and on Linux also whether one
 lies inside it: bwrap builds the path to a bind, so the cwd lists, and a
 root's `read: ['.']`, bound as its children around the walls, drew the
-note on every failure (B-20). A grant only inside it (the project's
+note on every failure (B-20). On Linux a write grant covering the cwd
+counts as a read: its bind reads too, and `write: ['.']` or `writeRoot`
+drew the note on a task that read its sources. A grant only inside it (the project's
 `node_modules`, a file) gets the Linux note instead, naming what the cwd
 lists: `bun test` and Vitest scan it, find no test file and fail with no
 read to report. It is said beside reads refused in the cwd too when the
@@ -1173,7 +1175,14 @@ anchor, is there inside; a target missing on the host is missing outside
 too (`sandbox-grant-through-link.unsafe.test.ts`). A link the first one
 leads to (`lk/a.json -> ../lk2/b.json -> …`) is on no spelling the task
 used, so the walk follows the chain too: with `lk` granted, the open
-failed on the hidden `lk2` and no line named it (2026-12-12).
+failed on the hidden `lk2` and no line named it (2026-12-12). Its fix
+grants the link's directory and keys the link beside its target: keyed by
+the target alone, the link moved to another file replayed the old bytes
+(2026-12-12). A link in the project to a path in it goes in
+`inputs.files`; one to a file elsewhere in `inputs.workspaceFiles`. One to
+a folder elsewhere keys only its target: keyed whole, it would reach
+ignored files and another project's build. A link where an input is
+refused (an output, `.git`) is not named.
 
 A GLOB grant is expanded on Linux to its hits, each bound, and bwrap binds
 a link by its target: `read: ['*']` over `shared -> ../b/src` bound

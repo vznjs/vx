@@ -120,6 +120,49 @@ describe('sandboxFix', () => {
     expect(fix).toEqual({ read: ['../a'], workspaceFiles: ['packages/a'] })
   })
 
+  // A read through a link in a folder the sandbox lacks: the fix keyed the
+  // target alone, so the link moved to another file replayed the old bytes.
+  it('keys the link a read went through, not only its target', () => {
+    const at = (p: string) => path.join(dir, p)
+    const project = at('a')
+    for (const d of ['a/conf', 'a/lk', 'a/dist', 'b/shared']) mkdirSync(at(d), { recursive: true })
+    writeFileSync(at('a/conf/app.json'), '')
+    writeFileSync(at('b/shared/s.json'), '')
+    writeFileSync(at('b/cfg.json'), '')
+    symlinkSync('../conf/app.json', at('a/lk/link.json'))
+    symlinkSync('../../b/cfg.json', at('a/lk/out.json'))
+    symlinkSync('../../b/shared', at('a/lk/lnkb'))
+    symlinkSync('../conf/app.json', at('a/dist/cfg.json'))
+    const through = (opened: string, real: string, via = 'a/lk') =>
+      v(`openat(${opened}) = -1 ENOENT`, ['read', 'write'], at(real), {
+        via: at(via),
+        link: at(`a/${opened}`),
+      })
+    const fix = sandboxFix(
+      [
+        through('lk/link.json', 'a/conf/app.json'),
+        // A file elsewhere: its link keys in `workspaceFiles`.
+        through('lk/out.json', 'b/cfg.json'),
+        // A folder elsewhere: keyed whole, the link would reach ignored
+        // files and another project's build; the target alone.
+        through('lk/lnkb/s.json', 'b/shared/s.json'),
+        // The task's own output is no input: `vx lock` refuses it.
+        through('dist/cfg.json', 'a/conf/app.json', 'a/dist'),
+      ],
+      project,
+      dir,
+      undefined,
+      { files: ['src/**'] },
+      [],
+      { files: ['dist/**'] },
+    )
+    expect(fix).toEqual({
+      read: ['../b/cfg.json', '../b/shared/s.json', 'conf/app.json', 'dist', 'lk'],
+      inputs: ['conf/app.json', 'lk/link.json'],
+      workspaceFiles: ['a/lk/out.json', 'b/cfg.json', 'b/shared/s.json'],
+    })
+  })
+
   // The proxy refuses a host on `deny.network` whatever `allow.network`
   // says: the fix named `network: ['example.com']`, already allowed.
   it('suggests no network grant for a host the deny list or its own shape refuses', () => {

@@ -150,8 +150,13 @@ export async function addHints(
       // under `sandbox: {}` reported one read (package.json), and only the
       // run after its grant said the cwd lists empty.
       const cwd = toRealPath(args.cwd)
-      // A grant cut around the walls (a root's `read: ['.']`) covers the cwd.
-      const granted = [...grantedRead, ...(args.config.walled?.reads ?? [])].map(toRealPath)
+      // A grant cut around the walls (a root's `read: ['.']`) covers the cwd,
+      // and so does a write grant: its bind reads too (`write: ['.']`).
+      const granted = [
+        ...grantedRead,
+        ...(args.config.walled?.reads ?? []),
+        ...args.config.allowWrite,
+      ].map(toRealPath)
       // Only where the sandbox declares no read in the cwd (`sandbox: {}`):
       // one with a grant there reads by name (`cat < banner.txt`), and its
       // one line says all.
@@ -235,7 +240,13 @@ export async function addHints(
   // (`keyRoot`) and no read declared in its cwd.
   if (exitCode === 0 && violations.length === 0 && args.keyRoot !== undefined) {
     const cwd = toRealPath(args.cwd)
-    const granted = [...grantedRead, ...(args.config.walled?.reads ?? [])].map(toRealPath)
+    // A Linux write grant binds what it names readable too: `write: ['.']`
+    // and `writeRoot` read their cwd.
+    const granted = [
+      ...grantedRead,
+      ...(args.config.walled?.reads ?? []),
+      ...(process.platform === 'linux' ? args.config.allowWrite : []),
+    ].map(toRealPath)
     const declaresNone = !args.config.allowRead.some((g) =>
       atOrUnder(toRealPath(path.resolve(args.cwd, g)), cwd),
     )
