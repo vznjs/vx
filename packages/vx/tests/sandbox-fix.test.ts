@@ -125,28 +125,41 @@ describe('sandboxFix', () => {
   it('keys the link a read went through, not only its target', () => {
     const at = (p: string) => path.join(dir, p)
     const project = at('a')
-    for (const d of ['a/conf', 'a/lk', 'b/shared']) mkdirSync(at(d), { recursive: true })
+    for (const d of ['a/conf', 'a/lk', 'a/dist', 'b/shared']) mkdirSync(at(d), { recursive: true })
     writeFileSync(at('a/conf/app.json'), '')
     writeFileSync(at('b/shared/s.json'), '')
+    writeFileSync(at('b/cfg.json'), '')
     symlinkSync('../conf/app.json', at('a/lk/link.json'))
+    symlinkSync('../../b/cfg.json', at('a/lk/out.json'))
     symlinkSync('../../b/shared', at('a/lk/lnkb'))
-    const through = (opened: string, real: string) =>
+    symlinkSync('../conf/app.json', at('a/dist/cfg.json'))
+    const through = (opened: string, real: string, via = 'a/lk') =>
       v(`openat(${opened}) = -1 ENOENT`, ['read', 'write'], at(real), {
-        via: at('a/lk'),
+        via: at(via),
         link: at(`a/${opened}`),
       })
     const fix = sandboxFix(
-      [through('lk/link.json', 'a/conf/app.json'), through('lk/lnkb/s.json', 'b/shared/s.json')],
+      [
+        through('lk/link.json', 'a/conf/app.json'),
+        // A file elsewhere: its link keys in `workspaceFiles`.
+        through('lk/out.json', 'b/cfg.json'),
+        // A folder elsewhere: keyed whole, the link would reach ignored
+        // files and another project's build; the target alone.
+        through('lk/lnkb/s.json', 'b/shared/s.json'),
+        // The task's own output is no input: `vx lock` refuses it.
+        through('dist/cfg.json', 'a/conf/app.json', 'a/dist'),
+      ],
       project,
       dir,
       undefined,
       { files: ['src/**'] },
+      [],
+      { files: ['dist/**'] },
     )
     expect(fix).toEqual({
-      read: ['../b/shared/s.json', 'conf/app.json', 'lk'],
+      read: ['../b/cfg.json', '../b/shared/s.json', 'conf/app.json', 'dist', 'lk'],
       inputs: ['conf/app.json', 'lk/link.json'],
-      // `inputs.files` refuses a link into another project.
-      workspaceFiles: ['a/lk/lnkb', 'b/shared/s.json'],
+      workspaceFiles: ['a/lk/out.json', 'b/cfg.json', 'b/shared/s.json'],
     })
   })
 

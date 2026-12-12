@@ -632,19 +632,35 @@ export function sandboxFix(
       if (v.via !== undefined) fix.read.add(grantFor(v.via, dirs, 'read'))
       if (keyed === undefined) continue
       // The link is an input as its target is: keyed by the target alone, a
-      // link moved to another file replayed the old bytes.
+      // link moved to another file replayed the old bytes. Not where an input
+      // is refused (an output, a `.git`), or the fix line named it forever.
       if (v.via !== undefined && v.link !== undefined) {
         const link = path.join(v.via, path.relative(v.via, v.link).split(path.sep)[0]!)
         const linkRel = grantPath(link, dirs)
         const target = toRealPath(link)
-        if (
+        const refused =
+          [link, target].some(
+            (p) =>
+              relPosix(dirs.root, p).split('/').includes('.git') ||
+              owners.ofRead(p) !== undefined ||
+              owners.folded(p) ||
+              ups.some((u) => atOrUnder(p, u)),
+          ) ||
+          (inProject(linkRel) && (output(linkRel) || outDirs.includes(linkRel)))
+        const inNested = (p: string): boolean => nested.some((d) => atOrUnder(p, toRealPath(d)))
+        if (refused) {
+          // Keyed by its target alone.
+        } else if (
           inProject(linkRel) &&
           atOrUnder(target, dirs.project) &&
-          !nested.some((d) => atOrUnder(target, toRealPath(d)) || atOrUnder(link, toRealPath(d)))
+          !inNested(target) &&
+          !inNested(link)
         ) {
           if (!keyed.files(linkRel)) fix.inputs.add(taskGlobOf(linkRel))
-        } else if (atOrUnder(link, dirs.root)) {
-          // A link out of the project: `inputs.files` refuses it, `workspaceFiles` keys it.
+        } else if (atOrUnder(link, dirs.root) && lstatOrAbsent(target)?.isFile() === true) {
+          // A link to a file elsewhere keys that file's bytes in
+          // `workspaceFiles`. One to a folder there would key all of it,
+          // ignored files and another project's build too: the target alone.
           const wsRel = relPosix(dirs.root, link)
           if (!keyed.workspaceFiles(wsRel)) fix.workspaceFiles.add(taskGlobOf(wsRel))
         }
