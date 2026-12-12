@@ -402,6 +402,18 @@ describe('sandboxFix', () => {
     }
   })
 
+  // Pairwise, a task that read 20,000 hidden files spent 13 s here after it
+  // ended; by each grant's own ancestors it is milliseconds.
+  it('folds many grants in linear time', () => {
+    const reads = Array.from({ length: 20_000 }, (_, i) => {
+      const at = path.join(dir, 'many', `f${i}`)
+      return v(`openat(many/f${i}) = -1 ENOENT`, ['read'], at)
+    })
+    const t = performance.now()
+    const fix = sandboxFix(reads, dir, dir)
+    expect([fix?.read?.length, performance.now() - t < 5_000]).toEqual([20_000, true])
+  })
+
   it('never turns a credential path into a grant', () => {
     const home = (p: string) => path.join(os.homedir(), p)
     const read = (p: string) => v('deny(1) file-read-data', ['read'], p)

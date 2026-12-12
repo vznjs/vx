@@ -697,28 +697,38 @@ export function sandboxFix(
   }
   // A refused `mkdir` and the file the task then failed to open under it
   // (a test's new snapshot): the directory's grant covers the file.
+  // Each by its ancestors in a set, not every pair: a task reading 20,000
+  // hidden files spent 13 s here after it ended.
   for (const k of ['read', 'write'] as const) {
-    const dirsNamed = [...fix[k]].filter((g) => g.endsWith('/'))
+    const dirsNamed = new Set([...fix[k]].filter((g) => g.endsWith('/')))
     // `dist` beside `dist/` (`rm -rf dist; mkdir dist`): a literal is a file
     // vx makes before the run, where `dist/` then finds no directory.
     for (const g of fix[k])
-      if (dirsNamed.some((d) => d !== g && (g.startsWith(d) || `${g}/` === d))) fix[k].delete(g)
+      if (dirsNamed.has(`${g}/`) || ancestors(g, true).some((d) => d !== g && dirsNamed.has(d)))
+        fix[k].delete(g)
   }
   // A missing package's folder and the file probed in it (a resolver's
   // stat of `../b`, then `../b/package.json`): a read grant, or an input
   // entry, naming a path covers what lies under it.
   for (const k of ['read', 'workspaceFiles'] as const) {
-    const named = [...fix[k]].filter(isLiteralPattern)
-    for (const g of fix[k]) if (named.some((d) => g.startsWith(`${d}/`))) fix[k].delete(g)
+    const named = new Set([...fix[k]].filter(isLiteralPattern))
+    for (const g of fix[k]) if (ancestors(g, false).some((d) => named.has(d))) fix[k].delete(g)
   }
   // A tool that makes a directory atomically makes `<name><random>` first and
   // renames it (`cargo build`'s `targetoAvQw2`). With `<name>/` granted, vx
   // makes it before the run and the tool makes no temp; granted, the temp's
   // name was an empty directory vx made in the project every run.
-  const writeDirs = [...fix.write].filter((g) => g.endsWith('/'))
-  for (const g of writeDirs)
-    if (writeDirs.some((d) => d !== g && isTempOf(g.slice(0, -1), d.slice(0, -1))))
-      fix.write.delete(g)
+  const writeDirs = new Set([...fix.write].filter((g) => g.endsWith('/')))
+  for (const g of writeDirs) {
+    const temp = g.slice(0, -1)
+    for (let n = 6; n <= 8; n++) {
+      const d = `${temp.slice(0, -n)}/`
+      if (d !== g && writeDirs.has(d) && isTempOf(temp, d.slice(0, -1))) {
+        fix.write.delete(g)
+        break
+      }
+    }
+  }
   // A write grant reads too: a read it covers is no grant of its own.
   const bare = (g: string): string => g.replace(/\\(.)/g, '$1')
   const writes = [...fix.write].map(bare)
@@ -739,6 +749,17 @@ export function sandboxFix(
 
 /** A refused call that makes a file: Linux's syscall, or seatbelt's create. */
 const MAKES = /^(?:openat2?|open|creat|rename\w*|link\w*|symlink\w*|mknod\w*)\(|file-write-create/
+
+/**
+ * The prefixes of `g` that end where a `/` is: with it (`a/`, `a/b/`) or
+ * without (`a`, `a/b`).
+ */
+function ancestors(g: string, withSlash: boolean): string[] {
+  const out: string[] = []
+  for (let i = g.indexOf('/'); i !== -1; i = g.indexOf('/', i + 1))
+    out.push(g.slice(0, withSlash ? i + 1 : i))
+  return out
+}
 
 /**
  * Whether `temp` is `name` and a temp suffix in the same directory: 6 to 8
