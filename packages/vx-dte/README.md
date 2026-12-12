@@ -829,9 +829,10 @@ The same goes for a task core would not save:
   outputs and its dependencies' aside), which this machine never sees
 
 For those last two, core withholds its own save when the key read that file
-or its inputs declare it, and says so. An untracked one reads
-`` `<file>` is in the checkout where it ran, untracked there, but not in this
-one ``.
+or its inputs declare it, and says so.
+
+- An untracked one reads `` `<file>` is in the checkout where it ran,
+  untracked there, but not in this one ``.
 
 - Under `--force`, a success is saved under its key (which keeps an entry it
   already holds, as core does) and under the run's key.
