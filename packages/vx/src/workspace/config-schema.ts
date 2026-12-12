@@ -1129,7 +1129,14 @@ function validateInputs(inputs: unknown, task: TaskConfig, where: string): void 
     throw new UserError(`${where}.inputs must be an object — \`inputs: { files: [...] }\``)
   }
   assertKnownFields(inputs, INPUT_FIELDS, `${where}.inputs`)
-  if (!Array.isArray((inputs as { files?: unknown }).files)) {
+  const files = (inputs as { files?: unknown }).files
+  // `inputs: { env: [...] }` alone is the usual slip: name the missing field.
+  if (files === undefined) {
+    throw new UserError(
+      `${where}.inputs needs \`files\` — the project files its key reads, \`inputs: { files: [...] }\` (\`[]\` for none)`,
+    )
+  }
+  if (!Array.isArray(files)) {
     throw new UserError(`${where}.inputs.files must be an array of glob strings`)
   }
   const envList = (inputs as { env?: unknown }).env
@@ -1269,6 +1276,11 @@ function validateOutputs(
     throw new UserError(`${where}.outputs.clean must be true or false`)
   }
   const outFiles = (outputs as { files?: unknown }).files
+  if (outFiles === undefined) {
+    throw new UserError(
+      `${where}.outputs needs \`files\` — what the task writes, \`outputs: { files: [...] }\` (\`[]\` for none)`,
+    )
+  }
   if (!Array.isArray(outFiles)) {
     throw new UserError(`${where}.outputs.files must be an array of glob strings`)
   }

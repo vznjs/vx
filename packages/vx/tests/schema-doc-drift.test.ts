@@ -300,6 +300,7 @@ const CASES: Array<[string, () => string | null | Promise<string | null>]> = [
     () =>
       validated({ tasks: { b: { ...ok, inputs: 'src/**', outputs: { files: [] }, cache: true } } }),
   ],
+  ['inputs needs files', () => validated({ tasks: { b: { ...ok, inputs: { env: ['CI'] } } } })],
   [
     "cache needs inputs — the key is the task's inputs",
     () => validated({ tasks: { b: { ...ok, outputs: { files: [] }, cache: true } } }),
@@ -446,6 +447,7 @@ const CASES: Array<[string, () => string | null | Promise<string | null>]> = [
     'outputs needs exec — a task with no command writes nothing',
     () => validated({ tasks: { b: { dependsOn: ['a'], outputs: { files: [] } } } }),
   ],
+  ['outputs needs files', () => validated({ tasks: { b: { ...ok, outputs: { clean: false } } } })],
   [
     'inputs.stability needs exec — a task with no command runs nothing that could write its inputs',
     () =>
