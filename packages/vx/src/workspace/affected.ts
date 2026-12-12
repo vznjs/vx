@@ -265,8 +265,9 @@ export interface AffectedChanges {
    */
   dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>>
   /**
-   * Per project, changed paths git tracks neither now nor at the base: one
-   * under a task's own outputs is no input of it.
+   * Per project, changed paths git tracks neither now nor at the base, or
+   * links only their target moved: one under a task's own outputs is no input
+   * of it.
    */
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   /** Those changed paths, workspace-relative: `declaresInput`'s `untracked`. */
@@ -529,7 +530,14 @@ async function changedPaths(
       (path.posix.basename(own) !== REVIEW_FILE || !reviewCopies.has(path.join(rootDir, own)))
     )
   })
-  const dirLinks = await unseenChanges(args, changed, diffed.links, untracked, caseArgs, autocrlf)
+  const { dirLinks, behind } = await unseenChanges(
+    args,
+    changed,
+    diffed.links,
+    untracked,
+    caseArgs,
+    autocrlf,
+  )
   // The nested repositories git reports as one path: a gitlink, or an
   // untracked embedded repository (`dir/`, the only path git prints so).
   const nested = new Set(diffed.gitlinks)
@@ -561,6 +569,7 @@ async function changedPaths(
     rootDir,
     changed,
     dirLinks,
+    behind,
     nested,
     baseDependencies,
     loadClaims,
@@ -571,7 +580,7 @@ type Diff = Awaited<ReturnType<typeof changedPaths>>
 /**
  * Adds what the diff cannot list: links whose target moved, and paths git was
  * told not to look at. Returns the changed paths that are or were links to a
- * directory.
+ * directory, and the links only their target moved (`behind`).
  */
 async function unseenChanges(
   args: AffectedArgs,
@@ -595,9 +604,12 @@ async function unseenChanges(
       (await listIndex()).filter((e) => e.flagged).map((e) => e.path))(),
   ])
   const dirLinkSet = new Set<string>()
-  changed.push(
-    ...(await linkedChanges(args.workspaceRoot, links, changed, dirLinkSet, await caseArgs)),
-  )
+  // A link only its target moved: git's bytes for it did not change.
+  const listed = new Set(changed)
+  const behind = (
+    await linkedChanges(args.workspaceRoot, links, changed, dirLinkSet, await caseArgs)
+  ).filter((l) => !listed.has(l))
+  changed.push(...behind)
   // A path git was told not to look at (`--assume-unchanged`,
   // `--skip-worktree`): `git diff` reports no edit, but the key hashes it from
   // disk.
@@ -620,7 +632,7 @@ async function unseenChanges(
     dirLinkSet,
     new Set([...diffedLinks, ...untracked]),
   )
-  return dirLinks
+  return { dirLinks, behind }
 }
 
 /** Before and after of each extra file a claimed lockfile names, by that lockfile. */
@@ -805,7 +817,7 @@ async function pathOwners(
   claimedOwned: Map<string, string>,
   perTask: boolean,
 ) {
-  const { base, changed, projects, rootDir, dirLinks, untracked, diffed } = diff
+  const { base, changed, projects, rootDir, dirLinks, untracked, diffed, behind } = diff
   const realDirs = new Map(
     await Promise.all(
       projects.map(async (p) => [p.dir, await realpath(p.dir).catch(() => p.dir)] as const),
@@ -816,7 +828,10 @@ async function pathOwners(
   // A path git tracked at the base and no longer does is in both lists: the
   // base key folded it, so it moved a key and stays an input.
   const tracked = new Set(diffed.paths)
-  const untrackedSet = new Set(untracked.filter((rel) => !tracked.has(rel)))
+  // A link only its target moved is counted with them: `dist -> build`
+  // under the task's own `dist/**` keys its target string alone, so the
+  // build behind it re-selected the task on every run.
+  const untrackedSet = new Set([...untracked.filter((rel) => !tracked.has(rel)), ...behind])
   const untrackedIn = new Map<string, Set<string>>()
   const whole = new Set<string>(claimedOwned.keys())
   // What moved a project whole for a reason other than a claim's answer.

@@ -135,3 +135,48 @@ it('a run selects an edit behind a link whose index OID is not trusted', async (
   const plan = JSON.parse(p.stdout.toString()) as { tasks: { id: string }[] }
   expect(plan.tasks.map((t) => t.id)).toEqual(['c#build'])
 })
+
+// `dist -> build`, `build` git-ignored, under the task's own `dist/**`: the
+// key reads the link's target string alone, but `--affected` counted the
+// build behind it as a change, so it picked the task on every run.
+it("a build behind a link the task's own outputs spell selects nothing", async () => {
+  await addProject(root, 'c', {
+    config:
+      "export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['**', '!build/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }\n",
+    files: { 'src/own.txt': 'c' },
+  })
+  await writeFile(path.join(root, '.gitignore'), 'secret.txt\nbuild/\n')
+  await mkdir(path.join(root, 'packages/c/build'))
+  await writeFile(path.join(root, 'packages/c/build/o.txt'), 'O\n')
+  await symlink('build', path.join(root, 'packages/c/dist'))
+  await lock(root)
+  commit()
+  const plan = (since: string): string[] => {
+    const p = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        CORE_BIN,
+        'run',
+        'build',
+        `--affected=${since}`,
+        '--dry',
+        '--format',
+        'json',
+      ],
+      cwd: root,
+      env: { ...process.env, NO_COLOR: '1' },
+    })
+    const out = p.stdout.toString()
+    return out.trim() === ''
+      ? []
+      : (JSON.parse(out) as { tasks: { id: string }[] }).tasks.map((t) => t.id)
+  }
+  expect(plan('HEAD')).toEqual([])
+  // A source edit, and a retargeted link, still select it.
+  await writeFile(path.join(root, 'packages/c/src/own.txt'), 'c2')
+  expect(plan('HEAD')).toEqual(['c#build'])
+  gitIn(root)('checkout', '-q', '--', '.')
+  await rm(path.join(root, 'packages/c/dist'))
+  await symlink('src', path.join(root, 'packages/c/dist'))
+  expect(plan('HEAD')).toEqual(['c#build'])
+})
