@@ -1172,7 +1172,14 @@ whose real path is granted and exists on the host is now a violation when
 a link on the opened path sits in the deny anchor in a directory no grant
 mounts (`hiddenLink`). A link in a mounted directory, or outside the
 anchor, is there inside; a target missing on the host is missing outside
-too (`sandbox-grant-through-link.unsafe.test.ts`).
+too (`sandbox-grant-through-link.unsafe.test.ts`). Its fix grants the
+link's directory and keys the link beside its target: keyed by the target
+alone, the link moved to another file replayed the old bytes (2026-12-12).
+A link in the project to a path in it goes in `inputs.files`; one to a
+file elsewhere in `inputs.workspaceFiles`. One to a folder elsewhere keys
+only its target: keyed whole, it would reach ignored files and another
+project's build. A link where an input is refused (an output, `.git`) is
+not named.
 
 A GLOB grant is expanded on Linux to its hits, each bound, and bwrap binds
 a link by its target: `read: ['*']` over `shared -> ../b/src` bound
