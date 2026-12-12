@@ -320,7 +320,7 @@ export function resolveSandboxConfig(
   const a = cfg.allow ?? {}
   const pending: string[] = []
   const globs: string[] = []
-  const linked: Array<{ link: string; target: string }> = []
+  const linked: Array<{ link: string; target: string; file?: true }> = []
   const linkedReads: Array<{ at: string; text: string }> = []
   const entries: string[] = []
   const foldersOnly: string[] = []
@@ -338,16 +338,19 @@ export function resolveSandboxConfig(
     ),
     allowWrite: expandGrants(
       (a.write ?? []).flatMap(grantAlternatives).map((p) => {
-        const real = resolve(p)
+        // A link to a file a clean build has yet to make resolves no further
+        // than itself: its folder, the project, was bound writable.
+        const named = resolve(p)
+        const real = lstatOrAbsent(named)?.isSymbolicLink() === true ? throughLinks(named) : named
         assertWriteStaysHome(p, real, projectDir, walls)
         const link = linkSpelling(p, real, projectDir, root)
-        if (link !== undefined) linked.push(link)
         // A grant naming a link to a file lays the link, as a read grant does.
-        if (
+        const file =
           link !== undefined &&
           lstatOrAbsent(link.link)?.isSymbolicLink() === true &&
           statOrAbsent(link.target)?.isDirectory() !== true
-        )
+        if (link !== undefined) linked.push(file ? { ...link, file } : link)
+        if (file)
           for (const l of readLinkSpellings(p, projectDir, false, root))
             if (!linkedReads.some((o) => o.at === l.at)) linkedReads.push(l)
         // A path named with escaped brackets is one path, which SRT would
