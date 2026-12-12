@@ -35,10 +35,27 @@ describe('the refused outside writes hint', () => {
   it('never grants home itself, and folds a grant under another', () => {
     // A file right in home is its own grant, never `~/` and never a directory.
     expect(
-      hint([`${home}/.npmrc`, `${home}/.cache/a/f`, `${home}/.cache`], [`${home}/.cache`]),
+      hint([`${home}/.toolrc`, `${home}/.cache/a/f`, `${home}/.cache`], [`${home}/.cache`]),
     ).toEndWith(
       'If the task needs them, grant them, e.g. ' +
-        "`allow: { write: ['~/.npmrc', '~/.cache/'] }`.",
+        "`allow: { write: ['~/.toolrc', '~/.cache/'] }`.",
+    )
+  })
+
+  // As for a hidden read: `echo >> ~/.netrc` (denied, so under a wall that
+  // holds no project) was told to grant `'../../../../../tmp/h/.netrc'`,
+  // and `~/.npmrc` by name.
+  it('suggests no grant for a credential store or a walled path', () => {
+    const netrc = `${home}/.netrc`
+    const line = outsideWritesHint(
+      [`${home}/.npmrc`, netrc, `${home}/.toolrc`],
+      new Set(),
+      [path.join(base, 'ws'), netrc],
+      path.join(base, 'ws', 'app'),
+    ).line
+    expect(line).toEndWith(
+      "If the task needs one, grant it, e.g. `allow: { write: ['~/.toolrc'] }`. " +
+        `${home}/.npmrc, ${netrc} are walled on purpose, so vx suggests no grant for them.`,
     )
   })
 
