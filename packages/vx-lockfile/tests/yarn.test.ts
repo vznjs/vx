@@ -486,6 +486,11 @@ describe('a Yarn 4 patch a workspace names directly', () => {
     expect(movedDirs(plain, lock('9b90ad'))).toEqual(['packages/b'])
   })
 
+  it('editing the plain entry under the patch moves the workspace that names it', () => {
+    const plainEdited = lock('9b90ad').replace('checksum: 10c0/plain', 'checksum: 10c0/plain2')
+    expect(movedDirs(lock('9b90ad'), plainEdited)).toEqual(['packages/b'])
+  })
+
   it('editing the patch moves the workspace that names it, and no other', () => {
     expect(movedDirs(lock('9b90ad'), lock('1c2d3e'))).toEqual(['packages/b'])
     // Control: the same lockfile moves nothing.
