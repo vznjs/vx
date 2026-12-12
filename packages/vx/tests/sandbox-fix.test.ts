@@ -131,7 +131,8 @@ describe('sandboxFix', () => {
     writeFileSync(at('b/cfg.json'), '')
     symlinkSync('../conf/app.json', at('a/lk/link.json'))
     symlinkSync('../../b/cfg.json', at('a/lk/out.json'))
-    symlinkSync('../../b/shared', at('a/lk/lnkb'))
+    mkdirSync(at('a/lk2'))
+    symlinkSync('../../b/shared', at('a/lk2/lnkb'))
     symlinkSync('../conf/app.json', at('a/dist/cfg.json'))
     const through = (opened: string, real: string, via = 'a/lk') =>
       v(`openat(${opened}) = -1 ENOENT`, ['read', 'write'], at(real), {
@@ -145,7 +146,7 @@ describe('sandboxFix', () => {
         through('lk/out.json', 'b/cfg.json'),
         // A folder elsewhere: keyed whole, the link would reach ignored
         // files and another project's build; the target alone.
-        through('lk/lnkb/s.json', 'b/shared/s.json'),
+        through('lk2/lnkb/s.json', 'b/shared/s.json', 'a/lk2'),
         // The task's own output is no input: `vx lock` refuses it.
         through('dist/cfg.json', 'a/conf/app.json', 'a/dist'),
       ],
@@ -157,7 +158,17 @@ describe('sandboxFix', () => {
       { files: ['dist/**'] },
     )
     expect(fix).toEqual({
-      read: ['../b/cfg.json', '../b/shared/s.json', 'conf/app.json', 'dist', 'lk'],
+      // A link to a file itself, laid as one: its folder granted what lies
+      // beside it. One to a folder binds as all of it: its folder's grant.
+      read: [
+        '../b/cfg.json',
+        '../b/shared/s.json',
+        'conf/app.json',
+        'dist/cfg.json',
+        'lk/link.json',
+        'lk/out.json',
+        'lk2',
+      ],
       inputs: ['conf/app.json', 'lk/link.json'],
       workspaceFiles: ['a/lk/out.json', 'b/cfg.json', 'b/shared/s.json'],
     })

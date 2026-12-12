@@ -72,6 +72,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect([o.status, o.out], said).toEqual(['success', 'shared\n'])
     })
 
+    // A link to a directory binds as its target, all of it: the fix grants
+    // the directory holding the link, never the link.
     it('with the file granted, the fix grants the directory holding the link', async () => {
       const o = await outcome(['src/', '../lib/shared/s.json'])
       expect([o.status, o.fix], `${said}\n${o.sandbox}`).toEqual([

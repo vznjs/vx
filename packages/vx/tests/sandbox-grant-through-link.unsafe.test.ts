@@ -102,15 +102,23 @@ describe.skipIf(!available || process.platform !== 'linux')(
       ])
     })
 
-    it('the fix grants the directory holding the link, not the target alone', async () => {
+    it('the fix grants the link, not the target alone', async () => {
       // The fix named `conf/real.json`, already granted: applied, the run
-      // failed the same way and the fix named it again. `.` covers the
-      // target too (the CONTROL below), so it is named alone.
+      // failed the same way and the fix named it again. Then it named the
+      // link's folder, here the project `.`: every file beside it readable
+      // and unkeyed. A grant naming the link lays it as one.
       for (const read of [['out'], ['conf/real.json']]) {
         await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })
         await outcome(read, 'config.json')
         const r = await run({ cwd: root, tasks: ['t'], log })
-        expect(r.outcomes[0]!.sandbox?.fix?.read, said).toEqual(['.'])
+        const fix = r.outcomes[0]!.sandbox?.fix?.read
+        expect(fix, said).toEqual(['conf/real.json', 'config.json'])
+        await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })
+        expect(await outcome([...read, ...fix!], 'config.json'), said).toEqual([
+          'success',
+          false,
+          'real\n',
+        ])
       }
     })
 
