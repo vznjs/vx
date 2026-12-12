@@ -2643,30 +2643,49 @@ describe('reportableViolations', () => {
     ])
   })
 
-  it('keeps a write a widened file grant let land outside the project', () => {
+  it('keeps a write a widened file grant let land outside the project', async () => {
     // `write: ['~/.toolstate']` binds the home folder writable on Linux:
     // `~/.profile` lands on the host. Dropped at the wall, it went
-    // unreported under a green run. A refused read there stays the wall,
-    // and the task's own temp directory is its own.
-    const HOME = path.join(ROOT, 'home')
+    // unreported under a green run. A write the sandbox refused there
+    // (`~/.ssh`, denied) landed nothing and stays the wall; the task's own
+    // temp directory is its own.
+    const HOME = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-widened-home-')))
+    await writeFile(path.join(HOME, '.profile'), 'evil\n')
+    await mkdir(path.join(HOME, 'tmp'))
+    await writeFile(path.join(HOME, 'tmp', 'scratch'), '')
     const cfg = resolveSandboxConfig({}, PROJ)
-    const wrote = (abs: string): SandboxViolation => ({
-      line: `openat(x) = a write no grant covers  [${abs}]`,
-      timestamp: new Date(),
-      target: abs,
-      path: abs,
-      ignorable: ['write'],
-    })
-    const kept = reportableViolations(
+    const widened = {
+      entries: new Map([[HOME, new Set<string>()]]),
+      granted: [`${HOME}/.toolstate`],
+    }
+    const judged = refusedWrites(
       [
-        wrote(`${HOME}/.profile`),
-        linux(`${HOME}/.missing`),
-        wrote(path.join(ROOT, 'elsewhere', 'x')),
-        wrote(`${HOME}/tmp/scratch`),
+        `deny openat ${HOME}/.profile`,
+        `deny openat ${HOME}/tmp/scratch`,
+        `deny openat ${HOME}/.ssh/known_hosts`,
+        `deny openat ${path.join(PROJ, '..', 'elsewhere', 'x')}`,
       ],
-      { within: PROJ, widened: [HOME], own: [`${HOME}/tmp`], config: cfg },
+      [HOME],
+      [],
+      [],
+      widened,
+      undefined,
+      undefined,
+      [`${HOME}/.ssh`],
     )
-    expect(lines(kept)).toEqual([`openat(x) = a write no grant covers  [${HOME}/.profile]`])
+    const kept = reportableViolations(judged, {
+      within: PROJ,
+      own: [`${HOME}/tmp`],
+      config: cfg,
+    })
+    expect(lines(kept)).toEqual([
+      `openat(${HOME}/.profile) = a write no grant covers  [${HOME}/.profile]`,
+    ])
+    // Reported, not also named as refused in a failed task's hint.
+    expect(refusedWritesOutside(judged, { within: PROJ, config: cfg, skip: [] })).not.toContain(
+      `${HOME}/.profile`,
+    )
+    await rm(HOME, { recursive: true, force: true })
   })
 
   it('keeps a record with no path at all — the task can grant it', () => {

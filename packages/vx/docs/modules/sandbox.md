@@ -57,8 +57,8 @@ Three more companions, split 2026-09-09 as pure code motion:
   never from an argv string that spells one; `observedWrites` for the
   observer's write lines), the seatbelt record description, and the
   report filters (`reportableViolations`: inside the project, a
-  withheld linked package or a widened write grant's directory, minus
-  loopback noise, minus the task's `ignore`).
+  withheld linked package, or a write that landed through a widened
+  grant anywhere, minus loopback noise, minus the task's `ignore`).
 - `sandbox/binds.ts` — write grants as bwrap can honour them
   (`bindableWrites`), read grants punched around the write grants
   inside them (`punchWritePaths`), and the SRT custom config.
@@ -489,8 +489,7 @@ export function reportableViolations(
   opts: {
     within: string
     linked?: readonly string[]
-    widened?: readonly string[] // a write there is kept outside the project too
-    own?: readonly string[] // the task's temp directory under `widened`
+    own?: readonly string[] // the task's temp root, SRT's write paths: a `landed` write there is its own
     config: ResolvedSandboxConfig
   },
 ): SandboxViolation[]
@@ -1309,9 +1308,10 @@ observer already saw each write, so this costs a `lstat` per new path
 left, nothing where no grant was widened. Outside the project too:
 `write: ['~/.toolstate']` opens the home folder, and `~/.profile`
 written beside it landed on the host while the report kept only the
-project's paths, a green run (2026-12-12). A write under a widened
-directory is kept wherever it is, except in the task's own temp
-directory.
+project's paths, a green run (2026-12-12). Such a record carries
+`landed` and is reported wherever it is, except in the task's own temp
+root or SRT's write paths. A write the sandbox refused there (a denied
+`~/.ssh`) landed nothing and stays the wall.
 
 macOS has no widened directory, and seatbelt's `file-read*` deny covers a
 link's own `readlink` (SRT re-allows metadata on directories only), so an

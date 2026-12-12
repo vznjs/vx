@@ -806,24 +806,23 @@ function describeMacViolation(line: string): Partial<SandboxViolation> {
 
 /**
  * The violations a task's report should carry: inside the project or
- * under a withheld dependency (`linked`), a write in a folder a file
- * write grant opened (`widened`, Linux), minus the loopback denial no
- * config can avoid, minus what the task chose to ignore. Exported so a
- * test can drive it with either platform's line shape without needing
- * that platform.
+ * under a withheld dependency (`linked`), or a write that landed through
+ * a widened file grant (`landed`) wherever it is, minus the loopback
+ * denial no config can avoid, minus what the task chose to ignore.
+ * Exported so a test can drive it with either platform's line shape
+ * without needing that platform.
  *
- * `widened` holds the folders outside the project a file grant opened
- * whole: `write: ['~/.toolstate']` binds the home folder writable, so a
- * write of `~/.profile` landed on the host, and dropped at the project's
- * wall it went unreported under a green run.
+ * `write: ['~/.toolstate']` binds the home folder writable on Linux, so
+ * `~/.profile` written beside it landed on the host; dropped at the
+ * project's wall it went unreported under a green run (2026-12-12).
+ * `own` (the task's temp root, SRT's default write paths) is the task's
+ * to write.
  */
 export function reportableViolations(
   violations: readonly SandboxViolation[],
   opts: {
     within: string
     linked?: readonly string[]
-    widened?: readonly string[]
-    /** Under `widened`, still the task's own: its temp directory. */
     own?: readonly string[]
     config: ResolvedSandboxConfig
   },
@@ -832,19 +831,15 @@ export function reportableViolations(
   // from SRT's store — parse it here so the filters below never see a
   // platform's line format.
   const reported = reportedWithin(opts.within, opts.linked ?? [])
-  const widened = opts.widened ?? []
-  const own = opts.own ?? []
+  let own: string[] | undefined
+  const landedOutside = (v: SandboxViolation): boolean => {
+    if (v.landed !== true || v.path === undefined) return false
+    own ??= (opts.own ?? []).map(toRealPath)
+    return !own.some((d) => atOrUnder(v.path!, d))
+  }
   return filterIgnored(
     loopbackNoise(
-      describe(violations).filter(
-        (v) =>
-          reported(v) ||
-          (v.path !== undefined &&
-            v.ignorable?.length === 1 &&
-            v.ignorable[0] === 'write' &&
-            widened.some((d) => atOrUnder(v.path!, d)) &&
-            !own.some((d) => atOrUnder(v.path!, d))),
-      ),
+      describe(violations).filter((v) => reported(v) || landedOutside(v)),
       opts.config,
     ),
     opts.config.ignore,
@@ -882,7 +877,9 @@ export function refusedWritesOutside(
     const write = v.ignorable?.length === 1 && v.ignorable[0] === 'write'
     // Absolute only: a descriptor the runtime writes through (`/proc/self/fd/N`)
     // canonicalizes to `anon_inode:[eventfd]`, which names no place.
+    // One that landed is a violation already (`reportableViolations`).
     if (v.path === undefined || !path.isAbsolute(v.path) || !write || reported(v)) continue
+    if (v.landed === true) continue
     if (!skip.some((s) => atOrUnder(v.path!, s))) paths.add(v.path)
   }
   // `mkdir -p ~/.cache/tool` is refused at each directory on its way;
@@ -1405,6 +1402,7 @@ export function refusedWrites(
       target: abs,
       path: abs,
       ignorable: ['write'],
+      ...(bound ? { landed: true as const } : {}),
       // A link's source is read, and named for a read while it is there
       // (`sandboxFix`): its bytes reach the output with no open.
       ...(moved
