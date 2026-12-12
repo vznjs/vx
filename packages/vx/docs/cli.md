@@ -2932,7 +2932,7 @@ Each edit rebuilds only the libraries it reaches on the way to the app. The serv
 - An edit while a cycle waits only on a server that has not printed its `readyWhen` line stops that cycle and starts the next.
 - So a fix reaches a server stuck before ready, in the initial run too. The servers already up stay up through it.
 - A file the server writes as it boots (a timestamped config bundle, a pid file) stops no further cycle, so the server is not restarted for good.
-- That is a file git does not track in its project, no task's inputs name, that stopped the last such cycle and is written again as the next starts.
+- That is a file git does not track in a running server's project, no task's inputs name, that stopped one of the cycles in a row before and is written again as the next starts.
 - A new source file saved again is an edit.
 
 **One-shot tasks**
