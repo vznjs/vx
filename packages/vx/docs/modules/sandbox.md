@@ -1194,7 +1194,7 @@ A write through a hidden link is judged the same way (`refusedWrites`):
 granted by where it lands, and failed with no line; with nothing granted
 the fix named `build/`, which still left `dist` out. The fix now spells
 the grant through the link (`dist/`), which binds at both spellings. A
-link a grant names, or one spelled through (`gen/sub/`), is laid
+link a grant names is laid, and a grant spelled through one (`gen/sub/`) lays what it names
 (`laidLinks`), so a path through it is not hidden (2026-12-12).
 
 A GLOB grant is expanded on Linux to its hits, each bound, and bwrap binds

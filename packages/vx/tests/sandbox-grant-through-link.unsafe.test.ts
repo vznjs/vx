@@ -203,17 +203,18 @@ describe.skipIf(!available || process.platform !== 'linux')(
     // failed with no violation and no fix. With nothing granted, the fix
     // named `build/`, which led there.
     it('a write through a hidden link names the link', async () => {
-      const writes = async (write: string[]) => {
+      const writes = async (write: string[], command = 'echo x > dist/o') => {
         const dir = path.join(root, 'packages', 'app')
         await rm(dir, { recursive: true, force: true })
         await addProject(root, 'app', {
           config: `export default { tasks: { t: {
-          exec: { command: 'echo x > dist/o', sandbox: { allow: { write: ${JSON.stringify(write)} } } },
-          inputs: { files: [] }, outputs: { files: ['dist/**'] }, cache: true,
+          exec: { command: '${command}', sandbox: { allow: { write: ${JSON.stringify(write)} } } },
+          inputs: { files: [] }, outputs: { files: ['dist/**', 'out/**'] }, cache: true,
         } } }\n`,
         })
-        await mkdir(path.join(dir, 'build'))
+        await mkdir(path.join(dir, 'build', 'sub'), { recursive: true })
         symlinkSync('build', path.join(dir, 'dist'))
+        symlinkSync('build', path.join(dir, 'out'))
         said = ''
         const o = (await run({ cwd: root, tasks: ['t'], log })).outcomes[0]!
         return [
@@ -225,6 +226,13 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(await writes(['build/']), said).toEqual(['failed', ['dist/'], ''])
       expect(await writes([]), said).toEqual(['failed', ['dist/'], ''])
       expect(await writes(['dist/']), said).toEqual(['success', undefined, 'x\n'])
+      // Two links to one folder are two grants; a move lands through one too.
+      const both = 'echo x > out/o; echo y > dist/t; mv dist/t dist/o'
+      expect(await writes(['build/'], both), said).toEqual(['failed', ['dist/', 'out/'], ''])
+      expect(await writes(['dist/', 'out/'], both), said).toEqual(['success', undefined, 'y\n'])
+      // A grant spelled through the link lays only what it names.
+      const other = await writes(['dist/sub/'], 'echo x > dist/sub/a && echo x > dist/o')
+      expect(other, said).toEqual(['failed', ['dist/'], ''])
     })
 
     it('CONTROL: the link inside a mounted directory reads through', async () => {

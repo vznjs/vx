@@ -748,11 +748,8 @@ function hiddenLink(
   write = false,
 ): { holder: string; link: string } | undefined {
   if (!existsSync(write ? path.dirname(real) : real)) return undefined
-  const hidden = (holder: string, link: string): boolean =>
-    anchors.some((a) => atOrUnder(holder, a)) &&
-    !isUnderAny(holder, mounted) &&
-    // A grant spelled through the link (`gen/sub/` over `gen -> real`) lays it.
-    ![...laid].some((l) => atOrUnder(l, link))
+  const hidden = (holder: string): boolean =>
+    anchors.some((a) => atOrUnder(holder, a)) && !isUnderAny(holder, mounted)
   let at = lexical
   for (let up = path.dirname(at); up !== at; at = up, up = path.dirname(at)) {
     try {
@@ -762,14 +759,19 @@ function hiddenLink(
       continue
     }
     const holder = toRealPath(up)
-    if (hidden(holder, path.join(holder, path.basename(at))))
+    const link = path.join(holder, path.basename(at))
+    // What a grant lays at or below the link, the path passing it, is there:
+    // `gen/sub/` over `gen -> real` lays `gen/sub`, not `gen/other`.
+    const below = path.join(link, path.relative(at, lexical))
+    if (hidden(holder) && ![...laid].some((l) => atOrUnder(l, link) && atOrUnder(below, l)))
       return { holder, link: path.join(holder, path.basename(at), path.relative(at, lexical)) }
   }
   // A link the first one leads to (`lk/a.json -> ../lk2/b.json -> …`) lies
   // on no spelling the task used: with `lk` granted, the open failed on
   // `lk2`, and the granted target dropped it, a failure no line named.
   for (const { holder, link, at: hop } of linkHops(lexical, links)) {
-    if (hidden(holder, hop)) return { holder, link }
+    if (hidden(holder) && ![...laid].some((l) => atOrUnder(l, hop) && atOrUnder(link, l)))
+      return { holder, link }
   }
   return undefined
 }
@@ -1449,7 +1451,7 @@ export function refusedWrites(
     // where it lands, granted, it failed the task with no line.
     const through = NAME_SYSCALL.test(syscall) ? path.dirname(raw) : raw
     const hid =
-      /^\/(?:dev|proc)\//.test(through) || real(through) === through
+      real(through) === through
         ? undefined
         : hiddenLink(through, real(through), mounted, denies, links, laid, true)
     const viaLink =
@@ -1489,7 +1491,9 @@ export function refusedWrites(
     // landed nothing; a read there was granted. Either way, nothing to say:
     // judged a write, a granted `openat2(O_RDONLY)` failed a clean task.
     // One the observer saw truncate is a write, wherever it was refused.
-    const either = OPEN_EITHER.test(syscall) && host?.truncated?.has(raw) !== true
+    // Through a hidden link it met no bind: what it asked is a write's grant.
+    const either =
+      OPEN_EITHER.test(syscall) && host?.truncated?.has(raw) !== true && hid === undefined
     if (!bound && either && inSandbox(abs, binds, readable)) continue
     // A timestamp change there met the read-only bind too: no byte and no
     // time moved. `tsc -b` touches an up-to-date dependency's buildinfo when
@@ -1519,7 +1523,8 @@ export function refusedWrites(
     )
       continue
     if (host?.missing.has(raw) === true && unmadeParent(abs, made, missing)) continue
-    const key = `${syscall}|${abs}`
+    // Two hidden links to one folder are two grants to name.
+    const key = `${syscall}|${abs}|${hid?.link ?? ''}`
     if (seen.has(key)) continue
     seen.add(key)
     out.push({
@@ -1551,7 +1556,7 @@ export function refusedWrites(
     })
   }
   for (const [abs, { syscall, raw }] of left) {
-    if (seen.has(`${syscall}|${abs}`)) continue
+    if (seen.has(`${syscall}|${abs}|`)) continue
     out.push({
       line: `${syscall}(${raw}) = a write into the sandbox's scratch, gone when the task ended  [${abs}]`,
       timestamp: new Date(),
