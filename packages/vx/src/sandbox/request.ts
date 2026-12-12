@@ -24,7 +24,7 @@ import {
 } from './paths.js'
 import { initSandbox, probeSandbox, resetSandbox } from './session.js'
 import { taskTmpRoot } from './tmp.js'
-import { dependencyReadLinks, resolveSandboxConfig } from './grants.js'
+import { dependencyReadLinks, resolveSandboxConfig, throughLinks } from './grants.js'
 import { thrownReason } from './probe.js'
 import type { TaskNode } from '../graph/index.js'
 import {
@@ -378,7 +378,11 @@ export async function sandboxRequestFor(
       `exec.sandbox.allow.writeRoot: only a task of the workspace root's own project may ` +
         `write there; ${node.projectDir} is another project, whose writes stay in its folder`,
     )
-  const declared = resolveSandboxConfig(sandbox, node.projectDir, walls, workspaceRoot)
+  const writes = (sandbox.allow?.write ?? []).flatMap(grantAlternatives)
+  let declared = resolveSandboxConfig(sandbox, node.projectDir, walls, workspaceRoot)
+  // Made, a link's target resolves as the folder it is, no longer as a file.
+  if (await makeLinkTargets(node.projectDir, writes, walls))
+    declared = resolveSandboxConfig(sandbox, node.projectDir, walls, workspaceRoot)
   const resolved = writeRoot
     ? { ...declared, allowWrite: [...declared.allowWrite, toRealPath(workspaceRoot)] }
     : declared
@@ -386,10 +390,7 @@ export async function sandboxRequestFor(
   // Made before the walls judge the binds: a directory grant naming nothing
   // yet (`dist/`, `dist/**`) was judged as a file, its bind its parent, and
   // a root project's was refused for `.git`.
-  const placeholders = await prepareOutputsForBind(
-    node.projectDir,
-    (sandbox.allow?.write ?? []).flatMap(grantAlternatives),
-  )
+  const placeholders = await prepareOutputsForBind(node.projectDir, writes)
   let config: ResolvedSandboxConfig
   try {
     config = wallOff(resolved, workspaceRoot, walls, sealed, writeRoot)
@@ -1036,6 +1037,54 @@ async function prepareOutputsForBind(
     }
   }
   return placeholders
+}
+
+/**
+ * A committed `dist -> build`, `build` git-ignored, dangles in a fresh
+ * clone: a `dist/` grant met EEXIST making it ("a file is there"), so every
+ * CI run failed. The target of a folder grant's dangling link, or of one
+ * above it, is made when it stays in the project and out of its walls (a
+ * grant leaving the project keeps the old refusal). Whether any was.
+ */
+async function makeLinkTargets(
+  projectDir: string,
+  writes: readonly string[],
+  walls: readonly string[],
+): Promise<boolean> {
+  const home = toRealPath(projectDir)
+  let made = false
+  for (const g of writes) {
+    if (path.isAbsolute(g) || g.startsWith('~')) continue
+    if (isMountableLiteral(g) && !namesDirectory(g)) continue
+    const at = path.resolve(projectDir, isMountableLiteral(g) ? g : grantPrefix(g))
+    if ((await stat(at).catch(() => undefined)) !== undefined) continue
+    // The link may sit above the grant (`dist/types/` over `dist -> build`).
+    if (!(await linkOnPath(projectDir, at))) continue
+    const target = throughLinks(at)
+    if (target === home || !atOrUnder(target, home) || walls.some((w) => atOrUnder(target, w)))
+      continue
+    // A file or a loop in the way: `prepareOutputsForBind` names it.
+    if (
+      (await mkdir(target, { recursive: true }).then(
+        () => true,
+        () => false,
+      )) === true
+    )
+      made = true
+  }
+  return made
+}
+
+/** Whether a link stands on the path from `from` down to `to`. */
+async function linkOnPath(from: string, to: string): Promise<boolean> {
+  let at = from
+  for (const part of path.relative(from, to).split(path.sep)) {
+    at = path.join(at, part)
+    const st = await lstat(at).catch(() => undefined)
+    if (st === undefined) return false
+    if (st.isSymbolicLink()) return true
+  }
+  return false
 }
 
 /** The first path from `from` down to `to` that exists and is not a directory. */
