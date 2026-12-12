@@ -59,7 +59,7 @@ and has no network. Most tasks start with `sandbox: { allow: { read:
 | `localBinding` | ports a test server listens on                                    |
 | `unixSockets`  | unix sockets                                                      |
 | `systemInfo`   | named system values                                               |
-| `gitConfig`    | writing `.git/config`, for this task only                         |
+| `gitConfig`    | writing `.git/config` of a repository inside a write grant        |
 | `writeRoot`    | writing the workspace root, for the root's own project (Linux)    |
 | `machLookup`   | macOS services                                                    |
 | `pty`          | a terminal, on macOS                                              |

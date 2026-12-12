@@ -1232,6 +1232,7 @@ async function attemptDenials(
                 args.cwd,
                 refused.flatMap((v) => (v.target === undefined ? [] : [v.target])),
                 args.config.rootWrite?.walls,
+                args.config.gitConfig === true,
               )
             : []),
           ...(failed

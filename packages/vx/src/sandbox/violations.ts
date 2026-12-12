@@ -1095,8 +1095,10 @@ export function removedMounts(
  * grant: a shell, git, editor or agent config file (`scopedMandatoryDenies`)
  * stays read-only whatever the grant says. A task whose grant held a
  * `.bashrc` failed writing it with `Read-only file system` and no word
- * from vx (2026-12-10). A hint: no grant can cover it. An `openat2` may be
- * a read (`OPEN_EITHER`), and a mkdir of a folder there wrote nothing.
+ * from vx (2026-12-10). A hint: no grant can cover it, but for a
+ * repository's own `.git/config`, which `allow.gitConfig` lifts when the
+ * task has not granted it already. An `openat2` may be a read
+ * (`OPEN_EITHER`), and a mkdir of a folder there wrote nothing.
  */
 export function keptReadOnly(
   records: readonly string[],
@@ -1106,6 +1108,8 @@ export function keptReadOnly(
   named: readonly string[] = [],
   /** `allow.writeRoot`'s walls (`.git`, `.vx`, the other projects), absolute and real. */
   walls: readonly string[] = [],
+  /** The task's `allow.gitConfig`: granted, a kept `.git/config` has no grant left to name. */
+  gitConfigGranted = false,
 ): SandboxViolation[] {
   if (kept.length + walls.length === 0) return []
   const real = realPathOnce()
@@ -1140,8 +1144,11 @@ export function keptReadOnly(
   // A repository's own `.git/config` is the one kept file a grant lifts:
   // told "no grant makes one writable", a task in a project that is its
   // own repository never learned of `allow.gitConfig`.
+  // Matched without case, as the deny scan's `isHit` matches it.
   const isGitConfig = (abs: string): boolean =>
-    path.basename(abs) === 'config' && path.basename(path.dirname(abs)) === '.git'
+    !gitConfigGranted &&
+    path.basename(abs).toLowerCase() === 'config' &&
+    path.basename(path.dirname(abs)).toLowerCase() === '.git'
   const gitConfig = [...hit].filter((abs) => !walled.includes(abs) && isGitConfig(abs))
   const rest = [...hit].filter((abs) => !walled.includes(abs) && !isGitConfig(abs))
   return [

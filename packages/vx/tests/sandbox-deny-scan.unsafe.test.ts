@@ -230,8 +230,12 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
       } } } }\n`,
     )
     execFileSync('git', ['init', '-q'], { cwd: dir })
-    const r = await runVx({ cwd: root, tasks: ['own#g'], log: quiet })
-    rmSync(dir, { recursive: true, force: true })
+    let r
+    try {
+      r = await runVx({ cwd: root, tasks: ['own#g'], log: quiet })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
     expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual([
       'failed',
       [
