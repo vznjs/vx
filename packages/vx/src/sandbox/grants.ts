@@ -320,7 +320,7 @@ export function resolveSandboxConfig(
   const a = cfg.allow ?? {}
   const pending: string[] = []
   const globs: string[] = []
-  const linked: Array<{ link: string; target: string; file?: true }> = []
+  const linked: Array<{ link: string; target: string }> = []
   const linkedReads: Array<{ at: string; text: string }> = []
   const entries: string[] = []
   const foldersOnly: string[] = []
@@ -349,7 +349,7 @@ export function resolveSandboxConfig(
           link !== undefined &&
           lstatOrAbsent(link.link)?.isSymbolicLink() === true &&
           statOrAbsent(link.target)?.isDirectory() !== true
-        if (link !== undefined) linked.push(file ? { ...link, file } : link)
+        if (link !== undefined) linked.push(link)
         if (file)
           for (const l of readLinkSpellings(p, projectDir, false, root))
             if (!linkedReads.some((o) => o.at === l.at)) linkedReads.push(l)

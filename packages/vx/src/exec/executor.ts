@@ -38,11 +38,8 @@ export interface ResolvedSandboxConfig {
    * entry, never the contents, as seatbelt's exact match gives.
    */
   globEntries?: readonly string[]
-  /**
-   * Linux: write grants spelled through a link in the project, bound there too (`linkedWriteBinds`).
-   * `file`: the grant names a link to a file, laid as a link, never bound.
-   */
-  linkedWrites?: readonly { readonly link: string; readonly target: string; readonly file?: true }[]
+  /** Linux: write grants spelled through a link in the project, bound there too (`linkedWriteBinds`). */
+  linkedWrites?: readonly { readonly link: string; readonly target: string }[]
   /** Linux: each link a read grant is spelled through in the project, laid as the link it is (`readGrantLinks`). */
   linkedReads?: readonly { readonly at: string; readonly text: string }[]
   network?: true | readonly string[]
