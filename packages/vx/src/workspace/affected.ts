@@ -265,9 +265,9 @@ export interface AffectedChanges {
    */
   dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>>
   /**
-   * Per project, changed paths git tracks neither now nor at the base, or
+   * Per project, changed paths git tracks neither now nor at the base, and
    * links only their target moved: one under a task's own outputs is no input
-   * of it.
+   * of it, as the key reads such a link's target string alone.
    */
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   /** Those changed paths, workspace-relative: `declaresInput`'s `untracked`. */
@@ -828,10 +828,12 @@ async function pathOwners(
   // A path git tracked at the base and no longer does is in both lists: the
   // base key folded it, so it moved a key and stays an input.
   const tracked = new Set(diffed.paths)
-  // A link only its target moved is counted with them: `dist -> build`
-  // under the task's own `dist/**` keys its target string alone, so the
-  // build behind it re-selected the task on every run.
-  const untrackedSet = new Set([...untracked.filter((rel) => !tracked.has(rel)), ...behind])
+  const untrackedSet = new Set(untracked.filter((rel) => !tracked.has(rel)))
+  // A link only its target moved counts with them in its project, never as a
+  // `workspaceFiles` path: `dist -> build` under the task's own `dist/**`
+  // keys its target string alone, so the build behind it re-selected the
+  // task on every run.
+  const behindSet = new Set(behind)
   const untrackedIn = new Map<string, Set<string>>()
   const whole = new Set<string>(claimedOwned.keys())
   // What moved a project whole for a reason other than a claim's answer.
@@ -852,7 +854,7 @@ async function pathOwners(
             const list = paths.get(name)
             if (list) list.push(rel)
             else paths.set(name, [rel])
-            if (untrackedSet.has(wsRel)) {
+            if (untrackedSet.has(wsRel) || behindSet.has(wsRel)) {
               const loose = untrackedIn.get(name)
               if (loose) loose.add(rel)
               else untrackedIn.set(name, new Set([rel]))

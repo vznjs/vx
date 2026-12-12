@@ -490,8 +490,9 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     alone. `--affected` selects a link whose target changed (a file
     the diff names, or one under a linked directory) as a changed path of
     its project, and a target git cannot diff (outside the workspace,
-    git-ignored) on every run, but not for a task whose own outputs hold that
-    link whole (`dist -> build` under `dist/**`), whose key reads none of it; `vx watch` arms each link's target and
+    git-ignored) on every run, but a link only its target moved is no input
+    of a task whose own outputs hold it (`dist -> build` under `dist/**`):
+    its key reads the target string alone; `vx watch` arms each link's target and
     names the link when it changes (`linked-inputs.ts`). Nx does not
     enter a linked directory; vx does, since the task reads it. A glob
     whose static directory passes through a link (`lib/**` over
