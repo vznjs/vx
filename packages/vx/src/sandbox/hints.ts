@@ -24,7 +24,7 @@ import {
 } from './violations.js'
 import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
 import { taskTmpRoot } from './tmp.js'
-import { gitDataDirs } from './request.js'
+import { credentialStorePaths, gitDataDirs } from './request.js'
 import {
   othersOutputsAt,
   othersOutputsHint,
@@ -384,6 +384,22 @@ export function outsideWritesHint(
   // Nor a directory holding the project: a task writing `../shared.txt`
   // was told to grant `../`, every sibling project writable.
   const project = toRealPath(within)
+  // A credential store, or a path under a deny entry other than the ones
+  // holding the project (vx's own store), is walled on purpose, as for a
+  // hidden read: `echo >> ~/.netrc` was told to grant
+  // `'../../../../../tmp/hreal/.netrc'`, and `~/.npmrc` by name.
+  const stores = [
+    ...new Set([...credentialStorePaths(os.homedir()), ...credentialStorePaths(home)]),
+  ]
+  // The repository's git data has a note of its own (below).
+  const sealed = paths.filter(
+    (p) =>
+      !gitDirs.some((d) => atOrUnder(p, d)) &&
+      [p, toRealPath(p)].some(
+        (q) =>
+          walls.some((w) => atOrUnder(q, w) && !atOrUnder(project, w)) || isCredential(q, stores),
+      ),
+  )
   const folderOf = (p: string): string => {
     const cache = toolCache(p)
     if (cache !== undefined && (cache !== p || isDir(p))) return `${cache}/`
@@ -417,13 +433,13 @@ export function outsideWritesHint(
   // wrote `.git/index.lock`, and the grant this named was refused.
   const gitData = paths.filter((p) => gitDirs.some((d) => atOrUnder(p, d)))
   const unbindable = paths.filter((p) => {
-    const g = scratchTemp(p) || gitData.includes(p) ? undefined : grantOf(p)
+    const g = scratchTemp(p) || gitData.includes(p) || sealed.includes(p) ? undefined : grantOf(p)
     return g !== undefined && walledDir(g)
   })
   const grants = [
     ...new Set(
       paths
-        .filter((p) => !scratchTemp(p) && !gitData.includes(p))
+        .filter((p) => !scratchTemp(p) && !gitData.includes(p) && !sealed.includes(p))
         .map(grantOf)
         .filter((g): g is string => g !== undefined && !walledDir(g)),
     ),
@@ -433,7 +449,7 @@ export function outsideWritesHint(
         (o) => o !== g && o.endsWith('/') && atOrUnder(g.replace(/\/$/, ''), o.slice(0, -1)),
       ),
   )
-  const temp = paths.some((p) => scratchTemp(p) && !gitData.includes(p))
+  const temp = paths.some((p) => scratchTemp(p) && !gitData.includes(p) && !sealed.includes(p))
     ? ` The task has its own temp directory, empty at its start: write under ` +
       `$TMPDIR (os.tmpdir() in Node and Bun) instead of a fixed path.`
     : ''
@@ -466,11 +482,16 @@ export function outsideWritesHint(
       ? ''
       : ` No grant can cover ${gitData.slice(0, 3).join(', ')}: the repository's git data ` +
         `stays read-only in every task.`
+  const walledOff =
+    sealed.length === 0
+      ? ''
+      : ` ${sealed.slice(0, 3).join(', ')} ${sealed.length === 1 ? 'is' : 'are'} walled on ` +
+        `purpose, so vx suggests no grant for ${sealed.length === 1 ? 'it' : 'them'}.`
   const line =
     grants.length === 0
-      ? `${refused}${noGrant}${near}${git}${temp}`
+      ? `${refused}${noGrant}${near}${git}${walledOff}${temp}`
       : `${refused} If the task needs ${one ? 'one' : 'them'}, grant ${what}, e.g. ` +
-        `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${near}${git}${temp}`
+        `\`allow: { write: [${spelled.join(', ')}] }\`.${noGrant}${near}${git}${walledOff}${temp}`
   return { timestamp: new Date(), hint: true, line }
 }
 
