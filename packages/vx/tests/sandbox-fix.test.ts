@@ -414,6 +414,26 @@ describe('sandboxFix', () => {
     expect([fix?.read?.length, performance.now() - t < 5_000]).toEqual([20_000, true])
   })
 
+  // A write a widened grant let land at `~/.npmrc` is recorded real; with
+  // home a link, the stores named through it matched nothing.
+  it('withholds a credential path under a linked home', () => {
+    const real = path.join(dir, 'real-home')
+    mkdirSync(real)
+    symlinkSync(real, path.join(dir, 'home'))
+    const home = spyOn(os, 'homedir').mockReturnValue(path.join(dir, 'home'))
+    try {
+      const at = path.join(real, '.npmrc')
+      const fix = sandboxFix(
+        [v(`openat(${at}) = a write no grant covers`, ['write'], at, { landed: true })],
+        path.join(dir, 'src'),
+        path.join(dir, 'src'),
+      )
+      expect(fix).toEqual({ withheld: ['~/.npmrc'] })
+    } finally {
+      home.mockRestore()
+    }
+  })
+
   it('never turns a credential path into a grant', () => {
     const home = (p: string) => path.join(os.homedir(), p)
     const read = (p: string) => v('deny(1) file-read-data', ['read'], p)
