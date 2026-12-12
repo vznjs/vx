@@ -1072,6 +1072,32 @@ export default [
     ],
   }),
   keyCase({
+    id: 'outputs/committed-output-link-not-an-input',
+    kind: 'efficiency',
+    title:
+      'A committed output link into an ignored build folder does not make the task its own input',
+    why: "Projects commit `out -> build` and ignore `build`, so the build lands where the link leads. When the inputs are `**`, the link is covered too, but what lies behind it is the task's own output. A runner that keys those built files reruns every build twice after each edit, and a fresh clone never gets a hit.",
+    from: ['linked-inputs'],
+    workspace: proj(
+      {
+        command: 'mkdir -p build && cat src/in.txt > out/o.txt',
+        inputs: ['**', '!build/**'],
+        outputs: ['out/**'],
+      },
+      { 'src/in.txt': 'v1\n' },
+      { '.gitignore': ignore('build') },
+    ),
+    steps: [
+      { link: { [`${A}/out`]: 'build' } },
+      { commit: 'output link' },
+      build(true),
+      build(false),
+      inA({ 'src/in.txt': 'v2\n' }),
+      build(true),
+      build(false, { files: { [`${A}/build/o.txt`]: 'v2\n' } }),
+    ],
+  }),
+  keyCase({
     id: 'outputs/linked-output-dir-restored',
     kind: 'correctness',
     title:

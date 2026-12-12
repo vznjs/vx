@@ -50,6 +50,47 @@ export default [
   }),
 
   defineCase({
+    id: 'sandbox/output-link-dangling-in-fresh-clone-runs',
+    category: 'sandbox',
+    kind: 'correctness',
+    title:
+      'In a fresh clone, an isolated task writes through a committed output link whose target is not there yet',
+    why: 'Projects commit `out -> build` and ignore `build`, so a fresh clone holds a link to nothing. The build makes what the link leads to. An isolation layer that refuses to prepare a missing output folder behind the link fails every CI run of a task that declared everything.',
+    from: ['sandbox-write-through-link.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      ...one({
+        command: 'mkdir -p build && cat src/a.txt > out/o.txt',
+        inputs: ['src/**'],
+        outputs: ['out/**'],
+        sandbox: {},
+      }),
+      files: {
+        '.gitignore': [
+          'node_modules',
+          '.home',
+          '.ran',
+          '.left',
+          '.turbo',
+          '.nx',
+          '.vx/cache',
+          '.moon/cache',
+          '.stop-watch',
+          'dist',
+          'build',
+          '',
+        ].join('\n'),
+      },
+    },
+    steps: [
+      { link: { 'packages/a/out': 'build' } },
+      { commit: 'output link' },
+      { sh: 'rm -rf packages/a/build' },
+      { run: 'build', expect: { exit: 0, files: { 'packages/a/build/o.txt': 'a\n' } } },
+    ],
+  }),
+
+  defineCase({
     id: 'sandbox/undeclared-read-fails',
     category: 'sandbox',
     kind: 'correctness',
