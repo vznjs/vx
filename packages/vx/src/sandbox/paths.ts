@@ -387,6 +387,23 @@ export function isCredential(abs: string, stores: readonly string[]): boolean {
 export const jsString = (p: string): string =>
   p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`
 
+let homeSeen: string | undefined
+let homeReal = ''
+
+/**
+ * Home as a real path, resolved once while it stays the same: a fix line
+ * spelled each of a task's 20,000 hidden reads under home with a realpath
+ * of home, 45% of its 210 ms.
+ */
+function realHome(): string {
+  const home = os.homedir()
+  if (home !== homeSeen) {
+    homeSeen = home
+    homeReal = toRealPath(home)
+  }
+  return homeReal
+}
+
 /**
  * A real path under home as a committed config spells it, `~` or `~/…`;
  * undefined outside home. Never for a home at the filesystem root: Docker
@@ -394,7 +411,7 @@ export const jsString = (p: string): string =>
  * "in home", `/opt/x` spelled `~opt/`.
  */
 export function homeSpelling(abs: string): string | undefined {
-  const home = toRealPath(os.homedir())
+  const home = realHome()
   if (home === path.parse(home).root) return undefined
   if (abs === home) return '~'
   return abs.startsWith(home + path.sep) ? `~/${abs.slice(home.length + 1)}` : undefined

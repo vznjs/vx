@@ -11,6 +11,7 @@ import {
   type OutputOwner,
 } from '../src/sandbox/fix.js'
 import { CREDENTIAL_STORES } from '../src/sandbox/request.js'
+import { homeSpelling } from '../src/sandbox/paths.js'
 import { refusedWrites } from '../src/sandbox/violations.js'
 import { anyTaskGlob } from '../src/util/index.js'
 import { validateProjectConfig } from '../src/workspace/config-schema.js'
@@ -397,6 +398,28 @@ describe('sandboxFix', () => {
         path.join(dir, 'src'),
       )
       expect(fix).toEqual({ write: ['~/.toolstate'] })
+    } finally {
+      home.mockRestore()
+    }
+  })
+
+  // Home is one fact a run learns once: each of 20,000 hidden reads under it
+  // resolved home again, 45% of the fix line's 210 ms. A link retargeted
+  // mid-run is not seen; another home is.
+  it('resolves a linked home once', () => {
+    const [a, b] = [path.join(dir, 'home-a'), path.join(dir, 'home-b')]
+    mkdirSync(a)
+    mkdirSync(b)
+    const link = path.join(dir, 'home')
+    symlinkSync(a, link)
+    const home = spyOn(os, 'homedir').mockReturnValue(link)
+    try {
+      const first = homeSpelling(path.join(a, 'x'))
+      rmSync(link)
+      symlinkSync(b, link)
+      const again = homeSpelling(path.join(a, 'x'))
+      home.mockReturnValue(b)
+      expect([first, again, homeSpelling(path.join(b, 'x'))]).toEqual(['~/x', '~/x', '~/x'])
     } finally {
       home.mockRestore()
     }
