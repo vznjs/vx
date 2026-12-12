@@ -39,6 +39,9 @@ interface Dirs {
 function grantPath(abs: string, dirs: Dirs): string {
   if (atOrUnder(abs, dirs.root)) return relPosix(dirs.project, abs) || '.'
   const home = os.homedir()
+  // Home itself too: a move in it (`mv ~/.profile ~/.profile.bak`) was
+  // granted `/home/alice/`, which holds on her machine alone.
+  if (abs === home) return '~'
   return abs.startsWith(home + path.sep) ? `~/${abs.slice(home.length + 1)}` : abs
 }
 

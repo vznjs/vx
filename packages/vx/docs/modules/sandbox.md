@@ -778,7 +778,8 @@ passing task's frame.
 A failed task's note also names the paths outside the project the wall
 hid that exist on the host (`hiddenReadsOutside`), with a grant to add,
 spelled as the refused-writes note spells one: from the project inside
-the workspace, `~/…` under home, else absolute. A path under a deny
+the workspace, `~/…` under home (home itself `~/`: the fix line
+granted a move there `/home/alice/`, 2026-12-12), else absolute. A path under a deny
 entry other than the ones holding the project (a credential store or its
 link's target, `~/.vx` or a cache directory outside the workspace, the
 repository's git data outside it) is named but never the suggested
