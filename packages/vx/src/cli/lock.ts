@@ -1643,7 +1643,11 @@ async function checkExternal(
     const at = `${project}#${task}.inputs.external`
     if (answers.length === 0)
       throw new UserError(
-        `${at}: no plugin keys this project's dependencies by name — declare a lockfile plugin that keys each project on its own dependencies, or drop inputs.external`,
+        claims.size === 0
+          ? `${at}: no plugin keys this project's dependencies by name — declare a lockfile plugin that keys each project on its own dependencies, or drop inputs.external`
+          : // A claimant that keys no single name (Yarn 1): asking for one
+            // there read as if no lockfile plugin were declared.
+            `${at}: ${[...new Set([...claims.values()].map((p) => p.name))].join(', ')} keys no single dependency here, only all of them — drop inputs.external, the task keys every dependency already`,
         'VX_E_LOCK',
       )
     const names = [...new Set(answers.flatMap((a) => a.get(project) ?? []))].sort()
