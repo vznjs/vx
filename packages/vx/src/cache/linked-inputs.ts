@@ -563,6 +563,13 @@ async function follow(
   }
   if (seen.has(real) || otherProject(bounds, real) || ownOutput(bounds, real, st.isDirectory()))
     return NOTHING_BEHIND
+  // The link is itself where the outputs are spelled (`dist -> build` under
+  // `dist/**`): followed, each build re-keyed the task, so it was saved only
+  // once its output already stood, and a fresh clone never hit.
+  if (
+    ownOutput(bounds, path.join(realOr(path.dirname(link)), path.basename(link)), st.isDirectory())
+  )
+    return NOTHING_BEHIND
   // A repository's own store, as a `.git/**` input names nothing: walked,
   // every commit and index write re-keyed the task. Its target string keys.
   if (real.split(path.sep).includes('.git')) return NOTHING_BEHIND

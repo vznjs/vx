@@ -1502,10 +1502,17 @@ function refuseLinkedIntoInputs(at: string, real: string, inputs: OwnInputs): vo
     !holds(inputs.workspaceRoot, inputs.declared?.workspaceFiles)
   )
     return
+  // A git-ignored build folder an input `**` reaches is no source, and the
+  // negation is the fix: the refusal named only the link and the outputs.
+  const rel = relPosix(realOr(inputs.projectDir), real)
+  const negate =
+    rel === '' || rel === '..' || rel.startsWith('../')
+      ? ''
+      : `, or, if no source lives there, take it out of the inputs: '!${taskGlobOf(rel)}/**'`
   throw new UserError(
     `${at} is a symbolic link into ${real}, which the task's own inputs read — vx removes a ` +
       `task's outputs before it runs, so the task would delete its own sources. Remove the ` +
-      'link and re-run, or stop declaring outputs under it.',
+      `link and re-run, stop declaring outputs under it${negate}.`,
     'VX_E_INPUT_IS_OUTPUT',
   )
 }

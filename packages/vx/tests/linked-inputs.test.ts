@@ -229,6 +229,32 @@ describe('a symlinked input keys what it points to', () => {
     TIMEOUT,
   )
 
+  // A committed `dist -> build` matched by `**`, with `outputs: ['dist/**']`:
+  // the link was keyed by what lies behind it, the task's own output, so
+  // each build after an edit moved its own key and was not saved, and a
+  // fresh clone, its build folder empty, never hit.
+  it(
+    "a directory link holding only the task's own outputs is no input",
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p build && cat src/a.txt > dist/o' }, inputs: { files: ['**', '!build/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+      })
+      await mkdir(path.join(app, 'src'))
+      await mkdir(path.join(app, 'build'))
+      await writeFile(path.join(app, 'src', 'a.txt'), 'a 1\n')
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nbuild/\n')
+      await symlink('build', path.join(app, 'dist'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      await writeFile(path.join(app, 'src', 'a.txt'), 'a 2\n')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+      expect(await readFile(path.join(app, 'build', 'o'), 'utf8')).toBe('a 2\n')
+    },
+    TIMEOUT,
+  )
+
   // The same negation asked of a link the command adds while it runs: the
   // save went ahead under a key without it, and a hit replayed it once gone.
   it(

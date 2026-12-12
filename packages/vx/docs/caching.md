@@ -478,6 +478,9 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     (2026-11-24). A link in the project to an output of the task, or of
     a task there its key folds (`www -> dist`), keys its target string
     alone too: the build writes it, and the key already holds that task.
+    So does a link the outputs are spelled through (`dist -> build` under
+    `outputs: ['dist/**']`): followed, each build re-keyed its own task,
+    which was saved only once its output stood (2026-12-12).
     A directory those outputs fill only in part keys its other files, and
     keys as unbuilt while it holds none. An `inputs.workspaceFiles` link has no boundary and
     is followed anywhere, a root task's included (a root `README.md` linked
