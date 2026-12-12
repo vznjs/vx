@@ -115,3 +115,33 @@ it('a server writing one ignored file before ready, behind the arm, starts no cy
   await Bun.sleep(1_500)
   expect(w.cycles()).toBe(0)
 }, 40_000)
+
+// Two servers of one project booting one after the other, each writing a
+// file with new bytes as it boots: the guard remembered only the last
+// interrupt's paths, so each boot was stopped by the other's write, forever.
+it('two servers booting in turn, each writing an ignored file, settle', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-watch-server-boot-chain-' })
+  const app = await addProject(
+    root,
+    'app',
+    `export default { tasks: {
+      api: {
+        exec: { command: 'echo s >> starts.txt; sleep 1; mkdir -p .gen; echo $$ > .gen/api.txt; echo up; exec sleep 600', persistent: { readyWhen: 'up' } },
+      },
+      web: {
+        exec: { command: 'sleep 1; mkdir -p .gen; echo $$ > .gen/web.txt; echo up; exec sleep 600', persistent: { readyWhen: 'up' } },
+        dependsOn: ['api'],
+      },
+      e2e: { exec: { command: 'echo e2e' }, dependsOn: ['web'] },
+    } }`,
+  )
+  made.push(root)
+  await writeFile(path.join(app, '.gitignore'), '.gen/\nstarts.txt\n')
+  watch = startWatch(root, [], {}, 'app#e2e')
+  const w = watch
+  await until(() => w.out().includes('app#e2e'), 'app#e2e to run', 30_000)
+  await Bun.sleep(2_000)
+  const settled = await starts(app)
+  await Bun.sleep(4_000)
+  expect(await starts(app)).toBe(settled)
+}, 60_000)

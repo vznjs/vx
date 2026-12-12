@@ -278,7 +278,7 @@ class WatchLoop {
   /** What stopped a cycle that waited on a server's readiness; the loop runs it next. */
   private interruptedBy: string | undefined
   private interruptTimer: ReturnType<typeof setTimeout> | null = null
-  /** The server's own writes among the paths that stopped the last cycle waiting on readiness. */
+  /** The server's own writes among the paths that stopped the cycles in a row that waited on readiness. */
   private stoppedLast = new Set<string>()
   /** Files `heardSinceRun` found inside a command's window, at an arm the initial run was still behind. */
   private inWindowAtArm: string[] = []
@@ -575,7 +575,11 @@ class WatchLoop {
       )
       const again =
         own.length === changes.changed.length && own.every((p) => this.stoppedLast.has(p))
-      this.stoppedLast = new Set(own)
+      // Every path that stopped one of these cycles in a row, not the last
+      // one's alone: two servers booting one after the other, each writing
+      // a file of its own with new bytes, stopped each boot by the other's
+      // write, and restarted forever.
+      for (const p of own) this.stoppedLast.add(p)
       if (again) return
       this.interruptedBy = label
       c.interrupt()
