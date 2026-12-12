@@ -251,7 +251,7 @@ describe('a symlinked input keys what it points to', () => {
         await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nbuild/\n')
         await symlink('build', path.join(app, 'dist'))
         commit(`fixture ${out}`)
-        const seen: string[] = []
+        const seen: Array<string | undefined> = []
         for (const edit of [undefined, 'a 2\n']) {
           if (edit !== undefined) await writeFile(path.join(app, 'src', 'a.txt'), edit)
           seen.push(statusOf(await build()), statusOf(await build()))
