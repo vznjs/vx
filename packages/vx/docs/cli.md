@@ -2701,6 +2701,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - `rm -rf dist && vite build` costs one extra cycle, not an endless loop, when the bytes it leaves are the same.
 - A file it rewrites with different bytes every run (a pid file, a timestamped log) must be git-ignored or declared an output.
 - Otherwise the loop re-runs on it. After three such cycles in a row, watch names the path and the remedy, once, and keeps going.
+- Your saves to a source file during three slow runs in a row look the same. When a task's inputs name the file, the notice says it may be you.
 - A git-ignored path never starts a cycle, since no cache key can see it. The exceptions follow.
 - In a submodule, the submodule's own `.gitignore` decides, as its keys read it.
 - Your edit to an ignored file still starts one in a project with a task that has a command and no `inputs`: that task reads what it likes.

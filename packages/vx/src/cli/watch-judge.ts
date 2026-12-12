@@ -655,7 +655,10 @@ export class ChangeJudge {
             : `vx watch: ${first} has started 3 cycles in a row, written while a server was running — a persistent task rewrites it. Add it to .gitignore (a git-ignored path never starts a cycle); until then every write starts a cycle.\n`
           : this.ctx.declaredOutput?.(firstAbs) === true
             ? `vx watch: ${first} has started 3 cycles in a row, written by the cycle before each. It is a declared output, but git tracks it, so each write counts as an edit. Add it to .gitignore and remove it from git (git rm --cached); until then every run re-runs.\n`
-            : `vx watch: ${first} has started 3 cycles in a row, written by the cycle before each — a task rewrites it every run. Declare it in outputs (an output never starts a cycle) or add it to .gitignore (a git-ignored path never does); until then every run re-runs.\n`,
+            : // Saves during each of three slow builds look the same.
+              this.ctx.input?.(firstAbs) === true
+              ? `vx watch: ${first} has started 3 cycles in a row, written during the cycle before each, and a task's inputs name it. If you are saving it as the runs go, nothing is wrong; if a task rewrites it every run, declare it in outputs or add it to .gitignore.\n`
+              : `vx watch: ${first} has started 3 cycles in a row, written by the cycle before each — a task rewrites it every run. Declare it in outputs (an output never starts a cycle) or add it to .gitignore (a git-ignored path never does); until then every run re-runs.\n`,
         'out',
       )
     }
