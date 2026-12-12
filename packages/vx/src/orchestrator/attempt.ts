@@ -49,6 +49,7 @@ import {
   commandWriteReach,
   reachedWithheld,
   sweepPlaceholders,
+  unboundServerLine,
   untouchedPlaceholderLine,
   withheldLinkLine,
 } from '../sandbox/index.js'
@@ -536,6 +537,19 @@ async function classifyExit(
         line: untouchedPlaceholderLine(node.projectDir, p),
       })
     }
+    const beside = policy.sandboxed ? (args.run.serversBehind?.(node) ?? []) : []
+    const unbound =
+      beside.length > 0
+        ? unboundServerLine(
+            node.id,
+            node.config.exec?.sandbox?.allow?.network,
+            beside.map((s) => ({
+              id: s.id,
+              ...(s.config.exec?.sandbox === undefined ? {} : { sandbox: s.config.exec.sandbox }),
+            })),
+          )
+        : undefined
+    if (unbound !== undefined) violations.push({ timestamp: new Date(), hint: true, line: unbound })
   }
   let code = res.exitCode
   // ANY violation fails a sandboxed task, on both platforms. A sandboxed

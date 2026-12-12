@@ -217,6 +217,8 @@ export interface RunContext {
    * dead server.
    */
   serverDiedUnder?: (node: TaskNode) => Promise<string | undefined>
+  /** The servers a task runs beside (persistent dependencies, through groups). Absent: none. */
+  serversBehind?: (node: TaskNode) => readonly TaskNode[]
   /**
    * A server carried to the machine that ran a dependant died there
    * (`ExecuteResult.deadServers`): from now on it counts as one that died

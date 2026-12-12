@@ -191,6 +191,7 @@ import {
   poolOfPlacement,
   terminalHolders,
   locallyPlaced,
+  serversBehind,
 } from './placement.js'
 import {
   telemetryRunContext,
@@ -1345,6 +1346,7 @@ async function runOnBus(
       serverReady: serverOut.ready,
       carriedDied: (id) => carriedDead.add(id),
     }
+    if (hasServers) scope.serversBehind = (node) => serversBehind(nodes, node)
     if (hasServers)
       scope.serverDiedUnder = async (node) => {
         const behind = (pick: (id: string) => boolean): string | undefined => {

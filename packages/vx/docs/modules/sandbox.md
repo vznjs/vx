@@ -412,6 +412,16 @@ export function loopbackPorts(network: true | readonly string[] | undefined): nu
 // that would hold a wall and punches the read grants.
 export function bindableWrites(paths: readonly string[]): string[]
 export function punchWalls(readPath: string, walls: readonly string[]): string[]
+// Linux: the line beside a failed sandboxed task that reaches a loopback
+// port (`network: ['localhost:P']`) no server it depends on exposes: every
+// such server is sandboxed, none lists P in `localBinding`, the host holds none
+export function unboundServerLine(
+  taskId: string,
+  network: true | readonly string[] | undefined,
+  servers: readonly ServerBeside[], // { id, sandbox? }
+  platform?: NodeJS.Platform,
+  held?: (ports: readonly number[]) => number[],
+): string | undefined
 // The files a key holds (workspace-relative) no read, write or baseline
 // grant of the request reaches, canonical: hidden inside the sandbox. A
 // wildcard grant reaches its literal head; `ignore.read` leaves one out.

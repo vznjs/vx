@@ -14,6 +14,7 @@ export { runSandboxed, wrapSandboxedCommand } from './runtime.js'
 export { untracedReason } from './trace.js'
 export { atOrUnder, sandboxReads, toRealPath, unmountable, wildcardAt } from './paths.js'
 export { keyedOutsideGrants } from './binds.js'
+export { unboundServerLine } from './server-binding.js'
 export {
   commandWriteReach,
   dependencyReads,

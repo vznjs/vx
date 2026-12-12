@@ -96,7 +96,7 @@ function carriable(node: TaskNode, exclusive = false): boolean {
 }
 
 /** The persistent tasks `node` depends on through groups and servers, each after its own. */
-function serversBehind(nodes: ReadonlyMap<string, TaskNode>, node: TaskNode): TaskNode[] {
+export function serversBehind(nodes: ReadonlyMap<string, TaskNode>, node: TaskNode): TaskNode[] {
   const out: TaskNode[] = []
   const seen = new Set<string>()
   const visit = (id: string): void => {
