@@ -910,8 +910,11 @@ describe('output resolution contains itself — the loader guard is now the SECO
       nestedProjectDirs: [],
       inputs: { projectDir, workspaceRoot: projectDir, declared: { files } },
     })
+    // The refusal names the negation that takes the target back.
     await expect(cleanOutputs(inputs(['src/**']))).rejects.toThrow(
-      "which the task's own inputs read",
+      "which the task's own inputs read — vx removes a task's outputs before it runs, so the " +
+        'task would delete its own sources. Remove the link and re-run, stop declaring outputs ' +
+        "under it, or, if no source lives there, take it out of the inputs: '!src/generated/**'.",
     )
     await cleanOutputs(inputs(['src/**', '!src/generated/**']))
     expect(existsSync(path.join(projectDir, 'src/generated/old.js'))).toBe(false)

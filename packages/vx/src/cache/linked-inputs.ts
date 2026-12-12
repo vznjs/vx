@@ -496,18 +496,12 @@ const reaches =
  * a link's bounds a directory of another project is not entered.
  */
 export function filesBehind(dir: string): string[] {
-  return walkBehind(dir, undefined).files
+  return walkBehind(dir, undefined)
 }
 
-/** `walkBehind`'s files, and whether it left out an output (`ownOutput`). */
-interface Behind {
-  readonly files: string[]
-  readonly outputs: boolean
-}
-
-function walkBehind(dir: string, bounds: LinkBounds | undefined): Behind {
+/** The files under `dir` a link keys: not an output of the task (`ownOutput`). */
+function walkBehind(dir: string, bounds: LinkBounds | undefined, spelled?: string): string[] {
   const files: string[] = []
-  let outputs = false
   const walk = (abs: string, rel: string): void => {
     let entries
     try {
@@ -522,13 +516,16 @@ function walkBehind(dir: string, bounds: LinkBounds | undefined): Behind {
         if (!skipped(childRel) && !otherProject(bounds, child)) walk(child, childRel)
       } else if (e.isFile() || e.isSymbolicLink()) {
         const child = path.join(abs, e.name)
-        if (ownOutput(bounds, child)) outputs = true
-        else if (!foldedDeclares(bounds, child)) files.push(childRel)
+        // `dist/a.js` under `dist/*.js`, reached through `dist -> build`.
+        const own =
+          ownOutput(bounds, child) ||
+          (spelled !== undefined && ownOutput(bounds, path.join(spelled, childRel)))
+        if (!own && !foldedDeclares(bounds, child)) files.push(childRel)
       }
     }
   }
   walk(dir, '')
-  return { files: files.sort(), outputs }
+  return files.sort()
 }
 
 /**
@@ -563,19 +560,26 @@ async function follow(
   }
   if (seen.has(real) || otherProject(bounds, real) || ownOutput(bounds, real, st.isDirectory()))
     return NOTHING_BEHIND
+  // The link is itself where the outputs are spelled (`dist -> build` under
+  // `dist/**`): followed, each build re-keyed the task, so it was saved only
+  // once its output already stood, and a fresh clone never hit.
+  const spelled =
+    bounds === undefined ? undefined : path.join(realOr(path.dirname(link)), path.basename(link))
+  if (spelled !== undefined && ownOutput(bounds, spelled, st.isDirectory())) return NOTHING_BEHIND
   // A repository's own store, as a `.git/**` input names nothing: walked,
   // every commit and index write re-keyed the task. Its target string keys.
   if (real.split(path.sep).includes('.git')) return NOTHING_BEHIND
   if (st.isFile()) return `file\0${await hashFile(real).catch(absentOr)}`
   if (!st.isDirectory()) return 'special'
   const inner = new Set(seen).add(real)
-  const behind = walkBehind(real, bounds)
+  const behind = walkBehind(real, bounds, spelled)
   // `dist` under `dist/*.js` holds nothing but outputs once built: it keys as
   // the link to nothing it was before the first build, or that build is
-  // never saved.
-  if (behind.files.length === 0 && behind.outputs) return NOTHING_BEHIND
+  // never saved. An empty folder is one too: git keeps none, and one the
+  // clean emptied keyed apart from its built self.
+  if (behind.length === 0) return NOTHING_BEHIND
   const parts = await Promise.all(
-    behind.files.map(async (rel) => {
+    behind.map(async (rel) => {
       const abs = path.join(real, rel)
       const id = await hashFile(abs).catch(absentOr)
       return id.startsWith('120000:')
