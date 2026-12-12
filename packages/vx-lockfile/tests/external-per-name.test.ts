@@ -162,10 +162,9 @@ it.each(PARSERS)('%s: a bump moves only the names whose closure holds it', (_, e
 // what every name shares, a range edit re-keyed `external: []` and every
 // other name of the workspace (2026-12-12).
 it.each(PARSERS)('%s: a range edit moves no other name, nor what they share', (_, external) => {
-  const m = moved(external, { cx: '~1.0.0' })
-  expect(m.filter((n) => n !== 'x')).toEqual([])
-  // Yarn keys the range a workspace lists; the others, what it resolves to.
-  if (_ === 'yarn') expect(m).toEqual(['x'])
+  // What a name resolves to is keyed, not its range's text: changesets
+  // rewriting a range bumped nothing installed (2026-12-12, yarn keyed it).
+  expect(moved(external, { cx: '~1.0.0' })).toEqual([])
 })
 
 it.each(PARSERS)('%s: CONTROL: no bump moves nothing', (_, external) => {
@@ -227,16 +226,71 @@ it("bun: a third workspace adding a file: dependency moves no other's name", () 
 // With the lists out of what names share, each name keys its own lists: the
 // merged ranges keep one per name, so a peer beside a dependency hid the
 // dependency's range, and a move between lists changed no part.
-it('yarn: a name keys which lists hold it, at each range', () => {
+it('yarn: a name keys which lists hold it, and the dependency a peer sits beside', () => {
   const c = (lists: string) =>
-    yarnLock(BASE).replace(
-      '    b: "workspace:*"\n    x: "npm:^1.0.0"\n',
-      `    b: "workspace:*"\n${lists}`,
-    )
+    yarnLock(BASE)
+      .replace('    b: "workspace:*"\n    x: "npm:^1.0.0"\n', `    b: "workspace:*"\n${lists}`)
+      .replace(
+        '"y@npm:^1.0.0":',
+        '"x@npm:^2.0.0":\n  version: 2.0.0\n  resolution: "x@npm:2.0.0"\n  checksum: 10c0/x2\n  languageName: node\n  linkType: hard\n\n"y@npm:^1.0.0":',
+      )
   const x = (text: string) =>
     yarn.importerExternal(yarn.parseLockfile(text))!.get('packages/c')!.names.get('x')
   const both = (dep: string) => c(`    x: "${dep}"\n  peerDependencies:\n    x: "^1.0.0"\n`)
-  expect(x(both('npm:^1.0.0'))).not.toBe(x(both('npm:~1.0.0')))
+  // Yarn installs the dependency's 2.0.0; the peer's range resolved 1.0.0.
+  expect(x(both('npm:^1.0.0'))).not.toBe(x(both('npm:^2.0.0')))
   expect(x(c('    x: "npm:^1.0.0"\n'))).not.toBe(x(c('  peerDependencies:\n    x: "npm:^1.0.0"\n')))
   expect(x(both('npm:^1.0.0'))).toBe(x(both('npm:^1.0.0')))
+})
+
+// The same for the project's whole digest (no `inputs.external`): a range
+// that lands where it did moves no project, as with pnpm, bun and npm.
+it('yarn: a range edit that resolves the same moves no workspace digest', () => {
+  const digests = (v: V) => yarn.importerDigests(yarn.parseLockfile(yarnLock(v)))
+  const before = digests(BASE)
+  const after = digests({ ...BASE, cx: '~1.0.0' })
+  expect(yarnLock({ ...BASE, cx: '~1.0.0' })).toContain('x: "npm:~1.0.0"')
+  for (const [dir, d] of before) expect([dir, after.get(dir)]).toEqual([dir, d])
+  // CONTROL: a bump of what it lands on moves it.
+  expect(digests({ ...BASE, x: '1.0.1' }).get('packages/c')).not.toBe(before.get('packages/c'))
+})
+
+// A range the file keys no descriptor for (a root `resolutions` override)
+// reaches every entry of its name: there the range is what tells one
+// install from another, so it is keyed.
+it('yarn: an unkeyed range still keys its text', () => {
+  const unkeyed = (range: string) =>
+    yarnLock(BASE).replace(
+      '    b: "workspace:*"\n    x: "npm:^1.0.0"\n',
+      `    b: "workspace:*"\n    x: "${range}"\n`,
+    )
+  const parts = (range: string) => {
+    const l = yarn.parseLockfile(unkeyed(range))
+    return [
+      yarn.importerDigests(l).get('packages/c'),
+      yarn.importerExternal(l)!.get('packages/c')!.names.get('x'),
+    ]
+  }
+  const [d3, x3] = parts('npm:^3.0.0')
+  const [d4, x4] = parts('npm:^4.0.0')
+  expect(d3).not.toBe(d4)
+  expect(x3).not.toBe(x4)
+  expect(parts('npm:^3.0.0')).toEqual([d3, x3])
+})
+
+// A name in both lists at two ranges: Yarn installs the dependency's, and
+// the peer's still reaches what it names.
+it('yarn: a peer beside a dependency at another range keys both', () => {
+  const lock = (x: string) =>
+    yarnLock({ ...BASE, x })
+      .replace(
+        '    b: "workspace:*"\n    x: "npm:^1.0.0"\n',
+        '    b: "workspace:*"\n    x: "npm:^2.0.0"\n  peerDependencies:\n    x: "^1.0.0"\n',
+      )
+      .replace(
+        '"y@npm:^1.0.0":',
+        '"x@npm:^2.0.0":\n  version: 2.0.0\n  resolution: "x@npm:2.0.0"\n  checksum: 10c0/x2\n  languageName: node\n  linkType: hard\n\n"y@npm:^1.0.0":',
+      )
+  const c = (x: string) => yarn.importerDigests(yarn.parseLockfile(lock(x))).get('packages/c')
+  expect(c('1.0.0')).not.toBe(c('1.0.1'))
 })

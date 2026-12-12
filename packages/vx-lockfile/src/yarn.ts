@@ -59,12 +59,14 @@ export interface Entry {
   readonly resolution: string
   /**
    * A berry workspace's entry without its dependency lists: what its names
-   * share. Each name carries its own range, so a range edit moves that name
-   * alone, not `external: []` and every other name.
+   * share. Each name carries where it lands, so a dependency edit moves that
+   * name alone, not `external: []` and every other name.
    */
   readonly own?: string
-  /** A berry workspace's `field\0range` lines by name: which list holds each, at which range. */
+  /** A berry workspace's lists by name: which list holds each, a line per list. */
   readonly lists?: ReadonlyMap<string, string>
+  /** Peer ranges of names `dependencies` also lists at another range (berry): both are resolved. */
+  readonly shadowed?: ReadonlyMap<string, string>
 }
 
 export function parseLockfile(text: string): Lockfile {
@@ -78,12 +80,20 @@ export function parseLockfile(text: string): Lockfile {
 
 const BERRY_DEP_FIELDS = ['dependencies', 'peerDependencies'] as const
 
-/** Each name's `field\0range` lines: the merged `deps` keeps one range a name's lists hold. */
+/** Which lists hold each name, a line per list: what the resolved targets do not say. */
 function listsOf(e: Record<string, unknown>): Map<string, string> {
   const out = new Map<string, string>()
   for (const field of BERRY_DEP_FIELDS)
-    for (const [name, range] of Object.entries(record(e[field]) ?? {}))
-      out.set(name, `${out.get(name) ?? ''}\n${field}\0${String(range)}`)
+    for (const name of Object.keys(record(e[field]) ?? {}))
+      out.set(name, `${out.get(name) ?? ''}\n${field}`)
+  return out
+}
+
+function shadowedPeers(e: Record<string, unknown>): Map<string, string> {
+  const deps = depsOf(e, ['dependencies'])
+  const out = new Map<string, string>()
+  for (const [name, range] of depsOf(e, ['peerDependencies']))
+    if (deps.has(name) && deps.get(name) !== range) out.set(name, range)
   return out
 }
 
@@ -124,14 +134,17 @@ function parseBerry(text: string): Lockfile {
     // Every field of the entry, so a field this parser has not heard of moves
     // what reaches the entry: reading the resolution and checksum alone dropped
     // the root workspace's `dependenciesMeta` (`built`, `unplugged`), which
-    // governs the whole install. Its dependency lists too: the edges say where
-    // each lands, not under which name, and two aliases swapping targets kept
-    // the key.
-    const material = e
+    // governs the whole install. Of its dependency lists, which list holds each
+    // name; where each lands, under which name (two aliases swapping targets),
+    // `importerDigests` adds once resolved. Their ranges' text installs
+    // nothing: changesets rewriting `^1.0.0` to `^1.0.1` re-keyed dependants.
+    const material = { ...sansDeps(e), lists: Object.fromEntries(listsOf(e)) }
     entries.set(resolution, {
       name: resolution.slice(0, resolution.indexOf('@', 1)),
       version: typeof e['version'] === 'string' ? e['version'] : '',
-      deps: depsOf(e, ['dependencies', 'peerDependencies']),
+      // A name in both lists is installed at its `dependencies` range: last wins.
+      deps: depsOf(e, ['peerDependencies', 'dependencies']),
+      shadowed: shadowedPeers(e),
       installed: depsOf(e, ['dependencies']),
       resolution: `${resolution}\0${stable(material)}`,
       ...(resolution.includes('@workspace:') && {
@@ -892,17 +905,32 @@ export function importerDigests(
     if (importer)
       for (const [name, lines] of e.lists ?? [])
         tagName(tags, from, name, undefined, `lists${lines}`)
-    for (const [name, range] of e.deps) {
+    const lands: string[] = []
+    for (const [name, range] of [...e.deps, ...(e.shadowed ?? [])]) {
       const targets = resolveDescriptor(lock, id, name, range, catalogs)
       for (const target of targets) {
         edges[from]!.push(index.get(target)!)
+        lands.push(`\nto\0${name}\0${target}`)
         if (importer) tagName(tags, from, name, index.get(target)!)
+      }
+      // No descriptor the file keys (a `resolutions` override, a catalog it
+      // cannot read): the targets are every entry of the name, so the range
+      // is what tells one install from another.
+      if (
+        lock.generation === 'berry' &&
+        targets.length > 0 &&
+        !range.startsWith('workspace:') &&
+        keyedDescriptor(lock, id, name, range) === undefined
+      ) {
+        lands.push(`\nrange\0${name}\0${range}`)
+        if (importer) tagName(tags, from, name, undefined, `range\0${range}`)
       }
       if (targets.length === 0) {
         material[from] += `\nunresolved\0${name}\0${range}`
         if (importer) tagName(tags, from, name, undefined, `unresolved\0${range}`)
-      } else if (importer) tagName(tags, from, name, undefined, `range\0${range}`)
+      }
     }
+    if (lock.generation === 'berry') material[from] += lands.sort().join('')
   }
   if (lock.generation === 'berry') {
     // A `link:` or `portal:` to a workspace symlinks the workspace itself:
