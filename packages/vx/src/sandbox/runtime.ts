@@ -1218,7 +1218,7 @@ async function attemptDenials(
             ? await parseStraceViolations(
                 { text: trace },
                 args,
-                baselines,
+                await judgedBaselines(baselines, args.config),
                 prepared.readJudged,
               ).catch(() => [])
             : []),
@@ -1277,6 +1277,25 @@ async function attemptDenials(
     listed,
     ...(othersRead === undefined ? {} : { othersRead }),
     ...(unkeyedRead === undefined ? {} : { unkeyedRead }),
+  }
+}
+
+/**
+ * The walls a trace is judged against. Hermetic, the wall is `/`, not the
+ * workspace root: judged by the root alone, every read outside the
+ * workspace was dropped, so `cat /etc/hostname` failing on a hidden file
+ * named neither the file nor its grant.
+ */
+async function judgedBaselines(
+  baselines: CanonicalBaselines,
+  config: ResolvedSandboxConfig,
+): Promise<CanonicalBaselines> {
+  if (config.hermetic !== true) return baselines
+  const reads = await hermeticReads()
+  return {
+    ...baselines,
+    allowRead: [...baselines.allowRead, ...reads.allow],
+    denyRead: [...baselines.denyRead, ...reads.deny],
   }
 }
 

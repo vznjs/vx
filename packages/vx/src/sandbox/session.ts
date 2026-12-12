@@ -358,6 +358,8 @@ function rootDenies(): string[] {
     .map((e) => `/${e.name}`)
 }
 
+const LOADER_CACHE = '/etc/ld.so.cache'
+
 async function hermeticAllows(): Promise<string[]> {
   const programs: string[] = []
   for (const name of ['bash', 'setsid', 'strace', 'env', 'socat', 'grep', 'sleep']) {
@@ -391,6 +393,10 @@ async function hermeticAllows(): Promise<string[]> {
   }
   const r = Bun.spawnSync({ cmd: [ldd, ...programs], stdout: 'pipe', stderr: 'ignore' })
   for (const m of r.stdout.toString().matchAll(/(\/\S+)\s+\(0x/g)) files.push(m[1]!)
+  // The loader's index of those libraries, which each of the programs
+  // opens first: hidden, every hermetic task that failed was told of it
+  // first, and its example grant was this file, not the one the task read.
+  if (existsSync(LOADER_CACHE)) files.push(LOADER_CACHE)
   return unique(files.flatMap(bothSpellings))
 }
 
