@@ -169,6 +169,26 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(r.outcomes[0]!.sandbox?.fix?.read, said).toContain('x/lk2/b.json')
     })
 
+    // `tools/host.txt -> /etc/hostname` (a venv's `bin/python` too): the
+    // target lies outside the workspace, where nothing is reported, so the
+    // hidden link failed the task with no line.
+    it('a hidden link to a host file outside the workspace is named', async () => {
+      const dir = path.join(root, 'packages', 'app')
+      await mkdir(path.join(dir, 'tools'), { recursive: true })
+      symlinkSync('/etc/hostname', path.join(dir, 'tools', 'host.txt'))
+      expect((await outcome(['out'], 'tools/host.txt'))[0], said).toBe('failed')
+      const r = await run({ cwd: root, tasks: ['t'], log })
+      expect(r.outcomes[0]!.sandbox?.fix?.read, said).toContain('tools/host.txt')
+      await rm(dir, { recursive: true, force: true })
+      await mkdir(path.join(dir, 'tools'), { recursive: true })
+      symlinkSync('/etc/hostname', path.join(dir, 'tools', 'host.txt'))
+      expect(await outcome(['tools/host.txt'], 'tools/host.txt'), said).toEqual([
+        'success',
+        false,
+        await readFile('/etc/hostname', 'utf8'),
+      ])
+    })
+
     it('CONTROL: the link inside a mounted directory reads through', async () => {
       expect(await outcome(['.'], 'config.json'), said).toEqual(['success', false, 'real\n'])
     })

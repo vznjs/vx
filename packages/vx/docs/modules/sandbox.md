@@ -1175,7 +1175,10 @@ anchor, is there inside; a target missing on the host is missing outside
 too (`sandbox-grant-through-link.unsafe.test.ts`). A link the first one
 leads to (`lk/a.json -> ../lk2/b.json -> …`) is on no spelling the task
 used, so the walk follows the chain too: with `lk` granted, the open
-failed on the hidden `lk2` and no line named it (2026-12-12). Its fix
+failed on the hidden `lk2` and no line named it (2026-12-12). A hidden
+link to a host file outside the workspace (`tools/host.txt ->
+/etc/hostname`, a venv's `bin/python`) is judged too, though no path
+there is reported: the task failed with no line (2026-12-12). Its fix
 grants a link to a file as itself, which vx lays as the link: its
 directory, at the project root `.`, granted every file beside it unkeyed
 (2026-12-12). A link to a directory binds as its target, all of it, so
