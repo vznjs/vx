@@ -6,7 +6,7 @@
 // denied. So the walk is held twice: row by row on hand-built graphs (R3),
 // and against the key itself, computed by `run()` (R4).
 
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, symlink, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
@@ -592,5 +592,82 @@ describe('unkeyedIgnoredOf', () => {
 
   it('names nothing where an output may lie anywhere in the project', async () => {
     expect(await unkeyed([{ outputs: { files: ['*.tsbuildinfo'] } }])).toEqual([])
+  })
+})
+
+// A narrower output glob leaves the files beside it undeclared: with
+// `dist/*.js` declared, `dist/types.d.ts` a dependant read after a branch
+// switch was the other branch's, and no word said so.
+describe('unkeyedIgnoredOf beside a narrower output glob', () => {
+  let ui: string
+  beforeAll(async () => {
+    ui = await mkdtemp(path.join(tmpdir(), 'vx-unkeyed-beside-'))
+    for (const f of ['dist/ui.js', 'dist/types.d.ts', 'dist/chunks/a.js', 'dist/maps/ui.js.map'])
+      await Bun.write(path.join(ui, f), 'x')
+    await mkdir(path.join(ui, 'dist/cache'), { recursive: true })
+    await Bun.write(path.join(ui, 'dist/cache/state.json'), 'x')
+  })
+  afterAll(async () => {
+    await rm(ui, { recursive: true, force: true })
+  })
+  const unkeyedOf = async (lists: string[][]) =>
+    (
+      await unkeyedIgnoredOf(
+        async () => [path.join(ui, 'dist')],
+        async () => [
+          { dir: ui, tasks: lists.map((files) => ({ outputs: { files } }) as TaskConfig) },
+        ],
+        path.dirname(ui),
+      )(ui)
+    )
+      .map((p) => p.slice(ui.length + 1))
+      .sort()
+  const unkeyed = (outputs: string[]) => unkeyedOf([outputs])
+
+  it('names the files beside it, a folder holding none of its files whole', async () => {
+    expect(await unkeyed(['dist/*.js'])).toEqual([
+      'dist/cache',
+      'dist/chunks',
+      'dist/maps',
+      'dist/types.d.ts',
+    ])
+    expect(await unkeyed(['./dist/**/*.js'])).toEqual([
+      'dist/cache',
+      'dist/maps',
+      'dist/types.d.ts',
+    ])
+  })
+
+  it('names what a `!` entry takes back', async () => {
+    expect(await unkeyed(['dist/**', '!dist/cache/**'])).toEqual(['dist/cache'])
+  })
+
+  it("matches each task's list as the save does: braces, `!` per list, a root `!`", async () => {
+    expect(await unkeyed(['dist/{cache,maps}', 'dist/*.js'])).toEqual([
+      'dist/chunks',
+      'dist/types.d.ts',
+    ])
+    expect(await unkeyed(['dist/**', '!**/*.map'])).toEqual(['dist/maps'])
+    expect(await unkeyed(['dist/*/'])).toEqual(['dist/types.d.ts', 'dist/ui.js'])
+    expect(await unkeyedOf([['dist/**', '!dist/cache/**'], ['dist/cache/**']])).toEqual([])
+  })
+
+  it('names no link there: its target is judged where it lies', async () => {
+    await symlink('../src', path.join(ui, 'dist/assets'))
+    try {
+      expect(await unkeyed(['dist/**/*.js'])).toEqual([
+        'dist/cache',
+        'dist/maps',
+        'dist/types.d.ts',
+      ])
+    } finally {
+      await rm(path.join(ui, 'dist/assets'))
+    }
+  })
+
+  it('CONTROL: a folder glob names nothing there', async () => {
+    expect(await unkeyed(['dist/**'])).toEqual([])
+    expect(await unkeyed(['dist'])).toEqual([])
+    expect(await unkeyed(['dist/'])).toEqual([])
   })
 })

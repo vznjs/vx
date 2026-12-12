@@ -5,11 +5,18 @@
 // is decided — on the graph, before any hash exists, through the same
 // selection the hash path applies (`selectFoldedDeps`).
 
-import { readdirSync } from 'node:fs'
+import { readdirSync, type Dirent } from 'node:fs'
 import path from 'node:path'
 import type { TaskConfig } from '../config.js'
 import { foldedDeps, isGroupTask, type FoldCandidate, type TaskNode } from '../graph/index.js'
-import { grantPrefix } from '../util/index.js'
+import {
+  asTrees,
+  grantPrefix,
+  literalPath,
+  lstatOrAbsent,
+  outputMatcher,
+  splitNegations,
+} from '../util/index.js'
 
 /**
  * A run's keyed-set lookup: for a task, the directories of every project
@@ -148,28 +155,47 @@ export function unkeyedIgnoredOf(
   >,
   workspaceRoot: string,
 ): (projectDir: string) => Promise<readonly string[]> {
-  let claims: Promise<{ outputs: string[]; inputs: string[]; anywhere: string[] }> | undefined
+  let claims: Promise<Claims> | undefined
   const claimed = async () => {
-    const c: { outputs: string[]; inputs: string[]; anywhere: string[] } = {
-      outputs: [],
-      inputs: [],
-      anywhere: [],
-    }
-    const add = (base: string, globs: readonly string[] | undefined, output: boolean): void => {
+    const c: Claims = { outputs: [], inputs: [], anywhere: [], scopes: new Map() }
+    const heads = (base: string, globs: readonly string[] | undefined, into: string[]) => {
       for (const g of globs ?? []) {
         if (g.startsWith('!')) continue
         const head = grantPrefix(g)
-        const at = head === '.' || head === '' ? base : path.join(base, head)
-        if (output) (at === base ? c.anywhere : c.outputs).push(at)
-        else c.inputs.push(at)
+        into.push(head === '.' || head === '' ? base : path.join(base, head))
       }
+    }
+    // One list's `!` takes back from that list only, so each task's outputs
+    // are one scope, matched as the save matches them (`outputMatcher`).
+    // Repeated lists (a mapped config's) are one.
+    const scope = (base: string, globs: readonly string[] | undefined): void => {
+      if (globs === undefined || globs.length === 0) return
+      const key = `${base}\0${globs.join('\0')}`
+      if (c.scopes.has(key)) return
+      const { positive, negative } = splitNegations(globs)
+      const trees = (list: readonly string[]) =>
+        asTrees(list).flatMap((t) => {
+          const lit = t.endsWith('/**') ? literalPath(t.slice(0, -3)) : null
+          return lit === null ? [] : [path.join(base, lit)]
+        })
+      c.scopes.set(key, {
+        base,
+        match: outputMatcher(globs),
+        trees: trees(positive),
+        takenBack: negative.map((n) => path.join(base, grantPrefix(n))),
+      })
     }
     for (const { dir, tasks } of await projects()) {
       for (const t of tasks) {
-        add(dir, t.outputs?.files, true)
-        add(workspaceRoot, t.outputs?.workspaceFiles, true)
-        add(dir, t.inputs?.files, false)
-        add(workspaceRoot, t.inputs?.workspaceFiles, false)
+        const outs: string[] = []
+        heads(dir, t.outputs?.files, outs)
+        heads(workspaceRoot, t.outputs?.workspaceFiles, outs)
+        for (const at of outs)
+          (at === dir || at === workspaceRoot ? c.anywhere : c.outputs).push(at)
+        scope(dir, t.outputs?.files)
+        scope(workspaceRoot, t.outputs?.workspaceFiles)
+        heads(dir, t.inputs?.files, c.inputs)
+        heads(workspaceRoot, t.inputs?.workspaceFiles, c.inputs)
       }
     }
     return c
@@ -178,9 +204,54 @@ export function unkeyedIgnoredOf(
   return async (dir) => {
     const c = await (claims ??= claimed())
     if (c.anywhere.some((a) => under(dir, a) || under(a, dir))) return []
+    const scopes = [...c.scopes.values()].filter((s) => under(dir, s.base) || under(s.base, dir))
+    // Every file below `p` is declared: one list names its tree (`dist`,
+    // `dist/**`, `dist/{types,lib}`) and takes back nothing near it.
+    const whole = (p: string): boolean =>
+      scopes.some(
+        (s) =>
+          s.trees.some((t) => under(p, t)) && !s.takenBack.some((n) => under(p, n) || under(n, p)),
+      )
+    const declared = (p: string): boolean =>
+      scopes.some(
+        (s) => under(p, s.base) && s.match(path.relative(s.base, p).split(path.sep).join('/')),
+      )
     const walls: string[] = []
+    // Inside a declared output's folder, a narrower glob (`dist/*.js`)
+    // leaves the files beside it undeclared: `dist/types.d.ts` a dependant
+    // read after a branch switch was the other branch's. Named file by
+    // file; a folder none of whose files is declared, whole.
+    const beside = (p: string, folder: boolean): boolean => {
+      if (whole(p)) return false
+      if (!folder) {
+        if (declared(p)) return false
+        walls.push(p)
+        return true
+      }
+      let entries: Dirent[]
+      try {
+        entries = readdirSync(p, { withFileTypes: true })
+      } catch {
+        return false
+      }
+      const at = walls.length
+      let all = entries.length > 0
+      for (const e of entries) {
+        // A link is laid by the build, not read through here: its target is
+        // judged where it lies (`dist/assets -> ../public` is sources).
+        if (e.name === 'node_modules' || e.isSymbolicLink()) all = false
+        else if (!beside(path.join(p, e.name), e.isDirectory())) all = false
+      }
+      if (all) walls.splice(at, walls.length - at, p)
+      return all
+    }
     const visit = (p: string): void => {
-      if (c.outputs.some((o) => under(p, o)) || c.inputs.includes(p)) return
+      if (c.inputs.includes(p)) return
+      if (c.outputs.some((o) => under(p, o))) {
+        const st = lstatOrAbsent(p)
+        if (st !== undefined && !st.isSymbolicLink()) beside(p, st.isDirectory())
+        return
+      }
       if (![...c.outputs, ...c.inputs].some((h) => h !== p && under(h, p))) {
         walls.push(p)
         return
@@ -199,4 +270,21 @@ export function unkeyedIgnoredOf(
     }
     return walls
   }
+}
+
+/** One task's output list, as the save matches it. */
+interface OutputScope {
+  base: string
+  match: (rel: string) => boolean
+  /** The folders it names whole. */
+  trees: string[]
+  /** Where its `!` entries start. */
+  takenBack: string[]
+}
+
+interface Claims {
+  outputs: string[]
+  inputs: string[]
+  anywhere: string[]
+  scopes: Map<string, OutputScope>
 }

@@ -1110,13 +1110,22 @@ export function unkeyedReadsNote(
   // Resolved only where a segment names one (`dist`): a lint's 15,000
   // opens cost ~40 ms more resolved one by one (`othersOutputReadsNote`).
   const names = new Set(unkeyed.map((u) => path.basename(u.path)))
+  // By path, up the read's folders: beside a narrower output glob
+  // (`dist/*.js`) each undeclared file is its own entry, thousands of them.
+  const byPath = new Map(unkeyed.map((u) => [u.path, u]))
+  const wallOf = (p: string): (typeof unkeyed)[number] | undefined => {
+    for (let at = p; ; at = path.dirname(at)) {
+      const u = byPath.get(at)
+      if (u !== undefined || at === path.dirname(at)) return u
+    }
+  }
   for (const c of deniedCalls(trace, args.cwd, true)) {
     if (c.read !== true || c.errno !== '') continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
     if (!spelled.split(path.sep).some((s) => names.has(s))) continue
     const p = real(spelled)
     if (read.has(p)) continue
-    const u = unkeyed.find((x) => atOrUnder(p, x.path))
+    const u = wallOf(p)
     // A folder listed is a walk, not a read (`othersOutputReadsNote`).
     if (u !== undefined && !listed(c.syscall, p) && !ignored(p)) read.set(p, u.tasks)
   }

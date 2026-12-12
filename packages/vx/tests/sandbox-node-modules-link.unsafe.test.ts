@@ -195,11 +195,11 @@ describe.skipIf(!available || process.platform !== 'linux')(
      * `@x/b#build` writing `dist/b.js` (git-ignored) under `outputs`, and
      * `@x/app` linked to it: returns `@x/b`'s dir.
      */
-    const producer = async (outputs: string[]) => {
+    const producer = async (outputs: string[], also = '') => {
       await writeFile(path.join(fixture.root, '.gitignore'), 'dist/\nnode_modules/\n')
       const b = await addProject(fixture.root, '@x/b', {
         files: { 'src/index.js': 'b 1\n', 'node_modules/dep/index.js': 'dep\n' },
-        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && cp src/index.js dist/b.js', sandbox: { allow: { read: ['src/**'], write: ['dist/'] } } }, inputs: { files: ['src/**'] }, outputs: { files: ${JSON.stringify(outputs)} }, cache: true } } }`,
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && cp src/index.js dist/b.js${also}', sandbox: { allow: { read: ['src/**'], write: ['dist/'] } } }, inputs: { files: ['src/**'] }, outputs: { files: ${JSON.stringify(outputs)} }, cache: true } } }`,
       })
       const app = await addProject(fixture.root, '@x/app', {
         files: { 'src/index.js': '' },
@@ -227,6 +227,40 @@ describe.skipIf(!available || process.platform !== 'linux')(
             `switch they can be another branch's. If @x/b#build writes them and this task's ` +
             `output depends on them, declare them in that task's outputs; if they are a cache, ` +
             `list them in this task's \`exec.sandbox.ignore.read\`, e.g. '../x-b/dist/**'.`,
+        )
+      },
+      TIMEOUT,
+    )
+
+    // A narrower glob leaves the files beside it undeclared: `dist/*.js`
+    // declared, `dist/b.d.ts` read was the other branch's after a switch.
+    it(
+      'a read of a file beside a narrower output glob of a keyed linked package is noted',
+      async () => {
+        const { app } = await producer(['dist/*.js'], ' && cp src/index.js dist/b.d.ts')
+        await writeFile(
+          path.join(app, 'vx.config.mjs'),
+          appConfig('node_modules/@x/b/dist/b.d.ts', 'src/**', ['^build']),
+        )
+        const r = await runTest()
+        expectOk(r, fixture)
+        expect(testOutcome(r)?.sandbox?.lines).toContainEqual(
+          expect.stringContaining(
+            'the task read files git ignores that no task declares in its outputs: packages/x-b/dist/b.d.ts.',
+          ),
+        )
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'CONTROL: a file a narrower output glob matches is read unnoted',
+      async () => {
+        await producer(['dist/*.js'])
+        const r = await runTest()
+        expectOk(r, fixture)
+        expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
+          expect.stringContaining('git ignores'),
         )
       },
       TIMEOUT,
