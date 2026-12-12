@@ -1141,7 +1141,9 @@ and the fix granted `esc`, which `vx lock` refuses as resolving out of it.
 Below a path that is not there nothing is a link, so it costs no `readlink`.
 The fix built from the same violations (`sandboxFix` and its hints)
 stats each path once too: a task's violations repeat a path per syscall,
-and each was stat'd up to three times.
+and each was stat'd up to three times. It folds grants under a named folder by each
+grant's own parents, not every pair: a task that read 20,000 hidden
+files spent 13 s there after it ended (2026-12-12).
 
 Canonicalizing a WRITE grant is also how a link moved it: `out.txt ->
 ../b/src/x`, committed or planted by the task's own previous run, bound
