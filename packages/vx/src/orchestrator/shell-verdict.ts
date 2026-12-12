@@ -67,7 +67,14 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
   const taskPath = [...args.bins, args.definedPath ?? process.env['PATH'] ?? ''].join(
     path.delimiter,
   )
-  const found = word === undefined ? null : Bun.which(word, { PATH: taskPath })
+  const first = word === undefined ? null : Bun.which(word, { PATH: taskPath })
+  // The shell ran the first copy the sandbox shows: `python3` granted as
+  // `/usr/bin/python3` behind a hidden `/usr/local/bin/python3` ran, and
+  // its missing library was said to be the hidden copy's.
+  const found =
+    first !== null && args.hidden?.(first) === true
+      ? (seenOnPath(word!, taskPath, args.hidden) ?? first)
+      : first
   if (found !== null && args.hidden?.(found) === true) {
     return `[vx] exit 127 is the shell's "command not found": ${word} is ${found} on the host, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
   }
@@ -121,6 +128,20 @@ function notFoundWords(stderr: string | undefined): string[] {
     if (word !== undefined && !words.includes(word)) words.push(word)
   }
   return words
+}
+
+/** The first copy of `word` on `taskPath` that the sandbox shows; none when every one is hidden. */
+function seenOnPath(
+  word: string,
+  taskPath: string,
+  hidden: (file: string) => boolean,
+): string | undefined {
+  for (const dir of taskPath.split(path.delimiter)) {
+    if (dir === '') continue
+    const at = Bun.which(word, { PATH: dir })
+    if (at !== null && !hidden(at)) return at
+  }
+  return undefined
 }
 
 /** Where a loader looks for a library, by convention: a hidden one is named by its host path. */

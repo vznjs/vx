@@ -267,6 +267,33 @@ describe('a found program whose runtime the sandbox hides', () => {
     )
   })
 
+  // The shell runs the first copy the sandbox shows: one granted behind a
+  // hidden copy earlier on PATH (`/usr/bin/python3` behind
+  // `/usr/local/bin/python3`) ran and lacked a library, and the verdict
+  // named the hidden copy as the program to grant.
+  it('judges the copy the shell ran, past a hidden one earlier on PATH', async () => {
+    const [hid, shown] = [path.join(dir, 'hid-b52'), path.join(dir, 'shown-b52')]
+    for (const d of [hid, shown]) {
+      await mkdir(d, { recursive: true })
+      await writeFile(path.join(d, 'tool-b52'), '#!/bin/sh\n')
+      await chmod(path.join(d, 'tool-b52'), 0o755)
+    }
+    expect(
+      shellVerdict({
+        code: 127,
+        command: 'tool-b52 build',
+        cwd: dir,
+        bins: [],
+        hidden: (f) => f.startsWith(`${hid}/`) || f.includes('libnope'),
+        definedPath: `${hid}${path.delimiter}${shown}`,
+        stderr:
+          'tool-b52: error while loading shared libraries: libnope-b52.so.1: cannot open shared object file: No such file or directory\n',
+      }),
+    ).toBe(
+      `[vx] exit 127 is the shell's "not found": tool-b52 is there, but the loader could not open libnope-b52.so.1, a library its runtime links, which no sandbox grant reads, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
+    )
+  })
+
   // A compound command has no one word to read, and the loader's line is
   // not the shell's "not found": the verdict said "a command in this task
   // is not on this task's PATH" for a program that ran and lacked a library.
