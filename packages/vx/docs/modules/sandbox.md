@@ -1176,13 +1176,16 @@ too (`sandbox-grant-through-link.unsafe.test.ts`). A link the first one
 leads to (`lk/a.json -> ../lk2/b.json -> …`) is on no spelling the task
 used, so the walk follows the chain too: with `lk` granted, the open
 failed on the hidden `lk2` and no line named it (2026-12-12). Its fix
-grants the link's directory and keys the link beside its target: keyed by
-the target alone, the link moved to another file replayed the old bytes
-(2026-12-12). A link in the project to a path in it goes in
-`inputs.files`; one to a file elsewhere in `inputs.workspaceFiles`. One to
-a folder elsewhere keys only its target: keyed whole, it would reach
-ignored files and another project's build. A link where an input is
-refused (an output, `.git`) is not named.
+grants a link to a file as itself, which vx lays as the link: its
+directory, at the project root `.`, granted every file beside it unkeyed
+(2026-12-12). A link to a directory binds as its target, all of it, so
+that one keeps its directory's grant. The fix keys the link beside its
+target: keyed by the target alone, the link moved to another file
+replayed the old bytes (2026-12-12). A link in the project to a path in
+it goes in `inputs.files`; one to a file elsewhere in
+`inputs.workspaceFiles`. One to a folder elsewhere keys only its target:
+keyed whole, it would reach ignored files and another project's build. A
+link where an input is refused (an output, `.git`) is not named.
 
 A GLOB grant is expanded on Linux to its hits, each bound, and bwrap binds
 a link by its target: `read: ['*']` over `shared -> ../b/src` bound

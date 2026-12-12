@@ -626,16 +626,32 @@ export function sandboxFix(
     else if (kind === 'read') {
       if (doubled(v)) continue
       const rel = grantPath(v.path, dirs)
-      fix.read.add(grantFor(v.path, dirs, 'read'))
       // The link the task opened lies in a directory the sandbox lacks: the
       // target alone stays unreachable, and the fix named it again forever.
-      if (v.via !== undefined) fix.read.add(grantFor(v.via, dirs, 'read'))
+      // A grant naming a link to a file lays it as the link it is; its
+      // directory granted every file beside it unkeyed, at the project root
+      // `.`. A link to a directory is bound as its target, all of it, so
+      // that one keeps its directory's grant.
+      const link =
+        v.via === undefined || v.link === undefined
+          ? undefined
+          : path.join(v.via, path.relative(v.via, v.link).split(path.sep)[0]!)
+      const own = grantFor(v.path, dirs, 'read')
+      // The target the task already grants is no line of its own.
+      if (v.via === undefined || !reads.includes(own)) fix.read.add(own)
+      if (v.via !== undefined)
+        fix.read.add(
+          grantFor(
+            link !== undefined && lstatOrAbsent(toRealPath(link))?.isFile() === true ? link : v.via,
+            dirs,
+            'read',
+          ),
+        )
       if (keyed === undefined) continue
       // The link is an input as its target is: keyed by the target alone, a
       // link moved to another file replayed the old bytes. Not where an input
       // is refused (an output, a `.git`), or the fix line named it forever.
-      if (v.via !== undefined && v.link !== undefined) {
-        const link = path.join(v.via, path.relative(v.via, v.link).split(path.sep)[0]!)
+      if (link !== undefined) {
         const linkRel = grantPath(link, dirs)
         const target = toRealPath(link)
         const refused =
