@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { InputsConfig, TaskOutputs } from '../config.js'
 import type { OutputOwnerOf, SandboxViolation } from '../exec/index.js'
-import { atOrUnder, isCredential, MOUNT_WILDCARDS, toRealPath } from './paths.js'
+import { atOrUnder, homeSpelling, isCredential, MOUNT_WILDCARDS, toRealPath } from './paths.js'
 import type { SandboxFix } from '../graph/index.js'
 import {
   anyTaskGlob,
@@ -57,9 +57,7 @@ function grantPath(abs: string, dirs: Dirs): string {
   // granted `/home/alice/`, which holds on her machine alone. Real, as
   // `abs` is: with `/home` a link (`/var/home`), every home path printed
   // absolute.
-  const home = toRealPath(os.homedir())
-  if (abs === home) return '~'
-  return abs.startsWith(home + path.sep) ? `~/${abs.slice(home.length + 1)}` : abs
+  return homeSpelling(abs) ?? abs
 }
 
 /**

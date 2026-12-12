@@ -780,7 +780,9 @@ hid that exist on the host (`hiddenReadsOutside`), with a grant to add,
 spelled as the refused-writes note spells one: from the project inside
 the workspace, `~/…` under home (home itself `~/`, and home through a link
 such as `/home` → `/var/home`: the fix line spelled both absolute,
-and granted a credential store there as no store, 2026-12-12), else absolute. A path under a deny
+and granted a credential store there as no store; never from a home
+at the root, `HOME=/` as Docker sets it for a user with no passwd entry,
+where `/opt/x` was `~opt/`, 2026-12-12), else absolute. A path under a deny
 entry other than the ones holding the project (a credential store or its
 link's target, `~/.vx` or a cache directory outside the workspace, the
 repository's git data outside it) is named but never the suggested

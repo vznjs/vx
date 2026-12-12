@@ -28,7 +28,7 @@ import {
 } from './paths.js'
 import type { SandboxedRunArgs } from './runtime.js'
 import { wallsGlobsReach } from './seatbelt.js'
-import { jsString } from './paths.js'
+import { homeSpelling, jsString } from './paths.js'
 
 /**
  * Canonical form of every path the sandbox policy is expressed in.
@@ -682,6 +682,5 @@ const warnedFolderWriteGlob = new Set<string>()
 function grantSpelled(p: string, within: string): string {
   const real = toRealPath(within)
   if (atOrUnder(p, real)) return path.relative(real, p) || '.'
-  const home = toRealPath(os.homedir())
-  return atOrUnder(p, home) ? `~${p.slice(home.length)}` : p
+  return homeSpelling(p) ?? p
 }
