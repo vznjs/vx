@@ -5,11 +5,18 @@
 // is decided — on the graph, before any hash exists, through the same
 // selection the hash path applies (`selectFoldedDeps`).
 
-import { lstatSync, readdirSync, type Dirent } from 'node:fs'
+import { readdirSync, type Dirent } from 'node:fs'
 import path from 'node:path'
 import type { TaskConfig } from '../config.js'
 import { foldedDeps, isGroupTask, type FoldCandidate, type TaskNode } from '../graph/index.js'
-import { asTrees, grantPrefix, literalPath, outputMatcher, splitNegations } from '../util/index.js'
+import {
+  asTrees,
+  grantPrefix,
+  literalPath,
+  lstatOrAbsent,
+  outputMatcher,
+  splitNegations,
+} from '../util/index.js'
 
 /**
  * A run's keyed-set lookup: for a task, the directories of every project
@@ -241,7 +248,7 @@ export function unkeyedIgnoredOf(
     const visit = (p: string): void => {
       if (c.inputs.includes(p)) return
       if (c.outputs.some((o) => under(p, o))) {
-        const st = lstatSync(p, { throwIfNoEntry: false })
+        const st = lstatOrAbsent(p)
         if (st !== undefined && !st.isSymbolicLink()) beside(p, st.isDirectory())
         return
       }
