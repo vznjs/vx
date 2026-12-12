@@ -472,6 +472,25 @@ describe('a Yarn 4 patch a workspace names directly', () => {
   languageName: unknown
   linkType: soft
 `
+  // The patched entry is the plain one plus the patch: with no edge to it,
+  // the plain entry was an orphan, which every workspace folds, so a first
+  // `yarn patch-commit` re-keyed every project (2026-12-12).
+  it('adding the patch moves the workspace that names it, and no other', () => {
+    const plain = lock('9b90ad')
+      .replace(
+        'is-odd: "patch:is-odd@npm%3A3.0.1#~/.yarn/patches/is-odd-npm-3.0.1-93c3c3f41b.patch"',
+        'is-odd: "npm:3.0.1"',
+      )
+      .replace(/\n"is-odd@patch:[^]*?linkType: hard\n/, '\n')
+    expect(plain).not.toContain('@patch:')
+    expect(movedDirs(plain, lock('9b90ad'))).toEqual(['packages/b'])
+  })
+
+  it('editing the plain entry under the patch moves the workspace that names it', () => {
+    const plainEdited = lock('9b90ad').replace('checksum: 10c0/plain', 'checksum: 10c0/plain2')
+    expect(movedDirs(lock('9b90ad'), plainEdited)).toEqual(['packages/b'])
+  })
+
   it('editing the patch moves the workspace that names it, and no other', () => {
     expect(movedDirs(lock('9b90ad'), lock('1c2d3e'))).toEqual(['packages/b'])
     // Control: the same lockfile moves nothing.

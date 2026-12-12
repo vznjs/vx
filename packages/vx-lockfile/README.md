@@ -202,6 +202,7 @@ The file is `yarn.lock`. Berry is yarn 2+; classic is yarn 1.
 - That covers Yarn's builtin compat patches (`resolve`, `typescript`, `fsevents`), in Yarn 2/3's spelling (`resolve@^1.22.0`) and in Yarn 4's (`resolve@npm%3A^1.22.0`).
 - It also covers a root `resolutions` patch over a descriptor the file still keys (what `yarn patch-commit -s` writes).
 - The workspace asks for the plain descriptor, and the patched entry is the one Yarn installs. So adding or editing the patch re-keys it.
+- A patched entry reaches the plain one it patches, so adding a patch re-keys only the workspaces that reach it.
 - A `packageExtensions` dependency is installed for each matching package that does not declare it, yet its lockfile entry lists none. `yarn()` adds the edge.
 - That covers `.yarnrc.yml`'s extensions and every one Yarn's builtin list adds, as Yarn 2.4 through 4.18 ship it.
 - The builtin list holds `@babel/parser` → `@babel/types`, `winston-transport` → `logform`, `terser` → `acorn` and some eighty more.

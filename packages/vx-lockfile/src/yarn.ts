@@ -915,6 +915,13 @@ export function importerDigests(
       if (target !== undefined)
         edges[index.get(id)!]!.push(index.get(lock.workspaces.get(target)!)!)
     }
+    // A patched entry is its plain one plus the patch. Without the edge the
+    // plain entry was an orphan, which `extend` hands every workspace.
+    for (const [inner, patched] of lock.patches) {
+      const base = lock.descriptors.get(inner)
+      if (base === undefined) continue
+      for (const id of patched) if (id !== base) edges[index.get(id)!]!.push(index.get(base)!)
+    }
     override(lock, index, edges, resolutions)
     extend(lock, index, edges, extensions)
   }
