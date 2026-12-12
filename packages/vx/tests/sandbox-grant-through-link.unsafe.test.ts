@@ -125,6 +125,50 @@ describe.skipIf(!available || process.platform !== 'linux')(
       }
     })
 
+    // `lk/a.json -> ../lk2/b.json -> ../conf/real.json` with `lk` granted:
+    // the second link lies on no spelling the task used, so its hidden
+    // folder went unnamed, the granted target dropped the ENOENT, and the
+    // task failed with no violation and no fix.
+    it('a link the first one leads to, in a hidden folder, is named', async () => {
+      const dir = path.join(root, 'packages', 'app')
+      const chain = async () => {
+        await rm(dir, { recursive: true, force: true })
+        await mkdir(path.join(dir, 'lk'), { recursive: true })
+        await mkdir(path.join(dir, 'lk2'))
+        symlinkSync('../lk2/b.json', path.join(dir, 'lk', 'a.json'))
+        symlinkSync('../conf/real.json', path.join(dir, 'lk2', 'b.json'))
+      }
+      await chain()
+      expect(await outcome(['lk', 'conf/real.json'], 'lk/a.json'), said).toEqual([
+        'failed',
+        true,
+        'default\n',
+      ])
+      const r = await run({ cwd: root, tasks: ['t'], log })
+      expect(r.outcomes[0]!.sandbox?.fix?.read, said).toEqual(['lk2/b.json'])
+      await chain()
+      expect(await outcome(['lk', 'lk2/b.json', 'conf/real.json'], 'lk/a.json'), said).toEqual([
+        'success',
+        false,
+        'real\n',
+      ])
+    })
+
+    // A `..` after a link climbs from where the link led, as the kernel
+    // walks it: `../m/d/../lk2` with `m/d -> ../x/y` is `x/lk2`. Spelled
+    // out, it was `m/lk2`, no such path, and the hidden `x/lk2` went unnamed.
+    it('a chain with a `..` after a link names the folder the kernel reached', async () => {
+      const dir = path.join(root, 'packages', 'app')
+      for (const d of ['lk', 'm', 'x/y', 'x/lk2'])
+        await mkdir(path.join(dir, d), { recursive: true })
+      symlinkSync('../x/y', path.join(dir, 'm', 'd'))
+      symlinkSync('../m/d/../lk2/b.json', path.join(dir, 'lk', 'a.json'))
+      symlinkSync('../../conf/real.json', path.join(dir, 'x', 'lk2', 'b.json'))
+      await outcome(['lk', 'm', 'x/y', 'conf/real.json'], 'lk/a.json')
+      const r = await run({ cwd: root, tasks: ['t'], log })
+      expect(r.outcomes[0]!.sandbox?.fix?.read, said).toContain('x/lk2/b.json')
+    })
+
     it('CONTROL: the link inside a mounted directory reads through', async () => {
       expect(await outcome(['.'], 'config.json'), said).toEqual(['success', false, 'real\n'])
     })

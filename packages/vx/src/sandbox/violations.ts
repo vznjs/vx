@@ -4,7 +4,7 @@
 // task's owner can act on — inside the project, minus the loopback denial
 // no grant can avoid, minus what the task chose to ignore.
 
-import { existsSync, lstatSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs'
 import path from 'node:path'
 import {
   absolutize,
@@ -633,6 +633,8 @@ export async function parseStraceViolations(
   const made = new Set<string>()
   for (const m of text.matchAll(/^W \S+ "(.*)"$/gm))
     made.add(path.posix.normalize(cStringPath(m[1]!)))
+  // What each path on a link chain is, read once for the whole trace.
+  const links = new Map<string, string | null>()
   for (const { syscall, rawPath, errno, dir, read, writes } of deniedCalls(
     text,
     baselines.cwd,
@@ -654,7 +656,7 @@ export async function parseStraceViolations(
     // libs / /proc / /sys / etc. probes are not interesting violations.
     if (!denyAnchors.some((root) => atOrUnder(abs, root))) continue
     // Skip paths the user explicitly allowed (and their descendants).
-    const hid = lexical === abs ? undefined : hiddenLink(lexical, abs, mounted, denyAnchors)
+    const hid = lexical === abs ? undefined : hiddenLink(lexical, abs, mounted, denyAnchors, links)
     const via = hid?.holder
     if (heldBy(abs, allowAbs, denyAnchors) && via === undefined) continue
     // A grant bound as its children around a wall still grants the
@@ -732,6 +734,7 @@ function hiddenLink(
   real: string,
   mounted: Set<string>,
   anchors: readonly string[],
+  links: Map<string, string | null>,
 ): { holder: string; link: string } | undefined {
   if (!existsSync(real)) return undefined
   let at = lexical
@@ -746,7 +749,56 @@ function hiddenLink(
     if (anchors.some((a) => atOrUnder(holder, a)) && !isUnderAny(holder, mounted))
       return { holder, link: path.join(holder, path.basename(at), path.relative(at, lexical)) }
   }
+  // A link the first one leads to (`lk/a.json -> ../lk2/b.json -> …`) lies
+  // on no spelling the task used: with `lk` granted, the open failed on
+  // `lk2`, and the granted target dropped it, a failure no line named.
+  for (const { holder, link } of linkHops(lexical, links)) {
+    if (anchors.some((a) => atOrUnder(holder, a)) && !isUnderAny(holder, mounted))
+      return { holder, link }
+  }
   return undefined
+}
+
+/**
+ * Each link met resolving `p` as the kernel does, component by component
+ * (a `..` after a link climbs from where the link led), with the real
+ * directory holding it and the path as opened through it. Bounded as the
+ * kernel's 40 hops; one that cannot be read ends the walk. `links` holds
+ * each path's answer for one trace: what a link points to, or null.
+ */
+function linkHops(
+  p: string,
+  links: Map<string, string | null>,
+): { holder: string; link: string }[] {
+  const hops: { holder: string; link: string }[] = []
+  let rest = p.split('/').filter((c) => c !== '' && c !== '.')
+  let at = '/'
+  for (let steps = 0; rest.length > 0 && hops.length < 40 && steps < 4096; steps++) {
+    const [name, ...more] = rest
+    rest = more
+    if (name === '..') {
+      at = path.dirname(at)
+      continue
+    }
+    const next = path.join(at, name!)
+    let to = links.get(next)
+    if (to === undefined) {
+      try {
+        to = lstatSync(next).isSymbolicLink() ? readlinkSync(next, 'utf8') : null
+      } catch {
+        break
+      }
+      links.set(next, to)
+    }
+    if (to === null) {
+      at = next
+      continue
+    }
+    hops.push({ holder: at, link: path.join(next, ...more) })
+    if (to.startsWith('/')) at = '/'
+    rest = [...to.split('/').filter((c) => c !== '' && c !== '.'), ...more]
+  }
+  return hops
 }
 
 /**
