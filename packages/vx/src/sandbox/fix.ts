@@ -490,8 +490,8 @@ export function sandboxFix(
   /** The task's own outputs: a write under one is granted its directory. */
   outputs?: Partial<TaskOutputs>,
   /**
-   * The projects nested in this one (absolute): a link write grant is
-   * never spelled into one (`vx lock` refuses it).
+   * The projects nested in this one (absolute): no write grant is
+   * spelled into one (`vx lock` refuses it; `nestedWritesHint` names it).
    */
   nested: readonly string[] = [],
   /** The task's `allow.read` grants, as written: whether it may list its project (`placeheld`). */
@@ -729,14 +729,21 @@ export function nestedWritesHint(
   projectDir: string,
   workspaceRoot: string,
   nested: readonly string[],
+  /** As `sandboxFix`'s: a write there has its own note (`upstreamWritesHint`, `othersOutputsHint`). */
+  upstream: readonly string[] = [],
+  others: readonly OutputOwner[] = [],
 ): SandboxViolation | undefined {
   if (nested.length === 0) return undefined
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
-  const walls = nested.map(toRealPath)
+  // Deepest first: a project nested in a nested one is named itself.
+  const walls = nested.map(toRealPath).sort((a, b) => b.length - a.length)
+  const ups = upstream.map(toRealPath)
+  const owners = ownersIn(others, dirs)
   const entryOf = entriesOnce()
   const hit = new Set<string>()
   for (const v of violations) {
     if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== 'write') continue
+    if (ups.some((u) => atOrUnder(v.path!, u)) || owners.of(v.path) !== undefined) continue
     const wall = walls.find((w) => atOrUnder(v.path!, w))
     if (wall !== undefined) hit.add(wall)
   }

@@ -2096,11 +2096,14 @@ export function rootFileWriteHint(
   workspaceRoot,
 ): SandboxViolation | undefined
 // a refused write in a project nested in this one: no grant reaches it, names the project
+// (the deepest); a dependency's or another task's declared output has its own note
 export function nestedWritesHint(
   violations,
   projectDir,
   workspaceRoot,
   nested,
+  upstream?,
+  others?,
 ): SandboxViolation | undefined
 // a task and its declared outputs, as globs from the workspace root (run.ts builds them from the lock)
 export type OutputOwner = OutputOwnerOf // { id, files, dependency?, folded?, unkeyed?, via? }: dependency = in the reader's dependsOn closure, folded = a key on the way folds it, unkeyed = no key on the way folds it ('here' | 'upstream'), via = the direct dependency to count for 'here' (a group between)

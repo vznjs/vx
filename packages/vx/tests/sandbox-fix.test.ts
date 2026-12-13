@@ -301,6 +301,16 @@ describe('sandboxFix', () => {
     )
     // CONTROL: no write there, no note.
     expect(nestedWritesHint(denials.slice(2), dir, dir, nested)).toBeUndefined()
+    // The deepest project is named; another task's output has its own note.
+    const deep = [at('test/fixtures'), at('test/fixtures/a')]
+    expect(nestedWritesHint(denials.slice(0, 1), dir, dir, deep)?.line).toContain(
+      '(test/fixtures/a/)',
+    )
+    const owner: OutputOwner = { id: 'a#build', files: ['test/fixtures/a/dist/**'] }
+    expect(nestedWritesHint(denials.slice(0, 1), dir, dir, nested, [], [owner])).toBeUndefined()
+    expect(
+      nestedWritesHint(denials.slice(0, 1), dir, dir, nested, [at('test/fixtures/a/dist')]),
+    ).toBeUndefined()
   })
 
   // Angular probes `.git` from a root project: the fix named it for

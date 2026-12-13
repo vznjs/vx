@@ -67,6 +67,8 @@ export function missOutcome(
             node.projectDir,
             args.run.workspaceRoot,
             args.nestedProjectDirs,
+            m.sandbox.upstreamOutputs,
+            owners,
           ),
           othersOutputsHint(
             violations,
