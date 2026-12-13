@@ -837,8 +837,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         `openat(${linkPath[layout]}/src/index.js) = -1 ENOENT  [${realpathSync(ui)}/src/index.js]`,
         `vx: @x/app#test read \`packages/x-ui\` (linked at \`${link}\`), and its key includes ` +
           'no task of @x/ui, so an edit there would not re-run it. Add a `dependsOn` edge that ' +
-          'reaches one (`^build`, or `@x/ui#build` where it keys its sources), or grant it yourself ' +
-          '(`allow.read`).',
+          'reaches one (such as `@x/ui#source`), or grant it yourself (`allow.read`).',
       ]
       const first = testOutcome(await runTest())
       expect(first?.status).toBe('failed')
@@ -1084,8 +1083,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
         expect(r?.sandbox?.lines?.at(-1)).toBe(
           'vx: @x/app#test read `packages/x-core` (linked at `packages/x-ui/node_modules/@x/core`), ' +
             'and its key includes no task of @x/core, so an edit there would not re-run it. Add a ' +
-            '`dependsOn` edge that reaches one (`^build`, or `@x/core#build` where it keys its ' +
-            'sources), or grant it yourself (`allow.read`).',
+            '`dependsOn` edge that reaches one (such as `@x/core#source`), or grant it yourself ' +
+            '(`allow.read`).',
         )
       },
       TIMEOUT,

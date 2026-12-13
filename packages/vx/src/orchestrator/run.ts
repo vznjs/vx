@@ -1327,7 +1327,20 @@ async function runOnBus(
       ),
       // Every locked project: a scoped run (`vx run web#build`) loads only its
       // closure, and a link into another project read "it is no project".
-      projectAt: async (rel) => projectAtDir(rel, workspaceRoot, await locked()),
+      projectAt: async (rel) => {
+        const projects = await locked()
+        const name = projectAtDir(rel, workspaceRoot, projects)
+        const tasks = projects.find((p) => p.name === name)?.config.tasks ?? {}
+        return name === undefined
+          ? undefined
+          : {
+              name,
+              keying: Object.entries(tasks)
+                .filter(([, t]) => t.inputs !== undefined)
+                .map(([t]) => t)
+                .sort(),
+            }
+      },
       outputDirSnapshots,
       deferSave: saveLane.defer,
       deferredSaves,

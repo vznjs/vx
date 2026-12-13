@@ -155,10 +155,10 @@ export interface RunContext {
   unkeyedIgnoredOf?: (projectDir: string) => Promise<readonly string[]>
   /**
    * The id of the project whose directory a workspace-relative path is
-   * (run.ts `projectAtDir`): what a withheld link's hint names for its
-   * `dependsOn` edge. Absent: none is one.
+   * (run.ts `projectAtDir`), and its tasks that declare inputs: what a
+   * withheld link's hint names for its `dependsOn` edge. Absent: none is one.
    */
-  projectAt?: (rel: string) => Promise<string | undefined>
+  projectAt?: (rel: string) => Promise<{ name: string; keying: string[] } | undefined>
   /**
    * Run-scoped list the miss path appends its output-directory snapshot
    * request to, taken at run end (run.ts) instead of right after the save:

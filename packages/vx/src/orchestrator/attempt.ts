@@ -532,13 +532,14 @@ async function classifyExit(
   // leaves out (`outputOwners`' `here`): that dependency is the one to count.
   const owners = reached.length === 0 ? [] : ((await args.run.outputOwners?.(node)) ?? [])
   for (const w of reached) {
-    const project = await args.run.projectAt?.(w.target)
+    const at = await args.run.projectAt?.(w.target)
+    const project = at?.name
     const here = owners.find((o) => o.unkeyed === 'here' && o.id.startsWith(`${project}#`))
     const cut = project === undefined ? undefined : (here?.via ?? here?.id)
     violations.push({
       timestamp: new Date(),
       hint: true,
-      line: withheldLinkLine(node.id, w, project, cut),
+      line: withheldLinkLine(node.id, w, project, at?.keying, cut),
     })
   }
   // A placeholder the task never wrote is not its output: take it back

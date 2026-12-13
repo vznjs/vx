@@ -63,7 +63,7 @@ a cache hit would replay a stale greeting. So the sandbox hides it:
 [2m├─[0m [1m[38;2;239;68;68mSANDBOX VIOLATIONS (1)[0m [2m────────────────────────────────────[0m
 
 openat(node_modules/tools/out/bin/greet) = -1 ENOENT  [/tmp/claude-0/tmp/demo/packages/tools/out/bin/greet]
-vx: app#build read `packages/tools` (linked at `packages/app/node_modules/tools`), and its key includes no task of tools, so an edit there would not re-run it. Add a `dependsOn` edge that reaches one (`^build`, or `tools#build` where it keys its sources), or grant it yourself (`allow.read`).
+vx: app#build read `packages/tools` (linked at `packages/app/node_modules/tools`), and its key includes no task of tools, so an edit there would not re-run it. Add a `dependsOn` edge that reaches one (`^build`, or `tools#build`), or grant it yourself (`allow.read`).
 ```
 
 vx names the link the task read through and the edge that makes the read
