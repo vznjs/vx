@@ -1874,6 +1874,7 @@ export function withheldLinkLine(
   taskId: string,
   w: WithheldLink,
   project: string | undefined,
+  keying?: readonly string[], // the project's tasks that declare inputs: the edge named is one of them
   cut?: string, // the dependency to count: inputs.tasks left it out, and a task there is behind it
 ): string
 
