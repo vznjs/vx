@@ -954,6 +954,7 @@ async function writeLock(
   const strays = check.reviewFiles ? await strayCopies(check) : []
   for (const file of strays) sayNotice('warn', 'vx lock', strayLine(root, file))
   warnUnread(root, check, 'vx lock', strays)
+  await warnIgnoredWorkspace(root, 'vx lock')
   // `import.meta.dir` in a command locks this checkout's path: another
   // checkout's `--check` fails and its keys differ.
   const at = new RegExp(`${RegExp.escape(root)}(?![^/\\s"'])`)
@@ -1357,6 +1358,30 @@ function warnUnread(root: string, check: GraphCheck, verb: string, strays: strin
   }
 }
 
+/**
+ * The workspace config and the locks git ignores (a `.vx` line, as `.turbo`
+ * and `.nx` are ignored): runs here pass, and a clone has no workspace, so
+ * CI said only "no .vx/workspace.ts". Tracked ones git reports as kept.
+ */
+async function warnIgnoredWorkspace(root: string, verb: string): Promise<void> {
+  const ws = await workspaceFile(root)
+  const files = [
+    ...(ws === null ? [] : [relPosix(root, ws)]),
+    LOCKFILE_NAME,
+    DEPENDENCIES_LOCK_NAME,
+  ]
+  const ignored = checkIgnoreSync(root, files)
+  if (ignored === null || ignored.size === 0) return
+  sayNotice(
+    'warn',
+    verb,
+    `git ignores ${listed(
+      files.filter((f) => ignored.has(f)),
+      3,
+    )}, so a clone (CI) finds no workspace — unignore them and commit .vx/; vx keeps .vx/cache ignored itself`,
+  )
+}
+
 /** One `vx lock --check` problem: its code is what an agent branches on. */
 interface LockProblem {
   code: string
@@ -1433,6 +1458,7 @@ async function checkLock(root: string, json: boolean): Promise<number> {
   // config whose edit changed nothing.
   warnShadowed(root, check, 'vx lock --check')
   warnUnread(root, check, 'vx lock --check', check.reviewFiles ? await strayCopies(check) : [])
+  await warnIgnoredWorkspace(root, 'vx lock --check')
   const { broken } = check
   const metas = configured(check.all)
   const bare = bareProjects(check.all, check.tasked)

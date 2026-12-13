@@ -384,6 +384,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'history-p50s',
     'history-scale',
     'history.unsafe',
+    'ignored-workspace',
     'info-bad-setting-env',
     'info-broken-workspace',
     'info-corrupt-index',

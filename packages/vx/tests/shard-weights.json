@@ -283,6 +283,7 @@
   "ignored-glob-warning.test.ts": 752,
   "ignored-inputs.test.ts": 20968,
   "ignored-outputs.test.ts": 2138,
+  "ignored-workspace.test.ts": 1300,
   "in-run-writes.test.ts": 9417,
   "index-schema-race.test.ts": 132,
   "index-write-wait.test.ts": 811,

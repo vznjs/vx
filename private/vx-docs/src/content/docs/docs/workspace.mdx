@@ -668,6 +668,9 @@ Look at the second line: the old command, then the new one. Run `vx lock` to tak
 ### Every message, word for word
 
 - **`no .vx/workspace.ts in …`.** Run `vx init` at the workspace root. It writes `.vx/workspace.ts`, which marks the root. A file above your git checkout does not count.
+- **`… git ignores …, so no commit holds it`.**
+
+  A `.vx` line in `.gitignore` kept the workspace out of git. Remove it and commit `.vx/`: vx keeps `.vx/cache` ignored itself. `vx lock` warns the same way: `git ignores …, so a clone (CI) finds no workspace`.
 - **`… belongs to another user, so vx does not take its directory as your workspace`.**
 
   Outside git, vx ignores a `.vx/workspace.ts` another user owns. Run vx in a checkout you own.

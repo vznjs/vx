@@ -7,6 +7,7 @@ import { lstat, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { ProjectConfig, WorkspaceConfig } from '../config.js'
 import {
+  checkIgnoreSync,
   ConfigsRefused,
   executablePath,
   gitCaseArgs,
@@ -66,6 +67,24 @@ export const PROJECT_CONFIG_FILENAMES = [
 ]
 
 /**
+ * A `.vx/workspace.ts` from `start` up to `top` that git's rules ignore
+ * (git-root-relative), or null: the top-level one first, where a workspace
+ * usually sits and a bare `.vx` line ignores every level alike. One spawn,
+ * only on the refusal path.
+ */
+function ignoredWorkspaceFile(start: string, top: string): string | null {
+  const rels: string[] = []
+  for (let d = start; ; d = path.dirname(d)) {
+    const rel = relPosix(top, d)
+    if (rel.startsWith('..')) break
+    rels.push(rel === '' ? '.vx/workspace.ts' : `${rel}/.vx/workspace.ts`)
+    if (d === top || d === path.dirname(d)) break
+  }
+  const ignored = checkIgnoreSync(top, rels)
+  return rels.findLast((r) => ignored?.has(r) === true) ?? null
+}
+
+/**
  * The workspace root for `start`: the directory holding the first
  * `.vx/workspace.*` up to the git top-level (or `/` outside git) ({@link
  * workspaceFile}). Nothing else decides it. Throws `VX_E_NO_WORKSPACE`, naming
@@ -108,6 +127,19 @@ export async function findWorkspaceRoot(
       )
     }
     const headline = `no .vx/workspace.ts in ${start} or a parent${top === null ? '' : ' up to the git root'}`
+    // A `.vx` line in .gitignore (as `.turbo` is ignored) kept the workspace
+    // out of every commit: a clone's CI was told to `vx init` one it has.
+    const ignored = top === null ? null : ignoredWorkspaceFile(start, top)
+    if (ignored !== null) {
+      const fix = `unignore ${ignored} and commit .vx/ (vx keeps .vx/cache ignored itself)`
+      throw refusal(
+        { headline: `${headline}: git ignores ${ignored}, so no commit holds it`, fix },
+        {
+          code: 'VX_E_NO_WORKSPACE',
+          message: `${headline}: git ignores ${ignored}, so no commit holds it — ${fix}`,
+        },
+      )
+    }
     throw refusal(
       { headline, fix: 'vx init' },
       { code: 'VX_E_NO_WORKSPACE', message: `${headline} — run \`vx init\` to create one` },
