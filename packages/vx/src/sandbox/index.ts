@@ -36,5 +36,11 @@ export {
   type WithheldLink,
   type WriteReach,
 } from './request.js'
-export { misrootedWriteHint, othersOutputsHint, rootFileWriteHint, sandboxFix } from './fix.js'
+export {
+  misrootedWriteHint,
+  nestedWritesHint,
+  othersOutputsHint,
+  rootFileWriteHint,
+  sandboxFix,
+} from './fix.js'
 export type { OutputOwner } from './fix.js'

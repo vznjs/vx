@@ -2078,7 +2078,7 @@ export function sandboxFix(
   inputs?: Pick<InputsConfig, 'files' | 'workspaceFiles'>, // a cached task's: a write under files is granted exactly
   upstream?: readonly string[], // the dependencies' outputs: a write there is their task's, never a grant
   outputs?: Partial<TaskOutputs>, // a write under one is granted its directory
-  nested?: readonly string[], // projects nested in this one: a link write grant is never spelled into one
+  nested?: readonly string[], // projects nested in this one: no write grant is spelled into one
   reads?: readonly string[], // its allow.read as written
   ignored?: (dir: string) => boolean, // whether git ignores new files in a project directory (miss-outcome asks git, once a run each)
   others?: readonly OutputOwner[], // other tasks' declared outputs: a write there is never a grant, and a folder grant reaching one is narrowed to the files
@@ -2094,6 +2094,16 @@ export function rootFileWriteHint(
   violations,
   projectDir,
   workspaceRoot,
+): SandboxViolation | undefined
+// a refused write in a project nested in this one: no grant reaches it, names the project
+// (the deepest); a dependency's or another task's declared output has its own note
+export function nestedWritesHint(
+  violations,
+  projectDir,
+  workspaceRoot,
+  nested,
+  upstream?,
+  others?,
 ): SandboxViolation | undefined
 // a task and its declared outputs, as globs from the workspace root (run.ts builds them from the lock)
 export type OutputOwner = OutputOwnerOf // { id, files, dependency?, folded?, unkeyed?, via? }: dependency = in the reader's dependsOn closure, folded = a key on the way folds it, unkeyed = no key on the way folds it ('here' | 'upstream'), via = the direct dependency to count for 'here' (a group between)

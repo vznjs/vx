@@ -2778,6 +2778,9 @@ pack: {
 - `'~/.npm/'`: a refused write deeper in a hidden home folder names that
   folder (`~/.local/share/<tool>` under `~/.local`), not the hash folder
   a cache wrote that run.
+- A refused write in a project nested in the task's own gets no grant:
+  its folder is walled. A task of that project writes there, or the
+  command writes in this project or under `$TMPDIR`.
 - A refused write to a dependency's declared outputs gets no grant: that
   task writes them. Run it, without `--exclude-dependencies`, or keep the
   task from rebuilding it.

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import type { SandboxViolation } from '../src/exec/index.js'
 import {
   misrootedWriteHint,
+  nestedWritesHint,
   othersOutputsHint,
   rootFileWriteHint,
   sandboxFix,
@@ -269,6 +270,47 @@ describe('sandboxFix', () => {
     ).toEqual({
       read: ['packages/a/tsconfig.json', 'tsconfig.json'],
     })
+  })
+
+  // A test built its fixture projects (astro's sitemap): the fix granted
+  // each nested project's folder for writing, and the run refused that grant.
+  it('grants no write in a nested project, and says why', () => {
+    const at = (p: string) => path.join(dir, p)
+    const nested = [at('test/fixtures/a'), at('test/fixtures/b')]
+    const denials = [
+      v('mkdir(test/fixtures/a/dist) = -1 EROFS', ['write'], at('test/fixtures/a/dist')),
+      v('openat(test/fixtures/b/out.txt) = -1 EROFS', ['write'], at('test/fixtures/b/out.txt')),
+      v('mkdir(cache) = -1 EROFS', ['write'], at('cache')),
+    ]
+    const fix = sandboxFix(
+      denials,
+      dir,
+      dir,
+      undefined,
+      { files: ['src/**'] },
+      [],
+      undefined,
+      nested,
+    )
+    // CONTROL: the project's own folder is still granted.
+    expect(fix).toEqual({ write: ['cache/'] })
+    expect(nestedWritesHint(denials, dir, dir, nested)?.line).toBe(
+      'vx: the task wrote in projects nested in this one (test/fixtures/a/, test/fixtures/b/), ' +
+        'which no write grant reaches: a task of that project writes there, or have the command ' +
+        'write in this project or under $TMPDIR.',
+    )
+    // CONTROL: no write there, no note.
+    expect(nestedWritesHint(denials.slice(2), dir, dir, nested)).toBeUndefined()
+    // The deepest project is named; another task's output has its own note.
+    const deep = [at('test/fixtures'), at('test/fixtures/a')]
+    expect(nestedWritesHint(denials.slice(0, 1), dir, dir, deep)?.line).toContain(
+      '(test/fixtures/a/)',
+    )
+    const owner: OutputOwner = { id: 'a#build', files: ['test/fixtures/a/dist/**'] }
+    expect(nestedWritesHint(denials.slice(0, 1), dir, dir, nested, [], [owner])).toBeUndefined()
+    expect(
+      nestedWritesHint(denials.slice(0, 1), dir, dir, nested, [at('test/fixtures/a/dist')]),
+    ).toBeUndefined()
   })
 
   // Angular probes `.git` from a root project: the fix named it for
