@@ -16,7 +16,12 @@ import {
   type SandboxViolation,
   signalExitCode,
 } from '../exec/index.js'
-import { keyedOutsideGrants, outputsOutsideWrites, sandboxReads } from '../sandbox/index.js'
+import {
+  inputFolders,
+  keyedOutsideGrants,
+  outputsOutsideWrites,
+  sandboxReads,
+} from '../sandbox/index.js'
 import { isLocalExecutor, localExecutor } from './local-executor.js'
 import { inputFilesOf } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
@@ -414,7 +419,10 @@ async function runAttempt(
   try {
     running = Promise.resolve(
       refused
-        ? refusedResult(unseen, unwritable, node.projectDir, args.run.workspaceRoot)
+        ? refusedResult(unseen, unwritable, node.projectDir, args.run.workspaceRoot, [
+            { base: node.projectDir, globs: cfg.inputs?.files ?? [] },
+            { base: args.run.workspaceRoot, globs: cfg.inputs?.workspaceFiles ?? [] },
+          ])
         : watchedExecute(args.executor, args.executor.execute(req)),
     )
   } catch (thrown) {
@@ -668,6 +676,7 @@ function refusedResult(
   unwritable: readonly { readonly shown: string; readonly grant: string }[],
   projectDir: string,
   workspaceRoot: string,
+  inputs: readonly { readonly base: string; readonly globs: readonly string[] }[] = [],
 ): ExecuteResult {
   const timestamp = new Date()
   const listed = (paths: readonly string[]): string =>
@@ -681,13 +690,28 @@ function refusedResult(
     const rel = path.relative(projectDir, abs)
     return rel.startsWith('..') || path.isAbsolute(rel) ? abs : rel
   }
-  const denied: SandboxViolation[] = unseen.map((p) => ({
-    line: `vx: an input outside the read grants: ${shown(p)}`,
-    timestamp,
-    target: p,
-    path: p,
-    ignorable: ['read'],
-  }))
+  // A folder an input glob names whole (`src/**`) is granted as one: a
+  // grant per file failed the next run again on the next new file.
+  const folders = inputFolders(unseen, inputs)
+  const inFolder = new Set([...folders.values()].flat())
+  const denied: SandboxViolation[] = [
+    ...[...folders].map(([dir, files]) => ({
+      line: `vx: inputs outside the read grants: ${shown(dir)}/ (${files.length} ${files.length === 1 ? 'file' : 'files'})`,
+      timestamp,
+      target: dir,
+      path: dir,
+      ignorable: ['read'] as const,
+    })),
+    ...unseen
+      .filter((p) => !inFolder.has(p))
+      .map((p) => ({
+        line: `vx: an input outside the read grants: ${shown(p)}`,
+        timestamp,
+        target: p,
+        path: p,
+        ignorable: ['read'] as const,
+      })),
+  ]
   const unwrote: SandboxViolation[] = unwritable.map(({ shown }) => ({
     line: `vx: an output outside the write grants: ${shown}`,
     timestamp,

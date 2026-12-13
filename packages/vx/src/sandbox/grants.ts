@@ -30,7 +30,7 @@ import {
 } from './paths.js'
 import type { SandboxedRunArgs } from './runtime.js'
 import { wallsGlobsReach } from './seatbelt.js'
-import { homeSpelling, jsString } from './paths.js'
+import { homeSpelling, isCredential, jsString } from './paths.js'
 
 /**
  * Canonical form of every path the sandbox policy is expressed in.
@@ -757,5 +757,43 @@ export function outputsOutsideWrites(
       const rel = base === projectDir ? o : path.relative(projectDir, resolve(base, o))
       out.push({ shown: rel, grant: grantFor(rel) })
     }
+  return out
+}
+
+/**
+ * The folders whose files a task's inputs glob whole (`src/**`, no
+ * negation inside), holding refused inputs: the grant to suggest in their
+ * place. Granting each file listed 31 of them, and the next new source file
+ * failed the run again. Keyed by the folder, each with the refused files
+ * under it; a file no such glob names stays out.
+ */
+export function inputFolders(
+  unseen: readonly string[],
+  inputs: readonly { readonly base: string; readonly globs: readonly string[] }[],
+): Map<string, string[]> {
+  const heads: string[] = []
+  for (const { base, globs } of inputs) {
+    const negated = globs
+      .filter((g) => g.startsWith('!'))
+      .map((g) => path.resolve(base, g.slice(1)))
+    for (const g of globs) {
+      const m = /^(.+?)\/\*\*(?:\/\*)?$/.exec(g)
+      if (m === null || wildcardAt(m[1]!) !== -1 || m[1]!.startsWith('!')) continue
+      const head = path.resolve(base, m[1]!)
+      if (negated.some((n) => atOrUnder(n, head) || atOrUnder(head, n))) continue
+      heads.push(head)
+    }
+  }
+  const out = new Map<string, string[]>()
+  for (const f of unseen) {
+    // The shallowest: one grant for the folder a glob names.
+    const head = heads
+      .filter((h) => atOrUnder(f, h) && f !== h)
+      .sort((a, b) => a.length - b.length)[0]
+    if (head !== undefined) out.set(head, [...(out.get(head) ?? []), f])
+  }
+  // A folder holding a credential file (`src/.env`) is no grant to
+  // suggest: named alone, that file gets none (sandbox/fix.ts).
+  for (const [head, files] of out) if (files.some((f) => isCredential(f, []))) out.delete(head)
   return out
 }

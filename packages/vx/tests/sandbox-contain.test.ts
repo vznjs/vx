@@ -1,7 +1,7 @@
 // A sandboxed task's outputs must lie in its write grants (M 2026-12-13):
 // `outputsOutsideWrites` names the ones no grant covers, before the run.
 import { describe, expect, it } from 'bun:test'
-import { outputsOutsideWrites } from '../src/sandbox/index.js'
+import { inputFolders, outputsOutsideWrites } from '../src/sandbox/index.js'
 
 const project = '/w/p'
 const named = (write: string[], files: string[], workspaceFiles: string[] = []) =>
@@ -54,5 +54,40 @@ describe('outputsOutsideWrites', () => {
       { shown: '*.tsbuildinfo', grant: '*.tsbuildinfo' },
       { shown: '../gen/*.ts', grant: '../gen/' },
     ])
+  })
+})
+
+// A root task keying two packages' sources (`packages/a/src/**`) outside
+// its read grants was told to grant each of 31 files; the next new file
+// refused the run again. The folder a glob names whole is the grant.
+describe('inputFolders', () => {
+  const folders = (unseen: string[], files: string[], workspaceFiles: string[] = []) =>
+    Object.fromEntries(
+      inputFolders(unseen, [
+        { base: project, globs: files },
+        { base: '/w', globs: workspaceFiles },
+      ]),
+    )
+
+  it('names the folder a glob takes whole, with its refused files', () => {
+    expect(folders(['/w/p/src/a.ts', '/w/p/src/b/c.ts'], ['src/**'])).toEqual({
+      '/w/p/src': ['/w/p/src/a.ts', '/w/p/src/b/c.ts'],
+    })
+    expect(folders(['/w/x/src/a.ts'], [], ['x/src/**/*'])).toEqual({
+      '/w/x/src': ['/w/x/src/a.ts'],
+    })
+    // The shallowest of two.
+    expect(folders(['/w/p/src/b/c.ts'], ['src/b/**', 'src/**'])).toEqual({
+      '/w/p/src': ['/w/p/src/b/c.ts'],
+    })
+  })
+
+  it('CONTROL: a file, a narrower glob, or a negation inside keeps the files', () => {
+    expect(folders(['/w/p/package.json'], ['package.json', 'src/**'])).toEqual({})
+    expect(folders(['/w/p/src/a.ts'], ['src/**/*.ts'])).toEqual({})
+    expect(folders(['/w/p/src/a.ts'], ['src/**', '!src/gen/**'])).toEqual({})
+    expect(folders(['/w/p/src/a.ts'], ['s*/**'])).toEqual({})
+    // A credential file in it: the folder is no grant to suggest.
+    expect(folders(['/w/p/src/a.ts', '/w/p/src/.env'], ['src/**'])).toEqual({})
   })
 })

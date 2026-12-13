@@ -388,9 +388,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
   // Inputs must lie in the read grants (M 2026-12-13): the hollow pass
   // never happens, cached or not, whatever opens the folder.
   const refusedLines = [
-    'vx: an input outside the read grants: src/main.go',
+    'vx: inputs outside the read grants: src/ (1 file)',
     "vx: this task's inputs hold files its sandbox grants no read of, so it was not run: " +
-      "src/main.go. Grant it, e.g. `allow: { read: ['src/main.go'] }`.",
+      "src/main.go. Grant it, e.g. `allow: { read: ['src'] }`.",
   ]
   it('a task whose grants hide its inputs is refused before it lists them', async () => {
     expect(await hollow(['package.json'])).toEqual(['failed', refusedLines])
@@ -430,7 +430,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines?.at(-1)]).toEqual([
       'failed',
       "vx: this task's inputs hold files its sandbox grants no read of, so it was not run: " +
-        "lib/a.txt, lib/b.txt. Grant it, e.g. `allow: { read: ['lib/a.txt', 'lib/b.txt'] }`.",
+        "lib/a.txt, lib/b.txt. Grant it, e.g. `allow: { read: ['lib'] }`.",
     ])
   })
 
@@ -877,7 +877,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
         ? [
             'failed',
             "vx: this task's inputs hold files its sandbox grants no read of, so it was not run: " +
-              "src/a.ts. Grant it, e.g. `allow: { read: ['src/a.ts'] }`.",
+              "src/a.ts. Grant it, e.g. `allow: { read: ['src'] }`.",
           ]
         : ['success', undefined],
     )
