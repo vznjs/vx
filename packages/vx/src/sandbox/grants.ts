@@ -771,26 +771,47 @@ export function inputFolders(
   unseen: readonly string[],
   inputs: readonly { readonly base: string; readonly globs: readonly string[] }[],
 ): Map<string, string[]> {
-  const heads: string[] = []
+  // Each head names the folder over a file, if one: a literal one itself,
+  // one with a segment wildcard (`packages/*/src`) the ancestor it matches.
+  const heads: ((f: string) => string | undefined)[] = []
   for (const { base, globs } of inputs) {
     const negated = globs
       .filter((g) => g.startsWith('!'))
       .map((g) => path.resolve(base, g.slice(1)))
     for (const g of globs) {
       const m = /^(.+?)\/\*\*(?:\/\*)?$/.exec(g)
-      if (m === null || wildcardAt(m[1]!) !== -1 || m[1]!.startsWith('!')) continue
+      if (m === null || m[1]!.startsWith('!')) continue
       const head = path.resolve(base, m[1]!)
       // The base itself (`./**`) is no folder to name: its grant is `.`.
       if (head === base) continue
-      if (negated.some((n) => atOrUnder(n, head) || atOrUnder(head, n))) continue
-      heads.push(head)
+      if (wildcardAt(head) === -1) {
+        if (negated.some((n) => atOrUnder(n, head) || atOrUnder(head, n))) continue
+        heads.push((f) => (atOrUnder(f, head) && f !== head ? head : undefined))
+        continue
+      }
+      // Segment wildcards only, and no negation to weigh against them.
+      if (
+        negated.length > 0 ||
+        /\*\*|[[{\\]/.test(m[1]!) ||
+        !atOrUnder(head.slice(0, wildcardAt(head)), base)
+      )
+        continue
+      const glob = globOf(head)
+      const depth = head.split(path.sep).length
+      heads.push((f) => {
+        const parts = f.split(path.sep)
+        if (parts.length <= depth) return undefined
+        const at = parts.slice(0, depth).join(path.sep)
+        return glob.match(at) ? at : undefined
+      })
     }
   }
   const out = new Map<string, string[]>()
   for (const f of unseen) {
     // The shallowest: one grant for the folder a glob names.
     const head = heads
-      .filter((h) => atOrUnder(f, h) && f !== h)
+      .map((h) => h(f))
+      .filter((h): h is string => h !== undefined)
       .sort((a, b) => a.length - b.length)[0]
     if (head !== undefined) out.set(head, [...(out.get(head) ?? []), f])
   }
