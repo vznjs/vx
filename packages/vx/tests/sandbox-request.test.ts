@@ -1430,8 +1430,8 @@ describe('reachedWithheld', () => {
   })
 
   // `tsc -b` in a task granted and keyed to read a referenced package
-  // rebuilt it: its refused writes there earned "grant and key the files
-  // yourself", which the task had done.
+  // rebuilt it: its refused writes there earned "grant it yourself", which
+  // the task had done.
   it('a refused write under a withheld dependency names none of it', () => {
     const lib = { dir: '/ws/packages/lib', name: 'lib', target: 'packages/lib', link: 'l' }
     const v = (p: string, ignorable: readonly ('read' | 'write')[]) => ({

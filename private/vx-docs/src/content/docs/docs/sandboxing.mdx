@@ -333,9 +333,9 @@ An edit to the config is a **miss**: the build runs with it.
 </div>
 </Compare>
 
-<Quiz q="A test runner reads fixtures/ but its result never depends on their content. Which line do you add?">
-  Only the grant, `read: ['fixtures/']`. Skip the input line: an input re-runs the task on every
-  edit, and this one would never change the result.
+<Quiz q="A test runner reads fixtures/ but its result never depends on their content. What do you add?">
+  Only the grant, `read: ['fixtures/']`. Leave it out of `inputs`: an input re-runs the task on
+  every edit, and this one would never change the result.
 </Quiz>
 
 <Takeaway>turn any violation into a grant, and decide whether it also belongs in the key.</Takeaway>

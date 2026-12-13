@@ -682,7 +682,7 @@ interface KeyScope {
 const keyOf = (args: Pick<SandboxedRunArgs, 'keyRoot' | 'keyNested'>): KeyScope | undefined =>
   args.keyRoot === undefined ? undefined : { root: args.keyRoot, nested: args.keyNested ?? [] }
 
-/** What under .git names the commit checked out: `git rev-parse HEAD` keys a read there. */
+/** What under .git names the commit checked out: git reads its whole git dir with it. */
 const GIT_COMMIT_FILES = /^(?:HEAD|ORIG_HEAD|FETCH_HEAD|packed-refs|refs|logs|objects)$/
 
 /**
@@ -783,7 +783,7 @@ async function hiddenReadsNotes(
     !hidden.some((p) => atOrUnder(p, toRealPath(key.root)))
   )
     return plain()
-  // A note never breaks a run: with no owners known it keys as before.
+  // A note never breaks a run: with no owners known it is the plain note.
   const known = await args.outputOwners().catch(() => undefined)
   if (known === undefined) return plain()
   const others = othersOutputsAt(known.owners, args.reportWithin, known.root)

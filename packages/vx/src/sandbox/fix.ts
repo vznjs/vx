@@ -372,8 +372,8 @@ export function othersOutputsHint(
 ): SandboxViolation | undefined {
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
   const owners = ownersIn(others, dirs)
-  const entryOf = entriesOnce()
   const ups = upstream.map(toRealPath)
+  const entryOf = entriesOnce()
   const hit = new Map<string, string>()
   for (const v of violations) {
     const want = kind === 'write' ? 'write' : 'read'
