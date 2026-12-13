@@ -725,6 +725,41 @@ export default [
     steps: [{ run: 'build', expect: { exit: 0, files: { 'out/gen.txt': 'one\n' } } }],
   }),
 
+  // #6333: `go build` at a repo's root stamps the build with `git status`,
+  // whose index refresh writes in the repository's data, which isolation
+  // keeps read-only. vx failed the task on that refused write.
+  defineCase({
+    id: 'sandbox/root-package-git-status-passes',
+    category: 'sandbox',
+    kind: 'correctness',
+    title: 'An isolated task of the root package may run `git status` over a stale index',
+    why: 'Build tools stamp what they build with the repository state, and `git status` refreshes git’s index as it reads it. Isolation keeps the repository read-only, so that refresh is refused and git goes on without it. A sandbox that fails the task for it fails every such build run from the root.',
+    from: ['sandbox-outside-git.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            build: {
+              command:
+                'git status --short > /dev/null && mkdir -p out && cat tools/gen.txt > out/gen.txt',
+              inputs: ['tools/**'],
+              outputs: ['out/**'],
+              sandbox: { read: ['.', '.git'] },
+            },
+          },
+          files: { 'tools/gen.txt': 'one\n' },
+        },
+      },
+    },
+    steps: [
+      { commit: 'tools' },
+      { sh: 'touch -d "@$(( $(date +%s) + 5 ))" tools/gen.txt' },
+      { run: 'build', expect: { exit: 0, files: { 'out/gen.txt': 'one\n' } } },
+    ],
+  }),
+
   // 310550e: a literal output that is a link out of its project, or a
   // dangling one, was saved empty, and the next run replayed nothing.
   defineCase({
