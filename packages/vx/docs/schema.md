@@ -2255,6 +2255,11 @@ interface SandboxIgnore {
 - `node --test` under `sandbox: {}`: it lists that empty directory,
   finds no test file and passes. A task with `inputs` that passes so
   gets a warning saying its directory was hidden.
+- `vitest run` under `read: ['src/**']`: it lists its project, never
+  sees `test/`, and passes. On Linux a task with `inputs` that passes so
+  gets a warning naming the hidden folder.
+- That warning names a folder holding files of a kind its inputs hold
+  elsewhere (`.ts`): never a dot folder, `node_modules` or an output.
 - `~/.cache`, `/etc`, the toolchain: the read wall is the workspace root,
   so paths outside it stay readable.
 - `inputs: { runtime: ['node -v'] }`: a path outside the workspace is in

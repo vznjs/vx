@@ -495,6 +495,62 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     ])
   })
 
+  // vitest under `read: ['src/**']`, inputs `src/**`: it listed its project,
+  // never saw `test/`, passed and was cached, its failing test never run.
+  const alike = async (files: Record<string, string>) => {
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: {
+        exec: { command: 'ls > /dev/null', sandbox: { allow: { read: ['src/**', 'package.json'] } } },
+        cache: true, inputs: { files: ['src/**', 'package.json'] }, outputs: { files: [] },
+      },
+      b: { exec: { command: 'true' }, cache: true, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } },
+      } }\n`,
+      files: { 'src/main.go': 'package main\n', ...files },
+    })
+    const r = await run({ cwd: root, tasks: ['app#t'], log: quiet })
+    return [r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]
+  }
+
+  it('is named beside a pass that hid a folder of files like its inputs', async () => {
+    expect(await alike({ 'test/main_test.go': 'package main\n' })).toEqual([
+      'success',
+      [
+        `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+          `folders holding files like its inputs, so it never saw them and the pass may be ` +
+          `hollow: ${root}/packages/app (it hid test). If the task reads what they hold, grant ` +
+          "them, e.g. `allow: { read: ['test/'] }`, and, if the output depends on it, key it: " +
+          "`inputs: { files: ['test/**'] }`.",
+      ],
+    ])
+  })
+
+  it('CONTROL: a root task names no nested project it hid', async () => {
+    await addProject(root, 'app', { files: { 'src/main.go': '' } })
+    await mkdir(path.join(root, 'lib', 'sub'), { recursive: true })
+    await writeFile(path.join(root, 'lib', 'sub', 'a.go'), '')
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default { tasks: { t: {
+        exec: { command: 'ls > /dev/null', sandbox: { allow: { read: ['lib/**', 'package.json'] } } },
+        cache: true, inputs: { files: ['lib/**', 'package.json'] }, outputs: { files: [] },
+      } } }\n`,
+    )
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
+  })
+
+  it('CONTROL: a hidden file, another kind, a dot folder or an output names nothing', async () => {
+    expect(
+      await alike({
+        'notes.go': '',
+        'docs/a.md': '',
+        '.ci/a.go': '',
+        'node_modules/x/a.go': '',
+        'dist/a.go': '',
+      }),
+    ).toEqual(['success', []])
+  })
+
   it('CONTROL: an uncached pass that hid no input file names nothing', async () => {
     const app = await addProject(root, 'app', {
       config: `export default { tasks: { t: {

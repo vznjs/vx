@@ -774,7 +774,11 @@ project the sandbox showed in part, hiding its inputs: a cached task's
 keyed files (`TaskInputs.files`, handed over as `keyedFiles`), an
 uncached one's input files, resolved only then (`ExecuteSandbox.inputFiles`). With only
 `go.mod` granted, the fix line for its first read, `go build ./...`
-found no package, built nothing and passed. Each is a run warning,
+found no package, built nothing and passed. One that hid no input gets a fourth
+when a folder it hid holds a file of a kind (extension) its inputs hold
+in another folder there (`hiddenAlike`, a walk of 500 entries each):
+vitest under `read: ['src/**']` never saw `test/`, passed and was
+cached. Never a dot folder, `node_modules` or a declared output. Each is a run warning,
 `[vx] <task>: …`, counted in the footer: `vx run build --all` prints no
 passing task's frame.
 

@@ -330,9 +330,9 @@ export async function addHints(
     ).filter((p) => atOrUnder(p.dir, project))
     if (partial.length > 0) {
       const root = toRealPath(args.keyRoot)
-      const keyed = inputsAt(
-        args.keyedFiles?.map((f) => f.path) ?? (await args.inputFiles?.().catch(() => [])) ?? [],
-      )
+      const files =
+        args.keyedFiles?.map((f) => f.path) ?? (await args.inputFiles?.().catch(() => [])) ?? []
+      const keyed = inputsAt(files)
       const unseen = partial
         .map(({ dir, hidden }) => ({
           dir,
@@ -341,6 +341,18 @@ export async function addHints(
         .filter((p) => p.hidden.length > 0)
       if (unseen.length > 0)
         violations.push(listedInPartHint(unseen, args.reportWithin, args.keyRoot, undefined, true))
+      else {
+        // It hid no input, but a folder of files like its inputs in another
+        // folder: vitest under `read: ['src/**']` listed its project, never
+        // saw `test/`, passed and was cached, its failing test never run.
+        const alike = await hiddenAlike(
+          partial,
+          files.map((f) => path.join(root, f)),
+          args,
+        )
+        if (alike.length > 0)
+          violations.push(hiddenAlikeHint(alike, args.reportWithin, keyOf(args)))
+      }
     }
   }
   // Last: the notes above ask whether nothing else was said.
@@ -622,6 +634,91 @@ function listedInPart(
     if (hidden.length > 0 && !out.some((o) => o.dir === dir)) out.push({ dir, hidden })
   }
   return out.sort((a, b) => b.dir.length - a.dir.length || (a.dir < b.dir ? -1 : 1))
+}
+
+/**
+ * Of each folder listed in part, the folders it hid that hold a file of a
+ * kind (extension) the task's inputs hold in another folder under it:
+ * never a dot folder, `node_modules`, a task's declared output or a nested
+ * project. A capped walk each.
+ */
+async function hiddenAlike(
+  partial: readonly { dir: string; hidden: readonly string[] }[],
+  inputs: readonly string[],
+  args: SandboxedRunArgs,
+): Promise<{ dir: string; hidden: string[] }[]> {
+  if (inputs.length === 0) return []
+  const outputs = [...(args.ownedOutputs ?? []), ...(args.upstreamOutputs ?? [])].map(toRealPath)
+  // A project nested in this one has tasks of its own: not this task's to read.
+  const nested = (args.keyNested ?? []).map(toRealPath)
+  const known = await args.outputOwners?.().catch(() => undefined)
+  const others =
+    known === undefined ? undefined : othersOutputsAt(known.owners, args.reportWithin, known.root)
+  const out: { dir: string; hidden: string[] }[] = []
+  for (const { dir, hidden } of partial) {
+    const kinds = new Set(
+      inputs
+        .filter((f) => atOrUnder(f, dir) && path.dirname(f) !== dir)
+        .map((f) => path.extname(f))
+        .filter((e) => e !== ''),
+    )
+    if (kinds.size === 0) continue
+    const alike = hidden.filter((n) => {
+      const p = path.join(dir, n)
+      if (n.startsWith('.') || n === 'node_modules') return false
+      if (outputs.some((o) => atOrUnder(p, o)) || others?.of(p) !== undefined) return false
+      if (nested.some((d) => atOrUnder(d, p) || atOrUnder(p, d))) return false
+      return holdsKind(p, kinds)
+    })
+    if (alike.length > 0) out.push({ dir, hidden: alike })
+  }
+  return out
+}
+
+/** The note for `hiddenAlike`'s folders, with the grant and key of the first. */
+function hiddenAlikeHint(
+  alike: readonly { dir: string; hidden: readonly string[] }[],
+  within: string,
+  key: KeyScope | undefined,
+): SandboxViolation {
+  const each = alike.slice(0, 3).map(({ dir, hidden }) => {
+    const more = hidden.length > 4 ? ` and ${hidden.length - 4} more` : ''
+    return `${dir} (it hid ${hidden.slice(0, 4).join(', ')}${more})`
+  })
+  const more = alike.length > 3 ? ` and ${alike.length - 3} more` : ''
+  const first = path.join(alike[0]!.dir, alike[0]!.hidden[0]!)
+  const grant = `${relPosix(toRealPath(within), first)}/`
+  return {
+    timestamp: new Date(),
+    hint: true,
+    line:
+      `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+      `folders holding files like its inputs, so it never saw them and the pass may be ` +
+      `hollow: ${each.join(', ')}${more}. If the task reads what they hold, grant them, e.g. ` +
+      `\`allow: { read: [${jsString(grant)}] }\`${keyEntryHint(first, within, key)}.`,
+  }
+}
+
+/** Whether folder `dir` holds a file whose extension is in `kinds`, within 500 entries. */
+function holdsKind(dir: string, kinds: ReadonlySet<string>): boolean {
+  const stack = [dir]
+  let seen = 0
+  while (stack.length > 0 && seen < 500) {
+    let entries: import('node:fs').Dirent[]
+    try {
+      entries = readdirSync(stack.pop()!, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      if (++seen > 500) break
+      if (e.isDirectory()) {
+        if (!e.name.startsWith('.') && e.name !== 'node_modules')
+          stack.push(path.join(e.parentPath, e.name))
+      } else if (e.isFile() && kinds.has(path.extname(e.name))) return true
+    }
+  }
+  return false
 }
 
 /** Whether a workspace-relative path is, or holds, one of the task's input files. */
