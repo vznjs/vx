@@ -1,5 +1,5 @@
 // The git a verb that never opens the shared store spawns: none. The store
-// root (`~/.vx/<repo id>/cache`) is the repository's id, and a repository
+// root (`~/.cache/vx/stores/<repo id>`) is the repository's id, and a repository
 // with no remote asks `git rev-list --max-parents=0 HEAD` for it; every
 // verb that loaded the workspace asked, `vx --help` included, though only
 // a verb that opens the store reads the answer.

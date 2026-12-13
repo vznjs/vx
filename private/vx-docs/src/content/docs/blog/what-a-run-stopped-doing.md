@@ -40,7 +40,7 @@ There is no `cache.retention` setting.
 
 ## The shared store opens by its index
 
-The store under `~/.vx` opens by its index file. A run never lists its
+The store under `~/.cache/vx/stores` opens by its index file. A run never lists its
 entries or checks their folders.
 
 ## The footer shows only what it measured

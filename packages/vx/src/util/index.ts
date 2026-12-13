@@ -94,6 +94,8 @@ export {
   BRACE_RANGE_LIMIT,
   writableUnder,
   homeDir,
+  cacheHome,
+  storesHome,
 } from './paths.js'
 export {
   claimExitForSignal,

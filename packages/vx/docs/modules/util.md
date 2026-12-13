@@ -716,6 +716,10 @@ export function toPosix(p: string): string
 export function relPosix(from: string, to: string): string
 // `HOME`, else the user database's home, else undefined (a uid with no passwd entry and no HOME)
 export function homeDir(): string | undefined
+// An absolute `$XDG_CACHE_HOME`, else `~/Library/Caches` (macOS) or `~/.cache`; undefined with no home
+export function cacheHome(): string | undefined
+// `<cacheHome>/vx/stores`: every repository's shared store, `<id>` below it
+export function storesHome(): string | undefined
 // `.vx/.gitignore`'s text: vx's machine-local state stays out of git
 export const DOT_VX_GITIGNORE = '/cache\n/tmp\n'
 // `.vx/.gitattributes`'s text: GitHub collapses the machine locks in a diff; git checks them out LF and merges them as text

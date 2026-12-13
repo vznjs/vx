@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { storesUnder } from './helpers/stores.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
 const TIMEOUT = 30_000
@@ -54,17 +55,17 @@ describe('vx info names the store a run opens', () => {
     async () => {
       const [before, after] = homes as [string, string]
       expect((await vx(['run', 'build', '--all'], before)).code).toBe(0)
-      const [id] = readdirSync(path.join(before, '.vx'))
+      const [id] = readdirSync(storesUnder(before))
       const info = await vx(['info', '--format', 'json'], after)
       expect({ code: info.code, err: info.err }).toEqual({ code: 0, err: '' })
       const facts = JSON.parse(info.out) as { cacheStore: string | null; cacheEntries: number }
-      expect(facts.cacheStore).toBe(path.join(after, '.vx', id!, 'cache'))
-      expect(existsSync(path.join(after, '.vx'))).toBe(false)
+      expect(facts.cacheStore).toBe(path.join(storesUnder(after), id!))
+      expect(existsSync(storesUnder(after))).toBe(false)
       // The control: under the home the index recorded, the same store.
       const same = JSON.parse((await vx(['info', '--format', 'json'], before)).out) as {
         cacheStore: string | null
       }
-      expect(same.cacheStore).toBe(path.join(before, '.vx', id!, 'cache'))
+      expect(same.cacheStore).toBe(path.join(storesUnder(before), id!))
     },
     TIMEOUT,
   )

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { restoreEnv } from './helpers/env.js'
 import { addProject, makeWorkspace, type Fixture } from './helpers/orchestrator-fixture.js'
 import { gitIn, gitInitCommit } from './helpers/workspace.js'
+import { storesUnder } from './helpers/stores.js'
 
 const BUILD = `export default { tasks: { build: {
   exec: { command: 'cat in.txt > out.txt' },
@@ -82,8 +83,8 @@ it('a dry prune names what the real prune takes', async () => {
 it('`vx cache clean` clears the store the index recorded too', async () => {
   const a = await moved()
   const stores = () =>
-    readdirSync(path.join(home, '.vx')).filter((id) =>
-      existsSync(path.join(home, '.vx', id, 'cache', 'store.db')),
+    readdirSync(storesUnder(home)).filter((id) =>
+      existsSync(path.join(storesUnder(home), id, 'store.db')),
     )
   expect(stores().length).toBeGreaterThan(0)
   expect(vx(a, 'cache', 'clean')).toEqual(['0', expect.any(String), ''])

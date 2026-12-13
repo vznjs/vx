@@ -142,7 +142,7 @@ matched no files`); a wildcard (`dist/**`) may match nothing beside one
   migration: read its docs page first (below), then follow it. On CI,
   run `bun vx pipeline <name>` with the `github()` plugin (`docs/ci`).
   Never cache `.vx/cache` with `actions/cache`: the local cache lives in
-  `~/.vx`; machines share one through a remote cache plugin
+  `~/.cache/vx/stores`; machines share one through a remote cache plugin
   (`docs/remote-cache`).
 - Every JSON shape is a JSON Schema in `node_modules/@vzn/vx/schemas/`.
 - Reference: `vx docs <words> --format json` searches the reference pages at

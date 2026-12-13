@@ -911,7 +911,7 @@ interface PruneArgs {
   dry?: boolean
   format?: 'pretty' | 'json'
   cacheDir?: string // `--cache-dir`: prune the cache a run with the same flag uses
-  global?: boolean // `--global`: with no bound, clear every ~/.vx/*/cache too
+  global?: boolean // `--global`: with no bound, clear every ~/.cache/vx/stores/* too
   error?: string
 }
 
@@ -972,7 +972,7 @@ shared, so each waits for the other. A dry run takes no lock.
 With neither bound, deletes the cache directory a run would use (`.vx/cache`, `cache.dir`,
 `--cache-dir`) when it holds a `cache.db`, and the store that index
 records (`Cache.storeDir`, else `resolveStoreRoot`): the entries live
-in `~/.vx/<id>/cache`. The recorded store goes only when its `<id>` is
+in `~/.cache/vx/stores/<id>`. The recorded store goes only when its `<id>` is
 one of `repoIdsOf(root)`: an index copied from another workspace named
 that one's store. A target that is `.vx` or holds it (the
 workspace config, the lock, `.vx/.gitignore`) is refused, and so,
@@ -996,7 +996,7 @@ for it (`attachStore`, prepare.ts).
 A cache directory with no store it deletes is held exclusive too
 (`holdCacheDir`): another workspace's run on it died opening it as the
 clear deleted it (ENOENT on its `.gitignore`, SQLite's disk I/O error). `--dry` deletes nothing and takes no lock.
-`--global` adds every `~/.vx/*/cache` and is refused with a bound or
+`--global` adds every `~/.cache/vx/stores/*` and is refused with a bound or
 `--cache-dir`. The output says the store is shared by the repo's
 checkouts and that run history goes.
 

@@ -87,8 +87,16 @@ export function docker(options: DockerOptions): DteAdapter {
       // This machine's store and cache dir at their own paths, shared by
       // every worker: what a worker saves, the run reads.
       const home = process.env['HOME'] || homedir()
-      const store = path.join(home, '.vx')
-      mkdirSync(store, { recursive: true })
+      const xdg = process.env['XDG_CACHE_HOME']
+      // Where core keeps every repository's store (`resolveStoreRoot`).
+      const base =
+        xdg && path.isAbsolute(xdg)
+          ? xdg
+          : process.platform === 'darwin'
+            ? path.join(home, 'Library', 'Caches')
+            : path.join(home, '.cache')
+      const store = path.join(base, 'vx', 'stores')
+      mkdirSync(store, { recursive: true, mode: 0o700 })
       const mounts = [store]
       const cacheEnv: Record<string, string> = {}
       if (a.cacheDir !== undefined) {
@@ -100,6 +108,7 @@ export function docker(options: DockerOptions): DteAdapter {
       const env = {
         ...a.env,
         HOME: inHome,
+        XDG_CACHE_HOME: path.join(inHome, '.cache'),
         ...cacheEnv,
         ...(linux ? {} : { VX_DTE_RELAY: a.relay.replace('127.0.0.1', 'host.docker.internal') }),
         // The checkout is the host's, owned by another user than the container's.
@@ -125,7 +134,7 @@ export function docker(options: DockerOptions): DteAdapter {
           ...(asUser ? ['--user', `${uid}:${process.getgid?.() ?? uid}`] : []),
           ...mounts.flatMap((m) => [
             '--volume',
-            `${m}:${m === store ? path.join(inHome, '.vx') : m}`,
+            `${m}:${m === store ? path.join(inHome, '.cache', 'vx', 'stores') : m}`,
           ]),
           ...Object.keys(env).flatMap((k) => ['--env', k]),
           options.image,

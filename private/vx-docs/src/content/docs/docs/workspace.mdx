@@ -469,7 +469,7 @@ Or for one run: `vx run build --all --fail-fast`.
 
 ### Keep the cache in one folder
 
-By default every checkout of a repository shares its entries in `~/.vx/<id>/cache`. A second checkout hits the first one's work.
+By default every checkout of a repository shares its entries in `~/.cache/vx/stores/<id>`. A second checkout hits the first one's work.
 
 Name a folder to keep the whole cache there, shared with nothing:
 
@@ -532,7 +532,7 @@ Each field, its default, and what it does. "Also" lists its variable and flag.
 
 | Field | Default | What it does |
 | --- | --- | --- |
-| `cache.dir` | index in `.vx/cache`, entries in `~/.vx/<id>/cache` | Keep the whole cache in this folder, shared with no other workspace. Also: `VX_CACHE_DIR`, `--cache-dir`. |
+| `cache.dir` | index in `.vx/cache`, entries in `~/.cache/vx/stores/<id>` | Keep the whole cache in this folder, shared with no other workspace. Also: `VX_CACHE_DIR`, `--cache-dir`. |
 | `cache.policy` | CI: every layer reads and writes. Off CI: the remote is read only | Which layers read and write (`'local:rw,remote:r'`). `--no-cache` and `--force` still apply on top. Also: `VX_CACHE_POLICY`, `--cache-policy`. |
 | `cache.download` | `'all'` | Which remote hits land on disk: `'all'`, only the tasks you asked for (`'toplevel'`), or `'none'`. Also: `VX_CACHE_DOWNLOAD`, `--cache-download`. |
 | `cache.upload.failures` | `'ci'` | Which runs keep a failed task's log and outputs in the remote: `'ci'`, `'local'` or `'always'`. |

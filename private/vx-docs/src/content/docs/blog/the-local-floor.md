@@ -70,7 +70,7 @@ flowchart LR
 You never declare them and can't remove them. With no plugins, `vx run
 build` still works. A save reaches every remote.
 
-The local artifacts live in `~/.vx/<id>/cache`, shared by every checkout
+The local artifacts live in `~/.cache/vx/stores/<id>`, shared by every checkout
 ([storage](../../caching/#storage-layout)).
 
 ## A plugin may say no

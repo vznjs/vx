@@ -148,13 +148,15 @@ export function storeBlocked(
 ): string | null {
   try {
     if (storeRoot !== null) {
-      // `~/.vx`, `~/.vx/<id>`, `~/.vx/<id>/cache`: owner-only, each made alone
-      // and re-checked, as Nx makes `~/.nx/<id>`. Artifacts are replayed into
-      // the workspace, so nobody else may write them.
+      // `~/.cache/vx`, `vx/stores`, `stores/<id>`: owner-only, each made
+      // alone and re-checked, as Nx makes `~/.nx/<id>`. Artifacts are
+      // replayed into the workspace, so nobody else may write them. The
+      // cache home above is the user's, made as XDG asks (0700) when missing.
       const vxHome = path.dirname(path.dirname(storeRoot))
+      if (make) mkdirSync(path.dirname(vxHome), { recursive: true, mode: 0o700 })
       for (const dir of [vxHome, path.dirname(storeRoot), storeRoot]) {
         // The levels below one not made yet are made by this user, 0700.
-        if (!make && lstatOrAbsent(dir) === undefined) return mkdirBlocked(dir, false)
+        if (!make && lstatOrAbsent(dir) === undefined) return mkdirBlocked(dir, dir === vxHome)
         const refused = ensurePrivateDir(dir, make)
         if (refused !== null) return refused
       }

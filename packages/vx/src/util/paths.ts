@@ -20,6 +20,31 @@ export function homeDir(): string | undefined {
   }
 }
 
+/**
+ * The user's cache home, as pnpm finds its own: `$XDG_CACHE_HOME` when
+ * absolute (the XDG spec ignores a relative one), else `~/Library/Caches` on
+ * macOS and `~/.cache` elsewhere. Undefined with no home.
+ */
+export function cacheHome(): string | undefined {
+  const xdg = process.env['XDG_CACHE_HOME']
+  if (xdg && path.isAbsolute(xdg)) return xdg
+  const home = homeDir()
+  if (home === undefined || !path.isAbsolute(home)) return undefined
+  return process.platform === 'darwin'
+    ? path.join(home, 'Library', 'Caches')
+    : path.join(home, '.cache')
+}
+
+/**
+ * Where every repository's shared store lives, `<cache home>/vx/stores`
+ * (each `<id>` below it). Its own folder: `vx/helpers` beside it must stay
+ * readable to a sandboxed task, the stores must not.
+ */
+export function storesHome(): string | undefined {
+  const base = cacheHome()
+  return base === undefined ? undefined : path.join(base, 'vx', 'stores')
+}
+
 /** Convert a path to POSIX-style for cross-platform stable cache keys. */
 export function toPosix(p: string): string {
   // Fast path: on Linux/macOS the separator is already '/', and this runs for

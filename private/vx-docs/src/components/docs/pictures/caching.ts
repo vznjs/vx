@@ -98,7 +98,7 @@ export const rootCause: Picture = {
 export const cacheHome: Picture = {
   name: 'cache-home',
   label:
-    'Each checkout keeps its own .vx/cache with the index and run history. The entries themselves live once in ~/.vx/<id>/cache, shared by every checkout of the workspace.',
+    'Each checkout keeps its own .vx/cache with the index and run history. The entries themselves live once in ~/.cache/vx/stores/<id>, shared by every checkout of the workspace.',
   caption: 'Where the cache lives: an index per checkout, one store of entries in your home.',
   height: 230,
   boxes: [
@@ -109,7 +109,7 @@ export const cacheHome: Picture = {
       x: 380,
       y: 85,
       w: 200,
-      label: '~/.vx/<id>/cache',
+      label: '~/.cache/vx/stores/<id>',
       sub: 'the entries',
       tone: 'accent',
     },
@@ -129,7 +129,7 @@ export const cacheHome: Picture = {
         x: 70,
         y: 150,
         w: 200,
-        label: '~/.vx/<id>/cache',
+        label: '~/.cache/vx/stores/<id>',
         sub: 'the entries',
         tone: 'accent',
       },

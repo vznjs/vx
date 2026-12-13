@@ -11,14 +11,21 @@ import { docker } from '../src/index.js'
 import { snapshot } from '../src/tree.ts'
 
 const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-dte-docker-'))
-// docker() mounts ~/.vx: a home of its own, as a sandboxed suite may not
-// write the real one (a DTE worker keeps none, 2026-10-22).
+// docker() mounts ~/.cache/vx/stores: a home of its own, as a sandboxed suite
+// may not write the real one (a DTE worker keeps none, 2026-10-22).
 const realHome = process.env['HOME']
+const realXdg = process.env['XDG_CACHE_HOME']
 process.env['HOME'] = path.join(dir, 'home')
+delete process.env['XDG_CACHE_HOME']
 afterAll(async () => {
   process.env['HOME'] = realHome
+  if (realXdg !== undefined) process.env['XDG_CACHE_HOME'] = realXdg
   await rm(dir, { recursive: true, force: true })
 })
+
+/** The host's stores, as core places them; a container (Linux) keeps them in `~/.cache`. */
+const hostStores = (home: string): string =>
+  `${home}/${process.platform === 'darwin' ? 'Library/Caches' : '.cache'}/vx/stores`
 
 const git = (cwd: string, ...args: string[]): void => {
   const r = Bun.spawnSync(['git', '-c', 'user.email=t@vx.local', '-c', 'user.name=t', ...args], {
@@ -225,7 +232,7 @@ printf '%s' "$last" | sed "s#/src#$src#g; s#\\(/tmp\\)\\{0,1\\}/work#${dir}/work
     const args = (await readFile(argv, 'utf8')).split('\n')
     expect({
       origin: got,
-      store: args.includes(`${home}/.vx:${home}/.vx`),
+      store: args.includes(`${hostStores(home)}:${home}/.cache/vx/stores`),
       home: args.includes('HOME'),
     }).toEqual({ origin: 'https://example.test/ws.git\n', store: true, home: true })
   } finally {
@@ -275,7 +282,7 @@ it('on Linux, a container runs as this user, so what it writes in the store is t
     const linux = process.platform === 'linux'
     expect({
       user: args.includes('1234:567'),
-      store: args.includes(linux ? `${home}/.vx:/tmp/.vx` : `${home}/.vx:${home}/.vx`),
+      store: args.includes(`${hostStores(home)}:${linux ? '/tmp' : home}/.cache/vx/stores`),
       clone: args.some((a) =>
         a.includes(linux ? 'git clone -q /src /tmp/work' : 'git clone -q /src /work'),
       ),

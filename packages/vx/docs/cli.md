@@ -1046,31 +1046,31 @@ vx run build --all --concurrency 4 --timeout 10m
 vx run test --filter @demo/web --retries 2 --fail-fast
 ```
 
-| Flag                               | Default                                                 | Does                                                                                                                            |
-| ---------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `--filter <pattern>`               | none                                                    | Picks projects by pattern; repeatable ([Filter DSL](#filter-dsl---filter)).                                                     |
-| `--all`                            | off                                                     | Picks every project that declares the task.                                                                                     |
-| `--affected[=<base>]`              | off                                                     | Picks the tasks a git change since `<base>` reaches (default a plugin's base, else `origin/<baseBranch>`; none on that branch). |
-| `--exclude-dependencies[=<names>]` | off                                                     | Skips `dependsOn` edges: all, or only the names listed.                                                                         |
-| `--concurrency <n>`                | `run.concurrency`, else the cores                       | How many tasks run at once: `4`, or `50%` of the CPUs.                                                                          |
-| `--schedule <rule>`                | `run.schedule`, else `most-work`                        | Which ready task starts first when workers are short.                                                                           |
-| `--branch <name>`                  | `VX_RUN_BRANCH`, else git's branch, then CI's           | The branch the run records in its history.                                                                                      |
-| `--no-cache`                       | off                                                     | No cache reads, no cache writes.                                                                                                |
-| `--force`                          | off                                                     | Runs every task again, and saves the results.                                                                                   |
-| `--cache-policy <spec>`            | `VX_CACHE_POLICY` / `cache.policy`                      | Turns cache reads and writes on or off per layer.                                                                               |
-| `--cache-dir <path>`               | `VX_CACHE_DIR` / `cache.dir` / `~/.vx/<id>/cache`       | Where the local cache lives, for this run.                                                                                      |
-| `--retries <n>`                    | `run.retries`, else `0`                                 | Runs a failed task up to `n` more times.                                                                                        |
-| `--fail-fast`                      | `run.failFast`, else off                                | Stops the whole run at the first failure.                                                                                       |
-| `--timeout <duration>`             | `run.timeout`, else none                                | Kills a task that runs longer: `30s`, `10m`.                                                                                    |
-| `--output-logs <mode>`             | `VX_RUN_OUTPUT_LOGS`, else by the run's flow            | How much task output prints: `full`, `errors-only`, `hash-only`, `none`.                                                        |
-| `--cache-download <mode>`          | `cache.download`, else `all`                            | Which remote-run outputs come back here: `all`, `toplevel`, `none`.                                                             |
-| `--cache-concurrency-download <n>` | `cache.concurrency.download`, else 64 to 96             | Remote downloads at once.                                                                                                       |
-| `--cache-concurrency-upload <n>`   | `cache.concurrency.upload`, else 64 to 96               | Uploads at once, per remote.                                                                                                    |
-| `--cache-concurrency-restore <n>`  | `cache.concurrency.restore`, else twice `--concurrency` | Local hits restoring their outputs at once.                                                                                     |
-| `--verbosity <n>`                  | `0`                                                     | `1` or more prints a table of every task at the end.                                                                            |
-| `--dry`                            | off                                                     | Shows the plan and predicted hits; runs nothing.                                                                                |
-| `--format <fmt>`                   | `pretty`                                                | With `--dry`: `pretty`, or `json` for programs.                                                                                 |
-| `--profile[=<path>]`               | off (`profile.json` when set)                           | Writes a Chrome trace of the run, and its graph with no names (`profile.jsonl`).                                                |
+| Flag                               | Default                                                  | Does                                                                                                                            |
+| ---------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `--filter <pattern>`               | none                                                     | Picks projects by pattern; repeatable ([Filter DSL](#filter-dsl---filter)).                                                     |
+| `--all`                            | off                                                      | Picks every project that declares the task.                                                                                     |
+| `--affected[=<base>]`              | off                                                      | Picks the tasks a git change since `<base>` reaches (default a plugin's base, else `origin/<baseBranch>`; none on that branch). |
+| `--exclude-dependencies[=<names>]` | off                                                      | Skips `dependsOn` edges: all, or only the names listed.                                                                         |
+| `--concurrency <n>`                | `run.concurrency`, else the cores                        | How many tasks run at once: `4`, or `50%` of the CPUs.                                                                          |
+| `--schedule <rule>`                | `run.schedule`, else `most-work`                         | Which ready task starts first when workers are short.                                                                           |
+| `--branch <name>`                  | `VX_RUN_BRANCH`, else git's branch, then CI's            | The branch the run records in its history.                                                                                      |
+| `--no-cache`                       | off                                                      | No cache reads, no cache writes.                                                                                                |
+| `--force`                          | off                                                      | Runs every task again, and saves the results.                                                                                   |
+| `--cache-policy <spec>`            | `VX_CACHE_POLICY` / `cache.policy`                       | Turns cache reads and writes on or off per layer.                                                                               |
+| `--cache-dir <path>`               | `VX_CACHE_DIR` / `cache.dir` / `~/.cache/vx/stores/<id>` | Where the local cache lives, for this run.                                                                                      |
+| `--retries <n>`                    | `run.retries`, else `0`                                  | Runs a failed task up to `n` more times.                                                                                        |
+| `--fail-fast`                      | `run.failFast`, else off                                 | Stops the whole run at the first failure.                                                                                       |
+| `--timeout <duration>`             | `run.timeout`, else none                                 | Kills a task that runs longer: `30s`, `10m`.                                                                                    |
+| `--output-logs <mode>`             | `VX_RUN_OUTPUT_LOGS`, else by the run's flow             | How much task output prints: `full`, `errors-only`, `hash-only`, `none`.                                                        |
+| `--cache-download <mode>`          | `cache.download`, else `all`                             | Which remote-run outputs come back here: `all`, `toplevel`, `none`.                                                             |
+| `--cache-concurrency-download <n>` | `cache.concurrency.download`, else 64 to 96              | Remote downloads at once.                                                                                                       |
+| `--cache-concurrency-upload <n>`   | `cache.concurrency.upload`, else 64 to 96                | Uploads at once, per remote.                                                                                                    |
+| `--cache-concurrency-restore <n>`  | `cache.concurrency.restore`, else twice `--concurrency`  | Local hits restoring their outputs at once.                                                                                     |
+| `--verbosity <n>`                  | `0`                                                      | `1` or more prints a table of every task at the end.                                                                            |
+| `--dry`                            | off                                                      | Shows the plan and predicted hits; runs nothing.                                                                                |
+| `--format <fmt>`                   | `pretty`                                                 | With `--dry`: `pretty`, or `json` for programs.                                                                                 |
+| `--profile[=<path>]`               | off (`profile.json` when set)                            | Writes a Chrome trace of the run, and its graph with no names (`profile.jsonl`).                                                |
 
 Every value flag takes `--flag value` or `--flag=value`. A flag given
 twice keeps the last value.
@@ -3079,7 +3079,7 @@ Each key of a pipeline is a `vx run` flag in camelCase: `--fail-fast` is `failFa
 
 `vx cache clean` frees disk space: it drops old cache entries, trims the cache to a size, or with no bound clears it all.
 
-It works on the store a run opens (`~/.vx/<id>/cache`, shared by every checkout of the workspace), or on `<cacheDir>` when the workspace names one (`cache.dir`, `VX_CACHE_DIR`, `--cache-dir`).
+It works on the store a run opens (`~/.cache/vx/stores/<id>`, shared by every checkout of the workspace), or on `<cacheDir>` when the workspace names one (`cache.dir`, `VX_CACHE_DIR`, `--cache-dir`).
 
 It never contacts a remote cache: a remote is pruned where it is hosted.
 
@@ -3314,9 +3314,9 @@ With `--format json` it prints `{ dry, cleared, bytesFreed }` (`schemas/cache.js
 **What goes**
 
 - The cache folder: `.vx/cache`, or `cache.dir` / `--cache-dir`. It holds the index and this workspace's run history.
-- The store a run opens, where the entries live: `~/.vx/<id>/cache`, shared by this workspace's checkouts, so their entries go too.
+- The store a run opens, where the entries live: `~/.cache/vx/stores/<id>`, shared by this workspace's checkouts, so their entries go too.
 - The store the index last named, if another one (after a changed HOME, or an origin added).
-- `--global` also clears every other workspace's store: each `~/.vx/*/cache` holding a `store.db`. Any other folder there stays.
+- `--global` also clears every other workspace's store: each `~/.cache/vx/stores/*` holding a `store.db`. Any other folder there stays.
 - `--global` takes no bound and no `--cache-dir`.
 - Outside any workspace, `--global` clears those stores alone.
 
@@ -5446,7 +5446,7 @@ vx info
   [2mworkers         [0m  [38;2;203;213;225m4 — the CPU count[0m
   [2mmemory          [0m  [38;2;203;213;225m13 GB usable — cgroup limit; the machine has 16 GB[0m
   [2mcache dir       [0m  [38;2;203;213;225m/work/demo/.vx/cache (440 KB, this workspace's run history)[0m
-  [2mcache store     [0m  [38;2;203;213;225m~/.vx/97cf846b43fdfb12/cache (156 KB, shared by this workspace's checkouts)[0m
+  [2mcache store     [0m  [38;2;203;213;225m~/.cache/vx/stores/97cf846b43fdfb12 (156 KB, shared by this workspace's checkouts)[0m
   [2mcache versions  [0m  [38;2;203;213;225mkeys vx-cache-v56 · index schema v60[0m
   [2mcache entries   [0m  [38;2;203;213;225m4 (1.9 KB)[0m
   [2mtask runs (24h) [0m  [38;2;203;213;225m58 (19 cache hits: 18 up-to-date, 1 restored)[0m

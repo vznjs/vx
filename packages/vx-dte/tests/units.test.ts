@@ -5937,9 +5937,11 @@ it('docker() starts each worker as a container of its size, on a fresh clone', a
   })
   const saved = process.env['PATH']
   process.env['PATH'] = `${bin}:${saved}`
-  // docker() mounts ~/.vx: a home of its own, not the real one.
+  // docker() mounts ~/.cache/vx/stores: a home of its own, not the real one.
   const home = process.env['HOME']
+  const xdg = process.env['XDG_CACHE_HOME']
   process.env['HOME'] = await tmp()
+  delete process.env['XDG_CACHE_HOME']
   // As root: as another user a Linux container is told who it is.
   const uid = process.getuid!
   process.getuid = () => 0
@@ -5993,6 +5995,7 @@ it('docker() starts each worker as a container of its size, on a fresh clone', a
   } finally {
     process.env['PATH'] = saved
     process.env['HOME'] = home
+    if (xdg !== undefined) process.env['XDG_CACHE_HOME'] = xdg
     process.getuid = uid
   }
 })

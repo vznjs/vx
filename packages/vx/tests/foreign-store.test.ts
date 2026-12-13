@@ -1,5 +1,5 @@
 // A store `vx run` will not use (another user's after one `sudo vx run`, a
-// `~/.vx` others can write) leaves the entries in `.vx/cache`, silently.
+// vx cache folder others can write) leaves the entries in `.vx/cache`, silently.
 // Only the run's open decided that: `vx info` and a dry prune read the
 // refused store, so info counted entries no run used (or died on EACCES)
 // and the dry prune named another set than the real one took; a clear with
@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { skipAsRoot } from './helpers/nonroot-gate.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 import { diskBytes } from '../src/util/index.js'
+import { storesUnder } from './helpers/stores.js'
 
 const BIN = path.join(import.meta.dir, 'helpers', 'vx-locked.ts')
 const SIZE = path.join(import.meta.dir, '..', 'src', 'util', 'size.ts')
@@ -63,10 +64,10 @@ async function build(input: string): Promise<void> {
   expect(`${r.code}\n${r.err}`).toBe('0\n')
 }
 
-/** The store under the home: `~/.vx/<id>/cache`. */
+/** The store under the home: `<cache folder>/vx/stores/<id>`. */
 function store(): string {
-  const [id] = readdirSync(path.join(home, '.vx'))
-  return path.join(home, '.vx', id!, 'cache')
+  const [id] = readdirSync(storesUnder(home))
+  return path.join(storesUnder(home), id!)
 }
 
 function lock(dir: string, mode: number): void {
@@ -94,13 +95,13 @@ afterEach(async () => {
 
 describe('a store vx run will not use', () => {
   it.skipIf(skip)(
-    'with ~/.vx others can write, info and a dry prune read the entries runs use',
+    'with the vx cache folder others can write, info and a dry prune read the entries runs use',
     async () => {
       await build('a\n')
       await build('b\n')
       // Two entries in the store; the run below refuses it and saves one in
       // `.vx/cache`.
-      lock(path.join(home, '.vx'), 0o777)
+      lock(path.dirname(storesUnder(home)), 0o777)
       await build('c\n')
       const fallback = path.join(root, '.vx', 'cache')
       expect(existsSync(path.join(fallback, 'store.db'))).toBe(true)

@@ -15,6 +15,7 @@ import {
   gitSpawnRefusal,
   hasControl,
   homeDir,
+  storesHome,
   isExecutableMissing,
   isOutOfFds,
   lstatOrAbsent,
@@ -274,25 +275,25 @@ export function resolveCacheDir(root: string, config: WorkspaceConfig | null): s
 }
 
 /**
- * The repository's shared store, `~/.vx/<repo id>/cache` (as Nx keeps
- * `~/.nx/<id>/cache`): every checkout hits what another saved, no other repo
- * shares it. Null when the workspace names its cache dir, or with no repo
- * identity or home.
+ * The repository's shared store, `~/.cache/vx/stores/<repo id>`
+ * (`$XDG_CACHE_HOME` moves it): every checkout hits what another saved, no
+ * other repo shares it. Null when the workspace names its cache dir, or with
+ * no repo identity or home.
  */
 export async function resolveStoreRoot(
   root: string,
   config: WorkspaceConfig | null,
 ): Promise<string | null> {
   if (config?.cache?.dir !== undefined || process.env['VX_CACHE_DIR']) return null
-  const home = homeDir()
-  if (home === undefined || !path.isAbsolute(home)) return null
+  const stores = storesHome()
+  if (stores === undefined) return null
   let id = repoIds.get(root)
   if (id === undefined) repoIds.set(root, (id = repoIdOf(root)))
   const resolved = await id
   // No identity yet (no commit, no remote) is asked again: the first
   // commit gives one, and `vx watch` runs on in the same process.
   if (resolved === null) repoIds.delete(root)
-  return resolved === null ? null : path.join(home, '.vx', resolved, 'cache')
+  return resolved === null ? null : path.join(stores, resolved)
 }
 
 const repoIds = new Map<string, Promise<string | null>>()

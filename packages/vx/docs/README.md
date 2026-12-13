@@ -148,7 +148,7 @@ export default defineProject({
 `.vx/workspace.ts` is required: it marks the workspace root (`vx init`
 and `@vzn/vx-migrate` write it). Plugins — a remote cache, a remote
 executor, telemetry — are declared there. Core applies none by default;
-running here and caching on this machine (entries in `~/.vx/<id>/cache`,
+running here and caching on this machine (entries in `~/.cache/vx/stores/<id>`,
 shared by every checkout of the repo) are its floor, so `plugins: []` runs
 and caches:
 

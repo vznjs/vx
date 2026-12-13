@@ -249,8 +249,10 @@ Resolves the cache directory:
 
 #### `resolveStoreRoot(root, config)`
 
-Where the repository's shared store lives: `~/.vx/<id>/cache` on every
-platform (`$HOME` before the passwd entry), the id `repoIdOf(root)`
+Where the repository's shared store lives: `<cache home>/vx/stores/<id>`,
+the cache home `util/cacheHome`: an absolute `$XDG_CACHE_HOME`, else
+`~/Library/Caches` on macOS and `~/.cache` elsewhere (`$HOME` before the
+passwd entry), the id `repoIdOf(root)`
 (`repo-id.ts`, Nx 23's `~/.nx/<id>` rule, read from the `.git` files;
 git is spawned only when the config file cannot settle it: `remote -v`
 when it names a remote none of whose urls parse, holds an `include` or

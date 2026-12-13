@@ -61,7 +61,7 @@ $ vx run build --all --cache-policy=
 
 ## One store for every checkout
 
-Artifacts live in `~/.vx/<id>/cache`, keyed by the repo's remote. Each
+Artifacts live in `~/.cache/vx/stores/<id>`, keyed by the repo's remote. Each
 checkout keeps only a small index. A fresh `git worktree` hits what the
 first one built:
 

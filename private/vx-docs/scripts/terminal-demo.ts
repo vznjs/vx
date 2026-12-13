@@ -218,7 +218,7 @@ function vite(): string {
 
 function run(): string {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vx-demo-')))
-  // Its own home: the shared store is `~/.vx/<repo id>`, and an earlier
+  // Its own home: the shared store is `~/.cache/vx/stores/<repo id>`, and an earlier
   // demo's commit can carry the same id, so its cold run would hit.
   const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vx-demo-home-')))
   try {

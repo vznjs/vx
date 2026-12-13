@@ -15,7 +15,7 @@ import {
 } from '../src/history/index.js'
 
 let dir: string
-/** The shared store: `~/.vx/<id>/cache`, each level owner-only. */
+/** A shared store, three levels down, each level owner-only. */
 let store: string
 let cache: Cache
 let seq = 0
