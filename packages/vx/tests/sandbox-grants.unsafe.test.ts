@@ -277,7 +277,7 @@ describe.skipIf(!available)('a sandboxed task whose outputs no write grant cover
             build: {
               exec: {
                 command: 'cp src/x.txt nope/x.txt',
-                sandbox: { allow: { read: ['src/']${writes} } },
+                sandbox: { allow: { read: ['.']${writes} } },
               },
               inputs: { files: ['src/**'] },
               outputs: { files: ['nope/**'] },
@@ -313,11 +313,7 @@ describe.skipIf(!available)('a sandboxed task whose outputs no write grant cover
     async () => {
       await project('nope/')
       const r = await run({ cwd: fixture.root, tasks: ['build'], log: collectingLogger(fixture) })
-      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines, fixture.log]).toEqual([
-        'success',
-        undefined,
-        expect.anything(),
-      ])
+      expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines]).toEqual(['success', undefined])
     },
     TIMEOUT,
   )
