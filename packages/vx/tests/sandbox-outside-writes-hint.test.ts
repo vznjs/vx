@@ -80,6 +80,28 @@ describe('the refused outside writes hint', () => {
     )
   })
 
+  // npm's cache writes `~/.npm/_cacache/content-v2/sha512/d6/b8/<hash>`:
+  // each run was told to grant another `d6/b8/`, and failed on the next.
+  it("grants a tool's own folder in home whole", () => {
+    expect(hint([`${home}/.npm/_cacache/content-v2/sha512/d6/b8/abcd`], [])).toEndWith(
+      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.npm/'] }`.",
+    )
+    expect(hint([`${home}/.local/share/pnpm/store/v10/files/ab/cd`], [])).toEndWith(
+      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.local/share/pnpm/'] }`.",
+    )
+    // CONTROL: a file right in a home folder keeps that folder; a home file is its own grant.
+    expect(hint([`${home}/.npm/_update-notifier-last-checked`], [])).toEndWith(
+      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.npm/'] }`.",
+    )
+    expect(hint([`${home}/.toolrc`], [])).toEndWith(
+      "If the task needs one, grant it, e.g. `allow: { write: ['~/.toolrc'] }`.",
+    )
+    // CONTROL: a non-hidden home folder is not a tool's.
+    expect(hint([`${home}/work/out/a/b.txt`], [])).toEndWith(
+      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/work/out/a/'] }`.",
+    )
+  })
+
   // A home under the host temp root (a CI container's, an agent's) is
   // still home: `go build` was told to write under $TMPDIR, which go
   // never does unless GOCACHE says so, and no grant was named.
