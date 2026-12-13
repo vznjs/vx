@@ -303,6 +303,11 @@ describe.skipIf(!available)('a sandboxed task whose outputs no write grant cover
           'failed',
           refusal,
         ])
+        // The `fix:` line names the write too: no write was traced, so it
+        // once said nothing, or only the reads.
+        expect(r.outcomes[0]?.sandbox?.fix).toEqual({ write: ['nope/'] })
+        // Never run, so never "exited 0" in its frame.
+        expect(r.outcomes[0]?.sandboxFailed).toBeUndefined()
         expect(existsSync(path.join(fixture.root, 'app/nope/x.txt'))).toBe(false)
       },
       TIMEOUT,
