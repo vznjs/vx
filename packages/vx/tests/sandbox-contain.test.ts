@@ -79,20 +79,30 @@ describe('inputFolders', () => {
     expect(folders(['/w/x/src/a.ts'], [], ['x/src/**/*'])).toEqual({
       '/w/x/src': ['/w/x/src/a.ts'],
     })
+    // A segment wildcard names each folder it matches (a root vitest over
+    // `packages/*/src/**`).
+    expect(
+      folders(['/w/a/src/x.ts', '/w/b/src/y/z.ts', '/w/b/src/w.ts'], [], ['*/src/**']),
+    ).toEqual({
+      '/w/a/src': ['/w/a/src/x.ts'],
+      '/w/b/src': ['/w/b/src/y/z.ts', '/w/b/src/w.ts'],
+    })
     // The shallowest of two.
     expect(folders(['/w/p/src/b/c.ts'], ['src/b/**', 'src/**'])).toEqual({
       '/w/p/src': ['/w/p/src/b/c.ts'],
     })
   })
 
-  it('CONTROL: a file, a narrower glob, or a negation inside keeps the files', () => {
+  it('CONTROL: a file, a narrower glob, or a negation inside keeps the files; a wildcard head folds', () => {
     expect(folders(['/w/p/package.json'], ['package.json', 'src/**'])).toEqual({})
     expect(folders(['/w/p/src/a.ts'], ['src/**/*.ts'])).toEqual({})
     expect(folders(['/w/p/src/a.ts'], ['src/**', '!src/gen/**'])).toEqual({})
-    expect(folders(['/w/p/src/a.ts'], ['s*/**'])).toEqual({})
+    expect(folders(['/w/p/src/a.ts'], ['s*/**'])).toEqual({ '/w/p/src': ['/w/p/src/a.ts'] })
     // A credential file in it: the folder is no grant to suggest.
     expect(folders(['/w/p/src/a.ts', '/w/p/src/.env'], ['src/**'])).toEqual({})
     expect(folders(['/w/p/a.ts'], ['./**'])).toEqual({})
+    expect(folders(['/w/a/src/x.ts'], [], ['*/src/**', '!a/src/gen/**'])).toEqual({})
+    expect(folders(['/w/a/src/x.ts'], [], ['**/src/**'])).toEqual({})
   })
 
   it('CONTROL: nor is a folder an ignored `.env` lies in, read from the disk', () => {
