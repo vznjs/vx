@@ -35,6 +35,7 @@ import {
   restorableOutput,
   scannable,
   helperDirs,
+  ignoreDir,
   storesHome,
   UserError,
 } from '../util/index.js'
@@ -1421,21 +1422,29 @@ async function vxStores(
 export function helpersUnderWrites(writes: readonly string[]): string[] {
   // Only Linux copies helpers out (`embeddedBinaryPath`).
   if (process.platform !== 'linux') return []
+  // Asked per task, never memoized, as `credentialStores`: an unsandboxed
+  // task earlier in the run may have removed the folder.
   const real = writes.map(toRealPath)
-  const under = (d: string) => real.some((w) => atOrUnder(toRealPath(d), w))
-  return helperDirs()
-    .filter((d) => {
-      if (!under(d)) return false
-      // Made if missing, so it is laid back too: else the task could make
-      // it, plant a helper, and a later vx would take that one as its own.
-      try {
-        mkdirSync(d, { recursive: true, mode: 0o700 })
-      } catch {
-        return existsSync(d)
-      }
-      return true
-    })
-    .map(toRealPath)
+  const under = (d: string) => real.some((w) => w !== d && atOrUnder(d, w))
+  const out: string[] = []
+  for (const dir of helperDirs()) {
+    const d = toRealPath(dir)
+    if (!under(d)) continue
+    // Made if missing, so it is laid back too: else the task could make
+    // it, plant a helper, and a later vx would take that one as its own.
+    try {
+      mkdirSync(d, { recursive: true, mode: 0o700 })
+      ignoreDir(d)
+      out.push(d)
+    } catch {
+      // Not makeable (a file in the way): lay back the nearest thing there,
+      // so the task cannot clear the way and make it either.
+      let at = d
+      while (lstatOrAbsent(at) === undefined && path.dirname(at) !== at) at = path.dirname(at)
+      if (under(at)) out.push(at)
+    }
+  }
+  return out
 }
 
 /**

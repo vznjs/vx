@@ -877,6 +877,17 @@ describe("vx's own helper folder", () => {
     },
   )
 
+  it.skipIf(process.platform !== 'linux')(
+    'with a file in its way, that file is laid back instead',
+    async () => {
+      await rm(path.join(home, '.cache', 'vx'), { recursive: true })
+      await writeFile(path.join(home, '.cache', 'vx'), 'x\n')
+      expect(helpersUnderWrites([path.join(home, '.cache')])).toContain(
+        path.join(home, '.cache', 'vx'),
+      )
+    },
+  )
+
   it('CONTROL: no grant above it leaves it alone', () => {
     expect(helpersUnderWrites([path.join(home, 'dist'), path.join(home, '.cache', 'tsc')])).toEqual(
       expect.not.arrayContaining([helpers()]),
