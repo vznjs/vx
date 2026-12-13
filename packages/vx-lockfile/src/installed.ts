@@ -216,11 +216,23 @@ const whose = (dir: string): string => (dir === '.' || dir === '' ? "the root's"
  * or `--prod` install records less, so only a disagreement, an extra
  * package an importer reaches or a missing production dependency counts.
  */
-function pnpmCompare(want: import('./pnpm.js').Lockfile, markerText: string): string | undefined {
+function pnpmCompare(
+  want: import('./pnpm.js').Lockfile,
+  markerText: string,
+  root: string,
+): string | undefined {
   const tree = pnpmLock().parseLockfile(markerText)
   for (const [importer, deps] of tree.importers) {
     const wanted = want.importers.get(importer)
     if (wanted === undefined) continue
+    // pnpm 11.29 records a workspace a `--filter` install left out as
+    // `docs: {}`, nothing linked: every run of a filtered CI install was
+    // refused over a workspace it never installed.
+    if (
+      deps.size === 0 &&
+      statSync(path.join(root, importer, 'node_modules'), { throwIfNoEntry: false }) === undefined
+    )
+      continue
     for (const [name, version] of deps) {
       const w = wanted.get(name)
       if (w === undefined)
@@ -737,8 +749,8 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
   },
   pnpm: {
     markers: ['node_modules/.pnpm/lock.yaml'],
-    compare: (lock, parse, marker) => ({
-      mismatch: pnpmCompare(parse(lock) as import('./pnpm.js').Lockfile, marker!.text),
+    compare: (lock, parse, marker, root) => ({
+      mismatch: pnpmCompare(parse(lock) as import('./pnpm.js').Lockfile, marker!.text, root),
     }),
   },
   yarn: {
