@@ -71,6 +71,7 @@ import {
   type InputFile,
 } from '../exec/index.js'
 import { observePath } from './seccomp-helper.js'
+import { type ArgsProfile, collapseArgsProfile, expandArgsProfile } from './args-profile.js'
 import { gitDataDirsOf } from './request.js'
 import {
   lstatOrAbsent,
@@ -501,14 +502,27 @@ async function wrapIn(
   ]
     .filter((part) => part !== '')
     .join(' ')
-  const wrap = (config: SrtTaskConfig | undefined): Promise<string> =>
-    wrapForTask(
+  // A long profile's mounts, back in the line for vx's edits below until
+  // `collapseArgsProfile` writes them to SRT's file again.
+  let profile: ArgsProfile | undefined
+  const wrap = async (config: SrtTaskConfig | undefined): Promise<string> => {
+    const wrapped = await wrapForTask(
       SandboxManager,
       inner,
       config,
       bridged || asksUnixSockets(args.config),
       args.config.gitConfig === true,
     )
+    try {
+      const expanded = expandArgsProfile(wrapped)
+      profile = expanded.profile
+      return expanded.wrapped
+    } catch (err) {
+      releaseBridges(tag)
+      afterCommand(SandboxManager)
+      throw err
+    }
+  }
   let wrapped = await wrap(
     process.platform === 'linux'
       ? literalReadPaths(customConfig)
@@ -622,6 +636,20 @@ async function wrapIn(
           linked: args.config.linkedWrites,
         })
   if (staged !== undefined) wrapped = staged.wrapped
+  try {
+    wrapped = collapseArgsProfile(wrapped, profile)
+  } catch (err) {
+    try {
+      staged?.restore()
+    } catch {
+      // The collapse's error says why the task did not run.
+    }
+    // Released once here: a live server's release would count it twice.
+    liveServers.delete(tag)
+    releaseBridges(tag)
+    afterCommand(SandboxManager)
+    throw err
+  }
   return {
     wrapped,
     tag,

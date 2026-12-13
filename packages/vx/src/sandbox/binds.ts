@@ -804,10 +804,10 @@ export function readOnlyMasks(
  * a `'` split the line's words wrong, and `allow.writeRoot` laid its walls
  * mid-word: the task died on the shell's own syntax error.
  */
-const SHELL_WORD = /(?:'[^']*'|"[^"]*"|\\.|[^\s'"\\])+/g
+export const SHELL_WORD = /(?:'[^']*'|"[^"]*"|\\.|[^\s'"\\])+/g
 
 /** A word as SRT's `quote` or `shellQuote` spells it, read back. */
-const unquoted = (word: string): string =>
+export const unquoted = (word: string): string =>
   word.replace(
     /'([^']*)'|"([^"]*)"|\\(.)/g,
     (_, a: string | undefined, b: string | undefined, c: string | undefined) => a ?? b ?? c!,

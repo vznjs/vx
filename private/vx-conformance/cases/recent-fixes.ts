@@ -760,6 +760,36 @@ export default [
     ],
   }),
 
+  // PR 6335: past the cap on one argument, the sandbox's mounts went to a
+  // file and vx's own edits of the line were skipped: a link beside a
+  // folder punched around a deep write grant was gone.
+  defineCase({
+    id: 'sandbox/many-folders-beside-a-deep-write-grant-keep-links',
+    category: 'sandbox',
+    kind: 'correctness',
+    title:
+      'An isolated task keeps a link beside a folder of thousands, with a write grant deep inside it',
+    why: 'A package store holds thousands of folders, and a tool may write into its own package there. Isolation must still show the link the project reads that package through. A sandbox that loses the link fails the task on a file that is there.',
+    from: ['sandbox-node-modules-link.unsafe'],
+    needs: ['sandbox'],
+    workspace: one(
+      {
+        command: 'mkdir -p store/x/pkg/out && cat lib/index.txt > store/x/pkg/out/o.txt',
+        inputs: ['src/**'],
+        outputs: ['store/x/pkg/out/**'],
+        sandbox: { read: ['.'], write: ['store/x/pkg/out/'] },
+      },
+      { 'src/a.txt': 'a\n', 'store/x/pkg/index.txt': 'x 1\n' },
+    ),
+    steps: [
+      {
+        sh: 'cd packages/a && ln -s store/x/pkg lib && mkdir -p store/x/pkg/out && seq -f "store/dep-%g-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp" 1 1200 | xargs mkdir -p',
+      },
+      { commit: 'store' },
+      { run: 'build', expect: { exit: 0, files: { 'packages/a/store/x/pkg/out/o.txt': 'x 1\n' } } },
+    ],
+  }),
+
   // 310550e: a literal output that is a link out of its project, or a
   // dangling one, was saved empty, and the next run replayed nothing.
   defineCase({

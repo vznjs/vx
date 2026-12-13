@@ -435,3 +435,79 @@ describe.skipIf(!available || process.platform !== 'linux')(
     )
   },
 )
+
+// A write grant in a package of a pnpm store punches the store's every
+// folder: past the kernel's cap on one argument, SRT moves the mounts to a
+// file bwrap reads through `--args`, and vx's own edits of the line (the
+// links a punch hands over, the masks' read-only remount) looked for a
+// line starting with bwrap and ran none. The top `node_modules` lost every
+// package link (vitest's typecheck writes into its own `dist/`: `Cannot
+// find module …/vitest.mjs`, no word from vx), and a write over the
+// workspace's mask passed and vanished.
+describe.skipIf(!available || process.platform !== 'linux')(
+  'a sandbox whose mounts pass the line cap',
+  () => {
+    let fixture: Fixture
+
+    beforeEach(async () => {
+      fixture = await makeWorkspace({ '@x/app': [] })
+      const store = path.join(fixture.root, 'node_modules', '.pnpm')
+      const pkg = path.join(store, 'x@1.0.0', 'node_modules', 'x')
+      await mkdir(path.join(pkg, 'dist'), { recursive: true })
+      await writeFile(path.join(pkg, 'index.txt'), 'x 1\n')
+      await symlink('.pnpm/x@1.0.0/node_modules/x', path.join(fixture.root, 'node_modules', 'x'))
+      // Store folders past the cap on one argument (32 pages; 128 KiB on
+      // x64), each ~300 bytes of mounts: a real pnpm store holds ~1,500.
+      const page = Number(Bun.spawnSync(['getconf', 'PAGESIZE']).stdout.toString().trim()) || 4096
+      const pad = 'p'.repeat(80)
+      for (let i = 0; i < Math.ceil((page * 32 * 1.5) / 300); i++)
+        await mkdir(path.join(store, `dep-${i}-${pad}@1.0.0`))
+    })
+    afterEach(async () => {
+      await rm(fixture.root, { recursive: true, force: true })
+    })
+
+    const runApp = async (command: string) => {
+      await addProject(fixture.root, '@x/app', {
+        files: { 'src/index.js': '' },
+        config: `export default { tasks: { test: { exec: {
+          command: ${JSON.stringify(command)},
+          sandbox: { allow: { read: ['src/**'], write: ['../../node_modules/.pnpm/x@1.0.0/node_modules/x/dist/'] } },
+        } } } }`,
+      })
+      const r = await run({
+        cwd: fixture.root,
+        tasks: ['@x/app#test'],
+        log: collectingLogger(fixture),
+      })
+      return r.outcomes.find((o) => o.node.id === '@x/app#test')
+    }
+
+    it(
+      'lays the package links the punch handed over',
+      async () => {
+        const o = await runApp(
+          'cat ../../node_modules/x/index.txt && echo t > ../../node_modules/x/dist/t.txt',
+        )
+        expect([o?.status, o?.sandbox?.lines ?? []]).toEqual(['success', []])
+        expect(
+          await readFile(
+            path.join(fixture.root, 'node_modules/.pnpm/x@1.0.0/node_modules/x/dist/t.txt'),
+            'utf8',
+          ),
+        ).toBe('t\n')
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'keeps the masks read-only',
+      async () => {
+        const o = await runApp('echo t > ../../stray.txt')
+        expect(o?.status).toBe('failed')
+        expect(fixture.log.join('\n')).toContain('Read-only file system')
+      },
+      TIMEOUT,
+    )
+  },
+)
