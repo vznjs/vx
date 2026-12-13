@@ -918,13 +918,17 @@ async function linkedDeps(
  * took: a violation holds the resolved path, and the opened spelling is
  * relative to a cwd vx does not see. `cut` is the dependency to count: the
  * task's `inputs.tasks` left it out, and a task there is behind it (a
- * group over `^build`). Added only when a
+ * group over `^build`). `keying` names the project's tasks that declare
+ * inputs, the ones an edge can reach: the edge named is one of them, the
+ * reader's own name first (a `compile` reading a sibling with no `build`
+ * was told to add `^build`). Added only when a
  * violation already sits under the target, so it never reddens a pass.
  */
 export function withheldLinkLine(
   taskId: string,
   w: WithheldLink,
   project: string | undefined,
+  keying: readonly string[] = [],
   cut?: string,
 ): string {
   const read = `vx: ${taskId} read \`${w.target}\` (linked at \`${w.link}\`), and `
@@ -939,10 +943,18 @@ export function withheldLinkLine(
       `\`inputs.tasks\` leaves out, so an edit there would not re-run it. Count ${cut} in ` +
       `\`inputs.tasks\`, or ${yourself}`
     )
+  const own = taskId.slice(taskId.lastIndexOf('#') + 1)
+  const pick = keying.includes(own) ? own : keying.includes('build') ? 'build' : keying[0]
+  if (pick === undefined)
+    return (
+      `${read}no task of ${project} declares inputs, so no \`dependsOn\` edge keys its ` +
+      `files. To read it, ${yourself}`
+    )
+  const edge =
+    pick === own ? `\`^${own}\`, or \`${project}#${own}\`` : `such as \`${project}#${pick}\``
   return (
     `${read}its key includes no task of ${project}, so an edit there would not re-run ` +
-    `it. Add a \`dependsOn\` edge that reaches one (\`^build\`, or \`${project}#build\` ` +
-    `where it keys its sources), or ${yourself}`
+    `it. Add a \`dependsOn\` edge that reaches one (${edge}), or ${yourself}`
   )
 }
 

@@ -1389,14 +1389,29 @@ describe("a link to the task's own project, or to a directory holding it, is not
       target: 'packages/ui',
       link: 'node_modules/@x/ui',
     }
-    expect(withheldLinkLine('packages/app#test', w, 'packages/ui')).toBe(
-      'vx: packages/app#test read `packages/ui` (linked at `node_modules/@x/ui`), and its key ' +
-        'includes no task of packages/ui, so an edit there would not re-run it. Add a ' +
-        '`dependsOn` edge that reaches one (`^build`, or `packages/ui#build` where it keys its ' +
-        'sources), or grant it yourself (`allow.read`).',
+    const read = 'vx: packages/app#test read `packages/ui` (linked at `node_modules/@x/ui`), and '
+    const add = (edge: string) =>
+      `${read}its key includes no task of packages/ui, so an edit there would not re-run it. ` +
+      `Add a \`dependsOn\` edge that reaches one (${edge}), or grant it yourself (\`allow.read\`).`
+    // The edge named is a task the project has: a `compile` reading a
+    // sibling that has no `build` was told to add `^build`.
+    expect(withheldLinkLine('packages/app#test', w, 'packages/ui', ['build', 'test'])).toBe(
+      add('`^test`, or `packages/ui#test`'),
+    )
+    expect(withheldLinkLine('packages/app#test', w, 'packages/ui', ['build', 'lint'])).toBe(
+      add('such as `packages/ui#build`'),
+    )
+    expect(withheldLinkLine('packages/app#test', w, 'packages/ui', ['compile'])).toBe(
+      add('such as `packages/ui#compile`'),
+    )
+    expect(withheldLinkLine('packages/app#test', w, 'packages/ui', [])).toBe(
+      `${read}no task of packages/ui declares inputs, so no \`dependsOn\` edge keys its ` +
+        'files. To read it, grant it yourself (`allow.read`).',
     )
     // The edge is there and `inputs.tasks` cut it: an edge it has is no fix.
-    expect(withheldLinkLine('packages/app#test', w, 'packages/ui', 'packages/ui#build')).toBe(
+    expect(
+      withheldLinkLine('packages/app#test', w, 'packages/ui', ['build'], 'packages/ui#build'),
+    ).toBe(
       'vx: packages/app#test read `packages/ui` (linked at `node_modules/@x/ui`), and its key ' +
         'includes no task of packages/ui: it depends on packages/ui#build, which its ' +
         '`inputs.tasks` leaves out, so an edit there would not re-run it. Count ' +

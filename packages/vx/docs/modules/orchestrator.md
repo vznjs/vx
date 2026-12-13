@@ -842,7 +842,7 @@ keyed set for the task when it declares `inputs`, cached or not
 persistent path too: a server with inputs is keyed, and an e2e folds it). A reported denial under a linked package
 the request withheld gets one more line beside it
 (`withheldLinkLine`): the package, where it is linked, and the ways to
-key it (a `dependsOn` edge names the project id at the target, `projectAt`,
+key it (a `dependsOn` edge names the project id at the target and one of its tasks that declare inputs, `projectAt`,
 asked of the lock so a one-task run names a project it left unloaded;
 a target that is no project gets only the grant and `inputs.workspaceFiles`;
 a task there behind a dependency its `inputs.tasks` leaves out, as `outputOwners` tags it, names that dependency to count instead).
