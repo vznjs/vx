@@ -20,11 +20,10 @@ import {
   normalizeGlob,
   relPosix,
   staticPrefix,
-  taskGlobOf,
 } from '../util/index.js'
 import { credentialStorePaths } from './request.js'
 
-type Kind = Exclude<keyof SandboxFix, 'withheld' | 'inputs' | 'workspaceFiles'>
+type Kind = Exclude<keyof SandboxFix, 'withheld'>
 
 /** Where a fix is spelled from: the project's and the workspace root's canonical dirs. */
 interface Dirs {
@@ -193,20 +192,6 @@ function keyedBy(globs: readonly string[]): (rel: string) => boolean {
   const take = anyTaskGlob(asTrees(globs.filter((g) => !g.startsWith('!'))))
   const drop = anyTaskGlob(asTrees(globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))))
   return (rel) => take(rel) && !drop(rel)
-}
-
-/**
- * Whether directory `rel` is keyed whole by globs such as `public/**`: a
- * probe of the directory itself (Vite's `access(public)`) matches no file
- * glob, and the fix named `public` for an input already listed.
- */
-function keysContents(
-  keyed: (rel: string) => boolean,
-  rel: string,
-  v: SandboxViolation,
-  entryOf: EntryOf,
-): boolean {
-  return entryOf(v) === 'dir' && keyed(`${rel}/_`)
 }
 
 type EntryOf = (v: SandboxViolation) => 'file' | 'dir' | 'missing'
@@ -494,10 +479,7 @@ export function sandboxFix(
   mask: (text: string) => string = (t) => t,
   /**
    * The task's `inputs`, undefined when it does not cache: a write under
-   * `files` is granted exactly, and a read no glob matches is named for
-   * the key too, in `files` inside the project and `workspaceFiles`
-   * elsewhere in the workspace. A grant alone there let an edit replay
-   * the old bytes.
+   * `files` is granted exactly.
    */
   inputs?: Pick<InputsConfig, 'files' | 'workspaceFiles'>,
   /**
@@ -508,9 +490,8 @@ export function sandboxFix(
   /** The task's own outputs: a write under one is granted its directory. */
   outputs?: Partial<TaskOutputs>,
   /**
-   * The projects nested in this one (absolute): `inputs.files` stops at
-   * them, and `vx lock` refuses a glob into one, so a read there is named
-   * for `inputs.workspaceFiles`.
+   * The projects nested in this one (absolute): a link write grant is
+   * never spelled into one (`vx lock` refuses it).
    */
   nested: readonly string[] = [],
   /** The task's `allow.read` grants, as written: whether it may list its project (`placeheld`). */
@@ -525,14 +506,12 @@ export function sandboxFix(
   /** The project's other tasks' declared outputs: a write there is never a grant here. */
   others: readonly OutputOwner[] = [],
 ): SandboxFix | undefined {
-  const fix: Record<Kind | 'withheld' | 'inputs' | 'workspaceFiles', Set<string>> = {
+  const fix: Record<Kind | 'withheld', Set<string>> = {
     read: new Set(),
     write: new Set(),
     network: new Set(),
     systemInfo: new Set(),
     withheld: new Set(),
-    inputs: new Set(),
-    workspaceFiles: new Set(),
   }
   // Canonical, as a violation's path is: macOS holds `/var` for `/private/var`.
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
@@ -547,7 +526,6 @@ export function sandboxFix(
   let stores: string[] | undefined
   const entryOf = entriesOnce()
   const owners = ownersIn(others, dirs)
-  const ups = upstream.map(toRealPath)
   // What each widened write grant was made for: one reaching into another
   // task's output is narrowed back to the files themselves.
   const madeFor = new Map<string, string[]>()
@@ -557,10 +535,6 @@ export function sandboxFix(
     if (list === undefined) madeFor.set(grant, file === undefined ? [] : [file])
     else if (file !== undefined) list.push(file)
   }
-  const keyed =
-    inputs === undefined
-      ? undefined
-      : { files: keyedBy(inputs.files), workspaceFiles: keyedBy(inputs.workspaceFiles ?? []) }
   // A tool that took an absolute path for a relative one (Next, its
   // package.json hidden) looks up `<project>/tmp/ws/node_modules/…/package.json`
   // and every folder above it: no such file, and the fix line granted each,
@@ -577,33 +551,6 @@ export function sandboxFix(
   const doubled = (v: SandboxViolation): boolean => {
     const as = repeatsRoot ? doubledAs(v) : undefined
     return as !== undefined && as !== '/' && (atOrUnder(as, dirs.root) || atOrUnder(dirs.root, as))
-  }
-  // A file the task found missing and then wrote, or found missing under a
-  // folder it moved into place, in a folder git ignores, is its own work,
-  // never its input: `cargo build` reads the fingerprints it then writes,
-  // links the binary it wrote, and probes the ignored `target` it renamed
-  // into place for libraries; the fix keyed them, and the task, writing its
-  // own inputs, was never saved again. Where git lists new files it is still
-  // named: a default `tsconfig.json` a tool writes once is then the user's to
-  // edit. Missing is the trace's ENOENT (Linux binds a file grant's folder,
-  // so a refused write is on disk after the run) or the host's word (macOS).
-  // A folder moved into place is Linux's: seatbelt names no move.
-  const absent = new Set<string>()
-  const wrote = new Set<string>()
-  const movedIn: string[] = []
-  for (const v of violations) {
-    if (v.hint === true || v.target === undefined || v.path === undefined) continue
-    const kind = kindOf(v, entryOf)
-    if (kind === 'read') {
-      if (/ = -1 ENOENT(?:\s|$)/.test(v.line) || entryOf(v) === 'missing') absent.add(v.path)
-      continue
-    }
-    // Made: written, created or where a move or link lands, not its source.
-    // Not a delete, a mode or a time: a file looked for and then removed is
-    // no work of its own.
-    if (kind !== 'write' || v.ignorable?.length !== 1 || !MAKES.test(v.line)) continue
-    wrote.add(v.path)
-    if (v.line.startsWith('rename')) movedIn.push(v.path)
   }
   // Written through a link to a folder the sandbox lacks (`dist -> build`
   // at the project root): a grant of the target alone leaves the link out,
@@ -633,10 +580,6 @@ export function sandboxFix(
       ? link
       : undefined
   }
-  const ownWork = (abs: string, rel: string): boolean =>
-    absent.has(abs) &&
-    (wrote.has(abs) || movedIn.some((m) => abs !== m && atOrUnder(abs, m))) &&
-    ignored?.(path.posix.dirname(rel)) === true
   for (const v of violations) {
     if (v.hint === true || v.target === undefined) continue
     const kind = kindOf(v, entryOf)
@@ -654,7 +597,6 @@ export function sandboxFix(
       fix.withheld.add(grantPath(v.path, dirs))
     else if (kind === 'read') {
       if (doubled(v)) continue
-      const rel = grantPath(v.path, dirs)
       // The link the task opened lies in a directory the sandbox lacks: the
       // target alone stays unreachable, and the fix named it again forever.
       // A grant naming a link to a file lays it as the link it is; its
@@ -680,70 +622,6 @@ export function sandboxFix(
             'read',
           ),
         )
-      if (keyed === undefined) continue
-      // The link is an input as its target is: keyed by the target alone, a
-      // link moved to another file replayed the old bytes. Not where an input
-      // is refused (an output, a `.git`), or the fix line named it forever.
-      if (link !== undefined) {
-        const linkRel = grantPath(link, dirs)
-        const target = toRealPath(link)
-        const refused =
-          [link, target].some(
-            (p) =>
-              relPosix(dirs.root, p).split('/').includes('.git') ||
-              owners.ofRead(p) !== undefined ||
-              owners.folded(p) ||
-              ups.some((u) => atOrUnder(p, u)),
-          ) ||
-          (inProject(linkRel) && (output(linkRel) || outDirs.includes(linkRel)))
-        if (refused) {
-          // Keyed by its target alone.
-        } else if (
-          inProject(linkRel) &&
-          atOrUnder(target, dirs.project) &&
-          !inNested(target) &&
-          !inNested(link)
-        ) {
-          if (!keyed.files(linkRel)) fix.inputs.add(taskGlobOf(linkRel))
-        } else if (atOrUnder(link, dirs.root) && lstatOrAbsent(target)?.isFile() === true) {
-          // A link to a file elsewhere keys that file's bytes in
-          // `workspaceFiles`. One to a folder there would key all of it,
-          // ignored files and another project's build too: the target alone.
-          const wsRel = relPosix(dirs.root, link)
-          if (!keyed.workspaceFiles(wsRel)) fix.workspaceFiles.add(taskGlobOf(wsRel))
-        }
-      }
-      // Another task's output, not a dependency's: if the output depends on
-      // it, the edge keys it (`othersOutputsHint`). Named in workspaceFiles,
-      // `vx lock` refused it and the fix named it again forever.
-      if (owners.ofRead(v.path) !== undefined && !ups.some((u) => atOrUnder(v.path!, u))) continue
-      // A dependency's output its key already folds (a task between holds
-      // its edge): the read grant is the fix, and `vx lock` refuses it in
-      // inputs, so a follower of the line looped.
-      if (owners.folded(v.path)) continue
-      // A repository is no input: git lists nothing in one, so no glob keys
-      // it, and `vx lock` refuses a `.git` segment at any depth (Next probes
-      // the project's own `.git`).
-      if (relPosix(dirs.root, v.path).split('/').includes('.git')) continue
-      // The task's own output, gone with the clean before the run, is never
-      // its input: tsc reads its old build info before writing it. A file
-      // there at the end (committed, spared by the clean) is still named.
-      if (inProject(rel) && output(rel) && entryOf(v) === 'missing') continue
-      // So is the folder an output glob names (`dist` of `dist/**`), there or
-      // not (the clean empties it): Vite checks it to empty it, the fix keyed
-      // it, and `vx lock` refused the input as the task's own output, so a
-      // follower looped.
-      if (outDirs.includes(rel)) continue
-      if (inProject(rel) && !nested.some((d) => atOrUnder(v.path!, toRealPath(d)))) {
-        if (ownWork(v.path, rel)) continue
-        // The project itself as an entry is refused by `vx lock`: its
-        // listing is keyed by everything under it.
-        if (!keyed.files(rel) && !keysContents(keyed.files, rel, v, entryOf))
-          fix.inputs.add(rel === '.' ? '**' : taskGlobOf(rel))
-      } else if (atOrUnder(v.path, dirs.root) && v.path !== dirs.root) {
-        const wsRel = relPosix(dirs.root, v.path)
-        if (!keyed.workspaceFiles(wsRel)) fix.workspaceFiles.add(taskGlobOf(wsRel))
-      }
     } else if (upstream.some((u) => atOrUnder(v.path!, toRealPath(u)))) continue
     else if (owners.of(v.path) !== undefined) continue
     else if (misrooted(v.path, dirs) !== undefined) {
@@ -752,9 +630,6 @@ export function sandboxFix(
       markers ??= rootMarkers(dirs)
       for (const m of markers) {
         fix.read.add(grantFor(m, dirs, 'read'))
-        const wsRel = relPosix(dirs.root, m)
-        if (keyed !== undefined && !keyed.workspaceFiles(wsRel))
-          fix.workspaceFiles.add(taskGlobOf(wsRel))
       }
     } else if (rootFile(v, dirs)) continue
     else if (
@@ -801,11 +676,11 @@ export function sandboxFix(
         fix[k].delete(g)
   }
   // A missing package's folder and the file probed in it (a resolver's
-  // stat of `../b`, then `../b/package.json`): a read grant, or an input
-  // entry, naming a path covers what lies under it.
-  for (const k of ['read', 'workspaceFiles'] as const) {
-    const named = new Set([...fix[k]].filter(isLiteralPattern))
-    for (const g of fix[k]) if (ancestors(g, false).some((d) => named.has(d))) fix[k].delete(g)
+  // stat of `../b`, then `../b/package.json`): a read grant naming a path
+  // covers what lies under it.
+  {
+    const named = new Set([...fix.read].filter(isLiteralPattern))
+    for (const g of fix.read) if (ancestors(g, false).some((d) => named.has(d))) fix.read.delete(g)
   }
   // A tool that makes a directory atomically makes `<name><random>` first and
   // renames it (`cargo build`'s `targetoAvQw2`). With `<name>/` granted, vx
@@ -839,9 +714,6 @@ export function sandboxFix(
     if (fix[k].size > 0) out[k] = [...new Set([...fix[k]].map(mask))].sort()
   return Object.keys(out).length > 0 ? out : undefined
 }
-
-/** A refused call that makes a file: Linux's syscall, or seatbelt's create. */
-const MAKES = /^(?:openat2?|open|creat|rename\w*|link\w*|symlink\w*|mknod\w*)\(|file-write-create/
 
 /**
  * The prefixes of `g` that end where a `/` is: with it (`a/`, `a/b/`) or

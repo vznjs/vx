@@ -304,8 +304,8 @@ export interface SandboxedRunArgs {
   baseDenyRead: readonly string[] // [workspaceRoot, ...credential stores] — not its project's neighbours, nor ~/.ssh (L-41)
   reportWithin: string // projectDir — only denials in here are worth reporting
   reportLinked: readonly string[] // withheld linked packages (canonical) — reported too
-  keyRoot?: string // a cached task's workspace root: a hidden read under it is named for inputs.workspaceFiles too
-  keyNested?: readonly string[] // the projects nested in its own: a hidden read in one is named for inputs.workspaceFiles, never inputs.files
+  keyRoot?: string // a cached task's workspace root: where its pass notes look
+  keyNested?: readonly string[] // the projects nested in its own
   upstreamOutputs?: readonly string[] // the dependencies' outputs: a write refused there gets a note to run their task, no grant
   config: ResolvedSandboxConfig // its allowWrite is the task's whole write set; SRT adds its own (§ A task's temp directory)
 }
@@ -792,17 +792,10 @@ entry other than the ones holding the project (a credential store or its
 link's target, `~/.vx` or a cache directory outside the workspace, the
 repository's git data outside it) is named but never the suggested
 grant: an agent applies a suggestion as given, and `cat ~/.npmrc` was
-told to grant `../../home/.npmrc` until 2026-11-08. For a cached task
-(`keyRoot`) a grant inside the workspace comes with the
-`inputs.workspaceFiles` entry that keys it: applied alone, the grant
-read the file unkeyed and an edit there was a stale hit. Another task's
-declared output gets no entry (`vx lock` refuses one) but the note
-naming its `dependsOn` edge (`hiddenReadsNotes`, 2026-12-10). Inside the
-project it is `inputs.files`, except in a project nested in it
-(`keyNested`): `vx lock` refuses a `files` glob into one, so a root
-`tsc -b` reading a member was told an entry it could not declare. The entry is
-spelled by `taskGlobOf`, as the fix's is: `'\\!cfg'` for a file `!cfg`,
-which raw is a negation that keyed nothing.
+told to grant `../../home/.npmrc` until 2026-11-08. A note names
+grants only, never an input: access is not inputs (M 2026-12-13). Another
+task's declared output gets the note naming its `dependsOn` edge
+(`hiddenReadsNotes`, 2026-12-10).
 
 The refused-writes note never names a grant vx refuses: on Linux a file
 grant binds its directory, and a bind holding the workspace's `.git` or
@@ -1188,13 +1181,7 @@ there is reported: the task failed with no line (2026-12-12). The fix
 grants a link to a file as itself, which vx lays as the link: its
 directory, at the project root `.`, granted every file beside it unkeyed
 (2026-12-12). A link to a directory binds as its target, all of it, so
-that one keeps its directory's grant. The fix keys the link beside its
-target: keyed by the target alone, the link moved to another file
-replayed the old bytes (2026-12-12). A link in the project to a path in
-it goes in `inputs.files`; one to a file elsewhere in
-`inputs.workspaceFiles`. One to a folder elsewhere keys only its target:
-keyed whole, it would reach ignored files and another project's build. A
-link where an input is refused (an output, `.git`) is not named.
+that one keeps its directory's grant.
 A write through a hidden link is judged the same way (`refusedWrites`):
 `dist -> build` at the project root with `build/` granted met ENOENT,
 granted by where it lands, and failed with no line; with nothing granted
@@ -1428,14 +1415,10 @@ git finds its repository by `stat`ing `.git` up from the cwd. The
 observer reports that stat as a violation with its grant; strace leaves
 the stat family out, so there a task denied `.git` fails with git's own
 `not a git repository` and no record. vx reads none of git's words. A
-cached task keys what it reads there by
-`inputs: { runtime: ['git rev-parse HEAD'] }`: `vx lock` refuses a glob
-under `.git`, which git never lists (`sandbox-hidden-reads.unsafe.test.ts`).
-A file there that names no commit (`.git/info/exclude`) is keyed by what
-it holds, `cat ../../.git/info/exclude`: HEAD missed every commit and
-never saw an edit to it. A submodule's `HEAD` in `.git/modules/<path>`
-is its git dir's, keyed by `git rev-parse HEAD` with that git dir
-granted: `cat` held only the branch, and a commit replayed the old output.
+submodule's `HEAD` in `.git/modules/<path>` is its git dir's: the note
+grants that git dir, which git reads with it. `vx lock` refuses an input
+glob under `.git`, which git never lists; `inputs.runtime` keys what a
+task reads there.
 
 ### A write grant that mounts nothing
 
@@ -1961,8 +1944,7 @@ export function mayWriteFingerprint(
   violation holds the resolved path, so whether the read went through
   that link is not known), and the ways to make the key answer for it: a
   `dependsOn` edge to a task of `project`, the id of the project at the
-  target, or, always and alone when no project is there, `allow.read`
-  plus `inputs.workspaceFiles`.
+  target, or, always and alone when no project is there, `allow.read`.
 - `undeclaredWriteReach` says where a task that ran a command may have
   written files no declaration names (item 743): `'none'` for a cached
   task (held to its declared outputs), a group, or a sandboxed task with
@@ -2092,10 +2074,10 @@ export function sandboxFix(
   projectDir: string,
   workspaceRoot: string,
   mask?: (text: string) => string,
-  inputs?: Pick<InputsConfig, 'files' | 'workspaceFiles'>, // a cached task's: an unkeyed read is named for the key too
+  inputs?: Pick<InputsConfig, 'files' | 'workspaceFiles'>, // a cached task's: a write under files is granted exactly
   upstream?: readonly string[], // the dependencies' outputs: a write there is their task's, never a grant
   outputs?: Partial<TaskOutputs>, // a write under one is granted its directory
-  nested?: readonly string[], // projects nested in this one: a read there is named for inputs.workspaceFiles
+  nested?: readonly string[], // projects nested in this one: a link write grant is never spelled into one
   reads?: readonly string[], // its allow.read as written
   ignored?: (dir: string) => boolean, // whether git ignores new files in a project directory (miss-outcome asks git, once a run each)
   others?: readonly OutputOwner[], // other tasks' declared outputs: a write there is never a grant, and a folder grant reaching one is narrowed to the files
@@ -2168,14 +2150,6 @@ failed vite's emptyOutDir.
 A read of the project itself (`git status` lists it) names `.`, which
 covers every other read grant in the project, so the fix names `.` alone,
 as it does for a write.
-A file the task found missing and then wrote, or found missing under a
-folder it moved into place, in a folder git ignores, is its own work and
-never named for the key: `cargo build` reads fingerprints it then writes
-and probes the ignored `target` it renamed into place, and keyed, they
-moved under every run, so the task was never saved. Where git lists new
-files it is still named (a default config the user then edits), as is a
-file under a folder made by `mkdir` (one the sandbox hides is refused too).
-A folder moved into place is Linux's alone: seatbelt names no move.
 
 ### Tests
 

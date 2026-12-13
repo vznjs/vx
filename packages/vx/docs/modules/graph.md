@@ -523,8 +523,6 @@ export interface SandboxFix { // the grants that would have allowed the denials
   network?: string[]
   systemInfo?: string[]
   withheld?: string[] // credential paths left out
-  inputs?: string[] // a cached task's unkeyed reads of its project
-  workspaceFiles?: string[] // the same elsewhere in the workspace
 }
 
 export interface OutcomeAttempts {

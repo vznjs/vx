@@ -790,16 +790,6 @@
               "type": "array",
               "description": "credential paths it denied and left out of the grants",
               "items": { "type": "string" }
-            },
-            "inputs": {
-              "type": "array",
-              "description": "a cached task's reads of its project no inputs.files glob matches",
-              "items": { "type": "string" }
-            },
-            "workspaceFiles": {
-              "type": "array",
-              "description": "a cached task's reads elsewhere in the workspace no inputs.workspaceFiles glob matches",
-              "items": { "type": "string" }
             }
           }
         },

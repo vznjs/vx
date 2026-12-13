@@ -209,14 +209,6 @@ export interface SandboxFix {
   systemInfo?: string[]
   /** Credential paths denied and left out of the grants: an agent applies the fix as given. */
   withheld?: string[]
-  /**
-   * Reads of the project its `inputs.files` does not match: add them there
-   * too when the output depends on them, or a hit replays output built from
-   * an older copy. Cached tasks only.
-   */
-  inputs?: string[]
-  /** The same for reads elsewhere in the workspace, as `inputs.workspaceFiles` names them. */
-  workspaceFiles?: string[]
 }
 
 /** Its retries (`exec.retries`, `--retries`, a known flake's one more). */

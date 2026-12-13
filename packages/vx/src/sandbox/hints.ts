@@ -4,8 +4,8 @@
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { shellQuote, type OutputOwnerOf, type SandboxViolation } from '../exec/index.js'
-import { lstatOrAbsent, relPosix, staticPrefix, statOrAbsent, taskGlobOf } from '../util/index.js'
+import { type OutputOwnerOf, type SandboxViolation } from '../exec/index.js'
+import { lstatOrAbsent, relPosix, staticPrefix, statOrAbsent } from '../util/index.js'
 import {
   absolutize,
   atOrUnder,
@@ -228,7 +228,6 @@ export async function addHints(
             args.reportWithin,
             // The wall anchors at the workspace root, first (request.ts).
             args.keyRoot ?? args.baseDenyRead[0],
-            keyOf(args),
           ),
         )
     }
@@ -341,7 +340,7 @@ export async function addHints(
         }))
         .filter((p) => p.hidden.length > 0)
       if (unseen.length > 0)
-        violations.push(listedInPartHint(unseen, args.reportWithin, args.keyRoot, undefined, true))
+        violations.push(listedInPartHint(unseen, args.reportWithin, args.keyRoot, true))
     }
   }
   // Last: the notes above ask whether nothing else was said.
@@ -647,7 +646,6 @@ function listedInPartHint(
   partial: readonly { dir: string; hidden: readonly string[] }[],
   within: string,
   root: string | undefined,
-  key: KeyScope | undefined,
   /** A pass: what it hid is keyed, so the pass may have skipped it. */
   passed = false,
 ): SandboxViolation {
@@ -671,8 +669,7 @@ function listedInPartHint(
       folder === undefined
         ? `${said} If the task reads what they hold, grant what it reads there.`
         : `${said} If the task reads what they hold, grant the folder, e.g. ` +
-          `\`allow: { read: [${jsString(path.relative(toRealPath(within), folder) || '.')}] }\`` +
-          `${keyEntryHint(folder, within, key)}.`,
+          `\`allow: { read: [${jsString(path.relative(toRealPath(within), folder) || '.')}] }\`.`,
   }
 }
 
@@ -685,40 +682,7 @@ interface KeyScope {
 const keyOf = (args: Pick<SandboxedRunArgs, 'keyRoot' | 'keyNested'>): KeyScope | undefined =>
   args.keyRoot === undefined ? undefined : { root: args.keyRoot, nested: args.keyNested ?? [] }
 
-/**
- * For a cached task (`key`), the input entry that keys a path a hint
- * grants: the grant alone, applied as given, read it unkeyed, and an edit
- * there replayed the old bytes (`replace … => ../golib` in a cached `go
- * build`). The project's own `inputs.files` in it, else
- * `inputs.workspaceFiles`, which a path in a nested project takes too:
- * `vx lock` refuses a `files` glob into one. A directory whole. Nothing
- * outside the workspace: no glob can name it.
- */
-function keyEntryHint(p: string, within: string, key: KeyScope | undefined): string {
-  if (key === undefined) return ''
-  const root = toRealPath(key.root)
-  if (!atOrUnder(p, root)) return ''
-  const project = toRealPath(within)
-  const own = atOrUnder(p, project) && !key.nested.some((d) => atOrUnder(p, toRealPath(d)))
-  const [field, base] = own ? ['files', project] : ['workspaceFiles', root]
-  const rel = relPosix(base, p)
-  if (rel.split('/').includes('.git')) {
-    // A file that is no commit's name (`.git/info/exclude`, a linter's
-    // ignore list) is keyed by what it holds: `git rev-parse HEAD` missed
-    // every commit and never saw an edit there.
-    if (statOrAbsent(p)?.isFile() === true && !namesCommit(p))
-      return (
-        ', and, if the output depends on it, key what it holds: ' +
-        `\`inputs: { runtime: [${jsString(`cat ${shellQuote(relPosix(project, p))}`)}] }\``
-      )
-    return GIT_KEY
-  }
-  const dir = statOrAbsent(p)?.isDirectory() === true
-  const glob = rel === '' ? '**' : dir ? `${taskGlobOf(rel)}/**` : taskGlobOf(rel)
-  return `, and, if the output depends on it, key it: \`inputs: { ${field}: [${jsString(glob)}] }\``
-}
-
-/** What under .git names the commit checked out: `git rev-parse HEAD` keys a read there. */
+/** What under .git names the commit checked out: git reads its whole git dir with it. */
 const GIT_COMMIT_FILES = /^(?:HEAD|ORIG_HEAD|FETCH_HEAD|packed-refs|refs|logs|objects)$/
 
 /**
@@ -754,13 +718,6 @@ function namesCommit(p: string): boolean {
   return GIT_COMMIT_FILES.test(path.relative(dir, p).split(path.sep)[0] ?? '')
 }
 
-/**
- * A cached task's key entry for what it reads under .git: `vx lock` refuses
- * a glob there (git never lists it), so a command's answer keys it.
- */
-const GIT_KEY =
-  ", and, if the output depends on it, key what it reads there: `inputs: { runtime: ['git rev-parse HEAD'] }`"
-
 /** The host's shared temp directories, canonical: what a fixed temp path in a tool names. */
 function hostTempRoots(): string[] {
   return [...new Set(['/tmp', '/var/tmp', os.tmpdir()].map(toRealPath))]
@@ -772,17 +729,13 @@ function hostTempRoots(): string[] {
  * or its link's target, vx's own store, the repository's git data outside
  * the workspace) is walled on purpose and never the suggested grant: an
  * agent applies a suggestion as given, and `cat ~/.npmrc` was told to
- * grant `../../home/.npmrc`. For a cached task (`keyRoot`) a grant in the
- * workspace is named for `inputs.workspaceFiles` too: applied alone, an
- * edit there replayed the old bytes.
+ * grant `../../home/.npmrc`. It names grants only: access is never an
+ * input (M 2026-12-13).
  */
 function hiddenReadsHint(
   paths: readonly string[],
   walled: readonly string[],
   within: string,
-  key: KeyScope | undefined,
-  /** The paths a key entry may name; another task's output is keyed by its edge alone. */
-  keyable: readonly string[] = paths,
 ): SandboxViolation {
   const shown = paths.slice(0, 5).join(', ')
   const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
@@ -796,8 +749,7 @@ function hiddenReadsHint(
         !deny.some((w) => atOrUnder(q, w) && !atOrUnder(project, w)) &&
         (q === p || !isCredential(q, [])),
     )
-  // A path a key entry may name first, so the example keys what needs it.
-  const grantable = paths.find((p) => open(p) && keyable.includes(p)) ?? paths.find(open)
+  const grantable = paths.find(open)
   const said =
     `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
     `not reported as violations: ${shown}${more}.`
@@ -808,17 +760,14 @@ function hiddenReadsHint(
       grantable === undefined
         ? `${said} They are walled on purpose, so vx suggests no grant for them.`
         : `${said} If the task reads one, grant it, e.g. ` +
-          `\`allow: { read: [${jsString(grantSpelling(gitGrant(grantable), walled, within))}] }\`` +
-          `${keyEntryHint(grantable, within, keyable.includes(grantable) ? key : undefined)}.`,
+          `\`allow: { read: [${jsString(grantSpelling(gitGrant(grantable), walled, within))}] }\`.`,
   }
 }
 
 /**
  * `hiddenReadsHint`, and for another task's declared output among the
- * paths, the edge that keys it in place of an `inputs` entry: `vx lock`
- * refuses one there, and a follower of the note looped (2026-12-10, as
- * #6220 for a reported read). A dependency's output is keyed by its edge
- * already, so it is named for no key either.
+ * paths, the `dependsOn` edge that orders and keys it (2026-12-10, as
+ * #6220 for a reported read). A dependency's output gets no such note.
  */
 async function hiddenReadsNotes(
   hidden: readonly string[],
@@ -826,7 +775,7 @@ async function hiddenReadsNotes(
   walled: readonly string[],
 ): Promise<SandboxViolation[]> {
   const key = keyOf(args)
-  const plain = () => [hiddenReadsHint(hidden, walled, args.reportWithin, key)]
+  const plain = () => [hiddenReadsHint(hidden, walled, args.reportWithin)]
   // The lock's owners are asked only for a path in the workspace.
   if (
     key === undefined ||
@@ -834,7 +783,7 @@ async function hiddenReadsNotes(
     !hidden.some((p) => atOrUnder(p, toRealPath(key.root)))
   )
     return plain()
-  // A note never breaks a run: with no owners known it keys as before.
+  // A note never breaks a run: with no owners known it is the plain note.
   const known = await args.outputOwners().catch(() => undefined)
   if (known === undefined) return plain()
   const others = othersOutputsAt(known.owners, args.reportWithin, known.root)
@@ -848,11 +797,7 @@ async function hiddenReadsNotes(
     ),
   )
   if (owned.size === 0) return plain()
-  const rest = hidden.filter((p) => !owned.has(p))
-  const notes = [
-    // Granted, each is read; keyed, only its edge.
-    hiddenReadsHint(hidden, walled, args.reportWithin, key, rest),
-  ]
+  const notes = [hiddenReadsHint(hidden, walled, args.reportWithin)]
   // `othersOutputsHint` names the owners outside the `dependsOn` closure.
   const records = [...owned].map((p): SandboxViolation => ({
     line: '',

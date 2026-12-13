@@ -724,7 +724,7 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
         import { sandboxFix } from '$SRC/sandbox/fix.js'
         const vs = ${JSON.stringify(vs)}.map((v) => ({ ...v, timestamp: new Date() }))
         const f = sandboxFix(vs, ${JSON.stringify(project)}, ${JSON.stringify(path.dirname(project))}, undefined, { files: ['f'] }, [], { files: [] })
-        if (f?.write.length !== 1 || f.inputs.length !== 1) throw new Error(JSON.stringify(f))
+        if (f?.write.length !== 1 || f.read.length === 0) throw new Error(JSON.stringify(f))
         `,
       )
       const asked = calls.filter((c) => c.path.startsWith(project + '/') && c.name !== 'execve')

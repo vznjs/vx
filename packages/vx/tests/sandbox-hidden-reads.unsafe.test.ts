@@ -74,9 +74,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     }
   })
 
-  // The grant alone, applied as given, read the file unkeyed: an edit to
-  // it replayed the old bytes. A cached task is told to key it too.
-  it('beside a cached task names the key entry too, and the two applied re-run on an edit', async () => {
+  // Access is not inputs: a cached task is told the grant only, and keying
+  // the file stays its own choice.
+  it('beside a cached task names only the grant, and a keyed grant re-runs on an edit', async () => {
     const cached = (read: string[], workspaceFiles: string[]) =>
       `export default { tasks: { t: {
         exec: { command: 'cat < ../../tsconfig.base.json > out.txt',
@@ -90,8 +90,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect((await t())?.sandbox?.lines).toEqual([
       `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
         `not reported as violations: ${root}/tsconfig.base.json. If the task reads one, grant ` +
-        "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`, and, if the output depends " +
-        "on it, key it: `inputs: { workspaceFiles: ['tsconfig.base.json'] }`.",
+        "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`.",
     ])
     await writeFile(
       path.join(app, 'vx.config.mjs'),
@@ -103,55 +102,8 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('{ "v": 2 }\n')
   })
 
-  it('keys a file read under .git by a runtime command, never a .git glob', async () => {
-    git(root, 'init', '-q')
-    await addProject(root, 'app', {
-      config: `export default { tasks: { t: {
-        exec: { command: 'cat < ../../.git/HEAD', sandbox: { allow: { read: ['.'] } } },
-        cache: true, inputs: { files: ['src/**'] }, outputs: { files: [] },
-      } } }\n`,
-    })
-    const [line] =
-      (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]?.sandbox?.lines ?? []
-    expect(line).toEndWith(
-      "key what it reads there: `inputs: { runtime: ['git rev-parse HEAD'] }`.",
-    )
-  })
-
-  // A linter reads `.git/info/exclude` for its ignore list: keyed by
-  // `git rev-parse HEAD`, it missed on every commit and never saw an edit.
-  it('keys a .git file no commit names by what it holds, which re-runs on an edit', async () => {
-    git(root, 'init', '-q')
-    const exclude = path.join(root, '.git', 'info', 'exclude')
-    await writeFile(exclude, 'v1\n')
-    const cached = (read: string[], runtime: string[]) =>
-      `export default { tasks: { t: {
-        exec: { command: 'cat < ../../.git/info/exclude > out.txt',
-          sandbox: { allow: { read: ${JSON.stringify(read)}, write: ['out.txt'] } } },
-        cache: true,
-        inputs: { files: ['src/**'], runtime: ${JSON.stringify(runtime)} },
-        outputs: { files: ['out.txt'] },
-      } } }\n`
-    const app = await addProject(root, 'app', { config: cached(['.'], []) })
-    const t = async () => (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]
-    const [line] = (await t())?.sandbox?.lines ?? []
-    expect(line).toEndWith(
-      "key what it holds: `inputs: { runtime: ['cat ../../.git/info/exclude'] }`.",
-    )
-    await writeFile(
-      path.join(app, 'vx.config.mjs'),
-      cached(['.', '../../.git/info/exclude'], ['cat ../../.git/info/exclude']),
-    )
-    expect((await t())?.status).toBe('success')
-    await writeFile(exclude, 'v2\n')
-    expect((await t())?.status).toBe('success')
-    expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('v2\n')
-  })
-
-  // A project in a submodule reads its HEAD in `.git/modules/<path>`: the
-  // note keyed it by `cat`, which holds only the branch, so a commit there
-  // replayed the old output.
-  it('keys a submodule git dir HEAD by the commit and grants its git dir', async () => {
+  // A project in a submodule reads its HEAD in `.git/modules/<path>`.
+  it('grants a submodule git dir', async () => {
     git(root, 'init', '-q')
     const cached = (read: string[], runtime: string[]) =>
       `export default { tasks: { t: {
@@ -173,10 +125,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     git(app, 'commit', '-q', '--allow-empty', '-m', 'one')
     const t = async () => (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]
     const line = (await t())?.sandbox?.lines?.find((l) => l.includes('.git/modules'))
-    expect(line).toEndWith(
-      "grant it, e.g. `allow: { read: ['../../.git/modules/packages/app'] }`, and, if the " +
-        "output depends on it, key what it reads there: `inputs: { runtime: ['git rev-parse HEAD'] }`.",
-    )
+    expect(line).toEndWith("grant it, e.g. `allow: { read: ['../../.git/modules/packages/app'] }`.")
     await writeFile(
       path.join(app, 'vx.config.mjs'),
       cached(['.', '../../.git/modules/packages/app'], ['git rev-parse HEAD']),
@@ -187,36 +136,13 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('two\n')
   })
 
-  // The key entry named `!cfg` raw: applied as given it was a negation that
-  // keyed nothing, so an edit replayed the old bytes.
-  it('names a file that starts with ! by an escaped key entry, which re-runs on an edit', async () => {
-    await writeFile(path.join(root, '!cfg'), 'v1\n')
-    const cached = (read: string[], workspaceFiles: string[]) =>
-      `export default { tasks: { t: {
-        exec: { command: 'cat < "../../!cfg" > out.txt',
-          sandbox: { allow: { read: ${JSON.stringify(read)}, write: ['out.txt'] } } },
-        cache: true,
-        inputs: { files: ['src/**'], workspaceFiles: ${JSON.stringify(workspaceFiles)} },
-        outputs: { files: ['out.txt'] },
-      } } }\n`
-    const app = await addProject(root, 'app', { config: cached(['.'], []) })
-    const t = async () => (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]
-    const [line] = (await t())?.sandbox?.lines ?? []
-    expect(line).toEndWith("key it: `inputs: { workspaceFiles: ['\\\\!cfg'] }`.")
-    await writeFile(path.join(app, 'vx.config.mjs'), cached(['.', '../../!cfg'], ['\\!cfg']))
-    expect((await t())?.status).toBe('success')
-    await writeFile(path.join(root, '!cfg'), 'v2\n')
-    expect((await t())?.status).toBe('success')
-    expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('v2\n')
-  })
-
   // Another task's output, read with no edge: the note told a cached task
   // to key it in `inputs.workspaceFiles`, which `vx lock` refuses, and a
   // follower of the note looped (2026-12-10). The edge keys it.
-  const HID = (paths: string, grant: string, key = '') =>
+  const HID = (paths: string, grant: string) =>
     `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
     `not reported as violations: ${paths}. If the task reads one, grant it, e.g. ` +
-    `\`allow: { read: ['${grant}'] }\`${key}.`
+    `\`allow: { read: ['${grant}'] }\`.`
   const EDGE =
     "vx: the task read another task's declared output: ../lib/out/x.txt (lib#build's). If " +
     'its output depends on them, depend on lib#build (`dependsOn`): that edge keys them, ' +
@@ -259,20 +185,10 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     ])
   })
 
-  it('keys a plain file read beside one, with the grant of that file', async () => {
+  it('names a plain file read beside one', async () => {
     expect(
       await others('(cat ../lib/out/x.txt ../../tsconfig.base.json || true) > out.txt'),
-    ).toEqual([
-      'success',
-      [
-        HID(
-          `${x()}, ${root}/tsconfig.base.json`,
-          '../../tsconfig.base.json',
-          ", and, if the output depends on it, key it: `inputs: { workspaceFiles: ['tsconfig.base.json'] }`",
-        ),
-        EDGE,
-      ],
-    ])
+    ).toEqual(['success', [HID(`${x()}, ${root}/tsconfig.base.json`, '../lib/out/x.txt'), EDGE]])
   })
 
   it("names the edge for a link to another task's output", async () => {
@@ -404,7 +320,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     ])
   })
 
-  it('beside a cached task names the key entry too, and the grant applied passes', async () => {
+  it('beside a cached task names only the grant, and the grant applied passes', async () => {
     const [status, lines] = await outcome(
       'ls ../../lib | grep -qx b.txt',
       ['.', '../../lib/a.txt'],
@@ -415,8 +331,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
       [
         `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
           `there, and no violation names that: ${root}/lib (it hid b.txt). If the task reads ` +
-          "what they hold, grant the folder, e.g. `allow: { read: ['../../lib'] }`, and, if the " +
-          "output depends on it, key it: `inputs: { workspaceFiles: ['lib/**'] }`.",
+          "what they hold, grant the folder, e.g. `allow: { read: ['../../lib'] }`.",
       ],
     ])
     expect(await outcome('ls ../../lib | grep -qx b.txt', ['.', '../../lib'])).toEqual([
@@ -713,8 +628,7 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
         [
           `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
             `not reported as violations: ${root}/tsconfig.base.json. If the task reads one, grant ` +
-            "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`, and, if the output depends " +
-            "on it, key it: `inputs: { workspaceFiles: ['tsconfig.base.json'] }`.",
+            "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`.",
         ],
       ])
     },
@@ -740,8 +654,7 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
       expect(warned.filter((l) => l.includes('sandbox'))).toEqual([
         `[vx] app#t: the sandbox hid paths outside the project that exist on this machine, which ` +
           `are not reported as violations: ${root}/tsconfig.base.json. If the task reads one, grant ` +
-          "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`, and, if the output depends " +
-          "on it, key it: `inputs: { workspaceFiles: ['tsconfig.base.json'] }`.",
+          "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`.",
       ])
     },
   )
@@ -1021,9 +934,8 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
   })
 
   // `replace example.com/golib => ../golib` in a cached `go build`: the
-  // hint named only the read grant, and the grant applied as given read
-  // ../golib unkeyed, so an edit there replayed the old binary.
-  it('beside a cached task names the key entry too, and the two applied re-run on an edit', async () => {
+  // note names the grant only; keying ../golib stays the task's choice.
+  it('beside a cached task names only the grant, and a keyed grant re-runs on an edit', async () => {
     await mkdir(path.join(root, 'packages', 'golib'), { recursive: true })
     await writeFile(path.join(root, 'packages', 'golib', 'lib.go'), 'v1\n')
     const cached = (read: string[], files: string[], workspaceFiles: string[]) =>
@@ -1042,8 +954,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     })
     const t = async () => (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]
     expect((await t())?.sandbox?.lines?.[0]).toEndWith(
-      "If the task reads one, grant it, e.g. `allow: { read: ['../golib'] }`, and, if the " +
-        "output depends on it, key it: `inputs: { workspaceFiles: ['packages/golib/**'] }`.",
+      "If the task reads one, grant it, e.g. `allow: { read: ['../golib'] }`.",
     )
     await writeFile(
       path.join(app, 'vx.config.mjs'),
