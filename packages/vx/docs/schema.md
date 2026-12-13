@@ -2812,7 +2812,8 @@ pack: {
   that key entry is spelled.
 - On Linux a folder above a grant lists only that grant. A failed task
   that listed one is told the folder and what it hid (`go test` with
-  `replace … => ../` saw no Go file there).
+  `replace … => ../` saw no Go file there). Any open of a folder counts,
+  with or without `O_DIRECTORY` (Go's `os.Open` asks none).
 - The grant named is the deepest folder's, never the workspace root's:
   that reads every project. A folder in the cwd is named beside the
   cwd's own note.

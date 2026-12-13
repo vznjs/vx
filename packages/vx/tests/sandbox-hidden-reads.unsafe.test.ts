@@ -456,10 +456,10 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
   // Following its first fix line (`read: ['go.mod']`), `go build ./...`
   // listed the project, found no package, built nothing and passed, cached
   // under a key folding every Go file.
-  const hollow = async (read: string[], cache = true) => {
+  const hollow = async (read: string[], cache = true, command = 'ls > /dev/null') => {
     const app = await addProject(root, 'app', {
       config: `export default { tasks: { t: {
-        exec: { command: 'ls > /dev/null', sandbox: { allow: { read: ${JSON.stringify(read)} } } },
+        exec: { command: ${JSON.stringify(command)}, sandbox: { allow: { read: ${JSON.stringify(read)} } } },
         cache: ${cache}, inputs: { files: ['src/**', 'package.json'] }, outputs: { files: [] },
       } } }\n`,
     })
@@ -471,6 +471,21 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
 
   it('is named beside a cached pass that listed its project and missed keyed files', async () => {
     expect(await hollow(['package.json'])).toEqual([
+      'success',
+      [
+        `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+          `its inputs, so it never saw them and the pass may be hollow: ` +
+          `${root}/packages/app (it hid src). If the task reads what they hold, grant the ` +
+          "folder, e.g. `allow: { read: ['.'] }`.",
+      ],
+    ])
+  })
+
+  // Go's os.Open (esbuild's resolver) opens a folder with no O_DIRECTORY:
+  // esbuild built `fonts/k.js` with `fonts/k.ts` hidden, cached, no note.
+  it('is named when the folder was opened with no O_DIRECTORY', async () => {
+    const open = `node -e "require('fs').closeSync(require('fs').openSync('.', 'r'))"`
+    expect(await hollow(['package.json'], true, open)).toEqual([
       'success',
       [
         `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
