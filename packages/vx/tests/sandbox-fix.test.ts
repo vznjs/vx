@@ -513,23 +513,34 @@ describe('sandboxFix', () => {
 
   // `.env.local` granted on purpose by hand and read by a cached build: a
   // glob keys no ignored file, so an edit replayed the old bundle.
-  it('names a credential read in the project for the key, never one outside it', () => {
+  it('names a credential file a read found for the key, never a probe, an output or home', () => {
+    const app = path.join(dir, 'app')
+    mkdirSync(app)
+    for (const f of ['app/.env.local', 'app/.env.production', '.env.local'])
+      writeFileSync(path.join(dir, f), 'A=1\n')
     const read = (p: string) => v('deny(1) file-read-data', ['read'], p)
     const fix = sandboxFix(
       [
+        read(path.join(app, '.env.local')),
+        // Probed, not there: no input.
+        read(path.join(app, '.env')),
+        // The task's own output.
+        read(path.join(app, '.env.production')),
+        // The workspace root's, read from the project.
         read(path.join(dir, '.env.local')),
-        read(path.join(dir, '.env')),
         read(path.join(os.homedir(), '.npmrc')),
-        v('deny(1) file-write-create', ['write'], path.join(dir, '.env.production')),
       ],
-      dir,
+      app,
       dir,
       undefined,
-      { files: ['src/**', '.env'] },
+      { files: ['src/**'] },
+      [],
+      { files: ['.env.production'] },
     )
     expect(fix).toEqual({
-      withheld: ['.env', '.env.local', '.env.production', '~/.npmrc'],
+      withheld: ['../.env.local', '.env', '.env.local', '.env.production', '~/.npmrc'],
       inputs: ['.env.local'],
+      workspaceFiles: ['.env.local'],
     })
   })
 

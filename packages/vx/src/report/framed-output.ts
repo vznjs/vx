@@ -1158,29 +1158,31 @@ function violationSection(outcome: TaskOutcome, colors: ColorSupport): string[] 
   const fix = outcome.sandbox?.fix
   const line = fix === undefined ? undefined : sandboxFixLine(fix)
   const dim = (text: string): string => paint('muted', text, colors)
+  // With no grant line (a credential alone) the key lines stand on their own.
+  const and = line !== undefined ? 'and, if' : 'If'
   const note =
     fix === undefined
       ? []
       : [
           ...(line !== undefined ? [dim(`fix: ${line}`)] : []),
-          ...(fix.withheld !== undefined
-            ? [
-                dim(
-                  `credential path, grant it only on purpose: ${fix.withheld.map(printable).join(', ')}`,
-                ),
-              ]
-            : []),
           ...(fix.inputs !== undefined
             ? [
                 dim(
-                  `and, if the output depends on them, inputs.files: [${fix.inputs.map(jsString).join(', ')}]`,
+                  `${and} the output depends on them, inputs.files: [${fix.inputs.map(jsString).join(', ')}]`,
                 ),
               ]
             : []),
           ...(fix.workspaceFiles !== undefined
             ? [
                 dim(
-                  `and, if the output depends on them, inputs.workspaceFiles: [${fix.workspaceFiles.map(jsString).join(', ')}]`,
+                  `${and} the output depends on them, inputs.workspaceFiles: [${fix.workspaceFiles.map(jsString).join(', ')}]`,
+                ),
+              ]
+            : []),
+          ...(fix.withheld !== undefined
+            ? [
+                dim(
+                  `credential path, grant it only on purpose: ${fix.withheld.map(printable).join(', ')}`,
                 ),
               ]
             : []),

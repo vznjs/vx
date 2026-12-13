@@ -2517,6 +2517,7 @@ Default: no sandbox. The full reference is [`modules/sandbox.md`](./modules/sand
 - `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.config/gh`, `~/.config/gcloud`: a credential path is never put in the `fix:` line.
 - So are `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials`, `~/.docker/config.json` and a `.env` file.
 - An agent applies the line as given, so a credential is named apart, as one to grant only on purpose.
+- A `.env.local` a cached build read is named for the key too: granted alone, an edit replayed the old build.
 
 **Wider than they read**
 
@@ -6709,6 +6710,7 @@ reads why without the terminal.
 - `inputs`, cached tasks: the reads of its project no `inputs.files` glob
   matches. A directory whose contents a glob keys, such as `public` under
   `public/**`, is not named.
+- A withheld `.env` file on disk is named there too.
 - A read of the project itself is named `**`. Nothing under a `.git` is
   named.
 - `workspaceFiles`: its reads elsewhere in the workspace no

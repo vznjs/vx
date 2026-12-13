@@ -2276,9 +2276,9 @@ interface SandboxIgnore {
 - What frees a store is the union of the read grants and, on Linux, the
   directory holding each file-shaped write grant (see "A write grant
   reads wider").
-- A project's `.env.local` a cached build reads is named apart too, and
-  for `inputs.files`: a glob keys no ignored file, so an edit replayed
-  the old build.
+- A `.env.local` a cached build reads is named apart too, and for the
+  key (`inputs.files`, or `workspaceFiles` above the project): a glob
+  keys no ignored file, so an edit replayed the old build.
 
 The credential stores:
 

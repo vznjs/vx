@@ -622,10 +622,10 @@ describe('formatTaskBlock', () => {
       'credential path, grant it only on purpose: ~/.ssh/id_rsa',
       '',
     ])
-    // One granted by hand is then named for the key, after the warning.
+    // One in the project is named for the key too, a line of its own.
     const env = fixed({ withheld: ['.env.local'], inputs: ['.env.local'] })
-    const e = env.indexOf('credential path, grant it only on purpose: .env.local')
-    expect(env[e + 1]).toBe("and, if the output depends on them, inputs.files: ['.env.local']")
+    const e = env.indexOf("If the output depends on them, inputs.files: ['.env.local']")
+    expect(env[e + 1]).toBe('credential path, grant it only on purpose: .env.local')
   })
 
   it('skipped tasks show 0ms + skipped status, and the blocker when one is recorded', () => {

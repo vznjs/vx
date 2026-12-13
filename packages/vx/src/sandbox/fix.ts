@@ -653,16 +653,23 @@ export function sandboxFix(
     else if (isCredential(v.path, (stores ??= credentialStoresOf(os.homedir())))) {
       const rel = grantPath(v.path, dirs)
       fix.withheld.add(rel)
-      // Granted on purpose, a `.env.local` a build reads is still no input:
-      // a glob keys no ignored file, and an edit replayed the old bundle.
-      if (
+      // A `.env.local` a cached build reads, granted by hand after this
+      // line, is still no input: a glob keys no ignored file, and an edit
+      // replayed the old build. Only one on disk (a probe for a missing one
+      // is no input), never an output or another task's file.
+      const keyIt =
         kind === 'read' &&
         keyed !== undefined &&
-        inProject(rel) &&
+        entryOf(v) === 'file' &&
         !inNested(v.path) &&
-        !keyed.files(rel)
-      )
-        fix.inputs.add(taskGlobOf(rel))
+        owners.ofRead(v.path) === undefined &&
+        !ups.some((u) => atOrUnder(v.path!, u))
+      if (keyIt && inProject(rel)) {
+        if (!output(rel) && !keyed.files(rel)) fix.inputs.add(taskGlobOf(rel))
+      } else if (keyIt && atOrUnder(v.path, dirs.root)) {
+        const wsRel = relPosix(dirs.root, v.path)
+        if (!keyed.workspaceFiles(wsRel)) fix.workspaceFiles.add(taskGlobOf(wsRel))
+      }
     } else if (kind === 'read') {
       if (doubled(v)) continue
       const rel = grantPath(v.path, dirs)
