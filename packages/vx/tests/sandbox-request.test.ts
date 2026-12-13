@@ -866,12 +866,16 @@ describe("vx's own helper folder", () => {
     expect(await kind(path.join(h, 'x'))).toBe('none')
   })
 
-  it('under a grant above it, it is laid back read-only, made first if missing', () => {
-    expect(existsSync(helpers())).toBe(false)
-    expect(helpersUnderWrites([path.join(home, '.cache')])).toContain(helpers())
-    expect(existsSync(helpers())).toBe(true)
-    expect(helpersUnderWrites([home])).toContain(helpers())
-  })
+  // Only Linux copies helpers out (`embeddedBinaryPath`).
+  it.skipIf(process.platform !== 'linux')(
+    'under a grant above it, it is laid back read-only, made first if missing',
+    () => {
+      expect(existsSync(helpers())).toBe(false)
+      expect(helpersUnderWrites([path.join(home, '.cache')])).toContain(helpers())
+      expect(existsSync(helpers())).toBe(true)
+      expect(helpersUnderWrites([home])).toContain(helpers())
+    },
+  )
 
   it('CONTROL: no grant above it leaves it alone', () => {
     expect(helpersUnderWrites([path.join(home, 'dist'), path.join(home, '.cache', 'tsc')])).toEqual(
