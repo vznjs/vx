@@ -29,7 +29,7 @@ export {
 } from './errors.js'
 export { configErrorFrame, configRefusal } from './config-frame.js'
 export { ciProvider, envFlagOn } from './env-flag.js'
-export { type EmbeddedBinary, embeddedBinaryPath } from './embedded-binary.js'
+export { type EmbeddedBinary, embeddedBinaryPath, helperDirs } from './embedded-binary.js'
 export { noteWrite, outputPaced } from './out-pace.js'
 export { jsonErrorAt } from './json-position.js'
 export { decodeRaw, rawBytes, rawEncode, RawUtf8Decoder } from './raw-utf8.js'

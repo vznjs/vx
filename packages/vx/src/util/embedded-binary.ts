@@ -41,13 +41,8 @@ export async function embeddedBinaryPath(from: EmbeddedBinary): Promise<string |
  */
 async function extracted(embedded: string): Promise<string> {
   const uid = process.getuid?.()
-  const cache = cacheHome()
-  const dirs = [
-    ...(cache === undefined ? [] : [path.join(cache, 'vx', 'helpers')]),
-    path.join(os.tmpdir(), `vx-helpers-${uid}`),
-  ]
   let failure: unknown
-  for (const dir of dirs) {
+  for (const dir of helperDirs()) {
     try {
       return await extractedTo(dir, embedded, uid)
     } catch (err) {
@@ -55,6 +50,19 @@ async function extracted(embedded: string): Promise<string> {
     }
   }
   throw failure
+}
+
+/**
+ * Where an embedded helper is copied out, in order: the cache home's
+ * `vx/helpers`, else the OS temp dir's own. vx runs these outside the
+ * sandbox, so a sandboxed task may never write them (`sandbox/request.ts`).
+ */
+export function helperDirs(): string[] {
+  const cache = cacheHome()
+  return [
+    ...(cache === undefined ? [] : [path.join(cache, 'vx', 'helpers')]),
+    path.join(os.tmpdir(), `vx-helpers-${process.getuid?.()}`),
+  ]
 }
 
 function runnable(file: string): boolean {
