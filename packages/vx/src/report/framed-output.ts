@@ -1163,6 +1163,13 @@ function violationSection(outcome: TaskOutcome, colors: ColorSupport): string[] 
       ? []
       : [
           ...(line !== undefined ? [dim(`fix: ${line}`)] : []),
+          ...(fix.withheld !== undefined
+            ? [
+                dim(
+                  `credential path, grant it only on purpose: ${fix.withheld.map(printable).join(', ')}`,
+                ),
+              ]
+            : []),
           ...(fix.inputs !== undefined
             ? [
                 dim(
@@ -1174,13 +1181,6 @@ function violationSection(outcome: TaskOutcome, colors: ColorSupport): string[] 
             ? [
                 dim(
                   `and, if the output depends on them, inputs.workspaceFiles: [${fix.workspaceFiles.map(jsString).join(', ')}]`,
-                ),
-              ]
-            : []),
-          ...(fix.withheld !== undefined
-            ? [
-                dim(
-                  `credential path, grant it only on purpose: ${fix.withheld.map(printable).join(', ')}`,
                 ),
               ]
             : []),

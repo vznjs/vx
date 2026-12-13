@@ -511,6 +511,28 @@ describe('sandboxFix', () => {
     }
   })
 
+  // `.env.local` granted on purpose by hand and read by a cached build: a
+  // glob keys no ignored file, so an edit replayed the old bundle.
+  it('names a credential read in the project for the key, never one outside it', () => {
+    const read = (p: string) => v('deny(1) file-read-data', ['read'], p)
+    const fix = sandboxFix(
+      [
+        read(path.join(dir, '.env.local')),
+        read(path.join(dir, '.env')),
+        read(path.join(os.homedir(), '.npmrc')),
+        v('deny(1) file-write-create', ['write'], path.join(dir, '.env.production')),
+      ],
+      dir,
+      dir,
+      undefined,
+      { files: ['src/**', '.env'] },
+    )
+    expect(fix).toEqual({
+      withheld: ['.env', '.env.local', '.env.production', '~/.npmrc'],
+      inputs: ['.env.local'],
+    })
+  })
+
   it('never turns a credential path into a grant', () => {
     const home = (p: string) => path.join(os.homedir(), p)
     const read = (p: string) => v('deny(1) file-read-data', ['read'], p)

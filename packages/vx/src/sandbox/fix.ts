@@ -650,9 +650,20 @@ export function sandboxFix(
     else if (kind === 'network') fix.network.add(v.target.replace(/:\d+$/, ''))
     else if (kind === 'systemInfo') fix.systemInfo.add(v.target)
     else if (v.path === undefined) continue
-    else if (isCredential(v.path, (stores ??= credentialStoresOf(os.homedir()))))
-      fix.withheld.add(grantPath(v.path, dirs))
-    else if (kind === 'read') {
+    else if (isCredential(v.path, (stores ??= credentialStoresOf(os.homedir())))) {
+      const rel = grantPath(v.path, dirs)
+      fix.withheld.add(rel)
+      // Granted on purpose, a `.env.local` a build reads is still no input:
+      // a glob keys no ignored file, and an edit replayed the old bundle.
+      if (
+        kind === 'read' &&
+        keyed !== undefined &&
+        inProject(rel) &&
+        !inNested(v.path) &&
+        !keyed.files(rel)
+      )
+        fix.inputs.add(taskGlobOf(rel))
+    } else if (kind === 'read') {
       if (doubled(v)) continue
       const rel = grantPath(v.path, dirs)
       // The link the task opened lies in a directory the sandbox lacks: the
