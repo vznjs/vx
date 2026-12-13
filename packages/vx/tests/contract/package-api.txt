@@ -2229,7 +2229,6 @@ export interface ServerSpec {
   readonly env: NodeJS.ProcessEnv
   readonly readyWhen?: string
   readonly timeoutMs?: number
-  readonly sandbox?: { readonly config: SandboxConfig; readonly nested: readonly string[] }
 }
 == type SkippedOutcome (src/graph/outcome.ts)
 export interface SkippedOutcome extends OutcomeBase, None<FailureFacts>, BlockFacts, PlatformFacts {

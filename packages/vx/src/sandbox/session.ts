@@ -659,12 +659,8 @@ export async function initSandbox(opts?: {
   /** Whether any task of the run sets `weakerWhenNested`: read run-wide too, so set per wrap. */
   weakerNested?: boolean
 }): Promise<void> {
-  // This run owns the session now; a reset an earlier run deferred to its
-  // last server would tear it down under this run's tasks (M-25).
-  resetDeferred = false
-  // A reset a server's exit started unawaited: a watch cycle stops its
-  // server and starts its run at once, and an init under that reset
-  // found SRT up, hot-reloaded it, and had it torn down after (item 884).
+  // A reset still in flight: an init under it found SRT up, hot-reloaded
+  // it, and had it torn down after (item 884).
   await resetting
   // Before SRT starts, so the very first task already has one.
   await mkdir(sandboxTmpdir(), { recursive: true })
@@ -745,29 +741,11 @@ export async function initSandbox(opts?: {
   if (token !== undefined) holdSecret(token)
 }
 
-/**
- * The tags of sandboxed servers still running (`wrapSandboxedCommand`'s
- * `server`). A run resets the sandbox at its end, and a foreground
- * `vx run dev` or a `vx watch` holds its servers past that: the reset
- * released their host bridges and SRT's proxies, and a server's port went
- * dark ~40 ms after the summary (item 882). While one runs, the reset
- * releases only the bridges no server owns and waits for the last
- * server's `releaseBridges`.
- */
-export const liveServers = new Set<string>()
-
-let resetDeferred = false
-
 /** The reset in flight, settled either way; `initSandbox` waits for it. */
 let resetting: Promise<void> | undefined
 
 export async function resetSandbox(): Promise<void> {
-  for (const tag of [...hostBridges.keys()]) if (!liveServers.has(tag)) releaseBridges(tag)
-  if (liveServers.size > 0) {
-    resetDeferred = true
-    return
-  }
-  resetDeferred = false
+  for (const tag of [...hostBridges.keys()]) releaseBridges(tag)
   const reset = (async () => {
     const { SandboxManager } = await loadSrt()
     await SandboxManager.reset()
@@ -963,12 +941,6 @@ export function releaseBridges(tag: string): void {
   const tmp = taskTmpdir(tag)
   // One that will not go stays tracked, for the exit hook.
   if (liveTaskTmpdirs.has(tmp) && removeTaskTmpdir(tmp)) liveTaskTmpdirs.delete(tmp)
-  if (liveServers.delete(tag)) {
-    // A server's wrap stays counted until it stops: one stopped server
-    // kept every later task's stubs in the workspace until the reset.
-    afterCommand(srtLoaded!.SandboxManager)
-    if (liveServers.size === 0 && resetDeferred) void resetSandbox().catch(() => {})
-  }
   closeTaskNet(tag)
 }
 

@@ -376,7 +376,7 @@ const exitNotes = new WeakMap<Child, (code: number) => string[]>()
 
 /**
  * What a ready server's own failing exit needs said beside its code: the
- * shell verdict and sandbox note one dead before ready gets
+ * shell verdict one dead before ready gets
  * (persistent-task.ts `exitNotes`). Each place that names the exit
  * asks `takeExitNotes`; the first one says them.
  */

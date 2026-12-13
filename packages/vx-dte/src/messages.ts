@@ -121,8 +121,6 @@ export interface ServerOrder {
   path?: true
   readyWhen?: string
   timeoutMs?: number
-  /** Its `exec.sandbox` and the projects nested in its own, workspace-relative: it starts inside it. */
-  sandbox?: { config: SandboxConfig; nested: string[] }
 }
 
 export type ToWorker =

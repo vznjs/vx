@@ -322,8 +322,6 @@ export interface ExecuteArgs {
   carried?: true
   /** The persistent tasks its `servers` executor starts where it runs it. */
   servers?: readonly TaskNode[]
-  /** Each of `servers`' nested project dirs, in its order. */
-  serversNested?: readonly (readonly string[])[]
 }
 
 /**

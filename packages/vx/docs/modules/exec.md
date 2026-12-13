@@ -273,7 +273,7 @@ the hold ends, and a group two teardowns hold stays listed until both let go.
 There too, "a listed session’s pid dies alone…" (its unlisted sibling in
 the same group lives) and "a struck session is left to itself".
 `tests/sandbox-session-guard.unsafe.test.ts` SIGKILLs vx under a
-sandboxed server and finds no bridge socat alive and no socket or
+sandboxed task and finds no bridge socat alive and no socket or
 observer directory left; red without the listing.
 `tests/kill-tree-guard-backlog.test.ts`: a task spawned after a burst of
 2,000 releases still dies with a `kill -9` (fails without the wait), and

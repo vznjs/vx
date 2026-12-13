@@ -1,4 +1,4 @@
-// A sandboxed server's port on the host (M-22). The host side of a
+// A sandboxed task's listed port on the host (M-22). The host side of a
 // `localBinding` port bridge is a socat vx spawns and does not wait for,
 // so a server that bound and said so inside the sandbox could be ready
 // before the host listened: the persistent-server row met a refusal on its
@@ -32,7 +32,7 @@ function accepts(port: number): Promise<boolean> {
 }
 
 describe.skipIf(!available || process.platform !== 'linux' || realSocat === null)(
-  "a sandboxed server's bridged port",
+  "a sandboxed task's bridged port",
   () => {
     let dir = ''
     let prevPath: string | undefined

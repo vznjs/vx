@@ -56,7 +56,6 @@ export interface PersistentOptions extends Omit<RunOptions, 'forwardArgs' | 'cap
   readyWhen?: string // string regex; matched against streamed output
   timeoutMs?: number // bounds the readiness wait
   onReady?: () => void // at ready: after the text up to the ready line's end, before the rest
-  signalChannel?: boolean // fd 3 carries SIGINT/SIGTERM (a Linux sandboxed command, item 752)
 }
 
 export interface PersistentSpawn {

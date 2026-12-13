@@ -22,7 +22,6 @@ import {
 } from '../util/index.js'
 import {
   type Child,
-  closeSignalChannel,
   groupOutlives,
   holdGroups,
   killTree,
@@ -30,7 +29,6 @@ import {
   releaseGroup,
   releaseServerGroup,
   sweepDeadShell,
-  signalThrough,
   guardLine,
   spawnGuarded,
   runTime,
@@ -965,11 +963,6 @@ export interface PersistentOptions extends Omit<RunOptions, 'forwardArgs' | 'cap
    * the since-ready stream; a chunk holding both is split there.
    */
   onReady?: () => void
-  /**
-   * Spawn with fd 3 as its signal channel (`signalThrough`): a Linux sandboxed
-   * command, whose group signal would kill bwrap instead.
-   */
-  signalChannel?: boolean
 }
 
 const serverExits = new WeakMap<object, Promise<number>>()
@@ -1008,61 +1001,37 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
   let child: ReturnType<typeof Bun.spawn>
   const pipes = new TaskPipes(opts.terminal, true)
   const restoreModes = opts.terminal === true ? keepTerminalModes() : undefined
-  // What the server starts carries it: a stop finds what left its group. Not
-  // a Linux sandboxed one's (kill-tree.ts, `markTree`).
-  const tree = opts.signalChannel === true ? undefined : treeToken()
+  // What the server starts carries it: a stop finds what left its group
+  // (kill-tree.ts, `markTree`).
+  const tree = treeToken()
   try {
-    const signalFd = opts.signalChannel === true
     child = spawnGuarded((guard) =>
-      Bun.spawn(
-        shellArgv(
-          (guard === undefined ? '' : guardLine(signalFd ? 4 : 3)) + execWrap(opts.command),
-        ),
-        {
-          ...SH_ARGV0,
-          cwd: opts.cwd,
-          env: (tree === undefined ? opts.env : { ...opts.env, [VX_RUN_TREE_ENV]: tree }) as Record<
-            string,
-            string
-          >,
-          // A pipe vx holds and never writes, so stdin ends only with vx: a dev
-          // server exiting on stdin EOF (esbuild --watch, turborepo#8915)
-          // exited 0 under 'ignore'. Not the terminal unless asked: several
-          // servers would steal keystrokes. The one-shot spawn keeps 'ignore',
-          // so a stdin-reading task cannot hang CI.
-          stdio: [
-            ...taskStdio(opts.terminal, pipes),
-            ...(signalFd ? ['pipe' as const] : []),
-            ...(guard === undefined ? [] : [guard]),
-          ],
-          // Its own session and process group, so a kill reaches what it forked
-          // (kill-tree.ts). A handed-over terminal is not this session's
-          // controlling one, so no read stops the group.
-          detached: true,
-        },
-      ),
+      Bun.spawn(shellArgv((guard === undefined ? '' : guardLine(3)) + execWrap(opts.command)), {
+        ...SH_ARGV0,
+        cwd: opts.cwd,
+        env: { ...opts.env, [VX_RUN_TREE_ENV]: tree } as Record<string, string>,
+        // A pipe vx holds and never writes, so stdin ends only with vx: a dev
+        // server exiting on stdin EOF (esbuild --watch, turborepo#8915)
+        // exited 0 under 'ignore'. Not the terminal unless asked: several
+        // servers would steal keystrokes. The one-shot spawn keeps 'ignore',
+        // so a stdin-reading task cannot hang CI.
+        stdio: [...taskStdio(opts.terminal, pipes), ...(guard === undefined ? [] : [guard])],
+        // Its own session and process group, so a kill reaches what it forked
+        // (kill-tree.ts). A handed-over terminal is not this session's
+        // controlling one, so no read stops the group.
+        detached: true,
+      }),
     )
-    if (tree !== undefined) markTree(child, tree)
+    markTree(child, tree)
     if (restoreModes !== undefined) void child.exited.then(restoreModes)
-    if (signalFd) {
-      signalThrough(child, child.stdio[3] as number)
-      const spawned = child
-      void spawned.exited.then(() => closeSignalChannel(spawned))
-    }
   } catch (err) {
     pipes.close()
     pipes.closeStdin()
     // Bun names `sh` in the ENOENT a missing directory gives too.
-    // The command the shell was handed, a sandbox's wrap included.
     const message =
       isExecutableMissing(err) && !existsSync(opts.cwd)
         ? `its working directory ${opts.cwd} does not exist`
-        : spawnErrorReason(
-            err,
-            opts.signalChannel === true ? SANDBOXED_TASK : 'task',
-            opts.command,
-            opts.env,
-          )
+        : spawnErrorReason(err, 'task', opts.command, opts.env)
     return {
       child: undefined,
       ready: Promise.reject(
