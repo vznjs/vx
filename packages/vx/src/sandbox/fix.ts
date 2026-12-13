@@ -624,6 +624,10 @@ export function sandboxFix(
         )
     } else if (upstream.some((u) => atOrUnder(v.path!, toRealPath(u)))) continue
     else if (owners.of(v.path) !== undefined) continue
+    // A nested project's folder is walled: `vx lock` refuses any write
+    // grant there, and a test that built its fixture projects was told
+    // to grant each, then refused (`nestedWritesHint` says what is).
+    else if (inNested(v.path)) continue
     else if (misrooted(v.path, dirs) !== undefined) {
       // No write grant: the files belong where the tool missed its root.
       // What it looked for is the grant (`misrootedWriteHint`).
@@ -713,6 +717,41 @@ export function sandboxFix(
   for (const k of Object.keys(fix) as (keyof SandboxFix)[])
     if (fix[k].size > 0) out[k] = [...new Set([...fix[k]].map(mask))].sort()
   return Object.keys(out).length > 0 ? out : undefined
+}
+
+/**
+ * The note for writes refused in a project nested in this one: its folder
+ * is walled, so no grant reaches it (astro's sitemap tests built their
+ * fixture projects, and the fix line granted each, which `vx lock` refused).
+ */
+export function nestedWritesHint(
+  violations: readonly SandboxViolation[],
+  projectDir: string,
+  workspaceRoot: string,
+  nested: readonly string[],
+): SandboxViolation | undefined {
+  if (nested.length === 0) return undefined
+  const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
+  const walls = nested.map(toRealPath)
+  const entryOf = entriesOnce()
+  const hit = new Set<string>()
+  for (const v of violations) {
+    if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== 'write') continue
+    const wall = walls.find((w) => atOrUnder(v.path!, w))
+    if (wall !== undefined) hit.add(wall)
+  }
+  if (hit.size === 0) return undefined
+  const named = [...hit].sort().map((w) => `${grantPath(w, dirs)}/`)
+  const shown = named.slice(0, 3).join(', ')
+  const more = named.length > 3 ? ` and ${named.length - 3} more` : ''
+  return {
+    timestamp: new Date(),
+    hint: true,
+    line:
+      `vx: the task wrote in ${named.length > 1 ? 'projects' : 'a project'} nested in this one ` +
+      `(${shown}${more}), which no write grant reaches: a task of that project writes there, ` +
+      'or have the command write in this project or under $TMPDIR.',
+  }
 }
 
 /**

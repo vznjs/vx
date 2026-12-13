@@ -17,6 +17,7 @@ import type { MissRun } from './miss-run.js'
 import { failedOutputLog } from './output-log.js'
 import {
   misrootedWriteHint,
+  nestedWritesHint,
   othersOutputsHint,
   rootFileWriteHint,
   sandboxFix,
@@ -61,6 +62,12 @@ export function missOutcome(
       : [
           misrootedWriteHint(violations, node.projectDir, args.run.workspaceRoot),
           rootFileWriteHint(violations, node.projectDir, args.run.workspaceRoot),
+          nestedWritesHint(
+            violations,
+            node.projectDir,
+            args.run.workspaceRoot,
+            args.nestedProjectDirs,
+          ),
           othersOutputsHint(
             violations,
             node.projectDir,
