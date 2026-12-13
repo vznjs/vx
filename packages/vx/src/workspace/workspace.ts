@@ -7,6 +7,7 @@ import { lstat, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { ProjectConfig, WorkspaceConfig } from '../config.js'
 import {
+  checkIgnoreSync,
   ConfigsRefused,
   executablePath,
   gitCaseArgs,
@@ -66,6 +67,29 @@ export const PROJECT_CONFIG_FILENAMES = [
 ]
 
 /**
+ * The `.vx` directory, from `start` up to `top`, where git's rules ignore a
+ * workspace config of any accepted name (git-root-relative, `.vx/`), or null:
+ * the top-level one first, where a workspace usually sits and a bare `.vx`
+ * line ignores every level alike. One spawn, only on the refusal path.
+ */
+function ignoredWorkspaceDir(start: string, top: string): string | null {
+  const dirs: string[] = []
+  for (let d = start; ; d = path.dirname(d)) {
+    const rel = relPosix(top, d)
+    if (rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) break
+    dirs.push(rel === '' ? '' : `${rel}/`)
+    if (d === top || d === path.dirname(d)) break
+  }
+  const ignored = checkIgnoreSync(
+    top,
+    dirs.flatMap((dir) => WORKSPACE_CONFIG_FILENAMES.map((n) => dir + n)),
+  )
+  if (ignored === null) return null
+  const hit = dirs.findLast((dir) => WORKSPACE_CONFIG_FILENAMES.some((n) => ignored.has(dir + n)))
+  return hit === undefined ? null : `${hit}.vx/`
+}
+
+/**
  * The workspace root for `start`: the directory holding the first
  * `.vx/workspace.*` up to the git top-level (or `/` outside git) ({@link
  * workspaceFile}). Nothing else decides it. Throws `VX_E_NO_WORKSPACE`, naming
@@ -108,6 +132,19 @@ export async function findWorkspaceRoot(
       )
     }
     const headline = `no .vx/workspace.ts in ${start} or a parent${top === null ? '' : ' up to the git root'}`
+    // A `.vx` line in .gitignore (as `.turbo` is ignored) kept the workspace
+    // out of every commit: a clone's CI was told to `vx init` one it has.
+    const ignored = top === null ? null : ignoredWorkspaceDir(start, top)
+    if (ignored !== null) {
+      // Nothing may have been lost (a template's `.vx` line): `vx init` stays
+      // the fix, beside the one for a workspace made where it is ignored.
+      const why = `${headline}, and git ignores ${ignored}, so no commit could hold one`
+      const fix = `vx init, or where one was made, unignore ${ignored} and commit it (vx keeps .vx/cache ignored itself)`
+      throw refusal(
+        { headline: why, fix },
+        { code: 'VX_E_NO_WORKSPACE', message: `${why} — run ${fix}` },
+      )
+    }
     throw refusal(
       { headline, fix: 'vx init' },
       { code: 'VX_E_NO_WORKSPACE', message: `${headline} — run \`vx init\` to create one` },
