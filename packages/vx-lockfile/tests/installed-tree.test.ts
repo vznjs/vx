@@ -314,6 +314,18 @@ const npmTree = (v: string): string => {
 }
 
 describe('npm(): node_modules/.package-lock.json', () => {
+  // changesets bumps a workspace's version and leaves package-lock.json
+  // behind (mobx 7.1.8, the lockfile 7.1.7); `npm ci` installs it as is and
+  // records 7.1.8, so every run after it was refused.
+  it("takes a workspace's own version the lockfile missed", async () => {
+    const bumped = npmTree('7.0.0').replace('"version":"1.0.0"', '"version":"1.0.1"')
+    await write({ ...MANIFESTS, 'package-lock.json': npmLock('7.0.0'), ...npmInstall(bumped) })
+    expect(await run(npm())).toBe('ok')
+    // CONTROL: a registry package's version still has to match.
+    await write(npmInstall(npmTree('7.0.1').replace('"version":"1.0.0"', '"version":"1.0.1"')))
+    expect(await run(npm())).toContain('node_modules/is-number is 7.0.1, the lockfile names 7.0.0')
+  })
+
   // npm 12 records the linked tree itself: each package once under
   // node_modules/.store, each dependant's path a link to it, none of them a
   // lockfile path. Every run after a good install refused.
