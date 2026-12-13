@@ -71,6 +71,7 @@ import {
   type InputFile,
 } from '../exec/index.js'
 import { observePath } from './seccomp-helper.js'
+import { type ArgsProfile, collapseArgsProfile, expandArgsProfile } from './args-profile.js'
 import { gitDataDirsOf } from './request.js'
 import {
   lstatOrAbsent,
@@ -501,14 +502,22 @@ async function wrapIn(
   ]
     .filter((part) => part !== '')
     .join(' ')
-  const wrap = (config: SrtTaskConfig | undefined): Promise<string> =>
-    wrapForTask(
-      SandboxManager,
-      inner,
-      config,
-      bridged || asksUnixSockets(args.config),
-      args.config.gitConfig === true,
+  // A long profile's mounts, back in the line for vx's edits below until
+  // `collapseArgsProfile` writes them to SRT's file again.
+  let profile: ArgsProfile | undefined
+  const wrap = async (config: SrtTaskConfig | undefined): Promise<string> => {
+    const expanded = expandArgsProfile(
+      await wrapForTask(
+        SandboxManager,
+        inner,
+        config,
+        bridged || asksUnixSockets(args.config),
+        args.config.gitConfig === true,
+      ),
     )
+    profile = expanded.profile
+    return expanded.wrapped
+  }
   let wrapped = await wrap(
     process.platform === 'linux'
       ? literalReadPaths(customConfig)
@@ -622,6 +631,14 @@ async function wrapIn(
           linked: args.config.linkedWrites,
         })
   if (staged !== undefined) wrapped = staged.wrapped
+  try {
+    wrapped = collapseArgsProfile(wrapped, profile)
+  } catch (err) {
+    staged?.restore()
+    releaseBridges(tag)
+    afterCommand(SandboxManager)
+    throw err
+  }
   return {
     wrapped,
     tag,
