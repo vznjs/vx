@@ -90,8 +90,7 @@ function carriable(node: TaskNode, exclusive = false): boolean {
     exec?.persistent !== undefined &&
     !node.requested &&
     node.surfaced !== true &&
-    (exclusive ||
-      (exec.sandbox === undefined && exec.remote !== false && exec.interactive !== true))
+    (exclusive || (exec.remote !== false && exec.interactive !== true))
   )
 }
 

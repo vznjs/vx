@@ -521,7 +521,7 @@ export interface ExecutorCapabilities {
   /**
    * A `remote` executor that starts a task's persistent dependencies where it
    * runs it (`ExecuteRequest.servers`). It is offered the dependants of a
-   * persistent task without `exec.sandbox` or `exec.remote: false`; that task
+   * persistent task without `exec.remote: false`; that task
    * then runs here only for a dependant placed here.
    */
   readonly servers?: boolean

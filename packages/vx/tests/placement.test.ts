@@ -294,11 +294,11 @@ describe('placeTasks — a servers executor carries persistent dependencies', ()
     expect([where(p, 'a#test'), where(p, 'c#ui'), p.carried.size]).toEqual(['dte', 'local', 0])
   })
 
-  it('carries no sandboxed or requested server: those stay here with their dependants', () => {
+  it('carries no remote: false or requested server: those stay here with their dependants', () => {
     const requested = { ...node('s#dev', { persistent: {} }), requested: true } as TaskNode
     const p = placeTasks(
       graph(
-        node('s#db', { persistent: {}, sandbox: { allow: { read: [] } } }),
+        node('s#db', { persistent: {}, remote: false }),
         node('a#test', {}, ['s#db']),
         requested,
         node('b#test', {}, ['s#dev']),

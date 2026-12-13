@@ -111,7 +111,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   // the args change the command, not what the matcher reads — and `vx run dev
   // -- --port 4000` on the documented Vite task dropped the port in silence.
   const plainCommand = withForwardArgs(step.command, effectiveForwardArgs)
-  // A persistent task is never sandboxed (`vx lock` refuses one, M
+  // A persistent task is never sandboxed (its config is refused at load, M
   // 2026-12-13): a server never exits, so its trace would report nothing.
   const command = plainCommand
   // A server's output masked as a one-shot task's is; `readyWhen` is matched on

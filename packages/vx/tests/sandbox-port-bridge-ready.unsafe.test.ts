@@ -1,8 +1,7 @@
 // A sandboxed task's listed port on the host (M-22). The host side of a
 // `localBinding` port bridge is a socat vx spawns and does not wait for,
-// so a server that bound and said so inside the sandbox could be ready
-// before the host listened: the persistent-server row met a refusal on its
-// port under I/O load. A fake `socat` first on PATH plays the loaded box:
+// so a task that bound inside the sandbox could be reached before the
+// host listened: a refusal on its port under I/O load. A fake `socat` first on PATH plays the loaded box:
 // the host's listener starts 1 s late.
 
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
