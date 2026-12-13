@@ -4,7 +4,7 @@
 
 import path from 'node:path'
 import os from 'node:os'
-import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs'
 import type { SandboxConfig } from '../config.js'
 import type { ResolvedSandboxConfig } from '../exec/index.js'
 import {
@@ -780,6 +780,8 @@ export function inputFolders(
       const m = /^(.+?)\/\*\*(?:\/\*)?$/.exec(g)
       if (m === null || wildcardAt(m[1]!) !== -1 || m[1]!.startsWith('!')) continue
       const head = path.resolve(base, m[1]!)
+      // The base itself (`./**`) is no folder to name: its grant is `.`.
+      if (head === base) continue
       if (negated.some((n) => atOrUnder(n, head) || atOrUnder(head, n))) continue
       heads.push(head)
     }
@@ -793,7 +795,26 @@ export function inputFolders(
     if (head !== undefined) out.set(head, [...(out.get(head) ?? []), f])
   }
   // A folder holding a credential file (`src/.env`) is no grant to
-  // suggest: named alone, that file gets none (sandbox/fix.ts).
-  for (const [head, files] of out) if (files.some((f) => isCredential(f, []))) out.delete(head)
+  // suggest: named alone, that file gets none (sandbox/fix.ts). Asked of
+  // the disk too: an ignored `.env` is no input, yet the folder reads it.
+  for (const [head, files] of out)
+    if (files.some((f) => isCredential(f, [])) || holdsCredential(head)) out.delete(head)
   return out
+}
+
+/** Whether a `.env` lies under `dir`; past `budget` entries, said yes (unsure). */
+function holdsCredential(dir: string, budget = { left: 20_000 }): boolean {
+  let names: import('node:fs').Dirent[]
+  try {
+    names = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return false
+  }
+  for (const d of names) {
+    if (--budget.left < 0) return true
+    const at = path.join(dir, d.name)
+    if (isCredential(at, [])) return true
+    if (d.isDirectory() && holdsCredential(at, budget)) return true
+  }
+  return false
 }

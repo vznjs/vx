@@ -1,6 +1,9 @@
 // A sandboxed task's outputs must lie in its write grants (M 2026-12-13):
 // `outputsOutsideWrites` names the ones no grant covers, before the run.
 import { describe, expect, it } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { inputFolders, outputsOutsideWrites } from '../src/sandbox/index.js'
 
 const project = '/w/p'
@@ -89,5 +92,25 @@ describe('inputFolders', () => {
     expect(folders(['/w/p/src/a.ts'], ['s*/**'])).toEqual({})
     // A credential file in it: the folder is no grant to suggest.
     expect(folders(['/w/p/src/a.ts', '/w/p/src/.env'], ['src/**'])).toEqual({})
+    expect(folders(['/w/p/a.ts'], ['./**'])).toEqual({})
+  })
+
+  it('CONTROL: nor is a folder an ignored `.env` lies in, read from the disk', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-folders-'))
+    try {
+      mkdirSync(path.join(dir, 'src', 'cfg'), { recursive: true })
+      writeFileSync(path.join(dir, 'src', 'a.ts'), '')
+      const of = () =>
+        Object.keys(
+          Object.fromEntries(
+            inputFolders([path.join(dir, 'src', 'a.ts')], [{ base: dir, globs: ['src/**'] }]),
+          ),
+        )
+      expect(of()).toEqual([path.join(dir, 'src')])
+      writeFileSync(path.join(dir, 'src', 'cfg', '.env.local'), 'K=v\n')
+      expect(of()).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
