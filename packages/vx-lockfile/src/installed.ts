@@ -135,9 +135,13 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     const want = lock[p]
     if (want === undefined) return `${p} is installed, and the lockfile does not list it`
     const [w, t] = [obj(want), obj(raw)]
+    // A workspace's own folder: its version is its package.json's, which
+    // `npm ci` installs as is. A release bump the lockfile missed (changesets
+    // leaves package-lock.json behind) refused every run after `npm ci`.
+    const folder = !p.includes('node_modules/')
     // The version, or a link's target: a mirror rewrites `resolved` alone.
     if (
-      w['version'] !== t['version'] ||
+      (!folder && w['version'] !== t['version']) ||
       (w['version'] === undefined && w['resolved'] !== t['resolved'])
     ) {
       return `${p} is ${String(t['version'] ?? t['resolved'])}, the lockfile names ${String(w['version'] ?? w['resolved'])}`
