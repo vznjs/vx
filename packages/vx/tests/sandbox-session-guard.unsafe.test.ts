@@ -91,8 +91,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
               tasks: {
                 dev: {
                   exec: {
-                    command: 'echo READY; exec sleep ${nonce}',
-                    persistent: { readyWhen: 'READY' },
+                    command: 'exec sleep ${nonce}',
                     sandbox: {},
                   },
                 },

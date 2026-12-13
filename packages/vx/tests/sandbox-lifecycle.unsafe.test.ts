@@ -8,10 +8,8 @@
 // the isolation boundary. A local host without the deps still skips.
 
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
-import { freePort } from './helpers/free-port.js'
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { createConnection } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
@@ -409,298 +407,6 @@ describe('localBinding port list — the pure halves', () => {
   })
 })
 
-describe.skipIf(!available || process.platform !== 'linux')(
-  'a sandboxed task exposes a port on Linux (localBinding port list)',
-  () => {
-    let fixture: Fixture
-    beforeEach(async () => {
-      fixture = await makeWorkspace()
-    })
-    afterEach(async () => {
-      await rm(fixture.root, { recursive: true, force: true })
-    })
-
-    /** A port nothing on this box listens on: bind it, read it, release it. */
-    function ipv6Loopback(): boolean {
-      try {
-        Bun.listen({ hostname: '::1', port: 0, socket: { data() {} } }).stop(true)
-        return true
-      } catch {
-        return false
-      }
-    }
-
-    const files = (port: number, hostname = '127.0.0.1') => ({
-      'serve.ts':
-        `Bun.serve({ port: ${port}, hostname: '${hostname}', fetch: () => new Response('hi') })\n` +
-        `console.log('serving')\n`,
-      'client.ts':
-        `const r = await fetch('http://127.0.0.1:${port}/')\n` +
-        `await Bun.write('out.txt', await r.text())\n`,
-    })
-    const serverConfig = (localBinding: string): string => `
-      export default {
-        tasks: {
-          serve: {
-            exec: {
-              command: 'bun serve.ts',
-              persistent: { readyWhen: 'serving' },
-              sandbox: { allow: { read: ['.'], localBinding: ${localBinding} } },
-            },
-          },
-          // NOT sandboxed: the host's loopback is what a developer's browser
-          // or a sibling task sees, and that is the claim.
-          client: {
-            dependsOn: ['serve'],
-            exec: { command: 'bun client.ts' },
-          },
-        },
-      }
-    `
-
-    /** Does anything on the host accept a connection on `port`? */
-    function accepts(port: number): Promise<boolean> {
-      return new Promise((resolve) => {
-        const sock = createConnection({ host: '127.0.0.1', port })
-        sock.once('connect', () => {
-          sock.destroy()
-          resolve(true)
-        })
-        sock.once('error', () => resolve(false))
-      })
-    }
-
-    it(
-      'a kill -9 of vx takes the host side of a port bridge with it',
-      async () => {
-        // The host socat was a plain child of vx, in no group the guard
-        // lists (kill-tree.ts): a `kill -9` of vx left it listening on the
-        // port under init, and the next run's bridge could not bind it
-        // (item 873). It is spawned guarded now.
-        const port = freePort()
-        await addProject(fixture.root, 'srv', {
-          files: files(port),
-          config: serverConfig(`[${port}]`),
-        })
-        const proc = Bun.spawn(
-          [
-            process.execPath,
-            path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'),
-            'run',
-            'serve',
-            '--all',
-          ],
-          { cwd: fixture.root, env: { ...process.env }, stdout: 'ignore', stderr: 'ignore' },
-        )
-        // A failed positive below must not leave vx behind: it holds its
-        // server in the foreground forever, and sixteen such runs sat under
-        // init with their sandboxes (item 883).
-        try {
-          const deadline = Date.now() + 20_000
-          while (!(await accepts(port)) && Date.now() < deadline) await Bun.sleep(50)
-          // The positive first: the bridge was up while vx ran.
-          expect(await accepts(port)).toBe(true)
-        } finally {
-          process.kill(proc.pid, 'SIGKILL')
-        }
-        expect(await proc.exited).toBe(137)
-        const until = Date.now() + 3_000
-        while ((await accepts(port)) && Date.now() < until) await Bun.sleep(50)
-        const left = await accepts(port)
-        if (left) {
-          // Leave no socat behind for the rest of the suite.
-          for (const pid of readdirSync('/proc').filter((d) => /^\d+$/.test(d))) {
-            try {
-              if (readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(`TCP-LISTEN:${port},`)) {
-                process.kill(Number(pid), 'SIGKILL')
-              }
-            } catch {
-              // gone
-            }
-          }
-        }
-        expect(left).toBe(false)
-      },
-      TIMEOUT,
-    )
-
-    it(
-      'a listed port is reachable from outside the sandbox while the server runs, and closed after the run',
-      async () => {
-        const port = freePort()
-        await addProject(fixture.root, 'srv', {
-          files: files(port),
-          config: serverConfig(`[${port}]`),
-        })
-        const r = await run({
-          cwd: fixture.root,
-          tasks: ['client'],
-          log: collectingLogger(fixture),
-        })
-        expectOk(r, fixture)
-        expect(await readFile(path.join(fixture.root, 'packages', 'srv', 'out.txt'), 'utf8')).toBe(
-          'hi',
-        )
-        // The bridge lives exactly as long as the server: the run tore the
-        // server down, so the host's side is gone and the port is closed.
-        await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow()
-      },
-      TIMEOUT,
-    )
-
-    // A box with no IPv6 has no ::1 to bind; the dial choice is then held
-    // by port-bridge-dial.test.ts alone (X-91).
-    it.skipIf(!ipv6Loopback())(
-      'a server bound to ::1 alone is reachable through the bridge',
-      async () => {
-        // The task's side dialled 127.0.0.1 only, so Vite's `localhost` on
-        // a host that resolves ::1 first was refused.
-        const port = freePort()
-        await addProject(fixture.root, 'srv', {
-          files: files(port, '::1'),
-          config: serverConfig(`[${port}]`),
-        })
-        const r = await run({
-          cwd: fixture.root,
-          tasks: ['client'],
-          log: collectingLogger(fixture),
-        })
-        expectOk(r, fixture)
-        expect(await readFile(path.join(fixture.root, 'packages', 'srv', 'out.txt'), 'utf8')).toBe(
-          'hi',
-        )
-      },
-      TIMEOUT,
-    )
-
-    it(
-      'a held server keeps its port through its run’s reset and a later run’s, until it is stopped',
-      async () => {
-        // Each run resets the sandbox at its end, and that reset released
-        // every host bridge: a server held past its run (a foreground
-        // `vx run dev`, `vx watch`) lost its port ~40 ms after the
-        // summary (item 882). The later run is a watch cycle's.
-        const port = freePort()
-        await addProject(fixture.root, 'srv', {
-          files: files(port),
-          config: serverConfig(`[${port}]`),
-        })
-        await addProject(fixture.root, 'other', {
-          config: `export default { tasks: { t: { exec: { command: 'true', sandbox: { allow: { read: ['.'] } } } } } }`,
-        })
-        const reset = spyOn(SandboxManager, 'reset')
-        // Restored whatever fails: a red here left the spy on SRT's reset
-        // for every later row of the file (M-22).
-        try {
-          const held = await run({
-            cwd: fixture.root,
-            tasks: ['srv#serve'],
-            handoff: { holdPersistent: true },
-            log: collectingLogger(fixture),
-          })
-          try {
-            expect(held.persistent?.ids).toEqual(['srv#serve'])
-            expect(await accepts(port)).toBe(true)
-            const later = await run({
-              cwd: fixture.root,
-              tasks: ['other#t'],
-              log: collectingLogger(fixture),
-            })
-            expectOk(later, fixture)
-            expect(await accepts(port)).toBe(true)
-            // Both runs' resets waited on the server.
-            expect(reset).toHaveBeenCalledTimes(0)
-          } finally {
-            await held.persistent?.stop('SIGTERM')
-          }
-          const until = Date.now() + 3_000
-          while ((await accepts(port)) && Date.now() < until) await Bun.sleep(50)
-          expect(await accepts(port)).toBe(false)
-          // The server's exit ran the reset they deferred.
-          while (reset.mock.calls.length === 0 && Date.now() < until) await Bun.sleep(20)
-          expect(reset).toHaveBeenCalledTimes(1)
-        } finally {
-          reset.mockRestore()
-        }
-      },
-      TIMEOUT,
-    )
-
-    it(
-      'the next run’s sandbox starts after the reset a stopped server deferred, never under it',
-      async () => {
-        // A watch cycle stops the held server and starts its run at once.
-        // The server's exit runs the deferred reset unawaited, so the new
-        // run's `initSandbox` found SRT still up and hot-reloaded it, and
-        // the reset landing after tore it down under the cycle (item
-        // 884). The reset is held 300 ms so the order is the claim.
-        const port = freePort()
-        await addProject(fixture.root, 'srv', {
-          files: files(port),
-          config: serverConfig(`[${port}]`),
-        })
-        await addProject(fixture.root, 'other', {
-          config: `export default { tasks: { t: { exec: { command: 'true', sandbox: { allow: { read: ['.'] } } } } } }`,
-        })
-        const held = await run({
-          cwd: fixture.root,
-          tasks: ['srv#serve'],
-          handoff: { holdPersistent: true },
-          log: collectingLogger(fixture),
-        })
-        const order: string[] = []
-        const realReset = SandboxManager.reset.bind(SandboxManager)
-        const reset = spyOn(SandboxManager, 'reset').mockImplementation(async () => {
-          order.push('reset')
-          await Bun.sleep(300)
-          await realReset()
-          order.push('reset done')
-        })
-        const realInit = SandboxManager.initialize.bind(SandboxManager)
-        const init = spyOn(SandboxManager, 'initialize').mockImplementation(
-          async (...a: Parameters<typeof SandboxManager.initialize>) => {
-            order.push('initialize')
-            return realInit(...a)
-          },
-        )
-        try {
-          await held.persistent?.stop('SIGTERM')
-          // What a watch cycle does next: its run, straight away.
-          const later = await run({
-            cwd: fixture.root,
-            tasks: ['other#t'],
-            log: collectingLogger(fixture),
-          })
-          expectOk(later, fixture)
-          expect(order.slice(0, 3)).toEqual(['reset', 'reset done', 'initialize'])
-        } finally {
-          reset.mockRestore()
-          init.mockRestore()
-        }
-      },
-      TIMEOUT,
-    )
-
-    it(
-      'control: `localBinding: true` binds inside the namespace and the host sees nothing',
-      async () => {
-        const port = freePort()
-        await addProject(fixture.root, 'srv', { files: files(port), config: serverConfig('true') })
-        const r = await run({
-          cwd: fixture.root,
-          tasks: ['client'],
-          log: collectingLogger(fixture),
-        })
-        expect(r.ok).toBe(false)
-        const client = r.outcomes.find((o) => o.node.id === 'srv#client')
-        expect(client?.status).toBe('failed')
-        expect(fixture.log.join('\n')).toMatch(/ECONNREFUSED|Unable to connect|ConnectionRefused/)
-      },
-      TIMEOUT,
-    )
-  },
-)
-
 /**
  * Item 652: SRT's lifecycle as vx drives it. Every row that starts the
  * sandbox runs one init against a clean directory and asserts only that
@@ -996,18 +702,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
     it(
-      'SIGINT to vx reaches a ready sandboxed persistent task as SIGINT',
-      reaches('SIGINT', 130, true),
-      TIMEOUT,
-    )
-    it(
       'SIGTERM to vx reaches a sandboxed one-shot task as SIGTERM',
       reaches('SIGTERM', 143, false),
-      TIMEOUT,
-    )
-    it(
-      'SIGTERM to vx reaches a ready sandboxed persistent task as SIGTERM',
-      reaches('SIGTERM', 143, true),
       TIMEOUT,
     )
 
@@ -1204,14 +900,6 @@ Bun.spawn = (cmd, opts) => {
       return { started: pids.length, alive, leaders, ...said }
     }
 
-    it(
-      'a sandboxed server’s backgrounded and setsid children die with vx',
-      async () => {
-        expect(await survivors(true)).toEqual({ started: 2, alive: [], leaders: [] })
-      },
-      TIMEOUT,
-    )
-
     // A one-shot sandboxed task is traced: strace, not bwrap, is the
     // spawn and bwrap's parent, and strace outlived vx with the whole
     // tree under it. The group guard's SIGKILL takes strace, and bwrap's
@@ -1228,25 +916,6 @@ Bun.spawn = (cmd, opts) => {
       'a traced sandboxed one-shot task’s children die with vx that is descheduled after the spawn',
       async () => {
         expect(await survivors(true, false, true)).toEqual({
-          started: 2,
-          alive: [],
-          leaders: [],
-        })
-      },
-      TIMEOUT,
-    )
-
-    // bwrap sets the namespace's `--die-with-parent` after its monitor
-    // forks it: a monitor killed in those milliseconds (vx's `kill -9`, or
-    // vx stopping a task it just spawned) left the namespace's init, the
-    // command and the proxy bridges under init for good, the port held
-    // (observed 2 h on, 2026-11-12; reproduced with a SIGKILL 2-8 ms into
-    // bwrap's start). The watcher on fd 3 ends the namespace when vx's end
-    // closes, whatever bwrap did.
-    it(
-      'a sandboxed persistent task’s children die with vx when bwrap’s parent-death signal missed',
-      async () => {
-        expect(await survivors(true, true, false, true)).toEqual({
           started: 2,
           alive: [],
           leaders: [],

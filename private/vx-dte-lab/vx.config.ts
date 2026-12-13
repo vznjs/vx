@@ -107,15 +107,6 @@ export default defineProject({
         env: { define: { BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' } },
         persistent: { readyWhen: 'vx DTE lab' },
         timeout: '2m',
-        sandbox: {
-          allow: {
-            read: ['**/*'],
-            write: ['.cases/**'],
-            systemInfo: ['vfs.disk-space', 'net.link.addr'],
-            machLookup: ['com.apple.SystemConfiguration.DNSConfiguration'],
-            localBinding: true,
-          },
-        },
       },
     },
   },

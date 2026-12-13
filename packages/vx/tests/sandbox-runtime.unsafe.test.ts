@@ -39,55 +39,6 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
     await rm(fixture.root, { recursive: true, force: true })
   })
 
-  // ─── Persistent tasks ──────────────────────────────────────────
-
-  // A dev server declaring `exec.sandbox` gets the same walls as a one-shot
-  // task. Until 2026-09-09 the block was accepted and ignored — the config
-  // claimed a guarantee the code did not provide. The server here reports
-  // what it could read of a WORKSPACE-ROOT file (outside the project, so
-  // denied) before announcing readiness; the control is the same task with
-  // no block, which reads it.
-  const persistentProbe = (sandbox: boolean): string => `
-    export default {
-      tasks: {
-        dev: {
-          exec: {
-            command: '(cat ../../secret.txt && echo LEAKED) 2>/dev/null || echo DENIED; echo Listening; sleep 30',
-            persistent: { readyWhen: 'Listening' },
-            timeout: '15s',
-            ${sandbox ? "sandbox: { allow: { read: ['**/*'] } }," : ''}
-          },
-        },
-      },
-    }
-  `
-
-  it(
-    'a persistent task runs inside its sandbox: a read outside the project is denied',
-    async () => {
-      await writeFile(path.join(fixture.root, 'secret.txt'), 'top secret\n')
-      await addProject(fixture.root, 'srv', { files: {}, config: persistentProbe(true) })
-      const r = await run({ cwd: fixture.root, tasks: ['dev'], log: collectingLogger(fixture) })
-      expect(r.outcomes[0]?.status).toBe('success')
-      const out = fixture.log.join('\n')
-      expect(out).toContain('DENIED')
-      expect(out).not.toContain('LEAKED')
-    },
-    TIMEOUT,
-  )
-
-  it(
-    'CONTROL: the same server with no sandbox block reads the file',
-    async () => {
-      await writeFile(path.join(fixture.root, 'secret.txt'), 'top secret\n')
-      await addProject(fixture.root, 'srv', { files: {}, config: persistentProbe(false) })
-      const r = await run({ cwd: fixture.root, tasks: ['dev'], log: collectingLogger(fixture) })
-      expect(r.outcomes[0]?.status).toBe('success')
-      expect(fixture.log.join('\n')).toContain('LEAKED')
-    },
-    TIMEOUT,
-  )
-
   // A sandboxed command ran under bash and an unsandboxed one under sh, so
   // brace expansion, `[[ … ]]` and `echo 'a\tb'` read differently with the
   // block and without it (dash is /bin/sh on Linux runners; item 964). The
@@ -148,7 +99,6 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
               command: 'echo Listening > /dev/stdout && exec sleep 30',
               persistent: { readyWhen: 'Listening' },
               timeout: '15s',
-              ${sb}
             } },
           } }`,
         })
@@ -204,43 +154,6 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
       expectOk(r, fixture)
       expect(fixture.log).toContain('parsed-by-the-real-shell')
       expect(fixture.log).not.toContain('hijacked')
-    },
-    TIMEOUT,
-  )
-
-  // A dev server's literal write grant meets the trap of a one-shot task's
-  // (2026-09-16): the grant is pre-created as a FILE, its own `mkdir` says
-  // "File exists", and the file used to outlive the run. The persistent
-  // path sweeps the placeholder when the server exits and names the `dir/`
-  // spelling when readiness fails.
-  const cacheDirServer = (grant: string): string => `
-    export default {
-      tasks: {
-        dev: {
-          exec: {
-            command: 'mkdir -p .cache && echo x > .cache/x && echo Listening && sleep 30',
-            persistent: { readyWhen: 'Listening' },
-            timeout: '5s',
-            sandbox: { allow: { read: ['.'], write: ['${grant}'] } },
-          },
-        },
-      },
-    }
-  `
-
-  it(
-    'a persistent task whose literal write grant meant a directory: the failure says `.cache/`, nothing is left behind',
-    async () => {
-      const projDir = await addProject(fixture.root, 'srv', {
-        files: {},
-        config: cacheDirServer('.cache'),
-      })
-      const r = await run({ cwd: fixture.root, tasks: ['dev'], log: collectingLogger(fixture) })
-      expect(r.outcomes[0]?.status).toBe('failed')
-      const out = fixture.log.join('\n')
-      expect(out).toContain('write grant `.cache` named nothing on disk')
-      expect(out).toContain('spell the grant `.cache/`')
-      expect(existsSync(path.join(projDir, '.cache'))).toBe(false)
     },
     TIMEOUT,
   )
@@ -323,20 +236,6 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
       expect(fixture.log.join('\n')).toContain('WIRE-DOWN')
       // The claim: nothing of vx's own is left in the project.
       expect(existsSync(path.join(projDir, 'out.txt'))).toBe(false)
-    },
-    TIMEOUT,
-  )
-
-  it(
-    'a persistent task with a `.cache/` write grant makes its directory and becomes ready',
-    async () => {
-      const projDir = await addProject(fixture.root, 'srv', {
-        files: {},
-        config: cacheDirServer('.cache/'),
-      })
-      const r = await run({ cwd: fixture.root, tasks: ['dev'], log: collectingLogger(fixture) })
-      expect(r.outcomes[0]?.status).toBe('success')
-      expect(existsSync(path.join(projDir, '.cache'))).toBe(true)
     },
     TIMEOUT,
   )

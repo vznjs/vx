@@ -2230,9 +2230,8 @@ interface SandboxIgnore {
 
 - `sandbox: { … }` is one shape on both platforms: vx turns it into a
   seatbelt profile on macOS, and bwrap mounts plus seccomp on Linux.
-- `persistent: true` with `sandbox`: a server runs sandboxed too, but
-  gets no violation report. The report reads the trace after the
-  process exits, and a server exits only at teardown.
+- `persistent` with `sandbox`: refused by `vx lock`. A server never
+  exits, so its sandbox could report nothing.
 - `sandbox` in one task only: the sandbox starts only when some task
   declares `exec.sandbox`.
 - An unsupported platform: a sandboxed task fails fast, never runs
@@ -3993,6 +3992,7 @@ The messages you meet most:
 | `exec.persistent.readyWhen "/Local/i" is a regex literal written as a string, so it waits for the slashes and flags in the line — write the pattern alone: "Local"` | A `readyWhen` written as `/…/flags`.                                                                                                                                                                                                                                           |
 | `outputs is not allowed on a persistent task`                                                                                                                       | `persistent` and `outputs` with entries: vx never cleans, checks or saves a persistent task's outputs.                                                                                                                                                                         |
 | `cache is not allowed on a persistent task`                                                                                                                         | `persistent` and `cache` together.                                                                                                                                                                                                                                             |
+| `sandbox is not allowed on a persistent task`                                                                                                                       | `persistent` and `sandbox` together: a server never exits, so vx never judges its sandbox.                                                                                                                                                                                     |
 | `exec.interactive must be a boolean (or omitted)`                                                                                                                   | Wrong shape: write `interactive: true`.                                                                                                                                                                                                                                        |
 | `cache is not allowed on an interactive task`                                                                                                                       | `interactive` and `cache` together: what it does depends on what is typed.                                                                                                                                                                                                     |
 | `sandbox is not allowed on an interactive task`                                                                                                                     | `interactive` and `sandbox` together.                                                                                                                                                                                                                                          |

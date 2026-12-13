@@ -569,25 +569,7 @@
         "persistent": {
           "readyWhen": "Local"
         },
-        "timeout": "2m",
-        "sandbox": {
-          "allow": {
-            "read": [
-              "**/*"
-            ],
-            "write": [
-              ".astro/**"
-            ],
-            "systemInfo": [
-              "vfs.disk-space",
-              "net.link.addr"
-            ],
-            "machLookup": [
-              "com.apple.SystemConfiguration.DNSConfiguration"
-            ],
-            "localBinding": true
-          }
-        }
+        "timeout": "2m"
       }
     },
     "preview": {
@@ -610,22 +592,7 @@
         "persistent": {
           "readyWhen": "Local"
         },
-        "timeout": "2m",
-        "sandbox": {
-          "allow": {
-            "read": [
-              "**/*"
-            ],
-            "systemInfo": [
-              "vfs.disk-space",
-              "net.link.addr"
-            ],
-            "machLookup": [
-              "com.apple.SystemConfiguration.DNSConfiguration"
-            ],
-            "localBinding": true
-          }
-        }
+        "timeout": "2m"
       }
     }
   }

@@ -4457,7 +4457,6 @@
         "worker"
       ],
       "tasks.*.exec.env": ["define", "passThrough", "secret"],
-      "tasks.*.exec.persistent": ["readyWhen"],
       "tasks.*.exec.sandbox": [
         "allow",
         "deny",
@@ -4480,6 +4479,7 @@
       ],
       "tasks.*.exec.sandbox.deny": ["network"],
       "tasks.*.exec.sandbox.ignore": ["network", "read", "systemInfo", "write"],
+      "tasks.*.exec.persistent": ["readyWhen"],
       "tasks.*.inputs": [
         "env",
         "external",
@@ -5120,81 +5120,6 @@
         ],
         "$CONFIG: tasks.t.exec.env.secret: \"!!x\" takes nothing back: vx has no exclusion, so it names a variable \"!!x\" — leave !x out or narrow the pattern": [
           "[\"!!x\",\"y\"]"
-        ]
-      },
-      "tasks.*.exec.persistent": {
-        "ok": ["<absent>", "{}", "<seed>"],
-        "$CONFIG: tasks.t.exec.persistent must be an object (or omitted) — `persistent: {}`, or `{ readyWhen: '<regex>' }` to wait for a line": [
-          "null",
-          "true",
-          "false",
-          "0",
-          "1",
-          "1.5",
-          "-1",
-          "65536",
-          "2147483648",
-          "\"\"",
-          "\"x\"",
-          "\"(\"",
-          "\"30d\"",
-          "\"10G\"",
-          "\"10\""
-        ],
-        "$CONFIG: tasks.t.exec.persistent must be an object (fields: readyWhen), not an array": [
-          "[]",
-          "[\"x\"]",
-          "[\"\"]",
-          "[1]",
-          "[3000]",
-          "[\"/x\"]",
-          "[\"!/x\"]",
-          "[\"../x\"]",
-          "[\"!x\"]",
-          "[\"!!x\",\"y\"]",
-          "[\".\"]",
-          "[\"**\"]",
-          "[\"A=B\"]",
-          "[\"A*\"]"
-        ],
-        "$CONFIG: tasks.t.exec.persistent has unknown field \"x\" (allowed: readyWhen)": [
-          "{\"x\":\"y\"}"
-        ]
-      },
-      "tasks.*.exec.persistent.readyWhen": {
-        "ok": ["<absent>", "\"x\"", "\"30d\"", "\"10G\"", "\"10\"", "\"ready\""],
-        "$CONFIG: tasks.t.exec.persistent.readyWhen must be a string regex": [
-          "null",
-          "true",
-          "false",
-          "0",
-          "1",
-          "1.5",
-          "-1",
-          "65536",
-          "2147483648",
-          "[]",
-          "[\"x\"]",
-          "[\"\"]",
-          "[1]",
-          "[3000]",
-          "[\"/x\"]",
-          "[\"!/x\"]",
-          "[\"../x\"]",
-          "[\"!x\"]",
-          "[\"!!x\",\"y\"]",
-          "[\".\"]",
-          "[\"**\"]",
-          "[\"A=B\"]",
-          "[\"A*\"]",
-          "{}",
-          "{\"x\":\"y\"}"
-        ],
-        "$CONFIG: tasks.t.exec.persistent.readyWhen is blank, which matches any line: omit it to be ready on spawn": [
-          "\"\""
-        ],
-        "$CONFIG: tasks.t.exec.persistent.readyWhen is not a valid regex (Invalid regular expression: missing ))": [
-          "\"(\""
         ]
       },
       "tasks.*.exec.sandbox": {
@@ -6018,6 +5943,81 @@
           "[\"A*\"]",
           "{}",
           "{\"x\":\"y\"}"
+        ]
+      },
+      "tasks.*.exec.persistent": {
+        "ok": ["<absent>", "{}", "<seed>"],
+        "$CONFIG: tasks.p.exec.persistent must be an object (or omitted) — `persistent: {}`, or `{ readyWhen: '<regex>' }` to wait for a line": [
+          "null",
+          "true",
+          "false",
+          "0",
+          "1",
+          "1.5",
+          "-1",
+          "65536",
+          "2147483648",
+          "\"\"",
+          "\"x\"",
+          "\"(\"",
+          "\"30d\"",
+          "\"10G\"",
+          "\"10\""
+        ],
+        "$CONFIG: tasks.p.exec.persistent must be an object (fields: readyWhen), not an array": [
+          "[]",
+          "[\"x\"]",
+          "[\"\"]",
+          "[1]",
+          "[3000]",
+          "[\"/x\"]",
+          "[\"!/x\"]",
+          "[\"../x\"]",
+          "[\"!x\"]",
+          "[\"!!x\",\"y\"]",
+          "[\".\"]",
+          "[\"**\"]",
+          "[\"A=B\"]",
+          "[\"A*\"]"
+        ],
+        "$CONFIG: tasks.p.exec.persistent has unknown field \"x\" (allowed: readyWhen)": [
+          "{\"x\":\"y\"}"
+        ]
+      },
+      "tasks.*.exec.persistent.readyWhen": {
+        "ok": ["<absent>", "\"x\"", "\"30d\"", "\"10G\"", "\"10\"", "\"ready\""],
+        "$CONFIG: tasks.p.exec.persistent.readyWhen must be a string regex": [
+          "null",
+          "true",
+          "false",
+          "0",
+          "1",
+          "1.5",
+          "-1",
+          "65536",
+          "2147483648",
+          "[]",
+          "[\"x\"]",
+          "[\"\"]",
+          "[1]",
+          "[3000]",
+          "[\"/x\"]",
+          "[\"!/x\"]",
+          "[\"../x\"]",
+          "[\"!x\"]",
+          "[\"!!x\",\"y\"]",
+          "[\".\"]",
+          "[\"**\"]",
+          "[\"A=B\"]",
+          "[\"A*\"]",
+          "{}",
+          "{\"x\":\"y\"}"
+        ],
+        "$CONFIG: tasks.p.exec.persistent.readyWhen is blank, which matches any line: omit it to be ready on spawn": [
+          "\"\""
+        ],
+        "$CONFIG: tasks.p.exec.persistent.readyWhen is not a valid regex (Invalid regular expression: missing ))": [
+          "\"(\""
         ]
       },
       "tasks.*.exec.interactive": {

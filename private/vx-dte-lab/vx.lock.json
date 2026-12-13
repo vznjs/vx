@@ -243,25 +243,7 @@
         "persistent": {
           "readyWhen": "vx DTE lab"
         },
-        "timeout": "2m",
-        "sandbox": {
-          "allow": {
-            "read": [
-              "**/*"
-            ],
-            "write": [
-              ".cases/**"
-            ],
-            "systemInfo": [
-              "vfs.disk-space",
-              "net.link.addr"
-            ],
-            "machLookup": [
-              "com.apple.SystemConfiguration.DNSConfiguration"
-            ],
-            "localBinding": true
-          }
-        }
+        "timeout": "2m"
       }
     },
     "build": {

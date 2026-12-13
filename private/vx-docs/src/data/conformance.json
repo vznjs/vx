@@ -898,7 +898,6 @@
         "package-entry-shims.unsafe",
         "painted-output",
         "persistent-lifecycle-properties.unsafe",
-        "persistent-sandbox-hint.unsafe",
         "piped-run-reader",
         "plain-output",
         "port-bridge-dial",

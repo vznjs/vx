@@ -22,7 +22,6 @@ function full(): Record<string, unknown> {
         exec: {
           command: 'true',
           env: { passThrough: ['CI'], define: { A: 'b' } },
-          persistent: { readyWhen: 'ready' },
           sandbox: {
             allow: { read: ['x'] },
             deny: { network: ['example.com'] },
@@ -31,6 +30,8 @@ function full(): Record<string, unknown> {
           },
         },
       },
+      // A persistent task carries no `sandbox` or `cache`: its own task.
+      p: { exec: { command: 'true', persistent: { readyWhen: 'ready' } } },
       // A persistent task cannot carry `cache`, so the cache levels ride a
       // second task.
       c: {
@@ -68,11 +69,13 @@ describe('an unknown key is refused at every object level of a config', () => {
       'tasks.t',
       'tasks.t.exec',
       'tasks.t.exec.env',
-      'tasks.t.exec.persistent',
       'tasks.t.exec.sandbox',
       'tasks.t.exec.sandbox.allow',
       'tasks.t.exec.sandbox.deny',
       'tasks.t.exec.sandbox.ignore',
+      'tasks.p',
+      'tasks.p.exec',
+      'tasks.p.exec.persistent',
       'tasks.c',
       'tasks.c.exec',
       'tasks.c.inputs',

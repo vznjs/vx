@@ -3,7 +3,6 @@
 // own bind failed unseen, the task passed, and a client of the port
 // reached the other process (2026-10-03).
 import {
-  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -21,7 +20,6 @@ import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 
 const available = await sandboxAvailable('sandbox port held test')
-const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
 
 describe.skipIf(!available || process.platform !== 'linux')(
   'a localBinding port the host holds',
@@ -87,29 +85,6 @@ describe.skipIf(!available || process.platform !== 'linux')(
       const host = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('host') })
       try {
         expect(await outcome(host.port!)).toEqual(['failed', true, []])
-      } finally {
-        await host.stop(true)
-      }
-    })
-
-    // The server's wrap refused the port after the request had made the
-    // placeholder for its literal write grant, and nothing took it back:
-    // the empty `out.log` stayed in the project for every later run.
-    it('a server refused for the port leaves no placeholder behind', async () => {
-      const host = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('host') })
-      try {
-        const dir = await addProject(root, 'app', {
-          config: `export default { tasks: { dev: { exec: {
-          command: 'echo READY; sleep 5',
-          persistent: { readyWhen: 'READY' },
-          sandbox: { allow: { read: ['.'], write: ['out.log'], localBinding: [${host.port}] } },
-        } } } }\n`,
-        })
-        const r = await run({ cwd: root, tasks: ['dev'], log: quiet })
-        expect([r.outcomes[0]?.status, existsSync(path.join(dir, 'out.log'))]).toEqual([
-          'failed',
-          false,
-        ])
       } finally {
         await host.stop(true)
       }

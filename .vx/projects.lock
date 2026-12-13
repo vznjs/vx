@@ -149,8 +149,8 @@
 #plvlz0v
 {"dependsOn":["dev.*"]}
 	dev
-#1p1au8o
-{"dependsOn":["install","build.bun.images"],"description":"astro dev server (persistent)","exec":{"command":"bun --bun astro dev","env":{"define":{"ASTRO_TELEMETRY_DISABLED":"1"}},"persistent":{"readyWhen":"Local"},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.SystemConfiguration.DNSConfiguration"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"],"write":[".astro/**"]}},"timeout":"2m"}}
+#1n7xotz
+{"dependsOn":["install","build.bun.images"],"description":"astro dev server (persistent)","exec":{"command":"bun --bun astro dev","env":{"define":{"ASTRO_TELEMETRY_DISABLED":"1"}},"persistent":{"readyWhen":"Local"},"timeout":"2m"}}
 	dev.astro
 #1o9csrk
 	install
@@ -168,8 +168,8 @@
 #2h0b8b4
 {"dependsOn":["preview.*"]}
 	preview
-#2sh8q8g
-{"dependsOn":["build"],"description":"serve the built dist/ (persistent)","exec":{"command":"bun --bun astro preview","env":{"define":{"ASTRO_TELEMETRY_DISABLED":"1"}},"persistent":{"readyWhen":"Local"},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.SystemConfiguration.DNSConfiguration"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}},"timeout":"2m"}}
+#3q4kj83
+{"dependsOn":["build"],"description":"serve the built dist/ (persistent)","exec":{"command":"bun --bun astro preview","env":{"define":{"ASTRO_TELEMETRY_DISABLED":"1"}},"persistent":{"readyWhen":"Local"},"timeout":"2m"}}
 	preview.astro
 #lewu2os
 	test
@@ -735,8 +735,8 @@
 @vzn/vx-dte-lab	{"path":"private/vx-dte-lab"}
 #plvlz0v
 	dev
-#1j733fd
-{"dependsOn":["install","^sim"],"description":"the DTE lab server (persistent)","exec":{"command":"bun src/serve.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"persistent":{"readyWhen":"vx DTE lab"},"sandbox":{"allow":{"localBinding":true,"machLookup":["com.apple.SystemConfiguration.DNSConfiguration"],"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"],"write":[".cases/**"]}},"timeout":"2m"}}
+#1hql7ib
+{"dependsOn":["install","^sim"],"description":"the DTE lab server (persistent)","exec":{"command":"bun src/serve.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"persistent":{"readyWhen":"vx DTE lab"},"timeout":"2m"}}
 	dev.bun
 #1o9csrk
 	install
