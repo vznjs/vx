@@ -846,16 +846,16 @@ key it (a `dependsOn` edge names the project id at the target, `projectAt`,
 asked of the lock so a one-task run names a project it left unloaded;
 a target that is no project gets only the grant and `inputs.workspaceFiles`;
 a task there behind a dependency its `inputs.tasks` leaves out, as `outputOwners` tags it, names that dependency to count instead).
-Before the executor is called, the key's files outside the project
-(`inputs.workspaceFiles`, `outsideProject`) are held against the request
-(`keyedOutsideGrants`, sandbox-runtime.md): a file no grant reaches is
-not there inside the sandbox, so the command is not spawned and the
-attempt's result (`unseenResult`) is one read violation per such
-file and a line naming the grant (spelled by `sandboxFix`; none for a
+Before the executor is called, a sandboxed task's input files (the
+key's, or an uncached task's resolved here) are held against the request
+(`keyedOutsideGrants`, sandbox-runtime.md) and its outputs against its
+write grants (`outputsOutsideWrites`): inputs must lie in its read grants
+and outputs in its write grants (M 2026-12-13). One that cannot hold is
+refused unrun and never retried (`refusedUnrun`): the attempt's result
+(`refusedResult`) is one violation per input file or output and a line
+naming the grant (spelled by `sandboxFix` for reads; none for a
 credential file). Asked from the request, not a trace: a tool that stats
-a config before opening it (oxlint) leaves no record, and a read past
-the wall is no violation. A project file is left to the trace: an open
-of it is a violation, and a key may hold one the task never reads.
+a config before opening it (oxlint) leaves no record.
 
 A file refused at the project's top, which vx would make empty before
 the next run for its literal grant, is granted `'.'` when the task's
@@ -1331,10 +1331,9 @@ the file in the outputs of the task that writes it.
    the slot held, 1.1 ms a build on the bench's cold run); the warning is left to an additive task,
    whose globs matched files its upstream wrote. When only literal outputs matched and every
    wildcard glob matched nothing, the line names those globs and says a
-   later hit restores only the literal files. When the task declares `exec.sandbox` and no
-   `allow.write`, the line names that as the cause: its writes were
-   refused (item 444; until 2026-10-02 a single-package workspace's
-   mask took them unnoticed, and this line was the only signal). An
+   later hit restores only the literal files. A sandboxed task whose outputs no write
+   grant covers never gets here: it is refused before it runs
+   (`outputsOutsideWrites`, M 2026-12-13). An
    output directory linked out of the project, or a `workspaceFiles` one
    out of the workspace, never gets here: the resolver refuses the task,
    naming the link (X-88, M-65).

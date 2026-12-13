@@ -82,7 +82,7 @@ describe.skipIf(!available || process.platform !== 'linux' || bwrap === null)(
           },
           check: {
             dependsOn: ['wait'],
-            exec: { command: 'true', sandbox: {} },
+            exec: { command: 'true', sandbox: { allow: { read: ['src/'] } } },
             inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
           },
         } }`,
@@ -141,7 +141,7 @@ console.log('ok=' + r.ok)
       await addProject(root, 'app', {
         config: `export default { tasks: {
           check: {
-            exec: { command: 'true', sandbox: {} },
+            exec: { command: 'true', sandbox: { allow: { read: ['src/'] } } },
             inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
           },
         } }`,

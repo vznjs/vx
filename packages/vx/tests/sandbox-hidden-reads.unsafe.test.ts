@@ -385,45 +385,24 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     return [r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]
   }
 
-  it('is named beside a cached pass that listed its project and missed keyed files', async () => {
-    expect(await hollow(['package.json'])).toEqual([
-      'success',
-      [
-        `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-          `its inputs, so it never saw them and the pass may be hollow: ` +
-          `${root}/packages/app (it hid src). If the task reads what they hold, grant the ` +
-          "folder, e.g. `allow: { read: ['.'] }`.",
-      ],
-    ])
+  // Inputs must lie in the read grants (M 2026-12-13): the hollow pass
+  // never happens, cached or not, whatever opens the folder.
+  const refusedLines = [
+    'vx: an input outside the read grants: src/main.go',
+    "vx: this task's inputs hold files its sandbox grants no read of, so it was not run: " +
+      "src/main.go. Grant it, e.g. `allow: { read: ['src/main.go'] }`.",
+  ]
+  it('a task whose grants hide its inputs is refused before it lists them', async () => {
+    expect(await hollow(['package.json'])).toEqual(['failed', refusedLines])
   })
 
-  // Go's os.Open (esbuild's resolver) opens a folder with no O_DIRECTORY:
-  // esbuild built `fonts/k.js` with `fonts/k.ts` hidden, cached, no note.
-  it('is named when the folder was opened with no O_DIRECTORY', async () => {
+  it('so is one that opens the folder with no O_DIRECTORY', async () => {
     const open = `node -e "require('fs').closeSync(require('fs').openSync('.', 'r'))"`
-    expect(await hollow(['package.json'], true, open)).toEqual([
-      'success',
-      [
-        `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-          `its inputs, so it never saw them and the pass may be hollow: ` +
-          `${root}/packages/app (it hid src). If the task reads what they hold, grant the ` +
-          "folder, e.g. `allow: { read: ['.'] }`.",
-      ],
-    ])
+    expect(await hollow(['package.json'], true, open)).toEqual(['failed', refusedLines])
   })
 
-  // A test task is often uncached: green having tested nothing is the same
-  // miss. vx keys no file list for it, so it is resolved when asked.
-  it('is named beside an uncached pass by its input files', async () => {
-    expect(await hollow(['package.json'], false)).toEqual([
-      'success',
-      [
-        `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-          `its inputs, so it never saw them and the pass may be hollow: ` +
-          `${root}/packages/app (it hid src). If the task reads what they hold, grant the ` +
-          "folder, e.g. `allow: { read: ['.'] }`.",
-      ],
-    ])
+  it('so is an uncached one, by its input files', async () => {
+    expect(await hollow(['package.json'], false)).toEqual(['failed', refusedLines])
   })
 
   it('CONTROL: an uncached pass that hid no input file names nothing', async () => {
@@ -439,7 +418,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
   })
 
-  it('names the workspace root project with no grant for it on a pass', async () => {
+  it('refuses the workspace root project whose grants hide its inputs', async () => {
     await writeFile(
       path.join(root, 'vx.config.mjs'),
       `export default { tasks: { t: {
@@ -448,11 +427,11 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
       } } }\n`,
     )
     const r = await run({ cwd: root, tasks: ['t'], log: quiet })
-    const lines = r.outcomes[0]?.sandbox?.lines ?? []
-    expect([r.outcomes[0]?.status, lines.length]).toEqual(['success', 1])
-    expect(lines[0]).toStartWith(`vx: the task passed after listing folders`)
-    expect(lines[0]).toContain(`${root} (it hid lib)`)
-    expect(lines[0]).toEndWith('If the task reads what they hold, grant what it reads there.')
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines?.at(-1)]).toEqual([
+      'failed',
+      "vx: this task's inputs hold files its sandbox grants no read of, so it was not run: " +
+        "lib/a.txt, lib/b.txt. Grant it, e.g. `allow: { read: ['lib/a.txt', 'lib/b.txt'] }`.",
+    ])
   })
 
   it('CONTROL: a cached pass that saw its project whole names nothing', async () => {
@@ -619,7 +598,7 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
       ['../../tsconfig.base.json'],
     ])
     expect(o?.sandbox?.lines?.at(-1)).toBe(
-      `vx: the sandbox hides a file this task's key holds, so it was not run: ` +
+      `vx: this task's inputs hold files its sandbox grants no read of, so it was not run: ` +
         `${root}/tsconfig.base.json. Grant it, e.g. ` +
         "`allow: { read: ['../../tsconfig.base.json'] }`.",
     )
@@ -655,8 +634,8 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
     expect([o?.status, o?.sandbox?.fix?.read, o?.sandbox?.lines?.at(-1)]).toEqual([
       'failed',
       undefined,
-      `vx: the sandbox hides a file this task's key holds, so it was not run: ` +
-        `${root}/.env. It is walled on purpose, so vx suggests no grant for it.`,
+      `vx: this task's inputs hold files its sandbox grants no read of, so it was not run: ` +
+        `${root}/.env. It is walled on purpose, so vx suggests no grant for it: drop it from the inputs.`,
     ])
   })
 
@@ -877,13 +856,14 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
   // `node --test` under `sandbox: {}` listed its cwd empty, found no test
   // file, exited 0, and the hollow pass was saved under a key folding
   // files it never saw: nothing said so.
+  // With no grant its inputs are refused before it runs (M 2026-12-13).
   it.each([
     ['{}', true],
     ["{ allow: { read: ['.'] } }", false],
     ["{ allow: { read: ['src/'] } }", false],
     // A write grant's bind reads too: the task read its sources.
     ["{ allow: { write: ['.'] } }", false],
-  ])('says a task with inputs passed in a cwd it lists empty: %s', async (sandbox, said) => {
+  ])('a task with inputs and no read of its cwd is refused: %s', async (sandbox, said) => {
     await addProject(root, 'app', {
       config: `export default { tasks: { t: {
         exec: { command: 'ls >/dev/null', sandbox: ${sandbox} },
@@ -892,16 +872,15 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
       files: { 'src/a.ts': '' },
     })
     const r = await run({ cwd: root, tasks: ['t'], log: quiet })
-    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual([
-      'success',
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines?.at(-1)]).toEqual(
       said
         ? [
-            `vx: the task passed while this sandbox granted no read of its own working directory ` +
-              `(${root}/packages/app): it saw that directory empty, so a test runner finds no test ` +
-              "file and passes. If it reads its project, grant it: `sandbox: { allow: { read: ['.'] } }`.",
+            'failed',
+            "vx: this task's inputs hold files its sandbox grants no read of, so it was not run: " +
+              "src/a.ts. Grant it, e.g. `allow: { read: ['src/a.ts'] }`.",
           ]
-        : [],
-    ])
+        : ['success', undefined],
+    )
   })
 
   it('CONTROL: a task with no inputs that passes in an empty cwd gets no note', async () => {

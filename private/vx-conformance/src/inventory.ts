@@ -1331,6 +1331,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'run-tail',
     'runner',
     'runtime-probe-secret-mask',
+    'sandbox-contain',
     'save-index-from-plan',
     'save-lane',
     'save-output-moved-size',
