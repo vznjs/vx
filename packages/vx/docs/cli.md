@@ -3300,7 +3300,7 @@ vx cache clean
 [38;2;34;197;94m✓[0m [1mvx cache clean[0m  [38;2;203;213;225mfreed 472 KB[0m
 
   [38;2;203;213;225m.vx/cache[0m
-  [38;2;203;213;225m/home/me/.vx/157e2c42758e0d27/cache[0m
+  [38;2;203;213;225m/home/me/.cache/vx/stores/157e2c42758e0d27[0m
 
   [38;2;203;213;225mrun history cleared too: vx last and vx why start over[0m
 ```
@@ -3330,7 +3330,7 @@ With `--format json` it prints `{ dry, cleared, bytesFreed }` (`schemas/cache.js
 
 **Which store may go**
 
-- The store an index names goes only if it is one (`.vx/<id>/cache` holding a `store.db`) and is this workspace's.
+- The store an index names goes only if it is one (`vx/stores/<id>` holding a `store.db`) and is this workspace's.
 - This workspace's means its `<id>` is the workspace's, or the one it had before an origin was added.
 - The index is a file in the checkout: a commit, a copy or a restored CI cache could point it at any folder or another workspace's store.
 

@@ -233,7 +233,7 @@ claim or a timed test. Add a lesson here, not to CLAUDE.md.
   any file and `git status` re-reads all of them (5k projects: 1.2 s
   against 0.3, 2026-10-17). Run `git update-index -q --refresh` in each
   arm's copy before its first timed rep. And give each arm its own
-  `HOME`: the shared store lives in `~/.vx/<repo id>/`, so two copies of
+  `HOME`: the shared store lives in `~/.cache/vx/stores/<repo id>/`, so two copies of
   one repo share it, and arms on different schemas reset it. Refresh
   under that `HOME`: a global `core.trustctime=false` let a refresh
   without it keep the old ctimes, so vx's git saw all 4,000 files of a
