@@ -348,6 +348,7 @@ An edit to the config is a **miss**: the build runs with it.
 - **Other projects**: hidden. A task reads another project only through the outputs of a task it `dependsOn`.
 - **The machine** (`/usr`, `~/.cache`, the system `node`): readable, and never in the key.
 - **Credential stores** (`~/.ssh`, `~/.aws`, `~/.npmrc`): denied, unless `allow.read` names one.
+- **Its own inputs and outputs**: every input file must lie in a read grant and every output in a write grant. A task that breaks this is refused before it runs, and vx names the grant to add.
 
 <Takeaway>predict what a sandboxed task can read before you run it.</Takeaway>
 

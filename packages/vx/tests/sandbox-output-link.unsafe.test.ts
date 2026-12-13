@@ -14,13 +14,13 @@ import { sandboxAvailable } from './helpers/sandbox-gate.js'
 
 const available = await sandboxAvailable('sandbox output link test')
 
-const config = (read: string) => `
+const config = (read: readonly string[]) => `
   export default {
     tasks: {
       build: {
         exec: {
           command: 'ln -sf ../.env dist/x',
-          sandbox: { allow: { read: [${JSON.stringify(read)}], write: ['dist/'] } },
+          sandbox: { allow: { read: ${JSON.stringify(read)}, write: ['dist/'] } },
         },
         inputs: { files: ['package.json'] }, outputs: { files: ['dist/**'] }, cache: true,
       },
@@ -36,8 +36,8 @@ describe.skipIf(!available)('a sandboxed task linking an output to its .env', ()
       try {
         const dirs: string[] = []
         for (const [name, read] of [
-          ['denied', 'src/'],
-          ['granted', '.'],
+          ['denied', ['src/', 'package.json']],
+          ['granted', ['.']],
         ] as const) {
           dirs.push(
             await addProject(root, name, {

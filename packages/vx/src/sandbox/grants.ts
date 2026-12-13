@@ -8,6 +8,7 @@ import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import type { SandboxConfig } from '../config.js'
 import type { ResolvedSandboxConfig } from '../exec/index.js'
 import {
+  braceAlternatives,
   BUN_GLOB_WILDCARDS,
   grantPrefix,
   lstatOrAbsent,
@@ -19,6 +20,7 @@ import {
 import { scratchWrites } from './binds.js'
 import {
   atOrUnder,
+  globOf,
   heldBy,
   grantAlternatives,
   isMountableLiteral,
@@ -694,4 +696,66 @@ function grantSpelled(p: string, within: string): string {
   const real = toRealPath(within)
   if (atOrUnder(p, real)) return path.relative(real, p) || '.'
   return homeSpelling(p) ?? p
+}
+
+/**
+ * The declared outputs no `allow.write` grant covers, as declared: a task
+ * whose outputs lie outside its write grants is refused before it runs
+ * (M 2026-12-13), as one whose inputs lie outside its read grants is. An
+ * output is judged by its literal head (`dist` for `dist/**\/*.js`): a
+ * grant at or above it covers it, as does a glob grant spelled as the
+ * output is, or one matching a literal output. From the config as
+ * written, so it says the same on every machine.
+ */
+export function outputsOutsideWrites(
+  write: readonly string[],
+  outputs: readonly { readonly base: string; readonly globs: readonly string[] }[],
+  projectDir: string,
+): { output: string; grant: string }[] {
+  const resolve = (base: string, p: string): string =>
+    p.startsWith('~')
+      ? path.join(os.homedir(), p.slice(1))
+      : path.resolve(base, p.endsWith('/') ? p.slice(0, -1) : p)
+  const grants = write.flatMap(grantAlternatives).map((g) => resolve(projectDir, g))
+  const headOf = (abs: string): string => {
+    const at = wildcardAt(abs)
+    return at === -1 ? abs : abs.slice(0, abs.lastIndexOf(path.sep, at)) || path.sep
+  }
+  // Judged as spelled and through links: `write: ['build/']` covers
+  // `dist/**` over `dist -> build`, and `out.txt` covers `build/out.txt`.
+  const spellings = (abs: string): string[] => {
+    const real = throughLinks(abs)
+    return real === abs ? [abs] : [abs, real]
+  }
+  const literals = grants.filter((g) => wildcardAt(g) === -1).flatMap(spellings)
+  const covered = (abs: string): boolean => {
+    const literal = wildcardAt(abs) === -1
+    const head = headOf(abs)
+    if (spellings(head).some((at) => literals.some((g) => atOrUnder(at, g)))) return true
+    return grants.some((g) => {
+      if (wildcardAt(g) === -1) return false
+      if (g === abs) return true
+      if (g.endsWith('/**') && wildcardAt(g.slice(0, -3)) === -1)
+        return atOrUnder(head, g.slice(0, -3))
+      return literal && globOf(g).match(abs)
+    })
+  }
+  // The grant to suggest: the output's folder (`dist/`), or the output
+  // itself where it has none below the project.
+  const grantFor = (o: string): string => {
+    const at = wildcardAt(o)
+    if (at === -1) return o
+    const slash = o.lastIndexOf('/', at)
+    return slash <= 0 ? o : `${o.slice(0, slash)}/`
+  }
+  const out: { output: string; grant: string }[] = []
+  for (const { base, globs } of outputs)
+    for (const o of globs) {
+      if (o.startsWith('!')) continue
+      if (braceAlternatives(o).every((alt) => covered(resolve(base, alt)))) continue
+      const abs = resolve(base, o)
+      const rel = path.relative(projectDir, abs)
+      out.push({ output: o, grant: grantFor(base === projectDir ? o : rel) })
+    }
+  return out
 }

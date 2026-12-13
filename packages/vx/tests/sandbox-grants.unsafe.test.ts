@@ -249,19 +249,11 @@ describe.skipIf(!available)("a root project's read grant stops at the walls", ()
   )
 })
 
-describe.skipIf(!available)('a sandboxed task that produced nothing says why', () => {
-  // A sandboxed task with no write grant writes into the sandbox's own
-  // scratch, and whether the shell even notices depends on the LAYOUT:
-  // measured (item 444), a nested project's write is refused outright,
-  // while in a single-package workspace — project dir === workspace root,
-  // which is where vx's deny anchor and the cwd become the same path —
-  // the write SUCCEEDS into that scratch and the task exits 0. There the
-  // missing-output failure is the only thing that says the build produced
-  // nothing, so it names the likely cause.
-  //
-  // Config-only on purpose: the rows below run `true` and declare an
-  // output glob that matches nothing, so they assert the MESSAGE's rule
-  // rather than any platform's denial behaviour.
+describe.skipIf(!available)('a sandboxed task whose outputs no write grant covers', () => {
+  // Outputs must lie in the write grants (M 2026-12-13): a task with none
+  // is refused before it runs, and the line names the grant. Before, a
+  // single-package workspace's write SUCCEEDED into the sandbox's scratch
+  // (item 444) and the missing-output line was the only signal.
   let fixture: Fixture
 
   beforeEach(async () => {
@@ -271,16 +263,12 @@ describe.skipIf(!available)('a sandboxed task that produced nothing says why', (
     await rm(fixture.root, { recursive: true, force: true })
   })
 
-  // `undefined` declares no `allow` at all; an ARRAY declares one, and an
-  // empty array is the edge that matters — a write list that grants
-  // nothing is not a grant, and the clause must still fire.
+  // `undefined` declares no `allow` at all; an empty array grants nothing too.
   const project = async (write: string | readonly string[] | undefined): Promise<void> => {
-    const allow =
+    const writes =
       write === undefined
-        ? '{}'
-        : `{ allow: { write: [${(typeof write === 'string' ? [write] : write)
-            .map((w) => `'${w}'`)
-            .join(', ')}] } }`
+        ? ''
+        : `, write: [${(typeof write === 'string' ? [write] : write).map((w) => `'${w}'`).join(', ')}]`
     await addProject(fixture.root, 'app', {
       files: { 'src/x.txt': 'hi' },
       config: `
@@ -288,8 +276,8 @@ describe.skipIf(!available)('a sandboxed task that produced nothing says why', (
           tasks: {
             build: {
               exec: {
-                command: 'true',
-                sandbox: ${allow},
+                command: 'mkdir -p nope && cp src/x.txt nope/x.txt',
+                sandbox: { allow: { read: ['src/']${writes} } },
               },
               inputs: { files: ['src/**'] },
               outputs: { files: ['nope/**'] },
@@ -301,48 +289,31 @@ describe.skipIf(!available)('a sandboxed task that produced nothing says why', (
     })
   }
 
-  const warning = (): string | undefined =>
-    fixture.log.find((l) => l.includes('outputs matched no files'))
+  const refusal =
+    "vx: this task's outputs lie outside its sandbox's write grants, so it was not run: nope/**. " +
+    "Grant them, e.g. `allow: { write: ['nope/'] }`."
+
+  for (const write of [undefined, [] as string[], 'dist/'])
+    it(
+      `is refused unrun, naming the grant (write: ${JSON.stringify(write)})`,
+      async () => {
+        await project(write)
+        const r = await run({ cwd: fixture.root, tasks: ['build'], log: collectingLogger(fixture) })
+        expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines?.at(-1)]).toEqual([
+          'failed',
+          refusal,
+        ])
+        expect(existsSync(path.join(fixture.root, 'app/nope/x.txt'))).toBe(false)
+      },
+      TIMEOUT,
+    )
 
   it(
-    'names the missing write grant, because nothing else would',
+    'CONTROL: a write grant over the outputs runs it',
     async () => {
-      await project(undefined)
+      await project('nope/')
       const r = await run({ cwd: fixture.root, tasks: ['build'], log: collectingLogger(fixture) })
-      expect(r.outcomes[0]?.status).toBe('failed')
-      expect(warning()).toContain('declares no exec.sandbox.allow.write')
-    },
-    TIMEOUT,
-  )
-
-  it(
-    'an EMPTY write list is not a grant',
-    async () => {
-      // The clause asks whether the task granted any write, and the two rows
-      // around this one only ever compare "no `allow` at all" against "one
-      // path". An explicit `write: []` sits between them: read the question
-      // as "is there an `allow.write` key" instead of "does it grant
-      // anything" and the clause goes quiet for a task whose writes reach
-      // disk exactly as rarely as the one it was written for.
-      await project([])
-      const r = await run({ cwd: fixture.root, tasks: ['build'], log: collectingLogger(fixture) })
-      expect(r.outcomes[0]?.status).toBe('failed')
-      expect(warning()).toContain('declares no exec.sandbox.allow.write')
-    },
-    TIMEOUT,
-  )
-
-  it(
-    'CONTROL: a task that DID declare a write grant is not blamed for the sandbox',
-    async () => {
-      // Same missing output glob, so the task still fails — only the
-      // cause clause differs. Without this the row above would pass for a
-      // message that always blames the sandbox.
-      await project('dist/')
-      const r = await run({ cwd: fixture.root, tasks: ['build'], log: collectingLogger(fixture) })
-      expect(r.outcomes[0]?.status).toBe('failed')
-      expect(warning()).toContain('matched no files')
-      expect(warning()).not.toContain('exec.sandbox.allow.write')
+      expect(r.outcomes[0]?.status).toBe('success')
     },
     TIMEOUT,
   )
@@ -382,7 +353,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
             build: {
               exec: {
                 command: 'mkdir -p dist && printf OUT > dist/app.js',
-                sandbox: ${write === undefined ? '{}' : `{ allow: { write: ['${write}'] } }`},
+                sandbox: { allow: { read: ['src/']${write === undefined ? '' : `, write: ['${write}']`} } },
               },
               inputs: { files: ['src/**'] },
               outputs: { files: ['dist/**'] },
@@ -396,19 +367,17 @@ describe.skipIf(!available || process.platform !== 'linux')(
     it(
       'declaring outputs grants no write: the task is denied, loudly',
       async () => {
-        // The neighbouring row proves this for a task that declares
-        // `allow.read` and no write. This is the case the TYPE describes:
-        // no allow block at all. Nothing binds the project, so it is a
-        // read-only mask (`readOnlyMasks`): the `mkdir` is refused, reported
-        // and fails the run — the honest outcome, not a silent empty
-        // artifact. (The mask was writable before 2026-10-02, and the
-        // `openat` under it was reported too.)
+        // No write grant at all: outputs must lie in the write grants
+        // (M 2026-12-13), so it is refused before it runs and the line
+        // names the grant — the honest outcome, not a silent empty
+        // artifact. (Before, the `mkdir` met the read-only mask.)
         const dir = realpathSync(await project(undefined))
         const r = await run({ cwd: fixture.root, tasks: ['build'], log: collectingLogger(fixture) })
         expect(r.ok).toBe(false)
-        expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines]).toEqual([
+        expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines?.at(-1)]).toEqual([
           'failed',
-          [`mkdir(${dir}/dist) = a write no grant covers  [${dir}/dist]`],
+          "vx: this task's outputs lie outside its sandbox's write grants, so it was not run: " +
+            "dist/**. Grant them, e.g. `allow: { write: ['dist/'] }`.",
         ])
         expect(existsSync(path.join(dir, 'dist', 'app.js'))).toBe(false)
       },

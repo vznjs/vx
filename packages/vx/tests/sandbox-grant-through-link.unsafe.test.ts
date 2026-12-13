@@ -43,6 +43,17 @@ describe.skipIf(!available || process.platform !== 'linux')(
       await rm(root, { recursive: true, force: true })
     })
 
+    // The grants a refusal before the run names (outputs outside the write
+    // grants, M 2026-12-13), else the run's fix line.
+    const writeFix = (o: { sandbox?: { fix?: { write?: string[] }; lines?: string[] } }) =>
+      o.sandbox?.fix?.write ??
+      o.sandbox?.lines
+        ?.join('\n')
+        .match(/allow: \{ write: \[(.*)\] \}/)?.[1]
+        ?.split(', ')
+        .map((g) => g.slice(1, -1))
+
+    // Inputs `[]`: these rows judge access, and inputs must lie in the read grants.
     const outcome = async (read: string[], file: string, write = ['out/'], after = '') => {
       const dir = await addProject(root, 'app', {
         config: `export default { tasks: { t: {
@@ -50,7 +61,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
           command: '(cat 2>/dev/null < ${file} || echo default) > out/r.txt${after}',
           sandbox: { allow: { read: ${JSON.stringify(read)}, write: ${JSON.stringify(write)} } },
         },
-        inputs: { files: ['conf/**'] }, outputs: { files: ['out/**'] }, cache: true,
+        inputs: { files: [] }, outputs: { files: ['out/**'] }, cache: true,
       } } }\n`,
       })
       await mkdir(path.join(dir, 'conf'))
@@ -209,7 +220,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         await addProject(root, 'app', {
           config: `export default { tasks: { t: {
           exec: { command: '${command}', sandbox: { allow: { write: ${JSON.stringify(write)} } } },
-          inputs: { files: [] }, outputs: { files: ['dist/**', 'out/**'] }, cache: true,
+          inputs: { files: [] }, outputs: { files: ${JSON.stringify(command.includes('out/') ? ['dist/**', 'out/**'] : ['dist/**'])} }, cache: true,
         } } }\n`,
         })
         await mkdir(path.join(dir, 'build', 'sub'), { recursive: true })
@@ -219,7 +230,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         const o = (await run({ cwd: root, tasks: ['t'], log })).outcomes[0]!
         return [
           o.status,
-          o.sandbox?.fix?.write,
+          writeFix(o),
           await readFile(path.join(dir, 'build', 'o'), 'utf8').catch(() => ''),
         ]
       }
@@ -253,11 +264,12 @@ describe.skipIf(!available || process.platform !== 'linux')(
         const o = (await run({ cwd: root, tasks: ['t'], log })).outcomes[0]!
         return [
           o.status,
-          o.sandbox?.fix?.write,
+          writeFix(o),
           await readFile(path.join(dir, 'build', 'out.txt'), 'utf8').catch(() => ''),
         ]
       }
-      expect(await writes([]), said).toEqual(['failed', ['out.txt'], ''])
+      // Refused before it runs: its output lies outside every write grant.
+      expect(await writes([]), said).toEqual(['failed', ['build/out.txt'], ''])
       expect(await writes(['build/']), said).toEqual(['failed', ['out.txt'], ''])
       expect(await writes(['out.txt']), said).toEqual(['success', undefined, 'x\n'])
     })

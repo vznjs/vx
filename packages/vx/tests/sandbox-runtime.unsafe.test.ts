@@ -1564,7 +1564,7 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
                     ignore: { read: ['../secret/token.txt'] },
                   },
                 },
-                inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+                inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
               },
             },
           }

@@ -412,14 +412,21 @@ export function loopbackPorts(network: true | readonly string[] | undefined): nu
 // that would hold a wall and punches the read grants.
 export function bindableWrites(paths: readonly string[]): string[]
 export function punchWalls(readPath: string, walls: readonly string[]): string[]
-// The files a key holds (workspace-relative) no read, write or baseline
-// grant of the request reaches, canonical: hidden inside the sandbox. A
-// wildcard grant reaches its literal head; `ignore.read` leaves one out.
+// The input files (workspace-relative) no read, write or baseline grant
+// of the request reaches, canonical. A wildcard grant reaches its literal
+// head, a write grant what it names; `ignore.read` leaves one out.
 export function keyedOutsideGrants(
   sandbox: { baseAllowRead; config },
   workspaceRoot: string,
   rels: readonly string[],
 ): string[]
+// The declared outputs no `allow.write` grant covers, each with the grant
+// to suggest: judged by the output's literal head, from the config as written.
+export function outputsOutsideWrites(
+  write: readonly string[],
+  outputs: readonly { base; globs }[],
+  projectDir: string,
+): { output: string; grant: string }[]
 export function punchWritePaths(
   readPath: string,
   writePaths: readonly string[],
@@ -847,11 +854,15 @@ folder looked for before it was there (`dist` of `dist/**`), nor a
 path looked for to write there (`tsc` stats `dist/sessions`, then makes
 it): the write has its own note.
 
-A cached task whose key holds a file outside the project that no grant
-reaches is failed before it runs (execute-task.ts, `keyedOutsideGrants`), on both platforms: the
-trace records no stat, and oxlint `statx`es its `.oxlintrc.json` before
-opening it, so with the file hidden it passed on its defaults and was
-saved under a key holding the file. A hidden read of a workspace file
+A task's inputs must lie in its read grants and its outputs in its write
+grants (M 2026-12-13): a sandboxed task, cached or not, with an input
+file no grant reaches (`keyedOutsideGrants`) or an output no write grant
+covers (`outputsOutsideWrites`) is refused before it runs (attempt.ts),
+on both platforms, and the line names the grant. Judged before the run
+because the trace records no stat: oxlint `statx`es its `.oxlintrc.json`
+before opening it, so with the file hidden it passed on its defaults and
+was saved under a key holding the file. Access is never an input: the
+check adds no grant and keys nothing. A hidden read of a workspace file
 the key does not hold fails nothing, but a task that passes gets the
 note naming it: Prettier in a project, the root `.prettierrc` hidden,
 checked on its defaults and passed where a plain run failed. An

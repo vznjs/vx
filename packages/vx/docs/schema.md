@@ -2814,12 +2814,17 @@ pack: {
   cwd's own note.
 - A tool that only lstats a hidden file (vite's tsconfig lookup) is
   named too, as a read would be.
-- `inputs: { workspaceFiles: ['.oxlintrc.json'] }` beside `read: ['.']`:
-  a cached task whose key holds a file no grant reaches fails before it
-  runs, naming the read to grant.
+- Inputs must lie in the read grants, outputs in the write grants: a
+  sandboxed task, cached or not, with an input file no grant reaches
+  (`inputs: { files: ['src/**', 'cfg.json'] }` beside `read: ['src/']`)
+  or an output no write grant covers (`dist/**` with no `write:
+['dist/']`) is refused before it runs, naming the grant to add.
+- A write grant covers an output at or under it, also through a link
+  (`write: ['build/']` covers `dist/**` over `dist -> build`).
 - Why: oxlint without its config passes on defaults, and a build missing
   a root `tsconfig.base.json` emits other code; either saved under a key
-  that says it saw the file.
+  that says it saw the file. A grant is access, never an input: the
+  check adds none and keys nothing.
 - A hidden workspace file the key does not hold fails nothing; a task
   that passes gets a warning naming it, cached or not (Prettier missing a
   root `.prettierrc` checks on its defaults).

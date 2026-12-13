@@ -411,16 +411,6 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
     return { landed: Promise.resolve({}) }
   }
   if (empty) {
-    // One cause is common enough to name, because the task shows no other
-    // symptom: a sandboxed task with no write grant. Its writes land in the
-    // sandbox's own scratch and never reach disk, and whether the shell
-    // even notices depends on the layout — in a single-package workspace
-    // (project dir === workspace root) the write SUCCEEDS into that
-    // scratch and the task exits 0, so this warning is the only thing that
-    // says the build produced nothing (item 444). A declared
-    // `outputs` is not a write grant; `exec.sandbox.allow.write` is.
-    const sandboxed = node.config.exec?.sandbox !== undefined
-    const grantsWrite = (node.config.exec?.sandbox?.allow?.write?.length ?? 0) > 0
     // The attempt fails outputs that matched nothing, so here they matched
     // then and are gone now (a folder deleted as the task ended), or an
     // executor that does not check them landed none. An empty artifact
@@ -428,9 +418,6 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
     warnOf(log)(
       `[vx] ${node.id}: outputs matched no files (${[...a.outputs, ...a.wsOutputs].join(', ')}) — ` +
         `the result stands, but is not saved: a later hit would restore nothing` +
-        (sandboxed && !grantsWrite
-          ? ` — the task is sandboxed and declares no exec.sandbox.allow.write, so its writes never reached disk`
-          : '') +
         bracketLiteralHint([
           ...a.outputs.map((g) => [node.projectDir, g] as const),
           ...a.wsOutputs.map((g) => [a.workspaceRoot, g] as const),
