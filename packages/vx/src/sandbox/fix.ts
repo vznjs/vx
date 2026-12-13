@@ -825,10 +825,19 @@ export function rootFileWriteHint(
 ): SandboxViolation | undefined {
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
   const entryOf = entriesOnce()
+  // A folder the task made and removed again (a test's scratch folder)
+  // is gone when this runs: its removal read as a file's.
+  const made = new Set(violations.filter((v) => v.line.startsWith('mkdir')).map((v) => v.path))
   const files = [
     ...new Set(
       violations
-        .filter((v) => v.hint !== true && kindOf(v, entryOf) === 'write' && rootFile(v, dirs))
+        .filter(
+          (v) =>
+            v.hint !== true &&
+            kindOf(v, entryOf) === 'write' &&
+            rootFile(v, dirs) &&
+            !made.has(v.path),
+        )
         .map((v) => path.basename(v.path!)),
     ),
   ]

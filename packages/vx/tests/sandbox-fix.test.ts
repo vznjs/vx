@@ -322,6 +322,22 @@ describe('sandboxFix', () => {
     },
   )
 
+  // A Go test's scratch folder in a single-module root (cobra's
+  // `test_deadcode`): made, then removed, gone when the note is judged.
+  // The removal read as a root file, so the note asked for `writeRoot`
+  // beside a fix line granting the folder.
+  it.skipIf(process.platform !== 'linux')('calls no folder the task made a root file', () => {
+    const at = path.join(dir, 'scratch')
+    const denials = [
+      v(`mkdirat(${at}) = a write no grant covers`, ['write'], at),
+      v(`unlinkat(${at}) = a write no grant covers`, ['write'], at),
+    ]
+    expect(sandboxFix(denials, dir, dir)).toEqual({ write: ['scratch/'] })
+    expect(rootFileWriteHint(denials, dir, dir)).toBeUndefined()
+    // CONTROL: a removed root file the task did not make is still named.
+    expect(rootFileWriteHint(denials.slice(1), dir, dir)?.line).toContain('(scratch)')
+  })
+
   // A move in home (`mv ~/.profile ~/.profile.bak`) is granted its folder,
   // home itself, which printed as `/home/alice/`: true on her machine alone.
   it('spells home itself as `~/`', () => {
