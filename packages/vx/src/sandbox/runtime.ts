@@ -1271,7 +1271,7 @@ async function attemptDenials(
     linked: args.reportLinked,
     own: [taskTmpRoot(), ...srtDefaultWritePaths()],
     config: args.config,
-    sealed: gitDataDirsOf(args.keyRoot ?? args.baseDenyRead[0]),
+    sealed: () => gitDataDirsOf(args.keyRoot ?? args.baseDenyRead[0]),
   })
   const listed = prepared.wrap.observed ? listedFolders(trace) : []
   return {

@@ -68,7 +68,7 @@ export async function addHints(
       linked: args.reportLinked,
       config: args.config,
       skip: [taskTmpRoot(), ...srtDefaultWritePaths()],
-      sealed: gitDataDirsOf(args.keyRoot ?? args.baseDenyRead[0]),
+      sealed: () => gitDataDirsOf(args.keyRoot ?? args.baseDenyRead[0]),
     })
     for (const p of refused.filter(isUpstream)) upstreamWrites.add(p)
     let outside = refused.filter((p) => !isUpstream(p))

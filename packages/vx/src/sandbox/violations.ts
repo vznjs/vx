@@ -911,7 +911,7 @@ export function reportableViolations(
      * root ran `git status`, whose index refresh tried `.git/index.lock`:
      * the task failed on it, and the fix line's grant was refused.
      */
-    sealed?: readonly string[]
+    sealed?: () => readonly string[]
   },
 ): SandboxViolation[] {
   // A record the producer did not describe is a seatbelt one, straight
@@ -924,7 +924,7 @@ export function reportableViolations(
     own ??= (opts.own ?? []).map(toRealPath)
     return !own.some((d) => atOrUnder(v.path!, d))
   }
-  const sealed = sealedWrite(opts.sealed ?? [])
+  const sealed = sealedWrite(opts.sealed)
   return filterIgnored(
     loopbackNoise(
       describe(violations).filter((v) => (reported(v) && !sealed(v)) || landedOutside(v)),
@@ -955,11 +955,11 @@ export function refusedWritesOutside(
     config: ResolvedSandboxConfig
     skip: readonly string[]
     /** As `reportableViolations` takes it: a write refused there is listed here. */
-    sealed?: readonly string[]
+    sealed?: () => readonly string[]
   },
 ): string[] {
   const within = reportedWithin(opts.within, opts.linked ?? [])
-  const sealed = sealedWrite(opts.sealed ?? [])
+  const sealed = sealedWrite(opts.sealed)
   const reported = (v: SandboxViolation): boolean => within(v) && !sealed(v)
   const skip = ['/dev', '/proc', '/sys', ...opts.skip.map(toRealPath)]
   const paths = new Set<string>()
@@ -1019,15 +1019,18 @@ export function hiddenReadsOutside(
   return [...found].sort((a, b) => Number(a[1]) - Number(b[1])).map(([p]) => p)
 }
 
-/** A write refused under one of `dirs`, never one that landed (that is a violation). */
-function sealedWrite(dirs: readonly string[]): (v: SandboxViolation) => boolean {
-  if (dirs.length === 0) return () => false
+/**
+ * A write refused under one of `dirs`, never one that landed (that is a
+ * violation). Asked only once a write is: a passing task names none.
+ */
+function sealedWrite(dirs?: () => readonly string[]): (v: SandboxViolation) => boolean {
+  if (dirs === undefined) return () => false
+  let known: readonly string[] | undefined
   return (v) =>
     v.path !== undefined &&
     v.landed !== true &&
-    v.ignorable?.length === 1 &&
-    v.ignorable[0] === 'write' &&
-    dirs.some((d) => atOrUnder(v.path!, d))
+    (v.opened === 'write' || (v.ignorable?.length === 1 && v.ignorable[0] === 'write')) &&
+    (known ??= dirs()).some((d) => atOrUnder(v.path!, d))
 }
 
 /** Every record described: a seatbelt one parsed, a Linux one as produced. */

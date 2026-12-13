@@ -2537,6 +2537,32 @@ describe('reportableViolations', () => {
     expect(outside).toEqual([`${cache}/bun-darwin-x64-v1`, `${cache}/linux`])
   })
 
+  // At a root project `.git` is in the project: `git status` refreshing its
+  // index was refused at `.git/index.lock`, a violation whose fix line named
+  // a grant vx refuses. Written there it is one, as is any other write.
+  it('takes a refused write to git data for one outside, on both producers', () => {
+    const git = path.join(ROOT, '.git')
+    const cfg = resolveSandboxConfig({}, ROOT)
+    const records: SandboxViolation[] = [
+      mac('file-write-create', `${git}/index.lock`),
+      ...refusedWrites(
+        [`deny openat ${git}/refs/heads/main.lock`, `deny openat ${ROOT}/x.txt`],
+        [],
+      ),
+      { ...linux(`${git}/config.lock`), opened: 'write' as const },
+      { ...linux(`${git}/HEAD`), landed: true as const },
+    ]
+    const opts = { within: ROOT, config: cfg, sealed: () => [git] }
+    expect(reportableViolations(records, opts).map((v) => v.path)).toEqual([
+      `${ROOT}/x.txt`,
+      `${git}/HEAD`,
+    ])
+    expect(refusedWritesOutside(records, { ...opts, skip: [] })).toEqual([
+      `${git}/index.lock`,
+      `${git}/refs/heads/main.lock`,
+    ])
+  })
+
   it('names the directory mkdir -p was refused, not the ones it walked through', () => {
     // `mkdir -p ~/.cache/tool` is refused at every directory on its way,
     // existing ones too, so the note listed `/root` first and its grant
