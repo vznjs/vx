@@ -777,10 +777,10 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
   // pnpm 11.25/11.28 after a checkout and a filtered install: the record
   // keeps launch-editor@2.14.1 → shell-quote 1.12.0 while the store links
   // the lockfile's 1.10.0, so every run was refused until a full install.
-  // A mixed-case or long name's store folder is cut and hashed.
+  // A mixed-case or long name's store folder is cut and hashed (sha256).
   for (const [parent, dir] of [
     ['is-number', 'is-number@5.0.0'],
-    ['Is-Number', 'Is-Number@5.0.0_0123456789abcdef0123456789abcdef'],
+    ['Is-Number', 'Is-Number@5.0.0_495a5800f000cc9498768c0e6980ac8e'],
   ] as const) {
     it(`takes a dependency the store links as the lockfile names, whatever the record keeps (${dir})`, async () => {
       const lock = (child: string): string => `lockfileVersion: '9.0'
@@ -845,6 +845,15 @@ snapshots:
       expect(await run(pnpm())).toContain(
         'kind-of@1.0.0 is installed, and the lockfile does not list it',
       )
+      // CONTROL: a record lacking the lockfile's version checks nothing past it.
+      await linkTo('2.0.0')
+      await write({
+        'node_modules/.pnpm/lock.yaml': lock('1.0.0').replace('\n  kind-of@2.0.0: {}\n', ''),
+      })
+      expect(await run(pnpm())).toContain(
+        'kind-of@1.0.0 is installed, and the lockfile does not list it',
+      )
+      await write({ 'node_modules/.pnpm/lock.yaml': lock('1.0.0') })
       // CONTROL: no link to read.
       await rm(link, { force: true })
       expect(await run(pnpm())).toContain(

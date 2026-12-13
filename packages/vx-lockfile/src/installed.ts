@@ -267,7 +267,7 @@ function pnpmCompare(
   }
   // Only what an importer reaches: `pnpm add`, `update` and `remove` keep
   // the package they replaced in the record until a plain `pnpm install`.
-  const linkedAsLockfile = storeLinks(root, want)
+  const linkedAsLockfile = storeLinks(root, want, tree, modules)
   const seen = new Set<string>()
   const queue = [...tree.importers].filter(([i]) => !skipped.has(i)).map(([, deps]) => deps)
   for (let deps = queue.pop(); deps !== undefined; deps = queue.pop()) {
@@ -301,25 +301,21 @@ function pnpmCompare(
 function storeLinks(
   root: string,
   want: import('./pnpm.js').Lockfile,
+  tree: import('./pnpm.js').Lockfile,
+  modules: string,
 ): (key: string, reached: ReadonlyMap<string, string>) => ReadonlyMap<string, string> | undefined {
   const store = path.join(root, 'node_modules', '.pnpm')
-  let names: string[] | undefined
-  // pnpm's `depPathToFilename`: a long or mixed-case name is cut and
-  // hashed, so it is found by the part kept.
+  const max = Number(/"virtualStoreDirMaxLength":\s*(\d+)/.exec(modules)?.[1] ?? 120)
+  // pnpm's `depPathToFilename` (lockfile v9 keys): a long or mixed-case
+  // name is cut and its sha256 appended.
   const dirOf = (key: string): string | undefined => {
+    if (key.startsWith('/')) return undefined
     const flat = key.replace(/[\\/:*?"<>|#]/g, '+')
     const name = flat.includes('(') ? flat.replace(/\)$/, '').replace(/\)\(|\(|\)/g, '_') : flat
-    if (name.length <= 120 && name === name.toLowerCase()) return name
-    try {
-      names ??= readdirSync(store)
-    } catch {
-      names = []
-    }
-    const hits = names.filter((n) => {
-      const cut = n.lastIndexOf('_')
-      return cut > 0 && /^[0-9a-z]{16,}$/.test(n.slice(cut + 1)) && name.startsWith(n.slice(0, cut))
-    })
-    return hits.length === 1 ? hits[0] : undefined
+    if (name.length <= max && name === name.toLowerCase()) return name
+    if (name.startsWith('file+')) return undefined
+    const hash = new Bun.CryptoHasher('sha256').update(name).digest('hex').slice(0, 32)
+    return `${name.slice(0, max - 33)}_${hash}`
   }
   const local = (v: string): boolean => /^(link|file|workspace):/.test(v)
   return (key, reached) => {
@@ -346,7 +342,10 @@ function storeLinks(
         if (target !== undefined) return undefined
         continue
       }
-      const to = dirOf(pnpmLock().snapshotKey(want, name, v))
+      // The walk goes on through the record: a dependency it lacks is unchecked.
+      const next = pnpmLock().snapshotKey(want, name, v)
+      if (!tree.snapshots.has(next)) return undefined
+      const to = dirOf(next)
       if (to === undefined || target !== path.join(store, to, 'node_modules', name))
         return undefined
     }
