@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Drop the sandboxed-server path
+
+ServerSpec has no sandbox field; ServerOrder (vx-dte) has none either.
+
 ### Keep the store in the platform cache folder
 
 Cached tasks miss once after the upgrade. The store moves to `~/.cache/vx/stores`, or `~/Library/Caches/vx/stores` on macOS.

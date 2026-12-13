@@ -115,7 +115,6 @@ export function timeoutOwner(fromTask: boolean): string {
 export function serverSpec(
   node: TaskNode,
   workspaceRoot: string,
-  nested: readonly string[],
   runTimeoutMs: number | undefined,
 ): ServerSpec {
   const step = node.config.exec!
@@ -128,7 +127,6 @@ export function serverSpec(
     env: taskEnv(node, step, workspaceRoot),
     ...(readyWhen === undefined ? {} : { readyWhen }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
-    ...(step.sandbox === undefined ? {} : { sandbox: { config: step.sandbox, nested } }),
   }
 }
 

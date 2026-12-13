@@ -10,7 +10,6 @@
 // In `exec/` so the contract depends only on process primitives: the boundary
 // matrix forbids `exec` → `cache`, so sandbox baselines arrive pre-resolved.
 
-import type { SandboxConfig } from '../config.js'
 import type { CaptureConfig, RunResult } from './runner.js'
 import { thrownMessage, UserError } from '../util/index.js'
 import type { Inline } from '../util/index.js'
@@ -285,12 +284,6 @@ export interface ServerSpec {
   readonly readyWhen?: string
   /** Bounds the readiness wait: its `exec.timeout`, else the run's. */
   readonly timeoutMs?: number
-  /**
-   * Its `exec.sandbox`, and the directories of the projects nested in its
-   * own (a wall its grants do not reach): it starts inside that sandbox,
-   * built where it runs, as a one-shot task's.
-   */
-  readonly sandbox?: { readonly config: SandboxConfig; readonly nested: readonly string[] }
 }
 
 /**
@@ -528,7 +521,7 @@ export interface ExecutorCapabilities {
   /**
    * A `remote` executor that starts a task's persistent dependencies where it
    * runs it (`ExecuteRequest.servers`). It is offered the dependants of a
-   * persistent task without `exec.sandbox` or `exec.remote: false`; that task
+   * persistent task without `exec.remote: false`; that task
    * then runs here only for a dependant placed here.
    */
   readonly servers?: boolean

@@ -240,6 +240,14 @@ export async function readLockfile(root: string): Promise<Lockfile | null> {
       const t = tasks[name]
       if (!isObj(t) || (t['dependsOn'] !== undefined && !Array.isArray(t['dependsOn'])))
         throw malformed(dir)
+      // A lock written before persistent tasks lost the sandbox (M
+      // 2026-12-13) would run its server unconfined: refused, not run.
+      const exec = t['exec']
+      if (isObj(exec) && exec['persistent'] !== undefined && exec['sandbox'] !== undefined)
+        throw new UserError(
+          `${LOCKFILE_NAME}: ${dir === '' ? '.' : dir} task ${name} is persistent with \`exec.sandbox\`, which is no longer allowed — remove the sandbox and re-run \`vx lock\``,
+          'VX_E_LOCK',
+        )
     }
   }
   const out: Lockfile = {

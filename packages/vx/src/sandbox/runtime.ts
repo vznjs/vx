@@ -155,7 +155,6 @@ import {
   runAllowsHosts,
   runAllowed,
   afterCommand,
-  liveServers,
 } from './session.js'
 import {
   ownTaskTmpRoot,
@@ -305,8 +304,6 @@ export async function wrapSandboxedCommand(
     'command' | 'cwd' | 'forwardArgs' | 'config' | 'env' | 'ownedOutputs'
   > &
     Pick<SandboxedRunArgs, 'baseAllowRead' | 'baseDenyRead'> & {
-      /** A persistent server: the sandbox outlives a run's reset until `releaseBridges(tag)`. */
-      server?: boolean
       /** Report the command's refused reads to descriptor TRACE_FD (Linux; `traceFor`). */
       trace?: TraceForm
       /** Report each read that succeeded too (strace: `-y`): a read under a widened grant is judged. */
@@ -606,35 +603,28 @@ async function wrapIn(
   }
   if (process.platform === 'linux' && !hostHasIpv6())
     wrapped = `SOCAT_DEFAULT_LISTEN_IP=4 ${wrapped}`
-  if (args.server === true) liveServers.add(tag)
   if (bridged) {
     spawnHostBridges(tag)
     if (ports.length > 0) await hostBridgesListen(ports, tag)
   }
-  // A server outlives the attempt that would move its outputs back.
-  const staged =
-    args.server === true
-      ? undefined
-      : stagedOutputs(wrapped, {
-          cwd: baselines.cwd,
-          allowRead: filesystem.allowRead!,
-          allowWrite: filesystem.allowWrite,
-          granted: args.config.allowWrite,
-          linked: args.config.linkedWrites,
-          owned: args.ownedOutputs ?? [],
-          tag,
-        })
+  const staged = stagedOutputs(wrapped, {
+    cwd: baselines.cwd,
+    allowRead: filesystem.allowRead!,
+    allowWrite: filesystem.allowWrite,
+    granted: args.config.allowWrite,
+    linked: args.config.linkedWrites,
+    owned: args.ownedOutputs ?? [],
+    tag,
+  })
   const beforeStage = wrapped
   const stageable = (): string[] =>
-    args.server === true
-      ? []
-      : stageableGrants(beforeStage, {
-          cwd: baselines.cwd,
-          allowRead: filesystem.allowRead!,
-          allowWrite: filesystem.allowWrite,
-          granted: args.config.allowWrite,
-          linked: args.config.linkedWrites,
-        })
+    stageableGrants(beforeStage, {
+      cwd: baselines.cwd,
+      allowRead: filesystem.allowRead!,
+      allowWrite: filesystem.allowWrite,
+      granted: args.config.allowWrite,
+      linked: args.config.linkedWrites,
+    })
   if (staged !== undefined) wrapped = staged.wrapped
   try {
     wrapped = collapseArgsProfile(wrapped, profile)
@@ -644,8 +634,6 @@ async function wrapIn(
     } catch {
       // The collapse's error says why the task did not run.
     }
-    // Released once here: a live server's release would count it twice.
-    liveServers.delete(tag)
     releaseBridges(tag)
     afterCommand(SandboxManager)
     throw err

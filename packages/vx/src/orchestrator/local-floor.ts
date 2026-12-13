@@ -2,7 +2,7 @@
 // workers, which run tasks another machine placed. A run arms the sandbox
 // runtime before it builds a sandboxed request; a worker is no run, so it
 // arms here. It starts a request's servers (`ExecuteRequest.servers`) once
-// each, before the task, each inside its own sandbox, and stops each when
+// each, before the task, and stops each when
 // the run says no task needs it, or when it closes.
 
 import type { ExecConfig } from '../config.js'
@@ -14,10 +14,10 @@ import {
   type ExecuteResult,
   type ServerSpec,
 } from '../exec/index.js'
-import { releaseBridges, resetSandbox, wrapSandboxedCommand } from '../sandbox/index.js'
+import { resetSandbox } from '../sandbox/index.js'
 import { localExecutor } from './local-executor.js'
 import { stopServer } from './persistent.js'
-import { placeholderSweeper, prepareSandbox, sandboxRequestFor } from '../sandbox/index.js'
+import { prepareSandbox } from '../sandbox/index.js'
 import { forwardedSignal, terminateChildren } from './signals.js'
 
 /** How much of a server's output before ready a failure to start quotes. */
@@ -56,39 +56,7 @@ export function localFloor(
   const children: ReturnType<typeof Bun.spawn>[] = []
   // Servers this ended (`stop`, `close`): their SIGTERM is no crash.
   const ended = new WeakSet<ReturnType<typeof Bun.spawn>>()
-  // A sandboxed one starts inside its sandbox, built here as a one-shot
-  // task's; its port bridges and untouched placeholders go when it exits.
-  const start = async (spec: ServerSpec, root: string): Promise<ReturnType<typeof Bun.spawn>> => {
-    let command = spec.command
-    let signalChannel = false
-    let gone = async (): Promise<unknown> => undefined
-    if (spec.sandbox !== undefined) {
-      await armer?.arm()
-      const sb = await sandboxRequestFor(
-        { projectDir: spec.cwd },
-        spec.sandbox.config,
-        root,
-        undefined,
-        spec.sandbox.nested,
-      )
-      const swept = placeholderSweeper(sb.placeholders)
-      const wrapped = await wrapSandboxedCommand({
-        command,
-        cwd: spec.cwd,
-        env: spec.env,
-        ...sb.sandbox,
-        server: true,
-      }).catch(async (err: unknown) => {
-        await swept()
-        throw err
-      })
-      command = wrapped.wrapped
-      signalChannel = wrapped.forwardsSignals
-      gone = async () => {
-        if (wrapped.tag !== undefined) releaseBridges(wrapped.tag)
-        return swept()
-      }
-    }
+  const start = async (spec: ServerSpec): Promise<ReturnType<typeof Bun.spawn>> => {
     // Its output until ready, the tail kept: a server that dies first says why
     // (`docker run` exiting 125 said nothing on CI).
     let heard: string | undefined = ''
@@ -96,21 +64,18 @@ export function localFloor(
       if (heard !== undefined) heard = (heard + t).slice(-HEARD_BYTES)
     }
     const spawn = runPersistent({
-      command,
+      command: spec.command,
       cwd: spec.cwd,
       env: spec.env,
       onStdout: hear,
       onStderr: hear,
       ...(spec.readyWhen === undefined ? {} : { readyWhen: spec.readyWhen }),
       ...(spec.timeoutMs === undefined ? {} : { timeoutMs: spec.timeoutMs }),
-      ...(signalChannel ? { signalChannel } : {}),
     })
     // A spawn that threw hands back no child, only a rejected `ready`.
-    if (spawn.child === undefined) void gone()
-    else {
+    if (spawn.child !== undefined) {
       children.push(spawn.child)
       onServer?.(spec.taskId, spawn.child.pid)
-      void spawn.child.exited.then(gone, gone)
     }
     try {
       await spawn.ready
@@ -135,10 +100,10 @@ export function localFloor(
     // Ready, so it spawned: only a failed spawn has no child.
     return spawn.child!
   }
-  const serve = (spec: ServerSpec, root: string): Promise<ReturnType<typeof Bun.spawn>> => {
+  const serve = (spec: ServerSpec): Promise<ReturnType<typeof Bun.spawn>> => {
     let up = servers.get(spec.taskId)
     if (up === undefined) {
-      up = start(spec, root)
+      up = start(spec)
       servers.set(spec.taskId, up)
       // One that never became ready is asked again by the next task.
       up.catch(() => servers.delete(spec.taskId))
@@ -176,7 +141,7 @@ export function localFloor(
       for (const spec of req.servers ?? []) {
         if (signal?.aborted === true) break
         try {
-          const up = serve(spec, req.workspaceRoot)
+          const up = serve(spec)
           const child = await (stopped === undefined ? up : Promise.race([up, stopped]))
           if (child !== undefined) serving.push([spec.taskId, child])
           // One that crashed after it was ready serves nobody: the task ran

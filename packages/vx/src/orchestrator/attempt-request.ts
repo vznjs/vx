@@ -68,9 +68,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ...(args.servers === undefined
       ? {}
       : {
-          servers: args.servers.map((s, i) =>
-            serverSpec(s, args.run.workspaceRoot, args.serversNested?.[i] ?? [], args.run.timeout),
-          ),
+          servers: args.servers.map((s) => serverSpec(s, args.run.workspaceRoot, args.run.timeout)),
         }),
   }
   // The signal last: it arms a plugin's `exec.timeout`, and the sandbox's

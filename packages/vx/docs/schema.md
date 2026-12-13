@@ -817,9 +817,6 @@ agent: {
     exec: {
       command: 'vite --port 5173 --strictPort',
       persistent: { readyWhen: 'Local:' },
-      // Bounds the server's writes, so `e2e` is probed before it boots;
-      // the port list lets `e2e` reach it from outside the sandbox.
-      sandbox: { allow: { read: ['.'], write: ['node_modules/.vite/', 'node_modules/.vite-temp/'], localBinding: [5173] } },
     },
     // `e2e`'s key folds this one: with no `inputs` it is new each run,
     // and `e2e` is never saved.
@@ -877,8 +874,7 @@ agent: {
   carrying its `VX_RUN_TREE`, is SIGKILLed at once: no orphan holds its
   port.
 - So a dependant failing against it reads why, with the line a crash
-  before ready gets (an exit 127's PATH verdict, a sandboxed server's
-  note), said once.
+  before ready gets (an exit 127's PATH verdict), said once.
 - Its own outcome is `failed` with that exit code, and the footer counts
   it so.
 - Its time runs from its spawn to its crash, in the footer and `vx last`.
@@ -2604,8 +2600,8 @@ export default defineProject({
   `::1`, `0.0.0.0`) passes only an entry that names its port.
 - Any other is refused `(a loopback host is reached only on a port the
 list names)`, and the `fix:` line names `localhost:<port>`.
-- `localBinding: [4173]`: a sandboxed server lists its port, so it is
-  reachable from outside its own sandbox.
+- `localBinding: [4173]`: a sandboxed task lists the port it listens on,
+  so it is reachable from outside its own sandbox.
 
 **Unix sockets**
 

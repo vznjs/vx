@@ -2028,7 +2028,9 @@ with no empty, `.` or `..` segment: a run joins it onto the root, and
 `../x` ran a project outside the workspace), each task a `#id` with its
 line (`no task #id`), and the shapes a run walks: `name` a string, `tags`
 a list, `tasks` an object of objects, each `dependsOn` a list (a string
-one was walked per character), and `nestedWorkspaces`, when present, a
+one was walked per character), no persistent task with `exec.sandbox`
+(a lock from before that was refused would start its server unconfined,
+M 2026-12-13), and `nestedWorkspaces`, when present, a
 list of such keys other than `.`. A line `vx lock` never writes (no tab,
 a name twice, a merge's conflict markers) says so. Anything else,
 including a lock an earlier vx wrote, is a `UserError` asking to re-run
