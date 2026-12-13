@@ -398,7 +398,7 @@ export function hasEnded(child: Child): boolean {
 }
 
 /** A server's identity across watch cycles: its resolved config and the args forwarded to it. */
-export function serverConfig(node: TaskNode, forwardArgs: readonly string[] | undefined): string {
+function serverConfig(node: TaskNode, forwardArgs: readonly string[] | undefined): string {
   return JSON.stringify([node.config, forwardArgs ?? []])
 }
 
