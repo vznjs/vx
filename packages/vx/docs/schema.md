@@ -2863,6 +2863,8 @@ pack: {
 - A refused write to git's data (`.git/index.lock`, which `git status`
   writes to refresh its index) gets no grant in a failed task's note:
   the repository stays read-only in every task.
+- It is no violation either, at a root project too: `go build` stamping
+  its build with `git status` passes.
 - `read: ['../..', '../../.git']`: a version stamp needs the whole
   workspace readable.
 - `inputs: { workspaceRuntime: ['git describe --always --dirty'] }`: git's

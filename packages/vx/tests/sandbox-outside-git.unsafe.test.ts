@@ -241,6 +241,51 @@ describe.skipIf(!available)('a sandboxed task and a git dir outside the workspac
     },
   )
 
+  // At a root project the git data is in the project: `go build` stamps
+  // the build with `git status`, whose index refresh was refused at
+  // `.git/index.lock`. The task failed on that violation, and the fix line
+  // named `write: ['.git/index.lock']`, which vx refuses.
+  const rootStatus = async (
+    main: string,
+    then: string,
+  ): Promise<[string | undefined, string[]]> => {
+    await writeFile(
+      path.join(main, 'vx.config.mjs'),
+      `export default { tasks: { t: { exec: {
+        command: 'git status --short >/dev/null; ${then}',
+        sandbox: { allow: { read: ['.', '.git'] } },
+      } } } }\n`,
+    )
+    await writeFile(path.join(main, 'f.txt'), 'x\n')
+    const git = gitIn(main)
+    git('add', '-A')
+    git('commit', '-qm', 'init')
+    const later = new Date(Date.now() + 5000)
+    await utimes(path.join(main, 'f.txt'), later, later)
+    const r = await run({
+      cwd: main,
+      tasks: ['t'],
+      log: { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} },
+    })
+    return [r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]
+  }
+
+  it.skipIf(process.platform !== 'linux')(
+    "passes a root project's task whose write to git's data was refused",
+    async () => {
+      const main = await makeWorkspace({ dir: tmp, git: 'init' })
+      expect(await rootStatus(main, 'true')).toEqual(['success', []])
+    },
+  )
+
+  it.skipIf(process.platform !== 'linux')(
+    "names no grant for a root project's refused write to git's data",
+    async () => {
+      const main = await makeWorkspace({ dir: tmp, git: 'init' })
+      expect(await rootStatus(main, 'false')).toEqual(['failed', [NOTE(`${main}/.git/index.lock`)]])
+    },
+  )
+
   // A JS workspace in a folder of a polyglot repository: in a worktree
   // its `.git` file is at the worktree's top, above the workspace.
   it('reads the repository through a granted .git file above the workspace, in a linked worktree', async () => {
