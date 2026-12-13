@@ -1487,6 +1487,27 @@ function refuseStoreWrites(
           `Grant a directory of the task's own instead, such as "dist/".`,
       )
   }
+  // A grant through a link (`../cache/` -> `~/.cache`) is bound at the link,
+  // after every wall: a store, a helper or a credential store under its
+  // target was readable and writable there, though `~/.cache/` walls it.
+  const homeWalls = [
+    ...stores,
+    ...helpers,
+    ...credentialStorePaths(homedir())
+      .filter((p) => existsSync(p))
+      .map(toRealPath),
+  ].filter((p) => !atOrUnder(p, root))
+  for (const { link, target } of config.linkedWrites ?? []) {
+    const real = toRealPath(target)
+    // At or inside one is judged as a grant spelled there is, above.
+    const wall = homeWalls.find((w) => w !== real && atOrUnder(w, real))
+    if (wall === undefined) continue
+    throw new UserError(
+      `exec.sandbox.allow.write: the grant of ${link} reaches ${real} through a link, and ` +
+        `${wall}, which the sandbox walls, lies there; a grant through a link is bound ` +
+        `past the walls. Grant ${real} by its own path instead.`,
+    )
+  }
 }
 
 /** The repository's git dirs and other work trees outside the workspace (`outsideGit`). */
