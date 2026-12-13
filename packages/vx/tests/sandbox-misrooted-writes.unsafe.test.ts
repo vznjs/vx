@@ -61,7 +61,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
       async (_, write) => {
         const o = await build(write)
         expect(o?.status).toBe('failed')
-        expect(o?.sandbox?.fix).toEqual({ read: ['../../bun.lock'], workspaceFiles: ['bun.lock'] })
+        expect(o?.sandbox?.fix).toEqual({ read: ['../../bun.lock'] })
         expect(o?.sandbox?.lines?.at(-1)).toMatch(
           /^vx: the task wrote installed packages' files under the project \(node_modules\/\.bun.*\), which \.\.\/\.\.\/node_modules\/\.bun holds: it took the project for its root, .* grant what it looks for: `allow: \{ read: \['\.\.\/\.\.\/bun\.lock'\] \}`\.$/,
         )

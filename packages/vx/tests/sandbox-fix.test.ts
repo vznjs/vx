@@ -13,7 +13,6 @@ import {
 import { CREDENTIAL_STORES } from '../src/sandbox/request.js'
 import { homeSpelling } from '../src/sandbox/paths.js'
 import { refusedWrites } from '../src/sandbox/violations.js'
-import { anyTaskGlob } from '../src/util/index.js'
 import { validateProjectConfig } from '../src/workspace/config-schema.js'
 
 let dir: string
@@ -96,9 +95,9 @@ describe('sandboxFix', () => {
   })
 
   // A resolver stats a hidden linked package's folder, then probes its
-  // package.json: the folder's grant and key cover the file, and the fix
+  // package.json: the folder's grant covers the file, and the fix
   // named both (honojs/middleware's zod-openapi tests).
-  it('names no read or input under a folder it names already', () => {
+  it('names no read under a folder it names already', () => {
     const project = path.join(dir, 'packages', 'b')
     const at = (p: string) => path.join(dir, p)
     mkdirSync(at('packages/a'), { recursive: true })
@@ -117,7 +116,7 @@ describe('sandboxFix', () => {
       undefined,
       { files: ['src/**'] },
     )
-    expect(fix).toEqual({ read: ['../a'], workspaceFiles: ['packages/a'] })
+    expect(fix).toEqual({ read: ['../a'] })
   })
 
   // A read through a link in a folder the sandbox lacks: the fix keyed the
@@ -169,8 +168,6 @@ describe('sandboxFix', () => {
         'lk/out.json',
         'lk2',
       ],
-      inputs: ['conf/app.json', 'lk/link.json'],
-      workspaceFiles: ['a/lk/out.json', 'b/cfg.json', 'b/shared/s.json'],
     })
   })
 
@@ -238,87 +235,10 @@ describe('sandboxFix', () => {
     expect(sandboxFix([denial], dir, dir, undefined, { files })?.write).toEqual(['src/'])
   })
 
-  it('names the reads of the project no input glob matches, for a cached task', () => {
-    const read = (p: string) => v('deny(1) file-read-data', ['read'], p)
-    const denials = [
-      read(path.join(dir, 'src/i.js')),
-      read(path.join(dir, 'src/gen/x.js')),
-      read(path.join(dir, 'tsconfig.json')),
-      read('/etc/hosts'),
-      read(path.join(os.homedir(), '.cache/x')),
-      v('deny(1) file-write-create', ['write'], path.join(dir, 'out.txt')),
-    ]
-    expect(
-      sandboxFix(denials, dir, dir, undefined, { files: ['./src/**', '!src/gen/**'] })?.inputs,
-    ).toEqual(['src/gen/x.js', 'tsconfig.json'])
-    // CONTROL: every read keyed, and a task with no cache, name none.
-    expect(sandboxFix(denials, dir, dir, undefined, { files: ['**'] })?.inputs).toBeUndefined()
-    expect(sandboxFix(denials, dir, dir)?.inputs).toBeUndefined()
-  })
-
-  // `cargo build` with no write grant: it read the fingerprints it then
-  // wrote, linked the binary it renamed into place, and probed the ignored
-  // `target` it renamed into place for libraries. The fix keyed them all, and
-  // the task, writing its own inputs, was never saved again.
-  it('names no input for a file the task found missing and then made where git ignores it', () => {
-    const at = (p: string) => path.join(dir, p)
-    const read = (p: string) => v(`openat(${p}) = -1 ENOENT`, ['read'], at(p))
-    const denials = [
-      read('target/fp/bin'),
-      v('openat(target/fp/bin) = a write no grant covers', ['write'], at('target/fp/bin')),
-      v('readlink(target/deps/app-1) = -1 ENOENT', ['read'], at('target/deps/app-1')),
-      v('rename(target/deps/app-1) = a link or move', ['write'], at('target/deps/app-1')),
-      v('linkat(target/deps/app-1) = a link or move', ['read'], at('target/deps/app-1')),
-      read('target/deps/libc.so.6'),
-      v('rename(target) = a link or move no grant covers', ['write'], at('target')),
-      // CONTROL: a file it found missing and never made, one under a folder
-      // it made with `mkdir`, and one it made where git lists new files (a
-      // default config the user then edits) are still named.
-      read('cfg.toml'),
-      v('mkdir(gen) = -1 EROFS', ['write'], at('gen')),
-      read('gen/a.json'),
-      read('tsconfig.json'),
-      v('openat(tsconfig.json) = a write no grant covers', ['write'], at('tsconfig.json')),
-      // CONTROL: in an ignored folder, one it looked for and then deleted,
-      // and one under the source of a move, are still named.
-      read('cache/gone.json'),
-      v('unlinkat(cache/gone.json) = a write no grant covers', ['write'], at('cache/gone.json')),
-      v('rename(old) = a link or move', ['read', 'write'], at('old')),
-      read('old/x.json'),
-    ]
-    const ignored = (d: string) => /^(?:target|gen|old|cache)(?:\/|$)/.test(d)
-    const fix = (ig?: (d: string) => boolean) =>
-      sandboxFix(denials, dir, dir, undefined, { files: ['src/**'] }, [], {}, [], [], ig)?.inputs
-    expect(fix(ignored)).toEqual([
-      'cache/gone.json',
-      'cfg.toml',
-      'gen/a.json',
-      'old/x.json',
-      'tsconfig.json',
-    ])
-    // CONTROL: where git lists new files under `target`, each is named.
-    expect(fix(() => false)).toContain('target/fp/bin')
-  })
-
-  // Vite probes `public` with `access`: with `public/**` already an input,
-  // the fix told the user to add `public` to inputs.files, which keys nothing
-  // more.
-  it('names no input for a directory whose contents the inputs already key', () => {
-    mkdirSync(path.join(dir, 'public'))
-    const denials = [v('access(public) = -1 ENOENT', ['read', 'write'], path.join(dir, 'public'))]
-    const fix = sandboxFix(denials, dir, dir, undefined, { files: ['src/**', 'public/**'] })
-    expect(fix?.read).toEqual(['public'])
-    expect(fix?.inputs).toBeUndefined()
-    // CONTROL: inputs that key only part of it still name the directory.
-    expect(sandboxFix(denials, dir, dir, undefined, { files: ['public/*.svg'] })?.inputs).toEqual([
-      'public',
-    ])
-  })
-
   // A read elsewhere in the workspace was granted by its absolute path,
   // which holds on no other machine, and never named for the key: the fix
   // applied as given turned an edit there into a stale hit.
-  it('spells a workspace read from the project, and names it for inputs.workspaceFiles', () => {
+  it('spells a workspace read from the project', () => {
     const project = path.join(dir, 'packages', 'b')
     const at = (p: string) => path.join(dir, p)
     const read = (p: string) => v('deny(1) file-read-data', ['read'], at(p))
@@ -334,15 +254,12 @@ describe('sandboxFix', () => {
       read: ['../../package.json', '../a/src/index.js', '/etc/hosts', 'src/x.js'],
       // Outside the project the top directory is `..`: the path alone.
       write: ['../a/dist/o.js'],
-      workspaceFiles: ['packages/a/src/index.js'],
     })
-    // CONTROL: a task with no cache has no key to name it for.
-    expect(sandboxFix(denials, project, dir)?.workspaceFiles).toBeUndefined()
   })
 
   // A root task's `inputs.files` stops at a member project, and `vx lock`
   // refuses a glob into one: the read there is named for workspaceFiles.
-  it('names a read in a nested project for inputs.workspaceFiles', () => {
+  it('names a read in a nested project for a grant', () => {
     const at = (p: string) => path.join(dir, p)
     const read = (p: string) => v('deny(1) file-read-data', ['read'], at(p))
     const denials = [read('packages/a/tsconfig.json'), read('tsconfig.json')]
@@ -351,48 +268,28 @@ describe('sandboxFix', () => {
       sandboxFix(denials, dir, dir, undefined, inputs, [], undefined, [at('packages/a')]),
     ).toEqual({
       read: ['packages/a/tsconfig.json', 'tsconfig.json'],
-      inputs: ['tsconfig.json'],
-      workspaceFiles: ['packages/a/tsconfig.json'],
     })
-  })
-
-  // `!src//old/**` took nothing back in the fix's own match, so a read of
-  // src/old/x.js got a grant and no input: granted, unkeyed, a stale hit.
-  // A literal folder (`src`) keys its tree, and the fix named it again.
-  it.each([
-    [['src/**', '!src//old/**'], ['src/old/x.js']],
-    [['src/**', '!{./src/old,x}'], ['src/old/x.js']],
-    [['src'], []],
-    [['{src,lib}'], []],
-    [['.//src/**'], []],
-  ])('reads the input globs as the key does: %j', (files, named) => {
-    mkdirSync(path.join(dir, 'src/old'))
-    writeFileSync(path.join(dir, 'src/old/x.js'), '')
-    const denial = v('deny(1) file-read-data', ['read'], path.join(dir, 'src/old/x.js'))
-    expect(sandboxFix([denial], dir, dir, undefined, { files })?.inputs ?? []).toEqual(named)
   })
 
   // Angular probes `.git` from a root project: the fix named it for
   // `inputs.files`, a path git lists nothing under.
-  it('never names the repository for the key', () => {
+  it('names the repository folder, never a file under it', () => {
     const read = (p: string) => v('deny(1) file-read-data', ['read'], path.join(dir, p))
     const denials = [read('.git'), read('.git/HEAD'), read('tsconfig.json')]
     expect(sandboxFix(denials, dir, dir, undefined, { files: ['src/**'] })).toEqual({
       read: ['.git', 'tsconfig.json'],
-      inputs: ['tsconfig.json'],
     })
   })
 
   // Next probes the member project's own `.git` and lists the project: the
   // fix named `inputs.files: ['.', '.git']`, two entries `vx lock` refuses.
-  it('names the project as ** and no nested .git for the key', () => {
+  it('names the project as . and no nested .git', () => {
     const project = path.join(dir, 'packages/web')
     mkdirSync(path.join(project, 'app'), { recursive: true })
     const read = (p: string) => v('deny(1) file-read-data', ['read'], path.join(project, p))
     const denials = [read('.'), read('.git'), read('.git/HEAD'), read('app/page.tsx')]
     expect(sandboxFix(denials, project, dir, undefined, { files: ['src/**'] })).toEqual({
       read: ['.'],
-      inputs: ['**', 'app/page.tsx'],
     })
   })
 
@@ -780,77 +677,9 @@ describe('sandboxFix', () => {
     expect(fix).toEqual({
       // A literal `*` or a backslash: the sandbox grants no such path alone.
       read: ['odd/', 'pages/\\[id\\].tsx'],
-      inputs: ['odd/a[*]b.txt', 'odd/c\\\\d.txt', 'pages/\\[id\\].tsx'],
     })
     expect(new Bun.Glob(fix!.read![1]!).match('pages/[id].tsx')).toBe(true)
     expect(new Bun.Glob(fix!.read![1]!).match('pages/i.tsx')).toBe(false)
-    expect(new Bun.Glob(fix!.inputs![0]!).match('odd/a*b.txt')).toBe(true)
-    expect(new Bun.Glob(fix!.inputs![1]!).match('odd/c\\d.txt')).toBe(true)
-  })
-  // Each entry named for `inputs` is applied as given: `!notes` was a
-  // negation that keyed nothing, so an edit replayed the old bytes, and
-  // `st\*r` was refused as a Windows separator.
-  it('names each awkward file by a key entry the config accepts that matches it alone', () => {
-    // `Bun.Glob` reads `@(…)`, `+(…)` and `!(…)` as extglobs: `e@()` matched `e`.
-    const names = [
-      '!x',
-      'st*r',
-      'q?',
-      '[b]',
-      '{c}',
-      'a\\b',
-      '#h',
-      ' lead',
-      'trail ',
-      'a/!y',
-      'e@()',
-      'f+(g)',
-      'h!(i)',
-      // A folder named `{`: its escaped brace was refused as an absolute path.
-      'k{/l',
-    ]
-    mkdirSync(path.join(dir, 'a'))
-    mkdirSync(path.join(dir, 'k{'))
-    for (const n of names) writeFileSync(path.join(dir, n), '')
-    const all = [
-      ...names,
-      'x',
-      'stXr',
-      'qa',
-      'b',
-      'c',
-      'lead',
-      'trail',
-      'a/y',
-      'e',
-      'fgg',
-      'hj',
-      'k/l',
-    ]
-    for (const n of names) {
-      const fix = sandboxFix(
-        [v(`deny(1) file-read-data ${n}`, ['read'], path.join(dir, n))],
-        dir,
-        dir,
-        undefined,
-        { files: ['src/**'] },
-      )
-      const [entry] = fix?.inputs ?? []
-      expect(fix?.inputs).toHaveLength(1)
-      const files = ['src/**', entry!]
-      expect(() =>
-        validateProjectConfig(
-          {
-            tasks: {
-              t: { exec: { command: 'x' }, cache: true, inputs: { files }, outputs: { files: [] } },
-            },
-          } as never,
-          path.join(dir, 'vx.config.ts'),
-        ),
-      ).not.toThrow()
-      expect(all.filter((f) => new Bun.Glob(entry!).match(f))).toEqual([n])
-      expect(all.filter(anyTaskGlob([entry!]))).toEqual([n])
-    }
   })
   // `bun pm pack` reads its project whole and writes its tarball there: the
   // literal grant the fix named made vx create an empty one before the run,
@@ -897,7 +726,6 @@ describe('sandboxFix', () => {
     expect(sandboxFix([copied, vite], app, dir, undefined, { files: ['app/**'] })).toEqual({
       read: ['../../bun.lock'],
       write: ['node_modules/.vite/'],
-      workspaceFiles: ['bun.lock'],
     })
     expect(misrootedWriteHint([copied, vite], app, dir)?.line).toBe(
       `vx: the task wrote installed packages' files under the project (${pkg}/dist/x.js), which ` +
@@ -1060,7 +888,6 @@ describe('sandboxFix', () => {
     )
     const outputs = {
       files: [],
-      workspaceFiles: [`node_modules/.bun/@prisma+client@*/node_modules/.prisma/client/**`],
     }
     expect(
       sandboxFix(denied, project, dir, undefined, { files: ['**'] }, [], outputs)?.write,
@@ -1165,7 +992,6 @@ describe("a read of another task's declared output", () => {
     const reads = [read('packages/ui/dist/index.js'), read('packages/ui/package.json')]
     expect(fixOf(reads)).toEqual({
       read: ['../../packages/ui/dist/index.js', '../../packages/ui/package.json'],
-      workspaceFiles: ['packages/ui/package.json'],
     })
     expect(note(reads)).toBe(
       "vx: the task read another task's declared output: ../../packages/ui/dist/index.js " +
@@ -1176,8 +1002,8 @@ describe("a read of another task's declared output", () => {
 
   it("leaves a dependency's output alone", () => {
     const upstream = [path.join(dir, 'packages/ui/dist')]
-    expect(fixOf([read('packages/ui/dist/index.js')], upstream)?.workspaceFiles).toEqual([
-      'packages/ui/dist/index.js',
+    expect(fixOf([read('packages/ui/dist/index.js')], upstream)?.read).toEqual([
+      '../../packages/ui/dist/index.js',
     ])
     expect(note([read('packages/ui/dist/index.js')], upstream)).toBeUndefined()
   })
@@ -1189,7 +1015,7 @@ describe("a read of another task's declared output", () => {
     const reads = [read('packages/ui/dist/index.js')]
     const fixWith = (o: OutputOwner[]) =>
       sandboxFix(reads, project(), dir, undefined, inputs, [], undefined, [], [], undefined, o)
-    expect(fixWith(dep)?.workspaceFiles).toEqual(['packages/ui/dist/index.js'])
+    expect(fixWith(dep)).toEqual({ read: ['../../packages/ui/dist/index.js'] })
     expect(othersOutputsHint(reads, project(), dir, dep, [], 'read')).toBeUndefined()
     // One its key folds through a task between: `vx lock` refuses the
     // entry, and the read grant alone is the fix.
@@ -1293,6 +1119,6 @@ describe("a read of the task's own declared output", () => {
     const fix = sandboxFix([read], dir, path.dirname(dir), undefined, { files: ['src/**'] }, [], {
       files: ['lib/**'],
     })
-    expect(fix).toEqual({ read: ['lib/types.d.ts'], inputs: ['lib/types.d.ts'] })
+    expect(fix).toEqual({ read: ['lib/types.d.ts'] })
   })
 })

@@ -2148,8 +2148,6 @@ export interface SandboxFix {
   network?: string[]
   systemInfo?: string[]
   withheld?: string[]
-  inputs?: string[]
-  workspaceFiles?: string[]
 }
 == type SandboxGrants (src/config.ts)
 export interface SandboxGrants {

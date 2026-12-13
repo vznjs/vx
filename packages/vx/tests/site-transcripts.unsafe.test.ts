@@ -522,14 +522,14 @@ describe("the sandboxing guide's failures", () => {
           `access(${ui}/vite.config.ts) = -1 ENOENT  [${ui}/vite.config.ts]`,
           `access(${ui}/package.json) = -1 ENOENT  [${ui}/package.json]`,
           `openat(${ui}/package.json) = -1 ENOENT  [${ui}/package.json]`,
-          "vx: the sandbox hid paths outside the project that exist on this machine, which are not reported as violations: /repo/package.json. If the task reads one, grant it, e.g. `allow: { read: ['../../package.json'] }`, and, if the output depends on it, key it: `inputs: { workspaceFiles: ['package.json'] }`.",
+          "vx: the sandbox hid paths outside the project that exist on this machine, which are not reported as violations: /repo/package.json. If the task reads one, grant it, e.g. `allow: { read: ['../../package.json'] }`.",
         ],
-        { read: ['package.json', 'vite.config.ts'], inputs: ['vite.config.ts'] },
+        { read: ['package.json', 'vite.config.ts'] },
         tool(one),
         3,
       ),
     )
-    const two = tab('title="2. Grant the config, key it, run again"')
+    const two = tab('title="2. Grant the config, run again"')
     const temp = /\[(\/repo\/packages\/ui\/node_modules\/\.vite-temp\/[^\]]+)\]/.exec(two)![1]!
     expect(two).toBe(
       frame(
@@ -542,7 +542,7 @@ describe("the sandboxing guide's failures", () => {
     expect(three).toBe(
       frame(
         [`access(${ui}/public) = -1 ENOENT  [${ui}/public]`],
-        { read: ['public'], inputs: ['public'] },
+        { read: ['public'] },
         tool(three),
       ),
     )

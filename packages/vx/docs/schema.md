@@ -2793,11 +2793,10 @@ pack: {
   `inputs.tasks` leaves out, is named without that edge.
 - A dependency the sandbox withholds is named beside a refused read
   under it, not beside a refused write there.
+- The fix line and notes name grants only, never an `inputs` entry:
+  access is not inputs. Each input needs a read grant; keying is yours.
 - A refused read of another task's declared output, or a cached task's
-  hidden one, gets the read grant, never an `inputs` entry (`vx lock`
-  refuses one): a note names the `dependsOn` edge that keys it.
-- So does a refused read of a dependency's output its key already folds,
-  directly or through a task between: that key moves with it.
+  hidden one, also gets a note naming the `dependsOn` edge that keys it.
 - A granted read of another task's declared output, with no `dependsOn`
   path to that task, is a run warning naming that edge (Linux).
 - So is a miss there: a `test` run before `build` wrote `dist/`.
@@ -2805,11 +2804,6 @@ pack: {
   folds none of (`inputs.tasks` leaves it out), naming the task to count.
 - `read: ['../../tsconfig.base.json']`: a read the wall hid of a path the
   host has is named with the grant, as the tool said only "not found".
-- `inputs: { workspaceFiles: ['tsconfig.base.json'] }`: a cached task is
-  also told the key entry, since a grant alone leaves an edit there a
-  stale hit.
-- `'\\!cfg'` for a file named `!cfg`, `'golib/**'` for a directory: how
-  that key entry is spelled.
 - On Linux a folder above a grant lists only that grant. A failed task
   that listed one is told the folder and what it hid (`go test` with
   `replace … => ../` saw no Go file there).

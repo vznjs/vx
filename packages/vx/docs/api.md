@@ -3063,8 +3063,6 @@ export interface SandboxFix {
   network?: string[]
   systemInfo?: string[]
   withheld?: string[]
-  inputs?: string[]
-  workspaceFiles?: string[]
 }
 ```
 

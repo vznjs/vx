@@ -75,10 +75,9 @@ transforming...
 access(/repo/packages/ui/vite.config.ts) = -1 ENOENT  [/repo/packages/ui/vite.config.ts]
 access(/repo/packages/ui/package.json) = -1 ENOENT  [/repo/packages/ui/package.json]
 openat(/repo/packages/ui/package.json) = -1 ENOENT  [/repo/packages/ui/package.json]
-vx: the sandbox hid paths outside the project that exist on this machine, which are not reported as violations: /repo/package.json. If the task reads one, grant it, e.g. `allow: { read: ['../../package.json'] }`, and, if the output depends on it, key it: `inputs: { workspaceFiles: ['package.json'] }`.
+vx: the sandbox hid paths outside the project that exist on this machine, which are not reported as violations: /repo/package.json. If the task reads one, grant it, e.g. `allow: { read: ['../../package.json'] }`.
 
 [2mfix: exec.sandbox.allow: { read: ['package.json', 'vite.config.ts'] }[0m
-[2mand, if the output depends on them, inputs.files: ['vite.config.ts'][0m
 
 [2m└─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(884ms)[0m [1m[38;2;239;68;68mfailed (exit 1, 3 sandbox violations)[0m
 ```
@@ -88,9 +87,9 @@ vite never read its config, so it looked for an app's `index.html` and failed. v
 The `vx:` line names a workspace file the sandbox hid too; this build does not need it.
 
 </Frame>
-<Frame title="2. Grant the config, key it, run again">
+<Frame title="2. Grant the config, run again">
 
-Copy the `fix:` line into `read`, and the second line into `inputs.files`. It leaves out `package.json`: your [lockfile plugin](../lockfiles/) keys that already.
+Copy the `fix:` line into `read`. A grant is access only, never the key: the config shapes the output, so add `vite.config.ts` to `inputs.files` yourself.
 
 ```ts title="packages/ui/vx.config.ts" ins={8-9,18}
 build: {
@@ -198,12 +197,11 @@ computing gzip size...
 access(/repo/packages/ui/public) = -1 ENOENT  [/repo/packages/ui/public]
 
 [2mfix: exec.sandbox.allow: { read: ['public'] }[0m
-[2mand, if the output depends on them, inputs.files: ['public'][0m
 
 [2m└─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(928ms)[0m [1m[38;2;239;68;68mfailed (exit 1, 1 sandbox violation)[0m
 ```
 
-Vite built, then looked for `public/`: it copies those files into `dist/`. They shape the output, so take both lines.
+Vite built, then looked for `public/`: it copies those files into `dist/`. Grant it, and since they shape the output, add `public` to `inputs.files` too.
 
 </Frame>
 <Frame title="4. Every file accounted for">
@@ -297,7 +295,7 @@ exec: {
 
 ## Read the report
 
-A failed sandboxed task ends with three parts. Each tells you one thing:
+A failed sandboxed task ends with two parts. Each tells you one thing:
 
 ```ansi
 [0m[2m├─[0m [1m[38;2;239;68;68mSANDBOX VIOLATIONS (1)[0m [2m────────────────────────────────────[0m
@@ -305,12 +303,12 @@ A failed sandboxed task ends with three parts. Each tells you one thing:
 access(/repo/packages/ui/public) = -1 ENOENT  [/repo/packages/ui/public]
 
 [2mfix: exec.sandbox.allow: { read: ['public'] }[0m
-[2mand, if the output depends on them, inputs.files: ['public'][0m
 ```
 
 1. **The violations**: what the task did, and the full path in `[ ]`.
 2. **`fix:`** the grants that would have let it, ready to paste.
-3. **`and, if the output depends on them`**: the same files as inputs, so an edit to them runs the task again.
+
+A grant is access, never an input. What the output depends on is yours to put in `inputs`, and every input needs a read grant.
 
 <Compare leftTitle="Grant only" rightTitle="Grant and input">
 <div slot="left">
@@ -627,9 +625,9 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 - **A file the task creates later is refused on Linux** ("Read-only file system") under a glob outside the project (`~/.cache/tool/*.log`). Grant its folder: `'~/.cache/tool/'`.
 - **`bun build --compile --target=…` fails on a fresh machine** ("Network error downloading executable"). Grant `network: ['registry.npmjs.org']` and `write: ['~/.bun/install/cache/', '.*.tmp/**']`.
 - **`next build` with `output: 'standalone'` writes `node_modules/.bun/…` under the app.** Next looks for the lockfile, which the sandbox hides.
-- **Grant it:** `read: ['.', '../../bun.lock']`, keyed with `inputs.workspaceFiles: ['bun.lock']`.
+- **Grant it:** `read: ['.', '../../bun.lock']`.
 - **`read packages/ui (linked at …/node_modules/@x/ui), and its key includes no task of packages/ui`.** The task imports a sibling its key never sees.
-- **Fix it:** depend on a task of it (`dependsOn: ['^build']`), or grant and key the files. The `fix:` line names both.
+- **Fix it:** depend on a task of it (`dependsOn: ['^build']`), or grant it with `allow.read`.
 - **`exit 127` under `hermetic: true`.** The tool's runtime or its libraries are outside the grants. Grant the runtime's folder and what `ldd` lists.
 
 </Deeper>

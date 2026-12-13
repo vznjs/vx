@@ -35,7 +35,6 @@ cat: notes.md: No such file or directory
 openat(notes.md) = -1 ENOENT  [.../packages/a/notes.md]
 
 fix: exec.sandbox.allow: { read: ['notes.md'] }
-and, if the output depends on them, inputs.files: ['notes.md']
 
 └─ packages/a#check ── (109ms) failed (exit 1, 1 sandbox violation)
 ```

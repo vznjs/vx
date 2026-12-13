@@ -868,8 +868,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
         `openat(${linkPath[layout]}/src/index.js) = -1 ENOENT  [${realpathSync(ui)}/src/index.js]`,
         `vx: @x/app#test read \`packages/x-ui\` (linked at \`${link}\`), and its key includes ` +
           'no task of @x/ui, so an edit there would not re-run it. Add a `dependsOn` edge that ' +
-          'reaches one (`^build`, or `@x/ui#build` where it keys its sources), or grant and key ' +
-          'the files yourself (`allow.read` plus `inputs.workspaceFiles`).',
+          'reaches one (`^build`, or `@x/ui#build` where it keys its sources), or grant it yourself ' +
+          '(`allow.read`).',
       ]
       const first = testOutcome(await runTest())
       expect(first?.status).toBe('failed')
@@ -909,8 +909,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
           'vx: @x/app#test read `packages/x-ui` (linked at `packages/x-app/node_modules/@x/ui`), ' +
             `and its key includes no task of @x/ui: it depends on ${cut}, which its ` +
             `\`inputs.tasks\` leaves out, so an edit there would not re-run it. Count ${cut} ` +
-            'in `inputs.tasks`, or grant and key the files yourself ' +
-            '(`allow.read` plus `inputs.workspaceFiles`).',
+            'in `inputs.tasks`, or grant it yourself (`allow.read`).',
         )
         // Followed, the read is granted and keyed.
         await writeFile(
@@ -934,24 +933,21 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
-    // The fix named the sibling's file by its absolute path and no key
-    // entry: applied as given, an edit there replayed the old bytes.
+    // The fix names the grant only (access is not inputs); the key is the
+    // user's own declaration, and with it an edit re-runs the task.
     it(
-      'the suggested fix, applied as given, keys the read: an edit re-runs it',
+      'the suggested fix names the grant only, and a keyed grant re-runs on an edit',
       async () => {
         const { app, ui } = await workspace('project', { cache: true, dependsOn: [] })
         const fix = testOutcome(await runTest())?.sandbox?.fix
-        expect(fix).toEqual({
-          read: ['../x-ui/src/index.js'],
-          workspaceFiles: ['packages/x-ui/src/index.js'],
-        })
+        expect(fix).toEqual({ read: ['../x-ui/src/index.js'] })
         await writeFile(
           path.join(app, 'vx.config.mjs'),
           appConfig('project', { cache: true, dependsOn: [] })
             .replace("read: ['.']", `read: ['.', ...${JSON.stringify(fix!.read)}]`)
             .replace(
               "files: ['src/**'] }",
-              `files: ['src/**'], workspaceFiles: ${JSON.stringify(fix!.workspaceFiles)} }`,
+              "files: ['src/**'], workspaceFiles: ['packages/x-ui/src/index.js'] }",
             ),
         )
         const out = path.join(app, 'dist', 'out.txt')
@@ -1120,8 +1116,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
           'vx: @x/app#test read `packages/x-core` (linked at `packages/x-ui/node_modules/@x/core`), ' +
             'and its key includes no task of @x/core, so an edit there would not re-run it. Add a ' +
             '`dependsOn` edge that reaches one (`^build`, or `@x/core#build` where it keys its ' +
-            'sources), or grant and key the files yourself ' +
-            '(`allow.read` plus `inputs.workspaceFiles`).',
+            'sources), or grant it yourself (`allow.read`).',
         )
       },
       TIMEOUT,

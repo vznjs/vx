@@ -585,32 +585,15 @@ describe('formatTaskBlock', () => {
         }),
         {},
       ).split('\n')
-    const read = fixed({
-      read: ['tsconfig.json'],
-      network: ['example.com'],
-      inputs: ['tsconfig.json'],
-    })
+    const read = fixed({ read: ['tsconfig.json'], network: ['example.com'] })
     const at = read.indexOf('openat(tsconfig.json) = -1 ENOENT  [/w/a/tsconfig.json]')
-    expect(read.slice(at + 1, at + 5)).toEqual([
+    expect(read.slice(at + 1, at + 4)).toEqual([
       '',
       "fix: exec.sandbox.allow: { read: ['tsconfig.json'], network: ['example.com'] }",
-      "and, if the output depends on them, inputs.files: ['tsconfig.json']",
       '',
     ])
-    // A read elsewhere in the workspace is keyed by inputs.workspaceFiles, and
-    // never offered in the allow line an agent pastes as a grant.
-    const ws = fixed({ read: ['../b/x.js'], workspaceFiles: ['b/x.js'] })
-    const w = ws.indexOf('openat(tsconfig.json) = -1 ENOENT  [/w/a/tsconfig.json]')
-    expect(ws.slice(w + 1, w + 5)).toEqual([
-      '',
-      "fix: exec.sandbox.allow: { read: ['../b/x.js'] }",
-      "and, if the output depends on them, inputs.workspaceFiles: ['b/x.js']",
-      '',
-    ])
-    // A read the inputs already match, or an uncached task's: no inputs note.
-    const keyed = fixed({ read: ['tsconfig.json'] })
-    expect(keyed.filter((l) => l.includes('inputs'))).toEqual([])
-    // A write is no key input: no inputs note.
+    // Access is not inputs: no line ever names an input.
+    expect(read.filter((l) => l.includes('inputs'))).toEqual([])
     const write = fixed({ write: ['dist/'] })
     expect(write).toContain("fix: exec.sandbox.allow: { write: ['dist/'] }")
     expect(write.filter((l) => l.includes('inputs'))).toEqual([])
@@ -893,13 +876,12 @@ describe('persistent task framing', () => {
         sandbox: {
           violations: 1,
           lines: ['cat(1) deny(1) file-read-data /w/a/x\x1b]0;t\x07'],
-          fix: { read: ['x\x1b]0;t\x07'], inputs: ['x\r'], withheld: ['~/.ssh/\x1b'] },
+          fix: { read: ['x\x1b]0;t\x07'], withheld: ['~/.ssh/\x1b'] },
         },
       }),
     )
     expect(close).toContain('/w/a/x\\x1b]0;t\\x07')
     expect(close).toContain("read: ['x\\x1b]0;t\\x07']")
-    expect(close).toContain("inputs.files: ['x\\x0d']")
     expect(close).toContain('~/.ssh/\\x1b')
     // oxlint-disable-next-line no-control-regex
     expect(close.match(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g)).toBeNull()
@@ -914,7 +896,7 @@ describe('persistent task framing', () => {
         sandbox: {
           violations: 1,
           lines: ['cat(1) deny(1) file-read-data /w/a/x'],
-          fix: { read: ['qu\'ote".txt', 'pages/\\[id\\].tsx'], inputs: ['qu\'ote".txt'] },
+          fix: { read: ['qu\'ote".txt', 'pages/\\[id\\].tsx'] },
         },
       }),
     )
@@ -922,7 +904,6 @@ describe('persistent task framing', () => {
     expect(line).toBe(
       "fix: exec.sandbox.allow: { read: ['qu\\'ote\".txt', 'pages/\\\\[id\\\\].tsx'] }",
     )
-    expect(close).toContain("inputs.files: ['qu\\'ote\".txt']")
   })
 
   it("vx's own notes are not counted as violations in the header", () => {

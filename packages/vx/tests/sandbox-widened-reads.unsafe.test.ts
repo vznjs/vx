@@ -198,10 +198,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect([r.exitCode, targets(r)]).toEqual([0, ['secret.txt']])
       expect(
         sandboxFix(r.violations, path.join(dir, 'proj'), dir, undefined, { files: ['src/**'] }),
-      ).toEqual({
-        read: ['secret.txt'],
-        inputs: ['secret.txt'],
-      })
+      ).toEqual({ read: ['secret.txt'] })
     })
 
     it('a move of a sibling no grant covers is reported', async () => {
@@ -243,10 +240,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect([r.exitCode, targets(r)]).toEqual([0, ['cfg']])
       expect(
         sandboxFix(r.violations, path.join(dir, 'proj'), dir, undefined, { files: ['src/**'] }),
-      ).toEqual({
-        read: ['cfg'],
-        inputs: ['cfg'],
-      })
+      ).toEqual({ read: ['cfg'] })
     })
 
     it('a readlink of a link the sandbox hides is reported as a refused read', async () => {

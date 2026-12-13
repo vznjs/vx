@@ -1280,22 +1280,18 @@ describe("a link to the task's own project, or to a directory holding it, is not
       'vx: packages/app#test read `packages/ui` (linked at `node_modules/@x/ui`), and its key ' +
         'includes no task of packages/ui, so an edit there would not re-run it. Add a ' +
         '`dependsOn` edge that reaches one (`^build`, or `packages/ui#build` where it keys its ' +
-        'sources), or grant and key the files yourself (`allow.read` plus ' +
-        '`inputs.workspaceFiles`).',
+        'sources), or grant it yourself (`allow.read`).',
     )
     // The edge is there and `inputs.tasks` cut it: an edge it has is no fix.
     expect(withheldLinkLine('packages/app#test', w, 'packages/ui', 'packages/ui#build')).toBe(
       'vx: packages/app#test read `packages/ui` (linked at `node_modules/@x/ui`), and its key ' +
         'includes no task of packages/ui: it depends on packages/ui#build, which its ' +
         '`inputs.tasks` leaves out, so an edit there would not re-run it. Count ' +
-        'packages/ui#build in `inputs.tasks`, or grant and key the files yourself ' +
-        '(`allow.read` plus `inputs.workspaceFiles`).',
+        'packages/ui#build in `inputs.tasks`, or grant it yourself (`allow.read`).',
     )
     expect(withheldLinkLine('packages/app#test', w, undefined)).toBe(
       'vx: packages/app#test read `packages/ui` (linked at `node_modules/@x/ui`), and it is no ' +
-        'project, so no `dependsOn` edge can key it and an edit there would not re-run this ' +
-        'task. To read it, grant and key the files yourself (`allow.read` plus ' +
-        '`inputs.workspaceFiles`).',
+        'project, so no `dependsOn` edge reaches it. To read it, grant it yourself (`allow.read`).',
     )
   })
 })

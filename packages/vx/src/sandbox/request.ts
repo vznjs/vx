@@ -909,8 +909,8 @@ async function linkedDeps(
  * The line a task denied a withheld dependency gets beside the denial:
  * what it reached, where it is linked, and the ways to make the key
  * answer for it. `project` is the id of the project at the target, which
- * a `dependsOn` edge names (the install name is not one); with none, no
- * task keys it and only the grant and `inputs.workspaceFiles` do. The
+ * a `dependsOn` edge names (the install name is not one); with none, only
+ * a grant reaches it: access is never an input (M 2026-12-13). The
  * link is named as where the package is linked, not the route the read
  * took: a violation holds the resolved path, and the opened spelling is
  * relative to a cwd vx does not see. `cut` is the dependency to count: the
@@ -925,12 +925,9 @@ export function withheldLinkLine(
   cut?: string,
 ): string {
   const read = `vx: ${taskId} read \`${w.target}\` (linked at \`${w.link}\`), and `
-  const yourself = 'grant and key the files yourself (`allow.read` plus `inputs.workspaceFiles`).'
+  const yourself = 'grant it yourself (`allow.read`).'
   if (project === undefined)
-    return (
-      `${read}it is no project, so no \`dependsOn\` edge can key it and an edit there would ` +
-      `not re-run this task. To read it, ${yourself}`
-    )
+    return `${read}it is no project, so no \`dependsOn\` edge reaches it. To read it, ${yourself}`
   // The edge is there and `inputs.tasks` cut it: asked for an edge, a
   // follower added the `^build` it already had.
   if (cut !== undefined)

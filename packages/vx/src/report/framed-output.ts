@@ -1153,8 +1153,7 @@ function violationSection(outcome: TaskOutcome, colors: ColorSupport): string[] 
   // record.
   const body = [...new Set(vlines)].map(printable)
   // Red: a violation fails the task. vx's note follows the evidence: the grants
-  // that would allow it, and the reads no input glob matches, which the user
-  // decides on.
+  // that would allow it.
   const fix = outcome.sandbox?.fix
   const line = fix === undefined ? undefined : sandboxFixLine(fix)
   const dim = (text: string): string => paint('muted', text, colors)
@@ -1163,20 +1162,6 @@ function violationSection(outcome: TaskOutcome, colors: ColorSupport): string[] 
       ? []
       : [
           ...(line !== undefined ? [dim(`fix: ${line}`)] : []),
-          ...(fix.inputs !== undefined
-            ? [
-                dim(
-                  `and, if the output depends on them, inputs.files: [${fix.inputs.map(jsString).join(', ')}]`,
-                ),
-              ]
-            : []),
-          ...(fix.workspaceFiles !== undefined
-            ? [
-                dim(
-                  `and, if the output depends on them, inputs.workspaceFiles: [${fix.workspaceFiles.map(jsString).join(', ')}]`,
-                ),
-              ]
-            : []),
           ...(fix.withheld !== undefined
             ? [
                 dim(

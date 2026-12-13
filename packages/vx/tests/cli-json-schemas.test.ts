@@ -332,8 +332,6 @@ beforeAll(async () => {
         network: ['h'],
         systemInfo: ['s'],
         withheld: ['/c'],
-        inputs: ['src/b.txt'],
-        workspaceFiles: ['shared/c.txt'],
       }),
       failedRun,
     ])
@@ -767,8 +765,6 @@ describe('each schema object is its source type', () => {
         network: true,
         systemInfo: true,
         withheld: true,
-        inputs: true,
-        workspaceFiles: true,
       }),
     )
     expect(props('last', 'oneOf', '0', 'properties', 'steps', 'items')).toEqual(

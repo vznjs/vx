@@ -6706,15 +6706,7 @@ reads why without the terminal.
 - `sandboxFix` holds the grants the terminal prints as `fix:`.
 - `withheld`: the credential paths it denied and left out, a `.env` file
   or a store under home the sandbox denies (`security.md`).
-- `inputs`, cached tasks: the reads of its project no `inputs.files` glob
-  matches. A directory whose contents a glob keys, such as `public` under
-  `public/**`, is not named.
-- A read of the project itself is named `**`. Nothing under a `.git` is
-  named.
-- `workspaceFiles`: its reads elsewhere in the workspace no
-  `inputs.workspaceFiles` glob matches.
-- Those two are the terminal's `and, if the output depends on them, …`
-  lines.
+- It never names inputs: a grant is access, never the key.
 - `inputMoved`: the input that changed during the run, for a task failed
   by `inputs.stability.severity: 'error'`.
 - These live in cache.db's `failures` rows, the newest 50 failed runs.
