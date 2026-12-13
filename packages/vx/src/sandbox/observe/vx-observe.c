@@ -546,12 +546,16 @@ static long probe(int pid, const char *path, u64 n, int mode, int flags) {
  * same: a device node on a mount that allows none. That is how the
  * sandbox hides a file, /dev/null bound over it (bwrap's binds are
  * nodev), and its open answers EACCES. */
+static u32 opened_type;
 static int masked(int pid, const char *path, u64 n, int nofollow) {
   static u8 st[256];
   u64 fs[16];
   path = theirs(pid, path, n);
   if (S5(NR_statx, AT_FDCWD, path, nofollow ? AT_SYMLINK_NOFOLLOW : 0, 1 /* STATX_TYPE */, st) != 0) return 0;
   u32 type = (u32)(st[28] | st[29] << 8) & 0170000;
+  /* What the open will reach: a folder opened with no O_DIRECTORY (Go's
+   * os.Open, so esbuild) is listed all the same. */
+  opened_type = type;
   if (type != 0020000 && type != 0060000) return 0;
   return S2(NR_statfs, path, fs) == 0 && (fs[10] & 4 /* ST_NODEV */);
 }
@@ -699,6 +703,7 @@ static void observe(int listener, const struct notif *q, int reads) {
    * where access() asks for the real ones. uid 0 in a user namespace
    * holds a permitted CAP_DAC_OVERRIDE it has not raised, so a masked
    * credential store read as readable and its EACCES went unreported. */
+  opened_type = 0;
   if (c->kind == OPEN) {
     r = probe(pid, abs1, n1, flags & O_PATH ? F_OK : R_OK,
               AT_EACCESS | (flags & O_NOFOLLOW ? AT_SYMLINK_NOFOLLOW : 0));
@@ -715,8 +720,11 @@ static void observe(int listener, const struct notif *q, int reads) {
   /* A folder opened to list it (not O_PATH, which reads no entry), named
    * whole: the mounts show only what is granted there, and a tool that
    * finds nothing says so in its own words (go's `replace ../`). The
-   * runtime compares it on a failure. */
-  if (r == 0 && c->kind == OPEN && (flags & (O_DIRECTORY | O_PATH)) == O_DIRECTORY) {
+   * runtime compares it on a failure. Go asks no O_DIRECTORY: esbuild's
+   * resolver listed `fonts`, saw only the granted `k.js` beside a hidden
+   * `k.ts`, and bundled the wrong one with no line from vx. */
+  if (r == 0 && c->kind == OPEN && !(flags & O_PATH) &&
+      ((flags & O_DIRECTORY) || opened_type == 0040000)) {
     puts_("L ");
     putq(abs1, n1);
     puts_("\n");

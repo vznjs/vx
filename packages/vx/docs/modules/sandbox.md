@@ -996,7 +996,7 @@ What it writes to descriptor 5, the log vx reads at the task's end:
   `openat2` for no read. Under the strace fallback no record holds the
   flags, so there a refused truncating open before a time change is
   still read as a touch.
-- each folder opened to list (`O_DIRECTORY`, not `O_PATH`) that will open, as
+- each folder opened (with or without `O_DIRECTORY`, not `O_PATH`) that will open, as
   `L "<path>"`: `listedFolders` reads them, and a failed task's note names
   each one its mounts show only in part, with what it hid. A folder above
   a grant lists only that grant, and `go test` in a module with

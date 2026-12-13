@@ -2813,6 +2813,8 @@ pack: {
 - On Linux a folder above a grant lists only that grant. A failed task
   that listed one is told the folder and what it hid (`go test` with
   `replace … => ../` saw no Go file there).
+- Any open of a folder but an `O_PATH` one counts as listing it,
+  `O_DIRECTORY` or not (Go's `os.Open`, so esbuild, asks none).
 - The grant named is the deepest folder's, never the workspace root's:
   that reads every project. A folder in the cwd is named beside the
   cwd's own note.
