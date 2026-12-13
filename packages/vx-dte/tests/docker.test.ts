@@ -23,9 +23,9 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** The host's stores, as core places them; a container (Linux) keeps them in `~/.cache`. */
-const hostStores = (home: string): string =>
-  `${home}/${process.platform === 'darwin' ? 'Library/Caches' : '.cache'}/vx/stores`
+/** The host's `vx` cache folder, as core places it; a container (Linux) keeps it in `~/.cache`. */
+const hostVx = (home: string): string =>
+  `${home}/${process.platform === 'darwin' ? 'Library/Caches' : '.cache'}/vx`
 
 const git = (cwd: string, ...args: string[]): void => {
   const r = Bun.spawnSync(['git', '-c', 'user.email=t@vx.local', '-c', 'user.name=t', ...args], {
@@ -232,7 +232,7 @@ printf '%s' "$last" | sed "s#/src#$src#g; s#\\(/tmp\\)\\{0,1\\}/work#${dir}/work
     const args = (await readFile(argv, 'utf8')).split('\n')
     expect({
       origin: got,
-      store: args.includes(`${hostStores(home)}:${home}/.cache/vx/stores`),
+      store: args.includes(`${hostVx(home)}:${home}/.cache/vx`),
       home: args.includes('HOME'),
     }).toEqual({ origin: 'https://example.test/ws.git\n', store: true, home: true })
   } finally {
@@ -282,7 +282,7 @@ it('on Linux, a container runs as this user, so what it writes in the store is t
     const linux = process.platform === 'linux'
     expect({
       user: args.includes('1234:567'),
-      store: args.includes(`${hostStores(home)}:${linux ? '/tmp' : home}/.cache/vx/stores`),
+      store: args.includes(`${hostVx(home)}:${linux ? '/tmp' : home}/.cache/vx`),
       clone: args.some((a) =>
         a.includes(linux ? 'git clone -q /src /tmp/work' : 'git clone -q /src /work'),
       ),

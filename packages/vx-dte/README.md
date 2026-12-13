@@ -185,7 +185,7 @@ and `--memory` come from `cpu` and `memory`.
 - It runs `prepare`, then the workspace's own
   `node_modules/.bin/vx dte worker`.
 - So the image needs Bun and git, and `prepare` installs vx.
-- This machine's store (`~/.cache/vx/stores`) is mounted at its own path.
+- This machine's cache folder (`~/.cache/vx`, holding the stores) is mounted in each worker.
 - So is a cache dir the workspace names (`cache.dir`, `VX_CACHE_DIR`,
   `--cache-dir`).
 - The clone keeps this checkout's `origin`, so the workers save where the
