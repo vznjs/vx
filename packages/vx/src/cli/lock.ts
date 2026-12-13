@@ -1360,25 +1360,27 @@ function warnUnread(root: string, check: GraphCheck, verb: string, strays: strin
 
 /**
  * The workspace config and the locks git ignores (a `.vx` line, as `.turbo`
- * and `.nx` are ignored): runs here pass, and a clone has no workspace, so
- * CI said only "no .vx/workspace.ts". Tracked ones git reports as kept.
+ * and `.nx` are ignored): runs here pass, and a clone has no workspace, or no
+ * lock, so CI said only "no .vx/workspace.ts". Tracked ones git reports as
+ * kept. One `git check-ignore` (~3 ms beside the lock's config evaluation).
  */
 async function warnIgnoredWorkspace(root: string, verb: string): Promise<void> {
   const ws = await workspaceFile(root)
-  const files = [
-    ...(ws === null ? [] : [relPosix(root, ws)]),
-    LOCKFILE_NAME,
-    DEPENDENCIES_LOCK_NAME,
-  ]
+  const wsRel = ws === null ? null : relPosix(root, ws)
+  const files = [...(wsRel === null ? [] : [wsRel]), LOCKFILE_NAME, DEPENDENCIES_LOCK_NAME]
   const ignored = checkIgnoreSync(root, files)
   if (ignored === null || ignored.size === 0) return
+  const what =
+    wsRel !== null && ignored.has(wsRel)
+      ? 'a clone (CI) finds no workspace'
+      : 'a clone (CI) has no lock, so its runs are refused'
   sayNotice(
     'warn',
     verb,
     `git ignores ${listed(
       files.filter((f) => ignored.has(f)),
       3,
-    )}, so a clone (CI) finds no workspace — unignore them and commit .vx/; vx keeps .vx/cache ignored itself`,
+    )}, so ${what} — unignore them and commit .vx/; vx keeps .vx/cache ignored itself`,
   )
 }
 

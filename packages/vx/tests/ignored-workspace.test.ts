@@ -31,6 +31,15 @@ it('vx lock warns when git ignores the workspace config and the locks', async ()
     ': git ignores .vx/dependencies.lock, .vx/projects.lock, .vx/workspace.mjs, so a clone (CI) finds no workspace — unignore them and commit .vx/; vx keeps .vx/cache ignored itself\n'
   expect(lock(r)).toEqual({ code: 0, err: noticed(`vx lock${line}`, 'warn') })
   expect(lock(r, '--check')).toEqual({ code: 0, err: noticed(`vx lock --check${line}`, 'warn') })
+  // The locks alone: the clone has its workspace, and no lock.
+  await Bun.write(path.join(r, '.gitignore'), '.vx/*.lock\n')
+  expect(lock(r)).toEqual({
+    code: 0,
+    err: noticed(
+      'vx lock: git ignores .vx/dependencies.lock, .vx/projects.lock, so a clone (CI) has no lock, so its runs are refused — unignore them and commit .vx/; vx keeps .vx/cache ignored itself\n',
+      'warn',
+    ),
+  })
 })
 
 it('a clone with no workspace config names the ignore that kept it out', async () => {
@@ -46,6 +55,6 @@ it('a clone with no workspace config names the ignore that kept it out', async (
   expect(await refused()).not.toContain('git ignores')
   await Bun.write(path.join(r, '.gitignore'), '.vx\n')
   expect(await refused()).toContain(
-    'up to the git root: git ignores .vx/workspace.ts, so no commit holds it — unignore .vx/workspace.ts and commit .vx/',
+    'up to the git root, and git ignores .vx/, so no commit could hold one — run vx init, or where one was made, unignore .vx/ and commit it',
   )
 })

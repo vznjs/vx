@@ -30,7 +30,7 @@ export const ERRORS: ErrorEntry[] = [
     stage: 'setup',
     means: 'No workspace here.',
     sees: 'no .vx/workspace.ts in … or a parent',
-    fix: 'Run `vx init` at the workspace root. A file above your git checkout does not count. If it adds `git ignores .vx/workspace.ts`, remove the `.vx` line from `.gitignore` and commit `.vx/`.',
+    fix: 'Run `vx init` at the workspace root. A file above your git checkout does not count. If it adds `git ignores .vx/`, remove the `.vx` line from `.gitignore` and commit `.vx/`.',
   },
   {
     code: 'VX_E_NO_GIT',
