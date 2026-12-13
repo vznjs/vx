@@ -433,6 +433,13 @@ export function outputsOutsideWrites(
   outputs: readonly { base; globs }[],
   projectDir: string,
 ): { shown: string; grant: string }[]
+// The folders an input glob takes whole (`src/**`, no negation inside)
+// that hold refused inputs, each with its files: granted as one, since a
+// grant per file refused the run again on the next new file.
+export function inputFolders(
+  unseen: readonly string[],
+  inputs: readonly { base; globs }[],
+): Map<string, string[]>
 export function punchWritePaths(
   readPath: string,
   writePaths: readonly string[],

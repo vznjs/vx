@@ -852,7 +852,8 @@ key's, or an uncached task's resolved here) are held against the request
 write grants (`outputsOutsideWrites`): inputs must lie in its read grants
 and outputs in its write grants (M 2026-12-13). One that cannot hold is
 refused unrun and never retried (`refusedUnrun`): the attempt's result
-(`refusedResult`) is one violation per input file or output and a line
+(`refusedResult`) is one violation per input file or output (per folder
+where an input glob takes the folder whole, `inputFolders`) and a line
 naming the grant (spelled by `sandboxFix` for reads; none for a
 credential file). Asked from the request, not a trace: a tool that stats
 a config before opening it (oxlint) leaves no record.
