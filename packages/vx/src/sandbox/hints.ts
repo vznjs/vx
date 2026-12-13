@@ -558,7 +558,11 @@ function listedInPart(
     granted: readonly string[]
     walls: readonly string[]
     within: string
-    /** Folders said elsewhere: the cwd and all under it once its note is said. */
+    /**
+     * Folders said elsewhere: the cwd once its note is said. A folder under
+     * it is still named: with `fonts/google` granted, a resolver listed
+     * `fonts`, missed `fonts/k.ts`, and the cwd note's `'.'` was the only fix.
+     */
     skip: readonly string[]
     /** Paths another note already names. */
     named: readonly string[]
@@ -607,7 +611,7 @@ function listedInPart(
     if (!walls.some((w) => atOrUnder(raw, w)) || literal.some((g) => atOrUnder(raw, g))) continue
     if (read++ >= 64) break
     const dir = toRealPath(raw)
-    if (skip.some((s) => atOrUnder(dir, s)) || !walls.some((w) => atOrUnder(dir, w))) continue
+    if (skip.includes(dir) || !walls.some((w) => atOrUnder(dir, w))) continue
     if (walledOff(dir) || literal.some((g) => atOrUnder(dir, g))) continue
     let names: string[]
     try {

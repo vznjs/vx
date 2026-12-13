@@ -2814,7 +2814,8 @@ pack: {
   that listed one is told the folder and what it hid (`go test` with
   `replace … => ../` saw no Go file there).
 - The grant named is the deepest folder's, never the workspace root's:
-  that reads every project.
+  that reads every project. A folder in the cwd is named beside the
+  cwd's own note.
 - A tool that only lstats a hidden file (vite's tsconfig lookup) is
   named too, as a read would be.
 - `inputs: { workspaceFiles: ['.oxlintrc.json'] }` beside `read: ['.']`:
