@@ -1477,6 +1477,11 @@ export function gitDataDirs(workspaceRoot: string): string[] {
   return [toRealPath(path.join(workspaceRoot, '.git')), ...outsideGit(workspaceRoot).dirs]
 }
 
+/** `gitDataDirs` of a workspace root that may be unknown: none then. */
+export function gitDataDirsOf(workspaceRoot: string | undefined): string[] {
+  return workspaceRoot === undefined ? [] : gitDataDirs(workspaceRoot)
+}
+
 /**
  * Each tree denied around the workspace and the task's write grants: the
  * top-level's other contents are another workspace's, not this one's.

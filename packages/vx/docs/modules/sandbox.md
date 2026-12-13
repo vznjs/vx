@@ -808,6 +808,9 @@ grant binds its directory, and a bind holding the workspace's `.git` or
 gets no grant, only the advice to write inside the project. Nor does a
 write to git's data: `git status` refreshing its index wrote
 `.git/index.lock`, and the note granted `../../.git/` (2026-12-10).
+Such a write is no violation even at a root project, whose `.git` is in
+the project (`reportableViolations`' `sealed`): `go build` failed on it,
+and the fix line named a write grant vx refuses (2026-12-13).
 Nor a credential store, or a path under a deny entry that holds no
 project, as for a hidden read: `echo >> ~/.netrc` was told to grant
 `'../../../../../tmp/h/.netrc'`, and `~/.npmrc` by name (2026-12-12).
