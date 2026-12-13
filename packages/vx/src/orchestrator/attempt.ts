@@ -18,6 +18,8 @@ import {
 } from '../exec/index.js'
 import { keyedOutsideGrants, outputsOutsideWrites, sandboxReads } from '../sandbox/index.js'
 import { isLocalExecutor, localExecutor } from './local-executor.js'
+import { inputFilesOf } from './task-hash.js'
+import { hashArgsOf } from './execute-args.js'
 import {
   braceAlternatives,
   normalizeGlob,
@@ -367,22 +369,27 @@ async function runAttempt(
   // command never spawned, and the line names the grant. Known from the
   // request: a stat-first tool leaves no record, and a build that falls
   // back on a hidden root `tsconfig.base.json` emits other code. An
-  // uncached task's inputs are resolved here only when it is sandboxed.
+  // uncached task's inputs are listed here (globs, no hashing), whatever
+  // the executor; one that cannot be listed is let through.
   const inputFiles =
-    req.sandbox === undefined
+    req.sandbox === undefined || cfg.inputs === undefined
       ? []
       : described !== undefined
         ? described.inputs.files.map((f) => f.path)
-        : ((await req.sandbox.inputFiles?.()) ?? [])
+        : (await inputFilesOf(hashArgsOf(args)).catch((): readonly string[] => [])).map((f) =>
+            path.relative(args.run.workspaceRoot, f),
+          )
   const unseen =
     req.sandbox === undefined
       ? []
       : keyedOutsideGrants(req.sandbox, args.run.workspaceRoot, inputFiles)
+  const allow = cfg.exec?.sandbox?.allow
   const unwritable =
     req.sandbox === undefined
       ? []
       : outputsOutsideWrites(
-          cfg.exec?.sandbox?.allow?.write ?? [],
+          // `writeRoot` grants the workspace root (sandbox/request.ts).
+          [...(allow?.write ?? []), ...(allow?.writeRoot === true ? [args.run.workspaceRoot] : [])],
           [
             { base: node.projectDir, globs: policy.outputs },
             { base: args.run.workspaceRoot, globs: policy.wsOutputs },
@@ -657,7 +664,7 @@ function vxLine(m: MissRun, line: string): string {
  */
 function refusedResult(
   unseen: readonly string[],
-  unwritable: readonly { readonly output: string; readonly grant: string }[],
+  unwritable: readonly { readonly shown: string; readonly grant: string }[],
   projectDir: string,
   workspaceRoot: string,
 ): ExecuteResult {
@@ -680,10 +687,10 @@ function refusedResult(
     path: p,
     ignorable: ['read'],
   }))
-  const unwrote: SandboxViolation[] = unwritable.map(({ output }) => ({
-    line: `vx: an output outside the write grants: ${output}`,
+  const unwrote: SandboxViolation[] = unwritable.map(({ shown }) => ({
+    line: `vx: an output outside the write grants: ${shown}`,
     timestamp,
-    target: output,
+    target: shown,
     ignorable: ['write'],
   }))
   const lines: SandboxViolation[] = []
@@ -706,7 +713,7 @@ function refusedResult(
       hint: true,
       line:
         `vx: this task's outputs lie outside its sandbox's write grants, so it was not run: ` +
-        `${listed(unwritable.map((u) => u.output))}. Grant them, e.g. \`allow: { write: [${quoted([...new Set(unwritable.map((u) => u.grant))])}] }\`.`,
+        `${listed(unwritable.map((u) => u.shown))}. Grant them, e.g. \`allow: { write: [${quoted([...new Set(unwritable.map((u) => u.grant))])}] }\`.`,
     })
   return {
     exitCode: 0,

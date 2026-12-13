@@ -420,13 +420,14 @@ export function keyedOutsideGrants(
   workspaceRoot: string,
   rels: readonly string[],
 ): string[]
-// The declared outputs no `allow.write` grant covers, each with the grant
-// to suggest: judged by the output's literal head, from the config as written.
+// The declared outputs no `allow.write` grant covers, spelled from the
+// project, each with the grant to suggest: judged by the output's literal
+// head, as written and through links; a glob grant reaches its head.
 export function outputsOutsideWrites(
   write: readonly string[],
   outputs: readonly { base; globs }[],
   projectDir: string,
-): { output: string; grant: string }[]
+): { shown: string; grant: string }[]
 export function punchWritePaths(
   readPath: string,
   writePaths: readonly string[],

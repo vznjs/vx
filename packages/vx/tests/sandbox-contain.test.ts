@@ -14,7 +14,7 @@ const named = (write: string[], files: string[], workspaceFiles: string[] = []) 
     project,
   )
 const outside = (write: string[], files: string[], workspaceFiles: string[] = []): string[] =>
-  named(write, files, workspaceFiles).map((o) => o.output)
+  named(write, files, workspaceFiles).map((o) => o.shown)
 
 describe('outputsOutsideWrites', () => {
   it('a folder grant covers every output under it', () => {
@@ -29,10 +29,12 @@ describe('outputsOutsideWrites', () => {
     expect(outside(['dist/'], ['distro/a.js'])).toEqual(['distro/a.js'])
   })
 
-  it('a glob grant covers the same glob, a literal it matches, or under its `/**` head', () => {
+  it('a glob grant covers a literal it matches, and a glob under its literal head', () => {
     expect(outside(['*.tsbuildinfo'], ['*.tsbuildinfo', 'tsconfig.tsbuildinfo'])).toEqual([])
     expect(outside(['gen/**'], ['gen/*.js', 'gen/a/b.ts'])).toEqual([])
-    expect(outside(['*.tsbuildinfo'], ['**/*.tsbuildinfo'])).toEqual(['**/*.tsbuildinfo'])
+    expect(outside(['dist/**/*.js'], ['dist/a/*.js'])).toEqual([])
+    expect(outside(['dist/*'], ['dist/*.js'])).toEqual([])
+    expect(outside(['gen/*.js'], ['dist/*.js'])).toEqual(['dist/*.js'])
   })
 
   it('a brace output needs every alternative covered', () => {
@@ -42,15 +44,15 @@ describe('outputsOutsideWrites', () => {
 
   it('a workspace output is judged from the root', () => {
     expect(outside(['../gen/'], [], ['gen/**'])).toEqual([])
-    expect(outside(['gen/'], [], ['gen/**'])).toEqual(['gen/**'])
+    expect(outside(['gen/'], [], ['gen/**'])).toEqual(['../gen/**'])
   })
 
   it('suggests the folder of each output, or the output where it has none', () => {
     expect(named([], ['dist/**', 'o.txt', '*.tsbuildinfo'], ['gen/*.ts'])).toEqual([
-      { output: 'dist/**', grant: 'dist/' },
-      { output: 'o.txt', grant: 'o.txt' },
-      { output: '*.tsbuildinfo', grant: '*.tsbuildinfo' },
-      { output: 'gen/*.ts', grant: '../gen/' },
+      { shown: 'dist/**', grant: 'dist/' },
+      { shown: 'o.txt', grant: 'o.txt' },
+      { shown: '*.tsbuildinfo', grant: '*.tsbuildinfo' },
+      { shown: '../gen/*.ts', grant: '../gen/' },
     ])
   })
 })

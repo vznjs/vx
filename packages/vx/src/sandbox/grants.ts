@@ -711,7 +711,7 @@ export function outputsOutsideWrites(
   write: readonly string[],
   outputs: readonly { readonly base: string; readonly globs: readonly string[] }[],
   projectDir: string,
-): { output: string; grant: string }[] {
+): { shown: string; grant: string }[] {
   const resolve = (base: string, p: string): string =>
     p.startsWith('~')
       ? path.join(os.homedir(), p.slice(1))
@@ -734,10 +734,11 @@ export function outputsOutsideWrites(
     if (spellings(head).some((at) => literals.some((g) => atOrUnder(at, g)))) return true
     return grants.some((g) => {
       if (wildcardAt(g) === -1) return false
-      if (g === abs) return true
-      if (g.endsWith('/**') && wildcardAt(g.slice(0, -3)) === -1)
-        return atOrUnder(head, g.slice(0, -3))
-      return literal && globOf(g).match(abs)
+      if (literal) return globOf(g).match(abs)
+      // Glob against glob: a doubt lets it through, never refuses it, so a
+      // grant reaches as far as its literal head (`dist/**/*.js` covers
+      // `dist/a/*.js`).
+      return atOrUnder(head, headOf(g))
     })
   }
   // The grant to suggest: the output's folder (`dist/`), or the output
@@ -748,14 +749,13 @@ export function outputsOutsideWrites(
     const slash = o.lastIndexOf('/', at)
     return slash <= 0 ? o : `${o.slice(0, slash)}/`
   }
-  const out: { output: string; grant: string }[] = []
+  const out: { shown: string; grant: string }[] = []
   for (const { base, globs } of outputs)
     for (const o of globs) {
       if (o.startsWith('!')) continue
       if (braceAlternatives(o).every((alt) => covered(resolve(base, alt)))) continue
-      const abs = resolve(base, o)
-      const rel = path.relative(projectDir, abs)
-      out.push({ output: o, grant: grantFor(base === projectDir ? o : rel) })
+      const rel = base === projectDir ? o : path.relative(projectDir, resolve(base, o))
+      out.push({ shown: rel, grant: grantFor(rel) })
     }
   return out
 }
