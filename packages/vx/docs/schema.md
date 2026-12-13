@@ -2779,6 +2779,9 @@ pack: {
 - `'~/.cache/go-build/'`: a refused write under `~/.cache` names the
   tool's own directory there, as does a home kept under the host's temp
   directory.
+- `'~/.npm/'`: a refused write deeper in a hidden home folder names that
+  folder (`~/.local/share/<tool>` under `~/.local`), not the hash folder
+  a cache wrote that run.
 - A refused write to a dependency's declared outputs gets no grant: that
   task writes them. Run it, without `--exclude-dependencies`, or keep the
   task from rebuilding it.

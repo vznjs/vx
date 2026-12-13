@@ -414,8 +414,22 @@ export function outsideWritesHint(
           walls.some((w) => atOrUnder(q, w) && !atOrUnder(project, w)) || isCredential(q, stores),
       ),
   )
+  // So is a tool's own folder in home (`~/.npm`, `~/.local/share/pnpm`):
+  // npm's cache writes `~/.npm/_cacache/content-v2/sha512/d6/b8/<hash>`,
+  // and each run was told to grant another `d6/b8/`.
+  const homeTool = (p: string): string | undefined => {
+    if (!atOrUnder(p, home) || home === path.parse(home).root) return undefined
+    const rel = p.slice(home.length + 1).split('/')
+    const xdg = rel[0] === '.local' && (rel[1] === 'share' || rel[1] === 'state')
+    const depth = xdg ? 3 : 1
+    // `~/.cache` has its own rule; `~/.config` and the rest of `~/.local`
+    // hold many tools' files, so a grant stays at the folder written.
+    const shared = ['.cache', '.config', '.local'].includes(rel[0]!) && !xdg
+    if (rel.length <= depth + 1 || !rel[0]!.startsWith('.') || shared) return undefined
+    return path.join(home, ...rel.slice(0, depth))
+  }
   const folderOf = (p: string): string => {
-    const cache = toolCache(p)
+    const cache = toolCache(p) ?? homeTool(p)
     if (cache !== undefined && (cache !== p || isDir(p))) return `${cache}/`
     const dir = path.dirname(p)
     return isDir(p) ? `${p}/` : atOrUnder(home, dir) || atOrUnder(project, dir) ? p : `${dir}/`
