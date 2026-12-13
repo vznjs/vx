@@ -740,6 +740,28 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
     expect(await run(pnpm())).toContain("packages/a's is-number 5.0.0 is not installed")
   })
 
+  // pnpm 11.28 keeps what an earlier install recorded for a workspace a
+  // `--filter` install left out: after a checkout, every run was refused
+  // over a workspace never installed.
+  it('takes a workspace an isolated filtered install left out with an old record', async () => {
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': pnpmLock('5.0.0'),
+      'node_modules/.pnpm/lock.yaml': pnpmLock('4.0.0'),
+      'node_modules/.modules.yaml': '{\n  "nodeLinker": "isolated"\n}\n',
+    })
+    expect(await run(pnpm())).toBe('ok')
+    // CONTROL: the hoisted linker may link a workspace from the root, so
+    // the record still counts.
+    await write({ 'node_modules/.modules.yaml': '{\n  "nodeLinker": "hoisted"\n}\n' })
+    expect(await run(pnpm())).toContain('is-number is 4.0.0')
+    // CONTROL: a workspace the install laid out still has to match.
+    await write({ 'node_modules/.modules.yaml': '{\n  "nodeLinker": "isolated"\n}\n' })
+    await mkdir(path.join(root, 'packages', 'a', 'node_modules'), { recursive: true })
+    expect(await run(pnpm())).toContain('is-number is 4.0.0')
+  })
+
   it('refuses an importer linking another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,

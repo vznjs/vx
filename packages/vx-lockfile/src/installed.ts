@@ -222,17 +222,29 @@ function pnpmCompare(
   root: string,
 ): string | undefined {
   const tree = pnpmLock().parseLockfile(markerText)
+  // The isolated linker links every installed workspace's dependencies in
+  // its own node_modules; the hoisted one may leave it none.
+  let modules = ''
+  try {
+    modules = readUtf8(path.join(root, 'node_modules', '.modules.yaml'))
+  } catch {
+    // None: judged as hoisted, the safe side.
+  }
+  const isolated = /"nodeLinker":\s*"isolated"/.test(modules)
+  const skipped = new Set<string>()
   for (const [importer, deps] of tree.importers) {
     const wanted = want.importers.get(importer)
     if (wanted === undefined) continue
-    // pnpm 11.29 records a workspace a `--filter` install left out as
-    // `docs: {}`, nothing linked: every run of a filtered CI install was
-    // refused over a workspace it never installed.
+    // A workspace a `--filter` install left out: pnpm 11.29 records it as
+    // `docs: {}`, pnpm 11.28 keeps what an earlier install recorded, so after
+    // a checkout every run was refused over a workspace never installed.
     if (
-      deps.size === 0 &&
+      (deps.size === 0 || isolated) &&
       statSync(path.join(root, importer, 'node_modules'), { throwIfNoEntry: false }) === undefined
-    )
+    ) {
+      skipped.add(importer)
       continue
+    }
     for (const [name, version] of deps) {
       const w = wanted.get(name)
       if (w === undefined)
@@ -252,7 +264,7 @@ function pnpmCompare(
   // Only what an importer reaches: `pnpm add`, `update` and `remove` keep
   // the package they replaced in the record until a plain `pnpm install`.
   const seen = new Set<string>()
-  const queue = [...tree.importers.values()]
+  const queue = [...tree.importers].filter(([i]) => !skipped.has(i)).map(([, deps]) => deps)
   for (let deps = queue.pop(); deps !== undefined; deps = queue.pop()) {
     for (const [name, version] of deps) {
       const key = pnpmLock().snapshotKey(tree, name, version)
