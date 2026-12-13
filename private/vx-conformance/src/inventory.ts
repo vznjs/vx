@@ -492,6 +492,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'remote-sandbox-arm.unsafe',
     'runtime-path-delimiter',
     'runtime-probe-exit',
+    'sandbox-absent-open.unsafe',
     'sandbox-abort-before-spawn.unsafe',
     'sandbox-arg-too-long.unsafe',
     'sandbox-bridge-socket.unsafe',

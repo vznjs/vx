@@ -45,6 +45,7 @@ export async function addHints(
   baselines: Wrap['baselines'],
 ): Promise<void> {
   const { exitCode } = ended
+  await dropAbsentReads(args, denials)
   const { recorded, violations, grantedRead } = denials
   // A write refused past the wall is not a violation (nothing a key reads),
   // but it may be why the task failed. A write refused in a dependency's
@@ -544,6 +545,31 @@ function upstreamWritesHint(paths: readonly string[], within: string): SandboxVi
 }
 
 /**
+ * An open that only read a path the host lacks is a guess, as a probe is
+ * (`parseStraceViolations`): esbuild opens `fonts/k` before `fonts/k.ts`,
+ * and the fix named a file no grant can bind, so following it changed
+ * nothing. Kept where another task declares it (that miss wants an edge),
+ * and where no owners are known.
+ */
+async function dropAbsentReads(args: SandboxedRunArgs, denials: Denials): Promise<void> {
+  const absent = (v: SandboxViolation): v is SandboxViolation & { path: string } =>
+    v.hint !== true &&
+    v.opened === 'read' &&
+    v.via === undefined &&
+    v.path !== undefined &&
+    / = -1 ENOENT {2}\[/.test(v.line) &&
+    lstatOrAbsent(v.path) === undefined
+  if (args.outputOwners === undefined || !denials.violations.some(absent)) return
+  // A note never breaks a run: with no owners known each stays.
+  const known = await args.outputOwners().catch(() => undefined)
+  if (known === undefined) return
+  const others = othersOutputsAt(known.owners, args.reportWithin, known.root)
+  denials.violations = denials.violations.filter(
+    (v) => !absent(v) || others.of(v.path) !== undefined,
+  )
+}
+
+/**
  * Linux: the folders a task listed that its mounts show only in part.
  * bwrap builds the path to each grant, so a folder above one lists only
  * what is granted there, and a tool that finds nothing in it says so in
@@ -558,7 +584,11 @@ function listedInPart(
     granted: readonly string[]
     walls: readonly string[]
     within: string
-    /** Folders said elsewhere: the cwd and all under it once its note is said. */
+    /**
+     * Folders said elsewhere: the cwd once its note is said. A folder under
+     * it is still named: with `fonts/google` granted, esbuild listed
+     * `fonts`, missed `fonts/k.ts`, and the cwd note's `'.'` was the only fix.
+     */
     skip: readonly string[]
     /** Paths another note already names. */
     named: readonly string[]
@@ -607,7 +637,7 @@ function listedInPart(
     if (!walls.some((w) => atOrUnder(raw, w)) || literal.some((g) => atOrUnder(raw, g))) continue
     if (read++ >= 64) break
     const dir = toRealPath(raw)
-    if (skip.some((s) => atOrUnder(dir, s)) || !walls.some((w) => atOrUnder(dir, w))) continue
+    if (skip.includes(dir) || !walls.some((w) => atOrUnder(dir, w))) continue
     if (walledOff(dir) || literal.some((g) => atOrUnder(dir, g))) continue
     let names: string[]
     try {
