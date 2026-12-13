@@ -783,7 +783,7 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
           export default {
             tasks: {
               build: {
-                exec: { command: 'echo ok > /tmp/vx-allowwrite-test.txt', sandbox: { allow: { write: ['/tmp'] } } },
+                exec: { command: 'echo ok > /tmp/vx-allowwrite-test.txt', sandbox: { allow: { read: ['src/'], write: ['/tmp'] } } },
                 inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
               },
             },
@@ -1564,7 +1564,7 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
                     ignore: { read: ['../secret/token.txt'] },
                   },
                 },
-                inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+                inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
               },
             },
           }

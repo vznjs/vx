@@ -16,13 +16,14 @@ import {
   type SandboxViolation,
   signalExitCode,
 } from '../exec/index.js'
-import { keyedOutsideGrants, sandboxReads } from '../sandbox/index.js'
+import { keyedOutsideGrants, outputsOutsideWrites, sandboxReads } from '../sandbox/index.js'
 import { isLocalExecutor, localExecutor } from './local-executor.js'
+import { inputFilesOf } from './task-hash.js'
+import { hashArgsOf } from './execute-args.js'
 import {
   braceAlternatives,
   normalizeGlob,
   printable,
-  relPosix,
   span,
   taskEnvSource,
   UserError,
@@ -250,7 +251,13 @@ export async function runAttempts(
       args.run.knownFlaky?.(node, hash) === true
     )
       maxAttempts = 2
-    if (a.exitCode === 0 || m.attempt >= maxAttempts || args.run.failFast?.aborted === true) break
+    if (
+      a.exitCode === 0 ||
+      m.refusedUnrun === true ||
+      m.attempt >= maxAttempts ||
+      args.run.failFast?.aborted === true
+    )
+      break
     failedAttempts.push({
       endedAt: Date.now(),
       exitCode: a.exitCode,
@@ -357,41 +364,57 @@ async function runAttempt(
   // the throw is its rejection, the value its resolution, so both reach the
   // naming catch and the cleanup in finally below.
   let running: Promise<unknown>
-  // A file the key holds outside the project that no grant reaches is not
-  // there inside the sandbox, so the run cannot see what its key says (a
-  // build that falls back on a hidden root `tsconfig.base.json` emits other
-  // code). Known from the request, so the command is never spawned: a
-  // stat-first tool leaves no record, and a read past the wall is no
-  // violation. One in the project is a violation when opened, and a key may
-  // hold one the task never reads.
+  // A task's inputs must lie in its read grants and its outputs in its
+  // write grants (M 2026-12-13): one that cannot hold is refused, its
+  // command never spawned, and the line names the grant. Known from the
+  // request: a stat-first tool leaves no record, and a build that falls
+  // back on a hidden root `tsconfig.base.json` emits other code. An
+  // uncached task's inputs are listed here (globs, no hashing), whatever
+  // the executor; one that cannot be listed is let through.
+  const inputFiles =
+    req.sandbox === undefined || cfg.inputs === undefined
+      ? []
+      : described !== undefined
+        ? described.inputs.files.map((f) => f.path)
+        : (await inputFilesOf(hashArgsOf(args)).catch((): readonly string[] => [])).map((f) =>
+            path.relative(args.run.workspaceRoot, f),
+          )
   const unseen =
-    req.sandbox !== undefined &&
-    described !== undefined &&
-    (cfg.inputs?.workspaceFiles?.length ?? 0) > 0
-      ? keyedOutsideGrants(
-          req.sandbox,
-          args.run.workspaceRoot,
-          outsideProject(described.inputs.files, relPosix(args.run.workspaceRoot, node.projectDir)),
+    req.sandbox === undefined
+      ? []
+      : keyedOutsideGrants(req.sandbox, args.run.workspaceRoot, inputFiles)
+  const allow = cfg.exec?.sandbox?.allow
+  const unwritable =
+    req.sandbox === undefined
+      ? []
+      : outputsOutsideWrites(
+          // `writeRoot` grants the workspace root (sandbox/request.ts).
+          [...(allow?.write ?? []), ...(allow?.writeRoot === true ? [args.run.workspaceRoot] : [])],
+          [
+            { base: node.projectDir, globs: policy.outputs },
+            { base: args.run.workspaceRoot, globs: policy.wsOutputs },
+          ],
+          node.projectDir,
         )
-      : []
+  const refused = unseen.length > 0 || unwritable.length > 0
+  if (refused) m.refusedUnrun = true
   // Its declared workspace outputs land outside its project: without the
   // wide reach, `vx watch` took each run's own write there for the user's
   // and ran one more cycle after every edit.
-  const closeWindow =
-    unseen.length > 0
-      ? () => {}
-      : (args.run.commandWindows?.open(
-          node.id,
-          node.projectDir,
-          (cfg.outputs?.workspaceFiles?.length ?? 0) > 0
-            ? 'workspace'
-            : commandWriteReach(node, args.run.workspaceRoot),
-        ) ?? (() => {}))
-  if (unseen.length === 0) args.run.executing?.(node.id)
+  const closeWindow = refused
+    ? () => {}
+    : (args.run.commandWindows?.open(
+        node.id,
+        node.projectDir,
+        (cfg.outputs?.workspaceFiles?.length ?? 0) > 0
+          ? 'workspace'
+          : commandWriteReach(node, args.run.workspaceRoot),
+      ) ?? (() => {}))
+  if (!refused) args.run.executing?.(node.id)
   try {
     running = Promise.resolve(
-      unseen.length > 0
-        ? unseenResult(unseen, node.projectDir, args.run.workspaceRoot)
+      refused
+        ? refusedResult(unseen, unwritable, node.projectDir, args.run.workspaceRoot)
         : watchedExecute(args.executor, args.executor.execute(req)),
     )
   } catch (thrown) {
@@ -576,7 +599,7 @@ async function classifyExit(
     if (code === 0) code = signalExitCode('SIGTERM')
   }
   m.outputsMissing = undefined
-  if (code === 0 && args.run.stopSignal?.aborted !== true) {
+  if (code === 0 && m.refusedUnrun !== true && args.run.stopSignal?.aborted !== true) {
     m.outputsMissing = outputsMissing(m, res)
     if (m.outputsMissing !== undefined) code = 1
   }
@@ -633,48 +656,71 @@ function vxLine(m: MissRun, line: string): string {
   return tagged('warn', line, m.args.run.colors ?? { enabled: false })
 }
 
-/** The workspace-relative paths of `files` outside project `project` (workspace-relative). */
-function outsideProject(files: readonly { readonly path: string }[], project: string): string[] {
-  if (project === '') return []
-  const under = `${project}/`
-  return files.flatMap((f) => (f.path === project || f.path.startsWith(under) ? [] : [f.path]))
-}
-
 /**
- * The result of a task not run because the sandbox hides files its key
- * holds (`keyedOutsideGrants`): one read violation per file, which
- * `sandboxFix` turns into its grant, and the line that says why.
+ * The result of a task not run because its declarations cannot hold in its
+ * sandbox: input files no grant reaches (`keyedOutsideGrants`), outputs no
+ * write grant covers (`outputsOutsideWrites`). One violation per path,
+ * which `sandboxFix` turns into its grant, and a line for each kind.
  */
-function unseenResult(
+function refusedResult(
   unseen: readonly string[],
+  unwritable: readonly { readonly shown: string; readonly grant: string }[],
   projectDir: string,
   workspaceRoot: string,
 ): ExecuteResult {
   const timestamp = new Date()
+  const listed = (paths: readonly string[]): string =>
+    paths.slice(0, 5).join(', ') + (paths.length > 5 ? ` and ${paths.length - 5} more` : '')
+  const quoted = (grants: readonly string[]): string =>
+    grants
+      .map((g) => (g.includes("'") ? JSON.stringify(g) : `'${g.replaceAll('\\', '\\\\')}'`))
+      .join(', ')
+  // Said from the project, as the config spells its grants.
+  const shown = (abs: string): string => {
+    const rel = path.relative(projectDir, abs)
+    return rel.startsWith('..') || path.isAbsolute(rel) ? abs : rel
+  }
   const denied: SandboxViolation[] = unseen.map((p) => ({
-    line: `vx: hidden by the sandbox, held by the key: ${p}`,
+    line: `vx: an input outside the read grants: ${shown(p)}`,
     timestamp,
     target: p,
     path: p,
     ignorable: ['read'],
   }))
-  const shown = unseen.slice(0, 5).join(', ')
-  const more = unseen.length > 5 ? ` and ${unseen.length - 5} more` : ''
-  const grants = (sandboxFix(denied, projectDir, workspaceRoot)?.read ?? []).map((g) =>
-    g.includes("'") ? JSON.stringify(g) : `'${g.replaceAll('\\', '\\\\')}'`,
-  )
-  const said = `vx: the sandbox hides a file this task's key holds, so it was not run: ${shown}${more}.`
-  // A credential store is walled on purpose and never suggested (sandbox/fix.ts).
-  const line =
-    grants.length === 0
-      ? `${said} It is walled on purpose, so vx suggests no grant for it.`
-      : `${said} Grant it, e.g. \`allow: { read: [${grants.join(', ')}] }\`.`
+  const unwrote: SandboxViolation[] = unwritable.map(({ shown }) => ({
+    line: `vx: an output outside the write grants: ${shown}`,
+    timestamp,
+    target: shown,
+    ignorable: ['write'],
+  }))
+  const lines: SandboxViolation[] = []
+  if (unseen.length > 0) {
+    const grants = sandboxFix(denied, projectDir, workspaceRoot)?.read ?? []
+    const said = `vx: this task's inputs hold files its sandbox grants no read of, so it was not run: ${listed(unseen.map(shown))}.`
+    // A credential store is walled on purpose and never suggested (sandbox/fix.ts).
+    lines.push({
+      timestamp,
+      hint: true,
+      line:
+        grants.length === 0
+          ? `${said} It is walled on purpose, so vx suggests no grant for it: drop it from the inputs.`
+          : `${said} Grant it, e.g. \`allow: { read: [${quoted(grants)}] }\`.`,
+    })
+  }
+  if (unwritable.length > 0)
+    lines.push({
+      timestamp,
+      hint: true,
+      line:
+        `vx: this task's outputs lie outside its sandbox's write grants, so it was not run: ` +
+        `${listed(unwritable.map((u) => u.shown))}. Grant them, e.g. \`allow: { write: [${quoted([...new Set(unwritable.map((u) => u.grant))])}] }\`.`,
+    })
   return {
     exitCode: 0,
     durationMs: 0,
     stdout: '',
     stderr: '',
-    violations: [...denied, { timestamp, hint: true, line }],
+    violations: [...denied, ...unwrote, ...lines],
   }
 }
 
@@ -697,8 +743,6 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
     args.executor.capabilities?.remote === true
   const nested = args.outputNestedDirs ?? args.nestedProjectDirs
   const cfg = node.config
-  const noWrite =
-    cfg.exec?.sandbox !== undefined && (cfg.exec.sandbox.allow?.write?.length ?? 0) === 0
   // A grant only inside the project (`tsconfig.json`, `src/a.ts`) lists the
   // folder as those alone: `tsc -b` found no source, wrote nothing and
   // exited 0.
@@ -793,9 +837,6 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
     `[vx] ${node.id}: outputs matched no files (${missing.join(', ')}) — the command exited 0 ` +
     `but never wrote ${missing.length === 1 ? 'it' : 'them'}, so the task fails${policy.cacheable ? ' and nothing is cached' : ''}: ` +
     `write ${missing.length === 1 ? 'it' : 'them'}, or fix the pattern` +
-    (noWrite
-      ? ` — the task is sandboxed and declares no exec.sandbox.allow.write, so its writes never reached disk`
-      : '') +
     (wrote.files.length > 0
       ? ` — it wrote ${wrote.files.slice(0, 3).map(printable).join(', ')}` +
         `${wrote.files.length > 3 || wrote.more ? ' and more' : ''} under its write grants: ` +
@@ -808,8 +849,7 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
       : '') +
     // Nx and Turbo cache whichever outputs exist, so an Nx test target's
     // coverage dir, written only with coverage on, failed every other run.
-    (!noWrite &&
-    !unlisted &&
+    (!unlisted &&
     facts.wroteNone === true &&
     // A look-alike glob's hint is the cause, not a sometimes-written output.
     facts.bracket === undefined &&

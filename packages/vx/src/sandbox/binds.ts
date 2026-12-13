@@ -594,16 +594,17 @@ const globChar = (c: string): string =>
   c === '[' || c === ']' ? 'a bracket' : c === '\\' ? 'a backslash' : `a ${c}`
 
 /**
- * The files of `rels` (workspace-relative, as a key holds them) that no
- * read, write or baseline grant reaches: under the workspace's denial,
- * so not there inside the sandbox, whatever the task calls on them.
- * Judged from the request before the run: oxlint `statx`es its
- * `.oxlintrc.json` before it opens it, the trace records no stat, and the
- * task passed on the defaults. A grant holding a wildcard reaches as far
- * as its literal head and a write grant as far as its bind, and a file
- * `ignore.read` names is left out: a doubt lets a file through, never
- * refuses it. One Set lookup per ancestor of each file, no syscall per
- * file.
+ * The files of `rels` (workspace-relative, as the task's inputs resolve)
+ * that no read, write or baseline grant reaches. A task's inputs must lie
+ * in its grants (M 2026-12-13): access is not inputs, but an input the
+ * task may not read is a declaration that cannot hold. Judged from the
+ * request before the run: oxlint `statx`es its `.oxlintrc.json` before it
+ * opens it, the trace records no stat, and the task passed on the
+ * defaults. A grant holding a wildcard reaches as far as its literal
+ * head, and a file `ignore.read` names is left out: a doubt lets a file
+ * through, never refuses it. A write grant reaches what it names, not its
+ * Linux bind: a read beside a granted file there is still refused. One
+ * Set lookup per ancestor of each file, no syscall per file.
  */
 export function keyedOutsideGrants(
   sandbox: {
@@ -619,8 +620,7 @@ export function keyedOutsideGrants(
   }
   const { config } = sandbox
   const reach = new Set([...sandbox.baseAllowRead, ...config.allowRead].map(head))
-  for (const g of [...config.allowWrite, ...(config.pendingWrites ?? [])])
-    reach.add(process.platform === 'linux' ? bindOf(head(g)) : head(g))
+  for (const g of [...config.allowWrite, ...(config.pendingWrites ?? [])]) reach.add(head(g))
   const reached = (abs: string): boolean => {
     for (let p = abs; ; p = path.dirname(p)) {
       if (reach.has(p)) return true
