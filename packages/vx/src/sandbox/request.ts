@@ -1488,22 +1488,32 @@ function refuseStoreWrites(
       )
   }
   // A grant through a link (`../cache/` -> `~/.cache`) is bound at the link,
-  // after every wall: a store, a helper or a credential store under its
-  // target was readable and writable there, though `~/.cache/` walls it.
-  const homeWalls = [
+  // after every wall: a store, a helper or a credential store under what it
+  // binds was readable and writable there, though `~/.cache/` walls it; so
+  // was the workspace itself, its other projects and `.git`, under a link to
+  // a folder above it. Judged on the bind (a file's folder), every credential
+  // store counted, made or not, under either home.
+  const homes = [...new Set([homedir(), process.env['HOME'] || homedir()])]
+  const walled = [
+    root,
+    ...gitDataDirs(workspaceRoot),
     ...stores,
     ...helpers,
-    ...credentialStorePaths(homedir())
-      .filter((p) => existsSync(p))
-      .map(toRealPath),
-  ].filter((p) => !atOrUnder(p, root))
+    // A store holding the workspace is not denied (`credentialStores`).
+    ...homes
+      .flatMap(credentialStorePaths)
+      .map(toRealPath)
+      .filter((p) => !atOrUnder(root, p)),
+  ]
   for (const { link, target } of config.linkedWrites ?? []) {
     const real = toRealPath(target)
-    // At or inside one is judged as a grant spelled there is, above.
-    const wall = homeWalls.find((w) => w !== real && atOrUnder(w, real))
+    const bind = bindableWrites([real])[0]
+    if (bind === undefined) continue
+    // A store the grant names itself is the user's on purpose, as `~/.npmrc` is.
+    const wall = walled.find((w) => w !== real && atOrUnder(w, bind))
     if (wall === undefined) continue
     throw new UserError(
-      `exec.sandbox.allow.write: the grant of ${link} reaches ${real} through a link, and ` +
+      `exec.sandbox.allow.write: the grant of ${link} binds ${bind} through a link, and ` +
         `${wall}, which the sandbox walls, lies there; a grant through a link is bound ` +
         `past the walls. Grant ${real} by its own path instead.`,
     )

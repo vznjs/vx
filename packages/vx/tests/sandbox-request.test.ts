@@ -915,9 +915,30 @@ describe('a write grant through a link to walls', () => {
     return sandboxRequestFor(node(), { allow: { write: ['../rel/'] } }, root, undefined, [])
   }
 
-  it.skipIf(process.platform !== 'linux')('is refused when a wall lies under its target', async () => {
-    await mkdir(path.join(home, '.ssh'), { recursive: true })
+  it.skipIf(process.platform !== 'linux')(
+    'is refused when a wall lies under its target',
+    async () => {
+      await mkdir(path.join(home, '.ssh'), { recursive: true })
+      await expect(through(home)).rejects.toThrow('which the sandbox walls, lies there')
+    },
+  )
+
+  it.skipIf(process.platform !== 'linux')(
+    'is judged on the folder a file grant binds',
+    async () => {
+      await symlink(path.relative(root, home), path.join(root, 'rel'))
+      await expect(
+        sandboxRequestFor(node(), { allow: { write: ['../rel/out.txt'] } }, root, undefined, []),
+      ).rejects.toThrow(`binds ${home} through a link`)
+    },
+  )
+
+  it.skipIf(process.platform !== 'linux')('counts a credential store not made yet', async () => {
     await expect(through(home)).rejects.toThrow('which the sandbox walls, lies there')
+  })
+
+  it.skipIf(process.platform !== 'linux')('is refused when it holds the workspace', async () => {
+    await expect(through(path.dirname(root))).rejects.toThrow(`${root}, which the sandbox walls`)
   })
 
   it('CONTROL: one to a folder holding no wall is bound', async () => {
