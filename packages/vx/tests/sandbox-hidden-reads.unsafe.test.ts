@@ -504,6 +504,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
         cache: true, inputs: { files: ['src/**', 'package.json'] }, outputs: { files: [] },
       },
       b: { exec: { command: 'true' }, cache: true, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } },
+      c: { exec: { command: 'true' }, cache: true, inputs: { files: ['src/**'] }, outputs: { files: ['gen/*.go'] } },
       } }\n`,
       files: { 'src/main.go': 'package main\n', ...files },
     })
@@ -539,7 +540,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
   })
 
-  it('CONTROL: a hidden file, another kind, a dot folder or an output names nothing', async () => {
+  it('CONTROL: a hidden file, another kind, a dot folder or an output, a glob one too, names nothing', async () => {
     expect(
       await alike({
         'notes.go': '',
@@ -547,6 +548,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
         '.ci/a.go': '',
         'node_modules/x/a.go': '',
         'dist/a.go': '',
+        'gen/a.go': '',
       }),
     ).toEqual(['success', []])
   })

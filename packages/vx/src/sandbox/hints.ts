@@ -640,7 +640,7 @@ function listedInPart(
  * Of each folder listed in part, the folders it hid that hold a file of a
  * kind (extension) the task's inputs hold in another folder under it:
  * never a dot folder, `node_modules`, a task's declared output or a nested
- * project. A capped walk each.
+ * project. One capped walk (500 entries a folder, 2,000 in all), nested projects pruned.
  */
 async function hiddenAlike(
   partial: readonly { dir: string; hidden: readonly string[] }[],
@@ -655,6 +655,8 @@ async function hiddenAlike(
   const others =
     known === undefined ? undefined : othersOutputsAt(known.owners, args.reportWithin, known.root)
   const out: { dir: string; hidden: string[] }[] = []
+  // One budget for the whole note: it runs on the run's loop after a pass.
+  const budget = { left: 2000 }
   for (const { dir, hidden } of partial) {
     const kinds = new Set(
       inputs
@@ -666,9 +668,10 @@ async function hiddenAlike(
     const alike = hidden.filter((n) => {
       const p = path.join(dir, n)
       if (n.startsWith('.') || n === 'node_modules') return false
-      if (outputs.some((o) => atOrUnder(p, o)) || others?.of(p) !== undefined) return false
-      if (nested.some((d) => atOrUnder(d, p) || atOrUnder(p, d))) return false
-      return holdsKind(p, kinds)
+      if (outputs.some((o) => atOrUnder(p, o))) return false
+      if (others?.of(p) !== undefined || others?.reached(toRealPath(p)) === true) return false
+      if (nested.some((d) => atOrUnder(p, d))) return false
+      return holdsKind(p, kinds, nested, budget)
     })
     if (alike.length > 0) out.push({ dir, hidden: alike })
   }
@@ -699,11 +702,19 @@ function hiddenAlikeHint(
   }
 }
 
-/** Whether folder `dir` holds a file whose extension is in `kinds`, within 500 entries. */
-function holdsKind(dir: string, kinds: ReadonlySet<string>): boolean {
+/**
+ * Whether folder `dir` holds a file whose extension is in `kinds`, outside
+ * the nested projects, within 500 entries and what is left of `budget`.
+ */
+function holdsKind(
+  dir: string,
+  kinds: ReadonlySet<string>,
+  nested: readonly string[],
+  budget: { left: number },
+): boolean {
   const stack = [dir]
   let seen = 0
-  while (stack.length > 0 && seen < 500) {
+  while (stack.length > 0 && seen < 500 && budget.left > 0) {
     let entries: import('node:fs').Dirent[]
     try {
       entries = readdirSync(stack.pop()!, { withFileTypes: true })
@@ -711,10 +722,11 @@ function holdsKind(dir: string, kinds: ReadonlySet<string>): boolean {
       continue
     }
     for (const e of entries) {
-      if (++seen > 500) break
+      if (++seen > 500 || --budget.left < 0) break
       if (e.isDirectory()) {
-        if (!e.name.startsWith('.') && e.name !== 'node_modules')
-          stack.push(path.join(e.parentPath, e.name))
+        const sub = path.join(e.parentPath, e.name)
+        if (!e.name.startsWith('.') && e.name !== 'node_modules' && !nested.includes(sub))
+          stack.push(sub)
       } else if (e.isFile() && kinds.has(path.extname(e.name))) return true
     }
   }
