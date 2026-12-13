@@ -506,17 +506,22 @@ async function wrapIn(
   // `collapseArgsProfile` writes them to SRT's file again.
   let profile: ArgsProfile | undefined
   const wrap = async (config: SrtTaskConfig | undefined): Promise<string> => {
-    const expanded = expandArgsProfile(
-      await wrapForTask(
-        SandboxManager,
-        inner,
-        config,
-        bridged || asksUnixSockets(args.config),
-        args.config.gitConfig === true,
-      ),
+    const wrapped = await wrapForTask(
+      SandboxManager,
+      inner,
+      config,
+      bridged || asksUnixSockets(args.config),
+      args.config.gitConfig === true,
     )
-    profile = expanded.profile
-    return expanded.wrapped
+    try {
+      const expanded = expandArgsProfile(wrapped)
+      profile = expanded.profile
+      return expanded.wrapped
+    } catch (err) {
+      releaseBridges(tag)
+      afterCommand(SandboxManager)
+      throw err
+    }
   }
   let wrapped = await wrap(
     process.platform === 'linux'
@@ -634,7 +639,13 @@ async function wrapIn(
   try {
     wrapped = collapseArgsProfile(wrapped, profile)
   } catch (err) {
-    staged?.restore()
+    try {
+      staged?.restore()
+    } catch {
+      // The collapse's error says why the task did not run.
+    }
+    // Released once here: a live server's release would count it twice.
+    liveServers.delete(tag)
     releaseBridges(tag)
     afterCommand(SandboxManager)
     throw err

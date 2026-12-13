@@ -8,7 +8,7 @@
 // link, and vitest died on `Cannot find module …/vitest.mjs` with no word
 // from vx. The file's words are put back in the line for those edits and
 // written back to the file before the spawn.
-import { ftruncateSync, readFileSync, writeSync } from 'node:fs'
+import { fstatSync, ftruncateSync, readFileSync, statSync, writeSync } from 'node:fs'
 import { shellQuote } from '../exec/index.js'
 import { SHELL_WORD, unquoted } from './binds.js'
 
@@ -27,8 +27,12 @@ export type ArgsProfile = {
   readonly path: string
   /** The descriptor SRT holds it on, read-write. */
   readonly fd: number
+  /** The file's identity: SRT closes the descriptor on a reset, and its number can name another file by the collapse. */
+  readonly id: string
   readonly bwrap: string
 }
+
+const idOf = (s: { dev: number; ino: number }): string => `${s.dev}:${s.ino}`
 
 /**
  * `wrapped` with the words of SRT's `--args` file in the line, where the
@@ -36,16 +40,29 @@ export type ArgsProfile = {
  */
 export function expandArgsProfile(wrapped: string): { wrapped: string; profile?: ArgsProfile } {
   const m = ARGS_FORM.exec(wrapped)
-  if (m === null) return { wrapped }
+  // A shape this does not know would skip every edit again, unsaid.
+  if (m === null) {
+    if (/^\S+ -c \S.* srt-args /.test(wrapped))
+      throw new Error(
+        "vx: the sandbox's line reads its mounts in a way vx does not know, so the task is not run",
+      )
+    return { wrapped }
+  }
   const rest = wrapped.slice(m[0].length)
   const bwrap = rest.slice(0, rest.indexOf(' '))
   const at = rest.indexOf(' --args 9 ')
-  if (at === -1) return { wrapped }
+  if (at === -1)
+    throw new Error(
+      `vx: the sandbox's line opens ${m[1]} and reads no mounts from it, so the task is not run`,
+    )
+  const fd = Number(m[2])
+  const id = idOf(fstatSync(fd))
+  if (idOf(statSync(m[1]!)) !== id) throw new Error(lost({ path: m[1]! }))
   const words = readFileSync(m[1]!, 'utf8').split('\0')
   words.pop()
   return {
     wrapped: `${rest.slice(0, at)} ${BEGIN} ${words.map(shellQuote).join(' ')}${rest.slice(at + ' --args 9'.length)}`,
-    profile: { prefix: m[0], path: m[1]!, fd: Number(m[2]), bwrap },
+    profile: { prefix: m[0], path: m[1]!, fd, id, bwrap },
   }
 }
 
@@ -71,6 +88,14 @@ export function collapseArgsProfile(wrapped: string, profile: ArgsProfile | unde
   }
   if (end === -1) throw new Error(lost(profile))
   const bytes = Buffer.from(words.map((w) => `${w}\0`).join(''))
+  // Closed since by a reset, the number may be another file's.
+  let held: string | undefined
+  try {
+    held = idOf(fstatSync(profile.fd))
+  } catch {
+    // Closed and not reused: nothing to write to.
+  }
+  if (held !== profile.id) throw new Error(lost(profile))
   ftruncateSync(profile.fd, 0)
   if (writeSync(profile.fd, bytes, 0, bytes.length, 0) !== bytes.length)
     throw new Error(`vx: the sandbox's mounts were not all written to ${profile.path}`)
@@ -83,5 +108,5 @@ export function collapseArgsProfile(wrapped: string, profile: ArgsProfile | unde
   )
 }
 
-const lost = (p: ArgsProfile): string =>
+const lost = (p: { path: string }): string =>
   `vx: the sandbox's line lost the mounts it read from ${p.path}, so the task is not run`

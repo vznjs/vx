@@ -456,9 +456,12 @@ describe.skipIf(!available || process.platform !== 'linux')(
       await mkdir(path.join(pkg, 'dist'), { recursive: true })
       await writeFile(path.join(pkg, 'index.txt'), 'x 1\n')
       await symlink('.pnpm/x@1.0.0/node_modules/x', path.join(fixture.root, 'node_modules', 'x'))
-      // ~1,500 store folders, as a real pnpm store holds: ~190 KB of mounts.
+      // Store folders past the cap on one argument (32 pages; 128 KiB on
+      // x64), each ~300 bytes of mounts: a real pnpm store holds ~1,500.
+      const page = Number(Bun.spawnSync(['getconf', 'PAGESIZE']).stdout.toString().trim()) || 4096
       const pad = 'p'.repeat(80)
-      for (let i = 0; i < 1500; i++) await mkdir(path.join(store, `dep-${i}-${pad}@1.0.0`))
+      for (let i = 0; i < Math.ceil((page * 32 * 1.5) / 300); i++)
+        await mkdir(path.join(store, `dep-${i}-${pad}@1.0.0`))
     })
     afterEach(async () => {
       await rm(fixture.root, { recursive: true, force: true })
@@ -502,6 +505,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
       async () => {
         const o = await runApp('echo t > ../../stray.txt')
         expect(o?.status).toBe('failed')
+        expect(fixture.log.join('\n')).toContain('Read-only file system')
       },
       TIMEOUT,
     )
