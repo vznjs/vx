@@ -210,6 +210,10 @@ A task with `exec.sandbox` runs where only what it declares exists:
   grant that would bind it, or that lies inside it or `.git`, is refused
   (L-24); `~/.cache/vx/stores`, which holds every repository's shared store, and a
   cache directory outside the workspace are unreadable to a task;
+- vx's helper programs (`~/.cache/vx/helpers` on Linux), which vx runs
+  outside the sandbox, are never writable: a grant naming them is
+  refused, and under a grant above them (`~/.cache/`) they stay
+  read-only (`tests/sandbox-hidden-reads.unsafe.test.ts`);
 - a symlinked output is cached as the link, never read through: vx packs
   outputs outside the sandbox, and packing a link as its target's bytes
   carried a file the task could not read into the cache (L-23).
