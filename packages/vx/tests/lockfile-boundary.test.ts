@@ -257,6 +257,22 @@ describe('readLockfile — the boundary rejects malformed input loudly', () => {
     await expect(readLockfile(root)).rejects.toThrow('entry for "pkg" is malformed')
   })
 
+  // A lock from before persistent tasks lost the sandbox (M 2026-12-13): run
+  // as read, its server would start unconfined.
+  it('a persistent task with exec.sandbox is refused, never run unconfined', async () => {
+    await writeRaw(
+      jsonl(
+        'pkg\t{"path":"pkg"}',
+        '#ttttttt',
+        '{"exec":{"command":"vite","persistent":{},"sandbox":{}}}',
+        '\tdev',
+      ),
+    )
+    await expect(readLockfile(root)).rejects.toThrow(
+      'pkg task dev is persistent with `exec.sandbox`',
+    )
+  })
+
   it('a task line no entry has refuses, naming it', async () => {
     await writeRaw(jsonl('pkg\t{"path":"pkg"}', '#goneaaa', '\tb'))
     await expect(readLockfile(root)).rejects.toThrow('no task #goneaaa')
