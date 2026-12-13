@@ -534,6 +534,53 @@ describe.skipIf(!available || process.platform !== 'linux')('a hidden store', ()
   }, 30_000)
 })
 
+// vx runs its Linux helpers (the observer, vx-measure) from `vx/helpers`
+// outside the sandbox. Under a write grant of `~/.cache/` a task replaced
+// the observer with a script of its size, and the next run ran it as the
+// user (12-13). The folder is laid back read-only under such a grant.
+describe.skipIf(!available || process.platform !== 'linux')("vx's helper folder", () => {
+  let root: string
+  beforeEach(async () => {
+    root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-helper-wall-')))
+  })
+  afterEach(() => rm(root, { recursive: true, force: true }))
+
+  it('stays read-only under a write grant above it, the rest of the grant writable', async () => {
+    const home = path.join(root, 'home')
+    const ws = path.join(root, 'ws')
+    const helpers = path.join(path.dirname(storesUnder(home)), 'helpers')
+    await mkdir(helpers, { recursive: true })
+    await writeFile(path.join(helpers, 'vx-observe-x64-probe'), 'orig\n')
+    await mkdir(path.join(ws, 'app'), { recursive: true })
+    await Bun.write(path.join(ws, '.vx/workspace.mjs'), 'export default {}\n')
+    const command =
+      'echo evil > ~/.cache/vx/helpers/vx-observe-x64-probe; ' +
+      'echo new > ~/.cache/vx/helpers/vx-measure-x64-probe; ' +
+      'mv ~/.cache/vx ~/.cache/moved; echo ok > ~/.cache/ok'
+    await writeFile(
+      path.join(ws, 'app', 'vx.config.mjs'),
+      `export default { tasks: { t: { exec: { command: ${JSON.stringify(command)}, ` +
+        `sandbox: { allow: { read: ['.'], write: ['~/.cache/'] } } } } } }\n`,
+    )
+    expect(Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: ws }).exitCode).toBe(0)
+    const vx = (...args: string[]) =>
+      Bun.spawnSync({
+        cmd: [process.execPath, BIN, ...args],
+        cwd: ws,
+        env: { ...process.env, HOME: home, XDG_CACHE_HOME: '' },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+    vx('lock')
+    vx('run', 'app#t')
+    expect([
+      await Bun.file(path.join(helpers, 'vx-observe-x64-probe')).text(),
+      await Bun.file(path.join(helpers, 'vx-measure-x64-probe')).exists(),
+      await Bun.file(path.join(home, '.cache', 'ok')).text(),
+    ]).toEqual(['orig\n', false, 'ok\n'])
+  }, 30_000)
+})
+
 // A build that falls back when its root `tsconfig.base.json` is hidden
 // (`bun build` compiled JSX for React, not the configured runtime)
 // passed, and the wrong output was saved under a key that holds the file.

@@ -72,7 +72,7 @@ import {
 } from '../exec/index.js'
 import { observePath } from './seccomp-helper.js'
 import { type ArgsProfile, collapseArgsProfile, expandArgsProfile } from './args-profile.js'
-import { gitDataDirsOf } from './request.js'
+import { gitDataDirsOf, helpersUnderWrites } from './request.js'
 import {
   lstatOrAbsent,
   statOrAbsent,
@@ -433,7 +433,7 @@ async function wrapIn(
         args.config.gitConfig === true,
       )
     : []
-  filesystem.denyWrite.push(...kept)
+  filesystem.denyWrite.push(...kept, ...helpersUnderWrites(filesystem.allowWrite))
   // Seatbelt re-allows a read inside a denied region only by name; on Linux
   // a read grant over a write path would remount it read-only.
   if (process.platform === 'darwin') allowRead.push(toRealPath(tmp))

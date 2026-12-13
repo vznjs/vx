@@ -26,6 +26,7 @@ import type { TaskNode } from '../src/graph/index.js'
 import { relPosix } from '../src/util/index.js'
 import {
   dependencyReads,
+  helpersUnderWrites,
   placeholderSweeper,
   reachedWithheld,
   sandboxRequestFor,
@@ -830,12 +831,68 @@ describe("vx's own store outside the workspace", () => {
   })
 
   it('CONTROL: a grant above it or beside it stays', async () => {
-    // `vx/helpers` beside the stores is no store.
-    const helpers = path.join(path.dirname(storesUnder(home)), 'helpers')
-    for (const grant of [`${home}/`, `${home}/.vxa/`, `${helpers}/`]) {
+    for (const grant of [`${home}/`, `${home}/.vxa/`, `${home}/.cache/`]) {
       const r = await sandboxRequestFor(node(), { allow: { write: [grant] } }, root, undefined)
       expect(r.sandbox.config.allowWrite).toEqual([grant.slice(0, -1)])
     }
+  })
+})
+
+// vx copies its Linux helpers (the observer, vx-measure, the seccomp
+// helper) to `vx/helpers` beside the stores and runs them OUTSIDE the
+// sandbox. A task granted `~/.cache/` replaced the observer with a script of
+// its size and the next run ran it as the user (12-13).
+describe("vx's own helper folder", () => {
+  let home = ''
+  const was = process.env['HOME']
+  const helpers = () => path.join(path.dirname(storesUnder(home)), 'helpers')
+  beforeEach(async () => {
+    home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-helpers-home-')))
+    await mkdir(storesUnder(home), { recursive: true })
+    process.env['HOME'] = home
+  })
+  afterEach(async () => {
+    process.env['HOME'] = was
+    await rm(home, { recursive: true, force: true })
+  })
+
+  it('a write grant at or inside it is refused, before anything is made', async () => {
+    const h = helpers()
+    for (const grant of [`${h}/`, `${h}/x/`, `${h}/vx-observe-x64`]) {
+      await expect(
+        sandboxRequestFor(node(), { allow: { write: [grant] } }, root, undefined, []),
+      ).rejects.toThrow("vx's own helper programs, writable")
+    }
+    expect(await kind(path.join(h, 'x'))).toBe('none')
+  })
+
+  // Only Linux copies helpers out (`embeddedBinaryPath`).
+  it.skipIf(process.platform !== 'linux')(
+    'under a grant above it, it is laid back read-only, made first if missing',
+    () => {
+      expect(existsSync(helpers())).toBe(false)
+      expect(helpersUnderWrites([path.join(home, '.cache')])).toContain(helpers())
+      expect(existsSync(helpers())).toBe(true)
+      expect(helpersUnderWrites([home])).toContain(helpers())
+    },
+  )
+
+  it.skipIf(process.platform !== 'linux')(
+    'with a file in its way, that file is laid back instead',
+    async () => {
+      await rm(path.join(home, '.cache', 'vx'), { recursive: true })
+      await writeFile(path.join(home, '.cache', 'vx'), 'x\n')
+      expect(helpersUnderWrites([path.join(home, '.cache')])).toContain(
+        path.join(home, '.cache', 'vx'),
+      )
+    },
+  )
+
+  it('CONTROL: no grant above it leaves it alone', () => {
+    expect(helpersUnderWrites([path.join(home, 'dist'), path.join(home, '.cache', 'tsc')])).toEqual(
+      expect.not.arrayContaining([helpers()]),
+    )
+    expect(existsSync(helpers())).toBe(false)
   })
 })
 

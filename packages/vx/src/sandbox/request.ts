@@ -3,7 +3,7 @@
 // (bwrap cannot bind a path that does not exist). Shared by the cached path
 // (through the executor) and the persistent path (spawned in execute-task).
 
-import { existsSync, lstatSync, readdirSync, readlinkSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync } from 'node:fs'
 import { lstat, mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
@@ -34,6 +34,8 @@ import {
   relPosix,
   restorableOutput,
   scannable,
+  helperDirs,
+  ignoreDir,
   storesHome,
   UserError,
 } from '../util/index.js'
@@ -1412,12 +1414,48 @@ async function vxStores(
 }
 
 /**
+ * vx's helper folders (`helperDirs`) a write grant lies above (`~/.cache/`,
+ * `~/`), to lay back read-only: vx runs those programs outside the
+ * sandbox, and a task under such a grant replaced one and ran as the user.
+ * A task still reads and runs them (the seccomp helper, the observer).
+ */
+export function helpersUnderWrites(writes: readonly string[]): string[] {
+  // Only Linux copies helpers out (`embeddedBinaryPath`).
+  if (process.platform !== 'linux') return []
+  // Asked per task, never memoized, as `credentialStores`: an unsandboxed
+  // task earlier in the run may have removed the folder.
+  const real = writes.map(toRealPath)
+  const under = (d: string) => real.some((w) => w !== d && atOrUnder(d, w))
+  const out: string[] = []
+  for (const dir of helperDirs()) {
+    const d = toRealPath(dir)
+    if (!under(d)) continue
+    // Made if missing, so it is laid back too: else the task could make
+    // it, plant a helper, and a later vx would take that one as its own.
+    try {
+      mkdirSync(d, { recursive: true, mode: 0o700 })
+      ignoreDir(d)
+      out.push(d)
+    } catch {
+      // Not makeable (a file in the way): lay back the nearest thing there,
+      // so the task cannot clear the way and make it either.
+      let at = d
+      while (lstatOrAbsent(at) === undefined && path.dirname(at) !== at) at = path.dirname(at)
+      if (under(at)) out.push(at)
+    }
+  }
+  return out
+}
+
+/**
  * Refuse a write grant at or inside vx's own stores outside the workspace
  * (`~/.cache/vx/stores`, which holds every repository's local cache, and a
  * cache directory configured outside it), as `.vx/cache` inside it is
  * refused: a task granted the stores planted artifacts and index rows another run
  * restores unsandboxed. A grant above one (`~/`) stays: the store is denied
- * around it (`vxStores`). Judged before anything is made for a grant.
+ * around it (`vxStores`). So for vx's helper folders, which vx runs from
+ * outside the sandbox: a grant above one stays, the folder laid back
+ * read-only (`helpersUnderWrites`). Judged before anything is made for a grant.
  */
 function refuseStoreWrites(
   config: ResolvedSandboxConfig,
@@ -1428,16 +1466,26 @@ function refuseStoreWrites(
   const stores = vxStoreDirs(cacheDir)
     .map(toRealPath)
     .filter((p) => !atOrUnder(p, root))
+  const helpers = helperDirs()
+    .map(toRealPath)
+    .filter((p) => !atOrUnder(p, root))
   // The grant as named, and the bind it makes: a file grant binds its
   // directory, and a missing one its parent.
   for (const bind of [...config.allowWrite, ...bindableWrites(config.allowWrite)]) {
     const store = stores.find((s) => atOrUnder(bind, s))
-    if (store === undefined) continue
-    throw new UserError(
-      `exec.sandbox.allow.write: the grant of ${bind} would make ${store}, vx's own ` +
-        `cache store, writable — a task could plant outputs another run restores. Grant a ` +
-        `directory of the task's own instead, such as "dist/".`,
-    )
+    if (store !== undefined)
+      throw new UserError(
+        `exec.sandbox.allow.write: the grant of ${bind} would make ${store}, vx's own ` +
+          `cache store, writable — a task could plant outputs another run restores. Grant a ` +
+          `directory of the task's own instead, such as "dist/".`,
+      )
+    const helper = helpers.find((h) => atOrUnder(bind, h))
+    if (helper !== undefined)
+      throw new UserError(
+        `exec.sandbox.allow.write: the grant of ${bind} would make ${helper}, vx's own ` +
+          `helper programs, writable — a task could replace one vx runs outside the sandbox. ` +
+          `Grant a directory of the task's own instead, such as "dist/".`,
+      )
   }
 }
 
