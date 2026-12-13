@@ -719,6 +719,27 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
     expect(await run(pnpm())).toBe('ok')
   })
 
+  // pnpm 11.29 records a workspace a `--filter` install left out as
+  // `packages/a: {}`: every run of a filtered CI install was refused, "a's
+  // is-number 5.0.0 is not installed", over a workspace never installed.
+  it('takes a workspace a filtered install left out', async () => {
+    const filtered = pnpmLock('5.0.0').replace(
+      /  packages\/a:\n    dependencies:\n      is-number:\n        specifier: .*\n        version: .*\n/,
+      '  packages/a: {}\n',
+    )
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': pnpmLock('5.0.0'),
+      'node_modules/.pnpm/lock.yaml': filtered,
+    })
+    expect(await run(pnpm())).toBe('ok')
+    // CONTROL: a workspace the install laid out (its node_modules there)
+    // that lacks a dependency the lockfile names is still refused.
+    await mkdir(path.join(root, 'packages', 'a', 'node_modules'), { recursive: true })
+    expect(await run(pnpm())).toContain("packages/a's is-number 5.0.0 is not installed")
+  })
+
   it('refuses an importer linking another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,
