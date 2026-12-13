@@ -2327,6 +2327,11 @@ The credential stores:
 - `write: ['~/.cache/vx/helpers/']`: refused too. vx runs the programs
   there (Linux) outside the sandbox. Under a grant above it
   (`~/.cache/`, `~/`) the folder stays readable and read-only.
+- `write: ['../cache/']` through a link to `~/.cache` or `~`: bound at
+  the link, it would pass the walls. It is refused when one lies under
+  what it binds (a file grant binds its folder).
+- Those walls: credential stores, stores, the helpers, the workspace
+  and its git dir. Grant the target by its own path (`~/.cache/`).
 - A workspace below the git top-level, or in a linked git worktree:
   its git dir lies outside the
   workspace, and `git --git-dir` there would read any project's bytes.

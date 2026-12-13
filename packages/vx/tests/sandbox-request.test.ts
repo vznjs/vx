@@ -896,6 +896,58 @@ describe("vx's own helper folder", () => {
   })
 })
 
+// A write grant through a link (`../rel/` -> home) is bound at the link,
+// after every wall: a task read `~/.ssh` and wrote the stores and vx's
+// helpers there, though `~/` spelled out walls all three (12-13).
+describe('a write grant through a link to walls', () => {
+  let home = ''
+  const was = process.env['HOME']
+  beforeEach(async () => {
+    home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-linked-walls-')))
+    process.env['HOME'] = home
+  })
+  afterEach(async () => {
+    process.env['HOME'] = was
+    await rm(home, { recursive: true, force: true })
+  })
+  const through = async (to: string) => {
+    await symlink(path.relative(root, to), path.join(root, 'rel'))
+    return sandboxRequestFor(node(), { allow: { write: ['../rel/'] } }, root, undefined, [])
+  }
+
+  it.skipIf(process.platform !== 'linux')(
+    'is refused when a wall lies under its target',
+    async () => {
+      await mkdir(path.join(home, '.ssh'), { recursive: true })
+      await expect(through(home)).rejects.toThrow('which the sandbox walls, lies there')
+    },
+  )
+
+  it.skipIf(process.platform !== 'linux')(
+    'is judged on the folder a file grant binds',
+    async () => {
+      await symlink(path.relative(root, home), path.join(root, 'rel'))
+      await expect(
+        sandboxRequestFor(node(), { allow: { write: ['../rel/out.txt'] } }, root, undefined, []),
+      ).rejects.toThrow(`binds ${home} through a link`)
+    },
+  )
+
+  it.skipIf(process.platform !== 'linux')('counts a credential store not made yet', async () => {
+    await expect(through(home)).rejects.toThrow('which the sandbox walls, lies there')
+  })
+
+  it.skipIf(process.platform !== 'linux')('is refused when it holds the workspace', async () => {
+    await expect(through(path.dirname(root))).rejects.toThrow(`${root}, which the sandbox walls`)
+  })
+
+  it('CONTROL: one to a folder holding no wall is bound', async () => {
+    await mkdir(path.join(home, 'data'), { recursive: true })
+    const r = await through(path.join(home, 'data'))
+    expect(r.sandbox.config.allowWrite).toEqual([path.join(home, 'data')])
+  })
+})
+
 describe('the request derives nothing from cache', () => {
   // `SandboxConfig`'s doc comment claimed the baseline could "write the
   // prefixes of its `outputs.files`" — three times over — while the
