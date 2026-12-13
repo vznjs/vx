@@ -7,6 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { storesUnder } from './helpers/stores.js'
 
 const GUARD = path.resolve(import.meta.dir, 'helpers/home-guard.ts')
 let home: string
@@ -27,7 +28,7 @@ async function guarded(project: string): Promise<number> {
       `import { mkdirSync } from 'node:fs'\n` +
       `import { it } from 'bun:test'\n` +
       `it('writes a store', () => {\n` +
-      `  const dir = ${JSON.stringify(path.join(home, '.vx/0123456789abcdef/cache'))}\n` +
+      `  const dir = ${JSON.stringify(path.join(storesUnder(home), '0123456789abcdef'))}\n` +
       `  mkdirSync(dir, { recursive: true })\n` +
       `  const db = new Database(dir + '/store.db')\n` +
       `  db.run('CREATE TABLE entries (hash TEXT, project TEXT)')\n` +

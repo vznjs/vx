@@ -99,16 +99,17 @@ export const cacheHome: Picture = {
   name: 'cache-home',
   label:
     'Each checkout keeps its own .vx/cache with the index and run history. The entries themselves live once in ~/.cache/vx/stores/<id>, shared by every checkout of the workspace.',
-  caption: 'Where the cache lives: an index per checkout, one store of entries in your home.',
+  caption:
+    'Where the cache lives: an index per checkout, one store of entries in your cache folder.',
   height: 230,
   boxes: [
     { id: 'a', x: 10, y: 20, w: 180, label: '.vx/cache', sub: 'this checkout' },
     { id: 'b', x: 10, y: 150, w: 180, label: '.vx/cache', sub: 'a second checkout' },
     {
       id: 'store',
-      x: 380,
+      x: 360,
       y: 85,
-      w: 200,
+      w: 224,
       label: '~/.cache/vx/stores/<id>',
       sub: 'the entries',
       tone: 'accent',
@@ -126,9 +127,9 @@ export const cacheHome: Picture = {
       { id: 'b', x: 175, y: 10, w: 165, label: '.vx/cache', sub: 'a second checkout' },
       {
         id: 'store',
-        x: 70,
+        x: 58,
         y: 150,
-        w: 200,
+        w: 224,
         label: '~/.cache/vx/stores/<id>',
         sub: 'the entries',
         tone: 'accent',

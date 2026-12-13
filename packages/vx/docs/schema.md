@@ -2322,8 +2322,8 @@ The credential stores:
 - `~/.cache/vx/stores`, `VX_CACHE_DIR=~/vx-cache`: vx's shared stores, and a cache
   directory outside the workspace, are denied. Read, they would hand a
   task every project's cached outputs.
-- `write: ['~/.cache/vx/stores/']`: a write grant at or inside one is refused, as one
-  inside `.vx/cache` is: a task could plant outputs a later run restores.
+- `write: ['~/.cache/vx/stores/']`: a grant at or inside one is refused,
+  as in `.vx/cache`: a task could plant outputs a later run restores.
   A grant above one (`~/`) stays, the store denied around it.
 - A workspace below the git top-level, or in a linked git worktree:
   its git dir lies outside the
