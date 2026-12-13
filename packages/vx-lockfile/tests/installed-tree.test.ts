@@ -774,6 +774,85 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
     expect(await run(pnpm())).toContain('is-number is 4.0.0')
   })
 
+  // pnpm 11.25/11.28 after a checkout and a filtered install: the record
+  // keeps launch-editor@2.14.1 → shell-quote 1.12.0 while the store links
+  // the lockfile's 1.10.0, so every run was refused until a full install.
+  // A mixed-case or long name's store folder is cut and hashed.
+  for (const [parent, dir] of [
+    ['is-number', 'is-number@5.0.0'],
+    ['Is-Number', 'Is-Number@5.0.0_0123456789abcdef0123456789abcdef'],
+  ] as const) {
+    it(`takes a dependency the store links as the lockfile names, whatever the record keeps (${dir})`, async () => {
+      const lock = (child: string): string => `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  packages/a:
+    dependencies:
+      ${parent}:
+        specifier: 5.0.0
+        version: 5.0.0
+
+packages:
+
+  ${parent}@5.0.0:
+    resolution: {integrity: sha512-5.0.0}
+
+  kind-of@1.0.0:
+    resolution: {integrity: sha512-k1}
+
+  kind-of@2.0.0:
+    resolution: {integrity: sha512-k2}
+
+snapshots:
+
+  ${parent}@5.0.0:
+    dependencies:
+      kind-of: ${child}
+
+  kind-of@1.0.0: {}
+
+  kind-of@2.0.0: {}
+`
+      const store = path.join(root, 'node_modules', '.pnpm')
+      const link = path.join(store, dir, 'node_modules', 'kind-of')
+      const linkTo = async (v: string): Promise<void> => {
+        await rm(link, { force: true })
+        await mkdir(path.join(store, `kind-of@${v}`, 'node_modules', 'kind-of'), {
+          recursive: true,
+        })
+        await symlink(`../../kind-of@${v}/node_modules/kind-of`, link)
+      }
+      await write({
+        ...MANIFESTS,
+        'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+        'pnpm-lock.yaml': lock('2.0.0')
+          .replace(/\n  kind-of@1\.0\.0:[^\n]*\n[^\n]*\n/, '\n')
+          .replace('\n  kind-of@1.0.0: {}\n', ''),
+        'node_modules/.pnpm/lock.yaml': lock('1.0.0'),
+      })
+      await mkdir(path.dirname(link), { recursive: true })
+      await linkTo('2.0.0')
+      expect(await run(pnpm())).toBe('ok')
+      // CONTROL: the store still links the old one (a pull with no install).
+      await linkTo('1.0.0')
+      expect(await run(pnpm())).toContain(
+        'kind-of@1.0.0 is installed, and the lockfile does not list it',
+      )
+      // CONTROL: no link to read.
+      await rm(link, { force: true })
+      expect(await run(pnpm())).toContain(
+        'kind-of@1.0.0 is installed, and the lockfile does not list it',
+      )
+    })
+  }
+
   it('refuses an importer linking another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,

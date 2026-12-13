@@ -267,6 +267,7 @@ function pnpmCompare(
   }
   // Only what an importer reaches: `pnpm add`, `update` and `remove` keep
   // the package they replaced in the record until a plain `pnpm install`.
+  const linkedAsLockfile = storeLinks(root, want)
   const seen = new Set<string>()
   const queue = [...tree.importers].filter(([i]) => !skipped.has(i)).map(([, deps]) => deps)
   for (let deps = queue.pop(); deps !== undefined; deps = queue.pop()) {
@@ -283,10 +284,74 @@ function pnpmCompare(
       if (had !== undefined && wanted !== undefined && had !== wanted)
         return `${pkg} is installed from other bytes than the lockfile names`
       seen.add(key)
-      queue.push(reached)
+      queue.push(linkedAsLockfile(key, reached) ?? reached)
     }
   }
   return undefined
+}
+
+/**
+ * pnpm 11's filtered install relinks a package's dependency to the version
+ * a checkout's lockfile names but keeps the old one in its record under the
+ * same key (`launch-editor@2.14.1`'s shell-quote: 1.12.0 recorded, 1.10.0
+ * linked), so every run was refused until an unfiltered install. Where the
+ * record and the lockfile disagree on a package's dependencies, its links
+ * in `node_modules/.pnpm` decide: the lockfile's, when each one links there.
+ */
+function storeLinks(
+  root: string,
+  want: import('./pnpm.js').Lockfile,
+): (key: string, reached: ReadonlyMap<string, string>) => ReadonlyMap<string, string> | undefined {
+  const store = path.join(root, 'node_modules', '.pnpm')
+  let names: string[] | undefined
+  // pnpm's `depPathToFilename`: a long or mixed-case name is cut and
+  // hashed, so it is found by the part kept.
+  const dirOf = (key: string): string | undefined => {
+    const flat = key.replace(/[\\/:*?"<>|#]/g, '+')
+    const name = flat.includes('(') ? flat.replace(/\)$/, '').replace(/\)\(|\(|\)/g, '_') : flat
+    if (name.length <= 120 && name === name.toLowerCase()) return name
+    try {
+      names ??= readdirSync(store)
+    } catch {
+      names = []
+    }
+    const hits = names.filter((n) => {
+      const cut = n.lastIndexOf('_')
+      return cut > 0 && /^[0-9a-z]{16,}$/.test(n.slice(cut + 1)) && name.startsWith(n.slice(0, cut))
+    })
+    return hits.length === 1 ? hits[0] : undefined
+  }
+  const local = (v: string): boolean => /^(link|file|workspace):/.test(v)
+  return (key, reached) => {
+    const wanted = want.snapshots.get(key)
+    if (wanted === undefined) return undefined
+    const moved = [...new Set([...reached.keys(), ...wanted.keys()])].filter(
+      (n) => reached.get(n) !== wanted.get(n),
+    )
+    if (moved.length === 0) return undefined
+    const dir = dirOf(key)
+    if (dir === undefined) return undefined
+    for (const name of moved) {
+      const link = path.join(store, dir, 'node_modules', name)
+      const v = wanted.get(name)
+      const had = reached.get(name)
+      if ((v !== undefined && local(v)) || (had !== undefined && local(had))) return undefined
+      let target: string | undefined
+      try {
+        target = path.resolve(path.dirname(link), readlinkSync(link))
+      } catch {
+        target = undefined
+      }
+      if (v === undefined) {
+        if (target !== undefined) return undefined
+        continue
+      }
+      const to = dirOf(pnpmLock().snapshotKey(want, name, v))
+      if (to === undefined || target !== path.join(store, to, 'node_modules', name))
+        return undefined
+    }
+    return wanted
+  }
 }
 
 /**
