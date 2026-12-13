@@ -1398,6 +1398,12 @@ async function vxStores(
   cacheDir: string | undefined,
 ): Promise<string[]> {
   const root = toRealPath(workspaceRoot)
+  // Made if missing, so it is denied: a task granted `~/.cache/` could
+  // otherwise make another repository's store, restored unsandboxed by
+  // that repository's first run.
+  const home = storesHome()
+  if (home !== undefined && !atOrUnder(home, root))
+    await mkdir(home, { recursive: true, mode: 0o700 }).catch(() => {})
   const stores = [...vxStoreDirs(cacheDir)]
     .filter((p) => existsSync(p))
     .map(toRealPath)

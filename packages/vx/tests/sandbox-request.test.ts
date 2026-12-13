@@ -1472,6 +1472,26 @@ describe('a cache directory inside a project is a wall', () => {
 // around the cross-project wall and its own key. A `cacheDir` outside the
 // workspace (`VX_CACHE_DIR=~/vx-cache`) the same.
 describe('vx’s stores outside the workspace are denied', () => {
+  it('the stores are made and denied before any store exists', async () => {
+    const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-sandbox-home-')))
+    const saved = process.env['HOME']
+    try {
+      process.env['HOME'] = home
+      // A grant above the stores could make another repository's store.
+      const r = await sandboxRequestFor(
+        node(),
+        { allow: { write: [`${home}/`] } },
+        root,
+        undefined,
+        [],
+      )
+      expect(r.sandbox.baseDenyRead).toContain(storesUnder(home))
+    } finally {
+      process.env['HOME'] = saved
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('the stores and an outside cache directory are in the read deny', async () => {
     const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-sandbox-home-')))
     const saved = process.env['HOME']
