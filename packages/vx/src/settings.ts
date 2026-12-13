@@ -167,7 +167,7 @@ export const SETTINGS: readonly Setting[] = [
   {
     path: 'cache.dir',
     kind: { type: 'string' },
-    default: '`.vx/cache`, with entries in `~/.vx/<id>/cache`',
+    default: '`.vx/cache`, with entries in `~/.cache/vx/stores/<id>`',
     doc: "Where the cache lives (`'build/.vx-cache'`), relative to the workspace root; named, it holds the whole cache.",
     flag: { verb: 'run', name: '--cache-dir' },
   },

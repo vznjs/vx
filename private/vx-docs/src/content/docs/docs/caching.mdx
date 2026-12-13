@@ -342,7 +342,7 @@ Every new key adds an entry, and no run deletes one. `vx info` reports the size.
 [2m$[0m vx info
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx info[0m[4m[58;2;110;118;129m                                                                                                               [0m
-  [2mcache store     [0m  [38;2;203;213;225m~/.vx/3e72a2ed9be15889/cache (176 KB, shared by this workspace's checkouts)[0m
+  [2mcache store     [0m  [38;2;203;213;225m~/.cache/vx/stores/3e72a2ed9be15889 (176 KB, shared by this workspace's checkouts)[0m
   [2mcache versions  [0m  [38;2;203;213;225mkeys vx-cache-v56 · index schema v60[0m
   [2mcache entries   [0m  [38;2;203;213;225m13 (9.6 KB)[0m
 ```
@@ -427,7 +427,7 @@ With both flags, the age cut runs first, then the size cap.
 
 ### Free every workspace's cache
 
-`--global` clears the stores of every workspace on this machine, under `~/.vx`, and this workspace's run history, so `vx last` and `vx why` start over:
+`--global` clears the stores of every workspace on this machine, under `~/.cache/vx/stores`, and this workspace's run history, so `vx last` and `vx why` start over:
 
 ```sh
 vx cache clean --global --dry
@@ -463,7 +463,7 @@ Each field sits in a task in `vx.config.ts`. A task with `cache: true` also need
 
 The workspace settings that move the cache:
 
-- `cache.dir`<br/>where the cache lives. Unset, the index sits in `.vx/cache` and the entries in `~/.vx/<id>/cache`, shared by every checkout. Set, the folder you name holds both.
+- `cache.dir`<br/>where the cache lives. Unset, the index sits in `.vx/cache` and the entries in `~/.cache/vx/stores/<id>`, shared by every checkout. Set, the folder you name holds both.
 - `history.retention` · default `30d`<br/>how much run history a clean with a bound keeps.
 
 Every field of every task: [Tasks](../tasks/).
@@ -571,11 +571,11 @@ This run made no key, or there is no earlier run.
 vx cache clean [--older-than <duration>] [--max-size <size>] [--global] [--dry] [--format pretty|json] [--cache-dir <path>]
 ```
 
-- **no flag:** removes the whole cache, `.vx/cache` and this workspace's store `~/.vx/<id>/cache`.
+- **no flag:** removes the whole cache, `.vx/cache` and this workspace's store `~/.cache/vx/stores/<id>`.
 - `--older-than <duration>`: drops entries last used before then. `30d`, `24h`, `60m`, `30s`.
 - `--max-size <size>`: then drops the least recently used until under the size. `500M`, `5G`, `1T`.
 - `--dry`: says what would go and deletes nothing.
-- `--global`: with no bound, also clears every other workspace's store under `~/.vx`.
+- `--global`: with no bound, also clears every other workspace's store under `~/.cache/vx/stores`.
 - `--format json`: one object with `dry`, `evicted`, `bytesFreed`, `orphans`, `orphanBytes`, `historyRows`, `historyBytes`.
 - `--cache-dir <path>`: the cache a run with the same flag uses.
 

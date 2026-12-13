@@ -35,6 +35,7 @@ import {
   withheldLinkLine,
 } from '../src/sandbox/request.js'
 import type { ExecConfig } from '../src/config.js'
+import { storesUnder } from './helpers/stores.js'
 
 let root: string
 let dir: string
@@ -802,14 +803,14 @@ describe('a root project stops at the walls: nested projects, .git, .vx', () => 
 })
 
 // `.vx/cache` inside the workspace was refused, the store outside it was
-// not: `write: ['~/.vx/']` let a task plant artifacts and index rows in
+// not: a write grant on the stores let a task plant artifacts and index rows in
 // every repository's local cache, restored unsandboxed by a later run.
 describe("vx's own store outside the workspace", () => {
   let home = ''
   const was = process.env['HOME']
   beforeEach(async () => {
     home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-store-home-')))
-    await mkdir(path.join(home, '.vx'))
+    await mkdir(storesUnder(home), { recursive: true })
     process.env['HOME'] = home
   })
   afterEach(async () => {
@@ -819,16 +820,19 @@ describe("vx's own store outside the workspace", () => {
 
   it('a write grant at or inside it is refused, before anything is made', async () => {
     const cache = path.join(home, 'cache')
-    for (const grant of [`${home}/.vx/`, `${home}/.vx/x/`, `${home}/.vx/f.txt`, `${cache}/`]) {
+    const s = storesUnder(home)
+    for (const grant of [`${s}/`, `${s}/x/`, `${s}/f.txt`, `${cache}/`]) {
       await expect(
         sandboxRequestFor(node(), { allow: { write: [grant] } }, root, undefined, [], cache),
       ).rejects.toThrow("vx's own cache store, writable")
     }
-    expect(await kind(path.join(home, '.vx/x'))).toBe('none')
+    expect(await kind(path.join(s, 'x'))).toBe('none')
   })
 
   it('CONTROL: a grant above it or beside it stays', async () => {
-    for (const grant of [`${home}/`, `${home}/.vxa/`]) {
+    // `vx/helpers` beside the stores is no store.
+    const helpers = path.join(path.dirname(storesUnder(home)), 'helpers')
+    for (const grant of [`${home}/`, `${home}/.vxa/`, `${helpers}/`]) {
       const r = await sandboxRequestFor(node(), { allow: { write: [grant] } }, root, undefined)
       expect(r.sandbox.config.allowWrite).toEqual([grant.slice(0, -1)])
     }
@@ -1464,20 +1468,40 @@ describe('a cache directory inside a project is a wall', () => {
 
 // vx's stores outside the workspace were neither walled nor denied: a
 // sandboxed task with no grant read every project's cached outputs from
-// `~/.vx/<repo>/cache/store.db` (and every other repository's), around
-// the cross-project wall and its own key. A `cacheDir` outside the
-// workspace (`VX_CACHE_DIR=~/.cache/vx`) the same.
+// `<cache folder>/vx/stores/<repo>/store.db` (and every other repository's),
+// around the cross-project wall and its own key. A `cacheDir` outside the
+// workspace (`VX_CACHE_DIR=~/vx-cache`) the same.
 describe('vx’s stores outside the workspace are denied', () => {
-  it('~/.vx and an outside cache directory are in the read deny', async () => {
+  it('the stores are made and denied before any store exists', async () => {
     const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-sandbox-home-')))
     const saved = process.env['HOME']
     try {
       process.env['HOME'] = home
-      await mkdir(path.join(home, '.vx', 'repo', 'cache'), { recursive: true })
-      const outside = path.join(home, '.cache', 'vx')
+      // A grant above the stores could make another repository's store.
+      const r = await sandboxRequestFor(
+        node(),
+        { allow: { write: [`${home}/`] } },
+        root,
+        undefined,
+        [],
+      )
+      expect(r.sandbox.baseDenyRead).toContain(storesUnder(home))
+    } finally {
+      process.env['HOME'] = saved
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('the stores and an outside cache directory are in the read deny', async () => {
+    const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-sandbox-home-')))
+    const saved = process.env['HOME']
+    try {
+      process.env['HOME'] = home
+      await mkdir(path.join(storesUnder(home), 'repo'), { recursive: true })
+      const outside = path.join(home, 'vx-cache')
       await mkdir(outside, { recursive: true })
       const r = await sandboxRequestFor(node(), { allow: {} }, root, undefined, [], outside)
-      expect(r.sandbox.baseDenyRead).toContain(path.join(home, '.vx'))
+      expect(r.sandbox.baseDenyRead).toContain(storesUnder(home))
       expect(r.sandbox.baseDenyRead).toContain(outside)
       const inside = await sandboxRequestFor(
         node(),

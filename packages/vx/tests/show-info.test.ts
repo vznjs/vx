@@ -1153,12 +1153,12 @@ describe('vx info — the rendered rows', () => {
       ...healthy,
       workspaceRoot: path.join(home, 'w'),
       cacheDir: path.join(home, 'w', '.vx'),
-      cacheStore: path.join(home, '.vx', 'id', 'cache'),
+      cacheStore: path.join(home, '.cache', 'vx', 'stores', 'id'),
     }).split('\n')
     expect(out.filter((l) => /^ {2}(workspace root|cache )/.test(l))).toEqual([
       '  workspace root    ~/w',
       "  cache dir         ~/w/.vx (0 B, this workspace's run history)",
-      "  cache store       ~/.vx/id/cache (0 B, shared by this workspace's checkouts)",
+      "  cache store       ~/.cache/vx/stores/id (0 B, shared by this workspace's checkouts)",
       '  cache versions    keys vx-cache-v39 · index schema v28',
       '  cache entries     0 (0 B)',
     ])

@@ -1,7 +1,7 @@
 // A user with no passwd entry and no HOME (a container's arbitrary uid) has
 // no home directory, and `os.homedir()` throws there: every `vx run` crashed
 // as "a bug in vx" while loading `.vx/workspace.ts`. No home is an answer:
-// no shared store (`~/.vx`), no user `.npmrc`, and a `~` path refused by name.
+// no shared store (`~/.cache/vx/stores`), no user `.npmrc`, and a `~` path refused by name.
 import * as realOs from 'node:os'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'

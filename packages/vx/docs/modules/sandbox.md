@@ -789,7 +789,7 @@ and granted a credential store there as no store; never from a home
 at the root, `HOME=/` as Docker sets it for a user with no passwd entry,
 where `/opt/x` was `~opt/`, 2026-12-12), else absolute. A path under a deny
 entry other than the ones holding the project (a credential store or its
-link's target, `~/.vx` or a cache directory outside the workspace, the
+link's target, `~/.cache/vx/stores` or a cache directory outside the workspace, the
 repository's git data outside it) is named but never the suggested
 grant: an agent applies a suggestion as given, and `cat ~/.npmrc` was
 told to grant `../../home/.npmrc` until 2026-11-08. A note names
@@ -1208,7 +1208,7 @@ cached root task replayed a nested file's old bytes; a file grant there
 workspace writable, `.git` included (item 1010). The request now carries
 the node's nested project directories, and with the root's `.git`, `.vx/cache`
 and the run's cache directory when it lies in the workspace (a `cache.dir`
-inside a project was writable to a task granted it, L-24) they are walls (outside the workspace, `~/.vx` and a cache directory there refuse a write grant at or inside them, `refuseStoreWrites`: `write: ['~/.vx/']` planted outputs in every repository's local cache): on Linux a read grant containing one is punched
+inside a project was writable to a task granted it, L-24) they are walls (outside the workspace, `~/.cache/vx/stores` and a cache directory there refuse a write grant at or inside them, `refuseStoreWrites`: `write: ['~/.vx/']` planted outputs in every repository's local cache): on Linux a read grant containing one is punched
 around it (`punchWalls`, the write-path punch with the wall dropped), on
 macOS each wall is a read deny, which SRT emits after a literal grant
 holding it so that the deny wins (B-4), and

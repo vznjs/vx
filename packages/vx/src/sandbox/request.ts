@@ -34,6 +34,7 @@ import {
   relPosix,
   restorableOutput,
   scannable,
+  storesHome,
   UserError,
 } from '../util/index.js'
 
@@ -1377,8 +1378,14 @@ async function credentialStores(
   return (await Promise.all(stores.map((p) => denyAround(toRealPath(p), writes)))).flat()
 }
 
+/** The stores' home (`resolveStoreRoot` reads the same) and a named cache dir. */
+function vxStoreDirs(cacheDir: string | undefined): string[] {
+  const stores = storesHome()
+  return [...(stores === undefined ? [] : [stores]), ...(cacheDir === undefined ? [] : [cacheDir])]
+}
+
 /**
- * vx's own stores outside the workspace: `~/.vx`, which holds every
+ * vx's own stores outside the workspace: `~/.cache/vx/stores`, holding every
  * repository's shared store (`resolveStoreRoot`), and a cache directory
  * configured outside it. The rest of home stays readable, so without this
  * a task with no grant read every project's cached outputs, around the
@@ -1391,9 +1398,13 @@ async function vxStores(
   cacheDir: string | undefined,
 ): Promise<string[]> {
   const root = toRealPath(workspaceRoot)
-  // HOME first, as `resolveStoreRoot` reads it.
-  const home = process.env['HOME'] || homedir()
-  const stores = [path.join(home, '.vx'), ...(cacheDir === undefined ? [] : [cacheDir])]
+  // Made if missing, so it is denied: a task granted `~/.cache/` could
+  // otherwise make another repository's store, restored unsandboxed by
+  // that repository's first run.
+  const home = storesHome()
+  if (home !== undefined && !atOrUnder(home, root))
+    await mkdir(home, { recursive: true, mode: 0o700 }).catch(() => {})
+  const stores = [...vxStoreDirs(cacheDir)]
     .filter((p) => existsSync(p))
     .map(toRealPath)
     .filter((p) => !atOrUnder(root, p) && !atOrUnder(p, root))
@@ -1402,9 +1413,9 @@ async function vxStores(
 
 /**
  * Refuse a write grant at or inside vx's own stores outside the workspace
- * (`~/.vx`, which holds every repository's local cache, and a cache
- * directory configured outside it), as `.vx/cache` inside it is refused: a
- * task granted `~/.vx/` planted artifacts and index rows another run
+ * (`~/.cache/vx/stores`, which holds every repository's local cache, and a
+ * cache directory configured outside it), as `.vx/cache` inside it is
+ * refused: a task granted the stores planted artifacts and index rows another run
  * restores unsandboxed. A grant above one (`~/`) stays: the store is denied
  * around it (`vxStores`). Judged before anything is made for a grant.
  */
@@ -1414,8 +1425,7 @@ function refuseStoreWrites(
   cacheDir: string | undefined,
 ): void {
   const root = toRealPath(workspaceRoot)
-  const home = process.env['HOME'] || homedir()
-  const stores = [path.join(home, '.vx'), ...(cacheDir === undefined ? [] : [cacheDir])]
+  const stores = vxStoreDirs(cacheDir)
     .map(toRealPath)
     .filter((p) => !atOrUnder(p, root))
   // The grant as named, and the bind it makes: a file grant binds its

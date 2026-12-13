@@ -20,7 +20,7 @@ import { flagHint, formatValue, refuse, refusedWord, seeHelp } from './help.js'
 import {
   errorCode,
   formatBytes,
-  homeDir,
+  storesHome,
   isUserError,
   UserError,
   nearest,
@@ -131,7 +131,7 @@ interface PruneArgs {
   format?: 'pretty' | 'json'
   /** `--cache-dir`: prune the cache a run with the same flag uses. */
   cacheDir?: string
-  /** `--global`: clear every workspace's store under `~/.vx`. */
+  /** `--global`: clear every workspace's store under `~/.cache/vx/stores`. */
   global?: boolean
   error?: string
 }
@@ -212,7 +212,7 @@ export function parsePruneArgs(args: readonly string[]): PruneArgs {
   }
   if (out.global === true && out.cacheDir !== undefined) {
     return {
-      error: `--global clears the stores under ~/.vx and takes no --cache-dir${seeHelp('cache')}`,
+      error: `--global clears the stores under ~/.cache/vx/stores and takes no --cache-dir${seeHelp('cache')}`,
     }
   }
   return out
@@ -226,7 +226,7 @@ async function cleanCmd(args: readonly string[]): Promise<number> {
   try {
     root = await findWorkspaceRoot(cwd)
   } catch (err) {
-    // `--global` frees what every workspace left under ~/.vx: run from
+    // `--global` frees what every workspace left in the stores: run from
     // outside one, it was refused with `vx init` as the fix.
     if (
       isUserError(err) &&
@@ -248,7 +248,7 @@ async function cleanCmd(args: readonly string[]): Promise<number> {
   // plugin's edit of it — `vx run` and `vx cache clean` must operate on the
   // same directory or prune silently no-ops against the wrong path. A dry run
   // only reads: it never resets the index. The store `vx run` keeps entries in
-  // (`~/.vx/<id>/cache`): with the index deleted, a prune followed nothing and
+  // (`~/.cache/vx/stores/<id>`): with the index deleted, a prune followed nothing and
   // said 0 while every entry stayed restorable.
   let dir: string
   let storeRoot: string | null = null
@@ -388,8 +388,8 @@ export interface ClearResult {
 /**
  * `vx cache clean` with no bound: delete the cache directory (its index, run
  * history and any artifacts kept beside it) and the store its index names
- * (`~/.vx/<id>/cache`, shared by the repository's checkouts), as `nx reset`
- * does. `--global` takes every store under `~/.vx` too. The workspace config,
+ * (`~/.cache/vx/stores/<id>`, shared by the repository's checkouts), as `nx
+ * reset` does. `--global` takes every store there too. The workspace config,
  * the lock and `.vx/.gitignore` sit outside them all. A directory the user
  * named (`cache.dir`) may be shared (`build/`, `~/.cache`): there only what vx
  * wrote goes.
@@ -451,7 +451,7 @@ async function clearHeld(
     // cache): the store it names is deleted only when it is one, and this
     // workspace's: an index copied from another named that one's store.
     if (store !== undefined && store !== storeRoot && isStore(store)) {
-      const id = path.basename(path.dirname(path.resolve(store)))
+      const id = path.basename(path.resolve(store))
       if ((await repoIdsOf(root)).includes(id)) targets.push(store)
     }
     // Today's store too: the next run reads it, whichever store the index
@@ -459,13 +459,11 @@ async function clearHeld(
     if (storeRoot !== null) targets.push(storeRoot)
   } else if (storeRoot !== null) targets.push(storeRoot)
   if (parsed.global === true) {
-    const home = homeDir()
-    const vxHome = home === undefined ? undefined : path.join(home, '.vx')
-    const ids = vxHome !== undefined && existsSync(vxHome) ? readdirSync(vxHome) : []
-    // `~/.vx` is not vx's alone to fill: a `cache` directory with no
-    // store.db is someone else's and stays.
+    const stores = storesHome()
+    const ids = stores !== undefined && existsSync(stores) ? readdirSync(stores) : []
+    // A folder there with no store.db is not a store and stays.
     for (const id of ids) {
-      const store = path.join(vxHome!, id, 'cache')
+      const store = path.join(stores!, id)
       if (isStore(store)) targets.push(store)
     }
   }
@@ -639,12 +637,12 @@ function removeBlocked(t: string, whole: boolean): string | null {
   }
 }
 
-/** A store's shape: `<home>/.vx/<id>/cache` holding its `store.db`. */
+/** A store's shape: `<cache home>/vx/stores/<id>` holding its `store.db`. */
 function isStore(stored: string): boolean {
   const dir = path.resolve(stored)
   return (
-    path.basename(dir) === 'cache' &&
-    path.basename(path.dirname(path.dirname(dir))) === '.vx' &&
+    path.basename(path.dirname(dir)) === 'stores' &&
+    path.basename(path.dirname(path.dirname(dir))) === 'vx' &&
     existsSync(path.join(dir, 'store.db'))
   )
 }

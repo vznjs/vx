@@ -59,7 +59,7 @@ async function pages(dir: string): Promise<string[]> {
 }
 
 /** The block with its comments and string literals blanked: a
- *  `~/.vx/<id>/cache` comment or a `'Bearer …'` string is prose, not a
+ *  `~/.cache/vx/stores/<id>` comment or a `'Bearer …'` string is prose, not a
  *  placeholder. */
 function codeOnly(block: string): string {
   return block.replace(/\/\/[^\n]*|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g, '')

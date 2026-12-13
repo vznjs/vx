@@ -1935,7 +1935,7 @@ of its reads under it, unless git tracks a file under it: that file
 fails its task as unreadable, as git cannot say whether it changed.
 
 By default the entries and their artifacts live in a **shared store**
-in `~/.vx/<id>/cache`, and each workspace keeps only its own index in
+in `~/.cache/vx/stores/<id>`, and each workspace keeps only its own index in
 its `.vx/cache`: every checkout of the repository hits what another
 saved (a second clone, a worktree), and none reads another's history.
 Task timings are shared too: `task_durations`, what a duration forecast
@@ -1955,15 +1955,19 @@ shallow clone with no remote) shares nothing: its workspace holds its
 entries, and once it has an identity (its first commit) the next run
 moves them into the store, so they still replay. Rewriting the first
 commit with no remote (`commit --amend`, `rebase --root`) is a new id and
-an empty store; the old one stays in `~/.vx` until removed by hand.
+an empty store; the old one stays in `~/.cache/vx/stores` until removed by hand.
 A user with no home directory (no `HOME` and no passwd entry, as a
-container's arbitrary uid runs) has no `~/.vx`: its workspace holds its
+container's arbitrary uid runs) has no `~/.cache/vx/stores`: its workspace holds its
 entries, as one with no identity does.
-Each level of `~/.vx` is
+The store sits in the platform's cache folder, as pnpm's does:
+`$XDG_CACHE_HOME/vx/stores/<id>` when `XDG_CACHE_HOME` is an absolute
+path, else `~/Library/Caches/vx/stores/<id>` on macOS and
+`~/.cache/vx/stores/<id>` elsewhere. This page writes the Linux default.
+Each of `vx`, `vx/stores` and `<id>` is
 owner-only; vx closes one of yours that others can read (chmod 700), and one others can write, or owned by another user, is not used. Design: [`design/shared-store-2026-10.md`](./design/shared-store-2026-10.md).
 
 ```text
-~/.vx/<id>/cache/                           the shared store
+~/.cache/vx/stores/<id>/                           the shared store
 ├── store.db                                entries, entry_stdout, output_files,
 │                                           entry_inputs, task_durations,
 │                                           task_outcomes, blob_sizes,

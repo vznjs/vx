@@ -4,6 +4,8 @@
 // history and cannot be edited. tests/site-upgrading.unsafe.test.ts holds every
 // paragraph of the release list to the site's readability rules.
 export const SAY: Readonly<Record<string, string>> = {
+  'feat(cache)!: keep the store in the platform cache folder':
+    'Cached tasks miss once after the upgrade. The store moves to `~/.cache/vx/stores`, or `~/Library/Caches/vx/stores` on macOS.\n\nvx does not read or clean the old `~/.vx`: delete it.',
   'fix(sandbox)!: match a glob grant exactly on Linux and macOS':
     "A sandbox glob grant gives a folder it matches, not its contents. On Linux `read: ['src/*']` does not read `src/sub/a.txt`. On macOS a write glob does not cover what is in a folder it matches.\n\nWrite `src/**` for a folder's contents.",
   'refactor(workspace)!: drop prettier, biome and eslint logic from init':

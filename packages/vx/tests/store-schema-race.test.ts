@@ -23,7 +23,7 @@ async function tmp(): Promise<string> {
 }
 
 /**
- * A store shaped as `~/.vx/<id>/cache`, inside the test's own directory.
+ * A store shaped as `~/.cache/vx/stores/<id>`, inside the test's own directory.
  * The cache checks the two levels above a store as the user's own: at
  * `<tmp>/store` the first was the temp dir itself, which a bare host's
  * world-writable `/tmp` fails, so the store fell back to the index.

@@ -128,7 +128,9 @@ Off CI, vx never uploads unless you name the remote. A laptop's untracked tool c
 
 <Deeper level="details" title="Where the cache lives">
 
-Every checkout of one repository shares a store in `~/.vx/<id>/cache`. A second clone or a git worktree hits what the first saved. Each checkout keeps its own run history in `.vx/cache`.
+Every checkout of one repository shares a store in `~/.cache/vx/stores/<id>`. A second clone or a git worktree hits what the first saved. Each checkout keeps its own run history in `.vx/cache`.
+
+The store sits in your system's cache folder. On macOS that is `~/Library/Caches/vx/stores/<id>`. Set `XDG_CACHE_HOME` to move it to `$XDG_CACHE_HOME/vx/stores/<id>`.
 
 An output that holds its checkout's absolute path breaks in another checkout. Give that workspace its own folder with `cache: { dir }`: see [Workspace](../../workspace/).
 

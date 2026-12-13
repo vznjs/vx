@@ -1,6 +1,6 @@
 // The default cache layout (v32): each workspace keeps its index, history
 // and memos in its own `.vx/cache`, and the entries and artifacts live in
-// its repository's store under `~/.vx/<id>/cache`, so one checkout hits what
+// its repository's store under `~/.cache/vx/stores/<id>`, so one checkout hits what
 // another saved and another repository does not. The
 // suite runs with VX_CACHE_DIR set (vx.config.ts); every row here unsets
 // it and points HOME at a temp directory of its own.
@@ -56,9 +56,20 @@ const ORIGIN = 'https://github.com/acme/app.git'
 
 /** The one store under the home, wherever its repository id put it. */
 async function stores(): Promise<string[]> {
-  const glob = new Bun.Glob('*/cache/store.db')
-  const found = await Array.fromAsync(glob.scan({ cwd: path.join(home, '.vx') }))
-  return found.map((f) => path.join(home, '.vx', path.dirname(f))).sort()
+  if (!existsSync(storesDir())) return []
+  const glob = new Bun.Glob('*/store.db')
+  const found = await Array.fromAsync(glob.scan({ cwd: storesDir() }))
+  return found.map((f) => path.join(storesDir(), path.dirname(f))).sort()
+}
+
+/** Where every store sits under the test's home: the platform's cache folder. */
+function storesDir(): string {
+  return path.join(vxDir(), 'stores')
+}
+
+function vxDir(): string {
+  const caches = process.platform === 'darwin' ? ['Library', 'Caches'] : ['.cache']
+  return path.join(home, ...caches, 'vx')
 }
 
 async function store(): Promise<string> {
@@ -183,7 +194,7 @@ describe('the shared store', () => {
     const b = await workspace()
     await build(a)
     expect((await build(b)).status).toBe('success')
-    expect(existsSync(path.join(home, '.vx'))).toBe(false)
+    expect(existsSync(storesDir())).toBe(false)
     expect(existsSync(path.join(a.root, '.vx', 'own', 'cache.db'))).toBe(true)
   })
 
@@ -201,7 +212,8 @@ describe('the shared store', () => {
 
   it('an unusable store keeps the entries in the workspace, in silence', async () => {
     // A file where the store's root should be: mkdir fails as any user.
-    await writeFile(path.join(home, '.vx'), '')
+    await mkdir(path.dirname(vxDir()), { recursive: true })
+    await writeFile(vxDir(), '')
     const a = await workspace()
     expect((await build(a)).status).toBe('success')
     expect((await build(a)).status).toBe('cache-hit')
@@ -213,29 +225,29 @@ describe('the shared store', () => {
     })
   })
 
-  it('a ~/.vx of ours open to other users is closed to 700 and used', async () => {
-    await mkdir(path.join(home, '.vx'), { mode: 0o755 })
-    await chmod(path.join(home, '.vx'), 0o755)
+  it('the vx cache folder of ours open to other users is closed to 700 and used', async () => {
+    await mkdir(vxDir(), { recursive: true, mode: 0o755 })
+    await chmod(vxDir(), 0o755)
     const a = await workspace()
     expect((await build(a)).status).toBe('success')
     expect([
-      (statSync(path.join(home, '.vx')).mode & 0o777).toString(8),
+      (statSync(vxDir()).mode & 0o777).toString(8),
       said(a),
       (await stores()).length,
     ]).toEqual(['700', { log: ['task app#build success'], err: [] }, 1])
   })
 
-  it('a ~/.vx others could write is not used: what they planted stays out of reach', async () => {
+  it('a vx cache folder others could write is not used: what they planted stays out of reach', async () => {
     // Closing it to 700 would keep a link or an entry another user had
     // already put there; the workspace's own cache is used instead.
-    await mkdir(path.join(home, '.vx'), { mode: 0o777 })
-    await chmod(path.join(home, '.vx'), 0o777)
+    await mkdir(vxDir(), { recursive: true, mode: 0o777 })
+    await chmod(vxDir(), 0o777)
     const a = await workspace()
     expect((await build(a)).status).toBe('success')
     // CONTROL: the run cached, in the workspace, so the store was refused,
     // not every cache.
     expect([
-      (statSync(path.join(home, '.vx')).mode & 0o777).toString(8),
+      (statSync(vxDir()).mode & 0o777).toString(8),
       (await stores()).length,
       existsSync(path.join(a.root, '.vx', 'cache', 'store.db')),
       said(a),
@@ -245,8 +257,7 @@ describe('the shared store', () => {
   it('makes each level of the store owner-only', async () => {
     const a = await workspace()
     await build(a)
-    const root = path.join(home, '.vx', (await repoIdOf(a.root))!)
-    for (const d of [path.join(home, '.vx'), root, path.join(root, 'cache')]) {
+    for (const d of [vxDir(), storesDir(), path.join(storesDir(), (await repoIdOf(a.root))!)]) {
       expect((statSync(d).mode & 0o777).toString(8)).toBe('700')
     }
   })
@@ -279,7 +290,7 @@ describe('the shared store', () => {
     // commit gives the repository an identity, and so a store.
     const a = await workspace('hi\n', null)
     await build(a)
-    expect(existsSync(path.join(home, '.vx'))).toBe(false)
+    expect(existsSync(storesDir())).toBe(false)
     gitIn(a.root)('add', '-A')
     gitIn(a.root)('-c', 'user.email=t@vx', '-c', 'user.name=t', 'commit', '-q', '-m', 'first')
     await rm(path.join(a.pkg, 'out.txt'))
@@ -343,7 +354,7 @@ describe('the shared store', () => {
     // No remote and no commit yet: nothing a second clone would agree on.
     const a = await workspace('hi\n', null)
     await build(a)
-    expect(existsSync(path.join(home, '.vx'))).toBe(false)
+    expect(existsSync(storesDir())).toBe(false)
     expect(
       rows(a, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'entries'"),
     ).toEqual([{ name: 'entries' }])
@@ -403,12 +414,34 @@ describe('the shared store', () => {
 })
 
 describe('resolveStoreRoot', () => {
-  it('is ~/.vx/<repo id>/cache on every platform', async () => {
-    process.env['XDG_CACHE_HOME'] = '/elsewhere'
+  it('is <platform cache folder>/vx/stores/<repo id>, as pnpm places its own', async () => {
     const a = await workspace()
+    const caches = process.platform === 'darwin' ? 'Library/Caches' : '.cache'
     expect(await resolveStoreRoot(a.root, null)).toBe(
-      path.join(home, '.vx', (await repoIdOf(a.root))!, 'cache'),
+      `${home}/${caches}/vx/stores/${(await repoIdOf(a.root))!}`,
     )
+  })
+
+  it('follows an absolute XDG_CACHE_HOME and ignores a relative one', async () => {
+    const a = await workspace()
+    const id = (await repoIdOf(a.root))!
+    process.env['XDG_CACHE_HOME'] = '/elsewhere'
+    expect(await resolveStoreRoot(a.root, null)).toBe(path.join('/elsewhere', 'vx', 'stores', id))
+    process.env['XDG_CACHE_HOME'] = 'rel'
+    expect(await resolveStoreRoot(a.root, null)).toBe(path.join(storesDir(), id))
+  })
+
+  it('a run saves into the XDG cache home, nothing into ~/.vx or the default', async () => {
+    const xdg = path.join(home, 'xdg')
+    process.env['XDG_CACHE_HOME'] = xdg
+    const a = await workspace()
+    await build(a)
+    const id = (await repoIdOf(a.root))!
+    expect([
+      existsSync(path.join(xdg, 'vx', 'stores', id, 'store.db')),
+      existsSync(path.join(home, '.vx')),
+      existsSync(vxDir()),
+    ]).toEqual([true, false, false])
   })
 
   it('is null when the workspace names its cache dir', async () => {

@@ -1,6 +1,6 @@
 // `vx cache clean` with no bound, through the real binary: it deletes the
-// workspace's `.vx/cache` and the store its index names (`~/.vx/<id>/cache`),
-// and nothing else in `.vx`; `--global` takes every store under `~/.vx`.
+// workspace's `.vx/cache` and the store its index names (`~/.cache/vx/stores/<id>`),
+// and nothing else in `.vx`; `--global` takes every store.
 // Before it, a bare prune was refused and the docs said to delete the
 // store by hand (2026-10-14). A bounded clean's history prune is here too:
 // it shares the workspace and the binary.
@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 import { holdCacheDir, holdStore, vxCacheEntries } from '../src/cache/index.js'
 import { acquireRunLock } from '../src/orchestrator/index.js'
+import { storesUnder } from './helpers/stores.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
 const TIMEOUT = 30_000
@@ -46,11 +47,10 @@ describe('vx cache clean with no bound clears the cache', () => {
     ])
     return { code, out, err }
   }
-  /** The repo's store under the fake home: `~/.vx/<id>/cache`. */
+  /** The repo's store under the fake home: `<cache folder>/vx/stores/<id>`. */
   const store = (): string => {
-    const vxHome = path.join(home, '.vx')
-    const [id] = readdirSync(vxHome)
-    return path.join(vxHome, id!, 'cache')
+    const [id] = readdirSync(storesUnder(home))
+    return path.join(storesUnder(home), id!)
   }
 
   beforeEach(async () => {
@@ -107,15 +107,15 @@ describe('vx cache clean with no bound clears the cache', () => {
   )
 
   it(
-    '--global clears every store under ~/.vx and nothing else there; a bound with it is refused',
+    '--global clears every store and nothing else there; a bound with it is refused',
     async () => {
       expect((await vx(['run', 'build', '--all'])).code).toBe(0)
       const st = store()
-      const other = path.join(home, '.vx', 'another-repo', 'cache')
+      const other = path.join(storesUnder(home), 'another-repo')
       await Bun.write(path.join(other, 'store.db'), 'x')
-      // A `cache` directory with no store.db is not a store: --global
-      // deleted it whole, as it deleted any `~/.vx/*/cache`.
-      const notStore = path.join(home, '.vx', 'mine', 'cache')
+      // A directory with no store.db is not a store: --global deleted it
+      // whole, as it deleted any store-shaped one.
+      const notStore = path.join(storesUnder(home), 'mine')
       await Bun.write(path.join(notStore, 'keep.txt'), 'mine')
       const bounded = await vx(['cache', 'clean', '--global', '--older-than', '1d'])
       expect([bounded.code, existsSync(other)]).toEqual([1, true])
@@ -128,7 +128,7 @@ describe('vx cache clean with no bound clears the cache', () => {
         false,
         false,
       ])
-      expect(existsSync(path.join(home, '.vx'))).toBe(true)
+      expect(existsSync(storesUnder(home))).toBe(true)
     },
     TIMEOUT,
   )
@@ -266,6 +266,7 @@ describe('vx cache clean with no bound clears the cache', () => {
     'clears an index SQLite cannot read, the recovery its own refusal names',
     async () => {
       expect((await vx(['run', 'build', '--all'])).code).toBe(0)
+      const st = store()
       const db = path.join(root, '.vx', 'cache', 'cache.db')
       for (const f of ['', '-wal', '-shm']) await rm(db + f, { force: true })
       await Bun.write(db, 'not a database '.repeat(200))
@@ -273,7 +274,7 @@ describe('vx cache clean with no bound clears the cache', () => {
       const r = await vx(['cache', 'clean'])
       expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: '' })
       expect(existsSync(path.join(root, '.vx', 'cache'))).toBe(false)
-      expect(existsSync(store())).toBe(false)
+      expect(existsSync(st)).toBe(false)
     },
     TIMEOUT,
   )
@@ -723,7 +724,7 @@ describe('vx cache clean with no bound clears the cache', () => {
       // An index copied or committed from another workspace named that
       // workspace's store, and the clear deleted it: it has a store's shape.
       expect((await vx(['run', 'build', '--all'])).code).toBe(0)
-      const other = path.join(home, '.vx', '0123456789abcdef', 'cache')
+      const other = path.join(storesUnder(home), '0123456789abcdef')
       cpSync(store(), other, { recursive: true })
       const db = new Database(path.join(root, '.vx', 'cache', 'cache.db'))
       db.query("UPDATE schema_meta SET value = ? WHERE key = 'store_dir'").run(other)

@@ -1,4 +1,4 @@
-// A test never writes the real home's shared store (`~/.vx/<repo>`): one
+// A test never writes the real home's shared store (`~/.cache/vx/stores/<repo>`): one
 // that does leaves a store per fixture repo on the developer's disk (457 MB
 // on one host, 2026-10-21). Fails the process that added one. The store of
 // this repository is not a fixture's: the vx running the suite writes it, as
@@ -7,12 +7,14 @@
 // repository's projects is taken as its own; an empty one is a few KB.
 import { Database } from 'bun:sqlite'
 import { readdirSync } from 'node:fs'
-import { homedir } from 'node:os'
 import path from 'node:path'
 import { afterAll } from 'bun:test'
+import { storesHome } from '../../src/util/paths.js'
 import { repoIdOf } from '../../src/workspace/repo-id.js'
 
-const store = path.join(homedir(), '.vx')
+// Before cache-dir-env.ts drops XDG_CACHE_HOME: a child spawned with no
+// `env` still reads it.
+const store = storesHome() ?? '/nonexistent'
 const list = (): Set<string> => {
   try {
     return new Set(readdirSync(store))
@@ -28,7 +30,7 @@ const own = repoIdOf(path.resolve(import.meta.dir, '../../../..'))
 function holdsForeign(dir: string): boolean {
   let db: Database | undefined
   try {
-    db = new Database(path.join(store, dir, 'cache', 'store.db'), { readonly: true })
+    db = new Database(path.join(store, dir, 'store.db'), { readonly: true })
     return db.query("SELECT 1 FROM entries WHERE project NOT LIKE '@vzn/%' LIMIT 1").get() !== null
   } catch {
     // No database (yet), or no entries table: nothing saved in it.

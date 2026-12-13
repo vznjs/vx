@@ -93,7 +93,7 @@ ever end the other way?" is one lookup. Nothing is uploaded: it reads
 the same local `cache.db` as `vx why` and `vx last`.
 
 It works from the second run of a key on your machine. The record lives
-under `~/.vx`, so every worktree of the repo shares it.
+under `~/.cache/vx/stores`, so every worktree of the repo shares it.
 
 ## What it is not
 

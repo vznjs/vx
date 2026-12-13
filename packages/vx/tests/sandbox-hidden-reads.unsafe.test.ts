@@ -12,6 +12,7 @@ import { run } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, git, makeWorkspace } from './helpers/workspace.js'
 import { BIN } from './helpers/vx.js'
+import { storesUnder } from './helpers/stores.js'
 
 const available = await sandboxAvailable('sandbox hidden reads test')
 const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
@@ -465,7 +466,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
 
 // The hint named a credential store as the grant to add: `cat ~/.npmrc`
 // got `allow: { read: ['../../home/dot/npmrc'] }`, its link's target, and
-// an agent applies a suggested grant as given. A store, vx's own `~/.vx`
+// an agent applies a suggested grant as given. A store, vx's own stores
 // and what else is walled outside the workspace are named, never granted.
 
 describe.skipIf(!available || process.platform !== 'linux')('a hidden store', () => {
@@ -480,16 +481,16 @@ describe.skipIf(!available || process.platform !== 'linux')('a hidden store', ()
     const ws = path.join(root, 'ws')
     await mkdir(path.join(home, '.config', 'gh'), { recursive: true })
     await mkdir(path.join(home, 'dot'), { recursive: true })
-    await mkdir(path.join(home, '.vx'), { recursive: true })
+    await mkdir(storesUnder(home), { recursive: true })
     await writeFile(path.join(home, 'dot', 'npmrc'), 'tok\n')
     await symlink(path.join(home, 'dot', 'npmrc'), path.join(home, '.npmrc'))
     await writeFile(path.join(home, '.config', 'gh', 'hosts.yml'), 'h\n')
-    await writeFile(path.join(home, '.vx', 'probe'), 'p\n')
+    await writeFile(path.join(storesUnder(home), 'probe'), 'p\n')
     await mkdir(path.join(ws, 'app'), { recursive: true })
     await writeFile(path.join(ws, 'tsconfig.base.json'), '{}\n')
     await Bun.write(path.join(ws, '.vx/workspace.mjs'), 'export default {}\n')
     // The shell opens each store: Ubuntu 26's cat (uutils) stats first,
-    // and strace traces no stat, so `cat ~/.vx/probe` left no record of
+    // and strace traces no stat, so `cat <store>/probe` left no record of
     // the wall on CI (sandbox-runtime.md names the gap).
     const task = (command: string) =>
       `{ exec: { command: ${JSON.stringify(command)}, sandbox: { allow: { read: ['.'] } } } }`
@@ -498,7 +499,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a hidden store', ()
       `export default { tasks: {
   npmrc: ${task('cat < ~/.npmrc')},
   gh: ${task('cat < ~/.config/gh/hosts.yml')},
-  vx: ${task('cat < ~/.vx/probe')},
+  vx: ${task('cat < ~/.cache/vx/stores/probe')},
   both: ${task('cat < ~/.npmrc; cat < ../tsconfig.base.json; false')},
 } }
 `,
@@ -526,7 +527,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a hidden store', ()
     expect([hint('npmrc'), hint('gh'), hint('vx'), hint('both')]).toEqual([
       `${said}, which are not reported as violations: ${npmrc}. ${walled}`,
       `${said}, which are not reported as violations: ${home}/.config/gh/hosts.yml. ${walled}`,
-      `${said}, which are not reported as violations: ${home}/.vx/probe. ${walled}`,
+      `${said}, which are not reported as violations: ${storesUnder(home)}/probe. ${walled}`,
       `${said}, which are not reported as violations: ${npmrc}, ${ws}/tsconfig.base.json. ` +
         "If the task reads one, grant it, e.g. `allow: { read: ['../tsconfig.base.json'] }`.",
     ])

@@ -780,7 +780,7 @@ setting.
 | `--no-cache` | no cache reads or writes; outputs are left alone. Default: off |
 | `--force` | run every task, then save over the cache's entry. Default: off |
 | `--cache-policy <spec>` | reads and writes per cache: `local:rw,remote:r`. Default: every cache reads and writes |
-| `--cache-dir <path>` | where the local cache lives. Default: `.vx/cache`, entries in `~/.vx/<id>/cache` |
+| `--cache-dir <path>` | where the local cache lives. Default: `.vx/cache`, entries in `~/.cache/vx/stores/<id>` |
 | `--cache-download <mode>` | `all`, `toplevel` or `none`: which remotely run outputs come home. Default: `all` |
 | `--cache-concurrency-download <n>` | remote downloads at once. Default: 64 to 96, by cores |
 | `--cache-concurrency-upload <n>` | uploads at once, per remote. Default: 64 to 96, by cores |

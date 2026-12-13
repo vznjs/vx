@@ -45,7 +45,7 @@ const isLive = (f: string): boolean => f.endsWith('.live.test.ts')
  * the rest is the same code on the same Bun (2026-10-22).
  */
 const PLATFORM_TESTS =
-  /^(archive|artifact|restore|builtins-restore|tar|scan-tar|zstd|sandbox|seatbelt|kill-tree|task-tree-kill|signal|stop-signal|watch|sqlite|config-umask|fs-clock|cache(?=\.)|cache-(close|disk-full|open-busy|out-of-fds|store|unreadable)|disk-full|committed-case|tmpdir|util-procfs|util-which|proc-sample|runner|linked-inputs|output-(links|empty-dir)|file-url-paths|repeated-runs|affected-unicode|git-enum-unicode|stale-hit-git-enumeration|bun-test-import-descriptors|completions-shells|hide-env)[-.]/
+  /^(archive|artifact|restore|builtins-restore|tar|scan-tar|zstd|sandbox|seatbelt|kill-tree|task-tree-kill|signal|stop-signal|watch|sqlite|config-umask|fs-clock|cache(?=\.)|cache-(close|disk-full|open-busy|out-of-fds|store|unreadable)|disk-full|committed-case|tmpdir|util-procfs|util-which|proc-sample|runner|linked-inputs|output-(links|empty-dir)|file-url-paths|repeated-runs|affected-unicode|git-enum-unicode|stale-hit-git-enumeration|bun-test-import-descriptors|completions-shells|hide-env|shared-store)[-.]/
 
 export function testFiles(suite: Suite = 'safe', platform = false): string[] {
   return readdirSync(TESTS)

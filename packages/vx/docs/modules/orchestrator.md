@@ -5115,7 +5115,7 @@ fails silently if a release does not match its charge.
 ### Purpose
 
 Core applies NO plugin on its own and ships none. Running a command
-here and caching it on this machine (`~/.vx/<id>/cache`, or a named
+here and caching it on this machine (`~/.cache/vx/stores/<id>`, or a named
 `cache.dir`) are not plugins but core's FLOOR:
 `resolveExecutors` appends `localExecutor()` (`src/orchestrator/local-executor.ts`)
 to the tail of every executor list and `resolveCache` puts the host's

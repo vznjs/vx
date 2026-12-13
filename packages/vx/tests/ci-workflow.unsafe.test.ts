@@ -363,7 +363,7 @@ describe('vx-worker.yml', () => {
     })
   })
 
-  // A worker saving to ~/.vx while a shard runs failed the shard's home
+  // A worker saving to the home store while a shard runs failed the shard's home
   // guard (2026-10-22): the worker keeps its store out of home.
   it("keeps the worker's store out of home", () => {
     // `runner` is a step's context, not a job's: a job env naming it is a

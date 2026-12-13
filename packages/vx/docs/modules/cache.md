@@ -480,13 +480,13 @@ Determinism notes:
 ### Storage layout
 
 By default the entries and artifacts live in the repository's shared
-store (`storeRoot`, `~/.vx/<id>/cache`, `workspace/resolveStoreRoot`)
+store (`storeRoot`, `~/.cache/vx/stores/<id>`, `workspace/resolveStoreRoot`)
 and the workspace's `.vx/cache` holds only its own index, which attaches
 `store.db` as `store`. A named `cache.dir` (`storeRoot` null) holds
 everything in `cache.db`.
 
 ```
-~/.vx/<id>/cache/            # the shared store (unversioned: keys are seeded with CACHE_VERSION)
+~/.cache/vx/stores/<id>/            # the shared store (unversioned: keys are seeded with CACHE_VERSION)
 ├── store.db                 # entries, entry_stdout, output_files, entry_inputs, store_meta,
 │                            # artifacts + artifacts_meta (the small artifacts, v33)
 └── <hash>.tree/             # an artifact past INLINE_MAX, as plain files (v47);

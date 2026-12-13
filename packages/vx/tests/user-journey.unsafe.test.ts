@@ -106,7 +106,7 @@ beforeAll(async () => {
     Object.entries(base).filter((e): e is [string, string] => e[1] !== undefined),
   )
   Object.assign(env, {
-    // The machine store is ~/.vx/<id>: a fresh machine, and nothing left behind.
+    // The machine store is under the home: a fresh machine, and nothing left behind.
     HOME: path.join(root, '.home'),
     // Bun's install cache is under the home; keep it in the fixture.
     BUN_INSTALL_CACHE_DIR: path.join(root, '.bun-cache'),

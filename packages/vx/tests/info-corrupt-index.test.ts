@@ -6,6 +6,7 @@ import path from 'node:path'
 import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { storesUnder } from './helpers/stores.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
 let root: string
@@ -79,8 +80,10 @@ for (const table of ['task_outcomes', 'artifacts']) {
       )
       expect(run('run', 'a#build').exitCode).toBe(0)
       const files = [path.join(ws, '.vx', 'cache', 'cache.db')]
-      for (const f of new Bun.Glob('.vx/*/cache/store.db').scanSync({ cwd: home, dot: true }))
-        files.push(path.join(home, f))
+      const stores = storesUnder(home)
+      if (existsSync(stores))
+        for (const f of new Bun.Glob('*/store.db').scanSync({ cwd: stores, dot: true }))
+          files.push(path.join(stores, f))
       let hit = 0
       for (const file of files.filter((f) => existsSync(f))) {
         const d = new Database(file)

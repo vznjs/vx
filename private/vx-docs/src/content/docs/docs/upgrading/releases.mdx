@@ -18,6 +18,12 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Keep the store in the platform cache folder
+
+Cached tasks miss once after the upgrade. The store moves to `~/.cache/vx/stores`, or `~/Library/Caches/vx/stores` on macOS.
+
+vx does not read or clean the old `~/.vx`: delete it.
+
 ### Refuse a sandbox grant that starts with `!`
 
 `vx lock` refuses a sandbox grant that starts with `!`: a grant excludes nothing. Drop the `!` entry and grant only what the task reads.
