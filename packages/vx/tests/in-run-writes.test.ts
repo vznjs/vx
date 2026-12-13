@@ -841,14 +841,13 @@ describe('the stability gate: which readers are keyed before a rewriter ran', ()
   )
 
   it(
-    'through a persistent task: keyed like any task, its fold carries the rewriter (A-17)',
+    'through a persistent task: never keyed up front, a server is never sandboxed and may write anywhere',
     async () => {
-      // Sandboxed with no write grant, so it is no producer itself.
       const srv = `{
         dependsOn: ['fmt'],
-        exec: { command: 'true', persistent: {}, sandbox: { allow: { read: ['.'] } } },
+        exec: { command: 'true', persistent: {} },
       }`
-      expect(await sameProject(srv)).toBe(true)
+      expect(await sameProject(srv)).toBe(false)
       await fresh()
       expect(await sameProject(srv, '[]')).toBe(false)
     },

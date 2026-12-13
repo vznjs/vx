@@ -2456,24 +2456,21 @@ describe('every plugin README names each option its factory takes', () => {
   })
 })
 
-describe('the sandboxing guide says a server is never traced', () => {
-  // A persistent task runs inside the walls but untraced, so step 4's
-  // "an undeclared read fails it and names the path" never happens for one;
-  // #2451 tells a failing one so, and the guide had no word (J2-36).
-  it('persistent-task names the untraced server, and the guide says so', () => {
+describe('the sandboxing guide says a server is never sandboxed', () => {
+  // A persistent task never exits, so its sandbox could report nothing:
+  // `vx lock` refuses the pair (M 2026-12-13), and the guide says so.
+  it('the schema refuses it, and the guide says so', () => {
     expect(
       readFileSync(
-        path.resolve(import.meta.dir, '..', 'src', 'orchestrator', 'persistent-task.ts'),
+        path.resolve(import.meta.dir, '..', 'src', 'workspace', 'config-schema.ts'),
         'utf8',
       ),
-    ).toContain('ran in the sandbox, which reports nothing for a server')
+    ).toContain('is not allowed on a persistent task — a task that never')
     const guide = readFileSync(path.join(DOCS, 'docs', 'sandboxing.mdx'), 'utf8').replace(
       /\s+/g,
       ' ',
     )
-    expect(guide).toContain(
-      'A persistent task (a dev server) runs inside the same walls, but nothing traces it',
-    )
+    expect(guide).toContain('A persistent task (a dev server) cannot take a `sandbox`')
   })
 })
 

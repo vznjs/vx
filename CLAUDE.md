@@ -180,7 +180,8 @@ packages import core only via `@vzn/vx` (`tests/package-boundaries.unsafe.test.t
   `canary.sandbox.leaks` and
   `canary.sandbox.cold-build` (each drives the sandbox itself, on a Mac worker) and
   `@vzn/vx-bench#bench.{vx,turbo,nx,vite-task,real}` and `#perf.vx` (the tracer would be timed), and
-  `@vzn/vx-conformance#test.bun` and `#conformance.cases` (each drives bubblewrap itself) are
+  `@vzn/vx-conformance#test.bun` and `#conformance.cases` (each drives bubblewrap itself), and
+  every persistent task (`vx lock` refuses a sandboxed one, M 2026-12-13), are
   the ONLY tasks in the whole repo with no `exec.sandbox`.
 - Task names (M, 2026-11-22, no exceptions): a public task is a group with
   no command (`build`, `lint`, `test`, `check`, `compile`, `canary`,

@@ -127,7 +127,8 @@ function genTask(r: R): Obj {
       mode === 'persistent'
         ? fields({ readyWhen: maybe(r, () => 'listening on \\d+') })
         : undefined,
-    sandbox: mode === 'interactive' ? undefined : maybe(r, () => genSandbox(r)),
+    sandbox:
+      mode === 'interactive' || mode === 'persistent' ? undefined : maybe(r, () => genSandbox(r)),
   })
   return fields({ description, exec, dependsOn, inputs, outputs, cache })
 }

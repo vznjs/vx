@@ -395,15 +395,11 @@ sandbox: {
 
 ### A dev server and its end-to-end tests
 
-The server binds a port with `localBinding`. Its test reaches it with `localhost:<port>`:
+A server is never sandboxed: it never exits, so vx could never judge it. Its sandboxed test reaches it with `localhost:<port>`:
 
 ```ts
 dev: {
-  exec: {
-    command: 'vite --port 5173 --strictPort',
-    persistent: { readyWhen: 'Local:' },
-    sandbox: { allow: { read: ['.'], write: ['node_modules/.vite/', 'node_modules/.vite-temp/'], localBinding: [5173] } },
-  },
+  exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
 },
 e2e: {
   dependsOn: ['dev'],
@@ -417,7 +413,7 @@ e2e: {
 
 A bare `localhost`, `127.0.0.1` or `0.0.0.0` reaches no port: name the one you need.
 
-<Takeaway>run a server and its tests both sandboxed.</Takeaway>
+<Takeaway>sandbox the tests that reach a server.</Takeaway>
 
 ### Silence a noisy tool
 
@@ -615,8 +611,7 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 - A task with no command (a group task) cannot be sandboxed.
 - On macOS, a task that runs its own sandbox cannot be sandboxed: one cannot nest in another.
 - A task with `interactive` cannot take a `sandbox`.
-- A persistent task (a dev server) runs inside the same walls, but nothing traces it: a refused read is `ENOENT`, named nowhere.
-- To see what it was refused, run its command once as a normal sandboxed task.
+- A persistent task (a dev server) cannot take a `sandbox`: it never exits, so vx never judges it.
 - On Linux, a unix socket opened without `unixSockets` fails with the tool's own error (`Operation not permitted`), and no violation names it.
 - On Linux, a tool that only checks a path exists (`existsSync`, `test -e`) sees a hidden file as missing. vx names it: in the workspace on any task, elsewhere on a failed one.
 

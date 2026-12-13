@@ -325,8 +325,6 @@ export default defineProject({
             // layout) as a plain directory — astro then could not resolve
             // its own `yargs-parser` (Linux CI, 2026-09-05 → 09-09).
             write: ['dist/**', '.astro/**'],
-            // A static build binds no port; `localBinding` belongs to `dev`
-            // and `preview` below, which serve.
             systemInfo: ['vfs.disk-space', 'net.link.addr'],
             machLookup: ['com.apple.SystemConfiguration.DNSConfiguration'],
           },
@@ -458,15 +456,6 @@ export default defineProject({
         env: { define: { ASTRO_TELEMETRY_DISABLED: '1' } },
         persistent: { readyWhen: 'Local' },
         timeout: '2m',
-        sandbox: {
-          allow: {
-            read: ['**/*'],
-            write: ['.astro/**'],
-            systemInfo: ['vfs.disk-space', 'net.link.addr'],
-            machLookup: ['com.apple.SystemConfiguration.DNSConfiguration'],
-            localBinding: true,
-          },
-        },
       },
     },
 
@@ -482,14 +471,6 @@ export default defineProject({
         env: { define: { ASTRO_TELEMETRY_DISABLED: '1' } },
         persistent: { readyWhen: 'Local' },
         timeout: '2m',
-        sandbox: {
-          allow: {
-            read: ['**/*'],
-            systemInfo: ['vfs.disk-space', 'net.link.addr'],
-            machLookup: ['com.apple.SystemConfiguration.DNSConfiguration'],
-            localBinding: true,
-          },
-        },
       },
     },
   },

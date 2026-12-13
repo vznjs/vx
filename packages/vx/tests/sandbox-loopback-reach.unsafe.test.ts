@@ -84,24 +84,6 @@ describe.skipIf(!available || Bun.which('curl') === null)(
       TIMEOUT,
     )
 
-    it(
-      'a sandboxed server exposing its port with `localBinding: [<port>]`',
-      async () => {
-        const port = freePort()
-        await addProject(fixture.root, 'web', {
-          ...config({
-            port,
-            server: `, sandbox: { allow: { read: ['.'], localBinding: [${port}] } }`,
-            client: `, network: ['localhost:${port}']`,
-          }),
-        })
-        const r = await clientRun()
-        expectOk(r, fixture)
-        expect(fixture.log.join('\n')).toContain('hi-from-server')
-      },
-      TIMEOUT,
-    )
-
     it.skipIf(!ipv6Loopback())(
       'a server bound to ::1 alone (Vite on a host resolving ::1 first)',
       async () => {
@@ -112,63 +94,6 @@ describe.skipIf(!available || Bun.which('curl') === null)(
         const r = await clientRun()
         expectOk(r, fixture)
         expect(fixture.log.join('\n')).toContain('hi-from-server')
-      },
-      TIMEOUT,
-    )
-
-    // The hunt's second finding on the same setup: `preview` granted
-    // `node_modules/.vite/` counted as writing anywhere in its project, so
-    // the cached e2e reading `e2e/**` had no key before it ran, and every
-    // hit booted the server first. A sandboxed writer reaches only its
-    // grants, checked against the reader's inputs as declared outputs are.
-    it(
-      "a cached client's hit does not start a server whose write grants miss its inputs",
-      async () => {
-        const port = freePort()
-        const project = (grant: string) =>
-          addProject(fixture.root, 'web', {
-            files: {
-              'serve.ts': config({ port, server: '', client: '' }).files['serve.ts'],
-              'e2e/a.txt': 'a',
-            },
-            config: `
-              export default {
-                tasks: {
-                  serve: {
-                    exec: {
-                      command: 'bun serve.ts',
-                      persistent: { readyWhen: 'serving' },
-                      sandbox: { allow: { read: ['.'], write: ['${grant}'], localBinding: [${port}] } },
-                    },
-                    inputs: { files: ['serve.ts'] },
-                  },
-                  client: {
-                    dependsOn: ['serve'],
-                    exec: {
-                      command: 'curl -sS --max-time 10 http://localhost:${port}/',
-                      sandbox: { allow: { read: ['.'], network: ['localhost:${port}'] } },
-                    },
-                    inputs: { files: ['e2e/**'] },
-                    outputs: { files: [] },
-                    cache: true,
-                  },
-                },
-              }
-            `,
-          })
-        const outcomes = async () => {
-          const r = await clientRun()
-          expectOk(r, fixture)
-          return r.outcomes.map((o) => `${o.node.id} ${o.status}`).sort()
-        }
-        await project('node_modules/.vite/')
-        expect(await outcomes()).toEqual(['web#client success', 'web#serve success'])
-        expect(await outcomes()).toEqual(['web#client cache-hit'])
-        // Control: a grant over the client's inputs keeps the server first,
-        // hit or not (the changed config moved the client's key).
-        await project('e2e/')
-        expect(await outcomes()).toEqual(['web#client success', 'web#serve success'])
-        expect(await outcomes()).toEqual(['web#client cache-hit', 'web#serve success'])
       },
       TIMEOUT,
     )

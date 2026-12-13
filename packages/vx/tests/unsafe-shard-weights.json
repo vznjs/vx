@@ -48,7 +48,6 @@
   "package-boundaries.unsafe.test.ts": 197,
   "package-entry-shims.unsafe.test.ts": 68,
   "persistent-lifecycle-properties.unsafe.test.ts": 2804,
-  "persistent-sandbox-hint.unsafe.test.ts": 1808,
   "plugin-env-documented.unsafe.test.ts": 16,
   "plugin-exports-documented.unsafe.test.ts": 169,
   "plugin-hooks-doc-drift.unsafe.test.ts": 1,

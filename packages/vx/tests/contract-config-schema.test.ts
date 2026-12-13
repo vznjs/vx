@@ -320,7 +320,6 @@ function projectSeed(): Record<string, unknown> {
           remote: false,
           timeout: '1s',
           env: { passThrough: ['CI'], define: { A: 'b' }, secret: ['CI'] },
-          persistent: { readyWhen: 'ready' },
           sandbox: {
             allow: grants,
             deny: { network: ['example.org'] },
@@ -331,6 +330,7 @@ function projectSeed(): Record<string, unknown> {
           },
         },
       },
+      p: { exec: { command: 'true', persistent: { readyWhen: 'ready' } } },
       i: {
         exec: {
           command: 'true',

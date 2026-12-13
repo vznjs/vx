@@ -1076,6 +1076,14 @@ function validateLongRunning(exec: object, where: string, cache: unknown, retrie
     // code, not the config.
 
     assertKnownFields(persistent, PERSISTENT_FIELDS, `${where}.exec.persistent`)
+    // A server never exits, so its sandbox could report nothing and judge
+    // nothing: persistent tasks are never sandboxed (M 2026-12-13).
+    if ((exec as { sandbox?: unknown }).sandbox !== undefined) {
+      throw new UserError(
+        `${where}: \`sandbox\` is not allowed on a persistent task — a task that never ` +
+          `exits is never judged, so its sandbox would report nothing; drop \`exec.sandbox\``,
+      )
+    }
     const readyWhen = (persistent as { readyWhen?: unknown }).readyWhen
     if (readyWhen !== undefined && typeof readyWhen !== 'string') {
       throw new UserError(`${where}.exec.persistent.readyWhen must be a string regex`)

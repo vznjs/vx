@@ -240,17 +240,13 @@ e2e: {
 },
 ```
 
-### A server in the sandbox
+### A server is never sandboxed
 
-On Linux a sandboxed server lists its port in `sandbox.allow.localBinding`. A sandboxed `e2e` reaches it with `network`:
+A persistent task never exits, so vx could never judge its sandbox. `vx lock` refuses `exec.sandbox` on one. A sandboxed `e2e` reaches the server with `network`:
 
 ```ts
 dev: {
-  exec: {
-    command: 'vite --port 5173 --strictPort',
-    persistent: { readyWhen: 'Local:' },
-    sandbox: { allow: { read: ['.'], write: ['node_modules/.vite/', 'node_modules/.vite-temp/'], localBinding: [5173] } },
-  },
+  exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
   inputs: { files: ['src/**', 'index.html', 'vite.config.ts'] },
 },
 e2e: {
@@ -266,9 +262,7 @@ e2e: {
 },
 ```
 
-A fully cached `vx run e2e` starts no server here: the server may write only Vite's own folders in `node_modules`, which no `e2e` input reads.
-
-An unsandboxed server may write anywhere in its project, so a cached `e2e` beside it still starts it. From another project, it does not.
+A server may write anywhere in its project, so a cached `e2e` beside it still starts it. From another project, it does not.
 
 ### A server that reads your keys
 

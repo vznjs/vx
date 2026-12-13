@@ -34,13 +34,6 @@ export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1
   key: { exec: { command: 'cat "$HOME/.ssh/id"', sandbox: {} } },
 } }
 `,
-      // A server it needs starts on the worker, inside its own sandbox: no
-      // write grant, so its write to the orchestrator's checkout is refused.
-      's/vx.config.mjs': `export default { name: 's', tasks: {
-  srv: { exec: { command: 'echo x > ${path.join(root, 'escaped.txt')}; echo ready; exec sleep 30', persistent: { readyWhen: 'ready' }, sandbox: {} } },
-  use: { exec: { command: 'sleep 1' }, dependsOn: ['srv'] },
-} }
-`,
       // Reads a dependency's output in another project: the worker lists
       // it for the sandbox itself, once it is restored there.
       'b/vx.config.mjs': `export default { name: 'b', tasks: {
@@ -130,12 +123,6 @@ export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1
     const r = vx(['run', 'a#stamp'], crypto.randomUUID())
     expect([r.exitCode, r.stdout.toString() + r.stderr.toString()]).toEqual([0, expect.any(String)])
     expect(await Bun.file(path.join(root, 'a/stamp')).exists()).toBe(true)
-  }, 60_000)
-
-  it('starts a sandboxed server it needs inside that sandbox', async () => {
-    const r = vx(['run', 's#use'], crypto.randomUUID())
-    expect([r.exitCode, r.stdout.toString() + r.stderr.toString()]).toEqual([0, expect.any(String)])
-    expect(await Bun.file(path.join(root, 'escaped.txt')).exists()).toBe(false)
   }, 60_000)
 
   it('reads a dependency’s outputs, listed on the worker', () => {

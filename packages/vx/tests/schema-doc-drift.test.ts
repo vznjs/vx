@@ -237,6 +237,10 @@ const CASES: Array<[string, () => string | null | Promise<string | null>]> = [
       }),
   ],
   [
+    'sandbox is not allowed on a persistent task',
+    () => validated({ tasks: { b: { exec: { command: 'x', persistent: {}, sandbox: {} } } } }),
+  ],
+  [
     'sandbox is not allowed on an interactive task',
     () => validated({ tasks: { b: { exec: { command: 'x', interactive: true, sandbox: {} } } } }),
   ],
