@@ -333,6 +333,8 @@ So a `--omit=dev` / `--prod` / `--production` install passes. So does a filtered
 
 Under pnpm's isolated linker, a workspace the filter left out is judged only once it has a `node_modules` of its own.
 
+Where pnpm's record and the lockfile name other dependencies for one package, its links in `node_modules/.pnpm` decide: pnpm 11 keeps the old one in its record after a filtered install relinks it.
+
 Not checked:
 
 - a workspace with no root `node_modules` (a fresh clone). Nothing installed can be wrong, and a task that needs a package fails, which saves nothing;

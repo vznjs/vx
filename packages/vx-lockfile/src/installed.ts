@@ -267,6 +267,7 @@ function pnpmCompare(
   }
   // Only what an importer reaches: `pnpm add`, `update` and `remove` keep
   // the package they replaced in the record until a plain `pnpm install`.
+  const linkedAsLockfile = storeLinks(root, want, tree, modules)
   const seen = new Set<string>()
   const queue = [...tree.importers].filter(([i]) => !skipped.has(i)).map(([, deps]) => deps)
   for (let deps = queue.pop(); deps !== undefined; deps = queue.pop()) {
@@ -283,10 +284,73 @@ function pnpmCompare(
       if (had !== undefined && wanted !== undefined && had !== wanted)
         return `${pkg} is installed from other bytes than the lockfile names`
       seen.add(key)
-      queue.push(reached)
+      queue.push(linkedAsLockfile(key, reached) ?? reached)
     }
   }
   return undefined
+}
+
+/**
+ * pnpm 11's filtered install relinks a package's dependency to the version
+ * a checkout's lockfile names but keeps the old one in its record under the
+ * same key (`launch-editor@2.14.1`'s shell-quote: 1.12.0 recorded, 1.10.0
+ * linked), so every run was refused until an unfiltered install. Where the
+ * record and the lockfile disagree on a package's dependencies, its links
+ * in `node_modules/.pnpm` decide: the lockfile's, when each one links there.
+ */
+function storeLinks(
+  root: string,
+  want: import('./pnpm.js').Lockfile,
+  tree: import('./pnpm.js').Lockfile,
+  modules: string,
+): (key: string, reached: ReadonlyMap<string, string>) => ReadonlyMap<string, string> | undefined {
+  const store = path.join(root, 'node_modules', '.pnpm')
+  const max = Number(/"virtualStoreDirMaxLength":\s*(\d+)/.exec(modules)?.[1] ?? 120)
+  // pnpm's `depPathToFilename` (lockfile v9 keys): a long or mixed-case
+  // name is cut and its sha256 appended.
+  const dirOf = (key: string): string | undefined => {
+    if (key.startsWith('/')) return undefined
+    const flat = key.replace(/[\\/:*?"<>|#]/g, '+')
+    const name = flat.includes('(') ? flat.replace(/\)$/, '').replace(/\)\(|\(|\)/g, '_') : flat
+    if (name.length <= max && name === name.toLowerCase()) return name
+    if (name.startsWith('file+')) return undefined
+    const hash = new Bun.CryptoHasher('sha256').update(name).digest('hex').slice(0, 32)
+    return `${name.slice(0, max - 33)}_${hash}`
+  }
+  const local = (v: string): boolean => /^(link|file|workspace):/.test(v)
+  return (key, reached) => {
+    const wanted = want.snapshots.get(key)
+    if (wanted === undefined) return undefined
+    const moved = [...new Set([...reached.keys(), ...wanted.keys()])].filter(
+      (n) => reached.get(n) !== wanted.get(n),
+    )
+    if (moved.length === 0) return undefined
+    const dir = dirOf(key)
+    if (dir === undefined) return undefined
+    for (const name of moved) {
+      const link = path.join(store, dir, 'node_modules', name)
+      const v = wanted.get(name)
+      const had = reached.get(name)
+      if ((v !== undefined && local(v)) || (had !== undefined && local(had))) return undefined
+      let target: string | undefined
+      try {
+        target = path.resolve(path.dirname(link), readlinkSync(link))
+      } catch {
+        target = undefined
+      }
+      if (v === undefined) {
+        if (target !== undefined) return undefined
+        continue
+      }
+      // The walk goes on through the record: a dependency it lacks is unchecked.
+      const next = pnpmLock().snapshotKey(want, name, v)
+      if (!tree.snapshots.has(next)) return undefined
+      const to = dirOf(next)
+      if (to === undefined || target !== path.join(store, to, 'node_modules', name))
+        return undefined
+    }
+    return wanted
+  }
 }
 
 /**
