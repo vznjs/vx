@@ -73,6 +73,15 @@ export function taskTmpdir(tag: string): string {
 }
 
 /**
+ * Where a task's long sandbox profile is written for the shell that starts
+ * bwrap (`collapseArgsProfile`): beside the strace logs, in the root no
+ * sandboxed task can read or write, removed with the task's bridges.
+ */
+export function argsProfileFile(tag: string): string {
+  return path.join(taskTmpRoot(), `vx-args-${tag}`)
+}
+
+/**
  * The parent of every task's own temp directory, walled off from every
  * sandboxed task, each granted its own directory inside: SRT binds its
  * whole temp dir writable into every task, so a task listed and read what

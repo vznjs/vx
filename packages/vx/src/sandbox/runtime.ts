@@ -157,6 +157,7 @@ import {
   afterCommand,
 } from './session.js'
 import {
+  argsProfileFile,
   ownTaskTmpRoot,
   taskTmpdir,
   trackTaskTmpdir,
@@ -635,7 +636,8 @@ async function wrapIn(
     })
   if (staged !== undefined) wrapped = staged.wrapped
   try {
-    wrapped = collapseArgsProfile(wrapped, profile)
+    if (profile !== undefined) unlinkOnExit(argsProfileFile(tag))
+    wrapped = collapseArgsProfile(wrapped, profile, argsProfileFile(tag))
   } catch (err) {
     try {
       staged?.restore()

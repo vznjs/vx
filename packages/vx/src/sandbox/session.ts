@@ -46,7 +46,14 @@ import {
   trySandboxedTrue,
   applyPolicyHere,
 } from './probe.js'
-import { sandboxTmpdir, taskTmpdir, liveTaskTmpdirs, removeTaskTmpdir } from './tmp.js'
+import {
+  argsProfileFile,
+  liveTempFiles,
+  liveTaskTmpdirs,
+  removeTaskTmpdir,
+  sandboxTmpdir,
+  taskTmpdir,
+} from './tmp.js'
 import { hostBridges, closeTaskNet } from './bridges.js'
 import { forgetTraceProbes } from './trace.js'
 
@@ -941,6 +948,11 @@ export function releaseBridges(tag: string): void {
   const tmp = taskTmpdir(tag)
   // One that will not go stays tracked, for the exit hook.
   if (liveTaskTmpdirs.has(tmp) && removeTaskTmpdir(tmp)) liveTaskTmpdirs.delete(tmp)
+  const args = argsProfileFile(tag)
+  if (liveTempFiles.has(args)) {
+    rmSync(args, { force: true })
+    liveTempFiles.delete(args)
+  }
   closeTaskNet(tag)
 }
 
