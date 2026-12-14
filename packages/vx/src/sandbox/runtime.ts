@@ -395,7 +395,11 @@ async function wrapIn(
   // `CLAUDE.md -> AGENTS.md` read as a file and `git describe --dirty`
   // stamped the build dirty. Those are laid as the links they are, as in a
   // project below the root, whose `.` is one bind.
+  // A link a write grant names is laid by that grant (`linkedWriteBinds`):
+  // laid here too, a root `dist -> build/out` granted `dist/` failed every
+  // run with bwrap's "Can't make symlink … destination exists".
   const cut = cutReads(args.config.walled)
+  for (const l of args.config.linkedWrites ?? []) cut.delete(l.link)
   const links = [
     ...punchedLinks(
       [...baselines.allowRead, ...args.config.allowRead.filter((r) => !cut.has(r))],

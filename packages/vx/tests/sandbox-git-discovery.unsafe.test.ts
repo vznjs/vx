@@ -175,6 +175,23 @@ describe.skipIf(!available || process.platform !== 'linux')('git in a sandboxed 
     ])
   })
 
+  // A write grant naming such a link lays it itself: laid twice, a root
+  // `dist -> build/out` granted `dist/` failed every run in bwrap.
+  it('runs a write grant naming a root link to a folder', async () => {
+    await mkdir(path.join(root, 'build/out'), { recursive: true })
+    await symlink('build/out', path.join(root, 'dist'))
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default { tasks: { t: { exec: {
+        command: 'echo x > dist/f',
+        sandbox: { allow: { read: ['.'], write: ['dist/'] } },
+      } } } }\n`,
+    )
+    const r = await run({ cwd: root, tasks: ['//#t'] })
+    const wrote = await readFile(path.join(root, 'build/out/f'), 'utf8').catch(() => '')
+    expect([r.outcomes[0]?.status, wrote]).toEqual(['success', 'x\n'])
+  })
+
   it('CONTROL: a task that names no .git does not see the variable', async () => {
     await addProject(root, 'app', {
       config: `export default { tasks: { t: { exec: {
