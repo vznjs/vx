@@ -72,6 +72,23 @@ describe('the refused outside writes hint', () => {
     )
   })
 
+  // vx's helpers are never writable (laid back read-only under a grant
+  // above them): a write there was told to grant `~/.cache/vx/`, and the
+  // next run was refused again.
+  it("suggests no grant for vx's helper programs", () => {
+    const saved = process.env['XDG_CACHE_HOME']
+    process.env['XDG_CACHE_HOME'] = `${home}/.cache`
+    try {
+      const helper = `${home}/.cache/vx/helpers/deep/x`
+      expect(hint([helper], [])).toEndWith(
+        `${helper} is walled on purpose, so vx suggests no grant for it.`,
+      )
+    } finally {
+      if (saved === undefined) delete process.env['XDG_CACHE_HOME']
+      else process.env['XDG_CACHE_HOME'] = saved
+    }
+  })
+
   // `go build` writes `~/.cache/go-build/ab/<hash>-d`: the hint granted
   // `~/.cache/go-build/ab/`, and the next build failed on another subdir.
   it("grants a tool's cache directory under ~/.cache whole", () => {

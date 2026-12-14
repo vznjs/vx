@@ -2322,7 +2322,8 @@ The credential stores:
   A grant above one (`~/`) stays, the store denied around it.
 - `write: ['~/.cache/vx/helpers/']`: refused too. vx runs the programs
   there (Linux) outside the sandbox. Under a grant above it
-  (`~/.cache/`, `~/`) the folder stays readable and read-only.
+  (`~/.cache/`, `~/`) the folder stays readable and read-only. A write
+  refused there gets no suggested grant.
 - `write: ['../cache/']` through a link to `~/.cache` or `~`: bound at
   the link, it would pass the walls. It is refused when one lies under
   what it binds (a file grant binds its folder).

@@ -5,7 +5,7 @@ import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { type OutputOwnerOf, type SandboxViolation } from '../exec/index.js'
-import { lstatOrAbsent, relPosix, staticPrefix, statOrAbsent } from '../util/index.js'
+import { helperDirs, lstatOrAbsent, relPosix, staticPrefix, statOrAbsent } from '../util/index.js'
 import {
   absolutize,
   atOrUnder,
@@ -405,13 +405,19 @@ export function outsideWritesHint(
   const stores = [
     ...new Set([...credentialStorePaths(os.homedir()), ...credentialStorePaths(home)]),
   ]
+  // vx's helper programs too: never writable, laid back read-only under a
+  // grant above them, so a write there was told to grant `~/.cache/vx/`,
+  // which left it refused again.
+  const helpers = helperDirs().map(toRealPath)
   // The repository's git data has a note of its own (below).
   const sealed = paths.filter(
     (p) =>
       !gitDirs.some((d) => atOrUnder(p, d)) &&
       [p, toRealPath(p)].some(
         (q) =>
-          walls.some((w) => atOrUnder(q, w) && !atOrUnder(project, w)) || isCredential(q, stores),
+          walls.some((w) => atOrUnder(q, w) && !atOrUnder(project, w)) ||
+          helpers.some((h) => atOrUnder(q, h)) ||
+          isCredential(q, stores),
       ),
   )
   // So is a tool's own folder in home (`~/.npm`, `~/.local/share/pnpm`):
