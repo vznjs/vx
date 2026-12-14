@@ -4205,6 +4205,8 @@ Default: the latest release.
   asking the registry.
 - An exact version pin in `package.json` stays exact; npm is given
   `--save-exact` for it.
+- Under Yarn PnP the binary sits in the project's `.yarn/unplugged`;
+  that project's `package.json` is the one moved.
 
 </div>
 </details>
