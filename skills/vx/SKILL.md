@@ -12,8 +12,10 @@ dependencies.
 Call `vx` (on PATH after `vx init`), or `bun vx` in a script or CI job.
 Never run it through bunx or npx: the npm package named `vx` is another tool.
 
-A project's name is its `package.json` `name`: `vx run @acme/app#build`,
-not `app#build`. `vx show --format json` lists the names.
+A project's name is its config's `name`, else, with a lockfile plugin
+(`npm()`, `pnpm()`, `yarn()`, `bun()`), its `package.json` `name`
+(`vx run @acme/app#build`, not `app#build`), else its path
+(`apps/web#build`). `vx show --format json` lists the names.
 
 ## Run
 
