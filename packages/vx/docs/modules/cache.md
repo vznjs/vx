@@ -1603,11 +1603,17 @@ export function sweepRestoreTemps(
   outputs: readonly string[],
   committed?: (abs: string) => boolean,
 ): void
-// Remove the `.vx/tmp/<pid>-0` staging a killed run left; a live run's
-// stays. Once per run. A host directory a sandbox's restore set aside
-// (listed beside the staging, stagePutBack) goes back first where nothing took its place.
+// Remove the `.vx/tmp/<pid>-<x>` staging a killed run left; a live run's
+// stays. One under this run's own pid (vx is pid 1 in every container)
+// goes unless this process holds it (holdStage; dropStage once removed).
+// Names are random per process too, so a leftover is unlikely to meet this run's.
+// Once per run. A host directory a sandbox's restore set aside (listed
+// beside the staging, stagePutBack) goes back first where nothing took
+// its place.
 export const stagePutBack: (stage: string) => string
 export function sweepStaging(workspaceRoot: string): void
+export function holdStage(stage: string): void
+export function dropStage(stage: string): void
 // Move a directory to another parent, opening this user's read-only one for
 // the move (Linux asks write on it: its `..` moves) and closing it after.
 export function renameDirAcross(from: string, to: string): void

@@ -1811,6 +1811,24 @@ export function sweepRestoreTemps(
 export const stagePutBack = (stage: string): string => `${stage}.put-back`
 
 /**
+ * The `.vx/tmp/` names this process made and uses: a sweep leaves them. Its
+ * pid alone does not say so: in a container vx is pid 1 on every run, so a
+ * killed run's stage read as live, was never swept, and its leftovers met
+ * every restore after ("EEXIST … mkdir '.vx/tmp/1-0/0'").
+ */
+const heldStages = new Set<string>()
+
+/** Marks a `.vx/tmp/` entry as this process's, in use: `sweepStaging` leaves it. */
+export function holdStage(stage: string): void {
+  heldStages.add(path.basename(stage))
+}
+
+/** The stage is gone: a sweep may take its name. */
+export function dropStage(stage: string): void {
+  heldStages.delete(path.basename(stage))
+}
+
+/**
  * Empty `.vx/tmp/` of the staging directories a killed run left, once per run;
  * a live writer's is left. A host directory a restore had set aside when the
  * run was killed goes back first, where nothing took its place: swept, the
@@ -1828,7 +1846,9 @@ export function sweepStaging(workspaceRoot: string): void {
     const m = /^([0-9a-z]+)-[0-9a-z]+$/.exec(name)
     if (m === null) continue
     const pid = Number.parseInt(m[1]!, 36)
-    if (pid === process.pid || writerAlive(pid)) continue
+    // Under this pid but not this process's: a killed run's (vx is pid 1
+    // in every container), as run-lock.ts judges a lock naming our pid.
+    if (pid === process.pid ? heldStages.has(name) : writerAlive(pid)) continue
     // Best effort: another user's leftover (a killed `sudo vx run`) refused
     // removal, and every run here failed before it began.
     try {

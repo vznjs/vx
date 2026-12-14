@@ -67,6 +67,8 @@ export {
   resolveWorkspaceOutputTree,
   sweepRestoreTemps,
   sweepStaging,
+  holdStage,
+  dropStage,
   removeStage,
   renameDirAcross,
   stagePutBack,

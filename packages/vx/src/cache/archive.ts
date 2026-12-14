@@ -8,7 +8,7 @@
 // stood.
 //
 // Both directions stream a chunk at a time. Every regular entry is staged under
-// `.vx/tmp/<pid>-0/` and renamed into place only once the WHOLE archive is read
+// `.vx/tmp/<pid>-<x>/` and renamed into place only once the WHOLE archive is read
 // and every name proven safe, so a poisoned entry leaves nothing, and a killed
 // restore leaves temps the next run sweeps.
 //
@@ -76,6 +76,7 @@ import {
   tarSize,
 } from './tar-stream.js'
 import { ON_THREAD_MAX } from './zstd.js'
+import { holdStage } from './inputs.js'
 
 /** Archive entry name carrying the per-output mode/mtime sidecar. */
 const META_ENTRY = '.vx-meta.json'
@@ -2198,10 +2199,19 @@ async function settle(renames: readonly Promise<void>[]): Promise<void> {
   for (const r of await Promise.allSettled(renames)) if (r.status === 'rejected') throw r.reason
 }
 
-/** Per-process counter for extract temp names; uniqueness only. */
-let tmpSeq = 0
+/**
+ * Per-process counter for extract temp names; uniqueness only. It starts at
+ * random: in a container vx is pid 1 on every run, so a killed run's temps
+ * and staging carry this run's names, and no sweep takes them (their pid
+ * reads as live). Starting at 0 met them: "EEXIST … mkdir '.vx/tmp/1-0/0'"
+ * failed every restore after.
+ */
+let tmpSeq = Math.floor(Math.random() * 36 ** 6)
 
-/** `.vx/<STAGING>/`: where restores stage, each process in its own `<pid>-0` directory. */
+/** This process's staging name under `.vx/tmp/`, `<pid>-<x>`, as random for the same reason. */
+const STAGING_NAME = `${process.pid.toString(36)}-${Math.floor(Math.random() * 36 ** 6).toString(36)}`
+
+/** `.vx/<STAGING>/`: where restores stage, each process in its own `<pid>-<x>` directory. */
 const STAGING = 'tmp'
 
 const stagingMade = new Set<string>()
@@ -2217,6 +2227,7 @@ function stagingDir(root: string): string {
   const own = ownStaging(root)
   if (stagingMade.has(own) && existsSync(own)) return own
   mkdirSync(own, { recursive: true })
+  holdStage(own)
   // Ignored by git whatever `.vx/.gitignore` an older init committed.
   try {
     ignoreDir(top)
@@ -2228,7 +2239,7 @@ function stagingDir(root: string): string {
 }
 
 function ownStaging(root: string): string {
-  return path.join(stagingRoot(root), `${process.pid.toString(36)}-0`)
+  return path.join(stagingRoot(root), STAGING_NAME)
 }
 
 /** `root`'s `.vx/tmp/`, which holds every process's staging directory. */

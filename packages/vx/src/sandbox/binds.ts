@@ -29,7 +29,7 @@ import {
 } from './paths.js'
 import { lstatOrAbsent, notify, statOrAbsent, UserError } from '../util/index.js'
 import { rootConfigPaths } from './deny-scan.js'
-import { removeStage, renameDirAcross, stagePutBack } from '../cache/index.js'
+import { dropStage, holdStage, removeStage, renameDirAcross, stagePutBack } from '../cache/index.js'
 import { shellQuote } from '../exec/index.js'
 import type { ResolvedSandboxConfig } from '../exec/index.js'
 import type { SandboxedRunArgs } from './runtime.js'
@@ -1041,15 +1041,18 @@ export function stagedOutputs(
     if (failed.length === 0) {
       removeStage(stage)
       rmSync(stagePutBack(stage), { force: true })
+      dropStage(stage)
     }
     if (failed.length > 0)
       throw new Error(`vx: could not put the task's output back in place: ${failed.join(', ')}`)
   }
   try {
     mkdirSync(stage, { recursive: true })
+    holdStage(stage)
     for (const d of dirs) linkTree(d, path.join(stage, path.basename(d)))
   } catch {
     rmSync(stage, { recursive: true, force: true })
+    dropStage(stage)
     return undefined
   }
   // Drop each staged directory's binds; bind the stage as the task's directory after the mask.
