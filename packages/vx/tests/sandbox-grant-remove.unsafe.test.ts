@@ -102,6 +102,24 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
       tag: '0123456789abcdef',
     })
 
+  // A leftover this user cannot remove (another user's, from a killed
+  // `sudo vx run`) failed every run before it began.
+  it.skipIf(process.getuid?.() === 0)(
+    "a stage this user cannot remove leaves the run's sweep",
+    () => {
+      const dead = Bun.spawnSync(['true']).pid
+      const stage = path.join(dir, '.vx', 'tmp', `${dead.toString(36)}-0123456789abcdef`)
+      mkdirSync(path.join(stage, 'dist'), { recursive: true })
+      writeFileSync(path.join(stage, 'dist', 'a.js'), 'a')
+      chmodSync(path.join(dir, '.vx', 'tmp'), 0o555)
+      try {
+        expect(() => sweepStaging(dir)).not.toThrow()
+      } finally {
+        chmodSync(path.join(dir, '.vx', 'tmp'), 0o755)
+      }
+    },
+  )
+
   it('stages a directory the line names only in its own write bind', () => {
     const s = stage('')
     expect(s?.wrapped).toContain(`--bind ${dir}/.vx/tmp/`)
