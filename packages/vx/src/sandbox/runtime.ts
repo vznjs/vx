@@ -89,6 +89,7 @@ import {
   type TaskSandboxConfig,
   linkedWriteBinds,
   punchedLinks,
+  cutReads,
   withPunchedLinks,
   readOnlyMasks,
   withRootWalls,
@@ -389,8 +390,17 @@ async function wrapIn(
   })
   const filesystem = customConfig.filesystem!
   const allowRead = filesystem.allowRead!
+  // A read cut around the walls (a root project's `read: ['.']`) is its
+  // entries, and an entry that is a link was bound as its target: a root
+  // `CLAUDE.md -> AGENTS.md` read as a file and `git describe --dirty`
+  // stamped the build dirty. Those are laid as the links they are, as in a
+  // project below the root, whose `.` is one bind.
+  const cut = cutReads(args.config.walled)
   const links = [
-    ...punchedLinks([...baselines.allowRead, ...args.config.allowRead], allowRead),
+    ...punchedLinks(
+      [...baselines.allowRead, ...args.config.allowRead.filter((r) => !cut.has(r))],
+      allowRead,
+    ),
     ...baselineLinks(args.baseAllowRead, allowRead),
     ...readGrantLinks(args.config.linkedReads, [...allowRead, ...filesystem.allowWrite]),
   ]

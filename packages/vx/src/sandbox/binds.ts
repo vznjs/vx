@@ -482,6 +482,21 @@ export function punchWalls(readPath: string, walls: readonly string[]): string[]
 }
 
 /**
+ * The entries a read cut around the walls (`punchWalls`) left, as the
+ * grant names them. One that is a link is laid as that link
+ * (`punchedLinks`), so its target is granted only by a grant of its own:
+ * read as granted, a root `wslink -> other` hid the nested project's
+ * refused read from the report.
+ */
+export function cutReads(
+  walled: { readonly reads: readonly string[]; readonly walls: readonly string[] } | undefined,
+): Set<string> {
+  return new Set(
+    walled === undefined ? [] : walled.reads.flatMap((r) => punchWalls(r, walled.walls)),
+  )
+}
+
+/**
  * Expand a read grant so it is never an ANCESTOR of a write grant.
  *
  * bwrap builds the sandbox out of mounts, and SRT emits them write-first:
