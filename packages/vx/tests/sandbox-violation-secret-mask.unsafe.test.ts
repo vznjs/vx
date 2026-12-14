@@ -5,7 +5,6 @@
 import { realpathSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { decodeOutputLog } from '../src/orchestrator/output-log.js'
 import { outcomeLabel, projectOutcome } from '../src/report/events.js'
 import { run } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
@@ -51,38 +50,44 @@ describe.skipIf(!available || process.platform !== 'linux')('a violation line', 
   })
 })
 
-// A retry after a refused write: the shell exited 0 and the refusal failed
-// the attempt, yet the retry line read `after exit 1` and the refusal went
-// with the attempt, absent from its kept log (`vx last --log`).
-describe.skipIf(!available || process.platform !== 'linux')('a retry after a violation', () => {
+// A violation is a missing grant, not a flake: a task that broke its
+// sandbox on one attempt and not the next (Next reads its own
+// `src/package.json` only now and then) passed its retry and was cached
+// green, the grant never named (2026-12-14).
+describe.skipIf(!available || process.platform !== 'linux')('a violation', () => {
   let root: string
   beforeEach(async () => {
     root = realpathSync(await makeWorkspace({ prefix: 'vx-violation-retry-' }))
   })
   afterEach(() => rm(root, { recursive: true, force: true }))
 
-  it('names the violation and keeps its line with the attempt', async () => {
+  const once = async (command: string) => {
     await addProject(root, 'p', {
       config: `export default { tasks: { build: { exec: {
-        command: 'if [ ! -e state/f ]; then : > state/f; echo bad > undeclared; echo OUT1; exit 0; fi; echo OUT2',
+        command: '${command}',
         retries: 1,
         sandbox: { allow: { write: ['state/'] } },
       } } } }\n`,
       files: { 'state/.keep': '' },
     })
-    const err: string[] = []
-    const r = await run({
-      cwd: root,
-      tasks: ['build'],
-      log: { ...quiet, taskStderr: (_n: unknown, c: string) => err.push(c) },
-    })
+    const r = await run({ cwd: root, tasks: ['build'], log: quiet })
     const o = r.outcomes[0]!
-    expect(o.status).toBe('success')
-    expect(err.join('')).toContain('vx: retrying p#build (attempt 2/2) after 1 sandbox violation\n')
-    const kept = decodeOutputLog(o.attempts!.outputs![0]!)
-      .map((c) => c.text)
-      .join('')
-    expect(kept).toContain(`${root}/packages/p/undeclared`)
+    return [o.status, o.attempts?.count ?? 1]
+  }
+
+  it('fails the task with no retry', async () => {
+    expect(
+      await once(
+        'if [ ! -e state/f ]; then : > state/f; echo bad > undeclared; exit 0; fi; echo OUT2',
+      ),
+    ).toEqual(['failed', 1])
+  })
+
+  it('CONTROL: a plain failure is retried', async () => {
+    expect(await once('if [ ! -e state/f ]; then : > state/f; exit 1; fi; echo OUT2')).toEqual([
+      'success',
+      2,
+    ])
   })
 })
 

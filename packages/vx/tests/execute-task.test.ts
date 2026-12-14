@@ -1263,6 +1263,40 @@ describe('execute-task — retry loop control flow: abort vs timeout', () => {
 })
 
 describe('execute-task — what one attempt may hand the next', () => {
+  // A violation is a missing grant, not a flake: Next read its own
+  // `src/package.json` only now and then, passed the retry and was cached
+  // green, the grant never named (2026-12-14).
+  it(
+    'a violation is never retried',
+    async () => {
+      const b = await bench()
+      try {
+        const log = capturingLogger({ root: '', out: [], err: [] })
+        const n = node(b, { exec: { command: 'true', sandbox: {}, retries: 2 } }, 'proj#once')
+        let attempts = 0
+        const once = {
+          name: 'org/once-sandbox',
+          execute: async () => {
+            attempts++
+            return {
+              exitCode: 0,
+              durationMs: 1,
+              stdout: '',
+              stderr: '',
+              violations:
+                attempts === 1 ? [{ timestamp: new Date(), line: 'deny file-read-data /etc' }] : [],
+            }
+          },
+        } as never
+        const outcome = await executeTask({ ...baseArgs(b, n, log), executor: once })
+        expect([attempts, outcome.status]).toEqual([1, 'failed'])
+      } finally {
+        await closeBench(b)
+      }
+    },
+    TIMEOUT,
+  )
+
   it(
     'a violation belongs to the attempt that produced it, never to the retry',
     async () => {
@@ -1281,19 +1315,21 @@ describe('execute-task — what one attempt may hand the next', () => {
           name: 'org/flaky-sandbox',
           execute: async () => {
             attempts++
+            // A violation is never retried: the first attempt fails on its
+            // exit, with a sandbox note only.
             return {
-              exitCode: 0,
+              exitCode: attempts === 1 ? 1 : 0,
               durationMs: 1,
               stdout: '',
               stderr: '',
               violations:
-                attempts === 1 ? [{ timestamp: new Date(), line: 'deny file-read-data /etc' }] : [],
+                attempts === 1
+                  ? [{ timestamp: new Date(), line: 'vx: a note', hint: true as const }]
+                  : [],
             }
           },
         } as never
         const outcome = await executeTask({ ...baseArgs(b, n, log), executor: flaky })
-        // The control: the first attempt really did fail on its violation —
-        // a zero exit rewritten to 1 is the only reason a second one happened.
         expect(attempts).toBe(2)
         expect([outcome.status, outcome.exitCode]).toEqual(['success', 0])
         expect(outcome.sandbox?.lines).toBeUndefined()

@@ -513,6 +513,9 @@ as flaky still gets one more attempt.
 <div class="vx-deeper-body">
 
 - Any failure is retried, a `timeout` kill included.
+- A [sandbox](#execsandbox-optional) violation is never retried: it is a
+  missing grant, not a flake. A tool that reads differently each time
+  would pass a retry, cached green with the grant never named.
 - A Ctrl-C teardown (`aborted`) is never retried: the run is tearing
   down.
 - `--fail-fast`: a task it kills when it stops the run is not retried. It
@@ -536,12 +539,8 @@ as flaky still gets one more attempt.
 - `vx: retrying <id> (attempt <k>/<total>) after exit <code>`: the
   command failed.
 - `… after a timeout`: `timeout` killed the attempt.
-- `… after 1 sandbox violation`: the command exited 0 and a refused
-  access failed it.
 - `… after exit 0 with outputs it never wrote`: the command exited 0
   and a literal output was missing.
-- That attempt's violation lines print above the retry line, under
-  `SANDBOX VIOLATIONS (<n>)`, and stay in its log.
 - The last attempt decides. The first pass wins and is what gets cached:
   its output only, not the failed attempts' output too.
 - Every attempt fails: the task is `failed` with the last exit code, and
