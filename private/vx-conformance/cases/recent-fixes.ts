@@ -795,6 +795,31 @@ export default [
     ],
   }),
 
+  // PR 6386: a tool that took the workspace's absolute path for a relative
+  // one (next build) opened `<app>/<abs app>/…`, no such file anywhere, and
+  // the task failed every run with no grant to name.
+  defineCase({
+    id: 'sandbox/read-repeating-the-workspace-path-passes',
+    category: 'sandbox',
+    kind: 'correctness',
+    title:
+      'An isolated task passes when it looks for a file under its own absolute path, taken as relative',
+    why: 'Some build tools join the workspace path onto the project folder and look for files there that no machine has; they do it with no isolation too. Isolation that fails the task for it, with nothing to grant, makes such a build impossible to isolate.',
+    from: ['sandbox-open-flags'],
+    needs: ['sandbox'],
+    workspace: one(
+      {
+        command:
+          'cat ".$(pwd -P)/src/gone.txt" 2>/dev/null; mkdir -p out && cat src/a.txt > out/a.txt',
+        inputs: ['src/**'],
+        outputs: ['out/**'],
+        sandbox: { read: ['src'], write: ['out/'] },
+      },
+      { 'src/a.txt': 'a\n' },
+    ),
+    steps: [{ run: 'build', expect: { exit: 0, files: { 'packages/a/out/a.txt': 'a\n' } } }],
+  }),
+
   // PR 6335: past the cap on one argument, the sandbox's mounts went to a
   // file and vx's own edits of the line were skipped: a link beside a
   // folder punched around a deep write grant was gone.
