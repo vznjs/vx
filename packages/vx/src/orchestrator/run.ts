@@ -677,7 +677,7 @@ async function runOnBus(
   // One run id per invocation, on every task, so analytics can group by run.
   const runId = ulid()
   prepared.localCache.runId = runId
-  // A killed run's restore staging (`.vx/tmp/<pid>-0`), once per run.
+  // A killed run's restore staging (`.vx/tmp/<pid>-<x>`), once per run.
   sweepStaging(prepared.workspaceRoot)
   const head = captureGitContext(prepared.workspaceRoot)
   const ciContext = detectCi(process.env)

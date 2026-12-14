@@ -2105,7 +2105,7 @@ pax `path`/`size`, GNU long names, header checksums, truncation; an
 extended header (read whole) past 1 MiB or a pax `size` that is not a
 whole number is refused as corrupt, since a 1 GiB pax header costs 2 GiB
 of memory from a ~32 KB artifact — and
-every regular entry is written to the workspace's `.vx/tmp/<pid>-0/`
+every regular entry is written to the workspace's `.vx/tmp/<pid>-<x>/`
 (vx's own, ignored by git, never an output folder), inside a copy of
 the topmost missing folder on its way when one is missing, and renamed
 over its target (that copy renamed in whole) only after the whole archive has ended cleanly and

@@ -72,6 +72,7 @@ import {
   runGitLsFiles,
 } from './git-inputs.js'
 import { FILE_HASH_RACY_MS, racyWindowMs } from '../memo/index.js'
+import { STAGING_NAME } from './archive.js'
 
 // vx's own files are never task inputs, or a re-lock would move every `**`
 // reader's key. Relative to the project, so only where vx writes them: a
@@ -1828,7 +1829,13 @@ export function sweepStaging(workspaceRoot: string): void {
     const m = /^([0-9a-z]+)-[0-9a-z]+$/.exec(name)
     if (m === null) continue
     const pid = Number.parseInt(m[1]!, 36)
-    if (pid === process.pid || writerAlive(pid)) continue
+    if (pid === process.pid) {
+      // Under this pid, another run's (vx is pid 1 in every container): an
+      // empty one goes, or each run there left one more for good.
+      if (name !== STAGING_NAME) rmdirQuiet(path.join(top, name))
+      continue
+    }
+    if (writerAlive(pid)) continue
     // Best effort: another user's leftover (a killed `sudo vx run`) refused
     // removal, and every run here failed before it began.
     try {
@@ -1913,6 +1920,14 @@ function putBack(stage: string): void {
     } catch {
       // Its directory is gone too: nothing to put it back in.
     }
+  }
+}
+
+function rmdirQuiet(dir: string): void {
+  try {
+    rmdirSync(dir)
+  } catch {
+    // Not empty: it may be live, so it stays.
   }
 }
 

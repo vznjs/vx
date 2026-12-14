@@ -1646,7 +1646,7 @@ Each file is renamed over the one it replaces, unless it already holds
 the entry's bytes (compared byte for byte for entries up to 4 MiB; then
 only its mode and mtime are set, through a descriptor that refuses a
 link) (archive.ts stages every
-entry in the workspace's `.vx/tmp/<pid>-0/` first, never in an output
+entry in the workspace's `.vx/tmp/<pid>-<x>/` first, never in an output
 folder, a missing folder built whole there and renamed in once; a
 target on another filesystem goes through a temp beside it,
 and a file takes the group its directory gives new files (setgid on

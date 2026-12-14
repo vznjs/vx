@@ -1603,9 +1603,11 @@ export function sweepRestoreTemps(
   outputs: readonly string[],
   committed?: (abs: string) => boolean,
 ): void
-// Remove the `.vx/tmp/<pid>-0` staging a killed run left; a live run's
-// stays. Once per run. A host directory a sandbox's restore set aside
-// (listed beside the staging, stagePutBack) goes back first where nothing took its place.
+// Remove the `.vx/tmp/<pid>-<x>` staging a killed run left; a live run's
+// stays. Under this run's own pid (vx is pid 1 in every container) only an
+// empty one goes; its name is random, so a leftover never meets this run's. Once per run. A host directory
+// a sandbox's restore set aside (listed beside the staging, stagePutBack)
+// goes back first where nothing took its place.
 export const stagePutBack: (stage: string) => string
 export function sweepStaging(workspaceRoot: string): void
 // Move a directory to another parent, opening this user's read-only one for

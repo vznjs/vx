@@ -21,7 +21,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
 import { extractArtifactStream } from '../src/cache/archive.js'
-import { Cache } from '../src/cache/index.js'
+import { Cache, sweepStaging } from '../src/cache/index.js'
 import { tarPack } from '../src/cache/tar-stream.js'
 import * as writeFile from '../src/util/write-file.js'
 import { withSum } from './helpers/artifact-sum.js'
@@ -195,9 +195,12 @@ it('a failed restore into a missing folder leaves neither the folder nor its sta
   )
   expect(err).toBeInstanceOf(Error)
   expect(existsSync(path.join(dest, 'dist'))).toBe(false)
-  expect(
-    readdirSync(path.join(ws, '.vx', 'tmp'), { recursive: true }).sort((a, b) => (a < b ? -1 : 1)),
-  ).toEqual(['.gitignore', `${process.pid.toString(36)}-0`])
+  const left = readdirSync(path.join(ws, '.vx', 'tmp'), { recursive: true }).sort((a, b) =>
+    a < b ? -1 : 1,
+  )
+  expect(left).toHaveLength(2)
+  expect(left[0]).toBe('.gitignore')
+  expect(left[1]).toStartWith(`${process.pid.toString(36)}-`)
 })
 
 // A tmpfs beside the disk: the only second filesystem a test reaches
@@ -299,6 +302,38 @@ it("the next run sweeps a killed run's staging and leaves a live run's", async (
   expect(`${r.code}\n${r.err}`).toStartWith('0\n')
   expect([existsSync(dead), existsSync(live)]).toEqual([false, true])
 }, 60_000)
+
+// In a container vx is pid 1 on every run: a killed run's staging carried
+// this run's names, no sweep took it (its pid reads as live), and the next
+// restore met its leftovers ("EEXIST … mkdir '.vx/tmp/1-0/0'") every run.
+it("a killed run's staging under this process's pid blocks no restore", async () => {
+  const ws = dir('vx-staging-pid-')
+  const left = path.join(ws, '.vx', 'tmp', `${process.pid.toString(36)}-0`)
+  for (let i = 0; i < 64; i++) mkdirSync(path.join(left, i.toString(36), 'x'), { recursive: true })
+  const dest = path.join(ws, 'app')
+  await extractArtifactStream(
+    streamOf(await artifact({ 'dist/a.js': 'a\n', 'dist/b.js': 'b\n' })),
+    dest,
+    undefined,
+    undefined,
+    undefined,
+    ws,
+  )
+  expect(filesUnder(path.join(dest, 'dist'))).toEqual(['a.js', 'b.js'])
+})
+
+// Each such run left its staging empty, and none was ever swept.
+it("a sweep removes another run's empty staging under this pid, keeps a full one", () => {
+  const ws = dir('vx-staging-pid-empty-')
+  const tmp = path.join(ws, '.vx', 'tmp')
+  const empty = path.join(tmp, `${process.pid.toString(36)}-old`)
+  const full = path.join(tmp, `${process.pid.toString(36)}-full`)
+  mkdirSync(empty, { recursive: true })
+  mkdirSync(full, { recursive: true })
+  writeFileSync(path.join(full, '0'), 'partial')
+  sweepStaging(ws)
+  expect([existsSync(empty), existsSync(full)]).toEqual([false, true])
+})
 
 it('a target already holding the bytes stays, with the entry mode', async () => {
   const ws = dir('vx-staging-same-')
