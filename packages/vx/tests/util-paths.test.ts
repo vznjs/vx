@@ -1011,6 +1011,19 @@ describe('anyTaskGlob over many ** globs', () => {
     expect(paths.filter((p) => any(p))).toHaveLength(1000)
     expect(cpu()).toBeLessThan(1500)
   })
+
+  it('many stars in one name stay linear on a long name (turborepo#15292)', () => {
+    // `[^/]*` per star backtracked: five stars over a 250-character name took
+    // 8 s per path, so one such input glob stalled a run.
+    const pattern = `**/${'a*'.repeat(5)}b`
+    const rel = `${'a/'.repeat(100)}${'a'.repeat(250)}`
+    const cpu = cpuClock()
+    expect(taskGlob(pattern).match(rel)).toBe(false)
+    expect(anyTaskGlob([pattern, 'src/**'])(rel)).toBe(false)
+    expect(anyTaskGlob([pattern, 'src/**'])(`x/${'a'.repeat(6)}b`)).toBe(true)
+    expect(outputMatcher(['**', `!${pattern}`])(rel)).toBe(true)
+    expect(cpu()).toBeLessThan(500)
+  })
 })
 
 // The schema refuses a brace product past the limit from this count, so it

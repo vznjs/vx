@@ -398,12 +398,14 @@ function compileAnyTaskGlob(rawPatterns: readonly string[]): (rel: string) => bo
   if (patterns.length === 0) return () => false
   const sources = patterns.map(regExpSource)
   const globs = patterns.map(taskGlob)
-  if (!sources.every((r) => r !== null)) return (rel) => globs.some((g) => g.match(rel))
+  // A glob with no RegExp source is matched alone; the rest still share one.
+  const alone = globs.filter((_, i) => sources[i] === null)
   // `**/` alternatives each opened with their own prefix, retried at every
   // slash: 1,000 globs over 200,000 paths took 24 s; one shared prefix, 50 ms.
   const deep: string[] = []
   const rest: string[] = []
-  for (const s of sources as string[]) {
+  for (const s of sources) {
+    if (s === null) continue
     if (s.startsWith(LEADING_GLOBSTAR)) deep.push(s.slice(LEADING_GLOBSTAR.length))
     else rest.push(s)
   }
@@ -412,12 +414,15 @@ function compileAnyTaskGlob(rawPatterns: readonly string[]): (rel: string) => bo
     const part = deep.slice(i, i + ALTERNATIVES_PER_REGEXP)
     res.push(new RegExp(`^${LEADING_GLOBSTAR}(?:${part.join('|')})$`, 'u'))
   }
-  if (res.length === 1) {
+  if (alone.length === globs.length) return (rel) => globs.some((g) => g.match(rel))
+  if (res.length === 1 && alone.length === 0) {
     const re = res[0]!
     return (rel) => (rel.endsWith('/') ? globs.some((g) => g.match(rel)) : re.test(rel))
   }
   return (rel) =>
-    rel.endsWith('/') ? globs.some((g) => g.match(rel)) : res.some((re) => re.test(rel))
+    rel.endsWith('/')
+      ? globs.some((g) => g.match(rel))
+      : res.some((re) => re.test(rel)) || alone.some((g) => g.match(rel))
 }
 
 /**
@@ -440,6 +445,9 @@ function alternations(sources: readonly string[]): RegExp[] {
 const LEADING_GLOBSTAR = '(?:[^]*/)?'
 
 const REGEXP_SYNTAX = /[\\^$.*+?()[\]{}|]/g
+
+/** Stars one name may hold as a RegExp: two cost a 250-character name 0 ms, four 156 ms. */
+const STARS_PER_NAME = 2
 
 /**
  * The RegExp source of a task glob, matching what `Bun.Glob` matches
@@ -465,6 +473,9 @@ function regExpSource(pattern: string): string | null {
       continue
     }
     if (seg === '' || seg === '.' || seg === '..' || seg.includes('**')) return null
+    // Each `*` is a `[^/]*` the engine backtracks through: five in one name
+    // took 8 s per 250-character path (turborepo#15292). `Bun.Glob` stays linear.
+    if (seg.split('*').length > STARS_PER_NAME + 1) return null
     if (i > 0 && segments[i - 1] !== '**') out += '/'
     out += seg.replace(REGEXP_SYNTAX, (c) => (c === '*' ? '[^/]*' : c === '?' ? '[^/]' : `\\${c}`))
   }
