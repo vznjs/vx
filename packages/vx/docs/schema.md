@@ -2729,7 +2729,8 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 **Removing your own output directory**
 
 - `rm -rf dist && vite build` with `write: ['dist/']` and
-  `outputs: { files: ['dist/**'] }` works on Linux too.
+  `outputs: { files: ['dist/**'] }` works on Linux too, in the
+  workspace's root project as well.
 - How: a directory grant the outputs claim whole (`dist/**`, no
   `!dist/…`) is copied into `.vx/tmp/` as hard links (no bytes copied)
   and mounted as the task's directory.

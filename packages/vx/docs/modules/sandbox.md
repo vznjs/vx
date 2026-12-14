@@ -1430,9 +1430,11 @@ The host's directory is not moved while the task runs: a concurrent
 task reading it still sees it, and a killed run's staging, which holds
 only links, is swept as a restore's is (`sweepStaging`). The restore sets
 each host directory aside in the staging (`.host-<name>`) before the
-task's takes its place, naming it first in the staging's `.vx-put-back`
-(`STAGE_PUT_BACK`): a run killed between the two renames has the sweep put
-it back where nothing took its place. A read-only directory (a task's
+task's takes its place, naming it first in a list beside the staging
+(`<staging>.put-back`, `stagePutBack`): a run killed between the two
+renames has the sweep put it back where nothing took its place. The list
+is never in the staging, the task's writable directory: one it planted
+there named any absent path for the sweep to fill. A read-only directory (a task's
 `chmod 555`, or the host's from the last run) changes parent only with
 write on itself, so its owner's is opened for the rename and closed after
 (`renameDirAcross`), and the staging is removed with its read-only
@@ -1442,11 +1444,13 @@ kept for the next sweep to put the host's directory back. Directories are
 not staged for a server, for a grant no output claims whole, for a
 mount point (a volume over `dist` cannot be renamed aside), for a
 directory the line names anywhere but its own write bind (a deny or mask
-in it is a mount that would move with it), where a mask
-sits at the task's directory (its later `--remount-ro` would cover the
-staging), or for a task whose directory a grant
+in it is a mount that would move with it), or for a task whose directory a grant
 binds itself (`write: ['.']`, a file grant there). There the removal is
 refused, and the task empties the grant instead (`rm -rf dist/*`; X-90, `sandbox-grant-remove.unsafe.test.ts`).
+Where a mask sits at the task's directory (the root project), its later
+`--remount-ro` is dropped, or it would cover the staging: the stage is
+writable as under a deeper mask, and a write beside the outputs is
+reported and goes with it. A grant named twice is staged once.
 A failed task that removed or renamed such a grant, or a write glob's
 folder, gets a note naming it and what works (`removedMounts`): emptying
 it, or claiming it whole where that would stage it (`stageableGrants`).

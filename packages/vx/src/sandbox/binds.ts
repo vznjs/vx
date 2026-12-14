@@ -29,7 +29,7 @@ import {
 } from './paths.js'
 import { lstatOrAbsent, notify, statOrAbsent, UserError } from '../util/index.js'
 import { rootConfigPaths } from './deny-scan.js'
-import { removeStage, renameDirAcross, STAGE_PUT_BACK } from '../cache/index.js'
+import { removeStage, renameDirAcross, stagePutBack } from '../cache/index.js'
 import { shellQuote } from '../exec/index.js'
 import type { ResolvedSandboxConfig } from '../exec/index.js'
 import type { SandboxedRunArgs } from './runtime.js'
@@ -846,6 +846,8 @@ function stagePlan(
       words: RegExpMatchArray[]
       end: number
       mask: { at: number; path: string }
+      /** The word indexes of `--remount-ro <cwd>` where the mask is the task's directory: dropped, or they take the stage. */
+      remounts: number[]
       stageRoot: string
     }
   | undefined {
@@ -860,7 +862,9 @@ function stagePlan(
       return o
     }
   })
-  const dirs = opts.granted.filter((g) => {
+  // A grant named twice (`out/` and `out`) is staged once: a second link
+  // tree over the first threw, and nothing was staged.
+  const dirs = [...new Set(opts.granted)].filter((g) => {
     if (path.dirname(g) !== cwd || !isMountableLiteral(g) || !owned.includes(g)) return false
     if (opts.linked?.some((l) => l.target === g || atOrUnder(l.target, g))) return false
     try {
@@ -905,14 +909,23 @@ function stagePlan(
     const m = unquoted(words[i + 1]![0])
     if (atOrUnder(cwd, m)) masks.push({ at: i + 1, path: m })
   }
-  // A mask AT the task's directory is remounted read-only after the stage
-  // would be bound there, and the stage with it.
-  if (masks.length === 0 || masks.some((m) => m.path === cwd)) return undefined
+  if (masks.length === 0) return undefined
   masks.sort((a, b) => b.path.length - a.path.length || b.at - a.at)
   const mask = masks[0]!
+  // A mask AT the task's directory (the workspace's root project) is
+  // remounted read-only after the stage is bound there, and the stage with
+  // it: `rm -rf dist` met "Read-only file system" in every root project.
+  // That remount goes; the stage is writable as it is under a deeper mask,
+  // and a write beside the outputs is reported and goes with the stage.
+  const remounts: number[] = []
+  if (mask.path === cwd) {
+    for (let i = mask.at; i < end - 1; i++)
+      if (words[i]![0] === '--remount-ro' && unquoted(words[i + 1]![0]) === cwd) remounts.push(i)
+    if (remounts.length === 0) return undefined
+  }
   const stageRoot = nearestVx(cwd)
   if (stageRoot === undefined) return undefined
-  return { dirs, words, end, mask, stageRoot }
+  return { dirs, words, end, mask, remounts, stageRoot }
 }
 
 /**
@@ -948,7 +961,7 @@ export function stagedOutputs(
 ): { wrapped: string; restore: () => void; dirs: readonly string[] } | undefined {
   const plan = stagePlan(wrapped, opts)
   if (plan === undefined) return undefined
-  const { dirs, words, end, mask, stageRoot } = plan
+  const { dirs, words, end, mask, remounts, stageRoot } = plan
   const { cwd } = opts
   // Named as a restore's staging is, so a killed run's is swept (`sweepStaging`).
   const stage = path.join(stageRoot, 'tmp', `${process.pid.toString(36)}-${opts.tag}`)
@@ -959,8 +972,7 @@ export function stagedOutputs(
     // renames otherwise left it only in the stage, which the next run
     // sweeps (`sweepStaging` puts it back).
     for (const d of dirs) removeStage(path.join(stage, `.host-${path.basename(d)}`))
-    rmSync(path.join(stage, STAGE_PUT_BACK), { recursive: true, force: true })
-    writeFileSync(path.join(stage, STAGE_PUT_BACK), dirs.join('\n'))
+    writeFileSync(stagePutBack(stage), dirs.join('\n'))
     for (const d of dirs) {
       const fresh = path.join(stage, path.basename(d))
       const old = path.join(stage, `.host-${path.basename(d)}`)
@@ -992,7 +1004,10 @@ export function stagedOutputs(
       }
     }
     // A directory that went neither way is still in the stage: the next sweep puts it back.
-    if (failed.length === 0) removeStage(stage)
+    if (failed.length === 0) {
+      removeStage(stage)
+      rmSync(stagePutBack(stage), { force: true })
+    }
     if (failed.length > 0)
       throw new Error(`vx: could not put the task's output back in place: ${failed.join(', ')}`)
   }
@@ -1005,6 +1020,7 @@ export function stagedOutputs(
   }
   // Drop each staged directory's binds; bind the stage as the task's directory after the mask.
   const drop = new Set<number>()
+  for (const r of remounts) drop.add(r).add(r + 1)
   for (let i = 0; i < end - 2; i++) {
     if (words[i]![0] !== '--bind') continue
     const dest = unquoted(words[i + 2]![0])

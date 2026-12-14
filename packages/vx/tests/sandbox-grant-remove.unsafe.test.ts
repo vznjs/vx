@@ -25,7 +25,7 @@ import { stagedOutputs } from '../src/sandbox/binds.js'
 import { runSandboxed } from '../src/sandbox/runtime.js'
 import { removedMounts } from '../src/sandbox/violations.js'
 import { taskTmpRoot } from '../src/sandbox/tmp.js'
-import { STAGE_PUT_BACK, sweepStaging } from '../src/cache/index.js'
+import { stagePutBack, sweepStaging } from '../src/cache/index.js'
 import { run as runVx } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -275,6 +275,51 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(existsSync(path.join(dir, 'stray.txt'))).toBe(false)
     }, 30_000)
 
+    // `'dist/'` and `'dist'` name one grant: it was linked into the stage
+    // twice, the second threw, and nothing was staged.
+    it('stages a grant named twice once', async () => {
+      const dir = await app(
+        'rm -rf dist && mkdir dist && echo new > dist/new.js',
+        "'dist/', 'dist'",
+        owned,
+      )
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect(r.outcomes[0]?.status).toBe('success')
+      expect(readdirSync(path.join(dir, 'dist'))).toEqual(['new.js'])
+    }, 30_000)
+
+    // The root project's directory is the workspace's, masked whole and
+    // remounted read-only: its stage went read-only with it, and `rm -rf
+    // dist` failed in every root project (Docusaurus removes its build/).
+    it('lets a root task remove and rebuild it, and reports a write beside it', async () => {
+      const root_ = (command: string) =>
+        writeFile(
+          path.join(root, 'vx.config.mjs'),
+          `export default { tasks: { t: { ${owned} exec: {
+        command: '${command}', sandbox: { allow: { write: ['dist/'] } },
+      } } } }\n`,
+        )
+      await mkdir(path.join(root, 'dist'), { recursive: true })
+      await writeFile(path.join(root, 'dist', 'old.js'), 'old')
+      await root_('rm -rf dist && mkdir dist && echo new > dist/new.js')
+      const ok = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      // The one line kept is the pass-time note that it read no folder of its own.
+      const lines = (ok.outcomes[0]?.sandbox?.lines ?? []).filter(
+        (l) => !l.includes('granted no read of its own working directory'),
+      )
+      expect([ok.outcomes[0]?.status, lines]).toEqual(['success', []])
+      expect(readdirSync(path.join(root, 'dist'))).toEqual(['new.js'])
+      expect(
+        readdirSync(path.join(root, '.vx', 'tmp')).filter((n) => /-[0-9a-f]{16}$/.test(n)),
+      ).toEqual([])
+
+      await root_('rm -rf dist && mkdir dist && echo new > dist/new.js && echo x > stray.txt')
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect(r.outcomes[0]?.status).toBe('failed')
+      expect(r.outcomes[0]?.sandbox?.lines?.some((l) => l.includes('stray.txt'))).toBe(true)
+      expect(existsSync(path.join(root, 'stray.txt'))).toBe(false)
+    }, 30_000)
+
     // The host's directory stays while the task runs: a concurrent task
     // still reads it, and a killed run loses nothing.
     it('keeps the host directory in place until the task ends', async () => {
@@ -330,10 +375,27 @@ describe.skipIf(!available || process.platform !== 'linux')(
       const stage = path.join(root, '.vx', 'tmp', `${dead.pid.toString(36)}-0123456789abcdef`)
       mkdirSync(path.join(stage, '.host-dist'), { recursive: true })
       await writeFile(path.join(stage, '.host-dist', 'old.js'), 'old')
-      await writeFile(path.join(stage, STAGE_PUT_BACK), path.join(dir, 'dist'))
+      await writeFile(stagePutBack(stage), path.join(dir, 'dist'))
       await rm(path.join(dir, 'dist'), { recursive: true })
       sweepStaging(root)
       expect([readdirSync(path.join(dir, 'dist')), existsSync(stage)]).toEqual([['old.js'], false])
+      expect(existsSync(stagePutBack(stage))).toBe(false)
+    })
+
+    // The stage is the task's writable directory: a list it planted there
+    // named any absent path, and a sweep after a killed run renamed the
+    // task's `.host-<name>` there, outside every grant.
+    it('a put-back list the task wrote in its stage is not followed', async () => {
+      await app('true', "'dist/'", owned)
+      const dead = Bun.spawn(['true'])
+      await dead.exited
+      const stage = path.join(root, '.vx', 'tmp', `${dead.pid.toString(36)}-0123456789abcdef`)
+      const escaped = path.join(root, 'escaped')
+      mkdirSync(path.join(stage, '.host-escaped'), { recursive: true })
+      await writeFile(path.join(stage, '.host-escaped', 'hook'), 'planted')
+      await writeFile(path.join(stage, '.vx-put-back'), escaped)
+      sweepStaging(root)
+      expect([existsSync(escaped), existsSync(stage)]).toEqual([false, false])
     })
 
     // The refusal was the tool's `Read-only file system` alone, no word
