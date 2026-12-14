@@ -245,6 +245,35 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
     ])
   }, 30_000)
 
+  // A deny binds only what exists: a missing `.zshrc` or `.mcp.json` in
+  // the grant was writable while an existing `.bashrc` was not, and the
+  // task passed (2026-12-14). vx removes nothing: it may be the user's.
+  it('fails a task that makes a missing one', async () => {
+    const dir = path.join(root, 'packages', 'app')
+    const r = await outcome('echo x > .zshrc; echo {} > .mcp.json', () =>
+      rmSync(path.join(dir, '.zshrc'), { force: true }),
+    )
+    rmSync(path.join(dir, '.zshrc'), { force: true })
+    rmSync(path.join(dir, '.mcp.json'), { force: true })
+    expect(r).toEqual([
+      'failed',
+      [
+        "vx: `packages/app/.mcp.json`, `packages/app/.zshrc` appeared inside the task's write " +
+          'grant while it ran, where shell, git, editor and agent config files stay read-only, ' +
+          'so the task failed. Remove them unless you made them; if the task needs that write, ' +
+          'have it write elsewhere.',
+      ],
+    ])
+  }, 30_000)
+
+  // A package's own file of those names (one ships a `.gitmodules`).
+  it('CONTROL: one made under node_modules is not named', async () => {
+    const dir = path.join(root, 'packages', 'app')
+    const r = await outcome('mkdir -p node_modules && echo x > node_modules/.gitmodules')
+    rmSync(path.join(dir, 'node_modules'), { recursive: true, force: true })
+    expect(r).toEqual(['success', []])
+  }, 30_000)
+
   // Swallowed, the refusal changed nothing the task reports.
   it('CONTROL: a write the task survived is not named', async () => {
     expect(await outcome('echo x > .bashrc || true')).toEqual(['success', []])
