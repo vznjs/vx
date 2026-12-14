@@ -10,6 +10,7 @@
 
 import { isGroupTask, isKeyFailed, outputsFailedOf, type TaskOutcome } from '../graph/index.js'
 import { missingOutputs } from './attempt-outputs.js'
+import { decodeOutputLog } from './output-log.js'
 import type { ExecuteArgs } from './execute-task.js'
 import type { TaskPolicy } from './task-policy.js'
 
@@ -63,7 +64,13 @@ export function keptOutcome(
   if (last.status === 'success' && outputsGone(args, policy)) return undefined
   const timing = { startNs, endNs: startNs }
   const cache = { ...last.cache, kept: true as const }
-  if (last.status === 'failed')
+  if (last.status === 'failed') {
+    // Its frame is drawn from what the task printed: a kept failure printed
+    // nothing, and the cycle showed `failed` with no reason under it.
+    if (last.failedOutput !== undefined)
+      for (const c of decodeOutputLog(last.failedOutput))
+        if (c.err) args.log.taskStderr(args.node, c.text)
+        else args.log.taskStdout(args.node, c.text)
     return {
       node: args.node,
       status: 'failed',
@@ -74,6 +81,7 @@ export function keptOutcome(
       cache,
       ...(last.failedOutput !== undefined ? { failedOutput: last.failedOutput } : {}),
     }
+  }
   return { node: args.node, status: 'success', exitCode: 0, durationMs: 0, hash, timing, cache }
 }
 

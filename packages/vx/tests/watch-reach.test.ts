@@ -105,7 +105,7 @@ describe('vx watch reruns only what a change reaches (e2e)', () => {
         inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
       } } }\n`
     await addProject(root, 'bad', {
-      config: lint('bad#lint', 'grep -qx ok src/a.txt'),
+      config: lint('bad#lint', 'grep -qx ok src/a.txt || { echo a.txt-is-broken >&2; false; }'),
       files: { 'src/a.txt': 'broken\n' },
     })
     await addProject(root, 'good', {
@@ -121,9 +121,14 @@ describe('vx watch reruns only what a change reaches (e2e)', () => {
     expect(await all('bad#lint')).toBe(1)
 
     await writeFile(path.join(root, 'packages/good/src/a.txt'), 'ok 2\n')
+    const said = (): number => w.out().split('a.txt-is-broken').length - 1
+    const before = said()
+    expect(before).toBeGreaterThan(0)
     await until(async () => (await all('good#lint')) === 2, 'good linted again')
     await Bun.sleep(SETTLE_MS)
     expect(await all('bad#lint')).toBe(1)
+    // The kept failure's frame says why it failed, as the run that failed did.
+    await until(() => said() > before, 'the kept failure says its reason')
 
     // CONTROL: the fix in its own project runs it.
     await writeFile(path.join(root, 'packages/bad/src/a.txt'), 'ok\n')

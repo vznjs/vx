@@ -2759,6 +2759,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - A later cycle runs the requested task in every project of the scope fixed at start, and the cache keys decide what executes.
 - Asking the startup diff again would keep an edit made since out of every cycle.
 - A task no key can answer for (an uncached one, or a cached one that failed) keeps the last cycle's result. Its row says `kept`.
+- A kept failure's frame shows the output of the run that failed, so its reason stays in view.
 - That holds when its key is the one it ran under and no path that started the cycle lies in its project.
 - So editing the app runs no uncached generator it builds on, and an edit elsewhere runs no failing lint again.
 - A path outside every project, a timeout, a proven flake or a result its key does not vouch for keeps nothing.
