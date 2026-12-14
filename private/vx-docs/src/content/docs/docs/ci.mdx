@@ -489,6 +489,8 @@ A config changed without `vx lock` runs as the lock holds it, unrefused: only `v
 
 Run `vx lock` and commit after you edit a `vx.config.ts`, `.vx/workspace.ts`, a file a config imports, or your dependencies.
 
+A bot's dependency bump needs it too: the lockfile changed, so `vx lock --check` and every run refuse until the lock catches up. Have the bot run `vx lock`, or push a `vx lock` commit to its branch.
+
 </Deeper>
 
 <NextStep href="run-a-pipeline/" title="Run the same checks locally and on CI">
