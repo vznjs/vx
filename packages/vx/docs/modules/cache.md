@@ -1606,7 +1606,7 @@ export function sweepRestoreTemps(
 // Remove the `.vx/tmp/<pid>-<x>` staging a killed run left; a live run's
 // stays. One under this run's own pid (vx is pid 1 in every container)
 // goes unless this process holds it (holdStage; dropStage once removed).
-// Names are random per process, so a leftover never meets this run's.
+// Names are random per process too, so a leftover is unlikely to meet this run's.
 // Once per run. A host directory a sandbox's restore set aside (listed
 // beside the staging, stagePutBack) goes back first where nothing took
 // its place.

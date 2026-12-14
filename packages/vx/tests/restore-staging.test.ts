@@ -320,6 +320,8 @@ it("a killed run's staging under this process's pid blocks no restore", async ()
     ws,
   )
   expect(filesUnder(path.join(dest, 'dist'))).toEqual(['a.js', 'b.js'])
+  sweepStaging(ws)
+  expect(existsSync(left)).toBe(false)
 })
 
 // ... and none of them was ever swept: a host folder a killed sandbox's
