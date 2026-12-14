@@ -76,6 +76,7 @@ import {
   tarSize,
 } from './tar-stream.js'
 import { ON_THREAD_MAX } from './zstd.js'
+import { holdStage } from './inputs.js'
 
 /** Archive entry name carrying the per-output mode/mtime sidecar. */
 const META_ENTRY = '.vx-meta.json'
@@ -2208,7 +2209,7 @@ async function settle(renames: readonly Promise<void>[]): Promise<void> {
 let tmpSeq = Math.floor(Math.random() * 36 ** 6)
 
 /** This process's staging name under `.vx/tmp/`, `<pid>-<x>`, as random for the same reason. */
-export const STAGING_NAME = `${process.pid.toString(36)}-${Math.floor(Math.random() * 36 ** 6).toString(36)}`
+const STAGING_NAME = `${process.pid.toString(36)}-${Math.floor(Math.random() * 36 ** 6).toString(36)}`
 
 /** `.vx/<STAGING>/`: where restores stage, each process in its own `<pid>-<x>` directory. */
 const STAGING = 'tmp'
@@ -2226,6 +2227,7 @@ function stagingDir(root: string): string {
   const own = ownStaging(root)
   if (stagingMade.has(own) && existsSync(own)) return own
   mkdirSync(own, { recursive: true })
+  holdStage(own)
   // Ignored by git whatever `.vx/.gitignore` an older init committed.
   try {
     ignoreDir(top)

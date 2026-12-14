@@ -21,7 +21,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
 import { extractArtifactStream } from '../src/cache/archive.js'
-import { Cache, sweepStaging } from '../src/cache/index.js'
+import { Cache, holdStage, stagePutBack, sweepStaging } from '../src/cache/index.js'
 import { tarPack } from '../src/cache/tar-stream.js'
 import * as writeFile from '../src/util/write-file.js'
 import { withSum } from './helpers/artifact-sum.js'
@@ -322,17 +322,24 @@ it("a killed run's staging under this process's pid blocks no restore", async ()
   expect(filesUnder(path.join(dest, 'dist'))).toEqual(['a.js', 'b.js'])
 })
 
-// Each such run left its staging empty, and none was ever swept.
-it("a sweep removes another run's empty staging under this pid, keeps a full one", () => {
-  const ws = dir('vx-staging-pid-empty-')
+// ... and none of them was ever swept: a host folder a killed sandbox's
+// restore had set aside never went back. Only what this process holds stays.
+it("a sweep takes another run's staging under this pid, keeps this process's", () => {
+  const ws = dir('vx-staging-pid-sweep-')
   const tmp = path.join(ws, '.vx', 'tmp')
-  const empty = path.join(tmp, `${process.pid.toString(36)}-old`)
-  const full = path.join(tmp, `${process.pid.toString(36)}-full`)
-  mkdirSync(empty, { recursive: true })
-  mkdirSync(full, { recursive: true })
-  writeFileSync(path.join(full, '0'), 'partial')
+  const dead = path.join(tmp, `${process.pid.toString(36)}-dead`)
+  const mine = path.join(tmp, `${process.pid.toString(36)}-mine`)
+  const dist = path.join(ws, 'app', 'dist')
+  mkdirSync(path.join(dead, '.host-dist'), { recursive: true })
+  writeFileSync(path.join(dead, '.host-dist', 'a.js'), 'old\n')
+  writeFileSync(stagePutBack(dead), dist)
+  mkdirSync(path.dirname(dist))
+  mkdirSync(mine, { recursive: true })
+  writeFileSync(path.join(mine, '0'), 'partial')
+  holdStage(mine)
   sweepStaging(ws)
-  expect([existsSync(empty), existsSync(full)]).toEqual([false, true])
+  expect([existsSync(dead), existsSync(mine)]).toEqual([false, true])
+  expect(readFileSync(path.join(dist, 'a.js'), 'utf8')).toBe('old\n')
 })
 
 it('a target already holding the bytes stays, with the entry mode', async () => {

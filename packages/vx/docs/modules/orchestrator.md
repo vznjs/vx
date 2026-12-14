@@ -1666,7 +1666,9 @@ output while ten hits restored met ENOENT on 153,336 of 204,411 reads
 (Growth's parity probe, 2026-10-16), and a full disk left no outputs at
 all (`tests/restore-in-place.test.ts`, `tests/disk-full.unsafe.test.ts`).
 Each run first removes the staging a killed run left, never a live
-run's (`sweepStaging`, `tests/restore-staging.test.ts`).
+run's (`sweepStaging`, `tests/restore-staging.test.ts`). One carrying
+this run's pid (vx is pid 1 in every container) is a killed run's
+unless this process holds it.
 
 ### Additive tasks (item 588)
 
