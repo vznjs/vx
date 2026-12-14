@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'bun:test'
 import { socketPathRefusal, unavailableReason } from '../src/sandbox/probe.js'
+import { helperDirs } from '../src/util/index.js'
 import { validateProjectConfig } from '../src/workspace/index.js'
 
 type Config = Parameters<typeof validateProjectConfig>[0]
@@ -71,6 +72,21 @@ describe('the sandbox-unavailable hint names a field the loader accepts', () => 
       expect(why).toContain('kernel.apparmor_restrict_unprivileged_userns=0')
       expect(why).not.toContain('weakerWhenNested')
     }
+  })
+
+  // HOME unwritable and TMPDIR mounted noexec: the copied-out helper could
+  // not run, and the line named neither the folder nor the fix (2026-12-14).
+  it('names the helper folder when nothing may run from it', () => {
+    const dir = helperDirs().at(-1)!
+    const why = unavailableReason(
+      126,
+      `/usr/bin/bash: line 21: ${dir}/apply-seccomp-bd4kztrj: Permission denied`,
+    )
+    expect(why).toContain(`vx copies its sandbox helpers to ${dir}`)
+    expect(why).toContain('set XDG_CACHE_HOME')
+    expect(
+      unavailableReason(126, '/usr/bin/bash: /x/apply-seccomp: Permission denied'),
+    ).not.toContain('XDG_CACHE_HOME')
   })
 
   it('a failure that is not the nested namespace carries no remedy', () => {

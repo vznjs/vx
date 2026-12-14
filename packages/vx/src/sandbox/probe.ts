@@ -3,7 +3,14 @@
 
 import path from 'node:path'
 import os from 'node:os'
-import { ESSENTIAL_ENV, helperEnv, taskShell, isTmpdirRefusal, TMPDIR_HINT } from '../util/index.js'
+import {
+  ESSENTIAL_ENV,
+  helperDirs,
+  helperEnv,
+  taskShell,
+  isTmpdirRefusal,
+  TMPDIR_HINT,
+} from '../util/index.js'
 import type { SrtModule } from './session.js'
 import { sandboxTmpdir } from './tmp.js'
 
@@ -63,8 +70,22 @@ export function unavailableReason(exitCode: number | null, stderr: string): stri
           ? // bwrap's own user namespace, refused (2026-11-23): Ubuntu 23.10+
             // grants one only to the distribution's /usr/bin/bwrap.
             " — bubblewrap may not create a user namespace here: Ubuntu's AppArmor allows one only to its own /usr/bin/bwrap (install the distribution's bubblewrap, or `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`); elsewhere the kernel has them off (`sysctl user.max_user_namespaces`)"
-          : ''
+          : noExecHint(stderr)
   return `a sandboxed \`true\` failed (exit ${exitCode}): ${stderr.slice(0, 200)}${hint}`
+}
+
+/**
+ * A helper vx copied out (a compiled vx) that may not run where it lies: the
+ * temp dir it falls back to without a writable home is often mounted noexec,
+ * and the bare "Permission denied" named neither the folder nor the way out
+ * (2026-12-14).
+ */
+function noExecHint(stderr: string): string {
+  if (!stderr.includes('Permission denied')) return ''
+  const dir = helperDirs().find((d) => stderr.includes(`${d}/`))
+  return dir === undefined
+    ? ''
+    : ` — vx copies its sandbox helpers to ${dir}, and nothing may run from there (a folder mounted noexec): set XDG_CACHE_HOME to a folder this user may write and run files from`
 }
 
 /** vx's values of the variables every task gets (`ESSENTIAL_ENV`). */
