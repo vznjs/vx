@@ -35,6 +35,7 @@ import {
   configErrorFrame,
   configRefusal,
   DOT_VX_GITATTRIBUTES,
+  DOT_VX_GITIGNORE,
   fsRefusalHint,
   ignoredByGlobs,
   listedSync,
@@ -950,6 +951,9 @@ async function writeLock(
     held()
   }
   await writeIfMissing(path.join(root, '.vx', '.gitattributes'), DOT_VX_GITATTRIBUTES)
+  // Else a workspace set up by hand, committed after its lock, gets an
+  // untracked one from its first run's cache: a dirty tree.
+  await writeIfMissing(path.join(root, '.vx', '.gitignore'), DOT_VX_GITIGNORE)
   const n = metas.length
   say(
     `${n} project config${n === 1 ? '' : 's'} → ${LOCKFILE_NAME}, ${DEPENDENCIES_LOCK_NAME}${bareNote(bare)}`,

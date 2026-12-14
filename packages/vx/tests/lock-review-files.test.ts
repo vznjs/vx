@@ -47,6 +47,20 @@ it('writes the lock a line per project, a pretty review copy per config, and .vx
   expect(vx(r, 'lock', '--check').code).toBe(0)
 })
 
+// A workspace set up by hand and committed after `vx lock` got its
+// `.vx/.gitignore` from the first run's cache: an untracked file, a dirty tree.
+it('a workspace committed after vx lock stays clean after its first run', async () => {
+  const r = (root = await makeWorkspace({ prefix: 'vx-lock-ignore-' }))
+  await addProject(r, 'a', { config: CONFIG })
+  expect(vx(r, 'lock').code).toBe(0)
+  expect(await text(path.join(r, '.vx', '.gitignore'))).toBe('/cache\n/tmp\n')
+  gitIn(r)('add', '-A')
+  gitIn(r)('commit', '-q', '-m', 'init')
+  const run = vx(r, 'run', 'build', '--all')
+  expect(run.code, run.err).toBe(0)
+  expect(gitIn(r)('status', '--porcelain')).toBe('')
+})
+
 it('vx lock --check fails on a stale or missing review copy', async () => {
   const r = (root = await makeWorkspace({ prefix: 'vx-lock-review-stale-' }))
   const dir = await addProject(r, 'a', { config: CONFIG })

@@ -742,7 +742,7 @@ What `vx lock` writes:
   `.vx/projects.lock`, `.vx/dependencies.lock`, `.vx/.gitattributes`.
 - Also left out: each project's `vx.lock.json` review copy, and the
   `<name>.tmp-<pid>-<x>` temp a killed write left beside one.
-- So is the `.vx/.gitignore` `vx init` writes.
+- So is the `.vx/.gitignore` `vx lock` and `vx init` write.
 - `.vx/projects.lock` counts entry by entry when the base has one.
 - A base with no `.vx/projects.lock`, or one that does not parse, ran no
   task, so every task the lock names is selected: the commit that adopts vx
@@ -3639,6 +3639,8 @@ For review, it also writes each project's resolved config, pretty, to
 - So GitHub collapses the locks in a diff, and a repository's `eol=crlf`
   or `core.autocrlf` leaves them LF.
 - `vx init` writes it too. An existing one is never edited.
+- `vx lock` writes a missing `.vx/.gitignore` too (`/cache`, `/tmp`), so
+  a workspace committed after its lock stays clean after its first run.
 
 **Plugin stages**
 
