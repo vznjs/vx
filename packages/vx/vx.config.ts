@@ -116,6 +116,11 @@ const shardTask = (i: number, n = SHARD_COUNT, flags = '') => ({
     // each spawn compiled all of src again. One shard took 47 s of CPU
     // without the cache and 34 s with it, cold (2026-11-10).
     command: `BUN_RUNTIME_TRANSPILER_CACHE_PATH="\${TMPDIR:-/tmp}/bun-transpiler" bun test --only-failures ${TEST_TIMEOUT} $(bun scripts/test-shard.ts ${i} ${n}${flags})`,
+    // A big shard is one 30 to 40 s file and its filler: about 90 s on a CI
+    // worker beside two others, and 120 s there about every second run
+    // (shard 4 and shard 6, 2026-12-14). The run's 2 minutes is a hang guard
+    // these pass by nature.
+    timeout: '3m',
     ...(flags.includes('--platform') ? { platforms: MAC } : {}),
     env: {
       passThrough: [
