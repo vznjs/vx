@@ -102,13 +102,36 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
       tag: '0123456789abcdef',
     })
 
-  // overlayfs moves no directory a lower layer holds (EXDEV): in a
-  // container whose image built `dist` in an earlier layer, every sandboxed
-  // run failed putting the task's output back.
   const userns =
     process.platform === 'linux' &&
     Bun.which('unshare') !== null &&
     Bun.spawnSync(['unshare', '-rm', 'true']).exitCode === 0
+
+  // A volume mounted over `dist` cannot be renamed aside: staged, every
+  // restore failed, where the task only wrote into it. It stays a mount.
+  it.skipIf(!userns)('leaves a mount point unstaged', () => {
+    const script =
+      `const { stagedOutputs } = await import(${JSON.stringify(path.join(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'))});` +
+      `const s = stagedOutputs(${JSON.stringify(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()} -- sh`)}, ` +
+      `{ cwd: ${JSON.stringify(path.join(dir, 'app'))}, allowRead: [], allowWrite: [${JSON.stringify(dist())}], ` +
+      `granted: [${JSON.stringify(dist())}], owned: [${JSON.stringify(dist())}], tag: '0123456789abcdef' });` +
+      `console.log(s === undefined ? 'unstaged' : 'staged')`
+    const r = Bun.spawnSync([
+      'unshare',
+      '-rm',
+      'sh',
+      '-c',
+      `mount -t tmpfs t "$0" && exec "$1" -e "$2"`,
+      dist(),
+      process.execPath,
+      script,
+    ])
+    expect(r.stdout.toString().trim()).toBe('unstaged')
+  })
+
+  // overlayfs moves no directory a lower layer holds (EXDEV): in a
+  // container whose image built `dist` in an earlier layer, every sandboxed
+  // run failed putting the task's output back.
   it.skipIf(!userns)("puts the task's output over a lower overlay layer's directory", () => {
     const lower = path.join(dir, 'lower')
     for (const d of ['upper', 'work', 'm']) mkdirSync(path.join(dir, d))
