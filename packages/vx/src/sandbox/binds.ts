@@ -983,7 +983,19 @@ export function stagedOutputs(
       try {
         renameDirAcross(d, old)
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        const code = (err as NodeJS.ErrnoException).code
+        // overlayfs (a container, an earlier Docker layer's `dist`) moves no
+        // directory a lower layer holds: every sandboxed run failed. The
+        // task's replaces it outright; a kill before it lands loses the
+        // host's, which the next run makes again.
+        if (code === 'EXDEV') {
+          try {
+            removeStage(d)
+          } catch {
+            failed.push(d)
+            continue
+          }
+        } else if (code !== 'ENOENT') {
           failed.push(d)
           continue
         }
