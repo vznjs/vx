@@ -277,7 +277,11 @@ describe.skipIf(!available || process.platform !== 'linux')(
       await writeFile(path.join(root, 'dist', 'old.js'), 'old')
       await root_('rm -rf dist && mkdir dist && echo new > dist/new.js')
       const ok = await runVx({ cwd: root, tasks: ['t'], log: quiet })
-      expect(ok.outcomes[0]?.status).toBe('success')
+      // The one line kept is the pass-time note that it read no folder of its own.
+      const lines = (ok.outcomes[0]?.sandbox?.lines ?? []).filter(
+        (l) => !l.includes('granted no read of its own working directory'),
+      )
+      expect([ok.outcomes[0]?.status, lines]).toEqual(['success', []])
       expect(readdirSync(path.join(root, 'dist'))).toEqual(['new.js'])
       expect(
         readdirSync(path.join(root, '.vx', 'tmp')).filter((n) => /-[0-9a-f]{16}$/.test(n)),

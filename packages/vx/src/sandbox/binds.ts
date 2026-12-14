@@ -846,8 +846,8 @@ function stagePlan(
       words: RegExpMatchArray[]
       end: number
       mask: { at: number; path: string }
-      /** The word index of `--remount-ro <cwd>` where the mask is the task's directory: dropped, or it takes the stage. */
-      remount: number | undefined
+      /** The word indexes of `--remount-ro <cwd>` where the mask is the task's directory: dropped, or they take the stage. */
+      remounts: number[]
       stageRoot: string
     }
   | undefined {
@@ -914,15 +914,15 @@ function stagePlan(
   // it: `rm -rf dist` met "Read-only file system" in every root project.
   // That remount goes; the stage is writable as it is under a deeper mask,
   // and a write beside the outputs is reported and goes with the stage.
-  let remount: number | undefined
+  const remounts: number[] = []
   if (mask.path === cwd) {
     for (let i = mask.at; i < end - 1; i++)
-      if (words[i]![0] === '--remount-ro' && unquoted(words[i + 1]![0]) === cwd) remount = i
-    if (remount === undefined) return undefined
+      if (words[i]![0] === '--remount-ro' && unquoted(words[i + 1]![0]) === cwd) remounts.push(i)
+    if (remounts.length === 0) return undefined
   }
   const stageRoot = nearestVx(cwd)
   if (stageRoot === undefined) return undefined
-  return { dirs, words, end, mask, remount, stageRoot }
+  return { dirs, words, end, mask, remounts, stageRoot }
 }
 
 /**
@@ -958,7 +958,7 @@ export function stagedOutputs(
 ): { wrapped: string; restore: () => void; dirs: readonly string[] } | undefined {
   const plan = stagePlan(wrapped, opts)
   if (plan === undefined) return undefined
-  const { dirs, words, end, mask, remount, stageRoot } = plan
+  const { dirs, words, end, mask, remounts, stageRoot } = plan
   const { cwd } = opts
   // Named as a restore's staging is, so a killed run's is swept (`sweepStaging`).
   const stage = path.join(stageRoot, 'tmp', `${process.pid.toString(36)}-${opts.tag}`)
@@ -1015,7 +1015,7 @@ export function stagedOutputs(
   }
   // Drop each staged directory's binds; bind the stage as the task's directory after the mask.
   const drop = new Set<number>()
-  if (remount !== undefined) drop.add(remount).add(remount + 1)
+  for (const r of remounts) drop.add(r).add(r + 1)
   for (let i = 0; i < end - 2; i++) {
     if (words[i]![0] !== '--bind') continue
     const dest = unquoted(words[i + 2]![0])
