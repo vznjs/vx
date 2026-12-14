@@ -99,8 +99,12 @@ it('keeps the newest 50 failed runs', () => {
 // it made) printed nothing: `vx last --log` said so and dropped the reason
 // its block showed (2026-12-14).
 it('a task its sandbox failed keeps the sandbox lines', () => {
-  failed('r1', outcome({ sandbox: { violations: 1, lines: ['a write no grant covers'] } }))
-  expect(runFailures(indexDb(cache))?.tasks.map((t) => t.output)).toEqual([
-    'SANDBOX VIOLATIONS (1)\na write no grant covers\n',
+  const line = `openat(${cacheDir}/x\u001b]0;t\u0007) = a write no grant covers`
+  failed('r1', outcome({ sandbox: { violations: 3, lines: [line, line, 'vx: a note'] } }))
+  expect(runFailures(indexDb(cache))?.tasks.map((t) => [t.output, t.locations])).toEqual([
+    [
+      `SANDBOX VIOLATIONS (1)\nopenat(${cacheDir}/x\\x1b]0;t\\x07) = a write no grant covers\nvx: a note\n`,
+      [],
+    ],
   ])
 })

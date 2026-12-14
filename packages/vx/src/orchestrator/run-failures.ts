@@ -7,7 +7,7 @@ import { indexDb, type Cache, storedLog } from '../cache/index.js'
 import { expandHits, keepRunNotes, keptFailures, PASS_STATUSES } from '../history/index.js'
 import { isGroupTask, isKeyFailed, type SandboxFix, type TaskOutcome } from '../graph/index.js'
 import { decodeOutputLog } from './output-log.js'
-import { maskedLine, relPosix, splitTaskId, stripEscapes } from '../util/index.js'
+import { maskedLine, printable, relPosix, splitTaskId, stripEscapes } from '../util/index.js'
 import { fileLocations, fileMemo, type OutputLocation } from '../ui/index.js'
 
 /** A failed task of a run and what it said. */
@@ -59,13 +59,19 @@ export function writeRunFailures(
       (isGroupTask(o.node) && !isKeyFailed(o))
     )
       continue
-    const output = attemptsText(o)
+    const printed = attemptsText(o)
+    const sandbox = sandboxSection(o)
+    const output =
+      sandbox === ''
+        ? printed
+        : `${printed}${printed === '' || printed.endsWith('\n') ? '' : '\n'}${sandbox}`
     failures.push({
       taskId: o.node.id,
       dir: relPosix(workspaceRoot, o.node.projectDir) || '.',
       ...(o.inputMoved !== undefined ? { inputMoved: o.inputMoved } : {}),
       output,
-      locations: fileLocations(output, o.node.projectDir, isFile),
+      // A denied path is no place the error names.
+      locations: fileLocations(printed, o.node.projectDir, isFile),
       ...(o.sandbox?.fix !== undefined ? { sandboxFix: o.sandbox.fix } : {}),
     })
   }
@@ -94,8 +100,10 @@ const plain = (log: string): string =>
 function sandboxSection(o: TaskOutcome): string {
   const lines = o.status === 'failed' ? (o.sandbox?.lines ?? []) : []
   if (lines.length === 0) return ''
-  const n = o.sandbox?.violations ?? 0
-  return `${n > 0 ? `SANDBOX VIOLATIONS (${n})` : 'SANDBOX'}\n${[...new Set(lines)].join('\n')}\n`
+  // Counted and escaped as `violationSection` prints them.
+  const body = [...new Set(lines)].map(printable)
+  const n = body.filter((l) => !l.startsWith('vx: ')).length
+  return `${n > 0 ? `SANDBOX VIOLATIONS (${n})` : 'SANDBOX'}\n${body.join('\n')}\n`
 }
 
 /** How attempt `n` of `of` ended, the line above its output. */
@@ -111,9 +119,7 @@ const ended = (a: { exitCode: number; timedOut?: true }): string =>
  * failed attempts: its own output is its cache entry's.
  */
 function attemptsText(o: TaskOutcome): string {
-  let last = o.failedOutput === undefined ? '' : plain(o.failedOutput)
-  const sandbox = sandboxSection(o)
-  if (sandbox !== '') last += (last === '' || last.endsWith('\n') ? '' : '\n') + sandbox
+  const last = o.failedOutput === undefined ? '' : plain(o.failedOutput)
   const before = o.attempts?.outputs ?? []
   if (before.length === 0) return last
   const of = before.length + 1

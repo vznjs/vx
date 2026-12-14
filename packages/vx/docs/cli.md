@@ -6401,6 +6401,8 @@ log in its cache entry, so a passing task's log reads too.
 - `c#after did not run: c#gate blocked it (vx last --log c#gate)`: a
   skip names what blocked it.
 - A kept log that is empty says the task printed nothing.
+- A task its sandbox failed keeps the `SANDBOX VIOLATIONS` section its
+  block showed, so one that printed nothing still says why.
 - A task that failed before its command ran (its key not derived, a
   restore that threw) keeps the line vx said.
 - A server that never got ready, or died after it, keeps what it wrote,
