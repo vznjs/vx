@@ -1443,11 +1443,13 @@ every later run failed sweeping it. A staging where a rename failed is
 kept for the next sweep to put the host's directory back. Directories are
 not staged for a server, for a grant no output claims whole, for a
 directory the line names anywhere but its own write bind (a deny or mask
-in it is a mount that would move with it), where a mask
-sits at the task's directory (its later `--remount-ro` would cover the
-staging), or for a task whose directory a grant
+in it is a mount that would move with it), or for a task whose directory a grant
 binds itself (`write: ['.']`, a file grant there). There the removal is
 refused, and the task empties the grant instead (`rm -rf dist/*`; X-90, `sandbox-grant-remove.unsafe.test.ts`).
+Where a mask sits at the task's directory (the root project), its later
+`--remount-ro` is dropped, or it would cover the staging: the stage is
+writable as under a deeper mask, and a write beside the outputs is
+reported and goes with it. A grant named twice is staged once.
 A failed task that removed or renamed such a grant, or a write glob's
 folder, gets a note naming it and what works (`removedMounts`): emptying
 it, or claiming it whole where that would stage it (`stageableGrants`).
