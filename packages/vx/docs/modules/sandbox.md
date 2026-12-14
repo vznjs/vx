@@ -725,6 +725,11 @@ as a thread starts (tracer CPU on three test files 16.5 → 11.9 s,
 2026-11-17). A hidden
 path answers `ENOENT`, as a missing one does, so a probe's `ENOENT` counts
 only where the host has the path; `EACCES` and `EPERM` always count. A
+missing read under a path that repeats the workspace's absolute path in
+the project (`web/tmp/ws/web/node_modules/@swc`) is no violation: a tool
+took that path for a relative one, as `next build` does with no sandbox
+too. Its folders above the root (`web/tmp/package.json`) count only
+beside one that repeats it. A
 `chdir` is judged as a probe: `mkdir -p gen/deep`, refused at `gen`, then
 cds into it, and that `ENOENT` was reported, judged a write (nothing on
 the host) and fixed with a file grant `gen` that vx refuses beside `gen/`. The

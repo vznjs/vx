@@ -125,3 +125,37 @@ it.skipIf(process.platform !== 'linux')(
     ])
   },
 )
+
+// `next build` took the workspace's absolute path for a relative one, with
+// no sandbox too: it opened `<app>/tmp/ws/app/node_modules/@swc` and
+// `<app>/tmp/package.json`. Each failed the task, every run, and the fix
+// line named no grant (2026-12-14).
+it('a missing read that repeats the workspace path under the project is no violation', async () => {
+  const app = path.join(dir, 'app')
+  mkdirSync(path.join(app, 'node_modules', '@swc'), { recursive: true })
+  const at = (p: string) => path.join(app, p)
+  const parse = async (lines: string[], cwd = app) => {
+    const log = path.join(dir, 'trace.log')
+    writeFileSync(log, [...lines, ''].join('\n'))
+    return (
+      await parseStraceViolations(
+        log,
+        { command: 'x', cwd, env: {}, config: resolveSandboxConfig({}, cwd) } as never,
+        { allowRead: [], denyRead: [dir], cwd },
+      )
+    ).map((v) => v.path)
+  }
+  const open = (p: string) => `1 openat(AT_FDCWD, "${p}", O_RDONLY|O_CLOEXEC) = -1 ENOENT (x)`
+  const repeat = at(`${app.slice(1)}/node_modules/@swc`)
+  const above = at(`${dir.slice(1).split('/')[0]}/package.json`)
+  expect(await parse([open(repeat), open(above), open(at('src/package.json'))])).toEqual([
+    at('src/package.json'),
+  ])
+  // CONTROL: alone, a folder of the project named as the root's first is its own.
+  expect(await parse([open(above)])).toEqual([above])
+  // CONTROL: in a root project, a folder named as the root is the project's
+  // own unless the folder meant is there.
+  const own = path.join(dir, `${dir.slice(1)}/gone/x.json`)
+  expect(await parse([open(own)], dir)).toEqual([own])
+  expect(await parse([open(path.join(dir, `${dir.slice(1)}/src/x.json`))], dir)).toEqual([])
+})

@@ -624,6 +624,28 @@ export async function parseStraceViolations(
   const walledIn = (abs: string): boolean =>
     walledReads.some((r) => atOrUnder(abs, r)) && !walls.some((w) => atOrUnder(abs, w))
 
+  // A tool that took the workspace's absolute path for a relative one
+  // (`next build` opens `<app>/tmp/ws/app/node_modules/@swc`, with no
+  // sandbox too) asks for paths no host has: reported, the task failed
+  // every run, and the fix line named no grant. Its folders above the
+  // root (`<app>/tmp/package.json`) count only beside one that repeats
+  // the root, so a project's own `tmp/` is still judged. In a root
+  // project at `/app`, `app/` may be its own folder: only a path whose
+  // folder it meant is there.
+  const cwd = toRealPath(baselines.cwd)
+  const root = denyAnchors[0]
+  const doubled = (abs: string): 'root' | 'above' | undefined => {
+    if (root === undefined || !atOrUnder(abs, cwd) || abs === cwd) return undefined
+    const meant = path.join('/', path.relative(cwd, abs))
+    if (atOrUnder(meant, root))
+      return cwd !== root || lstatOrAbsent(path.dirname(meant))?.isDirectory() === true
+        ? 'root'
+        : undefined
+    return path.dirname(meant) !== '/' && atOrUnder(root, path.dirname(meant)) ? 'above' : undefined
+  }
+  let repeated = false
+  const above = new Set<SandboxViolation>()
+
   const seen = new Set<string>()
   const judged = new Set<string>()
   const out: SandboxViolation[] = []
@@ -690,6 +712,12 @@ export async function parseStraceViolations(
       continue
     if (errno === 'ENOENT' && STATS.has(syscall) && made.has(path.posix.normalize(lexical)))
       continue
+    const twice =
+      errno === 'ENOENT' && writes !== true && !lstatOrAbsent(abs) ? doubled(abs) : undefined
+    if (twice === 'root') {
+      repeated = true
+      continue
+    }
     // Two hidden links to one file are two grants to name.
     const key = `${syscall}|${abs}|${writes}|${hid?.link ?? ''}`
     if (seen.has(key)) continue
@@ -697,7 +725,7 @@ export async function parseStraceViolations(
     // The line is printed verbatim, and the trace's `\033` is decoded: a
     // denied file named `ESC ]0;…` retitled the terminal.
     const [said, real] = [printable(rawPath), printable(abs)]
-    out.push(
+    const v: SandboxViolation =
       read === true
         ? {
             line: `${syscall}(${said}) read under a write grant's directory, granted no read  [${real}]`,
@@ -717,10 +745,11 @@ export async function parseStraceViolations(
             ignorable: READLINKS.has(syscall) ? ['read'] : ['read', 'write'],
             ...(syscall === 'openat' ? { opened: writes === true ? 'write' : 'read' } : {}),
             ...(hid === undefined ? {} : { via: hid.holder, link: hid.link }),
-          },
-    )
+          }
+    out.push(v)
+    if (twice === 'above') above.add(v)
   }
-  return out
+  return repeated ? out.filter((v) => !above.has(v)) : out
 }
 
 /**
