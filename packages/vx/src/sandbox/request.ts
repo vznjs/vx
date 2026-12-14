@@ -1482,9 +1482,10 @@ function refuseStoreWrites(
   const stores = vxStoreDirs(cacheDir)
     .map(toRealPath)
     .filter((p) => !atOrUnder(p, root))
-  const helpers = helperDirs()
-    .map(toRealPath)
-    .filter((p) => !atOrUnder(p, root))
+  // Inside the workspace too (`$XDG_CACHE_HOME=$PWD/.cache`): no wall
+  // holds them there, and a grant naming the folder itself is not laid
+  // back (`helpersUnderWrites` takes only grants above it).
+  const helpers = helperDirs().map(toRealPath)
   // The grant as named, and the bind it makes: a file grant binds its
   // directory, and a missing one its parent.
   for (const bind of [...config.allowWrite, ...bindableWrites(config.allowWrite)]) {

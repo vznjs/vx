@@ -1612,6 +1612,16 @@ describe('the stores inside the workspace are a wall', () => {
         [],
       )
       expect(open.sandbox.config.allowWrite).toEqual([path.join(dir, '.cache', 'tool')])
+      // vx's helpers beside them, which it runs outside the sandbox.
+      await expect(
+        sandboxRequestFor(
+          node(),
+          { allow: { write: ['.cache/vx/helpers/'] } },
+          root,
+          undefined,
+          [],
+        ),
+      ).rejects.toThrow("vx's own helper programs, writable")
     } finally {
       if (saved === undefined) delete process.env['XDG_CACHE_HOME']
       else process.env['XDG_CACHE_HOME'] = saved
