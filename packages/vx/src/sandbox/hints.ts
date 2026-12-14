@@ -720,21 +720,18 @@ function listedInPartHint(
         `${each.join(', ')}${more}.`
       : passed === 'unkeyed'
         ? `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-          `project files its key does not hold, so it never saw them and the pass may be hollow: ` +
+          `project files, so it never saw them and the pass may be hollow: ` +
           `${each.join(', ')}${more}.`
         : `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
           `there, and no violation names that: ${each.join(', ')}${more}.`
-  // Unkeyed, a grant alone would read them and cache the result under a key
-  // that misses their edits.
-  const key = passed === 'unkeyed' ? ' and add what it reads to inputs.files' : ''
   return {
     timestamp: new Date(),
     hint: true,
     line:
       folder === undefined
-        ? `${said} If the task reads what they hold, grant what it reads there${key}.`
+        ? `${said} If the task reads what they hold, grant what it reads there.`
         : `${said} If the task reads what they hold, grant the folder, e.g. ` +
-          `\`allow: { read: [${jsString(path.relative(toRealPath(within), folder) || '.')}] }\`${key}.`,
+          `\`allow: { read: [${jsString(path.relative(toRealPath(within), folder) || '.')}] }\`.`,
   }
 }
 

@@ -421,9 +421,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
       'success',
       [
         `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-          `project files its key does not hold, so it never saw them and the pass may be hollow: ` +
+          `project files, so it never saw them and the pass may be hollow: ` +
           `${app}/src (it hid gen), ${app} (it hid docs). If the task reads what they hold, ` +
-          "grant the folder, e.g. `allow: { read: ['src'] }` and add what it reads to inputs.files.",
+          "grant the folder, e.g. `allow: { read: ['src'] }`.",
       ],
     ])
   })
@@ -461,9 +461,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
       'success',
       [
         `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-          `project files its key does not hold, so it never saw them and the pass may be hollow: ` +
+          `project files, so it never saw them and the pass may be hollow: ` +
           `${app} (it hid .gitignore, test). If the task reads what they hold, grant the folder, ` +
-          "e.g. `allow: { read: ['.'] }` and add what it reads to inputs.files.",
+          "e.g. `allow: { read: ['.'] }`.",
       ],
     ])
   })
@@ -908,9 +908,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
         ? [
             'success',
             `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-              `project files its key does not hold, so it never saw them and the pass may be hollow: ` +
+              `project files, so it never saw them and the pass may be hollow: ` +
               `${root}/packages/app (it hid package.json). If the task reads what they hold, grant ` +
-              "the folder, e.g. `allow: { read: ['.'] }` and add what it reads to inputs.files.",
+              "the folder, e.g. `allow: { read: ['.'] }`.",
           ]
         : said
           ? [
