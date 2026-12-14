@@ -846,6 +846,8 @@ function stagePlan(
       words: RegExpMatchArray[]
       end: number
       mask: { at: number; path: string }
+      /** The word index of `--remount-ro <cwd>` where the mask is the task's directory: dropped, or it takes the stage. */
+      remount: number | undefined
       stageRoot: string
     }
   | undefined {
@@ -860,7 +862,9 @@ function stagePlan(
       return o
     }
   })
-  const dirs = opts.granted.filter((g) => {
+  // A grant named twice (`out/` and `out`) is staged once: a second link
+  // tree over the first threw, and nothing was staged.
+  const dirs = [...new Set(opts.granted)].filter((g) => {
     if (path.dirname(g) !== cwd || !isMountableLiteral(g) || !owned.includes(g)) return false
     if (opts.linked?.some((l) => l.target === g || atOrUnder(l.target, g))) return false
     try {
@@ -902,14 +906,23 @@ function stagePlan(
     const m = unquoted(words[i + 1]![0])
     if (atOrUnder(cwd, m)) masks.push({ at: i + 1, path: m })
   }
-  // A mask AT the task's directory is remounted read-only after the stage
-  // would be bound there, and the stage with it.
-  if (masks.length === 0 || masks.some((m) => m.path === cwd)) return undefined
+  if (masks.length === 0) return undefined
   masks.sort((a, b) => b.path.length - a.path.length || b.at - a.at)
   const mask = masks[0]!
+  // A mask AT the task's directory (the workspace's root project) is
+  // remounted read-only after the stage is bound there, and the stage with
+  // it: `rm -rf dist` met "Read-only file system" in every root project.
+  // That remount goes; the stage is writable as it is under a deeper mask,
+  // and a write beside the outputs is reported and goes with the stage.
+  let remount: number | undefined
+  if (mask.path === cwd) {
+    for (let i = mask.at; i < end - 1; i++)
+      if (words[i]![0] === '--remount-ro' && unquoted(words[i + 1]![0]) === cwd) remount = i
+    if (remount === undefined) return undefined
+  }
   const stageRoot = nearestVx(cwd)
   if (stageRoot === undefined) return undefined
-  return { dirs, words, end, mask, stageRoot }
+  return { dirs, words, end, mask, remount, stageRoot }
 }
 
 /**
@@ -945,7 +958,7 @@ export function stagedOutputs(
 ): { wrapped: string; restore: () => void; dirs: readonly string[] } | undefined {
   const plan = stagePlan(wrapped, opts)
   if (plan === undefined) return undefined
-  const { dirs, words, end, mask, stageRoot } = plan
+  const { dirs, words, end, mask, remount, stageRoot } = plan
   const { cwd } = opts
   // Named as a restore's staging is, so a killed run's is swept (`sweepStaging`).
   const stage = path.join(stageRoot, 'tmp', `${process.pid.toString(36)}-${opts.tag}`)
@@ -1002,6 +1015,7 @@ export function stagedOutputs(
   }
   // Drop each staged directory's binds; bind the stage as the task's directory after the mask.
   const drop = new Set<number>()
+  if (remount !== undefined) drop.add(remount).add(remount + 1)
   for (let i = 0; i < end - 2; i++) {
     if (words[i]![0] !== '--bind') continue
     const dest = unquoted(words[i + 2]![0])

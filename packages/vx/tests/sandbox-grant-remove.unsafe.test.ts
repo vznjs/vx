@@ -249,6 +249,47 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(existsSync(path.join(dir, 'stray.txt'))).toBe(false)
     }, 30_000)
 
+    // `'dist/'` and `'dist'` name one grant: it was linked into the stage
+    // twice, the second threw, and nothing was staged.
+    it('stages a grant named twice once', async () => {
+      const dir = await app(
+        'rm -rf dist && mkdir dist && echo new > dist/new.js',
+        "'dist/', 'dist'",
+        owned,
+      )
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect(r.outcomes[0]?.status).toBe('success')
+      expect(readdirSync(path.join(dir, 'dist'))).toEqual(['new.js'])
+    }, 30_000)
+
+    // The root project's directory is the workspace's, masked whole and
+    // remounted read-only: its stage went read-only with it, and `rm -rf
+    // dist` failed in every root project (Docusaurus removes its build/).
+    it('lets a root task remove and rebuild it, and reports a write beside it', async () => {
+      const root_ = (command: string) =>
+        writeFile(
+          path.join(root, 'vx.config.mjs'),
+          `export default { tasks: { t: { ${owned} exec: {
+        command: '${command}', sandbox: { allow: { write: ['dist/'] } },
+      } } } }\n`,
+        )
+      await mkdir(path.join(root, 'dist'), { recursive: true })
+      await writeFile(path.join(root, 'dist', 'old.js'), 'old')
+      await root_('rm -rf dist && mkdir dist && echo new > dist/new.js')
+      const ok = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect(ok.outcomes[0]?.status).toBe('success')
+      expect(readdirSync(path.join(root, 'dist'))).toEqual(['new.js'])
+      expect(
+        readdirSync(path.join(root, '.vx', 'tmp')).filter((n) => /-[0-9a-f]{16}$/.test(n)),
+      ).toEqual([])
+
+      await root_('rm -rf dist && mkdir dist && echo new > dist/new.js && echo x > stray.txt')
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect(r.outcomes[0]?.status).toBe('failed')
+      expect(r.outcomes[0]?.sandbox?.lines?.some((l) => l.includes('stray.txt'))).toBe(true)
+      expect(existsSync(path.join(root, 'stray.txt'))).toBe(false)
+    }, 30_000)
+
     // The host's directory stays while the task runs: a concurrent task
     // still reads it, and a killed run loses nothing.
     it('keeps the host directory in place until the task ends', async () => {

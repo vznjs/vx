@@ -851,6 +851,39 @@ export default [
     steps: [{ run: 'build', expect: { exit: 0, files: { 'out/a.txt': 'a\n' } } }],
   }),
 
+  // A root project's folder is the workspace's, held read-only: `rm -rf
+  // out` failed there while a project below the root could remove its own.
+  defineCase({
+    id: 'sandbox/root-clean-and-rebuild-output-dir-passes',
+    category: 'sandbox',
+    kind: 'correctness',
+    title: 'An isolated root task may delete its whole output folder and write it again',
+    why: 'A repository of one package builds at the workspace root, and `rm -rf dist && tsc` is how a great many builds start. The folder is a declared output there as anywhere. Isolation that allows this only below the root fails the same build in a repository of one package.',
+    from: ['sandbox-grant-remove.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            build: {
+              command: 'rm -rf out && mkdir out && cat src/a.txt > out/a.txt',
+              inputs: ['src/**'],
+              outputs: ['out/**'],
+              sandbox: { read: ['src'], write: ['out/'] },
+            },
+          },
+          files: { 'src/a.txt': 'a\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { 'out/a.txt': 'a\n' } } },
+      { write: { 'src/a.txt': 'b\n' } },
+      { run: 'build', expect: { exit: 0, files: { 'out/a.txt': 'b\n' } } },
+    ],
+  }),
+
   // PR 6335: past the cap on one argument, the sandbox's mounts went to a
   // file and vx's own edits of the line were skipped: a link beside a
   // folder punched around a deep write grant was gone.
