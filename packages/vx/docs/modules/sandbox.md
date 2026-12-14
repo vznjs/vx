@@ -450,7 +450,7 @@ export function outputsOutsideWrites(
 // project's own `**` (no negation) names the project, `.`; a workspace
 // glob over the root names no folder. A negation taking back a nested
 // project whole is no negation here, nor is a `.env` inside one: the
-// nested project is walled from every grant (vitejs/vite's src fixtures).
+// nested project is walled from a grant above it (vitejs/vite's src fixtures).
 export function inputFolders(
   unseen: readonly string[],
   inputs: readonly { base; globs }[],
@@ -1262,7 +1262,10 @@ it, outside every wall and missing on the host is the task's own missing
 file, not a refusal. No bind is its ancestor, so every tool that tries an
 optional file (`.env.local`, esbuild's `angular:styles/…`) failed a
 single-package workspace's sandboxed task. The fix line never names `.git`
-for the key. A grant that names a wall or a path inside it is the
+for the key. A grant above a wall covers nothing in it, so the fix line keeps a
+read inside a nested project beside one above it: a root task's
+`ls packages/a` was told to grant `packages` alone, again every run
+(`covers` in `sandboxFix`). A grant that names a wall or a path inside it is the
 user's on purpose and stays, as does a bind outside the workspace (`/tmp`,
 `~`) unless it reaches the repository's git dir there (a workspace below
 the top-level, a linked worktree: `orchestrator.md`). A glob's hit that is a wall or lies inside one was matched, not

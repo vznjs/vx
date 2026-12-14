@@ -776,7 +776,7 @@ export function inputFolders(
    */
   projectDir?: string,
   /**
-   * The projects nested in it, walled from every grant: a negation taking
+   * The projects nested in it, walled from a grant above them: a negation taking
    * one back whole (`!src/fixtures/app/**`, as `vx lock` asks) hides
    * nothing a folder grant would show.
    */

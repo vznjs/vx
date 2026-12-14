@@ -272,6 +272,20 @@ describe('sandboxFix', () => {
     })
   })
 
+  // A root task's `ls packages/a` was told to grant `packages` alone: a
+  // grant above a nested project stops at its wall, so it showed nothing
+  // there, and the next run said the same.
+  it('keeps a read inside a nested project beside a grant above it', () => {
+    const at = (p: string) => path.join(dir, p)
+    const read = (p: string) => v(`statx(${p}) = -1 ENOENT`, ['read'], at(p))
+    const denials = [read('packages'), read('packages/a'), read('packages/a/package.json')]
+    expect(
+      sandboxFix(denials, dir, dir, undefined, undefined, [], undefined, [at('packages/a')]),
+    ).toEqual({ read: ['packages', 'packages/a'] })
+    // CONTROL: with no nested project there, the folder covers them.
+    expect(sandboxFix(denials, dir, dir)).toEqual({ read: ['packages'] })
+  })
+
   // A test built its fixture projects (astro's sitemap): the fix granted
   // each nested project's folder for writing, and the run refused that grant.
   it('grants no write in a nested project, and says why', () => {
