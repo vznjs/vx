@@ -2,7 +2,8 @@
 // one: a sandboxed task granted the repository's `.git` read "not a git
 // repository … Stopping at filesystem boundary" (2026-10-03).
 import { realpathSync } from 'node:fs'
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { run } from './helpers/orchestrator.js'
@@ -148,6 +149,29 @@ describe.skipIf(!available || process.platform !== 'linux')('git in a sandboxed 
       'failed',
       1,
       ['packages/other'],
+    ])
+  })
+
+  // And a write through one lands where its grant says: a root
+  // `node_modules -> <store>` with vite's `.vite-temp/` granted there was
+  // judged a write through a hidden link, and the fix line named the grant.
+  it('lets a granted write through a root link land, unreported', async () => {
+    const store = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-git-store-')))
+    await symlink(store, path.join(root, 'node_modules'))
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default { tasks: { t: { exec: {
+        command: 'mkdir -p node_modules/.t && echo x > node_modules/.t/f',
+        sandbox: { allow: { read: ['.'], write: ['${store}/.t/'] } },
+      } } } }\n`,
+    )
+    const r = await run({ cwd: root, tasks: ['//#t'] })
+    const wrote = await readFile(path.join(store, '.t/f'), 'utf8').catch(() => '')
+    await rm(store, { recursive: true, force: true })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.violations, wrote]).toEqual([
+      'success',
+      undefined,
+      'x\n',
     ])
   })
 

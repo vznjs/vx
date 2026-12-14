@@ -496,6 +496,13 @@ export function cutReads(
   )
 }
 
+/** The entries of `cutReads` that are links, each laid as that link. */
+export function cutLinks(
+  walled: { readonly reads: readonly string[]; readonly walls: readonly string[] } | undefined,
+): Set<string> {
+  return new Set([...cutReads(walled)].filter((r) => lstatOrAbsent(r)?.isSymbolicLink() === true))
+}
+
 /**
  * Expand a read grant so it is never an ANCESTOR of a write grant.
  *

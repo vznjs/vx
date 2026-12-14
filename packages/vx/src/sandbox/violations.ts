@@ -17,7 +17,7 @@ import {
   toRealPath,
   wildcardAt,
 } from './paths.js'
-import { bindableReads, bindableWrites, cutReads } from './binds.js'
+import { bindableReads, bindableWrites, cutLinks } from './binds.js'
 import { lstatOrAbsent, printable } from '../util/index.js'
 import type { ResolvedSandboxConfig, SandboxViolation } from '../exec/index.js'
 import type { SandboxedRunArgs } from './runtime.js'
@@ -567,15 +567,13 @@ export async function parseStraceViolations(
   // explicitly-allowed read as a violation.
   // An entry of a read cut around the walls that is a link is laid as
   // that link: its target is granted only by a grant of its own.
-  const cut = cutReads(args.config.walled)
+  const cut = cutLinks(args.config.walled)
   const allowAbs = new Set<string>(
     // A grant SRT could not mount (`bindableReads`, `bindableWrites`)
     // permits nothing.
     [
       ...baselines.allowRead,
-      ...bindableReads(args.config.allowRead).filter(
-        (r) => !cut.has(r) || lstatOrAbsent(r)?.isSymbolicLink() !== true,
-      ),
+      ...bindableReads(args.config.allowRead).filter((r) => !cut.has(r)),
       ...args.config.allowWrite.filter((w) => bindableWrites([w]).length > 0),
     ].map((p) => toRealPath(absolutize(p))),
   )
@@ -819,10 +817,15 @@ function hiddenLink(
 export function laidLinks(config: {
   readonly linkedReads?: readonly { readonly at: string }[]
   readonly linkedWrites?: readonly { readonly link: string }[]
+  readonly walled?: { readonly reads: readonly string[]; readonly walls: readonly string[] }
 }): Set<string> {
   return new Set([
     ...(config.linkedReads ?? []).map((l) => l.at),
     ...(config.linkedWrites ?? []).map((l) => l.link),
+    // A read cut around the walls lays its links too (`punchedLinks`): a
+    // root `node_modules -> /store/…` was a hidden link, and vite's granted
+    // write through it a refusal whose fix line named the same grant.
+    ...cutLinks(config.walled),
   ])
 }
 

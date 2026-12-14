@@ -1267,7 +1267,10 @@ AGENTS.md` read as a file, `git describe --dirty` stamped a clean tree
 dirty, and a link into `.git` or a nested project read past its wall.
 Its target is granted only by a grant of its own (`cutReads`): counted
 as granted, a root `wslink -> other` hid a refused read of the nested
-project `other` from the report. On
+project `other` from the report. Such a link is laid (`laidLinks`), so a
+write through it is judged where it lands: a root `node_modules ->
+<store>` with vite's `.vite-temp/` granted there was reported, and its fix
+line named the grant it had. On
 macOS each wall is a read deny, which SRT emits after a literal grant
 holding it so that the deny wins (B-4), and
 a write grant whose bind, widened or not, would hold one is refused,

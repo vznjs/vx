@@ -1247,14 +1247,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1987,
-        "can": 1987,
-        "of": 2056
+        "pass": 1988,
+        "can": 1988,
+        "of": 2057
       },
       "correctness": {
-        "pass": 1652,
-        "can": 1652,
-        "of": 1713
+        "pass": 1653,
+        "can": 1653,
+        "of": 1714
       },
       "efficiency": {
         "pass": 335,
@@ -1302,9 +1302,9 @@
         "of": 145
       },
       "sandbox": {
-        "pass": 147,
-        "can": 147,
-        "of": 147
+        "pass": 148,
+        "can": 148,
+        "of": 148
       },
       "watch": {
         "pass": 127,
@@ -1316,12 +1316,12 @@
       "all": {
         "pass": 1326,
         "can": 1734,
-        "of": 2056
+        "of": 2057
       },
       "correctness": {
         "pass": 1080,
         "can": 1410,
-        "of": 1713
+        "of": 1714
       },
       "efficiency": {
         "pass": 246,
@@ -1371,7 +1371,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 147
+        "of": 148
       },
       "watch": {
         "pass": 109,
@@ -1383,12 +1383,12 @@
       "all": {
         "pass": 1352,
         "can": 1777,
-        "of": 2056
+        "of": 2057
       },
       "correctness": {
         "pass": 1062,
         "can": 1441,
-        "of": 1713
+        "of": 1714
       },
       "efficiency": {
         "pass": 290,
@@ -1438,7 +1438,7 @@
       "sandbox": {
         "pass": 0,
         "can": 1,
-        "of": 147
+        "of": 148
       },
       "watch": {
         "pass": 99,
@@ -1450,12 +1450,12 @@
       "all": {
         "pass": 981,
         "can": 1338,
-        "of": 2056
+        "of": 2057
       },
       "correctness": {
         "pass": 823,
         "can": 1123,
-        "of": 1713
+        "of": 1714
       },
       "efficiency": {
         "pass": 158,
@@ -1505,7 +1505,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 147
+        "of": 148
       },
       "watch": {
         "pass": 0,
@@ -1515,14 +1515,14 @@
     },
     "nix": {
       "all": {
-        "pass": 1068,
-        "can": 1356,
-        "of": 2056
+        "pass": 1069,
+        "can": 1357,
+        "of": 2057
       },
       "correctness": {
-        "pass": 918,
-        "can": 1166,
-        "of": 1713
+        "pass": 919,
+        "can": 1167,
+        "of": 1714
       },
       "efficiency": {
         "pass": 150,
@@ -1570,9 +1570,9 @@
         "of": 145
       },
       "sandbox": {
-        "pass": 107,
-        "can": 147,
-        "of": 147
+        "pass": 108,
+        "can": 148,
+        "of": 148
       },
       "watch": {
         "pass": 0,
@@ -1584,12 +1584,12 @@
       "all": {
         "pass": 1212,
         "can": 1650,
-        "of": 2056
+        "of": 2057
       },
       "correctness": {
         "pass": 968,
         "can": 1359,
-        "of": 1713
+        "of": 1714
       },
       "efficiency": {
         "pass": 244,
@@ -1639,7 +1639,7 @@
       "sandbox": {
         "pass": 0,
         "can": 0,
-        "of": 147
+        "of": 148
       },
       "watch": {
         "pass": 0,
@@ -37268,6 +37268,41 @@
       "kind": "correctness",
       "title": "An isolated root task sees a committed link at the top of the repository as a link",
       "why": "Repositories keep links at their top (`CLAUDE.md` pointing at `AGENTS.md`, `docs` at a built folder). A task of the root package that reads its folder must see them as the links they are, or git calls the clean tree changed and a build stamps itself dirty.",
+      "from": [
+        "sandbox-git-discovery.unsafe"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx keeps no task from files, network or home it never declared."
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo keeps no task from files, network or home it never declared."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task keeps no task from files, network or home it never declared."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "moon keeps no task from files, network or home it never declared."
+        },
+        "nix": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "sandbox/root-write-through-a-top-level-link-passes",
+      "ref": "ywsknp",
+      "category": "sandbox",
+      "kind": "correctness",
+      "title": "An isolated root task writes through a top-level link into a folder it may write",
+      "why": "A repository links a folder at its top (`node_modules` into a store, `cache` into a build folder). A root task granted the folder the link leads to writes through the link, as every tool does, and that write is the one it was granted.",
       "from": [
         "sandbox-git-discovery.unsafe"
       ],
