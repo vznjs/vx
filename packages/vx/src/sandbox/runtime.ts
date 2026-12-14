@@ -70,7 +70,7 @@ import {
   type ExecuteSandbox,
   type InputFile,
 } from '../exec/index.js'
-import { observePath } from './seccomp-helper.js'
+import { applySeccompPath, observePath } from './seccomp-helper.js'
 import { type ArgsProfile, collapseArgsProfile, expandArgsProfile } from './args-profile.js'
 import { gitDataDirsOf, helpersUnderWrites } from './request.js'
 import {
@@ -418,6 +418,11 @@ async function wrapIn(
   // The observer runs inside the sandbox, from the cache home or vx's own files.
   const observer = args.trace === 'observe' ? await observePath() : undefined
   if (observer !== undefined) allowRead.push(...bothSpellings(observer))
+  // So does SRT's seccomp step, copied out of a compiled vx: under a cache
+  // home inside the workspace (`XDG_CACHE_HOME=$PWD/.cache`) it was hidden
+  // with the rest, and every sandboxed task failed exit 127.
+  const seccomp = process.platform === 'linux' ? await applySeccompPath() : undefined
+  if (seccomp !== undefined) allowRead.push(...bothSpellings(seccomp))
   const cwdDenied = process.platform === 'linux' && !cwdMounted(baselines.cwd, filesystem)
   if (cwdDenied) filesystem.denyRead.push(baselines.cwd)
   filesystem.allowWrite.push(toRealPath(tmp))

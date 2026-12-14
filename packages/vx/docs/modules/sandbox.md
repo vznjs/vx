@@ -85,7 +85,10 @@ Three more companions, split 2026-09-09 as pure code motion:
   a write grant at or inside either folder is refused (`refuseStoreWrites`),
   and one above it (`~/.cache/`) lays the folder back read-only,
   made first if missing (`helpersUnderWrites`): a task replaced the
-  observer with a script of its size and the next run ran it as the user. From
+  observer with a script of its size and the next run ran it as the user.
+  The seccomp step runs inside the sandbox, so its file is granted read:
+  under a cache home inside the workspace (`XDG_CACHE_HOME=$PWD/.cache`)
+  it was hidden and every sandboxed task failed exit 127 (2026-12-14). From
   source the import is the vendored file. `vendor-files.d.ts` types the
   import (`compiled-sandbox.unsafe.test.ts`, which compiles vx and runs it).
   `observePath` hands out vx's own observer the same way.
