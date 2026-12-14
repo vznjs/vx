@@ -676,7 +676,7 @@ export function sandboxFix(
   // grant `packages` alone, which shows none of it, and again each run.
   const walls = nested.map(toRealPath)
   const covers = (above: string, g: string): boolean => {
-    const at = (x: string) => path.resolve(dirs.project, x.replace(/\\(.)/g, '$1'))
+    const at = (x: string) => toRealPath(path.resolve(dirs.project, x.replace(/\\(.)/g, '$1')))
     const inner = at(g)
     const outer = at(above)
     return !walls.some((w) => atOrUnder(inner, w) && !atOrUnder(outer, w))
