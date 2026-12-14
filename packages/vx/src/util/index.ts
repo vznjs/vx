@@ -182,6 +182,7 @@ export {
 } from './real-path.js'
 export {
   exitOnStop,
+  holdsText,
   IGNORE_ALL,
   ignoreDir,
   type PendingWrite,
