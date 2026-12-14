@@ -7,7 +7,7 @@ import { indexDb, type Cache, storedLog } from '../cache/index.js'
 import { expandHits, keepRunNotes, keptFailures, PASS_STATUSES } from '../history/index.js'
 import { isGroupTask, isKeyFailed, type SandboxFix, type TaskOutcome } from '../graph/index.js'
 import { decodeOutputLog } from './output-log.js'
-import { maskedLine, relPosix, splitTaskId, stripEscapes } from '../util/index.js'
+import { maskedLine, printable, relPosix, splitTaskId, stripEscapes } from '../util/index.js'
 import { fileLocations, fileMemo, type OutputLocation } from '../ui/index.js'
 
 /** A failed task of a run and what it said. */
@@ -54,17 +54,24 @@ export function writeRunFailures(
     if (
       (o.failedOutput === undefined &&
         o.inputMoved === undefined &&
-        o.attempts?.outputs === undefined) ||
+        o.attempts?.outputs === undefined &&
+        sandboxSection(o) === '') ||
       (isGroupTask(o.node) && !isKeyFailed(o))
     )
       continue
-    const output = attemptsText(o)
+    const printed = attemptsText(o)
+    const sandbox = sandboxSection(o)
+    const output =
+      sandbox === ''
+        ? printed
+        : `${printed}${printed === '' || printed.endsWith('\n') ? '' : '\n'}${sandbox}`
     failures.push({
       taskId: o.node.id,
       dir: relPosix(workspaceRoot, o.node.projectDir) || '.',
       ...(o.inputMoved !== undefined ? { inputMoved: o.inputMoved } : {}),
       output,
-      locations: fileLocations(output, o.node.projectDir, isFile),
+      // A denied path is no place the error names.
+      locations: fileLocations(printed, o.node.projectDir, isFile),
       ...(o.sandbox?.fix !== undefined ? { sandboxFix: o.sandbox.fix } : {}),
     })
   }
@@ -83,6 +90,21 @@ const plain = (log: string): string =>
       .map((c) => c.text)
       .join(''),
   )
+
+/**
+ * A failed task's last SANDBOX section, as its block printed it: the
+ * reason a task that printed nothing failed (a write that landed, a config
+ * file it made), else lost to `vx last` and its JSON. A retried attempt's
+ * is in its own output already.
+ */
+function sandboxSection(o: TaskOutcome): string {
+  const lines = o.status === 'failed' ? (o.sandbox?.lines ?? []) : []
+  if (lines.length === 0) return ''
+  // Counted and escaped as `violationSection` prints them.
+  const body = [...new Set(lines)].map(printable)
+  const n = body.filter((l) => !l.startsWith('vx: ')).length
+  return `${n > 0 ? `SANDBOX VIOLATIONS (${n})` : 'SANDBOX'}\n${body.join('\n')}\n`
+}
 
 /** How attempt `n` of `of` ended, the line above its output. */
 const attemptHeading = (n: number, of: number, how: string): string =>
