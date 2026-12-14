@@ -122,8 +122,8 @@ go in the user's folder during every task, and a task whose `inputs`
 held them was never saved (2026-12-10).
 A deny binds only a file that exists, so one of these names the task
 makes inside its grant (a missing `.mcp.json`) is judged after it: the
-scan runs again, a new hit fails the task and is removed (`madeKept`,
-2026-12-14). On 3,000 packages under the grant the second scan costs
+scan runs again and a new hit outside `node_modules` fails the task
+(`madeKept`, 2026-12-14). vx removes nothing: the user may have made it. On 3,000 packages under the grant the second scan costs
 ~23 ms.
 A failed task's write one of these denies refused gets a note naming the file
 (`keptReadOnly`): a task whose grant held a `.bashrc` failed with the

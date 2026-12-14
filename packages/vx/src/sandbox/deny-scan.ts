@@ -157,7 +157,7 @@ export function scopedMandatoryDenies(
 /**
  * Each file within the write grants one of SRT's names matches, with the
  * deny it makes (`scopedMandatoryDenies`). A deny binds only what is
- * there: one the task makes is judged after it (`madeMandatoryFiles`).
+ * there: one the task makes is judged after it (`madeMandatoryDenies`).
  */
 export function mandatoryDenyHits(
   cwd: string,
@@ -207,17 +207,23 @@ export function mandatoryDenyHits(
 }
 
 /**
- * The files of SRT's names the task made within its write grants: on
- * Linux a deny binds only a path that exists, so a missing `.bashrc` or
- * `.mcp.json` there was writable while an existing one was not.
+ * The denies a task's new files of SRT's names make within its write
+ * grants: on Linux a deny binds only a path that exists, so a missing
+ * `.bashrc` or `.mcp.json` there was writable while an existing one was
+ * not. A name under `node_modules` is a package's own file (one ships a
+ * `.gitmodules`), never a config a shell, editor or agent reads there.
  */
-export function madeMandatoryFiles(
+export function madeMandatoryDenies(
   before: ReadonlyMap<string, string>,
   cwd: string,
   writePaths: readonly string[],
   gitConfig = false,
 ): string[] {
-  return [...mandatoryDenyHits(cwd, writePaths, gitConfig).keys()].filter((f) => !before.has(f))
+  const made = new Set<string>()
+  for (const [file, deny] of mandatoryDenyHits(cwd, writePaths, gitConfig))
+    if (!before.has(file) && !relPosix(cwd, file).split('/').includes('node_modules'))
+      made.add(deny)
+  return [...made].sort()
 }
 
 /** Whether the scan can be scoped here: a root with a glob character loses every supplied deny. */

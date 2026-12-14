@@ -106,7 +106,7 @@ import {
   replacedBySandbox,
   toRealPath,
 } from './paths.js'
-import { madeMandatoryFiles, mandatoryDenyHits, srtDefaultWritePaths } from './deny-scan.js'
+import { madeMandatoryDenies, mandatoryDenyHits, srtDefaultWritePaths } from './deny-scan.js'
 import {
   keptReadOnly,
   listedFolders,
@@ -327,7 +327,7 @@ export async function wrapSandboxedCommand(
   unstage?: () => void
   /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
   staged: readonly string[]
-  /** The mandatory write denies under the write grants (`scopedMandatoryDenies`). */
+  /** The mandatory write denies under the write grants (`mandatoryDenyHits`). */
   kept: readonly string[]
   /** `allow.writeRoot`: what the root lacked and SRT's masks would have held (`plantedAtRoot`). */
   unmasked: readonly string[]
@@ -1370,38 +1370,30 @@ async function plantedAtRoot(
  * Linux: a shell, git, editor or agent config file the task made inside a
  * write grant, where one already there is read-only (`kept`): a deny
  * binds only what exists, so a missing `.mcp.json` or `.bashrc` in the
- * project was made unseen. Removed, as `plantedAtRoot` removes the root's,
- * and the task fails. `allow.writeRoot`'s root files are that one's.
+ * project was made unseen. The task fails. Unlike `plantedAtRoot`, vx
+ * removes nothing: a new file there may be the user's own, written while
+ * the task ran, and a removed `.git/HEAD` leaves a broken repository.
+ * `allow.writeRoot`'s root files are that one's.
  */
-async function madeKept(
+function madeKept(
   scan: Awaited<ReturnType<typeof wrapSandboxedCommand>>['keptScan'],
   unmasked: readonly string[],
-): Promise<SandboxViolation[]> {
+): SandboxViolation[] {
   if (scan === undefined) return []
-  const made = madeMandatoryFiles(scan.hits, scan.cwd, scan.writes, scan.gitConfig).filter(
-    (f) => !unmasked.some((u) => atOrUnder(u, f)),
+  const made = madeMandatoryDenies(scan.hits, scan.cwd, scan.writes, scan.gitConfig).filter(
+    (d) => !unmasked.some((u) => atOrUnder(d, u)),
   )
   if (made.length === 0) return []
-  made.sort()
-  // Removed only where every folder above it is the folder it names: one
-  // reached through a link the task made would have vx remove a file
-  // outside the grant.
-  let left = 0
-  for (const f of made)
-    if (toRealPath(path.dirname(f)) === path.dirname(f)) await rm(f, { force: true })
-    else left++
-  const shown = made.map((f) => `\`${printable(path.relative(scan.cwd, f))}\``).join(', ')
+  const shown = made.map((d) => `\`${printable(path.relative(scan.cwd, d))}\``).join(', ')
   return [
     {
       timestamp: new Date(),
       path: made[0]!,
       line:
-        `vx: the task made ${shown} inside its write grant, where shell, git, editor and agent ` +
-        `config files stay read-only: ` +
-        (left === 0
-          ? `vx removed ${made.length === 1 ? 'it' : 'them'}`
-          : 'remove what it made, which a link leads out of the grant') +
-        '. If the task needs that write, have it write elsewhere.',
+        `vx: ${shown} appeared inside the task's write grant while it ran, where shell, git, ` +
+        `editor and agent config files stay read-only, so the task failed. Remove ` +
+        `${made.length === 1 ? 'it' : 'them'} unless you made ${made.length === 1 ? 'it' : 'them'}; ` +
+        'if the task needs that write, have it write elsewhere.',
     },
   ]
 }
@@ -1477,7 +1469,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     ended.exitCode !== 0,
   )
   denials.violations.push(...(await plantedAtRoot(prepared.wrap.unmasked, args.config.rootWrite)))
-  denials.violations.push(...(await madeKept(prepared.wrap.keptScan, prepared.wrap.unmasked)))
+  denials.violations.push(...madeKept(prepared.wrap.keptScan, prepared.wrap.unmasked))
   await addHints(args, ended, denials, baselines)
   afterCommand(SandboxManager)
   const { exitCode, timeout, looked, signs } = ended
