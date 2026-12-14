@@ -104,7 +104,11 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
 
   // A volume mounted over `dist` cannot be renamed aside: staged, every
   // restore failed, where the task only wrote into it. It stays a mount.
-  it.skipIf(Bun.spawnSync(['unshare', '-rm', 'true']).exitCode !== 0)(
+  const userns =
+    process.platform === 'linux' &&
+    Bun.which('unshare') !== null &&
+    Bun.spawnSync(['unshare', '-rm', 'true']).exitCode === 0
+  it.skipIf(!userns)(
     'leaves a mount point unstaged',
     () => {
       const script =
