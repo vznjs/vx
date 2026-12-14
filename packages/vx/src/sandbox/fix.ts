@@ -671,12 +671,25 @@ export function sandboxFix(
   // (a test's new snapshot): the directory's grant covers the file.
   // Each by its ancestors in a set, not every pair: a task reading 20,000
   // hidden files spent 13 s here after it ended.
+  // A grant above a nested project stops at its wall: one inside it is no
+  // grant the one above covers. A root task's `ls packages/a` was told to
+  // grant `packages` alone, which shows none of it, and again each run.
+  const walls = nested.map(toRealPath)
+  const covers = (above: string, g: string): boolean => {
+    const at = (x: string) => path.resolve(dirs.project, x.replace(/\\(.)/g, '$1'))
+    const inner = at(g)
+    const outer = at(above)
+    return !walls.some((w) => atOrUnder(inner, w) && !atOrUnder(outer, w))
+  }
   for (const k of ['read', 'write'] as const) {
     const dirsNamed = new Set([...fix[k]].filter((g) => g.endsWith('/')))
     // `dist` beside `dist/` (`rm -rf dist; mkdir dist`): a literal is a file
     // vx makes before the run, where `dist/` then finds no directory.
     for (const g of fix[k])
-      if (dirsNamed.has(`${g}/`) || ancestors(g, true).some((d) => d !== g && dirsNamed.has(d)))
+      if (
+        dirsNamed.has(`${g}/`) ||
+        ancestors(g, true).some((d) => d !== g && dirsNamed.has(d) && covers(d, g))
+      )
         fix[k].delete(g)
   }
   // A missing package's folder and the file probed in it (a resolver's
@@ -684,7 +697,8 @@ export function sandboxFix(
   // covers what lies under it.
   {
     const named = new Set([...fix.read].filter(isLiteralPattern))
-    for (const g of fix.read) if (ancestors(g, false).some((d) => named.has(d))) fix.read.delete(g)
+    for (const g of fix.read)
+      if (ancestors(g, false).some((d) => named.has(d) && covers(d, g))) fix.read.delete(g)
   }
   // A tool that makes a directory atomically makes `<name><random>` first and
   // renames it (`cargo build`'s `targetoAvQw2`). With `<name>/` granted, vx
@@ -712,7 +726,8 @@ export function sandboxFix(
   // The project named whole (`placeheld`, a listing of its directory) covers
   // every grant of that kind in it.
   for (const k of ['read', 'write'] as const)
-    if (fix[k].has('.')) for (const g of fix[k]) if (g !== '.' && inProject(g)) fix[k].delete(g)
+    if (fix[k].has('.'))
+      for (const g of fix[k]) if (g !== '.' && inProject(g) && covers('.', g)) fix[k].delete(g)
   const out: SandboxFix = {}
   for (const k of Object.keys(fix) as (keyof SandboxFix)[])
     if (fix[k].size > 0) out[k] = [...new Set([...fix[k]].map(mask))].sort()
