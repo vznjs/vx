@@ -192,6 +192,22 @@ describe.skipIf(!available || process.platform !== 'linux')('git in a sandboxed 
     expect([r.outcomes[0]?.status, wrote]).toEqual(['success', 'x\n'])
   })
 
+  it('runs a write grant naming a root link to a file', async () => {
+    await mkdir(path.join(root, 'build'))
+    await writeFile(path.join(root, 'build/o.txt'), 'old\n')
+    await symlink('build/o.txt', path.join(root, 'o.txt'))
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default { tasks: { t: { exec: {
+        command: 'echo new > o.txt',
+        sandbox: { allow: { read: ['.'], write: ['o.txt'] } },
+      } } } }\n`,
+    )
+    const r = await run({ cwd: root, tasks: ['//#t'] })
+    const wrote = await readFile(path.join(root, 'build/o.txt'), 'utf8')
+    expect([r.outcomes[0]?.status, wrote]).toEqual(['success', 'new\n'])
+  })
+
   it('CONTROL: a task that names no .git does not see the variable', async () => {
     await addProject(root, 'app', {
       config: `export default { tasks: { t: { exec: {
