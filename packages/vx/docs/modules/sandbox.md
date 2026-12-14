@@ -1270,7 +1270,11 @@ as granted, a root `wslink -> other` hid a refused read of the nested
 project `other` from the report. Such a link is laid (`laidLinks`), so a
 write through it is judged where it lands: a root `node_modules ->
 <store>` with vite's `.vite-temp/` granted there was reported, and its fix
-line named the grant it had. On
+line named the grant it had. A link a write grant names is laid by that
+grant (`linkedWriteBinds`), not by the cut: laid twice, a root `dist ->
+build/out` granted `dist/` failed every run (bwrap: destination exists).
+A link to a file stays laid by the cut: bound as its target, read-only,
+a root `o.txt -> build/o.txt` granted `o.txt` could not be written. On
 macOS each wall is a read deny, which SRT emits after a literal grant
 holding it so that the deny wins (B-4), and
 a write grant whose bind, widened or not, would hold one is refused,

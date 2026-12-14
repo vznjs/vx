@@ -951,6 +951,73 @@ export default [
     ],
   }),
 
+  // A write grant naming a top-level link of a root project lays that
+  // link itself; laid twice, the task failed before it started.
+  defineCase({
+    id: 'sandbox/root-write-grant-on-a-top-level-link-runs',
+    category: 'sandbox',
+    kind: 'correctness',
+    title:
+      'An isolated root task granted a write through a top-level link to its build folder runs',
+    why: 'A repository keeps its build in a folder and links a familiar name to it (`out` to `build/out`). A root task granted the link writes its build there, as it would with no sandbox.',
+    from: ['sandbox-git-discovery.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            build: {
+              command: 'cp a.txt out/a.txt',
+              inputs: ['a.txt', 'out', 'build/out/keep'],
+              outputs: ['build/out/a.txt'],
+              sandbox: { read: ['.'], write: ['out/'] },
+            },
+          },
+          files: { 'a.txt': 'a\n', 'build/out/keep': '' },
+        },
+      },
+    },
+    steps: [
+      { link: { out: 'build/out' } },
+      { commit: 'link' },
+      { run: 'build', expect: { exit: 0, files: { 'build/out/a.txt': 'a\n' } } },
+    ],
+  }),
+
+  // A write grant naming a top-level link to a file: the link was bound
+  // as its target, read-only, and the task's write through it failed.
+  defineCase({
+    id: 'sandbox/root-write-grant-on-a-top-level-file-link-runs',
+    category: 'sandbox',
+    kind: 'correctness',
+    title: 'An isolated root task granted a write through a top-level link to a file runs',
+    why: 'A repository links a familiar file name to a file elsewhere (`version.txt` to `build/version.txt`). A root task granted the link writes through it, as it would with no sandbox.',
+    from: ['sandbox-git-discovery.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            build: {
+              command: 'cat a.txt > o.txt',
+              inputs: ['a.txt', 'o.txt', 'build/keep'],
+              outputs: ['build/o.txt'],
+              sandbox: { read: ['.'], write: ['o.txt'] },
+            },
+          },
+          files: { 'a.txt': 'a\n', 'build/keep': '' },
+        },
+      },
+    },
+    steps: [
+      { link: { 'o.txt': 'build/o.txt' } },
+      { commit: 'link' },
+      { run: 'build', expect: { exit: 0, files: { 'build/o.txt': 'a\n' } } },
+    ],
+  }),
+
   // PR 6335: past the cap on one argument, the sandbox's mounts went to a
   // file and vx's own edits of the line were skipped: a link beside a
   // folder punched around a deep write grant was gone.
