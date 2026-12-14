@@ -23,8 +23,8 @@ export function sandboxTmpdir(): string {
 }
 
 /**
- * The temp files of tasks still running: strace logs and port-bridge
- * sockets. A signal exit is `process.exit` (orchestrator/signals.ts),
+ * The temp files of tasks still running: strace logs, port-bridge
+ * sockets and long sandbox profiles. A signal exit is `process.exit` (orchestrator/signals.ts),
  * which never reaches a task's own unlink, so a Ctrl-C left one log per
  * sandboxed task in the temp dir (item 848); the process's `exit` event
  * removes what is still listed.
@@ -70,6 +70,15 @@ export function unlinkOnExit(file: string): void {
  */
 export function taskTmpdir(tag: string): string {
   return path.join(taskTmpRoot(), `vx-task-${process.pid}-${tag}`)
+}
+
+/**
+ * Where a task's long sandbox profile is written for the shell that starts
+ * bwrap (`collapseArgsProfile`): beside the strace logs, in the root no
+ * sandboxed task can read or write, removed with the task's bridges.
+ */
+export function argsProfileFile(tag: string): string {
+  return path.join(taskTmpRoot(), `vx-args-${tag}`)
 }
 
 /**

@@ -494,6 +494,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'runtime-probe-exit',
     'sandbox-abort-before-spawn.unsafe',
     'sandbox-arg-too-long.unsafe',
+    'sandbox-args-profile',
     'sandbox-bridge-socket.unsafe',
     'sandbox-canary-home.unsafe',
     'sandbox-chdir-denied.unsafe',

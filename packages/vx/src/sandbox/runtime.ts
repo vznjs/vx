@@ -157,6 +157,7 @@ import {
   afterCommand,
 } from './session.js'
 import {
+  argsProfileFile,
   ownTaskTmpRoot,
   taskTmpdir,
   trackTaskTmpdir,
@@ -508,7 +509,7 @@ async function wrapIn(
     .filter((part) => part !== '')
     .join(' ')
   // A long profile's mounts, back in the line for vx's edits below until
-  // `collapseArgsProfile` writes them to SRT's file again.
+  // `collapseArgsProfile` writes them to vx's own file (`argsProfileFile`).
   let profile: ArgsProfile | undefined
   const wrap = async (config: SrtTaskConfig | undefined): Promise<string> => {
     const wrapped = await wrapForTask(
@@ -635,7 +636,8 @@ async function wrapIn(
     })
   if (staged !== undefined) wrapped = staged.wrapped
   try {
-    wrapped = collapseArgsProfile(wrapped, profile)
+    if (profile !== undefined) unlinkOnExit(argsProfileFile(tag))
+    wrapped = collapseArgsProfile(wrapped, profile, argsProfileFile(tag))
   } catch (err) {
     try {
       staged?.restore()

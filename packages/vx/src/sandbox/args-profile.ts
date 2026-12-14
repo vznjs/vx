@@ -7,8 +7,8 @@
 // folders) ran none of them: the top `node_modules` lost every package
 // link, and vitest died on `Cannot find module …/vitest.mjs` with no word
 // from vx. The file's words are put back in the line for those edits and
-// written back to the file before the spawn.
-import { fstatSync, ftruncateSync, readFileSync, statSync, writeSync } from 'node:fs'
+// written to vx's own file before the spawn (`collapseArgsProfile`).
+import { closeSync, fstatSync, openSync, readFileSync, statSync, writeSync } from 'node:fs'
 import { shellQuote } from '../exec/index.js'
 import { SHELL_WORD, unquoted } from './binds.js'
 
@@ -25,10 +25,6 @@ export type ArgsProfile = {
   readonly prefix: string
   /** The file's path, as the line opens it. */
   readonly path: string
-  /** The descriptor SRT holds it on, read-write. */
-  readonly fd: number
-  /** The file's identity: SRT closes the descriptor on a reset, and its number can name another file by the collapse. */
-  readonly id: string
   readonly bwrap: string
 }
 
@@ -55,24 +51,30 @@ export function expandArgsProfile(wrapped: string): { wrapped: string; profile?:
     throw new Error(
       `vx: the sandbox's line opens ${m[1]} and reads no mounts from it, so the task is not run`,
     )
-  const fd = Number(m[2])
-  const id = idOf(fstatSync(fd))
-  if (idOf(statSync(m[1]!)) !== id) throw new Error(lost({ path: m[1]! }))
+  // SRT closes the descriptor on a reset, and its number can name another file.
+  if (idOf(statSync(m[1]!)) !== idOf(fstatSync(Number(m[2]))))
+    throw new Error(lost({ path: m[1]! }))
   const words = readFileSync(m[1]!, 'utf8').split('\0')
   words.pop()
   return {
     wrapped: `${rest.slice(0, at)} ${BEGIN} ${words.map(shellQuote).join(' ')}${rest.slice(at + ' --args 9'.length)}`,
-    profile: { prefix: m[0], path: m[1]!, fd, id, bwrap },
+    profile: { prefix: m[0], path: m[1]!, bwrap },
   }
 }
 
 /**
  * An expanded line put back: every word from the marker to the `--` that
  * ends bwrap's options (the file's and those vx laid after them) written
- * to the file, and the line reading it again. The descriptor is SRT's,
- * closed when the sandbox's batch is cleaned up.
+ * to `file`, and the line reading that. Not SRT's file, which the line
+ * opens as `/proc/<vx's pid>/fd/<n>`: vx is not dumpable, so its /proc
+ * entries are root's, and every such task of a user other than root failed
+ * `Permission denied` before bwrap ran (2026-12-14).
  */
-export function collapseArgsProfile(wrapped: string, profile: ArgsProfile | undefined): string {
+export function collapseArgsProfile(
+  wrapped: string,
+  profile: ArgsProfile | undefined,
+  file: string,
+): string {
   if (profile === undefined) return wrapped
   const begin = wrapped.indexOf(` ${BEGIN} `)
   const head = wrapped.indexOf(`${profile.bwrap} `)
@@ -88,23 +90,19 @@ export function collapseArgsProfile(wrapped: string, profile: ArgsProfile | unde
   }
   if (end === -1) throw new Error(lost(profile))
   const bytes = Buffer.from(words.map((w) => `${w}\0`).join(''))
-  // Closed since by a reset, the number may be another file's.
-  let held: string | undefined
+  const fd = openSync(file, 'w', 0o600)
   try {
-    held = idOf(fstatSync(profile.fd))
-  } catch {
-    // Closed and not reused: nothing to write to.
+    if (writeSync(fd, bytes, 0, bytes.length, 0) !== bytes.length)
+      throw new Error(`vx: the sandbox's mounts were not all written to ${file}`)
+  } finally {
+    closeSync(fd)
   }
-  if (held !== profile.id) throw new Error(lost(profile))
-  ftruncateSync(profile.fd, 0)
-  if (writeSync(profile.fd, bytes, 0, bytes.length, 0) !== bytes.length)
-    throw new Error(`vx: the sandbox's mounts were not all written to ${profile.path}`)
+  const at = ` srt-args ${profile.path} `
+  // A function: a `$` in the temp root's path is no replacement pattern.
+  const prefix = profile.prefix.replace(at, () => ` srt-args ${shellQuote(file)} `)
+  if (prefix === profile.prefix) throw new Error(lost(profile))
   return (
-    wrapped.slice(0, head) +
-    profile.prefix +
-    wrapped.slice(head, begin) +
-    ' --args 9 ' +
-    wrapped.slice(end)
+    wrapped.slice(0, head) + prefix + wrapped.slice(head, begin) + ' --args 9 ' + wrapped.slice(end)
   )
 }
 
