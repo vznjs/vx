@@ -2550,6 +2550,8 @@ export default defineProject({
   declared file, and what the task made and then moved or removed, stay
   its own.
 - `stat` of a sibling (its size, times or presence) is not seen.
+- A write that landed fails the task with no retry: a retry would meet
+  the file it left, as macOS never would.
 - `write: ['out/result.txt']`: put declared outputs in a subdirectory,
   and the rest stays denied outright.
 - On macOS paths are matched, not mounted, so a file grant stays exact.
