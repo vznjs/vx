@@ -9,6 +9,7 @@
 
 import { execFileSync } from 'node:child_process'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -242,6 +243,28 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
         'vx: the task tried to write `.git/config`, which the sandbox keeps read-only inside ' +
           'the write grant: `allow: { gitConfig: true }` makes it writable for this task.',
       ],
+    ])
+  }, 30_000)
+
+  // A deny binds only what exists: a missing `.zshrc` or `.mcp.json` in
+  // the grant was writable while an existing `.bashrc` was not, and the
+  // task passed (2026-12-14).
+  it('fails a task that makes a missing one, and removes it', async () => {
+    const dir = path.join(root, 'packages', 'app')
+    const made = () => ['.zshrc', '.mcp.json'].filter((f) => existsSync(path.join(dir, f)))
+    const r = await outcome('echo x > .zshrc; echo {} > .mcp.json', () =>
+      rmSync(path.join(dir, '.zshrc'), { force: true }),
+    )
+    expect([r, made()]).toEqual([
+      [
+        'failed',
+        [
+          'vx: the task made `packages/app/.mcp.json`, `packages/app/.zshrc` inside its write ' +
+            'grant, where shell, git, editor and agent config files stay read-only: vx removed ' +
+            'them. If the task needs that write, have it write elsewhere.',
+        ],
+      ],
+      [],
     ])
   }, 30_000)
 

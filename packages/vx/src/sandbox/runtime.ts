@@ -106,7 +106,7 @@ import {
   replacedBySandbox,
   toRealPath,
 } from './paths.js'
-import { scopedMandatoryDenies, srtDefaultWritePaths } from './deny-scan.js'
+import { madeMandatoryFiles, mandatoryDenyHits, srtDefaultWritePaths } from './deny-scan.js'
 import {
   keptReadOnly,
   listedFolders,
@@ -331,6 +331,8 @@ export async function wrapSandboxedCommand(
   kept: readonly string[]
   /** `allow.writeRoot`: what the root lacked and SRT's masks would have held (`plantedAtRoot`). */
   unmasked: readonly string[]
+  /** The scan `kept` came from, and its hits, to judge what the task made (`madeKept`). */
+  keptScan?: { cwd: string; writes: string[]; gitConfig: boolean; hits: Map<string, string> }
   /** The write grants that would be staged were they claimed whole (`stageableGrants`). */
   stageable: () => readonly string[]
   /** The command reads its polite signals off fd 3: spawn it with one and `signalThrough` it. */
@@ -423,13 +425,19 @@ async function wrapIn(
   // `echo x > /dev/stdout` failed EPERM (X-113). `/dev/fd/N` reopens only a
   // descriptor the task already holds.
   if (process.platform === 'darwin') filesystem.allowWrite.push('/dev/fd')
-  const kept = scopedDenyScan
-    ? scopedMandatoryDenies(
-        process.cwd(),
-        [...srtDefaultWritePaths(), ...filesystem.allowWrite],
-        args.config.gitConfig === true,
-      )
-    : []
+  const keptScan = scopedDenyScan
+    ? {
+        cwd: process.cwd(),
+        writes: [...srtDefaultWritePaths(), ...filesystem.allowWrite],
+        gitConfig: args.config.gitConfig === true,
+      }
+    : undefined
+  const keptHits =
+    keptScan === undefined
+      ? new Map<string, string>()
+      : mandatoryDenyHits(keptScan.cwd, keptScan.writes, keptScan.gitConfig)
+  // One holding a glob character reaches SRT marked literal (`literalReadPaths`).
+  const kept = [...new Set(keptHits.values())]
   filesystem.denyWrite.push(...kept, ...helpersUnderWrites(filesystem.allowWrite))
   // Seatbelt re-allows a read inside a denied region only by name; on Linux
   // a read grant over a write path would remount it read-only.
@@ -650,6 +658,7 @@ async function wrapIn(
     staged: staged?.dirs ?? [],
     kept,
     unmasked,
+    ...(keptScan === undefined ? {} : { keptScan: { ...keptScan, hits: keptHits } }),
     stageable,
     forwardsSignals: grouped.forwards,
     traced: grouped.traced,
@@ -1358,6 +1367,46 @@ async function plantedAtRoot(
 }
 
 /**
+ * Linux: a shell, git, editor or agent config file the task made inside a
+ * write grant, where one already there is read-only (`kept`): a deny
+ * binds only what exists, so a missing `.mcp.json` or `.bashrc` in the
+ * project was made unseen. Removed, as `plantedAtRoot` removes the root's,
+ * and the task fails. `allow.writeRoot`'s root files are that one's.
+ */
+async function madeKept(
+  scan: Awaited<ReturnType<typeof wrapSandboxedCommand>>['keptScan'],
+  unmasked: readonly string[],
+): Promise<SandboxViolation[]> {
+  if (scan === undefined) return []
+  const made = madeMandatoryFiles(scan.hits, scan.cwd, scan.writes, scan.gitConfig).filter(
+    (f) => !unmasked.some((u) => atOrUnder(u, f)),
+  )
+  if (made.length === 0) return []
+  made.sort()
+  // Removed only where every folder above it is the folder it names: one
+  // reached through a link the task made would have vx remove a file
+  // outside the grant.
+  let left = 0
+  for (const f of made)
+    if (toRealPath(path.dirname(f)) === path.dirname(f)) await rm(f, { force: true })
+    else left++
+  const shown = made.map((f) => `\`${printable(path.relative(scan.cwd, f))}\``).join(', ')
+  return [
+    {
+      timestamp: new Date(),
+      path: made[0]!,
+      line:
+        `vx: the task made ${shown} inside its write grant, where shell, git, editor and agent ` +
+        `config files stay read-only: ` +
+        (left === 0
+          ? `vx removed ${made.length === 1 ? 'it' : 'them'}`
+          : 'remove what it made, which a link leads out of the grant') +
+        '. If the task needs that write, have it write elsewhere.',
+    },
+  ]
+}
+
+/**
  * One attempt of `runSandboxed`: wrap, spawn, wait, read the denials, add
  * the hints.
  *
@@ -1428,6 +1477,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     ended.exitCode !== 0,
   )
   denials.violations.push(...(await plantedAtRoot(prepared.wrap.unmasked, args.config.rootWrite)))
+  denials.violations.push(...(await madeKept(prepared.wrap.keptScan, prepared.wrap.unmasked)))
   await addHints(args, ended, denials, baselines)
   afterCommand(SandboxManager)
   const { exitCode, timeout, looked, signs } = ended

@@ -150,12 +150,31 @@ export function scopedMandatoryDenies(
   writePaths: readonly string[],
   gitConfig = false,
 ): string[] {
+  // One holding a glob character reaches SRT marked literal (`literalReadPaths`).
+  return [...new Set(mandatoryDenyHits(cwd, writePaths, gitConfig).values())]
+}
+
+/**
+ * Each file within the write grants one of SRT's names matches, with the
+ * deny it makes (`scopedMandatoryDenies`). A deny binds only what is
+ * there: one the task makes is judged after it (`madeMandatoryFiles`).
+ */
+export function mandatoryDenyHits(
+  cwd: string,
+  writePaths: readonly string[],
+  gitConfig = false,
+): Map<string, string> {
   const roots = new Set<string>()
   for (const w of writePaths) {
     if (atOrUnder(cwd, w)) roots.add(cwd)
     else if (atOrUnder(w, cwd)) roots.add(w)
   }
-  const denies = new Set<string>()
+  const hits = new Map<string, string>()
+  const hit = (rel: string): void => {
+    if (!isHit(rel, gitConfig)) return
+    const d = denyOf(cwd, rel)
+    if (d !== undefined) hits.set(path.join(cwd, rel), d)
+  }
   const visit = (abs: string, rel: string, depth: number): void => {
     let entries
     try {
@@ -167,10 +186,7 @@ export function scopedMandatoryDenies(
       const childRel = rel === '' ? e.name : `${rel}/${e.name}`
       if (e.isDirectory()) {
         if (depth + 1 < WALK_DEPTH) visit(path.join(abs, e.name), childRel, depth + 1)
-      } else if (isHit(childRel, gitConfig)) {
-        const d = denyOf(cwd, childRel)
-        if (d !== undefined) denies.add(d)
-      }
+      } else hit(childRel)
     }
   }
   for (const root of roots) {
@@ -185,13 +201,23 @@ export function scopedMandatoryDenies(
     }
     if (dir) {
       if (depth < WALK_DEPTH) visit(root, rel, depth)
-    } else if (isHit(rel, gitConfig)) {
-      const d = denyOf(cwd, rel)
-      if (d !== undefined) denies.add(d)
-    }
+    } else hit(rel)
   }
-  // One holding a glob character reaches SRT marked literal (`literalReadPaths`).
-  return [...denies]
+  return hits
+}
+
+/**
+ * The files of SRT's names the task made within its write grants: on
+ * Linux a deny binds only a path that exists, so a missing `.bashrc` or
+ * `.mcp.json` there was writable while an existing one was not.
+ */
+export function madeMandatoryFiles(
+  before: ReadonlyMap<string, string>,
+  cwd: string,
+  writePaths: readonly string[],
+  gitConfig = false,
+): string[] {
+  return [...mandatoryDenyHits(cwd, writePaths, gitConfig).keys()].filter((f) => !before.has(f))
 }
 
 /** Whether the scan can be scoped here: a root with a glob character loses every supplied deny. */
