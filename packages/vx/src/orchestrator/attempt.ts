@@ -403,6 +403,7 @@ async function runAttempt(
         )
   const refused = unseen.length > 0 || unwritable.length > 0
   if (refused) m.refusedUnrun = true
+  m.refusedWrites = unwritable.length > 0 ? [...new Set(unwritable.map((u) => u.grant))] : undefined
   // Its declared workspace outputs land outside its project: without the
   // wide reach, `vx watch` took each run's own write there for the user's
   // and ran one more cycle after every edit.

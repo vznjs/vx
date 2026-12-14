@@ -81,6 +81,8 @@ export interface MissRun {
   sandboxFailed?: true | undefined
   /** Its declarations cannot hold in its sandbox: refused unrun, never retried. */
   refusedUnrun?: true | undefined
+  /** The write grants its refused outputs need, for the `fix:` line. */
+  refusedWrites?: readonly string[] | undefined
 }
 
 /** The attempt before this one, which stands if this one is withdrawn. */

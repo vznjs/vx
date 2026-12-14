@@ -111,7 +111,8 @@ export function missOutcome(
           ...(check.movedFails === undefined && m.outputsMissing !== undefined
             ? { outputsMissing: m.outputsMissing }
             : {}),
-          ...(check.movedFails === undefined && m.sandboxFailed === true
+          // A task refused unrun never exited 0: its label is vx's exit 1.
+          ...(check.movedFails === undefined && m.sandboxFailed === true && m.refusedUnrun !== true
             ? { sandboxFailed: true as const }
             : {}),
         }
@@ -185,7 +186,14 @@ export function missOutcome(
       ignoredIn(args.run, node.projectDir),
       owners,
     )
-    if (fix !== undefined) sandbox.fix = fix
+    // An output no write grant covers refused the task unrun: no write was
+    // traced, so its grant is the refusal's own, or the fix line left it out.
+    const writes = m.refusedWrites ?? []
+    const merged =
+      writes.length === 0
+        ? fix
+        : { ...fix, write: [...new Set([...(fix?.write ?? []), ...writes])].sort() }
+    if (merged !== undefined) sandbox.fix = merged
     outcome.sandbox = sandbox
   }
   return outcome

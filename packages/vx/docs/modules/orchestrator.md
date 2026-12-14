@@ -855,7 +855,8 @@ refused unrun and never retried (`refusedUnrun`): the attempt's result
 (`refusedResult`) is one violation per input file or output (per folder
 where an input glob takes the folder whole, `inputFolders`) and a line
 naming the grant (spelled by `sandboxFix` for reads; none for a
-credential file). Asked from the request, not a trace: a tool that stats
+credential file); the outcome's `fix:` adds the outputs' write grants
+(`refusedWrites`), and its label is vx's exit 1, never "exited 0". Asked from the request, not a trace: a tool that stats
 a config before opening it (oxlint) leaves no record.
 
 A file refused at the project's top, which vx would make empty before
