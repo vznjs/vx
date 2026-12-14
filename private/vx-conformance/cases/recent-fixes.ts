@@ -766,7 +766,8 @@ export default [
     id: 'sandbox/linked-shared-config-granted-by-name-runs',
     category: 'sandbox',
     kind: 'correctness',
-    title: 'An isolated task reads a shared config linked into its project, granted by its own name',
+    title:
+      'An isolated task reads a shared config linked into its project, granted by its own name',
     why: 'Teams keep one config at the root and link it into each package. The task names the link in its inputs and its grants, as it names any file of its own. A sandbox that refuses the link, or misses an edit of the shared file, fails or replays every such build.',
     from: ['sandbox-hidden-reads.unsafe'],
     needs: ['sandbox'],
