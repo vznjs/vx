@@ -102,6 +102,55 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
       tag: '0123456789abcdef',
     })
 
+  // overlayfs moves no directory a lower layer holds (EXDEV): in a
+  // container whose image built `dist` in an earlier layer, every sandboxed
+  // run failed putting the task's output back.
+  const userns =
+    process.platform === 'linux' &&
+    Bun.which('unshare') !== null &&
+    Bun.spawnSync(['unshare', '-rm', 'true']).exitCode === 0
+  it.skipIf(!userns)("puts the task's output over a lower overlay layer's directory", () => {
+    const lower = path.join(dir, 'lower')
+    for (const d of ['upper', 'work', 'm']) mkdirSync(path.join(dir, d))
+    mkdirSync(path.join(lower, 'app', 'dist'), { recursive: true })
+    mkdirSync(path.join(lower, '.vx'))
+    writeFileSync(path.join(lower, 'app', 'dist', 'old.js'), 'old')
+    const m = path.join(dir, 'm')
+    const mdist = path.join(m, 'app', 'dist')
+    const binds = JSON.stringify(path.join(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'))
+    const script = `
+      const { stagedOutputs } = await import(${binds})
+      const fs = await import('node:fs')
+      const s = stagedOutputs(${JSON.stringify(`bwrap --tmpfs ${m} --bind ${mdist} ${mdist} -- sh`)}, {
+        cwd: ${JSON.stringify(path.join(m, 'app'))}, allowRead: [], allowWrite: [${JSON.stringify(mdist)}],
+        granted: [${JSON.stringify(mdist)}], owned: [${JSON.stringify(mdist)}], tag: '0123456789abcdef' })
+      const stage = / --bind (\\S+) /.exec(s.wrapped)[1]
+      fs.rmSync(stage + '/dist', { recursive: true })
+      fs.mkdirSync(stage + '/dist')
+      fs.writeFileSync(stage + '/dist/new.js', 'new')
+      s.restore()
+      console.log(JSON.stringify(fs.readdirSync(${JSON.stringify(mdist)})))`
+    const r = Bun.spawnSync([
+      'unshare',
+      '-rm',
+      'sh',
+      '-c',
+      'mount -t overlay o -o "userxattr,lowerdir=$0,upperdir=$1,workdir=$2" "$3" && exec "$4" -e "$5"',
+      lower,
+      path.join(dir, 'upper'),
+      path.join(dir, 'work'),
+      m,
+      process.execPath,
+      script,
+    ])
+    // The kernel leaves overlay's work/work at mode 0: a non-root clean-up fails on it.
+    chmodSync(path.join(dir, 'work', 'work'), 0o700)
+    expect([r.stdout.toString().trim(), r.stderr.toString().includes('could not put')]).toEqual([
+      '["new.js"]',
+      false,
+    ])
+  })
+
   it('stages a directory the line names only in its own write bind', () => {
     const s = stage('')
     expect(s?.wrapped).toContain(`--bind ${dir}/.vx/tmp/`)
