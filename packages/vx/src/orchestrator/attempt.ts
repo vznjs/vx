@@ -426,10 +426,17 @@ async function runAttempt(
   try {
     running = Promise.resolve(
       refused
-        ? refusedResult(unread, unwritable, node.projectDir, args.run.workspaceRoot, [
-            { base: node.projectDir, globs: cfg.inputs?.files ?? [] },
-            { base: args.run.workspaceRoot, globs: cfg.inputs?.workspaceFiles ?? [] },
-          ])
+        ? refusedResult(
+            unread,
+            unwritable,
+            node.projectDir,
+            args.run.workspaceRoot,
+            [
+              { base: node.projectDir, globs: cfg.inputs?.files ?? [] },
+              { base: args.run.workspaceRoot, globs: cfg.inputs?.workspaceFiles ?? [] },
+            ],
+            args.nestedProjectDirs,
+          )
         : watchedExecute(args.executor, args.executor.execute(req)),
     )
   } catch (thrown) {
@@ -684,6 +691,7 @@ function refusedResult(
   projectDir: string,
   workspaceRoot: string,
   inputs: readonly { readonly base: string; readonly globs: readonly string[] }[] = [],
+  nested: readonly string[] = [],
 ): ExecuteResult {
   const timestamp = new Date()
   const listed = (paths: readonly string[]): string =>
@@ -699,7 +707,7 @@ function refusedResult(
   }
   // A folder an input glob names whole (`src/**`) is granted as one: a
   // grant per file failed the next run again on the next new file.
-  const folders = inputFolders(unseen, inputs, projectDir)
+  const folders = inputFolders(unseen, inputs, projectDir, nested)
   const inFolder = new Set([...folders.values()].flat())
   const denied: SandboxViolation[] = [
     ...[...folders].map(([dir, files]) => ({

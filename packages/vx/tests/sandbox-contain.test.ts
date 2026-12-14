@@ -105,6 +105,39 @@ describe('inputFolders', () => {
     expect(folders(['/w/a/src/x.ts'], [], ['**/src/**'])).toEqual({})
   })
 
+  // vitejs/vite keys `src/**` with test-fixture projects nested in src,
+  // each taken back as `vx lock` asks: 221 files, a grant each. A nested
+  // project is walled from every grant, so its take-back hides nothing.
+  it('folds over a negation that takes back a nested project whole', () => {
+    const of = (files: string[]) =>
+      Object.fromEntries(
+        inputFolders(['/w/p/src/a.ts'], [{ base: project, globs: files }], project, [
+          '/w/p/src/fx',
+        ]),
+      )
+    expect(of(['src/**', '!src/fx/**'])).toEqual({ '/w/p/src': ['/w/p/src/a.ts'] })
+    expect(of(['src/**', '!src/fx'])).toEqual({ '/w/p/src': ['/w/p/src/a.ts'] })
+    // A fixture's `.env` inside the walled project is no reason either.
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-folders-'))
+    try {
+      mkdirSync(path.join(dir, 'src', 'fx'), { recursive: true })
+      writeFileSync(path.join(dir, 'src', 'fx', '.env'), 'K=v\n')
+      const a = path.join(dir, 'src', 'a.ts')
+      const fold = (nested: string[]) =>
+        Object.keys(
+          Object.fromEntries(
+            inputFolders([a], [{ base: dir, globs: ['src/**', '!src/fx/**'] }], dir, nested),
+          ),
+        )
+      expect(fold([path.join(dir, 'src', 'fx')])).toEqual([path.join(dir, 'src')])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+    // CONTROL: one that takes back other files still keeps them per file.
+    expect(of(['src/**', '!src/fx/**', '!src/gen/**'])).toEqual({})
+    expect(of(['src/**', '!src/fx/*.ts'])).toEqual({})
+  })
+
   // `inputs.files: ['**']` refused every file, one grant each: the next
   // new file refused the run again. The project's own `**` names it whole.
   it("the project's own `**` names the project; a workspace `**` or a negation does not", () => {

@@ -775,6 +775,12 @@ export function inputFolders(
    * workspace glob over the root still names no folder.
    */
   projectDir?: string,
+  /**
+   * The projects nested in it, walled from every grant: a negation taking
+   * one back whole (`!src/fixtures/app/**`, as `vx lock` asks) hides
+   * nothing a folder grant would show.
+   */
+  nested: readonly string[] = [],
 ): Map<string, string[]> {
   // Each head names the folder over a file, if one: a literal one itself,
   // one with a segment wildcard (`packages/*/src`) the ancestor it matches.
@@ -783,6 +789,7 @@ export function inputFolders(
     const negated = globs
       .filter((g) => g.startsWith('!'))
       .map((g) => path.resolve(base, g.slice(1)))
+      .filter((n) => !nested.some((d) => n === d || n === `${d}${path.sep}**`))
     for (const g of globs) {
       // `**` alone is `./**`.
       const m = /^(.+?)\/\*\*(?:\/\*)?$/.exec(/^\*\*(?:\/\*)?$/.test(g) ? `./${g}` : g)
@@ -831,12 +838,19 @@ export function inputFolders(
   // suggest: named alone, that file gets none (sandbox/fix.ts). Asked of
   // the disk too: an ignored `.env` is no input, yet the folder reads it.
   for (const [head, files] of out)
-    if (files.some((f) => isCredential(f, [])) || holdsCredential(head)) out.delete(head)
+    if (files.some((f) => isCredential(f, [])) || holdsCredential(head, nested)) out.delete(head)
   return out
 }
 
-/** Whether a `.env` lies under `dir`; past `budget` entries, said yes (unsure). */
-function holdsCredential(dir: string, budget = { left: 20_000 }): boolean {
+/**
+ * Whether a `.env` lies under `dir`, past the nested projects a grant never
+ * reaches (a fixture's `.env`); past `budget` entries, said yes (unsure).
+ */
+function holdsCredential(
+  dir: string,
+  walled: readonly string[] = [],
+  budget = { left: 20_000 },
+): boolean {
   let names: import('node:fs').Dirent[]
   try {
     names = readdirSync(dir, { withFileTypes: true })
@@ -847,7 +861,7 @@ function holdsCredential(dir: string, budget = { left: 20_000 }): boolean {
     if (--budget.left < 0) return true
     const at = path.join(dir, d.name)
     if (isCredential(at, [])) return true
-    if (d.isDirectory() && holdsCredential(at, budget)) return true
+    if (d.isDirectory() && !walled.includes(at) && holdsCredential(at, walled, budget)) return true
   }
   return false
 }
