@@ -207,6 +207,15 @@ export function mandatoryDenyHits(
 }
 
 /**
+ * The denies SRT lays itself at the cwd (`linuxGetMandatoryDenyPaths`),
+ * making a stub on the host for each one missing until the task ends: a
+ * scan before its cleanup counts the stubs as the task's.
+ */
+const SRT_AT_CWD = new Set(
+  [...DANGEROUS_FILES, ...DANGEROUS_DIRS, '.git/hooks', '.git/config'].map(lower),
+)
+
+/**
  * The denies a task's new files of SRT's names make within its write
  * grants: on Linux a deny binds only a path that exists, so a missing
  * `.bashrc` or `.mcp.json` there was writable while an existing one was
@@ -221,7 +230,11 @@ export function madeMandatoryDenies(
 ): string[] {
   const made = new Set<string>()
   for (const [file, deny] of mandatoryDenyHits(cwd, writePaths, gitConfig))
-    if (!before.has(file) && !relPosix(cwd, file).split('/').includes('node_modules'))
+    if (
+      !before.has(file) &&
+      !relPosix(cwd, file).split('/').includes('node_modules') &&
+      !SRT_AT_CWD.has(lower(relPosix(cwd, deny)))
+    )
       made.add(deny)
   return [...made].sort()
 }
