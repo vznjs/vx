@@ -2,7 +2,7 @@
 // them: the fix judged read or write by whether the host had the file, so
 // `cat optional.cfg 2>/dev/null` suggested a WRITE grant, and applying it
 // made vx create an empty placeholder there (2026-11-06).
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -156,10 +156,28 @@ it('a missing read that repeats the workspace path under the project is no viola
   // A root project: `next build` at `/tmp/ws` opened `/tmp/ws/tmp/ws/src/package.json`.
   const gone = path.join(dir, `${dir.slice(1)}/gone/x.json`)
   expect(await parse([open(gone)], dir)).toEqual([])
-  // CONTROL: a root project at a one-folder path may hold that folder, so
-  // only a path whose folder it meant is there is skipped.
+  // A root project at a one-folder path (`/app`): `next build` opened
+  // `/app/app/src/package.json`; none holds `app/`, so it is no violation.
   const top = `/${dir.split('/')[1]}`
-  const own = path.join(top, `${top.slice(1)}/gone/x.json`)
-  expect(await parse([open(own)], top, [top])).toEqual([own])
-  expect(await parse([open(path.join(top, `${dir.slice(1)}/x.json`))], top, [top])).toEqual([])
+  const named = path.join(top, top.slice(1))
+  const own = path.join(named, 'gone/x.json')
+  if (existsSync(named)) return
+  expect(await parse([open(own)], top, [top])).toEqual([])
+  // CONTROL: one that holds its own `app/` may read there itself, and the
+  // fix line names the grant; only a path whose folder it meant is there is skipped.
+  mkdirSync(named)
+  try {
+    const kept = await parseStraceViolations(
+      (writeFileSync(path.join(dir, 'trace.log'), `${open(own)}\n`), path.join(dir, 'trace.log')),
+      { command: 'x', cwd: top, env: {}, config: resolveSandboxConfig({}, top) } as never,
+      { allowRead: [], denyRead: [top], cwd: top },
+    )
+    expect(kept.map((v) => v.path)).toEqual([own])
+    expect(sandboxFix(kept, top, top)).toEqual({ read: [`${top.slice(1)}/gone/x.json`] })
+    expect(
+      await parse([open(path.join(named, `${dir.slice(top.length + 1)}/x.json`))], top, [top]),
+    ).toEqual([])
+  } finally {
+    rmSync(named, { recursive: true, force: true })
+  }
 })

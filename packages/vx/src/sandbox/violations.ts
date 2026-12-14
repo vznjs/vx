@@ -630,17 +630,20 @@ export async function parseStraceViolations(
   // every run, and the fix line named no grant. Its folders above the
   // root (`<app>/tmp/package.json`) count only beside one that repeats
   // the root, so a project's own `tmp/` is still judged. A root project
-  // at a one-folder path (`/app`) may hold that folder (`app/`): there,
-  // only a path whose folder it meant is there.
+  // at a one-folder path (`/app`) that holds that folder (`app/`) may read
+  // there itself: only a path whose folder it meant is there is skipped.
   const cwd = toRealPath(baselines.cwd)
   const root = denyAnchors[0]
+  const holdsItsName =
+    root !== undefined &&
+    cwd === root &&
+    path.dirname(root) === '/' &&
+    lstatOrAbsent(path.join(root, path.basename(root)))?.isDirectory() === true
   const doubled = (abs: string): 'root' | 'above' | undefined => {
     if (root === undefined || !atOrUnder(abs, cwd) || abs === cwd) return undefined
     const meant = path.join('/', path.relative(cwd, abs))
     if (atOrUnder(meant, root))
-      return cwd !== root ||
-        path.dirname(root) !== '/' ||
-        lstatOrAbsent(path.dirname(meant))?.isDirectory() === true
+      return !holdsItsName || lstatOrAbsent(path.dirname(meant))?.isDirectory() === true
         ? 'root'
         : undefined
     return path.dirname(meant) !== '/' && atOrUnder(root, path.dirname(meant)) ? 'above' : undefined

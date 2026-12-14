@@ -730,8 +730,8 @@ the project (`web/tmp/ws/web/node_modules/@swc`) is no violation: a tool
 took that path for a relative one, as `next build` does with no sandbox
 too. Its folders above the root (`web/tmp/package.json`) count only
 beside one that repeats it. A root project at a one-folder path (`/app`)
-may hold that folder, so there only a path whose folder it meant is there
-counts. A
+that holds that folder (`app/`) may read there itself: there only a path
+whose folder it meant is there is skipped, and the fix line grants the rest. A
 `chdir` is judged as a probe: `mkdir -p gen/deep`, refused at `gen`, then
 cds into it, and that `ENOENT` was reported, judged a write (nothing on
 the host) and fixed with a file grant `gen` that vx refuses beside `gen/`. The
