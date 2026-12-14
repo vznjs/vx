@@ -7001,6 +7001,8 @@ this way.
 - A bug (a `TypeError`, say) adds where it threw, as a hook's does:
   `(at <file>:<line>:<col>)`, or the plugin's file alone from the
   workspace config's bundle.
+- A bug in a plugin whose `@vzn/vx` peer range leaves out this vx
+  names both versions: `vx upgrade` moves them together.
 - When `.vx/workspace.ts` fails to load, `vx help` lists no plugin verb
   and says why on stderr.
 

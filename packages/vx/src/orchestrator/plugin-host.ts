@@ -45,7 +45,7 @@ import type {
   VxPlugin,
   ConfigContext,
 } from './plugin.js'
-import { describeValue } from './plugin.js'
+import { describeValue, skewNote } from './plugin.js'
 import { bundledSource, type ProjectMeta } from '../workspace/index.js'
 import { answeredAsRecorded, extraHashesOf, hashExtra } from './lockfile-claim.js'
 import { readOnly, readOnlyNodes } from './read-only.js'
@@ -120,7 +120,7 @@ export function pluginFailure(plugin: VxPlugin, hook: string, err: unknown): Use
   const at = isBug(err) ? pluginThrowSite(err) : undefined
   return new UserError(
     maskedLine(
-      `plugin '${plugin.name}' failed in ${hook}: ${thrownMessage(err)}${at === undefined ? '' : ` (at ${at})`}`,
+      `plugin '${plugin.name}' failed in ${hook}: ${thrownMessage(err)}${at === undefined ? '' : ` (at ${at})`}${isBug(err) ? skewNote(plugin.name) : ''}`,
     ),
     errorCode(err) === 'VX_E_INTERNAL' ? 'VX_E_REFUSED' : errorCode(err),
   )
