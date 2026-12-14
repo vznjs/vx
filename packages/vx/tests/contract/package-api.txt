@@ -2175,6 +2175,7 @@ export interface SandboxViolation {
   timestamp: Date
   target?: string
   hint?: true
+  final?: true
   path?: string
   via?: string
   link?: string
