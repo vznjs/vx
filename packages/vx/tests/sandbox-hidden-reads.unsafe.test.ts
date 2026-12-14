@@ -405,7 +405,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     expect(await hollow(['package.json'], false)).toEqual(['failed', refusedLines])
   })
 
-  it('CONTROL: an uncached pass that hid no input file names nothing', async () => {
+  // Files its inputs leave out (a negated src/gen, docs/) are project files
+  // the key does not hold: the pass says what it hid.
+  it('an uncached pass that hid no input file names what else it hid', async () => {
     const app = await addProject(root, 'app', {
       config: `export default { tasks: { t: {
         exec: { command: 'ls src > /dev/null; ls > /dev/null', sandbox: { allow: { read: ['package.json', 'src/main.go'] } } },
@@ -415,7 +417,15 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     })
     expect(app).toBeTruthy()
     const r = await run({ cwd: root, tasks: ['t'], log: quiet })
-    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual([
+      'success',
+      [
+        `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+          `project files its key does not hold, so it never saw them and the pass may be hollow: ` +
+          `${app}/src (it hid gen), ${app} (it hid docs). If the task reads what they hold, ` +
+          "grant the folder, e.g. `allow: { read: ['src'] }` and add what it reads to inputs.files.",
+      ],
+    ])
   })
 
   it('refuses the workspace root project whose grants hide its inputs', async () => {
@@ -436,6 +446,26 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
 
   it('CONTROL: a cached pass that saw its project whole names nothing', async () => {
     expect(await hollow(['.'])).toEqual(['success', []])
+  })
+
+  // Vitest under the fix lines' `read: ['src', 'package.json']` listed its
+  // project, never saw a failing test/extra.test.js the key does not hold,
+  // and passed green, cached with no note.
+  it('names project files a pass hid that its key does not hold', async () => {
+    const app = path.join(root, 'packages', 'app')
+    await mkdir(path.join(app, 'test'), { recursive: true })
+    await writeFile(path.join(app, 'test', 'a.test.js'), '')
+    await mkdir(path.join(app, 'dist'))
+    await writeFile(path.join(app, '.gitignore'), 'dist\n')
+    expect(await hollow(['src', 'package.json'])).toEqual([
+      'success',
+      [
+        `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+          `project files its key does not hold, so it never saw them and the pass may be hollow: ` +
+          `${app} (it hid .gitignore, test). If the task reads what they hold, grant the folder, ` +
+          "e.g. `allow: { read: ['.'] }` and add what it reads to inputs.files.",
+      ],
+    ])
   })
 
   it('CONTROL: a folder granted whole is not named beside a failure', async () => {
@@ -860,7 +890,8 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
   it.each([
     ['{}', true],
     ["{ allow: { read: ['.'] } }", false],
-    ["{ allow: { read: ['src/'] } }", false],
+    // It listed its cwd, which showed src/ alone: the pass says what it hid.
+    ["{ allow: { read: ['src/'] } }", 'package.json'],
     // A write grant's bind reads too: the task read its sources.
     ["{ allow: { write: ['.'] } }", false],
   ])('a task with inputs and no read of its cwd is refused: %s', async (sandbox, said) => {
@@ -873,13 +904,21 @@ describe.skipIf(!available || process.platform !== 'linux')('a stat refused by t
     })
     const r = await run({ cwd: root, tasks: ['t'], log: quiet })
     expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines?.at(-1)]).toEqual(
-      said
+      said === 'package.json'
         ? [
-            'failed',
-            "vx: this task's inputs hold files its sandbox grants no read of, so it was not run: " +
-              "src/a.ts. Grant it, e.g. `allow: { read: ['src'] }`.",
+            'success',
+            `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+              `project files its key does not hold, so it never saw them and the pass may be hollow: ` +
+              `${root}/packages/app (it hid package.json). If the task reads what they hold, grant ` +
+              "the folder, e.g. `allow: { read: ['.'] }` and add what it reads to inputs.files.",
           ]
-        : ['success', undefined],
+        : said
+          ? [
+              'failed',
+              "vx: this task's inputs hold files its sandbox grants no read of, so it was not run: " +
+                "src/a.ts. Grant it, e.g. `allow: { read: ['src'] }`.",
+            ]
+          : ['success', undefined],
     )
   })
 

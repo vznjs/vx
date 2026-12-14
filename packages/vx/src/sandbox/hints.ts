@@ -5,7 +5,14 @@ import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { type OutputOwnerOf, type SandboxViolation } from '../exec/index.js'
-import { helperDirs, lstatOrAbsent, relPosix, staticPrefix, statOrAbsent } from '../util/index.js'
+import {
+  checkIgnore,
+  helperDirs,
+  lstatOrAbsent,
+  relPosix,
+  staticPrefix,
+  statOrAbsent,
+} from '../util/index.js'
 import {
   absolutize,
   atOrUnder,
@@ -340,7 +347,31 @@ export async function addHints(
         }))
         .filter((p) => p.hidden.length > 0)
       if (unseen.length > 0)
-        violations.push(listedInPartHint(unseen, args.reportWithin, args.keyRoot, true))
+        violations.push(listedInPartHint(unseen, args.reportWithin, args.keyRoot, 'inputs'))
+      else {
+        // Project files git keeps that the key does not hold: Vitest under
+        // `read: ['src', 'package.json']` (the fix lines' grants) listed its
+        // project, never saw a failing test/extra.test.js, and passed green.
+        // What git ignores (dist/, a cache) is no file a pass could miss,
+        // nor is vx's own project config, which every project folder holds.
+        const named = partial.flatMap(({ dir, hidden }) =>
+          hidden.filter((n) => !VX_OWN.test(n)).map((n) => relPosix(root, path.join(dir, n))),
+        )
+        const ignored = await checkIgnore(root, named)
+        const loose =
+          ignored === null
+            ? []
+            : partial
+                .map(({ dir, hidden }) => ({
+                  dir,
+                  hidden: hidden.filter(
+                    (n) => !VX_OWN.test(n) && !ignored.has(relPosix(root, path.join(dir, n))),
+                  ),
+                }))
+                .filter((p) => p.hidden.length > 0)
+        if (loose.length > 0)
+          violations.push(listedInPartHint(loose, args.reportWithin, args.keyRoot, 'unkeyed'))
+      }
     }
   }
   // Last: the notes above ask whether nothing else was said.
@@ -648,6 +679,9 @@ function listedInPart(
   return out.sort((a, b) => b.dir.length - a.dir.length || (a.dir < b.dir ? -1 : 1))
 }
 
+/** A project's own vx files: its config and the lock's review copy. */
+const VX_OWN = /^vx\.(config\.[cm]?[jt]s|lock\.json)$/
+
 /** Whether a workspace-relative path is, or holds, one of the task's input files. */
 function inputsAt(files: readonly string[]): (rel: string) => boolean {
   const keyed = new Set<string>()
@@ -666,8 +700,11 @@ function listedInPartHint(
   partial: readonly { dir: string; hidden: readonly string[] }[],
   within: string,
   root: string | undefined,
-  /** A pass: what it hid is keyed, so the pass may have skipped it. */
-  passed = false,
+  /**
+   * A pass: what it hid is keyed (`inputs`), or project files the key does
+   * not hold (`unkeyed`), so the pass may have skipped them.
+   */
+  passed: false | 'inputs' | 'unkeyed' = false,
 ): SandboxViolation {
   const each = partial.slice(0, 3).map(({ dir, hidden }) => {
     const more = hidden.length > 4 ? ` and ${hidden.length - 4} more` : ''
@@ -676,20 +713,28 @@ function listedInPartHint(
   const more = partial.length > 3 ? ` and ${partial.length - 3} more` : ''
   const top = root === undefined ? undefined : toRealPath(root)
   const folder = partial.find((p) => p.dir !== top)?.dir
-  const said = passed
-    ? `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
-      `its inputs, so it never saw them and the pass may be hollow: ` +
-      `${each.join(', ')}${more}.`
-    : `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
-      `there, and no violation names that: ${each.join(', ')}${more}.`
+  const said =
+    passed === 'inputs'
+      ? `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+        `its inputs, so it never saw them and the pass may be hollow: ` +
+        `${each.join(', ')}${more}.`
+      : passed === 'unkeyed'
+        ? `vx: the task passed after listing folders this sandbox shows only in part, which hid ` +
+          `project files its key does not hold, so it never saw them and the pass may be hollow: ` +
+          `${each.join(', ')}${more}.`
+        : `vx: the task listed folders this sandbox shows only in part, so it saw nothing else ` +
+          `there, and no violation names that: ${each.join(', ')}${more}.`
+  // Unkeyed, a grant alone would read them and cache the result under a key
+  // that misses their edits.
+  const key = passed === 'unkeyed' ? ' and add what it reads to inputs.files' : ''
   return {
     timestamp: new Date(),
     hint: true,
     line:
       folder === undefined
-        ? `${said} If the task reads what they hold, grant what it reads there.`
+        ? `${said} If the task reads what they hold, grant what it reads there${key}.`
         : `${said} If the task reads what they hold, grant the folder, e.g. ` +
-          `\`allow: { read: [${jsString(path.relative(toRealPath(within), folder) || '.')}] }\`.`,
+          `\`allow: { read: [${jsString(path.relative(toRealPath(within), folder) || '.')}] }\`${key}.`,
   }
 }
 

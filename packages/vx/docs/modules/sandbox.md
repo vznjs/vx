@@ -798,7 +798,11 @@ project the sandbox showed in part, hiding its inputs: a cached task's
 keyed files (`TaskInputs.files`, handed over as `keyedFiles`), an
 uncached one's input files, resolved only then (`ExecuteSandbox.inputFiles`). With only
 `go.mod` granted, the fix line for its first read, `go build ./...`
-found no package, built nothing and passed. Each is a run warning,
+found no package, built nothing and passed. Hiding no input, it names
+the project files git keeps there that the key does not hold (vx's own
+`vx.config.*` and `vx.lock.json` left out): Vitest under the fix lines'
+`read: ['src', 'package.json']` never saw a failing `test/` file and
+passed. Each is a run warning,
 `[vx] <task>: …`, counted in the footer: `vx run build --all` prints no
 passing task's frame.
 
