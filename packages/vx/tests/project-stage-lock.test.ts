@@ -108,3 +108,24 @@ it('and one dropped keeps its mapping until vx lock', async () => {
   const relocked = await vx(root, ['run', 'show', '--all', '--no-cache', '--output-logs', 'full'])
   expect(relocked.out).not.toContain('said-')
 }, 60_000)
+
+// A plugin upgrade that shapes a configured project differently is no edit
+// of the user's: `--check` said only "its config, a file it imports, or the
+// environment it reads changed" after every such upgrade.
+it('a plugin that shapes a written config differently names the plugin as a cause', async () => {
+  const shaper = (cmd: string) =>
+    pluginSource(
+      'org/shaper',
+      `{ project(config, ctx) {
+          if (ctx.name !== 'app') return
+          config.tasks = { ...config.tasks, show: { exec: { command: '${cmd}' } } }
+        } }`,
+    )
+  await Bun.write(path.join(root, '.vx/workspace.mjs'), localWorkspaceSource([shaper('echo v1')]))
+  expect((await vx(root, ['lock'])).code).toBe(0)
+  await Bun.write(path.join(root, '.vx/workspace.mjs'), localWorkspaceSource([shaper('echo v2')]))
+  const check = await vx(root, ['lock', '--check'])
+  expect(check.code).toBe(1)
+  expect(check.err).toContain('evaluates differently from the lock here')
+  expect(check.err).toContain('or a plugin or vx version changed')
+}, 60_000)

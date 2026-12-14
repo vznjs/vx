@@ -31,7 +31,7 @@ Change the preset, not the config:
 ```sh frame="terminal"
 $ sed -i 's/--outdir dist`/--outdir dist --minify`/' vx-preset.ts
 $ vx lock --check
-✗ vx lock --check  packages/b/vx.config.ts evaluates differently from the lock here — its config, a file it imports, or the environment it reads changed; run 'vx lock'
+✗ vx lock --check  packages/b/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'
 
   tasks.build.exec.command: "bun build src/index.ts --outdir dist" → "bun build src/index.ts --outdir dist --minify"
 
