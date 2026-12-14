@@ -1440,6 +1440,7 @@ directories opened (`removeStage`): refused, a non-root run failed and
 every later run failed sweeping it. A staging where a rename failed is
 kept for the next sweep to put the host's directory back. Directories are
 not staged for a server, for a grant no output claims whole, for a
+mount point (a volume over `dist` cannot be renamed aside), for a
 directory the line names anywhere but its own write bind (a deny or mask
 in it is a mount that would move with it), where a mask
 sits at the task's directory (its later `--remount-ro` would cover the

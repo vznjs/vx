@@ -864,7 +864,10 @@ function stagePlan(
     if (path.dirname(g) !== cwd || !isMountableLiteral(g) || !owned.includes(g)) return false
     if (opts.linked?.some((l) => l.target === g || atOrUnder(l.target, g))) return false
     try {
-      return lstatSync(g).isDirectory()
+      const st = lstatSync(g)
+      // A mount point (a volume over `dist`) cannot be renamed aside: staged,
+      // the restore failed every run where the task alone wrote into it.
+      return st.isDirectory() && st.dev === lstatSync(cwd).dev
     } catch {
       return false
     }

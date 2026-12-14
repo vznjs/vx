@@ -102,6 +102,31 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
       tag: '0123456789abcdef',
     })
 
+  // A volume mounted over `dist` cannot be renamed aside: staged, every
+  // restore failed, where the task only wrote into it. It stays a mount.
+  it.skipIf(Bun.spawnSync(['unshare', '-rm', 'true']).exitCode !== 0)(
+    'leaves a mount point unstaged',
+    () => {
+      const script =
+        `const { stagedOutputs } = await import(${JSON.stringify(path.join(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'))});` +
+        `const s = stagedOutputs(${JSON.stringify(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()} -- sh`)}, ` +
+        `{ cwd: ${JSON.stringify(path.join(dir, 'app'))}, allowRead: [], allowWrite: [${JSON.stringify(dist())}], ` +
+        `granted: [${JSON.stringify(dist())}], owned: [${JSON.stringify(dist())}], tag: '0123456789abcdef' });` +
+        `console.log(s === undefined ? 'unstaged' : 'staged')`
+      const r = Bun.spawnSync([
+        'unshare',
+        '-rm',
+        'sh',
+        '-c',
+        `mount -t tmpfs t "$0" && exec "$1" -e "$2"`,
+        dist(),
+        process.execPath,
+        script,
+      ])
+      expect(r.stdout.toString().trim()).toBe('unstaged')
+    },
+  )
+
   it('stages a directory the line names only in its own write bind', () => {
     const s = stage('')
     expect(s?.wrapped).toContain(`--bind ${dir}/.vx/tmp/`)
