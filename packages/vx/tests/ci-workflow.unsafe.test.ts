@@ -490,7 +490,7 @@ describe('conformance.yml', () => {
       '${{ fromJSON(needs.plan.outputs.matrix) }}',
     )
     expect(job.steps?.find((s) => s.name === 'vx run conformance')?.run).toBe(
-      'bun packages/vx/src/bin.ts run @vzn/vx-conformance#conformance.cases -- --tool ${{ matrix.tool }} --shard ${{ matrix.shard }} --out shard.json',
+      "bun packages/vx/src/bin.ts run @vzn/vx-conformance#conformance.cases -- --tool ${{ matrix.tool }} --shard ${{ matrix.shard }} --out shard.json ${{ matrix.tool == 'vx' && '--verbose' || '' }}",
     )
     expect((merge as { needs?: unknown }).needs).toBe('conformance')
     expect((merge as { if?: unknown }).if).toBe('always()')
