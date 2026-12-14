@@ -51,6 +51,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a compiled vx', () 
       config: `export default { tasks: {
         leak: { exec: { command: 'echo x > out.txt', sandbox: { allow: { read: ['.'] } } } },
         quiet: { exec: { command: '{ echo x > out.txt; } 2>/dev/null; true', sandbox: { allow: { read: ['.'] } } } },
+        narrow: { exec: { command: 'mkdir -p dist && cat src/a.txt > dist/a.txt', sandbox: { allow: { read: ['src'], write: ['dist/'] } } } },
       } }\n`,
     })
     await gitInitCommit(root)
@@ -94,6 +95,15 @@ describe.skipIf(!available || process.platform !== 'linux')('a compiled vx', () 
     ]).toEqual([0o755, 0o755, 0o700])
     vx('run', 'leak', '--all')
     expect(stats()).toEqual(before)
+  }, 60_000)
+
+  // The helpers copied out under a cache home inside the workspace were
+  // hidden with the rest of it: a task granted only `src` failed exit 127,
+  // "apply-seccomp: No such file or directory" (2026-12-14).
+  it('runs a task whose grants leave out a cache home inside the workspace', () => {
+    const r = run({ XDG_CACHE_HOME: path.join(root, '.cache') }, 'run', 'narrow', '--all')
+    expect(r.out).not.toContain('No such file or directory')
+    expect(r.code).toBe(0)
   }, 60_000)
 
   it('falls back to the temp dir where the cache home cannot be written', () => {
