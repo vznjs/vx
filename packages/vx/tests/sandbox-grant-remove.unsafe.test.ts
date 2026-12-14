@@ -25,7 +25,7 @@ import { stagedOutputs } from '../src/sandbox/binds.js'
 import { runSandboxed } from '../src/sandbox/runtime.js'
 import { removedMounts } from '../src/sandbox/violations.js'
 import { taskTmpRoot } from '../src/sandbox/tmp.js'
-import { STAGE_PUT_BACK, sweepStaging } from '../src/cache/index.js'
+import { stagePutBack, sweepStaging } from '../src/cache/index.js'
 import { run as runVx } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -304,10 +304,27 @@ describe.skipIf(!available || process.platform !== 'linux')(
       const stage = path.join(root, '.vx', 'tmp', `${dead.pid.toString(36)}-0123456789abcdef`)
       mkdirSync(path.join(stage, '.host-dist'), { recursive: true })
       await writeFile(path.join(stage, '.host-dist', 'old.js'), 'old')
-      await writeFile(path.join(stage, STAGE_PUT_BACK), path.join(dir, 'dist'))
+      await writeFile(stagePutBack(stage), path.join(dir, 'dist'))
       await rm(path.join(dir, 'dist'), { recursive: true })
       sweepStaging(root)
       expect([readdirSync(path.join(dir, 'dist')), existsSync(stage)]).toEqual([['old.js'], false])
+      expect(existsSync(stagePutBack(stage))).toBe(false)
+    })
+
+    // The stage is the task's writable directory: a list it planted there
+    // named any absent path, and a sweep after a killed run renamed the
+    // task's `.host-<name>` there, outside every grant.
+    it('a put-back list the task wrote in its stage is not followed', async () => {
+      await app('true', "'dist/'", owned)
+      const dead = Bun.spawn(['true'])
+      await dead.exited
+      const stage = path.join(root, '.vx', 'tmp', `${dead.pid.toString(36)}-0123456789abcdef`)
+      const escaped = path.join(root, 'escaped')
+      mkdirSync(path.join(stage, '.host-escaped'), { recursive: true })
+      await writeFile(path.join(stage, '.host-escaped', 'hook'), 'planted')
+      await writeFile(path.join(stage, '.vx-put-back'), escaped)
+      sweepStaging(root)
+      expect([existsSync(escaped), existsSync(stage)]).toEqual([false, false])
     })
 
     // The refusal was the tool's `Read-only file system` alone, no word

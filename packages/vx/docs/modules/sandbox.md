@@ -1430,9 +1430,11 @@ The host's directory is not moved while the task runs: a concurrent
 task reading it still sees it, and a killed run's staging, which holds
 only links, is swept as a restore's is (`sweepStaging`). The restore sets
 each host directory aside in the staging (`.host-<name>`) before the
-task's takes its place, naming it first in the staging's `.vx-put-back`
-(`STAGE_PUT_BACK`): a run killed between the two renames has the sweep put
-it back where nothing took its place. A read-only directory (a task's
+task's takes its place, naming it first in a list beside the staging
+(`<staging>.put-back`, `stagePutBack`): a run killed between the two
+renames has the sweep put it back where nothing took its place. The list
+is never in the staging, the task's writable directory: one it planted
+there named any absent path for the sweep to fill. A read-only directory (a task's
 `chmod 555`, or the host's from the last run) changes parent only with
 write on itself, so its owner's is opened for the rename and closed after
 (`renameDirAcross`), and the staging is removed with its read-only

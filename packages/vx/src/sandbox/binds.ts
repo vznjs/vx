@@ -29,7 +29,7 @@ import {
 } from './paths.js'
 import { lstatOrAbsent, notify, statOrAbsent, UserError } from '../util/index.js'
 import { rootConfigPaths } from './deny-scan.js'
-import { removeStage, renameDirAcross, STAGE_PUT_BACK } from '../cache/index.js'
+import { removeStage, renameDirAcross, stagePutBack } from '../cache/index.js'
 import { shellQuote } from '../exec/index.js'
 import type { ResolvedSandboxConfig } from '../exec/index.js'
 import type { SandboxedRunArgs } from './runtime.js'
@@ -956,8 +956,7 @@ export function stagedOutputs(
     // renames otherwise left it only in the stage, which the next run
     // sweeps (`sweepStaging` puts it back).
     for (const d of dirs) removeStage(path.join(stage, `.host-${path.basename(d)}`))
-    rmSync(path.join(stage, STAGE_PUT_BACK), { recursive: true, force: true })
-    writeFileSync(path.join(stage, STAGE_PUT_BACK), dirs.join('\n'))
+    writeFileSync(stagePutBack(stage), dirs.join('\n'))
     for (const d of dirs) {
       const fresh = path.join(stage, path.basename(d))
       const old = path.join(stage, `.host-${path.basename(d)}`)
@@ -989,7 +988,10 @@ export function stagedOutputs(
       }
     }
     // A directory that went neither way is still in the stage: the next sweep puts it back.
-    if (failed.length === 0) removeStage(stage)
+    if (failed.length === 0) {
+      removeStage(stage)
+      rmSync(stagePutBack(stage), { force: true })
+    }
     if (failed.length > 0)
       throw new Error(`vx: could not put the task's output back in place: ${failed.join(', ')}`)
   }

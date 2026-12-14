@@ -69,7 +69,7 @@ export {
   sweepStaging,
   removeStage,
   renameDirAcross,
-  STAGE_PUT_BACK,
+  stagePutBack,
   type ProjectFilesCache,
   type WorkspaceFilesCache,
   cleanOutputPaths,

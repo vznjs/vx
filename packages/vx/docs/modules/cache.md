@@ -1605,8 +1605,8 @@ export function sweepRestoreTemps(
 ): void
 // Remove the `.vx/tmp/<pid>-0` staging a killed run left; a live run's
 // stays. Once per run. A host directory a sandbox's restore set aside
-// (listed in the staging's STAGE_PUT_BACK) goes back first where nothing took its place.
-export const STAGE_PUT_BACK = '.vx-put-back'
+// (listed beside the staging, stagePutBack) goes back first where nothing took its place.
+export const stagePutBack: (stage: string) => string
 export function sweepStaging(workspaceRoot: string): void
 // Move a directory to another parent, opening this user's read-only one for
 // the move (Linux asks write on it: its `..` moves) and closing it after.
