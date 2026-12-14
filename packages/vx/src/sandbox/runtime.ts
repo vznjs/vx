@@ -89,7 +89,7 @@ import {
   type TaskSandboxConfig,
   linkedWriteBinds,
   punchedLinks,
-  punchWalls,
+  cutReads,
   withPunchedLinks,
   readOnlyMasks,
   withRootWalls,
@@ -395,10 +395,7 @@ async function wrapIn(
   // `CLAUDE.md -> AGENTS.md` read as a file and `git describe --dirty`
   // stamped the build dirty. Those are laid as the links they are, as in a
   // project below the root, whose `.` is one bind.
-  const walled = args.config.walled
-  const cut = new Set(
-    walled === undefined ? [] : walled.reads.flatMap((r) => punchWalls(r, walled.walls)),
-  )
+  const cut = cutReads(args.config.walled)
   const links = [
     ...punchedLinks(
       [...baselines.allowRead, ...args.config.allowRead.filter((r) => !cut.has(r))],

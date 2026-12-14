@@ -130,6 +130,27 @@ describe.skipIf(!available || process.platform !== 'linux')('git in a sandboxed 
     ])
   })
 
+  // A link among them grants nothing past itself: counted as granted, a
+  // root `wslink -> packages/other` hid the nested project's refused read.
+  it('reports a read of a nested project a root link points at', async () => {
+    await addProject(root, 'other', { config: 'export default {}\n' })
+    await symlink('packages/other', path.join(root, 'wslink'))
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default { tasks: { t: { exec: {
+        command: 'ls packages/other || true',
+        sandbox: { allow: { read: ['.'] } },
+      } } } }\n`,
+    )
+    const r = await run({ cwd: root, tasks: ['//#t'] })
+    const o = r.outcomes[0]
+    expect([o?.status, o?.sandbox?.violations, o?.sandbox?.fix?.read]).toEqual([
+      'failed',
+      1,
+      ['packages/other'],
+    ])
+  })
+
   it('CONTROL: a task that names no .git does not see the variable', async () => {
     await addProject(root, 'app', {
       config: `export default { tasks: { t: { exec: {

@@ -17,7 +17,7 @@ import {
   toRealPath,
   wildcardAt,
 } from './paths.js'
-import { bindableReads, bindableWrites } from './binds.js'
+import { bindableReads, bindableWrites, cutReads } from './binds.js'
 import { lstatOrAbsent, printable } from '../util/index.js'
 import type { ResolvedSandboxConfig, SandboxViolation } from '../exec/index.js'
 import type { SandboxedRunArgs } from './runtime.js'
@@ -565,12 +565,17 @@ export async function parseStraceViolations(
   // sides — the policy is expressed in real paths (see
   // `canonicalBaselines`), so comparing a link-path here would report an
   // explicitly-allowed read as a violation.
+  // An entry of a read cut around the walls that is a link is laid as
+  // that link: its target is granted only by a grant of its own.
+  const cut = cutReads(args.config.walled)
   const allowAbs = new Set<string>(
     // A grant SRT could not mount (`bindableReads`, `bindableWrites`)
     // permits nothing.
     [
       ...baselines.allowRead,
-      ...bindableReads(args.config.allowRead),
+      ...bindableReads(args.config.allowRead).filter(
+        (r) => !cut.has(r) || lstatOrAbsent(r)?.isSymbolicLink() !== true,
+      ),
       ...args.config.allowWrite.filter((w) => bindableWrites([w]).length > 0),
     ].map((p) => toRealPath(absolutize(p))),
   )
