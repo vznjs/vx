@@ -22,6 +22,7 @@ import {
   isMountableLiteral,
   localBindingOn,
   namedHead,
+  sandboxReads,
   wildcardAt,
   toRealPath,
   unique,
@@ -604,11 +605,13 @@ const globChar = (c: string): string =>
  * head, and a file `ignore.read` names is left out: a doubt lets a file
  * through, never refuses it. A write grant reaches what it names, not its
  * Linux bind: a read beside a granted file there is still refused. One
- * Set lookup per ancestor of each file, no syscall per file.
+ * Set lookup per ancestor of each file; a realpath only for a file no
+ * grant reached by name, and a link on its way judged where it lies.
  */
 export function keyedOutsideGrants(
   sandbox: {
     readonly baseAllowRead: readonly string[]
+    readonly baseDenyRead: readonly string[]
     readonly config: ResolvedSandboxConfig
   },
   workspaceRoot: string,
@@ -636,7 +639,14 @@ export function keyedOutsideGrants(
   for (const rel of rels) {
     const abs = path.join(real, rel)
     if (reached(abs) || (real !== workspaceRoot && reached(path.join(workspaceRoot, rel)))) continue
-    if (!ignore.includes(abs) && !globs.some((g) => g.match(abs))) out.push(abs)
+    if (ignore.includes(abs) || globs.some((g) => g.match(abs))) continue
+    // A grant is held canonical (`toRealPath`), so a linked input
+    // (`babel.config.json -> ../../shared/…`) granted by its own name was
+    // refused, and the fix line named the grant it had. Asked as the task
+    // sees it: every link on its way readable where it lies, the target
+    // too. Only for a file no grant reached by name.
+    if (toRealPath(abs) !== abs && sandboxReads(sandbox, abs)) continue
+    out.push(abs)
   }
   return out
 }
