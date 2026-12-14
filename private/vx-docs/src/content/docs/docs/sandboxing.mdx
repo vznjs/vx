@@ -617,6 +617,7 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 ### Common problems
 
 - **`write /proc/self/uid_map: Operation not permitted`.** You are root in a container. Run as a normal user, or set `weakerWhenNested: true`.
+- **`bwrap: No permissions to create new namespace`.** The container's default seccomp and AppArmor profiles forbid it. Start it with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined` (a CI job's container options).
 - **`File exists` or `Not a directory` from the task's own `mkdir`.** A write grant with no trailing slash is a file. Write `'coverage/'`.
 - **A file the task creates later is refused on Linux** ("Read-only file system") under a glob outside the project (`~/.cache/tool/*.log`). Grant its folder: `'~/.cache/tool/'`.
 - **`bun build --compile --target=…` fails on a fresh machine** ("Network error downloading executable"). Grant `network: ['registry.npmjs.org']` and `write: ['~/.bun/install/cache/', '.*.tmp/**']`.

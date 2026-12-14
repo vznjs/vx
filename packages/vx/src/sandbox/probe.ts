@@ -70,7 +70,12 @@ export function unavailableReason(exitCode: number | null, stderr: string): stri
           ? // bwrap's own user namespace, refused (2026-11-23): Ubuntu 23.10+
             // grants one only to the distribution's /usr/bin/bwrap.
             " — bubblewrap may not create a user namespace here: Ubuntu's AppArmor allows one only to its own /usr/bin/bwrap (install the distribution's bubblewrap, or `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`); elsewhere the kernel has them off (`sysctl user.max_user_namespaces`)"
-          : noExecHint(stderr)
+          : stderr.includes('No permissions to create new namespace')
+            ? // A container on Docker's default profiles (a CI `container:`
+              // job, a docker() worker): the bare line named no way out, and
+              // weakerWhenNested does not help (2026-12-14).
+              ' — bubblewrap may not create a namespace here. In a container, the default seccomp and AppArmor profiles forbid it: start the container with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined`. On a host, the kernel has them off (`sysctl user.max_user_namespaces`)'
+            : noExecHint(stderr)
   return `a sandboxed \`true\` failed (exit ${exitCode}): ${stderr.slice(0, 200)}${hint}`
 }
 

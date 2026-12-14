@@ -74,6 +74,17 @@ describe('the sandbox-unavailable hint names a field the loader accepts', () => 
     }
   })
 
+  // Root in a Docker container on its default profiles: weakerWhenNested
+  // does not help, and the line named no way out (2026-12-14).
+  it("names the container flags when bwrap's namespace is refused", () => {
+    const why = unavailableReason(
+      1,
+      'bwrap: No permissions to create new namespace, likely because the kernel does not allow non-privileged user namespaces.',
+    )
+    expect(why).toContain('--security-opt seccomp=unconfined --security-opt apparmor=unconfined')
+    expect(why).not.toContain('weakerWhenNested')
+  })
+
   // HOME unwritable and TMPDIR mounted noexec: the copied-out helper could
   // not run, and the line named neither the folder nor the fix (2026-12-14).
   it('names the helper folder when nothing may run from it', () => {
