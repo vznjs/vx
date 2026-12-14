@@ -436,6 +436,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'lock-review-files',
     'lock-secret',
     'lock-shadowed-config',
+    'lock-unchanged-files',
     'lock-unkeyed-inputs',
     'locked-digests',
     'lockfile-boundary',

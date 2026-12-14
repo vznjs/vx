@@ -59,6 +59,7 @@ import {
   type SecretMask,
   refuseSymlink,
   exitOnStop,
+  holdsText,
   writeAllOrNone,
   writeNoFollow,
 } from '../util/index.js'
@@ -910,6 +911,10 @@ async function writeLock(
     while (next < reviews.length) {
       const i = next++
       const r = reviews[i]!
+      if (await holdsText(r.file, r.text)) {
+        results[i] = null
+        continue
+      }
       results[i] = await writeNoFollow(r.file, r.text, root).then(
         () => null,
         (err: unknown): { file: string; err: NodeJS.ErrnoException } => {
@@ -939,6 +944,7 @@ async function writeLock(
     await writeAllOrNone(
       [lockfileWrite(root, check.fresh), dependenciesLockWrite(root, check.dependencies!)],
       root,
+      { unchanged: 'kept' },
     )
   } finally {
     held()

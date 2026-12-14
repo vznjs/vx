@@ -3586,6 +3586,8 @@ For review, it also writes each project's resolved config, pretty, to
   written.
 - So is one whose directory resolves outside the workspace (a `.vx`
   linked out of it).
+- A lock or review copy that already holds the bytes it would get is
+  not written, so a lock that changed nothing wakes no `vx watch`.
 
 **Notes after writing**
 

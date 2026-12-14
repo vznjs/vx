@@ -1,6 +1,6 @@
 import { constants } from 'node:os'
 import { lstatSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
-import { lstat, mkdir, open, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { UserError } from './errors.js'
 import { startedIgnoring } from './hangup.js'
@@ -111,6 +111,21 @@ function directoryInTheWay(err: unknown, shown: string): unknown {
     : err
 }
 
+/**
+ * Whether `file` is a plain file holding `text` already: a write of the
+ * same bytes moved its mtime, and every `vx watch` and editor on the
+ * workspace took a `vx lock` that changed nothing for an edit.
+ */
+export async function holdsText(file: string, text: string): Promise<boolean> {
+  try {
+    if (!(await lstat(file)).isFile()) return false
+    return (await readFile(file, 'utf8')) === text
+  } catch {
+    // quiet: no file there, it is written
+    return false
+  }
+}
+
 /** A file to write: its path, its bytes, and the name a refusal shows. */
 export interface PendingWrite {
   file: string
@@ -126,8 +141,21 @@ export interface PendingWrite {
  * while the config lock held the edit). A refusal names the file the user
  * knows, never its temp.
  */
-export async function writeAllOrNone(files: readonly PendingWrite[], root: string): Promise<void> {
-  for (const f of files) refuseOutside(f.file, root)
+export async function writeAllOrNone(
+  all: readonly PendingWrite[],
+  root: string,
+  /** `kept`: a file that holds its bytes already is not written (`holdsText`). */
+  opts: { unchanged?: 'kept' } = {},
+): Promise<void> {
+  for (const f of all) refuseOutside(f.file, root)
+  const files: PendingWrite[] = []
+  for (const f of all)
+    if (
+      opts.unchanged !== 'kept' ||
+      typeof f.text !== 'string' ||
+      !(await holdsText(f.file, f.text))
+    )
+      files.push(f)
   const tag = `.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`
   let at = 0
   try {
