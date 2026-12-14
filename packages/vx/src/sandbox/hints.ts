@@ -550,8 +550,8 @@ function upstreamWritesHint(paths: readonly string[], within: string): SandboxVi
   const said =
     `vx: the task tried to write in a dependency's declared outputs (${shown}${more}), which ` +
     `the dependency's task writes; a write grant there is not the fix. If this task rebuilds ` +
-    `them, run it with its dependencies (drop --exclude-dependencies) or keep it from ` +
-    `rebuilding them.`
+    `them, keep it from rebuilding them: a dependency file hidden from it can make them look ` +
+    `stale. Under --exclude-dependencies, run it with its dependencies.`
   return {
     timestamp: new Date(),
     hint: true,
