@@ -106,6 +106,12 @@ export interface SandboxViolation {
    * never counted as one.
    */
   hint?: true
+  /**
+   * A retry would not see it again: the attempt changed what the next one
+   * meets (a config file it made is read-only to the next, whose refused
+   * write a task may swallow and pass), so the task fails without one.
+   */
+  final?: true
   /** Absolute, when `target` is a path at all. */
   path?: string
   /**

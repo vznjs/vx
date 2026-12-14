@@ -1389,6 +1389,7 @@ function madeKept(
     {
       timestamp: new Date(),
       path: made[0]!,
+      final: true,
       line:
         `vx: ${shown} appeared inside the task's write grant while it ran, where shell, git, ` +
         `editor and agent config files stay read-only, so the task failed. Remove ` +

@@ -266,6 +266,37 @@ describe.skipIf(!available || process.platform !== 'linux')('a write the deny ke
     ])
   }, 30_000)
 
+  // A retry met the file it made read-only, the task swallowed the refused
+  // write and passed, the file left behind (2026-12-14).
+  it('fails such a task without a retry', async () => {
+    const dir = await addProject(root, 'app', {
+      config: `export default { tasks: { t: { exec: {
+        command: 'echo x >> .zshrc; echo ok', retries: 2,
+        sandbox: { allow: { write: ['.'] } },
+      } } } }\n`,
+    })
+    rmSync(path.join(dir, '.zshrc'), { force: true })
+    const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+    rmSync(path.join(dir, '.zshrc'), { force: true })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.attempts?.count ?? 1]).toEqual(['failed', 1])
+  }, 30_000)
+
+  // Linux: a file grant binds its folder, so a write beside it lands. A
+  // retry found the file it left, skipped making it, passed and was cached
+  // with the file outside its outputs (2026-12-14).
+  it('fails a task whose stray write landed without a retry', async () => {
+    const dir = await addProject(root, 'app', {
+      config: `export default { tasks: { t: { exec: {
+        command: '[ -f stamp.txt ] || echo x > stamp.txt; echo hi > out.txt', retries: 2,
+        sandbox: { allow: { write: ['out.txt'] } },
+      } } } }\n`,
+    })
+    rmSync(path.join(dir, 'stamp.txt'), { force: true })
+    const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+    rmSync(path.join(dir, 'stamp.txt'), { force: true })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.attempts?.count ?? 1]).toEqual(['failed', 1])
+  }, 30_000)
+
   // A package's own file of those names (one ships a `.gitmodules`).
   it('CONTROL: one made under node_modules is not named', async () => {
     const dir = path.join(root, 'packages', 'app')

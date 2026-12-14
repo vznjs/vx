@@ -259,6 +259,7 @@ export async function runAttempts(
     if (
       a.exitCode === 0 ||
       m.refusedUnrun === true ||
+      m.sandbox.violations.some((v) => v.final === true || v.landed === true) ||
       m.attempt >= maxAttempts ||
       args.run.failFast?.aborted === true
     )
