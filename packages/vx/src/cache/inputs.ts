@@ -1835,8 +1835,9 @@ export function sweepStaging(workspaceRoot: string): void {
       putBack(path.join(top, name))
       removeStage(path.join(top, name))
       rmSync(stagePutBack(path.join(top, name)), { force: true })
-    } catch {
-      // Left for a run that can remove it.
+    } catch (err) {
+      // Left for a run that can remove it; any other failure stops the run.
+      if (!denied(err)) throw err
     }
   }
 }
