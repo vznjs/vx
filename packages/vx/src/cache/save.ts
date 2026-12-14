@@ -223,7 +223,8 @@ export function readOnlyNotice(ix: StoreIndex): string | null {
   if (ix.empty) assertWritable(ix)
   return (
     `cache directory ${ix.cacheDir} is not writable (${ix.writeBlocked}) — serving hits ` +
-    `from it; this run saves nothing and records no history`
+    `from it; this run saves nothing and records no history. To save, make it writable by this ` +
+    `user (a container run as root leaves it root's) or pass --cache-dir <path>`
   )
 }
 

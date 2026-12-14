@@ -1881,8 +1881,9 @@ that keeps it: vx drops only the entry that failed.
 A directory this user cannot write into (another user's `.vx/cache`,
 a cache baked read-only into a CI image) serves its hits: the run says
 `[vx] cache directory <path> is not writable (EACCES: …) — serving hits
-from it; this run saves nothing and records no history` once, before
-any task, then restores what it holds and runs the rest without saving
+from it; this run saves nothing and records no history. To save, make
+it writable by this user (a container run as root leaves it root's) or
+pass --cache-dir <path>` once, before any task, then restores what it holds and runs the rest without saving
 it. As with `--no-cache`, a miss's outputs are not cleaned before it runs. An empty one has nothing to serve and fails the run before any task:
 `cache directory <path> is not writable (EACCES: …)`, with
 `--cache-dir <path>` as the way out. So does one whose entries live in
