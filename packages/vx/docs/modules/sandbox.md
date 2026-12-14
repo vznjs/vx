@@ -418,9 +418,11 @@ export function bindableWrites(paths: readonly string[]): string[]
 export function punchWalls(readPath: string, walls: readonly string[]): string[]
 // The input files (workspace-relative) no read, write or baseline grant
 // of the request reaches, canonical. A wildcard grant reaches its literal
-// head, a write grant what it names; `ignore.read` leaves one out.
+// head, a write grant what it names; `ignore.read` leaves one out. A
+// linked input is reached when every link on its way is readable where it
+// lies, and its target too (`sandboxReads`).
 export function keyedOutsideGrants(
-  sandbox: { baseAllowRead; config },
+  sandbox: { baseAllowRead; baseDenyRead; config },
   workspaceRoot: string,
   rels: readonly string[],
 ): string[]
