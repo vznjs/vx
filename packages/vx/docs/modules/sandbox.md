@@ -1424,7 +1424,9 @@ as before. The output directory is a plain directory there. What the
 task writes beside it lands in the staging, is reported (no grant covers
 it) and goes with the staging. After the task, each staged directory is
 renamed over the host's; if the task removed it and made none, the
-host's goes too. A failed rename throws, so the task fails rather than
+host's goes too. Where overlayfs refuses to move the host's (EXDEV: a
+container whose `dist` an earlier image layer holds), the host's is
+removed and the task's takes its place. A failed rename throws, so the task fails rather than
 saving stale bytes, once the attempt's trace log and records are let go.
 The host's directory is not moved while the task runs: a concurrent
 task reading it still sees it, and a killed run's staging, which holds
