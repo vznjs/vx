@@ -884,6 +884,40 @@ export default [
     ],
   }),
 
+  // A root project's read of its folder is cut around the workspace's
+  // walls, and a link among its entries was bound as its target: a
+  // committed `CLAUDE.md -> AGENTS.md` read as a plain file.
+  defineCase({
+    id: 'sandbox/root-read-keeps-a-top-level-link',
+    category: 'sandbox',
+    kind: 'correctness',
+    title: 'An isolated root task sees a committed link at the top of the repository as a link',
+    why: 'Repositories keep links at their top (`CLAUDE.md` pointing at `AGENTS.md`, `docs` at a built folder). A task of the root package that reads its folder must see them as the links they are, or git calls the clean tree changed and a build stamps itself dirty.',
+    from: ['sandbox-git-discovery.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            build: {
+              command: 'mkdir -p out && readlink CLAUDE.md > out/l.txt',
+              inputs: ['AGENTS.md', 'CLAUDE.md'],
+              outputs: ['out/**'],
+              sandbox: { read: ['.'] },
+            },
+          },
+          files: { 'AGENTS.md': 'a\n' },
+        },
+      },
+    },
+    steps: [
+      { link: { 'CLAUDE.md': 'AGENTS.md' } },
+      { commit: 'link' },
+      { run: 'build', expect: { exit: 0, files: { 'out/l.txt': 'AGENTS.md\n' } } },
+    ],
+  }),
+
   // PR 6335: past the cap on one argument, the sandbox's mounts went to a
   // file and vx's own edits of the line were skipped: a link beside a
   // folder punched around a deep write grant was gone.

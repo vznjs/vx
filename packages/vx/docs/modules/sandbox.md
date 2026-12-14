@@ -1260,7 +1260,11 @@ workspace writable, `.git` included (item 1010). The request now carries
 the node's nested project directories, and with the root's `.git`, `.vx/cache`
 and the run's cache directory or the stores' home when it lies in the workspace (a `cache.dir`
 inside a project was writable to a task granted it, L-24; `$XDG_CACHE_HOME=$PWD/.cache` put every store under a root `writeRoot`) they are walls (outside the workspace, `~/.cache/vx/stores` and a cache directory there refuse a write grant at or inside them, `refuseStoreWrites`: `write: ['~/.cache/vx/stores/']` planted outputs in every repository's local cache): on Linux a read grant containing one is punched
-around it (`punchWalls`, the write-path punch with the wall dropped), on
+around it (`punchWalls`, the write-path punch with the wall dropped);
+an entry of the punch that is a link is laid as that link
+(`punchedLinks`), not bound as its target: a root `CLAUDE.md ->
+AGENTS.md` read as a file, `git describe --dirty` stamped a clean tree
+dirty, and a link into `.git` or a nested project read past its wall. On
 macOS each wall is a read deny, which SRT emits after a literal grant
 holding it so that the deny wins (B-4), and
 a write grant whose bind, widened or not, would hold one is refused,

@@ -2,7 +2,8 @@
 // one: a sandboxed task granted the repository's `.git` read "not a git
 // repository … Stopping at filesystem boundary" (2026-10-03).
 import { realpathSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { run } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
@@ -90,6 +91,43 @@ describe.skipIf(!available || process.platform !== 'linux')('git in a sandboxed 
     }
     expect(await stamp(`['.', '../../.git']`)).toEndWith('-dirty')
     expect(await stamp(`['../..', '../../.git']`)).toMatch(/^[0-9a-f]+$/)
+  })
+
+  // A read cut around the walls is its entries, and an entry that was a
+  // link was bound as its target: a root `CLAUDE.md -> AGENTS.md` read as a
+  // file, `docs -> site` as a folder, and git called the tree dirty.
+  it('keeps the links of a read cut around the walls', async () => {
+    const ws = realpathSync(await makeWorkspace({ prefix: 'vx-git-links-' }))
+    await writeFile(path.join(ws, 'AGENTS.md'), 'a\n')
+    await symlink('AGENTS.md', path.join(ws, 'CLAUDE.md'))
+    await mkdir(path.join(ws, 'site'))
+    await writeFile(path.join(ws, 'site/i.md'), 'i\n')
+    await symlink('site', path.join(ws, 'docs'))
+    await writeFile(
+      path.join(ws, 'vx.config.mjs'),
+      `export default { tasks: { t: { exec: {
+        command: 'readlink CLAUDE.md docs && cat docs/i.md && git describe --always --dirty',
+        sandbox: { allow: { read: ['.', '.git'] } },
+      } } } }\n`,
+    )
+    const git = gitIn(ws)
+    git('add', '-A')
+    git('commit', '-qm', 'links')
+    const out: string[] = []
+    const log = {
+      status() {},
+      taskStdout(_n: unknown, chunk: string) {
+        out.push(chunk)
+      },
+      taskStderr() {},
+      taskComplete() {},
+    }
+    const r = await run({ cwd: ws, tasks: ['//#t'], log })
+    await rm(ws, { recursive: true, force: true })
+    expect([r.outcomes[0]?.status, out.join('').trim().split('\n')]).toEqual([
+      'success',
+      ['AGENTS.md', 'site', 'i', expect.stringMatching(/^[0-9a-f]+$/)],
+    ])
   })
 
   it('CONTROL: a task that names no .git does not see the variable', async () => {
