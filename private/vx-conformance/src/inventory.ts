@@ -1037,6 +1037,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-reapi/wire-sweep',
     'watch-sandbox-placeholder',
     'why',
+    'why-causes',
     'why-config-hint',
     'why-verdict',
     'workspace',
