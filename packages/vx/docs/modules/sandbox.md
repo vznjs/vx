@@ -434,10 +434,13 @@ export function outputsOutsideWrites(
 ): { shown: string; grant: string }[]
 // The folders an input glob takes whole (`src/**`, no negation inside)
 // that hold refused inputs, each with its files: granted as one, since a
-// grant per file refused the run again on the next new file.
+// grant per file refused the run again on the next new file. The
+// project's own `**` (no negation) names the project, `.`; a workspace
+// glob over the root names no folder.
 export function inputFolders(
   unseen: readonly string[],
   inputs: readonly { base; globs }[],
+  projectDir?: string,
 ): Map<string, string[]>
 export function punchWritePaths(
   readPath: string,

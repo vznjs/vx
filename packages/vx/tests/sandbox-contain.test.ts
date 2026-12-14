@@ -105,6 +105,26 @@ describe('inputFolders', () => {
     expect(folders(['/w/a/src/x.ts'], [], ['**/src/**'])).toEqual({})
   })
 
+  // `inputs.files: ['**']` refused every file, one grant each: the next
+  // new file refused the run again. The project's own `**` names it whole.
+  it("the project's own `**` names the project; a workspace `**` or a negation does not", () => {
+    const own = (files: string[], workspaceFiles: string[] = []) =>
+      Object.fromEntries(
+        inputFolders(
+          ['/w/p/a.ts', '/w/p/src/b.ts'],
+          [
+            { base: project, globs: files },
+            { base: '/w', globs: workspaceFiles },
+          ],
+          project,
+        ),
+      )
+    for (const g of ['**', '**/*', './**'])
+      expect(own([g])).toEqual({ '/w/p': ['/w/p/a.ts', '/w/p/src/b.ts'] })
+    expect(own([], ['**'])).toEqual({})
+    expect(own(['**', '!dist/**'])).toEqual({})
+  })
+
   it('CONTROL: nor is a folder an ignored `.env` lies in, read from the disk', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-folders-'))
     try {
