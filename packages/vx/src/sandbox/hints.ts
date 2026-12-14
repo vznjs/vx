@@ -268,9 +268,11 @@ export async function addHints(
   // pass was saved; plain, it failed. An uncached task too: a program a
   // task ran loaded `libcjson.so.1` from a dependency's dependency, found
   // it hidden, fell back to the system's older copy, and passed on the
-  // wrong library. Only files in the workspace: outside it the wall hides
-  // credentials alone. A walled path (`.git`) has no grant to give, and a
-  // directory's grant would key all of it.
+  // wrong library. Only paths in the workspace: outside it the wall hides
+  // credentials alone. A walled path (`.git`) has no grant to give. A
+  // folder too: `ls ../sdir || true`, a docs build globbing
+  // `../../packages/*/README.md`, found it missing, passed on nothing and
+  // was named nowhere, where a failure named it.
   const workspace = args.keyRoot ?? args.baseDenyRead[0]
   if (exitCode === 0 && workspace !== undefined) {
     const root = toRealPath(workspace)
@@ -296,7 +298,7 @@ export async function addHints(
             // be told how to reach it (fix.ts, Security 2026-10-12).
             !isCredential(q, []),
         ) &&
-        statOrAbsent(p)?.isFile() === true
+        statOrAbsent(p) !== undefined
       )
     })
     if (hidden.length > 0)
