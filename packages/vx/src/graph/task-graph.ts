@@ -1052,25 +1052,43 @@ function refuseReach(
 ): void {
   const segs = normalizeGlob(alt).split('/')
   if (segs[0] === '**') return
+  // Every project it reaches, named at once: one per refusal took vitejs/vite
+  // eight `vx lock` rounds over the fixture projects in its `src`.
+  const reached: { name: string; rel: string }[] = []
   for (const p of inner) {
     if (p.workspace === true) continue
     const rel = relPosix(n.projectDir, p.dir)
     if (!reachesDir(segs, rel.split('/'))) continue
-    const probe = `${rel}/vx-probe`
-    if (back(probe)) continue
-    throw new UserError(
-      side === 'inputs'
-        ? `${n.id} reads ${JSON.stringify(g)} in inputs.files, which reaches into the project ` +
-            `${p.name}: a project's globs never reach another project's files, so those would key ` +
-            `nothing. A task of ${p.name} owns them: depend on it, or take them back ` +
-            `with "!${taskGlobOf(rel)}/**".`
-        : `${n.id} writes ${JSON.stringify(g)} in outputs.files, which reaches into the project ` +
-            `${p.name}: a project's globs never reach another project's files, so those would ` +
-            `never be saved. A task of ${p.name} owns them: let it write them, or take ` +
-            `them back with "!${taskGlobOf(rel)}/**".`,
-      side === 'inputs' ? 'VX_E_NESTED_INPUT' : 'VX_E_NESTED_OUTPUT',
-    )
+    if (back(`${rel}/vx-probe`)) continue
+    // A project nested in one already named goes with its take-back.
+    if (reached.some((r) => rel.startsWith(`${r.rel}/`))) continue
+    for (let i = reached.length - 1; i >= 0; i--)
+      if (reached[i]!.rel.startsWith(`${rel}/`)) reached.splice(i, 1)
+    reached.push({ name: p.name, rel })
   }
+  if (reached.length === 0) return
+  const first = reached[0]!
+  const projects =
+    reached.length === 1
+      ? `the project ${first.name}`
+      : `${reached.length} projects, ${reached
+          .slice(0, 3)
+          .map((r) => r.name)
+          .join(', ')}${reached.length > 3 ? ` and ${reached.length - 3} more` : ''}`
+  const owner = reached.length === 1 ? `A task of ${first.name}` : 'A task of each'
+  const takeBacks = reached.map((r) => JSON.stringify(`!${taskGlobOf(r.rel)}/**`)).join(', ')
+  throw new UserError(
+    side === 'inputs'
+      ? `${n.id} reads ${JSON.stringify(g)} in inputs.files, which reaches into ${projects}: ` +
+          `a project's globs never reach another project's files, so those would key ` +
+          `nothing. ${owner} owns them: depend on it, or take them back ` +
+          `with ${takeBacks}.`
+      : `${n.id} writes ${JSON.stringify(g)} in outputs.files, which reaches into ${projects}: ` +
+          `a project's globs never reach another project's files, so those would ` +
+          `never be saved. ${owner} owns them: let it write them, or take ` +
+          `them back with ${takeBacks}.`,
+    side === 'inputs' ? 'VX_E_NESTED_INPUT' : 'VX_E_NESTED_OUTPUT',
+  )
 }
 
 /** Whether a glob's segments can match a path under the directory `dir`. */
