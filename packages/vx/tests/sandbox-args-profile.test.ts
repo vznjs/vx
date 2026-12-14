@@ -22,14 +22,17 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-it('the line reads the mounts from vx’s own file, not SRT’s descriptor', () => {
-  const srt = `/proc/${process.pid}/fd/${fd}`
-  const line = `/bin/sh -c 'exec 9<"$1" && shift && exec "$@"' srt-args ${srt} /usr/bin/bwrap --die-with-parent --args 9 -- sh -c true`
-  const { wrapped, profile } = expandArgsProfile(line)
-  const file = path.join(dir, 'vx args')
-  const out = collapseArgsProfile(wrapped.replace(' -- sh', ' --bind /x /x -- sh'), profile, file)
-  expect(out).toBe(
-    `/bin/sh -c 'exec 9<"$1" && shift && exec "$@"' srt-args '${file}' /usr/bin/bwrap --die-with-parent --args 9 -- sh -c true`,
-  )
-  expect(readFileSync(file, 'utf8')).toBe('--ro-bind\0/a b\0/a b\0--bind\0/x\0/x\0')
-})
+it.skipIf(process.platform !== 'linux')(
+  'the line reads the mounts from vx’s own file, not SRT’s descriptor',
+  () => {
+    const srt = `/proc/${process.pid}/fd/${fd}`
+    const line = `/bin/sh -c 'exec 9<"$1" && shift && exec "$@"' srt-args ${srt} /usr/bin/bwrap --die-with-parent --args 9 -- sh -c true`
+    const { wrapped, profile } = expandArgsProfile(line)
+    const file = path.join(dir, 'vx $& args')
+    const out = collapseArgsProfile(wrapped.replace(' -- sh', ' --bind /x /x -- sh'), profile, file)
+    expect(out).toBe(
+      `/bin/sh -c 'exec 9<"$1" && shift && exec "$@"' srt-args '${file}' /usr/bin/bwrap --die-with-parent --args 9 -- sh -c true`,
+    )
+    expect(readFileSync(file, 'utf8')).toBe('--ro-bind\0/a b\0/a b\0--bind\0/x\0/x\0')
+  },
+)

@@ -948,12 +948,16 @@ export function releaseBridges(tag: string): void {
   const tmp = taskTmpdir(tag)
   // One that will not go stays tracked, for the exit hook.
   if (liveTaskTmpdirs.has(tmp) && removeTaskTmpdir(tmp)) liveTaskTmpdirs.delete(tmp)
+  closeTaskNet(tag)
   const args = argsProfileFile(tag)
   if (liveTempFiles.has(args)) {
-    rmSync(args, { force: true })
-    liveTempFiles.delete(args)
+    try {
+      rmSync(args, { force: true })
+      liveTempFiles.delete(args)
+    } catch {
+      // Left for the exit hook; the caller's own error says why.
+    }
   }
-  closeTaskNet(tag)
 }
 
 /**

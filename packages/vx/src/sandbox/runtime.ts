@@ -509,7 +509,7 @@ async function wrapIn(
     .filter((part) => part !== '')
     .join(' ')
   // A long profile's mounts, back in the line for vx's edits below until
-  // `collapseArgsProfile` writes them to SRT's file again.
+  // `collapseArgsProfile` writes them to vx's own file (`argsProfileFile`).
   let profile: ArgsProfile | undefined
   const wrap = async (config: SrtTaskConfig | undefined): Promise<string> => {
     const wrapped = await wrapForTask(

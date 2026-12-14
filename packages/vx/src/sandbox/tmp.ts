@@ -23,8 +23,8 @@ export function sandboxTmpdir(): string {
 }
 
 /**
- * The temp files of tasks still running: strace logs and port-bridge
- * sockets. A signal exit is `process.exit` (orchestrator/signals.ts),
+ * The temp files of tasks still running: strace logs, port-bridge
+ * sockets and long sandbox profiles. A signal exit is `process.exit` (orchestrator/signals.ts),
  * which never reaches a task's own unlink, so a Ctrl-C left one log per
  * sandboxed task in the temp dir (item 848); the process's `exit` event
  * removes what is still listed.

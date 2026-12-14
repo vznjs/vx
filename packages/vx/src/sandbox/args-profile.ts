@@ -98,7 +98,8 @@ export function collapseArgsProfile(
     closeSync(fd)
   }
   const at = ` srt-args ${profile.path} `
-  const prefix = profile.prefix.replace(at, ` srt-args ${shellQuote(file)} `)
+  // A function: a `$` in the temp root's path is no replacement pattern.
+  const prefix = profile.prefix.replace(at, () => ` srt-args ${shellQuote(file)} `)
   if (prefix === profile.prefix) throw new Error(lost(profile))
   return (
     wrapped.slice(0, head) + prefix + wrapped.slice(head, begin) + ' --args 9 ' + wrapped.slice(end)
