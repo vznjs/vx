@@ -108,7 +108,7 @@ describe.skipIf(skipAsRoot('a cache directory this user cannot write into'))(
         expect(`${hit.code}\n${hit.err}`).toStartWith('0\n')
         expect(hit.out + hit.err).toContain('local 1↓')
         const notice =
-          /cache directory .* is not writable \(EACCES: [^\n]*\) — serving hits from it; this run saves nothing and records no history\n/
+          /cache directory .* is not writable \(EACCES: [^\n]*\) — serving hits from it; this run saves nothing and records no history\. To save, make it writable by this user \(a container run as root leaves it root's\) or pass --cache-dir <path>\n/
         expect(hit.out + hit.err).toMatch(notice)
         // That one line is all it says: no per-write warning follows.
         expect((hit.out + hit.err).match(/\[vx\]/g)?.length).toBe(1)
