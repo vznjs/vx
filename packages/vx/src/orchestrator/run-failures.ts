@@ -54,7 +54,8 @@ export function writeRunFailures(
     if (
       (o.failedOutput === undefined &&
         o.inputMoved === undefined &&
-        o.attempts?.outputs === undefined) ||
+        o.attempts?.outputs === undefined &&
+        sandboxSection(o) === '') ||
       (isGroupTask(o.node) && !isKeyFailed(o))
     )
       continue
@@ -84,6 +85,19 @@ const plain = (log: string): string =>
       .join(''),
   )
 
+/**
+ * A failed task's last SANDBOX section, as its block printed it: the
+ * reason a task that printed nothing failed (a write that landed, a config
+ * file it made), else lost to `vx last` and its JSON. A retried attempt's
+ * is in its own output already.
+ */
+function sandboxSection(o: TaskOutcome): string {
+  const lines = o.status === 'failed' ? (o.sandbox?.lines ?? []) : []
+  if (lines.length === 0) return ''
+  const n = o.sandbox?.violations ?? 0
+  return `${n > 0 ? `SANDBOX VIOLATIONS (${n})` : 'SANDBOX'}\n${[...new Set(lines)].join('\n')}\n`
+}
+
 /** How attempt `n` of `of` ended, the line above its output. */
 const attemptHeading = (n: number, of: number, how: string): string =>
   `── attempt ${n} of ${of} · ${how} ──\n`
@@ -97,7 +111,9 @@ const ended = (a: { exitCode: number; timedOut?: true }): string =>
  * failed attempts: its own output is its cache entry's.
  */
 function attemptsText(o: TaskOutcome): string {
-  const last = o.failedOutput === undefined ? '' : plain(o.failedOutput)
+  let last = o.failedOutput === undefined ? '' : plain(o.failedOutput)
+  const sandbox = sandboxSection(o)
+  if (sandbox !== '') last += (last === '' || last.endsWith('\n') ? '' : '\n') + sandbox
   const before = o.attempts?.outputs ?? []
   if (before.length === 0) return last
   const of = before.length + 1

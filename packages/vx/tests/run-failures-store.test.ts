@@ -22,7 +22,7 @@ afterEach(() => {
   rmSync(cacheDir, { recursive: true, force: true })
 })
 
-const outcome = (): TaskOutcome =>
+const outcome = (extra: Partial<TaskOutcome> = { inputMoved: 'src/a.ts' }): TaskOutcome =>
   ({
     node: {
       id: 'a#b',
@@ -33,10 +33,10 @@ const outcome = (): TaskOutcome =>
     },
     status: 'failed',
     exitCode: 1,
-    inputMoved: 'src/a.ts',
+    ...extra,
   }) as unknown as TaskOutcome
 
-const failed = (runId: string): void => {
+const failed = (runId: string, o = outcome()): void => {
   const db = indexDb(cache)
   db.run(
     `INSERT INTO invocations (run_id, command, requested_tasks, cache_policy, concurrency,
@@ -59,7 +59,7 @@ const failed = (runId: string): void => {
   writeRunFailures(
     cache,
     runId,
-    [outcome()],
+    [o],
     (m) => {
       throw new Error(m)
     },
@@ -93,4 +93,14 @@ it('keeps the newest 50 failed runs', () => {
     .all() as { run_id: string }[]
   expect(runs.length).toBe(50)
   expect([runs[0]!.run_id, runs[49]!.run_id]).toEqual(['r003', 'r052'])
+})
+
+// A task failed by its sandbox alone (a write that landed, a config file
+// it made) printed nothing: `vx last --log` said so and dropped the reason
+// its block showed (2026-12-14).
+it('a task its sandbox failed keeps the sandbox lines', () => {
+  failed('r1', outcome({ sandbox: { violations: 1, lines: ['a write no grant covers'] } }))
+  expect(runFailures(indexDb(cache))?.tasks.map((t) => t.output)).toEqual([
+    'SANDBOX VIOLATIONS (1)\na write no grant covers\n',
+  ])
 })
