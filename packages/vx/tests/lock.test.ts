@@ -23,7 +23,7 @@ const TIMEOUT = 30_000
 // reads the environment shows no file diff to find it by.
 const DRIFT = (change: string) =>
   noticed(
-    `vx lock --check: packages/app/vx.config.mjs evaluates differently from the lock here — its config, a file it imports, or the environment it reads changed; run 'vx lock'\n  ${change}\n`,
+    `vx lock --check: packages/app/vx.config.mjs evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'\n  ${change}\n`,
   )
 
 function makeWorkspace(): Promise<string> {

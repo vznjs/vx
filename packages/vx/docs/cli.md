@@ -3486,7 +3486,7 @@ vx lock --check
 ```
 
 ```ansi
-[38;2;239;68;68m✗[0m [1mvx lock --check[0m  [38;2;203;213;225mpackages/ui/vx.config.ts evaluates differently from the lock here — its config, a file it imports, or the environment it reads changed; run 'vx lock'[0m
+[38;2;239;68;68m✗[0m [1mvx lock --check[0m  [38;2;203;213;225mpackages/ui/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'[0m
 
   [38;2;203;213;225mtasks.lint.exec.command: "oxlint src" → "oxlint --deny-warnings src"[0m
 ```
@@ -3825,7 +3825,7 @@ config edited after `vx lock` adds a `dependsOn` loop:
   "problems": [
     {
       "code": "VX_E_LOCK",
-      "message": "packages/api/vx.config.ts evaluates differently from the lock here — its config, a file it imports, or the environment it reads changed; run 'vx lock'\n  tasks.lint.dependsOn: (none) → [\"test\"]\n  tasks.test.dependsOn[1]: (none) → \"lint\""
+      "message": "packages/api/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'\n  tasks.lint.dependsOn: (none) → [\"test\"]\n  tasks.test.dependsOn[1]: (none) → \"lint\""
     },
     {
       "code": "VX_E_CYCLE",

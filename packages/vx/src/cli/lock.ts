@@ -1114,7 +1114,7 @@ function pluginDrift(lock: Lockfile, fresh: Lockfile, drifted: ReadonlySet<strin
     else if (now.file === undefined && !Bun.deepEquals(now.config, held.config, true))
       out.push(
         `${what(dir)}: the plugins map it differently from the lock here — a file ` +
-          `a plugin reads, or the environment, changed; run 'vx lock'` +
+          `a plugin reads, the environment, or the plugin's version changed; run 'vx lock'` +
           configDiff(held.config, now.config)
             .map((d) => `\n  ${maskedLine(d)}`)
             .join(''),
@@ -1513,7 +1513,7 @@ async function checkLock(root: string, json: boolean): Promise<number> {
                 .join('')
             : check.staged && !Bun.deepEquals(fresh.config, locked.config, true)
               ? `${rel} evaluates differently from the lock here — its config, a file ` +
-                `it imports, or the environment it reads changed; run 'vx lock'` +
+                `it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'` +
                 // What changed: a config that reads the environment shows no file diff.
                 configDiff(locked.config, fresh.config)
                   .map((d) => `\n  ${maskedLine(d)}`)
