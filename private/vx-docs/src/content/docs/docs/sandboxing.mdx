@@ -198,7 +198,7 @@ access(/repo/packages/ui/public) = -1 ENOENT  [/repo/packages/ui/public]
 
 [2mfix: exec.sandbox.allow: { read: ['public'] }[0m
 
-[2m└─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(928ms)[0m [1m[38;2;239;68;68mfailed (exit 1, 1 sandbox violation)[0m
+[2m└─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(928ms)[0m [1m[38;2;239;68;68mfailed (exited 0, 1 sandbox violation)[0m
 ```
 
 Vite built, then looked for `public/`: it copies those files into `dist/`. Grant it, and since they shape the output, add `public` to `inputs.files` too.

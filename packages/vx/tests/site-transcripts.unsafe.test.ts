@@ -485,6 +485,7 @@ describe("the sandboxing guide's failures", () => {
     fix: Record<string, string[]>,
     stderr: string,
     violations = records.length,
+    built = false,
   ): string =>
     [
       formatFrameOpen(node),
@@ -493,6 +494,7 @@ describe("the sandboxing guide's failures", () => {
         node,
         status: 'failed',
         exitCode: 1,
+        ...(built ? { sandboxFailed: true } : {}),
         durationMs: 12,
         sandbox: { violations, lines: records, fix },
       } as TaskOutcome),
@@ -544,6 +546,9 @@ describe("the sandboxing guide's failures", () => {
         [`access(${ui}/public) = -1 ENOENT  [${ui}/public]`],
         { read: ['public'] },
         tool(three),
+        1,
+        // vite built: the violation alone failed it.
+        true,
       ),
     )
   })
