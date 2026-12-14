@@ -165,7 +165,13 @@ it('a missing read that repeats the workspace path under the project is no viola
   expect(await parse([open(own)], top, [top])).toEqual([])
   // CONTROL: one that holds its own `app/` may read there itself, and the
   // fix line names the grant; only a path whose folder it meant is there is skipped.
-  mkdirSync(named)
+  // A sandboxed run of this file shows `/` read-only: the control needs a
+  // writable one-folder root.
+  try {
+    mkdirSync(named)
+  } catch {
+    return
+  }
   try {
     const kept = await parseStraceViolations(
       (writeFileSync(path.join(dir, 'trace.log'), `${open(own)}\n`), path.join(dir, 'trace.log')),
