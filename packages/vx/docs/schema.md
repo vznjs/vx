@@ -2909,7 +2909,8 @@ pack: {
   `.git/hooks`, `.git/config`: inside a write grant these stay read-only,
   three levels below the workspace root, ignored by git or not.
 - One of these the task makes there fails it (Linux), outside
-  `node_modules`: the sandbox can keep read-only only what exists.
+  `node_modules`, with no retry: the sandbox keeps read-only only what
+  exists, so a retry would meet the file it made read-only.
 - Started in a project's folder, vx stands in the workspace root while
   a run with a sandboxed task lasts, so these are judged from there and
   no stub of them appears in that folder while a task runs.
