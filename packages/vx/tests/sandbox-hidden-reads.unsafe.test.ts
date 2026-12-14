@@ -243,6 +243,15 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
   })
 
+  // Module resolution walks up through the `node_modules` folders above
+  // the project; the two the sandbox grants show, so a pass names none.
+  it('CONTROL: a pass resolving a root dependency names no folder', async () => {
+    await mkdir(path.join(root, 'node_modules/dep'), { recursive: true })
+    await writeFile(path.join(root, 'node_modules/dep/index.js'), 'module.exports = 1\n')
+    await writeFile(path.join(root, 'node_modules/dep/package.json'), '{"name":"dep"}\n')
+    expect(await outcome(`${process.execPath} -e "require('dep')"`)).toEqual(['success', []])
+  })
+
   // `libcjson.so.1 -> libcjson.so.1.7.19`: the note named the target, whose
   // grant left the link hidden, so the same note came back.
   it('through a link names the link, whose grant shows it', async () => {
