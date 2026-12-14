@@ -130,6 +130,22 @@ describe('a glob that reaches into a nested project past its fixed prefix', () =
     )
   })
 
+  // vitejs/vite: one project named per refusal took eight `vx lock`
+  // rounds over the fixture projects nested in its src.
+  it('names every project it reaches at once, a deeper one under its take-back', async () => {
+    const root = await workspace(['*/**'])
+    for (const dir of ['packages/a/distx', 'packages/a/dist/deep']) {
+      await mkdir(path.join(root, dir), { recursive: true })
+      await writeFile(
+        path.join(root, dir, 'vx.config.mjs'),
+        "export default { tasks: { x: { exec: { command: 'true' } } } }\n",
+      )
+    }
+    const msg = await lockError(root)
+    expect(msg).toContain('which reaches into 2 projects, ')
+    expect(msg).toContain('take them back with "!dist/**", "!distx/**".')
+  })
+
   it('is refused at lock as an output', async () => {
     expect(await lockError(await workspace(['src/**'], ['d*/**']))).toContain(
       'packages/a#build writes "d*/**" in outputs.files, which reaches into the project packages/a/dist',

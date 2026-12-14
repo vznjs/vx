@@ -1472,6 +1472,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - `dist/**`, when `dist/` holds its own config, is refused by `vx lock` (`VX_E_NESTED_INPUT`): it would key nothing.
 - Depend on that project's task instead, or name its files in `inputs.workspaceFiles`.
 - A pattern that reaches into it past its fixed folder is refused too: `*/d.txt`, or a root project's `packages/**/*.ts` over its members.
+- The refusal names every nested project the pattern reaches, with the `!` entry for each, so one edit clears it.
 - A leading `**`, a sibling folder and a `!` entry over a nested project are fine.
 - `src/a -> ../../a/dist`, an input link into another project, is refused when a run finds it, unless a task its key folds there (`dependsOn`, as `inputs.tasks` selects) declares the target.
 - That task declares it in `inputs.files` or `outputs` (`dist` or `dist/**`). Then the link keys its target string alone.
