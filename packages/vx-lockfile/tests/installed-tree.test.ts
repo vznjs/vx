@@ -276,8 +276,10 @@ describe('bun(): no install record, so the workspaces’ dependencies as Node re
       'packages/a/node_modules/is-number',
       `../../../${store}/is-number@7.0.0/node_modules/is-number`,
     )
+    // Bun keeps that link through every install: the fix clears the folder.
     expect(await run(bun())).toContain(
-      "(packages/a's is-number is installed, and the lockfile does not list it)",
+      "(packages/a's is-number is installed, and the lockfile does not list it) — " +
+        'run `rm -rf packages/a/node_modules && bun install`',
     )
   })
 })
