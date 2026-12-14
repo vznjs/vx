@@ -2844,6 +2844,8 @@ pack: {
 - A hidden workspace file the key does not hold fails nothing; a task
   that passes gets a warning naming it, cached or not (Prettier missing a
   root `.prettierrc` checks on its defaults).
+- A workspace folder hidden whole is named the same way (a docs build
+  globbing `../../packages/*/README.md` found it missing).
 - Never `.git` data or a credential file, nor a link to one.
 - Read through a link, it names the link (`libx.so.1`, not
   `libx.so.1.2`): a grant of the target alone leaves the link hidden.

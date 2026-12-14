@@ -219,6 +219,30 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     ])
   })
 
+  // A folder the wall hid whole: `ls ../../docs || true` (a docs build
+  // globbing a sibling folder) found it missing and passed on nothing,
+  // named only beside a failure.
+  it('names a hidden folder beside a passing task, and its grant passes clean', async () => {
+    await mkdir(path.join(root, 'docs'))
+    await writeFile(path.join(root, 'docs/a.md'), 'A\n')
+    expect(await outcome('ls ../../docs || true')).toEqual([
+      'success',
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/docs. If the task reads one, grant ` +
+          "it, e.g. `allow: { read: ['../../docs'] }`.",
+      ],
+    ])
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: { exec: {
+        command: 'ls ../../docs | grep -q a.md',
+        sandbox: { allow: { read: ['.', '../../docs'] } },
+      } } } }\n`,
+    })
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
+  })
+
   // `libcjson.so.1 -> libcjson.so.1.7.19`: the note named the target, whose
   // grant left the link hidden, so the same note came back.
   it('through a link names the link, whose grant shows it', async () => {
@@ -764,15 +788,11 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
     expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])
   })
 
-  it('CONTROL: a pass that lists a hidden folder or stats the repository names nothing', async () => {
-    await mkdir(path.join(root, 'shared'))
-    await writeFile(path.join(root, 'shared', 'a.txt'), 'a\n')
+  // A hidden folder is named (above, 'names a hidden folder beside a
+  // passing task'): its note names a grant, which keys nothing.
+  it('CONTROL: a pass that stats the repository names nothing', async () => {
     await addProject(root, 'app', {
-      config: cached(
-        '(ls ../../shared; test -d ../../.git) >/dev/null 2>&1; echo ok > out.txt',
-        ['.'],
-        [],
-      ),
+      config: cached('(test -d ../../.git) >/dev/null 2>&1; echo ok > out.txt', ['.'], []),
     })
     const o = await t()
     expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])

@@ -911,7 +911,8 @@ dependency's dependency, found it hidden, took the system's older copy
 and passed on the wrong library (2026-12-10). A read through a hidden
 link names the link (the violation's `link`), not its target, whose
 grant left the link hidden.
-Only files: a folder listed or a `.git` probed is no read to key. On
+A folder hidden whole is named too (`ls ../../docs || true` passed on
+nothing); a `.git` probed is not. On
 macOS a fast pass may have no record yet (its log is read once, with no wait).
 
 bwrap enters the task's cwd only if a mount holds it, and otherwise
