@@ -548,8 +548,14 @@ export function sandboxFix(
     const as = doubledAs(v)
     return as !== undefined && atOrUnder(as, dirs.root)
   })
+  // A root project at `/app` holding `app/`: the read the run still
+  // reported may be its own, and a line naming nothing failed it forever.
+  const holdsItsName =
+    dirs.project === dirs.root &&
+    path.dirname(dirs.root) === '/' &&
+    lstatOrAbsent(path.join(dirs.root, path.basename(dirs.root)))?.isDirectory() === true
   const doubled = (v: SandboxViolation): boolean => {
-    const as = repeatsRoot ? doubledAs(v) : undefined
+    const as = repeatsRoot && !holdsItsName ? doubledAs(v) : undefined
     return as !== undefined && as !== '/' && (atOrUnder(as, dirs.root) || atOrUnder(dirs.root, as))
   }
   // Written through a link to a folder the sandbox lacks (`dist -> build`
