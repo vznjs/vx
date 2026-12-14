@@ -4,7 +4,7 @@
 // for the run to end; `--follow` streams the run's events from then on.
 // The run answers on a socket beside its run lock, and keeps nothing for
 // it but which task started when.
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'bun:test'
@@ -47,6 +47,9 @@ async function liveWhen(ready: (l: Live) => boolean): Promise<Live> {
 }
 
 beforeAll(async () => {
+  // The fake runs below listen where a run would; only a run makes that
+  // folder, and this file may be the first in its shard to need it.
+  mkdirSync(path.dirname(liveSocketPath(import.meta.dir)), { recursive: true, mode: 0o700 })
   root = await makeWorkspace({ prefix: 'vx-last-live-' })
   const wait = `echo started; while [ ! -f ${path.join(root, 'go')} ]; do sleep 0.05; done; echo released`
   await addProject(
