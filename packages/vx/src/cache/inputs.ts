@@ -1811,12 +1811,6 @@ export function sweepRestoreTemps(
 export const stagePutBack = (stage: string): string => `${stage}.put-back`
 
 /**
- * Empty `.vx/tmp/` of the staging directories a killed run left, once per run;
- * a live writer's is left. A host directory a restore had set aside when the
- * run was killed goes back first, where nothing took its place: swept, the
- * task's previous output was gone from the host (2026-11-23).
- */
-/**
  * The `.vx/tmp/` names this process made and uses: a sweep leaves them. Its
  * pid alone does not say so: in a container vx is pid 1 on every run, so a
  * killed run's stage read as live, was never swept, and its leftovers met
@@ -1834,6 +1828,12 @@ export function dropStage(stage: string): void {
   heldStages.delete(path.basename(stage))
 }
 
+/**
+ * Empty `.vx/tmp/` of the staging directories a killed run left, once per run;
+ * a live writer's is left. A host directory a restore had set aside when the
+ * run was killed goes back first, where nothing took its place: swept, the
+ * task's previous output was gone from the host (2026-11-23).
+ */
 export function sweepStaging(workspaceRoot: string): void {
   const top = path.join(workspaceRoot, '.vx', 'tmp')
   let names: string[]
