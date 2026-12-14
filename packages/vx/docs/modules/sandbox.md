@@ -1430,7 +1430,8 @@ removed and the task's takes its place. A failed rename throws, so the task fail
 saving stale bytes, once the attempt's trace log and records are let go.
 The host's directory is not moved while the task runs: a concurrent
 task reading it still sees it, and a killed run's staging, which holds
-only links, is swept as a restore's is (`sweepStaging`). The restore sets
+only links, is swept as a restore's is (`sweepStaging`; one this user
+cannot remove, another user's, is left and the run goes on). The restore sets
 each host directory aside in the staging (`.host-<name>`) before the
 task's takes its place, naming it first in a list beside the staging
 (`<staging>.put-back`, `stagePutBack`): a run killed between the two

@@ -1829,9 +1829,16 @@ export function sweepStaging(workspaceRoot: string): void {
     if (m === null) continue
     const pid = Number.parseInt(m[1]!, 36)
     if (pid === process.pid || writerAlive(pid)) continue
-    putBack(path.join(top, name))
-    removeStage(path.join(top, name))
-    rmSync(stagePutBack(path.join(top, name)), { force: true })
+    // Best effort: another user's leftover (a killed `sudo vx run`) refused
+    // removal, and every run here failed before it began.
+    try {
+      putBack(path.join(top, name))
+      removeStage(path.join(top, name))
+      rmSync(stagePutBack(path.join(top, name)), { force: true })
+    } catch (err) {
+      // Left for a run that can remove it; any other failure stops the run.
+      if (!denied(err)) throw err
+    }
   }
 }
 
