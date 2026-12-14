@@ -17,6 +17,7 @@ import {
   signalExitCode,
 } from '../exec/index.js'
 import {
+  atOrUnder,
   inputFolders,
   keyedOutsideGrants,
   outputsOutsideWrites,
@@ -402,6 +403,10 @@ async function runAttempt(
           ],
           node.projectDir,
         )
+  // A write grant shows what it covers: a committed output the key holds
+  // (`dist/o`) asks the write grant alone, not a read grant beside it.
+  const writeHeads = unwritable.map((u) => path.resolve(node.projectDir, u.grant))
+  const unread = unseen.filter((p) => !writeHeads.some((h) => atOrUnder(p, h)))
   const refused = unseen.length > 0 || unwritable.length > 0
   if (refused) m.refusedUnrun = true
   m.refusedWrites = unwritable.length > 0 ? [...new Set(unwritable.map((u) => u.grant))] : undefined
@@ -422,7 +427,7 @@ async function runAttempt(
     running = Promise.resolve(
       refused
         ? refusedResult(
-            unseen,
+            unread,
             unwritable,
             node.projectDir,
             args.run.workspaceRoot,
