@@ -1801,11 +1801,14 @@ export function sweepRestoreTemps(
 }
 
 /**
- * In a sandbox's stage (`stagedOutputs`), the host directories its restore
- * is moving, one absolute path a line, each set aside in the stage as
- * `.host-<name>` until the task's own takes its place.
+ * Beside a sandbox's stage (`stagedOutputs`), the host directories its
+ * restore is moving, one absolute path a line, each set aside in the stage
+ * as `.host-<name>` until the task's own takes its place. Beside it, not in
+ * it: the stage is the task's writable directory, and a list the task
+ * planted there named any absent path, which a sweep after a killed run
+ * filled with the task's directory.
  */
-export const STAGE_PUT_BACK = '.vx-put-back'
+export const stagePutBack = (stage: string): string => `${stage}.put-back`
 
 /**
  * Empty `.vx/tmp/` of the staging directories a killed run left, once per run;
@@ -1828,6 +1831,7 @@ export function sweepStaging(workspaceRoot: string): void {
     if (pid === process.pid || writerAlive(pid)) continue
     putBack(path.join(top, name))
     removeStage(path.join(top, name))
+    rmSync(stagePutBack(path.join(top, name)), { force: true })
   }
 }
 
@@ -1888,7 +1892,7 @@ function openForRemove(dir: string): void {
 function putBack(stage: string): void {
   let list: string
   try {
-    list = readFileSync(path.join(stage, STAGE_PUT_BACK), 'utf8')
+    list = readFileSync(stagePutBack(stage), 'utf8')
   } catch {
     return
   }
