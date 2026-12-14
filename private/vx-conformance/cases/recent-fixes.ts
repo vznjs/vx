@@ -760,6 +760,40 @@ export default [
     ],
   }),
 
+  // PR 6363: a shared config linked into a project and granted by its own
+  // name was refused unrun, the fix line naming the grant it had.
+  defineCase({
+    id: 'sandbox/linked-shared-config-granted-by-name-runs',
+    category: 'sandbox',
+    kind: 'correctness',
+    title: 'An isolated task reads a shared config linked into its project, granted by its own name',
+    why: 'Teams keep one config at the root and link it into each package. The task names the link in its inputs and its grants, as it names any file of its own. A sandbox that refuses the link, or misses an edit of the shared file, fails or replays every such build.',
+    from: ['sandbox-hidden-reads.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        app: {
+          tasks: {
+            build: {
+              command: 'mkdir -p out && cat conf.json > out/conf.json',
+              inputs: ['conf.json'],
+              outputs: ['out/**'],
+              sandbox: { read: ['conf.json'] },
+            },
+          },
+        },
+      },
+    },
+    steps: [
+      { write: { 'shared/conf.json': 'one\n' } },
+      { link: { 'packages/app/conf.json': '../../shared/conf.json' } },
+      { commit: 'link' },
+      { run: 'build', expect: { exit: 0, files: { 'packages/app/out/conf.json': 'one\n' } } },
+      { write: { 'shared/conf.json': 'two\n' } },
+      { run: 'build', expect: { exit: 0, files: { 'packages/app/out/conf.json': 'two\n' } } },
+    ],
+  }),
+
   // PR 6335: past the cap on one argument, the sandbox's mounts went to a
   // file and vx's own edits of the line were skipped: a link beside a
   // folder punched around a deep write grant was gone.

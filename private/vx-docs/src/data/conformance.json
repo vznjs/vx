@@ -1247,14 +1247,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1982,
-        "can": 1982,
-        "of": 2051
+        "pass": 1983,
+        "can": 1983,
+        "of": 2052
       },
       "correctness": {
-        "pass": 1647,
-        "can": 1647,
-        "of": 1708
+        "pass": 1648,
+        "can": 1648,
+        "of": 1709
       },
       "efficiency": {
         "pass": 335,
@@ -1302,9 +1302,9 @@
         "of": 145
       },
       "sandbox": {
-        "pass": 142,
-        "can": 142,
-        "of": 142
+        "pass": 143,
+        "can": 143,
+        "of": 143
       },
       "watch": {
         "pass": 127,
@@ -1316,12 +1316,12 @@
       "all": {
         "pass": 1326,
         "can": 1734,
-        "of": 2051
+        "of": 2052
       },
       "correctness": {
         "pass": 1080,
         "can": 1410,
-        "of": 1708
+        "of": 1709
       },
       "efficiency": {
         "pass": 246,
@@ -1371,7 +1371,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 142
+        "of": 143
       },
       "watch": {
         "pass": 109,
@@ -1383,12 +1383,12 @@
       "all": {
         "pass": 1352,
         "can": 1777,
-        "of": 2051
+        "of": 2052
       },
       "correctness": {
         "pass": 1062,
         "can": 1441,
-        "of": 1708
+        "of": 1709
       },
       "efficiency": {
         "pass": 290,
@@ -1438,7 +1438,7 @@
       "sandbox": {
         "pass": 0,
         "can": 1,
-        "of": 142
+        "of": 143
       },
       "watch": {
         "pass": 99,
@@ -1450,12 +1450,12 @@
       "all": {
         "pass": 981,
         "can": 1338,
-        "of": 2051
+        "of": 2052
       },
       "correctness": {
         "pass": 823,
         "can": 1123,
-        "of": 1708
+        "of": 1709
       },
       "efficiency": {
         "pass": 158,
@@ -1505,7 +1505,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 142
+        "of": 143
       },
       "watch": {
         "pass": 0,
@@ -1516,13 +1516,13 @@
     "nix": {
       "all": {
         "pass": 1064,
-        "can": 1351,
-        "of": 2051
+        "can": 1352,
+        "of": 2052
       },
       "correctness": {
         "pass": 914,
-        "can": 1161,
-        "of": 1708
+        "can": 1162,
+        "of": 1709
       },
       "efficiency": {
         "pass": 150,
@@ -1571,8 +1571,8 @@
       },
       "sandbox": {
         "pass": 103,
-        "can": 142,
-        "of": 142
+        "can": 143,
+        "of": 143
       },
       "watch": {
         "pass": 0,
@@ -1584,12 +1584,12 @@
       "all": {
         "pass": 1212,
         "can": 1650,
-        "of": 2051
+        "of": 2052
       },
       "correctness": {
         "pass": 968,
         "can": 1359,
-        "of": 1708
+        "of": 1709
       },
       "efficiency": {
         "pass": 244,
@@ -1639,7 +1639,7 @@
       "sandbox": {
         "pass": 0,
         "can": 0,
-        "of": 142
+        "of": 143
       },
       "watch": {
         "pass": 0,
@@ -37115,6 +37115,43 @@
         "nix": {
           "status": "fail",
           "step": 3,
+          "detail": "exited 100, expected success"
+        }
+      }
+    },
+    {
+      "id": "sandbox/linked-shared-config-granted-by-name-runs",
+      "ref": "kb3o2e",
+      "category": "sandbox",
+      "kind": "correctness",
+      "title": "An isolated task reads a shared config linked into its project, granted by its own name",
+      "why": "Teams keep one config at the root and link it into each package. The task names the link in its inputs and its grants, as it names any file of its own. A sandbox that refuses the link, or misses an edit of the shared file, fails or replays every such build.",
+      "from": [
+        "sandbox-hidden-reads.unsafe"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx keeps no task from files, network or home it never declared."
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo keeps no task from files, network or home it never declared."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task keeps no task from files, network or home it never declared."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "moon keeps no task from files, network or home it never declared."
+        },
+        "nix": {
+          "status": "fail",
+          "step": 4,
           "detail": "exited 100, expected success"
         }
       }
