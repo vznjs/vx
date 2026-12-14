@@ -689,11 +689,11 @@ function refusedResult(
   // Said from the project, as the config spells its grants.
   const shown = (abs: string): string => {
     const rel = path.relative(projectDir, abs)
-    return rel.startsWith('..') || path.isAbsolute(rel) ? abs : rel
+    return rel.startsWith('..') || path.isAbsolute(rel) ? abs : rel || '.'
   }
   // A folder an input glob names whole (`src/**`) is granted as one: a
   // grant per file failed the next run again on the next new file.
-  const folders = inputFolders(unseen, inputs)
+  const folders = inputFolders(unseen, inputs, projectDir)
   const inFolder = new Set([...folders.values()].flat())
   const denied: SandboxViolation[] = [
     ...[...folders].map(([dir, files]) => ({

@@ -770,6 +770,11 @@ export function outputsOutsideWrites(
 export function inputFolders(
   unseen: readonly string[],
   inputs: readonly { readonly base: string; readonly globs: readonly string[] }[],
+  /**
+   * The task's project: its own `**` names the project whole (`.`); a
+   * workspace glob over the root still names no folder.
+   */
+  projectDir?: string,
 ): Map<string, string[]> {
   // Each head names the folder over a file, if one: a literal one itself,
   // one with a segment wildcard (`packages/*/src`) the ancestor it matches.
@@ -779,11 +784,18 @@ export function inputFolders(
       .filter((g) => g.startsWith('!'))
       .map((g) => path.resolve(base, g.slice(1)))
     for (const g of globs) {
-      const m = /^(.+?)\/\*\*(?:\/\*)?$/.exec(g)
+      // `**` alone is `./**`.
+      const m = /^(.+?)\/\*\*(?:\/\*)?$/.exec(/^\*\*(?:\/\*)?$/.test(g) ? `./${g}` : g)
       if (m === null || m[1]!.startsWith('!')) continue
       const head = path.resolve(base, m[1]!)
-      // The base itself (`./**`) is no folder to name: its grant is `.`.
-      if (head === base) continue
+      // The base itself (`./**`) is a folder to name only as the project:
+      // a grant per file failed the next run on the next new file. The
+      // workspace root is no grant a project's task may take.
+      if (head === base) {
+        if (base !== projectDir || negated.length > 0) continue
+        heads.push((f) => (atOrUnder(f, head) && f !== head ? head : undefined))
+        continue
+      }
       if (wildcardAt(head) === -1) {
         if (negated.some((n) => atOrUnder(n, head) || atOrUnder(head, n))) continue
         heads.push((f) => (atOrUnder(f, head) && f !== head ? head : undefined))
