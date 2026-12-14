@@ -10,6 +10,8 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it } from 'bun:test'
 import { definePlugin } from '../src/index.js'
+import { skewNote } from '../src/orchestrator/plugin.js'
+import { pluginFailure } from '../src/orchestrator/plugin-host.js'
 import { loadWorkspaceConfig } from '../src/workspace/index.js'
 import { PLUGIN_IMPORT, pluginOrigin, pluginSource, testPlugin } from './helpers/plugin.js'
 
@@ -158,5 +160,44 @@ describe('the workspace boundary accepts only definePlugin output', () => {
     await expect(
       load(`{ ...${pluginSource('@acme/stamped', `{ teardown() {} }`)}, name: 'org/other' }`),
     ).rejects.toThrow(/overrides the package name \('org\/other' over '@acme\/stamped'\)/)
+  })
+})
+
+// Bun and pnpm install a plugin past its `@vzn/vx` peer range, which npm
+// refuses: `@vzn/vx-lockfile` 0.0.650 under core 0.0.665 failed "claim.importers
+// is not a function", naming no version (2026-12-14).
+describe('a plugin that asks for another core', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'vx-skew-'))
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(
+    path.join(dir, 'package.json'),
+    JSON.stringify({
+      name: '@acme/vx-skew',
+      version: '0.0.650',
+      peerDependencies: { '@vzn/vx': '^0.0.650' },
+    }),
+  )
+  const plugin = definePlugin({ dir }, {})
+
+  it('names both versions', () => {
+    expect(skewNote(plugin.name, '0.0.665')).toBe(
+      ' — @acme/vx-skew 0.0.650 asks for @vzn/vx ^0.0.650, and this vx is 0.0.665: install versions that match (`vx upgrade` moves them together)',
+    )
+  })
+
+  it('CONTROL: says nothing when the range fits, or from source', () => {
+    expect(skewNote(plugin.name, '0.0.650')).toBe('')
+    expect(skewNote(plugin.name, '0.0.0')).toBe('')
+    expect(skewNote('@acme/unknown', '0.0.665')).toBe('')
+  })
+
+  it('rides a plugin bug, never its own refusal', () => {
+    // From source the running core is 0.0.0, which names no skew.
+    expect(
+      pluginFailure(plugin, 'discover', new TypeError('x is not a function')).message,
+    ).toStartWith("plugin '@acme/vx-skew' failed in discover: x is not a function")
+    expect(pluginFailure(plugin, 'discover', new Error('no lockfile')).message).toBe(
+      "plugin '@acme/vx-skew' failed in discover: no lockfile",
+    )
   })
 })
