@@ -134,14 +134,14 @@ it('a missing read that repeats the workspace path under the project is no viola
   const app = path.join(dir, 'app')
   mkdirSync(path.join(app, 'node_modules', '@swc'), { recursive: true })
   const at = (p: string) => path.join(app, p)
-  const parse = async (lines: string[], cwd = app) => {
+  const parse = async (lines: string[], cwd = app, deny = [dir]) => {
     const log = path.join(dir, 'trace.log')
     writeFileSync(log, [...lines, ''].join('\n'))
     return (
       await parseStraceViolations(
         log,
         { command: 'x', cwd, env: {}, config: resolveSandboxConfig({}, cwd) } as never,
-        { allowRead: [], denyRead: [dir], cwd },
+        { allowRead: [], denyRead: deny, cwd },
       )
     ).map((v) => v.path)
   }
@@ -153,9 +153,13 @@ it('a missing read that repeats the workspace path under the project is no viola
   ])
   // CONTROL: alone, a folder of the project named as the root's first is its own.
   expect(await parse([open(above)])).toEqual([above])
-  // CONTROL: in a root project, a folder named as the root is the project's
-  // own unless the folder meant is there.
-  const own = path.join(dir, `${dir.slice(1)}/gone/x.json`)
-  expect(await parse([open(own)], dir)).toEqual([own])
-  expect(await parse([open(path.join(dir, `${dir.slice(1)}/src/x.json`))], dir)).toEqual([])
+  // A root project: `next build` at `/tmp/ws` opened `/tmp/ws/tmp/ws/src/package.json`.
+  const gone = path.join(dir, `${dir.slice(1)}/gone/x.json`)
+  expect(await parse([open(gone)], dir)).toEqual([])
+  // CONTROL: a root project at a one-folder path may hold that folder, so
+  // only a path whose folder it meant is there is skipped.
+  const top = `/${dir.split('/')[1]}`
+  const own = path.join(top, `${top.slice(1)}/gone/x.json`)
+  expect(await parse([open(own)], top, [top])).toEqual([own])
+  expect(await parse([open(path.join(top, `${dir.slice(1)}/x.json`))], top, [top])).toEqual([])
 })
