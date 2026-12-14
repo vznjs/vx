@@ -359,10 +359,14 @@ export async function sandboxRequestFor(
     ...(git.top === toRealPath(workspaceRoot) ? [] : [path.join(git.top, '.git')]),
     ...git.dirs,
     path.join(workspaceRoot, '.vx', 'cache'),
-    ...(cacheDir !== undefined &&
-    toRealPath(cacheDir).startsWith(toRealPath(workspaceRoot) + path.sep)
-      ? [cacheDir]
-      : []),
+    // A store inside the workspace: a `cacheDir` there, or every store's
+    // home under `$XDG_CACHE_HOME=$PWD/.cache` (a CI's cacheable folder),
+    // which `vxStores` leaves to these walls. Unsealed, a root task's
+    // `read: ['.']` read every project's artifacts, and `writeRoot` wrote
+    // the stores another run restores unsandboxed.
+    ...vxStoreDirs(cacheDir).filter((d) =>
+      toRealPath(d).startsWith(toRealPath(workspaceRoot) + path.sep),
+    ),
   ].map(toRealPath)
   const walls = [...nested.map(toRealPath), ...sealed]
   // `allow.writeRoot`: a root project's `make` writes its objects beside
@@ -1478,9 +1482,10 @@ function refuseStoreWrites(
   const stores = vxStoreDirs(cacheDir)
     .map(toRealPath)
     .filter((p) => !atOrUnder(p, root))
-  const helpers = helperDirs()
-    .map(toRealPath)
-    .filter((p) => !atOrUnder(p, root))
+  // Inside the workspace too (`$XDG_CACHE_HOME=$PWD/.cache`): no wall
+  // holds them there, and a grant naming the folder itself is not laid
+  // back (`helpersUnderWrites` takes only grants above it).
+  const helpers = helperDirs().map(toRealPath)
   // The grant as named, and the bind it makes: a file grant binds its
   // directory, and a missing one its parent.
   for (const bind of [...config.allowWrite, ...bindableWrites(config.allowWrite)]) {
