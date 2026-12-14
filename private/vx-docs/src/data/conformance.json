@@ -1247,14 +1247,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1984,
-        "can": 1984,
-        "of": 2053
+        "pass": 1985,
+        "can": 1985,
+        "of": 2054
       },
       "correctness": {
-        "pass": 1649,
-        "can": 1649,
-        "of": 1710
+        "pass": 1650,
+        "can": 1650,
+        "of": 1711
       },
       "efficiency": {
         "pass": 335,
@@ -1302,9 +1302,9 @@
         "of": 145
       },
       "sandbox": {
-        "pass": 144,
-        "can": 144,
-        "of": 144
+        "pass": 145,
+        "can": 145,
+        "of": 145
       },
       "watch": {
         "pass": 127,
@@ -1316,12 +1316,12 @@
       "all": {
         "pass": 1326,
         "can": 1734,
-        "of": 2053
+        "of": 2054
       },
       "correctness": {
         "pass": 1080,
         "can": 1410,
-        "of": 1710
+        "of": 1711
       },
       "efficiency": {
         "pass": 246,
@@ -1371,7 +1371,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 144
+        "of": 145
       },
       "watch": {
         "pass": 109,
@@ -1383,12 +1383,12 @@
       "all": {
         "pass": 1352,
         "can": 1777,
-        "of": 2053
+        "of": 2054
       },
       "correctness": {
         "pass": 1062,
         "can": 1441,
-        "of": 1710
+        "of": 1711
       },
       "efficiency": {
         "pass": 290,
@@ -1438,7 +1438,7 @@
       "sandbox": {
         "pass": 0,
         "can": 1,
-        "of": 144
+        "of": 145
       },
       "watch": {
         "pass": 99,
@@ -1450,12 +1450,12 @@
       "all": {
         "pass": 981,
         "can": 1338,
-        "of": 2053
+        "of": 2054
       },
       "correctness": {
         "pass": 823,
         "can": 1123,
-        "of": 1710
+        "of": 1711
       },
       "efficiency": {
         "pass": 158,
@@ -1505,7 +1505,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 144
+        "of": 145
       },
       "watch": {
         "pass": 0,
@@ -1515,14 +1515,14 @@
     },
     "nix": {
       "all": {
-        "pass": 1065,
-        "can": 1353,
-        "of": 2053
+        "pass": 1066,
+        "can": 1354,
+        "of": 2054
       },
       "correctness": {
-        "pass": 915,
-        "can": 1163,
-        "of": 1710
+        "pass": 916,
+        "can": 1164,
+        "of": 1711
       },
       "efficiency": {
         "pass": 150,
@@ -1570,9 +1570,9 @@
         "of": 145
       },
       "sandbox": {
-        "pass": 104,
-        "can": 144,
-        "of": 144
+        "pass": 105,
+        "can": 145,
+        "of": 145
       },
       "watch": {
         "pass": 0,
@@ -1584,12 +1584,12 @@
       "all": {
         "pass": 1212,
         "can": 1650,
-        "of": 2053
+        "of": 2054
       },
       "correctness": {
         "pass": 968,
         "can": 1359,
-        "of": 1710
+        "of": 1711
       },
       "efficiency": {
         "pass": 244,
@@ -1639,7 +1639,7 @@
       "sandbox": {
         "pass": 0,
         "can": 0,
-        "of": 144
+        "of": 145
       },
       "watch": {
         "pass": 0,
@@ -37163,6 +37163,41 @@
       "kind": "correctness",
       "title": "An isolated task passes when it looks for a file under its own absolute path, taken as relative",
       "why": "Some build tools join the workspace path onto the project folder and look for files there that no machine has; they do it with no isolation too. Isolation that fails the task for it, with nothing to grant, makes such a build impossible to isolate.",
+      "from": [
+        "sandbox-open-flags"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo keeps no task from files, network or home it never declared."
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx keeps no task from files, network or home it never declared."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task keeps no task from files, network or home it never declared."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "moon keeps no task from files, network or home it never declared."
+        },
+        "nix": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "sandbox/root-read-repeating-the-workspace-path-passes",
+      "ref": "9mjlrr",
+      "category": "sandbox",
+      "kind": "correctness",
+      "title": "An isolated root task passes when it looks for a file under its own absolute path, taken as relative",
+      "why": "Some build tools join the workspace path onto the project folder and look for files there that no machine has, also when the project is the workspace root. Isolation that fails the task for it, with nothing to grant, makes such a build impossible to isolate.",
       "from": [
         "sandbox-open-flags"
       ],
