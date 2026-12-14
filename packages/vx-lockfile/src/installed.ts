@@ -599,8 +599,8 @@ function bunCompare(lock: import('./bun.js').Lockfile, root: string): Verdict {
   const store = path.join(root, 'node_modules', '.bun')
   const isolated = statSync(store, { throwIfNoEntry: false }) !== undefined
   if (isolated) {
-    const mismatch = storeCompare(lock, root, store)
-    if (mismatch !== undefined) return { mismatch }
+    const verdict = storeCompare(lock, root, store)
+    if (verdict !== undefined) return verdict
   } else {
     for (const [dir, version] of bunLock().hoistedVersions(lock)) {
       const installed = at(dir)
@@ -747,7 +747,7 @@ function storeCompare(
   lock: import('./bun.js').Lockfile,
   root: string,
   store: string,
-): string | undefined {
+): Verdict | undefined {
   const wanted = bunLock().storeLinks(lock)
   const prefix = `${store}/`
   const seen = new Set<string>()
@@ -785,9 +785,14 @@ function storeCompare(
       // an older bun.lock, no install, left a package the key never folds,
       // and a build that read it replayed after the package moved.
       // The root is left out: a bunfig `publicHoistPattern` links packages
-      // there that it does not depend on. Bun prunes a workspace's links.
+      // there that it does not depend on. Bun 1.4 keeps such a link through
+      // every install (`--force` too), so `bun install` alone left the run
+      // refused: the folder goes first.
       if (dir !== '.' && !deps.has(name))
-        return `${dir}'s ${name} is installed, and the lockfile does not list it`
+        return {
+          mismatch: `${dir}'s ${name} is installed, and the lockfile does not list it`,
+          fix: `rm -rf ${path.posix.join(dir, 'node_modules')} && bun install`,
+        }
       visit(to)
     }
   }
@@ -797,7 +802,9 @@ function storeCompare(
       const ids = deps?.get(name)
       if (ids !== undefined && !ids.has(storeId(to))) {
         const version = (id: string): string => id.slice(id.indexOf('@', 1) + 1)
-        return `${storeId(entry)}'s ${name} is ${version(storeId(to))}, the lockfile names ${[...ids].map(version).join(' or ')}`
+        return {
+          mismatch: `${storeId(entry)}'s ${name} is ${version(storeId(to))}, the lockfile names ${[...ids].map(version).join(' or ')}`,
+        }
       }
       visit(to)
     }
