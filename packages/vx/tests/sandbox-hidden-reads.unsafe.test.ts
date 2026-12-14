@@ -474,6 +474,30 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
   it('CONTROL: a folder granted whole is not named beside a failure', async () => {
     expect(await outcome('ls ../../lib && false', ['.', '../../lib'])).toEqual(['failed', []])
   })
+
+  // A committed output is keyed by what git holds, and the write grant the
+  // line names shows it: the fix asked a read of it beside that grant.
+  it('asks no read of a committed output its write grant covers', async () => {
+    const config = (sandbox: string) => `export default { tasks: { t: {
+        exec: { command: 'mkdir -p dist && cat src/a > dist/o', sandbox: ${sandbox} },
+        cache: true, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] },
+      } } }\n`
+    const app = await addProject(root, 'app', {
+      config: config("{ allow: { read: ['src'], write: ['dist/'] } }"),
+      files: { 'src/a': 'a\n' },
+    })
+    expect((await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]?.status).toBe('success')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'built')
+    await writeFile(path.join(app, 'vx.config.mjs'), config('{}'))
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines?.at(-1)]).toEqual([
+      'failed',
+      "vx: this task's outputs lie outside its sandbox's write grants, so it was not run: " +
+        "dist/**. Grant them, e.g. `allow: { write: ['dist/'] }`.",
+    ])
+    expect(r.outcomes[0]?.sandbox?.lines?.join('\n')).not.toContain('dist/o')
+  })
 })
 
 // The hint named a credential store as the grant to add: `cat ~/.npmrc`
