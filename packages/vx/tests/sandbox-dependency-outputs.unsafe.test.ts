@@ -194,8 +194,8 @@ describe.skipIf(!available)('a sandboxed task reads the outputs it depends on', 
       expect(lines.filter((l) => l.includes('declared outputs'))).toEqual([
         "vx: the task tried to write in a dependency's declared outputs (../tools/tool.info), " +
           "which the dependency's task writes; a write grant there is not the fix. If this task " +
-          'rebuilds them, run it with its dependencies (drop --exclude-dependencies) or keep it ' +
-          'from rebuilding them.',
+          'rebuilds them, keep it from rebuilding them: a dependency file hidden from it can ' +
+          'make them look stale. Under --exclude-dependencies, run it with its dependencies.',
       ])
     },
     TIMEOUT,
