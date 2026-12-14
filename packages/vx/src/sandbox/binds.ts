@@ -604,7 +604,8 @@ const globChar = (c: string): string =>
  * head, and a file `ignore.read` names is left out: a doubt lets a file
  * through, never refuses it. A write grant reaches what it names, not its
  * Linux bind: a read beside a granted file there is still refused. One
- * Set lookup per ancestor of each file, no syscall per file.
+ * Set lookup per ancestor of each file; a realpath only for a file no
+ * grant reached by name.
  */
 export function keyedOutsideGrants(
   sandbox: {
@@ -636,6 +637,12 @@ export function keyedOutsideGrants(
   for (const rel of rels) {
     const abs = path.join(real, rel)
     if (reached(abs) || (real !== workspaceRoot && reached(path.join(workspaceRoot, rel)))) continue
+    // A grant is held canonical (`toRealPath`), so an input that is a link
+    // (`babel.config.json -> ../../shared/…`) is asked as its target too:
+    // its own grant named the target, and the fix line repeated it forever.
+    // One realpath, only for a file no grant reached by name.
+    const target = toRealPath(abs)
+    if (target !== abs && reached(target)) continue
     if (!ignore.includes(abs) && !globs.some((g) => g.match(abs))) out.push(abs)
   }
   return out

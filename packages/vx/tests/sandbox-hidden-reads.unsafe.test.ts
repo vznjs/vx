@@ -438,6 +438,26 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     expect(await hollow(['.'])).toEqual(['success', []])
   })
 
+  // A shared config linked into the project (`babel.config.json ->
+  // ../../shared/…`) and granted by its own name was refused as an input
+  // outside the grants, whose fix line named the same grant: a grant is
+  // held as its real path, the input was asked by the link's.
+  it('runs a linked input granted by its own name', async () => {
+    await mkdir(path.join(root, 'shared'))
+    await writeFile(path.join(root, 'shared', 'conf.json'), '{}\n')
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { t: {
+        exec: { command: 'cat conf.json', sandbox: { allow: { read: ['conf.json'] } } },
+        cache: true, inputs: { files: ['conf.json'] }, outputs: { files: [] },
+      } } }\n`,
+    })
+    await symlink('../../shared/conf.json', path.join(app, 'conf.json'))
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'link')
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect(r.outcomes[0]?.status).toBe('success')
+  })
+
   it('CONTROL: a folder granted whole is not named beside a failure', async () => {
     expect(await outcome('ls ../../lib && false', ['.', '../../lib'])).toEqual(['failed', []])
   })
