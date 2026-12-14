@@ -2320,6 +2320,8 @@ The credential stores:
 - `write: ['~/.cache/vx/stores/']`: a grant at or inside one is refused,
   as in `.vx/cache`: a task could plant outputs a later run restores.
   A grant above one (`~/`) stays, the store denied around it.
+- `XDG_CACHE_HOME=$PWD/.cache`: stores inside the workspace are a wall
+  like `.vx/cache`: a read grant stops at them, a write grant over them is refused.
 - `write: ['~/.cache/vx/helpers/']`: refused too. vx runs the programs
   there (Linux) outside the sandbox. Under a grant above it
   (`~/.cache/`, `~/`) the folder stays readable and read-only.

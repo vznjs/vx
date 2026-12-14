@@ -1590,6 +1590,35 @@ describe('a cache directory inside a project is a wall', () => {
   })
 })
 
+// `$XDG_CACHE_HOME` inside the workspace (a CI's cacheable `$PWD/.cache`)
+// puts every store there: `vxStores` leaves one inside to the walls, and
+// none walled it, so a write grant over it (or a root `writeRoot`) wrote
+// the stores another run restores unsandboxed, and `read: ['.']` read them.
+describe('the stores inside the workspace are a wall', () => {
+  it('a write grant over them is refused; the cache folder beside them still binds', async () => {
+    const saved = process.env['XDG_CACHE_HOME']
+    try {
+      process.env['XDG_CACHE_HOME'] = path.join(dir, '.cache')
+      await mkdir(path.join(dir, '.cache', 'vx', 'stores'), { recursive: true })
+      await expect(
+        sandboxRequestFor(node(), { allow: { write: ['.cache/'] } }, root, undefined, []),
+      ).rejects.toThrow(`would make ${path.join(dir, '.cache', 'vx', 'stores')} writable`)
+      await mkdir(path.join(dir, '.cache', 'tool'), { recursive: true })
+      const open = await sandboxRequestFor(
+        node(),
+        { allow: { write: ['.cache/tool/'] } },
+        root,
+        undefined,
+        [],
+      )
+      expect(open.sandbox.config.allowWrite).toEqual([path.join(dir, '.cache', 'tool')])
+    } finally {
+      if (saved === undefined) delete process.env['XDG_CACHE_HOME']
+      else process.env['XDG_CACHE_HOME'] = saved
+    }
+  })
+})
+
 // vx's stores outside the workspace were neither walled nor denied: a
 // sandboxed task with no grant read every project's cached outputs from
 // `<cache folder>/vx/stores/<repo>/store.db` (and every other repository's),

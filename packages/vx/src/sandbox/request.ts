@@ -359,10 +359,14 @@ export async function sandboxRequestFor(
     ...(git.top === toRealPath(workspaceRoot) ? [] : [path.join(git.top, '.git')]),
     ...git.dirs,
     path.join(workspaceRoot, '.vx', 'cache'),
-    ...(cacheDir !== undefined &&
-    toRealPath(cacheDir).startsWith(toRealPath(workspaceRoot) + path.sep)
-      ? [cacheDir]
-      : []),
+    // A store inside the workspace: a `cacheDir` there, or every store's
+    // home under `$XDG_CACHE_HOME=$PWD/.cache` (a CI's cacheable folder),
+    // which `vxStores` leaves to these walls. Unsealed, a root task's
+    // `read: ['.']` read every project's artifacts, and `writeRoot` wrote
+    // the stores another run restores unsandboxed.
+    ...vxStoreDirs(cacheDir).filter((d) =>
+      toRealPath(d).startsWith(toRealPath(workspaceRoot) + path.sep),
+    ),
   ].map(toRealPath)
   const walls = [...nested.map(toRealPath), ...sealed]
   // `allow.writeRoot`: a root project's `make` writes its objects beside

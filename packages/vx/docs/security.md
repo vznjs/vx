@@ -206,7 +206,7 @@ A task with `exec.sandbox` runs where only what it declares exists:
   (`tests/sandbox-credential-stores.unsafe.test.ts`, `tests/sandbox-fix.test.ts`,
   `tests/sandbox-hidden-reads.unsafe.test.ts`);
 - vx's own cache directory, wherever `cache.dir` puts it in the
-  workspace, is a wall like `.vx/cache`: a broad grant stops at it, and a write
+  workspace, and the stores when `$XDG_CACHE_HOME` puts them there, are a wall like `.vx/cache`: a broad grant stops at it, and a write
   grant that would bind it, or that lies inside it or `.git`, is refused
   (L-24); `~/.cache/vx/stores`, which holds every repository's shared store, and a
   cache directory outside the workspace are unreadable to a task;
