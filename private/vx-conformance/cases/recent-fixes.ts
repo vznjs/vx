@@ -918,6 +918,39 @@ export default [
     ],
   }),
 
+  // A root project's link laid as a link was still judged a link the
+  // sandbox lacks: a granted write through it landed, and was reported.
+  defineCase({
+    id: 'sandbox/root-write-through-a-top-level-link-passes',
+    category: 'sandbox',
+    kind: 'correctness',
+    title: 'An isolated root task writes through a top-level link into a folder it may write',
+    why: 'A repository links a folder at its top (`node_modules` into a store, `cache` into a build folder). A root task granted the folder the link leads to writes through the link, as every tool does, and that write is the one it was granted.',
+    from: ['sandbox-git-discovery.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            build: {
+              command: 'mkdir -p out && echo x > cache/f && cp cache/f out/f',
+              inputs: ['a.txt', 'cache', 'store/keep'],
+              outputs: ['out/**'],
+              sandbox: { read: ['.'], write: ['store/', 'out/'] },
+            },
+          },
+          files: { 'a.txt': 'a\n', 'store/keep': '' },
+        },
+      },
+    },
+    steps: [
+      { link: { cache: 'store' } },
+      { commit: 'link' },
+      { run: 'build', expect: { exit: 0, files: { 'out/f': 'x\n' } } },
+    ],
+  }),
+
   // PR 6335: past the cap on one argument, the sandbox's mounts went to a
   // file and vx's own edits of the line were skipped: a link beside a
   // folder punched around a deep write grant was gone.
