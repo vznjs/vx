@@ -2794,8 +2794,8 @@ pack: {
 - The grant is spelled from the project inside the workspace; under the
   host's temp directory, `$TMPDIR`, the task's own is named instead.
 - A refused write names the folder written, in a home kept under the
-  host's temp directory too. vx holds no rule for a tool's folder layout:
-  where a tool writes a new subfolder each run, grant the folder above.
+  host's temp directory too.
+- A tool that writes a new subfolder each run: grant the folder above.
 - A refused write in a project nested in the task's own gets no grant:
   its folder is walled. A task of that project writes there, or the
   command writes in this project or under `$TMPDIR`.
