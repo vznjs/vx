@@ -252,6 +252,8 @@ export interface SandboxedRunArgs {
   readonly inputFiles?: () => Promise<readonly string[]>
   /** `ExecuteSandbox.unkeyedReads`: a read of one is noted (`unkeyedReadsNote`). */
   readonly unkeyedReads?: ExecuteSandbox['unkeyedReads']
+  /** `ExecuteSandbox.unkeyedClaims`: the keyed globs in those folders. */
+  readonly unkeyedClaims?: ExecuteSandbox['unkeyedClaims']
   /**
    * User-declared sandbox block (after path-resolution). Path lists are
    * unioned with the baselines; bool/object fields fall through to SRT.

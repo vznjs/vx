@@ -647,7 +647,10 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   for an uncached task with `inputs` in a local run, `inputFiles` (its
   input files, resolved only when the note on a hollow pass asks); in a
   local Linux run, `unkeyedReads` (a linked dependency's ignored paths no task
-  declares, each with the folded tasks of its project: a read is noted).
+  declares, each with the folded tasks of its project: a read is noted)
+  and `unkeyedClaims` (each an `UnkeyedClaim { path; head; tail; except }`,
+  `except` a list of `GlobPattern { head; tail }`: the globs a key holds
+  inside such a folder, whose files are no finding).
   An executor that ships the
   sandbox elsewhere receives the narrowed `baseAllowRead`; enforcing it
   is its own.

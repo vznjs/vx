@@ -1107,6 +1107,25 @@ export function unkeyedReadsNote(
   const own = args.config.allowWrite.map((g) => toRealPath(path.resolve(args.cwd, g)))
   const owned = (p: string, at: string): boolean =>
     own.some((w) => atOrUnder(p, w) && atOrUnder(w, at))
+  // A glob a key holds in the folder: its files are keyed (`grantedElsewhere`).
+  // Compiled once: a lint's reads are thousands.
+  const matcher = (c: { head: string; tail: string }) => {
+    const all = c.tail === '' || c.tail === '**' || c.tail === '**/*'
+    const glob = all ? undefined : new Bun.Glob(c.tail)
+    return (p: string) =>
+      atOrUnder(p, c.head) && (glob === undefined || glob.match(relPosix(c.head, p)))
+  }
+  const claims = new Map<
+    string,
+    Array<{ holds: (p: string) => boolean; except: Array<(p: string) => boolean> }>
+  >()
+  for (const c of args.unkeyedClaims ?? [])
+    claims.set(c.path, [
+      ...(claims.get(c.path) ?? []),
+      { holds: matcher(c), except: c.except.map(matcher) },
+    ])
+  const claimed = (p: string, u: (typeof unkeyed)[number]): boolean =>
+    (claims.get(u.path) ?? []).some((c) => c.holds(p) && !c.except.some((e) => e(p)))
   for (const c of deniedCalls(trace, args.cwd, true)) {
     if (c.read !== true || c.errno !== '') continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
@@ -1115,7 +1134,13 @@ export function unkeyedReadsNote(
     if (read.has(p)) continue
     const u = wallOf(p)
     // A folder listed is a walk, not a read (`othersOutputReadsNote`).
-    if (u !== undefined && !listed(c.syscall, p) && !ignored(p) && !owned(p, u.path)) {
+    if (
+      u !== undefined &&
+      !listed(c.syscall, p) &&
+      !ignored(p) &&
+      !owned(p, u.path) &&
+      !claimed(p, u)
+    ) {
       read.set(p, u.tasks)
     }
   }

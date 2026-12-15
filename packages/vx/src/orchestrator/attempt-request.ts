@@ -1,6 +1,6 @@
 // The request one attempt hands its executor.
 
-import type { ExecuteRequest, OutputOwnerOf } from '../exec/index.js'
+import type { ExecuteRequest, GlobPattern, OutputOwnerOf, UnkeyedClaim } from '../exec/index.js'
 import os from 'node:os'
 import path from 'node:path'
 import { atOrUnder, dependencyReads, sandboxRequestFor, toRealPath } from '../sandbox/index.js'
@@ -113,14 +113,16 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
         ...(c.linkedWrites ?? []).flatMap((l) => [l.link, l.target]),
       ]
     : undefined
+  const elsewhere =
+    local && process.platform === 'linux'
+      ? grantedElsewhere(readable, node, args.run.workspaceRoot)
+      : { reads: [], claims: [] }
   const unkeyed = [
     ...sb.unkeyed.map((u) => ({
       path: u.path,
       tasks: readable.filter((d) => d.projectDir === u.dir).map((d) => d.id),
     })),
-    ...(local && process.platform === 'linux'
-      ? grantedElsewhere(readable, node, args.run.workspaceRoot)
-      : []),
+    ...elsewhere.reads,
   ]
   const owners = args.run.outputOwners
   let ownersOf: Promise<{ root: string; owners: readonly OutputOwnerOf[] }> | undefined
@@ -149,6 +151,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
           outputOwners: () =>
             (ownersOf ??= owners(node).then((o) => ({ root: args.run.workspaceRoot, owners: o }))),
           ...(unkeyed.length === 0 ? {} : { unkeyedReads: unkeyed }),
+          ...(elsewhere.claims.length === 0 ? {} : { unkeyedClaims: elsewhere.claims }),
         }
       : sb.sandbox
   // An uncached task keys no file list up front: resolved only when the
@@ -183,10 +186,15 @@ export async function upstreamOutputsHere(m: MissRun): Promise<string[]> {
   }
 }
 
-/** Globs that may hold files: their literal heads, absolute. */
+/** Globs that may hold files. */
 interface Globs {
   readonly files?: readonly string[]
   readonly workspaceFiles?: readonly string[]
+}
+type Pattern = GlobPattern
+/** A glob a key holds, less the `!` entries of its list. */
+interface Claim extends Pattern {
+  readonly except: readonly Pattern[]
 }
 interface Reader {
   readonly projectDir: string
@@ -203,53 +211,53 @@ interface Writer extends Reader {
   }
 }
 
-function headsOf(
-  globs: Globs | undefined,
-  dir: string,
-  workspaceRoot: string,
-  inputs = true,
-): string[] {
-  // Only an input glob taking every file under its head keys the folder:
-  // `**/*.ts` keys no `gen/c.js`. An output glob's files are judged one by
-  // one where they are listed (`unkeyedIgnoredOf`).
-  const whole = (g: string) => {
-    if (!inputs) return true
-    const head = grantPrefix(g)
-    const tail = normalizeBunGlob(g).slice(head.length).replace(/^\/+/, '')
-    return tail === '' || tail === '**' || tail === '**/*'
+function claimsOf(globs: Globs | undefined, dir: string, workspaceRoot: string): Claim[] {
+  const at = (base: string, list: readonly string[] | undefined): Claim[] => {
+    const all = (list ?? []).map((g) => ({ not: g.startsWith('!'), p: patternOf(base, g) }))
+    const except = all.filter((g) => g.not).map((g) => g.p)
+    return all.filter((g) => !g.not).map((g) => ({ ...g.p, except }))
   }
-  const at = (base: string, list: readonly string[] | undefined) =>
-    (list ?? [])
-      .filter((g) => !g.startsWith('!') && whole(g))
-      .map((g) => toRealPath(path.join(base, grantPrefix(g))))
   return [...at(dir, globs?.files), ...at(workspaceRoot, globs?.workspaceFiles)]
 }
+
+function patternOf(base: string, raw: string): Pattern {
+  const g = normalizeBunGlob(raw.startsWith('!') ? raw.slice(1) : raw)
+  const head = grantPrefix(g)
+  // `*.js` has no folder before its wildcard: its head is `.`, its tail all of it.
+  const tail = g === head ? '' : head === '.' && !g.startsWith('./') ? g : g.slice(head.length)
+  return { head: toRealPath(path.join(base, head)), tail: tail.replace(/^\/+/, '') }
+}
+
+/** A glob takes every file under its head: `**\/*.ts` keys no `gen/c.js`. */
+const whole = (c: Pattern): boolean => c.tail === '' || c.tail === '**' || c.tail === '**/*'
 
 /**
  * The folders a dependency's write grants reach in the workspace that no
  * key holds and no hit lays: none of its outputs or inputs, nor this
- * task's inputs, claims them. A generator writing `../../node_modules/.gen/`,
+ * task's inputs, claims them whole. A generator writing `../../node_modules/.gen/`,
  * or a `gen/` git keeps no rule for, under `outputs: { files: [] }`: after
  * a branch switch the folder held the other branch's client, and the
  * dependant cached what it built from it. A read of one is noted, as a
- * dependency's ignored files are.
+ * dependency's ignored files are. A glob that claims part of one
+ * (`node_modules/.gen/client/**`, `*.d.ts`) keys only what it matches:
+ * the rest of the folder is noted file by file.
  */
 function grantedElsewhere(
   readable: readonly Writer[],
   reader: Reader,
   workspaceRoot: string,
-): Array<{ path: string; tasks: string[] }> {
+): { reads: Array<{ path: string; tasks: string[] }>; claims: UnkeyedClaim[] } {
   const root = toRealPath(workspaceRoot)
   const home = toRealPath(reader.projectDir)
-  const keyed = headsOf(reader.config.inputs, reader.projectDir, workspaceRoot)
-  const out = new Map<string, string[]>()
+  const keyed = claimsOf(reader.config.inputs, reader.projectDir, workspaceRoot)
+  const out = new Map<string, { tasks: string[]; claimed: Claim[] }>()
   for (const d of readable) {
     const writes = d.config.exec?.sandbox?.allow?.write ?? []
     if (writes.length === 0) continue
-    const claimed = [
+    const claims = [
       ...keyed,
-      ...headsOf(d.config.outputs, d.projectDir, workspaceRoot, false),
-      ...headsOf(d.config.inputs, d.projectDir, workspaceRoot),
+      ...claimsOf(d.config.outputs, d.projectDir, workspaceRoot),
+      ...claimsOf(d.config.inputs, d.projectDir, workspaceRoot),
     ]
     for (const w of writes) {
       const head = grantPrefix(w)
@@ -260,9 +268,21 @@ function grantedElsewhere(
       )
       if (at === root || !atOrUnder(at, root) || atOrUnder(home, at)) continue
       if (atOrUnder(toRealPath(d.projectDir), at)) continue
-      if (claimed.some((c) => atOrUnder(at, c) || atOrUnder(c, at))) continue
-      out.set(at, [...new Set([...(out.get(at) ?? []), d.id])])
+      const reaches = (c: Pattern) => atOrUnder(at, c.head) || atOrUnder(c.head, at)
+      const near = claims.filter(reaches)
+      if (near.some((c) => whole(c) && atOrUnder(at, c.head) && !c.except.some(reaches))) continue
+      const was = out.get(at)
+      const claimed = new Map((was?.claimed ?? []).map((c) => [JSON.stringify(c), c]))
+      for (const c of near) claimed.set(JSON.stringify(c), c)
+      out.set(at, {
+        tasks: [...new Set([...(was?.tasks ?? []), d.id])],
+        claimed: [...claimed.values()],
+      })
     }
   }
-  return [...out].map(([p, tasks]) => ({ path: p, tasks }))
+  const all = [...out]
+  return {
+    reads: all.map(([p, { tasks }]) => ({ path: p, tasks })),
+    claims: all.flatMap(([p, { claimed }]) => claimed.map((c) => ({ ...c, path: p }))),
+  }
 }
