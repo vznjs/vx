@@ -89,48 +89,38 @@ describe('the refused outside writes hint', () => {
     }
   })
 
-  // `go build` writes `~/.cache/go-build/ab/<hash>-d`: the hint granted
-  // `~/.cache/go-build/ab/`, and the next build failed on another subdir.
-  it("grants a tool's cache directory under ~/.cache whole", () => {
-    expect(hint([`${home}/.cache/go-build/ab/abcd-d`], [])).toEndWith(
-      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.cache/go-build/'] }`.",
+  // Core holds no rule for a tool's folder layout: the grant is the folder written.
+  it('grants the folder written, whatever tool owns it', () => {
+    expect(hint([`${home}/.cache/tool/ab/abcd-d`], [])).toEndWith(
+      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.cache/tool/ab/'] }`.",
     )
-  })
-
-  // npm's cache writes `~/.npm/_cacache/content-v2/sha512/d6/b8/<hash>`:
-  // each run was told to grant another `d6/b8/`, and failed on the next.
-  it("grants a tool's own folder in home whole", () => {
-    expect(hint([`${home}/.npm/_cacache/content-v2/sha512/d6/b8/abcd`], [])).toEndWith(
-      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.npm/'] }`.",
+    expect(hint([`${home}/.tool/store/d6/b8/abcd`], [])).toEndWith(
+      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.tool/store/d6/b8/'] }`.",
     )
-    expect(hint([`${home}/.local/share/pnpm/store/v10/files/ab/cd`], [])).toEndWith(
-      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.local/share/pnpm/'] }`.",
+    expect(hint([`${home}/.tool/last-checked`], [])).toEndWith(
+      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.tool/'] }`.",
     )
-    // CONTROL: a file right in a home folder keeps that folder; a home file is its own grant.
-    expect(hint([`${home}/.npm/_update-notifier-last-checked`], [])).toEndWith(
-      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.npm/'] }`.",
-    )
+    // A home file is its own grant.
     expect(hint([`${home}/.toolrc`], [])).toEndWith(
       "If the task needs one, grant it, e.g. `allow: { write: ['~/.toolrc'] }`.",
     )
-    // CONTROL: a non-hidden home folder is not a tool's.
     expect(hint([`${home}/work/out/a/b.txt`], [])).toEndWith(
       "If the task needs one, grant its directory, e.g. `allow: { write: ['~/work/out/a/'] }`.",
     )
   })
 
   // A home under the host temp root (a CI container's, an agent's) is
-  // still home: `go build` was told to write under $TMPDIR, which go
-  // never does unless GOCACHE says so, and no grant was named.
+  // still home: a write there was told to go under $TMPDIR, and no grant
+  // was named.
   it('a home under the host temp root names the grant, not $TMPDIR', () => {
     // Canonical, as a refused path arrives: macOS's temp root is a link
     // (`/tmp`, `/var/folders` under `/private`).
     const tmpHome = path.join(realpathSync(os.tmpdir()), `vx-home-${process.pid}`)
     spyOn(os, 'homedir').mockReturnValue(tmpHome)
-    const line = hint([`${tmpHome}/.cache/go-build/ab/abcd-d`], [])
+    const line = hint([`${tmpHome}/.cache/tool/ab/abcd-d`], [])
     expect(line).not.toContain('$TMPDIR')
     expect(line).toEndWith(
-      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.cache/go-build/'] }`.",
+      "If the task needs one, grant its directory, e.g. `allow: { write: ['~/.cache/tool/ab/'] }`.",
     )
   })
 

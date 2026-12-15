@@ -1491,9 +1491,9 @@ file exists. Grant the store by name to open it.
 git finds its repository by `stat`ing `.git` up from the cwd. The
 observer reports that stat as a violation with its grant; strace leaves
 the stat family out, so there a task denied `.git` fails with git's own
-`not a git repository` and no record. vx reads none of git's words. A
-submodule's `HEAD` in `.git/modules/<path>` is its git dir's: the note
-grants that git dir, which git reads with it. `vx lock` refuses an input
+`not a git repository` and no record. vx reads none of git's words, and
+holds no rule for `.git`'s layout: a hidden read there is named like any
+path, so a task reading a commit grants its git dir. `vx lock` refuses an input
 glob under `.git`, which git never lists; `inputs.runtime` keys what a
 task reads there.
 
