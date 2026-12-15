@@ -1114,8 +1114,8 @@ export function unkeyedReadsNote(
     timestamp: new Date(),
     hint: true,
     line:
-      `vx: the task read files git ignores that no task declares in its outputs: ` +
-      `${shown.slice(0, 3).join(', ')}${more}. No key holds them and no hit lays them, so ` +
+      `vx: the task read files no key holds that no task declares in its outputs: ` +
+      `${shown.slice(0, 3).join(', ')}${more}. No hit lays them, so ` +
       `after a branch switch they can be another branch's. If ${who} writes them and this ` +
       `task's output depends on them, declare them in that task's outputs; if they are a ` +
       `cache, list them in this task's \`exec.sandbox.ignore.read\`, e.g. '${cache}'.`,

@@ -2667,8 +2667,8 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   read it.
 - So is a file beside a narrower output glob: `dist/types.d.ts` under
   `outputs: { files: ['dist/*.js'] }`.
-- So is what a dependency's write grant left outside its own project, in
-  a folder git ignores, its `outputs.workspaceFiles` aside.
+- So is what a dependency's write grant left in a folder no key or
+  output claims, its own project's ignored files included.
 - A client generated into the root's `node_modules/.gen/`, or into this
   project's `gen/`, was the other branch's after a switch.
 - On Linux such a read is a run warning naming the files and the tasks
