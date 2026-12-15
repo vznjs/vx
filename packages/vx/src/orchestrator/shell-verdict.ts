@@ -53,10 +53,14 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
     // The file the host has may be one the sandbox does not: then the
     // shell's "not found" is the sandbox's, and the file's own state (its
     // `#!` line) is not the reason.
+    const hiddenInterp =
+      args.hidden === undefined ? undefined : hiddenInterpreter(file, args.hidden)
     const verdict =
       existsSync(file) && args.hidden?.(file) === true
         ? `exists, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
-        : fileVerdict(file)
+        : hiddenInterp !== undefined
+          ? `exists, but ${hiddenInterp}, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
+          : fileVerdict(file)
     return `[vx] exit ${args.code} is the shell's "${args.code === 127 ? 'not found' : 'cannot execute'}": ${word} ${verdict}`
   }
   if (args.code === 126) {
@@ -177,6 +181,8 @@ function hiddenRuntime(
       ? `the loader could not open ${lib}, a library its runtime links, which no sandbox grant reads`
       : `the library its runtime links, ${at} on the host, is read by no sandbox grant`
   }
+  const interp = found === null ? undefined : hiddenInterpreter(found, hidden)
+  if (interp !== undefined) return interp
   // env's own line names the runtime it looked for: `/usr/bin/env: 'node':
   // No such file or directory`. The host's copy is where to grant.
   const missing = /env: '?([^':\s]+)'?: No such file or directory/.exec(stderr ?? '')?.[1]
@@ -185,6 +191,18 @@ function hiddenRuntime(
   const runtime = Bun.which(name, { PATH: taskPath })
   if (runtime === null || (missing === undefined && !hidden(runtime))) return undefined
   return `its runtime ${name} is ${runtime} on the host, read by no sandbox grant`
+}
+
+/**
+ * The absolute `#!` interpreter `file` names that the host has and the
+ * sandbox hides, said as a clause: a project's `.venv/bin/pytest` runs
+ * `.venv/bin/python3`, which a grant on the script alone left out.
+ */
+function hiddenInterpreter(file: string, hidden: (file: string) => boolean): string | undefined {
+  const interp = shebang(file)?.[0]
+  if (interp === undefined || !interp.startsWith('/') || !existsSync(interp) || !hidden(interp))
+    return undefined
+  return `its #! interpreter ${interp} is read by no sandbox grant`
 }
 
 /** The `#!` interpreter `file` names that is not there, said as a clause; none when it is. */

@@ -384,3 +384,45 @@ describe('a found program whose #! interpreter is missing', () => {
     )
   })
 })
+
+// A project's `.venv/bin/pytest` granted alone: its `#!` names the venv's own
+// python, which no grant reads. The verdict said "check its #! line" and
+// named no grant.
+describe('a script whose absolute #! interpreter the sandbox hides', () => {
+  let venv: string
+  beforeAll(async () => {
+    venv = path.join(dir, 'venv-a42', 'bin')
+    await mkdir(venv, { recursive: true })
+    await writeFile(path.join(venv, 'python3'), '\x7fELF')
+    await writeFile(path.join(venv, 'pytest'), `#!${venv}/python3\nimport pytest\n`)
+    await chmod(path.join(venv, 'python3'), 0o755)
+    await chmod(path.join(venv, 'pytest'), 0o755)
+  })
+  const hidden = (f: string) => f === path.join(venv, 'python3')
+
+  it('names the interpreter when the command is a path', () => {
+    expect(
+      shellVerdict({ code: 127, command: 'venv-a42/bin/pytest -q', cwd: dir, bins: [], hidden }),
+    ).toBe(
+      `[vx] exit 127 is the shell's "not found": venv-a42/bin/pytest exists, but its #! interpreter ${venv}/python3 is read by no sandbox grant, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
+    )
+  })
+
+  it('names the interpreter when the command is found on PATH', () => {
+    expect(shellVerdict({ code: 127, command: 'pytest -q', cwd: dir, bins: [venv], hidden })).toBe(
+      `[vx] exit 127 is the shell's "not found": pytest is there, but its #! interpreter ${venv}/python3 is read by no sandbox grant, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
+    )
+  })
+
+  it('leaves an interpreter the sandbox reads to the file (control)', () => {
+    expect(
+      shellVerdict({
+        code: 127,
+        command: 'venv-a42/bin/pytest -q',
+        cwd: dir,
+        bins: [],
+        hidden: () => false,
+      }),
+    ).toContain('check its #! line')
+  })
+})
