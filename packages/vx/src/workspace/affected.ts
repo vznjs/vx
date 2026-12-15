@@ -1158,8 +1158,8 @@ function parentsOfNewNested(
 
 /**
  * The projects a removed nested project gave its files back to: its
- * directory is still there, now inside the project above it, whose globs
- * reach it again. A project at the base is one the base's config lock names.
+ * files are still there, now inside the project above it, whose globs
+ * reach them again. A project at the base is one the base's config lock names.
  */
 async function parentsOfRemovedNested(
   workspaceRoot: string,
@@ -1174,9 +1174,22 @@ async function parentsOfRemovedNested(
     if (bytes === null) continue
     const key = path.posix.dirname(rel)
     const dir = path.resolve(workspaceRoot, key)
-    if (dirToName.get(dir) !== undefined || lstatOrAbsent(dir) === undefined) continue
+    if (dirToName.get(dir) !== undefined) continue
     const lock = await baseLock()
     if (lock === null || !Object.hasOwn(lock, key)) continue
+    // Git, not the disk, says whether its files stayed: ignored leftovers
+    // (node_modules/, dist/) keep a removed or moved directory on a dev
+    // machine and not on a clean checkout.
+    const kept = await gitPaths(workspaceRoot, [
+      'ls-files',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      '--',
+      `:(literal)${key}/`,
+    ])
+    if (kept.length === 0) continue
     let parent: string | undefined
     for (let d = path.dirname(dir); parent === undefined; d = path.dirname(d)) {
       parent = dirToName.get(d)?.name

@@ -207,3 +207,33 @@ it('deleting a nested project config selects the project its files return to', a
   const tasks = await dry(root, ['build', '--affected=HEAD~1'])
   expect(tasks.map((t) => t.id)).toEqual(['app#build'])
 })
+
+// Git says what stayed, not the disk: an ignored leftover keeps the moved
+// directory on a dev machine and not on a clean checkout, and a moved
+// project selects only itself.
+it('a nested project moved with ignored leftovers selects no parent', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-affected-nestedmv-' })
+  made.push(root)
+  await addProject(root, 'app', {
+    config: plain(['src/**']),
+    files: {
+      '.gitignore': 'node_modules/\n',
+      'src/x.txt': '1\n',
+      'sub/vx.config.mjs': plain(['src/**']),
+      'sub/src/y.txt': '1\n',
+    },
+  })
+  await lock(root)
+  const git = gitIn(root)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'init')
+  git('mv', 'packages/app/sub', 'packages/moved')
+  await rm(path.join(root, 'packages/moved/vx.lock.json'), { force: true })
+  await lock(root)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'move sub')
+  // An install or build run at the old path before the move left these.
+  await Bun.write(path.join(root, 'packages/app/sub/node_modules/dep/index.js'), '1\n')
+  const tasks = await dry(root, ['build', '--affected=HEAD~1'])
+  expect(tasks.map((t) => t.id)).not.toContain('app#build')
+})
