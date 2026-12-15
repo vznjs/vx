@@ -710,22 +710,10 @@ export function migrateHint(mjs: boolean, root: string, running = VERSION): stri
 
 /**
  * What a workspace with no task yet says, picker or not: `vx init` writes no
- * task. vx-migrate is named only where it has something to map; vx runs any
- * shell command, so a workspace without package.json is told of a vx.config only.
+ * task.
  */
-export function noTasksDeclared(root: string): string {
-  const declare =
-    'no tasks declared in any project. Declare one under `tasks` in a vx.config, then run `vx lock`'
-  const from = fs.existsSync(path.join(root, 'turbo.json'))
-    ? 'turbo.json'
-    : fs.existsSync(path.join(root, 'nx.json'))
-      ? 'the Nx workspace'
-      : fs.existsSync(path.join(root, 'package.json'))
-        ? 'package.json scripts'
-        : undefined
-  return from === undefined
-    ? declare
-    : `${declare}; or run \`${migrateHint(false, root)}\` to make them from ${from}`
+export function noTasksDeclared(): string {
+  return 'no tasks declared in any project. Declare one under `tasks` in a vx.config, then run `vx lock`'
 }
 
 /**
@@ -772,7 +760,7 @@ export async function pickTask(
     return null
   }
   if (entries.length === 0) {
-    sayNotice('error', 'vx run', noTasksDeclared(root))
+    sayNotice('error', 'vx run', noTasksDeclared())
     return null
   }
   // The menu is a conversation with the terminal, not the run's output: on

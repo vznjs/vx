@@ -762,12 +762,7 @@ export function managedInstall(execPath: string, cwd: string): ManagedInstall | 
   const owner = npmOwnedBinary(execPath)
   if (owner === null) return null
   const p = execPath.split(path.sep).join('/')
-  // Yarn PnP unplugs a package with a binary into the project's own
-  // `.yarn/unplugged/<pkg>/node_modules/…`: the project is above that, and
-  // the folder the binary sits in was read as one that lists no vx.
-  const unplugged = p.indexOf('/.yarn/unplugged/')
-  const root =
-    unplugged >= 0 ? p.slice(0, unplugged) : p.slice(0, `${p}/`.indexOf('/node_modules/'))
+  const root = p.slice(0, `${p}/`.indexOf('/node_modules/'))
   // bunx: `<tmp>/bunx-<uid>-…` (older Bun), `<cache>/.bunx-<uid>/…` (1.4);
   // pnpm dlx: `<cache>/pnpm/dlx/…`; yarn dlx: `<tmp>/dlx-<pid>/…`. Read as a
   // project, the cache's own package.json had the manager add there.

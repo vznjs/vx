@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { ProjectConfig, WorkspaceConfig } from '../config.js'
 import {
@@ -378,14 +378,6 @@ const configExit = ((code?: number | string | null) => {
   throw new Error(`process.exit(${code ?? ''}) in a config: ${CONFIG_EXIT}`)
 }) as typeof process.exit
 
-/** A `.pnp.cjs` in `dir` or above: Yarn Plug'n'Play's install. */
-function pnpAbove(dir: string): boolean {
-  for (let d = dir; ; d = path.dirname(d)) {
-    if (existsSync(path.join(d, '.pnp.cjs'))) return true
-    if (path.dirname(d) === d) return false
-  }
-}
-
 /**
  * A bare import nothing above the config provides is refused before evaluation:
  * Bun would auto-install it from the registry, and a config must never download
@@ -399,13 +391,6 @@ function refuseUnprovided(source: string, file: string, configPath: string, kind
   const what = own
     ? `cannot find '${missing[0]}'`
     : `${file} imports '${missing[0]}', which no node_modules above it provides`
-  // Under Yarn Plug'n'Play the dependencies are installed into a `.pnp.cjs` Bun
-  // does not read: "install them first" changed nothing.
-  if (pnpAbove(path.dirname(file))) {
-    throw new UserError(
-      `${kind} config ${configPath}: ${what} — Yarn Plug'n'Play installed the workspace's dependencies into .pnp.cjs, which Bun does not read; set \`nodeLinker: node-modules\` in .yarnrc.yml and run \`yarn install\``,
-    )
-  }
   throw new UserError(
     `${kind} config ${configPath}: ${what}${own ? ' — no node_modules above the config provides it' : ''}; install the workspace's dependencies first`,
   )

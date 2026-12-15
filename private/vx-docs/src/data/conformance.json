@@ -77,7 +77,6 @@
         "config-import-specifiers",
         "config-missing-import",
         "config-module-leak",
-        "config-pnp-import",
         "config-schema-cache-keys",
         "config-schema-exec-keys",
         "config-schema-fuzz",

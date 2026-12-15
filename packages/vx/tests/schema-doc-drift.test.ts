@@ -118,25 +118,6 @@ const CASES: Array<[string, () => string | null | Promise<string | null>]> = [
   ],
   ['tasks must be an object keyed by task name', () => validated({ tasks: [ok] })],
   [
-    "cannot find '<name>' — Yarn Plug'n'Play installed the workspace's dependencies into .pnp.cjs, which Bun does not read; set <remedy>",
-    // The same import with a `.pnp.cjs` above the config (D-109).
-    async () => {
-      const dir = scratchDir()
-      await Bun.write(path.join(dir, '.pnp.cjs'), '')
-      const file = path.join(dir, 'vx.config.ts')
-      await Bun.write(
-        file,
-        "import { preset } from 'nope-pkg'\nexport default { tasks: {}, ...preset }\n",
-      )
-      try {
-        await loadProjectConfig(file)
-        return null
-      } catch (err) {
-        return (err as Error).message
-      }
-    },
-  ],
-  [
     '<message> — its path holds a question mark, under which Bun cannot resolve every import; move the workspace to a path without one',
     // A `../` import from a folder whose path holds `?`.
     async () => {
