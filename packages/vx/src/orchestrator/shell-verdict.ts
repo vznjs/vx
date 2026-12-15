@@ -1,4 +1,11 @@
-import { accessSync, constants as fsConstants, existsSync, readFileSync, statSync } from 'node:fs'
+import {
+  accessSync,
+  constants as fsConstants,
+  existsSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+} from 'node:fs'
 import { constants as osConstants } from 'node:os'
 import path from 'node:path'
 import { execWord, exitSignal } from '../exec/index.js'
@@ -46,6 +53,11 @@ export function shellVerdict(args: {
   return wordVerdict(args, own ?? said[0])
 }
 
+/** The PATH the task's shell looked a word up on. */
+function taskPathOf(args: Parameters<typeof shellVerdict>[0]): string {
+  return [...args.bins, args.definedPath ?? process.env['PATH'] ?? ''].join(path.delimiter)
+}
+
 function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | undefined): string {
   const what = word ?? 'a command in this task'
   if (word !== undefined && word.includes('/')) {
@@ -53,10 +65,18 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
     // The file the host has may be one the sandbox does not: then the
     // shell's "not found" is the sandbox's, and the file's own state (its
     // `#!` line) is not the reason.
+    // Or what it needs is hidden: its `#!` interpreter, or a library the
+    // loader could not open for it.
+    const hiddenInterp =
+      args.hidden === undefined || !existsSync(file)
+        ? undefined
+        : hiddenRuntime(file, args.hidden, args.stderr, taskPathOf(args))
     const verdict =
       existsSync(file) && args.hidden?.(file) === true
         ? `exists, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
-        : fileVerdict(file)
+        : hiddenInterp !== undefined
+          ? `exists, but ${hiddenInterp}, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
+          : fileVerdict(file)
     return `[vx] exit ${args.code} is the shell's "${args.code === 127 ? 'not found' : 'cannot execute'}": ${word} ${verdict}`
   }
   if (args.code === 126) {
@@ -64,9 +84,7 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
   }
   // A program the host's PATH has may be one the sandbox hides (a
   // hermetic task sees no /usr/bin): the reason is a grant, not an install.
-  const taskPath = [...args.bins, args.definedPath ?? process.env['PATH'] ?? ''].join(
-    path.delimiter,
-  )
+  const taskPath = taskPathOf(args)
   const first = word === undefined ? null : Bun.which(word, { PATH: taskPath })
   // The shell ran the first copy the sandbox shows: `python3` granted as
   // `/usr/bin/python3` behind a hidden `/usr/local/bin/python3` ran, and
@@ -177,6 +195,8 @@ function hiddenRuntime(
       ? `the loader could not open ${lib}, a library its runtime links, which no sandbox grant reads`
       : `the library its runtime links, ${at} on the host, is read by no sandbox grant`
   }
+  const interp = found === null ? undefined : hiddenInterpreter(found, hidden)
+  if (interp !== undefined) return interp
   // env's own line names the runtime it looked for: `/usr/bin/env: 'node':
   // No such file or directory`. The host's copy is where to grant.
   const missing = /env: '?([^':\s]+)'?: No such file or directory/.exec(stderr ?? '')?.[1]
@@ -185,6 +205,35 @@ function hiddenRuntime(
   const runtime = Bun.which(name, { PATH: taskPath })
   if (runtime === null || (missing === undefined && !hidden(runtime))) return undefined
   return `its runtime ${name} is ${runtime} on the host, read by no sandbox grant`
+}
+
+/**
+ * The absolute `#!` interpreter `file` names that the host has and the
+ * sandbox hides, said as a clause: a project's `.venv/bin/pytest` runs
+ * `.venv/bin/python3`, which a grant on the script alone left out.
+ */
+function hiddenInterpreter(file: string, hidden: (file: string) => boolean): string | undefined {
+  const interp = shebang(file)?.[0]
+  if (interp === undefined || !interp.startsWith('/') || !existsSync(interp) || !hidden(interp))
+    return undefined
+  // `.venv/bin/python3 -> /usr/local/bin/python3 -> python3.13` under a
+  // hermetic task: the link is granted, a hop behind it is not. Name the
+  // last hop the sandbox hides.
+  let behind: string | undefined
+  let at = interp
+  for (let hops = 0; hops < 40; hops++) {
+    let target: string
+    try {
+      target = readlinkSync(at)
+    } catch {
+      break
+    }
+    at = path.resolve(path.dirname(at), target)
+    if (hidden(at)) behind = at
+  }
+  if (behind !== undefined)
+    return `its #! interpreter ${interp} is a link to ${behind}, which no sandbox grant reads`
+  return `its #! interpreter ${interp} is read by no sandbox grant`
 }
 
 /** The `#!` interpreter `file` names that is not there, said as a clause; none when it is. */

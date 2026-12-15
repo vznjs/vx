@@ -152,6 +152,7 @@ function readLinkSpellings(
   const inside = anchor !== undefined
   if (!outside && !inside) return []
   const home = toRealPath(anchor ?? projectDir)
+  const wsRoot = toRealPath(root)
   const out: Array<{ at: string; text: string }> = []
   let cur = inside ? home : path.sep
   let parts = (inside ? path.relative(anchor, lexical) : lexical).split(path.sep).filter(Boolean)
@@ -171,9 +172,13 @@ function readLinkSpellings(
     const text = readlinkSync(next)
     // A link at the root (`/lib -> usr/lib`) is left as it is by the
     // hermetic deny, so it is there already.
+    // Under `hermetic` a grant inside the project may pass through a link
+    // outside the workspace (`.venv/bin/python3 -> /usr/local/bin/python3
+    // -> python3.13`): the target was bound, the hop between was not there.
+    const away = !atOrUnder(next, wsRoot) && path.dirname(next) !== path.sep
     if (
       (inside
-        ? atOrUnder(next, home)
+        ? atOrUnder(next, home) || (hermetic && away)
         : !atOrUnder(next, home) && path.dirname(next) !== path.sep) &&
       !out.some((o) => o.at === next)
     )

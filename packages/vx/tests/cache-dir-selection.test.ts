@@ -318,6 +318,14 @@ describe.skipIf(skipAsRoot('a cache directory this user cannot write into'))(
           // A reading verb needs no cache to exist (E-38): it reads here.
           const shown = await vx(['show'], null)
           expect(`${shown.code}\n${shown.err}`).toBe('0\n')
+          // A lock that changes nothing writes nothing, so it passes here.
+          const same = await vx(['lock'], null)
+          expect(`${same.code}\n${same.err}`).toBe('0\n')
+          const config = path.join(root, 'packages', 'app', 'vx.config.mjs')
+          await Bun.write(
+            config,
+            (await Bun.file(config).text()).replace("'echo built'", "'echo changed'"),
+          )
           const locked = await vx(['lock'], null)
           expect(locked.code).toBe(1)
           expect(locked.err).toMatch(

@@ -903,7 +903,11 @@ sandboxed task a file the host has under a denial no grant reads
 (`sandboxReads`) is named as hidden by the sandbox: it is not there inside, and the
 `#!` line was blamed (B-66). So is a link in a hidden folder to a file
 any task reads: `../.venv/bin/python` in the root's `.venv` was blamed
-for the host python's missing `#!` line (2026-12-10). Probed
+for the host python's missing `#!` line (2026-12-10). So is an
+absolute `#!` interpreter the host has and no grant reads, a hop behind
+its link, or a library it links: a project's
+`.venv/bin/pytest` granted alone was told to check its `#!` line
+(2026-12-15). Probed
 2026-09-16: dash and bash 5 exit 127 for a missing interpreter and
 blame the file (bash 3.2 names the interpreter itself; macOS runs
 tasks under dash since Q-2, so vx names it there too). An exit above 128
@@ -1646,7 +1650,7 @@ Each file is renamed over the one it replaces, unless it already holds
 the entry's bytes (compared byte for byte for entries up to 4 MiB; then
 only its mode and mtime are set, through a descriptor that refuses a
 link) (archive.ts stages every
-entry in the workspace's `.vx/tmp/<pid>-0/` first, never in an output
+entry in the workspace's `.vx/tmp/<pid>-<x>/` first, never in an output
 folder, a missing folder built whole there and renamed in once; a
 target on another filesystem goes through a temp beside it,
 and a file takes the group its directory gives new files (setgid on
@@ -1666,7 +1670,9 @@ output while ten hits restored met ENOENT on 153,336 of 204,411 reads
 (Growth's parity probe, 2026-10-16), and a full disk left no outputs at
 all (`tests/restore-in-place.test.ts`, `tests/disk-full.unsafe.test.ts`).
 Each run first removes the staging a killed run left, never a live
-run's (`sweepStaging`, `tests/restore-staging.test.ts`).
+run's (`sweepStaging`, `tests/restore-staging.test.ts`). One carrying
+this run's pid (vx is pid 1 in every container) is a killed run's
+unless this process holds it.
 
 ### Additive tasks (item 588)
 

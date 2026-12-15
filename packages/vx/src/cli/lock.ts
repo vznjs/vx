@@ -35,6 +35,7 @@ import {
   configErrorFrame,
   configRefusal,
   DOT_VX_GITATTRIBUTES,
+  DOT_VX_GITIGNORE,
   fsRefusalHint,
   ignoredByGlobs,
   listedSync,
@@ -59,6 +60,7 @@ import {
   type SecretMask,
   refuseSymlink,
   exitOnStop,
+  holdsText,
   writeAllOrNone,
   writeNoFollow,
 } from '../util/index.js'
@@ -910,6 +912,10 @@ async function writeLock(
     while (next < reviews.length) {
       const i = next++
       const r = reviews[i]!
+      if (await holdsText(r.file, r.text)) {
+        results[i] = null
+        continue
+      }
       results[i] = await writeNoFollow(r.file, r.text, root).then(
         () => null,
         (err: unknown): { file: string; err: NodeJS.ErrnoException } => {
@@ -939,11 +945,15 @@ async function writeLock(
     await writeAllOrNone(
       [lockfileWrite(root, check.fresh), dependenciesLockWrite(root, check.dependencies!)],
       root,
+      { unchanged: 'kept' },
     )
   } finally {
     held()
   }
   await writeIfMissing(path.join(root, '.vx', '.gitattributes'), DOT_VX_GITATTRIBUTES)
+  // Else a workspace set up by hand, committed after its lock, gets an
+  // untracked one from its first run's cache: a dirty tree.
+  await writeIfMissing(path.join(root, '.vx', '.gitignore'), DOT_VX_GITIGNORE)
   const n = metas.length
   say(
     `${n} project config${n === 1 ? '' : 's'} → ${LOCKFILE_NAME}, ${DEPENDENCIES_LOCK_NAME}${bareNote(bare)}`,

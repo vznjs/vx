@@ -1801,11 +1801,32 @@ export function sweepRestoreTemps(
 }
 
 /**
- * In a sandbox's stage (`stagedOutputs`), the host directories its restore
- * is moving, one absolute path a line, each set aside in the stage as
- * `.host-<name>` until the task's own takes its place.
+ * Beside a sandbox's stage (`stagedOutputs`), the host directories its
+ * restore is moving, one absolute path a line, each set aside in the stage
+ * as `.host-<name>` until the task's own takes its place. Beside it, not in
+ * it: the stage is the task's writable directory, and a list the task
+ * planted there named any absent path, which a sweep after a killed run
+ * filled with the task's directory.
  */
-export const STAGE_PUT_BACK = '.vx-put-back'
+export const stagePutBack = (stage: string): string => `${stage}.put-back`
+
+/**
+ * The `.vx/tmp/` names this process made and uses: a sweep leaves them. Its
+ * pid alone does not say so: in a container vx is pid 1 on every run, so a
+ * killed run's stage read as live, was never swept, and its leftovers met
+ * every restore after ("EEXIST … mkdir '.vx/tmp/1-0/0'").
+ */
+const heldStages = new Set<string>()
+
+/** Marks a `.vx/tmp/` entry as this process's, in use: `sweepStaging` leaves it. */
+export function holdStage(stage: string): void {
+  heldStages.add(path.basename(stage))
+}
+
+/** The stage is gone: a sweep may take its name. */
+export function dropStage(stage: string): void {
+  heldStages.delete(path.basename(stage))
+}
 
 /**
  * Empty `.vx/tmp/` of the staging directories a killed run left, once per run;
@@ -1825,9 +1846,20 @@ export function sweepStaging(workspaceRoot: string): void {
     const m = /^([0-9a-z]+)-[0-9a-z]+$/.exec(name)
     if (m === null) continue
     const pid = Number.parseInt(m[1]!, 36)
-    if (pid === process.pid || writerAlive(pid)) continue
-    putBack(path.join(top, name))
-    removeStage(path.join(top, name))
+    // Under this pid but not this process's: a killed run's (vx is pid 1
+    // in every container), as run-lock.ts judges a lock naming our pid.
+    if (pid === process.pid ? heldStages.has(name) : writerAlive(pid)) continue
+    // Best effort: another user's leftover (a killed `sudo vx run`) refused
+    // removal, and every run here failed before it began.
+    try {
+      putBack(path.join(top, name))
+      removeStage(path.join(top, name))
+      rmSync(stagePutBack(path.join(top, name)), { force: true })
+    } catch (err) {
+      // Left for a run that can remove it (a read-only checkout's next run
+      // on a writable one); any other failure stops the run.
+      if (!denied(err) && (err as NodeJS.ErrnoException).code !== 'EROFS') throw err
+    }
   }
 }
 
@@ -1888,7 +1920,7 @@ function openForRemove(dir: string): void {
 function putBack(stage: string): void {
   let list: string
   try {
-    list = readFileSync(path.join(stage, STAGE_PUT_BACK), 'utf8')
+    list = readFileSync(stagePutBack(stage), 'utf8')
   } catch {
     return
   }

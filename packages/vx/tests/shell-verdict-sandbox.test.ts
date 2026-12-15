@@ -384,3 +384,87 @@ describe('a found program whose #! interpreter is missing', () => {
     )
   })
 })
+
+// A project's `.venv/bin/pytest` granted alone: its `#!` names the venv's own
+// python, which no grant reads. The verdict said "check its #! line" and
+// named no grant.
+describe('a script whose absolute #! interpreter the sandbox hides', () => {
+  let venv: string
+  beforeAll(async () => {
+    venv = path.join(dir, 'venv-a42', 'bin')
+    await mkdir(venv, { recursive: true })
+    await writeFile(path.join(venv, 'python3'), '\x7fELF')
+    await writeFile(path.join(venv, 'pytest'), `#!${venv}/python3\nimport pytest\n`)
+    await chmod(path.join(venv, 'python3'), 0o755)
+    await chmod(path.join(venv, 'pytest'), 0o755)
+  })
+  const hidden = (f: string) => f === path.join(venv, 'python3')
+
+  it('names the interpreter when the command is a path', () => {
+    expect(
+      shellVerdict({ code: 127, command: 'venv-a42/bin/pytest -q', cwd: dir, bins: [], hidden }),
+    ).toBe(
+      `[vx] exit 127 is the shell's "not found": venv-a42/bin/pytest exists, but its #! interpreter ${venv}/python3 is read by no sandbox grant, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
+    )
+  })
+
+  it('names the interpreter when the command is found on PATH', () => {
+    expect(shellVerdict({ code: 127, command: 'pytest -q', cwd: dir, bins: [venv], hidden })).toBe(
+      `[vx] exit 127 is the shell's "not found": pytest is there, but its #! interpreter ${venv}/python3 is read by no sandbox grant, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
+    )
+  })
+
+  // A hermetic task: the venv's link is granted, the python it names is not.
+  it('names the target of an interpreter link the sandbox hides', async () => {
+    const host = path.join(dir, 'host-a43')
+    const bin = path.join(dir, 'venv-a43', 'bin')
+    await mkdir(host, { recursive: true })
+    await mkdir(bin, { recursive: true })
+    await writeFile(path.join(host, 'python3'), '\x7fELF')
+    await chmod(path.join(host, 'python3'), 0o755)
+    await symlink(path.join(host, 'python3'), path.join(bin, 'python3'))
+    await writeFile(path.join(bin, 'pytest'), `#!${bin}/python3\n`)
+    await chmod(path.join(bin, 'pytest'), 0o755)
+    const behind = (f: string) => f.startsWith(`${host}/`) || f === path.join(bin, 'python3')
+    expect(
+      shellVerdict({
+        code: 127,
+        command: 'venv-a43/bin/pytest',
+        cwd: dir,
+        bins: [],
+        hidden: behind,
+      }),
+    ).toBe(
+      `[vx] exit 127 is the shell's "not found": venv-a43/bin/pytest exists, but its #! interpreter ${bin}/python3 is a link to ${host}/python3, which no sandbox grant reads, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
+    )
+  })
+
+  // Its interpreter granted under a hermetic task, the library that
+  // interpreter links was not: the verdict said to check the #! line.
+  it('names a library its interpreter links when the command is a path', () => {
+    expect(
+      shellVerdict({
+        code: 127,
+        command: 'venv-a42/bin/pytest -q',
+        cwd: dir,
+        bins: [],
+        hidden: (f) => f.includes('libnope'),
+        stderr: `${venv}/python3: error while loading shared libraries: libnope-a42.so.0: cannot open shared object file: No such file or directory\n`,
+      }),
+    ).toBe(
+      `[vx] exit 127 is the shell's "not found": venv-a42/bin/pytest exists, but the loader could not open libnope-a42.so.0, a library its runtime links, which no sandbox grant reads, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
+    )
+  })
+
+  it('leaves an interpreter the sandbox reads to the file (control)', () => {
+    expect(
+      shellVerdict({
+        code: 127,
+        command: 'venv-a42/bin/pytest -q',
+        cwd: dir,
+        bins: [],
+        hidden: () => false,
+      }),
+    ).toContain('check its #! line')
+  })
+})

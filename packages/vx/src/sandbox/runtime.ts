@@ -89,6 +89,7 @@ import {
   type TaskSandboxConfig,
   linkedWriteBinds,
   punchedLinks,
+  cutReads,
   withPunchedLinks,
   readOnlyMasks,
   withRootWalls,
@@ -251,6 +252,8 @@ export interface SandboxedRunArgs {
   readonly inputFiles?: () => Promise<readonly string[]>
   /** `ExecuteSandbox.unkeyedReads`: a read of one is noted (`unkeyedReadsNote`). */
   readonly unkeyedReads?: ExecuteSandbox['unkeyedReads']
+  /** `ExecuteSandbox.unkeyedClaims`: the keyed globs in those folders. */
+  readonly unkeyedClaims?: ExecuteSandbox['unkeyedClaims']
   /**
    * User-declared sandbox block (after path-resolution). Path lists are
    * unioned with the baselines; bool/object fields fall through to SRT.
@@ -389,8 +392,23 @@ async function wrapIn(
   })
   const filesystem = customConfig.filesystem!
   const allowRead = filesystem.allowRead!
+  // A read cut around the walls (a root project's `read: ['.']`) is its
+  // entries, and an entry that is a link was bound as its target: a root
+  // `CLAUDE.md -> AGENTS.md` read as a file and `git describe --dirty`
+  // stamped the build dirty. Those are laid as the links they are, as in a
+  // project below the root, whose `.` is one bind.
+  // A link to a folder a write grant names is laid by that grant
+  // (`linkedWriteBinds`): laid here too, a root `dist -> build/out` granted
+  // `dist/` failed every run with bwrap's "Can't make symlink … destination
+  // exists". A link to a file stays a link here: bound as its target, it
+  // was read-only to `echo > o.txt`.
+  const cut = cutReads(args.config.walled)
+  for (const [, at] of linkedWriteBinds(args.config.linkedWrites)) cut.delete(at)
   const links = [
-    ...punchedLinks([...baselines.allowRead, ...args.config.allowRead], allowRead),
+    ...punchedLinks(
+      [...baselines.allowRead, ...args.config.allowRead.filter((r) => !cut.has(r))],
+      allowRead,
+    ),
     ...baselineLinks(args.baseAllowRead, allowRead),
     ...readGrantLinks(args.config.linkedReads, [...allowRead, ...filesystem.allowWrite]),
   ]

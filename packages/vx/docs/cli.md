@@ -621,6 +621,8 @@ entries`.
 failed to spawn 'git' … Install git and re-run`.
 - Outside a git work tree it says `vx requires
 git — <root> is not inside a git work tree`.
+- A worktree or submodule whose `.git` names a repository that is not
+  there (mounted into a container alone) gets that path named instead.
 - Either is said under the verb typed (`✗ vx run`).
 - A repository with no commit yet says so.
 - In a linked worktree's git hook, which exports `GIT_DIR` and no
@@ -742,7 +744,7 @@ What `vx lock` writes:
   `.vx/projects.lock`, `.vx/dependencies.lock`, `.vx/.gitattributes`.
 - Also left out: each project's `vx.lock.json` review copy, and the
   `<name>.tmp-<pid>-<x>` temp a killed write left beside one.
-- So is the `.vx/.gitignore` `vx init` writes.
+- So is the `.vx/.gitignore` `vx lock` and `vx init` write.
 - `.vx/projects.lock` counts entry by entry when the base has one.
 - A base with no `.vx/projects.lock`, or one that does not parse, ran no
   task, so every task the lock names is selected: the commit that adopts vx
@@ -2759,6 +2761,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - A later cycle runs the requested task in every project of the scope fixed at start, and the cache keys decide what executes.
 - Asking the startup diff again would keep an edit made since out of every cycle.
 - A task no key can answer for (an uncached one, or a cached one that failed) keeps the last cycle's result. Its row says `kept`.
+- A kept failure's frame shows the output of the run that failed, so its reason stays in view.
 - That holds when its key is the one it ran under and no path that started the cycle lies in its project.
 - So editing the app runs no uncached generator it builds on, and an edit elsewhere runs no failing lint again.
 - A path outside every project, a timeout, a proven flake or a result its key does not vouch for keeps nothing.
@@ -3585,6 +3588,8 @@ For review, it also writes each project's resolved config, pretty, to
   written.
 - So is one whose directory resolves outside the workspace (a `.vx`
   linked out of it).
+- A lock or review copy that already holds the bytes it would get is
+  not written, so a lock that changed nothing wakes no `vx watch`.
 
 **Notes after writing**
 
@@ -3636,6 +3641,8 @@ For review, it also writes each project's resolved config, pretty, to
 - So GitHub collapses the locks in a diff, and a repository's `eol=crlf`
   or `core.autocrlf` leaves them LF.
 - `vx init` writes it too. An existing one is never edited.
+- `vx lock` writes a missing `.vx/.gitignore` too (`/cache`, `/tmp`), so
+  a workspace committed after its lock stays clean after its first run.
 
 **Plugin stages**
 

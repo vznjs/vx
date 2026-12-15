@@ -1671,6 +1671,7 @@ Use `[]` when a task waits for another only for order: tests that run after `bui
 - `['!gen']` is refused: a list of only negations starts empty, so it would count nothing. Write `['*', '^*', '!gen']`, or `[]`.
 - `[]` cuts every key link. `--affected` follows: a change upstream does not select the task, unless its `inputs.files` read that upstream's outputs, whose bytes its key hashes.
 - A cached sandboxed task that reads the output of a dependency `inputs.tasks` leaves out, with no `inputs.files` glob over it, gets a run warning naming the task to count (Linux).
+- The wall hides that output from it, and a read the wall hid names the same count: counting the task keys and shows it.
 
 **An exact entry must match `dependsOn`**
 
@@ -2367,10 +2368,14 @@ The credential stores:
   libraries, so the task cannot lean on the machine unseen.
 - `/usr/bin/python3 -> python3.12`: a grant spelled through links is
   there as spelled, each link with its target.
+- `.venv/bin/python3 -> /usr/local/bin/python3`: so is a project's own
+  link granted, with each hop outside the workspace it passes through.
 - `exit 127`: a command the host has but no grant reads exits 127, and
   vx names its host path and the grant.
 - `#!/usr/bin/env node`: so does a command whose runtime is hidden, or a
   library that runtime links, in `tsc -b && vite build` too.
+- `#!/app/.venv/bin/python3`: so does a script whose own interpreter
+  no grant reads, a project's `.venv/bin/pytest` granted alone.
 - A program the wall lets through (`env`) is never named as hidden.
 - `cat: /etc/hostname: No such file or directory`: on Linux a failed task
   whose output names a host file the wall hides is told the file and the
@@ -2662,11 +2667,21 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   read it.
 - So is a file beside a narrower output glob: `dist/types.d.ts` under
   `outputs: { files: ['dist/*.js'] }`.
+- So is what a dependency's write grant left in a folder no key or
+  output claims, its own project's ignored files included.
+- A glob claiming part of that folder keys only what it matches:
+  `node_modules/.gen/*.d.ts` leaves `client.js` beside it unkeyed, as
+  does a `!` entry that takes a file back.
+- A client generated into the root's `node_modules/.gen/`, or into this
+  project's `gen/`, was the other branch's after a switch.
 - On Linux such a read is a run warning naming the files and the tasks
   that may write them: declare them in that task's outputs. The run
   still passes, since a task may keep its own cache undeclared.
 - A cache such as Python's `__pycache__` is no finding: the reader lists
   it in `exec.sandbox.ignore.read` (`'../lib/**/__pycache__/**'`).
+- Nor a read under the reader's own write grant in such a folder: two
+  tasks keeping a tool cache in `node_modules/.cache/tool/` each read
+  their own file there.
 - The same for a dependency's project your own `allow.read` grants
   (`read: ['../core']`).
 
@@ -2728,7 +2743,8 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 **Removing your own output directory**
 
 - `rm -rf dist && vite build` with `write: ['dist/']` and
-  `outputs: { files: ['dist/**'] }` works on Linux too.
+  `outputs: { files: ['dist/**'] }` works on Linux too, in the
+  workspace's root project as well.
 - How: a directory grant the outputs claim whole (`dist/**`, no
   `!dist/…`) is copied into `.vx/tmp/` as hard links (no bytes copied)
   and mounted as the task's directory.
@@ -2842,6 +2858,8 @@ pack: {
 - A hidden workspace file the key does not hold fails nothing; a task
   that passes gets a warning naming it, cached or not (Prettier missing a
   root `.prettierrc` checks on its defaults).
+- A workspace folder hidden whole is named the same way (a docs build
+  globbing `../../packages/*/README.md` found it missing).
 - Never `.git` data or a credential file, nor a link to one.
 - Read through a link, it names the link (`libx.so.1`, not
   `libx.so.1.2`): a grant of the target alone leaves the link hidden.

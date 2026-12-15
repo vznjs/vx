@@ -555,7 +555,7 @@ async function classifyExit(
     violations.push({
       timestamp: new Date(),
       hint: true,
-      line: withheldLinkLine(node.id, w, project, at?.keying, cut),
+      line: withheldLinkLine(node.id, w, project, at?.keying, cut, node.config.dependsOn),
     })
   }
   // A placeholder the task never wrote is not its output: take it back

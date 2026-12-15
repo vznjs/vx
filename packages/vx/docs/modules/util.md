@@ -2014,6 +2014,8 @@ installing a handler; Node has no API for it.
 ```ts
 export function startedIgnoring(signal: 'SIGHUP' | 'SIGINT'): boolean
 export const IGNORED_SIGNALS_ENV = 'VX_IGNORED_SIGNALS' // a hand-off names the signals the global vx was started ignoring
+export function stopAsInit(pid = process.pid): void // as pid 1, a stop signal with no listener ends vx
+export const STOP_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } // one table, exitOnStop's and stopAsInit's
 ```
 
 - Linux reads the `SigIgn` mask in `/proc/self/status`: `self` is this
@@ -2031,10 +2033,19 @@ export const IGNORED_SIGNALS_ENV = 'VX_IGNORED_SIGNALS' // a hand-off names the 
   `vx watch` ask it before they install theirs, as does `vx lock`'s
   `exitOnStop` (a `nohup vx lock` died of the hang-up), and a removed handler
   does not bring the ignore back.
+- `stopAsInit`: the kernel gives pid 1 (vx as a container's command) no
+  default signal action, so Ctrl-C and `docker stop` did nothing to a verb
+  with no handler of its own (`vx lock` waiting on a config) (2026-12-15).
+- As pid 1, `bin.ts` installs a listener for SIGINT, SIGTERM and SIGHUP that
+  exits 130, 143 or 129 when no other listener holds the signal.
+- It keeps an ignore it started with (SIGINT, SIGHUP) and takes
+  `process.exit` first: a config evaluating in this thread swaps it for a throw.
 
 ### Tests
 
-`tests/signal-ignored.test.ts` (both answers for both signals, each from a fresh
+`tests/lock-config-spin.test.ts` (as pid 1 a stop ends vx with its code; a
+verb's own listener keeps it; `vx lock` as pid 1 in a pid namespace ends on
+SIGTERM while a config waits); `tests/signal-ignored.test.ts` (both answers for both signals, each from a fresh
 process, and a `vx run` and a `vx lock` started with SIGINT ignored running on through one); `tests/task-tree-kill.test.ts` and
 `tests/watch-signals.test.ts` (a nohup'd `vx run` and `vx watch` run on
 through a hang-up; each fails with the handler installed regardless).

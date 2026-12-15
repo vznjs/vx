@@ -212,6 +212,25 @@ export interface ExecuteSandbox {
    * one is noted. Only in this process, like `outputOwners`.
    */
   readonly unkeyedReads?: readonly { readonly path: string; readonly tasks: readonly string[] }[]
+  /**
+   * The globs a key holds inside an `unkeyedReads` folder (named by its
+   * `path`): a literal head, absolute, the pattern below it, and its list's
+   * `!` entries. A file one matches is keyed, so its read is no finding.
+   */
+  readonly unkeyedClaims?: readonly UnkeyedClaim[]
+}
+
+/** A glob's literal head (absolute, canonical) and the pattern below it. */
+export interface GlobPattern {
+  readonly head: string
+  readonly tail: string
+}
+
+/** A glob a key holds in an unkeyed folder (`ExecuteSandbox.unkeyedClaims`). */
+export interface UnkeyedClaim extends GlobPattern {
+  /** The `unkeyedReads` folder it lies in or over. */
+  readonly path: string
+  readonly except: readonly GlobPattern[]
 }
 
 /** A task and its declared outputs, as globs from the workspace root (`ExecuteSandbox.outputOwners`). */

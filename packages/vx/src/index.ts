@@ -280,12 +280,14 @@ export type {
   ExecuteSandbox,
   ExecutorCapabilities,
   MachineReport,
+  GlobPattern,
   OutputOwnerOf,
   ReadableOutputs,
   ResolvedSandboxConfig,
   ServerSpec,
   TaskExecutor,
   TaskPlacement,
+  UnkeyedClaim,
   WorkerAdvice,
 } from './exec/index.js'
 

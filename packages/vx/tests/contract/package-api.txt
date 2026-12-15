@@ -947,6 +947,7 @@ export interface ExecuteSandbox {
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
   readonly inputFiles?: () => Promise<readonly string[]>
   readonly unkeyedReads?: readonly { readonly path: string; readonly tasks: readonly string[] }[]
+  readonly unkeyedClaims?: readonly UnkeyedClaim[]
 }
 == type ExecutorCapabilities (src/exec/executor.ts)
 export interface ExecutorCapabilities {
@@ -1073,6 +1074,11 @@ export interface GitContext {
   commitSha: string | null
   branch: string | null
   dirty: boolean | null
+}
+== type GlobPattern (src/exec/executor.ts)
+export interface GlobPattern {
+  readonly head: string
+  readonly tail: string
 }
 == type GraphHookContext (src/orchestrator/plugin.ts)
 export interface GraphHookContext extends BaseContext {
@@ -2599,6 +2605,11 @@ export type Tone = 'ok' | 'warn' | 'error' | 'info'
 export interface TreeUsage {
   cpuMs: number
   rssBytes: number
+}
+== type UnkeyedClaim (src/exec/executor.ts)
+export interface UnkeyedClaim extends GlobPattern {
+  readonly path: string
+  readonly except: readonly GlobPattern[]
 }
 == type UploadTally (src/cache/cache.ts)
 export interface UploadTally {

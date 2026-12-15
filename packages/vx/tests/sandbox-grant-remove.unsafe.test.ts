@@ -25,7 +25,7 @@ import { stagedOutputs } from '../src/sandbox/binds.js'
 import { runSandboxed } from '../src/sandbox/runtime.js'
 import { removedMounts } from '../src/sandbox/violations.js'
 import { taskTmpRoot } from '../src/sandbox/tmp.js'
-import { STAGE_PUT_BACK, sweepStaging } from '../src/cache/index.js'
+import { stagePutBack, sweepStaging } from '../src/cache/index.js'
 import { run as runVx } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -101,6 +101,133 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
       owned: [dist()],
       tag: '0123456789abcdef',
     })
+
+  // A leftover this user cannot remove (another user's, from a killed
+  // `sudo vx run`) failed every run before it began.
+  it.skipIf(process.getuid?.() === 0)(
+    "a stage this user cannot remove leaves the run's sweep",
+    () => {
+      const dead = Bun.spawnSync(['true']).pid
+      const stage = path.join(dir, '.vx', 'tmp', `${dead.toString(36)}-0123456789abcdef`)
+      mkdirSync(path.join(stage, 'dist'), { recursive: true })
+      writeFileSync(path.join(stage, 'dist', 'a.js'), 'a')
+      chmodSync(path.join(dir, '.vx', 'tmp'), 0o555)
+      try {
+        expect(() => sweepStaging(dir)).not.toThrow()
+      } finally {
+        chmodSync(path.join(dir, '.vx', 'tmp'), 0o755)
+      }
+    },
+  )
+
+  // Mounts for the two tests below need a user namespace.
+  const userns =
+    process.platform === 'linux' &&
+    Bun.which('unshare') !== null &&
+    Bun.spawnSync(['unshare', '-rm', 'true']).exitCode === 0
+
+  // A volume mounted over `dist` cannot be renamed aside: staged, every
+  // restore failed, where the task only wrote into it. It stays a mount.
+  it.skipIf(!userns)('leaves a mount point unstaged', () => {
+    const script =
+      `const { stagedOutputs } = await import(${JSON.stringify(path.join(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'))});` +
+      `const s = stagedOutputs(${JSON.stringify(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()} -- sh`)}, ` +
+      `{ cwd: ${JSON.stringify(path.join(dir, 'app'))}, allowRead: [], allowWrite: [${JSON.stringify(dist())}], ` +
+      `granted: [${JSON.stringify(dist())}], owned: [${JSON.stringify(dist())}], tag: '0123456789abcdef' });` +
+      `console.log(s === undefined ? 'unstaged' : 'staged')`
+    const r = Bun.spawnSync([
+      'unshare',
+      '-rm',
+      'sh',
+      '-c',
+      `mount -t tmpfs t "$0" && exec "$1" -e "$2"`,
+      dist(),
+      process.execPath,
+      script,
+    ])
+    expect(r.stdout.toString().trim()).toBe('unstaged')
+  })
+
+  // A bind or a Docker volume on the checkout's own disk has its device:
+  // only the mount table tells it is one, and staged, every restore failed.
+  // One under the folder moves aside with it as well.
+  const stagedUnder = (mount: string): string => {
+    const other = path.join(dir, 'other')
+    mkdirSync(other)
+    mkdirSync(path.join(dist(), 'assets'))
+    const script =
+      `const { stagedOutputs } = await import(${JSON.stringify(path.join(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'))});` +
+      `const s = stagedOutputs(${JSON.stringify(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()} -- sh`)}, ` +
+      `{ cwd: ${JSON.stringify(path.join(dir, 'app'))}, allowRead: [], allowWrite: [${JSON.stringify(dist())}], ` +
+      `granted: [${JSON.stringify(dist())}], owned: [${JSON.stringify(dist())}], tag: '0123456789abcdef' });` +
+      `console.log(s === undefined ? 'unstaged' : 'staged')`
+    const r = Bun.spawnSync([
+      'unshare',
+      '-rm',
+      'sh',
+      '-c',
+      `${mount} exec "$1" -e "$2"`,
+      dist(),
+      process.execPath,
+      script,
+      other,
+    ])
+    return r.stdout.toString().trim()
+  }
+  it.skipIf(!userns)('stages the folder where nothing is mounted (control)', () => {
+    expect(stagedUnder('')).toBe('staged')
+  })
+  it.skipIf(!userns)('leaves a same-filesystem bind over the folder unstaged', () => {
+    expect(stagedUnder('mount --bind "$3" "$0" &&')).toBe('unstaged')
+  })
+  it.skipIf(!userns)('leaves a folder with a bind inside it unstaged', () => {
+    expect(stagedUnder('mount --bind "$3" "$0/assets" &&')).toBe('unstaged')
+  })
+
+  // overlayfs moves no directory a lower layer holds (EXDEV): in a
+  // container whose image built `dist` in an earlier layer, every sandboxed
+  // run failed putting the task's output back.
+  it.skipIf(!userns)("puts the task's output over a lower overlay layer's directory", () => {
+    const lower = path.join(dir, 'lower')
+    for (const d of ['upper', 'work', 'm']) mkdirSync(path.join(dir, d))
+    mkdirSync(path.join(lower, 'app', 'dist'), { recursive: true })
+    mkdirSync(path.join(lower, '.vx'))
+    writeFileSync(path.join(lower, 'app', 'dist', 'old.js'), 'old')
+    const m = path.join(dir, 'm')
+    const mdist = path.join(m, 'app', 'dist')
+    const binds = JSON.stringify(path.join(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'))
+    const script = `
+      const { stagedOutputs } = await import(${binds})
+      const fs = await import('node:fs')
+      const s = stagedOutputs(${JSON.stringify(`bwrap --tmpfs ${m} --bind ${mdist} ${mdist} -- sh`)}, {
+        cwd: ${JSON.stringify(path.join(m, 'app'))}, allowRead: [], allowWrite: [${JSON.stringify(mdist)}],
+        granted: [${JSON.stringify(mdist)}], owned: [${JSON.stringify(mdist)}], tag: '0123456789abcdef' })
+      const stage = / --bind (\\S+) /.exec(s.wrapped)[1]
+      fs.rmSync(stage + '/dist', { recursive: true })
+      fs.mkdirSync(stage + '/dist')
+      fs.writeFileSync(stage + '/dist/new.js', 'new')
+      s.restore()
+      console.log(JSON.stringify(fs.readdirSync(${JSON.stringify(mdist)})))`
+    const r = Bun.spawnSync([
+      'unshare',
+      '-rm',
+      'sh',
+      '-c',
+      'mount -t overlay o -o "userxattr,lowerdir=$0,upperdir=$1,workdir=$2" "$3" && exec "$4" -e "$5"',
+      lower,
+      path.join(dir, 'upper'),
+      path.join(dir, 'work'),
+      m,
+      process.execPath,
+      script,
+    ])
+    // The kernel leaves overlay's work/work at mode 0: a non-root clean-up fails on it.
+    chmodSync(path.join(dir, 'work', 'work'), 0o700)
+    expect([r.stdout.toString().trim(), r.stderr.toString().includes('could not put')]).toEqual([
+      '["new.js"]',
+      false,
+    ])
+  })
 
   it('stages a directory the line names only in its own write bind', () => {
     const s = stage('')
@@ -249,6 +376,51 @@ describe.skipIf(!available || process.platform !== 'linux')(
       expect(existsSync(path.join(dir, 'stray.txt'))).toBe(false)
     }, 30_000)
 
+    // `'dist/'` and `'dist'` name one grant: it was linked into the stage
+    // twice, the second threw, and nothing was staged.
+    it('stages a grant named twice once', async () => {
+      const dir = await app(
+        'rm -rf dist && mkdir dist && echo new > dist/new.js',
+        "'dist/', 'dist'",
+        owned,
+      )
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect(r.outcomes[0]?.status).toBe('success')
+      expect(readdirSync(path.join(dir, 'dist'))).toEqual(['new.js'])
+    }, 30_000)
+
+    // The root project's directory is the workspace's, masked whole and
+    // remounted read-only: its stage went read-only with it, and `rm -rf
+    // dist` failed in every root project (Docusaurus removes its build/).
+    it('lets a root task remove and rebuild it, and reports a write beside it', async () => {
+      const root_ = (command: string) =>
+        writeFile(
+          path.join(root, 'vx.config.mjs'),
+          `export default { tasks: { t: { ${owned} exec: {
+        command: '${command}', sandbox: { allow: { write: ['dist/'] } },
+      } } } }\n`,
+        )
+      await mkdir(path.join(root, 'dist'), { recursive: true })
+      await writeFile(path.join(root, 'dist', 'old.js'), 'old')
+      await root_('rm -rf dist && mkdir dist && echo new > dist/new.js')
+      const ok = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      // The one line kept is the pass-time note that it read no folder of its own.
+      const lines = (ok.outcomes[0]?.sandbox?.lines ?? []).filter(
+        (l) => !l.includes('granted no read of its own working directory'),
+      )
+      expect([ok.outcomes[0]?.status, lines]).toEqual(['success', []])
+      expect(readdirSync(path.join(root, 'dist'))).toEqual(['new.js'])
+      expect(
+        readdirSync(path.join(root, '.vx', 'tmp')).filter((n) => /-[0-9a-f]{16}$/.test(n)),
+      ).toEqual([])
+
+      await root_('rm -rf dist && mkdir dist && echo new > dist/new.js && echo x > stray.txt')
+      const r = await runVx({ cwd: root, tasks: ['t'], log: quiet })
+      expect(r.outcomes[0]?.status).toBe('failed')
+      expect(r.outcomes[0]?.sandbox?.lines?.some((l) => l.includes('stray.txt'))).toBe(true)
+      expect(existsSync(path.join(root, 'stray.txt'))).toBe(false)
+    }, 30_000)
+
     // The host's directory stays while the task runs: a concurrent task
     // still reads it, and a killed run loses nothing.
     it('keeps the host directory in place until the task ends', async () => {
@@ -304,10 +476,27 @@ describe.skipIf(!available || process.platform !== 'linux')(
       const stage = path.join(root, '.vx', 'tmp', `${dead.pid.toString(36)}-0123456789abcdef`)
       mkdirSync(path.join(stage, '.host-dist'), { recursive: true })
       await writeFile(path.join(stage, '.host-dist', 'old.js'), 'old')
-      await writeFile(path.join(stage, STAGE_PUT_BACK), path.join(dir, 'dist'))
+      await writeFile(stagePutBack(stage), path.join(dir, 'dist'))
       await rm(path.join(dir, 'dist'), { recursive: true })
       sweepStaging(root)
       expect([readdirSync(path.join(dir, 'dist')), existsSync(stage)]).toEqual([['old.js'], false])
+      expect(existsSync(stagePutBack(stage))).toBe(false)
+    })
+
+    // The stage is the task's writable directory: a list it planted there
+    // named any absent path, and a sweep after a killed run renamed the
+    // task's `.host-<name>` there, outside every grant.
+    it('a put-back list the task wrote in its stage is not followed', async () => {
+      await app('true', "'dist/'", owned)
+      const dead = Bun.spawn(['true'])
+      await dead.exited
+      const stage = path.join(root, '.vx', 'tmp', `${dead.pid.toString(36)}-0123456789abcdef`)
+      const escaped = path.join(root, 'escaped')
+      mkdirSync(path.join(stage, '.host-escaped'), { recursive: true })
+      await writeFile(path.join(stage, '.host-escaped', 'hook'), 'planted')
+      await writeFile(path.join(stage, '.vx-put-back'), escaped)
+      sweepStaging(root)
+      expect([existsSync(escaped), existsSync(stage)]).toEqual([false, false])
     })
 
     // The refusal was the tool's `Read-only file system` alone, no word

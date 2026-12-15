@@ -851,6 +851,173 @@ export default [
     steps: [{ run: 'build', expect: { exit: 0, files: { 'out/a.txt': 'a\n' } } }],
   }),
 
+  // A root project's folder is the workspace's, held read-only: `rm -rf
+  // out` failed there while a project below the root could remove its own.
+  defineCase({
+    id: 'sandbox/root-clean-and-rebuild-output-dir-passes',
+    category: 'sandbox',
+    kind: 'correctness',
+    title: 'An isolated root task may delete its whole output folder and write it again',
+    why: 'A repository of one package builds at the workspace root, and `rm -rf dist && tsc` is how a great many builds start. The folder is a declared output there as anywhere. Isolation that allows this only below the root fails the same build in a repository of one package.',
+    from: ['sandbox-grant-remove.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            build: {
+              command: 'rm -rf out && mkdir out && cat src/a.txt > out/a.txt',
+              inputs: ['src/**'],
+              outputs: ['out/**'],
+              sandbox: { read: ['src'], write: ['out/'] },
+            },
+          },
+          files: { 'src/a.txt': 'a\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { 'out/a.txt': 'a\n' } } },
+      { write: { 'src/a.txt': 'b\n' } },
+      { run: 'build', expect: { exit: 0, files: { 'out/a.txt': 'b\n' } } },
+    ],
+  }),
+
+  // A root project's read of its folder is cut around the workspace's
+  // walls, and a link among its entries was bound as its target: a
+  // committed `CLAUDE.md -> AGENTS.md` read as a plain file.
+  defineCase({
+    id: 'sandbox/root-read-keeps-a-top-level-link',
+    category: 'sandbox',
+    kind: 'correctness',
+    title: 'An isolated root task sees a committed link at the top of the repository as a link',
+    why: 'Repositories keep links at their top (`CLAUDE.md` pointing at `AGENTS.md`, `docs` at a built folder). A task of the root package that reads its folder must see them as the links they are, or git calls the clean tree changed and a build stamps itself dirty.',
+    from: ['sandbox-git-discovery.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            build: {
+              command: 'mkdir -p out && readlink CLAUDE.md > out/l.txt',
+              inputs: ['AGENTS.md', 'CLAUDE.md'],
+              outputs: ['out/**'],
+              sandbox: { read: ['.'] },
+            },
+          },
+          files: { 'AGENTS.md': 'a\n' },
+        },
+      },
+    },
+    steps: [
+      { link: { 'CLAUDE.md': 'AGENTS.md' } },
+      { commit: 'link' },
+      { run: 'build', expect: { exit: 0, files: { 'out/l.txt': 'AGENTS.md\n' } } },
+    ],
+  }),
+
+  // A root project's link laid as a link was still judged a link the
+  // sandbox lacks: a granted write through it landed, and was reported.
+  defineCase({
+    id: 'sandbox/root-write-through-a-top-level-link-passes',
+    category: 'sandbox',
+    kind: 'correctness',
+    title: 'An isolated root task writes through a top-level link into a folder it may write',
+    why: 'A repository links a folder at its top (`node_modules` into a store, `cache` into a build folder). A root task granted the folder the link leads to writes through the link, as every tool does, and that write is the one it was granted.',
+    from: ['sandbox-git-discovery.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            build: {
+              command: 'mkdir -p out && echo x > cache/f && cp cache/f out/f',
+              inputs: ['a.txt', 'cache', 'store/keep'],
+              outputs: ['out/**'],
+              sandbox: { read: ['.'], write: ['store/', 'out/'] },
+            },
+          },
+          files: { 'a.txt': 'a\n', 'store/keep': '' },
+        },
+      },
+    },
+    steps: [
+      { link: { cache: 'store' } },
+      { commit: 'link' },
+      { run: 'build', expect: { exit: 0, files: { 'out/f': 'x\n' } } },
+    ],
+  }),
+
+  // A write grant naming a top-level link of a root project lays that
+  // link itself; laid twice, the task failed before it started.
+  defineCase({
+    id: 'sandbox/root-write-grant-on-a-top-level-link-runs',
+    category: 'sandbox',
+    kind: 'correctness',
+    title:
+      'An isolated root task granted a write through a top-level link to its build folder runs',
+    why: 'A repository keeps its build in a folder and links a familiar name to it (`out` to `build/out`). A root task granted the link writes its build there, as it would with no sandbox.',
+    from: ['sandbox-git-discovery.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            build: {
+              command: 'cp a.txt out/a.txt',
+              inputs: ['a.txt', 'out', 'build/out/keep'],
+              outputs: ['build/out/a.txt'],
+              sandbox: { read: ['.'], write: ['out/'] },
+            },
+          },
+          files: { 'a.txt': 'a\n', 'build/out/keep': '' },
+        },
+      },
+    },
+    steps: [
+      { link: { out: 'build/out' } },
+      { commit: 'link' },
+      { run: 'build', expect: { exit: 0, files: { 'build/out/a.txt': 'a\n' } } },
+    ],
+  }),
+
+  // A write grant naming a top-level link to a file: the link was bound
+  // as its target, read-only, and the task's write through it failed.
+  defineCase({
+    id: 'sandbox/root-write-grant-on-a-top-level-file-link-runs',
+    category: 'sandbox',
+    kind: 'correctness',
+    title: 'An isolated root task granted a write through a top-level link to a file runs',
+    why: 'A repository links a familiar file name to a file elsewhere (`version.txt` to `build/version.txt`). A root task granted the link writes through it, as it would with no sandbox.',
+    from: ['sandbox-git-discovery.unsafe'],
+    needs: ['sandbox'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            build: {
+              command: 'cat a.txt > o.txt',
+              inputs: ['a.txt', 'o.txt', 'build/keep'],
+              outputs: ['build/o.txt'],
+              sandbox: { read: ['.'], write: ['o.txt'] },
+            },
+          },
+          files: { 'a.txt': 'a\n', 'build/keep': '' },
+        },
+      },
+    },
+    steps: [
+      { link: { 'o.txt': 'build/o.txt' } },
+      { commit: 'link' },
+      { run: 'build', expect: { exit: 0, files: { 'build/o.txt': 'a\n' } } },
+    ],
+  }),
+
   // PR 6335: past the cap on one argument, the sandbox's mounts went to a
   // file and vx's own edits of the line were skipped: a link beside a
   // folder punched around a deep write grant was gone.

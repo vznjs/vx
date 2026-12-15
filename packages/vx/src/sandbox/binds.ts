@@ -9,6 +9,7 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   realpathSync,
   rmSync,
@@ -29,7 +30,7 @@ import {
 } from './paths.js'
 import { lstatOrAbsent, notify, statOrAbsent, UserError } from '../util/index.js'
 import { rootConfigPaths } from './deny-scan.js'
-import { removeStage, renameDirAcross, STAGE_PUT_BACK } from '../cache/index.js'
+import { dropStage, holdStage, removeStage, renameDirAcross, stagePutBack } from '../cache/index.js'
 import { shellQuote } from '../exec/index.js'
 import type { ResolvedSandboxConfig } from '../exec/index.js'
 import type { SandboxedRunArgs } from './runtime.js'
@@ -482,6 +483,28 @@ export function punchWalls(readPath: string, walls: readonly string[]): string[]
 }
 
 /**
+ * The entries a read cut around the walls (`punchWalls`) left, as the
+ * grant names them. One that is a link is laid as that link
+ * (`punchedLinks`), so its target is granted only by a grant of its own:
+ * read as granted, a root `wslink -> other` hid the nested project's
+ * refused read from the report.
+ */
+export function cutReads(
+  walled: { readonly reads: readonly string[]; readonly walls: readonly string[] } | undefined,
+): Set<string> {
+  return new Set(
+    walled === undefined ? [] : walled.reads.flatMap((r) => punchWalls(r, walled.walls)),
+  )
+}
+
+/** The entries of `cutReads` that are links, each laid as that link. */
+export function cutLinks(
+  walled: { readonly reads: readonly string[]; readonly walls: readonly string[] } | undefined,
+): Set<string> {
+  return new Set([...cutReads(walled)].filter((r) => lstatOrAbsent(r)?.isSymbolicLink() === true))
+}
+
+/**
  * Expand a read grant so it is never an ANCESTOR of a write grant.
  *
  * bwrap builds the sandbox out of mounts, and SRT emits them write-first:
@@ -846,6 +869,8 @@ function stagePlan(
       words: RegExpMatchArray[]
       end: number
       mask: { at: number; path: string }
+      /** The word indexes of `--remount-ro <cwd>` where the mask is the task's directory: dropped, or they take the stage. */
+      remounts: number[]
       stageRoot: string
     }
   | undefined {
@@ -860,11 +885,21 @@ function stagePlan(
       return o
     }
   })
-  const dirs = opts.granted.filter((g) => {
+  // A grant named twice (`out/` and `out`) is staged once: a second link
+  // tree over the first threw, and nothing was staged.
+  let mounts: ReadonlySet<string> | undefined
+  const dirs = [...new Set(opts.granted)].filter((g) => {
     if (path.dirname(g) !== cwd || !isMountableLiteral(g) || !owned.includes(g)) return false
     if (opts.linked?.some((l) => l.target === g || atOrUnder(l.target, g))) return false
     try {
-      return lstatSync(g).isDirectory()
+      const st = lstatSync(g)
+      // A mount point (a volume over `dist`) cannot be renamed aside: staged,
+      // the restore failed every run where the task alone wrote into it. One
+      // from the same filesystem (a bind, a Docker volume on the host's disk
+      // over a bound checkout) has the same device: only the mount table names
+      // it. One under it (`dist/assets`) would move aside with it too.
+      if (!st.isDirectory() || st.dev !== lstatSync(cwd).dev) return false
+      return ![...(mounts ??= mountPoints())].some((m) => atOrUnder(m, g))
     } catch {
       return false
     }
@@ -902,14 +937,23 @@ function stagePlan(
     const m = unquoted(words[i + 1]![0])
     if (atOrUnder(cwd, m)) masks.push({ at: i + 1, path: m })
   }
-  // A mask AT the task's directory is remounted read-only after the stage
-  // would be bound there, and the stage with it.
-  if (masks.length === 0 || masks.some((m) => m.path === cwd)) return undefined
+  if (masks.length === 0) return undefined
   masks.sort((a, b) => b.path.length - a.path.length || b.at - a.at)
   const mask = masks[0]!
+  // A mask AT the task's directory (the workspace's root project) is
+  // remounted read-only after the stage is bound there, and the stage with
+  // it: `rm -rf dist` met "Read-only file system" in every root project.
+  // That remount goes; the stage is writable as it is under a deeper mask,
+  // and a write beside the outputs is reported and goes with the stage.
+  const remounts: number[] = []
+  if (mask.path === cwd) {
+    for (let i = mask.at; i < end - 1; i++)
+      if (words[i]![0] === '--remount-ro' && unquoted(words[i + 1]![0]) === cwd) remounts.push(i)
+    if (remounts.length === 0) return undefined
+  }
   const stageRoot = nearestVx(cwd)
   if (stageRoot === undefined) return undefined
-  return { dirs, words, end, mask, stageRoot }
+  return { dirs, words, end, mask, remounts, stageRoot }
 }
 
 /**
@@ -918,6 +962,26 @@ function stagePlan(
  */
 export function stageableGrants(wrapped: string, opts: Omit<StageOpts, 'tag' | 'owned'>): string[] {
   return stagePlan(wrapped, { ...opts, owned: opts.granted })?.dirs ?? []
+}
+
+/** Linux: every mount point this process sees, from `/proc/self/mountinfo`; empty where unread. */
+function mountPoints(): ReadonlySet<string> {
+  let text: string
+  try {
+    text = readFileSync('/proc/self/mountinfo', 'utf8')
+  } catch {
+    return new Set()
+  }
+  // The fifth field, with space, tab, newline and backslash octal-escaped.
+  return new Set(
+    text
+      .split('\n')
+      .map((line) => line.split(' ')[4])
+      .filter((at): at is string => at !== undefined)
+      .map((at) =>
+        at.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(Number.parseInt(o, 8))),
+      ),
+  )
 }
 
 /**
@@ -945,7 +1009,7 @@ export function stagedOutputs(
 ): { wrapped: string; restore: () => void; dirs: readonly string[] } | undefined {
   const plan = stagePlan(wrapped, opts)
   if (plan === undefined) return undefined
-  const { dirs, words, end, mask, stageRoot } = plan
+  const { dirs, words, end, mask, remounts, stageRoot } = plan
   const { cwd } = opts
   // Named as a restore's staging is, so a killed run's is swept (`sweepStaging`).
   const stage = path.join(stageRoot, 'tmp', `${process.pid.toString(36)}-${opts.tag}`)
@@ -956,8 +1020,7 @@ export function stagedOutputs(
     // renames otherwise left it only in the stage, which the next run
     // sweeps (`sweepStaging` puts it back).
     for (const d of dirs) removeStage(path.join(stage, `.host-${path.basename(d)}`))
-    rmSync(path.join(stage, STAGE_PUT_BACK), { recursive: true, force: true })
-    writeFileSync(path.join(stage, STAGE_PUT_BACK), dirs.join('\n'))
+    writeFileSync(stagePutBack(stage), dirs.join('\n'))
     for (const d of dirs) {
       const fresh = path.join(stage, path.basename(d))
       const old = path.join(stage, `.host-${path.basename(d)}`)
@@ -971,7 +1034,19 @@ export function stagedOutputs(
       try {
         renameDirAcross(d, old)
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        const code = (err as NodeJS.ErrnoException).code
+        // overlayfs (a container, an earlier Docker layer's `dist`) moves no
+        // directory a lower layer holds: every sandboxed run failed. The
+        // task's replaces it outright; a kill before it lands loses the
+        // host's, which the next run makes again.
+        if (code === 'EXDEV') {
+          try {
+            removeStage(d)
+          } catch {
+            failed.push(d)
+            continue
+          }
+        } else if (code !== 'ENOENT') {
           failed.push(d)
           continue
         }
@@ -989,19 +1064,26 @@ export function stagedOutputs(
       }
     }
     // A directory that went neither way is still in the stage: the next sweep puts it back.
-    if (failed.length === 0) removeStage(stage)
+    if (failed.length === 0) {
+      removeStage(stage)
+      rmSync(stagePutBack(stage), { force: true })
+      dropStage(stage)
+    }
     if (failed.length > 0)
       throw new Error(`vx: could not put the task's output back in place: ${failed.join(', ')}`)
   }
   try {
     mkdirSync(stage, { recursive: true })
+    holdStage(stage)
     for (const d of dirs) linkTree(d, path.join(stage, path.basename(d)))
   } catch {
     rmSync(stage, { recursive: true, force: true })
+    dropStage(stage)
     return undefined
   }
   // Drop each staged directory's binds; bind the stage as the task's directory after the mask.
   const drop = new Set<number>()
+  for (const r of remounts) drop.add(r).add(r + 1)
   for (let i = 0; i < end - 2; i++) {
     if (words[i]![0] !== '--bind') continue
     const dest = unquoted(words[i + 2]![0])

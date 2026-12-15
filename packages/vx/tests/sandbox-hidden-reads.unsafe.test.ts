@@ -148,7 +148,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     "vx: the task read another task's declared output: ../lib/out/x.txt (lib#build's). If " +
     'its output depends on them, depend on lib#build (`dependsOn`): that edge keys them, ' +
     'and `vx lock` refuses them in inputs without it.'
-  const others = async (command: string, dependsOn: string[] = []) => {
+  const others = async (command: string, dependsOn: string[] = [], tasks = '') => {
     await addProject(root, 'lib', {
       config: `export default { tasks: { build: {
         exec: { command: 'mkdir -p out && echo L > out/x.txt' },
@@ -160,7 +160,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
         exec: { command: ${JSON.stringify(command)},
           sandbox: { allow: { read: ['.'], write: ['out.txt'] } } },
         dependsOn: ${JSON.stringify(dependsOn)},
-        cache: true, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] },
+        cache: true, inputs: { files: ['src/**']${tasks} }, outputs: { files: ['out.txt'] },
       } } }\n`,
     })
     expect((await run({ cwd: root, tasks: ['lib#build'], log: quiet })).outcomes[0]?.status).toBe(
@@ -205,6 +205,30 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect(await others('cat < ../lib/out/x.txt > out.txt', ['lib#build'])).toEqual(['success', []])
   })
 
+  // `inputs.tasks: []` keeps the order and cuts the key: the note offered
+  // only a grant, whose read then warned to count the task. Counting it
+  // keys and shows the output in one step.
+  it("names the count for a dependency's output inputs.tasks leaves out", async () => {
+    expect(await others('cat < ../lib/out/x.txt > out.txt', ['lib#build'], ', tasks: []')).toEqual([
+      'failed',
+      [
+        HID(x(), '../lib/out/x.txt'),
+        'vx: the task read the declared output of a task it depends on, which its key folds ' +
+          "none of: ../lib/out/x.txt (lib#build's). If its output depends on them, count " +
+          'lib#build in `inputs.tasks`: its key then moves with theirs.',
+      ],
+    ])
+    // Followed, the output shows and is keyed.
+    const config = path.join(root, 'packages/app/vx.config.mjs')
+    await writeFile(
+      config,
+      (await Bun.file(config).text()).replace('tasks: []', "tasks: ['lib#build']"),
+    )
+    const r = await run({ cwd: root, tasks: ['app#t'], log: quiet })
+    const t = r.outcomes.find((o) => o.node.id === 'app#t')
+    expect([t?.status, t?.sandbox?.lines ?? []]).toEqual(['success', []])
+  })
+
   // A program a task ran loaded `libcjson.so.1` from a dependency's
   // dependency, found it hidden, took the system's older copy and passed
   // on the wrong library, named nowhere. A pass is named too, cached or not.
@@ -217,6 +241,39 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
           "it, e.g. `allow: { read: ['../../tsconfig.base.json'] }`.",
       ],
     ])
+  })
+
+  // A folder the wall hid whole: `ls ../../docs || true` (a docs build
+  // globbing a sibling folder) found it missing and passed on nothing,
+  // named only beside a failure.
+  it('names a hidden folder beside a passing task, and its grant passes clean', async () => {
+    await mkdir(path.join(root, 'docs'))
+    await writeFile(path.join(root, 'docs/a.md'), 'A\n')
+    expect(await outcome('ls ../../docs || true')).toEqual([
+      'success',
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/docs. If the task reads one, grant ` +
+          "it, e.g. `allow: { read: ['../../docs'] }`.",
+      ],
+    ])
+    await addProject(root, 'app', {
+      config: `export default { tasks: { t: { exec: {
+        command: 'ls ../../docs | grep -q a.md',
+        sandbox: { allow: { read: ['.', '../../docs'] } },
+      } } } }\n`,
+    })
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines ?? []]).toEqual(['success', []])
+  })
+
+  // Module resolution walks up through the `node_modules` folders above
+  // the project; the two the sandbox grants show, so a pass names none.
+  it('CONTROL: a pass resolving a root dependency names no folder', async () => {
+    await mkdir(path.join(root, 'node_modules/dep'), { recursive: true })
+    await writeFile(path.join(root, 'node_modules/dep/index.js'), 'module.exports = 1\n')
+    await writeFile(path.join(root, 'node_modules/dep/package.json'), '{"name":"dep"}\n')
+    expect(await outcome(`${process.execPath} -e "require('dep')"`)).toEqual(['success', []])
   })
 
   // `libcjson.so.1 -> libcjson.so.1.7.19`: the note named the target, whose
@@ -764,15 +821,11 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
     expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])
   })
 
-  it('CONTROL: a pass that lists a hidden folder or stats the repository names nothing', async () => {
-    await mkdir(path.join(root, 'shared'))
-    await writeFile(path.join(root, 'shared', 'a.txt'), 'a\n')
+  // A hidden folder is named (above, 'names a hidden folder beside a
+  // passing task'): its note names a grant, which keys nothing.
+  it('CONTROL: a pass that stats the repository names nothing', async () => {
     await addProject(root, 'app', {
-      config: cached(
-        '(ls ../../shared; test -d ../../.git) >/dev/null 2>&1; echo ok > out.txt',
-        ['.'],
-        [],
-      ),
+      config: cached('(test -d ../../.git) >/dev/null 2>&1; echo ok > out.txt', ['.'], []),
     })
     const o = await t()
     expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])

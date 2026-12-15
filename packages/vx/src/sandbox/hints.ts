@@ -268,9 +268,11 @@ export async function addHints(
   // pass was saved; plain, it failed. An uncached task too: a program a
   // task ran loaded `libcjson.so.1` from a dependency's dependency, found
   // it hidden, fell back to the system's older copy, and passed on the
-  // wrong library. Only files in the workspace: outside it the wall hides
-  // credentials alone. A walled path (`.git`) has no grant to give, and a
-  // directory's grant would key all of it.
+  // wrong library. Only paths in the workspace: outside it the wall hides
+  // credentials alone. A walled path (`.git`) has no grant to give. A
+  // folder too: `ls ../sdir || true`, a docs build globbing
+  // `../../packages/*/README.md`, found it missing, passed on nothing and
+  // was named nowhere, where a failure named it.
   const workspace = args.keyRoot ?? args.baseDenyRead[0]
   if (exitCode === 0 && workspace !== undefined) {
     const root = toRealPath(workspace)
@@ -296,7 +298,7 @@ export async function addHints(
             // be told how to reach it (fix.ts, Security 2026-10-12).
             !isCredential(q, []),
         ) &&
-        statOrAbsent(p)?.isFile() === true
+        statOrAbsent(p) !== undefined
       )
     })
     if (hidden.length > 0)
@@ -828,6 +830,16 @@ async function hiddenReadsNotes(
   }))
   const edge = othersOutputsHint(records, args.reportWithin, known.root, known.owners, [], 'read')
   if (edge !== undefined) notes.push(edge)
+  // A dependency's output `inputs.tasks` leaves out is hidden the same:
+  // counting it, not a grant, keys and opens it.
+  const cut = await unkeyedBy(new Set(records.map((r) => r.path!)), args)
+  const count = unkeyedOutputsHint(
+    records.filter((r) => cut.has(r.path!)),
+    args.reportWithin,
+    known.root,
+    known.owners,
+  )
+  if (count !== undefined) notes.push(count)
   return notes
 }
 
@@ -1089,6 +1101,31 @@ export function unkeyedReadsNote(
       if (u !== undefined || at === path.dirname(at)) return u
     }
   }
+  // This task's own write grant at or inside such a folder is its own
+  // state: two tasks keeping a tool cache in `node_modules/.cache/tool/`
+  // each read their own file there, which no dependency wrote.
+  const own = args.config.allowWrite.map((g) => toRealPath(path.resolve(args.cwd, g)))
+  const owned = (p: string, at: string): boolean =>
+    own.some((w) => atOrUnder(p, w) && atOrUnder(w, at))
+  // A glob a key holds in the folder: its files are keyed (`grantedElsewhere`).
+  // Compiled once: a lint's reads are thousands.
+  const matcher = (c: { head: string; tail: string }) => {
+    const all = c.tail === '' || c.tail === '**' || c.tail === '**/*'
+    const glob = all ? undefined : new Bun.Glob(c.tail)
+    return (p: string) =>
+      atOrUnder(p, c.head) && (glob === undefined || glob.match(relPosix(c.head, p)))
+  }
+  const claims = new Map<
+    string,
+    Array<{ holds: (p: string) => boolean; except: Array<(p: string) => boolean> }>
+  >()
+  for (const c of args.unkeyedClaims ?? [])
+    claims.set(c.path, [
+      ...(claims.get(c.path) ?? []),
+      { holds: matcher(c), except: c.except.map(matcher) },
+    ])
+  const claimed = (p: string, u: (typeof unkeyed)[number]): boolean =>
+    (claims.get(u.path) ?? []).some((c) => c.holds(p) && !c.except.some((e) => e(p)))
   for (const c of deniedCalls(trace, args.cwd, true)) {
     if (c.read !== true || c.errno !== '') continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
@@ -1097,7 +1134,15 @@ export function unkeyedReadsNote(
     if (read.has(p)) continue
     const u = wallOf(p)
     // A folder listed is a walk, not a read (`othersOutputReadsNote`).
-    if (u !== undefined && !listed(c.syscall, p) && !ignored(p)) read.set(p, u.tasks)
+    if (
+      u !== undefined &&
+      !listed(c.syscall, p) &&
+      !ignored(p) &&
+      !owned(p, u.path) &&
+      !claimed(p, u)
+    ) {
+      read.set(p, u.tasks)
+    }
   }
   if (read.size === 0) return undefined
   const root = args.keyRoot ?? args.cwd
@@ -1112,8 +1157,8 @@ export function unkeyedReadsNote(
     timestamp: new Date(),
     hint: true,
     line:
-      `vx: the task read files git ignores that no task declares in its outputs: ` +
-      `${shown.slice(0, 3).join(', ')}${more}. No key holds them and no hit lays them, so ` +
+      `vx: the task read files no key holds that no task declares in its outputs: ` +
+      `${shown.slice(0, 3).join(', ')}${more}. No hit lays them, so ` +
       `after a branch switch they can be another branch's. If ${who} writes them and this ` +
       `task's output depends on them, declare them in that task's outputs; if they are a ` +
       `cache, list them in this task's \`exec.sandbox.ignore.read\`, e.g. '${cache}'.`,
