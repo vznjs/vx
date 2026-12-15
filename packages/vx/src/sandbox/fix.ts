@@ -706,21 +706,6 @@ export function sandboxFix(
     for (const g of fix.read)
       if (ancestors(g, false).some((d) => named.has(d) && covers(d, g))) fix.read.delete(g)
   }
-  // A tool that makes a directory atomically makes `<name><random>` first and
-  // renames it (`cargo build`'s `targetoAvQw2`). With `<name>/` granted, vx
-  // makes it before the run and the tool makes no temp; granted, the temp's
-  // name was an empty directory vx made in the project every run.
-  const writeDirs = new Set([...fix.write].filter((g) => g.endsWith('/')))
-  for (const g of writeDirs) {
-    const temp = g.slice(0, -1)
-    for (let n = 6; n <= 8; n++) {
-      const d = `${temp.slice(0, -n)}/`
-      if (d !== g && writeDirs.has(d) && isTempOf(temp, d.slice(0, -1))) {
-        fix.write.delete(g)
-        break
-      }
-    }
-  }
   // A write grant reads too: a read it covers is no grant of its own.
   const bare = (g: string): string => g.replace(/\\(.)/g, '$1')
   const writes = [...fix.write].map(bare)
@@ -791,18 +776,6 @@ function ancestors(g: string, withSlash: boolean): string[] {
   for (let i = g.indexOf('/'); i !== -1; i = g.indexOf('/', i + 1))
     out.push(g.slice(0, withSlash ? i + 1 : i))
   return out
-}
-
-/**
- * Whether `temp` is `name` and a temp suffix in the same directory: 6 to 8
- * of `[A-Za-z0-9_]`, as Rust's tempfile, Node's `mkdtemp` and Python's
- * `mkdtemp` add, with an uppercase letter, digit or `_` among them so a
- * word (`dist` beside `distribution`) is no temp.
- */
-function isTempOf(temp: string, name: string): boolean {
-  if (!temp.startsWith(name)) return false
-  const suffix = temp.slice(name.length)
-  return /^[A-Za-z0-9_]{6,8}$/.test(suffix) && /[A-Z0-9_]/.test(suffix)
 }
 
 /**
