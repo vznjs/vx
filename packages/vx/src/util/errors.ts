@@ -273,6 +273,16 @@ export function gitSpawnRefusal(cwd: string): UserError {
  * run already said this.
  */
 export function notAWorkTree(cwd: string, stderr = ''): UserError {
+  // A `.git` file naming a repository that is not there (a worktree or a
+  // submodule mounted without it, as a container's bind): `git init` is no fix.
+  const gone = /not a git repository: (.+)$/m.exec(stderr)?.[1]
+  if (gone !== undefined)
+    return new UserError(
+      `vx requires git — the checkout at ${cwd} names its repository ${gone}, which git cannot open: ` +
+        `a worktree or submodule whose repository is not here. Make that repository reachable ` +
+        `at that path, or run from a full clone.`,
+      'VX_E_NO_GIT',
+    )
   return new UserError(
     `vx requires git — ${cwd} is not inside a git work tree. ` +
       `Run 'git init' in your workspace root.${stderr ? ` (git: ${stderr})` : ''}`,
