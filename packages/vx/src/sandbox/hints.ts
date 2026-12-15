@@ -1105,14 +1105,17 @@ export function unkeyedReadsNote(
     return (p: string) =>
       atOrUnder(p, c.head) && (glob === undefined || glob.match(relPosix(c.head, p)))
   }
-  const claims = new Map(
-    unkeyed.map((u) => [
-      u,
-      (u.claimed ?? []).map((c) => ({ holds: matcher(c), except: c.except.map(matcher) })),
-    ]),
-  )
+  const claims = new Map<
+    string,
+    Array<{ holds: (p: string) => boolean; except: Array<(p: string) => boolean> }>
+  >()
+  for (const c of args.unkeyedClaims ?? [])
+    claims.set(c.path, [
+      ...(claims.get(c.path) ?? []),
+      { holds: matcher(c), except: c.except.map(matcher) },
+    ])
   const claimed = (p: string, u: (typeof unkeyed)[number]): boolean =>
-    (claims.get(u) ?? []).some((c) => c.holds(p) && !c.except.some((e) => e(p)))
+    (claims.get(u.path) ?? []).some((c) => c.holds(p) && !c.except.some((e) => e(p)))
   for (const c of deniedCalls(trace, args.cwd, true)) {
     if (c.read !== true || c.errno !== '') continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)

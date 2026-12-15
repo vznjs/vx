@@ -850,15 +850,8 @@ export interface ExecuteSandbox {
   readonly readableDeps?: readonly ReadableOutputs[]
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
   readonly inputFiles?: () => Promise<readonly string[]>
-  readonly unkeyedReads?: readonly {
-    readonly path: string
-    readonly tasks: readonly string[]
-    readonly claimed?: readonly {
-      readonly head: string
-      readonly tail: string
-      readonly except: readonly { readonly head: string; readonly tail: string }[]
-    }[]
-  }[]
+  readonly unkeyedReads?: readonly { readonly path: string; readonly tasks: readonly string[] }[]
+  readonly unkeyedClaims?: readonly UnkeyedClaim[]
 }
 ```
 
@@ -1102,6 +1095,19 @@ export interface GitContext {
   commitSha: string | null
   branch: string | null
   dirty: boolean | null
+}
+```
+
+## `GlobPattern`
+
+type · `src/exec/executor.ts`
+
+A glob's literal head (absolute, canonical) and the pattern below it.
+
+```ts
+export interface GlobPattern {
+  readonly head: string
+  readonly tail: string
 }
 ```
 
@@ -3765,6 +3771,19 @@ export function print(stream: StreamName, ...blocks: Block[]): void
 export function say(t: Tone, line: string, stream: StreamName = 'err'): void
 export function transient(line: Inline): () => void
 export type StreamName = 'out' | 'err'
+```
+
+## `UnkeyedClaim`
+
+type · `src/exec/executor.ts`
+
+A glob a key holds in an unkeyed folder (`ExecuteSandbox.unkeyedClaims`).
+
+```ts
+export interface UnkeyedClaim extends GlobPattern {
+  readonly path: string
+  readonly except: readonly GlobPattern[]
+}
 ```
 
 ## `UserError`

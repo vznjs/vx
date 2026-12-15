@@ -1,6 +1,6 @@
 // The request one attempt hands its executor.
 
-import type { ExecuteRequest, OutputOwnerOf } from '../exec/index.js'
+import type { ExecuteRequest, GlobPattern, OutputOwnerOf, UnkeyedClaim } from '../exec/index.js'
 import os from 'node:os'
 import path from 'node:path'
 import { atOrUnder, dependencyReads, sandboxRequestFor, toRealPath } from '../sandbox/index.js'
@@ -113,14 +113,16 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
         ...(c.linkedWrites ?? []).flatMap((l) => [l.link, l.target]),
       ]
     : undefined
+  const elsewhere =
+    local && process.platform === 'linux'
+      ? grantedElsewhere(readable, node, args.run.workspaceRoot)
+      : { reads: [], claims: [] }
   const unkeyed = [
     ...sb.unkeyed.map((u) => ({
       path: u.path,
       tasks: readable.filter((d) => d.projectDir === u.dir).map((d) => d.id),
     })),
-    ...(local && process.platform === 'linux'
-      ? grantedElsewhere(readable, node, args.run.workspaceRoot)
-      : []),
+    ...elsewhere.reads,
   ]
   const owners = args.run.outputOwners
   let ownersOf: Promise<{ root: string; owners: readonly OutputOwnerOf[] }> | undefined
@@ -149,6 +151,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
           outputOwners: () =>
             (ownersOf ??= owners(node).then((o) => ({ root: args.run.workspaceRoot, owners: o }))),
           ...(unkeyed.length === 0 ? {} : { unkeyedReads: unkeyed }),
+          ...(elsewhere.claims.length === 0 ? {} : { unkeyedClaims: elsewhere.claims }),
         }
       : sb.sandbox
   // An uncached task keys no file list up front: resolved only when the
@@ -188,11 +191,7 @@ interface Globs {
   readonly files?: readonly string[]
   readonly workspaceFiles?: readonly string[]
 }
-/** A glob's literal head (absolute, canonical) and the pattern below it. */
-interface Pattern {
-  readonly head: string
-  readonly tail: string
-}
+type Pattern = GlobPattern
 /** A glob a key holds, less the `!` entries of its list. */
 interface Claim extends Pattern {
   readonly except: readonly Pattern[]
@@ -247,7 +246,7 @@ function grantedElsewhere(
   readable: readonly Writer[],
   reader: Reader,
   workspaceRoot: string,
-): Array<{ path: string; tasks: string[]; claimed?: Claim[] }> {
+): { reads: Array<{ path: string; tasks: string[] }>; claims: UnkeyedClaim[] } {
   const root = toRealPath(workspaceRoot)
   const home = toRealPath(reader.projectDir)
   const keyed = claimsOf(reader.config.inputs, reader.projectDir, workspaceRoot)
@@ -281,9 +280,9 @@ function grantedElsewhere(
       })
     }
   }
-  return [...out].map(([p, { tasks, claimed }]) => ({
-    path: p,
-    tasks,
-    ...(claimed.length === 0 ? {} : { claimed }),
-  }))
+  const all = [...out]
+  return {
+    reads: all.map(([p, { tasks }]) => ({ path: p, tasks })),
+    claims: all.flatMap(([p, { claimed }]) => claimed.map((c) => ({ ...c, path: p }))),
+  }
 }

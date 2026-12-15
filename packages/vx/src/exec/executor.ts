@@ -209,19 +209,28 @@ export interface ExecuteSandbox {
    * Paths git ignores in a keyed project a link or read grant reaches that no
    * task declares (absolute, canonical), each with the folded tasks of its
    * project (who may write it): no hit lays them, so on Linux a read of
-   * one is noted. Only in this process, like `outputOwners`. `claimed`: the
-   * globs under it a key holds (a literal head, absolute, and the pattern
-   * below it), less their list's `!` entries, whose files are no finding.
+   * one is noted. Only in this process, like `outputOwners`.
    */
-  readonly unkeyedReads?: readonly {
-    readonly path: string
-    readonly tasks: readonly string[]
-    readonly claimed?: readonly {
-      readonly head: string
-      readonly tail: string
-      readonly except: readonly { readonly head: string; readonly tail: string }[]
-    }[]
-  }[]
+  readonly unkeyedReads?: readonly { readonly path: string; readonly tasks: readonly string[] }[]
+  /**
+   * The globs a key holds inside an `unkeyedReads` folder (named by its
+   * `path`): a literal head, absolute, the pattern below it, and its list's
+   * `!` entries. A file one matches is keyed, so its read is no finding.
+   */
+  readonly unkeyedClaims?: readonly UnkeyedClaim[]
+}
+
+/** A glob's literal head (absolute, canonical) and the pattern below it. */
+export interface GlobPattern {
+  readonly head: string
+  readonly tail: string
+}
+
+/** A glob a key holds in an unkeyed folder (`ExecuteSandbox.unkeyedClaims`). */
+export interface UnkeyedClaim extends GlobPattern {
+  /** The `unkeyedReads` folder it lies in or over. */
+  readonly path: string
+  readonly except: readonly GlobPattern[]
 }
 
 /** A task and its declared outputs, as globs from the workspace root (`ExecuteSandbox.outputOwners`). */
