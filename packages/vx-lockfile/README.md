@@ -229,11 +229,12 @@ The run hashes each directory once, for selection and key alike.
 
 A project the lockfile has no entry for hashes the digest of the nearest package that encloses it, with the root's.
 
-For example, `packages/a/e2e` resolves from `packages/a/node_modules` first. Outside every package, a project hashes the root's digest alone: the only `node_modules` it can resolve from.
+For example, `packages/a/e2e` resolves from `packages/a/node_modules` first. Outside every package the lockfile lists, a project hashes the root's digest alone.
 
 Some things are in no closure, so you name them yourself:
 
 - A phantom dependency: one the project imports but neither it nor the root declares, such as a sibling's package hoisted to the root. Declare it.
+- A project outside the workspace with its own lockfile (a `docs/` with its own `package-lock.json`). Its `node_modules` is in no claimed lockfile: name its lockfile in `inputs.files`.
 - A patch a `postinstall` script applies (`patch-package`). No lockfile records it, so name the patches in `inputs.workspaceFiles` (`patches/**`).
 
   Run the install after a pull that changes a patch. No record says which patch `node_modules` holds, so a run before the install builds against the old patch under the new one's key.
