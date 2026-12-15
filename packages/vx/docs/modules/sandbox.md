@@ -1915,6 +1915,7 @@ export function withheldLinkLine(
   project: string | undefined,
   keying?: readonly string[], // the project's tasks that declare inputs: the edge named is one of them
   cut?: string, // the dependency to count: inputs.tasks left it out, and a task there is behind it
+  dependsOn?: readonly string[], // the reader's own: with `^task` there, only `project#task` is offered
 ): string
 
 export type WriteReach = 'none' | 'project' | 'workspace'
