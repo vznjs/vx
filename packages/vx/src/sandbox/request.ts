@@ -925,7 +925,7 @@ async function linkedDeps(
  * group over `^build`). `keying` names the project's tasks that declare
  * inputs, the ones an edge can reach: the edge named is one of them, the
  * reader's own name first (a `compile` reading a sibling with no `build`
- * was told to add `^build`). Added only when a
+ * was told to add `^build`). `dependsOn` is the reader's own. Added only when a
  * violation already sits under the target, so it never reddens a pass.
  */
 export function withheldLinkLine(
@@ -934,6 +934,7 @@ export function withheldLinkLine(
   project: string | undefined,
   keying: readonly string[] = [],
   cut?: string,
+  dependsOn: readonly string[] = [],
 ): string {
   const read = `vx: ${taskId} read \`${w.target}\` (linked at \`${w.link}\`), and `
   const yourself = 'grant it yourself (`allow.read`).'
@@ -954,8 +955,13 @@ export function withheldLinkLine(
       `${read}no task of ${project} declares inputs, so no \`dependsOn\` edge keys its ` +
       `files. To read it, ${yourself}`
     )
+  // `^own` already declared and the read still unkeyed: the project is no
+  // package dependency of the reader (a path alias, a hoisted link), so
+  // only the named edge reaches it; offered again, a follower looped.
   const edge =
-    pick === own ? `\`^${own}\`, or \`${project}#${own}\`` : `such as \`${project}#${pick}\``
+    pick === own && !dependsOn.includes(`^${own}`)
+      ? `\`^${own}\`, or \`${project}#${own}\``
+      : `such as \`${project}#${pick}\``
   return (
     `${read}its key includes no task of ${project}, so an edit there would not re-run ` +
     `it. Add a \`dependsOn\` edge that reaches one (${edge}), or ${yourself}`
