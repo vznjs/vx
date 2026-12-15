@@ -31,12 +31,7 @@ import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { runAttempts } from './attempt.js'
 import { forgetLaid, restoreHit, sweepLanded } from './hit-restore.js'
-import {
-  fingerprintMoved,
-  type KeyCheck,
-  type StateStamp,
-  uncachedInputHeld,
-} from './input-recheck.js'
+import { fingerprintMoved, type KeyCheck, uncachedInputHeld } from './input-recheck.js'
 import {
   describeMiss,
   markSecretRows,
@@ -53,7 +48,6 @@ import { type TaskPolicy, taskPolicy } from './task-policy.js'
 import { isLocalExecutor } from './local-executor.js'
 import { isAborted, taskEnv } from './task-process.js'
 import { applySave, saveVerdict } from './task-save.js'
-import { stampUndeclaredState } from './undeclared-state.js'
 import { keptOutcome } from './watch-kept.js'
 
 /** Whether this task reads the cache: a cached, not remote-only task with a read axis on. */
@@ -294,8 +288,6 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     inputs.described === undefined
       ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
       : undefined
-  const stamp = stampState(m)
-  m.state = stamp.state
   forgetLaid(args)
   if (policy.save && keyedTasks !== undefined) await keyedTasks.starting(args)
   const ran = await runAttempts(m, wallclockStartNs)
@@ -341,7 +333,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   }
   const saveBy = async (c: KeyCheck): Promise<{ saved: boolean; unsavedBytes?: number }> => {
     await sweep()
-    return applySave(m, ran, await saveVerdict(m, ran, c, stamp), c, stamp)
+    return applySave(m, ran, await saveVerdict(m, ran, c), c)
   }
   let save: { saved: boolean; unsavedBytes?: number }
   const saves = args.run.deferredSaves
@@ -373,13 +365,13 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     saves === undefined ||
     // A moved input fails the task: decided before it is done.
     policy.stability.severity === 'error' ||
-    (await saveVerdict(sayOnce(m), ran, check, stamp)).kind !== 'save'
+    (await saveVerdict(sayOnce(m), ran, check)).kind !== 'save'
   ) {
     // Nothing to save, or no one to settle it later: once its files are here,
     // every check made again on them.
     await landed.catch(() => {})
     await sweep()
-    save = await applySave(m, ran, await saveVerdict(sayOnce(m), ran, check, stamp), check, stamp)
+    save = await applySave(m, ran, await saveVerdict(sayOnce(m), ran, check), check)
   } else {
     // Its files are still on their way: it is done, its dependants on other
     // machines start (`trailingSaves`), and it is saved from this disk once
@@ -538,24 +530,6 @@ async function fetchDeferredUpstream(
       timing: { startNs: taskStartNs, endNs: process.hrtime.bigint() - args.run.runStartHrTimeNs },
     }
   }
-}
-
-/** The undeclared state the command may write and read back, stamped only where a save follows on this disk. */
-function stampState(m: MissRun): StateStamp {
-  const { args, policy } = m
-  const from = Date.now()
-  const state =
-    policy.save && !policy.deferred && args.executor.capabilities?.remote !== true
-      ? stampUndeclaredState({
-          config: args.node.config,
-          projectDir: args.node.projectDir,
-          workspaceRoot: args.run.workspaceRoot,
-          nestedProjectDirs: args.nestedProjectDirs,
-          gitFilesCache: args.run.gitFilesCache,
-          projectTasks: args.run.projectTasks?.(args.node.projectDir) ?? [],
-        })
-      : undefined
-  return { state, from }
 }
 
 /**

@@ -61,48 +61,13 @@ const INCREMENTAL =
 
 export default [
   defineCase({
-    id: 'outputs/incremental-state-beside-outputs-caches-no-partial-build',
-    category: 'outputs',
-    kind: 'correctness',
-    title:
-      'An incremental tool’s state file beside its outputs never leaves a partial build in the cache',
-    why: 'An incremental tool keeps its state outside its outputs (`tsc -b` writes `tsconfig.tsbuildinfo` beside the tsconfig) and emits only what its state calls changed. A tool that empties `dist` before a run but keeps the state gets one changed file from the next build, and stores that partial `dist` as the result. A fresh checkout then restores it, and everything that imports the missing files fails.',
-    from: ['undeclared-state'],
-    workspace: one(build({ command: INCREMENTAL }), {
-      'src/a.txt': 'a\n',
-      'src/b.txt': 'b\n',
-      '.gitignore': 'dist/\nstate\n',
-    }),
-    steps: [
-      { run: 'build', expect: { exit: 0 } },
-      { write: { [A]: 'a2\n' } },
-      { run: 'build', expect: { exit: 0 } },
-      // A fresh checkout: neither the outputs nor the state.
-      {
-        write: {
-          'packages/a/dist/a.txt': null,
-          'packages/a/dist/b.txt': null,
-          'packages/a/state': null,
-        },
-      },
-      {
-        run: 'build',
-        expect: {
-          exit: 0,
-          files: { 'packages/a/dist/a.txt': 'a2\n', 'packages/a/dist/b.txt': 'b\n' },
-        },
-      },
-    ],
-  }),
-
-  defineCase({
     id: 'outputs/untracked-incremental-state-caches-no-partial-build',
     category: 'outputs',
     kind: 'correctness',
     title:
       'An incremental tool’s state file declared as an output never leaves a partial build in the cache',
     why: 'A `.gitignore` that names `dist` but not `*.tsbuildinfo` leaves `tsc -b`’s state untracked. Keeping that state in step with `dist` is the tool’s job, or the task’s: it declares `tsconfig.tsbuildinfo` as an output, so the state is cleared, saved and restored with `dist`. A tool that clears `dist` but keeps the state anyway, or restores one without the other, stores or lays a partial build.',
-    from: ['undeclared-state'],
+    from: ['task-save'],
     workspace: one(
       build({
         command: INCREMENTAL.replaceAll('state', 'tsconfig.tsbuildinfo'),
@@ -142,7 +107,7 @@ export default [
     kind: 'efficiency',
     title: 'A tool cache the outputs take back with `!` does not stop the build from caching',
     why: 'Next keeps its type-check state in `.next/cache`, and the usual outputs are `.next/**` without `.next/cache/**`, so the cache stays across builds. That state changes on every build. A tool that treats it as undeclared state stops saving every build after the first, and switching back to an earlier source rebuilds instead of replaying.',
-    from: ['undeclared-state'],
+    from: ['task-save'],
     workspace: one(
       build({
         command:
@@ -171,7 +136,7 @@ export default [
     kind: 'efficiency',
     title: 'A build-info file that records no per-file state does not stop the build from caching',
     why: 'Vite’s template runs `tsc -b` with `noEmit` before `vite build`, and tsc writes `node_modules/.tmp/tsconfig.app.tsbuildinfo` holding only its root files and version. That file changes on every build but cannot leave outputs half-built: the build emits its whole project. A tool that treats it as incremental state stops saving every build after the first.',
-    from: ['undeclared-state'],
+    from: ['task-save'],
     workspace: one(
       build({
         command:

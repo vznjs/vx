@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 394,
+    "ported": 395,
     "rest": {
       "pending": [
         "affected-config-tasks",
@@ -39,6 +39,7 @@
         "watch-cache-dir-change",
         "watch-edit-before-keys",
         "watch-reach",
+        "watch-server-boot-writes",
         "workspace-file-broken"
       ],
       "vx-only": [
@@ -136,6 +137,7 @@
         "history-p50s",
         "history-scale",
         "history.unsafe",
+        "ignored-workspace",
         "info-bad-setting-env",
         "info-broken-workspace",
         "info-corrupt-index",
@@ -187,6 +189,7 @@
         "lock-review-files",
         "lock-secret",
         "lock-shadowed-config",
+        "lock-unchanged-files",
         "lock-unkeyed-inputs",
         "locked-digests",
         "lockfile-claim",
@@ -239,13 +242,14 @@
         "runtime-path-delimiter",
         "sandbox-abort-before-spawn.unsafe",
         "sandbox-arg-too-long.unsafe",
+        "sandbox-args-profile",
         "sandbox-canary-home.unsafe",
         "sandbox-deny-scan",
         "sandbox-fd-records",
-        "sandbox-git-discovery.unsafe",
         "sandbox-hint",
         "sandbox-host-helpers.unsafe",
         "sandbox-host-services.unsafe",
+        "sandbox-listed-in-cwd.unsafe",
         "sandbox-loopback-reach.unsafe",
         "sandbox-mount-race.unsafe",
         "sandbox-network-patterns.unsafe",
@@ -256,7 +260,6 @@
         "sandbox-odd-names.unsafe",
         "sandbox-openat2.unsafe",
         "sandbox-others-outputs-outside.unsafe",
-        "sandbox-outside-git.unsafe",
         "sandbox-port-bridge-ready.unsafe",
         "sandbox-port-held.unsafe",
         "sandbox-prewarm.unsafe",
@@ -276,7 +279,6 @@
         "schedule-refine",
         "schedule-strategy",
         "scoped-config-loading",
-        "seatbelt-profile",
         "secret-mask",
         "secret-mask-encodings",
         "secret-mask-multiline",
@@ -721,6 +723,7 @@
         "vx-reapi/wire-sweep",
         "watch-sandbox-placeholder",
         "why",
+        "why-causes",
         "why-config-hint",
         "why-verdict",
         "workspace",
@@ -953,6 +956,7 @@
         "run-refusal-stderr",
         "run-tail",
         "runtime-probe-secret-mask",
+        "sandbox-contain",
         "save-index-from-plan",
         "save-lane",
         "save-output-moved-size",
@@ -1246,14 +1250,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1990,
-        "can": 1990,
-        "of": 2059
+        "pass": 1989,
+        "can": 1989,
+        "of": 2058
       },
       "correctness": {
-        "pass": 1655,
-        "can": 1655,
-        "of": 1716
+        "pass": 1654,
+        "can": 1654,
+        "of": 1715
       },
       "efficiency": {
         "pass": 335,
@@ -1286,9 +1290,9 @@
         "of": 499
       },
       "outputs": {
-        "pass": 317,
-        "can": 317,
-        "of": 328
+        "pass": 316,
+        "can": 316,
+        "of": 327
       },
       "config": {
         "pass": 31,
@@ -1313,14 +1317,14 @@
     },
     "turbo": {
       "all": {
-        "pass": 1326,
-        "can": 1734,
-        "of": 2059
+        "pass": 1325,
+        "can": 1733,
+        "of": 2058
       },
       "correctness": {
-        "pass": 1080,
-        "can": 1410,
-        "of": 1716
+        "pass": 1079,
+        "can": 1409,
+        "of": 1715
       },
       "efficiency": {
         "pass": 246,
@@ -1353,9 +1357,9 @@
         "of": 499
       },
       "outputs": {
-        "pass": 240,
-        "can": 315,
-        "of": 328
+        "pass": 239,
+        "can": 314,
+        "of": 327
       },
       "config": {
         "pass": 26,
@@ -1380,14 +1384,14 @@
     },
     "nx": {
       "all": {
-        "pass": 1352,
-        "can": 1777,
-        "of": 2059
+        "pass": 1351,
+        "can": 1776,
+        "of": 2058
       },
       "correctness": {
-        "pass": 1062,
-        "can": 1441,
-        "of": 1716
+        "pass": 1061,
+        "can": 1440,
+        "of": 1715
       },
       "efficiency": {
         "pass": 290,
@@ -1420,9 +1424,9 @@
         "of": 499
       },
       "outputs": {
-        "pass": 230,
-        "can": 315,
-        "of": 328
+        "pass": 229,
+        "can": 314,
+        "of": 327
       },
       "config": {
         "pass": 18,
@@ -1447,14 +1451,14 @@
     },
     "vite-task": {
       "all": {
-        "pass": 981,
-        "can": 1338,
-        "of": 2059
+        "pass": 980,
+        "can": 1337,
+        "of": 2058
       },
       "correctness": {
-        "pass": 823,
-        "can": 1123,
-        "of": 1716
+        "pass": 822,
+        "can": 1122,
+        "of": 1715
       },
       "efficiency": {
         "pass": 158,
@@ -1487,9 +1491,9 @@
         "of": 499
       },
       "outputs": {
-        "pass": 214,
-        "can": 315,
-        "of": 328
+        "pass": 213,
+        "can": 314,
+        "of": 327
       },
       "config": {
         "pass": 20,
@@ -1514,14 +1518,14 @@
     },
     "nix": {
       "all": {
-        "pass": 1071,
-        "can": 1359,
-        "of": 2059
+        "pass": 1070,
+        "can": 1358,
+        "of": 2058
       },
       "correctness": {
-        "pass": 921,
-        "can": 1169,
-        "of": 1716
+        "pass": 920,
+        "can": 1168,
+        "of": 1715
       },
       "efficiency": {
         "pass": 150,
@@ -1554,9 +1558,9 @@
         "of": 499
       },
       "outputs": {
-        "pass": 238,
-        "can": 322,
-        "of": 328
+        "pass": 237,
+        "can": 321,
+        "of": 327
       },
       "config": {
         "pass": 16,
@@ -1581,14 +1585,14 @@
     },
     "moon": {
       "all": {
-        "pass": 1212,
-        "can": 1650,
-        "of": 2059
+        "pass": 1211,
+        "can": 1649,
+        "of": 2058
       },
       "correctness": {
-        "pass": 968,
-        "can": 1359,
-        "of": 1716
+        "pass": 967,
+        "can": 1358,
+        "of": 1715
       },
       "efficiency": {
         "pass": 244,
@@ -1621,9 +1625,9 @@
         "of": 499
       },
       "outputs": {
-        "pass": 197,
-        "can": 318,
-        "of": 328
+        "pass": 196,
+        "can": 317,
+        "of": 327
       },
       "config": {
         "pass": 24,
@@ -36170,37 +36174,6 @@
       }
     },
     {
-      "id": "outputs/incremental-state-beside-outputs-caches-no-partial-build",
-      "ref": "8o6b2a",
-      "category": "outputs",
-      "kind": "correctness",
-      "title": "An incremental tool’s state file beside its outputs never leaves a partial build in the cache",
-      "why": "An incremental tool keeps its state outside its outputs (`tsc -b` writes `tsconfig.tsbuildinfo` beside the tsconfig) and emits only what its state calls changed. A tool that empties `dist` before a run but keeps the state gets one changed file from the next build, and stores that partial `dist` as the result. A fresh checkout then restores it, and everything that imports the missing files fails.",
-      "from": [
-        "undeclared-state"
-      ],
-      "outcomes": {
-        "vx": {
-          "status": "pass"
-        },
-        "turbo": {
-          "status": "pass"
-        },
-        "nx": {
-          "status": "pass"
-        },
-        "vite-task": {
-          "status": "pass"
-        },
-        "nix": {
-          "status": "pass"
-        },
-        "moon": {
-          "status": "pass"
-        }
-      }
-    },
-    {
       "id": "outputs/untracked-incremental-state-caches-no-partial-build",
       "ref": "hbttns",
       "category": "outputs",
@@ -36208,7 +36181,7 @@
       "title": "An incremental tool’s state file declared as an output never leaves a partial build in the cache",
       "why": "A `.gitignore` that names `dist` but not `*.tsbuildinfo` leaves `tsc -b`’s state untracked. Keeping that state in step with `dist` is the tool’s job, or the task’s: it declares `tsconfig.tsbuildinfo` as an output, so the state is cleared, saved and restored with `dist`. A tool that clears `dist` but keeps the state anyway, or restores one without the other, stores or lays a partial build.",
       "from": [
-        "undeclared-state"
+        "task-save"
       ],
       "outcomes": {
         "vx": {
@@ -36239,7 +36212,7 @@
       "title": "A tool cache the outputs take back with `!` does not stop the build from caching",
       "why": "Next keeps its type-check state in `.next/cache`, and the usual outputs are `.next/**` without `.next/cache/**`, so the cache stays across builds. That state changes on every build. A tool that treats it as undeclared state stops saving every build after the first, and switching back to an earlier source rebuilds instead of replaying.",
       "from": [
-        "undeclared-state"
+        "task-save"
       ],
       "outcomes": {
         "vx": {
@@ -36272,7 +36245,7 @@
       "title": "A build-info file that records no per-file state does not stop the build from caching",
       "why": "Vite’s template runs `tsc -b` with `noEmit` before `vite build`, and tsc writes `node_modules/.tmp/tsconfig.app.tsbuildinfo` holding only its root files and version. That file changes on every build but cannot leave outputs half-built: the build emits its whole project. A tool that treats it as incremental state stops saving every build after the first.",
       "from": [
-        "undeclared-state"
+        "task-save"
       ],
       "outcomes": {
         "vx": {

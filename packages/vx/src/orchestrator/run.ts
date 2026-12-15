@@ -1,7 +1,7 @@
 // End-to-end wiring: discover, load configs, build the graph, run with caching.
 // Each step is a sibling file.
 
-import type { InputStability, ProjectConfig, TaskConfig } from '../config.js'
+import type { InputStability, ProjectConfig } from '../config.js'
 import {
   type ProjectEntry,
   EMPTY_LOCK,
@@ -1356,7 +1356,6 @@ async function runOnBus(
       commandWindows: windows,
       ...(options.handoff?.kept !== undefined ? { kept: options.handoff.kept } : {}),
       keyedTasks,
-      projectTasks: projectTasksOf(prepared.projects),
       stopSignal:
         options.failFast === true ? AbortSignal.any([stop.signal, failFast.signal]) : stop.signal,
       failFast: failFast.signal,
@@ -2839,20 +2838,6 @@ export function projectNamed(
   if (typed.includes('/')) return undefined
   const scoped = [...projects.keys()].filter((n) => n.startsWith('@') && n.endsWith(`/${typed}`))
   return scoped.length === 1 ? scoped[0] : undefined
-}
-
-/** Each project's tasks by its directory, built on the first ask: a miss beside an ignored file. */
-function projectTasksOf(
-  projects: ReadonlyMap<string, ProjectEntry>,
-): (projectDir: string) => readonly TaskConfig[] {
-  let byDir: Map<string, readonly TaskConfig[]> | undefined
-  return (dir) => {
-    if (byDir === undefined) {
-      byDir = new Map()
-      for (const p of projects.values()) byDir.set(p.dir, Object.values(p.config.tasks ?? {}))
-    }
-    return byDir.get(dir) ?? []
-  }
 }
 
 /**

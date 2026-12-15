@@ -10,8 +10,6 @@ import {
   keyStillTrue,
   type KeyCheck,
   movedSinceKey,
-  noStateWritten,
-  type StateStamp,
   upstreamInputsHeld,
   upstreamOutputsHeld,
 } from './input-recheck.js'
@@ -45,7 +43,7 @@ export type SaveVerdict =
 /**
  * The one answer to "may this task save". A pass is saved only when the
  * policy planned it (`TaskPolicy.save`) and, in order, nothing it left
- * running may still write, it wrote no undeclared state, its key still
+ * running may still write, its key still
  * describes its inputs, no server it used died under it, and its outputs
  * are its own. Each check that fails says why; later ones do not run.
  */
@@ -53,7 +51,6 @@ export async function saveVerdict(
   m: MissRun,
   ran: Attempts,
   check: KeyCheck,
-  stamp: StateStamp,
 ): Promise<SaveVerdict> {
   const { args, policy } = m
   const passed = ran.exitCode === 0
@@ -68,7 +65,6 @@ export async function saveVerdict(
     passed &&
     policy.save &&
     nothingLeftRunning(m, ran) &&
-    noStateWritten(m, stamp) &&
     (await keyStillTrue(m, ran.result, check)) &&
     upstreamOutputsHeld(m) &&
     (await upstreamInputsHeld(m, check)) &&
@@ -94,7 +90,6 @@ export async function applySave(
   ran: Attempts,
   verdict: SaveVerdict,
   check: KeyCheck,
-  stamp: StateStamp,
 ): Promise<{ saved: boolean; unsavedBytes?: number }> {
   const { args, policy, hash, stream, secrets } = m
   const { node } = args
@@ -140,7 +135,6 @@ export async function applySave(
           deferSave: args.run.deferSave,
           // A sink listens: say what the save cost.
           measure: args.run.explainMiss !== undefined,
-          state: stamp.state,
         }),
       )
       args.run.keyedTasks?.saved(args, hash)

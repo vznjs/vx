@@ -202,7 +202,6 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'uncached-outputs',
     'uncached-upstream-key',
     'uncached-workspace-output-key',
-    'undeclared-state',
     'undeclared-writes',
     'unkeyed-upstream',
     'unlistable-input-dir',

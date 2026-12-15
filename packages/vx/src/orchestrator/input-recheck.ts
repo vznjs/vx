@@ -1,6 +1,5 @@
 // After a miss's command: does the key still describe the inputs it ran
-// over, and did it write undeclared state a later run would read back?
-// Either withholds the save; the result stands.
+// over? If not, the save is withheld; the result stands.
 
 import { existsSync, lstatSync } from 'node:fs'
 import { lstat, lutimes } from 'node:fs/promises'
@@ -38,7 +37,6 @@ import type { MissRun } from './miss-run.js'
 import { commandWriteReach, isPlaceholder } from '../sandbox/index.js'
 import { type InputFact, movedInput } from './task-hash.js'
 import { forgetUndeclaredWrites } from './task-process.js'
-import { declareStateHint, stateChanged, type stampUndeclaredState } from './undeclared-state.js'
 
 /** What the re-check found; read by the outcome. */
 export interface KeyCheck {
@@ -52,12 +50,6 @@ export interface KeyCheck {
   rewroteBy?: string | undefined
   /** The moved input is a file only where an executor ran the task: untracked there, absent here. */
   onlyThere?: boolean
-}
-
-/** The undeclared state the command may write and read back next run, stamped before it. */
-export interface StateStamp {
-  readonly state: ReturnType<typeof stampUndeclaredState> | undefined
-  readonly from: number
 }
 
 /**
@@ -453,45 +445,6 @@ export async function backdateOutputs(
       if (st !== undefined && st.mtimeMs > startedMs) await lutimes(f, at, at).catch(() => {})
     }),
   )
-}
-
-/**
- * The command changed an undeclared ignored file in its project
- * (`undeclared-state.ts`). One a sandbox let it write none of is another
- * process's. One another command of the project may have written while
- * this one ran cannot be told from this one's write: still not saved, and
- * the warning names that command.
- */
-export function noStateWritten(m: MissRun, { state, from }: StateStamp): boolean {
-  const { args } = m
-  const { node, log } = args
-  if (state === undefined || state.size === 0) return true
-  const sandboxWrites = m.sandbox.writes
-  const changed = stateChanged(state, node.projectDir).filter(
-    (rel) =>
-      sandboxWrites === undefined ||
-      sandboxWrites.some((w) => mayWrite(toRealPath(path.join(node.projectDir, rel)), w)),
-  )
-  if (changed.length === 0) return true
-  const to = Date.now() + 1
-  let alongside: string | undefined
-  for (const rel of changed) {
-    alongside = args.run.commandWindows?.writerDuring(
-      node.id,
-      path.join(node.projectDir, rel),
-      from,
-      to,
-    )
-    if (alongside !== undefined) break
-  }
-  warnOf(log)(
-    `[vx] ${node.id}: ${changed.map(printable).join(', ')} changed while the task ran, ` +
-      `but the task declares ` +
-      `${changed.length === 1 ? 'it' : 'them'} neither input nor output — the result stands, but is not saved: ` +
-      `a tool that reads such a file back (an incremental build's state) builds from it, not from the inputs` +
-      declareStateHint(changed, alongside),
-  )
-  return false
 }
 
 /** Whether write grant `grant` (absolute) may reach `abs`: a glob by its whole directory, to err toward "it could". */

@@ -101,7 +101,6 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   enumeratedAtMs: number | undefined
   ignoredOutputs: ReadonlySet<string>
   setIgnored(root: string, paths: readonly string[]): void
-  ignoredFilesIn(dir: string): string[]
   newFilesIgnored(dir: string): boolean
   answerNewFilesIgnored(dirs: readonly string[], ignored: (dir: string) => boolean): void
   get undecodableNames(): ReadonlySet<string>
