@@ -1945,10 +1945,12 @@ export async function materialiseOutputs(
         missing(f.path, f.digest.hash, abs)
         return
       }
-      await writeOutput(abs, bytes, created)
+      const fresh = await writeOutput(abs, bytes, created)
       // REAPI carries the executable bit per output; a build that produces a
-      // script and a later task that runs it depends on it surviving.
+      // script and a later task that runs it depends on it surviving. A file
+      // written over keeps its old mode: one not executable loses the bit.
       if (f.is_executable === true) await chmod(abs, masked(0o755))
+      else if (!fresh) await chmod(abs, masked(0o644))
     })
   }
 
@@ -2132,16 +2134,17 @@ async function makeDir(dir: string, created: string[] | undefined): Promise<void
   if (first !== undefined) created?.push(first)
 }
 
+/** Writes `bytes` at `abs`; true when it made the file (`created` given, the name free). */
 async function writeOutput(
   abs: string,
   bytes: Uint8Array,
   created: string[] | undefined,
-): Promise<void> {
+): Promise<boolean> {
   if (created !== undefined) {
     try {
       await writeFile(abs, bytes, { flag: 'wx' })
       created.push(abs)
-      return
+      return true
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
     }
@@ -2153,6 +2156,7 @@ async function writeOutput(
     await unlink(abs)
     await writeFile(abs, bytes, { flag: WRITE_NOFOLLOW })
   })
+  return false
 }
 
 /**
@@ -2373,12 +2377,14 @@ async function materialiseTree(
         return
       }
       await fence.landing(abs)
-      await writeOutput(abs, bytes, created)
-      if (f.is_executable) await chmod(abs, masked(0o755))
+      const fresh = await writeOutput(abs, bytes, created)
       // NodeProperties.unix_mode is authoritative when the server sent it.
       const mode = f.node_properties?.unixMode
       // Permission bits only: a server's setuid or setgid bit is not a build output's.
       if (mode !== undefined) await chmod(abs, masked(mode))
+      else if (f.is_executable) await chmod(abs, masked(0o755))
+      // A file written over keeps its old mode: one not executable loses the bit.
+      else if (!fresh) await chmod(abs, masked(0o644))
     })
   }
 }
