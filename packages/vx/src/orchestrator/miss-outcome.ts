@@ -16,7 +16,6 @@ import type { KeyCheck } from './input-recheck.js'
 import type { MissRun } from './miss-run.js'
 import { failedOutputLog } from './output-log.js'
 import {
-  misrootedWriteHint,
   nestedWritesHint,
   othersOutputsHint,
   rootFileWriteHint,
@@ -60,7 +59,6 @@ export function missOutcome(
     violations.length === 0
       ? []
       : [
-          misrootedWriteHint(violations, node.projectDir, args.run.workspaceRoot),
           rootFileWriteHint(violations, node.projectDir, args.run.workspaceRoot),
           nestedWritesHint(
             violations,

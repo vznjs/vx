@@ -2140,12 +2140,6 @@ export function sandboxFix(
   ignored?: (dir: string) => boolean, // whether git ignores new files in a project directory (miss-outcome asks git, once a run each)
   others?: readonly OutputOwner[], // other tasks' declared outputs: a write there is never a grant, and a folder grant reaching one is narrowed to the files
 ): NonNullable<TaskOutcome['sandboxFix']> | undefined
-// a refused write at the workspace root that the project's own config meant
-export function misrootedWriteHint(
-  violations,
-  projectDir,
-  workspaceRoot,
-): SandboxViolation | undefined
 // a refused write of a file in the workspace root: no grant, the tool writes it in a directory
 export function rootFileWriteHint(
   violations,

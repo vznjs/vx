@@ -862,10 +862,6 @@ a config before opening it (oxlint) leaves no record.
 A file refused at the project's top, which vx would make empty before
 the next run for its literal grant, is granted `'.'` when the task's
 `allow.read` lets it list the project: a pack read the empty file.
-A write refused in an installed package's files or its store under the
-project, which a directory above holds too, gets none: the tool took the
-project for its root, missing a lockfile the sandbox hides, so the fix
-names those lockfiles as reads and keys, and `misrootedWriteHint` says why.
 A write refused in a dependency's declared outputs (the request's
 `dependencyReads` and `dependencyReported`) gets none either: that
 project's task writes them, and the runtime's note says so

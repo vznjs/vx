@@ -522,7 +522,6 @@ export function sandboxFix(
     !files.some((g) => dropsDir(g, dir))
   const listsProject = reads.some((g) => readsWhole(g, dirs.project))
   const output = keyedBy(outputs?.files ?? [])
-  let markers: string[] | undefined
   let stores: string[] | undefined
   const entryOf = entriesOnce()
   const owners = ownersIn(others, dirs)
@@ -634,14 +633,7 @@ export function sandboxFix(
     // grant there, and a test that built its fixture projects was told
     // to grant each, then refused (`nestedWritesHint` says what is).
     else if (inNested(v.path)) continue
-    else if (misrooted(v.path, dirs) !== undefined) {
-      // No write grant: the files belong where the tool missed its root.
-      // What it looked for is the grant (`misrootedWriteHint`).
-      markers ??= rootMarkers(dirs)
-      for (const m of markers) {
-        fix.read.add(grantFor(m, dirs, 'read'))
-      }
-    } else if (rootFile(v, dirs)) continue
+    else if (rootFile(v, dirs)) continue
     else if (
       (/^(?:symlink|link|mknod)/.test(v.line) && entryOf(v) === 'missing') ||
       v.line.includes(' = a link or move ') ||
@@ -779,69 +771,6 @@ function ancestors(g: string, withSlash: boolean): string[] {
 }
 
 /**
- * The files a tool looks up the tree for to find the workspace root: the
- * package managers' lockfiles (Next's tracing root, `findRootDir`). Not
- * `package.json`: every project has its own, so a find-up for it stops in
- * the project.
- */
-const ROOT_MARKERS = [
-  'bun.lock',
-  'bun.lockb',
-  'package-lock.json',
-  'npm-shrinkwrap.json',
-  'pnpm-lock.yaml',
-  'yarn.lock',
-]
-
-/**
- * Where a write in the project lands in an installed package's files, or
- * the store holding them, that a directory above the project holds too:
- * the project-relative path of that package (or store) in the directory
- * above. A tool that finds its root by a file it looks up the tree for, and
- * the sandbox hides, takes the project for the root and writes
- * there what belongs above: `next build`'s standalone copy wrote
- * `node_modules/.bun/next@…/…` under the app, and the write grant the fix
- * named gave a green, cached build whose server could not start
- * (2026-11-12). Undefined for any other write.
- */
-function misrooted(abs: string, dirs: Dirs): string | undefined {
-  if (dirs.project === dirs.root || !atOrUnder(abs, dirs.project)) return undefined
-  const parts = relPosix(dirs.project, abs).split('/')
-  let end = -1
-  for (let i = 0; i < parts.length - 1; i++) {
-    if (parts[i] !== 'node_modules') continue
-    const name = parts[i + 1]!
-    if (STORES.has(name)) end = i + 2
-    else if (/^[^._]/.test(name)) end = Math.min(parts.length, i + (name.startsWith('@') ? 3 : 2))
-    if (end !== -1) break
-  }
-  if (end === -1) return undefined
-  const held = parts.slice(0, end).join('/')
-  for (let dir = path.dirname(dirs.project); atOrUnder(dir, dirs.root); dir = path.dirname(dir)) {
-    if (lstatOrAbsent(path.join(dir, held)) !== undefined)
-      return relPosix(dirs.project, path.join(dir, held))
-    if (dir === dirs.root) break
-  }
-  return undefined
-}
-
-/** The package stores under `node_modules`: bun's isolated linker's, pnpm's. */
-const STORES = new Set(['.bun', '.pnpm'])
-
-/** The root markers on this machine above the project, up to the workspace root. */
-function rootMarkers(dirs: Dirs): string[] {
-  const out: string[] = []
-  for (let dir = path.dirname(dirs.project); atOrUnder(dir, dirs.root); dir = path.dirname(dir)) {
-    for (const m of ROOT_MARKERS) {
-      const p = path.join(dir, m)
-      if (lstatOrAbsent(p)?.isFile() === true) out.push(p)
-    }
-    if (dir === dirs.root) break
-  }
-  return out
-}
-
-/**
  * Linux: a refused write of a file in the workspace root (`.eslintcache`,
  * `tsconfig.tsbuildinfo` of a single-package workspace). Its grant, and
  * `'.'`, bind the root, which vx refuses for `.git`: the fix named a grant
@@ -894,46 +823,5 @@ export function rootFileWriteHint(
       (dirs.project === dirs.root
         ? ', or let the task write the root: `sandbox: { allow: { writeRoot: true } }`.'
         : '.'),
-  }
-}
-
-/**
- * The note for writes `misrooted` names, which `sandboxFix` grants no
- * write for: the tool missed its root, and what it looks for is the
- * grant. Undefined when there is none.
- */
-export function misrootedWriteHint(
-  violations: readonly SandboxViolation[],
-  projectDir: string,
-  workspaceRoot: string,
-): SandboxViolation | undefined {
-  const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
-  const written: string[] = []
-  const held = new Set<string>()
-  const entryOf = entriesOnce()
-  for (const v of violations) {
-    if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== 'write') continue
-    const at = misrooted(v.path, dirs)
-    if (at === undefined) continue
-    written.push(relPosix(dirs.project, v.path))
-    held.add(at)
-  }
-  if (written.length === 0) return undefined
-  const shown = written.slice(0, 3).join(', ')
-  const more = written.length > 3 ? ` and ${written.length - 3} more` : ''
-  const markers = rootMarkers(dirs).map(
-    (m) => `'${grantFor(m, dirs, 'read').replace(/[\\']/g, '\\$&')}'`,
-  )
-  const said =
-    `vx: the task wrote installed packages' files under the project (${shown}${more}), which ` +
-    `${[...held].slice(0, 2).join(', ')} holds: it took the project for its root, as a tool ` +
-    `does that finds its root by a file the sandbox hides. A write grant there is not the fix`
-  return {
-    timestamp: new Date(),
-    hint: true,
-    line:
-      markers.length === 0
-        ? `${said}; grant a read of the file it looks for above the project.`
-        : `${said}; grant what it looks for: \`allow: { read: [${markers.join(', ')}] }\`.`,
   }
 }

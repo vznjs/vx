@@ -527,7 +527,6 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'sandbox-link-out-of-project.unsafe',
     'sandbox-listed-in-cwd.unsafe',
     'sandbox-loopback-reach.unsafe',
-    'sandbox-misrooted-writes.unsafe',
     'sandbox-mkdir-ancestor.unsafe',
     'sandbox-mount-race.unsafe',
     'sandbox-network-patterns.unsafe',

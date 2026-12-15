@@ -2904,19 +2904,6 @@ pack: {
   mount stops git's discovery before it looks for `.git`, and vx reads
   none of git's words. Grant the `.git` as above.
 
-**A root found by a hidden file**
-
-- `next build`: a tool that finds the workspace root by a lockfile above
-  takes the project for the root when the lockfile is hidden, and writes
-  above-root files under the project.
-- `node_modules/.bun/next@…` written under the app: a refused write into
-  installed package files, or their store (`node_modules/.bun`, `.pnpm`),
-  that a directory above also holds gets no write grant.
-- `read: ['../../bun.lock']`: the fix names the lockfiles above as reads,
-  and as `inputs.workspaceFiles` for a cached task, with a note on why.
-- Granting the write instead let the build pass and cache while its
-  server could not start.
-
 **Violations fail the task**
 
 - An undeclared read, or a refused write, fails the task, and a failed
