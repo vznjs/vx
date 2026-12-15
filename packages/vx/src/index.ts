@@ -288,6 +288,7 @@ export type {
   TaskExecutor,
   TaskPlacement,
   UnkeyedClaim,
+  UncoveredRead,
   WorkerAdvice,
 } from './exec/index.js'
 

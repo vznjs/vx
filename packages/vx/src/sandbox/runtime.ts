@@ -192,6 +192,7 @@ import {
   othersOutputReadsNote,
   readsOthersOutputs,
   unkeyedReadsNote,
+  uncoveredReadsNote,
 } from './hints.js'
 
 export interface SandboxedRunArgs {
@@ -254,6 +255,8 @@ export interface SandboxedRunArgs {
   readonly unkeyedReads?: ExecuteSandbox['unkeyedReads']
   /** `ExecuteSandbox.unkeyedClaims`: the keyed globs in those folders. */
   readonly unkeyedClaims?: ExecuteSandbox['unkeyedClaims']
+  /** `ExecuteSandbox.uncoveredReads`: a read of another file there is noted (`uncoveredReadsNote`). */
+  readonly uncoveredReads?: ExecuteSandbox['uncoveredReads']
   /**
    * User-declared sandbox block (after path-resolution). Path lists are
    * unioned with the baselines; bool/object fields fall through to SRT.
@@ -929,6 +932,7 @@ async function prepareAttempt(
   const othersTraced =
     trace !== false &&
     ((args.unkeyedReads?.length ?? 0) > 0 ||
+      (args.uncoveredReads?.length ?? 0) > 0 ||
       (await readsOthersOutputs(args, args.config.allowRead).catch(() => false)))
   const tracePaths = trace && (widened.size > 0 || othersTraced)
   let wrap: Wrap
@@ -1181,6 +1185,8 @@ export interface Denials {
   othersRead?: SandboxViolation[]
   /** Linux: its granted reads of a dependency's ignored files no task declares (`unkeyedReadsNote`). */
   unkeyedRead?: SandboxViolation
+  /** Linux: its granted reads of a keyed dependency's files its key does not hold (`uncoveredReadsNote`). */
+  uncoveredRead?: SandboxViolation
 }
 
 /**
@@ -1307,6 +1313,10 @@ async function attemptDenials(
   try {
     unkeyedRead = prepared.othersTraced ? unkeyedReadsNote(trace, args) : undefined
   } catch {}
+  let uncoveredRead: SandboxViolation | undefined
+  try {
+    uncoveredRead = prepared.othersTraced ? uncoveredReadsNote(trace, args) : undefined
+  } catch {}
   if (straceLog) {
     // Listed until the unlink lands, as the run lock's taking (item 868).
     await unlink(straceLog).catch(() => undefined)
@@ -1331,6 +1341,7 @@ async function attemptDenials(
     listed,
     ...(othersRead === undefined ? {} : { othersRead }),
     ...(unkeyedRead === undefined ? {} : { unkeyedRead }),
+    ...(uncoveredRead === undefined ? {} : { uncoveredRead }),
   }
 }
 

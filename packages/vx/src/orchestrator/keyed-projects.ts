@@ -76,6 +76,43 @@ export function keyedProjects(
 }
 
 /**
+ * A run's lookup of the tasks behind `keyedProjects` in the given project
+ * directories: each one whose key the task's key folds, transitively, that
+ * declares `inputs` (the default `build` too). Their inputs and outputs are
+ * the files of that project the key holds; a read of another file there is
+ * noted (`uncoveredReadsNote`): `ui#build` keyed on `src/**` left
+ * `ui/package.json` unkeyed, and an edit to its `main` replayed the app's
+ * build. Walked per ask, not memoized: a map of every task below each node
+ * grows with the square of a chain's depth, and only an executing
+ * sandboxed task that reaches such a project asks.
+ */
+export function keyHolders(
+  nodes: ReadonlyMap<string, TaskNode>,
+  keyOnly: ReadonlyMap<string, TaskNode> = new Map(),
+): (node: TaskNode, dirs: ReadonlySet<string>) => ReadonlyMap<string, readonly TaskNode[]> {
+  const nodeOf = (id: string): TaskNode => nodes.get(id) ?? keyOnly.get(id)!
+  return (root, dirs) => {
+    const out = new Map<string, TaskNode[]>()
+    if (dirs.size === 0) return out
+    const seen = new Set<string>()
+    const stack = [root]
+    while (stack.length > 0) {
+      const node = stack.pop()!
+      for (const { node: dep } of foldedDeps(node, nodeOf)) {
+        if (seen.has(dep.id)) continue
+        seen.add(dep.id)
+        stack.push(dep)
+        if (dep.config.inputs === undefined || !dirs.has(dep.projectDir)) continue
+        const at = out.get(dep.projectDir)
+        if (at === undefined) out.set(dep.projectDir, [dep])
+        else at.push(dep)
+      }
+    }
+    return out
+  }
+}
+
+/**
  * A run's lookup of the exec tasks whose outputs a sandboxed task may read:
  * those its key folds, through a group to its members, never past an exec
  * task. Their outputs are what their keys answer for, and this key folds

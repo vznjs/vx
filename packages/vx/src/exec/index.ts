@@ -49,6 +49,7 @@ export {
   type GlobPattern,
   type OutputOwnerOf,
   type UnkeyedClaim,
+  type UncoveredRead,
   type ReadableOutputs,
   type InputFile,
   type MachineReport,

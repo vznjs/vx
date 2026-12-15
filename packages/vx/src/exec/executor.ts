@@ -218,6 +218,20 @@ export interface ExecuteSandbox {
    * `!` entries. A file one matches is keyed, so its read is no finding.
    */
   readonly unkeyedClaims?: readonly UnkeyedClaim[]
+  /**
+   * Keyed projects a link or read grant reaches (absolute, canonical), each
+   * with the folded tasks of that project: the files there its key holds
+   * are those tasks' inputs and outputs, claimed in `unkeyedClaims` under
+   * the same `path`. On Linux a read of another file there is noted.
+   * Only in this process, like `outputOwners`.
+   */
+  readonly uncoveredReads?: readonly UncoveredRead[]
+}
+
+/** A keyed project a sandboxed task may read beyond its key (`ExecuteSandbox.uncoveredReads`). */
+export interface UncoveredRead {
+  readonly path: string
+  readonly tasks: readonly string[]
 }
 
 /** A glob's literal head (absolute, canonical) and the pattern below it. */

@@ -1851,6 +1851,7 @@ export interface SandboxRequest {
   placeholders: Placeholder[] // the empty files created for a literal write grant that named nothing yet
   withheld: WithheldLink[] // the linked packages a cached task was denied
   unkeyed: Array<{ dir: string; path: string }> // ignored paths no task declares in a keyed project a link or read grant reaches (canonical)
+  reached: Array<{ dir: string; nested: string[] }> // the keyed projects a link or read grant reaches, with their nested projects (Linux, as unkeyed)
 }
 export interface Placeholder {
   path: string

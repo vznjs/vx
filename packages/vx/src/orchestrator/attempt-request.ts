@@ -1,6 +1,12 @@
 // The request one attempt hands its executor.
 
-import type { ExecuteRequest, GlobPattern, OutputOwnerOf, UnkeyedClaim } from '../exec/index.js'
+import type {
+  ExecuteRequest,
+  GlobPattern,
+  OutputOwnerOf,
+  UncoveredRead,
+  UnkeyedClaim,
+} from '../exec/index.js'
 import os from 'node:os'
 import path from 'node:path'
 import { atOrUnder, dependencyReads, sandboxRequestFor, toRealPath } from '../sandbox/index.js'
@@ -124,6 +130,18 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     })),
     ...elsewhere.reads,
   ]
+  const uncovered =
+    local &&
+    process.platform === 'linux' &&
+    args.run.keyHolders !== undefined &&
+    sb.reached.length > 0
+      ? uncoveredIn(
+          sb.reached,
+          args.run.keyHolders(node, new Set(sb.reached.map((r) => r.dir))),
+          node,
+          args.run.workspaceRoot,
+        )
+      : { reads: [], claims: [] }
   const owners = args.run.outputOwners
   let ownersOf: Promise<{ root: string; owners: readonly OutputOwnerOf[] }> | undefined
   const sandbox = there
@@ -151,7 +169,10 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
           outputOwners: () =>
             (ownersOf ??= owners(node).then((o) => ({ root: args.run.workspaceRoot, owners: o }))),
           ...(unkeyed.length === 0 ? {} : { unkeyedReads: unkeyed }),
-          ...(elsewhere.claims.length === 0 ? {} : { unkeyedClaims: elsewhere.claims }),
+          ...(elsewhere.claims.length + uncovered.claims.length === 0
+            ? {}
+            : { unkeyedClaims: [...elsewhere.claims, ...uncovered.claims] }),
+          ...(uncovered.reads.length === 0 ? {} : { uncoveredReads: uncovered.reads }),
         }
       : sb.sandbox
   // An uncached task keys no file list up front: resolved only when the
@@ -230,6 +251,51 @@ function patternOf(base: string, raw: string): Pattern {
 
 /** A glob takes every file under its head: `**\/*.ts` keys no `gen/c.js`. */
 const whole = (c: Pattern): boolean => c.tail === '' || c.tail === '**' || c.tail === '**/*'
+
+/**
+ * The keyed projects a link or read grant reaches whose files the key holds
+ * only in part: their folded tasks' inputs and outputs, and this task's
+ * own inputs, are the claims; a read of another file there is noted
+ * (`uncoveredReadsNote`). `ui#build` keyed on `src/**` left
+ * `ui/package.json` out, and an edit to its `main` replayed the app's
+ * build. A project a glob claims whole (the default build's `**`) is
+ * left out.
+ */
+function uncoveredIn(
+  reached: ReadonlyArray<{ dir: string; nested: readonly string[] }>,
+  tasks: ReadonlyMap<string, readonly Writer[]>,
+  reader: Reader,
+  workspaceRoot: string,
+): { reads: UncoveredRead[]; claims: UnkeyedClaim[] } {
+  const own = claimsOf(reader.config.inputs, reader.projectDir, workspaceRoot)
+  const reads: UncoveredRead[] = []
+  const claims: UnkeyedClaim[] = []
+  for (const { dir, nested } of reached) {
+    const at = toRealPath(dir)
+    const of = tasks.get(dir) ?? []
+    const reaches = (c: Pattern) => atOrUnder(at, c.head) || atOrUnder(c.head, at)
+    const outputs = of.flatMap((t) => claimsOf(t.config.outputs, t.projectDir, workspaceRoot))
+    const near = [
+      ...own,
+      ...outputs,
+      ...of.flatMap((t) => claimsOf(t.config.inputs, t.projectDir, workspaceRoot)),
+    ].filter(reaches)
+    // `['**', '!dist/**']` beside `dist/**` in outputs holds every file.
+    const held = (e: Pattern) =>
+      outputs.some((c) => whole(c) && atOrUnder(e.head, c.head) && c.except.length === 0)
+    const covers = (c: Claim) =>
+      whole(c) && atOrUnder(at, c.head) && c.except.filter(reaches).every(held)
+    if (near.some(covers)) continue
+    reads.push({ path: at, tasks: of.map((t) => t.id).sort() })
+    for (const c of near) claims.push({ ...c, path: at })
+    // A nested project is its own: globs stop there, and its link is walled
+    // unless its own key is folded. Its installed packages are the
+    // lockfile's (`packages/b/node_modules/lodash/`).
+    for (const head of [...nested, path.join(at, 'node_modules')])
+      claims.push({ head, tail: '', except: [], path: at })
+  }
+  return { reads, claims }
+}
 
 /**
  * The folders a dependency's write grants reach in the workspace that no

@@ -852,6 +852,7 @@ export interface ExecuteSandbox {
   readonly inputFiles?: () => Promise<readonly string[]>
   readonly unkeyedReads?: readonly { readonly path: string; readonly tasks: readonly string[] }[]
   readonly unkeyedClaims?: readonly UnkeyedClaim[]
+  readonly uncoveredReads?: readonly UncoveredRead[]
 }
 ```
 
@@ -3771,6 +3772,19 @@ export function print(stream: StreamName, ...blocks: Block[]): void
 export function say(t: Tone, line: string, stream: StreamName = 'err'): void
 export function transient(line: Inline): () => void
 export type StreamName = 'out' | 'err'
+```
+
+## `UncoveredRead`
+
+type · `src/exec/executor.ts`
+
+A keyed project a sandboxed task may read beyond its key (`ExecuteSandbox.uncoveredReads`).
+
+```ts
+export interface UncoveredRead {
+  readonly path: string
+  readonly tasks: readonly string[]
+}
 ```
 
 ## `UnkeyedClaim`
