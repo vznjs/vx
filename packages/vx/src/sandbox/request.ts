@@ -1521,6 +1521,10 @@ function refuseStoreWrites(
   // was the workspace itself, its other projects and `.git`, under a link to
   // a folder above it. Judged on the bind (a file's folder), every credential
   // store counted, made or not, under either home.
+  // No linked grant, no wall to find: the list is a realpath per credential
+  // store, made or not, and built for every task it was 2.5 ms of each.
+  const linked = config.linkedWrites ?? []
+  if (linked.length === 0) return
   const homes = [...new Set([homedir(), process.env['HOME'] || homedir()])]
   const walled = [
     root,
@@ -1533,7 +1537,7 @@ function refuseStoreWrites(
       .map(toRealPath)
       .filter((p) => !atOrUnder(root, p)),
   ]
-  for (const { link, target } of config.linkedWrites ?? []) {
+  for (const { link, target } of linked) {
     const real = toRealPath(target)
     const bind = bindableWrites([real])[0]
     if (bind === undefined) continue

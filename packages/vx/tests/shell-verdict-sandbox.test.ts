@@ -65,11 +65,10 @@ describe('a script the sandbox hides', () => {
       expect(
         shellVerdict({
           code: 127,
-          command: 'mkdir -p out && ../.venv/bin/python x.py',
+          command: '../.venv/bin/python x.py',
           cwd: app,
           bins: [],
           hidden,
-          stderr: '/usr/bin/sh: 1: ../.venv/bin/python: not found\n',
         }),
       ).toBe(
         `[vx] exit 127 is the shell's "not found": ../.venv/bin/python exists, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
@@ -136,62 +135,24 @@ describe('a program a hermetic sandbox hides', () => {
     )
   })
 
-  // A redirect or `&&` leaves the command no one word: the shell's own
-  // line names it, and the verdict said "install it in this package".
-  it("is named from the shell's line when the command is compound", () => {
-    const mkdirPath = Bun.which('mkdir')!
-    const said = (stderr: string) =>
+  // A redirect or `&&` leaves the command no one word, and vx reads no
+  // output text to guess one: the shell's own line names it.
+  it('names no word when the command is compound', () => {
+    expect(
       shellVerdict({
         code: 127,
         command: 'mkdir -p dist && cp a dist',
         cwd: dir,
         bins: [],
         hidden,
-        stderr,
-      })
-    const want = `[vx] exit 127 is the shell's "command not found": mkdir is ${mkdirPath} on the host, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
-    expect([
-      said('sh: 1: mkdir: not found\n'),
-      said('bash: line 1: mkdir: command not found\n'),
-    ]).toEqual([want, want])
-  })
-
-  // `ls | head`: the shell says both are missing, and the verdict named
-  // only `head`, so granting it left `ls` for the next round.
-  it('names each command the shell said is missing, in order', () => {
-    const line = (w: string) =>
-      `[vx] exit 127 is the shell's "command not found": ${w} is ${Bun.which(w)} on the host, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
-    expect(
-      shellVerdict({
-        code: 127,
-        command: 'ls /usr | head -3',
-        cwd: dir,
-        bins: [],
-        hidden,
-        stderr: 'sh: 1: ls: not found\nsh: 1: head: not found\nsh: 1: ls: not found\n',
       }),
-    ).toBe(`${line('ls')}\n${line('head')}`)
-  })
-
-  // `tsc -b && vite build`: each is a `#!/usr/bin/env node` script, and
-  // `env` said it found no `node`. The verdict said "install it in this
-  // package" of a node the host has where the wall hides it.
-  it("names the program env's own line says it found missing", () => {
-    const nodePath = Bun.which('sh')!
-    const said = (stderr: string) =>
-      shellVerdict({
-        code: 127,
-        command: 'tsc -b && vite build',
-        cwd: dir,
-        bins: [],
-        hidden,
-        stderr,
-      })
-    const want = `[vx] exit 127 is the shell's "command not found": sh is ${nodePath} on the host, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
-    expect([
-      said("/usr/bin/env: 'sh': No such file or directory\n"),
-      said('env: ‘sh’: No such file or directory\n'),
-    ]).toEqual([want, want])
+    ).toContain(
+      "a command in this task is not on this task's PATH, or no sandbox grant reads it — add it (or its directory) to exec.sandbox.allow.read",
+    )
+    // CONTROL: unsandboxed, no grant is named.
+    expect(
+      shellVerdict({ code: 127, command: 'mkdir -p dist && cp a dist', cwd: dir, bins: [] }),
+    ).not.toContain('sandbox')
   })
 
   it('reads only what a grant holds, outside every denial too', () => {
@@ -251,31 +212,18 @@ describe('a found program whose runtime the sandbox hides', () => {
     )
   })
 
-  it('names a library its runtime links that the loader could not open', () => {
-    expect(
-      shellVerdict({
-        code: 127,
-        command: 'tool-a41 build',
-        cwd: dir,
-        bins: [bin],
-        hidden: (f) => !f.startsWith(`${bin}/`),
-        stderr:
-          'node: error while loading shared libraries: libnope-a41.so.2: cannot open shared object file: No such file or directory\n',
-      }),
-    ).toBe(
-      `[vx] exit 127 is the shell's "not found": tool-a41 is there, but the loader could not open libnope-a41.so.2, a library its runtime links, which no sandbox grant reads, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
-    )
-  })
-
   // The shell runs the first copy the sandbox shows: one granted behind a
   // hidden copy earlier on PATH (`/usr/bin/python3` behind
-  // `/usr/local/bin/python3`) ran and lacked a library, and the verdict
-  // named the hidden copy as the program to grant.
+  // `/usr/local/bin/python3`) ran, and the verdict named the hidden copy
+  // as the program to grant.
   it('judges the copy the shell ran, past a hidden one earlier on PATH', async () => {
     const [hid, shown] = [path.join(dir, 'hid-b52'), path.join(dir, 'shown-b52')]
-    for (const d of [hid, shown]) {
+    for (const [d, line] of [
+      [hid, '#!/bin/sh'],
+      [shown, '#!/opt/no-such-b52/bin/rt'],
+    ] as const) {
       await mkdir(d, { recursive: true })
-      await writeFile(path.join(d, 'tool-b52'), '#!/bin/sh\n')
+      await writeFile(path.join(d, 'tool-b52'), `${line}\n`)
       await chmod(path.join(d, 'tool-b52'), 0o755)
     }
     expect(
@@ -284,52 +232,12 @@ describe('a found program whose runtime the sandbox hides', () => {
         command: 'tool-b52 build',
         cwd: dir,
         bins: [],
-        hidden: (f) => f.startsWith(`${hid}/`) || f.includes('libnope'),
+        hidden: (f) => f.startsWith(`${hid}/`),
         definedPath: `${hid}${path.delimiter}${shown}`,
-        stderr:
-          'tool-b52: error while loading shared libraries: libnope-b52.so.1: cannot open shared object file: No such file or directory\n',
       }),
     ).toBe(
-      `[vx] exit 127 is the shell's "not found": tool-b52 is there, but the loader could not open libnope-b52.so.1, a library its runtime links, which no sandbox grant reads, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
+      `[vx] exit 127 is the shell's "not found": tool-b52 is ${shown}/tool-b52, but its #! interpreter /opt/no-such-b52/bin/rt does not exist — install it, or put it on PATH`,
     )
-  })
-
-  // A compound command has no one word to read, and the loader's line is
-  // not the shell's "not found": the verdict said "a command in this task
-  // is not on this task's PATH" for a program that ran and lacked a library.
-  it('names the library from the loader line of a compound command', () => {
-    expect(
-      shellVerdict({
-        code: 127,
-        command: 'cd . && tool-a41 -c "print(1)"',
-        cwd: dir,
-        bins: [bin],
-        hidden: (f) => !f.startsWith(`${bin}/`),
-        stderr:
-          'tool-a41: error while loading shared libraries: libnope-a41.so.2: cannot open shared object file: No such file or directory\n',
-      }),
-    ).toBe(
-      `[vx] exit 127 is the shell's "not found": tool-a41 is there, but the loader could not open libnope-a41.so.2, a library its runtime links, which no sandbox grant reads, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
-    )
-  })
-
-  it("names the runtime env's own line says it could not find", () => {
-    const saved = process.env['PATH']
-    process.env['PATH'] = `${rt}${path.delimiter}${saved ?? ''}`
-    try {
-      expect(
-        shellVerdict({
-          code: 127,
-          command: 'tool-a41 build',
-          cwd: dir,
-          bins: [bin],
-          hidden: () => false,
-          stderr: "/usr/bin/env: 'rt-a41': No such file or directory\n",
-        }),
-      ).toContain(`tool-a41 is there, but its runtime rt-a41 is ${rt}/rt-a41 on the host`)
-    } finally {
-      process.env['PATH'] = saved
-    }
   })
 
   it('still says "not on PATH" when the runtime is visible and there', () => {
@@ -371,7 +279,6 @@ describe('a found program whose #! interpreter is missing', () => {
         command: 'viaenv-a41 build',
         cwd: dir,
         bins: [bin],
-        stderr: "/usr/bin/env: 'no-runtime-a41': No such file or directory\n",
       }),
     ).toBe(
       `[vx] exit 127 is the shell's "not found": viaenv-a41 is ${bin}/viaenv-a41, but its #! line runs no-runtime-a41, which is not on this task's PATH — install it, or put it on PATH`,
@@ -436,23 +343,6 @@ describe('a script whose absolute #! interpreter the sandbox hides', () => {
       }),
     ).toBe(
       `[vx] exit 127 is the shell's "not found": venv-a43/bin/pytest exists, but its #! interpreter ${bin}/python3 is a link to ${host}/python3, which no sandbox grant reads, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
-    )
-  })
-
-  // Its interpreter granted under a hermetic task, the library that
-  // interpreter links was not: the verdict said to check the #! line.
-  it('names a library its interpreter links when the command is a path', () => {
-    expect(
-      shellVerdict({
-        code: 127,
-        command: 'venv-a42/bin/pytest -q',
-        cwd: dir,
-        bins: [],
-        hidden: (f) => f.includes('libnope'),
-        stderr: `${venv}/python3: error while loading shared libraries: libnope-a42.so.0: cannot open shared object file: No such file or directory\n`,
-      }),
-    ).toBe(
-      `[vx] exit 127 is the shell's "not found": venv-a42/bin/pytest exists, but the loader could not open libnope-a42.so.0, a library its runtime links, which no sandbox grant reads, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
     )
   })
 

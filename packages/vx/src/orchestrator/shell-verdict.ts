@@ -33,8 +33,6 @@ export function shellVerdict(args: {
   signal?: string | number | undefined
   /** A sandboxed task's view: whether a file is hidden from it (no grant reads it). */
   hidden?: ((file: string) => boolean) | undefined
-  /** What the step wrote to stderr: the shell's own "not found" line names the word a compound command missed. */
-  stderr?: string | undefined
   /** The PATH the step's `exec.env.define` sets, which replaces the host's. */
   definedPath?: string | undefined
 }): string | undefined {
@@ -45,12 +43,7 @@ export function shellVerdict(args: {
   if (args.code === 127 && statOrAbsent(args.cwd)?.isDirectory() === false) {
     return `[vx] exit 127: the task's working directory ${args.cwd} is not a directory — something replaced it during the run`
   }
-  const own = execWord(args.command)
-  // `ls | head` under a hermetic task: the shell says each is missing, and
-  // naming only the last left the rest for another round.
-  const said = own === undefined && args.code === 127 ? notFoundWords(args.stderr) : []
-  if (said.length > 1) return said.map((w) => wordVerdict(args, w)).join('\n')
-  return wordVerdict(args, own ?? said[0])
+  return wordVerdict(args, execWord(args.command))
 }
 
 /** The PATH the task's shell looked a word up on. */
@@ -65,12 +58,11 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
     // The file the host has may be one the sandbox does not: then the
     // shell's "not found" is the sandbox's, and the file's own state (its
     // `#!` line) is not the reason.
-    // Or what it needs is hidden: its `#!` interpreter, or a library the
-    // loader could not open for it.
+    // Or what it needs is hidden: its `#!` interpreter.
     const hiddenInterp =
       args.hidden === undefined || !existsSync(file)
         ? undefined
-        : hiddenRuntime(file, args.hidden, args.stderr, taskPathOf(args))
+        : hiddenRuntime(file, args.hidden, taskPathOf(args))
     const verdict =
       existsSync(file) && args.hidden?.(file) === true
         ? `exists, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
@@ -97,17 +89,17 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
     return `[vx] exit 127 is the shell's "command not found": ${word} is ${found} on the host, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
   }
   // The program is there, and what it needs is not: its `#!` runtime
-  // (`/usr/bin/env node` under a hermetic task) or a library the runtime
-  // links. Said "not on PATH, install it", which sent the reader the wrong way.
-  if (word !== undefined && args.hidden !== undefined) {
-    const runtime = hiddenRuntime(found, args.hidden, args.stderr, taskPath)
+  // (`/usr/bin/env node` under a hermetic task). Said "not on PATH, install
+  // it", which sent the reader the wrong way.
+  if (found !== null && args.hidden !== undefined) {
+    const runtime = hiddenRuntime(found, args.hidden, taskPath)
     if (runtime !== undefined)
       return `[vx] exit 127 is the shell's "not found": ${word} is there, but ${runtime}, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
   }
   // Found, and its `#!` interpreter is not: `vite` with no node installed.
   // "vite is not on this task's PATH" sent the reader to install vite.
   if (found !== null) {
-    const missing = missingInterpreter(found, taskPath, args.stderr)
+    const missing = missingInterpreter(found, taskPath)
     if (missing !== undefined)
       return `[vx] exit 127 is the shell's "not found": ${word} is ${found}, but ${missing} — install it, or put it on PATH`
   }
@@ -120,32 +112,12 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
   if (args.definedPath !== undefined && found === null) {
     return `[vx] exit 127 is the shell's "command not found": ${what} is not on this task's PATH — exec.env.define sets PATH to "${args.definedPath}", which replaces the host's PATH; add the directory that holds it there`
   }
-  return `[vx] exit 127 is the shell's "command not found": ${what} is not on this task's PATH — vx puts ${args.bins.join(' and ')} first and never a sibling project's bin; install it in this package or at the workspace root`
-}
-
-/**
- * The words the shell's "not found" lines name, each once, in order: dash's `sh: 1: cat:
- * not found`, bash's `bash: line 1: cat: command not found`, the
- * loader's `python3: error while loading shared libraries: …`, or env's
- * `/usr/bin/env: 'node': No such file or directory`. A command with
- * a redirect or a `&&` has no one word to read from the command itself, and
- * a hermetic task's hidden `cat` was told to be installed (almost every
- * real command has one).
- */
-function notFoundWords(stderr: string | undefined): string[] {
-  const words: string[] = []
-  for (const raw of (stderr ?? '').split('\n')) {
-    const line = raw.trimEnd()
-    // The loader's own line names the program that ran and lacked a library.
-    const word =
-      /: ([^:]+): (?:command )?not found$/.exec(line)?.[1] ??
-      /^([^:\s]+): error while loading shared libraries: /.exec(line)?.[1] ??
-      // A `#!/usr/bin/env node` script with no `node`: env names it, quoted
-      // as its locale quotes.
-      /^(?:\S*\/)?env: ['‘]([^'’/]+)['’]: No such file or directory$/.exec(line)?.[1]
-    if (word !== undefined && !words.includes(word)) words.push(word)
+  // No one word to look up (`a && b`, a pipe) under a sandbox: "install it"
+  // alone sent the reader to install a program the host has and a grant hides.
+  if (word === undefined && args.hidden !== undefined) {
+    return `[vx] exit 127 is the shell's "command not found": ${what} is not on this task's PATH, or no sandbox grant reads it — add it (or its directory) to exec.sandbox.allow.read, or install it in this package or at the workspace root`
   }
-  return words
+  return `[vx] exit 127 is the shell's "command not found": ${what} is not on this task's PATH — vx puts ${args.bins.join(' and ')} first and never a sibling project's bin; install it in this package or at the workspace root`
 }
 
 /** The first copy of `word` on `taskPath` that the sandbox shows; none when every one is hidden. */
@@ -162,48 +134,22 @@ function seenOnPath(
   return undefined
 }
 
-/** Where a loader looks for a library, by convention: a hidden one is named by its host path. */
-const LIBRARY_DIRS = [
-  '/lib/x86_64-linux-gnu',
-  '/usr/lib/x86_64-linux-gnu',
-  '/lib/aarch64-linux-gnu',
-  '/usr/lib/aarch64-linux-gnu',
-  '/lib64',
-  '/usr/lib64',
-  '/lib',
-  '/usr/lib',
-]
-
 /**
- * What a found program needs that the sandbox hides, said as a clause: the
- * library its loader could not open, or the runtime its `#!/usr/bin/env`
- * line names, looked up on the task's PATH.
+ * What a found program needs that the sandbox hides, said as a clause: its
+ * absolute `#!` interpreter, or the runtime its `#!/usr/bin/env` line names,
+ * looked up on the task's PATH.
  */
 function hiddenRuntime(
-  found: string | null,
+  found: string,
   hidden: (file: string) => boolean,
-  stderr: string | undefined,
   taskPath: string,
 ): string | undefined {
-  const lib =
-    /error while loading shared libraries: ([^:\s]+): cannot open shared object file/.exec(
-      stderr ?? '',
-    )?.[1]
-  if (lib !== undefined) {
-    const at = LIBRARY_DIRS.map((d) => path.join(d, lib)).find((f) => existsSync(f) && hidden(f))
-    return at === undefined
-      ? `the loader could not open ${lib}, a library its runtime links, which no sandbox grant reads`
-      : `the library its runtime links, ${at} on the host, is read by no sandbox grant`
-  }
-  const interp = found === null ? undefined : hiddenInterpreter(found, hidden)
+  const interp = hiddenInterpreter(found, hidden)
   if (interp !== undefined) return interp
-  // env's own line names the runtime it looked for: `/usr/bin/env: 'node':
-  // No such file or directory`. The host's copy is where to grant.
-  const missing = /env: '?([^':\s]+)'?: No such file or directory/.exec(stderr ?? '')?.[1]
-  const name = missing ?? (found === null ? undefined : envRuntime(found))
+  const name = envRuntime(found)
   if (name === undefined) return undefined
   const runtime = Bun.which(name, { PATH: taskPath })
-  if (runtime === null || (missing === undefined && !hidden(runtime))) return undefined
+  if (runtime === null || !hidden(runtime)) return undefined
   return `its runtime ${name} is ${runtime} on the host, read by no sandbox grant`
 }
 
@@ -237,15 +183,10 @@ function hiddenInterpreter(file: string, hidden: (file: string) => boolean): str
 }
 
 /** The `#!` interpreter `file` names that is not there, said as a clause; none when it is. */
-function missingInterpreter(
-  file: string,
-  taskPath: string,
-  stderr: string | undefined,
-): string | undefined {
-  const named = /env: '?([^':\s]+)'?: No such file or directory/.exec(stderr ?? '')?.[1]
-  const name = named ?? envRuntime(file)
+function missingInterpreter(file: string, taskPath: string): string | undefined {
+  const name = envRuntime(file)
   if (name !== undefined) {
-    if (named === undefined && Bun.which(name, { PATH: taskPath }) !== null) return undefined
+    if (Bun.which(name, { PATH: taskPath }) !== null) return undefined
     return `its #! line runs ${name}, which is not on this task's PATH`
   }
   const interp = shebang(file)?.[0]

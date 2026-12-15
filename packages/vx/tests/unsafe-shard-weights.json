@@ -92,7 +92,6 @@
   "sandbox-host-services.unsafe.test.ts": 1137,
   "sandbox-lifecycle.unsafe.test.ts": 21792,
   "sandbox-loopback-reach.unsafe.test.ts": 2305,
-  "sandbox-misrooted-writes.unsafe.test.ts": 1303,
   "sandbox-mkdir-ancestor.unsafe.test.ts": 958,
   "sandbox-mount-race.unsafe.test.ts": 1262,
   "sandbox-network-patterns.unsafe.test.ts": 2440,

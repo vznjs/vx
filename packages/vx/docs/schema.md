@@ -2535,9 +2535,6 @@ export default defineProject({
 - Such a read shows the workspace around its walls. Such a write makes
   nothing in the workspace writable, and a write refused there gets its
   `fix:` line.
-- `write: ['target/']` alone for a fresh `cargo build`, which makes
-  `target` as `targetoAvQw2` and renames it. The temp name gets no grant:
-  with `target/` granted, vx makes it first and the tool makes no temp.
 
 **A write grant reads wider**
 
@@ -2796,12 +2793,9 @@ pack: {
   says where it tried).
 - The grant is spelled from the project inside the workspace; under the
   host's temp directory, `$TMPDIR`, the task's own is named instead.
-- `'~/.cache/go-build/'`: a refused write under `~/.cache` names the
-  tool's own directory there, as does a home kept under the host's temp
-  directory.
-- `'~/.npm/'`: a refused write deeper in a hidden home folder names that
-  folder (`~/.local/share/<tool>` under `~/.local`), not the hash folder
-  a cache wrote that run.
+- A refused write names the folder written, in a home kept under the
+  host's temp directory too.
+- A tool that writes a new subfolder each run: grant the folder above.
 - A refused write in a project nested in the task's own gets no grant:
   its folder is walled. A task of that project writes there, or the
   command writes in this project or under `$TMPDIR`.
@@ -2906,19 +2900,6 @@ pack: {
 - `fatal: not a git repository`: no violation names it. Each sandbox
   mount stops git's discovery before it looks for `.git`, and vx reads
   none of git's words. Grant the `.git` as above.
-
-**A root found by a hidden file**
-
-- `next build`: a tool that finds the workspace root by a lockfile above
-  takes the project for the root when the lockfile is hidden, and writes
-  above-root files under the project.
-- `node_modules/.bun/next@…` written under the app: a refused write into
-  installed package files, or their store (`node_modules/.bun`, `.pnpm`),
-  that a directory above also holds gets no write grant.
-- `read: ['../../bun.lock']`: the fix names the lockfiles above as reads,
-  and as `inputs.workspaceFiles` for a cached task, with a note on why.
-- Granting the write instead let the build pass and cache while its
-  server could not start.
 
 **Violations fail the task**
 
@@ -4020,7 +4001,6 @@ The messages you meet most:
 | `<level> must be an object (fields: <fields>), not an array`                                                                                                        | An array where an object goes. `outputs: ['dist/**']` is `outputs: { files: ['dist/**'] }`, and the message says so.                                                                                                                                                           |
 | `cannot find '<name>' — no node_modules above the config provides it; install the workspace's dependencies first`                                                   | A bare import nothing installed: a fresh clone before its install, or a typo. Refused before the config runs, so Bun never installs it from the registry.                                                                                                                      |
 | `<file> imports '<name>', which no node_modules above it provides; install the workspace's dependencies first`                                                      | The same, in a file the config imports by relative path (a preset), looked up from that file.                                                                                                                                                                                  |
-| `cannot find '<name>' — Yarn Plug'n'Play installed the workspace's dependencies into .pnp.cjs, which Bun does not read; set <remedy>`                               | The same, with a `.pnp.cjs` at or above the config, which Bun cannot read. Set `nodeLinker: node-modules` in `.yarnrc.yml` and run `yarn install`.                                                                                                                             |
 | `<message> — its path holds a question mark, under which Bun cannot resolve every import; move the workspace to a path without one`                                 | A config whose path holds `?` (or a backslash) failed to load: Bun resolves a `../` or package import from such a folder wrongly.                                                                                                                                              |
 | `tasks.<name> must be an object`                                                                                                                                    | The task is null, a string or another non-object. A string (`build: 'vite build'`) adds the `{ exec: { command } }` it goes in.                                                                                                                                                |
 | `exec must be an object with a command string`                                                                                                                      | `exec` has the wrong shape.                                                                                                                                                                                                                                                    |

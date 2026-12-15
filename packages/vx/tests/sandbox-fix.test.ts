@@ -4,7 +4,6 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import type { SandboxViolation } from '../src/exec/index.js'
 import {
-  misrootedWriteHint,
   nestedWritesHint,
   othersOutputsHint,
   rootFileWriteHint,
@@ -657,21 +656,6 @@ describe('sandboxFix', () => {
     expect(inside.map((v) => v.path)).toEqual([`${dir}/gen`])
   })
 
-  // A fresh `cargo build` makes `target` as `target<6 random>` and renames it:
-  // the fix granted `['target/', 'targetoAvQw2/']`, and every run after made
-  // that empty, random directory in the project.
-  it('drops the temp name a tool makes a granted directory under', () => {
-    const at = (p: string) => path.join(dir, p)
-    const w = (call: string, p: string) =>
-      v(`${call}(${at(p)}) = a write no grant covers`, ['write'], at(p))
-    const write = (p: string) => sandboxFix([w('openat', 'target/x'), w('mkdir', p)], dir, dir)
-    for (const temp of ['targetoAvQw2', 'targetNHFlxW', 'targetq3k_x9z1'])
-      expect(write(temp)).toEqual({ write: ['target/'] })
-    // CONTROL: a sibling whose name only starts with it is its own grant.
-    expect(write('targetdir')).toEqual({ write: ['target/', 'targetdir/'] })
-    expect(write('targetlegacy')).toEqual({ write: ['target/', 'targetlegacy/'] })
-  })
-
   // `rm -rf dist; mkdir dist` was granted `['dist', 'dist/']`: the literal
   // is a file vx makes before the run, so vx lock refused the pair.
   it('drops a literal beside its own directory grant', () => {
@@ -775,42 +759,6 @@ describe('sandboxFix', () => {
     expect(fix(['.'])).toEqual(['out/', tgz])
     expect(fix(['.'], { files: ['*.tgz'] })).toEqual(['.'])
   })
-  // `next build` found its tracing root by the lockfile, which the sandbox
-  // hid, and copied `node_modules/.bun/next@…` under the app: the fix
-  // granted that write, and the green, cached build's server could not start.
-  it('grants no write into a package that a directory above holds; names the root marker', () => {
-    const app = path.join(dir, 'apps', 'web')
-    const pkg = 'node_modules/.bun/next@1/node_modules/next'
-    mkdirSync(path.join(dir, pkg), { recursive: true })
-    mkdirSync(path.join(app, 'node_modules/.vite'), { recursive: true })
-    mkdirSync(path.join(dir, 'node_modules/.vite'), { recursive: true })
-    writeFileSync(path.join(dir, 'bun.lock'), '')
-    const copied = v(
-      `openat(${pkg}/dist/x.js) = a write no grant covers`,
-      ['write'],
-      path.join(app, pkg, 'dist/x.js'),
-    )
-    const vite = v(
-      'mkdir(node_modules/.vite/deps) = -1 EROFS',
-      ['write'],
-      path.join(app, 'node_modules/.vite/deps'),
-    )
-    expect(sandboxFix([copied, vite], app, dir, undefined, { files: ['app/**'] })).toEqual({
-      read: ['../../bun.lock'],
-      write: ['node_modules/.vite/'],
-    })
-    expect(misrootedWriteHint([copied, vite], app, dir)?.line).toBe(
-      `vx: the task wrote installed packages' files under the project (${pkg}/dist/x.js), which ` +
-        `../../node_modules/.bun holds: it took the project for its root, as a tool does that ` +
-        `finds its root by a file the sandbox hides. A write grant there is not the fix; grant ` +
-        "what it looks for: `allow: { read: ['../../bun.lock'] }`.",
-    )
-    // CONTROL: no package above holds it, so it is the task's own write.
-    rmSync(path.join(dir, 'node_modules'), { recursive: true })
-    expect(sandboxFix([copied], app, dir)).toEqual({ write: [`${pkg}/`] })
-    expect(misrootedWriteHint([copied, vite], app, dir)).toBeUndefined()
-  })
-
   // `next build` with its package.json hidden took the workspace's absolute
   // path for a relative one: it looked up `<project>/tmp/ws/node_modules/…`
   // and each folder above, 55 files no host has, and the fix line granted

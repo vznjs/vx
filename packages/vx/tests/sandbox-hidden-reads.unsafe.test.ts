@@ -103,8 +103,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect(await Bun.file(path.join(app, 'out.txt')).text()).toBe('{ "v": 2 }\n')
   })
 
-  // A project in a submodule reads its HEAD in `.git/modules/<path>`.
-  it('grants a submodule git dir', async () => {
+  // A project in a submodule reads its HEAD in `.git/modules/<path>`: the
+  // note names the path read, as anywhere, and the git dir is the user's grant.
+  it('names the path read in a submodule git dir, which a grant opens', async () => {
     git(root, 'init', '-q')
     const cached = (read: string[], runtime: string[]) =>
       `export default { tasks: { t: {
@@ -126,7 +127,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     git(app, 'commit', '-q', '--allow-empty', '-m', 'one')
     const t = async () => (await run({ cwd: root, tasks: ['t'], log: quiet })).outcomes[0]
     const line = (await t())?.sandbox?.lines?.find((l) => l.includes('.git/modules'))
-    expect(line).toEndWith("grant it, e.g. `allow: { read: ['../../.git/modules/packages/app'] }`.")
+    expect(line).toEndWith(
+      "grant it, e.g. `allow: { read: ['../../.git/modules/packages/app/HEAD'] }`.",
+    )
     await writeFile(
       path.join(app, 'vx.config.mjs'),
       cached(['.', '../../.git/modules/packages/app'], ['git rev-parse HEAD']),

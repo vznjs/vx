@@ -922,7 +922,7 @@ const writes: Case[] = [
     title:
       'An isolated task with an output file at its project root that writes another file there fails',
     why: 'The task declared one file at the root, not the folder. A second file written there is not stored with the task, so a replay leaves it out. However the sandbox grants the output, a write beside it is undeclared.',
-    from: ['sandbox-widened-reads.unsafe', 'sandbox-misrooted-writes.unsafe'],
+    from: ['sandbox-widened-reads.unsafe'],
     workspace: isoOne(
       'cat src/a.txt > out.txt && echo x > other.txt',
       {},
@@ -978,7 +978,7 @@ const writes: Case[] = [
     id: 'sandbox/rename-output-out-of-outputs-fails',
     title: 'An isolated task that moves its output out of its output folder fails',
     why: 'A file moved out of the outputs ends up where nothing stores it. A replay restores the outputs, which now lack it, and never recreates the moved file. The move is an undeclared write, so it must fail and leave nothing outside.',
-    from: ['sandbox-grants.unsafe', 'sandbox-misrooted-writes.unsafe'],
+    from: ['sandbox-grants.unsafe'],
     workspace: isoOne('mkdir -p dist && echo x > dist/out.txt && mv dist/out.txt moved.txt'),
     steps: fails({ [`${A}/moved.txt`]: null }),
   }),
@@ -1046,7 +1046,7 @@ const writes: Case[] = [
     title:
       'An isolated task that makes an empty folder outside its outputs fails, and the folder is not left',
     why: 'An empty folder is still a change to the tree, and tools test for folders. A replay never makes it, so a run and a replay leave different trees. Making it is an undeclared write.',
-    from: ['sandbox-mkdir-ancestor.unsafe', 'sandbox-misrooted-writes.unsafe'],
+    from: ['sandbox-mkdir-ancestor.unsafe'],
     workspace: isoOne('mkdir -p dist junk && echo x > dist/out.txt'),
     steps: [{ run: 'build', expect: { exit: 'fail' } }, { check: { missing: [`${A}/junk`] } }],
   }),
@@ -1125,7 +1125,7 @@ const writes: Case[] = [
     title:
       'An isolated task that writes a file at the workspace root fails, and nothing is left there',
     why: 'Lint caches and logs at the root are shared by every project and stored by none. A file a task drops there changes what the next task, in any project, may read. The write is undeclared and must fail.',
-    from: ['sandbox-grants.unsafe', 'sandbox-misrooted-writes.unsafe'],
+    from: ['sandbox-grants.unsafe'],
     workspace: isoOne('mkdir -p dist && echo x > dist/out.txt && echo x > ../../.eslintcache'),
     steps: fails({ '.eslintcache': null }),
   }),
@@ -1148,7 +1148,7 @@ const writes: Case[] = [
     id: 'sandbox/outside-checkout-write-fails',
     title: 'An isolated task that writes beside the checkout fails, and nothing is left there',
     why: 'A file written next to the repository is outside every project and every store. The next build, or another checkout, can read it. Isolation has to stop writes anywhere outside the declared paths, not only inside the workspace.',
-    from: ['sandbox-misrooted-writes.unsafe', 'sandbox-outside-writes-hint'],
+    from: ['sandbox-outside-writes-hint'],
     workspace: {
       ...isoOne('mkdir -p dist && echo x > dist/out.txt && echo x > ../../../outside/w.txt'),
       outside: { 'keep.txt': '' },
@@ -1220,7 +1220,7 @@ const writes: Case[] = [
     id: 'sandbox/output-parent-not-writable',
     title: 'An isolated task with outputs in `build/lib` cannot write a file in `build`',
     why: 'The output is `build/lib`, not `build`. A file one level up is not stored with the task, so a replay leaves it out. Making the folders on the way to an output does not make them outputs.',
-    from: ['sandbox-mkdir-ancestor.unsafe', 'sandbox-misrooted-writes.unsafe'],
+    from: ['sandbox-mkdir-ancestor.unsafe'],
     workspace: isoOne(
       'mkdir -p build/lib && cat src/a.txt > build/lib/x.js && echo x > build/other.txt',
       {},

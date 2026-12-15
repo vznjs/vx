@@ -80,7 +80,7 @@ describe('AttemptStream: one attempt’s output', () => {
     expect([out, err]).toEqual([['a\n'], ['b']])
     expect(s.midLine).toBe(true)
     expect(s.nl()).toBe('\n')
-    expect(s.errTail).toBe('b')
+    expect(s.tail).toBe('a\nb')
     expect(s.stored(null)).toContain('a\n')
   })
 

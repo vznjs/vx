@@ -132,7 +132,6 @@
   "config-levels-doc.test.ts": 9,
   "config-missing-import.test.ts": 135,
   "config-module-leak.test.ts": 138,
-  "config-pnp-import.test.ts": 5,
   "config-refusals-pinned.test.ts": 524,
   "config-schema-cache-keys.test.ts": 3,
   "config-schema-exec-keys.test.ts": 30,

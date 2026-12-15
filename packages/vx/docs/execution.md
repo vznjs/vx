@@ -411,7 +411,7 @@ The child process gets, in priority order (lowest first):
    left out for its `:`, that directory and the fix: move the
    workspace); a bare word that IS found but whose `#!` interpreter is
    not (`vite` with no `node`) gets that interpreter named instead, and
-   under a sandbox the hidden runtime or library with its host path; and
+   under a sandbox the hidden runtime with its host path; and
    on 126 `chmod +x`; for
    a word with a slash, what the file says — missing (the resolved
    path), a directory, not executable by this user, a `#!` interpreter that does
