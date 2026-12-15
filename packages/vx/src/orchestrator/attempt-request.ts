@@ -4,7 +4,7 @@ import type { ExecuteRequest, OutputOwnerOf } from '../exec/index.js'
 import os from 'node:os'
 import path from 'node:path'
 import { atOrUnder, dependencyReads, sandboxRequestFor, toRealPath } from '../sandbox/index.js'
-import { grantPrefix } from '../util/index.js'
+import { grantPrefix, newFilesIgnoredSync } from '../util/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
 import { describeTaskInputs } from './task-hash.js'
@@ -184,9 +184,9 @@ export async function upstreamOutputsHere(m: MissRun): Promise<string[]> {
 }
 
 /**
- * The folders a dependency's write grants reach outside its project and
- * this one, in the workspace, that no `outputs.workspaceFiles` of its
- * claims: a generator writing `../../node_modules/.gen/` under
+ * The folders git ignores that a dependency's write grants reach outside
+ * its project, in the workspace (this task's project too: `../api/gen/`),
+ * that no `outputs.workspaceFiles` of its claims: a generator writing `../../node_modules/.gen/` under
  * `outputs: { files: [] }`. No hit lays them, so after a branch switch the
  * folder held the other branch's client, and the dependant cached what it
  * built from it. A read of one is noted, as a dependency's ignored files are.
@@ -223,8 +223,10 @@ function grantedElsewhere(
           : path.resolve(d.projectDir, head),
       )
       if (at === root || !atOrUnder(at, root) || atOrUnder(at, own) || atOrUnder(home, at)) continue
-      if (atOrUnder(at, home)) continue
       if (declared.some((g) => atOrUnder(at, g) || atOrUnder(g, at))) continue
+      // One git keeps is keyed where an input glob covers it: codegen into
+      // the reader's tracked `src/generated/`.
+      if (!newFilesIgnoredSync(root, path.relative(root, at))) continue
       out.set(at, [...new Set([...(out.get(at) ?? []), d.id])])
     }
   }

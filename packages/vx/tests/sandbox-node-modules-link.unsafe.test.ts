@@ -380,6 +380,46 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
+    // The generator writing into the reader's own project (`../app/gen/`,
+    // git-ignored): the same, and no note, as the reader's own files.
+    const intoReader = (ignore: string) => async () => {
+      await writeFile(path.join(fixture.root, '.gitignore'), `dist/\nnode_modules/\n${ignore}`)
+      await addProject(fixture.root, '@x/b', {
+        files: { 'src/index.js': 'client 1\n' },
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p ../x-app/gen && cp src/index.js ../x-app/gen/c.js', sandbox: { allow: { read: ['src/**'], write: ['../x-app/gen/'] } } }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }`,
+      })
+      await addProject(fixture.root, '@x/app', {
+        files: { 'src/index.js': '' },
+        config: appConfig('gen/c.js', 'src/**', ['^build']).replace(
+          "read: ['src/**']",
+          "read: ['src/**', 'gen']",
+        ),
+      })
+      const r = await runTest()
+      expectOk(r, fixture)
+      return testOutcome(r)?.sandbox?.lines ?? []
+    }
+
+    it(
+      "a read of what a dependency's write grant left in this project is noted",
+      async () => {
+        expect(await intoReader('gen/\n')()).toContainEqual(
+          expect.stringContaining(
+            'the task read files git ignores that no task declares in its outputs: packages/x-app/gen/c.js.',
+          ),
+        )
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'CONTROL: a folder git keeps is not noted',
+      async () => {
+        expect(await intoReader('')()).not.toContainEqual(expect.stringContaining('git ignores'))
+      },
+      TIMEOUT,
+    )
+
     // Python's `__pycache__` beside a dependency's sources: a cache its
     // importers read, which no task should declare.
     it(
