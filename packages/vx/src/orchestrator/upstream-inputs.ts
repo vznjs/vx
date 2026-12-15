@@ -248,10 +248,10 @@ export class KeyedTasks {
       const i = this.index.get(id)
       if (i === undefined || (bits[i >>> 5]! & (1 << (i & 31))) === 0) continue
       const k = this.keyed.get(id)
-      if (k === undefined || k.ran === true || k.facts !== undefined) continue
+      if (k === undefined || k.facts !== undefined) continue
       const { config } = k.args.node
       if (config.inputs === undefined || config.exec?.persistent !== undefined) continue
-      lists.push((k.files ??= ownInputs(k.args)))
+      lists.push((k.files ??= ownInputs(k.args, k.atMs)))
     }
     if (lists.length > 0) await Promise.all(lists)
   }
@@ -579,7 +579,7 @@ async function ctimesOf(swept: readonly Keyed[]): Promise<Map<string, number | u
   const files = new Set<string>()
   for (const k of swept) {
     if (k.facts !== undefined) for (const f of k.facts) files.add(f.path)
-    else for (const f of (await (k.files ??= ownInputs(k.args))).files) files.add(f)
+    else for (const f of (await (k.files ??= ownInputs(k.args, k.atMs))).files) files.add(f)
   }
   const list = [...files]
   const found = await Promise.all(
@@ -695,7 +695,7 @@ async function movedFile(
     (k.ran !== true || k.unchecked === true) && indexedAtMs !== undefined && indexedAtMs < k.atMs
       ? k.at - (k.atMs - indexedAtMs)
       : k.at
-  k.files ??= ownInputs(k.args)
+  k.files ??= ownInputs(k.args, k.atMs)
   const { files, added } = await k.files
   const { projectDir } = k.args.node
   const listed = (f: string): boolean =>
@@ -760,10 +760,18 @@ function changedAfter(dir: string, at: number): boolean {
 /** A hit's input files less its own outputs, which its restore writes. */
 async function ownInputs(
   args: ExecuteArgs,
+  keyedAtMs: number,
 ): Promise<{ files: readonly string[]; added: () => string | undefined }> {
   const end = span('miss: list upstream inputs')
   const { node, run } = args
-  const listing = await inputListingOf(hashArgsOf(args))
+  let listing: Awaited<ReturnType<typeof inputListingOf>>
+  try {
+    listing = await inputListingOf(hashArgsOf(args), keyedAtMs)
+  } catch {
+    // Unlisted (git cannot answer): moved, so no dependant's save trusts it.
+    end()
+    return { files: [], added: () => node.projectDir }
+  }
   const files = listing.files
   const added = (): string | undefined => listing.added(isPlaceholder)
   end()

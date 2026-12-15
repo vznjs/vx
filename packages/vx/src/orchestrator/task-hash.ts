@@ -581,13 +581,17 @@ export async function inputFilesOf(args: ComputeHashArgs): Promise<readonly stri
  * `inputFilesOf`, and the first input file its listing did not hold that is
  * on disk now: one a dependant's command may have read that no key folded.
  */
-export async function inputListingOf(args: ComputeHashArgs): Promise<{
+export async function inputListingOf(
+  args: ComputeHashArgs,
+  /** When the key was taken (ms epoch): with no git listing, files since then are new. */
+  keyedAtMs?: number,
+): Promise<{
   files: readonly string[]
   added: (vxOwn?: (abs: string) => boolean) => string | undefined
 }> {
   const cfg = args.node.config.inputs
   if (cfg === undefined) return { files: [], added: () => undefined }
-  const listedAt = args.gitFilesCache?.enumeratedAtMs ?? Date.now()
+  const listedAt = args.gitFilesCache?.enumeratedAtMs ?? keyedAtMs ?? Date.now()
   const { files, workspaceFiles } = cfg
   const resolved = await resolveInputs({
     ...inputsArgs(args),
