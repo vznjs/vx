@@ -2134,20 +2134,19 @@ async function makeDir(dir: string, created: string[] | undefined): Promise<void
   if (first !== undefined) created?.push(first)
 }
 
-/** Writes `bytes` at `abs`; true when it made the file (`created` given, the name free). */
+/** Writes `bytes` at `abs`; true when it made the file (the name was free). */
 async function writeOutput(
   abs: string,
   bytes: Uint8Array,
   created: string[] | undefined,
 ): Promise<boolean> {
-  if (created !== undefined) {
-    try {
-      await writeFile(abs, bytes, { flag: 'wx' })
-      created.push(abs)
-      return true
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
-    }
+  // `wx` first, recorded or not: a name found free needs no mode reset after.
+  try {
+    await writeFile(abs, bytes, { flag: 'wx' })
+    created?.push(abs)
+    return true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
   }
   // A link at the path is replaced, never written through: the result may have
   // placed it.
