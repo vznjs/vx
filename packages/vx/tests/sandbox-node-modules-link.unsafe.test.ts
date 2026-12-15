@@ -222,8 +222,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
         expectOk(r, fixture)
         expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('b 1\n')
         expect(testOutcome(r)?.sandbox?.lines).toContain(
-          `vx: the task read files git ignores that no task declares in its outputs: ` +
-            `packages/x-b/dist/b.js. No key holds them and no hit lays them, so after a branch ` +
+          `vx: the task read files no key holds that no task declares in its outputs: ` +
+            `packages/x-b/dist/b.js. No hit lays them, so after a branch ` +
             `switch they can be another branch's. If @x/b#build writes them and this task's ` +
             `output depends on them, declare them in that task's outputs; if they are a cache, ` +
             `list them in this task's \`exec.sandbox.ignore.read\`, e.g. '../x-b/dist/**'.`,
@@ -246,7 +246,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         expectOk(r, fixture)
         expect(testOutcome(r)?.sandbox?.lines).toContainEqual(
           expect.stringContaining(
-            'the task read files git ignores that no task declares in its outputs: packages/x-b/dist/b.d.ts.',
+            'the task read files no key holds that no task declares in its outputs: packages/x-b/dist/b.d.ts.',
           ),
         )
       },
@@ -260,7 +260,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         const r = await runTest()
         expectOk(r, fixture)
         expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
-          expect.stringContaining('git ignores'),
+          expect.stringContaining('no key holds'),
         )
       },
       TIMEOUT,
@@ -273,7 +273,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         const r = await runTest()
         expectOk(r, fixture)
         expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
-          expect.stringContaining('git ignores'),
+          expect.stringContaining('no key holds'),
         )
         expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('b 1\n')
         await writeFile(
@@ -302,7 +302,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         const r = await runTest()
         expectOk(r, fixture)
         expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
-          expect.stringContaining('git ignores'),
+          expect.stringContaining('no key holds'),
         )
       },
       TIMEOUT,
@@ -325,8 +325,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
         const r = await runTest()
         expectOk(r, fixture)
         expect(testOutcome(r)?.sandbox?.lines).toContain(
-          `vx: the task read files git ignores that no task declares in its outputs: ` +
-            `packages/x-b/dist/b.js. No key holds them and no hit lays them, so after a branch ` +
+          `vx: the task read files no key holds that no task declares in its outputs: ` +
+            `packages/x-b/dist/b.js. No hit lays them, so after a branch ` +
             `switch they can be another branch's. If @x/b#build writes them and this task's ` +
             `output depends on them, declare them in that task's outputs; if they are a cache, ` +
             `list them in this task's \`exec.sandbox.ignore.read\`, e.g. '../x-b/dist/**'.`,
@@ -363,7 +363,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
       async () => {
         expect(await rootGen([])()).toContainEqual(
           expect.stringContaining(
-            'the task read files git ignores that no task declares in its outputs: node_modules/.gen/c.js.',
+            'the task read files no key holds that no task declares in its outputs: node_modules/.gen/c.js.',
           ),
         )
       },
@@ -374,7 +374,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
       'CONTROL: that folder declared in outputs.workspaceFiles is read unnoted',
       async () => {
         expect(await rootGen(['node_modules/.gen/**'])()).not.toContainEqual(
-          expect.stringContaining('git ignores'),
+          expect.stringContaining('no key holds'),
         )
       },
       TIMEOUT,
@@ -382,40 +382,67 @@ describe.skipIf(!available || process.platform !== 'linux')(
 
     // The generator writing into the reader's own project (`../app/gen/`,
     // git-ignored): the same, and no note, as the reader's own files.
-    const intoReader = (ignore: string) => async () => {
-      await writeFile(path.join(fixture.root, '.gitignore'), `dist/\nnode_modules/\n${ignore}`)
-      await addProject(fixture.root, '@x/b', {
-        files: { 'src/index.js': 'client 1\n' },
-        config: `export default { tasks: { build: { exec: { command: 'mkdir -p ../x-app/gen && cp src/index.js ../x-app/gen/c.js', sandbox: { allow: { read: ['src/**'], write: ['../x-app/gen/'] } } }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }`,
-      })
-      await addProject(fixture.root, '@x/app', {
-        files: { 'src/index.js': '' },
-        config: appConfig('gen/c.js', 'src/**', ['^build']).replace(
-          "read: ['src/**']",
-          "read: ['src/**', 'gen']",
-        ),
-      })
-      const r = await runTest()
-      expectOk(r, fixture)
-      return testOutcome(r)?.sandbox?.lines ?? []
-    }
+    const intoReader =
+      (ignore: string, inputs = "['src/**']") =>
+      async () => {
+        await writeFile(path.join(fixture.root, '.gitignore'), `dist/\nnode_modules/\n${ignore}`)
+        await addProject(fixture.root, '@x/b', {
+          files: { 'src/index.js': 'client 1\n' },
+          config: `export default { tasks: { build: { exec: { command: 'mkdir -p ../x-app/gen && cp src/index.js ../x-app/gen/c.js', sandbox: { allow: { read: ['src/**'], write: ['../x-app/gen/'] } } }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }`,
+        })
+        await addProject(fixture.root, '@x/app', {
+          files: { 'src/index.js': '' },
+          config: appConfig('gen/c.js', 'src/**', ['^build'])
+            .replace("read: ['src/**']", "read: ['src/**', 'gen']")
+            .replace("inputs: { files: ['src/**'] }", `inputs: { files: ${inputs} }`),
+        })
+        const r = await runTest()
+        expectOk(r, fixture)
+        return testOutcome(r)?.sandbox?.lines ?? []
+      }
 
     it(
       "a read of what a dependency's write grant left in this project is noted",
       async () => {
         expect(await intoReader('gen/\n')()).toContainEqual(
           expect.stringContaining(
-            'the task read files git ignores that no task declares in its outputs: packages/x-app/gen/c.js.',
+            'the task read files no key holds that no task declares in its outputs: packages/x-app/gen/c.js.',
           ),
         )
       },
       TIMEOUT,
     )
 
+    // Git keeps no rule for it: untracked, it is no less another branch's.
     it(
-      'CONTROL: a folder git keeps is not noted',
+      "a read of what a dependency's write grant left in a folder git keeps is noted",
       async () => {
-        expect(await intoReader('')()).not.toContainEqual(expect.stringContaining('git ignores'))
+        expect(await intoReader('')()).toContainEqual(
+          expect.stringContaining(
+            'no key holds that no task declares in its outputs: packages/x-app/gen/c.js.',
+          ),
+        )
+      },
+      TIMEOUT,
+    )
+
+    // `**/*.ts` heads at the project, yet keys no `gen/c.js`.
+    it(
+      'a folder under a narrower input glob is still noted',
+      async () => {
+        expect(await intoReader('', "['src/**', '**/*.ts']")()).toContainEqual(
+          expect.stringContaining('no key holds'),
+        )
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'CONTROL: a folder this task keys is not noted',
+      async () => {
+        expect(await intoReader('gen/\n', "['src/**', 'gen/**']")()).not.toContainEqual(
+          expect.stringContaining('no key holds'),
+        )
       },
       TIMEOUT,
     )
@@ -437,7 +464,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         const r = await runTest()
         expectOk(r, fixture)
         expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
-          expect.stringContaining('git ignores'),
+          expect.stringContaining('no key holds'),
         )
       },
       TIMEOUT,
@@ -458,7 +485,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         const r = await runTest()
         expectOk(r, fixture)
         expect(testOutcome(r)?.sandbox?.lines ?? []).toContainEqual(
-          expect.stringContaining('git ignores'),
+          expect.stringContaining('no key holds'),
         )
       },
       TIMEOUT,
@@ -479,7 +506,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         )
         const r = await runTest()
         expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
-          expect.stringContaining('git ignores'),
+          expect.stringContaining('no key holds'),
         )
       },
       TIMEOUT,
@@ -496,7 +523,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
         const r = await runTest()
         expectOk(r, fixture)
         expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
-          expect.stringContaining('git ignores'),
+          expect.stringContaining('no key holds'),
         )
       },
       TIMEOUT,

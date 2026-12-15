@@ -4,7 +4,7 @@ import type { ExecuteRequest, OutputOwnerOf } from '../exec/index.js'
 import os from 'node:os'
 import path from 'node:path'
 import { atOrUnder, dependencyReads, sandboxRequestFor, toRealPath } from '../sandbox/index.js'
-import { grantPrefix, newFilesIgnoredSync } from '../util/index.js'
+import { grantPrefix, normalizeBunGlob } from '../util/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
 import { describeTaskInputs } from './task-hash.js'
@@ -119,7 +119,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
       tasks: readable.filter((d) => d.projectDir === u.dir).map((d) => d.id),
     })),
     ...(local && process.platform === 'linux'
-      ? grantedElsewhere(readable, node.projectDir, args.run.workspaceRoot)
+      ? grantedElsewhere(readable, node, args.run.workspaceRoot)
       : []),
   ]
   const owners = args.run.outputOwners
@@ -183,38 +183,74 @@ export async function upstreamOutputsHere(m: MissRun): Promise<string[]> {
   }
 }
 
+/** Globs that may hold files: their literal heads, absolute. */
+interface Globs {
+  readonly files?: readonly string[]
+  readonly workspaceFiles?: readonly string[]
+}
+interface Reader {
+  readonly projectDir: string
+  readonly config: { readonly inputs?: Globs }
+}
+interface Writer extends Reader {
+  readonly id: string
+  readonly config: {
+    readonly exec?: {
+      readonly sandbox?: { readonly allow?: { readonly write?: readonly string[] } }
+    }
+    readonly inputs?: Globs
+    readonly outputs?: Globs
+  }
+}
+
+function headsOf(
+  globs: Globs | undefined,
+  dir: string,
+  workspaceRoot: string,
+  inputs = true,
+): string[] {
+  // Only an input glob taking every file under its head keys the folder:
+  // `**/*.ts` keys no `gen/c.js`. An output glob's files are judged one by
+  // one where they are listed (`unkeyedIgnoredOf`).
+  const whole = (g: string) => {
+    if (!inputs) return true
+    const head = grantPrefix(g)
+    const tail = normalizeBunGlob(g).slice(head.length).replace(/^\/+/, '')
+    return tail === '' || tail === '**' || tail === '**/*'
+  }
+  const at = (base: string, list: readonly string[] | undefined) =>
+    (list ?? [])
+      .filter((g) => !g.startsWith('!') && whole(g))
+      .map((g) => toRealPath(path.join(base, grantPrefix(g))))
+  return [...at(dir, globs?.files), ...at(workspaceRoot, globs?.workspaceFiles)]
+}
+
 /**
- * The folders git ignores that a dependency's write grants reach outside
- * its project, in the workspace (this task's project too: `../api/gen/`),
- * that no `outputs.workspaceFiles` of its claims: a generator writing `../../node_modules/.gen/` under
- * `outputs: { files: [] }`. No hit lays them, so after a branch switch the
- * folder held the other branch's client, and the dependant cached what it
- * built from it. A read of one is noted, as a dependency's ignored files are.
+ * The folders a dependency's write grants reach in the workspace that no
+ * key holds and no hit lays: none of its outputs or inputs, nor this
+ * task's inputs, claims them. A generator writing `../../node_modules/.gen/`,
+ * or a `gen/` git keeps no rule for, under `outputs: { files: [] }`: after
+ * a branch switch the folder held the other branch's client, and the
+ * dependant cached what it built from it. A read of one is noted, as a
+ * dependency's ignored files are.
  */
 function grantedElsewhere(
-  readable: readonly {
-    readonly id: string
-    readonly projectDir: string
-    readonly config: {
-      readonly exec?: {
-        readonly sandbox?: { readonly allow?: { readonly write?: readonly string[] } }
-      }
-      readonly outputs?: { readonly workspaceFiles?: readonly string[] }
-    }
-  }[],
-  projectDir: string,
+  readable: readonly Writer[],
+  reader: Reader,
   workspaceRoot: string,
 ): Array<{ path: string; tasks: string[] }> {
   const root = toRealPath(workspaceRoot)
-  const home = toRealPath(projectDir)
+  const home = toRealPath(reader.projectDir)
+  const keyed = headsOf(reader.config.inputs, reader.projectDir, workspaceRoot)
   const out = new Map<string, string[]>()
   for (const d of readable) {
     const writes = d.config.exec?.sandbox?.allow?.write ?? []
     if (writes.length === 0) continue
-    const own = toRealPath(d.projectDir)
-    const declared = (d.config.outputs?.workspaceFiles ?? [])
-      .filter((g) => !g.startsWith('!'))
-      .map((g) => toRealPath(path.join(workspaceRoot, grantPrefix(g))))
+    const claimed = [
+      ...keyed,
+      ...headsOf(d.config.outputs, d.projectDir, workspaceRoot, false),
+      ...headsOf(d.config.inputs, d.projectDir, workspaceRoot),
+    ]
     for (const w of writes) {
       const head = grantPrefix(w)
       const at = toRealPath(
@@ -222,11 +258,9 @@ function grantedElsewhere(
           ? path.join(os.homedir(), head.slice(1))
           : path.resolve(d.projectDir, head),
       )
-      if (at === root || !atOrUnder(at, root) || atOrUnder(at, own) || atOrUnder(home, at)) continue
-      if (declared.some((g) => atOrUnder(at, g) || atOrUnder(g, at))) continue
-      // One git keeps is keyed where an input glob covers it: codegen into
-      // the reader's tracked `src/generated/`.
-      if (!newFilesIgnoredSync(root, path.relative(root, at))) continue
+      if (at === root || !atOrUnder(at, root) || atOrUnder(home, at)) continue
+      if (atOrUnder(toRealPath(d.projectDir), at)) continue
+      if (claimed.some((c) => atOrUnder(at, c) || atOrUnder(c, at))) continue
       out.set(at, [...new Set([...(out.get(at) ?? []), d.id])])
     }
   }
