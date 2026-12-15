@@ -896,9 +896,10 @@ function stagePlan(
       // A mount point (a volume over `dist`) cannot be renamed aside: staged,
       // the restore failed every run where the task alone wrote into it. One
       // from the same filesystem (a bind, a Docker volume on the host's disk
-      // over a bound checkout) has the same device: only the mount table names it.
+      // over a bound checkout) has the same device: only the mount table names
+      // it. One under it (`dist/assets`) would move aside with it too.
       if (!st.isDirectory() || st.dev !== lstatSync(cwd).dev) return false
-      return !(mounts ??= mountPoints()).has(g)
+      return ![...(mounts ??= mountPoints())].some((m) => atOrUnder(m, g))
     } catch {
       return false
     }

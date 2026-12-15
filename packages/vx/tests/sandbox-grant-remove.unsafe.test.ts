@@ -150,9 +150,11 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
 
   // A bind or a Docker volume on the checkout's own disk has its device:
   // only the mount table tells it is one, and staged, every restore failed.
-  it.skipIf(!userns)('leaves a mount point of the same filesystem unstaged', () => {
+  // One under the folder moves aside with it as well.
+  const stagedUnder = (mount: string): string => {
     const other = path.join(dir, 'other')
     mkdirSync(other)
+    mkdirSync(path.join(dist(), 'assets'))
     const script =
       `const { stagedOutputs } = await import(${JSON.stringify(path.join(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'))});` +
       `const s = stagedOutputs(${JSON.stringify(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()} -- sh`)}, ` +
@@ -164,13 +166,22 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
       '-rm',
       'sh',
       '-c',
-      `mount --bind "$3" "$0" && exec "$1" -e "$2"`,
+      `${mount} exec "$1" -e "$2"`,
       dist(),
       process.execPath,
       script,
       other,
     ])
-    expect(r.stdout.toString().trim()).toBe('unstaged')
+    return r.stdout.toString().trim()
+  }
+  it.skipIf(!userns)('stages the folder where nothing is mounted (control)', () => {
+    expect(stagedUnder('')).toBe('staged')
+  })
+  it.skipIf(!userns)('leaves a same-filesystem bind over the folder unstaged', () => {
+    expect(stagedUnder('mount --bind "$3" "$0" &&')).toBe('unstaged')
+  })
+  it.skipIf(!userns)('leaves a folder with a bind inside it unstaged', () => {
+    expect(stagedUnder('mount --bind "$3" "$0/assets" &&')).toBe('unstaged')
   })
 
   // overlayfs moves no directory a lower layer holds (EXDEV): in a
