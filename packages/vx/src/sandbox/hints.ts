@@ -1098,15 +1098,21 @@ export function unkeyedReadsNote(
   const owned = (p: string, at: string): boolean =>
     own.some((w) => atOrUnder(p, w) && atOrUnder(w, at))
   // A glob a key holds in the folder: its files are keyed (`grantedElsewhere`).
-  const claimed = (p: string, claims: (typeof unkeyed)[number]['claimed']): boolean =>
-    (claims ?? []).some(
-      (c) =>
-        atOrUnder(p, c.head) &&
-        (c.tail === '' ||
-          c.tail === '**' ||
-          c.tail === '**/*' ||
-          new Bun.Glob(c.tail).match(relPosix(c.head, p))),
-    )
+  // Compiled once: a lint's reads are thousands.
+  const matcher = (c: { head: string; tail: string }) => {
+    const all = c.tail === '' || c.tail === '**' || c.tail === '**/*'
+    const glob = all ? undefined : new Bun.Glob(c.tail)
+    return (p: string) =>
+      atOrUnder(p, c.head) && (glob === undefined || glob.match(relPosix(c.head, p)))
+  }
+  const claims = new Map(
+    unkeyed.map((u) => [
+      u,
+      (u.claimed ?? []).map((c) => ({ holds: matcher(c), except: c.except.map(matcher) })),
+    ]),
+  )
+  const claimed = (p: string, u: (typeof unkeyed)[number]): boolean =>
+    (claims.get(u) ?? []).some((c) => c.holds(p) && !c.except.some((e) => e(p)))
   for (const c of deniedCalls(trace, args.cwd, true)) {
     if (c.read !== true || c.errno !== '') continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
@@ -1120,7 +1126,7 @@ export function unkeyedReadsNote(
       !listed(c.syscall, p) &&
       !ignored(p) &&
       !owned(p, u.path) &&
-      !claimed(p, u.claimed)
+      !claimed(p, u)
     ) {
       read.set(p, u.tasks)
     }

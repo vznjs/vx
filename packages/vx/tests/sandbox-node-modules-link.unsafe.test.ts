@@ -386,6 +386,19 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
+    // `!` takes a file back from the folder the glob claimed: no hit lays it.
+    it(
+      'a read of what an output `!` entry takes back from that folder is noted',
+      async () => {
+        expect(await rootGen(['node_modules/.gen/**', '!node_modules/.gen/c.js'])()).toContainEqual(
+          expect.stringContaining(
+            'the task read files no key holds that no task declares in its outputs: node_modules/.gen/c.js.',
+          ),
+        )
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: a narrower output glob matching what it read is read unnoted',
       async () => {
@@ -509,6 +522,18 @@ describe.skipIf(!available || process.platform !== 'linux')(
       'CONTROL: a folder this task keys is not noted',
       async () => {
         expect(await intoReader('gen/\n', "['src/**', 'gen/**']")()).not.toContainEqual(
+          expect.stringContaining('no key holds'),
+        )
+      },
+      TIMEOUT,
+    )
+
+    // `**/*.js` heads at the project and keys `gen/c.js`: an input glob
+    // that is not whole still keys what it matches.
+    it(
+      'CONTROL: a file this task keys by a narrower glob is not noted',
+      async () => {
+        expect(await intoReader('gen/\n', "['src/**', '**/*.js']")()).not.toContainEqual(
           expect.stringContaining('no key holds'),
         )
       },

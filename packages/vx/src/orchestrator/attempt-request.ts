@@ -189,9 +189,13 @@ interface Globs {
   readonly workspaceFiles?: readonly string[]
 }
 /** A glob's literal head (absolute, canonical) and the pattern below it. */
-interface Claim {
+interface Pattern {
   readonly head: string
   readonly tail: string
+}
+/** A glob a key holds, less the `!` entries of its list. */
+interface Claim extends Pattern {
+  readonly except: readonly Pattern[]
 }
 interface Reader {
   readonly projectDir: string
@@ -209,19 +213,24 @@ interface Writer extends Reader {
 }
 
 function claimsOf(globs: Globs | undefined, dir: string, workspaceRoot: string): Claim[] {
-  const at = (base: string, list: readonly string[] | undefined) =>
-    (list ?? [])
-      .filter((g) => !g.startsWith('!'))
-      .map((g): Claim => {
-        const head = grantPrefix(g)
-        const tail = normalizeBunGlob(g).slice(head.length).replace(/^\/+/, '')
-        return { head: toRealPath(path.join(base, head)), tail }
-      })
+  const at = (base: string, list: readonly string[] | undefined): Claim[] => {
+    const all = (list ?? []).map((g) => ({ not: g.startsWith('!'), p: patternOf(base, g) }))
+    const except = all.filter((g) => g.not).map((g) => g.p)
+    return all.filter((g) => !g.not).map((g) => ({ ...g.p, except }))
+  }
   return [...at(dir, globs?.files), ...at(workspaceRoot, globs?.workspaceFiles)]
 }
 
+function patternOf(base: string, raw: string): Pattern {
+  const g = normalizeBunGlob(raw.startsWith('!') ? raw.slice(1) : raw)
+  const head = grantPrefix(g)
+  // `*.js` has no folder before its wildcard: its head is `.`, its tail all of it.
+  const tail = g === head ? '' : head === '.' && !g.startsWith('./') ? g : g.slice(head.length)
+  return { head: toRealPath(path.join(base, head)), tail: tail.replace(/^\/+/, '') }
+}
+
 /** A glob takes every file under its head: `**\/*.ts` keys no `gen/c.js`. */
-const whole = (c: Claim): boolean => c.tail === '' || c.tail === '**' || c.tail === '**/*'
+const whole = (c: Pattern): boolean => c.tail === '' || c.tail === '**' || c.tail === '**/*'
 
 /**
  * The folders a dependency's write grants reach in the workspace that no
@@ -260,12 +269,15 @@ function grantedElsewhere(
       )
       if (at === root || !atOrUnder(at, root) || atOrUnder(home, at)) continue
       if (atOrUnder(toRealPath(d.projectDir), at)) continue
-      const near = claims.filter((c) => atOrUnder(at, c.head) || atOrUnder(c.head, at))
-      if (near.some((c) => whole(c) && atOrUnder(at, c.head))) continue
+      const reaches = (c: Pattern) => atOrUnder(at, c.head) || atOrUnder(c.head, at)
+      const near = claims.filter(reaches)
+      if (near.some((c) => whole(c) && atOrUnder(at, c.head) && !c.except.some(reaches))) continue
       const was = out.get(at)
+      const claimed = new Map((was?.claimed ?? []).map((c) => [JSON.stringify(c), c]))
+      for (const c of near) claimed.set(JSON.stringify(c), c)
       out.set(at, {
         tasks: [...new Set([...(was?.tasks ?? []), d.id])],
-        claimed: [...(was?.claimed ?? []), ...near],
+        claimed: [...claimed.values()],
       })
     }
   }

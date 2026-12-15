@@ -211,12 +211,16 @@ export interface ExecuteSandbox {
    * project (who may write it): no hit lays them, so on Linux a read of
    * one is noted. Only in this process, like `outputOwners`. `claimed`: the
    * globs under it a key holds (a literal head, absolute, and the pattern
-   * below it), whose files are no finding.
+   * below it), less their list's `!` entries, whose files are no finding.
    */
   readonly unkeyedReads?: readonly {
     readonly path: string
     readonly tasks: readonly string[]
-    readonly claimed?: readonly { readonly head: string; readonly tail: string }[]
+    readonly claimed?: readonly {
+      readonly head: string
+      readonly tail: string
+      readonly except: readonly { readonly head: string; readonly tail: string }[]
+    }[]
   }[]
 }
 

@@ -2670,7 +2670,8 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 - So is what a dependency's write grant left in a folder no key or
   output claims, its own project's ignored files included.
 - A glob claiming part of that folder keys only what it matches:
-  `node_modules/.gen/*.d.ts` leaves `client.js` beside it unkeyed.
+  `node_modules/.gen/*.d.ts` leaves `client.js` beside it unkeyed, as
+  does a `!` entry that takes a file back.
 - A client generated into the root's `node_modules/.gen/`, or into this
   project's `gen/`, was the other branch's after a switch.
 - On Linux such a read is a run warning naming the files and the tasks
