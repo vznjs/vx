@@ -138,6 +138,38 @@ describe.skipIf(!available)(
       TIMEOUT,
     )
 
+    // A project's `.venv/bin/python3 -> /usr/local/bin/python3 ->
+    // python3.13`: the grant of the venv's link bound the last target, and
+    // the hop outside the workspace between was not there, so the venv's
+    // python was "not found".
+    it.skipIf(process.platform !== 'linux')(
+      'with it, a granted link inside the project reaches through a link outside',
+      async () => {
+        await writeFile(path.join(outside, 'real.txt'), 'THROUGH\n')
+        symlinkSync('real.txt', path.join(outside, 'tool'))
+        const app = await addProject(fixture.root, 'app', {
+          files: {},
+          config: `
+          export default {
+            tasks: {
+              peek: {
+                exec: {
+                  command: 'read a < venv/tool; echo "$a"',
+                  sandbox: { hermetic: true, allow: { read: ['venv/tool', '/bin/sh'] } },
+                },
+              },
+            },
+          }
+        `,
+        })
+        await mkdir(path.join(app, 'venv'))
+        symlinkSync(path.join(outside, 'tool'), path.join(app, 'venv', 'tool'))
+        const r = await run({ cwd: fixture.root, tasks: ['peek'], log: collectingLogger(fixture) })
+        expect([r.ok, fixture.log.join('\n').includes('THROUGH')]).toEqual([true, true])
+      },
+      TIMEOUT,
+    )
+
     it(
       'with it, a host program no grant reads is named as hidden, not as one to install',
       async () => {
