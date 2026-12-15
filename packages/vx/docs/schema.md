@@ -2667,6 +2667,9 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   read it.
 - So is a file beside a narrower output glob: `dist/types.d.ts` under
   `outputs: { files: ['dist/*.js'] }`.
+- So is what a dependency's write grant left outside every project, its
+  own `outputs.workspaceFiles` aside: a client generated into the root's
+  `node_modules/.gen/` was the other branch's after a switch.
 - On Linux such a read is a run warning naming the files and the tasks
   that may write them: declare them in that task's outputs. The run
   still passes, since a task may keep its own cache undeclared.

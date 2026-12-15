@@ -335,6 +335,51 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
+    // A generator writing into the root's `node_modules/.gen/` (a database
+    // client), `outputs: { files: [] }`: no hit lays it, so after a branch
+    // switch the folder held the other branch's client, and the dependant
+    // cached what it built from it, unnoted: the folder is in no project.
+    const rootGen = (workspaceFiles: string[]) => async () => {
+      await writeFile(path.join(fixture.root, '.gitignore'), 'dist/\nnode_modules/\n')
+      await addProject(fixture.root, '@x/b', {
+        files: { 'src/index.js': 'client 1\n' },
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p ../../node_modules/.gen && cp src/index.js ../../node_modules/.gen/c.js', sandbox: { allow: { read: ['src/**'], write: ['../../node_modules/.gen/'] } } }, inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ${JSON.stringify(workspaceFiles)} }, cache: true } } }`,
+      })
+      const app = await addProject(fixture.root, '@x/app', {
+        files: { 'src/index.js': '' },
+        config: appConfig('../../node_modules/.gen/c.js', 'src/**', ['^build']).replace(
+          "read: ['src/**']",
+          "read: ['src/**', '../../node_modules/.gen']",
+        ),
+      })
+      const r = await runTest()
+      expectOk(r, fixture)
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('client 1\n')
+      return testOutcome(r)?.sandbox?.lines ?? []
+    }
+
+    it(
+      "a read of what a dependency's write grant left outside every project is noted",
+      async () => {
+        expect(await rootGen([])()).toContainEqual(
+          expect.stringContaining(
+            'the task read files git ignores that no task declares in its outputs: node_modules/.gen/c.js.',
+          ),
+        )
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'CONTROL: that folder declared in outputs.workspaceFiles is read unnoted',
+      async () => {
+        expect(await rootGen(['node_modules/.gen/**'])()).not.toContainEqual(
+          expect.stringContaining('git ignores'),
+        )
+      },
+      TIMEOUT,
+    )
+
     // Python's `__pycache__` beside a dependency's sources: a cache its
     // importers read, which no task should declare.
     it(
