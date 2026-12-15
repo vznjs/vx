@@ -621,6 +621,8 @@ entries`.
 failed to spawn 'git' … Install git and re-run`.
 - Outside a git work tree it says `vx requires
 git — <root> is not inside a git work tree`.
+- A worktree or submodule whose `.git` names a repository that is not
+  there (mounted into a container alone) gets that path named instead.
 - Either is said under the verb typed (`✗ vx run`).
 - A repository with no commit yet says so.
 - In a linked worktree's git hook, which exports `GIT_DIR` and no

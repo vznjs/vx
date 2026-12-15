@@ -17,6 +17,7 @@ import {
   isPermissionError,
   isTmpdirRefusal,
   isUserError,
+  notAWorkTree,
   UserError,
 } from '../src/util/index.js'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
@@ -213,6 +214,24 @@ describe('a git that could not be spawned', () => {
     expect(err.message).toBe(
       "vx requires git — failed to spawn 'git' (working dir: /work/repo). Install git and re-run.",
     )
+  })
+})
+
+// A worktree bound into a container without its main checkout: its `.git`
+// file names a gitdir that is not there, and "run git init" was the advice.
+describe('a checkout git cannot open', () => {
+  it('names the repository its .git points at, not git init', () => {
+    const err = notAWorkTree('/w', 'fatal: not a git repository: /src/.git/worktrees/w')
+    expect(err.message).toContain('names its repository /src/.git/worktrees/w')
+    expect(err.message).not.toContain('git init')
+  })
+
+  it('says git init where there is no repository at all', () => {
+    const err = notAWorkTree(
+      '/w',
+      'fatal: not a git repository (or any of the parent directories): .git',
+    )
+    expect(err.message).toContain("Run 'git init'")
   })
 })
 
