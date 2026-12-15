@@ -463,7 +463,7 @@ export default [
     title:
       'An isolated task that hard-links an input to a name outside its outputs fails, and leaves no name',
     why: 'A hard link makes a new file name, which is a write to the folder it lands in. Made outside the outputs, it is never stored and a replay leaves it out. The sandbox judges the new name like any other write: the task fails and the name is not left.',
-    from: ['sandbox-grants.unsafe', 'sandbox-misrooted-writes.unsafe'],
+    from: ['sandbox-grants.unsafe'],
     workspace: one(iso('mkdir -p dist && cat src/a.txt > dist/out.txt && ln src/a.txt copy.txt'), {
       'src/a.txt': 'a\n',
     }),
@@ -480,7 +480,7 @@ export default [
     title:
       'An isolated task that moves an input into its outputs fails, and the input stays where it was',
     why: 'A move takes the file out of its folder, which changes the inputs as surely as deleting it. A sandbox that only checks where a rename lands lets a task eat its own sources. The task fails and the source is kept.',
-    from: ['sandbox-grants.unsafe', 'sandbox-misrooted-writes.unsafe'],
+    from: ['sandbox-grants.unsafe'],
     workspace: one(iso('mkdir -p dist && mv src/a.txt dist/out.txt'), { 'src/a.txt': 'a\n' }),
     steps: [{ run: 'build', expect: { exit: 'fail', files: { [`${A}/src/a.txt`]: 'a\n' } } }],
   }),
@@ -506,7 +506,7 @@ export default [
     title:
       'An isolated task fails when a process it started in the background writes outside its outputs',
     why: 'A write two processes down is still the task’s write. A sandbox that follows only the first process lets the file land, where no replay brings it back. The task fails and the file is not left.',
-    from: ['sandbox-grants.unsafe', 'sandbox-misrooted-writes.unsafe'],
+    from: ['sandbox-grants.unsafe'],
     workspace: one(
       iso("mkdir -p dist && echo a > dist/out.txt && sh -c '(echo x > stray.txt) & wait'"),
       { 'src/a.txt': 'a\n' },

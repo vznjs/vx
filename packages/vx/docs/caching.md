@@ -1103,8 +1103,9 @@ only when a command, restore or fetch that may write its project ran
 since its inputs were last found unmoved, so a file is `lstat`ed a few
 times a run, not once per task above it (that took a 9,603-task cold run
 from 120 s to 288 s). One written since that task's key was taken (a
-miss: its command's end; a hit: its key), or a link whose target was,
-withholds the entry. A miss that saves nothing, such as an uncached task,
+miss: its command's end; a hit: its key), a link whose target was, or a
+file new to its globs since its listing (`cat ../lib/src/*`), withholds
+the entry. A miss that saves nothing, such as an uncached task,
 has no re-check of its own: any write to its inputs while it ran
 withholds the entry, an edit put back by its end too (its command read
 the edit), as does a file new to its globs (its command may have read

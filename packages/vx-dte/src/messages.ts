@@ -273,7 +273,6 @@ export const HOST_ENV = [
   'TMPDIR',
   'TEMP',
   'TMP',
-  'npm_execpath',
   'PNPM_HOME',
   'COREPACK_HOME',
   'XDG_CONFIG_HOME',

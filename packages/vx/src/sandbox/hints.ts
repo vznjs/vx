@@ -388,15 +388,6 @@ export function outsideWritesHint(
   const scratchTemp = (p: string): boolean =>
     temps.some((t) => atOrUnder(p, t)) && !walls.some((w) => atOrUnder(p, w)) && !inHome(p)
   const isDir = (p: string): boolean => made.has(p) || statOrAbsent(p)?.isDirectory() === true
-  // A tool's cache under `~/.cache` is its own directory there: `go build`
-  // writes `~/.cache/go-build/ab/<hash>-d`, and `ab/` alone failed the next
-  // build on another subdirectory.
-  const homeCache = path.join(home, '.cache')
-  const toolCache = (p: string): string | undefined => {
-    if (!atOrUnder(p, homeCache) || p === homeCache) return undefined
-    const tool = p.slice(homeCache.length + 1).split('/')[0]
-    return `${homeCache}/${tool}`
-  }
   // Never home or above it: a tool's own `~/.cache` (or `~/.npmrc`) is the grant.
   // Nor a directory holding the project: a task writing `../shared.txt`
   // was told to grant `../`, every sibling project writable.
@@ -423,23 +414,7 @@ export function outsideWritesHint(
           isCredential(q, stores),
       ),
   )
-  // So is a tool's own folder in home (`~/.npm`, `~/.local/share/pnpm`):
-  // npm's cache writes `~/.npm/_cacache/content-v2/sha512/d6/b8/<hash>`,
-  // and each run was told to grant another `d6/b8/`.
-  const homeTool = (p: string): string | undefined => {
-    if (!atOrUnder(p, home) || home === path.parse(home).root) return undefined
-    const rel = p.slice(home.length + 1).split('/')
-    const xdg = rel[0] === '.local' && (rel[1] === 'share' || rel[1] === 'state')
-    const depth = xdg ? 3 : 1
-    // `~/.cache` has its own rule; `~/.config` and the rest of `~/.local`
-    // hold many tools' files, so a grant stays at the folder written.
-    const shared = ['.cache', '.config', '.local'].includes(rel[0]!) && !xdg
-    if (rel.length <= depth + 1 || !rel[0]!.startsWith('.') || shared) return undefined
-    return path.join(home, ...rel.slice(0, depth))
-  }
   const folderOf = (p: string): string => {
-    const cache = toolCache(p) ?? homeTool(p)
-    if (cache !== undefined && (cache !== p || isDir(p))) return `${cache}/`
     const dir = path.dirname(p)
     return isDir(p) ? `${p}/` : atOrUnder(home, dir) || atOrUnder(project, dir) ? p : `${dir}/`
   }
@@ -705,42 +680,6 @@ interface KeyScope {
 const keyOf = (args: Pick<SandboxedRunArgs, 'keyRoot' | 'keyNested'>): KeyScope | undefined =>
   args.keyRoot === undefined ? undefined : { root: args.keyRoot, nested: args.keyNested ?? [] }
 
-/** What under .git names the commit checked out: git reads its whole git dir with it. */
-const GIT_COMMIT_FILES = /^(?:HEAD|ORIG_HEAD|FETCH_HEAD|packed-refs|refs|logs|objects)$/
-
-/**
- * The git dir holding `p`, a path under a `.git`: the nearest folder above
- * it with a `HEAD` file and objects (or a worktree's `commondir`). A
- * submodule's (`.git/modules/<path>`) and a linked worktree's
- * (`.git/worktrees/<name>`) lie below the `.git`, so the name after `.git`
- * said `modules` for their `HEAD`, keyed by `cat`.
- */
-function gitDirOf(p: string): string | undefined {
-  for (let dir = path.dirname(p); path.basename(dir) !== ''; dir = path.dirname(dir)) {
-    // `logs/` holds a `HEAD` too (the reflog): a git dir has objects or a commondir.
-    if (
-      statOrAbsent(path.join(dir, 'HEAD'))?.isFile() === true &&
-      (statOrAbsent(path.join(dir, 'objects')) ?? statOrAbsent(path.join(dir, 'commondir'))) !==
-        undefined
-    )
-      return dir
-    if (path.basename(dir) === '.git') return undefined
-  }
-  return undefined
-}
-
-/** What grants `p`: for a commit's name, its whole git dir, which git reads with it. */
-function gitGrant(p: string): string {
-  return namesCommit(p) ? (gitDirOf(p) ?? p) : p
-}
-
-/** Does `p`, under a `.git`, name the commit checked out (its git dir's `HEAD`, refs, objects)? */
-function namesCommit(p: string): boolean {
-  const dir = gitDirOf(p)
-  if (dir === undefined) return false
-  return GIT_COMMIT_FILES.test(path.relative(dir, p).split(path.sep)[0] ?? '')
-}
-
 /** The host's shared temp directories, canonical: what a fixed temp path in a tool names. */
 function hostTempRoots(): string[] {
   return [...new Set(['/tmp', '/var/tmp', os.tmpdir()].map(toRealPath))]
@@ -783,7 +722,7 @@ function hiddenReadsHint(
       grantable === undefined
         ? `${said} They are walled on purpose, so vx suggests no grant for them.`
         : `${said} If the task reads one, grant it, e.g. ` +
-          `\`allow: { read: [${jsString(grantSpelling(gitGrant(grantable), walled, within))}] }\`.`,
+          `\`allow: { read: [${jsString(grantSpelling(grantable, walled, within))}] }\`.`,
   }
 }
 

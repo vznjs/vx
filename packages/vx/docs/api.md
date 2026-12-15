@@ -3940,7 +3940,6 @@ type · `src/orchestrator/worker-runtime.ts`
 export interface WorkerRuntime {
   prepare(task: WorkerTask): Promise<PreparedTask>
   probe(command: string, dir: string, workspace: boolean, path?: string): Promise<string>
-  packageManager(): string | null
   sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
   rearm(sandboxes: readonly SandboxConfig[]): Promise<void>
   stop(taskId: string): Promise<void>

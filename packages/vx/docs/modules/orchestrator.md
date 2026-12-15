@@ -862,10 +862,6 @@ a config before opening it (oxlint) leaves no record.
 A file refused at the project's top, which vx would make empty before
 the next run for its literal grant, is granted `'.'` when the task's
 `allow.read` lets it list the project: a pack read the empty file.
-A write refused in an installed package's files or its store under the
-project, which a directory above holds too, gets none: the tool took the
-project for its root, missing a lockfile the sandbox hides, so the fix
-names those lockfiles as reads and keys, and `misrootedWriteHint` says why.
 A write refused in a dependency's declared outputs (the request's
 `dependencyReads` and `dependencyReported`) gets none either: that
 project's task writes them, and the runtime's note says so
@@ -890,8 +886,8 @@ file (a dependency replaced the project's directory: Bun's spawn exits
 127 there unsaid; a sandboxed spawn throws ENOTDIR, and `spawnFailureText`
 names it too) names the directory, not a program to install. A bare word is a PATH lookup and the
 PATH is vx's: the line names the word (`execWord`, the predicate
-`execWrap` uses; for a compound command, the word the shell's own "not
-found" line names in the step's stderr, else "a command in this task"), the two
+`execWrap` uses; for a compound command, "a command in this task": vx
+reads no output text to guess the word), the two
 bin directories `taskBinDirs` prepends, and that a sibling project's bin
 is never on it; under a PATH the task's `exec.env.define` sets, which
 replaces the host's, the line names that PATH instead of an install; a bare word on 126 gets `chmod +x`. A word with a slash
@@ -904,10 +900,12 @@ sandboxed task a file the host has under a denial no grant reads
 `#!` line was blamed (B-66). So is a link in a hidden folder to a file
 any task reads: `../.venv/bin/python` in the root's `.venv` was blamed
 for the host python's missing `#!` line (2026-12-10). So is an
-absolute `#!` interpreter the host has and no grant reads, a hop behind
-its link, or a library it links: a project's
+absolute `#!` interpreter the host has and no grant reads, or a hop behind
+its link: a project's
 `.venv/bin/pytest` granted alone was told to check its `#!` line
-(2026-12-15). Probed
+(2026-12-15). The line is built from the command, the PATH, the grants
+and the files themselves, never from the task's output text: a library a
+loader could not open is the loader's own line to say. Probed
 2026-09-16: dash and bash 5 exit 127 for a missing interpreter and
 blame the file (bash 3.2 names the interpreter itself; macOS runs
 tasks under dash since Q-2, so vx names it there too). An exit above 128
@@ -2559,7 +2557,6 @@ export interface PreparedTask {
 export interface WorkerRuntime {
   prepare(task: WorkerTask): Promise<PreparedTask>
   probe(command: string, dir: string, workspace: boolean, path?: string): Promise<string>
-  packageManager(): string | null
   sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
   rearm(sandboxes: readonly SandboxConfig[]): Promise<void>
   stop(taskId: string): Promise<void>
@@ -2585,8 +2582,7 @@ export function workerRuntime(opts: {
   before anything lists the tree; `run` runs it on the floor with both
   streams in one bounded capture, in written order; `sweep` removes each
   bind the task never wrote. `probe` answers a runtime probe once per
-  (dir, command), `packageManager` is the `npm_execpath` a local task
-  gets, `sample` reads process trees. The floor and its sandbox arm on
+  (dir, command), `sample` reads process trees. The floor and its sandbox arm on
   the first task or `rearm`.
 - `isLocalExecutor(executor)` — whether it is core's own, by identity (a
   plugin may name its executor 'local'): core bounds a plugin's

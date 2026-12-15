@@ -411,7 +411,7 @@ The child process gets, in priority order (lowest first):
    left out for its `:`, that directory and the fix: move the
    workspace); a bare word that IS found but whose `#!` interpreter is
    not (`vite` with no `node`) gets that interpreter named instead, and
-   under a sandbox the hidden runtime or library with its host path; and
+   under a sandbox the hidden runtime with its host path; and
    on 126 `chmod +x`; for
    a word with a slash, what the file says — missing (the resolved
    path), a directory, not executable by this user, a `#!` interpreter that does
@@ -425,8 +425,7 @@ The child process gets, in priority order (lowest first):
 Anything not in these four layers is absent from the child's environment, except
 the two vx sets itself — `VX_RUN_WORKSPACE` and `VX_RUN_TASK` — so a
 task that shells out to `vx run` in its own workspace is refused
-before it forks without bound, and `npm_execpath`, the workspace's
-package manager (unkeyed; `schema.md` § `env`). A sandboxed task also gets the sandbox's own
+before it forks without bound. A sandboxed task also gets the sandbox's own
 proxy, CA and `TMPDIR` values
 ([`modules/sandbox.md`](./modules/sandbox.md#the-environment-srt-sets)). This prevents incidental env leakage
 between machines and gives reproducible runs. It is hygiene, not a

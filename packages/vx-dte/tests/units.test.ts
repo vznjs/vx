@@ -28,7 +28,7 @@ import { docker, dte } from '../src/index.js'
 import { errorLine } from '../src/host.js'
 import { local } from './local-adapter.ts'
 import { bytes, changedSinceParent, homeOf, needOf, pace, serversOf } from '../src/plugin.js'
-import { isUserError, type Platform, UserError, workerRuntime } from '@vzn/vx'
+import { isUserError, type Platform, UserError } from '@vzn/vx'
 import {
   type CacheFacts,
   type CapturedChunk,
@@ -120,11 +120,9 @@ it('a worker leaves unset a host name the key folds as unset', () => {
   const saved = process.env['XDG_CONFIG_HOME']
   process.env['XDG_CONFIG_HOME'] = '/worker/config'
   try {
-    const env = localEnv({ X: '1' }, '/orc/ws', '/worker/ws', null, ['XDG_CONFIG_HOME'])
+    const env = localEnv({ X: '1' }, '/orc/ws', '/worker/ws', ['XDG_CONFIG_HOME'])
     expect('XDG_CONFIG_HOME' in env).toBe(false)
-    expect(localEnv({ X: '1' }, '/orc/ws', '/worker/ws', null)['XDG_CONFIG_HOME']).toBe(
-      '/worker/config',
-    )
+    expect(localEnv({ X: '1' }, '/orc/ws', '/worker/ws')['XDG_CONFIG_HOME']).toBe('/worker/config')
   } finally {
     if (saved === undefined) delete process.env['XDG_CONFIG_HOME']
     else process.env['XDG_CONFIG_HOME'] = saved
@@ -136,10 +134,10 @@ it('a worker keeps a PATH the task defines or keys, its root swapped', () => {
   process.env['PATH'] = '/usr/bin'
   try {
     const env = { PATH: '/orc/ws/node_modules/.bin:/tool:/bin' }
-    expect(localEnv(env, '/orc/ws', '/worker/ws', null, [], true)['PATH']).toBe(
+    expect(localEnv(env, '/orc/ws', '/worker/ws', [], true)['PATH']).toBe(
       '/worker/ws/node_modules/.bin:/tool:/bin',
     )
-    expect(localEnv(env, '/orc/ws', '/worker/ws', null)['PATH']).toBe(
+    expect(localEnv(env, '/orc/ws', '/worker/ws')['PATH']).toBe(
       '/worker/ws/node_modules/.bin:/usr/bin',
     )
   } finally {
@@ -171,7 +169,6 @@ it('a worker runs the orchestrator’s env with its own root, host names and PAT
         },
         '/orc/ws',
         '/worker/ws',
-        null,
       ),
     ).toMatchObject({
       HOME: '/worker/home',
@@ -187,39 +184,6 @@ it('a worker runs the orchestrator’s env with its own root, host names and PAT
     for (const [k, v] of Object.entries(saved))
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
-  }
-})
-
-// Core sets it to the workspace's manager on every local task; a worker
-// gave the one its own process happened to have (`bun vx dte worker`: bun),
-// or none in the Docker image, where `npm-run-all` then looked for npm.
-it("a worker names the workspace's package manager in npm_execpath, as a local run does", async () => {
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-dte-pm-')))
-  const saved = process.env['npm_execpath']
-  try {
-    await writeFile(path.join(root, 'package.json'), '{"packageManager":"pnpm@9.0.0"}')
-    await mkdir(path.join(root, 'node_modules/.bin'), { recursive: true })
-    await writeFile(path.join(root, 'node_modules/.bin/pnpm'), '#!/bin/sh\n')
-    await chmod(path.join(root, 'node_modules/.bin/pnpm'), 0o755)
-    process.env['npm_execpath'] = '/elsewhere/bun'
-    expect(
-      localEnv({ PATH: '/usr/bin' }, '/orc/ws', root, workerRuntime({ root }).packageManager())[
-        'npm_execpath'
-      ],
-    ).toBe(path.join(root, 'node_modules/.bin/pnpm'))
-    // A task's own `define` still wins.
-    expect(
-      localEnv(
-        { npm_execpath: '/mine' },
-        '/orc/ws',
-        root,
-        workerRuntime({ root }).packageManager(),
-      )['npm_execpath'],
-    ).toBe('/mine')
-  } finally {
-    if (saved === undefined) delete process.env['npm_execpath']
-    else process.env['npm_execpath'] = saved
-    await rm(root, { recursive: true, force: true })
   }
 })
 
@@ -7174,6 +7138,88 @@ it('fails a task on its own error and keeps the worker', async () => {
     }
     expect(seen).not.toContain('fault')
     expect(Object.fromEntries(ends)).toEqual({ t1: 1, t2: 0 })
+    await raw.leave()
+    expect(await code).toBe(0)
+  } finally {
+    await served.stop()
+  }
+})
+
+// 2026-12-15: a task that failed on its own error left the worker's
+// `running` before its end was saved; a report sent meanwhile named it no
+// more, and the orchestrator ran it again elsewhere as one the worker lost.
+it('names a task failing on its own error in each report until its end', async () => {
+  const root = await tmp()
+  const bad = process.platform === 'linux' ? 'p\\1' : 'p[1]'
+  await mkdir(path.join(root, bad))
+  const served = servedRelay({ heartbeatMs: 100 })
+  try {
+    const raw = await join(served.url, R, 'orchestrator', null, undefined)
+    const o = sealOrchestrator(raw, R, secretProof('s'))
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root,
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => ({
+        // A save slower than a heartbeat: a report goes out while it lasts.
+        async save() {
+          await Bun.sleep(600)
+        },
+        async output() {
+          return null
+        },
+        async share() {
+          return false
+        },
+        async resend() {
+          return false
+        },
+        async restore() {
+          return null
+        },
+      }),
+    })
+    const seen: string[] = []
+    for (let i = 0; i < 200 && !seen.includes('end'); i++)
+      for (const { from, body } of flat(await o.poll())) {
+        const m = body as { type: string; id?: string; batch?: number; running?: string[] }
+        if (from === 'relay' && m.type === 'joined') {
+          await o.send(m.id!, {
+            type: 'welcome',
+            name: 'a',
+            cache: { refs: [], lent: {} },
+            cores: 2,
+            memory: 1e9,
+          })
+          await o.send(m.id!, {
+            type: 'batch',
+            n: 1,
+            root,
+            realRoot: root,
+            tasks: [
+              {
+                task: 't1',
+                runKey: runKey(R, 't1'),
+                deps: [],
+                nested: [],
+                command: 'true',
+                cwd: bad,
+                project: bad,
+                env: {},
+                outputs: { files: [], workspaceFiles: [] },
+                cores: 1,
+                memory: 0,
+                sandbox: { config: {} },
+              },
+            ],
+          })
+        } else if (m.type === 'report') seen.push(`report ${m.batch} [${m.running!.join()}]`)
+        else seen.push(m.type)
+      }
+    expect(seen).toContain('end')
+    expect(seen.slice(0, seen.indexOf('end'))).not.toContain('report 1 []')
     await raw.leave()
     expect(await code).toBe(0)
   } finally {

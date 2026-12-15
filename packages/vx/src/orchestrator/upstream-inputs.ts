@@ -32,8 +32,9 @@ import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
 import type { CommandWindows } from './command-windows.js'
 import { ownOutputHint } from './input-recheck.js'
-import { type InputFact, inputFilesOf, movedInput } from './task-hash.js'
+import { type InputFact, inputListingOf, movedInput } from './task-hash.js'
 import { inputStabilityOf } from './task-policy.js'
+import { isPlaceholder } from '../sandbox/index.js'
 
 /** What a dependant's save asks of one task under it. */
 interface Keyed {
@@ -48,8 +49,11 @@ interface Keyed {
   atMs: number
   /** A miss's keyed facts, judged as its own re-check judges them. */
   facts?: readonly InputFact[]
-  /** A hit's input files, listed again on the first dependant's save. */
-  files?: Promise<readonly string[]>
+  /**
+   * A hit's input files, listed again on the first dependant's save, and the
+   * first file new to its globs since that listing.
+   */
+  files?: Promise<{ files: readonly string[]; added: () => string | undefined }>
   /** Its command ran here: `at` is its end and its own re-check covered the command, unless `unchecked`. */
   ran?: boolean
   /**
@@ -58,8 +62,10 @@ interface Keyed {
    * `'immutable'`: then it is judged by its bytes (`bytesJudge`).
    */
   unchecked?: boolean
-  /** An unchecked task's file new to its globs since its key, which its command may have read. */
+  /** A miss's file new to its globs since its key, which its command or a dependant's may have read. */
   added?: () => string | undefined
+  /** The last file `addedOf` found new to the task's globs. */
+  addedFile?: string
 }
 
 /**
@@ -225,9 +231,29 @@ export class KeyedTasks {
     k.ran = true
     if (described !== undefined) {
       k.facts = described.facts
-      if (at === undefined && described.added !== undefined) k.added = described.added
+      if (described.added !== undefined) k.added = described.added
     }
     this.dirty.add(args.node.id)
+  }
+
+  /**
+   * A miss's command starts: each hit its key folds lists its input files
+   * now, before the command can delete or rename one (an untracked file
+   * gone from a listing taken at the save is a file nothing checks).
+   */
+  async starting(args: ExecuteArgs): Promise<void> {
+    const bits = this.bitsOf(args.node)
+    const lists: Promise<unknown>[] = []
+    for (const id of this.dirty) {
+      const i = this.index.get(id)
+      if (i === undefined || (bits[i >>> 5]! & (1 << (i & 31))) === 0) continue
+      const k = this.keyed.get(id)
+      if (k === undefined || k.facts !== undefined) continue
+      const { config } = k.args.node
+      if (config.inputs === undefined || config.exec?.persistent !== undefined) continue
+      lists.push((k.files ??= ownInputs(k.args, k.atMs)))
+    }
+    if (lists.length > 0) await Promise.all(lists)
   }
 
   /** An entry saved here under `hash`: the end sweep may take it back. */
@@ -299,10 +325,7 @@ export class KeyedTasks {
           file,
           sinceMs: k.atMs,
           ownWrite:
-            k.unchecked === true &&
-            k.facts !== undefined &&
-            !bytesJudge(k) &&
-            k.added?.() === undefined,
+            k.unchecked === true && k.facts !== undefined && !bytesJudge(k) && k.addedFile !== file,
         }
       // Unmoved as of `from`, and nothing that may write there opened since,
       // the awaits included (a window opening then marked it before this
@@ -556,7 +579,7 @@ async function ctimesOf(swept: readonly Keyed[]): Promise<Map<string, number | u
   const files = new Set<string>()
   for (const k of swept) {
     if (k.facts !== undefined) for (const f of k.facts) files.add(f.path)
-    else for (const f of await (k.files ??= ownInputs(k.args))) files.add(f)
+    else for (const f of (await (k.files ??= ownInputs(k.args, k.atMs))).files) files.add(f)
   }
   const list = [...files]
   const found = await Promise.all(
@@ -593,20 +616,21 @@ function movedSince(
   // one (tsdown's package.json): judged by its bytes. Any later one moved
   // the file whatever it holds.
   if (k.facts !== undefined) {
-    // A file new to an unchecked task's globs since its key: its command
-    // may have read it (`cat src/*`), and its key never folded it.
-    const added = k.added?.()
-    if (added !== undefined) return added
-    return unwritten(k.facts, at, ctimeOf)
-      ? undefined
-      : movedInput(
-          k.facts,
-          dependant.run.cache,
-          at,
-          (file, ctimeMs) =>
-            ctimeMs <= at ||
-            (k.unchecked === true && bytesJudge(k) && ownRewrite(k, dependant, file, ctimeMs)),
-        )
+    // A file new to the task's globs since its key: its command, or a
+    // dependant's that reads the task's inputs (a no-op task's), may have
+    // read it (`cat src/*`), and no key folded it.
+    if (!unwritten(k.facts, at, ctimeOf)) {
+      const moved = movedInput(
+        k.facts,
+        dependant.run.cache,
+        at,
+        (file, ctimeMs) =>
+          ctimeMs <= at ||
+          (k.unchecked === true && bytesJudge(k) && ownRewrite(k, dependant, file, ctimeMs)),
+      )
+      return moved instanceof Promise ? moved.then((f) => f ?? addedOf(k)) : (moved ?? addedOf(k))
+    }
+    return addedOf(k)
   }
   return movedFile(k, dependant, ctimeOf)
 }
@@ -671,12 +695,13 @@ async function movedFile(
     (k.ran !== true || k.unchecked === true) && indexedAtMs !== undefined && indexedAtMs < k.atMs
       ? k.at - (k.atMs - indexedAtMs)
       : k.at
-  k.files ??= ownInputs(k.args)
+  k.files ??= ownInputs(k.args, k.atMs)
+  const { files, added } = await k.files
   const { projectDir } = k.args.node
   const listed = (f: string): boolean =>
     (gitFilesCache?.oidsFor(projectDir)?.get(f) ??
       gitFilesCache?.oidsFor(dependant.run.workspaceRoot)?.get(f)) !== undefined
-  for (const f of await k.files) {
+  for (const f of files) {
     // An output the run wrote (a codegen's `gen/` restored, a save's
     // files), after the listing and before the key: its mark took the run's
     // identity of it, so the key read it. Judged from the listing, every
@@ -705,7 +730,23 @@ async function movedFile(
     if (known === undefined) continue
     if ((await cache.memo.hashFile(f).catch(() => undefined)) !== known) return f
   }
-  return undefined
+  return addedOf(k, added)
+}
+
+/**
+ * A file new to the task's globs since its listing, remembered as `k.addedFile`.
+ * A listing that fails (git cannot answer) counts as moved: the save is withheld.
+ */
+function addedOf(k: Keyed, added = k.added): string | undefined {
+  if (added === undefined) return undefined
+  let f: string | undefined
+  try {
+    f = added()
+  } catch {
+    f = k.args.node.projectDir
+  }
+  if (f !== undefined) k.addedFile = f
+  return f
 }
 
 function changedAfter(dir: string, at: number): boolean {
@@ -717,17 +758,32 @@ function changedAfter(dir: string, at: number): boolean {
 }
 
 /** A hit's input files less its own outputs, which its restore writes. */
-async function ownInputs(args: ExecuteArgs): Promise<readonly string[]> {
+async function ownInputs(
+  args: ExecuteArgs,
+  keyedAtMs: number,
+): Promise<{ files: readonly string[]; added: () => string | undefined }> {
   const end = span('miss: list upstream inputs')
   const { node, run } = args
-  const files = await inputFilesOf(hashArgsOf(args))
+  let listing: Awaited<ReturnType<typeof inputListingOf>>
+  try {
+    listing = await inputListingOf(hashArgsOf(args), keyedAtMs)
+  } catch {
+    // Unlisted (git cannot answer): moved, so no dependant's save trusts it.
+    end()
+    return { files: [], added: () => node.projectDir }
+  }
+  const files = listing.files
+  const added = (): string | undefined => listing.added(isPlaceholder)
   end()
   const own = node.config.outputs?.files ?? []
   const ws = node.config.outputs?.workspaceFiles ?? []
-  if (own.length === 0 && ws.length === 0) return files
+  if (own.length === 0 && ws.length === 0) return { files, added }
   const ownOut = outputMatcher(own)
   const wsOut = outputMatcher(ws)
-  return files.filter(
-    (f) => !ownOut(relPosix(node.projectDir, f)) && !wsOut(relPosix(run.workspaceRoot, f)),
-  )
+  return {
+    files: files.filter(
+      (f) => !ownOut(relPosix(node.projectDir, f)) && !wsOut(relPosix(run.workspaceRoot, f)),
+    ),
+    added,
+  }
 }

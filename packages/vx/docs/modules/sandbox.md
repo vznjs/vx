@@ -1491,9 +1491,9 @@ file exists. Grant the store by name to open it.
 git finds its repository by `stat`ing `.git` up from the cwd. The
 observer reports that stat as a violation with its grant; strace leaves
 the stat family out, so there a task denied `.git` fails with git's own
-`not a git repository` and no record. vx reads none of git's words. A
-submodule's `HEAD` in `.git/modules/<path>` is its git dir's: the note
-grants that git dir, which git reads with it. `vx lock` refuses an input
+`not a git repository` and no record. vx reads none of git's words, and
+holds no rule for `.git`'s layout: a hidden read there is named like any
+path, so a task reading a commit grants its git dir. `vx lock` refuses an input
 glob under `.git`, which git never lists; `inputs.runtime` keys what a
 task reads there.
 
@@ -2140,12 +2140,6 @@ export function sandboxFix(
   ignored?: (dir: string) => boolean, // whether git ignores new files in a project directory (miss-outcome asks git, once a run each)
   others?: readonly OutputOwner[], // other tasks' declared outputs: a write there is never a grant, and a folder grant reaching one is narrowed to the files
 ): NonNullable<TaskOutcome['sandboxFix']> | undefined
-// a refused write at the workspace root that the project's own config meant
-export function misrootedWriteHint(
-  violations,
-  projectDir,
-  workspaceRoot,
-): SandboxViolation | undefined
 // a refused write of a file in the workspace root: no grant, the tool writes it in a directory
 export function rootFileWriteHint(
   violations,

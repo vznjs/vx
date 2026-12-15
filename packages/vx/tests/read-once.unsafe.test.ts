@@ -11,8 +11,7 @@
 //   - the project's config one stat: a locked config that is gone is
 //     refused, not run as locked (X-144). It replaced a member's
 //     `package.json` read and its directory listing;
-//   - the root `package.json` once: `packageManager`, for the
-//     `npm_execpath` a task's shell gets;
+//   - the root `package.json` once;
 //   - `.vx/workspace.mjs` three times: a probe, vx's read and Bun's. Serving
 //     it measured 0.3 ms slower (the parser's first use), so Bun reads it;
 //   - `.vx/projects.lock` twice: `readLockfile`'s exists probe and its read.

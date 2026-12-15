@@ -139,8 +139,6 @@ export class AttemptStream {
    * Glued, a frame read `partialvx: retrying …`.
    */
   midLine = false
-  /** The last stderr: the shell's "not found" line names the word a compound command missed. */
-  errTail = ''
   /** The last of both streams: a failure's own words name a variable the task was not given (`unpassedEnv`). */
   tail = ''
   /** Ends the masked streams, letting go what they held back. */
@@ -162,7 +160,6 @@ export class AttemptStream {
       : new BoundedCapture(failedOutputHead(), failedOutputTail())
     this.output = kept
     this.midLine = false
-    this.errTail = ''
     this.tail = ''
     const toOut = (t: string): void => {
       this.tail = (this.tail + t).slice(-4096)
@@ -171,7 +168,6 @@ export class AttemptStream {
     }
     const toErr = (t: string): void => {
       if (t.length > 0) this.midLine = !t.endsWith('\n')
-      this.errTail = (this.errTail + t).slice(-2048)
       this.tail = (this.tail + t).slice(-4096)
       log.taskStderr(node, t)
     }

@@ -641,7 +641,6 @@ async function classifyExit(
       bins: taskBinDirs(node, args.run.workspaceRoot),
       signal: res.signal,
       hidden: sandbox && ((f: string) => !sandboxReads(sandbox, f)),
-      stderr: stream.errTail,
       definedPath: policy.exec.env?.define?.['PATH'],
     })
     // The line quotes the command's first word, which a config may have
