@@ -297,6 +297,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   const stamp = stampState(m)
   m.state = stamp.state
   forgetLaid(args)
+  if (policy.save && keyedTasks !== undefined) await keyedTasks.starting(args)
   const ran = await runAttempts(m, wallclockStartNs)
   if ('outcome' in ran) return ran.outcome
   if (keyedTasks !== undefined) {
