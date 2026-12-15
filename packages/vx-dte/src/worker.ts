@@ -567,7 +567,7 @@ async function serve(
       command: m.command,
       forwardArgs: [],
       cwd: path.join(opts.root, m.cwd),
-      env: localEnv(m.env, root, opts.root, rt.packageManager(), m.unset, m.path === true),
+      env: localEnv(m.env, root, opts.root, m.unset, m.path === true),
       envDefine: {},
       signal: stop.signal,
       onSpawn: (pid) => {
@@ -604,7 +604,7 @@ async function serve(
               taskId: s.task,
               command: s.command,
               cwd: path.join(opts.root, s.cwd),
-              env: localEnv(s.env, root, opts.root, rt.packageManager(), [], s.path === true),
+              env: localEnv(s.env, root, opts.root, [], s.path === true),
               ...(s.readyWhen === undefined ? {} : { readyWhen: s.readyWhen }),
               ...(s.timeoutMs === undefined ? {} : { timeoutMs: s.timeoutMs }),
             })),
@@ -1265,19 +1265,11 @@ export function localEnv(
   env: Readonly<Record<string, string>>,
   remoteRoot: string,
   root: string,
-  /** This machine's package manager (`WorkerRuntime.packageManager`). */
-  manager: string | null,
   unset: readonly string[] = [],
   ownPath = false,
 ): Record<string, string | undefined> {
   // By path: a plain replace moved `/ws2` and `/private/ws` with `/ws`.
   const out: Record<string, string | undefined> = swapRoots({ ...env }, [[remoteRoot, root]])
-  // Sent only when the task's `env.define` names it or its `inputs.env`
-  // keys it: its value, as keyed.
-  // Else this machine's manager, as core sets it on a local task.
-  if (!('npm_execpath' in out) && !unset.includes('npm_execpath')) {
-    if (manager !== null) out['npm_execpath'] = manager
-  }
   for (const k of HOST_ENV) if (!(k in out) && !unset.includes(k)) out[k] = process.env[k]
   // Defined or keyed: the key folded this PATH, so the task runs on it.
   if (ownPath) return out

@@ -736,8 +736,6 @@ a plugin changes where a command runs, never what it is.
   there. So the worker runs on what the key saw.
 - A pattern (`TMP*`) keys each name it covers: one unset on the
   orchestrator is unset on the worker too.
-- `npm_execpath` is the workspace's package manager on the worker, as core
-  sets it on a local task.
 - A task whose key hashes a runtime probe (`inputs.runtime`, such as
   `bun --version`) runs on a worker, which answers the probe first.
 - A worker that answers otherwise than this machine did is refused, as

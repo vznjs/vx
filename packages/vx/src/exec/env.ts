@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { ESSENTIAL_ENV, ownEnv, withoutWorkspaceBins } from '../util/index.js'
 
@@ -73,56 +72,4 @@ export function buildIsolatedEnv(opts: BuildEnvOptions): NodeJS.ProcessEnv {
   }
 
   return out
-}
-
-/**
- * `npm_execpath`, as the workspace's package manager sets it for a script. A
- * tool that runs other scripts reads it to call the same manager back
- * (npm-run-all's `run-s`, `run-p`) and falls back to `npm` without it:
- * solidjs/solid's `npm-run-all -nl build:*` needed a global npm under vx, where
- * `pnpm run build` passed. It names a binary on this machine, so it is not in
- * the key, as PATH is not.
- */
-export const PM_EXEC_ENV = 'npm_execpath'
-
-const MANAGERS = ['pnpm', 'yarn', 'bun', 'npm'] as const
-const LOCKFILES: ReadonlyArray<readonly [string, (typeof MANAGERS)[number]]> = [
-  ['pnpm-lock.yaml', 'pnpm'],
-  ['yarn.lock', 'yarn'],
-  ['bun.lock', 'bun'],
-  ['bun.lockb', 'bun'],
-  ['package-lock.json', 'npm'],
-]
-
-const managerNames = new Map<string, string | null>()
-
-/**
- * The executable of the workspace's package manager: the root
- * package.json's `packageManager`, else its lockfile, found on the root's
- * `node_modules/.bin` and PATH. The name is learned once per root; the
- * path is looked up each time, as a task may install the manager there
- * (principle 9: a file a task could write is not a fact across tasks).
- * Null when the root names none or this machine has none.
- */
-export function packageManagerPath(root: string): string | null {
-  let name = managerNames.get(root)
-  if (name === undefined) {
-    name = managerName(root) ?? null
-    managerNames.set(root, name)
-  }
-  if (name === null) return null
-  return Bun.which(name, {
-    PATH: [path.join(root, 'node_modules', '.bin'), process.env['PATH'] ?? ''].join(path.delimiter),
-  })
-}
-
-function managerName(root: string): string | undefined {
-  let name: string | undefined
-  try {
-    // A byte-order mark is stripped, as npm and discovery strip it.
-    const manifest = readFileSync(path.join(root, 'package.json'), 'utf8').replace(/^\uFEFF/, '')
-    const field = (JSON.parse(manifest) as { packageManager?: unknown }).packageManager
-    if (typeof field === 'string') name = MANAGERS.find((m) => field.startsWith(`${m}@`))
-  } catch {}
-  return name ?? LOCKFILES.find(([f]) => existsSync(path.join(root, f)))?.[1]
 }

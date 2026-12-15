@@ -373,8 +373,6 @@ export function expandEnvNames(names: readonly string[]): readonly string[] // u
 export function forgetEnvMatches(): void // util/essential-env.ts; a new run matches afresh
 export const VX_RUN_WORKSPACE_ENV = 'VX_RUN_WORKSPACE' // set on every task's env by execute-task: the workspace root
 export const VX_RUN_TASK_ENV = 'VX_RUN_TASK' // and the task id — a `vx run` inside its own workspace reads them and refuses
-export const PM_EXEC_ENV = 'npm_execpath' // set by execute-task unless a layer gives it
-export function packageManagerPath(root: string): string | null // the root's manager binary: its name read once per root, its path looked up per task
 ```
 
 ### Composition
