@@ -63,3 +63,28 @@ function darwinIgnored(n: number): boolean {
     lib.close()
   }
 }
+
+/** The code a shell gives a process each stop signal ended. */
+export const STOP_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const
+
+/**
+ * The kernel gives pid 1 no default signal action: what it does not handle,
+ * it never gets. vx is pid 1 when it is a container's command (`docker run
+ * img vx lock`, a Dockerfile `RUN`), and every verb leaning on the default
+ * (`vx lock`, `vx cache clean`, `vx init`) took no Ctrl-C and no `docker
+ * stop` until done or killed. Each stop signal ends vx with its code here,
+ * unless a verb's own listener (a run's) is there to do it.
+ */
+export function stopAsInit(pid = process.pid): void {
+  if (pid !== 1) return
+  // Taken now: a config evaluating in this thread swaps it for a throw.
+  const exit = process.exit.bind(process)
+  for (const signal of Object.keys(STOP_CODES) as (keyof typeof STOP_CODES)[]) {
+    if (signal !== 'SIGTERM' && startedIgnoring(signal)) continue
+    const own = (): void => {
+      if (process.listeners(signal).some((l) => l !== own)) return
+      exit(STOP_CODES[signal])
+    }
+    process.on(signal, own)
+  }
+}
