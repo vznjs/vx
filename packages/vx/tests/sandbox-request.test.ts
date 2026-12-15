@@ -1401,6 +1401,11 @@ describe("a link to the task's own project, or to a directory holding it, is not
     expect(withheldLinkLine('packages/app#test', w, 'packages/ui', ['build', 'lint'])).toBe(
       add('such as `packages/ui#build`'),
     )
+    // `^test` already declared and the read still unkeyed: no package edge
+    // reaches the project (a path alias), so only the named edge is offered.
+    expect(
+      withheldLinkLine('packages/app#test', w, 'packages/ui', ['test'], undefined, ['^test']),
+    ).toBe(add('such as `packages/ui#test`'))
     expect(withheldLinkLine('packages/app#test', w, 'packages/ui', ['compile'])).toBe(
       add('such as `packages/ui#compile`'),
     )
