@@ -3,7 +3,17 @@
 // logs, and materialisation. Each row fails with one line undone. The
 // command line is RUN by a real shell, not compared as a string.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
-import { lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { existsSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -641,6 +651,33 @@ describe.if(CHUNKING_SUPPORTED)('materialising outputs', () => {
       0o755, 0o640,
     ])
     expect((await lstat(at('link'))).isSymbolicLink()).toBe(true)
+  })
+
+  // A file written over keeps its mode: a stale 0755 one left where the
+  // result says "not executable" (outputs.clean: false) stayed executable,
+  // and the save cached that mode.
+  it('a file written over loses an executable bit the result does not carry', async () => {
+    const a = put('plain a')
+    const b = put('plain b')
+    const top: Directory = {
+      files: [{ name: 'b', digest: b, is_executable: false }],
+      directories: [],
+      symlinks: [],
+    }
+    await mkdir(path.join(root, 'pkg', 'dist'), { recursive: true })
+    for (const f of ['a', 'dist/b']) {
+      await writeFile(path.join(root, 'pkg', f), 'stale')
+      await chmod(path.join(root, 'pkg', f), 0o755)
+    }
+    await materialise(
+      {
+        output_files: [{ path: 'a', digest: a, is_executable: false }],
+        output_directories: [{ path: 'dist', tree_digest: fake.put(encodeTree(top, [])) }],
+      },
+      ['a', 'dist/**'],
+    )
+    for (const f of ['a', 'dist/b'])
+      expect((await stat(path.join(root, 'pkg', f))).mode & 0o111).toBe(0)
   })
 
   // Size 0 was read as "an empty file" whatever the hash: a server that
