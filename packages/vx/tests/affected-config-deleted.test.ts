@@ -177,3 +177,33 @@ it('a base whose dependencies lock a newer vx wrote is read, not refused', async
   const tasks = await dry(root, ['build', '--affected=HEAD~1'])
   expect(tasks.map((t) => t.id)).toContain('p#build')
 })
+
+// A nested project's files are not its parent's input; deleting only its
+// config hands them back, so the parent's key grows with no path of its own
+// changed. Selection takes the parent whole, as it does for a new nested one.
+const plain = (inputs: string[]) =>
+  `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ${JSON.stringify(inputs)} } } } }`
+
+it('deleting a nested project config selects the project its files return to', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-affected-nesteddel-' })
+  made.push(root)
+  await addProject(root, 'app', {
+    config: plain(['**/*.txt']),
+    files: {
+      'src/x.txt': '1\n',
+      'sub/vx.config.mjs': plain(['src/**']),
+      'sub/src/y.txt': '1\n',
+    },
+  })
+  await lock(root)
+  const git = gitIn(root)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'init')
+  git('rm', '-q', 'packages/app/sub/vx.config.mjs')
+  await rm(path.join(root, 'packages/app/sub/vx.lock.json'), { force: true })
+  await lock(root)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'drop sub config')
+  const tasks = await dry(root, ['build', '--affected=HEAD~1'])
+  expect(tasks.map((t) => t.id)).toEqual(['app#build'])
+})

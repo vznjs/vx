@@ -809,6 +809,8 @@ plugin, a root `bun.lock` is a root file like any other.
 - With no such file at the base, it selects every project.
 - A project that moved is no deletion: its config, the same bytes in
   its new directory, selects only it, by its files.
+- A nested project whose config went, its files kept, selects the
+  project above it: its globs reach those files again.
 - A dependency a plugin's `discover` drops without deleting a project
   is the plugin's to claim (`VxPlugin.fingerprint`, as the lockfile plugins do).
 

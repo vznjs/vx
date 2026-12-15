@@ -988,6 +988,17 @@ async function pathOwners(
       owned.add(name)
       addWhole(name)
     }
+    const lockAtBase = () =>
+      (baseLock ??= gitBytesAt(args.workspaceRoot, base, LOCKFILE_NAME).then(lockEntries))
+    for (const name of await parentsOfRemovedNested(
+      args.workspaceRoot,
+      atBase,
+      projects,
+      lockAtBase,
+    )) {
+      owned.add(name)
+      addWhole(name)
+    }
   }
   for (const name of lockMoved) if (!claimedOwned.has(name)) claimedOwned.set(name, LOCKFILE_NAME)
   for (const name of edgesMoved)
@@ -1135,6 +1146,37 @@ function parentsOfNewNested(
     if (existed.has(path.posix.dirname(rel))) continue
     const dir = path.resolve(workspaceRoot, path.posix.dirname(rel))
     if (dirToName.get(dir) === undefined) continue
+    let parent: string | undefined
+    for (let d = path.dirname(dir); parent === undefined; d = path.dirname(d)) {
+      parent = dirToName.get(d)?.name
+      if (path.dirname(d) === d) break
+    }
+    if (parent !== undefined) out.add(parent)
+  }
+  return out
+}
+
+/**
+ * The projects a removed nested project gave its files back to: its
+ * directory is still there, now inside the project above it, whose globs
+ * reach it again. A project at the base is one the base's config lock names.
+ */
+async function parentsOfRemovedNested(
+  workspaceRoot: string,
+  atBase: ReadonlyMap<string, Uint8Array | null>,
+  projects: readonly ProjectMeta[],
+  /** Read only when a marker's directory stopped being a project. */
+  baseLock: () => Promise<Record<string, unknown> | null>,
+): Promise<Set<string>> {
+  const out = new Set<string>()
+  const dirToName = dirIndex(projects)
+  for (const [rel, bytes] of atBase) {
+    if (bytes === null) continue
+    const key = path.posix.dirname(rel)
+    const dir = path.resolve(workspaceRoot, key)
+    if (dirToName.get(dir) !== undefined || lstatOrAbsent(dir) === undefined) continue
+    const lock = await baseLock()
+    if (lock === null || !Object.hasOwn(lock, key)) continue
     let parent: string | undefined
     for (let d = path.dirname(dir); parent === undefined; d = path.dirname(d)) {
       parent = dirToName.get(d)?.name
