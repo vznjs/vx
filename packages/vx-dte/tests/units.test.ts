@@ -4086,9 +4086,10 @@ it('an uncached task made again for its dependant and failing fails the dependan
     await b.finish('g', runKey(R, 'g', 1), { exitCode: 2, durationMs: 1 })
     const got = await u
     expect(got.exitCode).toBe(1)
-    expect(got.stderr).toBe('g ran again for it and failed (exit 2)\n')
+    // With what it printed: its own row is over, so nothing else shows it.
+    expect(got.stderr).toBe('g ran again for it and failed (exit 2):\ng out\n')
     // The row's frame shows what its stream carried.
-    expect(said).toEqual(['g ran again for it and failed (exit 2)\n'])
+    expect(said).toEqual(['g ran again for it and failed (exit 2):\ng out\n'])
   } finally {
     await h.stop()
   }

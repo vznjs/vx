@@ -1229,7 +1229,7 @@ export class Orchestrator extends RunReport<Worker> {
             done(
               r.exitCode === 0
                 ? undefined
-                : `${id} ran again for it and failed (exit ${r.exitCode})`,
+                : `${id} ran again for it and failed (exit ${r.exitCode})${said(r.stdout + r.stderr)}`,
             ),
           reject: (err) =>
             done(
@@ -1873,7 +1873,12 @@ export class Orchestrator extends RunReport<Worker> {
     if (head.exitCode === 0 && node !== undefined && leaves(node))
       this.kept.set(task, { worker: a.id, req: job.req, need: job.need })
     this.pumpSoon()
-    if (job.again !== undefined) return job.resolve(result(head, []))
+    if (job.again !== undefined) {
+      // A failure's log comes along for the reason it gives its dependant:
+      // its own row is over, and v0.0.666's publish failed again unseen.
+      const log = head.exitCode === 0 ? [] : await this.o.artifacts.output(key).catch(() => null)
+      return job.resolve(result(head, log ?? []))
+    }
     const restore = () =>
       this.o.artifacts.restore(key, {
         id: task,
@@ -2681,6 +2686,12 @@ function wiredLog(log: unknown): CapturedChunk[] | undefined {
     out.push({ text, err })
   }
   return out
+}
+
+/** `text` after a colon and a line break, or nothing when there is none. */
+function said(text: string): string {
+  const t = text.replace(/\n+$/, '')
+  return t === '' ? '' : `:\n${t}`
 }
 
 function result(r: WiredResult, log: readonly CapturedChunk[]): ExecuteResult {
