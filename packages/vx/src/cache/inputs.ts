@@ -1856,8 +1856,9 @@ export function sweepStaging(workspaceRoot: string): void {
       removeStage(path.join(top, name))
       rmSync(stagePutBack(path.join(top, name)), { force: true })
     } catch (err) {
-      // Left for a run that can remove it; any other failure stops the run.
-      if (!denied(err)) throw err
+      // Left for a run that can remove it (a read-only checkout's next run
+      // on a writable one); any other failure stops the run.
+      if (!denied(err) && (err as NodeJS.ErrnoException).code !== 'EROFS') throw err
     }
   }
 }
