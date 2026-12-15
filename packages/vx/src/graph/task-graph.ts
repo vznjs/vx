@@ -1828,6 +1828,42 @@ function collide(
 }
 
 /**
+ * Whether the clean deletes every path `input` names: each brace alternative
+ * a tree `outputs` take back, or a literal that is no folder and a glob of
+ * `outputs`, not of `negatives`, matches. A literal reads as a file or its
+ * tree, and `dist/*` cleans the file `dist/cfg.json` but keeps a folder
+ * there: `dist/cfg.json` beside it passed and its run deleted that input.
+ */
+function filesCleaned(
+  input: string,
+  outputs: readonly string[],
+  negatives: readonly string[],
+  base: string | undefined,
+): boolean {
+  const matched = (lit: string, globs: readonly string[]): boolean =>
+    globs.some((g) => taskGlob(g).match(lit))
+  return braceAlternatives(input).every((raw) => {
+    const alt = normalizeGlob(raw)
+    if (outputTakenBack(alt, outputs)) return true
+    const lit = alt.endsWith('/') ? null : literalPath(alt)
+    return (
+      lit !== null &&
+      matched(lit, outputs) &&
+      !matched(lit, negatives) &&
+      (base === undefined || !isDirectory(path.join(base, lit)))
+    )
+  })
+}
+
+function isDirectory(p: string): boolean {
+  try {
+    return statSync(p).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
  * Does `negatives` take back every path `output` can select? Each `asTrees`
  * form must be a negative's form, sit inside a negative subtree, or as a
  * literal be matched by one. A partial take-back answers false. On the
@@ -1851,24 +1887,51 @@ function refuseSelfClean(node: TaskNode, workspaceRoot: string | undefined): voi
   const outputs = node.config.outputs
   const inputs = node.config.inputs
   if (outputs === undefined || inputs === undefined) return
-  selfClean(node, 'files', inputs.files, outputs.files)
-  selfClean(node, 'workspaceFiles', inputs.workspaceFiles, outputs.workspaceFiles)
+  selfClean(node, 'files', inputs.files, outputs.files, inputs.files, node.projectDir)
+  selfClean(
+    node,
+    'workspaceFiles',
+    inputs.workspaceFiles,
+    outputs.workspaceFiles,
+    inputs.workspaceFiles,
+    workspaceRoot,
+  )
   const wsOut = (outputs.workspaceFiles?.length ?? 0) > 0
   const wsIn = (inputs.workspaceFiles?.length ?? 0) > 0
   if (workspaceRoot === undefined || (!wsOut && !wsIn)) return
   const rel = relPosix(workspaceRoot, node.projectDir)
   const rebased = (globs: readonly string[] | undefined) => globs?.map((g) => rootedGlob(rel, g))
-  if (wsOut) selfClean(node, 'files', rebased(inputs.files), outputs.workspaceFiles, inputs.files)
-  if (wsIn) selfClean(node, 'workspaceFiles', inputs.workspaceFiles, rebased(outputs.files))
+  if (wsOut)
+    selfClean(
+      node,
+      'files',
+      rebased(inputs.files),
+      outputs.workspaceFiles,
+      inputs.files,
+      workspaceRoot,
+    )
+  if (wsIn)
+    selfClean(
+      node,
+      'workspaceFiles',
+      inputs.workspaceFiles,
+      rebased(outputs.files),
+      inputs.workspaceFiles,
+      workspaceRoot,
+    )
 }
 
-/** Throws when an output in `out` takes back an entry of `ins` whole. `said` is `ins` as declared. */
+/**
+ * Throws when an output in `out` takes back an entry of `ins` whole. `said` is
+ * `ins` as declared; `base` is the folder `ins` is relative to.
+ */
 function selfClean(
   node: TaskNode,
   field: 'files' | 'workspaceFiles',
   ins: readonly string[] | undefined,
   out: readonly string[] | undefined,
   said: readonly string[] | undefined = ins,
+  base?: string,
 ): void {
   if (!coversAny(ins, out)) return
   const inputs = splitNegations(ins ?? [])
@@ -1891,7 +1954,7 @@ function selfClean(
     // output, so never cleaned), the entry reads what it says.
     if (near.length === 0 || outputTakenBack(gi, inputs.negative)) continue
     if (outputTakenBack(gi, taken.negative)) continue
-    if (!outputTakenBack(gi, near)) continue
+    if (!outputTakenBack(gi, near) && !filesCleaned(gi, near, taken.negative, base)) continue
     throw new UserError(
       `${node.id}: every file ${JSON.stringify(declared.positive[i])} in inputs.${field} selects ` +
         `is also its own output — vx removes a task's outputs before it runs, so the task would ` +

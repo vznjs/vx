@@ -719,6 +719,30 @@ describe('a task whose own outputs take back an input entry whole is always refu
     ).toBeNull()
   })
 
+  // A literal reads as a file or its tree, and a wildcard covers no tree, so
+  // `dist/cfg.json` beside `dist/*` passed and the clean deleted that input.
+  it('a literal input file a wildcard output matches', () => {
+    for (const [i, o] of [
+      ['dist/cfg.json', 'dist/*'],
+      ['dist/cfg.json', '*/cfg.json'],
+      ['dist/sub/cfg.json', 'dist/**/*.json'],
+      ['{dist/a.json,dist/b.json}', 'dist/*.json'],
+    ] as const)
+      expect(refusal(app({ fmt: task([i], [o]) }), off)).toBe(said(i))
+    expect(refusal(app({ fmt: wsTask(['gen/cfg.json'], ['gen/*']) }), off)).toBe(
+      said('gen/cfg.json', 'workspaceFiles'),
+    )
+    // CONTROL: an alternative left alone, an output `!`, and a folder the
+    // wildcard clean keeps.
+    expect(refusal(app({ fmt: task(['{dist/a.json,src/b}'], ['dist/*']) }), off)).toBeNull()
+    expect(
+      refusal(app({ fmt: task(['dist/cfg.json'], ['dist/*', '!dist/*.json']) }), off),
+    ).toBeNull()
+    expect(
+      refusal(app({ fmt: task(['tests'], ['t*']) }), off, { app: path.dirname(import.meta.dir) }),
+    ).toBe(null)
+  })
+
   it('CONTROL: an output that takes back only part of an input passes', () => {
     expect(refusal(app({ gen: task(['src/**'], ['src/gen/**']) }), off)).toBeNull()
     expect(refusal(app({ build: task(['**'], ['dist/**']) }), off)).toBeNull()
