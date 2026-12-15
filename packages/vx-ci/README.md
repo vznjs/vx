@@ -2,13 +2,17 @@
 
 Website: <https://vznjs.github.io/vx/> · this plugin: <https://vznjs.github.io/vx/plugins/vx-ci/> · source: <https://github.com/vznjs/vx>
 
-GitHub Actions and GitLab CI integration for [`@vzn/vx`](https://vznjs.github.io/vx/):
+GitHub Actions and GitLab CI integration for [`@vzn/vx`](https://vznjs.github.io/vx/).
+`github()` and `gitlab()` each act only on their own CI:
 
-- `github()` writes each `vx run` that starts its tasks as a **job
-  summary** on the workflow run page. It also names the run's cache
-  scope.
-- `gitlab()` names the run's cache scope on GitLab CI
-  ([below](#gitlab-ci)).
+- **Branch and cache scope**: name the run's branch and cache scope from
+  the CI event, and the base commit a bare `--affected` compares with
+  ([below](#cache-scope)).
+- **Sandbox runtime**: `vx setup github` / `vx setup gitlab` installs
+  and proves the OS sandbox on the runner
+  ([below](#the-sandbox-runtime-vx-setup)).
+- **Job summary**: `github()` writes each `vx run` that starts its tasks
+  as a summary on the workflow run page.
 
 ```sh
 bun add -d @vzn/vx @vzn/vx-ci

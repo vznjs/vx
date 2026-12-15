@@ -2,7 +2,7 @@
   "name": "@vzn/vx-ci",
   "version": "0.0.0",
   "license": "MIT",
-  "description": "GitHub Actions and GitLab CI integration for vx — a job summary on Actions and the branch cache scope on both.",
+  "description": "GitHub Actions and GitLab CI integration for vx: branch and cache scope, sandbox setup, and a job summary on Actions.",
   "keywords": [
     "vx",
     "vx-plugin",
