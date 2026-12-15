@@ -7181,6 +7181,88 @@ it('fails a task on its own error and keeps the worker', async () => {
   }
 })
 
+// 2026-12-15: a task that failed on its own error left the worker's
+// `running` before its end was saved; a report sent meanwhile named it no
+// more, and the orchestrator ran it again elsewhere as one the worker lost.
+it('names a task failing on its own error in each report until its end', async () => {
+  const root = await tmp()
+  const bad = process.platform === 'linux' ? 'p\\1' : 'p[1]'
+  await mkdir(path.join(root, bad))
+  const served = servedRelay({ heartbeatMs: 100 })
+  try {
+    const raw = await join(served.url, R, 'orchestrator', null, undefined)
+    const o = sealOrchestrator(raw, R, secretProof('s'))
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root,
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => ({
+        // A save slower than a heartbeat: a report goes out while it lasts.
+        async save() {
+          await Bun.sleep(600)
+        },
+        async output() {
+          return null
+        },
+        async share() {
+          return false
+        },
+        async resend() {
+          return false
+        },
+        async restore() {
+          return null
+        },
+      }),
+    })
+    const seen: string[] = []
+    for (let i = 0; i < 200 && !seen.includes('end'); i++)
+      for (const { from, body } of flat(await o.poll())) {
+        const m = body as { type: string; id?: string; batch?: number; running?: string[] }
+        if (from === 'relay' && m.type === 'joined') {
+          await o.send(m.id!, {
+            type: 'welcome',
+            name: 'a',
+            cache: { refs: [], lent: {} },
+            cores: 2,
+            memory: 1e9,
+          })
+          await o.send(m.id!, {
+            type: 'batch',
+            n: 1,
+            root,
+            realRoot: root,
+            tasks: [
+              {
+                task: 't1',
+                runKey: runKey(R, 't1'),
+                deps: [],
+                nested: [],
+                command: 'true',
+                cwd: bad,
+                project: bad,
+                env: {},
+                outputs: { files: [], workspaceFiles: [] },
+                cores: 1,
+                memory: 0,
+                sandbox: { config: {} },
+              },
+            ],
+          })
+        } else if (m.type === 'report') seen.push(`report ${m.batch} [${m.running!.join()}]`)
+        else seen.push(m.type)
+      }
+    expect(seen).toContain('end')
+    expect(seen.slice(0, seen.indexOf('end'))).not.toContain('report 1 []')
+    await raw.leave()
+    expect(await code).toBe(0)
+  } finally {
+    await served.stop()
+  }
+})
+
 // 2026-10-25: a task of 9000 dependencies made an order over the relay's
 // 1 MiB frame; the send was refused (413) and the task failed. Its deps go
 // ahead in parts, joined by the worker.
