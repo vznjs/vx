@@ -160,6 +160,9 @@ const SELF_SIGNAL_WAIT_MS = 1000
  */
 export function dieOf(signal: 'SIGINT' | 'SIGTERM' | 'SIGHUP'): void {
   process.removeAllListeners(signal)
+  // pid 1 has no default action: the signal never lands, and the wait cost
+  // a container's `docker stop` a second.
+  if (process.pid === 1) return
   const lateMs = testTimerMs('SELF_SIGNAL_DELAY', 0)
   if (lateMs > 0) {
     Bun.spawn(['sh', '-c', `sleep ${lateMs / 1000}; kill -${signal.slice(3)} ${process.pid}`], {
