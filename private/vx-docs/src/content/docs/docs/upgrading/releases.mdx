@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Drop the undeclared tool-state guard
+
+`GitFilesCache.ignoredFilesIn` → removed. A task whose tool keeps state in a git-ignored file declares that file in `outputs.files`; vx saves the task's outputs whether or not such a file changed.
+
 ### Set no npm_execpath for a task
 
 `npm_execpath` is not set for a task, and `WorkerRuntime.packageManager` → removed.
