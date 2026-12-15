@@ -1091,6 +1091,12 @@ export function unkeyedReadsNote(
       if (u !== undefined || at === path.dirname(at)) return u
     }
   }
+  // This task's own write grant at or inside such a folder is its own
+  // state: two tasks keeping a tool cache in `node_modules/.cache/tool/`
+  // each read their own file there, which no dependency wrote.
+  const own = args.config.allowWrite.map((g) => toRealPath(path.resolve(args.cwd, g)))
+  const owned = (p: string, at: string): boolean =>
+    own.some((w) => atOrUnder(p, w) && atOrUnder(w, at))
   for (const c of deniedCalls(trace, args.cwd, true)) {
     if (c.read !== true || c.errno !== '') continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
@@ -1099,7 +1105,9 @@ export function unkeyedReadsNote(
     if (read.has(p)) continue
     const u = wallOf(p)
     // A folder listed is a walk, not a read (`othersOutputReadsNote`).
-    if (u !== undefined && !listed(c.syscall, p) && !ignored(p)) read.set(p, u.tasks)
+    if (u !== undefined && !listed(c.syscall, p) && !ignored(p) && !owned(p, u.path)) {
+      read.set(p, u.tasks)
+    }
   }
   if (read.size === 0) return undefined
   const root = args.keyRoot ?? args.cwd
