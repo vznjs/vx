@@ -2015,6 +2015,7 @@ installing a handler; Node has no API for it.
 export function startedIgnoring(signal: 'SIGHUP' | 'SIGINT'): boolean
 export const IGNORED_SIGNALS_ENV = 'VX_IGNORED_SIGNALS' // a hand-off names the signals the global vx was started ignoring
 export function stopAsInit(pid = process.pid): void // as pid 1, a stop signal with no listener ends vx
+export const STOP_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } // one table, exitOnStop's and stopAsInit's
 ```
 
 - Linux reads the `SigIgn` mask in `/proc/self/status`: `self` is this

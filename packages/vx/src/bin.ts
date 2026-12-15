@@ -18,7 +18,7 @@ async function main(): Promise<void> {
   // Out of the env before anything spawns: no task, and no vx this one hands off to, inherits it.
   takeSignalRelay()
   // pid 1 (a container's command) gets no default signal action.
-  if (process.pid === 1) (await import('./util/hangup.js')).stopAsInit()
+  if (process.pid === 1) (await import('./util/index.js')).stopAsInit()
   // A rejection nothing awaited (a plugin verb's floating promise) is a
   // failure: the exit after the streams end came before Bun reported it,
   // and the run said nothing and exited 0. Its line is written here, not

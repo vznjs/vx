@@ -64,7 +64,8 @@ function darwinIgnored(n: number): boolean {
   }
 }
 
-const STOP_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const
+/** The code a shell gives a process each stop signal ended. */
+export const STOP_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const
 
 /**
  * The kernel gives pid 1 no default signal action: what it does not handle,

@@ -3,7 +3,7 @@ import { lstatSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { UserError } from './errors.js'
-import { startedIgnoring } from './hangup.js'
+import { STOP_CODES, startedIgnoring } from './hangup.js'
 import { claimExitForSignal, dieOf } from './settle.js'
 
 /** Temps a write has made and not yet renamed or removed. */
@@ -25,8 +25,6 @@ function track(tmp: string): void {
   }
   inFlight.add(tmp)
 }
-
-const STOP_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const
 
 /**
  * `work`, with a stop signal ending vx through its exit hooks: the default

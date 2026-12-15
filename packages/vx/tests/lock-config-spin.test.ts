@@ -75,6 +75,7 @@ it("as pid 1 a verb's own stop listener keeps the stop", async () => {
 const pidNs =
   process.platform === 'linux' &&
   Bun.which('unshare') !== null &&
+  Bun.which('pgrep') !== null &&
   Bun.spawnSync(['unshare', '-rfp', '--mount-proc', 'true']).exitCode === 0
 
 it.skipIf(!pidNs)(
