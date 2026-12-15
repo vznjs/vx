@@ -343,7 +343,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
       await writeFile(path.join(fixture.root, '.gitignore'), 'dist/\nnode_modules/\n')
       await addProject(fixture.root, '@x/b', {
         files: { 'src/index.js': 'client 1\n' },
-        config: `export default { tasks: { build: { exec: { command: 'mkdir -p ../../node_modules/.gen && cp src/index.js ../../node_modules/.gen/c.js', sandbox: { allow: { read: ['src/**'], write: ['../../node_modules/.gen/'] } } }, inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ${JSON.stringify(workspaceFiles)} }, cache: true } } }`,
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p ../../node_modules/.gen/sub && cp src/index.js ../../node_modules/.gen/c.js && echo t > ../../node_modules/.gen/c.d.ts && echo s > ../../node_modules/.gen/sub/s.js', sandbox: { allow: { read: ['src/**'], write: ['../../node_modules/.gen/'] } } }, inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ${JSON.stringify(workspaceFiles)} }, cache: true } } }`,
       })
       const app = await addProject(fixture.root, '@x/app', {
         files: { 'src/index.js': '' },
@@ -365,6 +365,32 @@ describe.skipIf(!available || process.platform !== 'linux')(
           expect.stringContaining(
             'the task read files no key holds that no task declares in its outputs: node_modules/.gen/c.js.',
           ),
+        )
+      },
+      TIMEOUT,
+    )
+
+    // A glob claiming part of the folder keyed only what it matched: the
+    // generator's `c.js` beside declared `*.d.ts`, or outside a declared
+    // subfolder, was read unnoted, and after a branch switch the reader
+    // cached what it built from the other branch's client.
+    it.each([['node_modules/.gen/*.d.ts'], ['node_modules/.gen/sub/**']])(
+      'a read of what a narrower output glob (%s) leaves out of that folder is noted',
+      async (glob) => {
+        expect(await rootGen([glob])()).toContainEqual(
+          expect.stringContaining(
+            'the task read files no key holds that no task declares in its outputs: node_modules/.gen/c.js.',
+          ),
+        )
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'CONTROL: a narrower output glob matching what it read is read unnoted',
+      async () => {
+        expect(await rootGen(['node_modules/.gen/*.js'])()).not.toContainEqual(
+          expect.stringContaining('no key holds'),
         )
       },
       TIMEOUT,

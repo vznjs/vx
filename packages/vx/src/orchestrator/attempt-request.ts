@@ -183,10 +183,15 @@ export async function upstreamOutputsHere(m: MissRun): Promise<string[]> {
   }
 }
 
-/** Globs that may hold files: their literal heads, absolute. */
+/** Globs that may hold files. */
 interface Globs {
   readonly files?: readonly string[]
   readonly workspaceFiles?: readonly string[]
+}
+/** A glob's literal head (absolute, canonical) and the pattern below it. */
+interface Claim {
+  readonly head: string
+  readonly tail: string
 }
 interface Reader {
   readonly projectDir: string
@@ -203,53 +208,48 @@ interface Writer extends Reader {
   }
 }
 
-function headsOf(
-  globs: Globs | undefined,
-  dir: string,
-  workspaceRoot: string,
-  inputs = true,
-): string[] {
-  // Only an input glob taking every file under its head keys the folder:
-  // `**/*.ts` keys no `gen/c.js`. An output glob's files are judged one by
-  // one where they are listed (`unkeyedIgnoredOf`).
-  const whole = (g: string) => {
-    if (!inputs) return true
-    const head = grantPrefix(g)
-    const tail = normalizeBunGlob(g).slice(head.length).replace(/^\/+/, '')
-    return tail === '' || tail === '**' || tail === '**/*'
-  }
+function claimsOf(globs: Globs | undefined, dir: string, workspaceRoot: string): Claim[] {
   const at = (base: string, list: readonly string[] | undefined) =>
     (list ?? [])
-      .filter((g) => !g.startsWith('!') && whole(g))
-      .map((g) => toRealPath(path.join(base, grantPrefix(g))))
+      .filter((g) => !g.startsWith('!'))
+      .map((g): Claim => {
+        const head = grantPrefix(g)
+        const tail = normalizeBunGlob(g).slice(head.length).replace(/^\/+/, '')
+        return { head: toRealPath(path.join(base, head)), tail }
+      })
   return [...at(dir, globs?.files), ...at(workspaceRoot, globs?.workspaceFiles)]
 }
+
+/** A glob takes every file under its head: `**\/*.ts` keys no `gen/c.js`. */
+const whole = (c: Claim): boolean => c.tail === '' || c.tail === '**' || c.tail === '**/*'
 
 /**
  * The folders a dependency's write grants reach in the workspace that no
  * key holds and no hit lays: none of its outputs or inputs, nor this
- * task's inputs, claims them. A generator writing `../../node_modules/.gen/`,
+ * task's inputs, claims them whole. A generator writing `../../node_modules/.gen/`,
  * or a `gen/` git keeps no rule for, under `outputs: { files: [] }`: after
  * a branch switch the folder held the other branch's client, and the
  * dependant cached what it built from it. A read of one is noted, as a
- * dependency's ignored files are.
+ * dependency's ignored files are. A glob that claims part of one
+ * (`node_modules/.gen/client/**`, `*.d.ts`) keys only what it matches:
+ * the rest of the folder is noted file by file.
  */
 function grantedElsewhere(
   readable: readonly Writer[],
   reader: Reader,
   workspaceRoot: string,
-): Array<{ path: string; tasks: string[] }> {
+): Array<{ path: string; tasks: string[]; claimed?: Claim[] }> {
   const root = toRealPath(workspaceRoot)
   const home = toRealPath(reader.projectDir)
-  const keyed = headsOf(reader.config.inputs, reader.projectDir, workspaceRoot)
-  const out = new Map<string, string[]>()
+  const keyed = claimsOf(reader.config.inputs, reader.projectDir, workspaceRoot)
+  const out = new Map<string, { tasks: string[]; claimed: Claim[] }>()
   for (const d of readable) {
     const writes = d.config.exec?.sandbox?.allow?.write ?? []
     if (writes.length === 0) continue
-    const claimed = [
+    const claims = [
       ...keyed,
-      ...headsOf(d.config.outputs, d.projectDir, workspaceRoot, false),
-      ...headsOf(d.config.inputs, d.projectDir, workspaceRoot),
+      ...claimsOf(d.config.outputs, d.projectDir, workspaceRoot),
+      ...claimsOf(d.config.inputs, d.projectDir, workspaceRoot),
     ]
     for (const w of writes) {
       const head = grantPrefix(w)
@@ -260,9 +260,18 @@ function grantedElsewhere(
       )
       if (at === root || !atOrUnder(at, root) || atOrUnder(home, at)) continue
       if (atOrUnder(toRealPath(d.projectDir), at)) continue
-      if (claimed.some((c) => atOrUnder(at, c) || atOrUnder(c, at))) continue
-      out.set(at, [...new Set([...(out.get(at) ?? []), d.id])])
+      const near = claims.filter((c) => atOrUnder(at, c.head) || atOrUnder(c.head, at))
+      if (near.some((c) => whole(c) && atOrUnder(at, c.head))) continue
+      const was = out.get(at)
+      out.set(at, {
+        tasks: [...new Set([...(was?.tasks ?? []), d.id])],
+        claimed: [...(was?.claimed ?? []), ...near],
+      })
     }
   }
-  return [...out].map(([p, tasks]) => ({ path: p, tasks }))
+  return [...out].map(([p, { tasks, claimed }]) => ({
+    path: p,
+    tasks,
+    ...(claimed.length === 0 ? {} : { claimed }),
+  }))
 }

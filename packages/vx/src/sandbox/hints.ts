@@ -1097,6 +1097,16 @@ export function unkeyedReadsNote(
   const own = args.config.allowWrite.map((g) => toRealPath(path.resolve(args.cwd, g)))
   const owned = (p: string, at: string): boolean =>
     own.some((w) => atOrUnder(p, w) && atOrUnder(w, at))
+  // A glob a key holds in the folder: its files are keyed (`grantedElsewhere`).
+  const claimed = (p: string, claims: (typeof unkeyed)[number]['claimed']): boolean =>
+    (claims ?? []).some(
+      (c) =>
+        atOrUnder(p, c.head) &&
+        (c.tail === '' ||
+          c.tail === '**' ||
+          c.tail === '**/*' ||
+          new Bun.Glob(c.tail).match(relPosix(c.head, p))),
+    )
   for (const c of deniedCalls(trace, args.cwd, true)) {
     if (c.read !== true || c.errno !== '') continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
@@ -1105,7 +1115,13 @@ export function unkeyedReadsNote(
     if (read.has(p)) continue
     const u = wallOf(p)
     // A folder listed is a walk, not a read (`othersOutputReadsNote`).
-    if (u !== undefined && !listed(c.syscall, p) && !ignored(p) && !owned(p, u.path)) {
+    if (
+      u !== undefined &&
+      !listed(c.syscall, p) &&
+      !ignored(p) &&
+      !owned(p, u.path) &&
+      !claimed(p, u.claimed)
+    ) {
       read.set(p, u.tasks)
     }
   }
