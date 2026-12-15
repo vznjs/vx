@@ -850,7 +850,15 @@ export interface ExecuteSandbox {
   readonly readableDeps?: readonly ReadableOutputs[]
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
   readonly inputFiles?: () => Promise<readonly string[]>
-  readonly unkeyedReads?: readonly { readonly path: string; readonly tasks: readonly string[] }[]
+  readonly unkeyedReads?: readonly {
+    readonly path: string
+    readonly tasks: readonly string[]
+    readonly claimed?: readonly {
+      readonly head: string
+      readonly tail: string
+      readonly except: readonly { readonly head: string; readonly tail: string }[]
+    }[]
+  }[]
 }
 ```
 
