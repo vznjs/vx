@@ -256,9 +256,9 @@ describe.skipIf(!available || process.platform !== 'linux')(
     // A tracked file of a keyed package no folded task's inputs hold:
     // `@x/b#build` keyed on `src/**`, the app reading b's `package.json`.
     // An edit to its `main` replayed the app's build.
-    const partlyKeyed = async (inputs: string[] | undefined) => {
+    const partlyKeyed = async (inputs: string[] | undefined, read = 'package.json') => {
       await addProject(fixture.root, '@x/b', {
-        files: { 'src/index.js': 'b 1\n' },
+        files: { 'src/index.js': 'b 1\n', 'node_modules/dep/index.js': 'dep\n' },
         config:
           inputs === undefined
             ? 'export default { tasks: {} }'
@@ -266,7 +266,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
       })
       const app = await addProject(fixture.root, '@x/app', {
         files: { 'src/index.js': '' },
-        config: appConfig('node_modules/@x/b/package.json', 'src/**', ['^build']),
+        config: appConfig(`node_modules/@x/b/${read}`, 'src/**', ['^build']),
       })
       await mkdir(path.join(app, 'node_modules', '@x'), { recursive: true })
       await rm(path.join(app, 'node_modules', '@x', 'b'), { force: true })
@@ -296,6 +296,10 @@ describe.skipIf(!available || process.platform !== 'linux')(
           expect.stringContaining('its key does not hold'),
         )
         expect(await partlyKeyed(undefined)).not.toContainEqual(
+          expect.stringContaining('its key does not hold'),
+        )
+        // Its own installed packages are the lockfile's to key.
+        expect(await partlyKeyed(['src/**'], 'node_modules/dep/index.js')).not.toContainEqual(
           expect.stringContaining('its key does not hold'),
         )
       },

@@ -76,47 +76,39 @@ export function keyedProjects(
 }
 
 /**
- * A run's lookup of the tasks behind `keyedProjects`, by project directory:
- * each one whose key the task's key folds, transitively. Their inputs and
- * outputs are the files of that project the key holds; a read of another
- * file there is noted (`uncoveredReadsNote`): `ui#build` keyed on `src/**`
- * left `ui/package.json` unkeyed, and an edit to its `main` replayed the
- * app's build. Lazy and memoized as `keyedProjects` is.
+ * A run's lookup of the tasks behind `keyedProjects` in the given project
+ * directories: each one whose key the task's key folds, transitively, that
+ * declares `inputs` (the default `build` too). Their inputs and outputs are
+ * the files of that project the key holds; a read of another file there is
+ * noted (`uncoveredReadsNote`): `ui#build` keyed on `src/**` left
+ * `ui/package.json` unkeyed, and an edit to its `main` replayed the app's
+ * build. Walked per ask, not memoized: a map of every task below each node
+ * grows with the square of a chain's depth, and only an executing
+ * sandboxed task that reaches such a project asks.
  */
 export function keyHolders(
   nodes: ReadonlyMap<string, TaskNode>,
   keyOnly: ReadonlyMap<string, TaskNode> = new Map(),
-): (node: TaskNode) => ReadonlyMap<string, readonly TaskNode[]> {
+): (node: TaskNode, dirs: ReadonlySet<string>) => ReadonlyMap<string, readonly TaskNode[]> {
   const nodeOf = (id: string): TaskNode => nodes.get(id) ?? keyOnly.get(id)!
-  const below = new Map<string, ReadonlyMap<string, readonly TaskNode[]>>()
-  return (root) => {
-    const stack: Array<[node: TaskNode, deps: FoldCandidate[] | undefined]> = [[root, undefined]]
+  return (root, dirs) => {
+    const out = new Map<string, TaskNode[]>()
+    if (dirs.size === 0) return out
+    const seen = new Set<string>()
+    const stack = [root]
     while (stack.length > 0) {
-      const frame = stack[stack.length - 1]!
-      const [node, deps] = frame
-      if (below.has(node.id)) {
-        stack.pop()
-        continue
+      const node = stack.pop()!
+      for (const { node: dep } of foldedDeps(node, nodeOf)) {
+        if (seen.has(dep.id)) continue
+        seen.add(dep.id)
+        stack.push(dep)
+        if (dep.config.inputs === undefined || !dirs.has(dep.projectDir)) continue
+        const at = out.get(dep.projectDir)
+        if (at === undefined) out.set(dep.projectDir, [dep])
+        else at.push(dep)
       }
-      if (deps === undefined) {
-        frame[1] = foldedDeps(node, nodeOf)
-        for (const { node: dep } of frame[1]) if (!below.has(dep.id)) stack.push([dep, undefined])
-        continue
-      }
-      stack.pop()
-      const out = new Map<string, Map<string, TaskNode>>()
-      const add = (t: TaskNode) => {
-        let at = out.get(t.projectDir)
-        if (at === undefined) out.set(t.projectDir, (at = new Map()))
-        at.set(t.id, t)
-      }
-      for (const { node: dep } of deps) {
-        if (!isGroupTask(dep) || dep.config.inputs !== undefined) add(dep)
-        for (const ts of below.get(dep.id)!.values()) for (const t of ts) add(t)
-      }
-      below.set(node.id, new Map([...out].map(([d, ts]) => [d, [...ts.values()]])))
     }
-    return below.get(root.id)!
+    return out
   }
 }
 

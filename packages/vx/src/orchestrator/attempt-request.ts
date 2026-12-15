@@ -131,8 +131,16 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ...elsewhere.reads,
   ]
   const uncovered =
-    local && process.platform === 'linux' && args.run.keyHolders !== undefined
-      ? uncoveredIn(sb.reached, args.run.keyHolders(node), node, args.run.workspaceRoot)
+    local &&
+    process.platform === 'linux' &&
+    args.run.keyHolders !== undefined &&
+    sb.reached.length > 0
+      ? uncoveredIn(
+          sb.reached,
+          args.run.keyHolders(node, new Set(sb.reached.map((r) => r.dir))),
+          node,
+          args.run.workspaceRoot,
+        )
       : { reads: [], claims: [] }
   const owners = args.run.outputOwners
   let ownersOf: Promise<{ root: string; owners: readonly OutputOwnerOf[] }> | undefined
@@ -254,7 +262,7 @@ const whole = (c: Pattern): boolean => c.tail === '' || c.tail === '**' || c.tai
  * left out.
  */
 function uncoveredIn(
-  reached: readonly string[],
+  reached: ReadonlyArray<{ dir: string; nested: readonly string[] }>,
   tasks: ReadonlyMap<string, readonly Writer[]>,
   reader: Reader,
   workspaceRoot: string,
@@ -262,23 +270,29 @@ function uncoveredIn(
   const own = claimsOf(reader.config.inputs, reader.projectDir, workspaceRoot)
   const reads: UncoveredRead[] = []
   const claims: UnkeyedClaim[] = []
-  for (const dir of new Set(reached)) {
+  for (const { dir, nested } of reached) {
     const at = toRealPath(dir)
     const of = tasks.get(dir) ?? []
+    const reaches = (c: Pattern) => atOrUnder(at, c.head) || atOrUnder(c.head, at)
+    const outputs = of.flatMap((t) => claimsOf(t.config.outputs, t.projectDir, workspaceRoot))
     const near = [
       ...own,
-      ...of.flatMap((t) => [
-        ...claimsOf(t.config.inputs, t.projectDir, workspaceRoot),
-        ...claimsOf(t.config.outputs, t.projectDir, workspaceRoot),
-      ]),
-    ].filter((c) => atOrUnder(at, c.head) || atOrUnder(c.head, at))
+      ...outputs,
+      ...of.flatMap((t) => claimsOf(t.config.inputs, t.projectDir, workspaceRoot)),
+    ].filter(reaches)
+    // `['**', '!dist/**']` beside `dist/**` in outputs holds every file.
+    const held = (e: Pattern) =>
+      outputs.some((c) => whole(c) && atOrUnder(e.head, c.head) && c.except.length === 0)
     const covers = (c: Claim) =>
-      whole(c) &&
-      atOrUnder(at, c.head) &&
-      !c.except.some((e) => atOrUnder(e.head, at) || atOrUnder(at, e.head))
+      whole(c) && atOrUnder(at, c.head) && c.except.filter(reaches).every(held)
     if (near.some(covers)) continue
     reads.push({ path: at, tasks: of.map((t) => t.id).sort() })
     for (const c of near) claims.push({ ...c, path: at })
+    // A nested project is its own: globs stop there, and its link is walled
+    // unless its own key is folded. Its installed packages are the
+    // lockfile's (`packages/b/node_modules/lodash/`).
+    for (const head of [...nested, path.join(at, 'node_modules')])
+      claims.push({ head, tail: '', except: [], path: at })
   }
   return { reads, claims }
 }

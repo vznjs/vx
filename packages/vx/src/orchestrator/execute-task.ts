@@ -135,10 +135,14 @@ export interface RunContext {
    */
   keyedProjects: (node: TaskNode) => ReadonlySet<string>
   /**
-   * The tasks behind `keyedProjects`, by project directory (keyed-projects.ts
-   * `keyHolders`): their globs are the files there the key holds. Absent: none noted.
+   * The keyed tasks behind `keyedProjects` in the given project directories
+   * (keyed-projects.ts `keyHolders`): their globs are the files there the
+   * key holds. Absent: none noted.
    */
-  keyHolders?: (node: TaskNode) => ReadonlyMap<string, readonly TaskNode[]>
+  keyHolders?: (
+    node: TaskNode,
+    dirs: ReadonlySet<string>,
+  ) => ReadonlyMap<string, readonly TaskNode[]>
   /**
    * The run's lookup of the tasks whose outputs a sandboxed task may read
    * (keyed-projects.ts `readableDeps`). Absent: none.
