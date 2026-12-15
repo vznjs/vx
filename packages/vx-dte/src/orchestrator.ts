@@ -1876,6 +1876,7 @@ export class Orchestrator extends RunReport<Worker> {
     if (job.again !== undefined) {
       // A failure's log comes along for the reason it gives its dependant:
       // its own row is over, and v0.0.666's publish failed again unseen.
+      // quiet: unread, the reason still says it failed, and the cache warns its own faults.
       const log = head.exitCode === 0 ? [] : await this.o.artifacts.output(key).catch(() => null)
       return job.resolve(result(head, log ?? []))
     }
