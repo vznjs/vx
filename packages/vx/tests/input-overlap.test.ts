@@ -732,15 +732,33 @@ describe('a task whose own outputs take back an input entry whole is always refu
     expect(refusal(app({ fmt: wsTask(['gen/cfg.json'], ['gen/*']) }), off)).toBe(
       said('gen/cfg.json', 'workspaceFiles'),
     )
-    // CONTROL: an alternative left alone, an output `!`, and a folder the
-    // wildcard clean keeps.
+    // CONTROL: an alternative left alone and an output `!`.
     expect(refusal(app({ fmt: task(['{dist/a.json,src/b}'], ['dist/*']) }), off)).toBeNull()
     expect(
       refusal(app({ fmt: task(['dist/cfg.json'], ['dist/*', '!dist/*.json']) }), off),
     ).toBeNull()
+  })
+
+  // The config alone decides: a folder (or a link to one) on disk answered
+  // otherwise, so a dev checkout passed what a fresh clone refused.
+  it('a literal a wildcard output matches is refused whatever is on disk', () => {
     expect(
       refusal(app({ fmt: task(['tests'], ['t*']) }), off, { app: path.dirname(import.meta.dir) }),
-    ).toBe(null)
+    ).toBe(said('tests'))
+  })
+
+  it('a folder take-back in outputs keeps a literal file under it', () => {
+    expect(
+      refusal(
+        app({ fmt: task(['{dist/keep/a.json,dist/b.json}'], ['dist/**/*.json', '!dist/keep']) }),
+        off,
+      ),
+    ).toBeNull()
+  })
+
+  it('an output spelled ./dist/* or dist//* still cleans the literal', () => {
+    for (const o of ['./dist/*', 'dist//*'])
+      expect(refusal(app({ fmt: task(['dist/cfg.json'], [o]) }), off)).toBe(said('dist/cfg.json'))
   })
 
   it('CONTROL: an output that takes back only part of an input passes', () => {

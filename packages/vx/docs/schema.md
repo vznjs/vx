@@ -1459,7 +1459,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - `['**/*']` that can match another task's outputs is refused. Write `['**/*', '!dist/**']`, or ignore `dist/` in git.
 - That refusal holds unless git ignores the outputs whole, or the producer is a dependency whose key this task leaves out (see Inputs over outputs under Settings).
 - `src/**` as both the input and the output of one task is refused: vx removes outputs before a run, so a formatter would delete its sources.
-- `dist/cfg.json` beside an output `dist/*` (or `*/cfg.json`) is refused the same way: the clean deletes that file. A folder there passes, since a wildcard clean keeps it.
+- `dist/cfg.json` beside an output `dist/*` (or `*/cfg.json`) is refused the same way: the clean deletes that file. Decided from the config, not the disk.
 - A task that rewrites files in place declares no outputs.
 - `inputs.files: ['src/**']` beside `outputs.workspaceFiles: ['app/src/**']` is the same refusal: the two are compared from the root.
 - `dist -> src`, an output folder linked into a folder `src/**` or `**/*.ts` reaches, is refused when a run finds it, committed or not.
