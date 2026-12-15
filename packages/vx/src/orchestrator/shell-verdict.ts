@@ -53,6 +53,11 @@ export function shellVerdict(args: {
   return wordVerdict(args, own ?? said[0])
 }
 
+/** The PATH the task's shell looked a word up on. */
+function taskPathOf(args: Parameters<typeof shellVerdict>[0]): string {
+  return [...args.bins, args.definedPath ?? process.env['PATH'] ?? ''].join(path.delimiter)
+}
+
 function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | undefined): string {
   const what = word ?? 'a command in this task'
   if (word !== undefined && word.includes('/')) {
@@ -60,8 +65,12 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
     // The file the host has may be one the sandbox does not: then the
     // shell's "not found" is the sandbox's, and the file's own state (its
     // `#!` line) is not the reason.
+    // Or what it needs is hidden: its `#!` interpreter, or a library the
+    // loader could not open for it.
     const hiddenInterp =
-      args.hidden === undefined ? undefined : hiddenInterpreter(file, args.hidden)
+      args.hidden === undefined || !existsSync(file)
+        ? undefined
+        : hiddenRuntime(file, args.hidden, args.stderr, taskPathOf(args))
     const verdict =
       existsSync(file) && args.hidden?.(file) === true
         ? `exists, but no sandbox grant reads it, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`
@@ -75,9 +84,7 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
   }
   // A program the host's PATH has may be one the sandbox hides (a
   // hermetic task sees no /usr/bin): the reason is a grant, not an install.
-  const taskPath = [...args.bins, args.definedPath ?? process.env['PATH'] ?? ''].join(
-    path.delimiter,
-  )
+  const taskPath = taskPathOf(args)
   const first = word === undefined ? null : Bun.which(word, { PATH: taskPath })
   // The shell ran the first copy the sandbox shows: `python3` granted as
   // `/usr/bin/python3` behind a hidden `/usr/local/bin/python3` ran, and

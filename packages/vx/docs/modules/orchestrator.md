@@ -904,7 +904,8 @@ sandboxed task a file the host has under a denial no grant reads
 `#!` line was blamed (B-66). So is a link in a hidden folder to a file
 any task reads: `../.venv/bin/python` in the root's `.venv` was blamed
 for the host python's missing `#!` line (2026-12-10). So is an
-absolute `#!` interpreter the host has and no grant reads: a project's
+absolute `#!` interpreter the host has and no grant reads, a hop behind
+its link, or a library it links: a project's
 `.venv/bin/pytest` granted alone was told to check its `#!` line
 (2026-12-15). Probed
 2026-09-16: dash and bash 5 exit 127 for a missing interpreter and

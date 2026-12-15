@@ -439,6 +439,23 @@ describe('a script whose absolute #! interpreter the sandbox hides', () => {
     )
   })
 
+  // Its interpreter granted under a hermetic task, the library that
+  // interpreter links was not: the verdict said to check the #! line.
+  it('names a library its interpreter links when the command is a path', () => {
+    expect(
+      shellVerdict({
+        code: 127,
+        command: 'venv-a42/bin/pytest -q',
+        cwd: dir,
+        bins: [],
+        hidden: (f) => f.includes('libnope'),
+        stderr: `${venv}/python3: error while loading shared libraries: libnope-a42.so.0: cannot open shared object file: No such file or directory\n`,
+      }),
+    ).toBe(
+      `[vx] exit 127 is the shell's "not found": venv-a42/bin/pytest exists, but the loader could not open libnope-a42.so.0, a library its runtime links, which no sandbox grant reads, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
+    )
+  })
+
   it('leaves an interpreter the sandbox reads to the file (control)', () => {
     expect(
       shellVerdict({
