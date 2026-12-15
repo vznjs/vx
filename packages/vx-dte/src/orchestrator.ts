@@ -1151,6 +1151,10 @@ export class Orchestrator extends RunReport<Worker> {
     for (const id of up) {
       const why = this.unmade.get(id)
       if (why !== undefined) {
+        // Said on its stream too: a row's frame is what the task wrote, and a
+        // result's stderr alone left v0.0.666's release row a bare "failed
+        // (exit 1)" when a lost worker's upstream failed being made again.
+        job.req.onStderr(`${why}\n`)
         job.resolve(result({ exitCode: 1, durationMs: 0 }, [{ text: `${why}\n`, err: true }]))
         return 'done'
       }
