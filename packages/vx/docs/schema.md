@@ -2368,6 +2368,8 @@ The credential stores:
   libraries, so the task cannot lean on the machine unseen.
 - `/usr/bin/python3 -> python3.12`: a grant spelled through links is
   there as spelled, each link with its target.
+- `.venv/bin/python3 -> /usr/local/bin/python3`: so is a project's own
+  link granted, with each hop outside the workspace it passes through.
 - `exit 127`: a command the host has but no grant reads exits 127, and
   vx names its host path and the grant.
 - `#!/usr/bin/env node`: so does a command whose runtime is hidden, or a
