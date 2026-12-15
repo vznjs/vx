@@ -29,16 +29,31 @@ export interface Release {
 const UPLOAD_ATTEMPTS = 3
 const UPLOAD_TIMEOUT_MS = 120_000
 
-/** The release that carries `tag`, refused when it can no longer take assets. */
+/** The release that carries `tag`. */
 export function releaseFor(releases: readonly Release[], tag: string): Release {
   const release = releases.find((r) => r.tag_name === tag)
   if (release === undefined) throw new Error(`no release for ${tag}`)
-  if (!release.draft) {
+  return release
+}
+
+/**
+ * What a run still uploads: a published release that already carries the
+ * set needs nothing (a re-run of npm.yml after the release went out, as
+ * v0.0.666's did to reach its later steps); one that lacks an asset is
+ * refused, since an immutable release takes assets only as a draft.
+ */
+export function uploadsFor(
+  os: 'linux' | 'darwin',
+  files: readonly string[],
+  release: Release,
+): string[] {
+  const missing = assetsToUpload(os, files, release)
+  if (!release.draft && missing.length > 0) {
     throw new Error(
-      `${tag} is already published; an immutable release takes assets only as a draft`,
+      `${release.tag_name} is already published without ${missing.join(', ')}; an immutable release takes assets only as a draft`,
     )
   }
-  return release
+  return missing
 }
 
 /**
@@ -81,7 +96,8 @@ async function main(): Promise<void> {
     }
     return false
   }
-  for (const name of assetsToUpload(os, readdirSync(DIST), release)) {
+  const published = !release.draft
+  for (const name of uploadsFor(os, readdirSync(DIST), release)) {
     const file = Bun.file(
       name === NOTICES_ASSET ? path.join(DIST, '..', name) : path.join(DIST, name),
     )
@@ -107,6 +123,10 @@ async function main(): Promise<void> {
       }
     }
     console.log(`attached ${name} to ${tag}`)
+  }
+  if (published) {
+    console.log(`${tag} is already published with every ${os} asset`)
+    return
   }
   if (process.argv.includes('--publish')) {
     await call(`releases/${release.id}`, {
