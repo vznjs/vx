@@ -85,6 +85,9 @@ export function localExecutor(): TaskExecutor {
         ...(req.sandbox.unkeyedClaims !== undefined
           ? { unkeyedClaims: req.sandbox.unkeyedClaims }
           : {}),
+        ...(req.sandbox.uncoveredReads !== undefined
+          ? { uncoveredReads: req.sandbox.uncoveredReads }
+          : {}),
         upstreamOutputs: [
           ...(req.sandbox.dependencyReads ?? []),
           ...(req.sandbox.dependencyReported ?? []),

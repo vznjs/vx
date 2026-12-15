@@ -321,6 +321,7 @@ export async function sandboxRequestFor(
       .map((p) => ({ dir, path: toRealPath(p) }))
       .filter((u) => !nestedIn.some((n) => atOrUnder(u.path, n)))
   const unkeyed: Array<{ dir: string; path: string }> = []
+  const reached: string[] = []
   if (keyed !== undefined && ignoredOf !== undefined) {
     const readGrants = (sandbox.allow?.read ?? [])
       .filter((r) => !r.startsWith('!'))
@@ -338,6 +339,7 @@ export async function sandboxRequestFor(
       ...byGrant.map((d) => unkeyedOf(d, nestedOf(d).map(toRealPath))),
     ])
     unkeyed.push(...found.flat())
+    reached.push(...links.keyedGranted, ...byGrant)
   }
   const depDirs = [
     ...links.granted.flatMap((g) => punchWalls(g, linkedWalls)),
@@ -486,7 +488,7 @@ export async function sandboxRequestFor(
     ...(dependencyOutputs.length === 0 ? {} : { dependencyReads: [...dependencyOutputs] }),
     ...(dependencyReported.length === 0 ? {} : { dependencyReported: [...dependencyReported] }),
   }
-  return { sandbox: request, placeholders, withheld: links.withheld, unkeyed }
+  return { sandbox: request, placeholders, withheld: links.withheld, unkeyed, reached }
 }
 
 /**
@@ -751,6 +753,8 @@ export interface SandboxRequest {
   withheld: WithheldLink[]
   /** Ignored paths no task declares in a keyed project a link or read grant reaches (canonical), by its dir as vx holds it. */
   unkeyed: Array<{ dir: string; path: string }>
+  /** The keyed projects a link or read grant reaches, by their dirs as vx holds them (Linux, as `unkeyed`). */
+  reached: string[]
 }
 
 /** An empty file vx created for a bind, and its mtime at creation. */

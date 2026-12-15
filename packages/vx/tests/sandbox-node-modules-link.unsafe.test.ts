@@ -253,6 +253,55 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
+    // A tracked file of a keyed package no folded task's inputs hold:
+    // `@x/b#build` keyed on `src/**`, the app reading b's `package.json`.
+    // An edit to its `main` replayed the app's build.
+    const partlyKeyed = async (inputs: string[] | undefined) => {
+      await addProject(fixture.root, '@x/b', {
+        files: { 'src/index.js': 'b 1\n' },
+        config:
+          inputs === undefined
+            ? 'export default { tasks: {} }'
+            : `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ${JSON.stringify(inputs)} }, outputs: { files: [] }, cache: true } } }`,
+      })
+      const app = await addProject(fixture.root, '@x/app', {
+        files: { 'src/index.js': '' },
+        config: appConfig('node_modules/@x/b/package.json', 'src/**', ['^build']),
+      })
+      await mkdir(path.join(app, 'node_modules', '@x'), { recursive: true })
+      await rm(path.join(app, 'node_modules', '@x', 'b'), { force: true })
+      await symlink('../../../x-b', path.join(app, 'node_modules', '@x', 'b'))
+      const r = await runTest()
+      expectOk(r, fixture)
+      return testOutcome(r)?.sandbox?.lines ?? []
+    }
+
+    it(
+      "a read of a keyed linked package's file no folded task's inputs hold is noted",
+      async () => {
+        expect(await partlyKeyed(['src/**'])).toContain(
+          "vx: the task read a dependency's files its key does not hold: " +
+            'packages/x-b/package.json. An edit there would not re-run it. If its output ' +
+            "depends on them, add them to @x/b#build's `inputs.files`; if not, list them in " +
+            "this task's `exec.sandbox.ignore.read`, e.g. '../x-b/package.json'.",
+        )
+      },
+      TIMEOUT,
+    )
+
+    it(
+      'CONTROL: the file in its inputs, or a package with the default build, is read unnoted',
+      async () => {
+        expect(await partlyKeyed(['src/**', 'package.json'])).not.toContainEqual(
+          expect.stringContaining('its key does not hold'),
+        )
+        expect(await partlyKeyed(undefined)).not.toContainEqual(
+          expect.stringContaining('its key does not hold'),
+        )
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: a file a narrower output glob matches is read unnoted',
       async () => {

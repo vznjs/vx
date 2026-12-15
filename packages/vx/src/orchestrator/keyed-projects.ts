@@ -76,6 +76,51 @@ export function keyedProjects(
 }
 
 /**
+ * A run's lookup of the tasks behind `keyedProjects`, by project directory:
+ * each one whose key the task's key folds, transitively. Their inputs and
+ * outputs are the files of that project the key holds; a read of another
+ * file there is noted (`uncoveredReadsNote`): `ui#build` keyed on `src/**`
+ * left `ui/package.json` unkeyed, and an edit to its `main` replayed the
+ * app's build. Lazy and memoized as `keyedProjects` is.
+ */
+export function keyHolders(
+  nodes: ReadonlyMap<string, TaskNode>,
+  keyOnly: ReadonlyMap<string, TaskNode> = new Map(),
+): (node: TaskNode) => ReadonlyMap<string, readonly TaskNode[]> {
+  const nodeOf = (id: string): TaskNode => nodes.get(id) ?? keyOnly.get(id)!
+  const below = new Map<string, ReadonlyMap<string, readonly TaskNode[]>>()
+  return (root) => {
+    const stack: Array<[node: TaskNode, deps: FoldCandidate[] | undefined]> = [[root, undefined]]
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!
+      const [node, deps] = frame
+      if (below.has(node.id)) {
+        stack.pop()
+        continue
+      }
+      if (deps === undefined) {
+        frame[1] = foldedDeps(node, nodeOf)
+        for (const { node: dep } of frame[1]) if (!below.has(dep.id)) stack.push([dep, undefined])
+        continue
+      }
+      stack.pop()
+      const out = new Map<string, Map<string, TaskNode>>()
+      const add = (t: TaskNode) => {
+        let at = out.get(t.projectDir)
+        if (at === undefined) out.set(t.projectDir, (at = new Map()))
+        at.set(t.id, t)
+      }
+      for (const { node: dep } of deps) {
+        if (!isGroupTask(dep) || dep.config.inputs !== undefined) add(dep)
+        for (const ts of below.get(dep.id)!.values()) for (const t of ts) add(t)
+      }
+      below.set(node.id, new Map([...out].map(([d, ts]) => [d, [...ts.values()]])))
+    }
+    return below.get(root.id)!
+  }
+}
+
+/**
  * A run's lookup of the exec tasks whose outputs a sandboxed task may read:
  * those its key folds, through a group to its members, never past an exec
  * task. Their outputs are what their keys answer for, and this key folds

@@ -470,8 +470,13 @@ a control.
   - A Linux-only allowed-read check over the strace log. That splits
     the platforms, and macOS has no equivalent channel.
 
-  Documented as a limit next to the existing "grant wider than inputs"
-  bullet.
+> **Corrected 2026-12-15:** a note, not a check, closes it on Linux: a
+> granted read of a keyed package's file no folded task's inputs or
+> outputs hold is a run warning (`uncoveredReadsNote`), as a dependency's
+> undeclared ignored files are since 2026-12-10. The grant is unchanged.
+
+Documented as a limit next to the existing "grant wider than inputs"
+bullet.
 
 - **Unsandboxed tasks.** The same read is a stale hit there, and it
   always was. The contract is declared inputs; the sandbox is the opt-in

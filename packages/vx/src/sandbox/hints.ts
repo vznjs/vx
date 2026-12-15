@@ -348,6 +348,7 @@ export async function addHints(
   // Last: the notes above ask whether nothing else was said.
   if (denials.othersRead !== undefined) violations.push(...denials.othersRead)
   if (denials.unkeyedRead !== undefined) violations.push(denials.unkeyedRead)
+  if (denials.uncoveredRead !== undefined) violations.push(denials.uncoveredRead)
 }
 
 /**
@@ -1066,20 +1067,18 @@ async function unkeyedBy(read: Set<string>, args: SandboxedRunArgs): Promise<Set
 }
 
 /**
- * The note for a granted read of a keyed dependency's file git ignores,
- * reached by a link or a read grant,
- * and no task declares (`ExecuteSandbox.unkeyedReads`): no key holds it
- * and no hit lays it, so `dist/` written under `outputs: { files: [] }`
- * held another branch's build after a switch, and the reader cached what
- * it made from it. A note, never a refusal: a task may keep its own cache
- * undeclared (M 2026-12-10). Linux only, as `othersOutputReadsNote`.
+ * The reads under `unkeyed` folders (a read of the folder itself, or of a
+ * file below it) that `ignore.read`, the task's own write grant and the
+ * keyed globs in that folder (`unkeyedClaims`) leave, each with the tasks
+ * of its folder. `skip` drops more.
  */
-export function unkeyedReadsNote(
+function readsUnder(
   trace: string,
   args: SandboxedRunArgs,
-): SandboxViolation | undefined {
-  const unkeyed = args.unkeyedReads ?? []
-  if (unkeyed.length === 0 || trace.length === 0) return undefined
+  unkeyed: readonly { readonly path: string; readonly tasks: readonly string[] }[],
+  extraNames: readonly string[] = [],
+  skip: (p: string) => boolean = () => false,
+): Map<string, readonly string[]> {
   // `ignore.read` says a read is no finding: a dependency's `__pycache__`
   // its importers read is a cache, its key the sources'. A path is listed
   // as itself too: `[id]` in one is no class (`matchesIgnore`).
@@ -1091,7 +1090,7 @@ export function unkeyedReadsNote(
   const read = new Map<string, readonly string[]>()
   // Resolved only where a segment names one (`dist`): a lint's 15,000
   // opens cost ~40 ms more resolved one by one (`othersOutputReadsNote`).
-  const names = new Set(unkeyed.map((u) => path.basename(u.path)))
+  const names = new Set([...unkeyed.map((u) => path.basename(u.path)), ...extraNames])
   // By path, up the read's folders: beside a narrower output glob
   // (`dist/*.js`) each undeclared file is its own entry, thousands of them.
   const byPath = new Map(unkeyed.map((u) => [u.path, u]))
@@ -1139,11 +1138,31 @@ export function unkeyedReadsNote(
       !listed(c.syscall, p) &&
       !ignored(p) &&
       !owned(p, u.path) &&
-      !claimed(p, u)
+      !claimed(p, u) &&
+      !skip(p)
     ) {
       read.set(p, u.tasks)
     }
   }
+  return read
+}
+
+/**
+ * The note for a granted read of a keyed dependency's file git ignores,
+ * reached by a link or a read grant,
+ * and no task declares (`ExecuteSandbox.unkeyedReads`): no key holds it
+ * and no hit lays it, so `dist/` written under `outputs: { files: [] }`
+ * held another branch's build after a switch, and the reader cached what
+ * it made from it. A note, never a refusal: a task may keep its own cache
+ * undeclared (M 2026-12-10). Linux only, as `othersOutputReadsNote`.
+ */
+export function unkeyedReadsNote(
+  trace: string,
+  args: SandboxedRunArgs,
+): SandboxViolation | undefined {
+  const unkeyed = args.unkeyedReads ?? []
+  if (unkeyed.length === 0 || trace.length === 0) return undefined
+  const read = readsUnder(trace, args, unkeyed)
   if (read.size === 0) return undefined
   const root = args.keyRoot ?? args.cwd
   const shown = [...read.keys()].sort().map((p) => relPosix(toRealPath(root), p))
@@ -1162,6 +1181,52 @@ export function unkeyedReadsNote(
       `after a branch switch they can be another branch's. If ${who} writes them and this ` +
       `task's output depends on them, declare them in that task's outputs; if they are a ` +
       `cache, list them in this task's \`exec.sandbox.ignore.read\`, e.g. '${cache}'.`,
+  }
+}
+
+/**
+ * The note for a granted read of a keyed dependency's file its key does not
+ * hold (`ExecuteSandbox.uncoveredReads`): no folded task's inputs or outputs
+ * match it, nor this task's own inputs, so an edit there replays the last
+ * build. `ui#build` keyed on `src/**` and the app reading `ui/package.json`
+ * through its link: a new `main` replayed the old bundle. Ignored files are
+ * `unkeyedReadsNote`'s; a folder is a walk, not a read. A note, never a
+ * refusal (M 2026-12-10, a dependency's undeclared files). Linux only.
+ */
+export function uncoveredReadsNote(
+  trace: string,
+  args: SandboxedRunArgs,
+): SandboxViolation | undefined {
+  const reached = args.uncoveredReads ?? []
+  if (reached.length === 0 || trace.length === 0) return undefined
+  const ignoredPaths = (args.unkeyedReads ?? []).map((u) => u.path)
+  const root = toRealPath(args.keyRoot ?? args.cwd)
+  const keyed = new Set(args.keyedFiles?.map((f) => f.path) ?? [])
+  const read = readsUnder(trace, args, reached, ['node_modules'], (p) => {
+    if (ignoredPaths.some((u) => atOrUnder(p, u))) return true
+    if (keyed.has(relPosix(root, p))) return true
+    try {
+      return lstatOrAbsent(p)?.isFile() !== true
+    } catch {
+      return true
+    }
+  })
+  if (read.size === 0) return undefined
+  const sorted = [...read.keys()].sort()
+  const shown = sorted.map((p) => relPosix(root, p))
+  const more = shown.length > 3 ? ` and ${shown.length - 3} more` : ''
+  const tasks = [...new Set([...read.values()].flat())].sort()
+  const where =
+    tasks.length === 0 ? 'the inputs of a task there' : `${tasks.join(' or ')}'s \`inputs.files\``
+  const first = relPosix(toRealPath(args.reportWithin), sorted[0]!)
+  return {
+    timestamp: new Date(),
+    hint: true,
+    line:
+      `vx: the task read a dependency's files its key does not hold: ` +
+      `${shown.slice(0, 3).join(', ')}${more}. An edit there would not re-run it. If its ` +
+      `output depends on them, add them to ${where}; if not, list them in this task's ` +
+      `\`exec.sandbox.ignore.read\`, e.g. '${first}'.`,
   }
 }
 

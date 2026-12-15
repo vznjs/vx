@@ -650,7 +650,10 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   declares, each with the folded tasks of its project: a read is noted)
   and `unkeyedClaims` (each an `UnkeyedClaim { path; head; tail; except }`,
   `except` a list of `GlobPattern { head; tail }`: the globs a key holds
-  inside such a folder, whose files are no finding).
+  inside such a folder, whose files are no finding), and `uncoveredReads`
+  (each an `UncoveredRead { path; tasks }`: a keyed project a link or read
+  grant reaches whose files the key holds only in part, its claims under
+  the same `path`: a read of another file there is noted).
   An executor that ships the
   sandbox elsewhere receives the narrowed `baseAllowRead`; enforcing it
   is its own.

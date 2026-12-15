@@ -104,7 +104,13 @@ function printTimings(): void {
   if (lines !== undefined) ui.print('err', ui.trace(lines))
 }
 import { detectColors, type ColorSupport } from '../ui/index.js'
-import { keyedProjects, nestedDirsOf, readableDeps, unkeyedIgnoredOf } from './keyed-projects.js'
+import {
+  keyedProjects,
+  keyHolders,
+  nestedDirsOf,
+  readableDeps,
+  unkeyedIgnoredOf,
+} from './keyed-projects.js'
 import {
   commandWriteReach,
   type OutputOwner,
@@ -1314,6 +1320,7 @@ async function runOnBus(
       ...overlappingOf(nodes),
       fingerprintWatch,
       keyedProjects: keyed,
+      keyHolders: keyHolders(nodes, prepared.keyOnly),
       readableDeps: readable,
       outputOwners: outputOwners(locked, workspaceRoot, nodes, prepared.keyOnly),
       nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),

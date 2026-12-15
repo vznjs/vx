@@ -2659,8 +2659,11 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   over it, with `tasks: []`) is named as the dependency to count there.
 - `cache` only narrows this grant: a task without it keeps it whole, and
   your own `allow` grants never depend on it.
-- An edge to `ui#build` (inputs `src/**`) covers a read of
-  `ui/README.md` too: the key answers for the package, not the file.
+- An edge to `ui#build` (inputs `src/**`) grants all of `ui`, but its
+  key holds only `src/**`: an edit to `ui/package.json` replayed the old build.
+- On Linux such a read is a run warning naming the file and the task
+  whose `inputs.files` would hold it. The run still passes;
+  `exec.sandbox.ignore.read` takes back a file you need unkeyed.
 - Not its git-ignored files that no task declares in its outputs: no
   key holds them, and no hit lays them.
 - `ui#build` with `outputs: { files: [] }` writing `dist/`: after a

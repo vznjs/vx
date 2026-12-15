@@ -1632,10 +1632,11 @@ through its `inputs`, and one with no `inputs` is keyless, so a key that
 folds it is never stored or read. A persistent task counts the same way,
 so a cached e2e behind a dev server keyed on its sources re-runs when
 they change.
-The coverage is per package, not per file: an edge to `ui#build`
-(inputs `src/**`) also admits a read of `ui/README.md`, whose edit moves
-no key — the same limit a grant wider than a task's own inputs already
-has. The rule holds a task with `inputs` whether it is cached or not:
+The grant is per package, not per file: an edge to `ui#build`
+(inputs `src/**`) also admits a read of `ui/package.json`, whose edit
+moves no key. On Linux such a read is a run warning naming the file and
+the folded task whose `inputs.files` would hold it
+(`uncoveredReadsNote`; `ignore.read` takes one back). The rule holds a task with `inputs` whether it is cached or not:
 a cached dependant folds an uncached task's key, so a sibling that
 task read unkeyed was a stale hit there (a persistent server with
 `inputs` too, under a cached e2e)
