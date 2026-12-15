@@ -148,6 +148,31 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     expect(r.stdout.toString().trim()).toBe('unstaged')
   })
 
+  // A bind or a Docker volume on the checkout's own disk has its device:
+  // only the mount table tells it is one, and staged, every restore failed.
+  it.skipIf(!userns)('leaves a mount point of the same filesystem unstaged', () => {
+    const other = path.join(dir, 'other')
+    mkdirSync(other)
+    const script =
+      `const { stagedOutputs } = await import(${JSON.stringify(path.join(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'))});` +
+      `const s = stagedOutputs(${JSON.stringify(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()} -- sh`)}, ` +
+      `{ cwd: ${JSON.stringify(path.join(dir, 'app'))}, allowRead: [], allowWrite: [${JSON.stringify(dist())}], ` +
+      `granted: [${JSON.stringify(dist())}], owned: [${JSON.stringify(dist())}], tag: '0123456789abcdef' });` +
+      `console.log(s === undefined ? 'unstaged' : 'staged')`
+    const r = Bun.spawnSync([
+      'unshare',
+      '-rm',
+      'sh',
+      '-c',
+      `mount --bind "$3" "$0" && exec "$1" -e "$2"`,
+      dist(),
+      process.execPath,
+      script,
+      other,
+    ])
+    expect(r.stdout.toString().trim()).toBe('unstaged')
+  })
+
   // overlayfs moves no directory a lower layer holds (EXDEV): in a
   // container whose image built `dist` in an earlier layer, every sandboxed
   // run failed putting the task's output back.
