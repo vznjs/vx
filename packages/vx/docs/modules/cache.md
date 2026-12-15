@@ -1609,7 +1609,8 @@ export function sweepRestoreTemps(
 // Names are random per process too, so a leftover is unlikely to meet this run's.
 // Once per run. A host directory a sandbox's restore set aside (listed
 // beside the staging, stagePutBack) goes back first where nothing took
-// its place.
+// its place. One it cannot remove (another user's, a read-only checkout's)
+// is left for a later run.
 export const stagePutBack: (stage: string) => string
 export function sweepStaging(workspaceRoot: string): void
 export function holdStage(stage: string): void
