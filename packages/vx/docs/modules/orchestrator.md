@@ -2557,7 +2557,6 @@ export interface PreparedTask {
 export interface WorkerRuntime {
   prepare(task: WorkerTask): Promise<PreparedTask>
   probe(command: string, dir: string, workspace: boolean, path?: string): Promise<string>
-  packageManager(): string | null
   sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
   rearm(sandboxes: readonly SandboxConfig[]): Promise<void>
   stop(taskId: string): Promise<void>
@@ -2583,8 +2582,7 @@ export function workerRuntime(opts: {
   before anything lists the tree; `run` runs it on the floor with both
   streams in one bounded capture, in written order; `sweep` removes each
   bind the task never wrote. `probe` answers a runtime probe once per
-  (dir, command), `packageManager` is the `npm_execpath` a local task
-  gets, `sample` reads process trees. The floor and its sandbox arm on
+  (dir, command), `sample` reads process trees. The floor and its sandbox arm on
   the first task or `rearm`.
 - `isLocalExecutor(executor)` — whether it is core's own, by identity (a
   plugin may name its executor 'local'): core bounds a plugin's

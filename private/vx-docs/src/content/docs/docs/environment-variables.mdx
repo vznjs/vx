@@ -421,7 +421,6 @@ vx also sets:
 | `VX_RUN_TASK`      | the `project#task` running                                               |
 | `VX_RUN_TREE`      | a token per task, so a stop also ends a daemon the task started          |
 | `FORCE_COLOR`      | `1`, unless `FORCE_COLOR` or a non-empty `NO_COLOR` already reaches the task |
-| `npm_execpath`     | your package manager, so a tool that calls it back finds it              |
 
 A `vx run` inside a task of the same workspace is refused: use `dependsOn`. The package's own `node_modules/.bin`, then the workspace root's, come first on `PATH`.
 

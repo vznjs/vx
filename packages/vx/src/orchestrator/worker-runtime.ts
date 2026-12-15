@@ -1,12 +1,11 @@
 // The one entry a distributed executor's worker runs tasks through: a task
 // another machine placed runs here as the local floor would run it, with
-// this machine's sandbox walls, paths, probes and package manager.
+// this machine's sandbox walls, paths and probes.
 
 import type { SandboxConfig } from '../config.js'
 import { answerRuntime } from '../cache/index.js'
 import {
   BoundedCapture,
-  packageManagerPath,
   sampleTrees,
   type CapturedChunk,
   type ExecuteRequest,
@@ -66,8 +65,6 @@ export interface WorkerRuntime {
    * one), replaces this machine's as the probe's, behind the bins.
    */
   probe(command: string, dir: string, workspace: boolean, path?: string): Promise<string>
-  /** The `npm_execpath` core gives a local task here. */
-  packageManager(): string | null
   /** CPU and memory of running process trees, by root pid. */
   sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
   /** Arms the sandbox for `sandboxes` from the next sandboxed task on; servers keep running. */
@@ -143,7 +140,6 @@ export function workerRuntime(opts: {
       }
       return p
     },
-    packageManager: () => packageManagerPath(opts.root),
     sample: (roots) => sampleTrees(roots),
     async rearm(sandboxes) {
       if (floor === undefined) floorFor(sandboxes)

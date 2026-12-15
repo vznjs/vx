@@ -246,8 +246,7 @@ interface DiscoveredProject {
 ## Out of scope
 
 - JS runtime conveniences in core: `node_modules/.bin` on PATH
-  (`exec/env.ts:30`, `cache/inputs.ts:479-482`), `npm_execpath` from
-  `package.json#packageManager` (`exec/env.ts:79-115`), sandbox grants
+  (`exec/env.ts:30`, `cache/inputs.ts:479-482`), sandbox grants
   for `node_modules` links (`orchestrator/sandbox-request.ts:215-227`),
   `node_modules` in ignore lists (open question 3).
 - Plugins as npm packages: `definePlugin` naming by `package.json`
