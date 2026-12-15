@@ -4,7 +4,7 @@ import type { ExecuteRequest, OutputOwnerOf } from '../exec/index.js'
 import os from 'node:os'
 import path from 'node:path'
 import { atOrUnder, dependencyReads, sandboxRequestFor, toRealPath } from '../sandbox/index.js'
-import { grantPrefix } from '../util/index.js'
+import { grantPrefix, normalizeBunGlob } from '../util/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
 import { describeTaskInputs } from './task-hash.js'
@@ -203,10 +203,24 @@ interface Writer extends Reader {
   }
 }
 
-function headsOf(globs: Globs | undefined, dir: string, workspaceRoot: string): string[] {
+function headsOf(
+  globs: Globs | undefined,
+  dir: string,
+  workspaceRoot: string,
+  inputs = true,
+): string[] {
+  // Only an input glob taking every file under its head keys the folder:
+  // `**/*.ts` keys no `gen/c.js`. An output glob's files are judged one by
+  // one where they are listed (`unkeyedIgnoredOf`).
+  const whole = (g: string) => {
+    if (!inputs) return true
+    const head = grantPrefix(g)
+    const tail = normalizeBunGlob(g).slice(head.length).replace(/^\/+/, '')
+    return tail === '' || tail === '**' || tail === '**/*'
+  }
   const at = (base: string, list: readonly string[] | undefined) =>
     (list ?? [])
-      .filter((g) => !g.startsWith('!'))
+      .filter((g) => !g.startsWith('!') && whole(g))
       .map((g) => toRealPath(path.join(base, grantPrefix(g))))
   return [...at(dir, globs?.files), ...at(workspaceRoot, globs?.workspaceFiles)]
 }
@@ -234,7 +248,7 @@ function grantedElsewhere(
     if (writes.length === 0) continue
     const claimed = [
       ...keyed,
-      ...headsOf(d.config.outputs, d.projectDir, workspaceRoot),
+      ...headsOf(d.config.outputs, d.projectDir, workspaceRoot, false),
       ...headsOf(d.config.inputs, d.projectDir, workspaceRoot),
     ]
     for (const w of writes) {

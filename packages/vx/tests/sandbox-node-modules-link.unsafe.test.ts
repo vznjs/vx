@@ -426,6 +426,17 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
+    // `**/*.ts` heads at the project, yet keys no `gen/c.js`.
+    it(
+      'a folder under a narrower input glob is still noted',
+      async () => {
+        expect(await intoReader('', "['src/**', '**/*.ts']")()).toContainEqual(
+          expect.stringContaining('no key holds'),
+        )
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: a folder this task keys is not noted',
       async () => {
