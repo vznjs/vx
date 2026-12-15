@@ -5,7 +5,13 @@
 // binaries a draft release still needs (scripts/release-assets.ts).
 import { describe, expect, it } from 'bun:test'
 import path from 'node:path'
-import { assetsToUpload, isPartial, releaseFor, type Release } from '../scripts/release-assets.js'
+import {
+  assetsToUpload,
+  isPartial,
+  releaseFor,
+  uploadsFor,
+  type Release,
+} from '../scripts/release-assets.js'
 import { decideRelease, greenCommit, type Git } from '../scripts/auto-release.js'
 import {
   awaitServed,
@@ -299,12 +305,25 @@ describe('release assets (scripts/release-assets.ts)', () => {
     expect(releaseFor([release('v1.2.2', true), r], 'v1.2.3')).toBe(r)
   })
 
-  it('refuses a missing release, and a published one an immutable release cannot extend', () => {
+  it('refuses a missing release', () => {
     expect(message(() => releaseFor([release('v1.2.2', true)], 'v1.2.3'))).toBe(
       'no release for v1.2.3',
     )
-    expect(message(() => releaseFor([release('v1.2.3', false)], 'v1.2.3'))).toBe(
-      'v1.2.3 is already published; an immutable release takes assets only as a draft',
+  })
+
+  it('passes a published release that carries the set, refuses one that lacks an asset', () => {
+    const files = ['vx-linux-x64', 'vx-darwin-arm64']
+    const full = release('v1.2.3', false, [
+      'THIRD_PARTY_NOTICES.txt',
+      'vx-linux-x64',
+      'vx-darwin-arm64',
+    ])
+    expect(uploadsFor('linux', files, full)).toEqual([])
+    expect(uploadsFor('darwin', files, full)).toEqual([])
+    expect(
+      message(() => uploadsFor('linux', files, release('v1.2.3', false, ['vx-linux-x64']))),
+    ).toBe(
+      'v1.2.3 is already published without THIRD_PARTY_NOTICES.txt; an immutable release takes assets only as a draft',
     )
   })
 
