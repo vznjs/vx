@@ -9,6 +9,7 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   realpathSync,
   rmSync,
@@ -886,14 +887,19 @@ function stagePlan(
   })
   // A grant named twice (`out/` and `out`) is staged once: a second link
   // tree over the first threw, and nothing was staged.
+  let mounts: ReadonlySet<string> | undefined
   const dirs = [...new Set(opts.granted)].filter((g) => {
     if (path.dirname(g) !== cwd || !isMountableLiteral(g) || !owned.includes(g)) return false
     if (opts.linked?.some((l) => l.target === g || atOrUnder(l.target, g))) return false
     try {
       const st = lstatSync(g)
       // A mount point (a volume over `dist`) cannot be renamed aside: staged,
-      // the restore failed every run where the task alone wrote into it.
-      return st.isDirectory() && st.dev === lstatSync(cwd).dev
+      // the restore failed every run where the task alone wrote into it. One
+      // from the same filesystem (a bind, a Docker volume on the host's disk
+      // over a bound checkout) has the same device: only the mount table names
+      // it. One under it (`dist/assets`) would move aside with it too.
+      if (!st.isDirectory() || st.dev !== lstatSync(cwd).dev) return false
+      return ![...(mounts ??= mountPoints())].some((m) => atOrUnder(m, g))
     } catch {
       return false
     }
@@ -956,6 +962,26 @@ function stagePlan(
  */
 export function stageableGrants(wrapped: string, opts: Omit<StageOpts, 'tag' | 'owned'>): string[] {
   return stagePlan(wrapped, { ...opts, owned: opts.granted })?.dirs ?? []
+}
+
+/** Linux: every mount point this process sees, from `/proc/self/mountinfo`; empty where unread. */
+function mountPoints(): ReadonlySet<string> {
+  let text: string
+  try {
+    text = readFileSync('/proc/self/mountinfo', 'utf8')
+  } catch {
+    return new Set()
+  }
+  // The fifth field, with space, tab, newline and backslash octal-escaped.
+  return new Set(
+    text
+      .split('\n')
+      .map((line) => line.split(' ')[4])
+      .filter((at): at is string => at !== undefined)
+      .map((at) =>
+        at.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(Number.parseInt(o, 8))),
+      ),
+  )
 }
 
 /**
