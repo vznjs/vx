@@ -1,4 +1,11 @@
-import { accessSync, constants as fsConstants, existsSync, readFileSync, statSync } from 'node:fs'
+import {
+  accessSync,
+  constants as fsConstants,
+  existsSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+} from 'node:fs'
 import { constants as osConstants } from 'node:os'
 import path from 'node:path'
 import { execWord, exitSignal } from '../exec/index.js'
@@ -202,6 +209,23 @@ function hiddenInterpreter(file: string, hidden: (file: string) => boolean): str
   const interp = shebang(file)?.[0]
   if (interp === undefined || !interp.startsWith('/') || !existsSync(interp) || !hidden(interp))
     return undefined
+  // `.venv/bin/python3 -> /usr/local/bin/python3 -> python3.13` under a
+  // hermetic task: the link is granted, a hop behind it is not. Name the
+  // last hop the sandbox hides.
+  let behind: string | undefined
+  let at = interp
+  for (let hops = 0; hops < 40; hops++) {
+    let target: string
+    try {
+      target = readlinkSync(at)
+    } catch {
+      break
+    }
+    at = path.resolve(path.dirname(at), target)
+    if (hidden(at)) behind = at
+  }
+  if (behind !== undefined)
+    return `its #! interpreter ${interp} is a link to ${behind}, which no sandbox grant reads`
   return `its #! interpreter ${interp} is read by no sandbox grant`
 }
 

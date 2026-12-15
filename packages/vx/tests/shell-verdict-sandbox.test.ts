@@ -414,6 +414,31 @@ describe('a script whose absolute #! interpreter the sandbox hides', () => {
     )
   })
 
+  // A hermetic task: the venv's link is granted, the python it names is not.
+  it('names the target of an interpreter link the sandbox hides', async () => {
+    const host = path.join(dir, 'host-a43')
+    const bin = path.join(dir, 'venv-a43', 'bin')
+    await mkdir(host, { recursive: true })
+    await mkdir(bin, { recursive: true })
+    await writeFile(path.join(host, 'python3'), '\x7fELF')
+    await chmod(path.join(host, 'python3'), 0o755)
+    await symlink(path.join(host, 'python3'), path.join(bin, 'python3'))
+    await writeFile(path.join(bin, 'pytest'), `#!${bin}/python3\n`)
+    await chmod(path.join(bin, 'pytest'), 0o755)
+    const behind = (f: string) => f.startsWith(`${host}/`) || f === path.join(bin, 'python3')
+    expect(
+      shellVerdict({
+        code: 127,
+        command: 'venv-a43/bin/pytest',
+        cwd: dir,
+        bins: [],
+        hidden: behind,
+      }),
+    ).toBe(
+      `[vx] exit 127 is the shell's "not found": venv-a43/bin/pytest exists, but its #! interpreter ${bin}/python3 is a link to ${host}/python3, which no sandbox grant reads, so inside the sandbox it is not there — add it (or its directory) to exec.sandbox.allow.read`,
+    )
+  })
+
   it('leaves an interpreter the sandbox reads to the file (control)', () => {
     expect(
       shellVerdict({
