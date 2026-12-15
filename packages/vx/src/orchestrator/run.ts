@@ -1331,15 +1331,15 @@ async function runOnBus(
         const projects = await locked()
         const name = projectAtDir(rel, workspaceRoot, projects)
         const tasks = projects.find((p) => p.name === name)?.config.tasks ?? {}
-        return name === undefined
-          ? undefined
-          : {
-              name,
-              keying: Object.entries(tasks)
-                .filter(([, t]) => t.inputs !== undefined)
-                .map(([t]) => t)
-                .sort(),
-            }
+        const keying = Object.entries(tasks)
+          .filter(([, t]) => t.inputs !== undefined)
+          .map(([t]) => t)
+        // The lock holds what a config wrote; a project with no build gets
+        // the default one, keyed on its files: a source-only package read
+        // through its link was told no task keys it, and the grant offered
+        // instead replayed stale hits. A task its config wrote is named first.
+        if (keying.length === 0 && tasks['build'] === undefined) keying.push('build')
+        return name === undefined ? undefined : { name, keying: keying.sort() }
       },
       outputDirSnapshots,
       deferSave: saveLane.defer,

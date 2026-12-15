@@ -1128,6 +1128,50 @@ describe.skipIf(!available || process.platform !== 'linux')(
       },
       TIMEOUT,
     )
+
+    // A source-only package (no build) gets the default build, keyed on
+    // its files. The lock holds no build for it, so the line said no task
+    // keys it and offered only a grant: followed, an edit there hit stale.
+    it(
+      'the hint names the default build of a source-only project, and that edge keys it',
+      async () => {
+        const core = await addProject(fixture.root, '@x/core', {
+          files: { 'index.js': 'export const core = "core 1"\n' },
+          config: 'export default { tasks: {} }',
+        })
+        const app = (dependsOn: string) =>
+          addProject(fixture.root, '@x/app', {
+            files: {
+              'src/check.js':
+                'import { core } from "@x/core"\nawait Bun.write("dist/out.txt", core)\n',
+            },
+            config: `export default { tasks: { test: { dependsOn: [${dependsOn}],
+              exec: { command: 'mkdir -p dist && bun src/check.js',
+                sandbox: { allow: { read: ['src', 'bunfig.toml'], write: ['dist/'] } } },
+              inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+          })
+        await app('')
+        await mkdir(path.join(fixture.root, 'node_modules', '@x'), { recursive: true })
+        await symlink(
+          '../../packages/x-core',
+          path.join(fixture.root, 'node_modules', '@x', 'core'),
+        )
+        const r = await vx(fixture.root, ['run', '@x/app#test'])
+        expect(r.code).toBe(1)
+        expect(r.text).toContain(
+          'its key includes no task of @x/core, so an edit there would not re-run it. Add a ' +
+            '`dependsOn` edge that reaches one (such as `@x/core#build`)',
+        )
+        await app("'@x/core#build'")
+        expect((await vx(fixture.root, ['run', '@x/app#test'])).code).toBe(0)
+        await writeFile(path.join(core, 'index.js'), 'export const core = "core 2"\n')
+        expect((await vx(fixture.root, ['run', '@x/app#test'])).code).toBe(0)
+        expect(
+          await readFile(path.join(fixture.root, 'packages', 'x-app', 'dist', 'out.txt'), 'utf8'),
+        ).toBe('core 2')
+      },
+      TIMEOUT,
+    )
   },
 )
 
