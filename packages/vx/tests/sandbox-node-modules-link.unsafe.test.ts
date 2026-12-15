@@ -380,6 +380,48 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
+    // Two tasks keeping a tool cache in one folder, each its own file: the
+    // reader's own write grant there makes what it reads its own state.
+    const sharedCache = (grant: string) => async () => {
+      await writeFile(path.join(fixture.root, '.gitignore'), 'dist/\nnode_modules/\n')
+      const cache = (name: string, read: string, write: string) =>
+        `mkdir -p dist ../../node_modules/.cache/tool && cat ../../node_modules/.cache/tool/${read} 2>/dev/null; echo ${name} > ../../node_modules/.cache/tool/${name}; cp src/index.js dist/out.txt', sandbox: { allow: { read: ['src/**', '../../node_modules/.cache/tool/'], write: ['dist/', '${write}'] } } }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true`
+      await addProject(fixture.root, '@x/b', {
+        files: { 'src/index.js': 'b\n' },
+        config: `export default { tasks: { build: { exec: { command: '${cache('b', 'b', '../../node_modules/.cache/tool/')} } } }`,
+      })
+      await addProject(fixture.root, '@x/app', {
+        files: { 'src/index.js': 'app\n' },
+        config: `export default { tasks: { test: { dependsOn: ['^build'], exec: { command: '${cache('app', grant === '' ? 'app' : 'b', `../../node_modules/.cache/tool/${grant}`)} } } }`,
+      })
+      // The second run reads the file the first left.
+      expectOk(await runTest(), fixture)
+      await writeFile(path.join(fixture.root, 'packages/x-app/src/index.js'), 'app 2\n')
+      const r = await runTest()
+      expectOk(r, fixture)
+      return testOutcome(r)?.sandbox?.lines ?? []
+    }
+
+    it(
+      "a read of the reader's own file in a dependency's granted cache folder is not noted",
+      async () => {
+        expect(await sharedCache('')()).not.toContainEqual(expect.stringContaining('no key holds'))
+      },
+      TIMEOUT,
+    )
+
+    it(
+      "CONTROL: a read of the dependency's file beside a narrower own grant is noted",
+      async () => {
+        expect(await sharedCache('app')()).toContainEqual(
+          expect.stringContaining(
+            'the task read files no key holds that no task declares in its outputs: node_modules/.cache/tool/b.',
+          ),
+        )
+      },
+      TIMEOUT,
+    )
+
     // The generator writing into the reader's own project (`../app/gen/`,
     // git-ignored): the same, and no note, as the reader's own files.
     const intoReader =

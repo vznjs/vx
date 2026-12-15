@@ -2676,6 +2676,9 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   still passes, since a task may keep its own cache undeclared.
 - A cache such as Python's `__pycache__` is no finding: the reader lists
   it in `exec.sandbox.ignore.read` (`'../lib/**/__pycache__/**'`).
+- Nor a read under the reader's own write grant in such a folder: two
+  tasks keeping a tool cache in `node_modules/.cache/tool/` each read
+  their own file there.
 - The same for a dependency's project your own `allow.read` grants
   (`read: ['../core']`).
 
