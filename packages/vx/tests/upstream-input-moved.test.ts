@@ -5,7 +5,7 @@
 // every later hit replayed the edited build under a green run.
 
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -286,5 +286,41 @@ for (const lib of ['ran', 'hit'] as const) {
     await rm(path.join(app, 'dist'), { recursive: true })
     expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
     expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+  }, 30_000)
+}
+
+for (const how of ['rm', 'mv'] as const) {
+  it(`an untracked input of a dependency hit gone (${how}) while the dependant runs leaves it unsaved`, async () => {
+    // The hit's inputs were listed again at the dependant's save, after the
+    // file went: nothing named it, so nothing saw it gone.
+    const libDir = await addProject(root, 'lib', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'true' },
+        inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+      } } }`,
+      files: { 'src/a': 'A\n' },
+    })
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cat ../lib/src/* > dist/o' },
+        dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+      } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    await writeFile(path.join(libDir, 'src/u'), 'U\n')
+    expect((await run({ cwd: root, tasks: ['lib#build'] })).ok).toBe(true)
+    const running = run({ cwd: root, tasks: ['build'], log: logger })
+    while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+    if (how === 'rm') await rm(path.join(libDir, 'src/u'))
+    else await rename(path.join(libDir, 'src/u'), path.join(libDir, 'src/v'))
+    await writeFile(path.join(marks, 'go'), '')
+    expect((await running).ok).toBe(true)
+
+    // Back as it was keyed. Before the fix: app#build hit and restored A alone.
+    if (how === 'mv') await rm(path.join(libDir, 'src/v'))
+    await writeFile(path.join(libDir, 'src/u'), 'U\n')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nU\n')
   }, 30_000)
 }
