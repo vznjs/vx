@@ -1672,6 +1672,7 @@ Use `[]` when a task waits for another only for order: tests that run after `bui
 - `['!gen']` is refused: a list of only negations starts empty, so it would count nothing. Write `['*', '^*', '!gen']`, or `[]`.
 - `[]` cuts every key link. `--affected` follows: a change upstream does not select the task, unless its `inputs.files` read that upstream's outputs, whose bytes its key hashes.
 - A cached sandboxed task that reads the output of a dependency `inputs.tasks` leaves out, with no `inputs.files` glob over it, gets a run warning naming the task to count (Linux).
+- The wall hides that output from it, and a read the wall hid names the same count: counting the task keys and shows it.
 
 **An exact entry must match `dependsOn`**
 

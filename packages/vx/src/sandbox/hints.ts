@@ -830,6 +830,16 @@ async function hiddenReadsNotes(
   }))
   const edge = othersOutputsHint(records, args.reportWithin, known.root, known.owners, [], 'read')
   if (edge !== undefined) notes.push(edge)
+  // A dependency's output `inputs.tasks` leaves out is hidden the same:
+  // counting it, not a grant, keys and opens it.
+  const cut = await unkeyedBy(new Set(records.map((r) => r.path!)), args)
+  const count = unkeyedOutputsHint(
+    records.filter((r) => cut.has(r.path!)),
+    args.reportWithin,
+    known.root,
+    known.owners,
+  )
+  if (count !== undefined) notes.push(count)
   return notes
 }
 
