@@ -251,3 +251,40 @@ it("a codegen output its dependency restored before a hit's key leaves that hit'
   // Saved: the next run does not run it again.
   expect(again.outcomes.find((o) => o.node.id === 'app#test')?.status).toBe('cache-hit')
 }, 30_000)
+
+for (const lib of ['ran', 'hit'] as const) {
+  it(`a file new to a dependency's globs (${lib}) while the dependant runs leaves it unsaved`, async () => {
+    // An added file moves no file the key listed: only the dependency's own
+    // re-check looked for one, never a dependant's save.
+    const libDir = await addProject(root, 'lib', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'true' },
+        inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+      } } }`,
+      files: { 'src/a': 'A\n' },
+    })
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cat ../lib/src/* > dist/o' },
+        dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+      } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    if (lib === 'hit') expect((await run({ cwd: root, tasks: ['lib#build'] })).ok).toBe(true)
+    const running = run({ cwd: root, tasks: ['build'], log: logger })
+    while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+    await writeFile(path.join(libDir, 'src/b'), 'B\n')
+    await writeFile(path.join(marks, 'go'), '')
+    expect((await running).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nB\n')
+    expect(status.some((l) => l.includes('app#build') && l.includes('packages/lib/src/b'))).toBe(
+      true,
+    )
+
+    // The file gone again. Before the fix: app#build hit and restored A and B.
+    await rm(path.join(libDir, 'src/b'))
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+  }, 30_000)
+}

@@ -574,15 +574,28 @@ export function taskFilesToken(
  * Env and runtime probes are not asked.
  */
 export async function inputFilesOf(args: ComputeHashArgs): Promise<readonly string[]> {
+  return (await inputListingOf(args)).files
+}
+
+/**
+ * `inputFilesOf`, and the first input file its listing did not hold that is
+ * on disk now: one a dependant's command may have read that no key folded.
+ */
+export async function inputListingOf(
+  args: ComputeHashArgs,
+): Promise<{ files: readonly string[]; added: () => string | undefined }> {
   const cfg = args.node.config.inputs
-  if (cfg === undefined) return []
+  if (cfg === undefined) return { files: [], added: () => undefined }
+  const listedAt = args.gitFilesCache?.enumeratedAtMs ?? Date.now()
   const { files, workspaceFiles } = cfg
-  return (
-    await resolveInputs({
-      ...inputsArgs(args),
-      inputs: { files, ...(workspaceFiles !== undefined ? { workspaceFiles } : {}) },
-    })
-  ).files
+  const resolved = await resolveInputs({
+    ...inputsArgs(args),
+    inputs: { files, ...(workspaceFiles !== undefined ? { workspaceFiles } : {}) },
+  })
+  return {
+    files: resolved.files,
+    added: () => addedInput(resolved.listings, new Set(resolved.files), listedAt),
+  }
 }
 
 /** What `resolveInputs` is asked for a task's key. */
