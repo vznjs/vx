@@ -260,7 +260,10 @@ export async function runAttempts(
     if (
       a.exitCode === 0 ||
       m.refusedUnrun === true ||
-      m.sandbox.violations.some((v) => v.final === true || v.landed === true) ||
+      // A violation is a missing grant, not a flake: a tool that reads
+      // differently each time (Next's own `src/package.json`) passed its
+      // retry and was cached green, the grant never named.
+      m.sandbox.violations.some((v) => v.hint !== true || v.final === true || v.landed === true) ||
       m.attempt >= maxAttempts ||
       args.run.failFast?.aborted === true
     )
@@ -270,18 +273,11 @@ export async function runAttempts(
       exitCode: a.exitCode,
       ...(result.timedOut === true ? { timedOut: true as const } : {}),
     })
-    // The outcome's SANDBOX VIOLATIONS section is the last attempt's: a
-    // retried attempt's refusals go into its own output, kept for
-    // `vx last --log`, as the section prints them.
-    const refused = new Set<string>()
-    let denials = 0
-    for (const v of m.sandbox.violations) {
-      const line = printable(secrets.text(v.line))
-      if (!refused.has(line) && v.hint !== true) denials++
-      refused.add(line)
-    }
-    if (refused.size > 0 && stream.output !== undefined) {
-      const section = `${stream.nl()}${denials > 0 ? `SANDBOX VIOLATIONS (${denials})` : 'SANDBOX'}\n${[...refused].join('\n')}\n`
+    // A retried attempt's sandbox notes (a violation is never retried) go
+    // into its own output, kept for `vx last --log`.
+    const notes = [...new Set(m.sandbox.violations.map((v) => printable(secrets.text(v.line))))]
+    if (notes.length > 0 && stream.output !== undefined) {
+      const section = `${stream.nl()}SANDBOX\n${notes.join('\n')}\n`
       stream.output.push(section, true)
       log.taskStderr(node, section)
       stream.midLine = false
@@ -296,11 +292,9 @@ export async function runAttempts(
     const why =
       result.timedOut === true
         ? 'a timeout'
-        : result.exitCode === 0 && denials > 0
-          ? `${denials} sandbox violation${denials === 1 ? '' : 's'}`
-          : result.exitCode === 0 && m.outputsMissing !== undefined
-            ? 'exit 0 with outputs it never wrote'
-            : `exit ${a.exitCode}`
+        : result.exitCode === 0 && m.outputsMissing !== undefined
+          ? 'exit 0 with outputs it never wrote'
+          : `exit ${a.exitCode}`
     log.taskStderr(
       node,
       `${stream.nl()}vx: retrying ${node.id} (attempt ${m.attempt + 1}/${maxAttempts}) after ${why}\n`,
