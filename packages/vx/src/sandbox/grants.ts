@@ -177,7 +177,9 @@ function readLinkSpellings(
     // -> python3.13`): the target was bound, the hop between was not there.
     const away = !atOrUnder(next, wsRoot) && path.dirname(next) !== path.sep
     if (
-      (inside ? atOrUnder(next, home) || (hermetic && away) : !atOrUnder(next, home) && away) &&
+      (inside
+        ? atOrUnder(next, home) || (hermetic && away)
+        : !atOrUnder(next, home) && path.dirname(next) !== path.sep) &&
       !out.some((o) => o.at === next)
     )
       out.push({ at: next, text })
