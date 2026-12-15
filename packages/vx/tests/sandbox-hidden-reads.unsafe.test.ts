@@ -148,7 +148,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     "vx: the task read another task's declared output: ../lib/out/x.txt (lib#build's). If " +
     'its output depends on them, depend on lib#build (`dependsOn`): that edge keys them, ' +
     'and `vx lock` refuses them in inputs without it.'
-  const others = async (command: string, dependsOn: string[] = []) => {
+  const others = async (command: string, dependsOn: string[] = [], tasks = '') => {
     await addProject(root, 'lib', {
       config: `export default { tasks: { build: {
         exec: { command: 'mkdir -p out && echo L > out/x.txt' },
@@ -160,7 +160,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
         exec: { command: ${JSON.stringify(command)},
           sandbox: { allow: { read: ['.'], write: ['out.txt'] } } },
         dependsOn: ${JSON.stringify(dependsOn)},
-        cache: true, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] },
+        cache: true, inputs: { files: ['src/**']${tasks} }, outputs: { files: ['out.txt'] },
       } } }\n`,
     })
     expect((await run({ cwd: root, tasks: ['lib#build'], log: quiet })).outcomes[0]?.status).toBe(
@@ -203,6 +203,30 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
   // The sandbox shows a dependency's output, and its edge keys it.
   it("CONTROL: a dependency's output is no hidden read", async () => {
     expect(await others('cat < ../lib/out/x.txt > out.txt', ['lib#build'])).toEqual(['success', []])
+  })
+
+  // `inputs.tasks: []` keeps the order and cuts the key: the note offered
+  // only a grant, whose read then warned to count the task. Counting it
+  // keys and shows the output in one step.
+  it("names the count for a dependency's output inputs.tasks leaves out", async () => {
+    expect(await others('cat < ../lib/out/x.txt > out.txt', ['lib#build'], ', tasks: []')).toEqual([
+      'failed',
+      [
+        HID(x(), '../lib/out/x.txt'),
+        'vx: the task read the declared output of a task it depends on, which its key folds ' +
+          "none of: ../lib/out/x.txt (lib#build's). If its output depends on them, count " +
+          'lib#build in `inputs.tasks`: its key then moves with theirs.',
+      ],
+    ])
+    // Followed, the output shows and is keyed.
+    const config = path.join(root, 'packages/app/vx.config.mjs')
+    await writeFile(
+      config,
+      (await Bun.file(config).text()).replace('tasks: []', "tasks: ['lib#build']"),
+    )
+    const r = await run({ cwd: root, tasks: ['app#t'], log: quiet })
+    const t = r.outcomes.find((o) => o.node.id === 'app#t')
+    expect([t?.status, t?.sandbox?.lines ?? []]).toEqual(['success', []])
   })
 
   // A program a task ran loaded `libcjson.so.1` from a dependency's
