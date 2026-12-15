@@ -1204,7 +1204,6 @@ export interface SaveMissArgs {
   outputDirSnapshots?: OutputDirSnapshot[] | undefined // queued for the snapshots when present (`snapshotWhileRunning`)
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined // the run's save lane; resolves when the save settles, true when it landed
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
-  state?: StateStamps | undefined // the undeclared untracked files the miss stamped (below)
 }
 export interface SaveFacts {
   saveMs?: number // the save's own time (pack, write, index)
@@ -1235,20 +1234,6 @@ export function createSaveLane(
   cap: number,
   onError: (err: unknown, taskId: string) => void,
 ): SaveLane
-
-// undeclared-state.ts
-export type StateStamps = ReadonlyMap<string, string | undefined> // absolute path → lstat stamp before the command
-export function stampUndeclaredState(args: {
-  config: TaskConfig
-  projectDir: string
-  workspaceRoot: string
-  nestedProjectDirs: readonly string[]
-  gitFilesCache: GitFilesCache | undefined
-  projectTasks: readonly TaskConfig[]
-}): StateStamps // the files `git status` listed ignored in the project, neither input nor output; none when the task declares no outputs
-export function stateChanged(stamps: StateStamps, projectDir: string): string[] // changed and still there, project-relative
-export function stateLeft(stamps: StateStamps, projectDir: string): string[] // still there, project-relative
-export function declareStateHint(rels: readonly string[], alongside?: string): string // the way out: declare them in outputs.files (of the task that writes them, when `alongside` ran with it)
 ```
 
 `markUnsaved` is step 3 alone, for a miss that ran here and saves
@@ -1294,33 +1279,6 @@ re-check finds (`unkeyed`, `driftedInput`) and an unsaved miss's bytes
 ride `SaveFacts` onto the outcome before it settles. A save that throws there (an output it cannot store) fails the task when it settles (the scheduler's `settledOf` rejection), as a throw in the slot did. A task that fails
 on a moved input (`stability.severity: 'error'`), or whose sandbox fix
 reads what the save left, still decides in the slot.
-
-### Undeclared state (2026-11-12)
-
-A git-ignored file in the task's project that is neither an input nor an
-output survives the clean and is never restored by a hit; an incremental
-tool keeps its state there (an ignored `tsconfig.tsbuildinfo` beside the
-tsconfig). Untracked and committed files are not stamped: vx names no
-tool's file (2026-12-10). With `dist/` cleaned and
-the state still calling it built, tsc emitted only the changed file,
-exited 0, and the partial `dist/` was saved. `execute-task` stamps such
-files before the command (`stampUndeclaredState`: the run's one
-`git status --ignored=matching` listing, a stat each, only where a save
-on this disk follows). After a 0 exit, one the command changed (and a
-sandbox let it write) withholds the save before `saveMiss`; here, outputs
-that matched no files (or no wildcard glob matched) while one is still
-there withhold it too: the tool read it as proof the outputs exist and
-wrote nothing. Both lines name the files and say to declare them in
-`outputs.files`. A file the command creates was not listed, so a first
-build saves (`tests/undeclared-state.test.ts`). What is guarded is a
-partial output, so a task that declares no outputs stamps nothing
-(`eslint --cache`, `tsc --noEmit --incremental` rewrite their state every
-run or edit), and a file any task of the project declares as its output
-(`projectTasks`) is that task's, not state. A sibling running at the same
-time may still write an undeclared one, and outside a sandbox that cannot
-be told from the task's own write: the save is withheld anyway, and the
-line names the sibling (`commandWindows.writerDuring`) and says to declare
-the file in the outputs of the task that writes it.
 
 ### Order, and why it is the order
 

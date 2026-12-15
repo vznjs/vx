@@ -676,7 +676,6 @@
   "uncached-no-lookup.test.ts": 320,
   "uncached-outputs.test.ts": 58,
   "uncached-upstream-key.test.ts": 3572,
-  "undeclared-state.test.ts": 8838,
   "undeclared-writes.test.ts": 2372,
   "unkeyed-upstream.test.ts": 657,
   "unlistable-input-dir.test.ts": 2614,

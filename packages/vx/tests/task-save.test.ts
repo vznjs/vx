@@ -1,9 +1,6 @@
 // The one save verdict of a miss (task-save.ts `saveVerdict`), branch by
 // branch, on a fake run: each check after the command withholds the save
 // on its own, and says why.
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import type { TaskConfig } from '../src/config.js'
 import type { CacheLayer } from '../src/cache/index.js'
@@ -11,7 +8,7 @@ import type { ExecuteResult } from '../src/exec/index.js'
 import type { TaskNode } from '../src/graph/index.js'
 import type { ExecuteArgs, RunContext } from '../src/orchestrator/execute-task.js'
 import type { Attempts } from '../src/orchestrator/attempt.js'
-import type { KeyCheck, StateStamp } from '../src/orchestrator/input-recheck.js'
+import type { KeyCheck } from '../src/orchestrator/input-recheck.js'
 import type { MissRun } from '../src/orchestrator/miss-run.js'
 import { saveVerdict } from '../src/orchestrator/task-save.js'
 import { taskPolicy } from '../src/orchestrator/task-policy.js'
@@ -105,12 +102,10 @@ function fake(f: Fake = {}): { m: MissRun; ran: Attempts; warned: string[] } {
   return { m, ran, warned }
 }
 
-const NO_STATE = { state: undefined, from: 0 }
-
-async function verdictOf(f: Fake = {}, stamp: StateStamp = NO_STATE) {
+async function verdictOf(f: Fake = {}) {
   const { m, ran, warned } = fake(f)
   const check: KeyCheck = { unkeyed: false }
-  const v = await saveVerdict(m, ran, check, stamp)
+  const v = await saveVerdict(m, ran, check)
   return { v, check, warned }
 }
 
@@ -171,24 +166,6 @@ describe('saveVerdict: may this task save', () => {
     expect(v).toEqual({ kind: 'mark' })
     expect(check.unkeyed).toBe(true)
     expect(said).toEqual(['moved'])
-  })
-
-  it('undeclared ignored state the command wrote withholds the save, and says so', async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-save-state-'))
-    try {
-      // Stamped absent before the command; there after it.
-      const stamp: StateStamp = {
-        state: new Map([[path.join(dir, '.cache/state'), { at: undefined, ignored: true }]]),
-        from: Date.now(),
-      }
-      mkdirSync(path.join(dir, '.cache'))
-      writeFileSync(path.join(dir, '.cache/state'), 'x')
-      const { v, warned } = await verdictOf({ projectDir: dir }, stamp)
-      expect(v).toEqual({ kind: 'mark' })
-      expect(warned.join('\n')).toContain('.cache/state changed while the task ran')
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 
   it('a server that died under the task withholds the save', async () => {

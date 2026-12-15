@@ -28,7 +28,6 @@ import { executorLabel } from './plugin-host.js'
 import { SIGNAL_SHUTDOWN_GRACE_MS } from './signals.js'
 import type { TaskPolicy } from './task-policy.js'
 import { taskLogMasks, type TreeLoad } from './telemetry.js'
-import type { StateStamps } from './undeclared-state.js'
 
 /** What the last attempt's sandbox request set up, and what it refused. */
 export interface AttemptSandbox {
@@ -73,8 +72,6 @@ export interface MissRun {
   attempt: number
   /** When the last attempt's command ended, on the file system's clock (`KeyedTasks`). */
   endedAt?: number
-  /** The undeclared state stamped before the command: a missing output's line names what survived. */
-  state?: StateStamps | undefined
   /** The output globs the last attempt's exit 0 left matching nothing, which failed it. */
   outputsMissing?: readonly string[] | undefined
   /** The last attempt's command exited 0 and only the sandbox's refusals failed it. */

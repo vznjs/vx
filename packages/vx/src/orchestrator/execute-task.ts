@@ -1,4 +1,4 @@
-import type { TaskConfig, InputStability } from '../config.js'
+import type { InputStability } from '../config.js'
 import {
   type CacheEntry,
   type CacheLayer,
@@ -211,8 +211,6 @@ export interface RunContext {
   overlapping?: ReadonlyMap<string, readonly TaskNode[]>
   /** `vx watch`: each task's last result an unchanged key keeps (watch-kept.ts). */
   kept?: ReadonlyMap<string, TaskOutcome>
-  /** Every task of the project at a directory, as its config declares them (undeclared-state.ts). Absent: none. */
-  projectTasks?: (projectDir: string) => readonly TaskConfig[]
   /**
    * A persistent task matched `readyWhen` (or spawned, with none): what it
    * writes from here on is its since-ready output (run.ts holds it until

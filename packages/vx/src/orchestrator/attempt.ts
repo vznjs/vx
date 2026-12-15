@@ -48,7 +48,6 @@ import {
 import { buildRequest } from './attempt-request.js'
 import { backdateUnsaved } from './input-recheck.js'
 import { bracketLiteralHint, reachedFolders, unicodeFormHint, wholeTreeOf } from './miss-save.js'
-import { declareStateHint, stateLeft } from './undeclared-state.js'
 import type { MissRun, PriorAttempt } from './miss-run.js'
 import { executorLabel, nameExecutorFailure, watchedExecute } from './plugin-host.js'
 import { lockedDirGone } from './projects.js'
@@ -786,15 +785,12 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
       return abs === node.projectDir || node.projectDir.startsWith(`${abs}${path.sep}`)
     })
   let missing: string[]
-  let left: string[] = []
   if (elsewhere) missing = [...(res.outputsMissing ?? [])]
-  else {
+  else
     missing = missingOutputs([
       { base: node.projectDir, globs: policy.outputs, nestedDirs: nested },
       { base: args.run.workspaceRoot, globs: policy.wsOutputs, nestedDirs: [], scope: 'workspace' },
     ])
-    left = missing.length > 0 && m.state !== undefined ? stateLeft(m.state, node.projectDir) : []
-  }
   if (missing.length === 0) return undefined
   // Read where the files are: an executor that ran the command elsewhere
   // says what its disk showed, as this one lacks what the command wrote.
@@ -906,12 +902,6 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
       ? ` — ${reached[0]!.glob} reached ${reached.length === 1 ? 'the folder' : 'the folders'} ` +
         `${reached.map((r) => printable(r.folder)).join(', ')}, which a wildcard saves only while ` +
         `empty: write ${wholeTreeOf(reached[0]!.glob, reached[0]!.folder)}`
-      : '') +
-    (left.length > 0
-      ? ` — ${left.map(printable).join(', ')} survived the clean, which the task declares neither input nor ` +
-        `output: a tool that reads such a file back (an incremental build's state) may take the cleaned ` +
-        `outputs as built` +
-        declareStateHint(left)
       : '') +
     (facts.bracket ?? '')
   warnOf(log)(secrets.text(line))
