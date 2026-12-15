@@ -991,6 +991,27 @@ describe('managedInstall', () => {
     ])
   })
 
+  // Yarn PnP (Berry's default) unplugs the binary into the project's
+  // `.yarn/unplugged/`: the upgrade refused "no package.json … lists
+  // @vzn/vx" from the very project that lists it (yarn 4.12, 2026-12-14).
+  it("a Yarn PnP binary in .yarn/unplugged is the project's own", async () => {
+    const root = await tree({
+      'package.json': lists('devDependencies'),
+      'yarn.lock': '__metadata:\n  version: 8\n',
+      '.yarnrc.yml': 'nodeLinker: pnp\n',
+    })
+    const bin = path.join(root, '.yarn/unplugged/@vzn-vx-linux-x64-npm-0.0.1-0123456789', BIN)
+    const install = managedInstall(bin, root)
+    expect(install).toEqual({
+      manager: 'yarn',
+      scope: 'project',
+      cwd: root,
+      field: 'devDependencies',
+      plugins: [],
+    })
+    expect(upgradeArgv(install!, '1.2.3')).toEqual(['yarn', 'add', '@vzn/vx@1.2.3', '--dev'])
+  })
+
   it("a sibling directory whose name extends the tree's is not the tree", async () => {
     // `/w/app-old` starts with `/w/app`: its package.json was taken for the
     // install, and the upgrade ran in a project that does not own this vx.

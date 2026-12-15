@@ -112,6 +112,11 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
   if (args.definedPath !== undefined && found === null) {
     return `[vx] exit 127 is the shell's "command not found": ${what} is not on this task's PATH — exec.env.define sets PATH to "${args.definedPath}", which replaces the host's PATH; add the directory that holds it there`
   }
+  // No one word to look up (`a && b`, a pipe) under a sandbox: "install it"
+  // alone sent the reader to install a program the host has and a grant hides.
+  if (word === undefined && args.hidden !== undefined) {
+    return `[vx] exit 127 is the shell's "command not found": ${what} is not on this task's PATH, or no sandbox grant reads it — add it (or its directory) to exec.sandbox.allow.read, or install it in this package or at the workspace root`
+  }
   return `[vx] exit 127 is the shell's "command not found": ${what} is not on this task's PATH — vx puts ${args.bins.join(' and ')} first and never a sibling project's bin; install it in this package or at the workspace root`
 }
 

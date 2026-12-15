@@ -146,7 +146,13 @@ describe('a program a hermetic sandbox hides', () => {
         bins: [],
         hidden,
       }),
-    ).toContain("a command in this task is not on this task's PATH")
+    ).toContain(
+      "a command in this task is not on this task's PATH, or no sandbox grant reads it — add it (or its directory) to exec.sandbox.allow.read",
+    )
+    // CONTROL: unsandboxed, no grant is named.
+    expect(
+      shellVerdict({ code: 127, command: 'mkdir -p dist && cp a dist', cwd: dir, bins: [] }),
+    ).not.toContain('sandbox')
   })
 
   it('reads only what a grant holds, outside every denial too', () => {
