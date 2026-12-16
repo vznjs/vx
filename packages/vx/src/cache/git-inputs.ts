@@ -25,6 +25,7 @@ import {
   renameSync,
   rmSync,
   utimesSync,
+  writeSync,
   writeFileSync,
   type Stats,
 } from 'node:fs'
@@ -1334,6 +1335,16 @@ function vanished(p: string): boolean {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
     return code === 'ENOENT' || code === 'ENOTDIR'
+  }
+}
+
+/** Whether the temp file at `fd` can take no byte past `size`: its file system is full. */
+function tempFull(fd: number, size: number): boolean {
+  try {
+    writeSync(fd, new Uint8Array(1), 0, 1, size)
+    return false
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOSPC'
   }
 }
 
@@ -2662,14 +2673,22 @@ export async function startGitEnumeration(
       fd = undefined
     }
     try {
-      let stdout: Uint8Array
-      let stderr: string
-      let exitCode: number
+      let stdout: Uint8Array = new Uint8Array(0)
+      let stderr = ''
+      let exitCode = -1
+      let filed = false
       if (fd !== undefined) {
         const proc = spawn(fd)
         ;[stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
         stdout = readWhole(fd)
-      } else {
+        // A full temp directory takes the open and fails git's write
+        // ("write failure on standard output: No space left on device"),
+        // which stopped the run where the workspace was fine: ask again
+        // through the pipe. Only then: a git that fails for its own reason
+        // (`check-ignore` matching nothing) is not asked twice.
+        filed = exitCode === 0 || !tempFull(fd, stdout.byteLength)
+      }
+      if (!filed) {
         const piped = spawn('pipe')
         ;[stdout, stderr, exitCode] = await Promise.all([
           new Response(piped.stdout).bytes(),
