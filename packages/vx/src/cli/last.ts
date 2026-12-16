@@ -1219,7 +1219,7 @@ export async function lastCmd(args: readonly string[]): Promise<number> {
   if (parsed.live === true) return await printLive(root, parsed.follow === true, parsed.format)
   const at = verbWorkspace(root)
   const cacheDir = await cliCacheDir(at, parsed.cacheDir)
-  const cache = Cache.inspect(cacheDir)
+  const cache = Cache.inspect(cacheDir, root)
   try {
     const db = indexDb(cache)
     // Each run keeps its hits packed: this verb reads them as rows.

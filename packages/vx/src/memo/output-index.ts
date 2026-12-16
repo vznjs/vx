@@ -208,7 +208,7 @@ export class OutputIndex {
    * a cache dir each saw their own disk. A hash of the real path; 0 for an
    * index only this workspace opens.
    */
-  private get root(): number {
+  get root(): number {
     if (this.rootKey !== undefined) return this.rootKey
     let real = this.sharedRoot
     if (real !== undefined) {

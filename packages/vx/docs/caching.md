@@ -1969,7 +1969,9 @@ cache directory (`--cache-dir`, relative to the working directory; else
 workspace root) and it holds everything, with no repository store
 beside it. Two clones naming one directory share its entries; each keeps its own
 output stamps and directory snapshots (keyed by its root), so switching
-between them stays up to date instead of restoring every output.
+between them stays up to date instead of restoring every output. Each
+reads only its own runs too: `vx last`, `vx why` and `--sql` show the
+history of the workspace they run in.
 One under a selected task's declared outputs is refused before any task,
 naming the task: the task's output clean would delete it mid-run. Its layout:
 
@@ -2364,7 +2366,7 @@ keep). The artifacts stay: each is indexed again from its own bytes
 when its task next asks for its key (below).
 
 ```sql
--- src/index-db/schema.ts (SCHEMA_VERSION = 'v60')
+-- src/index-db/schema.ts (SCHEMA_VERSION = 'v61')
 -- With a shared store, entries, entry_stdout, output_files, entry_inputs,
 -- store_meta, task_durations, task_outcomes, blob_sizes, plugin_blobs and remote_hits live in its store.db, attached as `store`; the rest is
 -- the workspace's cache.db. A named cache dir holds all of them.
@@ -2453,7 +2455,8 @@ CREATE INDEX runs_run        ON runs(run);
 -- A prune drops ids below the oldest kept row's.
 CREATE TABLE run_ids (
   id     INTEGER PRIMARY KEY,
-  run_id TEXT NOT NULL UNIQUE      -- UUIDv7 shared across all tasks in one invocation
+  run_id TEXT NOT NULL UNIQUE,     -- UUIDv7 shared across all tasks in one invocation
+  root   INTEGER NOT NULL DEFAULT 0 -- v61: the workspace that ran it (below)
 );
 
 -- v57: a run's cache hits, one packed row for them all, until a reader
@@ -2627,7 +2630,8 @@ CREATE TABLE invocations (
   host              TEXT,                     -- os.hostname()
   os                TEXT,                     -- process.platform
   arch              TEXT,                     -- process.arch
-  vx_version        TEXT NOT NULL
+  vx_version        TEXT NOT NULL,
+  root              INTEGER NOT NULL DEFAULT 0  -- v61: as run_ids.root
 );
 CREATE INDEX invocations_started ON invocations(started_at);
 CREATE INDEX invocations_branch  ON invocations(branch);
@@ -3003,6 +3007,10 @@ breaking footer).
 
 ### History
 
+- **`SCHEMA_VERSION` v60 → v61** (2026-12-16), `CACHE_VERSION` unmoved:
+  `run_ids` and `invocations` gained `root`, the workspace that ran, so
+  clones naming one cache folder each read only their own runs in
+  `vx last` and `vx why`. The index resets once.
 - **`SCHEMA_VERSION` v59 → v60** (2026-12-05), `CACHE_VERSION` unmoved:
   the index gained `key_inputs`, an uncached run's key rows, so `vx why`
   names the input that moved the key of a task that saves no entry. The

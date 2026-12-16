@@ -1,6 +1,6 @@
 {
   "index": {
-    "version": "v60",
+    "version": "v61",
     "layout": [
       "CREATE INDEX invocations_branch  ON invocations(branch)",
       "",
@@ -131,7 +131,8 @@
       "host              TEXT,",
       "os                TEXT,",
       "arch              TEXT,",
-      "vx_version        TEXT NOT NULL",
+      "vx_version        TEXT NOT NULL,",
+      "root              INTEGER NOT NULL DEFAULT 0",
       ")",
       "",
       "CREATE TABLE key_inputs (",
@@ -203,7 +204,8 @@
       "",
       "CREATE TABLE run_ids (",
       "id     INTEGER PRIMARY KEY,",
-      "run_id TEXT NOT NULL UNIQUE",
+      "run_id TEXT NOT NULL UNIQUE,",
+      "root   INTEGER NOT NULL DEFAULT 0",
       ")",
       "",
       "CREATE TABLE runs (",

@@ -361,7 +361,7 @@ export async function whyCmd(args: readonly string[]): Promise<number> {
 
   const root = await findWorkspaceRoot(process.cwd())
   const at = verbWorkspace(root)
-  const cache = Cache.inspect(await cliCacheDir(at, parsed.cacheDir))
+  const cache = Cache.inspect(await cliCacheDir(at, parsed.cacheDir), at.root)
   try {
     const db = indexDb(cache)
     // Each run keeps its hits packed: this verb reads them as rows.

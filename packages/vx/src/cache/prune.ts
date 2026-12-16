@@ -6,7 +6,7 @@ import path from 'node:path'
 import {
   inHashes,
   pruneHistoryRows,
-  RUNS_VIEW,
+  dropHistoryViews,
   isIndexFull,
   EXECUTED_RUNS_SQL,
   recordEntryPasses,
@@ -327,11 +327,11 @@ function releaseFreePages(ix: StoreIndex, schema: 'main' | 'store'): void {
       freelist_count: number
     }
     if (free === 0) return
-    ix.db.exec('DROP VIEW IF EXISTS temp.runs')
+    const views = dropHistoryViews(ix.db)
     try {
       ix.db.exec(`VACUUM ${schema}`)
     } finally {
-      ix.db.exec(RUNS_VIEW)
+      views.restore()
     }
     ix.db.exec(`PRAGMA ${schema}.wal_checkpoint(TRUNCATE)`)
   } catch {

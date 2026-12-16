@@ -14,6 +14,7 @@ import {
   isIndexFull,
   closeDb,
   SCHEMA_VERSION,
+  scopeHistory,
 } from '../index-db/index.js'
 import {
   decodeRaw,
@@ -656,6 +657,7 @@ export class StoreIndex {
         ? repoDir
         : undefined,
     )
+    scopeHistory(this.db, this.outputs.root)
     this.folds = new IndexFoldMemo(this.db, this.write && !this.inspecting)
     this.localMemo = new LocalMemo(
       this.files,

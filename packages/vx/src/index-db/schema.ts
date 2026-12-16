@@ -37,7 +37,10 @@ export function lazyStatement(db: Database, sql: string): ReturnType<Database['p
  * VACUUM drops it first: rebuilding `runs_run ON runs(run)` resolves `runs`
  * to the view and fails ("views may not be indexed").
  */
-export const RUNS_VIEW = `CREATE TEMP VIEW IF NOT EXISTS runs AS
+const RUNS_VIEW = runsView(0)
+
+function runsView(root: number): string {
+  return `CREATE TEMP VIEW IF NOT EXISTS runs AS
   SELECT r.id, r.hash, r.project, r.task, r.status, r.exit_code, r.duration_ms,
     r.forward_args, r.started_at, r.ended_at, k.run_id, r.cpu_ms, r.peak_rss_bytes,
     r.wallclock_start_ns, r.wallclock_end_ns, r.cache_hit, r.attempts, r.cached,
@@ -45,7 +48,47 @@ export const RUNS_VIEW = `CREATE TEMP VIEW IF NOT EXISTS runs AS
     r.remote_error, r.peak_cores, r.avg_rss_bytes, r.placement, r.placement_cores,
     r.placement_memory, r.keyless_by, r.def, r.cpu_share, r.queued_ms,
     r.output_bytes, r.blocks, r.flaky_passes, r.flaky_failures
-  FROM main.runs r LEFT JOIN main.run_ids k ON k.id = r.run;`
+  FROM main.runs r LEFT JOIN main.run_ids k ON k.id = r.run${root === 0 ? '' : ` WHERE k.root = ${root}`};`
+}
+
+/** Each connection's workspace root in a shared cache folder (`scopeHistory`). */
+const roots = new WeakMap<Database, number>()
+
+/** The `root` a connection's history rows carry: 0 unless `scopeHistory` named one. */
+export function historyRoot(db: Database): number {
+  return roots.get(db) ?? 0
+}
+
+/**
+ * Show this connection only its own workspace's runs. Clones naming one
+ * cache folder share its history tables: `vx last` in one showed another's
+ * run, and `vx why` compared a task with another clone's. `root` is the
+ * hash of the workspace's real path (`OutputIndex`'s stamps root), 0 for a
+ * folder no other clone can name, which keeps the plain views.
+ */
+export function scopeHistory(db: Database, root: number): void {
+  if (root === 0) return
+  roots.set(db, root)
+  db.exec(`DROP VIEW IF EXISTS temp.runs; DROP VIEW IF EXISTS temp.invocations;
+    ${runsView(root)}
+    CREATE TEMP VIEW invocations AS SELECT rowid AS rowid, * FROM main.invocations WHERE root = ${root};`)
+}
+
+/**
+ * Drop the TEMP views for a VACUUM, which rebuilds `main`'s indexes by
+ * their unqualified table names (`ON runs(run)`, `ON invocations(...)`)
+ * and fails on a view; `restore` puts back the ones the connection had.
+ */
+export function dropHistoryViews(db: Database): { restore(): void } {
+  db.exec('DROP VIEW IF EXISTS temp.runs; DROP VIEW IF EXISTS temp.invocations')
+  return {
+    restore() {
+      const root = historyRoot(db)
+      if (root === 0) db.exec(RUNS_VIEW)
+      else scopeHistory(db, root)
+    },
+  }
+}
 
 /**
  * Create every table. `store` names the schema holding the ENTRY tables
@@ -198,7 +241,9 @@ export function createTables(db: Database, store: 'main' | 'store' = 'main'): vo
     -- Each run's id once; a runs row names it by this rowid.
     CREATE TABLE IF NOT EXISTS main.run_ids (
       id     INTEGER PRIMARY KEY,
-      run_id TEXT NOT NULL UNIQUE
+      run_id TEXT NOT NULL UNIQUE,
+      -- The workspace that ran it, in a cache folder clones share (scopeHistory).
+      root   INTEGER NOT NULL DEFAULT 0
     );
     -- A run's cache hits, one packed row for them all (history/hit-rows.ts),
     -- until a reader asks: a \`runs\` row per hit was 13% of an
@@ -344,7 +389,8 @@ export function createTables(db: Database, store: 'main' | 'store' = 'main'): vo
       host              TEXT,
       os                TEXT,
       arch              TEXT,
-      vx_version        TEXT NOT NULL
+      vx_version        TEXT NOT NULL,
+      root              INTEGER NOT NULL DEFAULT 0
     );
     -- What a run said that its runs rows do not hold (run-notes.ts),
     -- for \`vx last\`: the steps it did not wait on (\`vx:prefetch\`), its
@@ -564,7 +610,7 @@ export function pruneHistoryRows(db: Database, cutoff: number): number {
          (SELECT MAX(id) + 1 FROM run_ids))`,
     )
     .run().changes
-  dropped += db.prepare('DELETE FROM invocations WHERE started_at < ?').run(cutoff).changes
+  dropped += db.prepare('DELETE FROM main.invocations WHERE started_at < ?').run(cutoff).changes
   dropped += db.prepare('DELETE FROM task_durations WHERE recorded_at < ?').run(cutoff).changes
   dropped += db.prepare('DELETE FROM task_outcomes WHERE recorded_at < ?').run(cutoff).changes
   dropped += db.prepare('DELETE FROM plugin_blobs WHERE at < ?').run(cutoff).changes
@@ -575,7 +621,7 @@ export function pruneHistoryRows(db: Database, cutoff: number): number {
 
 // The index's schema. A mismatch drops and recreates the index: no
 // migrations, so any change to what it stores bumps this.
-export const SCHEMA_VERSION = 'v60'
+export const SCHEMA_VERSION = 'v61'
 
 /**
  * SQL predicate selecting `runs` rows that record an EXECUTION.

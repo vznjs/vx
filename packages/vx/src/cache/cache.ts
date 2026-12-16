@@ -225,8 +225,8 @@ export class Cache implements CacheLayer {
   private readonly ix: StoreIndex
 
   /** A reading verb's open: it never resets the index (the constructor's `mode`). */
-  static inspect(cacheDir: string): Cache {
-    return new Cache(cacheDir, undefined, undefined, undefined, 'inspect')
+  static inspect(cacheDir: string, repoDir: string): Cache {
+    return new Cache(cacheDir, undefined, repoDir, undefined, 'inspect')
   }
 
   constructor(

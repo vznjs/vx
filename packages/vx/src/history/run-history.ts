@@ -4,7 +4,7 @@
 // its statements over the store's handle; `Cache` delegates.
 
 import type { Database, SQLQueryBindings } from 'bun:sqlite'
-import { lazyStatement, recordEntryPasses } from '../index-db/index.js'
+import { historyRoot, lazyStatement, recordEntryPasses } from '../index-db/index.js'
 import { decodeHits, hitRecords, type PackedHits } from './hit-rows.js'
 
 import { isMeasure, splitTaskId } from '../util/index.js'
@@ -166,16 +166,16 @@ export class RunHistory {
     this.insertInvocation = lazyStatement(
       this.db,
       `
-      INSERT INTO invocations(
+      INSERT INTO main.invocations(
         run_id, command, requested_tasks, cache_policy, concurrency, flow,
         started_at, ended_at, total_duration_ms,
         task_count, failed_count, hit_count, hit_local_count, hit_remote_count,
         up_to_date_count, restored_local_count, restored_remote_count, aborted_count,
         exit_ok,
         commit_sha, branch, dirty, ci, ci_provider,
-        host, os, arch, vx_version
+        host, os, arch, vx_version, root
       )
-      VALUES (?, ?, ?, ?, ?, ?,  ?, ?, ?,  ?, ?, ?, ?, ?,  ?, ?, ?, ?,  ?,  ?, ?, ?, ?, ?,  ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?,  ?, ?, ?,  ?, ?, ?, ?, ?,  ?, ?, ?, ?,  ?,  ?, ?, ?, ?, ?,  ?, ?, ?, ?, ?)
       ON CONFLICT(run_id) DO NOTHING
     `,
     )
@@ -454,7 +454,9 @@ export class RunHistory {
     } | null
     return (
       found ??
-      (this.db.query('INSERT INTO run_ids(run_id) VALUES (?) RETURNING id').get(runId) as {
+      (this.db
+        .query('INSERT INTO run_ids(run_id, root) VALUES (?, ?) RETURNING id')
+        .get(runId, historyRoot(this.db)) as {
         id: number
       })
     ).id
@@ -487,7 +489,7 @@ export class RunHistory {
         // they were written while it ran.
         if (bundle.hits !== undefined) this.keepHits(bundle.hits)
         this.insertRuns(bundle.runs)
-        this.insertInvocation.run(...bindInvocation(bundle.invocation))
+        this.insertInvocation.run(...bindInvocation(bundle.invocation), historyRoot(this.db))
         this.insertDurations(
           bundle.runs,
           branchSource(bundle.invocation.branch),

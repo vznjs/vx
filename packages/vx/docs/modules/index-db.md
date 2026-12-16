@@ -17,13 +17,18 @@ that owns its rows.
 ```ts
 // The index's schema. A mismatch drops and recreates the index: no
 // migrations, so any change to what it stores bumps this.
-export const SCHEMA_VERSION = 'v60'
+export const SCHEMA_VERSION = 'v61'
 // Every table; `store` names the schema holding the entry tables ('main'
 // when one cache.db holds everything, 'store' for the attached shared store).
 export function createTables(db: Database, store?: 'main' | 'store'): void
 export function createArtifactTables(db: Database, store: 'main' | 'store'): void
-// What every reader and `vx last --sql` means by `runs`, as a TEMP view.
-export const RUNS_VIEW: string
+// A connection's history scoped to one workspace root (a cache folder
+// clones share): TEMP `runs` and `invocations` views showing its rows only.
+export function scopeHistory(db: Database, root: number): void
+// The root a connection's new history rows carry; 0 unless scoped.
+export function historyRoot(db: Database): number
+// Drop the TEMP views for a VACUUM; `restore` puts them back.
+export function dropHistoryViews(db: Database): { restore(): void }
 // The two WHERE fragments every history query shares, so "a run that
 // executed" and "a run with a key" mean one thing across metrics.ts,
 // history.ts and failure-mode.ts.
