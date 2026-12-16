@@ -910,12 +910,14 @@ async function runOnBus(
     prepared.cache.keyRowsFor = (hash) => {
       const kept = ingestRows.get(hash)
       if (kept === undefined) return undefined
-      ingestRows.delete(hash)
+      // A copy: the miss a failed ingest becomes masks its own rows (`pre.captured`).
+      // Kept until the task's lookup ends (`dropKeyRows`): a failed ingest is asked again.
+      const rows = kept.rows.map((r) => ({ ...r }))
       const env = kept.node.config.exec?.env
-      markSecretRows(kept.rows, env?.secret, {
+      markSecretRows(rows, env?.secret, {
         mask: secretMask([process.env, env?.define], env?.secret),
       })
-      return kept.rows.map((r) => ({ entryHash: hash, ...r }))
+      return rows.map((r) => ({ entryHash: hash, ...r }))
     }
   const closeCache = async (): Promise<void> => {
     if (cacheClosed) return
