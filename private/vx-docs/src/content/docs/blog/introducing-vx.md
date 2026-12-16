@@ -58,11 +58,11 @@ The cache also had to be right. A key covers the files you list, and
 nothing checked that the list was complete. Miss one, and a green run
 ships stale bytes.
 
-So vx is built for three things:
+So vx is built to be three things:
 
-- a cache that can **prove** it is right;
-- a run that is fast with **nothing** kept alive between runs;
-- every part, from the cache to the CI machines, **yours** to run.
+- **fast**, from one machine to thousands of projects;
+- **correct**, with a cache that can prove it is right;
+- **open**, every part, from the cache to the CI machines, yours to run.
 
 [What vx is, and what it refuses to be](../what-vx-is/)
 has the long version.
@@ -207,10 +207,10 @@ extra work, or a crash.
 Read [One test suite, six tools](../one-suite-six-task-runners/) for
 how the suite works.
 
-## Fast with nothing kept alive
+## Fast on every run
 
-vx has no daemon. Each run reads git, which already hashed your files,
-and the lock. Time each tool adds over the ideal run, lower is better:
+Each run reads the lock and git, which already hashed your files. Time
+each tool adds over the ideal run, lower is better:
 
 | %bench.tasks% tasks, %bench.projects% projects | vx | Turborepo | Nx | Vite Task |
 | --- | --- | --- | --- | --- |
@@ -241,8 +241,7 @@ projects, running `build` on all of them, measured for this post:
 
 <small>linux x64, 4 cores · compiled vx at main 68e66be · `private/vx-bench/generate.ts` · 2026-12-16 · median of 3 runs, cold build one run</small>
 
-The design choices behind these numbers: [Why vx is fast](../why-vx-is-fast/)
-and [No daemon](../no-daemon/).
+The design choices behind these numbers: [Why vx is fast](../why-vx-is-fast/).
 
 ## Solid as a rock
 
