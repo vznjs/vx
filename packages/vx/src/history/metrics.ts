@@ -14,7 +14,7 @@ import { KEYED_RUNS_SQL } from '../index-db/index.js'
 import { expandHits } from './run-history.js'
 import { keptWarnings } from './run-notes.js'
 import { type TaskInputComponent } from '../cache/index.js'
-import { type InputChanges, isPassStatus } from '../graph/index.js'
+import { type InputChanges, isCacheHit, isPassStatus, TASK_STATUSES } from '../graph/index.js'
 import { clampInt, MASKED, secretNamed, splitTaskId } from '../util/index.js'
 
 // A recorded `cache_policy` is the `--cache-policy` spec (`local:rw,remote:r`).
@@ -1222,6 +1222,11 @@ export interface InputWriter {
  */
 const WRITE_SLACK_MS = 5
 
+/** The hits as SQL, from the predicate: a hit runs no command, so it writes no input. */
+const RAN_NO_COMMAND = `(${TASK_STATUSES.filter(isCacheHit)
+  .map((s) => `'${s}'`)
+  .join(', ')})`
+
 /**
  * The moved files a task of `runId` saved or restored as its output, each with
  * the project-relative path it saved: a dependency's output the key hashes
@@ -1264,13 +1269,13 @@ export function inputWriters(
   expandHits(db)
   // Bounded on both sides by the longest recorded window, so the query
   // walks `runs_started_at` over that span, not every older row.
-  // A hit runs no command: what its restore writes is an output (`savers`),
-  // and an edit just after an all-hit run fell in its window.
+  // A hit's restore writes outputs (`savers`), and an edit just after an
+  // all-hit run fell in its window.
   const during = db.query(
     `SELECT project, task FROM main.runs
       WHERE started_at BETWEEN ?1 - ?2 - ${WRITE_SLACK_MS} AND ?1 + ${WRITE_SLACK_MS}
         AND ended_at >= ?1 - ${WRITE_SLACK_MS}
-        AND status NOT IN ('skipped', 'cache-hit', 'cache-hit-remote')
+        AND status != 'skipped' AND status NOT IN ${RAN_NO_COMMAND}
       GROUP BY project, task ORDER BY MIN(started_at) LIMIT 3`,
   )
   let bounds: { longest: number; runEnd: number } | undefined
