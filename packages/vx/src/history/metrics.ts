@@ -1264,10 +1264,13 @@ export function inputWriters(
   expandHits(db)
   // Bounded on both sides by the longest recorded window, so the query
   // walks `runs_started_at` over that span, not every older row.
+  // A hit runs no command: what its restore writes is an output (`savers`),
+  // and an edit just after an all-hit run fell in its window.
   const during = db.query(
     `SELECT project, task FROM main.runs
       WHERE started_at BETWEEN ?1 - ?2 - ${WRITE_SLACK_MS} AND ?1 + ${WRITE_SLACK_MS}
-        AND ended_at >= ?1 - ${WRITE_SLACK_MS} AND status != 'skipped'
+        AND ended_at >= ?1 - ${WRITE_SLACK_MS}
+        AND status NOT IN ('skipped', 'cache-hit', 'cache-hit-remote')
       GROUP BY project, task ORDER BY MIN(started_at) LIMIT 3`,
   )
   let bounds: { longest: number; runEnd: number } | undefined
