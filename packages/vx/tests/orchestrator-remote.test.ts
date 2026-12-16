@@ -1874,6 +1874,41 @@ describe('orchestrator: injected RemoteCacheLayer (RunOptions.remoteCache)', () 
     TIMEOUT,
   )
 
+  // A `--dry` plan keeps the fold memos it derives, so the run after it
+  // derived none of those keys and its remote hits kept no rows: `vx why`
+  // named nothing (2026-12-16). The plan keeps them, at its own cost.
+  it(
+    "a dry plan before a remote hit keeps the rows the next miss's diff names",
+    async () => {
+      const fixture = await makeFixture('vx-remote-e2e-')
+      const mem = memoryLayer()
+      try {
+        await addProject(fixture.root, 'a', { files: { 'src/in.txt': 'v1' }, config: BUILD_CONFIG })
+        const opts = { cwd: fixture.root, tasks: ['build'], log: silentLogger(fixture) }
+        expect((await run({ ...opts, remoteCache: mem.layer })).ok).toBe(true)
+        await rm(path.join(fixture.root, '.vx', 'cache'), { recursive: true, force: true })
+        await offCi(false, () => planRun({ ...opts, remoteCache: mem.layer }))
+        const hits = await offCi(false, () => run({ ...opts, remoteCache: mem.layer }))
+        expect(hits.outcomes.map((o) => o.status)).toEqual(['cache-hit-remote'])
+        await Bun.write(path.join(fixture.root, 'packages', 'a', 'src', 'in.txt'), 'v2')
+        expect((await offCi(false, () => run({ ...opts, remoteCache: mem.layer }))).ok).toBe(true)
+        const cache = Cache.inspect(path.join(fixture.root, '.vx', 'cache'))
+        try {
+          const db = indexDb(cache)
+          const d = cacheKeyDiff(db, latestRunId(db, 'a#build')!, 'a#build')
+          expect(d.entries.map((e) => `${e.kind} ${e.name}`)).toEqual([
+            'file packages/a/src/in.txt',
+          ])
+        } finally {
+          cache.close()
+        }
+      } finally {
+        await rm(fixture.root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
   // A remote with no `hasMany` is asked `has` per key before its upload;
   // a held key is not sent, so it is counted nowhere (Docs, 2026-10-16:
   // the footer read `remote 1↑` with no PUT made).
