@@ -55,6 +55,9 @@ function settledState(abs: string): bigint {
   } catch {
     return ABSENT
   }
+  // A named pipe, socket or device holds no bytes a key folds (the run
+  // skips it): opening a pipe with no writer blocked the watch for good.
+  if (!st.isFile() && !st.isDirectory()) return ABSENT
   if (!st.isDirectory()) {
     // The mode too: the key reads it (an executable bit can change what a
     // task does), and with the bytes alone a judged file's `chmod -x`
