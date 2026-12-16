@@ -5726,6 +5726,8 @@ It reads the local `cache.db` and hashes nothing again.
 - A task with `inputs` but no `cache: true` is answered the same way:
   its new key's rows go into the run history, so `vx why` names the
   input that changed.
+- So does a no-op task (a source-only package's default `build`): the
+  walk goes through it to the file that moved its key.
 - A persistent task, or one a remote executor ran, shows only that the
   key changed.
 
@@ -5959,8 +5961,8 @@ tasks whose own inputs moved, and prints each chain under `Root cause`:
   line, naming the `vx why` to run next.
 - That line never names a group's `vx why`, which refuses. For a group it
   names the `vx show` that lists what it gathers.
-- For a no-op task it says its own inputs or a dependency moved its key,
-  and names its `vx show`.
+- For a no-op task whose key rows are gone (pruned) it says its own
+  inputs or a dependency moved its key, and names its `vx show`.
 - A dependency added or removed moved no key. Its line says the graph
   changed (`dependsOn` or a project edge).
 - A `config` line names the `vx show` that prints the task's config now.

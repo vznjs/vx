@@ -354,10 +354,12 @@ describe('vx why — an upstream that is a group', () => {
 })
 
 // A no-op task's key folds its own inputs: "`vx why` on the one whose key
-// moved" sent the user to its members, which moved nothing.
+// moved" sent the user to its members, which moved nothing. It records no
+// run, so the walk stopped there and named no file: its keys' rows are kept
+// now, as an uncached task's are, and the walk goes on into them.
 describe('vx why — an upstream that is a no-op task', () => {
   it(
-    'says its own inputs moved its key, and names its vx show',
+    'names the file that moved its key, and its vx show when no rows are kept',
     async () => {
       const root = await makeWorkspaceRoot({ prefix: 'vx-why-noop-', git: false })
       try {
@@ -385,10 +387,54 @@ describe('vx why — an upstream that is a no-op task', () => {
         await writeFile(path.join(root, 'packages', 'lib', 'a.txt'), 'changed')
         expect((await vx(root, ['run', 'app#test'])).code).toBe(0)
         const r = await vx(root, ['why', 'app#test'])
-        expect(r.out).toContain(
+        expect(r.out).toContain('app#test ← lib#build ← file packages/lib/a.txt')
+        // CONTROL: with no rows kept (pruned), it says what moves a no-op's key.
+        const db = new Database(path.join(root, '.vx', 'cache', 'cache.db'))
+        db.run('DELETE FROM key_inputs')
+        db.close()
+        const bare = await vx(root, ['why', 'app#test'])
+        expect(bare.out).toContain(
           'lib#build is a no-op task and records no run; its own inputs or a dependency moved its key, `vx show lib#build` names them',
         )
-        expect(r.out).not.toContain('lib#build is a group')
+        expect(bare.out).not.toContain('lib#build is a group')
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+})
+
+describe('vx why — a no-op task under a group', () => {
+  it(
+    'follows the group into the no-op task to the file',
+    async () => {
+      const root = await makeWorkspaceRoot({ prefix: 'vx-why-noop-group-', git: false })
+      try {
+        const dir = path.join(root, 'packages', 'app')
+        await mkdir(path.join(dir, 'fx'), { recursive: true })
+        await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name: 'app' }))
+        await writeFile(path.join(dir, 'fx', 'f.txt'), 'one')
+        await writeFile(
+          path.join(dir, 'vx.config.mjs'),
+          `export default { tasks: {
+            fixtures: { inputs: { files: ['fx/**'] } },
+            prep: { dependsOn: ['fixtures'] },
+            test: { dependsOn: ['prep'], exec: { command: 'cat fx/f.txt' }, inputs: { files: [] }, outputs: { files: [] }, cache: true },
+          } }`,
+        )
+        const git = gitIn(root)
+        git('init', '-q')
+        git('add', '-A')
+        expect((await vx(root, ['run', 'app#test'])).code).toBe(0)
+        await writeFile(path.join(dir, 'fx', 'f.txt'), 'two')
+        expect((await vx(root, ['run', 'app#test'])).code).toBe(0)
+        const j = JSON.parse((await vx(root, ['why', 'app#test', '--format', 'json'])).out) as {
+          roots: { chain: string[]; entries: { name: string }[] }[]
+        }
+        expect(j.roots.map((r) => [r.chain.join(' <- '), r.entries.map((e) => e.name)])).toEqual([
+          ['app#test <- app#prep <- app#fixtures', ['packages/app/fx/f.txt']],
+        ])
       } finally {
         await rm(root, { recursive: true, force: true })
       }

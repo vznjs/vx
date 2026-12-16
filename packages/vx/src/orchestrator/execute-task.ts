@@ -27,6 +27,8 @@ import {
   type UpfrontGroupKey,
 } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
+import { markSecretRows } from './miss-inputs.js'
+import { secretMask } from '../util/index.js'
 import { executePersistentTask } from './persistent-task.js'
 import type { KeyedTasks } from './upstream-inputs.js'
 import { executeCachedTask, type PreparedKey, readsCache, restoreProbed } from './cached-task.js'
@@ -104,6 +106,8 @@ export interface RunContext {
   keyRowsKept?: (hash: string) => boolean
   /** Keeps an uncached task's key rows for `vx why` (`main.key_inputs`). */
   keepKeyRows?: (hash: string, rows: readonly TaskInputComponent[]) => void
+  /** Work the run awaits before its end but no dependant waits on (a no-op task's key rows). */
+  later?: (work: Promise<unknown>) => void
   /**
    * `run.timeout` (ms), already resolved from flag, variable and
    * workspace. Per-task `exec.timeout` wins. Never hashed.
@@ -398,6 +402,24 @@ async function executeGroupTask(args: ExecuteArgs): Promise<TaskOutcome> {
   }
   const wallclockNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const hash = await keyOf(computeTaskHash(hashArgsOf(args)))
+  // Its rows are kept as an uncached task's are, once per key: a dependant's
+  // `vx why` follows the moved key into them and names the file (a source-only
+  // package's default `build`, a fixtures task). Without, it named none.
+  // Off the dependants' path: the run awaits it before its end.
+  if (args.run.later !== undefined && args.run.keyRowsKept?.(hash) === false) {
+    const rows: TaskInputComponent[] = []
+    args.run.later(
+      computeTaskHash({ ...hashArgsOf(args), captureInto: rows }).then(
+        (again) => {
+          if (again !== hash) return
+          markSecretRows(rows, undefined, { mask: secretMask([process.env], undefined) })
+          args.run.keepKeyRows?.(hash, rows)
+        },
+        // quiet: the key above was derived; rows for `vx why` only.
+        () => undefined,
+      ),
+    )
+  }
   return groupOutcome(args.node, args.upstream, hash, wallclockNs)
 }
 

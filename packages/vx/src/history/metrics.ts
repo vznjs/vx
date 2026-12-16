@@ -1178,7 +1178,12 @@ export function rootCauses(
     if (seen.has(task)) continue
     seen.add(task)
     const reach: Reach = { up: frame.from, step: e.name.split(GROUP_VIA) }
-    if (!recorded.has(task)) {
+    // A no-op task records no run, but keeps its keys' rows: diffed as a run's.
+    const kept =
+      recorded.has(task) || e.before === null || e.after === null
+        ? undefined
+        : keptDiff(db, e.before, e.after)
+    if (!recorded.has(task) && kept === undefined) {
       // A group: its members carry the walk by their own rows named through it
       // when the key has them, else by the graph.
       const via = `${e.name}${GROUP_VIA}`
@@ -1192,7 +1197,8 @@ export function rootCauses(
       continue
     }
     let d: CacheKeyDiff['entries']
-    if (e.before !== null && e.after !== null) {
+    if (kept !== undefined) d = kept
+    else if (e.before !== null && e.after !== null) {
       const before = loadEntryInputs(db, e.before)
       const after = loadEntryInputs(db, e.after)
       // A pruned or unsaved side kept no fingerprints: nothing to name.
@@ -1205,6 +1211,18 @@ export function rootCauses(
     stack.push({ from: reach, moved: d, i: 0 })
   }
   return roots
+}
+
+/** Two keys' diff from their kept rows; undefined when either kept none. */
+function keptDiff(
+  db: Database,
+  before: string,
+  after: string,
+): CacheKeyDiff['entries'] | undefined {
+  const b = loadEntryInputs(db, before)
+  if (b.length === 0) return undefined
+  const a = loadEntryInputs(db, after)
+  return a.length === 0 ? undefined : diffKeyComponents(b, a).entries
 }
 
 export interface InputWriter {
