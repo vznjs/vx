@@ -655,7 +655,7 @@ describe('cacheKeyDiff', () => {
           cached: false,
         }),
       )
-      keepKeyRows(indexDb(cache), 'hU1', rows('a1'), 1000)
+      keepKeyRows(indexDb(cache), new Map([['hU1', rows('a1')]]), 1000)
       runHistory(cache).recordRun(
         mkRun({
           hash: 'hU2',
@@ -666,7 +666,7 @@ describe('cacheKeyDiff', () => {
           cached: false,
         }),
       )
-      keepKeyRows(indexDb(cache), 'hU2', rows('a2'), 2000)
+      keepKeyRows(indexDb(cache), new Map([['hU2', rows('a2')]]), 2000)
       const diff = cacheKeyDiff(indexDb(cache), 'r-2', 'pkg#gen')
       expect(diff.entries.map((e) => [e.change, e.kind, e.name])).toEqual([
         ['changed', 'file', 'src/a.ts'],

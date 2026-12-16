@@ -6038,10 +6038,11 @@ saved with each cache entry (`entry_inputs`). When an entry is gone,
 
 - An entry is gone when it was pruned. A failed run saves none, but its
   key's rows go into the run history: `vx why` names what moved it.
-- An entry restored from a remote cache came with no fingerprints (the
-  artifact carries none). The detail line says so, not "pruned".
-- A hit that restores a file git tracks records the ones this machine
-  derived the same key from, so its diff has rows.
+- A remote artifact carries no fingerprints. Outside CI, a remote hit keeps
+  the ones this machine derived the same key from, so the next miss's diff
+  has rows.
+- With none kept (a CI machine, an older history), the detail line says the
+  entry came from the remote, not "pruned".
 - Only the previous run wrote no cache (`--no-cache`, or a
   `--cache-policy` without write), or failed with no rows kept (an older
   history): the diff is taken against the last run that saved an entry.

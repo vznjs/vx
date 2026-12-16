@@ -61,6 +61,31 @@ interface ArtifactEndpoint {
   batchCalls: () => number
 }
 
+const CI_VARS = [
+  'GITHUB_ACTIONS',
+  'GITLAB_CI',
+  'BUILDKITE',
+  'CIRCLECI',
+  'TF_BUILD',
+  'JENKINS_URL',
+  'TEAMCITY_VERSION',
+  'CI',
+]
+/** `fn` on a machine that is (`ci`) or is not CI, whatever this one is. */
+async function offCi<T>(ci: boolean, fn: () => Promise<T>): Promise<T> {
+  const saved = CI_VARS.map((k) => [k, process.env[k]] as const)
+  for (const k of CI_VARS) delete process.env[k]
+  if (ci) process.env['CI'] = '1'
+  try {
+    return await fn()
+  } finally {
+    for (const [k, v] of saved) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+}
+
 function startArtifactEndpoint(opts?: {
   getLatencyMs?: number
   failAll?: boolean
@@ -1762,13 +1787,15 @@ describe('orchestrator: injected RemoteCacheLayer (RunOptions.remoteCache)', () 
     TIMEOUT,
   )
 
-  // A remote hit keeps no input fingerprints (the artifact carries none),
-  // and the next miss's `vx why` said the entry "was pruned" (2026-11-11:
-  // a fresh checkout's first edit). It names the remote instead. (A hit that
-  // restores a committed file records the inputs this machine derived its key
-  // from: stale-hit-committed-output.test.ts.)
+  // A remote artifact carries no input fingerprints, and the next miss's
+  // `vx why` said the entry "was pruned" (2026-11-11: a fresh checkout's
+  // first edit), then only that it came from the remote (2026-12-16: a pull
+  // of a team's cache, then an edit, named nothing). The hit keeps the rows
+  // this machine derived its key from; without them the note names the
+  // remote. (A hit that restores a committed file records them in its entry:
+  // stale-hit-committed-output.test.ts.)
   it(
-    "the next miss's diff says the previous entry came from the remote, not that it was pruned",
+    "the next miss's diff names what moved a remote hit's key, and the remote when no rows are kept",
     async () => {
       const fixture = await makeFixture('vx-remote-e2e-')
       const mem = memoryLayer()
@@ -1791,11 +1818,25 @@ describe('orchestrator: injected RemoteCacheLayer (RunOptions.remoteCache)', () 
         })
         const opts = { cwd: fixture.root, tasks: ['build'], log: silentLogger(fixture) }
         expect((await run({ ...opts, remoteCache: mem.layer })).ok).toBe(true)
-        await rm(path.join(fixture.root, '.vx', 'cache'), { recursive: true, force: true })
-        const hits = await run({ ...opts, remoteCache: mem.layer })
-        expect(hits.outcomes.map((o) => o.status)).toEqual(['cache-hit-remote', 'cache-hit-remote'])
+        const keptAfterHits = async (ci: boolean): Promise<number> => {
+          await rm(path.join(fixture.root, '.vx', 'cache'), { recursive: true, force: true })
+          const hits = await offCi(ci, () => run({ ...opts, remoteCache: mem.layer }))
+          expect(hits.outcomes.map((o) => o.status)).toEqual([
+            'cache-hit-remote',
+            'cache-hit-remote',
+          ])
+          const db = new Database(path.join(fixture.root, '.vx', 'cache', 'cache.db'))
+          try {
+            return (db.query('SELECT count(*) AS n FROM key_inputs').get() as { n: number }).n
+          } finally {
+            db.close()
+          }
+        }
+        // A CI machine's hits keep none: most of its run, never asked of.
+        expect(await keptAfterHits(true)).toBe(0)
+        expect(await keptAfterHits(false)).toBe(2)
         await Bun.write(path.join(fixture.root, 'packages', 'a', 'src', 'in.txt'), 'v2')
-        expect((await run({ ...opts, remoteCache: mem.layer })).ok).toBe(true)
+        expect((await offCi(false, () => run({ ...opts, remoteCache: mem.layer }))).ok).toBe(true)
 
         const cache = Cache.inspect(path.join(fixture.root, '.vx', 'cache'))
         try {
@@ -1804,6 +1845,17 @@ describe('orchestrator: injected RemoteCacheLayer (RunOptions.remoteCache)', () 
             const d = cacheKeyDiff(db, latestRunId(db, taskId)!, taskId)
             return { note: d.note, changed: d.entries.map((e) => `${e.kind} ${e.name}`) }
           }
+          expect([diffOf('a#build'), diffOf('b#build')]).toEqual([
+            {
+              note: '1 cache-key component(s) changed since the previous run',
+              changed: ['file packages/a/src/in.txt'],
+            },
+            {
+              note: '1 cache-key component(s) changed since the previous run',
+              changed: ['upstream a#build'],
+            },
+          ])
+          db.run('DELETE FROM main.key_inputs')
           const note =
             'cache key changed but input fingerprints are unavailable — the previous entry was restored from the remote cache, which keeps no input fingerprints, so vx cannot name what changed; only the key change is known'
           expect([diffOf('a#build'), diffOf('b#build')]).toEqual([

@@ -519,20 +519,25 @@ export function keyRowsKept(db: Database, hash: string): boolean {
 }
 
 /**
- * An uncached run's key rows, one row per key as an entry keeps them, so
- * `vx why` diffs two runs of a task that saves nothing. Written as its
- * command starts, a key at a time: only a key the history lacks is described.
+ * The key rows of keys no entry here holds (an uncached task's, a no-op's, a
+ * failure's, a remote hit's), one row per key as an entry keeps them, so
+ * `vx why` diffs two runs of such a task. A run's, in one transaction at its
+ * end: a write per key contended with the saves' index transactions (200
+ * remote hits, +11% wall). Only a key the history lacks is described.
  */
 export function keepKeyRows(
   db: Database,
-  hash: string,
-  rows: readonly { kind: string; name: string; hash: string }[],
+  keys: ReadonlyMap<string, readonly { kind: string; name: string; hash: string }[]>,
   at: number,
 ): void {
-  db.query(
+  if (keys.size === 0) return
+  const insert = db.query(
     `INSERT INTO main.key_inputs(hash, components, recorded_at) VALUES (?, ?, ?)
      ON CONFLICT(hash) DO UPDATE SET recorded_at = excluded.recorded_at`,
-  ).run(hash, encodeEntryInputs(rows), at)
+  )
+  db.transaction(() => {
+    for (const [hash, rows] of keys) insert.run(hash, encodeEntryInputs(rows), at)
+  }).immediate()
 }
 
 /** A RunRecord as one value per `RUN_COLUMNS` entry, in its order. */

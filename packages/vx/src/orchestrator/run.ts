@@ -26,6 +26,7 @@ import {
   movedProbes,
   stopRuntimeProbes,
   sweepStaging,
+  type TaskInputComponent,
 } from '../cache/index.js'
 import {
   runHistory,
@@ -882,11 +883,18 @@ async function runOnBus(
   let stopSnapshots: (() => Promise<unknown>) | undefined
   /** The config bundle builds the run started (`startDeferredBuilds`), awaited at its end. */
   let bundling: Promise<void> | undefined
+  // Kept at the close, every exit's, in one transaction (`keepKeyRows`).
+  const keyRows = new Map<string, readonly TaskInputComponent[]>()
   const closeCache = async (): Promise<void> => {
     if (cacheClosed) return
     cacheClosed = true
     await stopSnapshots?.()
     await prepared.localCache.stopCheckpoints()
+    try {
+      keepKeyRows(indexDb(prepared.localCache), keyRows, Date.now())
+    } catch {
+      // History is observability: a read-only or full index keeps none.
+    }
     cache.close()
     if (!liveOutlivesLock) live?.unlisten()
     // Released with the handle, on every exit (see run-lock.ts). Awaited:
@@ -1408,6 +1416,7 @@ async function runOnBus(
       }
     }
     scope.keyRowsKept = (hash) => {
+      if (keyRows.has(hash)) return true
       try {
         return keyRowsKept(indexDb(prepared.localCache), hash)
       } catch {
@@ -1416,13 +1425,10 @@ async function runOnBus(
       }
     }
     scope.later = (work) => later.push(work)
-    scope.keepKeyRows = (hash, rows) => {
-      try {
-        keepKeyRows(indexDb(prepared.localCache), hash, rows, Date.now())
-      } catch {
-        // History is observability: a read-only or full index keeps none.
-      }
-    }
+    // Outside CI, where `vx why` is asked: a CI machine's remote hits are
+    // most of its run, and their rows cost it 7% (200 hits).
+    if (!ciContext.ci) scope.keepsRemoteHitRows = true
+    scope.keepKeyRows = (hash, rows) => keyRows.set(hash, rows)
     if (taskTimeoutDefault !== undefined) scope.timeout = taskTimeoutDefault
     if (cleanOutputs !== undefined) scope.cleanOutputs = cleanOutputs
     const sinkTrack = telemetry?.track

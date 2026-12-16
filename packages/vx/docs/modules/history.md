@@ -551,13 +551,13 @@ export interface HistoryWrites {
   recordRunEnd(runId: string, endedAt: number, totalDurationMs: number): void
 }
 export function runHistory(cache: Cache): HistoryWrites
-// An uncached run's key rows (`main.key_inputs`), so `vx why` names what
-// moved its key: asked before its command, kept only for a key the index lacks.
+// The key rows of keys no entry holds (`main.key_inputs`: an uncached task's,
+// a no-op's, a failure's, a remote hit's), so `vx why` names what moved its
+// key: kept only for a key the index lacks, a run's in one transaction.
 export function keyRowsKept(db: Database, hash: string): boolean
 export function keepKeyRows(
   db: Database,
-  hash: string,
-  rows: readonly { kind: string; name: string; hash: string }[],
+  keys: ReadonlyMap<string, readonly { kind: string; name: string; hash: string }[]>,
   at: number,
 ): void
 
