@@ -883,8 +883,10 @@ async function runOnBus(
   let stopSnapshots: (() => Promise<unknown>) | undefined
   /** The config bundle builds the run started (`startDeferredBuilds`), awaited at its end. */
   let bundling: Promise<void> | undefined
-  // Kept at the close, every exit's, in one transaction (`keepKeyRows`).
+  // Kept at the close, every exit's, in one transaction each: a write per
+  // key contended with the saves' index transactions (`keepKeyRows`).
   const keyRows = new Map<string, readonly TaskInputComponent[]>()
+  const entryRows = new Map<string, readonly TaskInputComponent[]>()
   const closeCache = async (): Promise<void> => {
     if (cacheClosed) return
     cacheClosed = true
@@ -894,6 +896,22 @@ async function runOnBus(
       keepKeyRows(indexDb(prepared.localCache), keyRows, Date.now())
     } catch {
       // History is observability: a read-only or full index keeps none.
+    }
+    try {
+      if (entryRows.size > 0)
+        indexDb(prepared.localCache)
+          .transaction(() => {
+            for (const [hash, rows] of entryRows) {
+              try {
+                prepared.localCache.recordInputs(hash, rows)
+              } catch {
+                // quiet: an entry pruned since its hit (another checkout's clean) takes no rows.
+              }
+            }
+          })
+          .immediate()
+    } catch {
+      // As the history: a read-only or full index keeps none.
     }
     cache.close()
     if (!liveOutlivesLock) live?.unlisten()
@@ -1427,7 +1445,21 @@ async function runOnBus(
     scope.later = (work) => later.push(work)
     // Outside CI, where `vx why` is asked: a CI machine's remote hits are
     // most of its run, and their rows cost it 7% (200 hits).
-    if (!ciContext.ci) scope.keepsRemoteHitRows = true
+    if (!ciContext.ci) {
+      scope.entryRowsKept = (hash) => {
+        if (entryRows.has(hash)) return true
+        try {
+          return (
+            indexDb(prepared.localCache)
+              .query('SELECT 1 FROM entry_inputs WHERE entry_hash = ?')
+              .get(hash) !== null
+          )
+        } catch {
+          return true
+        }
+      }
+      scope.keepEntryRows = (hash, rows) => entryRows.set(hash, rows)
+    }
     scope.keepKeyRows = (hash, rows) => keyRows.set(hash, rows)
     if (taskTimeoutDefault !== undefined) scope.timeout = taskTimeoutDefault
     if (cleanOutputs !== undefined) scope.cleanOutputs = cleanOutputs

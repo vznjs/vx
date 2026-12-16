@@ -105,7 +105,7 @@ async function restoreOrMiss(
   try {
     const restored = await restoreHit({ args, hash, hit, cacheOpStart: opStart, taskStartNs })
     if (inputs !== undefined) recordHitInputs(args, hash, inputs)
-    else if (hit.source === 'remote' && args.run.keepsRemoteHitRows === true)
+    else if (hit.source === 'remote' && !restoresCommitted(args, hit))
       keepRemoteHitRows(args, hash, keyRows)
     return restored
   } catch (err) {
@@ -117,23 +117,25 @@ async function restoreOrMiss(
 
 /**
  * A remote entry carries no key rows, so `vx why` on the next miss (a pull of
- * a team's cache, then an edit) named nothing. This machine's rows for the key
- * are kept as an uncached task's, once per key: the ones its key was described
- * from, else described again off the dependants' path (the run awaits them
- * before its end).
+ * a team's cache, then an edit) named nothing, here and in every checkout
+ * sharing the store. For a hit that restores no committed file, the rows this
+ * machine derived the key from are kept as the entry's: the ones its key was
+ * described from, else described again off the dependants' path (the run
+ * awaits them before its end).
  */
 function keepRemoteHitRows(
   args: ExecuteArgs,
   hash: string,
   keyRows: readonly TaskInputComponent[] | undefined,
 ): void {
-  if (args.run.keyRowsKept?.(hash) !== false) return
+  const keepEntryRows = args.run.keepEntryRows
+  if (keepEntryRows === undefined || args.run.entryRowsKept?.(hash) !== false) return
   const named = args.node.config.exec?.env?.secret
   const keep = (rows: TaskInputComponent[]): void => {
     markSecretRows(rows, named, {
       mask: secretMask([process.env, args.node.config.exec?.env?.define], named),
     })
-    args.run.keepKeyRows?.(hash, rows)
+    keepEntryRows(hash, rows)
   }
   if (keyRows !== undefined && keyRows.length > 0) return keep(keyRows.map((r) => ({ ...r })))
   if (args.run.later === undefined) return
@@ -178,16 +180,9 @@ async function remoteHitInputs(
   hash: string,
   hit: CacheEntry,
 ): Promise<TaskInputComponent[] | undefined> {
-  const git = args.run.gitFilesCache
-  if (git === undefined || args.run.cache.recordInputs === undefined) return undefined
-  const { projectDir } = args.node
-  const tracked = committedFiles(git, projectDir)
-  if (
-    !hit.outputFiles.some(
-      (rel) => !rel.startsWith(WORKSPACE_OUTPUT_PREFIX) && tracked(path.join(projectDir, rel)),
-    )
-  )
+  if (args.run.gitFilesCache === undefined || args.run.cache.recordInputs === undefined)
     return undefined
+  if (!restoresCommitted(args, hit)) return undefined
   try {
     const captured: TaskInputComponent[] = []
     const hashArgs = { ...hashArgsOf(args), probesAfterWrites: args.run.probesAfterWrites }
@@ -198,6 +193,21 @@ async function remoteHitInputs(
     // Proof only: without it the next run keys the file by its bytes.
     return undefined
   }
+}
+
+/**
+ * Whether the hit restores a file git tracks (or git is unknown): its entry's
+ * rows then prove such a file's bytes (`foldedStamps`), so only rows taken
+ * before the restore may be kept with it.
+ */
+function restoresCommitted(args: ExecuteArgs, hit: CacheEntry): boolean {
+  const git = args.run.gitFilesCache
+  if (git === undefined) return true
+  const { projectDir } = args.node
+  const tracked = committedFiles(git, projectDir)
+  return hit.outputFiles.some(
+    (rel) => !rel.startsWith(WORKSPACE_OUTPUT_PREFIX) && tracked(path.join(projectDir, rel)),
+  )
 }
 
 export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome> {
