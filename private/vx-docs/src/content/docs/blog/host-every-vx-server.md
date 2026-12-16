@@ -23,7 +23,7 @@ docker compose up -d
 ```
 
 Each server prints one green line when it is up. The full file is on
-[Servers](../../docs/servers/#run-all-three-with-docker-compose).
+[Servers](../../docs/servers/).
 
 ## Three servers, three plugins
 
