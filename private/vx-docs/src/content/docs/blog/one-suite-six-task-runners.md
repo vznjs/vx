@@ -1,26 +1,26 @@
 ---
-title: 'One test suite, six tools, the same 993 cases'
+title: 'One test suite, six tools, the same 2,058 cases'
 date: 2026-11-07T22:00:00Z
 authors:
   - vzn
 tags:
   - correctness
   - comparison
-excerpt: '993 task orchestration cases, compiled from the test suites of Nx, Turborepo, Vite Task, moon, Nix and vx, run sandboxed against all six. Every result is on one page.'
+excerpt: '2,058 task orchestration cases, compiled from the test suites of Nx, Turborepo, Vite Task, moon, Nix and vx, run sandboxed against all six. Every result is on one page.'
 ---
 
 Each case is a small workspace and the outcome a user would see. All six
-tools run the same 993 cases, each in a sandbox.
+tools run the same 2,058 cases, each in a sandbox.
 
 ```mermaid
 xychart-beta
-  title "Cases passed, of 993"
+  title "Cases passed, of 2,058"
   x-axis [vx, Nx, Turborepo, moon, "Vite Task", Nix]
-  y-axis "cases" 0 --> 993
-  bar [991, 646, 630, 581, 502, 479]
+  y-axis "cases" 0 --> 2058
+  bar [1989, 1351, 1325, 1211, 980, 1070]
 ```
 
-<small>vx 8cbc907 · Turborepo 2.11.10 · Nx 24.0.2 · Vite Task 1.4.0 · moon 2.6.5 · Nix 2.34.6 · 2026-11-11 · [every case](../../conformance/)</small>
+<small>vx main · Turborepo 2.11.10 · Nx 24.0.2 · Vite Task 1.4.0 · moon 2.6.5 · Nix 2.34.6 · 2026-12-16 · [every case](../../conformance/)</small>
 
 ## The cases come from every tool's own tests
 
@@ -46,12 +46,12 @@ marks each command as it starts and ends, so "ran" means it ran.
 
 | Group    | Cases | vx  | Nx  | Turborepo | moon | Vite Task | Nix |
 | -------- | ----: | --: | --: | --------: | ---: | --------: | --: |
-| graph    |   150 | 150 | 114 |        92 |   85 |        86 |  58 |
-| inputs   |   305 | 305 | 187 |       187 |  193 |       178 | 177 |
-| outputs  |   225 | 225 | 158 |       161 |  122 |       140 | 159 |
-| affected |    97 |  97 |  57 |        68 |   69 |         0 |   0 |
-| watch    |    31 |  31 |  27 |        28 |    0 |         0 |   0 |
-| sandbox  |    18 |  18 |   0 |         1 |    0 |         1 |  15 |
+| graph    |   295 | 288 | 228 |       186 |  179 |       172 | 101 |
+| inputs   |   499 | 486 | 349 |       342 |  352 |       315 | 348 |
+| outputs  |   327 | 316 | 229 |       239 |  196 |       213 | 237 |
+| affected |   195 | 195 | 130 |       149 |  153 |         0 |   0 |
+| watch    |   127 | 127 |  99 |       109 |    0 |         0 |   0 |
+| sandbox  |   150 | 150 |   0 |         1 |    0 |         1 | 110 |
 
 A case is N/A for a tool that does not have the feature at all, and an
 N/A case counts as not passed: its users cannot get that behaviour
@@ -72,8 +72,8 @@ passes or fails the case.
 Every case carries three or four sentences on what goes wrong without
 it. Here a second shell ran `$(id -u)`, a command nobody typed.
 
-vx misses 2 cases. Both need programs a dependency puts on PATH, which
-vx left to the tools you already have.
+vx passes all 1,989 cases it can run. The other 69 need features vx
+leaves out, and count as not passed.
 
 All cases, filters and each tool's detail: [Conformance](../../conformance/).
 More at [vznjs.github.io/vx](https://vznjs.github.io/vx/).
