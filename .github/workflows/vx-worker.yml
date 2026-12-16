@@ -30,7 +30,11 @@ jobs:
       # A worker of a run that is over cancels its own run.
       actions: write
     runs-on: ${{ fromJSON('{"hosted.small":"ubuntu-latest","hosted.arm":"ubuntu-24.04-arm","hosted.mac":"macos-latest"}')[inputs.size] }}
-    timeout-minutes: 25
+    # Above the longest run a worker serves, which ends it: the release run
+    # (npm.yml, 75) can hold one worker through the linux publish (30m),
+    # `release.npm.served` (30m) and `release.docker` (20m). At 25 GitHub
+    # cancelled that worker mid-run (v0.0.666).
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

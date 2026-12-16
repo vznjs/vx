@@ -1151,6 +1151,10 @@ export class Orchestrator extends RunReport<Worker> {
     for (const id of up) {
       const why = this.unmade.get(id)
       if (why !== undefined) {
+        // Said on its stream too: a row's frame is what the task wrote, and a
+        // result's stderr alone left v0.0.666's release row a bare "failed
+        // (exit 1)" when a lost worker's upstream failed being made again.
+        job.req.onStderr(`${why}\n`)
         job.resolve(result({ exitCode: 1, durationMs: 0 }, [{ text: `${why}\n`, err: true }]))
         return 'done'
       }
@@ -1225,7 +1229,7 @@ export class Orchestrator extends RunReport<Worker> {
             done(
               r.exitCode === 0
                 ? undefined
-                : `${id} ran again for it and failed (exit ${r.exitCode})`,
+                : `${id} ran again for it and failed (exit ${r.exitCode})${said(r.stdout + r.stderr)}`,
             ),
           reject: (err) =>
             done(
@@ -1869,7 +1873,13 @@ export class Orchestrator extends RunReport<Worker> {
     if (head.exitCode === 0 && node !== undefined && leaves(node))
       this.kept.set(task, { worker: a.id, req: job.req, need: job.need })
     this.pumpSoon()
-    if (job.again !== undefined) return job.resolve(result(head, []))
+    if (job.again !== undefined) {
+      // A failure's log comes along for the reason it gives its dependant:
+      // its own row is over, and v0.0.666's publish failed again unseen.
+      // quiet: unread, the reason still says it failed, and the cache warns its own faults.
+      const log = head.exitCode === 0 ? [] : await this.o.artifacts.output(key).catch(() => null)
+      return job.resolve(result(head, log ?? []))
+    }
     const restore = () =>
       this.o.artifacts.restore(key, {
         id: task,
@@ -2677,6 +2687,12 @@ function wiredLog(log: unknown): CapturedChunk[] | undefined {
     out.push({ text, err })
   }
   return out
+}
+
+/** `text` after a colon and a line break, or nothing when there is none. */
+function said(text: string): string {
+  const t = text.replace(/\n+$/, '')
+  return t === '' ? '' : `:\n${t}`
 }
 
 function result(r: WiredResult, log: readonly CapturedChunk[]): ExecuteResult {
