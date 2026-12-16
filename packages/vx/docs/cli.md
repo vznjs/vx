@@ -5017,17 +5017,20 @@ With no origin remote, fetch from its URL
 
 #### `VX_E_NO_GIT`
 
-vx needs git and found none: `git` is not on PATH (or the one there is
-not a program this system can run), or the workspace is not inside a git
-work tree. The message says which. Install git, or run
-`git init` in the workspace root, then re-run.
+vx needs git and found none: `git` is not on PATH (or cannot run
+there), or the workspace is not inside a git work tree.
+
+The message says which. Install git, or run `git init` in the
+workspace root, then re-run.
 
 #### `VX_E_GIT`
 
 A git command vx runs to read the diff or list a run's inputs failed.
-The message carries git's exit and its own words. When the system would
-not start git at all (a process limit: `ulimit -u`, a container's pids
-limit), the message says so: raise the limit and re-run.
+The message carries git's exit and its own words.
+
+When the system would not start git at all (a process limit:
+`ulimit -u`, a container's pids limit), the message says so: raise the
+limit and re-run.
 
 Run that command in the workspace to see why (a broken index, a missing
 object in a partial clone).
