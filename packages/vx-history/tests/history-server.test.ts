@@ -813,7 +813,10 @@ describe('HistoryServer', () => {
     }
   })
 
-  it('reads the URL over VX_HISTORY_URL, refusing one no request can carry', async () => {
+  // Reporting never fails a run (M 12-16): a job's VX_HISTORY_URL that no
+  // request can carry warns once and the server is not used, as otel()
+  // warns on its endpoint; the `url` option is still refused with the config.
+  it('reads the URL over VX_HISTORY_URL, warning on one no request can carry', async () => {
     const saved = Bun.env.VX_HISTORY_URL
     const warned: string[] = []
     const setup = (o: Parameters<typeof vxHistory>[0]) =>
@@ -821,17 +824,15 @@ describe('HistoryServer', () => {
     try {
       // Named as the workspace set it: it said `url`, an option never written.
       Bun.env.VX_HISTORY_URL = 'h.example'
-      await expect(setup({ ...NAMED }) as Promise<unknown>).rejects.toThrow(
-        'vxHistory(): VX_HISTORY_URL must be https (http only to 127.0.0.1, ::1 or localhost), got h.example',
-      )
+      await setup({ ...NAMED })
       Bun.env.VX_HISTORY_URL = 'https://h.example/v1'
-      await expect(setup({ ...NAMED }) as Promise<unknown>).rejects.toThrow(
-        "vxHistory(): VX_HISTORY_URL is the server's base, without /v1: https://h.example",
-      )
+      await setup({ ...NAMED })
       await setup({ ...NAMED, url: 'https://h.example/' })
       Bun.env.VX_HISTORY_URL = 'https://h.example/'
       await setup({})
       expect(warned).toEqual([
+        '[vx] vx-history: VX_HISTORY_URL must be https (http only to 127.0.0.1, ::1 or localhost), got h.example — the history server is not used',
+        "[vx] vx-history: VX_HISTORY_URL is the server's base, without /v1: https://h.example — the history server is not used",
         '[vx] vx-history: VX_HISTORY_URL names a server, but vxHistory() names no issuer and repository: the server is not asked',
       ])
     } finally {
@@ -843,15 +844,18 @@ describe('HistoryServer', () => {
   // A blank around the URL was taken: a trailing one kept the slash before
   // it, and each route went to `https://h.example/ /v1/…` (hardening,
   // 2026-11-23). Refused, as vxCache() refuses one.
-  it('refuses a url or VX_HISTORY_URL with blanks around it', async () => {
+  it('refuses a url, and warns on a VX_HISTORY_URL, with blanks around it', async () => {
     const saved = Bun.env.VX_HISTORY_URL
-    const setup = (o: Parameters<typeof vxHistory>[0]) =>
-      vxHistory(o).setup!({ ci: false, warn: () => undefined } as never)
     try {
       Bun.env.VX_HISTORY_URL = 'https://h.example/ '
-      await expect(setup({ ...NAMED }) as Promise<unknown>).rejects.toThrow(
-        'vxHistory(): VX_HISTORY_URL has blanks around it: "https://h.example/ "',
-      )
+      const warned: string[] = []
+      await vxHistory({ ...NAMED }).setup!({
+        ci: false,
+        warn: (m: string) => warned.push(m),
+      } as never)
+      expect(warned).toEqual([
+        '[vx] vx-history: VX_HISTORY_URL has blanks around it: "https://h.example/ " — the history server is not used',
+      ])
       expect(() => vxHistory({ ...NAMED, url: ' https://h.example' })).toThrow(
         'vxHistory(): url has blanks around it: " https://h.example"',
       )

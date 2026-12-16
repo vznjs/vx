@@ -71,6 +71,7 @@ export default {
 
 - It must be `https://`. `http://` is taken only to `127.0.0.1`, `::1` or `localhost`, since every request carries the CI token.
 - It takes no `?query` or `#fragment` (each route is appended to it), and no blanks around it.
+- A `url` that breaks these refuses the config. A `VX_HISTORY_URL` that does is warned about and not used: reporting never fails a run.
 
 `issuer` (the CI issuer's URL, as its tokens name it) and `repository` (`org/name` there) are required with a server. Nothing guesses them.
 

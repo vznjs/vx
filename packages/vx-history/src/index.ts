@@ -499,7 +499,7 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
         criticalPath([...nodes.values()], t, assumed)
       // With a history server, its numbers re-rank what has not started
       // when they land; the run never waits on them.
-      remote ??= await serverOf()
+      remote ??= await serverOf(ctx.warn)
       // The run's refs, as a remote cache reads them: its branch, the
       // branch it merges into, the default branch (`baseBranch`). `main`
       // was assumed, so a `master` or `baseBranch: 'trunk'` repository
@@ -568,14 +568,27 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
   // The run's history server, when one is named and the job has a token.
   let remote: HistoryServer | undefined
   // Loaded only when a server is named: every run evaluates the config.
-  const serverOf = async (): Promise<HistoryServer | undefined> => {
+  let envRefused = false
+  const serverOf = async (warn: (m: string) => void): Promise<HistoryServer | undefined> => {
     if ((options.url ?? Bun.env['VX_HISTORY_URL'] ?? '') === '') return undefined
     // VX_HISTORY_URL alone: the workspace names no repository to ask for,
     // so the URL is never read; parsed first, a malformed one failed the run.
-    if (named === undefined) return undefined
-    const m = await import('./history-server.js')
-    const url = serverUrlOf(options.url)
+    if (named === undefined || envRefused) return undefined
+    let url: string | undefined
+    try {
+      url = serverUrlOf(options.url)
+    } catch (err) {
+      // The option was checked with the config; a job's VX_HISTORY_URL is
+      // reporting, and reporting never fails a run (M 12-16).
+      if (options.url !== undefined) throw err
+      envRefused = true
+      warn(
+        `[vx] vx-history: ${(err as Error).message.replace(/^vxHistory\(\): /, '')} — the history server is not used`,
+      )
+      return undefined
+    }
     if (url === undefined) return undefined
+    const m = await import('./history-server.js')
     return new m.HistoryServer(url, named, Bun.env, fetch, headers, Bun.sleep, limits)
   }
   // What the run sends the history server, by task definition.
@@ -612,7 +625,7 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
       }
     | undefined
   hooks.setup = async (ctx) => {
-    remote ??= await serverOf()
+    remote ??= await serverOf(ctx.warn)
     // Off CI a run only reads, whatever token its shell holds: a copied
     // one wrote that machine's timings into CI's ref.
     if (remote?.writes === true && ctx.ci) {
@@ -652,7 +665,7 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
             ? '[vx] vx-history: this job gets no OIDC token for the history server (give it `permissions: id-token: write`): it reads only'
             : '[vx] vx-history: no CI token for the history server (name an id_tokens entry VX_HISTORY_TOKEN): it reads only',
         )
-    } else if ((options.url ?? Bun.env['VX_HISTORY_URL'] ?? '') !== '') {
+    } else if (!envRefused && (options.url ?? Bun.env['VX_HISTORY_URL'] ?? '') !== '') {
       ctx.warn(
         '[vx] vx-history: VX_HISTORY_URL names a server, but vxHistory() names no issuer and repository: the server is not asked',
       )
