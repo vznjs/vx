@@ -51,6 +51,9 @@ vx goes the other way. It is fast on its own, and every way to go
 faster still is open: add your own cache, history or CI machines,
 and nobody sells them back to you.
 
+It also had to scale. A company workspace holds thousands of projects,
+and the tool has to stay quick at that size, not only on a demo repo.
+
 The cache also had to be right. A key covers the files you list, and
 nothing checked that the list was complete. Miss one, and a green run
 ships stale bytes.
@@ -226,6 +229,17 @@ On real repositories, each tool on its own native config:
 | create-t3-turbo, nothing changed | %bench.real.create-t3-turbo.noop.vx% | %bench.real.create-t3-turbo.noop.rival% |
 
 <small>[Real repos](../../compare/real-repos/) · each row's commit, machine and date on that page</small>
+
+## Thousands of projects, still quick
+
+The workspace generator behind the benchmark above, at 10,000
+projects, running `build` on all of them, measured for this post:
+
+- nothing changed, whole workspace: **1.27 s**;
+- cold build, 10,000 `build` tasks: **21.4 s**;
+- `vx lock --check`: **3.16 s**.
+
+<small>linux x64, 4 cores · compiled vx at main 68e66be · `private/vx-bench/generate.ts` · 2026-12-16 · median of 3 runs, cold build one run</small>
 
 The design choices behind these numbers: [Why vx is fast](../why-vx-is-fast/)
 and [No daemon](../no-daemon/).
