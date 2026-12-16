@@ -61,7 +61,7 @@ it("the replay's `—` check probes each task's timings by index, at most two ro
 it("a mistyped task id is matched against the window's rows, a key range", () => {
   const lines = plans((h) => new LocalHistoryProvider(h).recentTaskIds())
   expect(scans(lines, 'runs')).toEqual([])
-  expect(lines).toContain('SEARCH main.runs USING INTEGER PRIMARY KEY (rowid>?)')
+  expect(lines).toContain('SEARCH r USING INTEGER PRIMARY KEY (rowid>?)')
 })
 
 it('the flaky list projects only the keys that failed or retried, by index', () => {

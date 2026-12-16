@@ -58,3 +58,34 @@ it("vx last --failed finds no other workspace's failure", () => {
 it('vx why has no previous run from another workspace', () => {
   expect(vx(ok, 'why', 'top#build').out).toContain('first recorded run of this task')
 })
+
+it("the workspace that owns the folder reads none of a guest clone's runs", async () => {
+  const owner = await makeWorkspace({ prefix: 'vx-last-owner-', rootName: 'top' })
+  const guest = await makeWorkspace({ prefix: 'vx-last-guest-', rootName: 'top' })
+  try {
+    await writeFile(
+      path.join(owner, 'vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'echo ok' } }, lint: { exec: { command: 'echo ok' } } } }\n`,
+    )
+    await writeFile(
+      path.join(guest, 'vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'exit 0' } }, lint: { exec: { command: 'exit 1' } } } }\n`,
+    )
+    const own = (...args: string[]) => {
+      const p = Bun.spawnSync({ cmd: [process.execPath, BIN, ...args], cwd: owner })
+      return p.stdout.toString() + p.stderr.toString()
+    }
+    const p = Bun.spawnSync({ cmd: [process.execPath, BIN, 'run', 'top#build'], cwd: owner })
+    expect(p.exitCode).toBe(0)
+    const g = Bun.spawnSync({
+      cmd: [process.execPath, BIN, 'run', 'top#lint'],
+      cwd: guest,
+      env: { ...process.env, VX_CACHE_DIR: path.join(owner, '.vx', 'cache') },
+    })
+    expect(g.exitCode).toBe(1)
+    expect(own('last', '--failed')).toContain('no failed runs')
+    expect(own('why', 'top#lint')).toContain('no runs of top#lint yet')
+  } finally {
+    for (const d of [owner, guest]) await rm(d, { recursive: true, force: true })
+  }
+}, 30_000)

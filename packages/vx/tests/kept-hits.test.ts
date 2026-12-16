@@ -373,7 +373,7 @@ it('`vx last` and its --sql read the hits a warm run kept', async () => {
 
 it("lists a run's kept hits in the order it packed them", async () => {
   const { root } = await warmWorkspace()
-  const cache = Cache.inspect(path.join(root, '.vx', 'cache'))
+  const cache = Cache.inspect(path.join(root, '.vx', 'cache'), root)
   const rows = listRuns(indexDb(cache), { limit: 100 })
   cache.close()
   expect(rows.map((r) => r.status)).toEqual([

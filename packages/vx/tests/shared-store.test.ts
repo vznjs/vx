@@ -109,7 +109,7 @@ function said(f: Fixture): { log: string[]; err: string[] } {
 /** Rows of `table` in a workspace's own index, read beside vx's handle. */
 function rows(f: Fixture, sql: string): unknown[] {
   // As a reading verb opens it: a hit's row is written out when a reader asks.
-  const cache = Cache.inspect(path.join(f.root, '.vx', 'cache'))
+  const cache = Cache.inspect(path.join(f.root, '.vx', 'cache'), f.root)
   try {
     expandHits(indexDb(cache))
     return indexDb(cache).query(sql).all()
@@ -380,7 +380,7 @@ describe('the shared store', () => {
   it("a reading verb's handle follows the store the index records", async () => {
     const a = await workspace()
     await build(a)
-    const cache = Cache.inspect(path.join(a.root, '.vx', 'cache'))
+    const cache = Cache.inspect(path.join(a.root, '.vx', 'cache'), a.root)
     try {
       expect(cache.storeDir).toBe(await store())
       expect(cache.stats().entryCount).toBe(1)
@@ -397,7 +397,7 @@ describe('the shared store', () => {
     const file = path.join(await store(), 'store.db')
     for (const f of [file, `${file}-wal`, `${file}-shm`]) rmSync(f, { force: true })
     await writeFile(file, '')
-    const cache = Cache.inspect(path.join(a.root, '.vx', 'cache'))
+    const cache = Cache.inspect(path.join(a.root, '.vx', 'cache'), a.root)
     try {
       expect(cache.stats().entryCount).toBe(0)
     } finally {

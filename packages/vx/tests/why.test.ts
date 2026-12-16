@@ -130,7 +130,7 @@ for (const m of ['query', 'prepare']) {
           .filter((s) => / FROM (main\.)?runs\b/.test(s))
       }
       const everyPair = (sql: string[]): boolean =>
-        sql.some((s) => s.includes('SELECT DISTINCT project, task FROM main.runs'))
+        sql.some((s) => s.includes('SELECT DISTINCT project, task FROM runs'))
       expect(everyPair(await sqlFor(['why', 'build']))).toBe(false)
       // Control: a miss still lists every pair, for its suggestions.
       expect(everyPair(await sqlFor(['why', 'buld']))).toBe(true)

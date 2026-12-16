@@ -1840,7 +1840,7 @@ describe('orchestrator: injected RemoteCacheLayer (RunOptions.remoteCache)', () 
         await Bun.write(path.join(fixture.root, 'packages', 'a', 'src', 'in.txt'), 'v2')
         expect((await offCi(false, () => run({ ...opts, remoteCache: mem.layer }))).ok).toBe(true)
 
-        const cache = Cache.inspect(path.join(fixture.root, '.vx', 'cache'))
+        const cache = Cache.inspect(path.join(fixture.root, '.vx', 'cache'), fixture.root)
         try {
           const db = indexDb(cache)
           const diffOf = (taskId: string) => {

@@ -4,7 +4,7 @@ export class Cache implements CacheLayer {
   readonly uploads: UploadTally
   readonly downloads: { count: number; bytes: number }
   readonly traffic: RemoteTraffic
-  static inspect(cacheDir: string, repoDir: string): Cache
+  static inspect(cacheDir: string, repoDir?: string): Cache
   constructor(
     cacheDir: string,
     localPolicy: { read: boolean; write: boolean } = { read: true, write: true },

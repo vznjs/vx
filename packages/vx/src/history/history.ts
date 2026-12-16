@@ -762,13 +762,20 @@ export class LocalHistoryProvider implements LocalHistory {
     // This read counts hits: the kept ones are written out first.
     expandHits(this.db)
     const rows = this.db
-      .query('SELECT DISTINCT project, task FROM main.runs WHERE id >= ? ORDER BY project, task')
-      .all(this.floor()) as { project: string; task: string }[]
+      .query('SELECT DISTINCT project, task FROM runs WHERE id >= ? ORDER BY project, task')
+      .all(this.floor(true)) as { project: string; task: string }[]
     return rows.map((r) => `${r.project}#${r.task}`)
   }
 
-  /** The first `runs` id of the newest `recent` invocations (see `loadFor`). */
-  private floor(): number {
+  /**
+   * The first `runs` id of the newest `recent` invocations (see `loadFor`).
+   * `scoped`: of this workspace's runs alone, for a verb naming its tasks
+   * (`scopeHistory`). Unscoped, every clone sharing the folder counts, as its
+   * rows do: the window is a timing hint, and timings are shared.
+   */
+  private floor(scoped = false): number {
+    const runs = scoped ? 'runs' : 'main.runs r JOIN main.run_ids k ON k.id = r.run'
+    const of = scoped ? 'run_id' : 'k.run_id'
     // The first row of each invocation in the window, a probe each: a
     // group-only run records a header and no row, and at the oldest slot the
     // window read the whole table.
@@ -780,8 +787,9 @@ export class LocalHistoryProvider implements LocalHistory {
          FROM (SELECT COALESCE(
                    (SELECT h.first_id FROM main.run_hits h JOIN main.run_ids k ON k.id = h.run
                     WHERE k.run_id = i.run_id),
-                   (SELECT MIN(id) FROM runs WHERE run_id = i.run_id)) AS first
-               FROM (SELECT run_id FROM invocations ORDER BY rowid DESC LIMIT ?) i)`,
+                   (SELECT MIN(${scoped ? 'id' : 'r.id'}) FROM ${runs} WHERE ${of} = i.run_id)) AS first
+               FROM (SELECT run_id FROM ${scoped ? 'invocations' : 'main.invocations'}
+                     ORDER BY rowid DESC LIMIT ?) i)`,
       )
       .get(this.recent) as { n: number; id: number | null; past: number }
     // Fewer invocations than the window (or none): the whole table is the window.

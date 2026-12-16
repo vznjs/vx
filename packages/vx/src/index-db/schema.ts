@@ -37,9 +37,10 @@ export function lazyStatement(db: Database, sql: string): ReturnType<Database['p
  * VACUUM drops it first: rebuilding `runs_run ON runs(run)` resolves `runs`
  * to the view and fails ("views may not be indexed").
  */
-const RUNS_VIEW = runsView(0)
+const RUNS_VIEW = runsView(undefined)
 
-function runsView(root: number): string {
+/** `root` undefined: every workspace's rows. */
+function runsView(root: number | undefined): string {
   return `CREATE TEMP VIEW IF NOT EXISTS runs AS
   SELECT r.id, r.hash, r.project, r.task, r.status, r.exit_code, r.duration_ms,
     r.forward_args, r.started_at, r.ended_at, k.run_id, r.cpu_ms, r.peak_rss_bytes,
@@ -48,10 +49,10 @@ function runsView(root: number): string {
     r.remote_error, r.peak_cores, r.avg_rss_bytes, r.placement, r.placement_cores,
     r.placement_memory, r.keyless_by, r.def, r.cpu_share, r.queued_ms,
     r.output_bytes, r.blocks, r.flaky_passes, r.flaky_failures
-  FROM main.runs r LEFT JOIN main.run_ids k ON k.id = r.run${root === 0 ? '' : ` WHERE k.root = ${root}`};`
+  FROM main.runs r LEFT JOIN main.run_ids k ON k.id = r.run${root === undefined ? '' : ` WHERE COALESCE(k.root, 0) = ${root}`};`
 }
 
-/** Each connection's workspace root in a shared cache folder (`scopeHistory`). */
+/** Each scoped connection's workspace root (`scopeHistory`). */
 const roots = new WeakMap<Database, number>()
 
 /** The `root` a connection's history rows carry: 0 unless `scopeHistory` named one. */
@@ -63,11 +64,13 @@ export function historyRoot(db: Database): number {
  * Show this connection only its own workspace's runs. Clones naming one
  * cache folder share its history tables: `vx last` in one showed another's
  * run, and `vx why` compared a task with another clone's. `root` is the
- * hash of the workspace's real path (`OutputIndex`'s stamps root), 0 for a
- * folder no other clone can name, which keeps the plain views.
+ * hash of the workspace's real path (`OutputIndex`'s stamps root), 0 for
+ * the workspace's own `.vx/cache`. A run there keeps the plain views
+ * (`always` false: nothing to pay); a reading verb scopes even root 0, as
+ * another clone may still name that folder.
  */
-export function scopeHistory(db: Database, root: number): void {
-  if (root === 0) return
+export function scopeHistory(db: Database, root: number, always = false): void {
+  if (root === 0 && !always) return
   roots.set(db, root)
   db.exec(`DROP VIEW IF EXISTS temp.runs; DROP VIEW IF EXISTS temp.invocations;
     ${runsView(root)}
@@ -83,9 +86,9 @@ export function dropHistoryViews(db: Database): { restore(): void } {
   db.exec('DROP VIEW IF EXISTS temp.runs; DROP VIEW IF EXISTS temp.invocations')
   return {
     restore() {
-      const root = historyRoot(db)
-      if (root === 0) db.exec(RUNS_VIEW)
-      else scopeHistory(db, root)
+      const root = roots.get(db)
+      if (root === undefined) db.exec(RUNS_VIEW)
+      else scopeHistory(db, root, true)
     },
   }
 }

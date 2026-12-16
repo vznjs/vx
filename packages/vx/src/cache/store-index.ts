@@ -657,7 +657,7 @@ export class StoreIndex {
         ? repoDir
         : undefined,
     )
-    scopeHistory(this.db, this.outputs.root)
+    scopeHistory(this.db, this.outputs.root, this.inspecting)
     this.folds = new IndexFoldMemo(this.db, this.write && !this.inspecting)
     this.localMemo = new LocalMemo(
       this.files,

@@ -216,7 +216,7 @@ async function resolveTarget(
     // the error's suggestions and the bare-name form only.
     const [project, task] = splitTaskId(target)
     const hit = db
-      .query('SELECT 1 FROM main.runs WHERE project = ? AND task = ? ORDER BY id DESC LIMIT 1')
+      .query('SELECT 1 FROM runs WHERE project = ? AND task = ? ORDER BY id DESC LIMIT 1')
       .get(project, task)
     if (hit !== null) return target
     // Named whole, the default build is the task asked about: no bare
@@ -240,7 +240,7 @@ async function resolveTarget(
     // by a failed `a#build`, made "build" read as run in both.
     const rows = db
       .query(
-        `SELECT project, MAX(status <> 'skipped') AS ran FROM main.runs WHERE task = ?
+        `SELECT project, MAX(status <> 'skipped') AS ran FROM runs WHERE task = ?
          GROUP BY project ORDER BY project`,
       )
       .all(target) as { project: string; ran: number }[]
@@ -381,7 +381,7 @@ export async function whyCmd(args: readonly string[]): Promise<number> {
         known !== null &&
         getInvocation(db, known) === null &&
         db
-          .query('SELECT 1 FROM main.runs WHERE project = ? AND task = ? LIMIT 1')
+          .query('SELECT 1 FROM runs WHERE project = ? AND task = ? LIMIT 1')
           .get(project, task) === null &&
         (await declares(at, asked, !target.includes('#'))) === 'task'
       )
