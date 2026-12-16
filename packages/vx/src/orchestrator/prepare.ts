@@ -660,7 +660,7 @@ async function loadScope(
     packageGraph: scope.packageGraph,
     configs: readLock,
     warn: warnOf(log),
-    ...(options.affected !== undefined ? { sparseLater: true } : {}),
+    sparseLater: true,
   }
   let loaded: LoadedProjects
   try {
@@ -940,8 +940,8 @@ async function buildGraph(
       nodes = graphOf(kept)
     }
   }
-  // What `--affected` kept is what runs: a project a sparse checkout left out
-  // is refused only now, when a kept task or one it depends on is its.
+  // A project a sparse checkout left out is refused only now, when a task
+  // the run kept or one it depends on is its.
   if (load.sparseLeft !== undefined) {
     const needed = new Map<string, SparseLeft>()
     for (const n of nodes.values()) {

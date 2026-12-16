@@ -395,11 +395,11 @@ interface LoadProjectsBase {
    */
   staged?: ReadonlyMap<string, ProjectEntry>
   /**
-   * An `--affected` run: a project a sparse checkout left out loads from the
-   * lock instead of refusing, named in `LoadedProjects.sparseLeft`, and the
-   * run refuses only when its final graph holds one of its tasks
-   * (`sparseRefusal`). Refused at load, every such run in a sparse checkout
-   * failed, though the diff reached none of those projects.
+   * A run: a project a sparse checkout left out is not refused at load but
+   * named in `LoadedProjects.sparseLeft`, and the run refuses only when its
+   * final graph holds one of its tasks (`sparseRefusal`). Refused at load,
+   * a run failed when any task of a loaded project named it, or a diff
+   * reached none of it.
    */
   sparseLater?: boolean
 }

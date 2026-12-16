@@ -108,6 +108,29 @@ it('a run that does not need the excluded project proceeds', async () => {
   expect(r.out).toContain('built')
 }, 30_000)
 
+it('a task whose project has another task needing the excluded project proceeds', async () => {
+  // Refused at load: a project's config naming `lib#build` in any task
+  // pulled lib in, though the task asked for needs nothing of it.
+  const git = gitIn(root)
+  git('sparse-checkout', 'disable')
+  await Bun.write(
+    path.join(root, 'packages/app/vx.config.mjs'),
+    `export default { tasks: { build: { exec: { command: 'echo built' }, dependsOn: ['lib#build'] }, lint: { exec: { command: 'echo linted' } } } }\n`,
+  )
+  expect((await vx(root, ['lock'])).code).toBe(0)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'lint')
+  git('sparse-checkout', 'set', '--no-cone', '/*', '!/packages/lib/')
+  const lint = await vx(root, ['run', 'app#lint', '--output-logs=full'])
+  expect([lint.code, lint.out.includes('linted'), lint.err]).toEqual([
+    0,
+    true,
+    expect.not.stringContaining('sparse'),
+  ])
+  const build = await vx(root, ['run', 'app#build'])
+  expect([build.code, build.out.includes('built'), build.err.trim()]).toEqual([1, false, REFUSAL])
+}, 30_000)
+
 it('--affected refuses the excluded project only when what it reaches needs it', async () => {
   // Every --affected run, and every graph-walking filter, loaded each
   // project and refused the left-out one, though the diff reached none of it.
