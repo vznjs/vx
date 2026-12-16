@@ -62,7 +62,7 @@ export interface Registry {
   /** `npm view <spec> version` succeeded. */
   has(spec: string): boolean
   /** `held`: npm refused it as a version it already holds. */
-  publish(dir: string): 'published' | 'held'
+  publish(dir: string): Promise<'published' | 'held'>
 }
 
 /**
@@ -76,12 +76,12 @@ export interface Registry {
  * publisher for kept every plugin after it at 0.0.646); the run fails after
  * them, naming the first.
  */
-export function publishAll(
+export async function publishAll(
   packages: Readonly<Array<{ name: string; dir: string; plugin?: boolean }>>,
   version: string,
   registry: Registry,
   log: (line: string) => void,
-): void {
+): Promise<void> {
   let failed: unknown
   for (const { name, dir, plugin } of packages) {
     log(`::group::npm publish ${name}@${version} (${dir})`)
@@ -93,7 +93,7 @@ export function publishAll(
       // on npm's refusal to publish it twice.
       let sent: 'published' | 'held' | undefined
       try {
-        sent = registry.publish(dir)
+        sent = await registry.publish(dir)
       } catch (e) {
         if (plugin !== true) throw e
         failed ??= e
@@ -122,9 +122,9 @@ export async function publishSettled(
 ): Promise<void> {
   const at = packages.findIndex((p) => p.name === '@vzn/vx')
   if (at === -1) return publishAll(packages, version, registry, log)
-  publishAll(packages.slice(0, at), version, registry, log)
+  await publishAll(packages.slice(0, at), version, registry, log)
   await settle(packages.slice(0, at).map((p) => p.name))
-  publishAll(packages.slice(at), version, registry, log)
+  await publishAll(packages.slice(at), version, registry, log)
 }
 
 /** npm's refusal of a version the registry already holds (E403). */
@@ -369,17 +369,24 @@ async function publish(os: Os, version: string): Promise<void> {
       has: (spec) =>
         Bun.spawnSync({ cmd: [npm, 'view', spec, 'version'], stdout: 'ignore', stderr: 'ignore' })
           .exitCode === 0,
-      publish: (dir) => {
-        const r = Bun.spawnSync({
+      publish: async (dir) => {
+        const p = Bun.spawn({
           cmd: publishCommand(npm, dir, tag),
           stdout: 'inherit',
           stderr: 'pipe',
         })
-        const err = r.stderr.toString()
-        process.stderr.write(err)
-        if (r.exitCode === 0) return 'published'
+        // Streamed as it comes: a publish killed by its timeout still shows
+        // what npm said; read whole only for the refusal below.
+        let err = ''
+        const dec = new TextDecoder()
+        for await (const chunk of p.stderr) {
+          process.stderr.write(chunk)
+          err += dec.decode(chunk, { stream: true })
+        }
+        const code = await p.exited
+        if (code === 0) return 'published'
         if (heldAlready(err)) return 'held'
-        throw new Error(`npm publish ${dir} failed (exit ${r.exitCode})`)
+        throw new Error(`npm publish ${dir} failed (exit ${code})`)
       },
     },
     // The darwin ones too, which their Mac worker publishes meanwhile.
