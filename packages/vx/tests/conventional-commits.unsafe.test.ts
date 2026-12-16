@@ -31,6 +31,8 @@ it("the PR's title is a Conventional Commits header", () => {
 // subject cannot change without rewriting the branch every landed PR
 // shares (2026-10-28).
 const KNOWN = new Set([
+  // #6435's, 73 chars; the branch takes no force push.
+  'a248d94c2e8ab126d1184750a902e6cd04f7f6c0',
   // #6425's leftover-directory fix, pushed before its subject was cut: 73 chars.
   '7c2ba4360398c296208f329aea6cde3c7d32b383',
   // #6247's worktree-top fix, pushed before its subject was cut: 72 chars.

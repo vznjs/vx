@@ -925,6 +925,7 @@ async function runOnBus(
     warnNoRemote(prepared, options, log)
     const windows = options.handoff?.commandWindows ?? commandWindows()
     const trailing = new TrailingOutputs()
+    const later: Promise<unknown>[] = []
     const deferredOutputs = new DeferredOutputs({
       nodes,
       cache,
@@ -1414,6 +1415,7 @@ async function runOnBus(
         return true
       }
     }
+    scope.later = (work) => later.push(work)
     scope.keepKeyRows = (hash, rows) => {
       try {
         keepKeyRows(indexDb(prepared.localCache), hash, rows, Date.now())
@@ -1783,6 +1785,7 @@ async function runOnBus(
     // What is still coming to this machine is the run's too: it ends with
     // every file here, as a run that waited for each did.
     await trailing.settle()
+    await Promise.all(later)
     for (const l of trailing.lost)
       warnOf(log)(`[vx] ${l.id} ran, and its files did not come back to this machine: ${l.message}`)
     // Every save has landed: the inputs under them, once more (upstream-inputs.ts).
