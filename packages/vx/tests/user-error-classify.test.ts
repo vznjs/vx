@@ -215,6 +215,19 @@ describe('a git that could not be spawned', () => {
       "vx requires git — failed to spawn 'git' (working dir: /work/repo). Install git and re-run.",
     )
   })
+
+  it('names a process limit, not an install, when git could not start', () => {
+    const err = gitSpawnRefusal(
+      '/work/repo',
+      Object.assign(new Error("EAGAIN: resource temporarily unavailable, posix_spawn 'git'"), {
+        code: 'EAGAIN',
+      }),
+    )
+    expect(err.code).toBe('VX_E_GIT')
+    expect(err.message).toContain('vx could not start git (EAGAIN, working dir: /work/repo)')
+    expect(err.message).toContain('process limit (ulimit -u')
+    expect(err.message).not.toContain('Install git')
+  })
 })
 
 // A worktree bound into a container without its main checkout: its `.git`

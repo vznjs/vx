@@ -1084,7 +1084,8 @@ export function isTmpdirRefusal(err: unknown): err is NodeJS.ErrnoException // a
 export const TMPDIR_HINT: string // "point TMPDIR at a writable directory"
 
 export function isExecutableMissing(err: unknown): boolean // Bun's ENOENT for a spawn that could not run at all
-export function gitSpawnRefusal(cwd: string): UserError // the one refusal for a git that is not on PATH, VX_E_NO_GIT
+export function gitSpawnRefusal(cwd: string, err?: unknown): UserError // a git not on PATH, VX_E_NO_GIT; one that could not start (EAGAIN, ENOEXEC), VX_E_GIT
+export function isSpawnRefused(err: unknown): boolean // a spawn the system answered with an errno: git never ran
 export function notAWorkTree(cwd: string, stderr?: string): UserError // the one refusal for a directory git does not track, VX_E_NO_GIT
 export function gitFailure(cwd: string, args: string, exitCode: number, stderr: string): UserError // a git that failed in cwd: notAWorkTree, else VX_E_GIT
 
@@ -1152,6 +1153,9 @@ one, else says `threw <value>` (`tests/plugin-thrown-values.test.ts`).
 `isExecutableMissing(err)` is Bun's `ENOENT` for a spawn that could not
 run at all, and `gitSpawnRefusal(cwd)` the one `UserError` for a git that
 is not on PATH — the input enumeration and `--affected` say it (item 241): install git, not "git init".
+Given the spawn's error, a git that is there but could not start (`EAGAIN`
+under `ulimit -u`, a binary this system cannot run) is named as that,
+never as an install; `isSpawnRefused(err)` tells such a spawn at every git call site.
 
 `configErrorFrame(message, cwd)` (`src/util/config-frame.ts`) is how
 `bin.ts` and `vx lock` print a config refusal: from the message the schema writes

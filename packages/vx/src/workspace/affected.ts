@@ -12,7 +12,7 @@ import {
   gitEnv,
   gitSpawnRefusal,
   ignoreCaseLies,
-  isExecutableMissing,
+  isSpawnRefused,
   isInstalledPath,
   isUserError,
   keysSorted,
@@ -57,7 +57,7 @@ function spawnGitSync(
       stderr,
     })
   } catch (err) {
-    if (isExecutableMissing(err)) throw gitSpawnRefusal(cwd)
+    if (isSpawnRefused(err)) throw gitSpawnRefusal(cwd, err)
     throw err
   }
 }
@@ -79,7 +79,7 @@ function spawnGit(
       stderr: 'pipe',
     })
   } catch (err) {
-    if (isExecutableMissing(err)) throw gitSpawnRefusal(cwd)
+    if (isSpawnRefused(err)) throw gitSpawnRefusal(cwd, err)
     throw err
   }
 }
@@ -2202,7 +2202,7 @@ async function fetchOrigin(workspaceRoot: string, args: string[]): Promise<boole
     else noteFetchFailure(workspaceRoot, err)
     return exit === 0
   } catch (err) {
-    if (isExecutableMissing(err)) throw gitSpawnRefusal(workspaceRoot)
+    if (isSpawnRefused(err)) throw gitSpawnRefusal(workspaceRoot, err)
     throw err
   }
 }

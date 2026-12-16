@@ -162,8 +162,8 @@ export function gitRefusal(dir: string): UserError | undefined {
       stdout: 'ignore',
       stderr: 'pipe',
     })
-  } catch {
-    return gitSpawnRefusal(dir)
+  } catch (err) {
+    return gitSpawnRefusal(dir, err)
   }
   if (proc.exitCode === 0) return undefined
   return notAWorkTree(dir, new TextDecoder().decode(proc.stderr).trim())
@@ -1367,8 +1367,8 @@ export function runGitLsFiles(cwd: string, env = gitEnv()): GitLsResult {
       stdout: 'pipe',
       stderr: 'pipe',
     })
-  } catch {
-    throw gitSpawnRefusal(cwd)
+  } catch (err) {
+    throw gitSpawnRefusal(cwd, err)
   }
   if (proc.exitCode !== 0) {
     // Not a work tree, or git failing in one: either way the inputs
@@ -1401,8 +1401,8 @@ function listTracked(dir: string): string[] {
       stdout: 'pipe',
       stderr: 'pipe',
     })
-  } catch {
-    throw gitSpawnRefusal(dir)
+  } catch (err) {
+    throw gitSpawnRefusal(dir, err)
   }
   if (proc.exitCode !== 0) {
     const stderr = new TextDecoder().decode(proc.stderr).trim()
@@ -2615,6 +2615,7 @@ export async function startGitEnumeration(
   // bulk-populate costs max(ls-files, status) wall time, not the sum
   // (status alone is ~74 ms on a 1000-project tree; serial spawning
   // was a measurable warm-path regression vs the pre-OID code).
+  let spawnError: unknown
   const spawnGit = async (
     args: string[],
     stdin?: string,
@@ -2671,7 +2672,8 @@ export async function startGitEnumeration(
       }
       const { text, undecodable } = decodeGitZ(stdout)
       return { exitCode, stdout: text, stderr, undecodable }
-    } catch {
+    } catch (err) {
+      spawnError ??= err
       return null
     } finally {
       if (fd !== undefined) closeSync(fd)
@@ -2847,7 +2849,7 @@ export async function startGitEnumeration(
     }
   }
   if (ls === null) {
-    throw gitSpawnRefusal(workspaceRoot)
+    throw gitSpawnRefusal(workspaceRoot, spawnError)
   }
   if (parsedLs === undefined)
     throw gitFailure(workspaceRoot, 'ls-files', ls.exitCode, ls.stderr.trim())
