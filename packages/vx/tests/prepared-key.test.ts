@@ -7,6 +7,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import type { Logger } from '../src/report/index.js'
+import { MASKED, holdSecret } from '../src/util/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
@@ -96,4 +97,42 @@ it('a task that waited for its slot restores the hit its lookup found while it w
   expect(again.outcomes.map((o) => o.node.id).slice(0, 2)).toEqual(['b#gen', 'w#slow'])
   expect(again.outcomes.find((o) => o.node.id === 'b#build')?.status).toBe('cache-hit')
   expect(await readFile(path.join(b, 'out.txt'), 'utf8')).toBe('old')
+}, 30_000)
+
+it('a secret held while a task waited for its slot is masked in its output', async () => {
+  // `w#hold` ranks first and holds the one slot; b#build's lookup misses
+  // meanwhile, so its mask is built before the secret below is held.
+  const secret = `vx-held-${process.pid}-${Date.now()}`
+  await addProject(root, 'w', {
+    config: `export default { tasks: {
+      hold: { exec: { command: 'sleep 0.6' } },
+      after: { exec: { command: 'true' }, dependsOn: ['hold'] },
+    } }\n`,
+  })
+  await addProject(root, 'b', {
+    config: `export default { tasks: {
+      build: {
+        exec: { command: 'echo ${secret}' },
+        inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+      },
+    } }\n`,
+    files: { 'src/in.txt': 'in' },
+  })
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n')
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'fixture')
+
+  let out = ''
+  const timer = setTimeout(() => holdSecret(secret), 300)
+  const result = await run({
+    cwd: root,
+    tasks: ['hold', 'after', 'build'],
+    concurrency: 1,
+    log: { ...logger, taskStdout: (_node, chunk) => (out += chunk) },
+  })
+  clearTimeout(timer)
+  expect(result.ok).toBe(true)
+  expect(result.outcomes[0]?.node.id).toBe('w#hold')
+  expect(out).toContain(MASKED)
+  expect(out).not.toContain(secret)
 }, 30_000)
