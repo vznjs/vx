@@ -108,21 +108,12 @@ describe('a glob input that matches a git-ignored file', () => {
     expect(await runTask('deep')).toEqual([])
   })
 
-  // `['**']` over a Vite app keyed everything but the ignored `.env.local`
-  // the build reads, and said nothing: the old build came back after an edit.
-  it('is named under a `**` glob when it is a .env file beside the config', async () => {
-    expect(await runTask('all', 'web')).toEqual([
-      "[vx] web#all: inputs leave out git-ignored .env.local (matched by **) — a glob reads only what git lists; name it as a literal input ('.env.local') to key on it",
-    ])
+  // No file name is special to vx (M 2026-12-08): a `**` glob keys what git
+  // lists, and an ignored `.env.local` under it is the config's to name.
+  it('says nothing under a `**` or `dir/**` glob, whatever the file is called', async () => {
+    expect(await runTask('all', 'web')).toEqual([])
     expect(await runTask('all', 'web2')).toEqual([])
-  })
-
-  // Vite's `envDir: 'env'`: `env/**` keyed the tracked files there and left
-  // the ignored `env/.env.local` the build reads out, in silence.
-  it('is named under a `dir/**` glob when it is a .env file in that directory', async () => {
-    expect(await runTask('envdir')).toEqual([
-      "[vx] app#envdir: inputs leave out git-ignored env/.env.local (matched by env/**) — a glob reads only what git lists; name it as a literal input ('env/.env.local') to key on it",
-    ])
+    expect(await runTask('envdir')).toEqual([])
   })
 
   // turbo()'s `.env` probe prints each file's path and bytes, so the key
