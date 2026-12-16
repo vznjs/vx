@@ -55,7 +55,7 @@ but three gaps remain against the owner's directive:
 3. **vx-cloud reaches into core's private store.** `packages/cloud/src/cli/serve.ts`
    opens core's `cache.db` directly (`new Cache(cacheDir)`) and runs the 25
    `metrics.ts` queries over it. That couples the cloud service to core's on-disk
-   schema (SCHEMA v22, bumped freely as a pre-alpha internal format) and means
+   schema (SCHEMA v22, bumped freely as an alpha internal format) and means
    "hosted vx-cloud" is impossible without shipping the developer's cache file.
    The owner wants cloud to **ingest exported data into its own store** and serve
    the dashboard from there; core's `cache.db` becomes private.

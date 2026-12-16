@@ -150,7 +150,7 @@ Speed, same commands on the same machine: [benchmarks](https://vznjs.github.io/v
 
 ## Status
 
-**Pre-alpha.** This workspace lints, tests and builds itself with vx.
+**Alpha.** This workspace lints, tests and builds itself with vx.
 The config may still change before 1.0.
 
 vx takes issues, not pull requests: report a bug or ask for a feature in

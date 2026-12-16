@@ -2349,7 +2349,7 @@ hit replays it with pure SQL, never decompressing the artifact).
 
 `schema_meta.version` is the gate: an index written by any other
 `SCHEMA_VERSION`, earlier or newer, is reset by the first run that opens
-it (pre-alpha: no migrations; the index is an inventory,
+it (alpha: no migrations; the index is an inventory,
 2026-10-06): every table but `schema_meta` is dropped and recreated,
 so each comes back in its current shape (`output_dirs` kept an
 earlier vx's columns). The check, drop, re-create
@@ -2846,7 +2846,7 @@ moat.
 - **One artifact = one wire payload.** The same tar.zst bytes serve
   local storage and the remote round-trip — no repacking.
 - **One handle, one schema-meta sentinel.** An older schema drops
-  and recreates every table but `schema_meta` (pre-alpha) — there's no migration code to maintain.
+  and recreates every table but `schema_meta` (alpha) — there's no migration code to maintain.
 
 ## Performance characteristics
 
@@ -3319,7 +3319,7 @@ breaking footer).
   entries no longer keep a trusted OID (they sit at stage 0 and
   `git status` reports nothing for them, so a sparse-checkout path
   that was absent from disk still counted as an input). The schema
-  gate drops + recreates on the version mismatch (pre-alpha, no
+  gate drops + recreates on the version mismatch (alpha, no
   migration), so this costs one cold rebuild.
 - **SCHEMA v21 → v22 (no `CACHE_VERSION` bump)**: Tier-3 dashboard
   tables — `invocations` (one header row per `vx run` with command,
@@ -3333,7 +3333,7 @@ breaking footer).
   already fed to `Cache.key()` (captured via a pure side-channel,
   `CacheKeyInput.captureInto`, at the same fold sites — only on a miss),
   so existing artifacts stay valid and `CACHE_VERSION` stays `v24`. The
-  schema gate drops + recreates on the version mismatch (pre-alpha, no
+  schema gate drops + recreates on the version mismatch (alpha, no
   migration).
 - **v23 → v24**: exclude `.vx/projects.lock` from the input file set
   globally (`ALWAYS_IGNORE` in `cache/inputs.ts`). The lockfile is

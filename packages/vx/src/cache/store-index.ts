@@ -425,7 +425,7 @@ export class StoreIndex {
     })
 
     // The schema gate runs before the schema lands, so a changed table takes
-    // effect. Pre-alpha: no migrations, drop and recreate. Orphaned artifacts
+    // effect. Alpha: no migrations, drop and recreate. Orphaned artifacts
     // are never seen by a lookup (rows first), a re-save renames over them, and
     // prune unlinks the rest.
     //

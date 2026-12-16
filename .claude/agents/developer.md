@@ -45,7 +45,7 @@ src/`. All three must pass before you push.
   comments that wouldn't confuse a future reader.
 - **No defensive checks for impossible cases.** Trust internal
   invariants. Validate at boundaries.
-- **No feature flags / backwards-compat shims.** Pre-alpha; we just
+- **No feature flags / backwards-compat shims.** Alpha; we just
   change the code.
 - **Imports use `.js` extensions** (TypeScript convention for ESM-NodeNext
   even though Bun resolves `.ts` directly). Bun handles both; tsc
