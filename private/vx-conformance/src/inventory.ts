@@ -1456,6 +1456,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-timing',
     'watch-tracked-output-notice',
     'watch-ws-import-in-project',
+    'why-rows-free',
     'workspace-files-shared-memo',
     'workspace-output-config',
     'written-rows',

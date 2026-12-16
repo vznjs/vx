@@ -178,25 +178,71 @@ export async function computeTaskHash(args: ComputeHashArgs): Promise<string> {
 async function taskHash(args: ComputeHashArgs): Promise<string> {
   const end = span('task hash')
   try {
+    const sink = keyRowsSink(args)
+    const derive = async (): Promise<string> => {
+      const rows: TaskInputComponent[] | undefined = sink === undefined ? undefined : []
+      const a = rows === undefined ? args : { ...args, captureInto: rows }
+      const key = await args.cache.key(await knownIdentities(a, (await resolveKeyInput(a)).input))
+      if (rows !== undefined && rows.length > 0) sink!(key, rows)
+      return key
+    }
     const folds = args.captureInto === undefined ? args.hashCache?.folds : undefined
     const token = folds === undefined ? undefined : filesToken(inputsArgs(args))
-    if (folds === undefined || token === undefined) {
-      return await args.cache.key(await knownIdentities(args, (await resolveKeyInput(args)).input))
-    }
+    if (folds === undefined || token === undefined) return await derive()
     // The files fold last, so a fold up to them seeded into their token
     // names the key the whole fold would: the files go unresolved.
     const head = foldHead((await resolveKeyInput(args, true)).input)
     const probe = FOLD_PARTS.token(FOLD_MEMO_VERSION, { head, files: token })!
     const known = folds.get(args.node.id, probe)
     if (known !== undefined) return known
-    const key = await args.cache.key(
-      await knownIdentities(args, (await resolveKeyInput(args)).input),
-    )
+    const key = await derive()
     folds.set(args.node.id, probe, key)
     return key
   } finally {
     end()
   }
+}
+
+/**
+ * Where a run's key rows go, for `vx why`, taken by the derivation that first
+ * finds a key, wherever the run asks it (up front or at its turn): a no-op
+ * task's always (a dependant's moved key leads into them), a cached task's
+ * when `all` (outside CI, for the entry a remote may serve it). A key a fold
+ * memo names was derived, and its rows taken, by an earlier run. Nothing is
+ * derived twice for them.
+ */
+interface KeyRowsSink {
+  all: boolean
+  take(node: TaskNode, hash: string, rows: TaskInputComponent[]): void
+}
+
+const keyRowSinks = new WeakMap<HashCache, KeyRowsSink>()
+
+/** Sends the run's key rows to `sink` (`KeyRowsSink`). */
+export function keepKeyRowsOf(hashCache: HashCache, sink: KeyRowsSink): void {
+  keyRowSinks.set(hashCache, sink)
+}
+
+/** Rows a cached task's own describe captured, for the sink. */
+export function offerKeyRows(
+  args: ComputeHashArgs,
+  hash: string,
+  rows: TaskInputComponent[],
+): void {
+  const sink = args.hashCache === undefined ? undefined : keyRowSinks.get(args.hashCache)
+  if (sink?.all === true && rows.length > 0) sink.take(args.node, hash, rows)
+}
+
+function keyRowsSink(
+  args: ComputeHashArgs,
+): ((hash: string, rows: TaskInputComponent[]) => void) | undefined {
+  if (args.captureInto !== undefined || args.hashCache === undefined) return undefined
+  const sink = keyRowSinks.get(args.hashCache)
+  if (sink === undefined) return undefined
+  const { config } = args.node
+  const noOp = isGroupTask(args.node) && config.inputs !== undefined
+  if (!noOp && !(sink.all && config.cache === true)) return undefined
+  return (hash, rows) => sink.take(args.node, hash, rows)
 }
 
 /**

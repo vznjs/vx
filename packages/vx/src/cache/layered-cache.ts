@@ -15,6 +15,7 @@ import {
   type Cache,
   type CacheEntry,
   type CacheGetContext,
+  type TaskInputRow,
   type DeclaredOutputs,
   type CacheKeyInput,
   type CacheLayer,
@@ -218,6 +219,12 @@ export interface RemoteCacheLayer {
 export class LayeredCache implements CacheLayer {
   /** A remote layer is composed in by construction — see `CacheLayer.hasRemote`. */
   readonly hasRemote = true
+  /**
+   * The key rows this machine derived `hash` from, kept with an entry a
+   * remote serves in its ingest's own transaction (`vx why`): an artifact
+   * carries none. Set by a run outside CI.
+   */
+  keyRowsFor?: (hash: string) => readonly TaskInputRow[] | undefined
 
   private readonly lanes: readonly RemoteLane[]
   /** Each key `save` uploaded: whether a remote took it (`uploaded`). */
@@ -533,6 +540,8 @@ export class LayeredCache implements CacheLayer {
       durationMs: durationOf(remoteBody.durationMs),
       ...(ctx?.outputs !== undefined ? { outputs: ctx.outputs } : {}),
     }
+    const rows = this.keyRowsFor?.(hash)
+    if (rows !== undefined) meta.inputComponents = rows
     let abandon = (): void => {}
     const abandoned = new Promise<typeof STOPPED>((resolve) => (abandon = () => resolve(STOPPED)))
     const dl: Download = { start: performance.now(), received: 0, abandon }

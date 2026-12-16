@@ -2687,9 +2687,10 @@ CREATE TABLE lockfile_memos (
 -- id). Written INSIDE the entry-save transaction on a cache MISS, via
 -- INSERT OR IGNORE. A remote hit (an ingest carries none) gets the rows
 -- this machine derived its key from: when it restores a file git
--- tracks, and outside CI at the run's close, so `vx why` in any
--- checkout sharing the store can name what moved. A local hit writes
--- nothing here. The "why did this re-run?" diff resolves a
+-- tracks, and outside CI in the ingest's own transaction, from the
+-- derivation the key needed anyway (no describe or write of its own), so
+-- `vx why` in any checkout sharing the store can name what moved. A local
+-- hit writes nothing here. The "why did this re-run?" diff resolves a
 -- run to its task hash (runs.hash), then joins two entries' components
 -- over (kind, name), no recompute. v34: one row per entry, the
 -- components one JSON array (a row per component cost a b-tree insert
