@@ -43,21 +43,25 @@ The [Quickstart](../../quickstart/) takes five minutes.
 
 ## Why vx exists
 
-Task runners grew up around a business model. The runner is free, and
-the parts a team needs at scale sit behind an account: the shared cache,
-spreading CI over machines, the run history.
+An open tool should not slow you down, cap what you can do, and then
+charge you to go faster. Too often the free runner is the slow part,
+and speed is what you pay for.
 
-The cache itself was built on trust. A key covers the files you list,
-and nothing checks that the list is complete. Miss one, and a green run
+vx goes the other way. It is fast on its own, and every way to go
+faster still is open: add your own cache, history or CI machines,
+and nobody sells them back to you.
+
+The cache also had to be right. A key covers the files you list, and
+nothing checked that the list was complete. Miss one, and a green run
 ships stale bytes.
 
-We wanted three things no tool had together:
+So vx is built for three things:
 
 - a cache that can **prove** it is right;
 - a run that is fast with **nothing** kept alive between runs;
 - every part, from the cache to the CI machines, **yours** to run.
 
-So we built vx. [What vx is, and what it refuses to be](../what-vx-is/)
+[What vx is, and what it refuses to be](../what-vx-is/)
 has the long version.
 
 ## A task is a command, its inputs and its outputs
