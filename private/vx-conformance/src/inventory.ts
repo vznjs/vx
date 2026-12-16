@@ -1253,6 +1253,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'output-log',
     'output-memory.unsafe',
     'output-stamps-link',
+    'output-stamps-shared-save',
     'output-stamps-scale',
     'package-entry-shims.unsafe',
     'package-graph',

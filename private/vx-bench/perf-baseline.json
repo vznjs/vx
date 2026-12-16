@@ -5,7 +5,7 @@
         "hash xxh3": 1485,
         "spawn git": 5,
         "spawn sh": 1,
-        "sqlite statement": 750
+        "sqlite statement": 752
       },
       "up-to-date run @25": {
         "hash xxh3": 673,
@@ -26,12 +26,12 @@
         "hash blob update": 2,
         "hash xxh3": 897,
         "spawn git": 3,
-        "sqlite statement": 222
+        "sqlite statement": 224
       },
       "cold run @100": {
         "hash xxh3": 5984,
         "spawn git": 7,
-        "sqlite statement": 2855
+        "sqlite statement": 2857
       },
       "up-to-date run @100": {
         "hash xxh3": 2698,
@@ -52,7 +52,7 @@
         "hash blob update": 2,
         "hash xxh3": 3422,
         "spawn git": 3,
-        "sqlite statement": 723
+        "sqlite statement": 725
       }
     },
     "time": {
