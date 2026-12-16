@@ -63,6 +63,8 @@ export async function describeMiss(
   policy: TaskPolicy,
   env: NodeJS.ProcessEnv,
   pre?: PreDescribed,
+  /** Built while it waited (`prepareKey`), `pre`'s rows marked with it. */
+  ready?: TaskSecrets,
 ): Promise<{ inputs: MissInputs; secrets: TaskSecrets }> {
   const { node } = args
   const cfg = node.config
@@ -97,8 +99,11 @@ export async function describeMiss(
             ownWsOutput?.(relPosix(args.run.workspaceRoot, f.path)) !== true,
         )
 
-  const secrets = new TaskSecrets(env, policy.exec)
-  markSecretRows(captured, cfg.exec?.env?.secret, secrets)
+  let secrets = ready
+  if (secrets === undefined || pre === undefined) {
+    secrets ??= new TaskSecrets(env, policy.exec)
+    markSecretRows(captured, cfg.exec?.env?.secret, secrets)
+  }
   const inputs = described?.inputs
   const inputChanges =
     described !== undefined ? args.run.explainMiss?.(node.id, captured) : undefined

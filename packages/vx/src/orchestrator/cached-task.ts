@@ -40,7 +40,7 @@ import {
 } from './miss-inputs.js'
 import { missOutcome } from './miss-outcome.js'
 import { type SaveFacts, withCheckFacts } from './miss-save.js'
-import { AttemptSignal, AttemptStream, type MissRun } from './miss-run.js'
+import { AttemptSignal, AttemptStream, type MissRun, TaskSecrets } from './miss-run.js'
 import { getContext } from './remote-prefetch.js'
 import { forwardedSignal } from './signals.js'
 import {
@@ -181,7 +181,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   // When the task started, as an offset from run start, for EVERY outcome
   // (hits included), so the timeline shows when each task actually ran.
   const taskStartNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
-  const { hash, pre, got } = await keyFor(args, policy)
+  const { hash, pre, got, miss } = await keyFor(args, policy)
 
   // The local no-op half of `exec.remote: 'only'`: no remote executor took
   // the task, so it succeeds without running. The hash was still computed:
@@ -206,9 +206,11 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   // It will spawn: the first such task starts the spare shells.
   if (isLocalExecutor(args.executor) && node.config.exec?.sandbox === undefined) warmSpares()
 
-  const env = taskEnv(node, policy.exec, args.run.workspaceRoot)
+  // Built while it waited for its slot when the lookup missed there.
+  const ready = await miss
+  const env = ready?.env ?? taskEnv(node, policy.exec, args.run.workspaceRoot)
   const wallclockStartNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
-  const { inputs, secrets } = await describeMiss(args, policy, env, pre)
+  const { inputs, secrets } = await describeMiss(args, policy, env, pre, ready?.secrets)
 
   const fetched = await fetchDeferredUpstream(args, hash, taskStartNs)
   if (fetched !== undefined) return fetched
@@ -432,6 +434,14 @@ export interface PreparedKey {
   readonly atMs: number
   /** The local-first lookup under it, asked while the task waited. */
   readonly got?: Promise<CacheEntry | null>
+  /** What its command needs, built while it waited once that lookup missed. */
+  readonly miss?: Promise<PreparedMiss | undefined>
+}
+
+interface PreparedMiss {
+  readonly env: NodeJS.ProcessEnv
+  /** Its key rows already marked (`markSecretRows`). */
+  readonly secrets: TaskSecrets
 }
 
 /**
@@ -452,11 +462,26 @@ export function prepareKey(args: ExecuteArgs): void {
     if (!policy.read) return { key, at, atMs }
     const got = args.run.cache.get(key.hash, getContext(args.node, policy.exec.command))
     got.catch(() => {})
-    return { key, at, atMs, got }
+    // A miss's env and secret mask were ~0.07 ms of its slot before its
+    // command (8,002 tasks: 0.5 slot-seconds); a hit never builds them.
+    const miss = got.then((hit) => (hit === null ? prepareMiss(args, policy, key.pre) : undefined))
+    miss.catch(() => {})
+    return { key, at, atMs, got, miss }
   })
   // Read by its dispatch, which rethrows it; a run that stops first never asks.
   taken.catch(() => {})
   prepared.set(args.node.id, taken)
+}
+
+function prepareMiss(
+  args: ExecuteArgs,
+  policy: TaskPolicy,
+  pre: PreDescribed | undefined,
+): PreparedMiss {
+  const env = taskEnv(args.node, policy.exec, args.run.workspaceRoot)
+  const secrets = new TaskSecrets(env, policy.exec)
+  if (pre !== undefined) markSecretRows(pre.captured, args.node.config.exec?.env?.secret, secrets)
+  return { env, secrets }
 }
 
 /**
@@ -471,15 +496,20 @@ export function prepareKey(args: ExecuteArgs): void {
 async function keyFor(
   args: ExecuteArgs,
   policy: TaskPolicy,
-): Promise<{ hash: string; pre?: PreDescribed; got?: Promise<CacheEntry | null> }> {
+): Promise<{
+  hash: string
+  pre?: PreDescribed
+  got?: Promise<CacheEntry | null>
+  miss?: Promise<PreparedMiss | undefined>
+}> {
   const known = args.preProbed?.hash ?? args.upfrontKey
   if (known !== undefined) return { hash: known }
   const prepared = args.run.preparedKeys?.get(args.node.id)
   if (prepared !== undefined) {
     args.run.preparedKeys!.delete(args.node.id)
-    const { key, at, atMs, got } = await prepared
+    const { key, at, atMs, got, miss } = await prepared
     args.run.keyedTasks?.keyedAt(args, at, atMs)
-    return got === undefined ? key : { ...key, got }
+    return got === undefined ? key : { ...key, got, ...(miss !== undefined ? { miss } : {}) }
   }
   args.run.keyedTasks?.keyedNow(args)
   return derivedKey(args, policy)
