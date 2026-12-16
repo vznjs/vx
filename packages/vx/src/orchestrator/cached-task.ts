@@ -292,6 +292,17 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   if (policy.save && keyedTasks !== undefined) await keyedTasks.starting(args)
   const ran = await runAttempts(m, wallclockStartNs)
   if ('outcome' in ran) return ran.outcome
+  // A failure saves no entry: its key's rows are kept as an uncached task's,
+  // so `vx why` names what moved its key, on it and on the run after it.
+  // Rows a describe after the key took (a fold memo's) describe it only when
+  // they derive it: an edit in between kept another key's rows under it.
+  if (
+    ran.exitCode !== 0 &&
+    inputs.captured.length > 0 &&
+    inputs.described?.hash === hash &&
+    args.run.keyRowsKept?.(hash) === false
+  )
+    args.run.keepKeyRows?.(hash, inputs.captured)
   if (keyedTasks !== undefined) {
     m.endedAt = fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
     const described = inputs.described
