@@ -108,6 +108,8 @@ export interface RunContext {
   keepKeyRows?: (hash: string, rows: readonly TaskInputComponent[]) => void
   /** Work the run awaits before its end but no dependant waits on (a no-op task's key rows). */
   later?: (work: Promise<unknown>) => void
+  /** A remote hit keeps the key rows this machine derives (`vx why`). */
+  keepsRemoteHitRows?: boolean
   /**
    * `run.timeout` (ms), already resolved from flag, variable and
    * workspace. Per-task `exec.timeout` wins. Never hashed.

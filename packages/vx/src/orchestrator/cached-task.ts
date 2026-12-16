@@ -22,7 +22,7 @@ import {
 } from '../cache/index.js'
 import { signalExitCode, warmSpares } from '../exec/index.js'
 import { RestoreDemoted, RestoreFailed, type TaskOutcome } from '../graph/index.js'
-import { span } from '../util/index.js'
+import { secretMask, span } from '../util/index.js'
 import { isPlaceholder } from '../sandbox/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
@@ -96,6 +96,7 @@ async function restoreOrMiss(
   hit: CacheEntry,
   cacheOpStart: number,
   taskStartNs: bigint,
+  keyRows?: readonly TaskInputComponent[],
 ): Promise<TaskOutcome | null> {
   const describing = performance.now()
   const inputs = hit.source === 'remote' ? await remoteHitInputs(args, hash, hit) : undefined
@@ -104,12 +105,52 @@ async function restoreOrMiss(
   try {
     const restored = await restoreHit({ args, hash, hit, cacheOpStart: opStart, taskStartNs })
     if (inputs !== undefined) recordHitInputs(args, hash, inputs)
+    else if (hit.source === 'remote' && args.run.keepsRemoteHitRows === true)
+      keepRemoteHitRows(args, hash, keyRows)
     return restored
   } catch (err) {
     if (!(err instanceof ArtifactVanishedError)) throw new RestoreFailed(err)
     warnOf(args.log)(`[vx] ${args.node.id}: ${err.message} — running it`)
     return null
   }
+}
+
+/**
+ * A remote entry carries no key rows, so `vx why` on the next miss (a pull of
+ * a team's cache, then an edit) named nothing. This machine's rows for the key
+ * are kept as an uncached task's, once per key: the ones its key was described
+ * from, else described again off the dependants' path (the run awaits them
+ * before its end).
+ */
+function keepRemoteHitRows(
+  args: ExecuteArgs,
+  hash: string,
+  keyRows: readonly TaskInputComponent[] | undefined,
+): void {
+  if (args.run.keyRowsKept?.(hash) !== false) return
+  const named = args.node.config.exec?.env?.secret
+  const keep = (rows: TaskInputComponent[]): void => {
+    markSecretRows(rows, named, {
+      mask: secretMask([process.env, args.node.config.exec?.env?.define], named),
+    })
+    args.run.keepKeyRows?.(hash, rows)
+  }
+  if (keyRows !== undefined && keyRows.length > 0) return keep(keyRows.map((r) => ({ ...r })))
+  if (args.run.later === undefined) return
+  const rows: TaskInputComponent[] = []
+  args.run.later(
+    describeTaskInputs({
+      ...hashArgsOf(args),
+      probesAfterWrites: args.run.probesAfterWrites,
+      captureInto: rows,
+    }).then(
+      (d) => {
+        if (d.hash === hash) keep(rows)
+      },
+      // quiet: the hit stands; rows for `vx why` only.
+      () => undefined,
+    ),
+  )
 }
 
 function recordHitInputs(args: ExecuteArgs, hash: string, inputs: TaskInputComponent[]): void {
@@ -185,7 +226,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
 
   const kept = keptOutcome(args, policy, hash, taskStartNs)
   if (kept !== undefined) return kept
-  const hit = await probe(args, policy, hash, taskStartNs, got)
+  const hit = await probe(args, policy, hash, taskStartNs, got, pre?.captured)
   if (hit !== null) return hit
   // It will spawn: the first such task starts the spare shells.
   if (isLocalExecutor(args.executor) && node.config.exec?.sandbox === undefined) warmSpares()
@@ -492,6 +533,8 @@ async function probe(
   taskStartNs: bigint,
   /** A lookup made while the task waited for its slot (`prepareKey`). */
   got?: Promise<CacheEntry | null>,
+  /** The rows the key was derived from, when it was described here. */
+  keyRows?: readonly TaskInputComponent[],
 ): Promise<TaskOutcome | null> {
   if (!policy.read) return null
   const preProbed = args.preProbed
@@ -503,7 +546,7 @@ async function probe(
   const endProbe = span('cache.get')
   const hit = await (got ?? args.run.cache.get(hash, getContext(args.node, policy.exec.command)))
   endProbe()
-  return hit ? restoreOrMiss(args, hash, hit, cacheOpStart, taskStartNs) : null
+  return hit ? restoreOrMiss(args, hash, hit, cacheOpStart, taskStartNs, keyRows) : null
 }
 
 /**

@@ -3,6 +3,7 @@
 // that print it also accept back.
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
+import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 
@@ -37,6 +38,7 @@ beforeAll(async () => {
     `export default { tasks: {
   bad: { exec: { command: 'echo boom; exit 3' } },
   build: { exec: { command: 'echo built' }, inputs: { files: ['package.json'] }, outputs: { files: [] }, cache: true },
+  keyed: { exec: { command: 'echo keyed' }, inputs: { files: ['package.json'] } },
   slow: { exec: { command: 'echo $$ > pid.txt; exec sleep 30' } },
   fresh: { exec: { command: 'echo $$ > pid.txt; exec sleep 30' } },
   wait: { exec: { command: 'test -f quick || { echo $$ > pid.txt; exec sleep 30; }' } },
@@ -150,4 +152,16 @@ it('a task the stop cut off on its first run says the stop ended it', async () =
     1,
     `✗ vx last  run ${id} was stopped before a#fresh ended, so vx kept no row for it\n`,
   ])
+}, 30_000)
+
+// The key rows of keys no entry holds (here an uncached task's) are written
+// at the run's close: a stopped run's too, or its `vx why` named nothing.
+it('a stopped run keeps the key rows of the tasks that ended', async () => {
+  await stopAfterSlowStarts('a#keyed', 'a#slow')
+  const db = new Database(path.join(root, '.vx', 'cache', 'cache.db'), { readonly: true })
+  try {
+    expect(db.query('SELECT count(*) AS n FROM key_inputs').get()).toEqual({ n: 1 })
+  } finally {
+    db.close()
+  }
 }, 30_000)
