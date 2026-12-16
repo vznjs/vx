@@ -660,7 +660,7 @@ async function loadScope(
     packageGraph: scope.packageGraph,
     configs: readLock,
     warn: warnOf(log),
-    ...(options.affected !== undefined ? { sparseLater: true } : {}),
+    sparseLater: true,
   }
   let loaded: LoadedProjects
   try {
@@ -940,18 +940,12 @@ async function buildGraph(
       nodes = graphOf(kept)
     }
   }
-  // What `--affected` kept is what runs: a project a sparse checkout left out
-  // is refused only now, when a kept task or one it depends on is its.
-  if (load.sparseLeft !== undefined) {
-    const needed = new Map<string, SparseLeft>()
-    for (const n of nodes.values()) {
-      const left = load.sparseLeft.get(n.projectName)
-      if (left !== undefined) needed.set(left.name, left)
-    }
-    if (needed.size > 0) {
-      cache.close()
-      throw sparseRefusal(workspaceRoot, [...needed.values()])
-    }
+  // A project a sparse checkout left out is refused only now, when a task
+  // the run kept or one it depends on is its.
+  const refusal = sparseNeeded(load, nodes, workspaceRoot)
+  if (refusal !== undefined) {
+    cache.close()
+    throw refusal
   }
   if (unproven.length > 0) await refuseUndeclaredDeps(unproven, everyProject)
   // An `--exclude-dependencies` name no project declares is refused like any
@@ -1085,6 +1079,21 @@ async function enumerateGit(
 }
 type Enumerated = Awaited<ReturnType<typeof enumerateGit>>
 
+/** The refusal of a run whose graph holds a task of a project a sparse checkout left out. */
+function sparseNeeded(
+  load: Load,
+  nodes: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+): UserError | undefined {
+  if (load.sparseLeft === undefined) return undefined
+  const needed = new Map<string, SparseLeft>()
+  for (const n of nodes.values()) {
+    const left = load.sparseLeft.get(n.projectName)
+    if (left !== undefined) needed.set(left.name, left)
+  }
+  return needed.size > 0 ? sparseRefusal(workspaceRoot, [...needed.values()]) : undefined
+}
+
 /**
  * The `graph` and `key` stages, the refusals that read the final nodes, and the
  * `--exclude-dependencies` split.
@@ -1105,7 +1114,13 @@ async function applyKeyStages(
   const { nodes, hasGraphHook, hooksFirst } = graph
   const { gitFilesCache } = enumerated
   const { nestedDirsByProject } = asked
-  if (hasGraphHook && !hooksFirst) await graph.graphStage(nodes)
+  if (hasGraphHook && !hooksFirst) {
+    await graph.graphStage(nodes)
+    // A hook's task or edge into a left-out project is refused as one the
+    // run asked for.
+    const refusal = sparseNeeded(load, nodes, workspaceRoot)
+    if (refusal !== undefined) throw refusal
+  }
   // An upstream run without the dependants that add to its outputs still
   // ignores their additions (`markOutsideAdditions`): over every project, in a
   // workspace that allows it.
