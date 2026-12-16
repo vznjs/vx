@@ -27,6 +27,8 @@ import {
   type UpfrontGroupKey,
 } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
+import { markSecretRows } from './miss-inputs.js'
+import { secretMask } from '../util/index.js'
 import { executePersistentTask } from './persistent-task.js'
 import type { KeyedTasks } from './upstream-inputs.js'
 import { executeCachedTask, type PreparedKey, readsCache, restoreProbed } from './cached-task.js'
@@ -398,6 +400,20 @@ async function executeGroupTask(args: ExecuteArgs): Promise<TaskOutcome> {
   }
   const wallclockNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const hash = await keyOf(computeTaskHash(hashArgsOf(args)))
+  // Its rows are kept as an uncached task's are, once per key: a dependant's
+  // `vx why` follows the moved key into them and names the file (a source-only
+  // package's default `build`, a fixtures task). Without, it named none.
+  if (args.run.keyRowsKept?.(hash) === false) {
+    const rows: TaskInputComponent[] = []
+    const again = await computeTaskHash({ ...hashArgsOf(args), captureInto: rows }).catch(
+      // quiet: the key above was derived; rows for `vx why` only.
+      () => undefined,
+    )
+    if (again === hash) {
+      markSecretRows(rows, undefined, { mask: secretMask([process.env], undefined) })
+      args.run.keepKeyRows?.(hash, rows)
+    }
+  }
   return groupOutcome(args.node, args.upstream, hash, wallclockNs)
 }
 

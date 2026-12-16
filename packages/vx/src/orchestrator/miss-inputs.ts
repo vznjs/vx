@@ -262,7 +262,7 @@ function deadSourceGlobs(
 export function markSecretRows(
   captured: TaskInputComponent[],
   named: readonly string[] | undefined,
-  secrets: TaskSecrets,
+  secrets: Pick<TaskSecrets, 'mask'>,
 ): void {
   // A name only `exec.env.secret` makes secret is not one the name rule
   // sees later: its row carries the mark, so `vx why` hides its hash.
