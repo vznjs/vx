@@ -61,7 +61,8 @@ export function publishOrder(os: Os, plugins: readonly string[]): string[] {
 export interface Registry {
   /** `npm view <spec> version` succeeded. */
   has(spec: string): boolean
-  publish(dir: string): void
+  /** `held`: npm refused it as a version it already holds. */
+  publish(dir: string): Promise<'published' | 'held'>
 }
 
 /**
@@ -75,25 +76,29 @@ export interface Registry {
  * publisher for kept every plugin after it at 0.0.646); the run fails after
  * them, naming the first.
  */
-export function publishAll(
+export async function publishAll(
   packages: Readonly<Array<{ name: string; dir: string; plugin?: boolean }>>,
   version: string,
   registry: Registry,
   log: (line: string) => void,
-): void {
+): Promise<void> {
   let failed: unknown
   for (const { name, dir, plugin } of packages) {
     log(`::group::npm publish ${name}@${version} (${dir})`)
     if (registry.has(`${name}@${version}`)) {
       log(`${name}@${version} already on the registry — skipping`)
-    } else if (plugin === true) {
+    } else {
+      // `npm view` lags a publish by minutes: v0.0.666's publish, run again
+      // past a lost worker, saw no @vzn/vx its first run had sent and failed
+      // on npm's refusal to publish it twice.
+      let sent: 'published' | 'held' | undefined
       try {
-        registry.publish(dir)
+        sent = await registry.publish(dir)
       } catch (e) {
+        if (plugin !== true) throw e
         failed ??= e
       }
-    } else {
-      registry.publish(dir)
+      if (sent === 'held') log(`${name}@${version} was already published — skipping`)
     }
     log('::endgroup::')
   }
@@ -117,10 +122,14 @@ export async function publishSettled(
 ): Promise<void> {
   const at = packages.findIndex((p) => p.name === '@vzn/vx')
   if (at === -1) return publishAll(packages, version, registry, log)
-  publishAll(packages.slice(0, at), version, registry, log)
+  await publishAll(packages.slice(0, at), version, registry, log)
   await settle(packages.slice(0, at).map((p) => p.name))
-  publishAll(packages.slice(at), version, registry, log)
+  await publishAll(packages.slice(at), version, registry, log)
 }
+
+/** npm's refusal of a version the registry already holds (E403). */
+export const heldAlready = (stderr: string): boolean =>
+  /cannot publish over the previously published versions?/i.test(stderr)
 
 /** Where the registry shows a version once it has processed its publish. */
 const versionUrl = (name: string, version: string): string =>
@@ -360,13 +369,24 @@ async function publish(os: Os, version: string): Promise<void> {
       has: (spec) =>
         Bun.spawnSync({ cmd: [npm, 'view', spec, 'version'], stdout: 'ignore', stderr: 'ignore' })
           .exitCode === 0,
-      publish: (dir) => {
-        const r = Bun.spawnSync({
+      publish: async (dir) => {
+        const p = Bun.spawn({
           cmd: publishCommand(npm, dir, tag),
           stdout: 'inherit',
-          stderr: 'inherit',
+          stderr: 'pipe',
         })
-        if (r.exitCode !== 0) throw new Error(`npm publish ${dir} failed (exit ${r.exitCode})`)
+        // Streamed as it comes: a publish killed by its timeout still shows
+        // what npm said; read whole only for the refusal below.
+        let err = ''
+        const dec = new TextDecoder()
+        for await (const chunk of p.stderr) {
+          process.stderr.write(chunk)
+          err += dec.decode(chunk, { stream: true })
+        }
+        const code = await p.exited
+        if (code === 0) return 'published'
+        if (heldAlready(err)) return 'held'
+        throw new Error(`npm publish ${dir} failed (exit ${code})`)
       },
     },
     // The darwin ones too, which their Mac worker publishes meanwhile.
