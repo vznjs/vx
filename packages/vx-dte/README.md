@@ -41,7 +41,8 @@ carries.
 
 A run id is a channel:
 
-- Workers join it before or after the orchestrator does.
+- The orchestrator opens it, then workers join. A worker that comes first
+  finds no run and exits ([Try it](#try-it)).
 - The orchestrator claims it with a key made for that run.
 - The relay keeps the key's public half, and passes nothing to or from a
   side that cannot sign by it.
