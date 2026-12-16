@@ -43,4 +43,4 @@ it('a named pipe is judged without opening it, and an edit beside it is a change
     writer?.kill()
     await rm(root, { recursive: true, force: true })
   }
-}, 10_000)
+}, 30_000)

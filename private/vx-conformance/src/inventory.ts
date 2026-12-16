@@ -1441,6 +1441,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-ignore-submodule',
     'watch-initial-readiness',
     'watch-judge-extras-link',
+    'watch-judge-fifo',
     'watch-judge-large-file',
     'watch-judge-label',
     'watch-judge-properties',
