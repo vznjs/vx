@@ -2662,14 +2662,23 @@ export async function startGitEnumeration(
       fd = undefined
     }
     try {
-      let stdout: Uint8Array
-      let stderr: string
-      let exitCode: number
+      let stdout: Uint8Array = new Uint8Array(0)
+      let stderr = ''
+      let exitCode = -1
+      let filed = false
       if (fd !== undefined) {
         const proc = spawn(fd)
         ;[stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
         stdout = readWhole(fd)
-      } else {
+        // A full temp directory takes the open and fails git's write
+        // ("write failure on standard output: No space left on device"),
+        // which stopped the run where the workspace was fine: ask again
+        // through the pipe (or a quota, EDQUOT). Git's `die()` is exit 128;
+        // a git that answers "no" (`check-ignore` matching nothing, exit 1)
+        // is not asked twice.
+        filed = exitCode !== 128
+      }
+      if (!filed) {
         const piped = spawn('pipe')
         ;[stdout, stderr, exitCode] = await Promise.all([
           new Response(piped.stdout).bytes(),

@@ -87,7 +87,7 @@ describe.skipIf(
           proc.exited,
         ])
         expect(`${code}\n${out}${err}`).toStartWith('0\n')
-        expect(err).toMatch(/\b7 pass\b/)
+        expect(err).toMatch(/\b8 pass\b/)
         // The one skip is this wrapper, inside.
         expect(err).toMatch(/\b1 skip\b/)
       } finally {
@@ -254,6 +254,25 @@ describe.skipIf(SMALL === undefined)('a full disk (VX_SMALL_DISK)', () => {
       )
       expect(run.out + run.err).not.toContain('\n    at ')
       expect(run.out + run.err).not.toContain('bug in vx')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a full temp directory does not stop a run on a disk with room',
+    async () => {
+      const root = await makeWorkspace({ prefix: 'vx-full-tmp-' })
+      const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'vx-full-cache-'))
+      made.push(root, cacheDir)
+      await project(root)
+      await fill(small)
+      await fill(small, 512)
+      // git's listing went to a file there: "git ls-files failed (exit
+      // 128) … write failure on standard output: No space left on device".
+      const r = await vx(root, ['run', 'build', '--all', '--cache-dir', cacheDir], {
+        env: { TMPDIR: small },
+      })
+      expect(`${r.code}\n${r.text}`).toStartWith('0\n')
     },
     TIMEOUT,
   )
