@@ -2684,9 +2684,12 @@ CREATE TABLE lockfile_memos (
 
 -- v22 (Tier 3): the input-fingerprint moat. One row per cache-key
 -- component, keyed by the cache-ENTRY hash it belongs to (NOT a run
--- id). Written INSIDE the entry-save transaction — only on a cache
--- MISS, never on a hit — via INSERT OR IGNORE. A warm all-cache-hit
--- run writes nothing here. The "why did this re-run?" diff resolves a
+-- id). Written INSIDE the entry-save transaction on a cache MISS, via
+-- INSERT OR IGNORE. A remote hit (an ingest carries none) gets the rows
+-- this machine derived its key from: when it restores a file git
+-- tracks, and outside CI at the run's close, so `vx why` in any
+-- checkout sharing the store can name what moved. A local hit writes
+-- nothing here. The "why did this re-run?" diff resolves a
 -- run to its task hash (runs.hash), then joins two entries' components
 -- over (kind, name), no recompute. v34: one row per entry, the
 -- components one JSON array (a row per component cost a b-tree insert

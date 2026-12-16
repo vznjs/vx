@@ -1791,8 +1791,8 @@ describe('orchestrator: injected RemoteCacheLayer (RunOptions.remoteCache)', () 
   // `vx why` said the entry "was pruned" (2026-11-11: a fresh checkout's
   // first edit), then only that it came from the remote (2026-12-16: a pull
   // of a team's cache, then an edit, named nothing). The hit keeps the rows
-  // this machine derived its key from; without them the note names the
-  // remote. (A hit that restores a committed file records them in its entry:
+  // this machine derived its key from as the entry's, so every checkout
+  // sharing the store reads them; without them the note names the remote. (A hit that restores a committed file records them in its entry:
   // stale-hit-committed-output.test.ts.)
   it(
     "the next miss's diff names what moved a remote hit's key, and the remote when no rows are kept",
@@ -1818,7 +1818,7 @@ describe('orchestrator: injected RemoteCacheLayer (RunOptions.remoteCache)', () 
         })
         const opts = { cwd: fixture.root, tasks: ['build'], log: silentLogger(fixture) }
         expect((await run({ ...opts, remoteCache: mem.layer })).ok).toBe(true)
-        const keptAfterHits = async (ci: boolean): Promise<number> => {
+        const keptAfterHits = async (ci: boolean) => {
           await rm(path.join(fixture.root, '.vx', 'cache'), { recursive: true, force: true })
           const hits = await offCi(ci, () => run({ ...opts, remoteCache: mem.layer }))
           expect(hits.outcomes.map((o) => o.status)).toEqual([
@@ -1827,14 +1827,16 @@ describe('orchestrator: injected RemoteCacheLayer (RunOptions.remoteCache)', () 
           ])
           const db = new Database(path.join(fixture.root, '.vx', 'cache', 'cache.db'))
           try {
-            return (db.query('SELECT count(*) AS n FROM key_inputs').get() as { n: number }).n
+            const { n } = db.query('SELECT count(*) AS n FROM entry_inputs').get() as { n: number }
+            return { n, hashes: hits.outcomes.map((o) => o.hash!) }
           } finally {
             db.close()
           }
         }
         // A CI machine's hits keep none: most of its run, never asked of.
-        expect(await keptAfterHits(true)).toBe(0)
-        expect(await keptAfterHits(false)).toBe(2)
+        expect((await keptAfterHits(true)).n).toBe(0)
+        const { n, hashes } = await keptAfterHits(false)
+        expect(n).toBe(2)
         await Bun.write(path.join(fixture.root, 'packages', 'a', 'src', 'in.txt'), 'v2')
         expect((await offCi(false, () => run({ ...opts, remoteCache: mem.layer }))).ok).toBe(true)
 
@@ -1855,7 +1857,7 @@ describe('orchestrator: injected RemoteCacheLayer (RunOptions.remoteCache)', () 
               changed: ['upstream a#build'],
             },
           ])
-          db.run('DELETE FROM main.key_inputs')
+          for (const h of hashes) db.run('DELETE FROM entry_inputs WHERE entry_hash = ?', [h])
           const note =
             'cache key changed but input fingerprints are unavailable — the previous entry was restored from the remote cache, which keeps no input fingerprints, so vx cannot name what changed; only the key change is known'
           expect([diffOf('a#build'), diffOf('b#build')]).toEqual([
