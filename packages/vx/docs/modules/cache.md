@@ -608,7 +608,7 @@ SQLite stores metadata, and the small artifacts above:
   fold derives under that probe. A page of it SQLite cannot read is no
   memo: every fold is made afresh.
 - **`schema_meta`** — schema version sentinel. Mismatch → drop the
-  tables and recreate (pre-alpha; no migration code). An open that does
+  tables and recreate (alpha; no migration code). An open that does
   not read the current version re-reads it under `BEGIN IMMEDIATE`
   before it writes, so two processes opening one new cache at once
   insert one row, not two (the second died on the primary key,
@@ -864,7 +864,7 @@ rolled `SCHEMA_VERSION` to `v22` but left `CACHE_VERSION` at `v24` for
 exactly this reason — they persist components already fed to `key()`.
 
 Bumping `CACHE_VERSION` invalidates every previously-stored entry.
-Pre-alpha tolerates this freely. See
+Alpha tolerates this freely. See
 `.claude/skills/bump-cache-version/SKILL.md` for the file checklist.
 
 ### Tests

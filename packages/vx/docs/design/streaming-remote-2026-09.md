@@ -42,7 +42,7 @@ interface RemoteCacheLayer {
   today and passes `new Blob([bytes])`. That mode keeps its memory
   profile by necessity, as the save path already documents.
 - **No bytes union.** The old `ArrayBuffer | Uint8Array` shapes are not
-  accepted beside the new ones. Pre-alpha, one release train, and every
+  accepted beside the new ones. Alpha, one release train, and every
   first-party layer changes in the same commit. A layer that resolves
   bytes is refused at the boundary like any other wrong shape
   (`invalidRemoteResult`), and the message names the new shape.

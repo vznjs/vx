@@ -366,7 +366,7 @@ In order; each step says how it is checked.
    or change) or "Added".
 4. **Every plugin is on npm at the core's version.** The release's
    `npm.yml` run is green through all twelve packages.
-5. **The README says 1.0.** Its status section drops "Pre-alpha" and
+5. **The README says 1.0.** Its status section drops "Alpha" and
    points here.
 6. **Tag `v1.0.0`.** `release.yml` builds and signs the binaries and
    `npm.yml` publishes.
@@ -375,4 +375,4 @@ In order; each step says how it is checked.
 
 The owner tags 1.0 once roadmap milestone 3 is done and the soak (3.5)
 is clean. Until then, this page is the plan. When 1.0 is tagged, the
-README's status section changes from "Pre-alpha" to point here.
+README's status section changes from "Alpha" to point here.

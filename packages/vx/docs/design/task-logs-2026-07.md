@@ -223,7 +223,7 @@ No HTTP hop, no encoding: the bundle goes straight into the store.
 - **`LOG_WIRE_VERSION = 1`** on the `POST /v1/ingest/logs` body (a new cloud
   wire format → its own sentinel; the serve 400s an unknown `v` naming both).
 - **`logs.db` schema version 1** in its own `logs_meta` table; the gate
-  drop-recreates on mismatch (pre-alpha) with the same loud warning the ingest
+  drop-recreates on mismatch (alpha) with the same loud warning the ingest
   store gives — this is history, not cache.
 - `/v1/ingest` and `RunSummaryRecord` are untouched.
 

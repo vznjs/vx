@@ -35,7 +35,7 @@ No cloud or dashboard ships in this repo; the seams exist so someone can
 build those on top. The one exception is `@vzn/vx-dte` (2026-10-21):
 one run spread over workers the user's own CI spawns, through a relay
 (`@vzn/vx-dte-server`) anyone can host. `@vzn/vx-reapi` is the proof
-the seams are wide enough. Pre-alpha, owner-delegated: you own it, ship it.
+the seams are wide enough. Alpha, owner-delegated: you own it, ship it.
 
 ## Stack
 
