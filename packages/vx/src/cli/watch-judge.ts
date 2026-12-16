@@ -148,6 +148,8 @@ function fileBehindState(abs: string): string {
   const f = fs.statSync(abs, { bigint: true })
   const stat = `${f.ino}:${f.size}:${f.mtimeNs}:${f.ctimeNs}`
   const mode = Number(f.mode) & 0o7777
+  // A link to a pipe or device is named, never read, as the key does.
+  if (!f.isFile()) return `special:${mode}`
   const seen = behind.get(abs)
   if (seen?.stat === stat) return `${seen.state}:${mode}`
   const state = contentState(abs)
