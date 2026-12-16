@@ -220,8 +220,19 @@ async function unlinkStaleMuxSockets(): Promise<void> {
     try {
       await unlink(stale)
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
-      throw err
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === 'ENOENT') return
+      // Another user's leftover in a shared sticky /tmp whose pid matches
+      // ours (EPERM), or a path vx cannot clear: SRT's listen fails on it
+      // and the runtime's own error blames the temp directory.
+      let owner = ''
+      try {
+        const uid = lstatSync(stale).uid
+        if (uid !== process.getuid?.()) owner = `, owned by uid ${uid}`
+      } catch {}
+      throw new Error(
+        `the sandbox runtime listens on ${stale}, and a file left there cannot be removed (${code}${owner}) — remove it, or point TMPDIR at a directory of your own`,
+      )
     }
   }
 }
