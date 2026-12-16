@@ -438,7 +438,7 @@ export async function acquireRunLock(
       // writable names its knob (a minimal image).
       const hint = isTmpdirRefusal(err) ? `; ${TMPDIR_HINT}` : ''
       opts.log(
-        `[vx] no ${opts.of ?? 'run'} lock for this workspace (${(err as Error).message}${hint}) — another ${what} on it at the same time may race this one`,
+        `[vx] no ${opts.of === 'lock' ? "lock for this workspace's vx lock" : 'run lock for this workspace'} (${(err as Error).message}${hint}) — another ${what} on it at the same time may race this one`,
       )
       return Object.assign(async () => {}, { path: lockDir })
     }

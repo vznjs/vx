@@ -337,6 +337,19 @@ await Bun.sleep(30_000)
     await release()
   })
 
+  it("vx lock's own lock that cannot be made says so once, not 'lock lock'", async () => {
+    const release = await acquireRunLock('/w/app', {
+      dir: path.join(dir, 'missing', 'deeper'),
+      log,
+      of: 'lock',
+    })
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(
+      /^\[vx\] no lock for this workspace's vx lock \(ENOENT: .*\) — another vx lock on it at the same time may race this one$/,
+    )
+    await release()
+  })
+
   it(
     'contending processes never hold it at once, and holders that die holding it are reclaimed',
     async () => {
