@@ -61,7 +61,8 @@ export function publishOrder(os: Os, plugins: readonly string[]): string[] {
 export interface Registry {
   /** `npm view <spec> version` succeeded. */
   has(spec: string): boolean
-  publish(dir: string): void
+  /** `held`: npm refused it as a version it already holds. */
+  publish(dir: string): 'published' | 'held'
 }
 
 /**
@@ -86,14 +87,18 @@ export function publishAll(
     log(`::group::npm publish ${name}@${version} (${dir})`)
     if (registry.has(`${name}@${version}`)) {
       log(`${name}@${version} already on the registry — skipping`)
-    } else if (plugin === true) {
+    } else {
+      // `npm view` lags a publish by minutes: v0.0.666's publish, run again
+      // past a lost worker, saw no @vzn/vx its first run had sent and failed
+      // on npm's refusal to publish it twice.
+      let sent: 'published' | 'held' | undefined
       try {
-        registry.publish(dir)
+        sent = registry.publish(dir)
       } catch (e) {
+        if (plugin !== true) throw e
         failed ??= e
       }
-    } else {
-      registry.publish(dir)
+      if (sent === 'held') log(`${name}@${version} was already published — skipping`)
     }
     log('::endgroup::')
   }
@@ -121,6 +126,10 @@ export async function publishSettled(
   await settle(packages.slice(0, at).map((p) => p.name))
   publishAll(packages.slice(at), version, registry, log)
 }
+
+/** npm's refusal of a version the registry already holds (E403). */
+export const heldAlready = (stderr: string): boolean =>
+  /cannot publish over the previously published versions?/i.test(stderr)
 
 /** Where the registry shows a version once it has processed its publish. */
 const versionUrl = (name: string, version: string): string =>
@@ -364,9 +373,13 @@ async function publish(os: Os, version: string): Promise<void> {
         const r = Bun.spawnSync({
           cmd: publishCommand(npm, dir, tag),
           stdout: 'inherit',
-          stderr: 'inherit',
+          stderr: 'pipe',
         })
-        if (r.exitCode !== 0) throw new Error(`npm publish ${dir} failed (exit ${r.exitCode})`)
+        const err = r.stderr.toString()
+        process.stderr.write(err)
+        if (r.exitCode === 0) return 'published'
+        if (heldAlready(err)) return 'held'
+        throw new Error(`npm publish ${dir} failed (exit ${r.exitCode})`)
       },
     },
     // The darwin ones too, which their Mac worker publishes meanwhile.

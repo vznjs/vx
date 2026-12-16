@@ -15,6 +15,7 @@ import {
 import { decideRelease, greenCommit, type Git } from '../scripts/auto-release.js'
 import {
   awaitServed,
+  heldAlready,
   publishAll,
   publishSettled,
   publishTag,
@@ -111,7 +112,7 @@ describe('publishAll', () => {
       '1.2.3',
       {
         has: (spec) => (asked.push(spec), spec === '@vzn/vx@1.2.3'),
-        publish: (dir) => void published.push(dir),
+        publish: (dir) => (published.push(dir), 'published'),
       },
       (line) => void log.push(line),
     )
@@ -120,6 +121,37 @@ describe('publishAll', () => {
     expect(log.filter((l) => !l.startsWith('::'))).toEqual([
       '@vzn/vx@1.2.3 already on the registry — skipping',
     ])
+  })
+
+  // v0.0.666: run again past a lost worker, `npm view` did not yet show the
+  // @vzn/vx its first run had published, and npm refused it a second time.
+  it('goes on past a version npm says it already holds', () => {
+    const published: string[] = []
+    const log: string[] = []
+    publishAll(
+      packages,
+      '1.2.3',
+      {
+        has: () => false,
+        publish: (dir) => (dir === 'b' ? 'held' : (published.push(dir), 'published')),
+      },
+      (line) => void log.push(line),
+    )
+    expect(published).toEqual(['a', 'c'])
+    expect(log.filter((l) => !l.startsWith('::'))).toEqual([
+      '@vzn/vx@1.2.3 was already published — skipping',
+    ])
+  })
+
+  it("reads npm's refusal of a version it holds, and only that", () => {
+    expect(
+      heldAlready(
+        'npm error 403 403 Forbidden - PUT https://registry.npmjs.org/@vzn%2fvx - You cannot publish over the previously published versions: 0.0.666.',
+      ),
+    ).toBe(true)
+    expect(heldAlready('npm error 404 Not Found - PUT https://registry.npmjs.org/@vzn%2fvx')).toBe(
+      false,
+    )
   })
 
   it('stops at the first publish that fails', () => {
@@ -133,6 +165,7 @@ describe('publishAll', () => {
           publish: (dir) => {
             if (dir === 'b') throw new Error('npm publish b failed (exit 1)')
             published.push(dir)
+            return 'published'
           },
         },
         () => {},
@@ -155,6 +188,7 @@ describe('publishAll', () => {
           publish: (dir) => {
             if (dir === 'd') throw new Error('npm publish d failed (exit 1)')
             published.push(dir)
+            return 'published'
           },
         },
         () => {},
@@ -178,7 +212,7 @@ describe('publishSettled', () => {
     const err = await publishSettled(
       packages,
       '1.2.3',
-      { has: () => false, publish: (dir) => void did.push(`publish ${dir}`) },
+      { has: () => false, publish: (dir) => (did.push(`publish ${dir}`), 'published') },
       (names) => settle(names, did),
       () => {},
     ).then(
@@ -214,7 +248,7 @@ describe('publishSettled', () => {
     await publishSettled(
       packages.slice(0, 2),
       '1.2.3',
-      { has: () => false, publish: (dir) => void did.push(dir) },
+      { has: () => false, publish: (dir) => (did.push(dir), 'published') },
       async () => void did.push('settle'),
       () => {},
     )
