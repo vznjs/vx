@@ -1140,6 +1140,50 @@ describe('inputWriters', () => {
       }
     })
   })
+  // An edit made a few ms after an all-hit run (a script or an agent:
+  // run, edit, run) was named "written while" the hits: a hit runs no
+  // command, and what its restore writes is an output (`savers`).
+  it('names no hit as a writer', () => {
+    for (const status of ['success', 'cache-hit', 'cache-hit-remote'] as const) {
+      withCache((cache) => {
+        const ws = mkdtempSync(path.join(tmpdir(), 'vx-writers-'))
+        try {
+          mkdirSync(path.join(ws, 'a'))
+          writeFileSync(path.join(ws, 'a/x.txt'), 'x')
+          runHistory(cache).recordRuns([
+            mkRun({
+              hash: 'h1',
+              project: 'a',
+              task: 'build',
+              runId: 'r-1',
+              status,
+              cacheHit: status !== 'success',
+              startedAt: 1000,
+              endedAt: 1001,
+            }),
+            mkRun({
+              hash: 'h2',
+              project: 'a',
+              task: 'build',
+              runId: 'r-2',
+              startedAt: 2000,
+              endedAt: 2100,
+            }),
+          ])
+          utimesSync(path.join(ws, 'a/x.txt'), 1.003, 1.003)
+          const entries: CacheKeyDiff['entries'] = [
+            { kind: 'file', name: 'a/x.txt', change: 'changed', before: 'o', after: 'n' },
+          ]
+          const writers = inputWriters(indexDb(cache), 'r-2', ws, 'a#build', entries, []).map(
+            (w) => w.writers,
+          )
+          expect(writers).toEqual(status === 'success' ? [['a#build']] : [])
+        } finally {
+          rmSync(ws, { recursive: true, force: true })
+        }
+      })
+    }
+  })
 })
 
 describe('whyDidThisRerunQuery', () => {
