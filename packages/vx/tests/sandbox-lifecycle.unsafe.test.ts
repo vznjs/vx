@@ -523,9 +523,54 @@ describe.skipIf(!available || process.platform !== 'linux')('the runtime lifecyc
         () => undefined,
         (e: unknown) => e,
       )
-      expect((err as NodeJS.ErrnoException | undefined)?.code).toBe('EISDIR')
+      expect((err as Error | undefined)?.message).toBe(
+        `the sandbox runtime listens on ${stale}, and a file left there cannot be removed (EISDIR) — remove it, or point TMPDIR at a directory of your own`,
+      )
     } finally {
       await rm(stale, { recursive: true, force: true })
+    }
+  })
+
+  // Another user's leftover in a shared sticky /tmp that shares our pid
+  // answers EPERM, and the runtime's error blamed the temp directory
+  // ("needs a writable temp directory and /tmp is not one"). A read-only
+  // mount takes the same branch where no second user exists.
+  it.skipIf(
+    process.platform !== 'linux' ||
+      Bun.which('unshare') === null ||
+      Bun.spawnSync(['unshare', '-rm', 'true']).exitCode !== 0,
+  )('a stale path another owner holds names the file and the way out', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-mux-ro-'))
+    try {
+      const script = [
+        `Object.defineProperty(process, 'pid', { value: 4242 })`,
+        `const { initSandbox } = await import(${JSON.stringify(path.resolve(import.meta.dir, '..', 'src', 'sandbox', 'session.ts'))})`,
+        `await initSandbox().then(() => console.log('up'), (e) => console.log(e.message))`,
+      ].join('\n')
+      const r = Bun.spawnSync(
+        [
+          'unshare',
+          '-rm',
+          'sh',
+          '-c',
+          'mount -t tmpfs t "$0" && : > "$0/srt-mux-4242-0.sock" && mount -o remount,ro,bind "$0" && exec "$1" -e "$2"',
+          dir,
+          process.execPath,
+          script,
+        ],
+        {
+          env: {
+            ...process.env,
+            TMPDIR: dir,
+            CLAUDE_CODE_TMPDIR: path.join(os.tmpdir(), 'claude'),
+          },
+        },
+      )
+      expect(r.stdout.toString().trim()).toBe(
+        `the sandbox runtime listens on ${dir}/srt-mux-4242-0.sock, and a file left there cannot be removed (EROFS) — remove it, or point TMPDIR at a directory of your own`,
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
     }
   })
 
