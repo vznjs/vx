@@ -1079,10 +1079,6 @@ async function enumerateGit(
 }
 type Enumerated = Awaited<ReturnType<typeof enumerateGit>>
 
-/**
- * The `graph` and `key` stages, the refusals that read the final nodes, and the
- * `--exclude-dependencies` split.
- */
 /** The refusal of a run whose graph holds a task of a project a sparse checkout left out. */
 function sparseNeeded(
   load: Load,
@@ -1098,6 +1094,10 @@ function sparseNeeded(
   return needed.size > 0 ? sparseRefusal(workspaceRoot, [...needed.values()]) : undefined
 }
 
+/**
+ * The `graph` and `key` stages, the refusals that read the final nodes, and the
+ * `--exclude-dependencies` split.
+ */
 async function applyKeyStages(
   options: CoreRunOptions,
   log: Logger,
