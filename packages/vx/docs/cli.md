@@ -6041,6 +6041,7 @@ saved with each cache entry (`entry_inputs`). When an entry is gone,
 - A remote artifact carries no fingerprints. Outside CI, a remote hit keeps
   the ones this machine derived the same key from with the entry.
 - Only when this run derived the key: the record costs the run no work of its own.
+- A `--dry` plan that derived it keeps them too, at the plan's cost: the run after it derives nothing.
 - So the next miss's diff has rows, in every checkout sharing the store.
 - With none kept (a CI machine, a key a memo gave, an older history), the
   detail line says the entry came from the remote, not "pruned".
