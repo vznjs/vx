@@ -25,7 +25,6 @@ import {
   renameSync,
   rmSync,
   utimesSync,
-  writeSync,
   writeFileSync,
   type Stats,
 } from 'node:fs'
@@ -1335,16 +1334,6 @@ function vanished(p: string): boolean {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
     return code === 'ENOENT' || code === 'ENOTDIR'
-  }
-}
-
-/** Whether the temp file at `fd` can take no byte past `size`: its file system is full. */
-function tempFull(fd: number, size: number): boolean {
-  try {
-    writeSync(fd, new Uint8Array(1), 0, 1, size)
-    return false
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOSPC'
   }
 }
 
@@ -2684,9 +2673,10 @@ export async function startGitEnumeration(
         // A full temp directory takes the open and fails git's write
         // ("write failure on standard output: No space left on device"),
         // which stopped the run where the workspace was fine: ask again
-        // through the pipe. Only then: a git that fails for its own reason
-        // (`check-ignore` matching nothing) is not asked twice.
-        filed = exitCode === 0 || !tempFull(fd, stdout.byteLength)
+        // through the pipe (or a quota, EDQUOT). Git's `die()` is exit 128;
+        // a git that answers "no" (`check-ignore` matching nothing, exit 1)
+        // is not asked twice.
+        filed = exitCode !== 128
       }
       if (!filed) {
         const piped = spawn('pipe')
