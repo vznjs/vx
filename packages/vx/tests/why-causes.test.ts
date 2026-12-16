@@ -4,6 +4,7 @@
 
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { Database } from 'bun:sqlite'
 import { describe, expect, it } from 'bun:test'
 import { gitIn, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
 import { writeEdges } from './helpers/plugin.js'
@@ -510,6 +511,39 @@ describe('vx why — an upstream that ran alone between the dependant runs', () 
   )
 })
 
+describe('vx why — on a failed run', () => {
+  // A failure saves no entry, so its key kept no rows: `vx why` on it said
+  // only "the key changed", never the edit that broke it.
+  it(
+    "names the input that moved the failed run's key",
+    async () => {
+      const root = await makeWorkspace()
+      try {
+        await writeFile(
+          path.join(root, 'packages', 'app', 'vx.config.mjs'),
+          `export default { tasks: { build: {
+            exec: { command: 'grep -q v1 src/input.txt && cat src/input.txt > out.txt' },
+            inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+          } } }`,
+        )
+        gitIn(root)('add', '-A')
+        expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+        await writeFile(path.join(root, 'packages', 'app', 'src', 'input.txt'), 'broken\n')
+        expect((await vx(root, ['run', 'build', '--all'])).code).toBe(1)
+        const json = JSON.parse((await vx(root, ['why', 'app#build', '--format', 'json'])).out) as {
+          diff: { entries: { kind: string; name: string }[] }
+        }
+        expect(json.diff.entries.map((e) => `${e.kind} ${e.name}`)).toEqual([
+          'file packages/app/src/input.txt',
+        ])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+})
+
 describe('vx why — after a failed run', () => {
   // The pretty view labelled the failed run "previous" above a diff taken
   // against the last run that saved an entry, so it named an edit made
@@ -540,6 +574,17 @@ describe('vx why — after a failed run', () => {
         expect((await vx(root, ['run', 'build', '--all'])).code).toBe(1)
         await writeFile(path.join(app, 'src', 'input.txt'), 'good\n')
         expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+        // The failed run keeps its key's rows: the diff is against it.
+        const against = JSON.parse(
+          (await vx(root, ['why', 'app#build', '--format', 'json'])).out,
+        ) as {
+          diff: { entries: { name: string }[] }
+        }
+        expect(against.diff.entries.map((e) => e.name)).toEqual(['packages/app/src/input.txt'])
+        // A history from before that keeps none: the last run that saved an entry.
+        const db = new Database(path.join(root, '.vx', 'cache', 'cache.db'))
+        db.run('DELETE FROM key_inputs')
+        db.close()
 
         const json = JSON.parse((await vx(root, ['why', 'app#build', '--format', 'json'])).out) as {
           diff: { previousRunId: string; note: string }

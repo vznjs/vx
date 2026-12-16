@@ -6034,15 +6034,15 @@ saved with each cache entry (`entry_inputs`). When an entry is gone,
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
 
-- An entry is gone when it was pruned, or the run failed and never saved
-  one.
+- An entry is gone when it was pruned. A failed run saves none, but its
+  key's rows go into the run history: `vx why` names what moved it.
 - An entry restored from a remote cache came with no fingerprints (the
   artifact carries none). The detail line says so, not "pruned".
 - A hit that restores a file git tracks records the ones this machine
   derived the same key from, so its diff has rows.
-- Only the previous run failed, or wrote no cache (`--no-cache`, or a
-  `--cache-policy` without write): the diff is taken against the last
-  run that saved an entry.
+- Only the previous run wrote no cache (`--no-cache`, or a
+  `--cache-policy` without write), or failed with no rows kept (an older
+  history): the diff is taken against the last run that saved an entry.
 - Then the detail line names that run, even when the diff has rows.
 - This run wrote no cache: the detail line says so, not "pruned".
 - A run that built on a dependency whose result was not saved (a server
