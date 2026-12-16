@@ -2793,6 +2793,7 @@ Some paths never start a cycle. Everything else does, and the cache keys decide 
 | `.vx/tmp/`                | where restores stage                                        |
 | the resolved cache folder | vx's own cache writes                                       |
 | `mkdir src/new`           | a new empty folder holds nothing a key reads                |
+| `mkfifo src/pipe`         | a named pipe, socket or device holds no bytes a key reads   |
 | `vx watch … > build.log`  | the file vx's own output goes to, inside a project or not   |
 | `vx watch … \| tee b.log` | the same, written by a pipe's reader (Linux only)           |
 
