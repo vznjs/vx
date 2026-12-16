@@ -2509,20 +2509,6 @@ export async function planCore(options: CoreRunOptions): Promise<RunPlan> {
     false,
     true,
   )
-  // With a remote the plan keeps the fold memos it derives, so a run after it
-  // derives none of those keys: their rows are kept here, at the plan's cost.
-  const dryRows = new Map<string, readonly TaskInputComponent[]>()
-  if (prepared.hasRemoteLayer)
-    keepKeyRowsOf(prepared.hashCache, {
-      all: !detectCi(process.env).ci,
-      take: (node, hash, rows) => {
-        const env = node.config.exec?.env
-        markSecretRows(rows, env?.secret, {
-          mask: secretMask([process.env, env?.define], env?.secret),
-        })
-        dryRows.set(hash, rows)
-      },
-    })
   try {
     options = withRunSettings(options, prepared.workspaceConfig)
     setRunTimeout(prepared.hashCache, options.timeout)
@@ -2595,11 +2581,6 @@ export async function planCore(options: CoreRunOptions): Promise<RunPlan> {
     // they opened, as a run's end does.
     stopRuntimeProbes(prepared.hashCache.runtime, prepared.hashCache.workspaceRuntime)
     await teardownPlugins(prepared.plugins, warnOf(log))
-    try {
-      keepKeyRows(indexDb(prepared.localCache), dryRows, Date.now())
-    } catch {
-      // History is observability: a read-only or full index keeps none.
-    }
     prepared.cache.close()
     // The same table a run prints: a dry run profiles the prepare stages on a
     // repo with no install or cache.
