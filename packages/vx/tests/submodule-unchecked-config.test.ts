@@ -78,6 +78,33 @@ it('a run that needs a project at a submodule root names git submodule update', 
   ])
 }, 30_000)
 
+it('a task whose project has another task needing a project in it proceeds', async () => {
+  // Refused at load: the root's other task naming vendor/app#hi pulled the
+  // submodule's project in, though `hi` needs nothing of it.
+  const git = gitIn(root)
+  git('-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init')
+  await Bun.write(
+    path.join(root, 'vx.config.mjs'),
+    `export default { tasks: { hi: { exec: { command: 'echo hi' } }, all: { exec: { command: 'echo all' }, dependsOn: ['vendor/app#hi'] } } }\n`,
+  )
+  expect((await vx(root, ['lock'])).code).toBe(0)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'all')
+  git('submodule', 'deinit', '-q', '-f', '--all')
+  const hi = await vx(root, ['run', 'hi', '--output-logs=full'])
+  expect([hi.code, hi.out.includes('hi'), hi.err]).toEqual([
+    0,
+    true,
+    expect.not.stringContaining('submodule'),
+  ])
+  const all = await vx(root, ['run', 'all'])
+  expect([all.code, all.out.includes('echo all'), all.err.trim()]).toEqual([
+    1,
+    false,
+    '✗ vx run  vendor/app is in submodule vendor/app, which is not checked out, but this run needs it — run `git submodule update --init vendor/app`',
+  ])
+}, 30_000)
+
 it('vx lock and its --check refuse, naming git submodule update, the lock untouched', async () => {
   const lockFile = path.join(root, '.vx/projects.lock')
   const before = await Bun.file(lockFile).text()

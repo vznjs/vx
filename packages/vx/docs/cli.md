@@ -3399,7 +3399,7 @@ That holds for `vx run`, every `vx watch` cycle, `--affected` selection and the 
 **What a run still refuses**
 
 - A locked project whose directory is gone: `` .vx/projects.lock locks <dir>, but its directory is gone — run `vx lock` ``. A config deleted from a directory still there runs as locked.
-- One a sparse checkout left out, or in a submodule not checked out, names the git command that brings it back.
+- One a sparse checkout left out, or in a submodule not checked out, names the git command that brings it back. Only a run that selects it or depends on it is refused.
 - In a pipeline, `vx lock --check` first re-evaluates every config and checks the rules.
 
 </div>

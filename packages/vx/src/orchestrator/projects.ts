@@ -423,15 +423,19 @@ export interface LoadedProjects {
   sparseLeft?: Map<string, SparseLeft>
 }
 
-/** A project a sparse checkout left out, and the path that brings it back. */
+/** A project a sparse checkout or an unchecked submodule left out, and the path that brings it back. */
 export interface SparseLeft {
   name: string
   dir: string
   add: string
+  /** In a submodule not checked out: `add` is the submodule's path. */
+  submodule?: true
 }
 
-/** The refusal of a run that needs projects a sparse checkout left out. */
-export function sparseRefusal(workspaceRoot: string, left: readonly SparseLeft[]): UserError {
+/** The refusal of a run that needs projects a sparse checkout (or, with none, an unchecked submodule) left out. */
+export function sparseRefusal(workspaceRoot: string, all: readonly SparseLeft[]): UserError {
+  const left = all.filter((s) => s.submodule !== true)
+  if (left.length === 0) return submoduleRefusal(workspaceRoot, all)
   const add = `git sparse-checkout add ${[...new Set(left.map((s) => s.add))].join(' ')}`
   const one = left.length === 1 ? left[0]! : null
   return new UserError(
@@ -441,6 +445,19 @@ export function sparseRefusal(workspaceRoot: string, left: readonly SparseLeft[]
           left.map((s) => lockedProject(workspaceRoot, s.name, s.dir)),
           5,
         )} are outside this sparse checkout, but this run needs them — run \`${add}\``,
+  )
+}
+
+function submoduleRefusal(workspaceRoot: string, left: readonly SparseLeft[]): UserError {
+  const init = `git submodule update --init ${[...new Set(left.map((u) => u.add))].join(' ')}`
+  const one = left.length === 1 ? left[0]! : null
+  return new UserError(
+    one !== null
+      ? `${lockedProject(workspaceRoot, one.name, one.dir)} is in submodule ${one.add}, which is not checked out, but this run needs it — run \`${init}\``
+      : `${listed(
+          left.map((u) => lockedProject(workspaceRoot, u.name, u.dir)),
+          5,
+        )} are in submodules not checked out, but this run needs them — run \`${init}\``,
   )
 }
 
@@ -646,8 +663,7 @@ export async function loadProjects(args: LoadProjectsArgs): Promise<LoadedProjec
       for (const s of sparse) sparseLeft.set(s.name, s)
       goneAll = goneAll.filter((m) => !sparseLeft.has(m.name))
     }
-    const gone = goneAll[0]
-    if (gone !== undefined) {
+    if (goneAll.length > 0) {
       // A submodule a clone skipped, not deleted either: `vx lock` would
       // drop it, and the committed lock would flip between machines.
       const unchecked = goneAll.flatMap((m) => {
@@ -655,17 +671,19 @@ export async function loadProjects(args: LoadProjectsArgs): Promise<LoadedProjec
         return at === null ? [] : [{ meta: m, at }]
       })
       if (unchecked.length > 0) {
-        const init = `git submodule update --init ${[...new Set(unchecked.map((u) => u.at))].join(' ')}`
-        const one = unchecked.length === 1 ? unchecked[0]! : null
-        throw new UserError(
-          one !== null
-            ? `${lockedProject(workspaceRoot, one.meta.name, one.meta.dir)} is in submodule ${one.at}, which is not checked out, but this run needs it — run \`${init}\``
-            : `${listed(
-                unchecked.map((u) => lockedProject(workspaceRoot, u.meta.name, u.meta.dir)),
-                5,
-              )} are in submodules not checked out, but this run needs them — run \`${init}\``,
-        )
+        const left = unchecked.map((u): SparseLeft => ({
+          name: u.meta.name,
+          dir: u.meta.dir,
+          add: u.at,
+          submodule: true,
+        }))
+        if (args.sparseLater !== true) throw sparseRefusal(workspaceRoot, left)
+        for (const l of left) sparseLeft.set(l.name, l)
+        goneAll = goneAll.filter((m) => !sparseLeft.has(m.name))
       }
+    }
+    const gone = goneAll[0]
+    if (gone !== undefined) {
       // A directory this user may not search, or one above it, stats EACCES:
       // `vx lock` cannot help.
       const code = denied.get(gone)
