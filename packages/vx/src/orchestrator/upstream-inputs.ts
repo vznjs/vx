@@ -106,10 +106,15 @@ export class KeyedTasks {
   private foldedAny: Set<string> | undefined
   /** Keyed tasks by project directory, for a window that opens there. */
   private readonly byProject = new Map<string, Set<string>>()
-  /** Each node's index into `closureBits`. */
+  /** Each node's index into `marks`. */
   private readonly index = new Map<string, number>()
-  /** Every task a node's key folds, transitively, as bits over `index`. */
-  private readonly closureBits = new Map<string, Uint32Array>()
+  /**
+   * The walk that last reached each node, by `index` (`walkFolded`): one
+   * array a run, never a graph-sized set per task, which was tasks² memory
+   * (3.5 GB at 101,000 tasks).
+   */
+  private readonly marks: Uint32Array
+  private walks = 0
   /** The entries this run saved here, for the end sweep (`sweep`). */
   private readonly savedHere: { args: ExecuteArgs; hash: string }[] = []
   /** Windows opened so far: a `reachedSince` answer stands until another opens. */
@@ -128,6 +133,7 @@ export class KeyedTasks {
   ) {
     let i = 0
     for (const id of nodes.keys()) this.index.set(id, i++)
+    this.marks = new Uint32Array(i)
     windows?.onOpen((dir, reach) => {
       this.opens++
       if (reach === 'workspace') {
@@ -242,11 +248,8 @@ export class KeyedTasks {
    * gone from a listing taken at the save is a file nothing checks).
    */
   async starting(args: ExecuteArgs): Promise<void> {
-    const bits = this.bitsOf(args.node)
     const lists: Promise<unknown>[] = []
-    for (const id of this.dirty) {
-      const i = this.index.get(id)
-      if (i === undefined || (bits[i >>> 5]! & (1 << (i & 31))) === 0) continue
+    for (const id of this.dirtyUnder(args.node)) {
       const k = this.keyed.get(id)
       if (k === undefined || k.facts !== undefined) continue
       const { config } = k.args.node
@@ -271,8 +274,6 @@ export class KeyedTasks {
   async moved(
     args: ExecuteArgs,
   ): Promise<{ task: string; file: string; sinceMs: number; ownWrite: boolean } | undefined> {
-    const bits = this.bitsOf(args.node)
-    const folded = (this.foldedAny ??= this.foldedByAny())
     // Each file stat'd once per save, not once per task reading it: on a
     // one-project chain every task is dirty again after each command, and
     // their shared inputs were lstat'd N times a save, N² a run. A ctime
@@ -299,40 +300,54 @@ export class KeyedTasks {
       if (r === undefined) answers.set(dir, (r = windows.reachedSince(dir, from, Date.now())))
       return r
     }
-    for (const id of this.dirty) {
-      // No key folds it: no save ever asks.
-      if (!folded.has(id)) {
-        this.dirty.delete(id)
-        continue
+    // A window opened during an await marks tasks dirty after the walk: walk
+    // again, as the live set's loop reached them. One still dirty since its
+    // ask is not asked twice; one dropped and marked again is.
+    const asked = new Set<string>()
+    let walkedAt: number | undefined
+    while (walkedAt !== this.opens) {
+      walkedAt = this.opens
+      for (const id of this.dirtyUnder(args.node)) {
+        if (asked.has(id) || !this.dirty.has(id)) continue
+        asked.add(id)
+        const found = await this.movedOne(id, args, ctimeOf, reached)
+        if (found !== undefined) return found
+        if (!this.dirty.has(id)) asked.delete(id)
       }
-      const i = this.index.get(id)
-      if (i === undefined || (bits[i >>> 5]! & (1 << (i & 31))) === 0) continue
-      const k = this.keyed.get(id)!
-      const node = k.args.node
-      // A server's inputs are its live state, and a task with no inputs keys none.
-      if (node.config.inputs === undefined || node.config.exec?.persistent !== undefined) {
-        this.dirty.delete(id)
-        continue
-      }
-      const sweep = movedSince(k, args, ctimeOf)
-      const file = typeof sweep === 'object' ? await sweep : sweep
-      // `ownWrite`: an unchecked task's command may have rewritten a fact's
-      // file, which its strategy (`bytesJudge`) would let pass. Not a file new
-      // to its globs (`added`), or one judged with no facts: no strategy does.
-      if (file !== undefined)
-        return {
-          task: id,
-          file,
-          sinceMs: k.atMs,
-          ownWrite:
-            k.unchecked === true && k.facts !== undefined && !bytesJudge(k) && k.addedFile !== file,
-        }
-      // Unmoved as of `from`, and nothing that may write there opened since,
-      // the awaits included (a window opening then marked it before this
-      // drop): the next write in contract opens a window, which marks it again.
-      if (this.windows !== undefined && !reached(this.windows, node.projectDir))
-        this.dirty.delete(id)
     }
+    return undefined
+  }
+
+  private async movedOne(
+    id: string,
+    args: ExecuteArgs,
+    ctimeOf: CtimeOf,
+    reached: (windows: CommandWindows, dir: string) => boolean,
+  ): Promise<{ task: string; file: string; sinceMs: number; ownWrite: boolean } | undefined> {
+    const k = this.keyed.get(id)!
+    const node = k.args.node
+    // A server's inputs are its live state, and a task with no inputs keys none.
+    if (node.config.inputs === undefined || node.config.exec?.persistent !== undefined) {
+      this.dirty.delete(id)
+      return undefined
+    }
+    const sweep = movedSince(k, args, ctimeOf)
+    const file = typeof sweep === 'object' ? await sweep : sweep
+    // `ownWrite`: an unchecked task's command may have rewritten a fact's
+    // file, which its strategy (`bytesJudge`) would let pass. Not a file new
+    // to its globs (`added`), or one judged with no facts: no strategy does.
+    if (file !== undefined)
+      return {
+        task: id,
+        file,
+        sinceMs: k.atMs,
+        ownWrite:
+          k.unchecked === true && k.facts !== undefined && !bytesJudge(k) && k.addedFile !== file,
+      }
+    // Unmoved as of `from`, and nothing that may write there opened since,
+    // the awaits included (a window opening then marked it before this
+    // drop): the next write in contract opens a window, which marks it again.
+    if (this.windows !== undefined && !reached(this.windows, node.projectDir)) this.dirty.delete(id)
     return undefined
   }
 
@@ -357,15 +372,15 @@ export class KeyedTasks {
    */
   async movedKeepers(): Promise<ExecuteArgs[]> {
     if (this.ranHere.length === 0) return []
-    const under = new Uint32Array((this.index.size + 31) >>> 5)
-    for (const node of this.ranHere) {
-      const b = this.bitsOf(node)
-      for (let w = 0; w < under.length; w++) under[w]! |= b[w]!
-    }
-    const found: ExecuteArgs[] = []
-    for (const id of this.keepers) {
+    // One walk from every command that ran: a node reached once is not walked again.
+    const walk = this.walkFolded(this.ranHere, () => {})
+    // Taken before the first await: a walk during it reuses the marks.
+    const under = [...this.keepers].filter((id) => {
       const i = this.index.get(id)
-      if (i === undefined || (under[i >>> 5]! & (1 << (i & 31))) === 0) continue
+      return i !== undefined && this.marks[i] === walk
+    })
+    const found: ExecuteArgs[] = []
+    for (const id of under) {
       const k = this.keyed.get(id)!
       const { node, executor } = k.args
       if (executor.capabilities?.remote === true) continue
@@ -552,21 +567,34 @@ export class KeyedTasks {
     return ids
   }
 
-  /** Every task `node`'s key folds, transitively, as bits over `index`. */
-  private bitsOf(node: TaskNode): Uint32Array {
-    const known = this.closureBits.get(node.id)
-    if (known !== undefined) return known
-    const bits = new Uint32Array((this.index.size + 31) >>> 5)
-    for (const id of this.folded(node)) {
-      const i = this.index.get(id)
-      const dep = this.nodes.get(id)
-      if (i === undefined || dep === undefined) continue
-      bits[i >>> 5]! |= 1 << (i & 31)
-      const b = this.bitsOf(dep)
-      for (let w = 0; w < bits.length; w++) bits[w]! |= b[w]!
+  /**
+   * The dirty tasks `node`'s key folds, transitively. Its own closure is
+   * walked, not the run's dirty set: a scan of every dirty task on each
+   * start and save was tasks² time (101,000 per-file tasks: past 11 min).
+   */
+  private dirtyUnder(node: TaskNode): string[] {
+    const found: string[] = []
+    this.walkFolded([node], (id) => {
+      if (this.dirty.has(id)) found.push(id)
+    })
+    return found
+  }
+
+  /** Visit once each task the keys of `from` fold, transitively; returns the walk's mark. */
+  private walkFolded(from: readonly TaskNode[], visit: (id: string) => void): number {
+    const walk = ++this.walks
+    const stack = [...from]
+    while (stack.length > 0) {
+      for (const id of this.folded(stack.pop()!)) {
+        const i = this.index.get(id)
+        const dep = this.nodes.get(id)
+        if (i === undefined || dep === undefined || this.marks[i] === walk) continue
+        this.marks[i] = walk
+        visit(id)
+        stack.push(dep)
+      }
     }
-    this.closureBits.set(node.id, bits)
-    return bits
+    return walk
   }
 }
 

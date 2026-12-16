@@ -1408,6 +1408,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'unpassed-env',
     'upstream-input-chain',
     'upstream-input-moved',
+    'upstream-input-scale',
     'upstream-input-window-race',
     'upstream-output-moved',
     'user-error-classify',
