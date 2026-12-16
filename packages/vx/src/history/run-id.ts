@@ -2,6 +2,7 @@
 // takes a short sha, and as `vx last --list` prints it.
 
 import type { Database } from 'bun:sqlite'
+import { runIdsScope } from '../index-db/index.js'
 import { UserError } from '../util/index.js'
 
 /**
@@ -16,7 +17,8 @@ export function resolveRunId(db: Database, raw: string, verb: string): string | 
   const id = raw.toLowerCase()
   const exact = db
     .query(
-      'SELECT 1 FROM invocations WHERE run_id = ?1 UNION ALL SELECT 1 FROM run_ids WHERE run_id = ?1 LIMIT 1',
+      `SELECT 1 FROM invocations WHERE run_id = ?1
+       UNION ALL SELECT 1 FROM run_ids WHERE run_id = ?1${runIdsScope(db)} LIMIT 1`,
     )
     .get(id)
   if (exact !== null) return id
@@ -26,7 +28,7 @@ export function resolveRunId(db: Database, raw: string, verb: string): string | 
   const rows = db
     .query(
       `SELECT run_id FROM invocations WHERE substr(run_id, 1, ?1) = ?2
-       UNION SELECT run_id FROM run_ids WHERE run_id >= ?2 AND run_id < ?2 || '~'
+       UNION SELECT run_id FROM run_ids WHERE run_id >= ?2 AND run_id < ?2 || '~'${runIdsScope(db)}
        ORDER BY run_id DESC LIMIT 6`,
     )
     .all(id.length, id) as Array<{ run_id: string }>

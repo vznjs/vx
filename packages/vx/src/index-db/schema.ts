@@ -55,6 +55,15 @@ function runsView(root: number | undefined): string {
 /** Each scoped connection's workspace root (`scopeHistory`). */
 const roots = new WeakMap<Database, number>()
 
+/**
+ * `AND root = <root>` for a read of `run_ids` on a scoped connection, '' on
+ * another: a run id is resolved among this workspace's runs alone.
+ */
+export function runIdsScope(db: Database): string {
+  const root = roots.get(db)
+  return root === undefined ? '' : ` AND root = ${root}`
+}
+
 /** The `root` a connection's history rows carry: 0 unless `scopeHistory` named one. */
 export function historyRoot(db: Database): number {
   return roots.get(db) ?? 0

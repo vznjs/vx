@@ -15,6 +15,7 @@ export {
   lazyStatement,
   pruneHistoryRows,
   recordEntryPasses,
+  runIdsScope,
   scopeHistory,
   SCHEMA_VERSION,
   SQLITE_FCNTL_PERSIST_WAL,

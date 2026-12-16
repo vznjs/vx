@@ -2,7 +2,15 @@
 // statements and the state one open keeps. Every store function takes it.
 
 import { Database } from 'bun:sqlite'
-import { closeSync, existsSync, openSync, readdirSync, renameSync, utimesSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  utimesSync,
+} from 'node:fs'
 import path from 'node:path'
 import {
   createArtifactTables,
@@ -653,7 +661,7 @@ export class StoreIndex {
       // Only the workspace's own `.vx/cache` is no other clone's: a named
       // directory may be shared. Not keyed by the store, which a repository's
       // first commit adds.
-      repoDir !== undefined && cacheDir !== path.join(repoDir, '.vx', 'cache')
+      repoDir !== undefined && !sameDir(cacheDir, path.join(repoDir, '.vx', 'cache'))
         ? repoDir
         : undefined,
     )
@@ -1131,4 +1139,18 @@ export function historyFilesOf(ix: StoreIndex): { index: string; store?: string 
 /** `err` as a reader of the index reports it: an unreadable page is refused by its file. */
 export function indexErrorOf(ix: StoreIndex, err: unknown): unknown {
   return unreadableIndex(err) ? unreadableIndexError(unreadableFile(ix), err) : err
+}
+
+/**
+ * Whether two spellings name one directory: the workspace's own `.vx/cache`
+ * named through a link (`VX_CACHE_DIR=/link/ws/.vx/cache`) is still its own,
+ * or its runs' history root would differ from a bare run's.
+ */
+function sameDir(a: string, b: string): boolean {
+  if (a === b) return true
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return false
+  }
 }

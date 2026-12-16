@@ -1181,7 +1181,7 @@ async function bareTaskId(db: Database, task: string, at: VerbWorkspace): Promis
   // by a failed `a#build`, made "build" ambiguous though only one ran.
   const rows = db
     .query(
-      `SELECT project, MAX(status <> 'skipped') AS ran FROM main.runs WHERE task = ?
+      `SELECT project, MAX(status <> 'skipped') AS ran FROM runs WHERE task = ?
        GROUP BY project ORDER BY project`,
     )
     .all(task) as { project: string; ran: number }[]

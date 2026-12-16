@@ -170,7 +170,7 @@ function statsOf(ix: StoreIndex, opts: CacheStatsOptions): CacheStats {
   const since = Date.now() - 24 * 60 * 60 * 1000
   const runs = ix.db
     .prepare(
-      `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status IN ('cache-hit', 'cache-hit-remote') THEN 1 ELSE 0 END), 0) AS hits, COALESCE(SUM(restored = 1), 0) AS restored FROM main.runs WHERE started_at >= ? AND ${EXECUTED_RUNS_SQL}${
+      `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status IN ('cache-hit', 'cache-hit-remote') THEN 1 ELSE 0 END), 0) AS hits, COALESCE(SUM(restored = 1), 0) AS restored FROM runs WHERE started_at >= ? AND ${EXECUTED_RUNS_SQL}${
         scoped ? ' AND project = ?' : ''
       }`,
     )

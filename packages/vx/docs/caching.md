@@ -1970,7 +1970,7 @@ workspace root) and it holds everything, with no repository store
 beside it. Two clones naming one directory share its entries; each keeps its own
 output stamps and directory snapshots (keyed by its root), so switching
 between them stays up to date instead of restoring every output. Each
-reads only its own runs too: `vx last`, `vx why` and `--sql` show the
+reads only its own runs too: `vx last`, `vx why`, `vx info` and `--sql` show the
 history of the workspace they run in.
 One under a selected task's declared outputs is refused before any task,
 naming the task: the task's output clean would delete it mid-run. Its layout:

@@ -293,7 +293,7 @@ async function collectWorkspaceInfo(
   let indexError: string | null = null
   let indexStore: string | undefined
   try {
-    const cache = new Cache(cacheDir, undefined, undefined, undefined, 'inspect', storeRoot)
+    const cache = new Cache(cacheDir, undefined, root, undefined, 'inspect', storeRoot)
     try {
       indexStore = cache.storeDir
       // The hit counts below read `runs`: kept hits are written out first.

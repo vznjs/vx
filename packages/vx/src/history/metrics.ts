@@ -1290,7 +1290,7 @@ export function inputWriters(
   // A hit's restore writes outputs (`savers`), and an edit just after an
   // all-hit run fell in its window.
   const during = db.query(
-    `SELECT project, task FROM main.runs
+    `SELECT project, task FROM runs
       WHERE started_at BETWEEN ?1 - ?2 - ${WRITE_SLACK_MS} AND ?1 + ${WRITE_SLACK_MS}
         AND ended_at >= ?1 - ${WRITE_SLACK_MS}
         AND status != 'skipped' AND status NOT IN ${RAN_NO_COMMAND}
