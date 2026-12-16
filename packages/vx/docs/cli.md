@@ -6039,10 +6039,11 @@ saved with each cache entry (`entry_inputs`). When an entry is gone,
 - An entry is gone when it was pruned. A failed run saves none, but its
   key's rows go into the run history: `vx why` names what moved it.
 - A remote artifact carries no fingerprints. Outside CI, a remote hit keeps
-  the ones this machine derived the same key from with the entry.
+  the ones this machine derived the same key from with the entry, when this
+  run derived it: the record costs the run no work of its own.
 - So the next miss's diff has rows, in every checkout sharing the store.
-- With none kept (a CI machine, an older history), the detail line says the
-  entry came from the remote, not "pruned".
+- With none kept (a CI machine, a key a memo gave, an older history), the
+  detail line says the entry came from the remote, not "pruned".
 - Only the previous run wrote no cache (`--no-cache`, or a
   `--cache-policy` without write), or failed with no rows kept (an older
   history): the diff is taken against the last run that saved an entry.

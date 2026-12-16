@@ -190,8 +190,18 @@ export class RunHistory {
    * the commit the run ran on: its timings file under that branch, as a
    * finished run's do, or the branch's forecast never reads them.
    */
-  recordRuns(runs: readonly RunRecord[], head: RunHead = NO_HEAD, hits?: RunHits): void {
-    if (runs.length === 0 && (hits === undefined || hits.n === 0)) return
+  recordRuns(
+    runs: readonly RunRecord[],
+    head: RunHead = NO_HEAD,
+    hits?: RunHits,
+    keyRows?: KeyRows,
+  ): void {
+    if (
+      runs.length === 0 &&
+      (hits === undefined || hits.n === 0) &&
+      (keyRows === undefined || keyRows.size === 0)
+    )
+      return
     this.beforeFailures(runs)
     // One transaction, one fsync: for a 200-task run, one instead of 200.
     // IMMEDIATE, as `recordRunBundle` explains.
@@ -201,6 +211,7 @@ export class RunHistory {
         this.insertRuns(runs)
         this.insertDurations(runs, branchSource(head.branch), head.commitSha)
         this.insertOutcomes(runs)
+        if (keyRows !== undefined) insertKeyRows(this.db, keyRows, Date.now())
       })
       .immediate()
   }
@@ -453,6 +464,8 @@ export class RunHistory {
     runs: readonly RunRecord[]
     invocation: InvocationRecord
     hits?: RunHits
+    /** The run's key rows (`keepKeyRows`), in the same transaction. */
+    keyRows?: KeyRows
   }): void {
     this.beforeFailures(bundle.runs)
     // Whole run records atomically — one transaction, one fsync: the
@@ -481,6 +494,7 @@ export class RunHistory {
           bundle.invocation.commitSha,
         )
         this.insertOutcomes(bundle.runs)
+        if (bundle.keyRows !== undefined) insertKeyRows(this.db, bundle.keyRows, Date.now())
       })
       .immediate()
   }
@@ -518,26 +532,28 @@ export function keyRowsKept(db: Database, hash: string): boolean {
   return db.query('SELECT 1 FROM main.key_inputs WHERE hash = ?').get(hash) !== null
 }
 
+/** One key's rows, as `keepKeyRows` keeps them. */
+export type KeyRows = ReadonlyMap<string, readonly { kind: string; name: string; hash: string }[]>
+
 /**
  * The key rows of keys no entry here holds (an uncached task's, a no-op's, a
- * failure's, a remote hit's), one row per key as an entry keeps them, so
- * `vx why` diffs two runs of such a task. A run's, in one transaction at its
- * end: a write per key contended with the saves' index transactions (200
- * remote hits, +11% wall). Only a key the history lacks is described.
+ * failure's), one row per key as an entry keeps them, so `vx why` diffs two
+ * runs of such a task. A run's go in its history transaction
+ * (`recordRunBundle`); this is the close's, for an exit that wrote none.
  */
-export function keepKeyRows(
-  db: Database,
-  keys: ReadonlyMap<string, readonly { kind: string; name: string; hash: string }[]>,
-  at: number,
-): void {
+export function keepKeyRows(db: Database, keys: KeyRows, at: number): void {
+  if (keys.size === 0) return
+  db.transaction(() => insertKeyRows(db, keys, at)).immediate()
+}
+
+/** `keepKeyRows`' inserts, inside the caller's transaction. Only a key the history lacks is described. */
+function insertKeyRows(db: Database, keys: KeyRows, at: number): void {
   if (keys.size === 0) return
   const insert = db.query(
     `INSERT INTO main.key_inputs(hash, components, recorded_at) VALUES (?, ?, ?)
      ON CONFLICT(hash) DO UPDATE SET recorded_at = excluded.recorded_at`,
   )
-  db.transaction(() => {
-    for (const [hash, rows] of keys) insert.run(hash, encodeEntryInputs(rows), at)
-  }).immediate()
+  for (const [hash, rows] of keys) insert.run(hash, encodeEntryInputs(rows), at)
 }
 
 /** A RunRecord as one value per `RUN_COLUMNS` entry, in its order. */
@@ -769,13 +785,14 @@ export interface MeasureRecord {
 export interface HistoryWrites {
   recordRun(run: RunRecord): void
   /** `hits`: the run's packed hits, kept in the same transaction. */
-  recordRuns(runs: readonly RunRecord[], head?: RunHead, hits?: RunHits): void
+  recordRuns(runs: readonly RunRecord[], head?: RunHead, hits?: RunHits, keyRows?: KeyRows): void
   /** A run's plugin measures, each its last (`PluginSetupContext.measure`), as timings. */
   recordMeasures(measures: readonly MeasureRecord[], head: RunHead): void
   recordRunBundle(bundle: {
     runs: readonly RunRecord[]
     invocation: InvocationRecord
     hits?: RunHits
+    keyRows?: KeyRows
   }): void
   recordRemoteErrors(runId: string, errors: readonly (readonly [string, string])[]): void
   recordRunEnd(runId: string, endedAt: number, totalDurationMs: number): void
@@ -808,7 +825,8 @@ function historyWrites(cache: Cache): HistoryWrites {
   }
   return {
     recordRun: (run) => write(() => history.recordRun(run)),
-    recordRuns: (runs, head, hits) => write(() => history.recordRuns(runs, head, hits)),
+    recordRuns: (runs, head, hits, keyRows) =>
+      write(() => history.recordRuns(runs, head, hits, keyRows)),
     recordMeasures: (measures, head) => {
       if (measures.length > 0) write(() => history.recordMeasures(measures, head))
     },

@@ -538,13 +538,14 @@ writes none.
 ```ts
 export interface HistoryWrites {
   recordRun(run: RunRecord): void
-  // `hits`: the run's packed hits, kept in the same transaction.
-  recordRuns(runs: readonly RunRecord[], head?: RunHead, hits?: RunHits): void
+  // `hits`: the run's packed hits; `keyRows`: its key rows. Both in the same transaction.
+  recordRuns(runs: readonly RunRecord[], head?: RunHead, hits?: RunHits, keyRows?: KeyRows): void
   recordMeasures(measures: readonly MeasureRecord[], head: RunHead): void
   recordRunBundle(bundle: {
     runs: readonly RunRecord[]
     invocation: InvocationRecord
     hits?: RunHits
+    keyRows?: KeyRows
   }): void
   recordRemoteErrors(runId: string, errors: readonly (readonly [string, string])[]): void
   // The run's end once its uploads drained and telemetry flushed, after its rows went in.
@@ -552,14 +553,11 @@ export interface HistoryWrites {
 }
 export function runHistory(cache: Cache): HistoryWrites
 // The key rows of keys no entry holds (`main.key_inputs`: an uncached task's,
-// a no-op's, a failure's, a remote hit's), so `vx why` names what moved its
-// key: kept only for a key the index lacks, a run's in one transaction.
+// a no-op's, a failure's), so `vx why` names what moved its key. A run's go in
+// its history transaction; `keepKeyRows` is the close's, for an exit that wrote none.
+export type KeyRows = ReadonlyMap<string, readonly { kind: string; name: string; hash: string }[]>
 export function keyRowsKept(db: Database, hash: string): boolean
-export function keepKeyRows(
-  db: Database,
-  keys: ReadonlyMap<string, readonly { kind: string; name: string; hash: string }[]>,
-  at: number,
-): void
+export function keepKeyRows(db: Database, keys: KeyRows, at: number): void
 
 // (Tier 3) One header row per `vx run` invocation — see the
 // `invocations` table in docs/caching.md.

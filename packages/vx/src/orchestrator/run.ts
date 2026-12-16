@@ -17,6 +17,7 @@ import { fsClockNow } from '../memo/index.js'
 import {
   indexDb,
   Cache,
+  LayeredCache,
   type CachePolicy,
   cachesNothing,
   deferRemovals,
@@ -54,7 +55,8 @@ import {
 import { resetSandbox } from '../sandbox/index.js'
 import { DeferredOutputs } from './deferred-outputs.js'
 import { encodeOutputLog } from './output-log.js'
-import { setRunTimeout, workspaceCleanOf } from './task-hash.js'
+import { keepKeyRowsOf, setRunTimeout, workspaceCleanOf } from './task-hash.js'
+import { markSecretRows } from './miss-inputs.js'
 import { resolveDownloadModes } from './download-policy.js'
 import { trailable, TrailingOutputs } from './trailing-outputs.js'
 import {
@@ -883,10 +885,38 @@ async function runOnBus(
   let stopSnapshots: (() => Promise<unknown>) | undefined
   /** The config bundle builds the run started (`startDeferredBuilds`), awaited at its end. */
   let bundling: Promise<void> | undefined
-  // Kept at the close, every exit's, in one transaction each: a write per
-  // key contended with the saves' index transactions (`keepKeyRows`).
+  // Kept in the run's history transaction, or at the close on an exit that
+  // wrote none: a write per key contended with the saves' (`keepKeyRows`).
   const keyRows = new Map<string, readonly TaskInputComponent[]>()
-  const entryRows = new Map<string, readonly TaskInputComponent[]>()
+  // Outside CI, where `vx why` is asked, a remote hit's entry keeps the rows
+  // this machine derived its key from (an artifact carries none): taken by
+  // the derivation the key needed anyway, kept by the ingest's own
+  // transaction. A CI machine's remote hits are most of its run.
+  const ingestRows = ciContext.ci
+    ? undefined
+    : new Map<string, { node: TaskNode; rows: TaskInputComponent[] }>()
+  let envMask: ReturnType<typeof secretMask> | undefined
+  keepKeyRowsOf(prepared.hashCache, {
+    all: ingestRows !== undefined && prepared.hasRemoteLayer,
+    take: (node, hash, rows) => {
+      if (node.config.exec !== undefined) return void ingestRows?.set(hash, { node, rows })
+      // One mask for the run: a no-op's rows name no `exec.env`.
+      if (envMask === undefined) envMask = secretMask([process.env], undefined)
+      markSecretRows(rows, undefined, { mask: envMask })
+      keyRows.set(hash, rows)
+    },
+  })
+  if (ingestRows !== undefined && prepared.cache instanceof LayeredCache)
+    prepared.cache.keyRowsFor = (hash) => {
+      const kept = ingestRows.get(hash)
+      if (kept === undefined) return undefined
+      ingestRows.delete(hash)
+      const env = kept.node.config.exec?.env
+      markSecretRows(kept.rows, env?.secret, {
+        mask: secretMask([process.env, env?.define], env?.secret),
+      })
+      return kept.rows.map((r) => ({ entryHash: hash, ...r }))
+    }
   const closeCache = async (): Promise<void> => {
     if (cacheClosed) return
     cacheClosed = true
@@ -896,22 +926,6 @@ async function runOnBus(
       keepKeyRows(indexDb(prepared.localCache), keyRows, Date.now())
     } catch {
       // History is observability: a read-only or full index keeps none.
-    }
-    try {
-      if (entryRows.size > 0)
-        indexDb(prepared.localCache)
-          .transaction(() => {
-            for (const [hash, rows] of entryRows) {
-              try {
-                prepared.localCache.recordInputs(hash, rows)
-              } catch {
-                // quiet: an entry pruned since its hit (another checkout's clean) takes no rows.
-              }
-            }
-          })
-          .immediate()
-    } catch {
-      // As the history: a read-only or full index keeps none.
     }
     cache.close()
     if (!liveOutlivesLock) live?.unlisten()
@@ -951,7 +965,6 @@ async function runOnBus(
     warnNoRemote(prepared, options, log)
     const windows = options.handoff?.commandWindows ?? commandWindows()
     const trailing = new TrailingOutputs()
-    const later: Promise<unknown>[] = []
     const deferredOutputs = new DeferredOutputs({
       nodes,
       cache,
@@ -1442,24 +1455,7 @@ async function runOnBus(
         return true
       }
     }
-    scope.later = (work) => later.push(work)
-    // Outside CI, where `vx why` is asked: a CI machine's remote hits are
-    // most of its run, and their rows cost it 7% (200 hits).
-    if (!ciContext.ci) {
-      scope.entryRowsKept = (hash) => {
-        if (entryRows.has(hash)) return true
-        try {
-          return (
-            indexDb(prepared.localCache)
-              .query('SELECT 1 FROM entry_inputs WHERE entry_hash = ?')
-              .get(hash) !== null
-          )
-        } catch {
-          return true
-        }
-      }
-      scope.keepEntryRows = (hash, rows) => entryRows.set(hash, rows)
-    }
+    if (ingestRows !== undefined) scope.dropKeyRows = (hash) => void ingestRows.delete(hash)
     scope.keepKeyRows = (hash, rows) => keyRows.set(hash, rows)
     if (taskTimeoutDefault !== undefined) scope.timeout = taskTimeoutDefault
     if (cleanOutputs !== undefined) scope.cleanOutputs = cleanOutputs
@@ -1823,7 +1819,6 @@ async function runOnBus(
     // What is still coming to this machine is the run's too: it ends with
     // every file here, as a run that waited for each did.
     await trailing.settle()
-    await Promise.all(later)
     for (const l of trailing.lost)
       warnOf(log)(`[vx] ${l.id} ran, and its files did not come back to this machine: ${l.message}`)
     // Every save has landed: the inputs under them, once more (upstream-inputs.ts).
@@ -2044,8 +2039,11 @@ async function runOnBus(
           runHistory(prepared.localCache).recordRunBundle({
             ...records,
             hits: rows.hits(runId, endedAtMsAtStart),
+            keyRows,
           }),
         )
+        // In the run's own transaction: the close writes none again.
+        keyRows.clear()
         recordHistory(() =>
           runHistory(prepared.localCache).recordMeasures([...measured.values()], head),
         )
@@ -2061,8 +2059,10 @@ async function runOnBus(
             recordsOf(ended, false).runs,
             head,
             rows.hits(runId, endedAtMsAtStart),
+            keyRows,
           ),
         )
+        keyRows.clear()
         recordHistory(() =>
           runHistory(prepared.localCache).recordMeasures([...measured.values()], head),
         )
