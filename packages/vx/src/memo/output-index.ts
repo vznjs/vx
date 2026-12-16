@@ -151,9 +151,15 @@ export class OutputIndex {
   /**
    * The rows a save just committed, by hash, until its stamps take them: the
    * read back cost ~50 µs a save on a cold run's main thread (0.4 s at
-   * 8,002 saves), for rows this process wrote.
+   * 8,002 saves), for rows this process wrote. Each with the store's
+   * `data_version` read inside the save's transaction: another process's
+   * commit since (a workspace sharing the store re-saving the key) moves
+   * it, and the rows are read again.
    */
-  private readonly saved = new Map<string, readonly OutputFileRow[]>()
+  private readonly saved = new Map<string, { rows: readonly OutputFileRow[]; version: number }>()
+  /** `data_version` as each uncommitted `replaceFileRows` read it. */
+  private readonly savingAt = new Map<string, number>()
+  private versionQuery: (() => number) | undefined
   private rootKey: number | undefined
 
   /**
@@ -248,6 +254,7 @@ export class OutputIndex {
     this.held.delete(hash)
     this.warmed.delete(hash)
     this.saved.delete(hash)
+    this.savingAt.delete(hash)
     this.pendingStamps.delete(hash)
     this.stamped.delete(hash)
     this.deleteOutputFiles.run(hash)
@@ -257,7 +264,22 @@ export class OutputIndex {
       this.insertOutputFile.run(hash, rel, size, mode, mtime)
       bytes += size
     }
+    // Read under the save's write lock: no other process commits between
+    // this and the commit, which leaves this connection's count as it is.
+    this.savingAt.set(hash, this.dataVersion())
     return bytes
+  }
+
+  /** The store's `data_version`: moved by another connection's commit only. */
+  private dataVersion(): number {
+    if (this.versionQuery === undefined) {
+      const { schema } = this.db
+        .query("SELECT schema FROM pragma_table_list WHERE name = 'output_files'")
+        .get() as { schema: string }
+      const q = this.db.query(`PRAGMA "${schema}".data_version`)
+      this.versionQuery = () => (q.get() as { data_version: number }).data_version
+    }
+    return this.versionQuery()
   }
 
   /** Hold a probe's rows for its restores (`held`), in place of the last probe's. */
@@ -345,10 +367,13 @@ export class OutputIndex {
 
   /** `hash`'s rows as its save committed them, for the stamps that follow: no read. */
   noteSaved(hash: string, rows: readonly OutputFileRow[]): void {
+    const version = this.savingAt.get(hash)
+    this.savingAt.delete(hash)
+    if (version === undefined) return
     // Bounded: a save no stamp follows (an ingest) leaves its rows; a long
     // `vx watch` keeps no more than this many.
     if (this.saved.size >= SAVED_KEPT) this.saved.clear()
-    this.saved.set(hash, rows)
+    this.saved.set(hash, { rows, version })
   }
 
   /**
@@ -641,7 +666,10 @@ export class OutputIndex {
     if (!this.memo) return
     const saved = this.saved.get(hash)
     this.saved.delete(hash)
-    const rows = saved ?? this.rowsOf(hash)
+    const rows =
+      this.held.get(hash) ??
+      (saved !== undefined && saved.version === this.dataVersion() ? saved.rows : undefined) ??
+      this.rowsOf(hash)
     const stamps = new Map<string, [number, number, number]>()
     const now = Date.now()
     for (const e of rows) {
