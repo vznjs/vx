@@ -129,6 +129,34 @@ it('a task whose project has another task needing the excluded project proceeds'
   ])
   const build = await vx(root, ['run', 'app#build'])
   expect([build.code, build.out.includes('built'), build.err.trim()]).toEqual([1, false, REFUSAL])
+  // A `graph` hook's task of the left-out project is refused as well.
+  git('sparse-checkout', 'disable')
+  await Bun.write(
+    path.join(root, '.vx/workspace.mjs'),
+    localWorkspaceSource([
+      packagesSource({ app: ['lib', 'packages/lib'] }),
+      pluginSource(
+        'gen',
+        `{ graph(nodes) {
+          const a = nodes.get('app#lint')
+          if (a === undefined) return
+          nodes.set('lib#gen', { ...a, id: 'lib#gen', projectName: 'lib', projectDir: a.projectDir.replace(/app$/, 'lib'), taskName: 'gen', requested: false, deps: [] })
+          a.deps.push('lib#gen')
+        } }`,
+      ),
+    ]),
+  )
+  const hl = await vx(root, ['lock'])
+  expect(`${hl.code}\n${hl.err}`).toStartWith('0\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'hook')
+  git('sparse-checkout', 'set', '--no-cone', '/*', '!/packages/lib/')
+  const hooked = await vx(root, ['run', 'app#lint', '--output-logs=full'])
+  expect([hooked.code, hooked.out.includes('linted'), hooked.err.trim()]).toEqual([
+    1,
+    false,
+    REFUSAL,
+  ])
 }, 30_000)
 
 it('--affected refuses the excluded project only when what it reaches needs it', async () => {
