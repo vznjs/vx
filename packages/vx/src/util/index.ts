@@ -19,6 +19,7 @@ export {
   UserError,
   gitSpawnRefusal,
   isExecutableMissing,
+  isSpawnRefused,
   isOutOfFds,
   gitFailure,
   notAWorkTree,

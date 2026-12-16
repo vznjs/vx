@@ -10,6 +10,7 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import {
   fsRefusalHint,
   gitSpawnRefusal,
+  isSpawnRefused,
   isDiskFull,
   isExecutableMissing,
   isFsRefusal,
@@ -214,6 +215,27 @@ describe('a git that could not be spawned', () => {
     expect(err.message).toBe(
       "vx requires git — failed to spawn 'git' (working dir: /work/repo). Install git and re-run.",
     )
+  })
+
+  it('names a process limit, not an install, when git could not start', () => {
+    const err = gitSpawnRefusal(
+      '/work/repo',
+      Object.assign(new Error("EAGAIN: resource temporarily unavailable, posix_spawn 'git'"), {
+        code: 'EAGAIN',
+      }),
+    )
+    expect(err.code).toBe('VX_E_GIT')
+    expect(err.message).toContain('vx could not start git (EAGAIN, working dir: /work/repo)')
+    expect(err.message).toContain('process limit (ulimit -u')
+    expect(err.message).not.toContain('Install git')
+  })
+
+  it('tells an errno from a Node argument code', () => {
+    expect(isSpawnRefused(Object.assign(new Error('x'), { code: 'EAGAIN' }))).toBe(true)
+    expect(
+      isSpawnRefused(Object.assign(new TypeError('x'), { code: 'ERR_INVALID_ARG_TYPE' })),
+    ).toBe(false)
+    expect(isSpawnRefused(new Error('x'))).toBe(false)
   })
 })
 

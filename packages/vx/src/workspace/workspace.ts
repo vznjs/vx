@@ -16,7 +16,7 @@ import {
   hasControl,
   homeDir,
   storesHome,
-  isExecutableMissing,
+  isSpawnRefused,
   isOutOfFds,
   lstatOrAbsent,
   printable,
@@ -710,7 +710,7 @@ async function gitZ(cwd: string, args: string[], strict = false): Promise<string
       stderr: 'pipe',
     })
   } catch (err) {
-    if (isExecutableMissing(err)) throw gitSpawnRefusal(cwd)
+    if (isSpawnRefused(err)) throw gitSpawnRefusal(cwd, err)
     throw err
   }
   const [out, err, code] = await Promise.all([

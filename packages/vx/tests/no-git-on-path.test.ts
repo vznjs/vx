@@ -3,7 +3,7 @@
 // "git" … at defaultAffectedBase` where the input enumeration already
 // said "vx requires git … Install git and re-run"; every git call site
 // says that line now, and the watch judge judges on without it.
-import { mkdtemp, rm, symlink } from 'node:fs/promises'
+import { chmod, mkdtemp, rm, symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -113,4 +113,71 @@ describe('git absent from PATH', () => {
       process.env['PATH'] = saved
     }
   })
+})
+
+// A git that is there but cannot start (EAGAIN under `ulimit -u`, a binary
+// for another system) was told "Install git", which it already was.
+describe('a git that cannot start', () => {
+  let root: string
+  let bin: string
+  beforeEach(async () => {
+    root = await makeWorkspace({ prefix: 'vx-bad-git-' })
+    await addProject(root, 'app', {
+      config: `
+        export default {
+          tasks: {
+            build: {
+              exec: { command: 'cat src/a.txt > out.txt' },
+              inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+            },
+          },
+        }
+      `,
+      files: { 'src/a.txt': 'a1\n' },
+    })
+    const git = gitIn(root)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'init')
+    expect(vxSync(root, ['lock']).code).toBe(0)
+    bin = await pathWithoutGit()
+    // Not a program: posix_spawn answers ENOEXEC, as it answers EAGAIN at a process limit.
+    await Bun.write(path.join(bin, 'git'), '\x01\x02 not an executable')
+    await chmod(path.join(bin, 'git'), 0o755)
+  })
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+    await rm(bin, { recursive: true, force: true })
+  })
+
+  for (const args of [
+    ['run', 'build', '--all'],
+    ['run', 'build', '--affected=HEAD'],
+  ])
+    it(`\`vx ${args.join(' ')}\` names the start failure, not an install`, () => {
+      const r = vxSync(root, args, { env: { PATH: bin }, bin: BIN })
+      expect(r.code).toBe(1)
+      expect(r.text).toContain('vx could not start git (ENOEXEC')
+      expect(r.text).toContain(`not a program this system can run (${path.join(bin, 'git')})`)
+      expect(r.text).not.toContain('Install git')
+    })
+
+  // No edit makes that binary run: watching on failed every cycle forever.
+  it('`vx watch build --all` exits on the start failure', async () => {
+    const p = Bun.spawn({
+      cmd: [process.execPath, BIN, 'watch', 'build', '--all'],
+      cwd: root,
+      env: { ...process.env, PATH: bin, NO_COLOR: '1', CI: '', GITHUB_ACTIONS: '' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: 25_000,
+    })
+    const [out, err, code] = await Promise.all([
+      new Response(p.stdout).text(),
+      new Response(p.stderr).text(),
+      p.exited,
+    ])
+    expect(p.signalCode).toBeNull()
+    expect(code).toBe(1)
+    expect(out + err).toContain('vx could not start git (ENOEXEC')
+  }, 30_000)
 })

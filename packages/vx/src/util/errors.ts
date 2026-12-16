@@ -260,11 +260,39 @@ export function isExecutableMissing(err: unknown): boolean {
  * stack from `defaultAffectedBase` before; the enumeration had this line and
  * the others did not.
  */
-export function gitSpawnRefusal(cwd: string): UserError {
+export function gitSpawnRefusal(cwd: string, err?: unknown): UserError {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code
+  if (code === undefined || code === 'ENOENT')
+    return new UserError(
+      `vx requires git — failed to spawn 'git' (working dir: ${cwd}). Install git and re-run.`,
+      'VX_E_NO_GIT',
+    )
+  // An installed git the system would not start (a process limit) was told
+  // to install git, which it already was.
+  const why =
+    code === 'EAGAIN' || code === 'ENOMEM'
+      ? "the system refused a new process, usually a process limit (ulimit -u, a container's pids limit); raise it and re-run"
+      : code === 'ENOEXEC' || code === 'EACCES'
+        ? `the 'git' on PATH is not a program this system can run (${Bun.which('git') ?? 'git'}); replace it and re-run`
+        : isOutOfFds(err)
+          ? OUT_OF_FDS_HINT
+          : (err as Error).message
   return new UserError(
-    `vx requires git — failed to spawn 'git' (working dir: ${cwd}). Install git and re-run.`,
-    'VX_E_NO_GIT',
+    `vx could not start git (${code}, working dir: ${cwd}): ${why}.`,
+    // A binary that cannot run is no git at all: no edit fixes it, so watch stops.
+    isOutOfFds(err)
+      ? 'VX_E_FDS'
+      : code === 'ENOEXEC' || code === 'EACCES'
+        ? 'VX_E_NO_GIT'
+        : 'VX_E_GIT',
   )
+}
+
+/** A spawn the system answered with an errno: git never ran. */
+export function isSpawnRefused(err: unknown): boolean {
+  // An errno (EAGAIN), never a Node argument code (ERR_INVALID_ARG_TYPE): that is vx's bug.
+  const code = (err as NodeJS.ErrnoException | undefined)?.code
+  return typeof code === 'string' && /^E[A-Z0-9]+$/.test(code)
 }
 
 /**
