@@ -152,14 +152,16 @@ export class OutputIndex {
    * The rows a save just committed, by hash, until its stamps take them: the
    * read back cost ~50 µs a save on a cold run's main thread (0.4 s at
    * 8,002 saves), for rows this process wrote. Each with the store's
-   * `data_version` read inside the save's transaction: another process's
-   * commit since (a workspace sharing the store re-saving the key) moves
-   * it, and the rows are read again.
+   * `data_version` as last read, at the latest inside the save's
+   * transaction: another process's commit since (a workspace sharing the
+   * store re-saving the key) moves it, and the rows are read again. An
+   * older reading only sends more stamps to the read.
    */
   private readonly saved = new Map<string, { rows: readonly OutputFileRow[]; version: number }>()
-  /** `data_version` as each uncommitted `replaceFileRows` read it. */
+  /** `data_version` as each uncommitted `replaceFileRows` took it. */
   private readonly savingAt = new Map<string, number>()
   private versionQuery: (() => number) | undefined
+  private knownVersion: number | undefined
   private rootKey: number | undefined
 
   /**
@@ -264,15 +266,17 @@ export class OutputIndex {
       this.insertOutputFile.run(hash, rel, size, mode, mtime)
       bytes += size
     }
-    // Read under the save's write lock: no other process commits between
-    // this and the commit, which leaves this connection's count as it is.
-    this.savingAt.set(hash, this.dataVersion())
+    // Under the save's write lock no other process commits until this one
+    // has, which leaves this connection's count as it is.
+    this.savingAt.set(hash, (this.knownVersion ??= this.dataVersion()))
     return bytes
   }
 
   /** The store's `data_version`: moved by another connection's commit only. */
   private dataVersion(): number {
     if (this.versionQuery === undefined) {
+      // The rows' schema: the shared store attached beside the index, or the
+      // index itself; each counts its own commits.
       const { schema } = this.db
         .query("SELECT schema FROM pragma_table_list WHERE name = 'output_files'")
         .get() as { schema: string }
@@ -666,10 +670,12 @@ export class OutputIndex {
     if (!this.memo) return
     const saved = this.saved.get(hash)
     this.saved.delete(hash)
-    const rows =
-      this.held.get(hash) ??
-      (saved !== undefined && saved.version === this.dataVersion() ? saved.rows : undefined) ??
-      this.rowsOf(hash)
+    let current: readonly OutputFileRow[] | undefined
+    if (saved !== undefined && !this.held.has(hash)) {
+      this.knownVersion = this.dataVersion()
+      if (saved.version === this.knownVersion) current = saved.rows
+    }
+    const rows = current ?? this.rowsOf(hash)
     const stamps = new Map<string, [number, number, number]>()
     const now = Date.now()
     for (const e of rows) {
