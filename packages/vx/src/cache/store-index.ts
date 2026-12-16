@@ -657,7 +657,8 @@ export class StoreIndex {
         ? repoDir
         : undefined,
     )
-    scopeHistory(this.db, this.outputs.root, this.inspecting)
+    // A reading verb (`vx last`, `vx why`) scopes even its own folder; a run or plan pays nothing.
+    scopeHistory(this.db, this.outputs.root, mode === 'inspect')
     this.folds = new IndexFoldMemo(this.db, this.write && !this.inspecting)
     this.localMemo = new LocalMemo(
       this.files,
