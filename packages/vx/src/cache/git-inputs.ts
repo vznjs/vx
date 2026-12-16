@@ -2621,19 +2621,26 @@ export async function startGitEnumeration(
     stdin?: string,
     env?: Record<string, string>,
   ): Promise<GitRun | null> => {
-    const spawn = <Out extends 'pipe' | number>(stdout: Out) =>
-      Bun.spawn({
-        // `status` refreshes the index when it can take `index.lock`, so
-        // the user's own `git add` or `commit` failed on the lock while a
-        // vx run held it (12 in 1,165 across 80 runs). Read-only, as
-        // editors and prompts run it; a clean tree costs the same.
-        cmd: [executablePath('git'), '--no-optional-locks', ...args],
-        cwd: workspaceRoot,
-        stdin: stdin === undefined ? 'ignore' : new TextEncoder().encode(stdin),
-        stdout,
-        stderr: 'pipe',
-        env: env !== undefined ? { ...gitEnv(), ...env } : gitEnv(),
-      })
+    const spawn = <Out extends 'pipe' | number>(stdout: Out) => {
+      try {
+        return Bun.spawn({
+          // `status` refreshes the index when it can take `index.lock`, so
+          // the user's own `git add` or `commit` failed on the lock while a
+          // vx run held it (12 in 1,165 across 80 runs). Read-only, as
+          // editors and prompts run it; a clean tree costs the same.
+          cmd: [executablePath('git'), '--no-optional-locks', ...args],
+          cwd: workspaceRoot,
+          stdin: stdin === undefined ? 'ignore' : new TextEncoder().encode(stdin),
+          stdout,
+          stderr: 'pipe',
+          env: env !== undefined ? { ...gitEnv(), ...env } : gitEnv(),
+        })
+      } catch (err) {
+        // Only git not starting names the refusal; a failed read after it ran does not.
+        spawnError ??= err
+        throw err
+      }
+    }
     // To a file, not a pipe: the run's thread is busy discovering and
     // loading configs while git lists, and a pipe held a 10 MB listing
     // until the thread came back to drain it 64 KiB at a time (~90 ms of
@@ -2672,8 +2679,7 @@ export async function startGitEnumeration(
       }
       const { text, undecodable } = decodeGitZ(stdout)
       return { exitCode, stdout: text, stderr, undecodable }
-    } catch (err) {
-      spawnError ??= err
+    } catch {
       return null
     } finally {
       if (fd !== undefined) closeSync(fd)

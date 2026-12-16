@@ -5017,8 +5017,9 @@ With no origin remote, fetch from its URL
 
 #### `VX_E_NO_GIT`
 
-vx needs git and found none: `git` is not on PATH, or the workspace is
-not inside a git work tree. The message says which. Install git, or run
+vx needs git and found none: `git` is not on PATH (or the one there is
+not a program this system can run), or the workspace is not inside a git
+work tree. The message says which. Install git, or run
 `git init` in the workspace root, then re-run.
 
 #### `VX_E_GIT`

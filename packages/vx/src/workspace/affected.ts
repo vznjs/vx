@@ -2178,8 +2178,9 @@ async function fetchOrigin(workspaceRoot: string, args: string[]): Promise<boole
   // With no origin the fetch fails, yet first writes a promisor
   // `[remote "origin"]` into the user's config.
   if (!hasOrigin(workspaceRoot)) return false
+  let proc
   try {
-    const proc = Bun.spawn({
+    proc = Bun.spawn({
       cmd: [
         executablePath('git'),
         'fetch',
@@ -2196,15 +2197,15 @@ async function fetchOrigin(workspaceRoot: string, args: string[]): Promise<boole
       stdout: 'ignore',
       stderr: 'pipe',
     })
-    fetchedInto.add(workspaceRoot)
-    const [err, exit] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
-    if (exit === 0) fetchFailures.delete(workspaceRoot)
-    else noteFetchFailure(workspaceRoot, err)
-    return exit === 0
   } catch (err) {
     if (isSpawnRefused(err)) throw gitSpawnRefusal(workspaceRoot, err)
     throw err
   }
+  fetchedInto.add(workspaceRoot)
+  const [err, exit] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
+  if (exit === 0) fetchFailures.delete(workspaceRoot)
+  else noteFetchFailure(workspaceRoot, err)
+  return exit === 0
 }
 
 function noteFetchFailure(workspaceRoot: string, stderr: string): void {

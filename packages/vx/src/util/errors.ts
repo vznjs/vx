@@ -279,13 +279,20 @@ export function gitSpawnRefusal(cwd: string, err?: unknown): UserError {
           : (err as Error).message
   return new UserError(
     `vx could not start git (${code}, working dir: ${cwd}): ${why}.`,
-    isOutOfFds(err) ? 'VX_E_FDS' : 'VX_E_GIT',
+    // A binary that cannot run is no git at all: no edit fixes it, so watch stops.
+    isOutOfFds(err)
+      ? 'VX_E_FDS'
+      : code === 'ENOEXEC' || code === 'EACCES'
+        ? 'VX_E_NO_GIT'
+        : 'VX_E_GIT',
   )
 }
 
 /** A spawn the system answered with an errno: git never ran. */
 export function isSpawnRefused(err: unknown): boolean {
-  return typeof (err as NodeJS.ErrnoException | undefined)?.code === 'string'
+  // An errno (EAGAIN), never a Node argument code (ERR_INVALID_ARG_TYPE): that is vx's bug.
+  const code = (err as NodeJS.ErrnoException | undefined)?.code
+  return typeof code === 'string' && /^E[A-Z0-9]+$/.test(code)
 }
 
 /**

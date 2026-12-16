@@ -1084,8 +1084,8 @@ export function isTmpdirRefusal(err: unknown): err is NodeJS.ErrnoException // a
 export const TMPDIR_HINT: string // "point TMPDIR at a writable directory"
 
 export function isExecutableMissing(err: unknown): boolean // Bun's ENOENT for a spawn that could not run at all
-export function gitSpawnRefusal(cwd: string, err?: unknown): UserError // a git not on PATH, VX_E_NO_GIT; one that could not start (EAGAIN, ENOEXEC), VX_E_GIT
-export function isSpawnRefused(err: unknown): boolean // a spawn the system answered with an errno: git never ran
+export function gitSpawnRefusal(cwd: string, err?: unknown): UserError // a git not on PATH or not runnable (ENOEXEC), VX_E_NO_GIT; one the system would not start (EAGAIN), VX_E_GIT
+export function isSpawnRefused(err: unknown): boolean // a spawn the system answered with an errno (never a Node ERR_ code): git never ran
 export function notAWorkTree(cwd: string, stderr?: string): UserError // the one refusal for a directory git does not track, VX_E_NO_GIT
 export function gitFailure(cwd: string, args: string, exitCode: number, stderr: string): UserError // a git that failed in cwd: notAWorkTree, else VX_E_GIT
 

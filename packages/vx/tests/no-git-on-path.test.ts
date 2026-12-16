@@ -160,4 +160,24 @@ describe('a git that cannot start', () => {
       expect(r.text).toContain(`not a program this system can run (${path.join(bin, 'git')})`)
       expect(r.text).not.toContain('Install git')
     })
+
+  // No edit makes that binary run: watching on failed every cycle forever.
+  it('`vx watch build --all` exits on the start failure', async () => {
+    const p = Bun.spawn({
+      cmd: [process.execPath, BIN, 'watch', 'build', '--all'],
+      cwd: root,
+      env: { ...process.env, PATH: bin, NO_COLOR: '1', CI: '', GITHUB_ACTIONS: '' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: 25_000,
+    })
+    const [out, err, code] = await Promise.all([
+      new Response(p.stdout).text(),
+      new Response(p.stderr).text(),
+      p.exited,
+    ])
+    expect(p.signalCode).toBeNull()
+    expect(code).toBe(1)
+    expect(out + err).toContain('vx could not start git (ENOEXEC')
+  }, 30_000)
 })
