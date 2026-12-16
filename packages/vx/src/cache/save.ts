@@ -906,6 +906,10 @@ export async function writeArtifactAndIndex(
     throw err
   }
   endTx()
+  outputs.noteSaved(
+    hash,
+    outputFileRows.map(([path, size, mode, mtimeMs]) => ({ path, size, mode, mtimeMs })),
+  )
   for (const a of aside) await rm(a, { recursive: true, force: true })
   return outputBytes
 }

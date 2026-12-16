@@ -77,6 +77,7 @@ function linkCurrent(abs: string, e: { size: number; mtimeMs: number }): boolean
   return to.byteLength === e.size && Bun.hash.crc32(to) === e.mtimeMs
 }
 
+const SAVED_KEPT = 1024
 const FILES_SELECT =
   'SELECT f.entry_hash, f.path, f.size_bytes, f.mode, f.mtime_ms, s.ino, s.ctime_ms, s.mtime_ms AS stamp_mtime_ms'
 const FILES_STAMPS =
@@ -147,6 +148,12 @@ export class OutputIndex {
    * outputs with no statement (`stampedRowsOf`). Dropped with the rows.
    */
   private readonly stamped = new Map<string, readonly OutputFileRow[]>()
+  /**
+   * The rows a save just committed, by hash, until its stamps take them: the
+   * read back cost ~50 µs a save on a cold run's main thread (0.4 s at
+   * 8,002 saves), for rows this process wrote.
+   */
+  private readonly saved = new Map<string, readonly OutputFileRow[]>()
   private rootKey: number | undefined
 
   /**
@@ -240,6 +247,7 @@ export class OutputIndex {
     // A stamp taken for the rows this replaces describes their files, not these.
     this.held.delete(hash)
     this.warmed.delete(hash)
+    this.saved.delete(hash)
     this.pendingStamps.delete(hash)
     this.stamped.delete(hash)
     this.deleteOutputFiles.run(hash)
@@ -333,6 +341,14 @@ export class OutputIndex {
   /** `hash`'s rows: the probe's when held, else read. Path, size, mode and mtime only. */
   rowsOf(hash: string): readonly OutputFileRow[] {
     return this.held.get(hash) ?? this.loadOutputFilesBatch([hash]).get(hash) ?? []
+  }
+
+  /** `hash`'s rows as its save committed them, for the stamps that follow: no read. */
+  noteSaved(hash: string, rows: readonly OutputFileRow[]): void {
+    // Bounded: a save no stamp follows (an ingest) leaves its rows; a long
+    // `vx watch` keeps no more than this many.
+    if (this.saved.size >= SAVED_KEPT) this.saved.clear()
+    this.saved.set(hash, rows)
   }
 
   /**
@@ -623,7 +639,9 @@ export class OutputIndex {
     dated?: ReadonlyMap<string, number>,
   ): void {
     if (!this.memo) return
-    const rows = this.rowsOf(hash)
+    const saved = this.saved.get(hash)
+    this.saved.delete(hash)
+    const rows = saved ?? this.rowsOf(hash)
     const stamps = new Map<string, [number, number, number]>()
     const now = Date.now()
     for (const e of rows) {
