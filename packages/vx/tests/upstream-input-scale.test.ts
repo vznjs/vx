@@ -5,12 +5,13 @@
 // only its own closure.
 
 import * as fs from 'node:fs'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
 import type { TaskNode } from '../src/graph/index.js'
+import { commandWindows } from '../src/orchestrator/command-windows.js'
 import type { ExecuteArgs } from '../src/orchestrator/execute-task.js'
 import { KeyedTasks } from '../src/orchestrator/upstream-inputs.js'
 
@@ -66,4 +67,68 @@ it('a save and a start ask only their own closure, not every dirty task', async 
   } finally {
     gets.mockRestore()
   }
+})
+
+it('a task marked dirty while a save awaits is still asked by that save', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
+  const nodes = new Map<string, TaskNode>()
+  const file = (p: string) => path.join(root!, p, 'src/a')
+  const node = (id: string, deps: string[]) => {
+    const dir = path.join(root!, id.split('#')[0]!)
+    nodes.set(id, {
+      id,
+      projectName: path.basename(dir),
+      projectDir: dir,
+      taskName: id.split('#')[1],
+      config: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] } },
+      deps,
+      requested: false,
+    } as unknown as TaskNode)
+  }
+  for (const p of ['lib', 'other']) {
+    await mkdir(path.dirname(file(p)), { recursive: true })
+    writeFileSync(file(p), 'A\n')
+  }
+  node('lib#build', [])
+  node('other#build', [])
+  node('probe#build', ['other#build'])
+  node('app#build', ['lib#build', 'other#build'])
+  let release = () => {}
+  const gate = new Promise<void>((r) => (release = r))
+  const run = {
+    workspaceRoot: root,
+    cacheDir: root,
+    cache: {
+      memo: {
+        // lib's hash waits on the gate: the save awaits it.
+        hashFile: async (f: string) =>
+          f === file('lib') ? gate.then(() => 'A') : readFileSync(f, 'utf8').trim(),
+      },
+    },
+  }
+  const windows = commandWindows()
+  const keyed = new KeyedTasks(nodes, 0, 0, windows)
+  const args = (id: string) =>
+    ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
+  for (const p of ['lib', 'other']) {
+    const ctime = fs.lstatSync(file(p)).ctimeMs
+    keyed.dispatched(args(`${p}#build`))
+    // Read in its own tick: judged by its bytes.
+    keyed.ran(
+      args(`${p}#build`),
+      { facts: [{ path: file(p), digest: 'A', since: ctime }] },
+      ctime + 1,
+    )
+  }
+  // other's inputs found unmoved: it leaves the dirty set.
+  expect(await keyed.moved(args('probe#build'))).toBeUndefined()
+  const checking = keyed.moved(args('app#build'))
+  // While app's save awaits lib's hash, other#gen writes other.
+  const close = windows.open('other#gen', path.join(root, 'other'), 'project')
+  await Bun.sleep(20)
+  writeFileSync(file('other'), 'B\n')
+  close()
+  release()
+  // Before the fix: the walk was taken before the window; app saved over B.
+  expect((await checking)?.file).toBe(file('other'))
 })

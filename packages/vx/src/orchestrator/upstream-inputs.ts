@@ -300,33 +300,54 @@ export class KeyedTasks {
       if (r === undefined) answers.set(dir, (r = windows.reachedSince(dir, from, Date.now())))
       return r
     }
-    for (const id of this.dirtyUnder(args.node)) {
-      const k = this.keyed.get(id)!
-      const node = k.args.node
-      // A server's inputs are its live state, and a task with no inputs keys none.
-      if (node.config.inputs === undefined || node.config.exec?.persistent !== undefined) {
-        this.dirty.delete(id)
-        continue
+    // A window opened during an await marks tasks dirty after the walk: walk
+    // again, as the live set's loop reached them. One still dirty since its
+    // ask is not asked twice; one dropped and marked again is.
+    const asked = new Set<string>()
+    let walkedAt: number | undefined
+    while (walkedAt !== this.opens) {
+      walkedAt = this.opens
+      for (const id of this.dirtyUnder(args.node)) {
+        if (asked.has(id) || !this.dirty.has(id)) continue
+        asked.add(id)
+        const found = await this.movedOne(id, args, ctimeOf, reached)
+        if (found !== undefined) return found
+        if (!this.dirty.has(id)) asked.delete(id)
       }
-      const sweep = movedSince(k, args, ctimeOf)
-      const file = typeof sweep === 'object' ? await sweep : sweep
-      // `ownWrite`: an unchecked task's command may have rewritten a fact's
-      // file, which its strategy (`bytesJudge`) would let pass. Not a file new
-      // to its globs (`added`), or one judged with no facts: no strategy does.
-      if (file !== undefined)
-        return {
-          task: id,
-          file,
-          sinceMs: k.atMs,
-          ownWrite:
-            k.unchecked === true && k.facts !== undefined && !bytesJudge(k) && k.addedFile !== file,
-        }
-      // Unmoved as of `from`, and nothing that may write there opened since,
-      // the awaits included (a window opening then marked it before this
-      // drop): the next write in contract opens a window, which marks it again.
-      if (this.windows !== undefined && !reached(this.windows, node.projectDir))
-        this.dirty.delete(id)
     }
+    return undefined
+  }
+
+  private async movedOne(
+    id: string,
+    args: ExecuteArgs,
+    ctimeOf: CtimeOf,
+    reached: (windows: CommandWindows, dir: string) => boolean,
+  ): Promise<{ task: string; file: string; sinceMs: number; ownWrite: boolean } | undefined> {
+    const k = this.keyed.get(id)!
+    const node = k.args.node
+    // A server's inputs are its live state, and a task with no inputs keys none.
+    if (node.config.inputs === undefined || node.config.exec?.persistent !== undefined) {
+      this.dirty.delete(id)
+      return undefined
+    }
+    const sweep = movedSince(k, args, ctimeOf)
+    const file = typeof sweep === 'object' ? await sweep : sweep
+    // `ownWrite`: an unchecked task's command may have rewritten a fact's
+    // file, which its strategy (`bytesJudge`) would let pass. Not a file new
+    // to its globs (`added`), or one judged with no facts: no strategy does.
+    if (file !== undefined)
+      return {
+        task: id,
+        file,
+        sinceMs: k.atMs,
+        ownWrite:
+          k.unchecked === true && k.facts !== undefined && !bytesJudge(k) && k.addedFile !== file,
+      }
+    // Unmoved as of `from`, and nothing that may write there opened since,
+    // the awaits included (a window opening then marked it before this
+    // drop): the next write in contract opens a window, which marks it again.
+    if (this.windows !== undefined && !reached(this.windows, node.projectDir)) this.dirty.delete(id)
     return undefined
   }
 
