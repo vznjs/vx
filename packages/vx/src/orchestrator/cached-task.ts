@@ -206,8 +206,10 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   // It will spawn: the first such task starts the spare shells.
   if (isLocalExecutor(args.executor) && node.config.exec?.sandbox === undefined) warmSpares()
 
-  // Built while it waited for its slot when the lookup missed there.
-  const ready = await miss
+  // Built while it waited for its slot, once the lookup it awaited missed;
+  // a secret held since then (a sandbox's proxy token) joins its mask.
+  const ready = miss?.()
+  ready?.secrets.refresh()
   const env = ready?.env ?? taskEnv(node, policy.exec, args.run.workspaceRoot)
   const wallclockStartNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
   const { inputs, secrets } = await describeMiss(args, policy, env, pre, ready?.secrets)
@@ -434,13 +436,12 @@ export interface PreparedKey {
   readonly atMs: number
   /** The local-first lookup under it, asked while the task waited. */
   readonly got?: Promise<CacheEntry | null>
-  /** What its command needs, built while it waited once that lookup missed. */
-  readonly miss?: Promise<PreparedMiss | undefined>
+  /** What its command needs, built while it waited once that lookup missed; none before. */
+  readonly miss?: () => PreparedMiss | undefined
 }
 
 interface PreparedMiss {
   readonly env: NodeJS.ProcessEnv
-  /** Its key rows already marked (`markSecretRows`). */
   readonly secrets: TaskSecrets
 }
 
@@ -464,24 +465,24 @@ export function prepareKey(args: ExecuteArgs): void {
     got.catch(() => {})
     // A miss's env and secret mask were ~0.07 ms of its slot before its
     // command (8,002 tasks: 0.5 slot-seconds); a hit never builds them.
-    const miss = got.then((hit) => (hit === null ? prepareMiss(args, policy, key.pre) : undefined))
-    miss.catch(() => {})
-    return { key, at, atMs, got, miss }
+    // Read, never awaited: a task that skips the lookup does not wait on it.
+    let ready: PreparedMiss | undefined
+    got.then(
+      (hit) => {
+        if (hit === null) ready = prepareMiss(args, policy)
+      },
+      () => {},
+    )
+    return { key, at, atMs, got, miss: () => ready }
   })
   // Read by its dispatch, which rethrows it; a run that stops first never asks.
   taken.catch(() => {})
   prepared.set(args.node.id, taken)
 }
 
-function prepareMiss(
-  args: ExecuteArgs,
-  policy: TaskPolicy,
-  pre: PreDescribed | undefined,
-): PreparedMiss {
+function prepareMiss(args: ExecuteArgs, policy: TaskPolicy): PreparedMiss {
   const env = taskEnv(args.node, policy.exec, args.run.workspaceRoot)
-  const secrets = new TaskSecrets(env, policy.exec)
-  if (pre !== undefined) markSecretRows(pre.captured, args.node.config.exec?.env?.secret, secrets)
-  return { env, secrets }
+  return { env, secrets: new TaskSecrets(env, policy.exec) }
 }
 
 /**
@@ -500,7 +501,7 @@ async function keyFor(
   hash: string
   pre?: PreDescribed
   got?: Promise<CacheEntry | null>
-  miss?: Promise<PreparedMiss | undefined>
+  miss?: () => PreparedMiss | undefined
 }> {
   const known = args.preProbed?.hash ?? args.upfrontKey
   if (known !== undefined) return { hash: known }
