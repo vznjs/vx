@@ -349,9 +349,7 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     escaped where the name has glob characters (`'cfg\[1\].local'`).
     Where git ignores the glob's folder whole (`cfg.local/*.json`), the
     run keys its files as above, so nothing is named (2026-12-03). A
-    `**` glob is asked only for the `.env*` files where its `**` starts
-    (beside the config for `**`, in `env/` for `env/**`), so an ignored
-    `.env.local` is named and an ignored `node_modules` is not.
+    `**` glob names nothing: no file name is special to vx.
     A file a runtime probe of the
     task prints the path of (turbo()'s `.env` probe) is keyed, so the
     note does not name it. `vx lock` asks the probes at once and waits 5 s; one

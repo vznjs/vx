@@ -100,13 +100,13 @@ describe('vx lock and what a key never sees', () => {
   })
 
   // Inputs are a task's own, not the cache's (M 2026-12-05): an uncached
-  // `gen` reading `**` keys no ignored `.env`, and a cached `build` folding
+  // `gen` reading `.env*` keys no ignored `.env`, and a cached `build` folding
   // its key stayed up to date over the output `gen` wrote from the new one.
   it('names the same for a task with no cache', async () => {
-    const all = await lock(task('all', { files: ['**'] }, {}, false))
+    const all = await lock(task('all', { files: ['src/**', '.env*'] }, {}, false))
     expect(all.code).toBe(0)
     expect(all.err).toContain(
-      "packages/app#all: inputs leave out git-ignored .env.production.local (matched by **) — a glob reads only what git lists; name it as a literal input ('.env.production.local') to key on it",
+      "packages/app#all: inputs leave out git-ignored .env.production.local (matched by .env*) — a glob reads only what git lists; name it as a literal input ('.env.production.local') to key on it",
     )
   })
 
@@ -129,19 +129,17 @@ describe('vx lock and what a key never sees', () => {
     expect({ code: named.code, err: named.err }).toEqual({ code: 0, err: '' })
   })
 
-  it('names an ignored .env file a cached task reads through `**`', async () => {
+  // No file name is special to vx (M 2026-12-08): `**` keys what git lists.
+  it('names no ignored file a `**` glob passes over', async () => {
     const r = await lock(task('all', { files: ['**'] }))
-    expect(r.code).toBe(0)
-    expect(r.err).toContain(
-      "packages/app#all: inputs leave out git-ignored .env.production.local (matched by **) — a glob reads only what git lists; name it as a literal input ('.env.production.local') to key on it",
-    )
-    expect(r.err).not.toContain('gen.local')
-    expect(r.err.match(/inputs leave out/g)?.length).toBe(1)
+    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: '' })
   })
 
   // A runtime probe that prints a file's path keys it: that file is not named.
   it('names no ignored file a runtime probe prints', async () => {
-    const r = await lock(task('all', { files: ['**'], runtime: ['echo .env.production.local'] }))
+    const r = await lock(
+      task('all', { files: ['src/**', '.env*'], runtime: ['echo .env.production.local'] }),
+    )
     expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: '' })
   })
 
