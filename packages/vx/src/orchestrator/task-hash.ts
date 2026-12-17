@@ -451,7 +451,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   /** Lists `inputs.upstream` with a non-cacheable upstream's outputs on disk; before any read of it. */
   readUpstream: () => Promise<void>
   /** An input file the key did not fold that exists now (see `addedInput`). */
-  added: (vxOwn?: (abs: string) => boolean) => string | undefined
+  added: (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
   /** The fold up to the files (`foldHead`), for a fold memo's probe. */
   head: () => bigint
   /**
@@ -567,7 +567,8 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
       const { captureInto: _rows, ...bare } = input
       return foldHead(bare)
     },
-    added: (vxOwn) => addedInput(listings, new Set(input.inputFiles), listedAt, vxOwn),
+    added: (vxOwn, quick) =>
+      addedInput(listings, new Set(input.inputFiles), listedAt, vxOwn, quick),
     inputs: {
       files,
       env: input.envValues.map(([name, value]) => ({ name, value })),

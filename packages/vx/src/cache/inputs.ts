@@ -3468,9 +3468,11 @@ export function addedInput(
   listedAt: number,
   /** A path vx itself put there for a while (a sandbox grant's placeholder): no input. */
   vxOwn: (abs: string) => boolean = () => false,
+  /** Read only the listed directories that changed: no walk for an emptied one. */
+  quick = false,
 ): string | undefined {
   for (const l of listings) {
-    const found = addedTo(l, keyFiles, listedAt, vxOwn)
+    const found = addedTo(l, keyFiles, listedAt, vxOwn, quick)
     if (found !== undefined) return found
   }
   return undefined
@@ -3481,6 +3483,7 @@ function addedTo(
   keyFiles: ReadonlySet<string>,
   listedAt: number,
   vxOwn: (abs: string) => boolean,
+  quick: boolean,
 ): string | undefined {
   const candidates: string[] = []
   for (const lit of l.literals) {
@@ -3500,6 +3503,7 @@ function addedTo(
       const st = lstatOrAbsent(abs)
       if (st === undefined) continue
       moved = !before(st.ctimeMs, listedAt)
+      if (quick && !moved) continue
       entries = readdirSync(abs, { withFileTypes: true })
     } catch {
       // Unreadable here: git answers for the whole directory instead.

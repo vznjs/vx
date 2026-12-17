@@ -77,6 +77,7 @@ export async function movedSinceKey(
   const { node } = args
   const { described, keyed, commandFrom } = m.inputs
   if (described!.hash !== hash) return null
+  if (m.inputs.addedBefore !== undefined) return m.inputs.addedBefore
   // Changed where an executor ran it: this disk never shows it.
   if (result.changed !== undefined && result.changed.length > 0) {
     const changed = new Set(result.changed.map((f) => path.join(args.run.workspaceRoot, f)))
@@ -165,7 +166,11 @@ export async function keyStillTrue(
   // command may still have rewritten an input in place: a later reader
   // keyed after it (stable-keys.ts) must not read the project's run-start
   // facts.
-  if (stability.strategy === 'unchecked' && described!.hash === hash) {
+  if (
+    stability.strategy === 'unchecked' &&
+    described!.hash === hash &&
+    m.inputs.addedBefore === undefined
+  ) {
     if (args.executor.capabilities?.remote !== true)
       forgetUndeclaredWrites(
         args.node,

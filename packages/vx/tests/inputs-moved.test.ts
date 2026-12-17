@@ -1112,6 +1112,50 @@ describe('an input file added during the run', () => {
     TIMEOUT,
   )
 
+  // The save looks for new names only at its end: a file added while the
+  // task waited for its turn and removed by then was read and never seen,
+  // and the entry was filed under the key without it.
+  it(
+    'while the task waited, and gone again by its save: the entry is withheld',
+    async () => {
+      const lib = await addProject(root, 'lib', {
+        config: `export default { tasks: { hold: {
+          exec: { command: 'touch started; while [ ! -f go ]; do sleep 0.01; done' },
+        } } }`,
+      })
+      const app = await addProject(root, 'app', {
+        config: `export default { tasks: { build: {
+          dependsOn: ['lib#hold'],
+          exec: { command: 'mkdir -p dist; cat src/* > dist/out.txt; touch read; while [ ! -f removed ]; do sleep 0.01; done' },
+          inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true,
+        } } }`,
+        files: { 'src/in.txt': 'hi\n' },
+      })
+      await writeFile(
+        path.join(root, '.gitignore'),
+        '.vx/cache/\ndist/\nstarted\ngo\nread\nremoved\n',
+      )
+      commit()
+      const pending = runTask('app#build')
+      await reached(path.join(lib, 'started'))
+      await writeFile(path.join(app, 'src', 'new.txt'), 'NEW\n')
+      await writeFile(path.join(lib, 'go'), '')
+      await reached(path.join(app, 'read'))
+      await rm(path.join(app, 'src', 'new.txt'))
+      await writeFile(path.join(app, 'removed'), '')
+      await pending
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('hi\nNEW\n')
+      expect(status.filter((l) => MOVED.test(l)).map((l) => l.split(' — ')[0])).toEqual([
+        '[vx] app#build: `packages/app/src/new.txt` changed after its key was taken',
+      ])
+      await rm(path.join(app, 'dist'), { recursive: true })
+      // Before the fix: a local hit restoring `hi NEW`.
+      expect(statusOf(await runTask('app#build'), 'app#build')).toBe('success')
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('hi\n')
+    },
+    TIMEOUT,
+  )
+
   it(
     'in a directory created during the run: the entry is withheld',
     async () => {
