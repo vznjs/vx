@@ -6,6 +6,7 @@ import { CONCAT } from './shapes.ts'
 const LIB_A = 'packages/lib/src/a.txt'
 const APP_OUT = 'packages/app/dist/o.txt'
 const LIB_OUT = 'packages/lib/dist/out.txt'
+const TOP_OUT = 'packages/top/dist/o.txt'
 
 /** Waits up to 20 s for a mark in the shared directory: a tool that runs one task at a time still ends. */
 const waitFor = (mark: string) =>
@@ -192,6 +193,48 @@ export default [
         run: 'build',
         projects: ['app'],
         expect: { exit: 0, files: { [LIB_OUT]: 'A\n', [APP_OUT]: 'A\n' } },
+      },
+    ],
+  }),
+
+  defineCase({
+    id: 'cache/task-over-dependant-of-changed-dependency-output-not-replayed',
+    category: 'cache',
+    kind: 'correctness',
+    title:
+      'A task built on a dependant that read a dependency’s output changed mid-build is not replayed',
+    why: 'When a dependency’s built files change while its dependant reads them, the dependant’s result holds bytes no key describes, and so does every task built on that result. Storing only the dependant’s result is not enough: a task one step further on, stored under its own key, comes back after the dependency is put back and ships the changed bytes.',
+    from: ['upstream-output-moved'],
+    workspace: {
+      projects: {
+        ...editedUnderDependant('dist/out.txt', 'dist/out.txt').projects,
+        top: {
+          deps: ['app'],
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat ../app/dist/o.txt > dist/o.txt',
+              dependsOn: ['^build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'y\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [TOP_OUT]: 'B\n' } } },
+      {
+        write: {
+          'packages/lib/dist': null,
+          'packages/app/dist': null,
+          'packages/top/dist': null,
+        },
+      },
+      {
+        run: 'build',
+        projects: ['top'],
+        expect: { exit: 0, files: { [LIB_OUT]: 'A\n', [TOP_OUT]: 'A\n' } },
       },
     ],
   }),
