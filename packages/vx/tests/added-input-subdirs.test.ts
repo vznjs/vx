@@ -9,7 +9,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
-import { addedInput, type InputListing } from '../src/cache/index.js'
+import * as cacheModule from '../src/cache/index.js'
+import { addedInput, Cache, type InputListing } from '../src/cache/index.js'
+import type { TaskNode } from '../src/graph/index.js'
+import { describeTaskInputs } from '../src/orchestrator/task-hash.js'
+import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
 let root: string | undefined
 afterEach(async () => {
@@ -70,4 +74,48 @@ it('a file added in an unlisted folder is found after its parent was read', asyn
   // Moves only `test/empty`'s ctime, not `test/`'s.
   writeFileSync(path.join(dir, 'test/empty/new.test.js'), 'n\n')
   expect(addedInput([listing()], keyFiles, listedAt)).toBe(path.join(dir, 'test/empty/new.test.js'))
+})
+
+// Every save sweep under a task asks its `added` again: a one-project chain's
+// N tasks are each asked by the N after it. The key's file set was built per
+// ask, 3 s of a 1,500-task chain's 17 s cold run.
+it("a task's key files are gathered once, however many sweeps ask", async () => {
+  const ws = await makeWorkspace({ prefix: 'vx-added-keyfiles-' })
+  root = ws
+  const dir = await addProject(ws, 'app', { files: { 'src/a.ts': 'a' } })
+  const git = gitIn(ws)
+  git('add', '-A')
+  git('commit', '-qm', 'init')
+  const cache = new Cache(path.join(ws, '.vx', 'cache'))
+  const asked = spyOn(cacheModule, 'addedInput')
+  try {
+    const described = await describeTaskInputs({
+      node: {
+        id: 'app#t',
+        projectName: 'app',
+        projectDir: dir,
+        taskName: 't',
+        config: {
+          exec: { command: 'true' },
+          inputs: { files: ['src/**'] },
+          outputs: { files: [] },
+          cache: true,
+        },
+        deps: [],
+        requested: true,
+      } as TaskNode,
+      upstream: [],
+      workspaceRoot: ws,
+      cache,
+      nestedProjectDirs: [],
+    })
+    expect(described.added!()).toBeUndefined()
+    expect(described.added!()).toBeUndefined()
+    expect(asked).toHaveBeenCalledTimes(2)
+    // Before: a new set per ask.
+    expect(asked.mock.calls[1]![1]).toBe(asked.mock.calls[0]![1])
+  } finally {
+    asked.mockRestore()
+    cache.close()
+  }
 })
