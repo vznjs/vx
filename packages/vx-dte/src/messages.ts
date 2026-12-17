@@ -52,6 +52,12 @@ export interface RunOrder {
   absent?: true
   /** The tasks it depends on, transitively, whose files the worker does not hold yet. */
   deps: DepOrder[]
+  /**
+   * Its uncached upstreams that ran on this worker, with their declared
+   * outputs: no cache carries their files, so a file they wrote is no stray
+   * or edit of its own.
+   */
+  made?: Pick<DepOrder, 'task' | 'project' | 'outputs'>[]
   /** Workspace-relative projects inside `project`, whose files are not its outputs. */
   nested: string[]
   command: string

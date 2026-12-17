@@ -1462,14 +1462,34 @@ export class Orchestrator extends RunReport<Worker> {
     return d ?? undefined
   }
 
+  /**
+   * Uncached upstream `id`'s project and declared outputs, or undefined: its
+   * files on the worker it ran on are no dependant's stray (`RunOrder.made`).
+   */
+  private made(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): DepFiles | undefined {
+    const n = nodes?.get(id)
+    const outs = n?.config.cache === true ? undefined : n?.config.outputs
+    if (n === undefined || outs === undefined) return undefined
+    if (outs.files.length === 0 && (outs.workspaceFiles?.length ?? 0) === 0) return undefined
+    return {
+      project: path.relative(this.o.root, n.projectDir),
+      outputs: { files: [...outs.files], workspaceFiles: [...(outs.workspaceFiles ?? [])] },
+    }
+  }
+
   private send(a: Worker, jobs: readonly Job[]): void {
     const nodes = this.o.nodes()
     const orders = jobs.map((job): { job: Job; order: RunOrder } => {
       const { req } = job
       const deps: DepOrder[] = []
+      const made: (DepFiles & { task: string })[] = []
       // Every one, held there or not: the worker restores each key once, and
       // one it was sent but gave back it never ran or restored.
       for (const id of job.up ?? upstream(nodes, req.taskId)) {
+        // Only one that ran on this worker: elsewhere its files are not here,
+        // and one left by an earlier run is a stray.
+        const u = this.kept.get(id)?.worker === a.id ? this.made(nodes, id) : undefined
+        if (u !== undefined) made.push({ task: id, ...u })
         const d = this.dep(nodes, id)
         const key = this.savedAs.get(id) ?? this.upstreamKeys.get(id) ?? this.o.keyOf(id)
         if (d === undefined || key === undefined) continue
@@ -1494,6 +1514,7 @@ export class Orchestrator extends RunReport<Worker> {
         // already knows the key is in no cache (2026-10-25).
         ...(req.refresh !== true && this.missed.has(req.taskId) ? { absent: true as const } : {}),
         deps,
+        ...(made.length === 0 ? {} : { made }),
         nested: node === undefined ? [] : nestedIn(nodes!, node.projectDir, this.o.root),
         command: withForwardArgs(req.command, req.forwardArgs),
         cwd: path.relative(this.o.root, req.cwd),

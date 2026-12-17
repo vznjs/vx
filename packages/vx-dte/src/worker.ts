@@ -213,6 +213,11 @@ async function serve(
   const present = new Map<string, Promise<void>>()
   /** Of `present`, which files each holds: a task that clears one makes it absent. */
   const holds = new Map<string, (file: string) => boolean>()
+  /**
+   * The files under its outputs each uncached task that passed here left,
+   * with their stamps then: its dependants' reads, not their edits.
+   */
+  const wrote = new Map<string, [string, Stamp][]>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
   // job's stop never reaches: a worker that died of the signal left its tasks running. So
   // it stops them, as `vx run` stops its own, and leaves. Once: a second
@@ -709,10 +714,29 @@ async function serve(
     // once this machine removes it too. Nor for one that removed a committed
     // file under its outputs: a hit leaves that in place too. Nor for one a
     // server crashed under: built against a dead server, as core saves none.
+    // A file an uncached upstream wrote here (a codegen's output, untracked
+    // or committed) is no stray or edit of this task's while it is as the
+    // upstream left it: the run keyed it after those files landed there.
+    const made = (m.made ?? []).flatMap((u) => wrote.get(u.task) ?? [])
+    const left = await stamps(made.map(([f]) => path.join(opts.root, f)))
+    const asLeft = new Set(
+      made.filter(([f, st]) => sameStamp(st, left.get(path.join(opts.root, f)))).map(([f]) => f),
+    )
     const changed = [
       ...(await changedTracked(opts.root, base.commit, m, names(m.project, m.outputs))),
       ...strays,
-    ]
+    ].filter((f) => !asLeft.has(f))
+    if (m.key === undefined && res.exitCode === 0 && !stop.signal.aborted) {
+      const files = await outputFiles(opts.root, m.project, m.outputs)
+      const at = await stamps(files.map((f) => path.join(opts.root, f)))
+      wrote.set(
+        m.task,
+        files.flatMap((f): [string, Stamp][] => {
+          const st = at.get(path.join(opts.root, f))
+          return st === undefined ? [] : [[f, st]]
+        }),
+      )
+    }
     const now = await stamps([...found.keys(), ...mine])
     const others = unchanged(found, now)
     const removed = [...found.keys(), ...mine]
@@ -1137,6 +1161,13 @@ async function stamps(files: readonly string[]): Promise<Map<string, Stamp>> {
   return out
 }
 
+const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
+  is !== undefined &&
+  is.size === was.size &&
+  is.mtimeMs === was.mtimeMs &&
+  is.ino === was.ino &&
+  is.ctimeMs === was.ctimeMs
+
 /** Of `found`, the files still as they were. */
 function unchanged(
   found: ReadonlyMap<string, Stamp>,
@@ -1144,15 +1175,7 @@ function unchanged(
 ): Set<string> {
   const out = new Set<string>()
   for (const [f, was] of found) {
-    const is = now.get(f)
-    if (
-      is !== undefined &&
-      is.size === was.size &&
-      is.mtimeMs === was.mtimeMs &&
-      is.ino === was.ino &&
-      is.ctimeMs === was.ctimeMs
-    )
-      out.add(f)
+    if (sameStamp(was, now.get(f))) out.add(f)
   }
   return out
 }

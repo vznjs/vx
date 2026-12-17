@@ -764,7 +764,10 @@ every task the one it runs depends on.
 
 <details><summary>Details</summary>
 
-- An uncached task declares no outputs, so no cache carries its files.
+- No cache carries an uncached task's files.
+- A dependant on its worker takes the files it left there as the upstream's,
+  untracked or committed, not as its own edits, while they stay as left: it
+  is saved as a local run saves it.
 - Its dependants go to the worker it ran on, unless it is sandboxed with no
   write grant and so leaves no file.
 - A dependant waits there up to 10 s. Past that, the upstream runs again
