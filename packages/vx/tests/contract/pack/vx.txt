@@ -265,6 +265,7 @@ src/util/notice.ts
 src/util/num.ts
 src/util/out-pace.ts
 src/util/paths.ts
+src/util/placeholders.ts
 src/util/plain-text.ts
 src/util/procfs.ts
 src/util/raw-utf8.ts
