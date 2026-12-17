@@ -295,7 +295,11 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
             // Said once per key, as a cached task's are once per miss.
             if (newKey) sayInputDeclarations(args, policy, d.inputs)
             return wantsFacts
-              ? { facts: inputs.keyed(d.facts), added: () => d.added(isPlaceholder), described: d }
+              ? {
+                  facts: inputs.keyed(d.facts),
+                  added: (quick?: boolean) => d.added(isPlaceholder, quick),
+                  described: d,
+                }
               : undefined
           },
           () => undefined,
@@ -309,11 +313,23 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
       ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
       : undefined
   forgetLaid(args)
-  if (policy.save && keyedTasks !== undefined) await keyedTasks.starting(args)
+  // An uncached task's dependants judge the hits it folds by what it finds.
+  const seen =
+    (policy.save || wantsFacts) && keyedTasks !== undefined
+      ? await keyedTasks.starting(args)
+      : undefined
   // Last before the attempts, reading only the listed folders that moved
   // (one lstat each when none did). Another machine runs from the key's inputs.
-  if (inputs.described !== undefined && isLocalExecutor(args.executor))
-    m.addedBefore = inputs.described.added(isPlaceholder, true)
+  // An uncached task saves nothing: what it found is its dependants' to judge.
+  const before = inputs.described ?? unsavedFacts?.described
+  if (before !== undefined && isLocalExecutor(args.executor)) {
+    try {
+      m.addedBefore = before.added(isPlaceholder, true)
+    } catch {
+      // Unreadable or git refused: moved, so nothing saves over it.
+      m.addedBefore = node.projectDir
+    }
+  }
   const ran = await runAttempts(m, wallclockStartNs)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
@@ -334,8 +350,13 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
       args,
       described === undefined
         ? unsavedFacts
-        : { facts: inputs.keyed(described.facts), added: () => described.added(isPlaceholder) },
+        : {
+            facts: inputs.keyed(described.facts),
+            added: (quick?: boolean) => described.added(isPlaceholder, quick),
+          },
       policy.save ? m.endedAt : undefined,
+      // Read through a task its key folds, too: nothing it saves withholds.
+      m.addedBefore ?? seen,
     )
   }
   const landed = ran.result.outputs?.kind === 'trailing' ? ran.result.outputs.landed : undefined

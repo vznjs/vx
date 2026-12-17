@@ -39,7 +39,8 @@ import { isPlaceholder } from '../sandbox/index.js'
 /** A dependency's input files listed again (`ownInputs`), less its own outputs. */
 interface OwnInputs {
   files: readonly string[]
-  added: () => string | undefined
+  /** `quick`: only the listed folders that moved (cache.md's `addedInput`). */
+  added: (quick?: boolean) => string | undefined
   listings: readonly InputListing[]
   /** Whether a path is one of its own outputs, which its restore or clean writes. */
   output?: (abs: string) => boolean
@@ -74,9 +75,15 @@ interface Keyed {
    */
   unchecked?: boolean
   /** A miss's file new to its globs since its key, which its command or a dependant's may have read. */
-  added?: () => string | undefined
+  added?: (quick?: boolean) => string | undefined
   /** The last file `addedOf` found new to the task's globs. */
   addedFile?: string
+  /**
+   * A file its key did not fold, found just before its command
+   * (`MissRun.addedBefore`): gone again by a dependant's save, no listing
+   * names it.
+   */
+  addedBefore?: string
 }
 
 /**
@@ -102,6 +109,8 @@ const ctimeNow: CtimeOf = (file) => {
 
 /** One run's tasks as each settled its key, by id. */
 export class KeyedTasks {
+  /** Per miss, the first file `starting` found added to a task its key folds. */
+  private readonly seenBy = new Map<string, { task: string; file: string; sinceMs: number }>()
   private readonly keyed = new Map<string, Keyed>()
   private readonly foldedIds = new Map<string, readonly string[]>()
   /**
@@ -234,8 +243,11 @@ export class KeyedTasks {
    */
   ran(
     args: ExecuteArgs,
-    described: { facts: readonly InputFact[]; added?: () => string | undefined } | undefined,
+    described:
+      | { facts: readonly InputFact[]; added?: (quick?: boolean) => string | undefined }
+      | undefined,
     at?: number,
+    addedBefore?: string,
   ): void {
     if (this.keepers.size > 0 && args.executor.capabilities?.remote !== true)
       this.ranHere.push(args.node)
@@ -246,6 +258,7 @@ export class KeyedTasks {
       k.atMs = Date.now()
     } else k.unchecked = true
     k.ran = true
+    if (addedBefore !== undefined) k.addedBefore = addedBefore
     if (described !== undefined) {
       k.facts = described.facts
       if (described.added !== undefined) k.added = described.added
@@ -256,18 +269,51 @@ export class KeyedTasks {
   /**
    * A miss's command starts: each hit its key folds lists its input files
    * now, before the command can delete or rename one (an untracked file
-   * gone from a listing taken at the save is a file nothing checks).
+   * gone from a listing taken at the save is a file nothing checks). Each
+   * task it folds looks quickly for a file its key did not fold: one added
+   * while the miss waited and gone by its save is in no listing. The first
+   * found withholds the miss's save (`moved`); returned for an uncached
+   * miss to hand to the tasks folding its key.
    */
-  async starting(args: ExecuteArgs): Promise<void> {
+  async starting(args: ExecuteArgs): Promise<string | undefined> {
     const lists: Promise<unknown>[] = []
+    // Another machine runs from the key's inputs.
+    const here = args.executor.capabilities?.remote !== true
+    let seen: { task: string; file: string; sinceMs: number } | undefined
+    const found = (k: Keyed, file: string | undefined): void => {
+      if (file !== undefined) seen ??= { task: k.args.node.id, file, sinceMs: k.atMs }
+    }
     for (const id of this.dirtyUnder(args.node)) {
       const k = this.keyed.get(id)
-      if (k === undefined || k.facts !== undefined) continue
+      if (k === undefined) continue
       const { config } = k.args.node
       if (config.inputs === undefined || config.exec?.persistent !== undefined) continue
-      lists.push((k.files ??= ownInputs(k.args, k.atMs)))
+      if (k.facts !== undefined) {
+        // It ran: the look its describe offers, from the same listing.
+        if (here && k.added !== undefined)
+          found(
+            k,
+            addedOf(k, () => k.added!(true)),
+          )
+        continue
+      }
+      lists.push(
+        (k.files ??= ownInputs(k.args, k.atMs)).then((own) => {
+          if (!here) return
+          let file: string | undefined
+          try {
+            file = own.added(true)
+          } catch {
+            file = k.args.node.projectDir
+          }
+          found(k, file)
+        }),
+      )
     }
     if (lists.length > 0) await Promise.all(lists)
+    // Kept apart from `dirty`: another dependant's sweep may drop the task.
+    if (seen !== undefined) this.seenBy.set(args.node.id, seen)
+    return seen?.file
   }
 
   /** An entry saved here under `hash`: the end sweep may take it back. */
@@ -314,6 +360,8 @@ export class KeyedTasks {
     // A window opened during an await marks tasks dirty after the walk: walk
     // again, as the live set's loop reached them. One still dirty since its
     // ask is not asked twice; one dropped and marked again is.
+    const seen = this.seenBy.get(args.node.id)
+    if (seen !== undefined) return { ...seen, ownWrite: false }
     const asked = new Set<string>()
     let walkedAt: number | undefined
     while (walkedAt !== this.opens) {
@@ -650,6 +698,7 @@ function movedSince(
   dependant: ExecuteArgs,
   ctimeOf: CtimeOf,
 ): string | undefined | Promise<string | undefined> {
+  if (k.addedBefore !== undefined) return k.addedBefore
   const at = k.at
   // A write stamped in the tick `at` was read in may be the task's own last
   // one (tsdown's package.json): judged by its bytes. Any later one moved
@@ -837,7 +886,7 @@ async function ownInputs(args: ExecuteArgs, keyedAtMs: number): Promise<OwnInput
     return { files: [], added: () => node.projectDir, listings: [] }
   }
   const { files, listings } = listing
-  const added = (): string | undefined => listing.added(isPlaceholder)
+  const added = (quick?: boolean): string | undefined => listing.added(isPlaceholder, quick)
   end()
   const own = node.config.outputs?.files ?? []
   const ws = node.config.outputs?.workspaceFiles ?? []
