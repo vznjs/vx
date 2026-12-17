@@ -570,6 +570,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // A listing from the run's enumeration is as old as it; one listed with
   // no run cache was listed during this describe.
   const listedAt = args.gitFilesCache === undefined ? hashedAt : indexedAt
+  let keyFiles: Set<string> | undefined
   return {
     hash,
     facts,
@@ -580,8 +581,10 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
       const { captureInto: _rows, ...bare } = input
       return foldHead(bare)
     },
+    // Built once: every save sweep under the task asks again, a chain's
+    // N tasks each asked by the N after it.
     added: (vxOwn, quick) =>
-      addedInput(listings, new Set(input.inputFiles), listedAt, vxOwn, quick),
+      addedInput(listings, (keyFiles ??= new Set(input.inputFiles)), listedAt, vxOwn, quick),
     inputs: {
       files,
       env: input.envValues.map(([name, value]) => ({ name, value })),
