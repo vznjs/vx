@@ -46,6 +46,9 @@ export { ABSENT_INPUT, absentOr, CACHE_VERSION, foldHead } from './key-fold.js'
 export { behindLink, filesBehind, setLinkBounds } from './linked-inputs.js'
 export {
   addedInput,
+  type DirReads,
+  dirReads,
+  withDirReads,
   type InputListing,
   cleanOutputs,
   deferRemovals,
