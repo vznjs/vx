@@ -720,7 +720,10 @@ export class OutputIndex {
    * reaches them. A dependant's save checks its upstream's outputs by these.
    * `taken`: each file's stats when its command ended, before a dependant
    * could start; one that differs now, or whose whole-second ctime is still
-   * racy, stays unstamped and reads as moved.
+   * racy, stays unstamped and reads as moved. `racyKept` stamps a racy one
+   * anyway: an uncached task writes every run, so on a whole-second file
+   * system its dependant would never be saved, where before nothing held
+   * its outputs at all.
    */
   stampUnstored(
     hash: string,
@@ -728,6 +731,7 @@ export class OutputIndex {
     workspaceRoot: string,
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
+    racyKept = false,
   ): void {
     const rows: StampedRow[] = []
     const now = Date.now()
@@ -746,7 +750,7 @@ export class OutputIndex {
         s.size === before.size &&
         s.mtimeMs === before.mtimeMs &&
         s.ctimeMs === before.ctimeMs &&
-        (stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
+        (racyKept || stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
       ) {
         row.ino = s.ino
         row.ctimeMs = Math.floor(s.ctimeMs)

@@ -55,7 +55,8 @@ export interface StoreMemo {
     workspaceRoot: string,
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
-  ): void // local writes off: in memory only
+    racyKept?: boolean,
+  ): void // local writes off, or an uncached task: in memory only
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent(projectDir: string, rows: readonly OutputDirRow[]): boolean
   // Reads ahead what a hit on each task's last key will ask, while the run
