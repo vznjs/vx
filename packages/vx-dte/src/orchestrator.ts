@@ -357,6 +357,8 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly lenders = new Set<string>()
   /** Each graph's upstreams as orders name them (`dep`). */
   private readonly deps = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepFiles | null>>()
+  /** `made`'s answers, once per graph. */
+  private readonly outs = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepFiles | null>>()
   /** Each graph's dependants of each task, walked once (`skipped`). */
   private readonly dependants = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, string[]>>()
   /** Each graph's tasks' uncached upstreams, whose files lie on one worker only (`pinUp`). */
@@ -1469,14 +1471,25 @@ export class Orchestrator extends RunReport<Worker> {
    * the worker it ran on are no dependant's stray or edit (`RunOrder.made`).
    */
   private made(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): DepFiles | undefined {
-    const n = nodes?.get(id)
-    const outs = n?.config.outputs
-    if (n === undefined || outs === undefined) return undefined
-    if (outs.files.length === 0 && (outs.workspaceFiles?.length ?? 0) === 0) return undefined
-    return {
-      project: path.relative(this.o.root, n.projectDir),
-      outputs: { files: [...outs.files], workspaceFiles: [...(outs.workspaceFiles ?? [])] },
+    if (nodes === undefined) return undefined
+    let of = this.outs.get(nodes)
+    if (of === undefined) this.outs.set(nodes, (of = new Map()))
+    let d = of.get(id)
+    if (d === undefined) {
+      const n = nodes.get(id)
+      const outs = n?.config.outputs
+      d =
+        n === undefined ||
+        outs === undefined ||
+        (outs.files.length === 0 && (outs.workspaceFiles?.length ?? 0) === 0)
+          ? null
+          : {
+              project: path.relative(this.o.root, n.projectDir),
+              outputs: { files: [...outs.files], workspaceFiles: [...(outs.workspaceFiles ?? [])] },
+            }
+      of.set(id, d)
     }
+    return d ?? undefined
   }
 
   private send(a: Worker, jobs: readonly Job[]): void {
@@ -1494,9 +1507,10 @@ export class Orchestrator extends RunReport<Worker> {
         // the checkout's bytes, not the ones it left there.
         const here =
           this.homes.has(id) &&
-          (nodes?.get(id)?.config.cache === true
-            ? this.ranOn.get(id) === a.id && this.savedAs.get(id) === this.o.keyOf(id)
-            : this.kept.get(id)?.worker === a.id)
+          (this.kept.get(id)?.worker === a.id ||
+            (this.ranOn.get(id) === a.id &&
+              this.savedAs.has(id) &&
+              this.savedAs.get(id) === this.o.keyOf(id)))
         const u = here ? this.made(nodes, id) : undefined
         if (u !== undefined) made.push({ task: id, ...u })
         const d = this.dep(nodes, id)
