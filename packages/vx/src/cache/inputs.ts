@@ -570,9 +570,11 @@ function resolveWorkspaceFiles(args: {
   })
   const heads = headsUnder(passOnlyHeads(positive), args.workspaceRoot)
   const files = base.then(({ files: all, missing }) => {
-    listing.missing = missing
     const oids = heads === undefined ? undefined : args.gitFilesCache?.oidsFor(args.workspaceRoot)
     const linked = (abs: string): boolean => heads?.has(abs) !== true || dirLinkInput(abs, oids)
+    listing.missing = missing.filter(
+      (abs) => !own(relPosix(args.workspaceRoot, abs)) && linked(abs),
+    )
     const kept =
       ownsAny || heads !== undefined
         ? all.filter((abs) => !own(relPosix(args.workspaceRoot, abs)) && linked(abs))

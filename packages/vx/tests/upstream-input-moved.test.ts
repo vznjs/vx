@@ -160,6 +160,34 @@ it("a no-op dependency's untracked input deleted mid-run on a warm run leaves it
   expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nB\n')
 }, 30_000)
 
+it("a no-op dependency's tracked input deleted before the run keeps its dependant saved", async () => {
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: { src: { inputs: { files: ['src/**'] } } } }`,
+    files: { 'src/a': 'A\n', 'src/old': 'O\n' },
+  })
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../lib/src/* > dist/o' },
+      dependsOn: ['lib#src'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  await writeFile(path.join(root, '.gitignore'), 'dist/\n.vx/cache/\n')
+  git(root, 'add', '-A')
+  git(root, 'commit', '-qm', 'init')
+  // Unstaged: git still lists it, and its status says deleted.
+  await rm(path.join(lib, 'src/old'))
+  await Bun.sleep(20)
+  for (let i = 0; i < 2; i++) {
+    expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+    await rm(path.join(app, 'dist'), { recursive: true })
+  }
+  expect(status.join('\n')).not.toContain('not saved')
+  expect(status.join('\n')).not.toContain('changed after')
+  expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+}, 30_000)
+
 it("a no-op dependency's workspace input deleted mid-run leaves its dependant unsaved", async () => {
   // The same switch on a workspace file: lib's gate declares a workspace
   // output, so its end drops the run's snapshot of the workspace root too.
