@@ -211,10 +211,12 @@ export async function applySave(
       // An uncached task's command wrote its outputs after the clean's mark:
       // unmarked, a dependency keyed since, which read them, looked moved
       // to every dependant's save (a codegen into a dependency's inputs).
+      // Not judged by executor: a remote one that gave it back ran it here.
       if (
         !policy.cacheable &&
+        !policy.remoteOnly &&
+        !policy.deferred &&
         args.noDependants !== true &&
-        args.executor.capabilities?.remote !== true &&
         (outputs.length > 0 || wsOutputs.length > 0)
       ) {
         try {
