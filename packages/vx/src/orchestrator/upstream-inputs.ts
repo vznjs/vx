@@ -18,7 +18,7 @@ import { lstatSync, statSync } from 'node:fs'
 import { lstat, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { foldedDeps, type TaskNode } from '../graph/index.js'
-import { ABSENT_INPUT } from '../cache/index.js'
+import { ABSENT_INPUT, type InputListing } from '../cache/index.js'
 import {
   FILE_HASH_RACY_MS,
   FS_CLOCK_TICK_MS,
@@ -32,7 +32,7 @@ import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
 import type { CommandWindows } from './command-windows.js'
 import { ownOutputHint } from './input-recheck.js'
-import { type InputFact, inputListingOf, movedInput } from './task-hash.js'
+import { type InputFact, inputListingOf, keySnapshotOf, movedInput } from './task-hash.js'
 import { inputStabilityOf } from './task-policy.js'
 import { isPlaceholder } from '../sandbox/index.js'
 
@@ -53,7 +53,11 @@ interface Keyed {
    * A hit's input files, listed again on the first dependant's save, and the
    * first file new to its globs since that listing.
    */
-  files?: Promise<{ files: readonly string[]; added: () => string | undefined }>
+  files?: Promise<{
+    files: readonly string[]
+    added: () => string | undefined
+    listings: readonly InputListing[]
+  }>
   /** Its command ran here: `at` is its end and its own re-check covered the command, unless `unchecked`. */
   ran?: boolean
   /**
@@ -724,7 +728,7 @@ async function movedFile(
       ? k.at - (k.atMs - indexedAtMs)
       : k.at
   k.files ??= ownInputs(k.args, k.atMs)
-  const { files, added } = await k.files
+  const { files, added, listings } = await k.files
   const { projectDir } = k.args.node
   const listed = (f: string): boolean =>
     (gitFilesCache?.oidsFor(projectDir)?.get(f) ??
@@ -758,7 +762,34 @@ async function movedFile(
     if (known === undefined) continue
     if ((await cache.memo.hashFile(f).catch(() => undefined)) !== known) return f
   }
-  return addedOf(k, added)
+  return goneSinceKey(k.args.node, listings, ctimeOf) ?? addedOf(k, added)
+}
+
+/**
+ * An input file the key's snapshot listed that is gone now, where the
+ * listing came from a later snapshot (`keySnapshotOf`): its tree, taken
+ * after a branch switch deleted the file, never names it.
+ */
+/** A snapshot's paths as a set, built once for every save that diffs against it. */
+const listedSets = new WeakMap<readonly string[], Set<string>>()
+
+function goneSinceKey(
+  node: TaskNode,
+  listings: readonly InputListing[],
+  ctimeOf: CtimeOf,
+): string | undefined {
+  for (const l of listings) {
+    const was = keySnapshotOf(node, l.root)
+    if (was === undefined || was === l.listed) continue
+    let now = listedSets.get(l.listed)
+    if (now === undefined) listedSets.set(l.listed, (now = new Set(l.listed)))
+    for (const rel of was) {
+      if (now.has(rel) || l.nested(rel) || !l.isInput(rel)) continue
+      const abs = path.resolve(l.root, rel)
+      if (ctimeOf(abs) === undefined) return abs
+    }
+  }
+  return undefined
 }
 
 /**
@@ -789,7 +820,11 @@ function changedAfter(dir: string, at: number): boolean {
 async function ownInputs(
   args: ExecuteArgs,
   keyedAtMs: number,
-): Promise<{ files: readonly string[]; added: () => string | undefined }> {
+): Promise<{
+  files: readonly string[]
+  added: () => string | undefined
+  listings: readonly InputListing[]
+}> {
   const end = span('miss: list upstream inputs')
   const { node, run } = args
   let listing: Awaited<ReturnType<typeof inputListingOf>>
@@ -798,14 +833,14 @@ async function ownInputs(
   } catch {
     // Unlisted (git cannot answer): moved, so no dependant's save trusts it.
     end()
-    return { files: [], added: () => node.projectDir }
+    return { files: [], added: () => node.projectDir, listings: [] }
   }
-  const files = listing.files
+  const { files, listings } = listing
   const added = (): string | undefined => listing.added(isPlaceholder)
   end()
   const own = node.config.outputs?.files ?? []
   const ws = node.config.outputs?.workspaceFiles ?? []
-  if (own.length === 0 && ws.length === 0) return { files, added }
+  if (own.length === 0 && ws.length === 0) return { files, added, listings }
   const ownOut = outputMatcher(own)
   const wsOut = outputMatcher(ws)
   return {
@@ -813,5 +848,6 @@ async function ownInputs(
       (f) => !ownOut(relPosix(node.projectDir, f)) && !wsOut(relPosix(run.workspaceRoot, f)),
     ),
     added,
+    listings,
   }
 }
