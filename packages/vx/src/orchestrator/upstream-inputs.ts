@@ -32,7 +32,13 @@ import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
 import type { CommandWindows } from './command-windows.js'
 import { ownOutputHint } from './input-recheck.js'
-import { type InputFact, inputListingOf, keySnapshotOf, movedInput } from './task-hash.js'
+import {
+  type InputFact,
+  inputListingOf,
+  keyFoundAbsent,
+  keySnapshotOf,
+  movedInput,
+} from './task-hash.js'
 import { inputStabilityOf } from './task-policy.js'
 import { isPlaceholder } from '../sandbox/index.js'
 
@@ -825,12 +831,25 @@ async function movedFile(
 /**
  * An input file the key's snapshot listed that is gone now, where the
  * listing came from a later snapshot (`keySnapshotOf`): its tree, taken
- * after a branch switch deleted the file, never names it.
+ * after a branch switch deleted the file, never names it. Listed from the
+ * key's own snapshot, a file git's status saw on disk that the listing
+ * found absent (`missing`), unless the key's own listing found it absent
+ * too: a key folded from its memo listed nothing.
  */
 function goneSinceKey(k: Keyed, listed: OwnInputs, ctimeOf: CtimeOf): string | undefined {
   for (const l of listed.listings) {
     const was = keySnapshotOf(k.args.node, l.root)
-    if (was === undefined || was === l.listed) continue
+    if (was === undefined) continue
+    if (was === l.listed) {
+      for (const abs of l.missing ?? [])
+        if (
+          listed.output?.(abs) !== true &&
+          !keyFoundAbsent(k.args.node, abs) &&
+          ctimeOf(abs) === undefined
+        )
+          return abs
+      continue
+    }
     // The diff is walked once per listing and key snapshot: each later save
     // stats only the paths it found.
     let seen = (k.gone ??= new WeakMap()).get(l)

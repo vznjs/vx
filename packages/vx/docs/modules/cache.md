@@ -1373,6 +1373,7 @@ export interface InputListing {
   root: string // project dir, or the workspace root for `workspaceFiles`
   workspaceRoot: string // where git's location variables point; a nested repo's root is listed without them
   listed: readonly string[] // root-relative, as git listed them
+  missing?: readonly string[] // inputs git's status saw on disk that were absent, absolute: gone since the snapshot
   isInput: (rel: string) => boolean // the declaration's verdict
   linked: (rel: string) => boolean // a link to a directory here is an input; a negation counts only if it takes back the tree beneath
   nested: (rel: string) => boolean // inside a nested project
@@ -2056,6 +2057,7 @@ export interface GitEnumeration {
   vars: string | null // `git var -l` output, read once for config lookups
   changed: readonly string[] | null // what `status` listed (dirty, both sides of a rename, untracked)
   untracked: readonly string[] | null // status's untracked set, before nested repos expand (ls-files --others)
+  edited: readonly string[] // tracked paths status listed changed but not deleted: on disk
   undecodable: readonly string[] // listed paths whose names are not UTF-8, root-relative
   ignored: readonly string[] // what status named as ignored (`--ignored=matching`), root-relative, sorted
   startedAtMs: number // Date.now() before the spawns

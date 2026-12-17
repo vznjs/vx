@@ -190,6 +190,9 @@ export type ProjectFilesCache = Map<
   { snapshot: readonly string[]; result: readonly string[] }
 >
 
+/** Per memoized result, the inputs its listing found absent (`InputListing.missing`). */
+const absentFrom = new WeakMap<readonly string[], readonly string[]>()
+
 /**
  * What a task's input files fold to is a function of this token when it is
  * git's records alone: the project's partition holds only files with a trusted
@@ -572,6 +575,9 @@ function resolveWorkspaceFiles(args: {
   const files = base.then((all) => {
     const oids = heads === undefined ? undefined : args.gitFilesCache?.oidsFor(args.workspaceRoot)
     const linked = (abs: string): boolean => heads?.has(abs) !== true || dirLinkInput(abs, oids)
+    listing.missing = (absentFrom.get(all) ?? []).filter(
+      (abs) => !own(relPosix(args.workspaceRoot, abs)) && linked(abs),
+    )
     const kept =
       ownsAny || heads !== undefined
         ? all.filter((abs) => !own(relPosix(args.workspaceRoot, abs)) && linked(abs))
@@ -619,9 +625,16 @@ async function resolveWorkspaceFilesOver(
       if (dirLinkInput(abs, oids)) candidates.push(abs)
     }
   }
-  return candidates
-    .filter((abs) => oids?.has(abs) === true || inputOnDisk(abs, args.gitFilesCache))
+  const missing: string[] = []
+  const files = candidates
+    .filter((abs) => {
+      if (oids?.has(abs) === true || inputOnDisk(abs, args.gitFilesCache)) return true
+      if (args.gitFilesCache?.presentAtSnapshot(abs) === true) missing.push(abs)
+      return false
+    })
     .sort()
+  if (missing.length > 0) absentFrom.set(files, missing)
+  return files
 }
 
 /**
@@ -3196,7 +3209,14 @@ async function resolveFiles(
           ownWsOutput,
           args.gitFilesCache,
         ),
-        listing: listingFor(args, gitFiles, plan, nested, ownWsOutput),
+        listing: listingFor(
+          args,
+          gitFiles,
+          plan,
+          nested,
+          ownWsOutput,
+          absentFrom.get(memo.result) ?? [],
+        ),
       }
     }
   }
@@ -3256,11 +3276,16 @@ async function resolveFiles(
   // exists. `git ls-files -s` can list a staged entry whose file is gone.
   // A trusted OID that is no link's needs no other look (`linkTakenBack`).
   const heads = headsUnder(plan.passOnly, args.projectDir)
+  const missing: string[] = []
   const resolved = candidates.filter((abs) => {
     const oid = oids?.get(abs)
     if (heads?.has(abs) === true && !dirLinkInput(abs, oids)) return false
     if (oid !== undefined && !oid.startsWith('120000:')) return true
-    if (oid === undefined && !inputOnDisk(abs, args.gitFilesCache)) return false
+    if (oid === undefined && !inputOnDisk(abs, args.gitFilesCache)) {
+      // Git's status saw it there as the snapshot was taken: gone since.
+      if (args.gitFilesCache?.presentAtSnapshot(abs) === true) missing.push(abs)
+      return false
+    }
     const rel = relPosix(args.projectDir, abs)
     return !(takenBeneath(plan, rel) && dirLinkInput(abs, oids))
   })
@@ -3272,6 +3297,7 @@ async function resolveFiles(
       break
     }
   }
+  if (missing.length > 0) absentFrom.set(resolved, missing)
   args.projectFilesCache?.set(memoKey, { snapshot: gitFiles, result: resolved })
   return {
     files: withIgnored(
@@ -3283,7 +3309,7 @@ async function resolveFiles(
       ownWsOutput,
       args.gitFilesCache,
     ),
-    listing: listingFor(args, gitFiles, plan, nested, ownWsOutput),
+    listing: listingFor(args, gitFiles, plan, nested, ownWsOutput, missing),
   }
 }
 
@@ -3319,6 +3345,7 @@ function listingFor(
   plan: FilesPlan,
   nested: (rel: string) => boolean,
   ownWsOutput: (rel: string) => boolean,
+  missing: readonly string[],
 ): InputListing {
   const root = args.projectDir
   let committed: ((abs: string) => boolean) | undefined
@@ -3326,6 +3353,7 @@ function listingFor(
     root,
     workspaceRoot: args.workspaceRoot,
     listed,
+    missing,
     isInput: (rel) =>
       (inPlan(plan, rel, path.join(root, rel)) ||
         (ownOnly(plan, rel) &&
@@ -3398,6 +3426,12 @@ export interface InputListing {
   workspaceRoot: string
   /** Root-relative paths, as git listed them. */
   listed: readonly string[]
+  /**
+   * Inputs `listed` names that git's status saw on disk and the resolution
+   * found absent, absolute: gone since the snapshot. Set once the files
+   * resolve.
+   */
+  missing?: readonly string[]
   isInput: (rel: string) => boolean
   /**
    * Whether a link to a directory at `rel` is an input: a glob may match below

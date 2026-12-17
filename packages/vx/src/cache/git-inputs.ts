@@ -739,6 +739,24 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     for (const p of absPaths) this.undecodable.add(p)
   }
 
+  /** Per workspace root, files its snapshot's `git status` saw on disk with no OID to trust, absolute. */
+  private readonly presentPaths = new Map<string, ReadonlySet<string>>()
+
+  setPresent(root: string, absPaths: readonly string[]): void {
+    this.presentPaths.set(root, new Set(absPaths))
+  }
+
+  /**
+   * Whether git's status saw `abs` on disk as the snapshot was taken: an
+   * untracked or edited file. A clean one has a trusted OID; any other (a
+   * deletion, a sparse or flagged path, a nested repository's file, a
+   * failed status) is not known to have been there.
+   */
+  presentAtSnapshot(abs: string): boolean {
+    for (const present of this.presentPaths.values()) if (present.has(abs)) return true
+    return false
+  }
+
   setWorkspaceRoot(root: string): void {
     this.wsRoot = root
   }
@@ -2253,6 +2271,7 @@ function parseStatusOutput(
   undecodableRecords: ReadonlySet<string>,
 ): {
   dirty: Set<string>
+  edited: string[]
   untracked: string[]
   undecodable: Set<string>
   ignoredAttributes: boolean
@@ -2260,6 +2279,7 @@ function parseStatusOutput(
 } {
   const tokens = out.split('\0')
   const dirty = new Set<string>()
+  const edited: string[] = []
   const untracked: string[] = []
   const undecodable = new Set<string>()
   const ignored: string[] = []
@@ -2281,8 +2301,9 @@ function parseStatusOutput(
     // No rename record follows: the spawn passes `--no-renames`, so a
     // rename's source is a record of its own (items 976, A-59).
     dirty.add(token.slice(3))
+    if (token[0] !== 'D' && token[1] !== 'D') edited.push(token.slice(3))
   }
-  return { dirty, untracked, undecodable, ignoredAttributes, ignored }
+  return { dirty, edited, untracked, undecodable, ignoredAttributes, ignored }
 }
 
 /**
@@ -2381,6 +2402,8 @@ export interface GitEnumeration {
    * --exclude-standard`'s set. Null when it failed.
    */
   untracked: readonly string[] | null
+  /** Tracked paths `git status` listed changed but not deleted, workspace-relative: on disk. */
+  edited: readonly string[]
   /** Workspace-relative paths whose names are not UTF-8 (`decodeGitZ`). */
   undecodable: readonly string[]
   /** What `git status` named ignored, workspace-relative and sorted (a directory with its `/`). */
@@ -2979,6 +3002,8 @@ export async function startGitEnumeration(
     vars: vars !== null && vars.exitCode === 0 ? vars.stdout : null,
     changed: dirty === null ? null : [...dirty, ...untracked],
     untracked: dirty === null ? null : untracked,
+    edited:
+      parsedStatus === null ? [] : [...stripPrefixFromSet(new Set(parsedStatus.edited), gitPrefix)],
     undecodable,
     ignored:
       parsedStatus === null
@@ -3239,6 +3264,10 @@ export async function applyGitEnumeration(
   cache.setIgnored(workspaceRoot, enumeration.ignored)
   cache.enumeratedAtMs = enumeration.startedAtMs
   cache.markUndecodable(enumeration.undecodable.map((rel) => path.join(workspaceRoot, rel)))
+  cache.setPresent(
+    workspaceRoot,
+    [...enumeration.edited, ...untracked].map((rel) => path.join(workspaceRoot, rel)),
+  )
   // Sort once, then each project's files are a contiguous range found
   // by binary search on its `dir/` prefix — O((F+P) log F) instead of
   // the O(P·F) per-project startsWith scan (54 ms at 1090 projects ×
