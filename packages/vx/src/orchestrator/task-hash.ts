@@ -694,7 +694,7 @@ export async function inputListingOf(
   keyedAtMs?: number,
 ): Promise<{
   files: readonly string[]
-  added: (vxOwn?: (abs: string) => boolean) => string | undefined
+  added: (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
   listings: readonly InputListing[]
 }> {
   const cfg = args.node.config.inputs
@@ -707,7 +707,8 @@ export async function inputListingOf(
   })
   return {
     files: resolved.files,
-    added: (vxOwn) => addedInput(resolved.listings, new Set(resolved.files), listedAt, vxOwn),
+    added: (vxOwn, quick) =>
+      addedInput(resolved.listings, new Set(resolved.files), listedAt, vxOwn, quick),
     listings: resolved.listings,
   }
 }

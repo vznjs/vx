@@ -39,7 +39,8 @@ import { isPlaceholder } from '../sandbox/index.js'
 /** A dependency's input files listed again (`ownInputs`), less its own outputs. */
 interface OwnInputs {
   files: readonly string[]
-  added: () => string | undefined
+  /** `quick`: only the listed folders that moved (cache.md's `addedInput`). */
+  added: (quick?: boolean) => string | undefined
   listings: readonly InputListing[]
   /** Whether a path is one of its own outputs, which its restore or clean writes. */
   output?: (abs: string) => boolean
@@ -264,7 +265,9 @@ export class KeyedTasks {
   /**
    * A miss's command starts: each hit its key folds lists its input files
    * now, before the command can delete or rename one (an untracked file
-   * gone from a listing taken at the save is a file nothing checks).
+   * gone from a listing taken at the save is a file nothing checks), and
+   * looks quickly for a file its key did not fold: one added while the miss
+   * waited and gone by its save is in no listing.
    */
   async starting(args: ExecuteArgs): Promise<void> {
     const lists: Promise<unknown>[] = []
@@ -273,7 +276,18 @@ export class KeyedTasks {
       if (k === undefined || k.facts !== undefined) continue
       const { config } = k.args.node
       if (config.inputs === undefined || config.exec?.persistent !== undefined) continue
-      lists.push((k.files ??= ownInputs(k.args, k.atMs)))
+      lists.push(
+        (k.files ??= ownInputs(k.args, k.atMs)).then((own) => {
+          if (k.addedBefore !== undefined || k.args.executor.capabilities?.remote === true) return
+          let f: string | undefined
+          try {
+            f = own.added(true)
+          } catch {
+            f = k.args.node.projectDir
+          }
+          if (f !== undefined) k.addedBefore = f
+        }),
+      )
     }
     if (lists.length > 0) await Promise.all(lists)
   }
@@ -846,7 +860,7 @@ async function ownInputs(args: ExecuteArgs, keyedAtMs: number): Promise<OwnInput
     return { files: [], added: () => node.projectDir, listings: [] }
   }
   const { files, listings } = listing
-  const added = (): string | undefined => listing.added(isPlaceholder)
+  const added = (quick?: boolean): string | undefined => listing.added(isPlaceholder, quick)
   end()
   const own = node.config.outputs?.files ?? []
   const ws = node.config.outputs?.workspaceFiles ?? []

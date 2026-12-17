@@ -730,7 +730,8 @@ one-shot handler mid-cleanup.
    the listing (`described.added`, cache.md's `addedInput`), at the save and
    quickly just before the first attempt (`MissRun.addedBefore`: a file added
    while the task waited and gone by the save; an uncached task takes it
-   too, handed to `KeyedTasks.ran` for its dependants' saves). A move withholds the save, says so on the
+   too, handed to `KeyedTasks.ran` for its dependants' saves, and
+   `KeyedTasks.starting` takes it for each folded hit or no-op). A move withholds the save, says so on the
    status line, and drops the project's facts as an uncached command
    does (every partition when the task declares workspace outputs,
    whose save would have marked them). Strategy `'unchecked'` skips the
