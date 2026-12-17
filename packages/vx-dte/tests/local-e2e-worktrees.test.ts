@@ -116,32 +116,45 @@ for (const [name, files] of [
     const said = first.stdout.toString() + first.stderr.toString()
     expect([first.exitCode, /changed after its key|untracked there/.test(said)]).toEqual([0, false])
     const again = vx(['run', 'cg#build'], `cg-${name}-2`)
-    expect([again.exitCode, /linux\.small#\d+ +cg#build/.test(again.stdout.toString())]).toEqual([
+    expect([again.exitCode, /cg#build · linux\.small#/.test(again.stdout.toString())]).toEqual([
       0,
       false,
     ])
     expect(await readFile(path.join(root, 'cg/dist/out.txt'), 'utf8')).toBe('new\ns\n')
+    // Its key read the codegen's new bytes, not the checkout's: a new schema misses.
+    await writeFile(path.join(root, 'cg/schema.txt'), 'newer\n')
+    commit()
+    const third = vx(['run', 'cg#build'], `cg-${name}-3`)
+    expect([third.exitCode, /cg#build · linux\.small#/.test(third.stdout.toString())]).toEqual([
+      0,
+      true,
+    ])
+    expect(await readFile(path.join(root, 'cg/dist/out.txt'), 'utf8')).toBe('newer\ns\n')
   }, 60_000)
 
-// The same dependant appending to that committed output read bytes the key
-// never saw: still not saved (2026-12-17).
-it('saves no dependant that rewrote its uncached upstream’s committed output', async () => {
-  await commitProject(
-    'cw',
-    `export default { name: 'cw', tasks: {
-  gen: { exec: { command: 'cat schema.txt > src/gen.txt' }, inputs: { files: ['schema.txt'] }, outputs: { files: ['src/gen.txt'] } },
+// The same dependant appending to that output read bytes the key never
+// saw: still not saved (2026-12-17).
+for (const [name, files] of [
+  ['untracked', {}],
+  ['committed', { 'src/gen.txt': 'old\n' }],
+] as const)
+  it(`saves no dependant that rewrote its uncached upstream’s ${name} output`, async () => {
+    await commitProject(
+      'cw',
+      `export default { name: 'cw', tasks: {
+  gen: { exec: { command: 'mkdir -p src && cat schema.txt > src/gen.txt' }, inputs: { files: ['schema.txt'] }, outputs: { files: ['src/gen.txt'] } },
   build: { dependsOn: ['gen'], exec: { command: 'echo z >> src/gen.txt && mkdir -p dist && cat src/* > dist/out.txt' }, inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true },
 } }
 `,
-    { 'schema.txt': 'new\n', 'src/gen.txt': 'old\n' },
-  )
-  const first = vx(['run', 'cw#build'], 'cw-1')
-  const said = first.stdout.toString() + first.stderr.toString()
-  expect([
-    first.exitCode,
-    said.includes('`cw/src/gen.txt` changed after its key was taken'),
-  ]).toEqual([0, true])
-}, 60_000)
+      { 'schema.txt': 'new\n', ...files },
+    )
+    const first = vx(['run', 'cw#build'], `cw-${name}`)
+    const said = first.stdout.toString() + first.stderr.toString()
+    expect([
+      first.exitCode,
+      /`cw\/src\/gen\.txt` (changed after|is in the checkout)/.test(said),
+    ]).toEqual([0, true])
+  }, 60_000)
 
 // A worker saved a task that rewrote its own input under its key: this
 // machine never saw the rewrite, and the next run hit it (2026-10-24).
