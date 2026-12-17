@@ -222,6 +222,8 @@ export async function applySave(
         try {
           await markWrittenOutputs({
             node,
+            hash,
+            cache: args.run.cache,
             workspaceRoot: args.run.workspaceRoot,
             nestedProjectDirs,
             gitFilesCache: args.run.gitFilesCache,

@@ -548,10 +548,23 @@ export async function markUnsaved(a: UnsavedArgs): Promise<number> {
   return sizeOf(a.node.projectDir, outputFiles) + sizeOf(a.workspaceRoot, wsOutputFiles)
 }
 
-/** An uncached task's outputs, written by its command since the clean marked them. */
-export async function markWrittenOutputs(a: UnsavedArgs): Promise<void> {
+/**
+ * An uncached task's outputs, written by its command since the clean marked
+ * them, stamped in memory under its key: a dependant's save then sees one
+ * edited or deleted while it ran, as it sees a cached dependency's.
+ */
+export async function markWrittenOutputs(
+  a: UnsavedArgs & Pick<SaveMissArgs, 'hash' | 'cache'>,
+): Promise<void> {
   const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
   markWritten(a, outputFiles, wsOutputFiles)
+  a.cache.memo.stampUnstored?.(
+    a.hash,
+    a.node.projectDir,
+    a.workspaceRoot,
+    statsOf(outputFiles),
+    statsOf(wsOutputFiles),
+  )
 }
 
 /** An unsaved miss nothing reads after: only the bytes of its outputs, its row's `outputs`. */

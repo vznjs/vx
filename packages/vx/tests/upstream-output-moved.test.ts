@@ -325,3 +325,46 @@ function memoryRemote(): { store: Map<string, Uint8Array>; remoteCache: RemoteCa
   }
   return { store, remoteCache }
 }
+
+// An uncached dependency's outputs had no stamps, so none was checked: a
+// codegen output a checkout deleted or rewrote while its dependant ran
+// was saved under the dependant's key, and every later run replayed it.
+it('an uncached dependency output deleted or rewritten mid-run is not replayed', async () => {
+  for (const edit of ['delete', 'rewrite'] as const) {
+    await rm(path.join(marks, 'go'), { force: true })
+    await rm(path.join(marks, 'started'), { force: true })
+    const lib = await addProject(root, 'lib', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] },
+      } } }`,
+      files: { 'src/a': 'A\n' },
+    })
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && (cat ../lib/dist/o || true) > dist/o' },
+        dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+      } } }`,
+      // Another key each round: the round before saved app#build.
+      files: { 'src/a': `${edit}\n` },
+    })
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', `fixture ${edit}`)
+
+    status = []
+    const running = run({ cwd: root, tasks: ['build'], log: logger })
+    while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+    if (edit === 'delete') await rm(path.join(lib, 'dist/o'))
+    else await writeFile(path.join(lib, 'dist/o'), 'EDITED\n')
+    await writeFile(path.join(marks, 'go'), '')
+    expect((await running).ok).toBe(true)
+    expect(status.some((l) => l.includes('an output of lib#build changed while it ran'))).toBe(true)
+
+    // Before the fix: app#build hit here, keeping the missing or edited bytes.
+    expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(path.join(lib, 'dist'), { recursive: true })
+  }
+}, 30_000)
