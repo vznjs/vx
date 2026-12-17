@@ -105,7 +105,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   answerNewFilesIgnored(dirs: readonly string[], ignored: (dir: string) => boolean): void
   get undecodableNames(): ReadonlySet<string>
   markUndecodable(absPaths: readonly string[]): void
-  setPresent(absPaths: readonly string[]): void
+  setPresent(root: string, absPaths: readonly string[]): void
   presentAtSnapshot(abs: string): boolean
   setWorkspaceRoot(root: string): void
   get worktreeDirty(): boolean | null

@@ -739,11 +739,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     for (const p of absPaths) this.undecodable.add(p)
   }
 
-  /** Files the snapshot's `git status` saw on disk with no OID to trust, absolute. */
-  private presentPaths: ReadonlySet<string> = new Set()
+  /** Per workspace root, files its snapshot's `git status` saw on disk with no OID to trust, absolute. */
+  private readonly presentPaths = new Map<string, ReadonlySet<string>>()
 
-  setPresent(absPaths: readonly string[]): void {
-    this.presentPaths = new Set(absPaths)
+  setPresent(root: string, absPaths: readonly string[]): void {
+    this.presentPaths.set(root, new Set(absPaths))
   }
 
   /**
@@ -753,7 +753,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * failed status) is not known to have been there.
    */
   presentAtSnapshot(abs: string): boolean {
-    return this.presentPaths.has(abs)
+    for (const present of this.presentPaths.values()) if (present.has(abs)) return true
+    return false
   }
 
   setWorkspaceRoot(root: string): void {
@@ -3264,6 +3265,7 @@ export async function applyGitEnumeration(
   cache.enumeratedAtMs = enumeration.startedAtMs
   cache.markUndecodable(enumeration.undecodable.map((rel) => path.join(workspaceRoot, rel)))
   cache.setPresent(
+    workspaceRoot,
     [...enumeration.edited, ...untracked].map((rel) => path.join(workspaceRoot, rel)),
   )
   // Sort once, then each project's files are a contiguous range found
