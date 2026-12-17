@@ -115,6 +115,51 @@ for (const warm of [false, true])
 // disk drops out of the listing while the run's snapshot, the one the key
 // listed, still names it. The gone check compared only snapshots and let the
 // save through.
+it("a no-op dependency's edited tracked input deleted mid-run on a warm run leaves its dependant unsaved", async () => {
+  await addProject(root, 'gate', {
+    config: `export default { tasks: { gate: {
+      exec: { command: 'if [ -f ${marks}/wait ]; then touch ${marks}/started; while [ ! -f ${marks}/go ]; do sleep 0.01; done; fi; cp g.txt gate.out' },
+      inputs: { files: ['g.txt'] }, outputs: { files: ['gate.out'] }, cache: true,
+    } } }`,
+    files: { 'g.txt': '1\n' },
+  })
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: { src: { inputs: { files: ['src/**'] } } } }`,
+    files: { 'src/a': 'A\n', 'src/b': 'b0\n' },
+  })
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../lib/src/* > dist/o' },
+      dependsOn: ['lib#src', 'gate#gate'], inputs: { files: ['src/**'], tasks: ['lib#src'] },
+      outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  await writeFile(path.join(root, '.gitignore'), 'gate.out\ndist/\n.vx/cache/\n')
+  git(root, 'add', '-A')
+  git(root, 'commit', '-qm', 'init')
+  await writeFile(path.join(lib, 'src/b'), 'B\n')
+  expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nB\n')
+
+  await writeFile(path.join(root, 'packages/gate/g.txt'), '2\n')
+  await writeFile(path.join(app, 'src/a'), 'y\n')
+  await writeFile(path.join(marks, 'wait'), '')
+  const running = run({ cwd: root, tasks: ['app#build'], log: logger })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  await rm(path.join(lib, 'src/b'))
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+  expect(status.join('\n')).toContain('`packages/lib/src/b`, an input of lib#src')
+
+  await rm(path.join(marks, 'wait'))
+  await writeFile(path.join(lib, 'src/b'), 'B\n')
+  await rm(path.join(app, 'dist'), { recursive: true })
+  expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nB\n')
+}, 30_000)
+
 it("a no-op dependency's untracked input deleted mid-run on a warm run leaves its dependant unsaved", async () => {
   await addProject(root, 'gate', {
     config: `export default { tasks: { gate: {

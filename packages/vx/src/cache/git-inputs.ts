@@ -739,6 +739,18 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     for (const p of absPaths) this.undecodable.add(p)
   }
 
+  /** Tracked files the snapshot's `git status` named deleted, absolute. */
+  private deletedPaths = new Set<string>()
+
+  setDeleted(absPaths: readonly string[]): void {
+    this.deletedPaths = new Set(absPaths)
+  }
+
+  /** Whether `abs` was already gone when the snapshot was taken (`git status` said deleted). */
+  deletedAtSnapshot(abs: string): boolean {
+    return this.deletedPaths.has(abs)
+  }
+
   setWorkspaceRoot(root: string): void {
     this.wsRoot = root
   }
@@ -2253,6 +2265,7 @@ function parseStatusOutput(
   undecodableRecords: ReadonlySet<string>,
 ): {
   dirty: Set<string>
+  deleted: string[]
   untracked: string[]
   undecodable: Set<string>
   ignoredAttributes: boolean
@@ -2260,6 +2273,7 @@ function parseStatusOutput(
 } {
   const tokens = out.split('\0')
   const dirty = new Set<string>()
+  const deleted: string[] = []
   const untracked: string[] = []
   const undecodable = new Set<string>()
   const ignored: string[] = []
@@ -2281,8 +2295,9 @@ function parseStatusOutput(
     // No rename record follows: the spawn passes `--no-renames`, so a
     // rename's source is a record of its own (items 976, A-59).
     dirty.add(token.slice(3))
+    if (token[0] === 'D' || token[1] === 'D') deleted.push(token.slice(3))
   }
-  return { dirty, untracked, undecodable, ignoredAttributes, ignored }
+  return { dirty, deleted, untracked, undecodable, ignoredAttributes, ignored }
 }
 
 /**
@@ -2381,6 +2396,8 @@ export interface GitEnumeration {
    * --exclude-standard`'s set. Null when it failed.
    */
   untracked: readonly string[] | null
+  /** What `git status` listed as deleted (index or worktree), workspace-relative. */
+  deleted: readonly string[]
   /** Workspace-relative paths whose names are not UTF-8 (`decodeGitZ`). */
   undecodable: readonly string[]
   /** What `git status` named ignored, workspace-relative and sorted (a directory with its `/`). */
@@ -2979,6 +2996,10 @@ export async function startGitEnumeration(
     vars: vars !== null && vars.exitCode === 0 ? vars.stdout : null,
     changed: dirty === null ? null : [...dirty, ...untracked],
     untracked: dirty === null ? null : untracked,
+    deleted:
+      parsedStatus === null
+        ? []
+        : [...stripPrefixFromSet(new Set(parsedStatus.deleted), gitPrefix)],
     undecodable,
     ignored:
       parsedStatus === null
@@ -3239,6 +3260,7 @@ export async function applyGitEnumeration(
   cache.setIgnored(workspaceRoot, enumeration.ignored)
   cache.enumeratedAtMs = enumeration.startedAtMs
   cache.markUndecodable(enumeration.undecodable.map((rel) => path.join(workspaceRoot, rel)))
+  cache.setDeleted(enumeration.deleted.map((rel) => path.join(workspaceRoot, rel)))
   // Sort once, then each project's files are a contiguous range found
   // by binary search on its `dir/` prefix — O((F+P) log F) instead of
   // the O(P·F) per-project startsWith scan (54 ms at 1090 projects ×
