@@ -389,6 +389,50 @@ it("a no-op dependency's workspace input deleted mid-run leaves its dependant un
   expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nB\n')
 }, 30_000)
 
+it("a no-op dependency's untracked workspace input deleted mid-run on a warm run leaves its dependant unsaved", async () => {
+  await addProject(root, 'gate', {
+    config: `export default { tasks: { gate: {
+      exec: { command: 'if [ -f ${marks}/wait ]; then touch ${marks}/started; while [ ! -f ${marks}/go ]; do sleep 0.01; done; fi; cp g.txt gate.out' },
+      inputs: { files: ['g.txt'] }, outputs: { files: ['gate.out'] }, cache: true,
+    } } }`,
+    files: { 'g.txt': '1\n' },
+  })
+  await addProject(root, 'lib', {
+    config: `export default { tasks: { src: { inputs: { files: [], workspaceFiles: ['shared/**'] } } } }`,
+  })
+  await Bun.write(path.join(root, 'shared/a'), 'A\n')
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../../shared/* > dist/o' },
+      dependsOn: ['lib#src', 'gate#gate'], inputs: { files: ['src/**'], tasks: ['lib#src'] },
+      outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  await writeFile(path.join(root, '.gitignore'), 'gate.out\ndist/\n.vx/cache/\n')
+  git(root, 'add', '-A')
+  git(root, 'commit', '-qm', 'init')
+  await writeFile(path.join(root, 'shared/b'), 'B\n')
+  expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nB\n')
+
+  await writeFile(path.join(root, 'packages/gate/g.txt'), '2\n')
+  await writeFile(path.join(app, 'src/a'), 'y\n')
+  await writeFile(path.join(marks, 'wait'), '')
+  const running = run({ cwd: root, tasks: ['app#build'], log: logger })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  await rm(path.join(root, 'shared/b'))
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+
+  await rm(path.join(marks, 'wait'))
+  await writeFile(path.join(root, 'shared/b'), 'B\n')
+  await rm(path.join(app, 'dist'), { recursive: true })
+  expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nB\n')
+}, 30_000)
+
 it("a dependency's input edited under a deeper dependant never reaches the remote", async () => {
   // mid's save finds lib's input unmoved before app starts, so app's own save
   // has no window over lib: only the sweep once the graph is done finds the
