@@ -51,7 +51,8 @@ export interface BuildGraphOptions {
   // Every project's config (absolute); with `workspaceRoot`, an
   // `outputs.workspaceFiles` glob covering one is refused (`vx lock`).
   projectConfigs?: ReadonlyArray<{ name: string; configPath: string }>
-  // A refused `vx lock`: each bad `dependsOn` entry is pushed here and skipped.
+  // A refused `vx lock`: each bad `dependsOn` entry is pushed here and skipped,
+  // and each input overlap pushed, not thrown.
   refusals?: UserError[]
 }
 
@@ -86,6 +87,7 @@ export function checkGraph(
   nodes: Map<string, TaskNode>,
   workspaceRoot?: string,
   rules?: GraphRules, // `exclusiveOutputs`: edge-ordered overlap
+  refusals?: UserError[], // a refused `vx lock`: input overlaps pushed, not thrown
 ): void // id keys, deps (a repeat dropped), cycle, output collisions, inputs reading outputs; `locked` skips the rules
 // Does `negatives` (an input list's `!` entries, `!` stripped) take back
 // every path `output` can select? (X-54)
@@ -337,6 +339,10 @@ project check in milliseconds. The index is kept per side, readers and
 writers, and pairs across sides only (X-101): filed together, 5,000
 tasks reading one shared input (`tsconfig.base.json`) paired every
 reader with every other and built the graph in 15 s; 0.2 s now.
+A refused `vx lock` builds the graph once more with `refusals` to name
+every overlap: built per requested task instead, a 1,500-task chain each
+reading the one before it took 295 s, 1.4 s now. Only a refusal no build
+goes past (a cycle) falls back to one build per task.
 
 Whatever the rules, `refuseSelfClean` refuses a task whose own outputs
 take back one of its input entries whole (`src/**` as both): vx removes

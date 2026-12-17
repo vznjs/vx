@@ -765,6 +765,48 @@ describe('vx lock prints a config refusal with its frame', () => {
     return r.stderr.toString()
   }
 
+  // Each requested task was built alone to name the rest: a 1,500-task chain,
+  // each task reading the one before it, rebuilt and rechecked its whole
+  // closure per task and asked git once per task, 295 s. One build names all.
+  it('names every input overlap of a chain from one graph build', async () => {
+    const root = await realpath(await makeWorkspace({ prefix: 'vx-frame-chain-' }))
+    try {
+      const bin = path.join(root, '.bin')
+      const log = path.join(root, 'asks.log')
+      await mkdir(bin)
+      await writeFile(
+        path.join(bin, 'git'),
+        `#!/bin/sh\ncase "$*" in *check-ignore*) echo x >> '${log}';; esac\nexec '${Bun.which('git')}' "$@"\n`,
+        { mode: 0o755 },
+      )
+      const tasks = Array.from(
+        { length: 40 },
+        (_, i) =>
+          `t${i}: { ${i > 0 ? `dependsOn: ['t${i - 1}'], ` : ''}exec: { command: 'x' }, ` +
+          `inputs: { files: [${i > 0 ? `'out/t${i - 1}/**'` : "'src/**'"}] }, outputs: { files: ['out/t${i}/**'] } }`,
+      )
+      await mkdir(path.join(root, 'a'), { recursive: true })
+      await writeFile(
+        path.join(root, 'a', 'vx.config.mjs'),
+        `export default { tasks: { ${tasks.join(', ')} } }\n`,
+      )
+      const r = Bun.spawnSync(['bun', BIN, 'lock'], {
+        cwd: root,
+        env: { ...process.env, NO_COLOR: '1', PATH: `${bin}:${process.env.PATH}` },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      expect(r.exitCode).toBe(1)
+      const err = r.stderr.toString()
+      expect(err).toContain('✗ vx lock  34 more configs refused; fix these, then run vx lock again')
+      // Before: one ask per task built alone, 41.
+      const asks = (await Bun.file(log).text()).split('\n').filter(Boolean)
+      expect(asks.length).toBeLessThanOrEqual(2)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   // The graph build stops at its first refusal; a migrated workspace with a
   // cycle and two bad dependsOn took a lock per issue.
   it('names every graph refusal, each bad entry, a cycle once', async () => {

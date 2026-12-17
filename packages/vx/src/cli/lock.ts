@@ -608,8 +608,9 @@ function lookAlikes(typed: readonly string[], known: Iterable<string>): string {
 
 /**
  * The task graph, or every refusal building it meets: the first build stops
- * at one, so each requested task is built alone, every bad `dependsOn` entry
- * collected, to name the rest (a cycle once, whichever task reached it).
+ * at one, so a second collects every bad `dependsOn` entry and input overlap
+ * to name the rest. A cycle stops that one too: then each requested task is
+ * built alone (a cycle named once, whichever task reached it).
  * Only on the refused path.
  */
 function everyGraphRefusal(
@@ -627,6 +628,31 @@ function everyGraphRefusal(
       return ids === null ? err.message : `${err.code}\0${[...new Set(ids)].sort().join('\0')}`
     }
     const all = new Map<string, UserError>([[keyOf(first), first]])
+    const note = (refusals: readonly UserError[]): void => {
+      for (const err of refusals) {
+        const key = keyOf(err)
+        if (all.has(key)) continue
+        const at = placed(err)
+        all.set(key, at === undefined ? err : new UserError(at, err.code))
+      }
+    }
+    // One build collects every bad entry and input overlap. Built per task
+    // instead, a 1,500-task chain each reading the one before it rebuilt
+    // and rechecked its whole closure per task: 295 s.
+    const collected: UserError[] = []
+    let whole = true
+    try {
+      buildTaskGraph({ ...options, refusals: collected })
+    } catch (err) {
+      if (!isUserError(err)) throw err
+      // A refusal no build goes past (a cycle): each task is built alone.
+      whole = false
+    }
+    if (whole) {
+      note(collected)
+      if (all.size < 2) throw first
+      throw new ConfigsRefused([...all.values()])
+    }
     const sound = new Set<string>()
     for (const one of options.requested) {
       if (sound.has(`${one.project}#${one.task}`)) continue
@@ -638,12 +664,7 @@ function everyGraphRefusal(
         if (!isUserError(err)) throw err
         refusals.push(err)
       }
-      for (const err of refusals) {
-        const key = keyOf(err)
-        if (all.has(key)) continue
-        const at = placed(err)
-        all.set(key, at === undefined ? err : new UserError(at, err.code))
-      }
+      note(refusals)
     }
     if (all.size < 2) throw first
     throw new ConfigsRefused([...all.values()])
