@@ -825,12 +825,19 @@ async function movedFile(
 /**
  * An input file the key's snapshot listed that is gone now, where the
  * listing came from a later snapshot (`keySnapshotOf`): its tree, taken
- * after a branch switch deleted the file, never names it.
+ * after a branch switch deleted the file, never names it. Listed from the
+ * key's own snapshot, a file the listing found absent (`missing`): a key
+ * folded from its memo listed nothing, so this listing is the first.
  */
 function goneSinceKey(k: Keyed, listed: OwnInputs, ctimeOf: CtimeOf): string | undefined {
   for (const l of listed.listings) {
     const was = keySnapshotOf(k.args.node, l.root)
-    if (was === undefined || was === l.listed) continue
+    if (was === undefined) continue
+    if (was === l.listed) {
+      for (const abs of l.missing ?? [])
+        if (listed.output?.(abs) !== true && ctimeOf(abs) === undefined) return abs
+      continue
+    }
     // The diff is walked once per listing and key snapshot: each later save
     // stats only the paths it found.
     let seen = (k.gone ??= new WeakMap()).get(l)

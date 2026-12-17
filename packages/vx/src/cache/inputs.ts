@@ -175,7 +175,7 @@ export interface ResolveInputsArgs {
 
 export type WorkspaceFilesCache = Map<
   string,
-  { snapshot: readonly string[]; result: Promise<string[]> }
+  { snapshot: readonly string[]; result: Promise<{ files: string[]; missing: string[] }> }
 >
 
 /**
@@ -187,7 +187,7 @@ export type WorkspaceFilesCache = Map<
  */
 export type ProjectFilesCache = Map<
   string,
-  { snapshot: readonly string[]; result: readonly string[] }
+  { snapshot: readonly string[]; result: readonly string[]; missing: readonly string[] }
 >
 
 /**
@@ -546,7 +546,7 @@ function resolveWorkspaceFiles(args: {
   // declaring it, then the task's outputs taken out. Keyed by project too,
   // 2,000 tasks sharing one list each scanned the 4,000 files it matched.
   const declared = JSON.stringify([positive, negative])
-  let base: Promise<string[]> | undefined
+  let base: Promise<{ files: string[]; missing: string[] }> | undefined
   const hit = args.memo?.get(declared)
   if (hit !== undefined && hit.snapshot === gitFiles) base = hit.result
   if (base === undefined) {
@@ -569,7 +569,8 @@ function resolveWorkspaceFiles(args: {
     cache: args.gitFilesCache,
   })
   const heads = headsUnder(passOnlyHeads(positive), args.workspaceRoot)
-  const files = base.then((all) => {
+  const files = base.then(({ files: all, missing }) => {
+    listing.missing = missing
     const oids = heads === undefined ? undefined : args.gitFilesCache?.oidsFor(args.workspaceRoot)
     const linked = (abs: string): boolean => heads?.has(abs) !== true || dirLinkInput(abs, oids)
     const kept =
@@ -605,7 +606,7 @@ async function resolveWorkspaceFilesOver(
   negative: readonly string[],
   isPositive: (rel: string) => boolean,
   excluded: (rel: string) => boolean,
-): Promise<string[]> {
+): Promise<{ files: string[]; missing: string[] }> {
   const candidates: string[] = []
   // A clean tracked file exists on disk.
   const oids = args.gitFilesCache?.oidsFor(args.workspaceRoot)
@@ -619,9 +620,15 @@ async function resolveWorkspaceFilesOver(
       if (dirLinkInput(abs, oids)) candidates.push(abs)
     }
   }
-  return candidates
-    .filter((abs) => oids?.has(abs) === true || inputOnDisk(abs, args.gitFilesCache))
+  const missing: string[] = []
+  const files = candidates
+    .filter((abs) => {
+      if (oids?.has(abs) === true || inputOnDisk(abs, args.gitFilesCache)) return true
+      missing.push(abs)
+      return false
+    })
     .sort()
+  return { files, missing }
 }
 
 /**
@@ -3196,7 +3203,7 @@ async function resolveFiles(
           ownWsOutput,
           args.gitFilesCache,
         ),
-        listing: listingFor(args, gitFiles, plan, nested, ownWsOutput),
+        listing: listingFor(args, gitFiles, plan, nested, ownWsOutput, memo.missing),
       }
     }
   }
@@ -3256,11 +3263,15 @@ async function resolveFiles(
   // exists. `git ls-files -s` can list a staged entry whose file is gone.
   // A trusted OID that is no link's needs no other look (`linkTakenBack`).
   const heads = headsUnder(plan.passOnly, args.projectDir)
+  const missing: string[] = []
   const resolved = candidates.filter((abs) => {
     const oid = oids?.get(abs)
     if (heads?.has(abs) === true && !dirLinkInput(abs, oids)) return false
     if (oid !== undefined && !oid.startsWith('120000:')) return true
-    if (oid === undefined && !inputOnDisk(abs, args.gitFilesCache)) return false
+    if (oid === undefined && !inputOnDisk(abs, args.gitFilesCache)) {
+      missing.push(abs)
+      return false
+    }
     const rel = relPosix(args.projectDir, abs)
     return !(takenBeneath(plan, rel) && dirLinkInput(abs, oids))
   })
@@ -3272,7 +3283,7 @@ async function resolveFiles(
       break
     }
   }
-  args.projectFilesCache?.set(memoKey, { snapshot: gitFiles, result: resolved })
+  args.projectFilesCache?.set(memoKey, { snapshot: gitFiles, result: resolved, missing })
   return {
     files: withIgnored(
       args.projectDir,
@@ -3283,7 +3294,7 @@ async function resolveFiles(
       ownWsOutput,
       args.gitFilesCache,
     ),
-    listing: listingFor(args, gitFiles, plan, nested, ownWsOutput),
+    listing: listingFor(args, gitFiles, plan, nested, ownWsOutput, missing),
   }
 }
 
@@ -3319,6 +3330,7 @@ function listingFor(
   plan: FilesPlan,
   nested: (rel: string) => boolean,
   ownWsOutput: (rel: string) => boolean,
+  missing: readonly string[],
 ): InputListing {
   const root = args.projectDir
   let committed: ((abs: string) => boolean) | undefined
@@ -3326,6 +3338,7 @@ function listingFor(
     root,
     workspaceRoot: args.workspaceRoot,
     listed,
+    missing,
     isInput: (rel) =>
       (inPlan(plan, rel, path.join(root, rel)) ||
         (ownOnly(plan, rel) &&
@@ -3398,6 +3411,11 @@ export interface InputListing {
   workspaceRoot: string
   /** Root-relative paths, as git listed them. */
   listed: readonly string[]
+  /**
+   * Inputs `listed` names that the resolution found absent (no trusted OID,
+   * nothing on disk), absolute; set once the files resolve.
+   */
+  missing?: readonly string[]
   isInput: (rel: string) => boolean
   /**
    * Whether a link to a directory at `rel` is an input: a glob may match below
