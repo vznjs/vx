@@ -2797,6 +2797,8 @@ interface FilesPlan {
    */
   ownOnly: Map<string, boolean>
   isIgnored: (rel: string) => boolean
+  /** Where a path it takes can be (`scanPrefixes`), or null: anywhere. */
+  scan: readonly string[] | null
 }
 
 /**
@@ -2842,9 +2844,75 @@ function filesPlan(
           beneath: new Map<string, boolean>(),
           ownOnly: new Map<string, boolean>(),
           isIgnored: anyTaskGlob(ALWAYS_IGNORE),
+          scan: scanPrefixes(positive, ownOutputs),
         }
   filesPlans.set(key, plan)
   return plan
+}
+
+/**
+ * The static prefixes of a plan's inputs and own outputs, or null when one
+ * has none (`**\/*.ts`): only a path under one, or a directory on the way
+ * to one (a link git lists as one path), can be taken. A per-file task
+ * (`test/a.test.ts`) asked every path of its project and kept a verdict for
+ * each: 3,000 such tasks in one project held 1 GB.
+ */
+function scanPrefixes(positive: readonly string[], ownOutputs: readonly string[]): string[] | null {
+  const globs = [...positive, ...splitNegations(ownOutputs).positive].flatMap(braceAlternatives)
+  const prefixes: string[] = []
+  for (const g of asTrees(globs)) {
+    const p = staticPrefix(g)
+    if (p === '.' || p === '/' || path.isAbsolute(p) || p === '..' || p.startsWith('../'))
+      return null
+    prefixes.push(p)
+  }
+  // A range is every path starting with its prefix: sorted, one a kept prefix
+  // starts is in its range already (a literal's `x/**` beside `x`, or a
+  // Turbo list's `src/**/*.ts` and `src/**/*.tsx`). Each range is then walked once.
+  prefixes.sort()
+  const kept: string[] = []
+  for (const p of prefixes)
+    if (kept.length === 0 || !p.startsWith(kept[kept.length - 1]!)) kept.push(p)
+  return kept
+}
+
+const sortedListings = new WeakMap<readonly string[], boolean>()
+
+/**
+ * The indexes of `gitFiles` that `scan` reaches, ascending, or undefined to
+ * ask every path: a listing out of JS order (a name past U+FFFF sorts apart
+ * in git's bytes) has no ranges to trust.
+ */
+function scanIndexes(
+  scan: readonly string[] | null,
+  gitFiles: readonly string[],
+): number[] | undefined {
+  if (scan === null) return undefined
+  let sorted = sortedListings.get(gitFiles)
+  if (sorted === undefined) {
+    sorted = true
+    for (let i = 1; i < gitFiles.length && sorted; i++) sorted = gitFiles[i - 1]! < gitFiles[i]!
+    sortedListings.set(gitFiles, sorted)
+  }
+  if (!sorted) return undefined
+  const picks: number[] = []
+  for (const p of scan) {
+    for (let i = lowerBoundOf(gitFiles, p); i < gitFiles.length && gitFiles[i]!.startsWith(p); i++)
+      picks.push(i)
+    for (let s = p.indexOf('/'); s !== -1; s = p.indexOf('/', s + 1)) {
+      const i = lowerBoundOf(gitFiles, p.slice(0, s))
+      if (gitFiles[i] === p.slice(0, s)) picks.push(i)
+    }
+    // Most of the listing: one pass over it costs less than ordering the picks.
+    if (picks.length * 2 > gitFiles.length) return undefined
+  }
+  // The directories on the way sort before their ranges.
+  picks.sort((a, b) => a - b)
+  let n = 0
+  for (let i = 0; i < picks.length; i++)
+    if (i === 0 || picks[i] !== picks[n - 1]) picks[n++] = picks[i]!
+  picks.length = n
+  return picks
 }
 
 /**
@@ -3248,7 +3316,10 @@ async function resolveFiles(
   const committed = committedFiles(args.gitFilesCache, args.projectDir)
   const oids = args.gitFilesCache?.oidsFor(args.projectDir)
   const paths = base === undefined ? undefined : args.gitFilesCache?.absPaths(gitFiles)
-  for (let i = 0; i < gitFiles.length; i++) {
+  const picks = scanIndexes(plan.scan, gitFiles)
+  const count = picks === undefined ? gitFiles.length : picks.length
+  for (let j = 0; j < count; j++) {
+    const i = picks === undefined ? j : picks[j]!
     const rel = gitFiles[i]!
     let input = verdicts.get(rel)
     if (input === undefined) {
