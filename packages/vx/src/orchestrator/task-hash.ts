@@ -174,9 +174,13 @@ export async function keyOf<T>(derived: Promise<T>): Promise<T> {
 const keySnapshots = new WeakMap<TaskNode, readonly string[]>()
 const keyWorkspaceSnapshots = new WeakMap<TaskNode, readonly string[]>()
 
+const keyAbsent = new WeakMap<TaskNode, ReadonlySet<string>>()
+
 interface KeySnapshots {
   own: readonly string[] | undefined
   ws: readonly string[] | undefined
+  /** Inputs the snapshots name that the key's own listing found absent: it folded none of them. */
+  absent?: ReadonlySet<string>
 }
 
 function noteKeySnapshots(node: TaskNode, taken: KeySnapshots): void {
@@ -184,6 +188,8 @@ function noteKeySnapshots(node: TaskNode, taken: KeySnapshots): void {
   else keySnapshots.delete(node)
   if (taken.ws !== undefined) keyWorkspaceSnapshots.set(node, taken.ws)
   else keyWorkspaceSnapshots.delete(node)
+  if (taken.absent !== undefined) keyAbsent.set(node, taken.absent)
+  else keyAbsent.delete(node)
 }
 
 /**
@@ -203,12 +209,19 @@ function tokenSnapshots(args: ComputeHashArgs): KeySnapshots {
 function listedSnapshots(args: ComputeHashArgs, listings: readonly InputListing[]): KeySnapshots {
   let own: readonly string[] | undefined
   let ws: readonly string[] | undefined
+  let absent: Set<string> | undefined
   for (const l of listings) {
     if (l.root === args.node.projectDir) own = l.listed
     if (l.root === args.workspaceRoot) ws = l.listed
+    if (l.missing !== undefined && l.missing.length > 0)
+      for (const abs of l.missing) (absent ??= new Set()).add(abs)
   }
-  return { own, ws }
+  return absent === undefined ? { own, ws } : { own, ws, absent }
 }
+
+/** Whether `node`'s last key, listing its own files, found `abs` absent. */
+export const keyFoundAbsent = (node: TaskNode, abs: string): boolean =>
+  keyAbsent.get(node)?.has(abs) === true
 
 /** The snapshot of `root` that `node`'s last key took its files from, if the run had one. */
 export const keySnapshotOf = (node: TaskNode, root: string): readonly string[] | undefined =>

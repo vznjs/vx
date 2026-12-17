@@ -741,14 +741,20 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /** Tracked files the snapshot's `git status` named deleted, absolute. */
   private deletedPaths = new Set<string>()
+  /** Nested repositories' roots, absolute, `/`-ended: no status answered for their files. */
+  private unstatused: readonly string[] = []
 
-  setDeleted(absPaths: readonly string[]): void {
+  setDeleted(absPaths: readonly string[], nestedRoots: readonly string[]): void {
     this.deletedPaths = new Set(absPaths)
+    this.unstatused = nestedRoots.map((d) => d + path.sep)
   }
 
-  /** Whether `abs` was already gone when the snapshot was taken (`git status` said deleted). */
+  /**
+   * Whether `abs` may have been gone when the snapshot was taken: `git
+   * status` said deleted, or no status looked (a nested repository's file).
+   */
   deletedAtSnapshot(abs: string): boolean {
-    return this.deletedPaths.has(abs)
+    return this.deletedPaths.has(abs) || this.unstatused.some((d) => abs.startsWith(d))
   }
 
   setWorkspaceRoot(root: string): void {
@@ -1446,9 +1452,10 @@ function expandNestedRepos(
   cwd: string,
   files: string[],
   gitlinks: ReadonlySet<string>,
-): { files: string[]; undecodable: string[] } {
+): { files: string[]; undecodable: string[]; roots: string[] } {
   let out: string[] | undefined
   const undecodable: string[] = []
+  const roots: string[] = []
   for (let i = 0; i < files.length; i++) {
     const rel = files[i]!
     const nested = rel.endsWith('/') ? rel.slice(0, -1) : gitlinks.has(rel) ? rel : undefined
@@ -1461,6 +1468,7 @@ function expandNestedRepos(
     // lists as `./`: the work tree itself, no nested repository. Listed
     // again, it recursed without end, deaf to SIGTERM.
     if (nested === '.') continue
+    roots.push(nested)
     const abs = path.join(cwd, nested)
     if (!existsSync(path.join(abs, '.git'))) {
       // No repository answers for it: a submodule never initialised (empty)
@@ -1483,7 +1491,7 @@ function expandNestedRepos(
     for (const f of inner.files) out.push(`${nested}/${f}`)
     for (const f of inner.undecodable) undecodable.push(`${nested}/${f}`)
   }
-  return { files: out ?? files, undecodable }
+  return { files: out ?? files, undecodable, roots }
 }
 
 /**
@@ -2398,6 +2406,8 @@ export interface GitEnumeration {
   untracked: readonly string[] | null
   /** What `git status` listed as deleted (index or worktree), workspace-relative. */
   deleted: readonly string[]
+  /** Nested repositories listed by their own git, which the status above never looks into. */
+  nestedRoots: readonly string[]
   /** Workspace-relative paths whose names are not UTF-8 (`decodeGitZ`). */
   undecodable: readonly string[]
   /** What `git status` named ignored, workspace-relative and sorted (a directory with its `/`). */
@@ -3000,6 +3010,7 @@ export async function startGitEnumeration(
       parsedStatus === null
         ? []
         : [...stripPrefixFromSet(new Set(parsedStatus.deleted), gitPrefix)],
+    nestedRoots: nested.roots,
     undecodable,
     ignored:
       parsedStatus === null
@@ -3260,7 +3271,10 @@ export async function applyGitEnumeration(
   cache.setIgnored(workspaceRoot, enumeration.ignored)
   cache.enumeratedAtMs = enumeration.startedAtMs
   cache.markUndecodable(enumeration.undecodable.map((rel) => path.join(workspaceRoot, rel)))
-  cache.setDeleted(enumeration.deleted.map((rel) => path.join(workspaceRoot, rel)))
+  cache.setDeleted(
+    enumeration.deleted.map((rel) => path.join(workspaceRoot, rel)),
+    enumeration.nestedRoots.map((rel) => path.join(workspaceRoot, rel)),
+  )
   // Sort once, then each project's files are a contiguous range found
   // by binary search on its `dir/` prefix — O((F+P) log F) instead of
   // the O(P·F) per-project startsWith scan (54 ms at 1090 projects ×

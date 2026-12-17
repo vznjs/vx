@@ -239,6 +239,72 @@ it("a no-op dependency's tracked input deleted before the run keeps its dependan
   expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
 }, 30_000)
 
+it('a no-op dependency keyed after its untracked input was deleted keeps its dependant saved', async () => {
+  await addProject(root, 'gate', {
+    config: `export default { tasks: { gate: {
+      exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done; echo g > gate.out' },
+      inputs: { files: [] }, outputs: { files: ['gate.out'] }, cache: true,
+    } } }`,
+  })
+  // lib#src is keyed once the gate is done, after the delete: its key and the
+  // build both lack b.
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: { src: { dependsOn: ['gate#gate'], inputs: { files: ['src/**'], tasks: [] } } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../lib/src/* > dist/o' },
+      dependsOn: ['lib#src'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  await writeFile(path.join(root, '.gitignore'), 'gate.out\ndist/\n.vx/cache/\n')
+  git(root, 'add', '-A')
+  git(root, 'commit', '-qm', 'init')
+  await writeFile(path.join(lib, 'src/b'), 'B\n')
+  const running = run({ cwd: root, tasks: ['app#build'], log: logger })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  await rm(path.join(lib, 'src/b'))
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+  expect(status.join('\n')).not.toContain('not saved')
+}, 30_000)
+
+it("a no-op dependency's input deleted before the run inside a nested repository keeps its dependant saved", async () => {
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: { src: { inputs: { files: ['vendor/**'] } } } }`,
+  })
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../lib/vendor/*.txt > dist/o' },
+      dependsOn: ['lib#src'], inputs: { files: ['src/**'] },
+      outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  await writeFile(path.join(root, '.gitignore'), 'dist/\nout/\n.vx/cache/\n')
+  const vendor = path.join(lib, 'vendor')
+  await Bun.write(path.join(vendor, 'a.txt'), 'A\n')
+  await Bun.write(path.join(vendor, 'old.txt'), 'O\n')
+  git(vendor, 'init', '-q')
+  git(vendor, 'add', '-A')
+  git(vendor, 'commit', '-qm', 'vendor')
+  git(root, 'add', '-A')
+  git(root, 'commit', '-qm', 'init')
+  // Gone from the inner worktree only: the inner git still lists it.
+  await rm(path.join(vendor, 'old.txt'))
+  await Bun.sleep(20)
+  for (let i = 0; i < 2; i++) {
+    expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+    await rm(path.join(app, 'dist'), { recursive: true })
+  }
+  expect(status.join('\n')).not.toContain('not saved')
+  expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+}, 30_000)
+
 it("a no-op dependency's workspace input deleted mid-run leaves its dependant unsaved", async () => {
   // The same switch on a workspace file: lib's gate declares a workspace
   // output, so its end drops the run's snapshot of the workspace root too.
