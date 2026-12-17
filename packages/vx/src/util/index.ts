@@ -173,6 +173,7 @@ export {
   awaitedStageHooks,
 } from './before-exit.js'
 export { OWN_DIR_HINT, refuseForeignCacheDir } from './foreign-cache-dir.js'
+export { forgetPlaceholder, isPlaceholder, notePlaceholder } from './placeholders.js'
 export {
   lstatOrAbsent,
   ownOutputFile,

@@ -14,6 +14,7 @@ import { chmod, mkdir, rename, rm, symlink, utimes } from 'node:fs/promises'
 import path from 'node:path'
 import { isIndexFull, recordEntryPasses } from '../index-db/index.js'
 import {
+  isPlaceholder,
   isDiskFull,
   isFsRefusal,
   isOutOfFds,
@@ -614,6 +615,8 @@ async function copyTree(
     const abs = path.join(projectDir, r.path)
     const st = lstatOrAbsent(abs)
     if (st?.isFile() !== true || st.nlink !== 1 || st.size !== r.size) return false
+    // An empty one may be a write grant's placeholder: kept, it reads as one.
+    if (r.size === 0 && isPlaceholder(abs)) return false
     if (!readFileSync(abs).equals(src.bytes(r.path))) return false
     if ((st.mode & 0o7777) !== restoredMode(r.mode)) chmodSync(abs, restoredMode(r.mode))
     replaced.delete(r.path)

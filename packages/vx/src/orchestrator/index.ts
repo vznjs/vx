@@ -20,7 +20,8 @@ export {
   type PreparedRun,
 } from './prepare.js'
 // `vx lock` judges every task's network entries, as a run's sandbox would.
-export { isPlaceholder, networkPatternRefusal } from '../sandbox/index.js'
+export { networkPatternRefusal } from '../sandbox/index.js'
+export { isPlaceholder } from '../util/index.js'
 export { missingOutputs } from './attempt-outputs.js'
 export { outputsMissingFacts } from './attempt.js'
 export { affectedTaskProjects } from './affected-tasks.js'

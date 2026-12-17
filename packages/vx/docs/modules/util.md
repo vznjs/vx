@@ -2403,6 +2403,22 @@ export function refuseForeignCacheDir(cacheDir: string, workspaceRoot: string | 
   the cache's open cost one realpath; a refusal is decided each time.
   Asked by `buildCompiled` (`workspace/config-bytecode.ts`), every open
   of an index (`cache/cache.ts`) and `vx cache clean` before it deletes.
+
+## `src/util/placeholders.ts` — the write-grant placeholders this process made
+
+The empty files the sandbox makes for a task's write grants
+(`sandbox/request.ts` notes and forgets them). Here, not in sandbox/, so
+a restore (`cache/`) can tell one from an empty output it keeps in place.
+
+### Public surface
+
+```ts
+export function notePlaceholder(abs: string, mtimeMs: number): void
+export function forgetPlaceholder(abs: string): void
+// Whether `abs` is a placeholder this process made, as made or swept: neither vx watch nor another task's key re-check reads it as an edit
+export function isPlaceholder(abs: string): boolean
+```
+
 - `OWN_DIR_HINT` — the hint every cache-dir refusal ends with.
 
 ### Tests
