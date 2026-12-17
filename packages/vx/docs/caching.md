@@ -1170,7 +1170,8 @@ and checks nothing. The same look runs just before a miss's first
 attempt: a file added while the task waited for its turn and removed
 before its save was read by the command and gone from the save's look,
 and the entry was filed under the key without it. Its dependants in the
-run withhold theirs, as after any moved input. That look reads only the
+run withhold theirs, as after any moved input. An uncached task takes the
+same look for its cached dependants, which fold its key. That look reads only the
 listed directories that moved, one `lstat` each when none did: the full
 look there cost a cold run of 400 misses 8%. So it walks no unlisted
 directory, and a file that comes and goes in an empty or ignored-only

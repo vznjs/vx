@@ -312,8 +312,10 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   if (policy.save && keyedTasks !== undefined) await keyedTasks.starting(args)
   // Last before the attempts, reading only the listed folders that moved
   // (one lstat each when none did). Another machine runs from the key's inputs.
-  if (inputs.described !== undefined && isLocalExecutor(args.executor))
-    m.addedBefore = inputs.described.added(isPlaceholder, true)
+  // An uncached task saves nothing: what it found is its dependants' to judge.
+  const before = inputs.described ?? unsavedFacts?.described
+  if (before !== undefined && isLocalExecutor(args.executor))
+    m.addedBefore = before.added(isPlaceholder, true)
   const ran = await runAttempts(m, wallclockStartNs)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
@@ -336,6 +338,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
         ? unsavedFacts
         : { facts: inputs.keyed(described.facts), added: () => described.added(isPlaceholder) },
       policy.save ? m.endedAt : undefined,
+      m.addedBefore,
     )
   }
   const landed = ran.result.outputs?.kind === 'trailing' ? ran.result.outputs.landed : undefined

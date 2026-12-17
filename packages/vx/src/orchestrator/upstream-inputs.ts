@@ -77,6 +77,12 @@ interface Keyed {
   added?: () => string | undefined
   /** The last file `addedOf` found new to the task's globs. */
   addedFile?: string
+  /**
+   * A file its key did not fold, found just before its command
+   * (`MissRun.addedBefore`): gone again by a dependant's save, no listing
+   * names it.
+   */
+  addedBefore?: string
 }
 
 /**
@@ -236,6 +242,7 @@ export class KeyedTasks {
     args: ExecuteArgs,
     described: { facts: readonly InputFact[]; added?: () => string | undefined } | undefined,
     at?: number,
+    addedBefore?: string,
   ): void {
     if (this.keepers.size > 0 && args.executor.capabilities?.remote !== true)
       this.ranHere.push(args.node)
@@ -246,6 +253,7 @@ export class KeyedTasks {
       k.atMs = Date.now()
     } else k.unchecked = true
     k.ran = true
+    if (addedBefore !== undefined) k.addedBefore = addedBefore
     if (described !== undefined) {
       k.facts = described.facts
       if (described.added !== undefined) k.added = described.added
@@ -650,6 +658,7 @@ function movedSince(
   dependant: ExecuteArgs,
   ctimeOf: CtimeOf,
 ): string | undefined | Promise<string | undefined> {
+  if (k.addedBefore !== undefined) return k.addedBefore
   const at = k.at
   // A write stamped in the tick `at` was read in may be the task's own last
   // one (tsdown's package.json): judged by its bytes. Any later one moved

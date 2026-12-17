@@ -1167,6 +1167,55 @@ describe('an input file added during the run', () => {
     TIMEOUT,
   )
 
+  // Uncached, the build re-checks nothing itself: its describe just before
+  // the command disagreed with its key, and the dependant judged it by the
+  // files listed at its save, where the added file was gone again.
+  it(
+    'while an uncached task waited, and gone again by its end: its dependant is withheld',
+    async () => {
+      const lib = await addProject(root, 'lib', {
+        config: `export default { tasks: { hold: {
+          exec: { command: 'touch started; while [ ! -f go ]; do sleep 0.01; done' },
+        } } }`,
+      })
+      const app = await addProject(root, 'app', {
+        config: `export default { tasks: {
+          build: {
+            dependsOn: ['lib#hold'],
+            exec: { command: 'mkdir -p dist; cat src/* > dist/out.txt; touch read; while [ ! -f removed ]; do sleep 0.01; done' },
+            inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['dist/**'] },
+          },
+          bundle: {
+            dependsOn: ['build'],
+            exec: { command: 'mkdir -p bundle; cp dist/out.txt bundle/o' },
+            inputs: { files: [] }, outputs: { files: ['bundle/**'] }, cache: true,
+          },
+        } }`,
+        files: { 'src/in.txt': 'hi\n' },
+      })
+      await writeFile(
+        path.join(root, '.gitignore'),
+        '.vx/cache/\ndist/\nbundle/\nstarted\ngo\nread\nremoved\n',
+      )
+      commit()
+      const pending = runTask('app#bundle')
+      await reached(path.join(lib, 'started'))
+      await writeFile(path.join(app, 'src', 'new.txt'), 'NEW\n')
+      await writeFile(path.join(lib, 'go'), '')
+      await reached(path.join(app, 'read'))
+      await rm(path.join(app, 'src', 'new.txt'))
+      await writeFile(path.join(app, 'removed'), '')
+      await pending
+      expect(await readFile(path.join(app, 'bundle', 'o'), 'utf8')).toBe('hi\nNEW\n')
+      // Before the fix: the bundle saved `hi NEW` under the build's key, and
+      // the next run replayed it over the build's `hi`.
+      const again = await runTask('app#bundle')
+      expect(statusOf(again, 'app#bundle')).toBe('success')
+      expect(await readFile(path.join(app, 'bundle', 'o'), 'utf8')).toBe('hi\n')
+    },
+    TIMEOUT,
+  )
+
   it(
     'in a directory created during the run: the entry is withheld',
     async () => {
