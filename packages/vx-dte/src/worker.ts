@@ -214,8 +214,8 @@ async function serve(
   /** Of `present`, which files each holds: a task that clears one makes it absent. */
   const holds = new Map<string, (file: string) => boolean>()
   /**
-   * The files under its outputs each task that passed or was restored here
-   * left, with their stamps then: its dependants' reads, not their edits.
+   * The files under its outputs each task that passed here left, with their
+   * stamps then: its dependants' reads, not their edits.
    */
   const wrote = new Map<string, [string, Stamp][]>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
@@ -498,27 +498,17 @@ async function serve(
     for (const d of m.deps) {
       let got = present.get(d.key)
       if (got === undefined) {
-        got = (async () => {
-          const before = new Map(await stamped(opts.root, d.project, d.outputs))
-          const log = await artifacts.restore(d.key, {
+        got = artifacts
+          .restore(d.key, {
             id: d.task,
             projectDir: path.join(opts.root, d.project),
             command: '',
             outputs: d.outputs,
           })
-          if (log === null)
-            throw new UserError(`${d.task}'s entry ${d.key} is in no cache this worker reads`)
-          // Only what the restore wrote: a file an earlier task left under
-          // the same globs stays a stray.
-          const after = await stamped(opts.root, d.project, d.outputs)
-          wrote.set(
-            d.task,
-            after.filter(([f, st]) => {
-              const was = before.get(f)
-              return was === undefined || !sameStamp(was, st)
-            }),
-          )
-        })()
+          .then((log) => {
+            if (log === null)
+              throw new UserError(`${d.task}'s entry ${d.key} is in no cache this worker reads`)
+          })
         present.set(d.key, got)
         holds.set(d.key, names(d.project, d.outputs))
         // quiet: awaited below, where its error is the task's fault
@@ -724,9 +714,11 @@ async function serve(
     // once this machine removes it too. Nor for one that removed a committed
     // file under its outputs: a hit leaves that in place too. Nor for one a
     // server crashed under: built against a dead server, as core saves none.
-    // A file an upstream wrote or restored here (a codegen's output,
-    // untracked or committed) is no stray or edit of this task's while it is
-    // as the upstream left it: the run keyed it after those files landed there.
+    // A file an upstream wrote here (a codegen's output, untracked or
+    // committed) is no stray or edit of this task's while it is as the
+    // upstream left it: the run keyed it after those files landed there. One
+    // only restored here is not marked: a restore keeps a file holding its
+    // bytes, and says nothing of what it wrote.
     const made = [...m.deps, ...(m.made ?? [])].flatMap((u) => wrote.get(u.task) ?? [])
     const left = await stamps(made.map(([f]) => path.join(opts.root, f)))
     const asLeft = new Set(
@@ -758,9 +750,11 @@ async function serve(
       linked.length === 0 &&
       outputsMissing.length === 0
     const key = clean && m.key !== undefined ? m.key : m.runKey
-    // Only a result its key would take: a refused one's files are no
-    // dependant's reads (a timed-out codegen's half-written output).
-    if (clean) wrote.set(m.task, await stamped(opts.root, m.project, m.outputs))
+    // A cached task's only when its key would take the result: a refused
+    // one's files are no dependant's reads (a timed-out codegen's
+    // half-written output). An uncached one's result is the run's either way.
+    if (m.key === undefined ? res.exitCode === 0 && !stop.signal.aborted : clean)
+      wrote.set(m.task, await stamped(opts.root, m.project, m.outputs))
     await reply(m, key, others, {
       ...res,
       ...(served > 0 ? { cpuMs: (res.cpuMs ?? 0) + served } : {}),

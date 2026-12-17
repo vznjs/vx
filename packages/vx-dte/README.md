@@ -765,7 +765,7 @@ every task the one it runs depends on.
 <details><summary>Details</summary>
 
 - No cache carries an uncached task's files.
-- A dependant takes the files any upstream, cached or not, left or restored
+- A dependant takes the files any upstream, cached or not, wrote
   on its worker as the upstream's, untracked or committed, not as its own
   edits, while they stay as left: it is saved as a local run saves it.
 - Its dependants go to the worker it ran on, unless it is sandboxed with no
