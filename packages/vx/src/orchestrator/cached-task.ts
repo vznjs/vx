@@ -314,7 +314,10 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
       : undefined
   forgetLaid(args)
   // An uncached task's dependants judge the hits it folds by what it finds.
-  if ((policy.save || wantsFacts) && keyedTasks !== undefined) await keyedTasks.starting(args)
+  const seen =
+    (policy.save || wantsFacts) && keyedTasks !== undefined
+      ? await keyedTasks.starting(args)
+      : undefined
   // Last before the attempts, reading only the listed folders that moved
   // (one lstat each when none did). Another machine runs from the key's inputs.
   // An uncached task saves nothing: what it found is its dependants' to judge.
@@ -352,7 +355,8 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
             added: (quick?: boolean) => described.added(isPlaceholder, quick),
           },
       policy.save ? m.endedAt : undefined,
-      m.addedBefore,
+      // Read through a task its key folds, too: nothing it saves withholds.
+      m.addedBefore ?? seen,
     )
   }
   const landed = ran.result.outputs?.kind === 'trailing' ? ran.result.outputs.landed : undefined

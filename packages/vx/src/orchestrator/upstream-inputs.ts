@@ -84,11 +84,6 @@ interface Keyed {
    * names it.
    */
   addedBefore?: string
-  /**
-   * Per dependant, a file its key did not fold, found as that dependant's
-   * command started (`starting`): only that dependant may have read it.
-   */
-  addedFor?: Map<string, string>
 }
 
 /**
@@ -114,6 +109,8 @@ const ctimeNow: CtimeOf = (file) => {
 
 /** One run's tasks as each settled its key, by id. */
 export class KeyedTasks {
+  /** Per miss, the first file `starting` found added to a task its key folds. */
+  private readonly seenBy = new Map<string, { task: string; file: string; sinceMs: number }>()
   private readonly keyed = new Map<string, Keyed>()
   private readonly foldedIds = new Map<string, readonly string[]>()
   /**
@@ -272,21 +269,19 @@ export class KeyedTasks {
   /**
    * A miss's command starts: each hit its key folds lists its input files
    * now, before the command can delete or rename one (an untracked file
-   * gone from a listing taken at the save is a file nothing checks), and
-   * looks quickly for a file its key did not fold: one added while the miss
-   * waited and gone by its save is in no listing.
+   * gone from a listing taken at the save is a file nothing checks). Each
+   * task it folds looks quickly for a file its key did not fold: one added
+   * while the miss waited and gone by its save is in no listing. The first
+   * found withholds the miss's save (`moved`); returned for an uncached
+   * miss to hand to the tasks folding its key.
    */
-  async starting(args: ExecuteArgs): Promise<void> {
+  async starting(args: ExecuteArgs): Promise<string | undefined> {
     const lists: Promise<unknown>[] = []
     // Another machine runs from the key's inputs.
     const here = args.executor.capabilities?.remote !== true
-    // What the command read reaches every task folding its key too (an
-    // uncached one saves nothing that would withhold them).
-    const self = this.keyed.get(args.node.id)
-    const found = (k: Keyed, f: string | undefined): void => {
-      if (f === undefined) return
-      ;(k.addedFor ??= new Map()).set(args.node.id, f)
-      if (self !== undefined) self.addedBefore ??= f
+    let seen: { task: string; file: string; sinceMs: number } | undefined
+    const found = (k: Keyed, file: string | undefined): void => {
+      if (file !== undefined) seen ??= { task: k.args.node.id, file, sinceMs: k.atMs }
     }
     for (const id of this.dirtyUnder(args.node)) {
       const k = this.keyed.get(id)
@@ -305,17 +300,20 @@ export class KeyedTasks {
       lists.push(
         (k.files ??= ownInputs(k.args, k.atMs)).then((own) => {
           if (!here) return
-          let f: string | undefined
+          let file: string | undefined
           try {
-            f = own.added(true)
+            file = own.added(true)
           } catch {
-            f = k.args.node.projectDir
+            file = k.args.node.projectDir
           }
-          found(k, f)
+          found(k, file)
         }),
       )
     }
     if (lists.length > 0) await Promise.all(lists)
+    // Kept apart from `dirty`: another dependant's sweep may drop the task.
+    if (seen !== undefined) this.seenBy.set(args.node.id, seen)
+    return seen?.file
   }
 
   /** An entry saved here under `hash`: the end sweep may take it back. */
@@ -362,6 +360,8 @@ export class KeyedTasks {
     // A window opened during an await marks tasks dirty after the walk: walk
     // again, as the live set's loop reached them. One still dirty since its
     // ask is not asked twice; one dropped and marked again is.
+    const seen = this.seenBy.get(args.node.id)
+    if (seen !== undefined) return { ...seen, ownWrite: false }
     const asked = new Set<string>()
     let walkedAt: number | undefined
     while (walkedAt !== this.opens) {
@@ -698,8 +698,7 @@ function movedSince(
   dependant: ExecuteArgs,
   ctimeOf: CtimeOf,
 ): string | undefined | Promise<string | undefined> {
-  const before = k.addedBefore ?? k.addedFor?.get(dependant.node.id)
-  if (before !== undefined) return before
+  if (k.addedBefore !== undefined) return k.addedBefore
   const at = k.at
   // A write stamped in the tick `at` was read in may be the task's own last
   // one (tsdown's package.json): judged by its bytes. Any later one moved
