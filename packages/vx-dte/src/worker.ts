@@ -498,18 +498,27 @@ async function serve(
     for (const d of m.deps) {
       let got = present.get(d.key)
       if (got === undefined) {
-        got = artifacts
-          .restore(d.key, {
+        got = (async () => {
+          const before = new Map(await stamped(opts.root, d.project, d.outputs))
+          const log = await artifacts.restore(d.key, {
             id: d.task,
             projectDir: path.join(opts.root, d.project),
             command: '',
             outputs: d.outputs,
           })
-          .then(async (log) => {
-            if (log === null)
-              throw new UserError(`${d.task}'s entry ${d.key} is in no cache this worker reads`)
-            wrote.set(d.task, await stamped(opts.root, d.project, d.outputs))
-          })
+          if (log === null)
+            throw new UserError(`${d.task}'s entry ${d.key} is in no cache this worker reads`)
+          // Only what the restore wrote: a file an earlier task left under
+          // the same globs stays a stray.
+          const after = await stamped(opts.root, d.project, d.outputs)
+          wrote.set(
+            d.task,
+            after.filter(([f, st]) => {
+              const was = before.get(f)
+              return was === undefined || !sameStamp(was, st)
+            }),
+          )
+        })()
         present.set(d.key, got)
         holds.set(d.key, names(d.project, d.outputs))
         // quiet: awaited below, where its error is the task's fault
@@ -727,8 +736,6 @@ async function serve(
       ...(await changedTracked(opts.root, base.commit, m, names(m.project, m.outputs))),
       ...strays,
     ].filter((f) => !asLeft.has(f))
-    if (res.exitCode === 0 && !stop.signal.aborted)
-      wrote.set(m.task, await stamped(opts.root, m.project, m.outputs))
     const now = await stamps([...found.keys(), ...mine])
     const others = unchanged(found, now)
     const removed = [...found.keys(), ...mine]
@@ -739,7 +746,7 @@ async function serve(
     // holding it replayed the old bytes over a newer commit. Core saves no
     // such entry; nor does this.
     const linked = committed.filter((f) => !tracked.has(f))
-    const key =
+    const clean =
       res.exitCode === 0 &&
       res.timedOut !== true &&
       res.leftRunning !== true &&
@@ -749,10 +756,11 @@ async function serve(
       changed.length === 0 &&
       removed.length === 0 &&
       linked.length === 0 &&
-      outputsMissing.length === 0 &&
-      m.key !== undefined
-        ? m.key
-        : m.runKey
+      outputsMissing.length === 0
+    const key = clean && m.key !== undefined ? m.key : m.runKey
+    // Only a result its key would take: a refused one's files are no
+    // dependant's reads (a timed-out codegen's half-written output).
+    if (clean) wrote.set(m.task, await stamped(opts.root, m.project, m.outputs))
     await reply(m, key, others, {
       ...res,
       ...(served > 0 ? { cpuMs: (res.cpuMs ?? 0) + served } : {}),
