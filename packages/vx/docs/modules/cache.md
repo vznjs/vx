@@ -1678,6 +1678,12 @@ other walker: a project outside a git work tree is a `UserError`
    embedded repository, which the workspace's git holds as one gitlink
    — is enumerated by its own git, whether a project sits inside it or
    it sits inside a project.
+   A task asks only the listed paths under its globs' and own outputs'
+   static prefixes, and each directory on the way to one (a link git
+   lists as one path), found by binary search in the sorted listing
+   (`scanPrefixes`, `scanIndexes`); a glob with no static prefix
+   (`**/*.ts`), or a listing out of JS order, asks every path. A
+   per-file task in a project of thousands asks a handful.
 2. **Positive globs** — `inputs.files` strings without `!`.
    The default when `inputs.files` is undefined is `['**/*']`.
    Each is normalized (a leading `./`, inner `./` segments, doubled
