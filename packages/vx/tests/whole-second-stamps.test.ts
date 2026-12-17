@@ -226,11 +226,15 @@ describe('a whole-second stamp', () => {
     const taken = new Map([[out, fs.lstatSync(out)]])
     const stamped = (hash: string, racyKept: boolean) => {
       cache.memo.stampUnstored?.(hash, proj, root, taken, new Map(), racyKept)
-      return cache.memo.stampedRowsOf?.(hash)?.[0]?.ino !== undefined
+      return cache.memo.stampedRowsOf?.(hash)?.[0] as { ino?: number; racyDigest?: unknown }
     }
-    expect(stamped('u1', true)).toBe(true)
+    // With its bytes' hash: a same-size rewrite later in the second keeps
+    // every stat field, and the dependant's check re-hashes it.
+    const row = stamped('u1', true)
+    expect(row.ino).toBeDefined()
+    expect(row.racyDigest).toBe(Bun.hash('AAAA'))
     // Control: a save with local writes off still leaves it unstamped.
-    expect(stamped('u2', false)).toBe(false)
+    expect(stamped('u2', false).ino).toBeUndefined()
   })
 })
 

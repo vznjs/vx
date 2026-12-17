@@ -18,6 +18,7 @@ export { type LockfileMemo, readLockfileMemo, writeLockfileMemo } from './lockfi
 export {
   DIR_MODE,
   LINK_MODE,
+  digestOrAbsent,
   OUTPUT_DIRS_OVER_CAP,
   type OutputDirRow,
   type OutputFileRow,

@@ -17,7 +17,15 @@ import { inHashes, lazyStatement, isIndexFull } from '../index-db/index.js'
 import { lstatOrAbsent, modeMatches, statOrAbsent } from '../util/index.js'
 import { stampGrainMs, racyWindowMs } from './fs-clock.js'
 import { STAT_FIELDS } from './stat-thread.js'
-import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync, type Stats } from 'node:fs'
+import {
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  type Stats,
+} from 'node:fs'
 import path from 'node:path'
 
 /**
@@ -89,6 +97,8 @@ const FILES_JOINED = `${FILES_SELECT} FROM json_each(?) q JOIN output_files f ON
  */
 interface StampedRow extends OutputFileRow {
   stampMtimeMs?: number
+  /** The bytes' hash, for a stamp taken in its own whole second (`stampUnstored`'s `racyKept`). */
+  racyDigest?: number | bigint
 }
 
 /** `dir` and a slash: a row's path is normalized, so appending it is the join. */
@@ -721,9 +731,8 @@ export class OutputIndex {
    * `taken`: each file's stats when its command ended, before a dependant
    * could start; one that differs now, or whose whole-second ctime is still
    * racy, stays unstamped and reads as moved. `racyKept` stamps a racy one
-   * anyway: an uncached task writes every run, so on a whole-second file
-   * system its dependant would never be saved, where before nothing held
-   * its outputs at all.
+   * with its bytes' hash: an uncached task writes every run, so on a
+   * whole-second file system its dependant was never saved.
    */
   stampUnstored(
     hash: string,
@@ -752,6 +761,13 @@ export class OutputIndex {
         s.ctimeMs === before.ctimeMs &&
         (racyKept || stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
       ) {
+        // A same-size rewrite later in that second keeps every stat field:
+        // the bytes' hash tells it apart.
+        if (stampGrainMs(s.ctimeMs) !== 0 && s.ctimeMs >= now - racyWindowMs(s.ctimeMs, 0)) {
+          const digest = digestOrAbsent(abs)
+          if (digest === undefined) return void rows.push(row)
+          row.racyDigest = digest
+        }
         row.ino = s.ino
         row.ctimeMs = Math.floor(s.ctimeMs)
         row.stampMtimeMs = s.mtimeMs
@@ -933,3 +949,12 @@ export const OUTPUT_DIRS_OVER_CAP = -3
  * older, the tree is recorded.
  */
 export const OUTPUT_DIRS_RACY_MS = 50
+
+/** A racy stamp's hash of the file's bytes; undefined when it cannot be read. */
+export function digestOrAbsent(abs: string): number | bigint | undefined {
+  try {
+    return Bun.hash(readFileSync(abs))
+  } catch {
+    return undefined
+  }
+}
