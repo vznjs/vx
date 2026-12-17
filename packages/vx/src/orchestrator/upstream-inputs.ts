@@ -292,6 +292,7 @@ export class KeyedTasks {
     // Another machine runs from the key's inputs.
     const here = args.executor.capabilities?.remote !== true
     let seen: { task: string; file: string; sinceMs: number } | undefined
+    // Shared only by the looks taken now; a listing that settles later reads its own.
     const reads = dirReads()
     const found = (k: Keyed, file: string | undefined): void => {
       if (file !== undefined) seen ??= { task: k.args.node.id, file, sinceMs: k.atMs }
@@ -315,7 +316,7 @@ export class KeyedTasks {
           if (!here) return
           let file: string | undefined
           try {
-            file = withDirReads(reads, () => own.added(true))
+            file = own.added(true)
           } catch {
             file = k.args.node.projectDir
           }
@@ -357,8 +358,11 @@ export class KeyedTasks {
       ctimes.set(file, c)
       return c
     }
-    // Its folders likewise: every task of a one-project chain lists the same `src/`.
+    // Its folders likewise: every task of a one-project chain lists the same
+    // `src/`. Both are read afresh once a window opens: its command may add
+    // a file the next task's look must see.
     let reads = dirReads()
+    let readsAt = this.opens
     // Per project for the sweep: from a fixed `from`, a window only ever
     // adds to the answer, and only by opening, which `opens` counts.
     const answers = new Map<string, boolean>()
@@ -380,15 +384,15 @@ export class KeyedTasks {
     const asked = new Set<string>()
     let walkedAt: number | undefined
     while (walkedAt !== this.opens) {
-      // A window opened during the last pass: what it wrote is read afresh.
-      if (walkedAt !== undefined) {
-        ctimes.clear()
-        reads = dirReads()
-      }
       walkedAt = this.opens
       for (const id of this.dirtyUnder(args.node)) {
         if (asked.has(id) || !this.dirty.has(id)) continue
         asked.add(id)
+        if (readsAt !== this.opens) {
+          ctimes.clear()
+          reads = dirReads()
+          readsAt = this.opens
+        }
         const found = await this.movedOne(id, args, ctimeOf, reads, reached)
         if (found !== undefined) return found
         if (!this.dirty.has(id)) asked.delete(id)
