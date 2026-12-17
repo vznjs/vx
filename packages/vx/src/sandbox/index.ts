@@ -19,7 +19,6 @@ export {
   commandWriteReach,
   dependencyReads,
   grantedWriteGlobs,
-  isPlaceholder,
   mayWriteFingerprint,
   placeholderSweeper,
   prepareSandbox,

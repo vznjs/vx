@@ -158,6 +158,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'restore-dir-target',
     'restore-in-place',
     'restore-keep-rewrite',
+    'restore-keeps-empty',
     'restore-link-git',
     'restore-link-out',
     'restore-mtime',

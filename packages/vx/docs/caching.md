@@ -583,7 +583,9 @@ On a hit:
    archive's checksum checked first, in memory): staged and renamed one
    by one, a small inline entry cost ~4× per file. A
    file that already holds the entry's bytes (compared byte for byte, up
-   to 4 MiB) is left in place, only its mode set. Every file the restore
+   to 4 MiB, an empty one too) is left in place, only its mode set: an
+   empty file rewritten on every hit was too young to stamp on a
+   whole-second file system, so it restored on every run. Every file the restore
    writes is dated now, as the task's own write would be, never with its
    saved mtime, and no file's mtime moves back: a saved mtime predates
    outputs written since, so a make-style dependant that keeps its

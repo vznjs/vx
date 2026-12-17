@@ -54,6 +54,7 @@ import {
 } from 'node:fs/promises'
 import path from 'node:path'
 import {
+  isPlaceholder,
   ignoreDir,
   lstatOrAbsent,
   rawEncode,
@@ -1707,8 +1708,10 @@ class Extractor {
     }
     // A target already holding these bytes stays: renaming over a live file
     // costs ~0.4 ms on ext4 (auto_da_alloc). Bytes, not a stamp: a reproducible
-    // build gives every output one mtime. Never an empty file, which reads as
-    // an untouched write-grant placeholder and is swept after a remote task.
+    // build gives every output one mtime. An empty one too (rewritten every
+    // hit, it was too young to stamp on a whole-second file system), unless
+    // it is a write grant's placeholder, which kept would be swept after a
+    // remote task.
     const st = created === undefined ? lstatOrAbsent(target) : undefined
     // A directory there would fail its rename at commit, after others landed:
     // refused now, nothing replaced.
@@ -1717,12 +1720,13 @@ class Extractor {
         new Error(`EISDIR: illegal operation on a directory, rename '${target}'`),
         { code: 'EISDIR', path: target },
       )
-    if (body instanceof Uint8Array && body.byteLength > 0 && created === undefined) {
+    if (body instanceof Uint8Array && created === undefined) {
       if (
         st !== undefined &&
         st.isFile() &&
         st.nlink === 1 &&
         st.size === body.byteLength &&
+        (body.byteLength > 0 || !isPlaceholder(target)) &&
         sameBytes(target, body)
       ) {
         this.staged.push({

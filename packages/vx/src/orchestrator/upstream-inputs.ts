@@ -46,7 +46,7 @@ import {
   movedInput,
 } from './task-hash.js'
 import { inputStabilityOf } from './task-policy.js'
-import { isPlaceholder } from '../sandbox/index.js'
+import { isPlaceholder } from '../util/index.js'
 
 /** A dependency's input files listed again (`ownInputs`), less its own outputs. */
 interface OwnInputs {
