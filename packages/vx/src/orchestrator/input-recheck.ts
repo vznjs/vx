@@ -521,7 +521,9 @@ export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<
   if (moved === undefined) return true
   warnOf(args.log)(
     `[vx] ${args.node.id}: an output of ${moved.node.id} changed while it ran (the task itself, a checkout, a stash, another process) — ` +
-      'the result stands, but is not saved under a key that names the bytes it was built from',
+      (m.policy.cacheable
+        ? 'the result stands, but is not saved under a key that names the bytes it was built from'
+        : 'the result stands, but nothing built on it is saved'),
   )
   forgetUndeclaredWrites(args.node, args.run.gitFilesCache, 'workspace')
   // Its bytes are not the ones its key names: a dependant folding that key

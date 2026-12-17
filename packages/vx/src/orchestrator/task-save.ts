@@ -80,6 +80,10 @@ export async function saveVerdict(
   // old bytes, and that run saves them. A re-check that found one dated
   // them already.
   if (!check.unkeyed) await backdateUnsaved(m)
+  // An uncached task saves nothing, but a dependant folding its key would
+  // save what it built from a dependency's moved output (one with none
+  // reads nothing after it).
+  if (passed && !policy.cacheable && args.noDependants !== true) await upstreamOutputsHeld(m, check)
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }
 }
