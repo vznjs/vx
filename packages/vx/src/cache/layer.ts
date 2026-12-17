@@ -338,6 +338,7 @@ export interface TaskMemo {
     workspaceRoot: string,
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
+    racyKept?: boolean,
   ): void
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent?(projectDir: string, rows: readonly OutputDirRow[]): boolean

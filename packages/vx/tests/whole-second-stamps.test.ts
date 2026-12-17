@@ -212,6 +212,30 @@ describe('a whole-second stamp', () => {
       ;(fs.statSync as unknown as { mockRestore(): void }).mockRestore()
     }
   })
+
+  it("stamps an uncached task's output in the second it was written", () => {
+    // An uncached task writes every run, so a dependant saved within the
+    // second always found its rows unstamped, read them as moved, and was
+    // never saved (reproduced on an ext2 loop mount).
+    const proj = path.join(root, 'proj')
+    const out = path.join(proj, 'gen', 'a.ts')
+    mkdirSync(path.dirname(out), { recursive: true })
+    writeFileSync(out, 'AAAA')
+    stamp = SECOND
+    setSystemTime(new Date(stamp + 120))
+    const taken = new Map([[out, fs.lstatSync(out)]])
+    const stamped = (hash: string, racyKept: boolean) => {
+      cache.memo.stampUnstored?.(hash, proj, root, taken, new Map(), racyKept)
+      return cache.memo.stampedRowsOf?.(hash)?.[0] as { ino?: number; racyDigest?: unknown }
+    }
+    // With its bytes' hash: a same-size rewrite later in the second keeps
+    // every stat field, and the dependant's check re-hashes it.
+    const row = stamped('u1', true)
+    expect(row.ino).toBeDefined()
+    expect(row.racyDigest).toBe(Bun.hash('AAAA'))
+    // Control: a save with local writes off still leaves it unstamped.
+    expect(stamped('u2', false).ino).toBeUndefined()
+  })
 })
 
 // C-59 (A-2's lead): the run's watch over the claimed root files skipped a

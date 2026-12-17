@@ -150,7 +150,8 @@ export interface TaskMemo {
     workspaceRoot: string,
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
-  ): void // local writes off: stamp in memory only
+    racyKept?: boolean,
+  ): void // local writes off, or an uncached task: stamp in memory only
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent?(projectDir: string, rows: readonly OutputDirRow[]): boolean
 }

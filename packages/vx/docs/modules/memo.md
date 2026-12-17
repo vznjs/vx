@@ -55,7 +55,8 @@ export interface StoreMemo {
     workspaceRoot: string,
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
-  ): void // local writes off: in memory only
+    racyKept?: boolean,
+  ): void // local writes off, or an uncached task: in memory only
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent(projectDir: string, rows: readonly OutputDirRow[]): boolean
   // Reads ahead what a hit on each task's last key will ask, while the run
@@ -234,6 +235,9 @@ export const DIR_MODE = 0o040000
 export function wideDirMode(disk: number): boolean
 // Every directory above the rows' paths, which a restore makes first.
 export function rowAncestors(rows: readonly OutputFileRow[]): string[]
+// A racy stamp's hash of a file's bytes (`stampUnstored`'s `racyKept`);
+// undefined past 16 MiB or when unreadable.
+export function digestOrAbsent(abs: string, size: number): number | bigint | undefined
 // `dir` and a slash: a row's path appended to it is the file's.
 export const baseOf: (dir: string) => string
 // A file `foldedStamps` asks about: its inode and ctime now, and what git holds for it.

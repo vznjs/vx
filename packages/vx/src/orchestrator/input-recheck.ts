@@ -12,6 +12,7 @@ import {
   resolveWorkspaceOutputs,
 } from '../cache/index.js'
 import {
+  digestOrAbsent,
   LINK_MODE,
   type OutputFileRow,
   racyWindowMs,
@@ -556,12 +557,18 @@ function outputMoved(
       Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1
     )
       return true
+    if (r.racyDigest !== undefined) {
+      if (digestOrAbsent(abs, s.size) !== r.racyDigest) return true
+      // Held, and its second is over: a later write moves the ctime, so the
+      // stat answers from here on and no other dependant reads it again.
+      if (s.ctimeMs < Date.now() - racyWindowMs(s.ctimeMs, 0)) delete r.racyDigest
+    }
   }
   return false
 }
 
 /** A row as `recordOutputStamps` leaves it: the mtime it stamped, beside the entry's. */
-type StampedOutputRow = OutputFileRow & { stampMtimeMs?: number }
+type StampedOutputRow = OutputFileRow & { stampMtimeMs?: number; racyDigest?: number | bigint }
 
 const claimsByNode = new WeakMap<TaskNode, ((abs: string) => boolean) | undefined>()
 

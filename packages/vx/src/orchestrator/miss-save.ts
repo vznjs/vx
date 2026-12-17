@@ -564,6 +564,7 @@ export async function markWrittenOutputs(
     a.workspaceRoot,
     statsOf(outputFiles),
     statsOf(wsOutputFiles),
+    true,
   )
 }
 

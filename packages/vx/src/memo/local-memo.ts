@@ -52,6 +52,7 @@ export interface StoreMemo {
     workspaceRoot: string,
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
+    racyKept?: boolean,
   ): void
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent(projectDir: string, rows: readonly OutputDirRow[]): boolean
@@ -305,8 +306,9 @@ export class LocalMemo implements StoreMemo {
     workspaceRoot: string,
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
+    racyKept?: boolean,
   ): void {
-    this.outputs.stampUnstored(hash, projectDir, workspaceRoot, taken, wsTaken)
+    this.outputs.stampUnstored(hash, projectDir, workspaceRoot, taken, wsTaken, racyKept)
   }
 
   /**
