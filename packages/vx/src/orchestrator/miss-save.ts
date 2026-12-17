@@ -548,6 +548,12 @@ export async function markUnsaved(a: UnsavedArgs): Promise<number> {
   return sizeOf(a.node.projectDir, outputFiles) + sizeOf(a.workspaceRoot, wsOutputFiles)
 }
 
+/** An uncached task's outputs, written by its command since the clean marked them. */
+export async function markWrittenOutputs(a: UnsavedArgs): Promise<void> {
+  const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
+  markWritten(a, outputFiles, wsOutputFiles)
+}
+
 /** An unsaved miss nothing reads after: only the bytes of its outputs, its row's `outputs`. */
 export async function unsavedOutputBytes(
   a: Pick<UnsavedArgs, 'node' | 'workspaceRoot' | 'nestedProjectDirs' | 'outputs' | 'wsOutputs'>,

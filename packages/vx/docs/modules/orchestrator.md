@@ -757,6 +757,11 @@ one-shot handler mid-cleanup.
    one nothing in the run depends on (`noDependants`, set by `run.ts`):
    no task is ordered after it to read what it wrote, and the output
    walk cost 1,000 read-only misses 1.62 → 1.78 s (min of 9).
+   An uncached task that ran here with a dependant marks its outputs
+   after its command too (`markWrittenOutputs`): marked only by the
+   clean before it, its write read as a move under the key of the
+   dependency that hashed it after, and every dependant of that one went
+   unsaved on every run (a codegen into a build's inputs, 2026-12-17).
 6. Return outcome with hash, status (`success` / `failed`),
    exitCode, durationMs, hrtime spans, and
    (when Bun's resourceUsage returned them) `cpuMs` / `peakRssBytes` —
@@ -1229,6 +1234,7 @@ export type UnsavedArgs = Pick<
   'node' | 'workspaceRoot' | 'nestedProjectDirs' | 'gitFilesCache' | 'outputs' | 'wsOutputs'
 >
 export function markUnsaved(a: UnsavedArgs): Promise<void>
+export function markWrittenOutputs(a: UnsavedArgs): Promise<void>
 
 // save-lane.ts
 export interface SaveLane {
