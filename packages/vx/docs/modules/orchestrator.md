@@ -727,7 +727,9 @@ one-shot handler mid-cleanup.
    (`keyStillTrue`, item 743): the key the describe re-derived before
    the command must equal it, no input may have moved since its
    fact (`movedInput`), and no input file may have been added since
-   the listing (`described.added`, cache.md's `addedInput`). A move withholds the save, says so on the
+   the listing (`described.added`, cache.md's `addedInput`), at the save and
+   quickly just before the first attempt (`MissRun.addedBefore`: a file added
+   while the task waited and gone by the save). A move withholds the save, says so on the
    status line, and drops the project's facts as an uncached command
    does (every partition when the task declares workspace outputs,
    whose save would have marked them). Strategy `'unchecked'` skips the

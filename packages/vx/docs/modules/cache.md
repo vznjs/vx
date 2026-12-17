@@ -1386,6 +1386,7 @@ export function addedInput(
   keyFiles: ReadonlySet<string>,
   listedAt: number, // ms epoch the listings are as old as
   vxOwn?: (abs: string) => boolean, // a path vx put there for a while (a sandbox placeholder): no input
+  quick?: boolean, // read only the listed directories that moved: no walk of unlisted ones
 ): string | undefined
 
 export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedInputs>
@@ -1740,6 +1741,9 @@ asked too, and a new link to a directory a glob may match below
 (`InputListing.linked`). An unlisted directory a glob reaches (empty, only
 ignored files, or absent at the key) is walked for a moved ctime
 (`unlistedMoved`, up to 1,000 directories; past that, it counts as moved).
+`quick` reads only the listed directories that moved and walks nothing:
+the look a miss takes just before its first attempt, one `lstat` per
+listed directory when nothing moved.
 
 ### Env resolution rules
 

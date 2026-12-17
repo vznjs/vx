@@ -72,6 +72,13 @@ export interface MissRun {
   attempt: number
   /** When the last attempt's command ended, on the file system's clock (`KeyedTasks`). */
   endedAt?: number
+  /**
+   * An input file the key did not fold that was there as the first attempt
+   * began: added since the listing, while the task waited for its turn.
+   * Gone again by the save, the save's own look (`addedInput`) never sees
+   * it, yet the command may have read it.
+   */
+  addedBefore?: string | undefined
   /** The output globs the last attempt's exit 0 left matching nothing, which failed it. */
   outputsMissing?: readonly string[] | undefined
   /** The last attempt's command exited 0 and only the sandbox's refusals failed it. */
