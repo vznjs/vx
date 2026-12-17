@@ -533,7 +533,7 @@ async function serve(
     // committed file under `gen/**` was gone for the task's dependants. Nor
     // is a dependency's: an additive task (outputs over its upstream's tree)
     // found the files it builds on gone.
-    const upstream = m.deps.map((d) => names(d.project, d.outputs))
+    const upstream = [...m.deps, ...(m.made ?? [])].map((d) => names(d.project, d.outputs))
     const under = await outputFiles(opts.root, m.project, m.outputs)
     const {
       cleared,
@@ -615,7 +615,26 @@ async function serve(
     // built into the output saved under the clean key, and every later run
     // restored it. Listed before the command, so a file the task writes is
     // not taken for one it read.
-    const strays = await untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...upstream])
+    // A tracked file an upstream wrote before this task (a codegen's committed
+    // output) is no edit of its own while this task leaves it as it was: the
+    // run keyed it after the upstream's files landed there too. Only an
+    // upstream whose outputs reach this project asks git.
+    const here = [...m.deps, ...(m.made ?? [])].filter(
+      (d) =>
+        d.outputs.workspaceFiles.length > 0 ||
+        m.project === '' ||
+        d.project === m.project ||
+        d.project.startsWith(`${m.project}/`),
+    )
+    const [strays, upstreamWrote] = await Promise.all([
+      untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...upstream]),
+      upstreamChanged(
+        opts.root,
+        base.commit,
+        m,
+        here.map((d) => names(d.project, d.outputs)),
+      ),
+    ])
     ui.print('out', ui.status('info', m.task, ui.dim('running')))
     const crowd = load.mark()
     const {
@@ -709,8 +728,13 @@ async function serve(
     // once this machine removes it too. Nor for one that removed a committed
     // file under its outputs: a hit leaves that in place too. Nor for one a
     // server crashed under: built against a dead server, as core saves none.
+    const after = await stamps([...upstreamWrote.keys()].map((f) => path.join(opts.root, f)))
     const changed = [
-      ...(await changedTracked(opts.root, base.commit, m, names(m.project, m.outputs))),
+      ...(await changedTracked(opts.root, base.commit, m, names(m.project, m.outputs))).filter(
+        (f) =>
+          !upstreamWrote.has(f) ||
+          !sameStamp(upstreamWrote.get(f)!, after.get(path.join(opts.root, f))),
+      ),
       ...strays,
     ]
     const now = await stamps([...found.keys(), ...mine])
@@ -1137,6 +1161,35 @@ async function stamps(files: readonly string[]): Promise<Map<string, Stamp>> {
   return out
 }
 
+const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
+  is !== undefined &&
+  is.size === was.size &&
+  is.mtimeMs === was.mtimeMs &&
+  is.ino === was.ino &&
+  is.ctimeMs === was.ctimeMs
+
+/**
+ * Tracked files under the task's project its upstreams' outputs name that
+ * differ from `base` before it runs, workspace-relative, with their stamps.
+ */
+async function upstreamChanged(
+  root: string,
+  base: string,
+  m: RunOrder,
+  upstream: readonly ((file: string) => boolean)[],
+): Promise<Map<string, Stamp>> {
+  if (upstream.length === 0) return new Map()
+  const files = (await changedTracked(root, base, m, () => false)).filter((f) =>
+    upstream.some((o) => o(f)),
+  )
+  const out = new Map<string, Stamp>()
+  for (const f of files) {
+    const st = (await stamps([path.join(root, f)])).get(path.join(root, f))
+    if (st !== undefined) out.set(f, st)
+  }
+  return out
+}
+
 /** Of `found`, the files still as they were. */
 function unchanged(
   found: ReadonlyMap<string, Stamp>,
@@ -1144,15 +1197,7 @@ function unchanged(
 ): Set<string> {
   const out = new Set<string>()
   for (const [f, was] of found) {
-    const is = now.get(f)
-    if (
-      is !== undefined &&
-      is.size === was.size &&
-      is.mtimeMs === was.mtimeMs &&
-      is.ino === was.ino &&
-      is.ctimeMs === was.ctimeMs
-    )
-      out.add(f)
+    if (sameStamp(was, now.get(f))) out.add(f)
   }
   return out
 }

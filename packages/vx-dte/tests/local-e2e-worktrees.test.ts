@@ -95,6 +95,34 @@ it('runs a task whose key reads an uncached dependency’s output', async () => 
   expect(await readFile(path.join(root, 'ud/dist/g.txt'), 'utf8')).toBe('g\n')
 }, 60_000)
 
+// An uncached codegen's output was a stray of its dependant's on their
+// worker, untracked or committed: the dependant and every task after it
+// were never saved, where a local run saves them (2026-12-17).
+for (const [name, files] of [
+  ['untracked', {}],
+  ['committed', { 'src/gen.txt': 'old\n' }],
+] as const)
+  it(`saves the dependant of an uncached codegen whose ${name} output it keys`, async () => {
+    await commitProject(
+      'cg',
+      `export default { name: 'cg', tasks: {
+  gen: { exec: { command: 'cat schema.txt > src/gen.txt' }, inputs: { files: ['schema.txt'] }, outputs: { files: ['src/gen.txt'] } },
+  build: { dependsOn: ['gen'], exec: { command: 'mkdir -p dist && cat src/* > dist/out.txt' }, inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true },
+} }
+`,
+      { 'schema.txt': 'new\n', 'src/s.txt': 's\n', ...files },
+    )
+    const first = vx(['run', 'cg#build'], `cg-${name}-1`)
+    const said = first.stdout.toString() + first.stderr.toString()
+    expect([first.exitCode, /changed after its key|untracked there/.test(said)]).toEqual([0, false])
+    const again = vx(['run', 'cg#build'], `cg-${name}-2`)
+    expect([again.exitCode, /linux\.small#\d+ +cg#build/.test(again.stdout.toString())]).toEqual([
+      0,
+      false,
+    ])
+    expect(await readFile(path.join(root, 'cg/dist/out.txt'), 'utf8')).toBe('new\ns\n')
+  }, 60_000)
+
 // A worker saved a task that rewrote its own input under its key: this
 // machine never saw the rewrite, and the next run hit it (2026-10-24).
 it('saves no entry under its key for a task that changed its input on its worker', async () => {

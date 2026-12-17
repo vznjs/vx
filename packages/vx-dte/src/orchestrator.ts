@@ -1462,14 +1462,32 @@ export class Orchestrator extends RunReport<Worker> {
     return d ?? undefined
   }
 
+  /**
+   * Uncached upstream `id`'s project and declared outputs, or undefined: its
+   * files are no dependant's stray (`RunOrder.made`).
+   */
+  private made(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): DepFiles | undefined {
+    const n = nodes?.get(id)
+    const outs = n?.config.cache === true ? undefined : n?.config.outputs
+    if (n === undefined || outs === undefined) return undefined
+    if (outs.files.length === 0 && (outs.workspaceFiles?.length ?? 0) === 0) return undefined
+    return {
+      project: path.relative(this.o.root, n.projectDir),
+      outputs: { files: [...outs.files], workspaceFiles: [...(outs.workspaceFiles ?? [])] },
+    }
+  }
+
   private send(a: Worker, jobs: readonly Job[]): void {
     const nodes = this.o.nodes()
     const orders = jobs.map((job): { job: Job; order: RunOrder } => {
       const { req } = job
       const deps: DepOrder[] = []
+      const made: DepFiles[] = []
       // Every one, held there or not: the worker restores each key once, and
       // one it was sent but gave back it never ran or restored.
       for (const id of job.up ?? upstream(nodes, req.taskId)) {
+        const u = this.made(nodes, id)
+        if (u !== undefined) made.push(u)
         const d = this.dep(nodes, id)
         const key = this.savedAs.get(id) ?? this.upstreamKeys.get(id) ?? this.o.keyOf(id)
         if (d === undefined || key === undefined) continue
@@ -1494,6 +1512,7 @@ export class Orchestrator extends RunReport<Worker> {
         // already knows the key is in no cache (2026-10-25).
         ...(req.refresh !== true && this.missed.has(req.taskId) ? { absent: true as const } : {}),
         deps,
+        ...(made.length === 0 ? {} : { made }),
         nested: node === undefined ? [] : nestedIn(nodes!, node.projectDir, this.o.root),
         command: withForwardArgs(req.command, req.forwardArgs),
         cwd: path.relative(this.o.root, req.cwd),
