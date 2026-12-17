@@ -215,7 +215,9 @@ async function serve(
   const holds = new Map<string, (file: string) => boolean>()
   /**
    * The files under its outputs each task that passed here left, with their
-   * stamps then: its dependants' reads, not their edits.
+   * stamps then, by its cache key (an uncached one's by its name): its
+   * dependants' reads, not their edits. By key, an attempt another worker
+   * replaced is not taken for the one a dependant builds on.
    */
   const wrote = new Map<string, [string, Stamp][]>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
@@ -719,7 +721,10 @@ async function serve(
     // upstream left it: the run keyed it after those files landed there. One
     // only restored here is not marked: a restore keeps a file holding its
     // bytes, and says nothing of what it wrote.
-    const made = [...m.deps, ...(m.made ?? [])].flatMap((u) => wrote.get(u.task) ?? [])
+    const made = [
+      ...m.deps.map((d) => wrote.get(d.key)),
+      ...(m.made ?? []).map((u) => wrote.get(u.task)),
+    ].flatMap((w) => w ?? [])
     const left = await stamps(made.map(([f]) => path.join(opts.root, f)))
     const asLeft = new Set(
       made.filter(([f, st]) => sameStamp(st, left.get(path.join(opts.root, f)))).map(([f]) => f),
@@ -754,7 +759,7 @@ async function serve(
     // one's files are no dependant's reads (a timed-out codegen's
     // half-written output). An uncached one's result is the run's either way.
     if (m.key === undefined ? res.exitCode === 0 && !stop.signal.aborted : clean)
-      wrote.set(m.task, await stamped(opts.root, m.project, m.outputs))
+      wrote.set(m.key ?? m.task, await stamped(opts.root, m.project, m.outputs))
     await reply(m, key, others, {
       ...res,
       ...(served > 0 ? { cpuMs: (res.cpuMs ?? 0) + served } : {}),
