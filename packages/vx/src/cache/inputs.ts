@@ -623,10 +623,12 @@ async function resolveWorkspaceFilesOver(
     }
   }
   const missing: string[] = []
+  let committed: ((abs: string) => boolean) | undefined
   const files = candidates
     .filter((abs) => {
       if (oids?.has(abs) === true || inputOnDisk(abs, args.gitFilesCache)) return true
-      missing.push(abs)
+      if (!(committed ??= committedFiles(args.gitFilesCache, args.workspaceRoot))(abs))
+        missing.push(abs)
       return false
     })
     .sort()
@@ -3271,7 +3273,9 @@ async function resolveFiles(
     if (heads?.has(abs) === true && !dirLinkInput(abs, oids)) return false
     if (oid !== undefined && !oid.startsWith('120000:')) return true
     if (oid === undefined && !inputOnDisk(abs, args.gitFilesCache)) {
-      missing.push(abs)
+      // Untracked, git listed it on disk: gone since the run's snapshot. A
+      // tracked one may have been deleted long before.
+      if (!committed(abs)) missing.push(abs)
       return false
     }
     const rel = relPosix(args.projectDir, abs)
@@ -3414,8 +3418,8 @@ export interface InputListing {
   /** Root-relative paths, as git listed them. */
   listed: readonly string[]
   /**
-   * Inputs `listed` names that the resolution found absent (no trusted OID,
-   * nothing on disk), absolute; set once the files resolve.
+   * Untracked inputs `listed` names that the resolution found absent,
+   * absolute: gone since the snapshot. Set once the files resolve.
    */
   missing?: readonly string[]
   isInput: (rel: string) => boolean

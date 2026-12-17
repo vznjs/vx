@@ -819,35 +819,24 @@ async function movedFile(
     if (known === undefined) continue
     if ((await cache.memo.hashFile(f).catch(() => undefined)) !== known) return f
   }
-  return goneSinceKey(k, own, ctimeOf, at) ?? addedOf(k, added)
+  return goneSinceKey(k, own, ctimeOf) ?? addedOf(k, added)
 }
 
 /**
  * An input file the key's snapshot listed that is gone now, where the
  * listing came from a later snapshot (`keySnapshotOf`): its tree, taken
  * after a branch switch deleted the file, never names it. Listed from the
- * key's own snapshot, a file the listing found absent (`missing`) whose
- * directory changed since `at`: a key folded from its memo listed nothing,
- * so this listing is the first. A file deleted before the run (unstaged) is
- * absent from the key too, and its directory older.
+ * key's own snapshot, an untracked file the listing found absent
+ * (`missing`): a key folded from its memo listed nothing, so this listing
+ * is the first.
  */
-function goneSinceKey(
-  k: Keyed,
-  listed: OwnInputs,
-  ctimeOf: CtimeOf,
-  at: number,
-): string | undefined {
+function goneSinceKey(k: Keyed, listed: OwnInputs, ctimeOf: CtimeOf): string | undefined {
   for (const l of listed.listings) {
     const was = keySnapshotOf(k.args.node, l.root)
     if (was === undefined) continue
     if (was === l.listed) {
       for (const abs of l.missing ?? [])
-        if (
-          listed.output?.(abs) !== true &&
-          ctimeOf(abs) === undefined &&
-          changedAfter(path.dirname(abs), at)
-        )
-          return abs
+        if (listed.output?.(abs) !== true && ctimeOf(abs) === undefined) return abs
       continue
     }
     // The diff is walked once per listing and key snapshot: each later save

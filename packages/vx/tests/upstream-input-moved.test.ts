@@ -162,25 +162,31 @@ it("a no-op dependency's untracked input deleted mid-run on a warm run leaves it
 
 it("a no-op dependency's tracked input deleted before the run keeps its dependant saved", async () => {
   const lib = await addProject(root, 'lib', {
-    config: `export default { tasks: { src: { inputs: { files: ['src/**'] } } } }`,
-    files: { 'src/a': 'A\n', 'src/old': 'O\n' },
+    // mk writes beside the deleted file while the run goes on.
+    config: `export default { tasks: {
+      src: { inputs: { files: ['*.txt'] } },
+      mk: { exec: { command: 'mkdir -p out && echo x > out/x' }, inputs: { files: [] }, outputs: { files: ['out/**'] }, cache: true },
+    } }`,
+    files: { 'a.txt': 'A\n', 'old.txt': 'O\n' },
   })
   const app = await addProject(root, 'app', {
     config: `export default { tasks: { build: {
-      exec: { command: 'mkdir -p dist && cat ../lib/src/* > dist/o' },
-      dependsOn: ['lib#src'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+      exec: { command: 'mkdir -p dist && cat ../lib/*.txt > dist/o' },
+      dependsOn: ['lib#src', 'lib#mk'], inputs: { files: ['src/**'], tasks: ['lib#src'] },
+      outputs: { files: ['dist/**'] }, cache: true,
     } } }`,
     files: { 'src/a': 'x\n' },
   })
-  await writeFile(path.join(root, '.gitignore'), 'dist/\n.vx/cache/\n')
+  await writeFile(path.join(root, '.gitignore'), 'dist/\nout/\n.vx/cache/\n')
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', 'init')
   // Unstaged: git still lists it, and its status says deleted.
-  await rm(path.join(lib, 'src/old'))
+  await rm(path.join(lib, 'old.txt'))
   await Bun.sleep(20)
   for (let i = 0; i < 2; i++) {
     expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
     await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(path.join(lib, 'out'), { recursive: true })
   }
   expect(status.join('\n')).not.toContain('not saved')
   expect(status.join('\n')).not.toContain('changed after')
