@@ -126,18 +126,25 @@ export class KeyedTasks {
   private readonly keyed = new Map<string, Keyed>()
   private readonly foldedIds = new Map<string, readonly string[]>()
   /**
-   * The tasks a write in contract may have reached since their inputs were
-   * last found unmoved: keyed since, or a command, restore or fetch that may
-   * write their project opened since. A save stats only these of its closure.
+   * A task is dirty (`isDirty`) while a write in contract may have reached
+   * it since its inputs were last found unmoved: keyed since (`marked`), or
+   * a command, restore or fetch that may write its project opened since
+   * (`openedAt`, later than its `cleanAt`). A save stats only these of its
+   * closure. A window stamps its projects, not each of their tasks: 10,000
+   * tasks in one project were each marked again by every command, tasks².
    */
-  private readonly dirty = new Set<string>()
+  private readonly marked = new Set<string>()
+  /** The `opens` count when each task was last found unmoved. */
+  private readonly cleanAt = new Map<string, number>()
+  /** The `opens` count of the last window reaching each project directory. */
+  private readonly openedAt = new Map<string, number>()
+  /** The `opens` count of the last window reaching the whole workspace. */
+  private workspaceOpenedAt = 0
   private projectDirs: string[] | undefined
   /** `projectsAt`, by directory. */
   private readonly under = new Map<string, readonly string[]>()
-  /** The tasks some key folds: only these are ever asked (`dirty`). */
+  /** The tasks some key folds: only these are ever asked (`isDirty`). */
   private foldedAny: Set<string> | undefined
-  /** Keyed tasks by project directory, for a window that opens there. */
-  private readonly byProject = new Map<string, Set<string>>()
   /** Each node's index into `marks`. */
   private readonly index = new Map<string, number>()
   /**
@@ -169,11 +176,10 @@ export class KeyedTasks {
     windows?.onOpen((dir, reach) => {
       this.opens++
       if (reach === 'workspace') {
-        for (const id of this.keyed.keys()) this.dirty.add(id)
+        this.workspaceOpenedAt = this.opens
         return
       }
-      for (const projectDir of this.projectsAt(dir))
-        for (const id of this.byProject.get(projectDir) ?? []) this.dirty.add(id)
+      for (const projectDir of this.projectsAt(dir)) this.openedAt.set(projectDir, this.opens)
     })
   }
 
@@ -207,18 +213,32 @@ export class KeyedTasks {
 
   /** A task dispatched: its key is the up-front one until `keyedNow` says otherwise. */
   dispatched(args: ExecuteArgs): void {
-    const { id, projectDir } = args.node
+    const { id } = args.node
     this.keyed.set(id, { args, at: this.keysFrom, atMs: this.keysFromMs })
-    this.dirty.add(id)
+    this.marked.add(id)
     const { config, addsToOutputsOf } = args.node
     if (
       (addsToOutputsOf?.length ?? 0) === 0 &&
       (config.outputs?.clean ?? args.run.cleanOutputs ?? true) === false
     )
       this.keepers.add(id)
-    const ids = this.byProject.get(projectDir)
-    if (ids === undefined) this.byProject.set(projectDir, new Set([id]))
-    else ids.add(id)
+  }
+
+  /** Whether a write in contract may have reached keyed task `id` since it was last found unmoved. */
+  private isDirty(id: string): boolean {
+    if (this.marked.has(id)) return true
+    const k = this.keyed.get(id)
+    if (k === undefined) return false
+    const clean = this.cleanAt.get(id) ?? -1
+    return (
+      this.workspaceOpenedAt > clean || (this.openedAt.get(k.args.node.projectDir) ?? 0) > clean
+    )
+  }
+
+  /** Task `id` found unmoved: clean until it is keyed again or a window reaches it. */
+  private drop(id: string): void {
+    this.marked.delete(id)
+    this.cleanAt.set(id, this.opens)
   }
 
   /** The task takes its key now. */
@@ -227,7 +247,7 @@ export class KeyedTasks {
     if (k === undefined) return
     k.at = clockOf(args.run)
     k.atMs = Date.now()
-    this.dirty.add(args.node.id)
+    this.marked.add(args.node.id)
   }
 
   /** The task took its key at `at` (the file system's clock), `atMs` (ms epoch), before its dispatch (`prepareKey`). */
@@ -236,7 +256,7 @@ export class KeyedTasks {
     if (k === undefined) return
     k.at = at
     k.atMs = atMs
-    this.dirty.add(args.node.id)
+    this.marked.add(args.node.id)
   }
 
   /**
@@ -275,7 +295,7 @@ export class KeyedTasks {
       k.facts = described.facts
       if (described.added !== undefined) k.added = described.added
     }
-    this.dirty.add(args.node.id)
+    this.marked.add(args.node.id)
   }
 
   /**
@@ -386,7 +406,7 @@ export class KeyedTasks {
     while (walkedAt !== this.opens) {
       walkedAt = this.opens
       for (const id of this.dirtyUnder(args.node)) {
-        if (asked.has(id) || !this.dirty.has(id)) continue
+        if (asked.has(id) || !this.isDirty(id)) continue
         asked.add(id)
         if (readsAt !== this.opens) {
           ctimes.clear()
@@ -395,7 +415,7 @@ export class KeyedTasks {
         }
         const found = await this.movedOne(id, args, ctimeOf, reads, reached)
         if (found !== undefined) return found
-        if (!this.dirty.has(id)) asked.delete(id)
+        if (!this.isDirty(id)) asked.delete(id)
       }
     }
     return undefined
@@ -412,7 +432,7 @@ export class KeyedTasks {
     const node = k.args.node
     // A server's inputs are its live state, and a task with no inputs keys none.
     if (node.config.inputs === undefined || node.config.exec?.persistent !== undefined) {
-      this.dirty.delete(id)
+      this.drop(id)
       return undefined
     }
     const sweep = movedSince(k, args, ctimeOf, reads)
@@ -431,7 +451,7 @@ export class KeyedTasks {
     // Unmoved as of `from`, and nothing that may write there opened since,
     // the awaits included (a window opening then marked it before this
     // drop): the next write in contract opens a window, which marks it again.
-    if (this.windows !== undefined && !reached(this.windows, node.projectDir)) this.dirty.delete(id)
+    if (this.windows !== undefined && !reached(this.windows, node.projectDir)) this.drop(id)
     return undefined
   }
 
@@ -660,7 +680,7 @@ export class KeyedTasks {
   private dirtyUnder(node: TaskNode): string[] {
     const found: string[] = []
     this.walkFolded([node], (id) => {
-      if (this.dirty.has(id)) found.push(id)
+      if (this.isDirty(id)) found.push(id)
     })
     return found
   }
