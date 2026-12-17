@@ -310,6 +310,10 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
       : undefined
   forgetLaid(args)
   if (policy.save && keyedTasks !== undefined) await keyedTasks.starting(args)
+  // Last before the attempts, reading only the listed folders that moved
+  // (one lstat each when none did). Another machine runs from the key's inputs.
+  if (inputs.described !== undefined && isLocalExecutor(args.executor))
+    m.addedBefore = inputs.described.added(isPlaceholder, true)
   const ran = await runAttempts(m, wallclockStartNs)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,

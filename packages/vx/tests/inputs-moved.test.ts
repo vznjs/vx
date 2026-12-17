@@ -1124,19 +1124,26 @@ describe('an input file added during the run', () => {
         } } }`,
       })
       const app = await addProject(root, 'app', {
-        config: `export default { tasks: { build: {
-          dependsOn: ['lib#hold'],
-          exec: { command: 'mkdir -p dist; cat src/* > dist/out.txt; touch read; while [ ! -f removed ]; do sleep 0.01; done' },
-          inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true,
-        } } }`,
+        config: `export default { tasks: {
+          build: {
+            dependsOn: ['lib#hold'],
+            exec: { command: 'mkdir -p dist; cat src/* > dist/out.txt; touch read; while [ ! -f removed ]; do sleep 0.01; done' },
+            inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true,
+          },
+          bundle: {
+            dependsOn: ['build'],
+            exec: { command: 'mkdir -p bundle; cp dist/out.txt bundle/o' },
+            inputs: { files: [] }, outputs: { files: ['bundle/**'] }, cache: true,
+          },
+        } }`,
         files: { 'src/in.txt': 'hi\n' },
       })
       await writeFile(
         path.join(root, '.gitignore'),
-        '.vx/cache/\ndist/\nstarted\ngo\nread\nremoved\n',
+        '.vx/cache/\ndist/\nbundle/\nstarted\ngo\nread\nremoved\n',
       )
       commit()
-      const pending = runTask('app#build')
+      const pending = runTask('app#bundle')
       await reached(path.join(lib, 'started'))
       await writeFile(path.join(app, 'src', 'new.txt'), 'NEW\n')
       await writeFile(path.join(lib, 'go'), '')
@@ -1149,9 +1156,13 @@ describe('an input file added during the run', () => {
         '[vx] app#build: `packages/app/src/new.txt` changed after its key was taken',
       ])
       await rm(path.join(app, 'dist'), { recursive: true })
-      // Before the fix: a local hit restoring `hi NEW`.
-      expect(statusOf(await runTask('app#build'), 'app#build')).toBe('success')
-      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('hi\n')
+      await rm(path.join(app, 'bundle'), { recursive: true })
+      // Before the fix: local hits restoring `hi NEW`; the bundle's too, had
+      // its save believed the build's key.
+      const again = await runTask('app#bundle')
+      expect(statusOf(again, 'app#build')).toBe('success')
+      expect(statusOf(again, 'app#bundle')).toBe('success')
+      expect(await readFile(path.join(app, 'bundle', 'o'), 'utf8')).toBe('hi\n')
     },
     TIMEOUT,
   )

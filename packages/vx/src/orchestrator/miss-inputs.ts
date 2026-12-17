@@ -29,7 +29,6 @@ import { bracketLiteralHint, unicodeFormHint } from './miss-save.js'
 import type { TaskPolicy } from './task-policy.js'
 import { describeTaskInputs, type InputFact } from './task-hash.js'
 import { TaskSecrets } from './miss-run.js'
-import { isPlaceholder } from '../sandbox/index.js'
 
 export type Described = Awaited<ReturnType<typeof describeTaskInputs>>
 
@@ -48,13 +47,6 @@ export interface MissInputs {
    * the stats that tell an upstream's write in its tick apart come first.
    */
   readonly commandFrom: number
-  /**
-   * An input file the key did not fold that was there as the command
-   * started: added since the listing, while the task waited for its turn.
-   * Gone again by the save, the save's own look (`addedInput`) never sees
-   * it, yet the command may have read it.
-   */
-  readonly addedBefore?: string
   /** `facts` without the task's own outputs (`keyedInputs`). */
   readonly keyed: (facts: readonly InputFact[]) => readonly InputFact[]
 }
@@ -91,12 +83,6 @@ export async function describeMiss(
   const commandFrom = policy.cacheable
     ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
     : 0
-  // Only the listed folders that changed are read: nothing moved, one
-  // lstat each. Another machine runs from the key's inputs, not this disk.
-  const addedBefore =
-    described !== undefined && isLocalExecutor(args.executor)
-      ? described.added(isPlaceholder, true)
-      : undefined
 
   // A committed file under the task's own outputs is keyed (`committedFiles`)
   // and the task may rewrite it (TanStack Router's `routeTree.gen.ts`): the
@@ -124,15 +110,7 @@ export async function describeMiss(
   if (inputs !== undefined) sayInputDeclarations(args, policy, inputs)
 
   return {
-    inputs: {
-      captured,
-      described,
-      inputs,
-      inputChanges,
-      commandFrom,
-      keyed,
-      ...(addedBefore !== undefined ? { addedBefore } : {}),
-    },
+    inputs: { captured, described, inputs, inputChanges, commandFrom, keyed },
     secrets,
   }
 }

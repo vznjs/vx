@@ -1742,8 +1742,8 @@ asked too, and a new link to a directory a glob may match below
 ignored files, or absent at the key) is walked for a moved ctime
 (`unlistedMoved`, up to 1,000 directories; past that, it counts as moved).
 `quick` reads only the listed directories that moved and walks nothing:
-the look a miss takes as its command starts, one `lstat` per listed
-directory when nothing moved.
+the look a miss takes just before its first attempt, one `lstat` per
+listed directory when nothing moved.
 
 ### Env resolution rules
 

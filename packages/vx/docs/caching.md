@@ -1166,11 +1166,15 @@ directory a glob reaches (an excluded `!src/gen/**`, an ignored one)
 asks git on each miss that saves. Cost: one `lstat` per input, a `readdir` per reached
 directory and the walk of unlisted ones on a miss that saves, and a
 `git ls-files` only when a candidate turned up; a hit runs no command
-and checks nothing. The same look runs as the command starts, reading
-only the listed directories that moved: a file added while the task
-waited for its turn and removed before its save was read by the command
-and gone from the save's look, and the entry was filed under the key
-without it. Cost there: one `lstat` per listed directory.
+and checks nothing. The same look runs just before a miss's first
+attempt: a file added while the task waited for its turn and removed
+before its save was read by the command and gone from the save's look,
+and the entry was filed under the key without it. Its dependants in the
+run withhold theirs, as after any moved input. That look reads only the
+listed directories that moved, one `lstat` each when none did: the full
+look there cost a cold run of 400 misses 8%. So it walks no unlisted
+directory, and a file that comes and goes in an empty or ignored-only
+one while the task waits is still unseen without a sandbox.
 The line for a file that appeared (added, or a literal input absent
 before) does not say to declare it an output: vx deletes an uncommitted
 output before each run, so a snapshot vitest writes on its first run
