@@ -769,7 +769,7 @@ async function serve(
     if (m.key === undefined ? res.exitCode === 0 && !stop.signal.aborted : clean) {
       // Taken beside the save, off its critical path: a dependant awaits it.
       // quiet: a walk that fails marks nothing, and its dependants are withheld
-      const got = stamped(opts.root, m.project, m.outputs).catch(() => [])
+      const got = stamped(opts.root, base.commit, m).catch(() => [])
       wrote.set(m.task, got)
     }
     await reply(m, key, others, {
@@ -1179,13 +1179,20 @@ const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
   is.ino === was.ino &&
   is.ctimeMs === was.ctimeMs
 
-/** The files under `outputs` and their stamps, workspace-relative. */
-async function stamped(
-  root: string,
-  project: string,
-  outputs: { readonly files: readonly string[]; readonly workspaceFiles: readonly string[] },
-): Promise<[string, Stamp][]> {
-  const files = await outputFiles(root, project, outputs)
+/**
+ * The files under its outputs a dependant could be blamed for, with their
+ * stamps: committed ones that differ from `base` and untracked ones git does
+ * not ignore, under its project. An ignored tree (`dist`, `node_modules`) is
+ * never walked: no dependant's check reads it.
+ */
+async function stamped(root: string, base: string, m: RunOrder): Promise<[string, Stamp][]> {
+  const own = names(m.project, m.outputs)
+  const marker = m.project === '' ? '.' : m.project
+  const [changed, untracked] = await Promise.all([
+    changedTracked(root, base, m, () => false),
+    untrackedUnder(root, m, []),
+  ])
+  const files = [...changed, ...untracked].filter((f) => f !== marker && own(f))
   const at = await stamps(files.map((f) => path.join(root, f)))
   return files.flatMap((f): [string, Stamp][] => {
     const st = at.get(path.join(root, f))

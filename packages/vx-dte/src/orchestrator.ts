@@ -1495,7 +1495,7 @@ export class Orchestrator extends RunReport<Worker> {
         const here =
           this.homes.has(id) &&
           (nodes?.get(id)?.config.cache === true
-            ? this.ranOn.get(id) === a.id
+            ? this.ranOn.get(id) === a.id && this.savedAs.get(id) === this.o.keyOf(id)
             : this.kept.get(id)?.worker === a.id)
         const u = here ? this.made(nodes, id) : undefined
         if (u !== undefined) made.push({ task: id, ...u })
