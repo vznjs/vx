@@ -2866,7 +2866,14 @@ function scanPrefixes(positive: readonly string[], ownOutputs: readonly string[]
       return null
     prefixes.push(p)
   }
-  return prefixes
+  // A range is every path starting with its prefix: sorted, one a kept prefix
+  // starts is in its range already (a literal's `x/**` beside `x`, or a
+  // Turbo list's `src/**/*.ts` and `src/**/*.tsx`). Each range is then walked once.
+  prefixes.sort()
+  const kept: string[] = []
+  for (const p of prefixes)
+    if (kept.length === 0 || !p.startsWith(kept[kept.length - 1]!)) kept.push(p)
+  return kept
 }
 
 const sortedListings = new WeakMap<readonly string[], boolean>()
@@ -2896,8 +2903,10 @@ function scanIndexes(
       const i = lowerBoundOf(gitFiles, p.slice(0, s))
       if (gitFiles[i] === p.slice(0, s)) picks.push(i)
     }
+    // Most of the listing: one pass over it costs less than ordering the picks.
+    if (picks.length * 2 > gitFiles.length) return undefined
   }
-  // Ranges overlap (`src/`, `src/a/`) and the directories on the way sort first.
+  // The directories on the way sort before their ranges.
   picks.sort((a, b) => a - b)
   let n = 0
   for (let i = 0; i < picks.length; i++)
