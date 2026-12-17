@@ -294,6 +294,8 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly savedAs = new Map<string, string>()
   /** The worker each task last ran on, which its retry goes elsewhere than. */
   private readonly ranOn = new Map<string, string>()
+  /** Tasks whose files come to this disk before a dependant is keyed: not remote-only, deferred or trailing. */
+  private readonly homes = new Set<string>()
   /** Keys the run's requests named for their dependencies. */
   private readonly upstreamKeys = new Map<string, string>()
   /** Where each task last ran and its times around its command, for the run's graph. */
@@ -355,6 +357,8 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly lenders = new Set<string>()
   /** Each graph's upstreams as orders name them (`dep`). */
   private readonly deps = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepFiles | null>>()
+  /** `made`'s answers, once per graph. */
+  private readonly outs = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepFiles | null>>()
   /** Each graph's dependants of each task, walked once (`skipped`). */
   private readonly dependants = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, string[]>>()
   /** Each graph's tasks' uncached upstreams, whose files lie on one worker only (`pinUp`). */
@@ -1463,18 +1467,29 @@ export class Orchestrator extends RunReport<Worker> {
   }
 
   /**
-   * Uncached upstream `id`'s project and declared outputs, or undefined: its
-   * files on the worker it ran on are no dependant's stray (`RunOrder.made`).
+   * Upstream `id`'s project and declared outputs, or undefined: its files on
+   * the worker it ran on are no dependant's stray or edit (`RunOrder.made`).
    */
   private made(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): DepFiles | undefined {
-    const n = nodes?.get(id)
-    const outs = n?.config.cache === true ? undefined : n?.config.outputs
-    if (n === undefined || outs === undefined) return undefined
-    if (outs.files.length === 0 && (outs.workspaceFiles?.length ?? 0) === 0) return undefined
-    return {
-      project: path.relative(this.o.root, n.projectDir),
-      outputs: { files: [...outs.files], workspaceFiles: [...(outs.workspaceFiles ?? [])] },
+    if (nodes === undefined) return undefined
+    let of = this.outs.get(nodes)
+    if (of === undefined) this.outs.set(nodes, (of = new Map()))
+    let d = of.get(id)
+    if (d === undefined) {
+      const n = nodes.get(id)
+      const outs = n?.config.outputs
+      d =
+        n === undefined ||
+        outs === undefined ||
+        (outs.files.length === 0 && (outs.workspaceFiles?.length ?? 0) === 0)
+          ? null
+          : {
+              project: path.relative(this.o.root, n.projectDir),
+              outputs: { files: [...outs.files], workspaceFiles: [...(outs.workspaceFiles ?? [])] },
+            }
+      of.set(id, d)
     }
+    return d ?? undefined
   }
 
   private send(a: Worker, jobs: readonly Job[]): void {
@@ -1486,9 +1501,17 @@ export class Orchestrator extends RunReport<Worker> {
       // Every one, held there or not: the worker restores each key once, and
       // one it was sent but gave back it never ran or restored.
       for (const id of job.up ?? upstream(nodes, req.taskId)) {
-        // Only one that ran on this worker: elsewhere its files are not here,
-        // and one left by an earlier run is a stray.
-        const u = this.kept.get(id)?.worker === a.id ? this.made(nodes, id) : undefined
+        // Only one whose run the run took ran on this worker: elsewhere its
+        // files are not here, and one left by an earlier run is a stray.
+        // Nor one whose files stay off this disk: its dependant's key read
+        // the checkout's bytes, not the ones it left there.
+        const here =
+          this.homes.has(id) &&
+          (this.kept.get(id)?.worker === a.id ||
+            (this.ranOn.get(id) === a.id &&
+              this.savedAs.has(id) &&
+              this.savedAs.get(id) === this.o.keyOf(id)))
+        const u = here ? this.made(nodes, id) : undefined
         if (u !== undefined) made.push({ task: id, ...u })
         const d = this.dep(nodes, id)
         const key = this.savedAs.get(id) ?? this.upstreamKeys.get(id) ?? this.o.keyOf(id)
@@ -1890,6 +1913,15 @@ export class Orchestrator extends RunReport<Worker> {
     }
     this.savedAs.set(task, key)
     this.ranOn.set(task, a.id)
+    // Eager only: a trailing one's dependants took their keys up front, from
+    // the checkout's bytes.
+    if (
+      job.req.remoteOnly !== true &&
+      job.req.download !== 'deferred' &&
+      job.req.download !== 'trailing'
+    )
+      this.homes.add(task)
+    else this.homes.delete(task)
     const node = this.o.nodes()?.get(task)
     if (head.exitCode === 0 && node !== undefined && leaves(node))
       this.kept.set(task, { worker: a.id, req: job.req, need: job.need })

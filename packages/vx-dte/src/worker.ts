@@ -214,10 +214,11 @@ async function serve(
   /** Of `present`, which files each holds: a task that clears one makes it absent. */
   const holds = new Map<string, (file: string) => boolean>()
   /**
-   * The files under its outputs each uncached task that passed here left,
-   * with their stamps then: its dependants' reads, not their edits.
+   * The files under its outputs each task that passed here left, with their
+   * stamps then: its dependants' reads, not their edits, where the run says
+   * its run here is the one it took (`RunOrder.made`).
    */
-  const wrote = new Map<string, [string, Stamp][]>()
+  const wrote = new Map<string, Promise<[string, Stamp][]>>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
   // job's stop never reaches: a worker that died of the signal left its tasks running. So
   // it stops them, as `vx run` stops its own, and leaves. Once: a second
@@ -483,6 +484,8 @@ async function serve(
   }
 
   const runTask = async (m: RunOrder, free: () => void): Promise<void> => {
+    // A run of it here supersedes what an earlier one left.
+    wrote.delete(m.task)
     const stop = new AbortController()
     running.set(m.task, stop)
     // A fact the run's keys hold answers otherwise here: this worker runs
@@ -621,6 +624,12 @@ async function serve(
     // restored it. Listed before the command, so a file the task writes is
     // not taken for one it read.
     const strays = await untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...upstream])
+    // What its upstreams left here, taken before its command: a write of its
+    // own is never taken for theirs.
+    const made = new Map<string, Stamp[]>()
+    for (const u of m.made ?? [])
+      for (const [f, st] of (await wrote.get(u.task)) ?? [])
+        made.set(f, [...(made.get(f) ?? []), st])
     ui.print('out', ui.status('info', m.task, ui.dim('running')))
     const crowd = load.mark()
     const {
@@ -714,29 +723,24 @@ async function serve(
     // once this machine removes it too. Nor for one that removed a committed
     // file under its outputs: a hit leaves that in place too. Nor for one a
     // server crashed under: built against a dead server, as core saves none.
-    // A file an uncached upstream wrote here (a codegen's output, untracked
-    // or committed) is no stray or edit of this task's while it is as the
-    // upstream left it: the run keyed it after those files landed there.
-    const made = (m.made ?? []).flatMap((u) => wrote.get(u.task) ?? [])
-    const left = await stamps(made.map(([f]) => path.join(opts.root, f)))
-    const asLeft = new Set(
-      made.filter(([f, st]) => sameStamp(st, left.get(path.join(opts.root, f)))).map(([f]) => f),
-    )
-    const changed = [
+    // A file an upstream wrote here (a codegen's output, untracked or
+    // committed) is no stray or edit of this task's while it is as the
+    // upstream left it: the run keyed it after those files landed there. One
+    // only restored here is not marked: a restore keeps a file holding its
+    // bytes, and says nothing of what it wrote.
+    const raw = [
       ...(await changedTracked(opts.root, base.commit, m, names(m.project, m.outputs))),
       ...strays,
-    ].filter((f) => !asLeft.has(f))
-    if (m.key === undefined && res.exitCode === 0 && !stop.signal.aborted) {
-      const files = await outputFiles(opts.root, m.project, m.outputs)
-      const at = await stamps(files.map((f) => path.join(opts.root, f)))
-      wrote.set(
-        m.task,
-        files.flatMap((f): [string, Stamp][] => {
-          const st = at.get(path.join(opts.root, f))
-          return st === undefined ? [] : [[f, st]]
-        }),
-      )
-    }
+    ]
+    // Only the files it would be blamed for are stated.
+    const blamed = raw.filter((f) => made.has(f))
+    const left = await stamps(blamed.map((f) => path.join(opts.root, f)))
+    const asLeft = new Set(
+      blamed.filter((f) =>
+        made.get(f)!.some((st) => sameStamp(st, left.get(path.join(opts.root, f)))),
+      ),
+    )
+    const changed = raw.filter((f) => !asLeft.has(f))
     const now = await stamps([...found.keys(), ...mine])
     const others = unchanged(found, now)
     const removed = [...found.keys(), ...mine]
@@ -747,7 +751,7 @@ async function serve(
     // holding it replayed the old bytes over a newer commit. Core saves no
     // such entry; nor does this.
     const linked = committed.filter((f) => !tracked.has(f))
-    const key =
+    const clean =
       res.exitCode === 0 &&
       res.timedOut !== true &&
       res.leftRunning !== true &&
@@ -757,10 +761,26 @@ async function serve(
       changed.length === 0 &&
       removed.length === 0 &&
       linked.length === 0 &&
-      outputsMissing.length === 0 &&
-      m.key !== undefined
-        ? m.key
-        : m.runKey
+      outputsMissing.length === 0
+    const key = clean && m.key !== undefined ? m.key : m.runKey
+    // A cached task's only when its key would take the result: a refused
+    // one's files are no dependant's reads (a timed-out codegen's
+    // half-written output). An uncached one's result is the run's either way.
+    // Nor one that left a process running or ran past its timeout: a late
+    // write would land after the save read its bytes.
+    if (
+      m.key === undefined
+        ? res.exitCode === 0 &&
+          !stop.signal.aborted &&
+          res.leftRunning !== true &&
+          res.timedOut !== true
+        : clean
+    ) {
+      // Taken beside the save, off its critical path: a dependant awaits it.
+      // quiet: a walk that fails marks nothing, and its dependants are withheld
+      const got = stamped(opts.root, base.commit, m).catch(() => [])
+      wrote.set(m.task, got)
+    }
     await reply(m, key, others, {
       ...res,
       ...(served > 0 ? { cpuMs: (res.cpuMs ?? 0) + served } : {}),
@@ -1167,6 +1187,35 @@ const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
   is.mtimeMs === was.mtimeMs &&
   is.ino === was.ino &&
   is.ctimeMs === was.ctimeMs
+
+/**
+ * The files under its outputs a dependant could be blamed for, with their
+ * stamps: committed ones that differ from `base` and untracked ones git does
+ * not ignore, under its project, and its workspace outputs. An ignored tree
+ * in it (`dist`, `node_modules`) is never walked: no dependant's check reads it.
+ */
+async function stamped(root: string, base: string, m: RunOrder): Promise<[string, Stamp][]> {
+  const own = names(m.project, m.outputs)
+  const marker = m.project === '' ? '.' : m.project
+  const [changed, untracked] = await Promise.all([
+    changedTracked(root, base, m, () => false),
+    untrackedUnder(root, m, []),
+  ])
+  // Outside the project, git's checks above see none: its workspace outputs
+  // are listed as they are.
+  const outside = await outputFiles(root, m.project, {
+    files: [],
+    workspaceFiles: m.outputs.workspaceFiles,
+  })
+  const files = [...new Set([...changed, ...untracked, ...outside])].filter(
+    (f) => f !== marker && own(f),
+  )
+  const at = await stamps(files.map((f) => path.join(root, f)))
+  return files.flatMap((f): [string, Stamp][] => {
+    const st = at.get(path.join(root, f))
+    return st === undefined ? [] : [[f, st]]
+  })
+}
 
 /** Of `found`, the files still as they were. */
 function unchanged(

@@ -95,27 +95,29 @@ it('runs a task whose key reads an uncached dependency’s output', async () => 
   expect(await readFile(path.join(root, 'ud/dist/g.txt'), 'utf8')).toBe('g\n')
 }, 60_000)
 
-// An uncached codegen's output was a stray of its dependant's on their
-// worker, untracked or committed: the dependant and every task after it
+// A codegen's output was a stray of its dependant's on their worker,
+// untracked or committed: the dependant and every task after it
 // were never saved, where a local run saves them (2026-12-17).
-for (const [name, files] of [
-  ['untracked', {}],
-  ['committed', { 'src/gen.txt': 'old\n' }],
+for (const [name, files, cached] of [
+  ['untracked', {}, ''],
+  ['committed', { 'src/gen.txt': 'old\n' }, ''],
+  // A cached one that ran on the worker too (2026-12-17).
+  ['committed, cached', { 'src/gen.txt': 'old\n' }, ', cache: true'],
 ] as const)
-  it(`saves the dependant of an uncached codegen whose ${name} output it keys`, async () => {
+  it(`saves the dependant of a codegen whose ${name} output it keys`, async () => {
     await commitProject(
       'cg',
       `export default { name: 'cg', tasks: {
-  gen: { exec: { command: 'cat schema.txt > src/gen.txt' }, inputs: { files: ['schema.txt'] }, outputs: { files: ['src/gen.txt'] } },
+  gen: { exec: { command: 'cat schema.txt > src/gen.txt' }, inputs: { files: ['schema.txt'] }, outputs: { files: ['src/gen.txt'] }${cached} },
   build: { dependsOn: ['gen'], exec: { command: 'mkdir -p dist && cat src/* > dist/out.txt' }, inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true },
 } }
 `,
       { 'schema.txt': 'new\n', 'src/s.txt': 's\n', ...files },
     )
-    const first = vx(['run', 'cg#build'], `cg-${name}-1`)
+    const first = vx(['run', 'cg#build'], `cg-${name.replace(/\W+/g, '-')}-1`)
     const said = first.stdout.toString() + first.stderr.toString()
     expect([first.exitCode, /changed after its key|untracked there/.test(said)]).toEqual([0, false])
-    const again = vx(['run', 'cg#build'], `cg-${name}-2`)
+    const again = vx(['run', 'cg#build'], `cg-${name.replace(/\W+/g, '-')}-2`)
     expect([again.exitCode, /cg#build · linux\.small#/.test(again.stdout.toString())]).toEqual([
       0,
       false,
@@ -124,7 +126,7 @@ for (const [name, files] of [
     // Its key read the codegen's new bytes, not the checkout's: a new schema misses.
     await writeFile(path.join(root, 'cg/schema.txt'), 'newer\n')
     commit()
-    const third = vx(['run', 'cg#build'], `cg-${name}-3`)
+    const third = vx(['run', 'cg#build'], `cg-${name.replace(/\W+/g, '-')}-3`)
     expect([third.exitCode, /cg#build · linux\.small#/.test(third.stdout.toString())]).toEqual([
       0,
       true,
