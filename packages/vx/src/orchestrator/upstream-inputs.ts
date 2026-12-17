@@ -832,9 +832,9 @@ async function movedFile(
  * An input file the key's snapshot listed that is gone now, where the
  * listing came from a later snapshot (`keySnapshotOf`): its tree, taken
  * after a branch switch deleted the file, never names it. Listed from the
- * key's own snapshot, a file the listing found absent and git's status
- * did not call deleted (`missing`), unless the key's own listing found it
- * absent too: a key folded from its memo listed nothing.
+ * key's own snapshot, a file git's status saw on disk that the listing
+ * found absent (`missing`), unless the key's own listing found it absent
+ * too: a key folded from its memo listed nothing.
  */
 function goneSinceKey(k: Keyed, listed: OwnInputs, ctimeOf: CtimeOf): string | undefined {
   for (const l of listed.listings) {

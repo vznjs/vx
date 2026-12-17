@@ -739,34 +739,21 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     for (const p of absPaths) this.undecodable.add(p)
   }
 
-  /** Tracked files the snapshot's `git status` named deleted, absolute. */
-  private deletedPaths = new Set<string>()
-  /** Where that status looked, absolute, `/`-ended; none when it failed. */
-  private statused: readonly string[] = []
-  /** Nested repositories' roots, absolute, `/`-ended: no status answered for their files. */
-  private unstatused: readonly string[] = []
+  /** Files the snapshot's `git status` saw on disk with no OID to trust, absolute. */
+  private presentPaths: ReadonlySet<string> = new Set()
 
-  setDeleted(
-    absPaths: readonly string[] | null,
-    scopes: readonly string[],
-    nestedRoots: readonly string[],
-  ): void {
-    this.deletedPaths = new Set(absPaths)
-    this.statused = absPaths === null ? [] : scopes.map((d) => d + path.sep)
-    this.unstatused = nestedRoots.map((d) => d + path.sep)
+  setPresent(absPaths: readonly string[]): void {
+    this.presentPaths = new Set(absPaths)
   }
 
   /**
-   * Whether `abs` may have been gone when the snapshot was taken: `git
-   * status` said deleted, or no status looked (it failed, a project its
-   * scopes miss, a nested repository's file).
+   * Whether git's status saw `abs` on disk as the snapshot was taken: an
+   * untracked or edited file. A clean one has a trusted OID; any other (a
+   * deletion, a sparse or flagged path, a nested repository's file, a
+   * failed status) is not known to have been there.
    */
-  deletedAtSnapshot(abs: string): boolean {
-    return (
-      this.deletedPaths.has(abs) ||
-      !this.statused.some((d) => abs.startsWith(d)) ||
-      this.unstatused.some((d) => abs.startsWith(d))
-    )
+  presentAtSnapshot(abs: string): boolean {
+    return this.presentPaths.has(abs)
   }
 
   setWorkspaceRoot(root: string): void {
@@ -1464,10 +1451,9 @@ function expandNestedRepos(
   cwd: string,
   files: string[],
   gitlinks: ReadonlySet<string>,
-): { files: string[]; undecodable: string[]; roots: string[] } {
+): { files: string[]; undecodable: string[] } {
   let out: string[] | undefined
   const undecodable: string[] = []
-  const roots: string[] = []
   for (let i = 0; i < files.length; i++) {
     const rel = files[i]!
     const nested = rel.endsWith('/') ? rel.slice(0, -1) : gitlinks.has(rel) ? rel : undefined
@@ -1480,7 +1466,6 @@ function expandNestedRepos(
     // lists as `./`: the work tree itself, no nested repository. Listed
     // again, it recursed without end, deaf to SIGTERM.
     if (nested === '.') continue
-    roots.push(nested)
     const abs = path.join(cwd, nested)
     if (!existsSync(path.join(abs, '.git'))) {
       // No repository answers for it: a submodule never initialised (empty)
@@ -1503,7 +1488,7 @@ function expandNestedRepos(
     for (const f of inner.files) out.push(`${nested}/${f}`)
     for (const f of inner.undecodable) undecodable.push(`${nested}/${f}`)
   }
-  return { files: out ?? files, undecodable, roots }
+  return { files: out ?? files, undecodable }
 }
 
 /**
@@ -2285,7 +2270,7 @@ function parseStatusOutput(
   undecodableRecords: ReadonlySet<string>,
 ): {
   dirty: Set<string>
-  deleted: string[]
+  edited: string[]
   untracked: string[]
   undecodable: Set<string>
   ignoredAttributes: boolean
@@ -2293,7 +2278,7 @@ function parseStatusOutput(
 } {
   const tokens = out.split('\0')
   const dirty = new Set<string>()
-  const deleted: string[] = []
+  const edited: string[] = []
   const untracked: string[] = []
   const undecodable = new Set<string>()
   const ignored: string[] = []
@@ -2315,9 +2300,9 @@ function parseStatusOutput(
     // No rename record follows: the spawn passes `--no-renames`, so a
     // rename's source is a record of its own (items 976, A-59).
     dirty.add(token.slice(3))
-    if (token[0] === 'D' || token[1] === 'D') deleted.push(token.slice(3))
+    if (token[0] !== 'D' && token[1] !== 'D') edited.push(token.slice(3))
   }
-  return { dirty, deleted, untracked, undecodable, ignoredAttributes, ignored }
+  return { dirty, edited, untracked, undecodable, ignoredAttributes, ignored }
 }
 
 /**
@@ -2416,10 +2401,8 @@ export interface GitEnumeration {
    * --exclude-standard`'s set. Null when it failed.
    */
   untracked: readonly string[] | null
-  /** What `git status` listed as deleted (index or worktree), workspace-relative; null when it failed. */
-  deleted: readonly string[] | null
-  /** Nested repositories listed by their own git, which the status above never looks into. */
-  nestedRoots: readonly string[]
+  /** Tracked paths `git status` listed changed but not deleted, workspace-relative: on disk. */
+  edited: readonly string[]
   /** Workspace-relative paths whose names are not UTF-8 (`decodeGitZ`). */
   undecodable: readonly string[]
   /** What `git status` named ignored, workspace-relative and sorted (a directory with its `/`). */
@@ -3018,11 +3001,8 @@ export async function startGitEnumeration(
     vars: vars !== null && vars.exitCode === 0 ? vars.stdout : null,
     changed: dirty === null ? null : [...dirty, ...untracked],
     untracked: dirty === null ? null : untracked,
-    deleted:
-      parsedStatus === null
-        ? null
-        : [...stripPrefixFromSet(new Set(parsedStatus.deleted), gitPrefix)],
-    nestedRoots: nested.roots,
+    edited:
+      parsedStatus === null ? [] : [...stripPrefixFromSet(new Set(parsedStatus.edited), gitPrefix)],
     undecodable,
     ignored:
       parsedStatus === null
@@ -3283,10 +3263,8 @@ export async function applyGitEnumeration(
   cache.setIgnored(workspaceRoot, enumeration.ignored)
   cache.enumeratedAtMs = enumeration.startedAtMs
   cache.markUndecodable(enumeration.undecodable.map((rel) => path.join(workspaceRoot, rel)))
-  cache.setDeleted(
-    enumeration.deleted?.map((rel) => path.join(workspaceRoot, rel)) ?? null,
-    enumeration.scopes.map((rel) => path.join(workspaceRoot, rel)),
-    enumeration.nestedRoots.map((rel) => path.join(workspaceRoot, rel)),
+  cache.setPresent(
+    [...enumeration.edited, ...untracked].map((rel) => path.join(workspaceRoot, rel)),
   )
   // Sort once, then each project's files are a contiguous range found
   // by binary search on its `dir/` prefix — O((F+P) log F) instead of
