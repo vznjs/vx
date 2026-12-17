@@ -39,7 +39,10 @@ it('an edit during the initial run starts a cycle once watch arms', async () => 
   await until(() => Bun.file(started).exists(), 'the initial run to start the task')
   await writeFile(path.join(dir, 'src', 'a.txt'), 'new\n')
   await writeFile(go, '')
-  await until(() => w.out().includes('changed app#build inputs'), 'a cycle for the edit')
+  await until(
+    () => w.out().includes('changed app#build, built from files changed during the first run'),
+    'a cycle for the edit',
+  )
   await until(
     // The cycle clears its outputs before the command: absent meanwhile.
     async () =>
