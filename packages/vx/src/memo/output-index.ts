@@ -764,7 +764,7 @@ export class OutputIndex {
         // A same-size rewrite later in that second keeps every stat field:
         // the bytes' hash tells it apart.
         if (stampGrainMs(s.ctimeMs) !== 0 && s.ctimeMs >= now - racyWindowMs(s.ctimeMs, 0)) {
-          const digest = digestOrAbsent(abs)
+          const digest = digestOrAbsent(abs, s.size)
           if (digest === undefined) return void rows.push(row)
           row.racyDigest = digest
         }
@@ -950,8 +950,16 @@ export const OUTPUT_DIRS_OVER_CAP = -3
  */
 export const OUTPUT_DIRS_RACY_MS = 50
 
-/** A racy stamp's hash of the file's bytes; undefined when it cannot be read. */
-export function digestOrAbsent(abs: string): number | bigint | undefined {
+/** Past this, a racy file is left unstamped (read as moved) rather than read whole. */
+const RACY_DIGEST_MAX_BYTES = 16 * 1024 * 1024
+
+/**
+ * A racy stamp's hash of the file's bytes; undefined when it cannot be read
+ * or is too big to read whole. Only files written in the current second of
+ * a whole-second file system come here.
+ */
+export function digestOrAbsent(abs: string, size: number): number | bigint | undefined {
+  if (size > RACY_DIGEST_MAX_BYTES) return undefined
   try {
     return Bun.hash(readFileSync(abs))
   } catch {

@@ -554,10 +554,15 @@ function outputMoved(
       s.ino !== r.ino ||
       Math.floor(s.ctimeMs) !== r.ctimeMs ||
       s.size !== r.size ||
-      Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1 ||
-      (r.racyDigest !== undefined && digestOrAbsent(abs) !== r.racyDigest)
+      Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1
     )
       return true
+    if (r.racyDigest !== undefined) {
+      if (digestOrAbsent(abs, s.size) !== r.racyDigest) return true
+      // Held, and its second is over: a later write moves the ctime, so the
+      // stat answers from here on and no other dependant reads it again.
+      if (s.ctimeMs < Date.now() - racyWindowMs(s.ctimeMs, 0)) delete r.racyDigest
+    }
   }
   return false
 }
