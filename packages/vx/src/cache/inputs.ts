@@ -3610,7 +3610,8 @@ function addedTo(
       if (st === undefined) continue
       moved = !before(st.ctimeMs, listedAt)
       if (quick && !moved) continue
-      entries = dirEntries(abs)
+      // Unmoved, only its folders are asked: the same ones while its ctime holds.
+      entries = moved ? dirEntries(abs) : subdirsOf(abs, st.ctimeMs)
     } catch {
       // Unreadable here: git answers for the whole directory instead.
       candidates.push(dir)
@@ -3698,6 +3699,22 @@ function dirEntries(abs: string): Dirent[] {
     reads.entries.set(abs, entries)
   }
   return entries
+}
+
+/**
+ * A folder's folders, by its path, as of its ctime: a name added, removed
+ * or renamed there moves the ctime. Each per-file task's save read its
+ * whole `test/` again to find none, tasks x files a project.
+ */
+const subdirs = new Map<string, { ctimeMs: number; dirs: Dirent[] }>()
+
+function subdirsOf(abs: string, ctimeMs: number): Dirent[] {
+  const known = subdirs.get(abs)
+  if (known !== undefined && known.ctimeMs === ctimeMs) return known.dirs
+  const dirs = dirEntries(abs).filter((e) => e.isDirectory())
+  // A ctime in the racy window may yet be shared by a change after this read.
+  if (before(ctimeMs, Date.now())) subdirs.set(abs, { ctimeMs, dirs })
+  return dirs
 }
 
 /** Whether a ctime is from before the listing, past the racy window. */

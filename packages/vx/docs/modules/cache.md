@@ -1759,6 +1759,10 @@ ignored files, or absent at the key) is walked for a moved ctime
 `quick` reads only the listed directories that moved and walks nothing:
 the look a miss takes just before its first attempt, one `lstat` per
 listed directory when nothing moved.
+A listed directory whose ctime has not moved is read only for its
+folders (the walk's way in), and those are kept by its path while its
+ctime holds (`subdirsOf`): each per-file task's save no longer reads its
+project's whole `test/` again.
 Inside `withDirReads`, every call shares one `DirReads`: a save's sweep
 over a one-project chain stats and reads its shared `src/` once, not once
 per task under it.
