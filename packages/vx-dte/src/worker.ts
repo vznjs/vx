@@ -484,6 +484,8 @@ async function serve(
   }
 
   const runTask = async (m: RunOrder, free: () => void): Promise<void> => {
+    // A run of it here supersedes what an earlier one left.
+    wrote.delete(m.task)
     const stop = new AbortController()
     running.set(m.task, stop)
     // A fact the run's keys hold answers otherwise here: this worker runs

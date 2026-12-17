@@ -294,6 +294,8 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly savedAs = new Map<string, string>()
   /** The worker each task last ran on, which its retry goes elsewhere than. */
   private readonly ranOn = new Map<string, string>()
+  /** Tasks whose files come to this disk (not remote-only, not deferred): a dependant keyed here read them. */
+  private readonly homes = new Set<string>()
   /** Keys the run's requests named for their dependencies. */
   private readonly upstreamKeys = new Map<string, string>()
   /** Where each task last ran and its times around its command, for the run's graph. */
@@ -1488,10 +1490,13 @@ export class Orchestrator extends RunReport<Worker> {
       for (const id of job.up ?? upstream(nodes, req.taskId)) {
         // Only one whose run the run took ran on this worker: elsewhere its
         // files are not here, and one left by an earlier run is a stray.
+        // Nor one whose files stay off this disk: its dependant's key read
+        // the checkout's bytes, not the ones it left there.
         const here =
-          nodes?.get(id)?.config.cache === true
+          this.homes.has(id) &&
+          (nodes?.get(id)?.config.cache === true
             ? this.ranOn.get(id) === a.id
-            : this.kept.get(id)?.worker === a.id
+            : this.kept.get(id)?.worker === a.id)
         const u = here ? this.made(nodes, id) : undefined
         if (u !== undefined) made.push({ task: id, ...u })
         const d = this.dep(nodes, id)
@@ -1894,6 +1899,8 @@ export class Orchestrator extends RunReport<Worker> {
     }
     this.savedAs.set(task, key)
     this.ranOn.set(task, a.id)
+    if (job.req.remoteOnly !== true && job.req.download !== 'deferred') this.homes.add(task)
+    else this.homes.delete(task)
     const node = this.o.nodes()?.get(task)
     if (head.exitCode === 0 && node !== undefined && leaves(node))
       this.kept.set(task, { worker: a.id, req: job.req, need: job.need })
