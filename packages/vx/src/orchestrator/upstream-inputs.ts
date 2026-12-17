@@ -36,7 +36,6 @@ import { type InputFact, inputListingOf, keySnapshotOf, movedInput } from './tas
 import { inputStabilityOf } from './task-policy.js'
 import { isPlaceholder } from '../sandbox/index.js'
 
-/** What a dependant's save asks of one task under it. */
 /** A dependency's input files listed again (`ownInputs`), less its own outputs. */
 interface OwnInputs {
   files: readonly string[]
@@ -46,6 +45,7 @@ interface OwnInputs {
   output?: (abs: string) => boolean
 }
 
+/** What a dependant's save asks of one task under it. */
 interface Keyed {
   args: ExecuteArgs
   /**

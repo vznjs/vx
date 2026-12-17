@@ -163,14 +163,6 @@ export async function keyOf<T>(derived: Promise<T>): Promise<T> {
 }
 
 /**
- * Resolve every input the key depends on (files, env, upstream hashes, config,
- * forwardArgs) and have the cache layer combine them. Used by `executeTask` and
- * `plan()`.
- *
- * The caller routes a task with no `exec` through `computeGroupKey`,
- * which comes back here for a no-op task (one with `inputs`).
- */
-/**
  * The git snapshots each task's last key took its files from, by node:
  * references to the run cache's own arrays. A save asks
  * whether a dependency's inputs moved from a listing taken when it first
@@ -222,6 +214,14 @@ function listedSnapshots(args: ComputeHashArgs, listings: readonly InputListing[
 export const keySnapshotOf = (node: TaskNode, root: string): readonly string[] | undefined =>
   root === node.projectDir ? keySnapshots.get(node) : keyWorkspaceSnapshots.get(node)
 
+/**
+ * Resolve every input the key depends on (files, env, upstream hashes, config,
+ * forwardArgs) and have the cache layer combine them. Used by `executeTask` and
+ * `plan()`.
+ *
+ * The caller routes a task with no `exec` through `computeGroupKey`,
+ * which comes back here for a no-op task (one with `inputs`).
+ */
 export async function computeTaskHash(args: ComputeHashArgs): Promise<string> {
   if (isKeyless(args.node.config)) return keylessHash(args.node.id)
   return taskHash(args)
