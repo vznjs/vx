@@ -741,20 +741,32 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /** Tracked files the snapshot's `git status` named deleted, absolute. */
   private deletedPaths = new Set<string>()
+  /** Where that status looked, absolute, `/`-ended; none when it failed. */
+  private statused: readonly string[] = []
   /** Nested repositories' roots, absolute, `/`-ended: no status answered for their files. */
   private unstatused: readonly string[] = []
 
-  setDeleted(absPaths: readonly string[], nestedRoots: readonly string[]): void {
+  setDeleted(
+    absPaths: readonly string[] | null,
+    scopes: readonly string[],
+    nestedRoots: readonly string[],
+  ): void {
     this.deletedPaths = new Set(absPaths)
+    this.statused = absPaths === null ? [] : scopes.map((d) => d + path.sep)
     this.unstatused = nestedRoots.map((d) => d + path.sep)
   }
 
   /**
    * Whether `abs` may have been gone when the snapshot was taken: `git
-   * status` said deleted, or no status looked (a nested repository's file).
+   * status` said deleted, or no status looked (it failed, a project its
+   * scopes miss, a nested repository's file).
    */
   deletedAtSnapshot(abs: string): boolean {
-    return this.deletedPaths.has(abs) || this.unstatused.some((d) => abs.startsWith(d))
+    return (
+      this.deletedPaths.has(abs) ||
+      !this.statused.some((d) => abs.startsWith(d)) ||
+      this.unstatused.some((d) => abs.startsWith(d))
+    )
   }
 
   setWorkspaceRoot(root: string): void {
@@ -2404,8 +2416,8 @@ export interface GitEnumeration {
    * --exclude-standard`'s set. Null when it failed.
    */
   untracked: readonly string[] | null
-  /** What `git status` listed as deleted (index or worktree), workspace-relative. */
-  deleted: readonly string[]
+  /** What `git status` listed as deleted (index or worktree), workspace-relative; null when it failed. */
+  deleted: readonly string[] | null
   /** Nested repositories listed by their own git, which the status above never looks into. */
   nestedRoots: readonly string[]
   /** Workspace-relative paths whose names are not UTF-8 (`decodeGitZ`). */
@@ -3008,7 +3020,7 @@ export async function startGitEnumeration(
     untracked: dirty === null ? null : untracked,
     deleted:
       parsedStatus === null
-        ? []
+        ? null
         : [...stripPrefixFromSet(new Set(parsedStatus.deleted), gitPrefix)],
     nestedRoots: nested.roots,
     undecodable,
@@ -3272,7 +3284,8 @@ export async function applyGitEnumeration(
   cache.enumeratedAtMs = enumeration.startedAtMs
   cache.markUndecodable(enumeration.undecodable.map((rel) => path.join(workspaceRoot, rel)))
   cache.setDeleted(
-    enumeration.deleted.map((rel) => path.join(workspaceRoot, rel)),
+    enumeration.deleted?.map((rel) => path.join(workspaceRoot, rel)) ?? null,
+    enumeration.scopes.map((rel) => path.join(workspaceRoot, rel)),
     enumeration.nestedRoots.map((rel) => path.join(workspaceRoot, rel)),
   )
   // Sort once, then each project's files are a contiguous range found
