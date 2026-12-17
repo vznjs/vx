@@ -214,8 +214,8 @@ async function serve(
   /** Of `present`, which files each holds: a task that clears one makes it absent. */
   const holds = new Map<string, (file: string) => boolean>()
   /**
-   * The files under its outputs each uncached task that passed here left,
-   * with their stamps then: its dependants' reads, not their edits.
+   * The files under its outputs each task that passed or was restored here
+   * left, with their stamps then: its dependants' reads, not their edits.
    */
   const wrote = new Map<string, [string, Stamp][]>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
@@ -505,9 +505,10 @@ async function serve(
             command: '',
             outputs: d.outputs,
           })
-          .then((log) => {
+          .then(async (log) => {
             if (log === null)
               throw new UserError(`${d.task}'s entry ${d.key} is in no cache this worker reads`)
+            wrote.set(d.task, await stamped(opts.root, d.project, d.outputs))
           })
         present.set(d.key, got)
         holds.set(d.key, names(d.project, d.outputs))
@@ -714,10 +715,10 @@ async function serve(
     // once this machine removes it too. Nor for one that removed a committed
     // file under its outputs: a hit leaves that in place too. Nor for one a
     // server crashed under: built against a dead server, as core saves none.
-    // A file an uncached upstream wrote here (a codegen's output, untracked
-    // or committed) is no stray or edit of this task's while it is as the
-    // upstream left it: the run keyed it after those files landed there.
-    const made = (m.made ?? []).flatMap((u) => wrote.get(u.task) ?? [])
+    // A file an upstream wrote or restored here (a codegen's output,
+    // untracked or committed) is no stray or edit of this task's while it is
+    // as the upstream left it: the run keyed it after those files landed there.
+    const made = [...m.deps, ...(m.made ?? [])].flatMap((u) => wrote.get(u.task) ?? [])
     const left = await stamps(made.map(([f]) => path.join(opts.root, f)))
     const asLeft = new Set(
       made.filter(([f, st]) => sameStamp(st, left.get(path.join(opts.root, f)))).map(([f]) => f),
@@ -726,17 +727,8 @@ async function serve(
       ...(await changedTracked(opts.root, base.commit, m, names(m.project, m.outputs))),
       ...strays,
     ].filter((f) => !asLeft.has(f))
-    if (m.key === undefined && res.exitCode === 0 && !stop.signal.aborted) {
-      const files = await outputFiles(opts.root, m.project, m.outputs)
-      const at = await stamps(files.map((f) => path.join(opts.root, f)))
-      wrote.set(
-        m.task,
-        files.flatMap((f): [string, Stamp][] => {
-          const st = at.get(path.join(opts.root, f))
-          return st === undefined ? [] : [[f, st]]
-        }),
-      )
-    }
+    if (res.exitCode === 0 && !stop.signal.aborted)
+      wrote.set(m.task, await stamped(opts.root, m.project, m.outputs))
     const now = await stamps([...found.keys(), ...mine])
     const others = unchanged(found, now)
     const removed = [...found.keys(), ...mine]
@@ -1167,6 +1159,20 @@ const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
   is.mtimeMs === was.mtimeMs &&
   is.ino === was.ino &&
   is.ctimeMs === was.ctimeMs
+
+/** The files under `outputs` and their stamps, workspace-relative. */
+async function stamped(
+  root: string,
+  project: string,
+  outputs: { readonly files: readonly string[]; readonly workspaceFiles: readonly string[] },
+): Promise<[string, Stamp][]> {
+  const files = await outputFiles(root, project, outputs)
+  const at = await stamps(files.map((f) => path.join(root, f)))
+  return files.flatMap((f): [string, Stamp][] => {
+    const st = at.get(path.join(root, f))
+    return st === undefined ? [] : [[f, st]]
+  })
+}
 
 /** Of `found`, the files still as they were. */
 function unchanged(
