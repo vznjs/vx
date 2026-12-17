@@ -894,7 +894,7 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
   // requested task still reaches it.
   if (expanded) keepReachedFromRequested(nodes)
 
-  checkGraph(nodes, options.workspaceRoot, options.rules)
+  checkGraph(nodes, options.workspaceRoot, options.rules, refusals)
   if (options.nestedProjects !== undefined && options.rules?.locked !== true)
     refuseNestedGlobs(nodes, options.nestedProjects, options.workspaceRoot, options.projectConfigs)
   if (options.projectConfigs !== undefined && options.workspaceRoot !== undefined)
@@ -1132,6 +1132,8 @@ export function checkGraph(
   nodes: Map<string, TaskNode>,
   workspaceRoot?: string,
   rules?: GraphRules,
+  /** Given at a refused `vx lock`: each input overlap's refusal is pushed here, not thrown. */
+  refusals?: UserError[],
 ): void {
   for (const [key, node] of nodes) {
     if (node.id !== key) {
@@ -1159,7 +1161,7 @@ export function checkGraph(
   // Under a lock an exclusive graph has no overlap to mark; a non-exclusive
   // one still needs the addition marks the walk derives.
   if (!locked || !exclusive) detectOutputCollisions(nodes, workspaceRoot, exclusive)
-  if (!locked) detectInputOverlaps(nodes, workspaceRoot)
+  if (!locked) detectInputOverlaps(nodes, workspaceRoot, refusals)
 }
 
 /**
@@ -1961,7 +1963,11 @@ interface Side {
  * outputs. A task's own outputs and outputs taken back whole by the reader's
  * `!` are no overlap. A no-op task runs nothing and is exempt.
  */
-function detectInputOverlaps(nodes: Map<string, TaskNode>, workspaceRoot?: string): void {
+function detectInputOverlaps(
+  nodes: Map<string, TaskNode>,
+  workspaceRoot?: string,
+  refusals?: UserError[],
+): void {
   const byProject = new Map<string, Side[]>()
   const rooted: Side[] = []
   const wsWriters: Side[] = []
@@ -2036,7 +2042,7 @@ function detectInputOverlaps(nodes: Map<string, TaskNode>, workspaceRoot?: strin
     }
   }
   if (rootReaders) readsRootedOutputs(memo, found, rooted, filesWriters, workspaceRoot)
-  refuseOverlaps(found, nodes, workspaceRoot)
+  refuseOverlaps(found, nodes, workspaceRoot, refusals)
 }
 
 function readsRootedOutputs(
@@ -2106,8 +2112,13 @@ function refuseOverlaps(
   found: Found,
   nodes: ReadonlyMap<string, TaskNode>,
   workspaceRoot: string | undefined,
+  refusals: UserError[] | undefined,
 ): void {
   if (found.size === 0) return
+  const refuse = (err: UserError): void => {
+    if (refusals === undefined) throw err
+    refusals.push(err)
+  }
   const reads = dependencyReads(nodes)
   const left = new Map<string, Overlap[]>()
   // Reads of an unfolded dependency's output: they stand only where the
@@ -2124,7 +2135,7 @@ function refuseOverlaps(
       )
   }
   if (workspaceRoot === undefined) {
-    if (left.size > 0) throw left.values().next().value![0]!.refuse()
+    for (const list of left.values()) for (const o of list) refuse(o.refuse())
     return
   }
   const globs = new Set([...left.keys(), ...decoupled.keys()])
@@ -2147,7 +2158,7 @@ function refuseOverlaps(
   const named = (p: string): boolean =>
     p !== '' && ignored !== null && (ignored.has(p) || ignored.has(`${p}/`))
   for (const [g, list] of left) {
-    for (const o of list) if (!pass.has(g) || o.prefixes.some(named)) throw o.refuse()
+    for (const o of list) if (!pass.has(g) || o.prefixes.some(named)) refuse(o.refuse())
   }
   for (const [g, list] of decoupled) {
     // Not ignored whole: the key waits and hashes the bytes. A wildcard folder
@@ -2161,7 +2172,7 @@ function refuseOverlaps(
       const blind = o.reach.find((r) => !named(r.prefix))
       const keyed = (part: string): boolean =>
         o.reach.some((r) => named(r.prefix) && r.covers.includes(part))
-      if (blind !== undefined && !o.parts.every(keyed)) throw o.unkeyed(blind.glob, unknown)
+      if (blind !== undefined && !o.parts.every(keyed)) refuse(o.unkeyed(blind.glob, unknown))
     }
   }
 }
