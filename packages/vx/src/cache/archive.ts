@@ -1717,7 +1717,7 @@ class Extractor {
         new Error(`EISDIR: illegal operation on a directory, rename '${target}'`),
         { code: 'EISDIR', path: target },
       )
-    if (body instanceof Uint8Array && body.byteLength > 0 && created === undefined) {
+    if (body instanceof Uint8Array && created === undefined) {
       if (
         st !== undefined &&
         st.isFile() &&

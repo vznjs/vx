@@ -613,7 +613,7 @@ async function copyTree(
   const keptAsIs = (r: OutputFileRow): boolean => {
     const abs = path.join(projectDir, r.path)
     const st = lstatOrAbsent(abs)
-    if (st?.isFile() !== true || st.nlink !== 1 || st.size !== r.size || r.size === 0) return false
+    if (st?.isFile() !== true || st.nlink !== 1 || st.size !== r.size) return false
     if (!readFileSync(abs).equals(src.bytes(r.path))) return false
     if ((st.mode & 0o7777) !== restoredMode(r.mode)) chmodSync(abs, restoredMode(r.mode))
     replaced.delete(r.path)
