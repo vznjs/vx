@@ -255,3 +255,56 @@ it('a file added while a save awaits is seen by the tasks it asks after', async 
   // Before the fix: t2 looked at src/ as t0 read it, before the window.
   expect((await checking)?.file).toBe(path.join(dir, 'src/new'))
 })
+
+it('a command window costs its projects, not each of their tasks', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
+  const dir = path.join(root, 'p')
+  await mkdir(path.join(dir, 'src'), { recursive: true })
+  const file = path.join(dir, 'src/a')
+  writeFileSync(file, 'A\n')
+  const nodes = new Map<string, TaskNode>()
+  const TASKS = 2_000
+  for (let t = 0; t < TASKS; t++)
+    nodes.set(`p#t${t}`, {
+      id: `p#t${t}`,
+      projectName: 'p',
+      projectDir: dir,
+      taskName: `t${t}`,
+      config: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] } },
+      deps: t === 0 ? [] : ['p#t0'],
+      requested: false,
+    } as unknown as TaskNode)
+  const windows = commandWindows()
+  const keyed = new KeyedTasks(nodes, 0, 0, windows)
+  const run = {
+    workspaceRoot: root,
+    cacheDir: root,
+    cache: { memo: { hashFile: async () => 'A' } },
+  }
+  const args = (id: string) =>
+    ({ node: nodes.get(id)!, run, executor: {} }) as unknown as ExecuteArgs
+  const since = fs.lstatSync(file).ctimeMs
+  for (const id of nodes.keys()) {
+    keyed.dispatched(args(id))
+    keyed.ran(args(id), { facts: [{ path: file, digest: 'A', since }] }, since)
+  }
+  // A save finds them unmoved: clean.
+  expect(await keyed.moved(args('p#t1'))).toBeUndefined()
+  // The first window lists the project directories once.
+  windows.open('p#t0', dir, 'project')()
+  // Each window marked every keyed task of its project: tasks² per project.
+  const adds = spyOn(Set.prototype, 'add')
+  try {
+    for (let t = 0; t < 50; t++) windows.open(`p#t${t}`, dir, 'project')()
+    expect(adds.mock.calls.length).toBeLessThan(100)
+  } finally {
+    adds.mockRestore()
+  }
+  // Still asked: t0 moved under a window, so a save that folds it sees it.
+  await Bun.sleep(20)
+  writeFileSync(file, 'B\n')
+  const hashed = { ...run, cache: { memo: { hashFile: async () => 'B' } } }
+  const last = { node: nodes.get('p#t1')!, run: hashed, executor: {} } as unknown as ExecuteArgs
+  windows.open('p#t1', dir, 'project')
+  expect(await keyed.moved(last)).toBeDefined()
+})
