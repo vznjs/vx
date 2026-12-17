@@ -766,7 +766,16 @@ async function serve(
     // A cached task's only when its key would take the result: a refused
     // one's files are no dependant's reads (a timed-out codegen's
     // half-written output). An uncached one's result is the run's either way.
-    if (m.key === undefined ? res.exitCode === 0 && !stop.signal.aborted : clean) {
+    // Nor one that left a process running or ran past its timeout: a late
+    // write would land after the save read its bytes.
+    if (
+      m.key === undefined
+        ? res.exitCode === 0 &&
+          !stop.signal.aborted &&
+          res.leftRunning !== true &&
+          res.timedOut !== true
+        : clean
+    ) {
       // Taken beside the save, off its critical path: a dependant awaits it.
       // quiet: a walk that fails marks nothing, and its dependants are withheld
       const got = stamped(opts.root, base.commit, m).catch(() => [])
