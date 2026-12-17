@@ -1734,7 +1734,7 @@ export interface ProjectEntry {
 == type ProjectFilesCache (src/cache/inputs.ts)
 export type ProjectFilesCache = Map<
   string,
-  { snapshot: readonly string[]; result: readonly string[]; missing: readonly string[] }
+  { snapshot: readonly string[]; result: readonly string[] }
 == type ProjectHookContext (src/orchestrator/plugin.ts)
 export interface ProjectHookContext extends BaseContext {
   readonly name: string
@@ -2717,7 +2717,7 @@ export interface WorkspaceConfig {
 == type WorkspaceFilesCache (src/cache/inputs.ts)
 export type WorkspaceFilesCache = Map<
   string,
-  { snapshot: readonly string[]; result: Promise<{ files: string[]; missing: string[] }> }
+  { snapshot: readonly string[]; result: Promise<string[]> }
 == type WorkspaceHookContext (src/orchestrator/plugin.ts)
 export interface WorkspaceHookContext {
   readonly workspaceRoot: string

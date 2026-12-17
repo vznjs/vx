@@ -175,7 +175,7 @@ export interface ResolveInputsArgs {
 
 export type WorkspaceFilesCache = Map<
   string,
-  { snapshot: readonly string[]; result: Promise<{ files: string[]; missing: string[] }> }
+  { snapshot: readonly string[]; result: Promise<string[]> }
 >
 
 /**
@@ -187,8 +187,11 @@ export type WorkspaceFilesCache = Map<
  */
 export type ProjectFilesCache = Map<
   string,
-  { snapshot: readonly string[]; result: readonly string[]; missing: readonly string[] }
+  { snapshot: readonly string[]; result: readonly string[] }
 >
+
+/** Per memoized result, the inputs its listing found absent (`InputListing.missing`). */
+const absentFrom = new WeakMap<readonly string[], readonly string[]>()
 
 /**
  * What a task's input files fold to is a function of this token when it is
@@ -546,7 +549,7 @@ function resolveWorkspaceFiles(args: {
   // declaring it, then the task's outputs taken out. Keyed by project too,
   // 2,000 tasks sharing one list each scanned the 4,000 files it matched.
   const declared = JSON.stringify([positive, negative])
-  let base: Promise<{ files: string[]; missing: string[] }> | undefined
+  let base: Promise<string[]> | undefined
   const hit = args.memo?.get(declared)
   if (hit !== undefined && hit.snapshot === gitFiles) base = hit.result
   if (base === undefined) {
@@ -569,10 +572,10 @@ function resolveWorkspaceFiles(args: {
     cache: args.gitFilesCache,
   })
   const heads = headsUnder(passOnlyHeads(positive), args.workspaceRoot)
-  const files = base.then(({ files: all, missing }) => {
+  const files = base.then((all) => {
     const oids = heads === undefined ? undefined : args.gitFilesCache?.oidsFor(args.workspaceRoot)
     const linked = (abs: string): boolean => heads?.has(abs) !== true || dirLinkInput(abs, oids)
-    listing.missing = missing.filter(
+    listing.missing = (absentFrom.get(all) ?? []).filter(
       (abs) => !own(relPosix(args.workspaceRoot, abs)) && linked(abs),
     )
     const kept =
@@ -608,7 +611,7 @@ async function resolveWorkspaceFilesOver(
   negative: readonly string[],
   isPositive: (rel: string) => boolean,
   excluded: (rel: string) => boolean,
-): Promise<{ files: string[]; missing: string[] }> {
+): Promise<string[]> {
   const candidates: string[] = []
   // A clean tracked file exists on disk.
   const oids = args.gitFilesCache?.oidsFor(args.workspaceRoot)
@@ -630,7 +633,8 @@ async function resolveWorkspaceFilesOver(
       return false
     })
     .sort()
-  return { files, missing }
+  if (missing.length > 0) absentFrom.set(files, missing)
+  return files
 }
 
 /**
@@ -3205,7 +3209,14 @@ async function resolveFiles(
           ownWsOutput,
           args.gitFilesCache,
         ),
-        listing: listingFor(args, gitFiles, plan, nested, ownWsOutput, memo.missing),
+        listing: listingFor(
+          args,
+          gitFiles,
+          plan,
+          nested,
+          ownWsOutput,
+          absentFrom.get(memo.result) ?? [],
+        ),
       }
     }
   }
@@ -3286,7 +3297,8 @@ async function resolveFiles(
       break
     }
   }
-  args.projectFilesCache?.set(memoKey, { snapshot: gitFiles, result: resolved, missing })
+  if (missing.length > 0) absentFrom.set(resolved, missing)
+  args.projectFilesCache?.set(memoKey, { snapshot: gitFiles, result: resolved })
   return {
     files: withIgnored(
       args.projectDir,
