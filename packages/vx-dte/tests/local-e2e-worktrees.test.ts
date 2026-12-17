@@ -123,6 +123,26 @@ for (const [name, files] of [
     expect(await readFile(path.join(root, 'cg/dist/out.txt'), 'utf8')).toBe('new\ns\n')
   }, 60_000)
 
+// The same dependant appending to that committed output read bytes the key
+// never saw: still not saved (2026-12-17).
+it('saves no dependant that rewrote its uncached upstream’s committed output', async () => {
+  await commitProject(
+    'cw',
+    `export default { name: 'cw', tasks: {
+  gen: { exec: { command: 'cat schema.txt > src/gen.txt' }, inputs: { files: ['schema.txt'] }, outputs: { files: ['src/gen.txt'] } },
+  build: { dependsOn: ['gen'], exec: { command: 'echo z >> src/gen.txt && mkdir -p dist && cat src/* > dist/out.txt' }, inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true },
+} }
+`,
+    { 'schema.txt': 'new\n', 'src/gen.txt': 'old\n' },
+  )
+  const first = vx(['run', 'cw#build'], 'cw-1')
+  const said = first.stdout.toString() + first.stderr.toString()
+  expect([
+    first.exitCode,
+    said.includes('`cw/src/gen.txt` changed after its key was taken'),
+  ]).toEqual([0, true])
+}, 60_000)
+
 // A worker saved a task that rewrote its own input under its key: this
 // machine never saw the rewrite, and the next run hit it (2026-10-24).
 it('saves no entry under its key for a task that changed its input on its worker', async () => {

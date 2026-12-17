@@ -1464,7 +1464,7 @@ export class Orchestrator extends RunReport<Worker> {
 
   /**
    * Uncached upstream `id`'s project and declared outputs, or undefined: its
-   * files are no dependant's stray (`RunOrder.made`).
+   * files on the worker it ran on are no dependant's stray (`RunOrder.made`).
    */
   private made(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): DepFiles | undefined {
     const n = nodes?.get(id)
@@ -1482,12 +1482,14 @@ export class Orchestrator extends RunReport<Worker> {
     const orders = jobs.map((job): { job: Job; order: RunOrder } => {
       const { req } = job
       const deps: DepOrder[] = []
-      const made: DepFiles[] = []
+      const made: (DepFiles & { task: string })[] = []
       // Every one, held there or not: the worker restores each key once, and
       // one it was sent but gave back it never ran or restored.
       for (const id of job.up ?? upstream(nodes, req.taskId)) {
-        const u = this.made(nodes, id)
-        if (u !== undefined) made.push(u)
+        // Only one that ran on this worker: elsewhere its files are not here,
+        // and one left by an earlier run is a stray.
+        const u = this.kept.get(id)?.worker === a.id ? this.made(nodes, id) : undefined
+        if (u !== undefined) made.push({ task: id, ...u })
         const d = this.dep(nodes, id)
         const key = this.savedAs.get(id) ?? this.upstreamKeys.get(id) ?? this.o.keyOf(id)
         if (d === undefined || key === undefined) continue

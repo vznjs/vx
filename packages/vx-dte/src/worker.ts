@@ -213,6 +213,11 @@ async function serve(
   const present = new Map<string, Promise<void>>()
   /** Of `present`, which files each holds: a task that clears one makes it absent. */
   const holds = new Map<string, (file: string) => boolean>()
+  /**
+   * Committed files under its outputs each uncached task that passed here
+   * rewrote, with their stamps then: its dependants' reads, not their edits.
+   */
+  const wroteTracked = new Map<string, [string, Stamp][]>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
   // job's stop never reaches: a worker that died of the signal left its tasks running. So
   // it stops them, as `vx run` stops its own, and leaves. Once: a second
@@ -615,26 +620,7 @@ async function serve(
     // built into the output saved under the clean key, and every later run
     // restored it. Listed before the command, so a file the task writes is
     // not taken for one it read.
-    // A tracked file an upstream wrote before this task (a codegen's committed
-    // output) is no edit of its own while this task leaves it as it was: the
-    // run keyed it after the upstream's files landed there too. Only an
-    // upstream whose outputs reach this project asks git.
-    const here = [...m.deps, ...(m.made ?? [])].filter(
-      (d) =>
-        d.outputs.workspaceFiles.length > 0 ||
-        m.project === '' ||
-        d.project === m.project ||
-        d.project.startsWith(`${m.project}/`),
-    )
-    const [strays, upstreamWrote] = await Promise.all([
-      untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...upstream]),
-      upstreamChanged(
-        opts.root,
-        base.commit,
-        m,
-        here.map((d) => names(d.project, d.outputs)),
-      ),
-    ])
+    const strays = await untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...upstream])
     ui.print('out', ui.status('info', m.task, ui.dim('running')))
     const crowd = load.mark()
     const {
@@ -728,15 +714,33 @@ async function serve(
     // once this machine removes it too. Nor for one that removed a committed
     // file under its outputs: a hit leaves that in place too. Nor for one a
     // server crashed under: built against a dead server, as core saves none.
-    const after = await stamps([...upstreamWrote.keys()].map((f) => path.join(opts.root, f)))
+    // A committed file an uncached upstream rewrote on this worker (a
+    // codegen's output) is no edit of this task's while it is as the
+    // upstream left it: the run keyed it after those files landed there.
+    const made = (m.made ?? []).flatMap((u) => [...(wroteTracked.get(u.task) ?? [])])
+    const left = await stamps(made.map(([f]) => path.join(opts.root, f)))
+    const asLeft = new Set(
+      made.filter(([f, st]) => sameStamp(st, left.get(path.join(opts.root, f)))).map(([f]) => f),
+    )
     const changed = [
       ...(await changedTracked(opts.root, base.commit, m, names(m.project, m.outputs))).filter(
-        (f) =>
-          !upstreamWrote.has(f) ||
-          !sameStamp(upstreamWrote.get(f)!, after.get(path.join(opts.root, f))),
+        (f) => !asLeft.has(f),
       ),
       ...strays,
     ]
+    if (m.key === undefined && res.exitCode === 0 && !stop.signal.aborted) {
+      const own = names(m.project, m.outputs)
+      const diff = await trackedDiff(opts.root, base.commit, m.project)
+      const mineNow = (diff ?? []).filter((f) => own(f))
+      const at = await stamps(mineNow.map((f) => path.join(opts.root, f)))
+      wroteTracked.set(
+        m.task,
+        mineNow.flatMap((f): [string, Stamp][] => {
+          const st = at.get(path.join(opts.root, f))
+          return st === undefined ? [] : [[f, st]]
+        }),
+      )
+    }
     const now = await stamps([...found.keys(), ...mine])
     const others = unchanged(found, now)
     const removed = [...found.keys(), ...mine]
@@ -1168,28 +1172,6 @@ const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
   is.ino === was.ino &&
   is.ctimeMs === was.ctimeMs
 
-/**
- * Tracked files under the task's project its upstreams' outputs name that
- * differ from `base` before it runs, workspace-relative, with their stamps.
- */
-async function upstreamChanged(
-  root: string,
-  base: string,
-  m: RunOrder,
-  upstream: readonly ((file: string) => boolean)[],
-): Promise<Map<string, Stamp>> {
-  if (upstream.length === 0) return new Map()
-  const files = (await changedTracked(root, base, m, () => false)).filter((f) =>
-    upstream.some((o) => o(f)),
-  )
-  const out = new Map<string, Stamp>()
-  for (const f of files) {
-    const st = (await stamps([path.join(root, f)])).get(path.join(root, f))
-    if (st !== undefined) out.set(f, st)
-  }
-  return out
-}
-
 /** Of `found`, the files still as they were. */
 function unchanged(
   found: ReadonlyMap<string, Stamp>,
@@ -1209,6 +1191,19 @@ export async function changedTracked(
   m: RunOrder,
   output: (file: string) => boolean,
 ): Promise<string[]> {
+  const diff = await trackedDiff(root, base, m.project)
+  // A git that could not say is no proof the task changed nothing: the
+  // project itself is named, and its entry is withheld.
+  if (diff === undefined) return [m.project === '' ? '.' : m.project]
+  return diff.filter((f) => !output(f) && !m.nested.some((n) => f.startsWith(`${n}/`)))
+}
+
+/** Tracked files under `project` that differ from `base`, workspace-relative; undefined when git cannot say. */
+async function trackedDiff(
+  root: string,
+  base: string,
+  project: string,
+): Promise<string[] | undefined> {
   const p = Bun.spawn(
     [
       'git',
@@ -1223,7 +1218,7 @@ export async function changedTracked(
       base,
       '--',
       // Literal: a project at `p*` named its sibling `pa`'s files.
-      m.project === '' ? '.' : `:(literal)${m.project}`,
+      project === '' ? '.' : `:(literal)${project}`,
     ],
     {
       cwd: root,
@@ -1233,12 +1228,7 @@ export async function changedTracked(
     },
   )
   const [out, exit] = await Promise.all([new Response(p.stdout).text(), p.exited])
-  // A git that could not say is no proof the task changed nothing: the
-  // project itself is named, and its entry is withheld.
-  if (exit !== 0) return [m.project === '' ? '.' : m.project]
-  return out
-    .split('\0')
-    .filter((f) => f !== '' && !output(f) && !m.nested.some((n) => f.startsWith(`${n}/`)))
+  return exit === 0 ? out.split('\0').filter((f) => f !== '') : undefined
 }
 
 /**
