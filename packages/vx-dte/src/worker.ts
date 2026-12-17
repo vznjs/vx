@@ -215,9 +215,8 @@ async function serve(
   const holds = new Map<string, (file: string) => boolean>()
   /**
    * The files under its outputs each task that passed here left, with their
-   * stamps then, by its cache key (an uncached one's by its name): its
-   * dependants' reads, not their edits. By key, an attempt another worker
-   * replaced is not taken for the one a dependant builds on.
+   * stamps then: its dependants' reads, not their edits, where the run says
+   * its run here is the one it took (`RunOrder.made`).
    */
   const wrote = new Map<string, Promise<[string, Stamp][]>>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
@@ -625,12 +624,10 @@ async function serve(
     const strays = await untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...upstream])
     // What its upstreams left here, taken before its command: a write of its
     // own is never taken for theirs.
-    const made = new Map<string, Stamp>()
-    for (const w of [
-      ...m.deps.map((d) => wrote.get(d.key)),
-      ...(m.made ?? []).map((u) => wrote.get(u.task)),
-    ])
-      for (const [f, st] of (await w) ?? []) made.set(f, st)
+    const made = new Map<string, Stamp[]>()
+    for (const u of m.made ?? [])
+      for (const [f, st] of (await wrote.get(u.task)) ?? [])
+        made.set(f, [...(made.get(f) ?? []), st])
     ui.print('out', ui.status('info', m.task, ui.dim('running')))
     const crowd = load.mark()
     const {
@@ -737,7 +734,9 @@ async function serve(
     const blamed = raw.filter((f) => made.has(f))
     const left = await stamps(blamed.map((f) => path.join(opts.root, f)))
     const asLeft = new Set(
-      blamed.filter((f) => sameStamp(made.get(f)!, left.get(path.join(opts.root, f)))),
+      blamed.filter((f) =>
+        made.get(f)!.some((st) => sameStamp(st, left.get(path.join(opts.root, f)))),
+      ),
     )
     const changed = raw.filter((f) => !asLeft.has(f))
     const now = await stamps([...found.keys(), ...mine])
@@ -769,13 +768,7 @@ async function serve(
       // Taken beside the save, off its critical path: a dependant awaits it.
       // quiet: a walk that fails marks nothing, and its dependants are withheld
       const got = stamped(opts.root, m.project, m.outputs).catch(() => [])
-      // A forced run's dependants restore it by its run key.
-      for (const k of m.key === undefined
-        ? [m.task]
-        : m.fresh === true
-          ? [m.key, m.runKey]
-          : [m.key])
-        wrote.set(k, got)
+      wrote.set(m.task, got)
     }
     await reply(m, key, others, {
       ...res,
