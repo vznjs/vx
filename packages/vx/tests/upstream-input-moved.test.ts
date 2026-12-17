@@ -110,6 +110,43 @@ for (const warm of [false, true])
     expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nB\n')
   }, 30_000)
 
+it("a no-op dependency's workspace input deleted mid-run leaves its dependant unsaved", async () => {
+  // The same switch on a workspace file: lib's gate declares a workspace
+  // output, so its end drops the run's snapshot of the workspace root too.
+  await addProject(root, 'lib', {
+    config: `export default { tasks: {
+      gate: {
+        exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p ../../gen && touch ../../gen/g' },
+        inputs: { files: [] }, outputs: { files: [], workspaceFiles: ['gen/**'] },
+      },
+      src: { inputs: { files: [], workspaceFiles: ['shared/**'] } },
+    } }`,
+  })
+  await Bun.write(path.join(root, 'shared/a'), 'A\n')
+  await Bun.write(path.join(root, 'shared/b'), 'B\n')
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../../shared/* > dist/o' },
+      dependsOn: ['lib#src', 'lib#gate'], inputs: { files: ['src/**'], tasks: ['lib#src'] },
+      outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  git(root, 'add', '-A')
+  git(root, 'commit', '-qm', 'init')
+  const running = run({ cwd: root, tasks: ['app#build'], log: logger })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  git(root, 'rm', '-q', path.join(root, 'shared/b'))
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+
+  git(root, 'checkout', '-q', 'HEAD', '--', path.join(root, 'shared/b'))
+  await rm(path.join(app, 'dist'), { recursive: true })
+  expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nB\n')
+}, 30_000)
+
 it("a dependency's input edited under a deeper dependant never reaches the remote", async () => {
   // mid's save finds lib's input unmoved before app starts, so app's own save
   // has no window over lib: only the sweep once the graph is done finds the
