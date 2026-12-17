@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
+import { addedInput, type InputListing } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
 import { commandWindows } from '../src/orchestrator/command-windows.js'
 import type { ExecuteArgs } from '../src/orchestrator/execute-task.js'
@@ -131,4 +132,59 @@ it('a task marked dirty while a save awaits is still asked by that save', async 
   release()
   // Before the fix: the walk was taken before the window; app saved over B.
   expect((await checking)?.file).toBe(file('other'))
+})
+
+it('a save reads a folder its tasks share once, however many list it', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
+  const dir = path.join(root, 'a')
+  const file = path.join(dir, 'src/a')
+  await mkdir(path.dirname(file), { recursive: true })
+  writeFileSync(file, 'A\n')
+  const N = 200
+  const nodes = new Map<string, TaskNode>()
+  for (let i = 0; i < N; i++)
+    nodes.set(`a#t${i}`, {
+      id: `a#t${i}`,
+      projectName: 'a',
+      projectDir: dir,
+      taskName: `t${i}`,
+      config: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] } },
+      deps: i === 0 ? [] : [`a#t${i - 1}`],
+      requested: false,
+    } as unknown as TaskNode)
+  const listing: InputListing = {
+    root: dir,
+    workspaceRoot: root,
+    listed: ['src/a'],
+    isInput: () => true,
+    linked: () => false,
+    nested: () => false,
+    prefixes: ['src'],
+    literals: [],
+  }
+  // Listed after every write here: only a read finds nothing new.
+  const listedAt = Date.now() + 60_000
+  const added = (quick?: boolean) =>
+    addedInput([listing], new Set([file]), listedAt, undefined, quick)
+  const keyed = new KeyedTasks(nodes, 0, 0, commandWindows())
+  const run = {
+    workspaceRoot: root,
+    cacheDir: root,
+    cache: { memo: { hashFile: async () => 'A' } },
+  }
+  const args = (i: number) =>
+    ({ node: nodes.get(`a#t${i}`)!, run, executor: {} }) as unknown as ExecuteArgs
+  const since = fs.lstatSync(file).ctimeMs + 10_000
+  for (let i = 0; i < N; i++) {
+    keyed.dispatched(args(i))
+    keyed.ran(args(i), { facts: [{ path: file, digest: 'A', since }], added }, since)
+  }
+  const reads = spyOn(fs, 'readdirSync')
+  try {
+    expect(await keyed.moved(args(N - 1))).toBeUndefined()
+    // Before the fix: once per task under the save, N - 1.
+    expect(reads.mock.calls.filter(([p]) => p === path.join(dir, 'src')).length).toBe(1)
+  } finally {
+    reads.mockRestore()
+  }
 })

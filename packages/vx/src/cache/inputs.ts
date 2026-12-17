@@ -9,6 +9,7 @@ import path from 'node:path'
 import {
   chmodSync,
   type Dirent,
+  type Stats,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -3534,11 +3535,11 @@ function addedTo(
     let entries
     let moved
     try {
-      const st = lstatOrAbsent(abs)
+      const st = dirStat(abs)
       if (st === undefined) continue
       moved = !before(st.ctimeMs, listedAt)
       if (quick && !moved) continue
-      entries = readdirSync(abs, { withFileTypes: true })
+      entries = dirEntries(abs)
     } catch {
       // Unreadable here: git answers for the whole directory instead.
       candidates.push(dir)
@@ -3581,6 +3582,53 @@ function addedTo(
   return undefined
 }
 
+/**
+ * One sweep's reads of input folders (`withDirReads`): each folder stat'd
+ * and listed once, however many tasks' listings reach it. A one-project
+ * chain of 3,000 tasks re-read its shared `src/` once per task per save,
+ * 49 s of a 53 s cold run.
+ */
+export interface DirReads {
+  readonly stats: Map<string, Stats | undefined>
+  readonly entries: Map<string, Dirent[]>
+}
+
+export const dirReads = (): DirReads => ({ stats: new Map(), entries: new Map() })
+
+let sweepReads: DirReads | undefined
+
+/** Run `fn` (synchronous) with `addedInput`'s folder reads shared through `reads`. */
+export function withDirReads<T>(reads: DirReads | undefined, fn: () => T): T {
+  if (reads === undefined) return fn()
+  const outer = sweepReads
+  sweepReads = reads
+  try {
+    return fn()
+  } finally {
+    sweepReads = outer
+  }
+}
+
+function dirStat(abs: string): Stats | undefined {
+  const reads = sweepReads
+  if (reads === undefined) return lstatOrAbsent(abs)
+  if (reads.stats.has(abs)) return reads.stats.get(abs)
+  const st = lstatOrAbsent(abs)
+  reads.stats.set(abs, st)
+  return st
+}
+
+function dirEntries(abs: string): Dirent[] {
+  const reads = sweepReads
+  if (reads === undefined) return readdirSync(abs, { withFileTypes: true })
+  let entries = reads.entries.get(abs)
+  if (entries === undefined) {
+    entries = readdirSync(abs, { withFileTypes: true })
+    reads.entries.set(abs, entries)
+  }
+  return entries
+}
+
 /** Whether a ctime is from before the listing, past the racy window. */
 const before = (ctimeMs: number, listedAt: number): boolean =>
   ctimeMs < listedAt - racyWindowMs(ctimeMs, FILE_HASH_RACY_MS)
@@ -3599,10 +3647,10 @@ function unlistedMoved(l: InputListing, abs: string, rel: string, listedAt: numb
     const [at, atRel] = stack.pop()!
     let entries
     try {
-      const st = lstatOrAbsent(at)
+      const st = dirStat(at)
       if (st === undefined || !st.isDirectory()) continue
       if (!before(st.ctimeMs, listedAt)) return true
-      entries = readdirSync(at, { withFileTypes: true })
+      entries = dirEntries(at)
     } catch {
       return true
     }

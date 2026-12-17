@@ -1390,6 +1390,14 @@ export function addedInput(
   quick?: boolean, // read only the listed directories that moved: no walk of unlisted ones
 ): string | undefined
 
+// One sweep's folder reads, shared by every addedInput call inside `fn`: each folder stat'd and listed once.
+export interface DirReads {
+  readonly stats: Map<string, Stats | undefined>
+  readonly entries: Map<string, Dirent[]>
+}
+export function dirReads(): DirReads
+export function withDirReads<T>(reads: DirReads | undefined, fn: () => T): T
+
 export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedInputs>
 
 // What a task's files fold to is a function of this token, or undefined (only resolving says).
@@ -1745,6 +1753,9 @@ ignored files, or absent at the key) is walked for a moved ctime
 `quick` reads only the listed directories that moved and walks nothing:
 the look a miss takes just before its first attempt, one `lstat` per
 listed directory when nothing moved.
+Inside `withDirReads`, every call shares one `DirReads`: a save's sweep
+over a one-project chain stats and reads its shared `src/` once, not once
+per task under it.
 
 ### Env resolution rules
 

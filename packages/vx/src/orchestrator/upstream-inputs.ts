@@ -18,7 +18,13 @@ import { lstatSync, statSync } from 'node:fs'
 import { lstat, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { foldedDeps, type TaskNode } from '../graph/index.js'
-import { ABSENT_INPUT, type InputListing } from '../cache/index.js'
+import {
+  ABSENT_INPUT,
+  type DirReads,
+  dirReads,
+  type InputListing,
+  withDirReads,
+} from '../cache/index.js'
 import {
   FILE_HASH_RACY_MS,
   FS_CLOCK_TICK_MS,
@@ -286,6 +292,7 @@ export class KeyedTasks {
     // Another machine runs from the key's inputs.
     const here = args.executor.capabilities?.remote !== true
     let seen: { task: string; file: string; sinceMs: number } | undefined
+    const reads = dirReads()
     const found = (k: Keyed, file: string | undefined): void => {
       if (file !== undefined) seen ??= { task: k.args.node.id, file, sinceMs: k.atMs }
     }
@@ -299,7 +306,7 @@ export class KeyedTasks {
         if (here && k.added !== undefined)
           found(
             k,
-            addedOf(k, () => k.added!(true)),
+            addedOf(k, () => k.added!(true), reads),
           )
         continue
       }
@@ -308,7 +315,7 @@ export class KeyedTasks {
           if (!here) return
           let file: string | undefined
           try {
-            file = own.added(true)
+            file = withDirReads(reads, () => own.added(true))
           } catch {
             file = k.args.node.projectDir
           }
@@ -350,6 +357,8 @@ export class KeyedTasks {
       ctimes.set(file, c)
       return c
     }
+    // Its folders likewise: every task of a one-project chain lists the same `src/`.
+    let reads = dirReads()
     // Per project for the sweep: from a fixed `from`, a window only ever
     // adds to the answer, and only by opening, which `opens` counts.
     const answers = new Map<string, boolean>()
@@ -371,11 +380,16 @@ export class KeyedTasks {
     const asked = new Set<string>()
     let walkedAt: number | undefined
     while (walkedAt !== this.opens) {
+      // A window opened during the last pass: what it wrote is read afresh.
+      if (walkedAt !== undefined) {
+        ctimes.clear()
+        reads = dirReads()
+      }
       walkedAt = this.opens
       for (const id of this.dirtyUnder(args.node)) {
         if (asked.has(id) || !this.dirty.has(id)) continue
         asked.add(id)
-        const found = await this.movedOne(id, args, ctimeOf, reached)
+        const found = await this.movedOne(id, args, ctimeOf, reads, reached)
         if (found !== undefined) return found
         if (!this.dirty.has(id)) asked.delete(id)
       }
@@ -387,6 +401,7 @@ export class KeyedTasks {
     id: string,
     args: ExecuteArgs,
     ctimeOf: CtimeOf,
+    reads: DirReads,
     reached: (windows: CommandWindows, dir: string) => boolean,
   ): Promise<{ task: string; file: string; sinceMs: number; ownWrite: boolean } | undefined> {
     const k = this.keyed.get(id)!
@@ -396,7 +411,7 @@ export class KeyedTasks {
       this.dirty.delete(id)
       return undefined
     }
-    const sweep = movedSince(k, args, ctimeOf)
+    const sweep = movedSince(k, args, ctimeOf, reads)
     const file = typeof sweep === 'object' ? await sweep : sweep
     // `ownWrite`: an unchecked task's command may have rewritten a fact's
     // file, which its strategy (`bytesJudge`) would let pass. Not a file new
@@ -566,10 +581,11 @@ export class KeyedTasks {
       ctimes.set(file, c)
       return c
     }
+    const reads = dirReads()
     const moved = new Map<string, { file: string; sinceMs: number }>()
     for (const k of swept) {
       const id = k.args.node.id
-      const sweep = movedSince(k, k.args, ctimeOf)
+      const sweep = movedSince(k, k.args, ctimeOf, reads)
       const file = typeof sweep === 'object' ? await sweep : sweep
       if (file !== undefined) moved.set(id, { file, sinceMs: k.atMs })
     }
@@ -703,6 +719,7 @@ function movedSince(
   k: Keyed,
   dependant: ExecuteArgs,
   ctimeOf: CtimeOf,
+  reads?: DirReads,
 ): string | undefined | Promise<string | undefined> {
   if (k.addedBefore !== undefined) return k.addedBefore
   const at = k.at
@@ -722,11 +739,13 @@ function movedSince(
           ctimeMs <= at ||
           (k.unchecked === true && bytesJudge(k) && ownRewrite(k, dependant, file, ctimeMs)),
       )
-      return moved instanceof Promise ? moved.then((f) => f ?? addedOf(k)) : (moved ?? addedOf(k))
+      return moved instanceof Promise
+        ? moved.then((f) => f ?? addedOf(k, k.added, reads))
+        : (moved ?? addedOf(k, k.added, reads))
     }
-    return addedOf(k)
+    return addedOf(k, k.added, reads)
   }
-  return movedFile(k, dependant, ctimeOf)
+  return movedFile(k, dependant, ctimeOf, reads)
 }
 
 /**
@@ -779,6 +798,7 @@ async function movedFile(
   k: Keyed,
   dependant: ExecuteArgs,
   ctimeOf: CtimeOf,
+  reads?: DirReads,
 ): Promise<string | undefined> {
   const { cache, gitFilesCache } = dependant.run
   // A tracked file's key folds the OID git vouched for when its enumeration
@@ -825,7 +845,7 @@ async function movedFile(
     if (known === undefined) continue
     if ((await cache.memo.hashFile(f).catch(() => undefined)) !== known) return f
   }
-  return goneSinceKey(k, own, ctimeOf) ?? addedOf(k, added)
+  return goneSinceKey(k, own, ctimeOf) ?? addedOf(k, added, reads)
 }
 
 /**
@@ -872,11 +892,11 @@ function goneSinceKey(k: Keyed, listed: OwnInputs, ctimeOf: CtimeOf): string | u
  * A file new to the task's globs since its listing, remembered as `k.addedFile`.
  * A listing that fails (git cannot answer) counts as moved: the save is withheld.
  */
-function addedOf(k: Keyed, added = k.added): string | undefined {
+function addedOf(k: Keyed, added = k.added, reads?: DirReads): string | undefined {
   if (added === undefined) return undefined
   let f: string | undefined
   try {
-    f = added()
+    f = withDirReads(reads, () => added())
   } catch {
     f = k.args.node.projectDir
   }
