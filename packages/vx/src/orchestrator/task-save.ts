@@ -13,7 +13,7 @@ import {
   upstreamInputsHeld,
   upstreamOutputsHeld,
 } from './input-recheck.js'
-import { markUnsaved, saveMiss, unsavedOutputBytes } from './miss-save.js'
+import { markUnsaved, markWrittenOutputs, saveMiss, unsavedOutputBytes } from './miss-save.js'
 import type { MissRun } from './miss-run.js'
 import { forgetUndeclaredWrites } from './task-process.js'
 
@@ -208,6 +208,33 @@ export async function applySave(
       }
     }
     case 'none':
+      // An uncached task's command wrote its outputs after the clean's mark:
+      // unmarked, a dependency keyed since, which read them, looked moved
+      // to every dependant's save (a codegen into a dependency's inputs).
+      if (
+        !policy.cacheable &&
+        args.noDependants !== true &&
+        args.executor.capabilities?.remote !== true &&
+        (outputs.length > 0 || wsOutputs.length > 0)
+      ) {
+        try {
+          await markWrittenOutputs({
+            node,
+            workspaceRoot: args.run.workspaceRoot,
+            nestedProjectDirs,
+            gitFilesCache: args.run.gitFilesCache,
+            outputs,
+            wsOutputs,
+          })
+        } catch (err) {
+          if (!isErrno(err)) throw err
+          forgetUndeclaredWrites(
+            args.node,
+            args.run.gitFilesCache,
+            wsOutputs.length > 0 ? 'workspace' : 'project',
+          )
+        }
+      }
       return { saved: false }
   }
 }

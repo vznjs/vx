@@ -692,3 +692,43 @@ for (const how of ['rm', 'mv'] as const) {
     expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nU\n')
   }, 30_000)
 }
+
+// An uncached codegen writes into its project's build inputs (`inputs.tasks`
+// leaves it out, so build keys the bytes). Its outputs were marked only by
+// the clean before its command, so the write after it read as a move under
+// build's key, and every dependant of build stayed unsaved on every run.
+it("an uncached codegen's write into a dependency's inputs leaves the dependant saved", async () => {
+  await addProject(root, 'lib', {
+    config: `export default { tasks: {
+      gen: { exec: { command: 'sleep 0.1 && cat schema > src/gen.txt' }, inputs: { files: ['schema'] }, outputs: { files: ['src/gen.txt'] } },
+      build: {
+        exec: { command: 'mkdir -p dist && cat src/* > dist/o' }, dependsOn: ['gen'],
+        inputs: { files: ['src/**'], tasks: ['*', '^*', '!gen'] }, outputs: { files: ['dist/**'] }, cache: true,
+      },
+    } }`,
+    files: { schema: 'S\n', 'src/a': 'A\n' },
+  })
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a ../lib/dist/o > dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  git(root, 'add', '-A')
+  git(root, 'commit', '-qm', 'init')
+  const build = async (): Promise<string | undefined> => {
+    status = []
+    const r = await run({ cwd: root, tasks: ['app#build'], log: logger })
+    expect(r.ok).toBe(true)
+    return r.outcomes.find((o) => o.node.id === 'app#build')?.status
+  }
+  expect(await build()).toBe('success')
+  await writeFile(path.join(app, 'src/a'), 'y\n')
+  // lib#build hits; gen rewrote src/gen.txt before lib#build's key was taken.
+  expect(await build()).toBe('success')
+  expect(status.filter((l) => l.includes('changed after'))).toEqual([])
+  // Before the fix: success again, never saved.
+  expect(await build()).toBe('cache-hit')
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('y\nA\nS\n')
+}, 30_000)
