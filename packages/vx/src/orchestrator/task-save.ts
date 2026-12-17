@@ -66,7 +66,7 @@ export async function saveVerdict(
     policy.save &&
     nothingLeftRunning(m, ran) &&
     (await keyStillTrue(m, ran.result, check)) &&
-    upstreamOutputsHeld(m) &&
+    (await upstreamOutputsHeld(m, check)) &&
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
