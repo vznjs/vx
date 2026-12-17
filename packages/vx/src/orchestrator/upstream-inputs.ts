@@ -84,6 +84,11 @@ interface Keyed {
    * names it.
    */
   addedBefore?: string
+  /**
+   * Per dependant, a file its key did not fold, found as that dependant's
+   * command started (`starting`): only that dependant may have read it.
+   */
+  addedFor?: Map<string, string>
 }
 
 /**
@@ -273,6 +278,16 @@ export class KeyedTasks {
    */
   async starting(args: ExecuteArgs): Promise<void> {
     const lists: Promise<unknown>[] = []
+    // Another machine runs from the key's inputs.
+    const here = args.executor.capabilities?.remote !== true
+    // What the command read reaches every task folding its key too (an
+    // uncached one saves nothing that would withhold them).
+    const self = this.keyed.get(args.node.id)
+    const found = (k: Keyed, f: string | undefined): void => {
+      if (f === undefined) return
+      ;(k.addedFor ??= new Map()).set(args.node.id, f)
+      if (self !== undefined) self.addedBefore ??= f
+    }
     for (const id of this.dirtyUnder(args.node)) {
       const k = this.keyed.get(id)
       if (k === undefined) continue
@@ -280,22 +295,23 @@ export class KeyedTasks {
       if (config.inputs === undefined || config.exec?.persistent !== undefined) continue
       if (k.facts !== undefined) {
         // It ran: the look its describe offers, from the same listing.
-        if (k.addedBefore === undefined && k.added !== undefined) {
-          const f = addedOf(k, () => k.added!(true))
-          if (f !== undefined) k.addedBefore = f
-        }
+        if (here && k.added !== undefined)
+          found(
+            k,
+            addedOf(k, () => k.added!(true)),
+          )
         continue
       }
       lists.push(
         (k.files ??= ownInputs(k.args, k.atMs)).then((own) => {
-          if (k.addedBefore !== undefined || k.args.executor.capabilities?.remote === true) return
+          if (!here) return
           let f: string | undefined
           try {
             f = own.added(true)
           } catch {
             f = k.args.node.projectDir
           }
-          if (f !== undefined) k.addedBefore = f
+          found(k, f)
         }),
       )
     }
@@ -682,7 +698,8 @@ function movedSince(
   dependant: ExecuteArgs,
   ctimeOf: CtimeOf,
 ): string | undefined | Promise<string | undefined> {
-  if (k.addedBefore !== undefined) return k.addedBefore
+  const before = k.addedBefore ?? k.addedFor?.get(dependant.node.id)
+  if (before !== undefined) return before
   const at = k.at
   // A write stamped in the tick `at` was read in may be the task's own last
   // one (tsdown's package.json): judged by its bytes. Any later one moved
