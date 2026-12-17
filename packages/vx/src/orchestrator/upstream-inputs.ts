@@ -37,6 +37,15 @@ import { inputStabilityOf } from './task-policy.js'
 import { isPlaceholder } from '../sandbox/index.js'
 
 /** What a dependant's save asks of one task under it. */
+/** A dependency's input files listed again (`ownInputs`), less its own outputs. */
+interface OwnInputs {
+  files: readonly string[]
+  added: () => string | undefined
+  listings: readonly InputListing[]
+  /** Whether a path is one of its own outputs, which its restore or clean writes. */
+  output?: (abs: string) => boolean
+}
+
 interface Keyed {
   args: ExecuteArgs
   /**
@@ -53,11 +62,9 @@ interface Keyed {
    * A hit's input files, listed again on the first dependant's save, and the
    * first file new to its globs since that listing.
    */
-  files?: Promise<{
-    files: readonly string[]
-    added: () => string | undefined
-    listings: readonly InputListing[]
-  }>
+  files?: Promise<OwnInputs>
+  /** Per listing of `files`, the key's snapshot it was diffed with and what that found (`goneSinceKey`). */
+  gone?: WeakMap<InputListing, { was: readonly string[]; paths: readonly string[] }>
   /** Its command ran here: `at` is its end and its own re-check covered the command, unless `unchecked`. */
   ran?: boolean
   /**
@@ -728,7 +735,8 @@ async function movedFile(
       ? k.at - (k.atMs - indexedAtMs)
       : k.at
   k.files ??= ownInputs(k.args, k.atMs)
-  const { files, added, listings } = await k.files
+  const own = await k.files
+  const { files, added } = own
   const { projectDir } = k.args.node
   const listed = (f: string): boolean =>
     (gitFilesCache?.oidsFor(projectDir)?.get(f) ??
@@ -762,7 +770,7 @@ async function movedFile(
     if (known === undefined) continue
     if ((await cache.memo.hashFile(f).catch(() => undefined)) !== known) return f
   }
-  return goneSinceKey(k.args.node, listings, ctimeOf) ?? addedOf(k, added)
+  return goneSinceKey(k, own, ctimeOf) ?? addedOf(k, added)
 }
 
 /**
@@ -770,24 +778,24 @@ async function movedFile(
  * listing came from a later snapshot (`keySnapshotOf`): its tree, taken
  * after a branch switch deleted the file, never names it.
  */
-/** A snapshot's paths as a set, built once for every save that diffs against it. */
-const listedSets = new WeakMap<readonly string[], Set<string>>()
-
-function goneSinceKey(
-  node: TaskNode,
-  listings: readonly InputListing[],
-  ctimeOf: CtimeOf,
-): string | undefined {
-  for (const l of listings) {
-    const was = keySnapshotOf(node, l.root)
+function goneSinceKey(k: Keyed, listed: OwnInputs, ctimeOf: CtimeOf): string | undefined {
+  for (const l of listed.listings) {
+    const was = keySnapshotOf(k.args.node, l.root)
     if (was === undefined || was === l.listed) continue
-    let now = listedSets.get(l.listed)
-    if (now === undefined) listedSets.set(l.listed, (now = new Set(l.listed)))
-    for (const rel of was) {
-      if (now.has(rel) || l.nested(rel) || !l.isInput(rel)) continue
-      const abs = path.resolve(l.root, rel)
-      if (ctimeOf(abs) === undefined) return abs
+    // The diff is walked once per listing and key snapshot: each later save
+    // stats only the paths it found.
+    let seen = (k.gone ??= new WeakMap()).get(l)
+    if (seen === undefined || seen.was !== was) {
+      const now = new Set(l.listed)
+      const paths: string[] = []
+      for (const rel of was) {
+        if (now.has(rel) || l.nested(rel) || !l.isInput(rel)) continue
+        const abs = path.resolve(l.root, rel)
+        if (listed.output?.(abs) !== true) paths.push(abs)
+      }
+      k.gone.set(l, (seen = { was, paths }))
     }
+    for (const abs of seen.paths) if (ctimeOf(abs) === undefined) return abs
   }
   return undefined
 }
@@ -817,14 +825,7 @@ function changedAfter(dir: string, at: number): boolean {
 }
 
 /** A hit's input files less its own outputs, which its restore writes. */
-async function ownInputs(
-  args: ExecuteArgs,
-  keyedAtMs: number,
-): Promise<{
-  files: readonly string[]
-  added: () => string | undefined
-  listings: readonly InputListing[]
-}> {
+async function ownInputs(args: ExecuteArgs, keyedAtMs: number): Promise<OwnInputs> {
   const end = span('miss: list upstream inputs')
   const { node, run } = args
   let listing: Awaited<ReturnType<typeof inputListingOf>>
@@ -843,11 +844,7 @@ async function ownInputs(
   if (own.length === 0 && ws.length === 0) return { files, added, listings }
   const ownOut = outputMatcher(own)
   const wsOut = outputMatcher(ws)
-  return {
-    files: files.filter(
-      (f) => !ownOut(relPosix(node.projectDir, f)) && !wsOut(relPosix(run.workspaceRoot, f)),
-    ),
-    added,
-    listings,
-  }
+  const output = (f: string): boolean =>
+    ownOut(relPosix(node.projectDir, f)) || wsOut(relPosix(run.workspaceRoot, f))
+  return { files: files.filter((f) => !output(f)), added, listings, output }
 }
