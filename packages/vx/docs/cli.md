@@ -2615,8 +2615,8 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 **An edit during the initial run**
 
 - No watcher is armed during the initial run, so an edit made then has no event. vx finds it another way.
-- An edit to the inputs of a task the run was running leaves that task unsaved: its key no longer describes them.
-- The loop then starts its first cycle on it, labelled `<task> inputs, edited during the first run`.
+- An edit to the inputs of a task the run was running leaves that task unsaved: its key no longer describes them. So does a change to a dependency's outputs while it ran.
+- The loop then starts its first cycle on it, labelled `<task>, built from files changed during the first run`.
 - Any other edit (an input of a task that already finished, a new lock) is found as the loop arms.
 - There, a file git lists as untracked or modified, written since the run started by none of its commands, is a change. The first cycle runs on it.
 - git is asked again once the watchers are up, so a save between the two is not lost.

@@ -1250,14 +1250,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1989,
-        "can": 1989,
-        "of": 2058
+        "pass": 1990,
+        "can": 1990,
+        "of": 2059
       },
       "correctness": {
-        "pass": 1654,
-        "can": 1654,
-        "of": 1715
+        "pass": 1655,
+        "can": 1655,
+        "of": 1716
       },
       "efficiency": {
         "pass": 335,
@@ -1280,9 +1280,9 @@
         "of": 195
       },
       "cache": {
-        "pass": 113,
-        "can": 113,
-        "of": 136
+        "pass": 114,
+        "can": 114,
+        "of": 137
       },
       "inputs": {
         "pass": 486,
@@ -1318,13 +1318,13 @@
     "turbo": {
       "all": {
         "pass": 1325,
-        "can": 1733,
-        "of": 2058
+        "can": 1734,
+        "of": 2059
       },
       "correctness": {
         "pass": 1079,
-        "can": 1409,
-        "of": 1715
+        "can": 1410,
+        "of": 1716
       },
       "efficiency": {
         "pass": 246,
@@ -1348,8 +1348,8 @@
       },
       "cache": {
         "pass": 90,
-        "can": 110,
-        "of": 136
+        "can": 111,
+        "of": 137
       },
       "inputs": {
         "pass": 342,
@@ -1385,13 +1385,13 @@
     "nx": {
       "all": {
         "pass": 1351,
-        "can": 1776,
-        "of": 2058
+        "can": 1777,
+        "of": 2059
       },
       "correctness": {
         "pass": 1061,
-        "can": 1440,
-        "of": 1715
+        "can": 1441,
+        "of": 1716
       },
       "efficiency": {
         "pass": 290,
@@ -1415,8 +1415,8 @@
       },
       "cache": {
         "pass": 82,
-        "can": 104,
-        "of": 136
+        "can": 105,
+        "of": 137
       },
       "inputs": {
         "pass": 349,
@@ -1452,13 +1452,13 @@
     "vite-task": {
       "all": {
         "pass": 980,
-        "can": 1337,
-        "of": 2058
+        "can": 1338,
+        "of": 2059
       },
       "correctness": {
         "pass": 822,
-        "can": 1122,
-        "of": 1715
+        "can": 1123,
+        "of": 1716
       },
       "efficiency": {
         "pass": 158,
@@ -1482,8 +1482,8 @@
       },
       "cache": {
         "pass": 74,
-        "can": 90,
-        "of": 136
+        "can": 91,
+        "of": 137
       },
       "inputs": {
         "pass": 315,
@@ -1519,13 +1519,13 @@
     "nix": {
       "all": {
         "pass": 1070,
-        "can": 1358,
-        "of": 2058
+        "can": 1359,
+        "of": 2059
       },
       "correctness": {
         "pass": 920,
-        "can": 1168,
-        "of": 1715
+        "can": 1169,
+        "of": 1716
       },
       "efficiency": {
         "pass": 150,
@@ -1549,8 +1549,8 @@
       },
       "cache": {
         "pass": 86,
-        "can": 107,
-        "of": 136
+        "can": 108,
+        "of": 137
       },
       "inputs": {
         "pass": 348,
@@ -1586,13 +1586,13 @@
     "moon": {
       "all": {
         "pass": 1211,
-        "can": 1649,
-        "of": 2058
+        "can": 1650,
+        "of": 2059
       },
       "correctness": {
         "pass": 967,
-        "can": 1358,
-        "of": 1715
+        "can": 1359,
+        "of": 1716
       },
       "efficiency": {
         "pass": 244,
@@ -1616,8 +1616,8 @@
       },
       "cache": {
         "pass": 87,
-        "can": 110,
-        "of": 136
+        "can": 111,
+        "of": 137
       },
       "inputs": {
         "pass": 352,
@@ -37750,6 +37750,47 @@
           "status": "fail",
           "step": 3,
           "detail": "packages/app/dist/o.txt is \"B\\n\", expected \"A\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/task-over-dependant-of-changed-dependency-output-not-replayed",
+      "ref": "e8040q",
+      "category": "cache",
+      "kind": "correctness",
+      "title": "A task built on a dependant that read a dependency’s output changed mid-build is not replayed",
+      "why": "When a dependency’s built files change while its dependant reads them, the dependant’s result holds bytes no key describes, and so does every task built on that result. Storing only the dependant’s result is not enough: a task one step further on, stored under its own key, comes back after the dependency is put back and ships the changed bytes.",
+      "from": [
+        "upstream-output-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/top/dist/o.txt is \"B\\n\", expected \"A\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/top/dist/o.txt is \"B\\n\", expected \"A\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/top/dist/o.txt is \"B\\n\", expected \"A\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/top/dist/o.txt is \"B\\n\", expected \"A\\n\""
         }
       }
     },

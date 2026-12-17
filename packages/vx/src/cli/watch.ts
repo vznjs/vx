@@ -251,7 +251,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
   let refusedToStart = false
   /** The initial run's failure, when it threw: a later event retries it. */
   let failed: string | undefined
-  /** A task whose inputs the user edited while the initial run ran it: no watcher heard the edit. */
+  /** A task built from files changed while the initial run ran it (its inputs, a dependency's outputs): no watcher heard the change. */
   let drifted: string | undefined
   /** Each task's key as the initial run took it. */
   let keys: ReadonlyMap<string, string> | undefined

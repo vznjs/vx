@@ -1605,7 +1605,8 @@ export function indexStamp(workspaceRoot: string): string {
   }
 }
 
-const driftLabel = (task: string): string => `${task} inputs, edited during the first run`
+const driftLabel = (task: string): string =>
+  `${task}, built from files changed during the first run`
 const GIT_MOVED = 'files, committed or checked out during the first run'
 
 /**

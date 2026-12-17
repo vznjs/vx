@@ -490,7 +490,7 @@ async function onlyCtimeMoved(fact: InputFact, from: number, cache: CacheLayer):
  * kept to an lstat per stamped file: rows stamped in this process come from
  * memory, and no directory, link or span is asked.
  */
-export function upstreamOutputsHeld(m: MissRun): boolean {
+export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<boolean> {
   const { args } = m
   if (args.executor.capabilities?.remote === true) return true
   const deps: TaskOutcome[] = []
@@ -521,9 +521,15 @@ export function upstreamOutputsHeld(m: MissRun): boolean {
   if (moved === undefined) return true
   warnOf(args.log)(
     `[vx] ${args.node.id}: an output of ${moved.node.id} changed while it ran (the task itself, a checkout, a stash, another process) — ` +
-      'the result stands, but is not saved under a key that names the bytes it was built from',
+      (m.policy.cacheable
+        ? 'the result stands, but is not saved under a key that names the bytes it was built from'
+        : 'the result stands, but nothing built on it is saved'),
   )
   forgetUndeclaredWrites(args.node, args.run.gitFilesCache, 'workspace')
+  // Its bytes are not the ones its key names: a dependant folding that key
+  // saved them under it, and hit them after this one ran again.
+  check.unkeyed = true
+  await backdateKeptOutputs(m)
   return false
 }
 

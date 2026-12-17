@@ -1087,7 +1087,10 @@ sibling task or another process that rewrites an ignored `dist`, would
 file bytes no key names. The save checks each dependency's outputs against
 the stamps its save or restore left, and withholds the entry when one
 moved: `[vx] app#build: an output of lib#build changed while it ran (the
-task itself, a checkout, a stash, another process) — …`. A dependant
+task itself, a checkout, a stash, another process) — …`. Every task
+whose key folds the withheld one's saves nothing either (`ran over
+app#build's outputs, …`), and an uncached task with dependants is held
+the same way. A dependant
 that deletes or rewrites a dependency's output is withheld the same way,
 on every run. With local writes off (`--cache-policy local:,remote:rw`, or
 a cache dir vx cannot write) a dependency's fresh files are stamped in
