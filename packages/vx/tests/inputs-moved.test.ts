@@ -1262,6 +1262,51 @@ describe('an input file added during the run', () => {
   )
 
   it(
+    'while a dependency that ran waited for its dependant, and gone again by its save: the entry is withheld',
+    async () => {
+      const lib = await addProject(root, 'lib', {
+        config: `export default { tasks: { hold: {
+          dependsOn: ['gen#build'],
+          exec: { command: 'touch started; while [ ! -f go ]; do sleep 0.01; done' },
+        } } }`,
+      })
+      const gen = await addProject(root, 'gen', {
+        config: `export default { tasks: { build: {
+          exec: { command: 'cat src/* > gen.txt' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['gen.txt'] }, cache: true,
+        } } }`,
+        files: { 'src/in.txt': 'hi\n' },
+      })
+      const app = await addProject(root, 'app', {
+        config: `export default { tasks: { build: {
+          dependsOn: ['gen#build', 'lib#hold'],
+          exec: { command: 'mkdir -p dist; cat ../gen/src/* > dist/out.txt; touch read; while [ ! -f removed ]; do sleep 0.01; done' },
+          inputs: { files: [], tasks: ['gen#build'] }, outputs: { files: ['dist/**'] }, cache: true,
+        } } }`,
+      })
+      await writeFile(
+        path.join(root, '.gitignore'),
+        '.vx/cache/\ndist/\ngen.txt\nstarted\ngo\nread\nremoved\n',
+      )
+      commit()
+      const pending = runTask('app#build')
+      await reached(path.join(lib, 'started'))
+      await writeFile(path.join(gen, 'src', 'new.txt'), 'NEW\n')
+      await writeFile(path.join(lib, 'go'), '')
+      await reached(path.join(app, 'read'))
+      await rm(path.join(gen, 'src', 'new.txt'))
+      await writeFile(path.join(app, 'removed'), '')
+      await pending
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('hi\nNEW\n')
+      await rm(path.join(app, 'dist'), { recursive: true })
+      const again = await runTask('app#build')
+      expect(statusOf(again, 'app#build')).toBe('success')
+      expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('hi\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
     'while an uncached task folding a no-op waited, and gone again by its end: its dependant is withheld',
     async () => {
       const lib = await addProject(root, 'lib', {

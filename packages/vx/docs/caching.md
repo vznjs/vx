@@ -1172,8 +1172,8 @@ before its save was read by the command and gone from the save's look,
 and the entry was filed under the key without it. Its dependants in the
 run withhold theirs, as after any moved input. An uncached task takes the
 same look for its cached dependants, which fold its key, and a dependant
-about to run takes it for each hit or no-op task whose inputs its key
-folds. That look reads only the
+about to run takes it for each task whose inputs its key folds: a hit,
+a no-op, or one that ran. That look reads only the
 listed directories that moved, one `lstat` each when none did: the full
 look there cost a cold run of 400 misses 8%. So it walks no unlisted
 directory, and a file that comes and goes in an empty or ignored-only

@@ -295,7 +295,11 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
             // Said once per key, as a cached task's are once per miss.
             if (newKey) sayInputDeclarations(args, policy, d.inputs)
             return wantsFacts
-              ? { facts: inputs.keyed(d.facts), added: () => d.added(isPlaceholder), described: d }
+              ? {
+                  facts: inputs.keyed(d.facts),
+                  added: (quick?: boolean) => d.added(isPlaceholder, quick),
+                  described: d,
+                }
               : undefined
           },
           () => undefined,
@@ -343,7 +347,10 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
       args,
       described === undefined
         ? unsavedFacts
-        : { facts: inputs.keyed(described.facts), added: () => described.added(isPlaceholder) },
+        : {
+            facts: inputs.keyed(described.facts),
+            added: (quick?: boolean) => described.added(isPlaceholder, quick),
+          },
       policy.save ? m.endedAt : undefined,
       m.addedBefore,
     )

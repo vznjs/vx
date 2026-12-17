@@ -75,7 +75,7 @@ interface Keyed {
    */
   unchecked?: boolean
   /** A miss's file new to its globs since its key, which its command or a dependant's may have read. */
-  added?: () => string | undefined
+  added?: (quick?: boolean) => string | undefined
   /** The last file `addedOf` found new to the task's globs. */
   addedFile?: string
   /**
@@ -241,7 +241,9 @@ export class KeyedTasks {
    */
   ran(
     args: ExecuteArgs,
-    described: { facts: readonly InputFact[]; added?: () => string | undefined } | undefined,
+    described:
+      | { facts: readonly InputFact[]; added?: (quick?: boolean) => string | undefined }
+      | undefined,
     at?: number,
     addedBefore?: string,
   ): void {
@@ -273,9 +275,17 @@ export class KeyedTasks {
     const lists: Promise<unknown>[] = []
     for (const id of this.dirtyUnder(args.node)) {
       const k = this.keyed.get(id)
-      if (k === undefined || k.facts !== undefined) continue
+      if (k === undefined) continue
       const { config } = k.args.node
       if (config.inputs === undefined || config.exec?.persistent !== undefined) continue
+      if (k.facts !== undefined) {
+        // It ran: the look its describe offers, from the same listing.
+        if (k.addedBefore === undefined && k.added !== undefined) {
+          const f = addedOf(k, () => k.added!(true))
+          if (f !== undefined) k.addedBefore = f
+        }
+        continue
+      }
       lists.push(
         (k.files ??= ownInputs(k.args, k.atMs)).then((own) => {
           if (k.addedBefore !== undefined || k.args.executor.capabilities?.remote === true) return
