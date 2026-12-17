@@ -1262,6 +1262,51 @@ describe('an input file added during the run', () => {
   )
 
   it(
+    'while an uncached task folding a no-op waited, and gone again by its end: its dependant is withheld',
+    async () => {
+      const lib = await addProject(root, 'lib', {
+        config: `export default { tasks: { hold: {
+          exec: { command: 'touch started; while [ ! -f go ]; do sleep 0.01; done' },
+        } } }`,
+      })
+      const app = await addProject(root, 'app', {
+        config: `export default { tasks: {
+          srcs: { inputs: { files: ['src/**'] } },
+          build: {
+            dependsOn: ['srcs', 'lib#hold'],
+            exec: { command: 'mkdir -p dist; cat src/* > dist/out.txt; touch read; while [ ! -f removed ]; do sleep 0.01; done' },
+            inputs: { files: [], tasks: ['srcs'] }, outputs: { files: ['dist/**'] },
+          },
+          bundle: {
+            dependsOn: ['build'],
+            exec: { command: 'mkdir -p bundle; cp dist/out.txt bundle/o' },
+            inputs: { files: [] }, outputs: { files: ['bundle/**'] }, cache: true,
+          },
+        } }`,
+        files: { 'src/in.txt': 'hi\n' },
+      })
+      await writeFile(
+        path.join(root, '.gitignore'),
+        '.vx/cache/\ndist/\nbundle/\nstarted\ngo\nread\nremoved\n',
+      )
+      commit()
+      const pending = runTask('app#bundle')
+      await reached(path.join(lib, 'started'))
+      await writeFile(path.join(app, 'src', 'new.txt'), 'NEW\n')
+      await writeFile(path.join(lib, 'go'), '')
+      await reached(path.join(app, 'read'))
+      await rm(path.join(app, 'src', 'new.txt'))
+      await writeFile(path.join(app, 'removed'), '')
+      await pending
+      expect(await readFile(path.join(app, 'bundle', 'o'), 'utf8')).toBe('hi\nNEW\n')
+      const again = await runTask('app#bundle')
+      expect(statusOf(again, 'app#bundle')).toBe('success')
+      expect(await readFile(path.join(app, 'bundle', 'o'), 'utf8')).toBe('hi\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
     'in a directory created during the run: the entry is withheld',
     async () => {
       await addedDuring('src/sub/new.txt')
