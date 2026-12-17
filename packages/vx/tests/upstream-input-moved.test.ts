@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, it } from 'bun:test'
 import type { RemoteCacheLayer } from '../src/cache/index.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
-import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { addProject, git, makeWorkspace } from './helpers/workspace.js'
 
 let root: string
 let marks: string
@@ -63,6 +63,88 @@ it("a dependency's input edited while the dependant runs leaves the dependant un
   await rm(path.join(app, 'dist'), { recursive: true })
   expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
   expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+}, 30_000)
+
+for (const warm of [false, true])
+  it(`a no-op dependency's input deleted mid-run leaves its dependant unsaved${warm ? ' (warm)' : ''}`, async () => {
+    // A branch switch mid-run deletes lib's b. lib's gate, which may write
+    // anywhere in lib, drops the run's git snapshot of lib as it ends; app
+    // lists lib#src's inputs after that, from the tree without b. Before the
+    // fix app saved its build without b under the key that folded b, and the
+    // switch back replayed it. Warm, lib#src's key comes from the fold memo,
+    // which resolves no file.
+    const lib = await addProject(root, 'lib', {
+      config: `export default { tasks: {
+      gate: { exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done' }, inputs: { files: [] } },
+      src: { inputs: { files: ['src/**'] } },
+    } }`,
+      files: { 'src/a': 'A\n', 'src/b': 'B\n' },
+    })
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../lib/src/* > dist/o' },
+      dependsOn: ['lib#src', 'lib#gate'], inputs: { files: ['src/**'], tasks: ['lib#src'] },
+      outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'init')
+    if (warm) {
+      await writeFile(path.join(marks, 'go'), '')
+      expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+      await rm(path.join(marks, 'go'))
+      await rm(path.join(marks, 'started'))
+      await writeFile(path.join(app, 'src/a'), 'y\n')
+    }
+    const running = run({ cwd: root, tasks: ['app#build'], log: logger })
+    while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+    git(root, 'rm', '-q', path.join(lib, 'src/b'))
+    await writeFile(path.join(marks, 'go'), '')
+    expect((await running).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+
+    git(root, 'checkout', '-q', 'HEAD', '--', path.join(lib, 'src/b'))
+    await rm(path.join(app, 'dist'), { recursive: true })
+    expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nB\n')
+  }, 30_000)
+
+it("a no-op dependency's workspace input deleted mid-run leaves its dependant unsaved", async () => {
+  // The same switch on a workspace file: lib's gate declares a workspace
+  // output, so its end drops the run's snapshot of the workspace root too.
+  await addProject(root, 'lib', {
+    config: `export default { tasks: {
+      gate: {
+        exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p ../../gen && touch ../../gen/g' },
+        inputs: { files: [] }, outputs: { files: [], workspaceFiles: ['gen/**'] },
+      },
+      src: { inputs: { files: [], workspaceFiles: ['shared/**'] } },
+    } }`,
+  })
+  await Bun.write(path.join(root, 'shared/a'), 'A\n')
+  await Bun.write(path.join(root, 'shared/b'), 'B\n')
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../../shared/* > dist/o' },
+      dependsOn: ['lib#src', 'lib#gate'], inputs: { files: ['src/**'], tasks: ['lib#src'] },
+      outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  git(root, 'add', '-A')
+  git(root, 'commit', '-qm', 'init')
+  const running = run({ cwd: root, tasks: ['app#build'], log: logger })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  git(root, 'rm', '-q', path.join(root, 'shared/b'))
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+
+  git(root, 'checkout', '-q', 'HEAD', '--', path.join(root, 'shared/b'))
+  await rm(path.join(app, 'dist'), { recursive: true })
+  expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\nB\n')
 }, 30_000)
 
 it("a dependency's input edited under a deeper dependant never reaches the remote", async () => {

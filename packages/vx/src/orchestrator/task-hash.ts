@@ -163,6 +163,58 @@ export async function keyOf<T>(derived: Promise<T>): Promise<T> {
 }
 
 /**
+ * The git snapshots each task's last key took its files from, by node:
+ * references to the run cache's own arrays. A save asks
+ * whether a dependency's inputs moved from a listing taken when it first
+ * asks. Once the run dropped the snapshot (an unsandboxed command's
+ * undeclared writes, a withheld save), that listing is the tree as it is
+ * then, and a file the key read and a branch switch deleted in between was
+ * in neither it nor its new names (`goneSinceKey`).
+ */
+const keySnapshots = new WeakMap<TaskNode, readonly string[]>()
+const keyWorkspaceSnapshots = new WeakMap<TaskNode, readonly string[]>()
+
+interface KeySnapshots {
+  own: readonly string[] | undefined
+  ws: readonly string[] | undefined
+}
+
+function noteKeySnapshots(node: TaskNode, taken: KeySnapshots): void {
+  if (taken.own !== undefined) keySnapshots.set(node, taken.own)
+  else keySnapshots.delete(node)
+  if (taken.ws !== undefined) keyWorkspaceSnapshots.set(node, taken.ws)
+  else keyWorkspaceSnapshots.delete(node)
+}
+
+/**
+ * The snapshots a fold memo's files token vouched for, taken with it: a token
+ * stands only while the run's snapshot is the one it digested (`filesDigest`).
+ */
+function tokenSnapshots(args: ComputeHashArgs): KeySnapshots {
+  const cache = args.gitFilesCache
+  const ws = (args.node.config.inputs?.workspaceFiles?.length ?? 0) > 0
+  return {
+    own: cache?.get(args.node.projectDir),
+    ws: ws ? cache?.get(args.workspaceRoot) : undefined,
+  }
+}
+
+/** The snapshots the key's own resolution listed its files from. */
+function listedSnapshots(args: ComputeHashArgs, listings: readonly InputListing[]): KeySnapshots {
+  let own: readonly string[] | undefined
+  let ws: readonly string[] | undefined
+  for (const l of listings) {
+    if (l.root === args.node.projectDir) own = l.listed
+    if (l.root === args.workspaceRoot) ws = l.listed
+  }
+  return { own, ws }
+}
+
+/** The snapshot of `root` that `node`'s last key took its files from, if the run had one. */
+export const keySnapshotOf = (node: TaskNode, root: string): readonly string[] | undefined =>
+  root === node.projectDir ? keySnapshots.get(node) : keyWorkspaceSnapshots.get(node)
+
+/**
  * Resolve every input the key depends on (files, env, upstream hashes, config,
  * forwardArgs) and have the cache layer combine them. Used by `executeTask` and
  * `plan()`.
@@ -189,12 +241,16 @@ async function taskHash(args: ComputeHashArgs): Promise<string> {
     const folds = args.captureInto === undefined ? args.hashCache?.folds : undefined
     const token = folds === undefined ? undefined : filesToken(inputsArgs(args))
     if (folds === undefined || token === undefined) return await derive()
+    const taken = tokenSnapshots(args)
     // The files fold last, so a fold up to them seeded into their token
     // names the key the whole fold would: the files go unresolved.
     const head = foldHead((await resolveKeyInput(args, true)).input)
     const probe = FOLD_PARTS.token(FOLD_MEMO_VERSION, { head, files: token })!
     const known = folds.get(args.node.id, probe)
-    if (known !== undefined) return known
+    if (known !== undefined) {
+      noteKeySnapshots(args.node, taken)
+      return known
+    }
     const key = await derive()
     folds.set(args.node.id, probe, key)
     return key
@@ -260,6 +316,7 @@ export async function keyOrDescribe(
   const folds = args.hashCache?.folds
   const { captureInto: _rows, ...unrowed } = args
   const token = folds === undefined ? undefined : filesToken(inputsArgs(unrowed))
+  const taken = token === undefined ? undefined : tokenSnapshots(args)
   let probe: string | undefined
   // A task with no fold remembered (every task of a first run) resolves
   // nothing apart for its probe: the description's own inputs give the head.
@@ -267,7 +324,10 @@ export async function keyOrDescribe(
     const head = foldHead((await resolveKeyInput(unrowed, true)).input)
     probe = FOLD_PARTS.token(FOLD_MEMO_VERSION, { head, files: token })!
     const known = folds.get(args.node.id, probe)
-    if (known !== undefined) return { hash: known }
+    if (known !== undefined) {
+      noteKeySnapshots(args.node, taken!)
+      return { hash: known }
+    }
   }
   const end = span('task hash')
   try {
@@ -634,9 +694,10 @@ export async function inputListingOf(
 ): Promise<{
   files: readonly string[]
   added: (vxOwn?: (abs: string) => boolean) => string | undefined
+  listings: readonly InputListing[]
 }> {
   const cfg = args.node.config.inputs
-  if (cfg === undefined) return { files: [], added: () => undefined }
+  if (cfg === undefined) return { files: [], added: () => undefined, listings: [] }
   const listedAt = args.gitFilesCache?.enumeratedAtMs ?? keyedAtMs ?? Date.now()
   const { files, workspaceFiles } = cfg
   const resolved = await resolveInputs({
@@ -646,6 +707,7 @@ export async function inputListingOf(
   return {
     files: resolved.files,
     added: (vxOwn) => addedInput(resolved.listings, new Set(resolved.files), listedAt, vxOwn),
+    listings: resolved.listings,
   }
 }
 
@@ -708,6 +770,8 @@ async function resolveKeyInput(
     const secrets = secretMask([process.env, cfg.exec?.env?.define], cfg.exec?.env?.secret)
     throw secrets === null ? err : new UserError(secrets.mask(err.message))
   })
+
+  if (!skipFiles) noteKeySnapshots(args.node, listedSnapshots(args, resolved.listings))
 
   const upstreamPairs = filterUpstreamHashes(
     args.upstream,

@@ -106,6 +106,7 @@ it("a hit's input written after git listed it, before its key, has moved", async
   keyed['keyed'].get('app#build')!.files = Promise.resolve({
     files: [file],
     added: () => undefined,
+    listings: [],
   })
   // Before the fix: judged from the key's time, it had not moved, and the
   // hit's restore stayed newer than the edit.
@@ -152,6 +153,7 @@ it("a dependency's output its restore wrote after git's listing, before a hit's 
   keyed['keyed'].get('app#build')!.files = Promise.resolve({
     files: [file],
     added: () => undefined,
+    listings: [],
   })
   // Before the fix: judged from git's listing, app#test's save was withheld.
   expect(await keyed.moved(args('app#test'))).toBeUndefined()
@@ -181,6 +183,7 @@ it("an untracked input no run wrote, edited after git's listing, before a hit's 
   keyed['keyed'].get('app#build')!.files = Promise.resolve({
     files: [file],
     added: () => undefined,
+    listings: [],
   })
   expect((await keyed.moved(args('app#test')))?.file).toBe(file)
 })
