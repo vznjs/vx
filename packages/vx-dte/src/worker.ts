@@ -1182,8 +1182,8 @@ const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
 /**
  * The files under its outputs a dependant could be blamed for, with their
  * stamps: committed ones that differ from `base` and untracked ones git does
- * not ignore, under its project. An ignored tree (`dist`, `node_modules`) is
- * never walked: no dependant's check reads it.
+ * not ignore, under its project, and its workspace outputs. An ignored tree
+ * in it (`dist`, `node_modules`) is never walked: no dependant's check reads it.
  */
 async function stamped(root: string, base: string, m: RunOrder): Promise<[string, Stamp][]> {
   const own = names(m.project, m.outputs)
@@ -1192,7 +1192,15 @@ async function stamped(root: string, base: string, m: RunOrder): Promise<[string
     changedTracked(root, base, m, () => false),
     untrackedUnder(root, m, []),
   ])
-  const files = [...changed, ...untracked].filter((f) => f !== marker && own(f))
+  // Outside the project, git's checks above see none: its workspace outputs
+  // are listed as they are.
+  const outside = await outputFiles(root, m.project, {
+    files: [],
+    workspaceFiles: m.outputs.workspaceFiles,
+  })
+  const files = [...new Set([...changed, ...untracked, ...outside])].filter(
+    (f) => f !== marker && own(f),
+  )
   const at = await stamps(files.map((f) => path.join(root, f)))
   return files.flatMap((f): [string, Stamp][] => {
     const st = at.get(path.join(root, f))

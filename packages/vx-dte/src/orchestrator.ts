@@ -294,7 +294,7 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly savedAs = new Map<string, string>()
   /** The worker each task last ran on, which its retry goes elsewhere than. */
   private readonly ranOn = new Map<string, string>()
-  /** Tasks whose files come to this disk (not remote-only, not deferred): a dependant keyed here read them. */
+  /** Tasks whose files come to this disk before a dependant is keyed: not remote-only, deferred or trailing. */
   private readonly homes = new Set<string>()
   /** Keys the run's requests named for their dependencies. */
   private readonly upstreamKeys = new Map<string, string>()
@@ -1899,7 +1899,14 @@ export class Orchestrator extends RunReport<Worker> {
     }
     this.savedAs.set(task, key)
     this.ranOn.set(task, a.id)
-    if (job.req.remoteOnly !== true && job.req.download !== 'deferred') this.homes.add(task)
+    // Eager only: a trailing one's dependants took their keys up front, from
+    // the checkout's bytes.
+    if (
+      job.req.remoteOnly !== true &&
+      job.req.download !== 'deferred' &&
+      job.req.download !== 'trailing'
+    )
+      this.homes.add(task)
     else this.homes.delete(task)
     const node = this.o.nodes()?.get(task)
     if (head.exitCode === 0 && node !== undefined && leaves(node))
