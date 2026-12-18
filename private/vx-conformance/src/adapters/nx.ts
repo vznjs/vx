@@ -4,7 +4,7 @@
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { optionalAsOutputs, rootedDefine, type Adapter } from '../adapter.ts'
-import { projectDir, type Selector } from '../spec.ts'
+import { projectDir, type Selector, type TaskSpec } from '../spec.ts'
 
 /** A project-relative glob as Nx spells it; a `!` stays in front. */
 function rooted(glob: string): string {
@@ -129,9 +129,7 @@ export const nx: Adapter = {
             inputs: [
               spec.inputs || spec.rootInputs || spec.runtime ? `${t}-inputs` : 'default',
               // A `^` pattern names no one task, so no one named input: the dependencies' files.
-              ...(spec.dependencyInputs === false ? [] : (spec.dependsOn ?? []))
-                .filter((d) => d.startsWith('^'))
-                .map((d) => (d.includes('*') ? '^default' : `${d}-inputs`)),
+              ...dependencyInputs(spec),
               ...(spec.env ?? []).map((e) => ({ env: e })),
               // Nx's own idiom: the named npm packages, and what they install, key the target.
               ...(spec.external ? [{ externalDependencies: spec.external }] : []),
@@ -243,4 +241,17 @@ interface NxTask {
   cacheStatus: string
   startTime: string
   endTime: string
+}
+
+/**
+ * What a target keys of its project's dependencies. A `^task` dependsOn keys
+ * that task's inputs (Nx's `^production` idiom). With none, `^default`: Nx's
+ * own default inputs carry it, and an Nx user keeps it when writing inputs.
+ */
+function dependencyInputs(spec: TaskSpec): string[] {
+  if (spec.dependencyInputs === false) return []
+  const named = (spec.dependsOn ?? [])
+    .filter((d) => d.startsWith('^'))
+    .map((d) => (d.includes('*') ? '^default' : `${d}-inputs`))
+  return named.length > 0 ? named : ['^default']
 }

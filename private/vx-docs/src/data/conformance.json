@@ -1242,7 +1242,7 @@
   "tools": {
     "vx": "this commit",
     "turbo": "2.11.10",
-    "nx": "24.0.2",
+    "nx": "24.1.1",
     "vite-task": "1.4.0",
     "nix": "2.34.6",
     "moon": "2.6.5"
@@ -1384,17 +1384,17 @@
     },
     "nx": {
       "all": {
-        "pass": 1352,
+        "pass": 1380,
         "can": 1779,
         "of": 2061
       },
       "correctness": {
-        "pass": 1062,
+        "pass": 1100,
         "can": 1443,
         "of": 1718
       },
       "efficiency": {
-        "pass": 290,
+        "pass": 280,
         "can": 336,
         "of": 343
       },
@@ -1404,22 +1404,22 @@
         "of": 295
       },
       "failure": {
-        "pass": 82,
+        "pass": 81,
         "can": 109,
         "of": 153
       },
       "affected": {
-        "pass": 131,
+        "pass": 143,
         "can": 196,
         "of": 196
       },
       "cache": {
-        "pass": 82,
+        "pass": 84,
         "can": 105,
         "of": 137
       },
       "inputs": {
-        "pass": 349,
+        "pass": 363,
         "can": 500,
         "of": 500
       },
@@ -1434,7 +1434,7 @@
         "of": 31
       },
       "env": {
-        "pass": 134,
+        "pass": 135,
         "can": 142,
         "of": 145
       },
@@ -4764,7 +4764,7 @@
         "nx": {
           "status": "fail",
           "step": 1,
-          "detail": "packages/app/seen.txt is \"<0><0></tmp/conf-nx-DfF0vG/.home><a b>\", expected \"<$(id -u)><`id -u`><$HOME><a b>\""
+          "detail": "packages/app/got.txt is \"<0><0></tmp/conf-nx-D1yO7g/.home><a b>\", expected \"<$(id -u)><`id -u`><$HOME><a b>\""
         },
         "vite-task": {
           "status": "n/a",
@@ -10075,9 +10075,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "packages/a/dist/out.txt is \"AAAA\", expected \"BBBB\""
+          "status": "pass"
         },
         "vite-task": {
           "status": "pass"
@@ -10108,9 +10106,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "packages/a/dist/out.txt is \"AAAA\", expected \"BBBB\""
+          "status": "pass"
         },
         "vite-task": {
           "status": "pass"
@@ -10517,7 +10513,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "ran ui#lint, expected it replayed or left out"
         },
         "vite-task": {
           "status": "fail",
@@ -10744,7 +10742,9 @@
           "detail": "packages/a/out.txt is \"V1\\n\", expected \"V2\\n\""
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 6,
+          "detail": "packages/a/out.txt is \"V1\\n\", expected \"V2\\n\""
         },
         "vite-task": {
           "status": "fail",
@@ -11285,9 +11285,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run a#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "pass"
@@ -11318,9 +11316,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run a#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "pass"
@@ -16579,8 +16575,8 @@
         },
         "nx": {
           "status": "fail",
-          "step": 5,
-          "detail": "play 1 of 5: packages/a/dist/x.txt is \"x1\\n\", expected \"x2\\n\""
+          "step": 11,
+          "detail": "play 1 of 5: packages/a/dist/x.txt is \"x2\\n\", a stale result"
         },
         "vite-task": {
           "status": "fail",
@@ -20213,9 +20209,7 @@
           "detail": "packages/[lib]/dist/o is \"initial\", expected \"modified\""
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "packages/[lib]/dist/o is \"initial\", expected \"modified\""
+          "status": "pass"
         },
         "vite-task": {
           "status": "pass"
@@ -21273,7 +21267,7 @@
         "nx": {
           "status": "fail",
           "step": 1,
-          "detail": "packages/a/args.txt is \"<sp ace><two\\nlines><it's><q><{\\\"a\\\":1}></tmp/conf-nx-0K8XL0/.home><&&><->\", expected \"<><sp ace><two\\nlines><it's><\\\"q\\\"><{\\\"a\\\":1}><$HOME><&&><->\""
+          "detail": "packages/a/args.txt is \"<sp ace><two\\nlines><it's><q><{\\\"a\\\":1}></tmp/conf-nx-DxDpK3/.home><&&><->\", expected \"<><sp ace><two\\nlines><it's><\\\"q\\\"><{\\\"a\\\":1}><$HOME><&&><->\""
         },
         "vite-task": {
           "status": "pass"
@@ -21368,9 +21362,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 5,
-          "detail": "did not run a#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -21408,9 +21400,7 @@
           "detail": "did not run c#build"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run b#build, c#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -21446,7 +21436,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 4,
+          "detail": "ran a#build, expected it replayed or left out"
         },
         "vite-task": {
           "status": "pass"
@@ -21519,7 +21511,7 @@
         "nx": {
           "status": "fail",
           "step": 4,
-          "detail": "did not run a#build"
+          "detail": "ran b#build, expected it replayed or left out"
         },
         "vite-task": {
           "status": "fail",
@@ -21627,9 +21619,7 @@
           "detail": "did not run a#build"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run a#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -21667,9 +21657,7 @@
           "detail": "did not run lib#build"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run lib#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -21705,7 +21693,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 4,
+          "detail": "ran other#build, expected it replayed or left out"
         },
         "vite-task": {
           "status": "pass"
@@ -21739,9 +21729,7 @@
           "detail": "did not run lib#build"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run lib#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -21851,9 +21839,7 @@
           "detail": "did not run lib#build"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run lib#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -21970,9 +21956,7 @@
           "detail": "did not run lib#build"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run lib#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -22082,9 +22066,7 @@
           "detail": "did not run a#build"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run a#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -22160,9 +22142,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run n#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -22198,7 +22178,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 4,
+          "detail": "ran a#build, expected it replayed or left out"
         },
         "vite-task": {
           "status": "pass"
@@ -22230,9 +22212,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run b#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -22268,7 +22248,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 4,
+          "detail": "ran a#build, expected it replayed or left out"
         },
         "vite-task": {
           "status": "pass"
@@ -22437,9 +22419,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run lib#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -22658,9 +22638,7 @@
           "detail": "did not run lib#build"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run lib#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -22696,7 +22674,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "ran other#build, expected it replayed or left out"
         },
         "vite-task": {
           "status": "pass"
@@ -22767,9 +22747,7 @@
           "detail": "did not run lib#build"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run lib#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -22841,9 +22819,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run a#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -23002,7 +22978,9 @@
           "detail": "No turbo.json task key names which installed packages key a task; each package is keyed on all of its own."
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 5,
+          "detail": "ran a#build, expected it replayed or left out"
         },
         "vite-task": {
           "status": "n/a",
@@ -24958,9 +24936,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "ran a#build, expected it replayed or left out"
+          "status": "pass"
         },
         "vite-task": {
           "status": "pass"
@@ -26167,7 +26143,9 @@
           "detail": "succeeded, expected a failure"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/a/cleaned.txt is missing, expected \"cleaned\\n\""
         },
         "vite-task": {
           "status": "fail",
@@ -26205,7 +26183,9 @@
           "detail": "packages/a/cleaned.txt is missing, expected \"cleaned\\n\""
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/a/cleaned.txt is missing, expected \"cleaned\\n\""
         },
         "vite-task": {
           "status": "fail",
@@ -26244,7 +26224,7 @@
         "nx": {
           "status": "fail",
           "step": 1,
-          "detail": "packages/a/got.txt is missing, expected \"SIGINT\\n\""
+          "detail": "packages/a/got.txt is \"SIGTERM\\n\", expected \"SIGINT\\n\""
         },
         "vite-task": {
           "status": "pass"
@@ -28701,9 +28681,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 1,
-          "detail": "succeeded, expected a failure"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -29032,7 +29010,7 @@
         "nx": {
           "status": "fail",
           "step": 1,
-          "detail": "packages/app/got.txt is \"SIGTERM\\n\", expected \"SIGINT\\n\""
+          "detail": "packages/app/got.txt is missing, expected \"SIGINT\\n\""
         },
         "vite-task": {
           "status": "n/a",
@@ -29352,9 +29330,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run app#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -29523,9 +29499,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run app#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -29592,9 +29566,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 2,
-          "detail": "did not run app#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -29628,9 +29600,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run app#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -29739,9 +29709,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 5,
-          "detail": "did not run app#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -29907,9 +29875,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 6,
-          "detail": "did not run app#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -31616,7 +31582,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "ran app#test, expected it replayed or left out"
         },
         "vite-task": {
           "status": "n/a",
@@ -31823,9 +31791,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run app#all"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -31960,7 +31926,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "ran app#build, expected it replayed or left out"
         },
         "vite-task": {
           "status": "n/a",
@@ -31993,7 +31961,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "ran app#style, expected it replayed or left out"
         },
         "vite-task": {
           "status": "n/a",
@@ -32546,7 +32516,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "ran app#test, expected it replayed or left out"
         },
         "vite-task": {
           "status": "n/a",
@@ -32580,9 +32552,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run app#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -32617,9 +32587,7 @@
           "detail": "did not run app#check"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run app#check"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -32654,9 +32622,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run app#ship"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -32689,7 +32655,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 7,
+          "detail": "exited 1, expected success"
         },
         "vite-task": {
           "status": "n/a",
@@ -33176,7 +33144,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "wt/.ran exists, expected none"
         },
         "vite-task": {
           "status": "pass"
@@ -37073,9 +37043,7 @@
           "detail": "did not run app#pack"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run app#pack"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -37929,7 +37897,7 @@
         "nx": {
           "status": "fail",
           "step": 3,
-          "detail": "packages/a/dist/out.txt is \"\", expected \"a\\n\""
+          "detail": "packages/a/dist/late.txt is missing, expected \"late\\n\""
         },
         "vite-task": {
           "status": "fail",
@@ -38147,9 +38115,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 5,
-          "detail": "did not run root#check"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -53038,7 +53004,9 @@
           "status": "pass"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 2: ran app#build, expected it replayed or left out"
         },
         "vite-task": {
           "status": "n/a",
@@ -53143,9 +53111,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 1,
-          "detail": "phase 2: after 30 s: did not run app#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -53961,9 +53927,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run b#test, c#test, d#test, e#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -53997,9 +53961,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run d#test, e#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -54032,9 +53994,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run left#test, right#test, top#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -54067,9 +54027,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run top#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -54102,9 +54060,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run u1#test, u2#test, u3#test, u4#test, u5#test, u6#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -54137,9 +54093,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run app#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -54172,9 +54126,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run b2#test, b3#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -54842,9 +54794,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run app#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -54914,7 +54864,7 @@
         "nx": {
           "status": "fail",
           "step": 4,
-          "detail": "ran lib#test, expected it replayed or left out"
+          "detail": "ran lib#test, app#test, expected it replayed or left out"
         },
         "vite-task": {
           "status": "n/a",
@@ -54949,9 +54899,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 4,
-          "detail": "did not run app#test"
+          "status": "pass"
         },
         "vite-task": {
           "status": "n/a",
@@ -56201,7 +56149,9 @@
           "detail": "ran app#test, expected it replayed or left out"
         },
         "nx": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "ran app#test, expected it replayed or left out"
         },
         "vite-task": {
           "status": "n/a",
@@ -63106,7 +63056,7 @@
         "nx": {
           "status": "fail",
           "step": 1,
-          "detail": "packages/app/db-saw.txt is \"api-alive\\n\", expected \"api-gone\\n\""
+          "detail": "packages/app/db-saw.txt is missing, expected \"api-gone\\n\""
         },
         "vite-task": {
           "status": "n/a",
@@ -66596,9 +66546,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "vite-task": {
           "status": "pass"
@@ -67854,7 +67802,7 @@
         "nx": {
           "status": "fail",
           "step": 4,
-          "detail": "app#build started before lib#build finished"
+          "detail": "exited 1, expected success"
         },
         "vite-task": {
           "status": "fail",
@@ -72600,9 +72548,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 8,
-          "detail": "did not run a#build"
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
@@ -72678,9 +72624,7 @@
           "status": "pass"
         },
         "nx": {
-          "status": "fail",
-          "step": 10,
-          "detail": "packages/a/dist/out.txt is \"x\\n\", expected \"one\\n\""
+          "status": "pass"
         },
         "vite-task": {
           "status": "fail",
