@@ -1,4 +1,4 @@
-import { lstatSync, type Stats } from 'node:fs'
+import { lstatSync, type Stats, statfsSync } from 'node:fs'
 import path from 'node:path'
 import type { InputStability, TaskConfig } from '../config.js'
 import {
@@ -16,6 +16,8 @@ import {
   absentOr,
   addedInput,
   behindLink,
+  type Reached,
+  workspaceSpelling,
   committedOutputOids,
   filesToken,
   foldHead,
@@ -448,6 +450,8 @@ export interface InputFact {
   behind?: string
   /** For a link, the task whose input it is: what `behindLink` bounds it by. */
   task?: string
+  /** For a link, the ctime of each path `behindLink` read, as the describe saw it. */
+  behindCtimes?: ReadonlyMap<string, number>
 }
 
 /**
@@ -491,10 +495,13 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // did not fold matching it (a stale entry).
   const hashFile = (f: string): Promise<string> => args.cache.memo.hashFile(f)
   const behind = new Map<string, string>()
+  const behindCtimes = new Map<string, Map<string, number>>()
   await Promise.all(
     sorted.map(async (f, i) => {
-      if (digests[i]!.startsWith('120000:'))
-        behind.set(f, await behindLink(f, hashFile, args.node.id))
+      if (!digests[i]!.startsWith('120000:')) return
+      const reached: Reached = new Map()
+      behind.set(f, await behindLink(f, hashFile, args.node.id, reached))
+      behindCtimes.set(f, new Map([...reached].map(([p, st]) => [p, st.ctimeMs])))
     }),
   )
   // The key folds these same digests: asked again, each file was a second
@@ -523,6 +530,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     if (linked !== undefined) {
       fact.behind = linked
       fact.task = args.node.id
+      fact.behindCtimes = behindCtimes.get(f)!
     }
     return fact
   })
@@ -634,20 +642,7 @@ export async function movedInput(
     }
     // Back since the key folded it gone.
     if (f.digest === ABSENT_INPUT) return f.path
-    // A whole-second stamp may stand for any write in its second (two for
-    // an even one, FAT's tick), one during the command included. No lag
-    // widens it: `commandFrom` is on the file system's clock already. A
-    // stamp a whole grain before it ended before the command: that file
-    // system stamps the command's start a whole second too, and an edit a
-    // second before a run was withheld as moved (ext2, 2026-12-04).
-    const grainMs = stampGrainMs(ctimeMs)
-    if (
-      commandFrom !== undefined &&
-      (ctimeMs > commandFrom ||
-        (grainMs > 0
-          ? ctimeMs > commandFrom - grainMs
-          : ctimeMs === commandFrom && f.ctimeMs !== ctimeMs))
-    ) {
+    if (commandFrom !== undefined && writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) {
       if (byBytes?.(f.path, ctimeMs) !== true) return f.path
       suspects.push(f)
       continue
@@ -660,12 +655,100 @@ export async function movedInput(
   }
   // What a link points to changes without touching the link: each is
   // followed again (links are rare, so a task without one pays nothing).
+  // A file behind it written during the command moved too, whatever it
+  // holds now: edited and put back, its digest matched and the entry saved
+  // the other content's output.
   const hashFile = (file: string): Promise<string> => cache.memo.hashFile(file)
+  // A network file system stamps on its server's clock, not the one
+  // `commandFrom` is read on: there the digest alone judges. Local mounts
+  // share the kernel's.
   for (const f of facts) {
-    if (f.behind !== undefined && (await behindLink(f.path, hashFile, f.task)) !== f.behind)
+    if (f.behind === undefined) continue
+    const reached: Reached | undefined = commandFrom === undefined ? undefined : new Map()
+    if ((await behindLink(f.path, hashFile, f.task, reached)) !== f.behind) return f.path
+    if (reached === undefined || reached.size === 0) continue
+    let linkDev: number
+    try {
+      linkDev = lstatSync(f.path).dev
+    } catch {
       return f.path
+    }
+    for (const [abs, st] of reached) {
+      if (
+        !writtenDuring(st.ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) ||
+        onNetworkFs(abs, st.dev, linkDev)
+      )
+        continue
+      // Outside the workspace no check for another writer can place a
+      // write: only a fine stamp before the start, or at it and seen so by
+      // the describe, is judged by bytes (which matched), and only where
+      // `byBytes` would judge one so.
+      const spelled = workspaceSpelling(f.path, abs)
+      const seen = f.behindCtimes?.get(abs)
+      const byStamp =
+        spelled !== undefined
+          ? byBytes?.(spelled, st.ctimeMs) !== true
+          : byBytes === undefined ||
+            stampGrainMs(st.ctimeMs) > 0 ||
+            st.ctimeMs > commandFrom! ||
+            (st.ctimeMs === commandFrom! && seen !== st.ctimeMs)
+      if (byStamp) return f.path
+    }
   }
   return undefined
+}
+
+/** Linux statfs magics of file systems whose stamps a server's clock sets. */
+const NETWORK_FS = new Set([
+  0x6969, // nfs
+  0x517b, // smb
+  0xff534d42, // cifs
+  0xfe534d42, // smb2
+  0x65735546, // fuse (sshfs, s3fs, …)
+  0x01021997, // 9p
+  0x00c36400, // ceph
+  0x5346414f, // afs
+  0x0bd00bd0, // lustre
+  0x6a656a63, // virtiofs
+  0x786f4256, // vboxsf
+])
+const networkDevs = new Map<number, boolean>()
+
+/**
+ * Whether `abs`, on device `dev`, lies on a network file system: asked once
+ * a device. Where no magic tells (macOS), any device but the link's own.
+ */
+function onNetworkFs(abs: string, dev: number, linkDev: number): boolean {
+  if (process.platform !== 'linux') return dev !== linkDev
+  let known = networkDevs.get(dev)
+  if (known === undefined) {
+    try {
+      // Its folder: a link's own statfs answers for its target's file system.
+      known = NETWORK_FS.has(Number(statfsSync(path.dirname(abs)).type))
+    } catch {
+      known = false
+    }
+    networkDevs.set(dev, known)
+  }
+  return known
+}
+
+/**
+ * Whether a ctime may stand for a write during the command. A whole-second
+ * stamp may stand for any write in its second (two for an even one, FAT's
+ * tick), one during the command included. No lag widens it: `commandFrom`
+ * is on the file system's clock already. A stamp a whole grain before it
+ * ended before the command: that file system stamps the command's start a
+ * whole second too, and an edit a second before a run was withheld as moved
+ * (ext2, 2026-12-04). `seenMs`, the ctime the describe saw, makes a stamp
+ * equal to the start an upstream's write.
+ */
+function writtenDuring(ctimeMs: number, commandFrom: number, seenMs?: number): boolean {
+  const grainMs = stampGrainMs(ctimeMs)
+  return (
+    ctimeMs > commandFrom ||
+    (grainMs > 0 ? ctimeMs > commandFrom - grainMs : ctimeMs === commandFrom && seenMs !== ctimeMs)
+  )
 }
 
 /**

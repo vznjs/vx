@@ -1043,7 +1043,8 @@ describe's stat of the file saw that ctime already, else the command's
 The residual: an upstream's write, the describe and an edit by the
 command all inside one tick, which a kernel since 6.13 stamps apart. A symlinked input is also followed again: the key folds the
 content behind it, which an edit changes without touching the link, and
-a different digest there has moved. When one moved, the task's result stands but no entry is saved,
+a different digest there has moved, as has a file there written during
+the command, whatever it holds by the save (an edit put back). When one moved, the task's result stands but no entry is saved,
 one status line names the file (``[vx] app#format: `packages/app/a.ts`
 changed after its key was taken — …``), and the run forgets what it
 knew about the project, as after an uncached task (§ Cache key

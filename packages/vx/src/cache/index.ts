@@ -43,7 +43,13 @@ export {
 export { encodeEntryInputs } from './save.js'
 export { historyRetentionMs } from './prune.js'
 export { ABSENT_INPUT, absentOr, CACHE_VERSION, foldHead } from './key-fold.js'
-export { behindLink, filesBehind, setLinkBounds } from './linked-inputs.js'
+export {
+  behindLink,
+  filesBehind,
+  type Reached,
+  setLinkBounds,
+  workspaceSpelling,
+} from './linked-inputs.js'
 export {
   addedInput,
   type DirReads,

@@ -598,6 +598,235 @@ describe('a write behind a linked input', () => {
     },
     TIMEOUT,
   )
+
+  // 2026-12-18: behind a link the save asked the bytes alone, so a file
+  // there edited and put back while the command read it matched its digest,
+  // and the entry, saved under the key of the bytes put back, replayed the
+  // edit's output on every later hit.
+  it.each(['a folder', 'a file'])(
+    'a file behind a link to %s, edited and put back during the command, is not saved',
+    async (to) => {
+      const dir = to === 'a folder'
+      await writeFile(path.join(outside, 'f.txt'), 'v\n')
+      const read = dir ? 'src/s/f.txt' : 'src/s'
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'echo edit > ${path.join(outside, 'f.txt')} && cat ${read} > out.txt && echo v > ${path.join(outside, 'f.txt')}' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await symlink(dir ? outside : path.join(outside, 'f.txt'), path.join(app, 'src', 's'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('edit\n')
+      expect(said.join('')).toContain('`packages/a/src/s` changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+    },
+    TIMEOUT,
+  )
+
+  // Review: realpath shows none of the links on the way.
+  it.each([
+    ['the last hop', 'hop', 'v1.txt', 'hop', 'v2.txt'],
+    ['a folder in the target path', 'cur/f.txt', 'd1', 'cur', 'd2'],
+    ['a hop dangling at the key', 'hop', 'missing', 'hop', 'v2.txt'],
+    // `..` after a link climbs from where it points, not from its name.
+    ['a hop past `..` after a link', 'up/../hop', 'v1.txt', 'sub/hop', 'v2.txt'],
+  ])(
+    'a link the chain passes through (%s), repointed and put back during the command, is not saved',
+    async (_, via, was, moved, to) => {
+      await mkdir(path.join(outside, 'd1'))
+      await mkdir(path.join(outside, 'd2'))
+      await writeFile(path.join(outside, 'd1', 'f.txt'), 'v1\n')
+      await writeFile(path.join(outside, 'd2', 'f.txt'), 'v2\n')
+      await writeFile(path.join(outside, 'v1.txt'), 'v1\n')
+      await writeFile(path.join(outside, 'v2.txt'), 'v2\n')
+      await mkdir(path.join(outside, 'sub', 'd'), { recursive: true })
+      await writeFile(path.join(outside, 'sub', 'v1.txt'), 'v1\n')
+      await writeFile(path.join(outside, 'sub', 'v2.txt'), 'v2\n')
+      await symlink(path.join('sub', 'd'), path.join(outside, 'up'))
+      const hop = path.join(outside, moved)
+      await symlink(was, hop)
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'ln -sfn ${to} ${hop} && cat src/s > out.txt && ln -sfn ${was} ${hop}' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await symlink(`${outside}/${via}`, path.join(app, 'src', 's'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('v2\n')
+      expect(said.join('')).toContain('`packages/a/src/s` changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+    },
+    TIMEOUT,
+  )
+
+  // Review: a hop in the task's own outputs, rewritten by every build, keys
+  // as nothing behind; checked by its stamp, the task was never saved.
+  // Review: the hop check asked the boundary, which refuses; a chain only
+  // passing through another project, ending outside every one, keys as before.
+  it(
+    'a link through a hop in another project, ending outside every project, runs and hits',
+    async () => {
+      await writeFile(path.join(outside, 'tool'), 't1\n')
+      const b = await addProject(root, 'b', {
+        config: `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['bin/**'] }, outputs: { files: [] }, cache: true } } }`,
+      })
+      await mkdir(path.join(b, 'bin'))
+      await symlink(path.join(outside, 'tool'), path.join(b, 'bin', 'tool'))
+      await project('src/tool')
+      await symlink('../../b/bin/tool', path.join(app, 'src', 'tool'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('t1\n')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a hop in another project, repointed and put back during the command, is not saved',
+    async () => {
+      await writeFile(path.join(outside, 'v1'), 'v1\n')
+      await writeFile(path.join(outside, 'v2'), 'v2\n')
+      const b = await addProject(root, 'b', {
+        config: `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['bin/**'] }, outputs: { files: [] }, cache: true } } }`,
+      })
+      await mkdir(path.join(b, 'bin'))
+      const hop = path.join(b, 'bin', 'tool')
+      await symlink(path.join(outside, 'v1'), hop)
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'ln -sfn ${outside}/v2 ${hop} && cat src/tool > out.txt && ln -sfn ${outside}/v1 ${hop}' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await symlink('../../b/bin/tool', path.join(app, 'src', 'tool'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('v2\n')
+      expect(said.join('')).toContain('`packages/a/src/tool` changed after its key was taken')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a workspace link through a hop the task rewrites in its outputs is saved',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && ln -sfn ../vendor/v1 dist/current && cat ../../docs/api > out.txt' }, inputs: { files: ['vendor/**'], workspaceFiles: ['docs/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'vendor/v1/f.txt': 'v1\n' },
+      })
+      await mkdir(path.join(app, 'dist'))
+      await symlink('../vendor/v1', path.join(app, 'dist', 'current'))
+      await mkdir(path.join(root, 'docs'))
+      await symlink('../packages/a/dist/current/f.txt', path.join(root, 'docs', 'api'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('v1\n')
+      expect(said.join('')).not.toContain('changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a link through outputs spelled through a link, past a hop the task rewrites, is saved',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && ln -sfn ../vendor/v1 dist/current && cat src/s > out.txt' }, inputs: { files: ['src/**', 'vendor/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n', 'vendor/v1/f.txt': 'v1\n' },
+      })
+      await mkdir(path.join(app, 'build'))
+      await symlink('build', path.join(app, 'dist'))
+      await symlink('../vendor/v1', path.join(app, 'build', 'current'))
+      await symlink('../dist/current/f.txt', path.join(app, 'src', 's'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\nbuild\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(said.join('')).not.toContain('changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a link to an output the task rewrites, through an output folder that is a link, is saved',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'echo gen > dist/gen.txt && cat src/a.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await mkdir(path.join(app, 'build'))
+      await symlink('build', path.join(app, 'dist'))
+      await writeFile(path.join(app, 'build', 'gen.txt'), 'gen\n')
+      await symlink('../dist/gen.txt', path.join(app, 'src', 's'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\nbuild\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(said.join('')).not.toContain('changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a hop past one in the outputs, repointed and put back during the command, is not saved',
+    async () => {
+      await mkdir(path.join(outside, 'v1'))
+      await mkdir(path.join(outside, 'v2'))
+      await writeFile(path.join(outside, 'v1', 'f.txt'), 'v1\n')
+      await writeFile(path.join(outside, 'v2', 'f.txt'), 'v2\n')
+      const sdk = path.join(outside, 'current')
+      await symlink('v1', sdk)
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && ln -sfn ${sdk} dist/current && ln -sfn v2 ${sdk} && cat src/s > out.txt && ln -sfn v1 ${sdk}' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await mkdir(path.join(app, 'dist'))
+      await symlink(sdk, path.join(app, 'dist', 'current'))
+      await symlink('../dist/current/f.txt', path.join(app, 'src', 's'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('v2\n')
+      expect(said.join('')).toContain('`packages/a/src/s` changed after its key was taken')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a link whose target lies past a hop the task rewrites in its outputs is saved',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && ln -sfn ../vendor/v1 dist/current && cat src/s > out.txt' }, inputs: { files: ['src/**', 'vendor/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n', 'vendor/v1/f.txt': 'v1\n' },
+      })
+      await mkdir(path.join(app, 'dist'))
+      await symlink('../vendor/v1', path.join(app, 'dist', 'current'))
+      await symlink('../dist/current/f.txt', path.join(app, 'src', 's'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(said.join('')).not.toContain('changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a link through a hop the task itself rewrites in its outputs is saved',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist/v && ln -sfn v dist/current && echo built > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await symlink('../dist/current', path.join(app, 'src', 'out'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(said.join('')).not.toContain('changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
 })
 
 // Principle 6: a glob never crosses into another project, through a link
