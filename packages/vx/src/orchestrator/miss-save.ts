@@ -218,6 +218,8 @@ export interface SaveMissArgs {
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined
   /** Time the save and size its artifact, for a telemetry sink: one stat. */
   measure?: boolean | undefined
+  /** The attempt's outputs check, asked again (`missingOutputs`): whether it would refuse the disk now. */
+  outputsMissing?: (() => boolean) | undefined
 }
 
 /** What a measured save cost, on the outcome once it lands. */
@@ -381,8 +383,12 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
   // nothing is a glob against the wrong directory.
   const noFiles =
     a.outputs.length + a.wsOutputs.length > 0 && outputFiles.length + wsOutputFiles.length === 0
-  // Empty directories are saved and a hit makes them.
-  const empty = noFiles && tree.emptyDirs.length + wsTree.emptyDirs.length === 0
+  // Empty directories are saved and a hit makes them, unless the attempt's
+  // check would now refuse them: its files were deleted as the task ended,
+  // the folder left standing, and every later hit was up to date with none.
+  const empty =
+    noFiles &&
+    (tree.emptyDirs.length + wsTree.emptyDirs.length === 0 || a.outputsMissing?.() === true)
   const dead = empty
     ? []
     : deadOutputGlobs(

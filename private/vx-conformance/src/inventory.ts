@@ -1253,6 +1253,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'paced-writer',
     'output-dirs-snapshot',
     'output-flood-fairness.unsafe',
+    'output-gone-before-save',
     'output-log',
     'output-memory.unsafe',
     'output-stamps-link',

@@ -1213,6 +1213,7 @@ export interface SaveMissArgs {
   outputDirSnapshots?: OutputDirSnapshot[] | undefined // queued for the snapshots when present (`snapshotWhileRunning`)
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined // the run's save lane; resolves when the save settles, true when it landed
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
+  outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
 }
 export interface SaveFacts {
   saveMs?: number // the save's own time (pack, write, index)
