@@ -674,8 +674,8 @@ export async function movedInput(
       )
         continue
       // Outside the workspace no check for another writer can place a
-      // write: only a stamp before the start, or at it and seen so by the
-      // describe, is judged by bytes (which matched), and only where
+      // write: only a fine stamp before the start, or at it and seen so by
+      // the describe, is judged by bytes (which matched), and only where
       // `byBytes` would judge one so.
       const spelled = workspaceSpelling(f.path, abs)
       const seen = f.behindCtimes?.get(abs)
@@ -683,6 +683,7 @@ export async function movedInput(
         spelled !== undefined
           ? byBytes?.(spelled, st.ctimeMs) !== true
           : byBytes === undefined ||
+            stampGrainMs(st.ctimeMs) > 0 ||
             st.ctimeMs > commandFrom! ||
             (st.ctimeMs === commandFrom! && seen !== st.ctimeMs)
       if (byStamp) return f.path
@@ -702,6 +703,8 @@ const NETWORK_FS = new Set([
   0x00c36400, // ceph
   0x5346414f, // afs
   0x0bd00bd0, // lustre
+  0x6a656a63, // virtiofs
+  0x786f4256, // vboxsf
 ])
 const networkDevs = new Map<number, boolean>()
 

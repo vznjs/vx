@@ -604,7 +604,24 @@ function outputSpellings(bounds: LinkBounds): readonly (readonly [string, string
   if (byTask === undefined) spellingsByRun.set(bounds.run, (byTask = new Map()))
   const known = byTask.get(bounds.taskId)
   if (known !== undefined) return known
-  const files = bounds.run.task(bounds.taskId)?.config.outputs?.files ?? []
+  // The lists `outputsHere` reads: the task's, and those of the tasks it
+  // folds in its own project, the root's `outputs.workspaceFiles` too.
+  const files: string[] = []
+  const seen = new Set<string>()
+  const stack = [bounds.taskId]
+  while (stack.length > 0) {
+    const id = stack.pop()!
+    if (seen.has(id)) continue
+    seen.add(id)
+    const node = bounds.run.task(id)
+    if (node === undefined) continue
+    const dir = realOr(node.projectDir)
+    if (dir === bounds.own) {
+      files.push(...(node.config.outputs?.files ?? []))
+      if (dir === realOr(bounds.root)) files.push(...(node.config.outputs?.workspaceFiles ?? []))
+    }
+    stack.push(...node.deps)
+  }
   const out: (readonly [string, string])[] = []
   for (const g of splitNegations(files).positive.flatMap(braceAlternatives)) {
     const prefix = staticPrefix(normalizeGlob(g))
