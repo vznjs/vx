@@ -1250,14 +1250,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1990,
-        "can": 1990,
-        "of": 2059
+        "pass": 1992,
+        "can": 1992,
+        "of": 2061
       },
       "correctness": {
-        "pass": 1655,
-        "can": 1655,
-        "of": 1716
+        "pass": 1657,
+        "can": 1657,
+        "of": 1718
       },
       "efficiency": {
         "pass": 335,
@@ -1275,9 +1275,9 @@
         "of": 153
       },
       "affected": {
-        "pass": 195,
-        "can": 195,
-        "of": 195
+        "pass": 196,
+        "can": 196,
+        "of": 196
       },
       "cache": {
         "pass": 114,
@@ -1285,9 +1285,9 @@
         "of": 137
       },
       "inputs": {
-        "pass": 486,
-        "can": 486,
-        "of": 499
+        "pass": 487,
+        "can": 487,
+        "of": 500
       },
       "outputs": {
         "pass": 316,
@@ -1319,12 +1319,12 @@
       "all": {
         "pass": 1325,
         "can": 1734,
-        "of": 2059
+        "of": 2061
       },
       "correctness": {
         "pass": 1079,
         "can": 1410,
-        "of": 1716
+        "of": 1718
       },
       "efficiency": {
         "pass": 246,
@@ -1344,7 +1344,7 @@
       "affected": {
         "pass": 149,
         "can": 193,
-        "of": 195
+        "of": 196
       },
       "cache": {
         "pass": 90,
@@ -1354,7 +1354,7 @@
       "inputs": {
         "pass": 342,
         "can": 480,
-        "of": 499
+        "of": 500
       },
       "outputs": {
         "pass": 239,
@@ -1384,14 +1384,14 @@
     },
     "nx": {
       "all": {
-        "pass": 1379,
-        "can": 1777,
-        "of": 2059
+        "pass": 1380,
+        "can": 1779,
+        "of": 2061
       },
       "correctness": {
-        "pass": 1099,
-        "can": 1441,
-        "of": 1716
+        "pass": 1100,
+        "can": 1443,
+        "of": 1718
       },
       "efficiency": {
         "pass": 280,
@@ -1409,9 +1409,9 @@
         "of": 153
       },
       "affected": {
-        "pass": 142,
-        "can": 195,
-        "of": 195
+        "pass": 143,
+        "can": 196,
+        "of": 196
       },
       "cache": {
         "pass": 84,
@@ -1420,8 +1420,8 @@
       },
       "inputs": {
         "pass": 363,
-        "can": 499,
-        "of": 499
+        "can": 500,
+        "of": 500
       },
       "outputs": {
         "pass": 229,
@@ -1453,12 +1453,12 @@
       "all": {
         "pass": 980,
         "can": 1338,
-        "of": 2059
+        "of": 2061
       },
       "correctness": {
         "pass": 822,
         "can": 1123,
-        "of": 1716
+        "of": 1718
       },
       "efficiency": {
         "pass": 158,
@@ -1478,7 +1478,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 195
+        "of": 196
       },
       "cache": {
         "pass": 74,
@@ -1488,7 +1488,7 @@
       "inputs": {
         "pass": 315,
         "can": 481,
-        "of": 499
+        "of": 500
       },
       "outputs": {
         "pass": 213,
@@ -1520,12 +1520,12 @@
       "all": {
         "pass": 1070,
         "can": 1359,
-        "of": 2059
+        "of": 2061
       },
       "correctness": {
         "pass": 920,
         "can": 1169,
-        "of": 1716
+        "of": 1718
       },
       "efficiency": {
         "pass": 150,
@@ -1545,7 +1545,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 195
+        "of": 196
       },
       "cache": {
         "pass": 86,
@@ -1555,7 +1555,7 @@
       "inputs": {
         "pass": 348,
         "can": 437,
-        "of": 499
+        "of": 500
       },
       "outputs": {
         "pass": 237,
@@ -1587,12 +1587,12 @@
       "all": {
         "pass": 1211,
         "can": 1650,
-        "of": 2059
+        "of": 2061
       },
       "correctness": {
         "pass": 967,
         "can": 1359,
-        "of": 1716
+        "of": 1718
       },
       "efficiency": {
         "pass": 244,
@@ -1612,7 +1612,7 @@
       "affected": {
         "pass": 153,
         "can": 194,
-        "of": 195
+        "of": 196
       },
       "cache": {
         "pass": 87,
@@ -1622,7 +1622,7 @@
       "inputs": {
         "pass": 352,
         "can": 497,
-        "of": 499
+        "of": 500
       },
       "outputs": {
         "pass": 196,
@@ -23063,6 +23063,80 @@
         "nix": {
           "status": "n/a",
           "detail": "A derivation is keyed on every input it is given; nothing narrows it to some installed packages by name. Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix. nix-build builds the attributes it is named: no git change selects them."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "No moon task setting names which installed packages key a task; inputs are files, globs and variables."
+        }
+      }
+    },
+    {
+      "id": "inputs/external-root-dependency-change-reruns",
+      "ref": "b7dlfg",
+      "category": "inputs",
+      "kind": "correctness",
+      "title": "A change to a dependency the workspace root declares runs a task again, whatever its external dependencies name",
+      "why": "A project lists the packages it uses, but the root’s are not its to choose: a compiler, a test runner or a config the whole workspace shares runs every task. Here the root moves `r` while `a`’s build names only `xx`. A runner that filters the root’s packages by the project’s list replays a build made with the old tool, under a green run.",
+      "from": [
+        "inputs-external",
+        "vx-lockfile/external-per-name"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "No turbo.json task key names which installed packages key a task; each package is keyed on all of its own."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 4,
+          "detail": "did not run a#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "No Vite Task setting names which installed packages key a task."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is keyed on every input it is given; nothing narrows it to some installed packages by name. Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "No moon task setting names which installed packages key a task; inputs are files, globs and variables."
+        }
+      }
+    },
+    {
+      "id": "affected/external-root-dependency-change-selects-task",
+      "ref": "72yjmp",
+      "category": "affected",
+      "kind": "correctness",
+      "title": "A committed change to a dependency the workspace root declares selects a task, whatever its external dependencies name",
+      "why": "The root’s packages reach every project, and no project’s list can rule them out. Here the root moves `r` while `a`’s build names only `xx`. A runner that leaves `a` out of affected never checks the change against it, and the build that ships was made with the old tool.",
+      "from": [
+        "inputs-external",
+        "vx-lockfile/external-per-name"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "No turbo.json task key names which installed packages key a task; each package is keyed on all of its own."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "No Vite Task setting names which installed packages key a task. Vite Task does not select tasks by what git says changed."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is keyed on every input it is given; nothing narrows it to some installed packages by name. nix-build builds the attributes it is named: no git change selects them. Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
         },
         "moon": {
           "status": "n/a",

@@ -1694,7 +1694,7 @@ Use `[]` when a task waits for another only for order: tests that run after `bui
 
 ##### `inputs.external` (optional, default = all)
 
-Which external dependencies count toward this task's key, by name.
+Which of this project's own external dependencies count toward this task's key, by name. The root's always count: the project does not control them.
 
 ```ts
 build: {
@@ -1710,20 +1710,22 @@ build: {
 | `['*', '!lodash']` | all but `lodash`                        |
 | `[]`               | none                                    |
 
-Default: every dependency this project and the root declare, as `['*']`.
+Default: every dependency this project declares, as `['*']`. The root's count whatever the list says.
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
 
-- A lockfile plugin that keys each project answers the names: those this project's and the root's manifests declare, in any dependency field. A workspace package is a name like any other.
-- Each name brings what it reaches; a name both declare brings both. What every name shares (install-wide settings, patches naming no package) stays in the key, `[]` included.
+- A lockfile plugin that keys each project answers the names: those this project's manifest declares, in any dependency field. A workspace package is a name like any other.
+- Each name brings what it reaches. Always in the key, `[]` included: every dependency the root declares, and what every name shares (install-wide settings, patches naming no package).
+- In the root project, the root's dependencies are its own, so the list picks from them.
 - Entries apply in order, last match wins; `!` excludes; `*` is the only wildcard and matches any characters, `/` included.
 - `vx why` names each part: `@vzn/vx-lockfile/bun:clsx`.
-- `--affected` selects the task only through a name it lists, or the shared part.
+- `--affected` selects the task only through a name it lists, a root dependency, or the shared part.
 - `package.json` keys the task only when `inputs.files` covers it (`**` does), and then whole. A lockfile-only update moves only the names that changed.
 - Refused when the config loads: a non-array, an empty or duplicate entry, whitespace, `=`, `..`, a leading `.` or `/`, `?[]{}`, and a list whose first entry is a `!`.
-- Refused by `vx lock`: an exact name nothing declares (a typo, a package only a dependency depends on), and a `!` entry that takes back nothing. A `*` pattern may match none.
+- Refused by `vx lock`: an exact name neither this project nor the root declares (a typo, a package only a dependency depends on), and a `!` entry that takes back nothing.
+- Listing a root dependency is allowed; it is keyed either way. A `*` pattern may match none.
 - Also refused by `vx lock`: the field with no plugin that keys names (Yarn 1, pnpm's `excludeLinksFromLockfile`, `scope: 'workspace'`).
 
 </div>

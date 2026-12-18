@@ -737,9 +737,7 @@ export function lockfileClaim<L = unknown>(
               return Object.fromEntries(
                 ctx.projects.map((p) => [
                   p.name,
-                  Object.keys(externalParts(ext, memberOf(ctx.workspaceRoot, p.dir), undefined))
-                    .filter((n) => n !== '')
-                    .sort(),
+                  declaredNames(ext, memberOf(ctx.workspaceRoot, p.dir)),
                 ]),
               )
             },
@@ -835,9 +833,11 @@ function digestFor(members: ReadonlyMap<string, string>, member: string): string
 
 /**
  * A project's external parts, as `digestFor` folds its digest: its nearest
- * listed member's and the root's. `''` is what every name shares (the
- * install part); each other key a declared name `patterns` selects (all
- * when undefined), a name both declare folding both.
+ * listed member's and the root's. `''` is what every task keys whatever it
+ * lists: what every name shares and, in a project below the root, all of
+ * the root's names, which the project does not control. Each other key is
+ * a name the project itself declares that `patterns` selects (all when
+ * undefined).
  */
 function externalParts(
   ext: ExternalDigests,
@@ -850,21 +850,41 @@ function externalParts(
     dir = slash === -1 ? '.' : dir.slice(0, slash)
   }
   const own = ext.get(dir)
-  const root = dir === '.' ? undefined : ext.get('.')
   const out: Record<string, string> = {}
   if (own === undefined) {
     out[''] = 'no-importer'
     return out
   }
-  out[''] = root === undefined ? own.install : xxh3hex(`${own.install}\0${root.install}`)
-  const names = [...new Set([...own.names.keys(), ...(root?.names.keys() ?? [])])].sort()
-  for (const name of names) {
-    if (!externalSelects(patterns, name)) continue
-    const a = own.names.get(name)
-    const b = root?.names.get(name)
-    out[name] = a !== undefined && b !== undefined ? xxh3hex(`${a}\0${b}`) : (a ?? b)!
+  if (member === '.') {
+    out[''] = own.install
+    for (const name of [...own.names.keys()].sort())
+      if (externalSelects(patterns, name)) out[name] = own.names.get(name)!
+    return out
   }
+  // A project outside every member resolves the root's dependencies only:
+  // it declares none of its own, and the root's are not its to filter.
+  const root = ext.get('.')
+  const mine = dir === '.' ? undefined : own
+  const rootNames = [...(root?.names ?? [])].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  out[''] = xxh3hex(
+    [mine?.install ?? '', root?.install ?? '', ...rootNames.map(([n, d]) => `${n}=${d}`)].join(
+      '\0',
+    ),
+  )
+  for (const name of [...(mine?.names.keys() ?? [])].sort())
+    if (externalSelects(patterns, name)) out[name] = mine!.names.get(name)!
   return out
+}
+
+/**
+ * The names a task of the project at `member` may list: its own and, below
+ * the root, the root's. Listing a root name is allowed though it is keyed
+ * whatever the list says.
+ */
+function declaredNames(ext: ExternalDigests, member: string): string[] {
+  const own = Object.keys(externalParts(ext, member, undefined)).filter((n) => n !== '')
+  const root = member === '.' ? [] : [...(ext.get('.')?.names.keys() ?? [])]
+  return [...new Set([...own, ...root])].sort()
 }
 
 /** The lockfile's member path for a project directory: `.` for the root, POSIX otherwise. */

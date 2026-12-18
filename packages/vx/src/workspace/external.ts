@@ -1,5 +1,5 @@
-// `inputs.external`: which of a project's external dependencies a task's
-// key folds, by name. Core knows only names: what a name is (an npm
+// `inputs.external`: which of a project's own external dependencies a
+// task's key folds, by name; the root's are keyed whatever it lists. Core knows only names: what a name is (an npm
 // package, a crate) and what it reaches is the lockfile claimant's
 // (`FingerprintClaim.external`). Read as `inputs.tasks` is: in order, last
 // match wins, `!` excludes, `*` the only wildcard and it matches any
