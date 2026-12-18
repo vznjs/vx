@@ -16,8 +16,8 @@ export const turbo: Adapter = {
   pkg: 'turbo',
   bins: ['turbo'],
   // dependsOn names tasks exactly; a `*` is no pattern. No per-task time
-  // limit, no retries, no ready line: a persistent task's dependants (where
-  // Turborepo allows any) start at once.
+  // limit, no retries, no ready line: a persistent task runs `with` the tasks
+  // that need it, which start at once.
   // A task always keys on its dependencies' hashes, and nothing keeps a
   // command from the files, network or home it never declared.
   lacks: {
@@ -79,8 +79,20 @@ export const turbo: Adapter = {
         const outputs = spec.rootOutputs
           ? [...(spec.outputs ?? []), ...spec.rootOutputs.map(fromRoot)]
           : spec.outputs
+        // Turborepo refuses a dependency on a persistent task; its docs' way to
+        // have one up while a task runs is `with`.
+        const persistent = (d: string) => {
+          if (d.startsWith('^'))
+            return (p.deps ?? []).some((n) => ws.projects[n]?.tasks?.[d.slice(1)]?.persistent)
+          const at = d.indexOf('#')
+          const [pn, tn] = at > 0 ? [d.slice(0, at), d.slice(at + 1)] : [name, d]
+          return !!ws.projects[pn]?.tasks?.[tn]?.persistent
+        }
+        const deps = spec.dependsOn ?? []
+        const alongside = deps.filter(persistent).map(dep)
         tasks[key(name, t)] = {
-          dependsOn: (spec.dependsOn ?? []).map(dep),
+          dependsOn: deps.filter((d) => !persistent(d)).map(dep),
+          ...(alongside.length > 0 ? { with: alongside } : {}),
           ...(inputs ? { inputs } : {}),
           ...(spec.env ? { env: spec.env } : {}),
           ...(spec.passThrough ? { passThroughEnv: spec.passThrough } : {}),

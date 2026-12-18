@@ -118,7 +118,9 @@ the richest place the tool offers. It decides nothing. Where a tool needs an idi
 mean the same thing, the adapter uses the one its docs teach:
 
 - **Turborepo**: a package.json script per task, a `project#task` entry
-  in turbo.json each; a task without a command has no script. Runs pass `--summarize`; the report is its run summary.
+  in turbo.json each; a task without a command has no script. A dependency
+  on a persistent task is `with`, the way Turborepo's docs keep one running
+  beside a task (it refuses `dependsOn` there). Runs pass `--summarize`; the report is its run summary.
   Watch is `turbo watch`.
 - **Nx**: an `nx:run-commands` target per task (`nx:noop` without a command); each task's inputs are a
   named input, and each `^task` in `dependsOn` adds the dependency's own
@@ -126,7 +128,8 @@ mean the same thing, the adapter uses the one its docs teach:
   `run.json`. Watch is `nx watch --all --initialRun -- nx run-many -t
 <task>`, with the daemon it needs on.
 - **Vite Task**: `run.tasks` in each project's vite.config.ts (an empty
-  `command` list without a command). It selects
+  `command` list without a command); `^build` is `from` every dependency
+  field it takes (`dependencies`, `devDependencies`, `peerDependencies`). It selects
   by package only, runs one task per run and has no watch mode, so
   `affected`, several-task and watch cases are not applicable to it. The report
   is `vp run --last-details`.
