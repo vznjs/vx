@@ -545,15 +545,34 @@ export function inWorkspaceOf(link: string, abs: string): boolean {
  * `taskId`'s `dependsOn` reaches (`otherProject`). A special file (a FIFO, a
  * device) is named, never read: a read can block. Never memoized: an upstream
  * task may write behind the link between two keys. `reached` collects each
- * path read, so a caller can ask when it was last written.
+ * path read, with its stamp taken before its bytes are: what a caller asks
+ * of when it was last written.
  */
 export function behindLink(
   link: string,
   hashFile: (file: string) => Promise<string>,
   taskId?: string,
-  reached?: string[],
+  reached?: Reached,
 ): Promise<string> {
   return follow(link, hashFile, new Set(), boundsOf(link, taskId), reached)
+}
+
+/** Each path a link's content was read from, with its stamp before the read. */
+export type Reached = Map<string, { readonly ctimeMs: number; readonly dev: number }>
+
+function note(reached: Reached, p: string): void {
+  try {
+    const st = lstatSync(p)
+    reached.set(p, { ctimeMs: st.ctimeMs, dev: st.dev })
+  } catch {}
+}
+
+function isDirAt(p: string): boolean {
+  try {
+    return statSync(p).isDirectory()
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -562,7 +581,7 @@ export function behindLink(
  * `..` taken as the kernel takes it, after each link: one repointed and put
  * back moves nothing realpath shows.
  */
-function hopsOf(link: string, bounds: LinkBounds | undefined, into: string[]): void {
+function hopsOf(link: string, bounds: LinkBounds | undefined, into: Reached): void {
   let rest: string[] = [path.basename(link)]
   let at = realOr(path.dirname(link))
   let first = true
@@ -575,8 +594,10 @@ function hopsOf(link: string, bounds: LinkBounds | undefined, into: string[]): v
     }
     const next = path.join(at, name)
     let target: string
+    let st
     try {
-      if (!lstatSync(next).isSymbolicLink()) {
+      st = lstatSync(next)
+      if (!st.isSymbolicLink()) {
         at = next
         continue
       }
@@ -585,8 +606,10 @@ function hopsOf(link: string, bounds: LinkBounds | undefined, into: string[]): v
       return
     }
     // The link itself is the input, checked as its own file. A hop the
-    // task's outputs hold is rewritten by every build.
-    if (!first && !ownOutput(bounds, next)) into.push(next)
+    // task's outputs hold is rewritten by every build: a tree's root too
+    // (`dist` under `dist/**`).
+    if (!first && !ownOutput(bounds, next, isDirAt(next)))
+      into.set(next, { ctimeMs: st.ctimeMs, dev: st.dev })
     first = false
     links++
     if (path.isAbsolute(target)) at = path.sep
@@ -599,7 +622,7 @@ async function follow(
   hashFile: (file: string) => Promise<string>,
   seen: ReadonlySet<string>,
   bounds: LinkBounds | undefined,
-  reached: string[] | undefined,
+  reached: Reached | undefined,
 ): Promise<string> {
   // Whatever lies behind it now (nothing, an output, another project), a
   // hop may have pointed elsewhere while the command read through it.
@@ -624,7 +647,7 @@ async function follow(
   // every commit and index write re-keyed the task. Its target string keys.
   if (real.split(path.sep).includes('.git')) return NOTHING_BEHIND
   if (st.isFile()) {
-    reached?.push(real)
+    if (reached !== undefined) note(reached, real)
     return `file\0${await hashFile(real).catch(absentOr)}`
   }
   if (!st.isDirectory()) return 'special'
@@ -638,7 +661,7 @@ async function follow(
   const parts = await Promise.all(
     behind.map(async (rel) => {
       const abs = path.join(real, rel)
-      reached?.push(abs)
+      if (reached !== undefined) note(reached, abs)
       const id = await hashFile(abs).catch(absentOr)
       return id.startsWith('120000:')
         ? `${rel}\0${id}\0${await follow(abs, hashFile, inner, bounds, reached)}`

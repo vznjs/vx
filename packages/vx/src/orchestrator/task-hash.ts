@@ -17,6 +17,7 @@ import {
   addedInput,
   behindLink,
   inWorkspaceOf,
+  type Reached,
   committedOutputOids,
   filesToken,
   foldHead,
@@ -498,9 +499,9 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   await Promise.all(
     sorted.map(async (f, i) => {
       if (!digests[i]!.startsWith('120000:')) return
-      const reached: string[] = []
+      const reached: Reached = new Map()
       behind.set(f, await behindLink(f, hashFile, args.node.id, reached))
-      behindCtimes.set(f, ctimesOf(reached))
+      behindCtimes.set(f, new Map([...reached].map(([p, st]) => [p, st.ctimeMs])))
     }),
   )
   // The key folds these same digests: asked again, each file was a second
@@ -663,38 +664,28 @@ export async function movedInput(
   // the one `commandFrom` is read on. There the digest alone judges.
   for (const f of facts) {
     if (f.behind === undefined) continue
-    const reached: string[] | undefined = commandFrom === undefined ? undefined : []
+    const reached: Reached | undefined = commandFrom === undefined ? undefined : new Map()
     if ((await behindLink(f.path, hashFile, f.task, reached)) !== f.behind) return f.path
-    if (reached === undefined || reached.length === 0) continue
+    if (reached === undefined || reached.size === 0) continue
     let dev: number
     try {
       dev = lstatSync(f.path).dev
     } catch {
       return f.path
     }
-    for (const [abs, ctimeMs] of ctimesOf(reached, dev)) {
-      if (
-        writtenDuring(ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) &&
-        // Outside the workspace no check for another writer can place a
-        // write: judged by its stamp alone, `mutable` or not.
-        (!inWorkspaceOf(f.path, abs) || byBytes?.(abs, ctimeMs) !== true)
-      )
-        return f.path
+    for (const [abs, st] of reached) {
+      if (st.dev !== dev || !writtenDuring(st.ctimeMs, commandFrom!, f.behindCtimes?.get(abs)))
+        continue
+      // Outside the workspace no check for another writer can place a
+      // write: only a stamp at or before the start is judged by bytes
+      // (which matched), and only where `byBytes` would judge one so.
+      const byStamp = inWorkspaceOf(f.path, abs)
+        ? byBytes?.(abs, st.ctimeMs) !== true
+        : byBytes === undefined || st.ctimeMs > commandFrom!
+      if (byStamp) return f.path
     }
   }
   return undefined
-}
-
-/** Each path's ctime, a gone one and, given `dev`, one on another device left out. */
-function ctimesOf(paths: readonly string[], dev?: number): Map<string, number> {
-  const out = new Map<string, number>()
-  for (const p of paths) {
-    try {
-      const st = lstatSync(p)
-      if (dev === undefined || st.dev === dev) out.set(p, st.ctimeMs)
-    } catch {}
-  }
-  return out
 }
 
 /**

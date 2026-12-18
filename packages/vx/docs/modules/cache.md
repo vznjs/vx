@@ -224,8 +224,11 @@ export function behindLink(
   link: string,
   hashFile: (file: string) => Promise<string>,
   taskId?: string,
-  reached?: string[],
+  reached?: Reached,
 ): Promise<string>
+
+// Each path behindLink read, with its stamp taken before the read.
+export type Reached = Map<string, { readonly ctimeMs: number; readonly dev: number }>
 
 // Set as a run builds its graph: each project, and each task's projectDir
 // and deps, so `behindLink` knows a link's task and the projects its
