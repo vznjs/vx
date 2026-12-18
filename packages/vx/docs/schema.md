@@ -1724,7 +1724,7 @@ Default: every dependency this project declares, as `['*']`. The root's count wh
 - `--affected` selects the task only through a name it lists, a root dependency, or the shared part.
 - `package.json` keys the task only when `inputs.files` covers it (`**` does), and then whole. A lockfile-only update moves only the names that changed.
 - Refused when the config loads: a non-array, an empty or duplicate entry, whitespace, `=`, `..`, a leading `.` or `/`, `?[]{}`, and a list whose first entry is a `!`.
-- Refused by `vx lock`: an exact name this project does not declare (a typo, a root dependency, a package only a dependency depends on), and a `!` entry that takes back nothing. A `*` pattern may match none.
+- Refused by `vx lock`: an exact name neither this project nor the root declares (a typo, a package only a dependency depends on), and a `!` entry that takes back nothing. Listing a root dependency is allowed; it is keyed either way. A `*` pattern may match none.
 - Also refused by `vx lock`: the field with no plugin that keys names (Yarn 1, pnpm's `excludeLinksFromLockfile`, `scope: 'workspace'`).
 
 </div>

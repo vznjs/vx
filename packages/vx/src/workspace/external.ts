@@ -75,7 +75,7 @@ export function validateExternal(list: unknown, where: string): void {
 
 /**
  * The entries of `patterns` that do nothing over `names` (the project's
- * own declared dependencies): a literal naming no dependency
+ * and the root's declared dependencies): a literal naming no dependency
  * (a typo, a transitive package, which is never declared) and a `!` entry
  * that takes back nothing selected before it. A `*` pattern may match
  * none: `@types/*` in a project with no types is no mistake.

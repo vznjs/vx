@@ -179,10 +179,10 @@ it(
     const typo = vx('lock')
     expect(typo.code).not.toBe(0)
     expect(typo.out).toContain('a#t.inputs.external: "nope" does nothing')
-    expect(typo.out).toContain('declared: x, y)')
-    // A root dependency is keyed already: listing it does nothing.
+    expect(typo.out).toContain('declared: x, y, z')
+    // A root dependency may be listed, though it is keyed whatever the list says.
     await project({ t: task(['x', 'z']) })
-    expect(vx('lock').out).toContain('"z" does nothing')
+    expect(vx('lock').code).toBe(0)
     // A `!` taking back nothing an earlier entry selected.
     await project({ t: task(['x', '!y']) })
     expect(vx('lock').out).toContain('"!y" does nothing')
@@ -231,12 +231,42 @@ it(
     expect(r.code).toBe(0)
     const last = JSON.parse(vx('last', '--format', 'json').out) as { tasks: { status: string }[] }
     expect(last.tasks[0]!.status).not.toContain('hit')
-    // It declares no name of its own: listing a root one does nothing.
+    // Listing a root one is allowed.
     await writeFile(
       path.join(root, 'tools/b/vx.config.mjs'),
       `export default ${JSON.stringify({ name: 'b', tasks: { none: task(['z']) } })}\n`,
     )
-    expect(vx('lock').out).toContain('"z" does nothing')
+    expect(vx('lock').code).toBe(0)
+  },
+  TIMEOUT,
+)
+
+it(
+  "the root project filters the root's dependencies as its own",
+  async () => {
+    await project({})
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default ${JSON.stringify({ name: 'ws', tasks: { narrow: task(['z']) } })}\n`,
+    )
+    await deps('install=i1 x=1 y=1', '. install=r1 z=1 w=1')
+    expect(vx('lock').code).toBe(0)
+    const status = () => {
+      expect(vx('run', 'ws#narrow').code).toBe(0)
+      const last = JSON.parse(vx('last', '--format', 'json').out) as {
+        tasks: { status: string }[]
+      }
+      return last.tasks[0]!.status
+    }
+    status()
+    // w is not in its list: a hit.
+    await deps('install=i1 x=1 y=1', '. install=r1 z=1 w=2')
+    expect(vx('lock').code).toBe(0)
+    expect(status()).toContain('hit')
+    // CONTROL: z is.
+    await deps('install=i1 x=1 y=1', '. install=r1 z=2 w=2')
+    expect(vx('lock').code).toBe(0)
+    expect(status()).not.toContain('hit')
   },
   TIMEOUT,
 )

@@ -737,9 +737,7 @@ export function lockfileClaim<L = unknown>(
               return Object.fromEntries(
                 ctx.projects.map((p) => [
                   p.name,
-                  Object.keys(externalParts(ext, memberOf(ctx.workspaceRoot, p.dir), undefined))
-                    .filter((n) => n !== '')
-                    .sort(),
+                  declaredNames(ext, memberOf(ctx.workspaceRoot, p.dir)),
                 ]),
               )
             },
@@ -876,6 +874,17 @@ function externalParts(
   for (const name of [...(mine?.names.keys() ?? [])].sort())
     if (externalSelects(patterns, name)) out[name] = mine!.names.get(name)!
   return out
+}
+
+/**
+ * The names a task of the project at `member` may list: its own and, below
+ * the root, the root's. Listing a root name is allowed though it is keyed
+ * whatever the list says.
+ */
+function declaredNames(ext: ExternalDigests, member: string): string[] {
+  const own = Object.keys(externalParts(ext, member, undefined)).filter((n) => n !== '')
+  const root = member === '.' ? [] : [...(ext.get('.')?.names.keys() ?? [])]
+  return [...new Set([...own, ...root])].sort()
 }
 
 /** The lockfile's member path for a project directory: `.` for the root, POSIX otherwise. */

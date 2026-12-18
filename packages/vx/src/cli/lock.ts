@@ -1715,7 +1715,7 @@ async function checkExternal(
       const shown = names.length > 12 ? `${names.slice(0, 12).join(', ')}, …` : names.join(', ')
       throw new UserError(
         `${at}: ${dead.map((d) => JSON.stringify(d)).join(', ')} ${dead.length === 1 ? 'does' : 'do'} nothing — ` +
-          `an entry names a dependency this project declares (the root's are always keyed), and a \`!\` entry takes back one an earlier entry selected ` +
+          `an entry names a dependency this project or the root declares, and a \`!\` entry takes back one an earlier entry selected ` +
           `(declared: ${shown === '' ? 'none' : shown})`,
         'VX_E_LOCK',
       )
