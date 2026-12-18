@@ -683,6 +683,30 @@ describe('a write behind a linked input', () => {
   )
 
   it(
+    'a hop in another project, repointed and put back during the command, is not saved',
+    async () => {
+      await writeFile(path.join(outside, 'v1'), 'v1\n')
+      await writeFile(path.join(outside, 'v2'), 'v2\n')
+      const b = await addProject(root, 'b', {
+        config: `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['bin/**'] }, outputs: { files: [] }, cache: true } } }`,
+      })
+      await mkdir(path.join(b, 'bin'))
+      const hop = path.join(b, 'bin', 'tool')
+      await symlink(path.join(outside, 'v1'), hop)
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'ln -sfn ${outside}/v2 ${hop} && cat src/tool > out.txt && ln -sfn ${outside}/v1 ${hop}' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await symlink('../../b/bin/tool', path.join(app, 'src', 'tool'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('v2\n')
+      expect(said.join('')).toContain('`packages/a/src/tool` changed after its key was taken')
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a link whose target lies past a hop the task rewrites in its outputs is saved',
     async () => {
       app = await addProject(root, 'a', {

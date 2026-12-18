@@ -16,6 +16,7 @@ import {
   absentOr,
   addedInput,
   behindLink,
+  inWorkspaceOf,
   committedOutputOids,
   filesToken,
   foldHead,
@@ -674,7 +675,9 @@ export async function movedInput(
     for (const [abs, ctimeMs] of ctimesOf(reached, dev)) {
       if (
         writtenDuring(ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) &&
-        byBytes?.(abs, ctimeMs) !== true
+        // Outside the workspace no check for another writer can place a
+        // write: judged by its stamp alone, `mutable` or not.
+        (!inWorkspaceOf(f.path, abs) || byBytes?.(abs, ctimeMs) !== true)
       )
         return f.path
     }

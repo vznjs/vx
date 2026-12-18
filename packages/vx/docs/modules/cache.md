@@ -212,6 +212,10 @@ export function historyRetentionMs(): number
 // a link by the same list.
 export function filesBehind(dir: string): string[]
 
+// Whether abs lies in the workspace whose run bounds link: where the re-check's
+// look for another writer (`inputs.stability: 'mutable'`) can place a write.
+export function inWorkspaceOf(link: string, abs: string): boolean
+
 // The content behind a symlinked input as the key folds it: a file's
 // identity, or a digest of every file `filesBehind` lists, none in another
 // project. The run's re-check compares it again before a miss is saved,

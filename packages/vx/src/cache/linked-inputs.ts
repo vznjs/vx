@@ -528,6 +528,16 @@ function walkBehind(dir: string, bounds: LinkBounds | undefined, spelled?: strin
   return files.sort()
 }
 
+/** Whether `abs` lies in the workspace whose run bounds `link`: where a check for another writer can place it. */
+export function inWorkspaceOf(link: string, abs: string): boolean {
+  const at = realOr(path.dirname(link))
+  for (const root of boundsByRoot.keys()) {
+    const real = realOr(root)
+    if (within(real, at)) return within(real, abs)
+  }
+  return false
+}
+
 /**
  * The content behind the symlink at `link`, as one string: a file's identity
  * (`hashFile` of its real path), a directory's files and theirs, or
@@ -544,12 +554,6 @@ export function behindLink(
   reached?: string[],
 ): Promise<string> {
   return follow(link, hashFile, new Set(), boundsOf(link, taskId), reached)
-}
-
-/** Whether `p` lies in a project other than the link's own: never a refusal, unlike `otherProject`. */
-function inOtherProject(bounds: LinkBounds | undefined, p: string): boolean {
-  const owner = bounds?.projects.find((at) => within(at.dir, p))
-  return owner !== undefined && owner.dir !== bounds!.own
 }
 
 /**
@@ -581,9 +585,8 @@ function hopsOf(link: string, bounds: LinkBounds | undefined, into: string[]): v
       return
     }
     // The link itself is the input, checked as its own file. A hop the
-    // task's outputs hold is rewritten by every build, one in another
-    // project is that project's to key.
-    if (!first && !ownOutput(bounds, next) && !inOtherProject(bounds, next)) into.push(next)
+    // task's outputs hold is rewritten by every build.
+    if (!first && !ownOutput(bounds, next)) into.push(next)
     first = false
     links++
     if (path.isAbsolute(target)) at = path.sep
@@ -598,14 +601,15 @@ async function follow(
   bounds: LinkBounds | undefined,
   reached: string[] | undefined,
 ): Promise<string> {
+  // Whatever lies behind it now (nothing, an output, another project), a
+  // hop may have pointed elsewhere while the command read through it.
+  if (reached !== undefined) hopsOf(link, bounds, reached)
   let real: string
   let st
   try {
     real = realpathSync(link)
     st = statSync(real)
   } catch {
-    // Dangling now: a hop may point where it read during the command.
-    if (reached !== undefined) hopsOf(link, bounds, reached)
     return NOTHING_BEHIND
   }
   if (seen.has(real) || otherProject(bounds, real) || ownOutput(bounds, real, st.isDirectory()))
@@ -619,7 +623,6 @@ async function follow(
   // A repository's own store, as a `.git/**` input names nothing: walked,
   // every commit and index write re-keyed the task. Its target string keys.
   if (real.split(path.sep).includes('.git')) return NOTHING_BEHIND
-  if (reached !== undefined) hopsOf(link, bounds, reached)
   if (st.isFile()) {
     reached?.push(real)
     return `file\0${await hashFile(real).catch(absentOr)}`
