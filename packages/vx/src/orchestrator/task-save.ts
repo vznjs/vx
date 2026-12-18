@@ -209,17 +209,18 @@ export async function applySave(
         return { saved: false }
       }
       try {
-        return {
-          saved: false,
-          unsavedBytes: await markUnsaved({
-            node,
-            workspaceRoot: args.run.workspaceRoot,
-            nestedProjectDirs,
-            gitFilesCache: args.run.gitFilesCache,
-            outputs,
-            wsOutputs,
-          }),
-        }
+        const unsavedBytes = await markUnsaved({
+          node,
+          workspaceRoot: args.run.workspaceRoot,
+          nestedProjectDirs,
+          gitFilesCache: args.run.gitFilesCache,
+          outputs,
+          wsOutputs,
+        })
+        // Withheld for another reason (a process it left, a server gone):
+        // its key still claims outputs that went as it ended.
+        if (outputsGone(m, ran)) check.unkeyed = true
+        return { saved: false, unsavedBytes }
       } catch (err) {
         if (!isErrno(err)) throw err
         // Outputs it cannot list are none it can mark: a reader after it
@@ -255,25 +256,7 @@ export async function applySave(
             outputs,
             wsOutputs,
           })
-          // The attempt found them, so they went as it ended (a `git clean`,
-          // another process): its key names files no longer here, and a
-          // dependant folding it built without them, up to date next run
-          // once they are made again.
-          if (
-            ran.exitCode === 0 &&
-            args.executor.capabilities?.remote !== true &&
-            result.outputs?.kind !== 'deferred' &&
-            missingOutputs([
-              { base: node.projectDir, globs: outputs, nestedDirs: nestedProjectDirs },
-              {
-                base: args.run.workspaceRoot,
-                globs: wsOutputs,
-                nestedDirs: [],
-                scope: 'workspace',
-              },
-            ]).length > 0
-          )
-            check.unkeyed = true
+          if (outputsGone(m, ran)) check.unkeyed = true
         } catch (err) {
           if (!isErrno(err)) throw err
           forgetUndeclaredWrites(
@@ -285,6 +268,33 @@ export async function applySave(
       }
       return { saved: false }
   }
+}
+
+/**
+ * Outputs the attempt found on this disk that went as it ended (a `git
+ * clean`, another process): its key names files no longer here, and a
+ * dependant folding it built without them, up to date the next run once
+ * they are made again. Judged by the attempt's own rule, where it ran here.
+ */
+function outputsGone(m: MissRun, ran: Attempts): boolean {
+  const { args, policy } = m
+  if (
+    ran.exitCode !== 0 ||
+    args.executor.capabilities?.remote === true ||
+    policy.deferred ||
+    ran.result.outputs?.kind === 'deferred'
+  )
+    return false
+  return (
+    missingOutputs([
+      {
+        base: args.node.projectDir,
+        globs: policy.outputs,
+        nestedDirs: args.outputNestedDirs ?? args.nestedProjectDirs,
+      },
+      { base: args.run.workspaceRoot, globs: policy.wsOutputs, nestedDirs: [], scope: 'workspace' },
+    ]).length > 0
+  )
 }
 
 /** A refusal the file system answered (`ENAMETOOLONG`, `ELOOP`, `EACCES`), not a bug of vx's. */

@@ -30,18 +30,41 @@ afterEach(async () => {
 })
 
 it.each([
-  ['a literal output', "['src/gen.txt']", true, 'saveMiss', 'resolveOutputTree'],
-  ['a folder output', "['src/gen/**']", true, 'saveMiss', 'resolveOutputTree'],
+  ['a literal output', "['src/gen.txt']", true, 'saveMiss', 'resolveOutputTree', ''],
+  ['a folder output', "['src/gen/**']", true, 'saveMiss', 'resolveOutputTree', ''],
   // Uncached: its outputs are listed once its command ends, to stamp them.
-  ['an uncached literal output', "['src/gen.txt']", false, 'markWrittenOutputs', 'resolveOutputs'],
-  ['an uncached folder output', "['src/gen/**']", false, 'markWrittenOutputs', 'resolveOutputs'],
+  [
+    'an uncached literal output',
+    "['src/gen.txt']",
+    false,
+    'markWrittenOutputs',
+    'resolveOutputs',
+    '',
+  ],
+  [
+    'an uncached folder output',
+    "['src/gen/**']",
+    false,
+    'markWrittenOutputs',
+    'resolveOutputs',
+    '',
+  ],
+  // A process it left running withholds its save: its outputs are marked.
+  [
+    'a withheld literal output',
+    "['src/gen.txt']",
+    true,
+    'markUnsaved',
+    'resolveOutputs',
+    ' && { sleep 1 >/dev/null 2>&1 & }',
+  ],
 ] as const)(
   '%s gone before its save leaves the dependant unsaved',
-  async (_, outs, cached, caller, fn) => {
+  async (_, outs, cached, caller, fn, tail) => {
     const file = outs.includes('gen/') ? 'src/gen/g.txt' : 'src/gen.txt'
     const app = await addProject(root, 'app', {
       config: `export default { tasks: {
-      gen: { exec: { command: 'mkdir -p ${path.dirname(file)} && cat schema > ${file}' },
+      gen: { exec: { command: 'mkdir -p ${path.dirname(file)} && cat schema > ${file}${tail}' },
         inputs: { files: ['schema'] }, outputs: { files: ${outs} }, cache: ${cached} },
       build: { exec: { command: 'mkdir -p dist && { cat ${file} || echo none; } > dist/o' },
         dependsOn: ['gen'], inputs: { files: ['src/**', '!src/gen.txt', '!src/gen/**'] },
