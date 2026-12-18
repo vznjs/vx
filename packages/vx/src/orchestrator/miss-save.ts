@@ -830,16 +830,11 @@ function statsOf(files: readonly string[], targets = false): Map<string, Stats> 
   for (const f of files) {
     const s = lstatOrAbsent(f)
     if (s === undefined) continue
-    // Taken now, as the save keeps it: an absolute one as the relative link
-    // landing on the same path (archive.ts), which the save writes in place.
+    // Taken now, before a dependant can start: the stamp checks the link
+    // still names it (or, once a save rewrote it, its relative form).
     if (targets && s.isSymbolicLink()) {
       const to = linkTargetBytes(f)
-      if (to !== undefined) {
-        const text = Buffer.from(to).toString('utf8')
-        ;(s as TakenStats).linkTarget = path.isAbsolute(text)
-          ? Buffer.from(path.relative(path.dirname(f), text) || '.')
-          : to
-      }
+      if (to !== undefined) (s as TakenStats).linkTarget = to
     }
     out.set(f, s)
   }

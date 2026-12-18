@@ -78,7 +78,7 @@ function secondOf(statMs: number, datedMs: number): boolean {
   return grain > 0 && datedMs >= statMs && datedMs - statMs < grain
 }
 
-/** Stats taken at a command's end; a link's carry its target as a save keeps it. */
+/** Stats taken at a command's end; a link's carry its target then. */
 export type TakenStats = Stats & { linkTarget?: Uint8Array }
 
 /**
@@ -93,11 +93,28 @@ export function linkTargetBytes(abs: string): Uint8Array | undefined {
   }
 }
 
-/** A link row is current while a link with that target stands there; never followed. */
+/** Whether `now` is the link target `at` taken earlier, or the relative form a save writes. */
+function sameLink(abs: string, at: Uint8Array, now: Uint8Array): boolean {
+  if (Buffer.from(at).equals(now)) return true
+  const text = Buffer.from(at).toString('utf8')
+  if (!path.isAbsolute(text)) return false
+  return Buffer.from(path.relative(path.dirname(abs), text) || '.').equals(now)
+}
+
+/**
+ * A link row is current while a link with that target stands there; never
+ * followed. Not one naming U+FFFD: an entry from before the save refused it
+ * held another name, and its restore is refused.
+ */
 function linkCurrent(abs: string, e: { size: number; mtimeMs: number }): boolean {
   if (!lstatSync(abs).isSymbolicLink()) return false
   const to = linkTargetBytes(abs)
-  return to !== undefined && to.byteLength === e.size && Bun.hash.crc32(to) === e.mtimeMs
+  return (
+    to !== undefined &&
+    to.byteLength === e.size &&
+    Bun.hash.crc32(to) === e.mtimeMs &&
+    !Buffer.from(to).toString('utf8').includes('\uFFFD')
+  )
 }
 
 const SAVED_KEPT = 1024
@@ -763,12 +780,12 @@ export class OutputIndex {
       // A link's row as a save writes it: its target's length and CRC-32. One
       // gone can match nothing, so it reads as moved.
       if (before.isSymbolicLink()) {
-        // Its target as taken with its stats, before a dependant could start
-        // (a save with local writes off then rewrites an absolute link in
-        // place: a new inode), else read now.
-        const to =
-          (before as TakenStats).linkTarget ??
-          (lstatOrAbsent(abs)?.isSymbolicLink() === true ? linkTargetBytes(abs) : undefined)
+        // Its target now, held to the one taken with its stats before a
+        // dependant could start: the same, or the relative link a save with
+        // local writes off rewrote an absolute one to in place.
+        const now = lstatOrAbsent(abs)?.isSymbolicLink() === true ? linkTargetBytes(abs) : undefined
+        const at = (before as TakenStats).linkTarget
+        const to = at === undefined || now === undefined || sameLink(abs, at, now) ? now : undefined
         rows.push({
           path: rel,
           size: to?.byteLength ?? -1,
