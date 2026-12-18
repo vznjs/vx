@@ -559,7 +559,7 @@ function hopsOf(link: string, into: string[]): void {
     return
   }
   let rest = path.resolve(path.dirname(link), to).split(path.sep).filter(Boolean)
-  let at = path.sep
+  let at: string = path.sep
   for (let links = 0; rest.length > 0 && links < 40;) {
     const next = path.join(at, rest.shift()!)
     let target: string
