@@ -436,9 +436,10 @@ export async function saveMiss(
         ]),
     )
     markWritten(a, outputFiles, wsOutputFiles)
-    // Gone only where the attempt found them; an executor that checks none
-    // may have landed none.
-    if (a.outputsMissing === undefined) return { landed: Promise.resolve({}) }
+    // Gone only where the attempt's own rule says so now: an executor that
+    // checks none may have landed none, an additive task added none, and a
+    // socket the attempt counted is no file the save takes.
+    if (a.outputsMissing?.() !== true) return { landed: Promise.resolve({}) }
     return { landed: Promise.resolve({ unkeyed: true }), gone: true }
   }
   if (dead.length > 0) {
