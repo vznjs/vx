@@ -16,8 +16,8 @@ import {
   absentOr,
   addedInput,
   behindLink,
-  inWorkspaceOf,
   type Reached,
+  workspaceSpelling,
   committedOutputOids,
   filesToken,
   foldHead,
@@ -679,9 +679,11 @@ export async function movedInput(
       // Outside the workspace no check for another writer can place a
       // write: only a stamp at or before the start is judged by bytes
       // (which matched), and only where `byBytes` would judge one so.
-      const byStamp = inWorkspaceOf(f.path, abs)
-        ? byBytes?.(abs, st.ctimeMs) !== true
-        : byBytes === undefined || st.ctimeMs > commandFrom!
+      const spelled = workspaceSpelling(f.path, abs)
+      const byStamp =
+        spelled !== undefined
+          ? byBytes?.(spelled, st.ctimeMs) !== true
+          : byBytes === undefined || st.ctimeMs > commandFrom!
       if (byStamp) return f.path
     }
   }

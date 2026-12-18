@@ -538,14 +538,19 @@ function walkBehind(dir: string, bounds: LinkBounds | undefined, spelled?: strin
   return files.sort()
 }
 
-/** Whether `abs` lies in the workspace whose run bounds `link`: where a check for another writer can place it. */
-export function inWorkspaceOf(link: string, abs: string): boolean {
+/**
+ * `abs` (a real path) as the workspace whose run bounds `link` spells it,
+ * or undefined outside it: what a check for another writer, which knows
+ * project folders by that spelling, can place.
+ */
+export function workspaceSpelling(link: string, abs: string): string | undefined {
   const at = realOr(path.dirname(link))
   for (const root of boundsByRoot.keys()) {
     const real = realOr(root)
-    if (within(real, at)) return within(real, abs)
+    if (within(real, at))
+      return within(real, abs) ? path.join(root, path.relative(real, abs)) : undefined
   }
-  return false
+  return undefined
 }
 
 /**
@@ -663,7 +668,9 @@ async function follow(
   // every commit and index write re-keyed the task. Its target string keys.
   if (real.split(path.sep).includes('.git')) return NOTHING_BEHIND
   if (st.isFile()) {
-    if (reached !== undefined) note(reached, real)
+    // The task's own output, through a link no bounds hold (a root
+    // `docs/api -> ../packages/a/out.txt`): every build rewrites it.
+    if (reached !== undefined && !ownOutput(hops, real)) note(reached, real)
     return `file\0${await hashFile(real).catch(absentOr)}`
   }
   if (!st.isDirectory()) return 'special'
@@ -677,7 +684,7 @@ async function follow(
   const parts = await Promise.all(
     behind.map(async (rel) => {
       const abs = path.join(real, rel)
-      if (reached !== undefined) note(reached, abs)
+      if (reached !== undefined && !ownOutput(hops, abs)) note(reached, abs)
       const id = await hashFile(abs).catch(absentOr)
       return id.startsWith('120000:')
         ? `${rel}\0${id}\0${await follow(abs, hashFile, inner, bounds, reached, hops)}`
