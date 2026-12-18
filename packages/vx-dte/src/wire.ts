@@ -97,6 +97,8 @@ const replyMs = (heartbeatMs: number): number =>
  * after one is dead after two, 4 s on the default, and this side
  * dials again before the relay, losing it after two silent, does.
  */
+/** Past this, a frame's answer timer fired late: the process did not run. */
+const LATE_MS = 100
 const answerMs = (heartbeatMs: number): number =>
   Math.min(Math.max(heartbeatMs, MIN_WAIT_MS), REPLY_MS)
 
@@ -938,7 +940,7 @@ async function connect(
         // relay's `joined` notice too, which is sent once. The run waited
         // for a worker that had joined. A full wait again, from now, once:
         // a loop late every time still finds a dead relay.
-        if (again && performance.now() - due > wait / 2) return arm(wait, false)
+        if (again && performance.now() - due > LATE_MS) return arm(wait, false)
         closed(UNANSWERED)
         ws.close()
       }, ms).unref()
