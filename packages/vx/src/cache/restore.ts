@@ -170,11 +170,7 @@ export function declaredName(declared: DeclaredOutputs): (name: string, dir?: bo
         : true
 }
 
-/** Damage a retry proved: a corrupt artifact, not an output path gone again. */
-const isDamage = (err: unknown): boolean =>
-  err instanceof CorruptArtifactError && !(err instanceof OutputPathGoneError)
-
-/** A restore's ENOENT on a path it was laying out: corrupt only if a second restore meets it again. */
+/** A restore's ENOENT on a path it was laying out: the outputs moved under it, so it restores again. */
 class OutputPathGoneError extends CorruptArtifactError {
   constructor(hash: string, cause: unknown) {
     super(hash, 'a path its restore was laying out is gone', cause)
@@ -207,10 +203,10 @@ export async function restoreOutputs(
         await restoreOutputsOnce(ix, hash, projectDir, workspaceRoot, outputs, used, true)
         return
       } catch (again) {
-        // Lost again, or met what the other process left (a folder where a
-        // file goes): it keeps cleaning those outputs (a `vx watch` beside the
-        // run). A miss that keeps the entry; the task's save replaces it.
-        if (err instanceof OutputPathGoneError && !isDamage(again))
+        // Lost again: another process keeps cleaning those outputs (a `vx
+        // watch` beside the run). A miss that keeps the entry; the task's save
+        // replaces it. Any other failure is reported as itself.
+        if (err instanceof OutputPathGoneError && again instanceof OutputPathGoneError)
           throw new ArtifactVanishedError(
             hash,
             'another process removed an output folder as its restore wrote it; kept the entry',
@@ -1078,8 +1074,8 @@ async function restoreOutputsOnce(
       throw new CorruptArtifactError(hash, `${rel} is missing from its stored tree`)
     }
     // A path the restore was laying out, gone: another process removed an
-    // output folder as it wrote there (`rm -rf dist`, a `git clean`), or the
-    // artifact lacks a folder it names. Asked again before the entry goes. A
+    // output folder as it wrote there (`rm -rf dist`, a `git clean`). Asked
+    // again before the entry goes. A
     // rename whose staged file stood names its destination (`destinationGone`).
     const staged = workspaceRoot === undefined ? undefined : stagingRoot(workspaceRoot)
     if (
