@@ -5,8 +5,8 @@
 // run. The dependant's save is withheld when a dependency's output no
 // longer holds what that task left.
 
-import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -14,6 +14,19 @@ import { parseCachePolicy, type RemoteCacheLayer } from '../src/cache/index.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+
+// macOS refuses a file name that is not UTF-8 (EILSEQ).
+function rawNamesWork(): boolean {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-raw-'))
+  try {
+    writeFileSync(Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([0xff])]), '')
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 let root: string
 let marks: string
@@ -111,6 +124,97 @@ it('a dependency output git ignores, rewritten mid-run, is not replayed', async 
   expect(await readFile(path.join(lib, 'dist/o'), 'utf8')).toBe('A\n')
   expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
 }, 30_000)
+
+// A link the dependency wrote, repointed while the dependant ran: the
+// check skipped link rows, so the dependant saved the other target's bytes
+// and hit them once lib restored the link as it was.
+// Uncached, its rows are stamped in memory only, links too.
+it.each([true, false])(
+  'a dependency output link repointed mid-run is not replayed (cached: %p)',
+  async (cached) => {
+    const lib = await addProject(root, 'lib', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a > dist/real && echo OTHER > dist/other && ln -sfn real dist/cur' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: ${cached},
+    } } }`,
+      files: { 'src/a': 'A\n' },
+    })
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cat ../lib/dist/cur > dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'fixture')
+
+    const running = run({ cwd: root, tasks: ['build'], log: logger })
+    while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+    await rm(path.join(lib, 'dist/cur'))
+    await symlink('other', path.join(lib, 'dist/cur'))
+    await writeFile(path.join(marks, 'go'), '')
+    expect((await running).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('OTHER\n')
+
+    await rm(path.join(lib, 'dist'), { recursive: true })
+    await rm(path.join(app, 'dist'), { recursive: true })
+    // Before the fix: lib restored (or, uncached, ran) cur -> real and app
+    // hit, replaying OTHER.
+    expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
+    expect(await readFile(path.join(lib, 'dist/cur'), 'utf8')).toBe('A\n')
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+  },
+  30_000,
+)
+
+// A save refuses a link target that is not UTF-8; an uncached task's rows,
+// in memory, hold its raw bytes. As text both targets were U+FFFD: equal.
+// APFS refuses a name that is not UTF-8.
+it.skipIf(!rawNamesWork())(
+  'a dependency output link repointed between names that are not UTF-8 is not saved over',
+  async () => {
+    const lib = await addProject(root, 'lib', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && sh mk.sh' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: false,
+    } } }`,
+      files: {
+        'src/a': 'A\n',
+        'mk.sh':
+          // Its targets stay out of the outputs: vx refuses an output name that is not UTF-8.
+          'ln -sfn "../keep/$(printf \'\\377\')" dist/cur\n',
+      },
+    })
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cat ../lib/dist/cur > dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nkeep/\n')
+    await mkdir(path.join(lib, 'keep'))
+    const keep = Buffer.from(`${path.join(lib, 'keep')}/`)
+    await writeFile(Buffer.concat([keep, Buffer.from([0xff])]), 'A\n')
+    await writeFile(Buffer.concat([keep, Buffer.from([0xfe])]), 'OTHER\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'fixture')
+
+    const running = run({ cwd: root, tasks: ['build'], log: logger })
+    while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+    await rm(path.join(lib, 'dist/cur'))
+    await symlink(Buffer.from([...Buffer.from('../keep/'), 0xfe]), path.join(lib, 'dist/cur'))
+    await writeFile(path.join(marks, 'go'), '')
+    expect((await running).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('OTHER\n')
+    expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([
+      '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process) — the result stands, but is not saved under a key that names the bytes it was built from',
+    ])
+  },
+  30_000,
+)
 
 // The dependant's bytes are wrong under a right key, so its own dependant,
 // whose key folds that one, saved them too and hit them once the chain ran
@@ -289,6 +393,37 @@ it('a dependency that ran with local writes off leaves its dependant saved', asy
   expect(r.ok).toBe(true)
   expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([])
   expect(r.outcomes.map((o) => o.status)).toEqual(['success', 'success'])
+  expect(store.size).toBe(2)
+}, 30_000)
+
+// Its links too: an absolute one the save rewrites in place, as the relative
+// link landing on the same path, is the link the task left.
+it('with local writes off, a dependency output link the save rewrites leaves its dependant saved', async () => {
+  await addProject(root, 'lib', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a > dist/real && ln -sfn "$PWD/dist/real" dist/cur' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../lib/dist/cur > dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  const { store, remoteCache } = memoryRemote()
+  status = []
+  const r = await run({
+    cwd: root,
+    tasks: ['build'],
+    log: logger,
+    remoteCache,
+    cache: parseCachePolicy('local:,remote:rw'),
+  })
+  expect(r.ok).toBe(true)
+  expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([])
   expect(store.size).toBe(2)
 }, 30_000)
 

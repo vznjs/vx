@@ -356,6 +356,14 @@ export async function planArtifact(args: PackArgs): Promise<ArtifactPlan> {
       // Kept as the link, never read through: no byte of its target enters
       // the artifact.
       const to = await readlinkOf(abs)
+      // Read as text, every byte that is not UTF-8 is U+FFFD: a hit would lay
+      // a link to another name. A restore refuses U+FFFD (an entry saved
+      // before this held it), so a target that holds it is refused here too.
+      if (to.includes('\uFFFD')) {
+        throw new UserError(
+          `${shown} is a symlink whose target is not valid UTF-8 or holds U+FFFD (shown with \uFFFD: ${to}): a hit could not restore it — rename the target, or take the link back with a '!' entry`,
+        )
+      }
       // A venv's `bin/python -> /usr/local/bin/python3` names no checkout, so
       // "make it relative" is no fix to suggest.
       if (path.isAbsolute(to) && args.root !== undefined && !inside(to, args.root)) {
@@ -1146,6 +1154,10 @@ async function linkRefusal(
   nameOf: ReadonlyMap<string, string>,
   realDirs: Map<string, Promise<string>>,
 ): Promise<string | undefined> {
+  // An entry saved before the save refused a target that is not UTF-8 holds
+  // its text, U+FFFD for each such byte: laid, the link names another file.
+  if (to.includes('\uFFFD'))
+    return `archive link ${name} names U+FFFD, a target that was not UTF-8 when saved: ${to}`
   let refused = bound === undefined ? undefined : linkRefused(path.dirname(target), to, bound.dir)
   if (refused === 'out') return `archive link ${name} points out of the ${bound!.where}: ${to}`
   const via = throughLink(path.dirname(target), to, linked)

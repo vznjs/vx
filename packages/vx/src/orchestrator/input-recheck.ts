@@ -14,6 +14,7 @@ import {
 import {
   digestOrAbsent,
   LINK_MODE,
+  linkTargetBytes,
   type OutputFileRow,
   racyWindowMs,
   stampGrainMs,
@@ -549,10 +550,16 @@ function outputMoved(
   const near = claims !== undefined && atOrUnder(projectDir, node.projectDir)
   const base = projectDir.endsWith('/') ? projectDir : `${projectDir}/`
   for (const r of rows as readonly StampedOutputRow[]) {
-    if (r.path.endsWith('/') || r.mode === LINK_MODE) continue
+    if (r.path.endsWith('/')) continue
     const ws = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
     const abs = ws ? path.join(root, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length)) : base + r.path
     if ((near || ws) && claims?.(abs) === true) continue
+    // A link's row holds its target's length and CRC-32: one repointed
+    // (`ln -sfn`) while the dependant ran led it to other bytes.
+    if (r.mode === LINK_MODE) {
+      if (!linkHeld(abs, r)) return true
+      continue
+    }
     const s = lstatOrAbsent(abs)
     if (
       s === undefined ||
@@ -571,6 +578,13 @@ function outputMoved(
     }
   }
   return false
+}
+
+/** Whether `abs` is still the link `r` names: its target's length and CRC-32. */
+function linkHeld(abs: string, r: OutputFileRow): boolean {
+  if (lstatOrAbsent(abs)?.isSymbolicLink() !== true) return false
+  const to = linkTargetBytes(abs)
+  return to !== undefined && to.byteLength === r.size && Bun.hash.crc32(to) === r.mtimeMs
 }
 
 /** A row as `recordOutputStamps` leaves it: the mtime it stamped, beside the entry's. */
