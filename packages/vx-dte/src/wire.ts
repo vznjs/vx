@@ -92,13 +92,13 @@ const MIN_WAIT_MS = 1_000
  */
 const replyMs = (heartbeatMs: number): number =>
   Math.min(Math.max(2 * heartbeatMs, MIN_WAIT_MS), REPLY_MS)
+/** Past this, a frame's answer timer fired late: the process did not run. */
+const LATE_MS = 100
 /**
  * How long a frame waits on its answer: a heartbeat, so a quiet relay asked
  * after one is dead after two, 4 s on the default, and this side
  * dials again before the relay, losing it after two silent, does.
  */
-/** Past this, a frame's answer timer fired late: the process did not run. */
-const LATE_MS = 100
 const answerMs = (heartbeatMs: number): number =>
   Math.min(Math.max(heartbeatMs, MIN_WAIT_MS), REPLY_MS)
 
