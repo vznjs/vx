@@ -214,11 +214,13 @@ export function filesBehind(dir: string): string[]
 
 // The content behind a symlinked input as the key folds it: a file's
 // identity, or a digest of every file `filesBehind` lists, none in another
-// project. The run's re-check compares it again before a miss is saved.
+// project. The run's re-check compares it again before a miss is saved,
+// and asks when each file `reached` collects was last written.
 export function behindLink(
   link: string,
   hashFile: (file: string) => Promise<string>,
   taskId?: string,
+  reached?: string[],
 ): Promise<string>
 
 // Set as a run builds its graph: each project, and each task's projectDir

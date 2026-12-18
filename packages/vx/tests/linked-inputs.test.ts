@@ -598,6 +598,30 @@ describe('a write behind a linked input', () => {
     },
     TIMEOUT,
   )
+
+  // 2026-12-18: behind a link the save asked the bytes alone, so a file
+  // there edited and put back while the command read it matched its digest,
+  // and the entry, saved under the key of the bytes put back, replayed the
+  // edit's output on every later hit.
+  it.each(['a folder', 'a file'])(
+    'a file behind a link to %s, edited and put back during the command, is not saved',
+    async (to) => {
+      const dir = to === 'a folder'
+      await writeFile(path.join(outside, 'f.txt'), 'v\n')
+      const read = dir ? 'src/s/f.txt' : 'src/s'
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'echo edit > ${path.join(outside, 'f.txt')} && cat ${read} > out.txt && echo v > ${path.join(outside, 'f.txt')}' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await symlink(dir ? outside : path.join(outside, 'f.txt'), path.join(app, 'src', 's'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('edit\n')
+      expect(said.join('')).toContain('`packages/a/src/s` changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+    },
+    TIMEOUT,
+  )
 })
 
 // Principle 6: a glob never crosses into another project, through a link

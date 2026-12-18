@@ -634,20 +634,7 @@ export async function movedInput(
     }
     // Back since the key folded it gone.
     if (f.digest === ABSENT_INPUT) return f.path
-    // A whole-second stamp may stand for any write in its second (two for
-    // an even one, FAT's tick), one during the command included. No lag
-    // widens it: `commandFrom` is on the file system's clock already. A
-    // stamp a whole grain before it ended before the command: that file
-    // system stamps the command's start a whole second too, and an edit a
-    // second before a run was withheld as moved (ext2, 2026-12-04).
-    const grainMs = stampGrainMs(ctimeMs)
-    if (
-      commandFrom !== undefined &&
-      (ctimeMs > commandFrom ||
-        (grainMs > 0
-          ? ctimeMs > commandFrom - grainMs
-          : ctimeMs === commandFrom && f.ctimeMs !== ctimeMs))
-    ) {
+    if (commandFrom !== undefined && writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) {
       if (byBytes?.(f.path, ctimeMs) !== true) return f.path
       suspects.push(f)
       continue
@@ -660,12 +647,43 @@ export async function movedInput(
   }
   // What a link points to changes without touching the link: each is
   // followed again (links are rare, so a task without one pays nothing).
+  // A file behind it written during the command moved too, whatever it
+  // holds now: edited and put back, its digest matched and the entry saved
+  // the other content's output.
   const hashFile = (file: string): Promise<string> => cache.memo.hashFile(file)
   for (const f of facts) {
-    if (f.behind !== undefined && (await behindLink(f.path, hashFile, f.task)) !== f.behind)
-      return f.path
+    if (f.behind === undefined) continue
+    const reached: string[] | undefined = commandFrom === undefined ? undefined : []
+    if ((await behindLink(f.path, hashFile, f.task, reached)) !== f.behind) return f.path
+    for (const abs of reached ?? []) {
+      let ctimeMs: number
+      try {
+        ctimeMs = lstatSync(abs).ctimeMs
+      } catch {
+        continue
+      }
+      if (writtenDuring(ctimeMs, commandFrom!) && byBytes?.(abs, ctimeMs) !== true) return f.path
+    }
   }
   return undefined
+}
+
+/**
+ * Whether a ctime may stand for a write during the command. A whole-second
+ * stamp may stand for any write in its second (two for an even one, FAT's
+ * tick), one during the command included. No lag widens it: `commandFrom`
+ * is on the file system's clock already. A stamp a whole grain before it
+ * ended before the command: that file system stamps the command's start a
+ * whole second too, and an edit a second before a run was withheld as moved
+ * (ext2, 2026-12-04). `seenMs`, the ctime the describe saw, makes a stamp
+ * equal to the start an upstream's write.
+ */
+function writtenDuring(ctimeMs: number, commandFrom: number, seenMs?: number): boolean {
+  const grainMs = stampGrainMs(ctimeMs)
+  return (
+    ctimeMs > commandFrom ||
+    (grainMs > 0 ? ctimeMs > commandFrom - grainMs : ctimeMs === commandFrom && seenMs !== ctimeMs)
+  )
 }
 
 /**

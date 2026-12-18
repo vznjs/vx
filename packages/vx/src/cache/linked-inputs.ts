@@ -534,14 +534,16 @@ function walkBehind(dir: string, bounds: LinkBounds | undefined, spelled?: strin
  * `NOTHING_BEHIND` for a dangling link, a loop or a target in a project
  * `taskId`'s `dependsOn` reaches (`otherProject`). A special file (a FIFO, a
  * device) is named, never read: a read can block. Never memoized: an upstream
- * task may write behind the link between two keys.
+ * task may write behind the link between two keys. `reached` collects each
+ * path read, so a caller can ask when it was last written.
  */
 export function behindLink(
   link: string,
   hashFile: (file: string) => Promise<string>,
   taskId?: string,
+  reached?: string[],
 ): Promise<string> {
-  return follow(link, hashFile, new Set(), boundsOf(link, taskId))
+  return follow(link, hashFile, new Set(), boundsOf(link, taskId), reached)
 }
 
 async function follow(
@@ -549,6 +551,7 @@ async function follow(
   hashFile: (file: string) => Promise<string>,
   seen: ReadonlySet<string>,
   bounds: LinkBounds | undefined,
+  reached: string[] | undefined,
 ): Promise<string> {
   let real: string
   let st
@@ -569,7 +572,10 @@ async function follow(
   // A repository's own store, as a `.git/**` input names nothing: walked,
   // every commit and index write re-keyed the task. Its target string keys.
   if (real.split(path.sep).includes('.git')) return NOTHING_BEHIND
-  if (st.isFile()) return `file\0${await hashFile(real).catch(absentOr)}`
+  if (st.isFile()) {
+    reached?.push(real)
+    return `file\0${await hashFile(real).catch(absentOr)}`
+  }
   if (!st.isDirectory()) return 'special'
   const inner = new Set(seen).add(real)
   const behind = walkBehind(real, bounds, spelled)
@@ -581,9 +587,10 @@ async function follow(
   const parts = await Promise.all(
     behind.map(async (rel) => {
       const abs = path.join(real, rel)
+      reached?.push(abs)
       const id = await hashFile(abs).catch(absentOr)
       return id.startsWith('120000:')
-        ? `${rel}\0${id}\0${await follow(abs, hashFile, inner, bounds)}`
+        ? `${rel}\0${id}\0${await follow(abs, hashFile, inner, bounds, reached)}`
         : `${rel}\0${id}`
     }),
   )
