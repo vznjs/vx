@@ -1017,6 +1017,8 @@ a worker's when it is done.
 - An orchestrator with no worker yet asks the relay an empty frame instead.
 - A frame the relay leaves unanswered a heartbeat closes the socket, which
   is dialed again.
+- A process that was stopped reads its socket before it judges that frame.
+  So the relay's word that a worker joined, sent once, is not dropped.
 - The orchestrator's socket, its acks and redials run on a thread of their
   own. So sync work on the run's loop never holds them.
 - A loop held a second or more while the run has a task out or to come says so, with how long.

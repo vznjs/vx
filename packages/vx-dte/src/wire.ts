@@ -92,6 +92,8 @@ const MIN_WAIT_MS = 1_000
  */
 const replyMs = (heartbeatMs: number): number =>
   Math.min(Math.max(2 * heartbeatMs, MIN_WAIT_MS), REPLY_MS)
+/** Past this, a frame's answer timer fired late: the process did not run. */
+const LATE_MS = 100
 /**
  * How long a frame waits on its answer: a heartbeat, so a quiet relay asked
  * after one is dead after two, 4 s on the default, and this side
@@ -927,11 +929,23 @@ async function connect(
   // alive: one that leaves a frame unanswered for two heartbeats is dead.
   const answer = (k: number, p: { settle(a: Answer): void; reject(err: Error): void }): void => {
     pending.set(k, p)
-    setTimeout(() => {
-      if (!pending.has(k)) return
-      closed(UNANSWERED)
-      ws.close()
-    }, answerMs(hb)).unref()
+    const wait = answerMs(hb)
+    const arm = (ms: number, again: boolean): void => {
+      const due = performance.now() + ms
+      setTimeout(() => {
+        if (!pending.has(k)) return
+        // Fired late, this process did not run (stopped, a paused machine):
+        // it runs overdue timers before it reads its socket, and a close
+        // dropped the answer waiting there and every frame behind it, a
+        // relay's `joined` notice too, which is sent once. The run waited
+        // for a worker that had joined. A full wait again, from now, once:
+        // a loop late every time still finds a dead relay.
+        if (again && performance.now() - due > LATE_MS) return arm(wait, false)
+        closed(UNANSWERED)
+        ws.close()
+      }, ms).unref()
+    }
+    arm(wait, true)
   }
   const refused = (a: Answer): RelayError =>
     new RelayError(a.status!, `relay send: ${a.status} ${printable(a.error ?? '')}`)
