@@ -648,14 +648,25 @@ async function copyTree(
       const n = await copy(to, r.path)
       if (n !== r.size)
         throw new CorruptArtifactError(hash, `${r.path} holds ${n} bytes, recorded ${r.size}`)
-      const mode = restoredMode(r.mode)
-      if (mode !== plain) await chmod(to, mode)
-      if (src.writesNow) {
-        dated.set(`outputs/${r.path}`, Math.floor(lstatSync(to).mtimeMs))
-        return
+      try {
+        const mode = restoredMode(r.mode)
+        if (mode !== plain) await chmod(to, mode)
+        if (src.writesNow) {
+          dated.set(`outputs/${r.path}`, Math.floor(lstatSync(to).mtimeMs))
+          return
+        }
+        await utimes(to, nowDate, nowDate)
+        dated.set(`outputs/${r.path}`, now)
+      } catch (err) {
+        // The file this restore just wrote is gone: another process removed
+        // it (a `git clean`). The artifact is whole; called corrupt, it was
+        // dropped. A miss: the task runs.
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+        throw new ArtifactVanishedError(
+          hash,
+          `another process removed ${printable(r.path)} as its restore wrote it; kept the entry`,
+        )
       }
-      await utimes(to, nowDate, nowDate)
-      dated.set(`outputs/${r.path}`, now)
     }
     await settleEach(files, copyOne)
     await settleEach(links, ([rel, to]) => symlink(to, target(rel)))
@@ -1014,20 +1025,6 @@ async function restoreOutputsOnce(
       throw new UserError(
         `restore of ${hash} into ${projectDir} was interrupted: a file it had just written vanished (${(err as Error).message}). ` +
           `Another vx run is using this workspace — re-run once it is done.`,
-      )
-    }
-    // A file the restore wrote in place is gone before it was dated: another
-    // process removed it (a `git clean`, another run's clean). The artifact is
-    // whole; called corrupt, it was dropped. A miss: the task runs.
-    if (
-      code === 'ENOENT' &&
-      !inTree(missing, ix.artifactDir) &&
-      (inTree(missing, projectDir) ||
-        (workspaceRoot !== undefined && inTree(missing, workspaceRoot)))
-    ) {
-      throw new ArtifactVanishedError(
-        hash,
-        `another process removed ${printable(path.relative(inTree(missing, projectDir) ? projectDir : workspaceRoot!, missing!))} as its restore wrote it; kept the entry`,
       )
     }
     throw new CorruptArtifactError(hash, 'artifact is not a readable archive', err)
