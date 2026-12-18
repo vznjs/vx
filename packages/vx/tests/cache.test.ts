@@ -1214,6 +1214,64 @@ describe('Cache storage (v10)', () => {
     expect(await cache.get('h-ws-gone')).not.toBeNull()
   })
 
+  it('a workspace output folder removed on every restore keeps the entry for the save to replace', async () => {
+    // A clean that keeps striking (a `vx watch` beside the run) loses the
+    // retry too: a miss that keeps the entry. The task's save replaces it.
+    const { mkdir, writeFile, rm } = await import('node:fs/promises')
+    const gen = path.join(workspaceRoot, 'gen')
+    const file = path.join(gen, 'a', 'x.txt')
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(file, 'old')
+    const save = () =>
+      cache.save({
+        hash: 'h-ws-again',
+        projectDir,
+        outputFiles: [],
+        workspaceOutputFiles: [file],
+        workspaceRoot,
+        entry: { taskId: 'pkg#build', command: 'build', durationMs: 1, stdout: '' },
+      })
+    await save()
+    await rm(file)
+    const fs = await import('node:fs')
+    const fsp = await import('node:fs/promises')
+    const real = fsp.rename.bind(fsp)
+    let removed = 0
+    // Each rename into the folder finds it gone; it is back by the next
+    // restore, as a clean that keeps striking leaves it.
+    const struck = spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+      if (!String(to).startsWith(`${gen}/`)) return real(from, to)
+      const dir = path.dirname(String(to))
+      fs.rmSync(dir, { recursive: true, force: true })
+      removed++
+      try {
+        return await real(from, to)
+      } finally {
+        fs.mkdirSync(dir, { recursive: true })
+      }
+    })
+    let caught: unknown
+    try {
+      await cache.restoreOutputs('h-ws-again', projectDir, workspaceRoot)
+    } catch (err) {
+      caught = err
+    } finally {
+      struck.mockRestore()
+    }
+    expect(removed).toBe(2)
+    expect(caught).toBeInstanceOf(ArtifactVanishedError)
+    expect((caught as Error).message).toBe(
+      'another process removed an output folder as its restore wrote it; kept the entry',
+    )
+    expect(await cache.get('h-ws-again')).not.toBeNull()
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(file, 'new')
+    await save()
+    await rm(file)
+    await cache.restoreOutputs('h-ws-again', projectDir, workspaceRoot)
+    expect(fs.readFileSync(file, 'utf8')).toBe('new')
+  })
+
   it('get() returns null when the entry has never been written', async () => {
     expect(await cache.get('never-written')).toBeNull()
   })

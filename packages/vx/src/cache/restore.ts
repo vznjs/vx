@@ -173,7 +173,7 @@ export function declaredName(declared: DeclaredOutputs): (name: string, dir?: bo
 /** A restore's ENOENT on a path it was laying out: corrupt only if a second restore meets one too. */
 class OutputPathGoneError extends CorruptArtifactError {
   constructor(hash: string, cause: unknown) {
-    super(hash, 'artifact is not a readable archive', cause)
+    super(hash, 'a path its restore was laying out is gone', cause)
   }
 }
 
@@ -204,12 +204,13 @@ export async function restoreOutputs(
         return
       } catch (again) {
         if (!(again instanceof CorruptArtifactError)) throw again
-        // Gone again: another process keeps cleaning those outputs (a `vx
-        // watch` beside the run). A miss that keeps the entry.
-        if (err instanceof OutputPathGoneError && again instanceof OutputPathGoneError)
+        // Gone on the second restore: another process keeps cleaning those
+        // outputs (a `vx watch` beside the run). A miss that keeps the entry;
+        // the task's save replaces it, were it damaged after all.
+        if (again instanceof OutputPathGoneError)
           throw new ArtifactVanishedError(
             hash,
-            'another process removed an output folder as its restore wrote it, twice; kept the entry',
+            'another process removed an output folder as its restore wrote it; kept the entry',
           )
         failed = again
       }
@@ -1075,21 +1076,17 @@ async function restoreOutputsOnce(
     // A path the restore was laying out, gone: another process removed an
     // output folder as it wrote there (`rm -rf dist`, a `git clean`), or the
     // artifact lacks a folder it names. Asked again before the entry goes. A
-    // rename out of staging names the staged file first: still there, the
-    // destination's folder is what went.
+    // rename whose staged file stood names its destination (`destinationGone`).
     const staged = workspaceRoot === undefined ? undefined : stagingRoot(workspaceRoot)
-    const laid = (p: unknown): boolean =>
-      typeof p === 'string' &&
-      !inTree(p, ix.artifactDir) &&
-      !(ix.storeDir !== undefined && inTree(p, ix.storeDir)) &&
-      !(staged !== undefined && inTree(p, staged)) &&
-      !p.split(path.sep).some((part) => part.startsWith('.vx-tmp-')) &&
-      (inTree(p, projectDir) || (workspaceRoot !== undefined && inTree(p, workspaceRoot)))
-    const dest = (err as { dest?: unknown }).dest
     if (
       code === 'ENOENT' &&
-      (laid(missing) ||
-        (laid(dest) && missing !== undefined && lstatOrAbsent(missing) !== undefined))
+      typeof missing === 'string' &&
+      !inTree(missing, ix.artifactDir) &&
+      !(ix.storeDir !== undefined && inTree(missing, ix.storeDir)) &&
+      !(staged !== undefined && inTree(missing, staged)) &&
+      !missing.split(path.sep).some((part) => part.startsWith('.vx-tmp-')) &&
+      (inTree(missing, projectDir) ||
+        (workspaceRoot !== undefined && inTree(missing, workspaceRoot)))
     )
       throw new OutputPathGoneError(hash, err)
     // A file the restore just staged is gone before its commit: another process
