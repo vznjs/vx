@@ -928,7 +928,7 @@ async function connect(
   const answer = (k: number, p: { settle(a: Answer): void; reject(err: Error): void }): void => {
     pending.set(k, p)
     const wait = answerMs(hb)
-    const arm = (ms: number): void => {
+    const arm = (ms: number, again: boolean): void => {
       const due = performance.now() + ms
       setTimeout(() => {
         if (!pending.has(k)) return
@@ -936,13 +936,14 @@ async function connect(
         // it runs overdue timers before it reads its socket, and a close
         // dropped the answer waiting there and every frame behind it, a
         // relay's `joined` notice too, which is sent once. The run waited
-        // for a worker that had joined. A full wait again, from now.
-        if (performance.now() - due > wait / 2) return arm(wait)
+        // for a worker that had joined. A full wait again, from now, once:
+        // a loop late every time still finds a dead relay.
+        if (again && performance.now() - due > wait / 2) return arm(wait, false)
         closed(UNANSWERED)
         ws.close()
       }, ms).unref()
     }
-    arm(wait)
+    arm(wait, true)
   }
   const refused = (a: Answer): RelayError =>
     new RelayError(a.status!, `relay send: ${a.status} ${printable(a.error ?? '')}`)
