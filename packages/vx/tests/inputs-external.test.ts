@@ -213,3 +213,30 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a project outside every member keys every root dependency, whatever it lists',
+  async () => {
+    await project({})
+    await mkdir(path.join(root, 'tools/b'), { recursive: true })
+    await writeFile(
+      path.join(root, 'tools/b/vx.config.mjs'),
+      `export default ${JSON.stringify({ name: 'b', tasks: { none: task([]) } })}\n`,
+    )
+    expect(vx('lock').code).toBe(0)
+    vx('run', 'b#none')
+    await deps('install=i1 x=1 y=1', '. install=r1 z=2')
+    expect(vx('lock').code).toBe(0)
+    const r = vx('run', 'b#none')
+    expect(r.code).toBe(0)
+    const last = JSON.parse(vx('last', '--format', 'json').out) as { tasks: { status: string }[] }
+    expect(last.tasks[0]!.status).not.toContain('hit')
+    // It declares no name of its own: listing a root one does nothing.
+    await writeFile(
+      path.join(root, 'tools/b/vx.config.mjs'),
+      `export default ${JSON.stringify({ name: 'b', tasks: { none: task(['z']) } })}\n`,
+    )
+    expect(vx('lock').out).toContain('"z" does nothing')
+  },
+  TIMEOUT,
+)

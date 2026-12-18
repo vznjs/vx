@@ -852,22 +852,29 @@ function externalParts(
     dir = slash === -1 ? '.' : dir.slice(0, slash)
   }
   const own = ext.get(dir)
-  const root = dir === '.' ? undefined : ext.get('.')
   const out: Record<string, string> = {}
   if (own === undefined) {
     out[''] = 'no-importer'
     return out
   }
-  if (root === undefined) out[''] = own.install
-  else {
-    const rootNames = [...root.names].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    out[''] = xxh3hex(
-      [own.install, root.install, ...rootNames.map(([n, d]) => `${n}=${d}`)].join('\0'),
-    )
+  if (member === '.') {
+    out[''] = own.install
+    for (const name of [...own.names.keys()].sort())
+      if (externalSelects(patterns, name)) out[name] = own.names.get(name)!
+    return out
   }
-  for (const name of [...own.names.keys()].sort()) {
-    if (externalSelects(patterns, name)) out[name] = own.names.get(name)!
-  }
+  // A project outside every member resolves the root's dependencies only:
+  // it declares none of its own, and the root's are not its to filter.
+  const root = ext.get('.')
+  const mine = dir === '.' ? undefined : own
+  const rootNames = [...(root?.names ?? [])].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  out[''] = xxh3hex(
+    [mine?.install ?? '', root?.install ?? '', ...rootNames.map(([n, d]) => `${n}=${d}`)].join(
+      '\0',
+    ),
+  )
+  for (const name of [...(mine?.names.keys() ?? [])].sort())
+    if (externalSelects(patterns, name)) out[name] = mine!.names.get(name)!
   return out
 }
 
