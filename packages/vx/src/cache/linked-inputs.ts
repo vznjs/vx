@@ -547,25 +547,35 @@ export function behindLink(
 }
 
 /**
- * The links a chain passes through after `link` (`a -> l2 -> v1.txt` adds
- * `l2`): one repointed and put back moves nothing realpath shows.
+ * The links resolving `link`'s target passes through, at any component
+ * (`a -> l2 -> v1.txt`, `s -> ../vendor/current/f.txt` with `current -> v1`):
+ * one repointed and put back moves nothing realpath shows.
  */
 function hopsOf(link: string, into: string[]): void {
-  let at = link
-  for (let i = 0; i < 40; i++) {
-    let to: string
+  let to: string
+  try {
+    to = readlinkSync(link)
+  } catch {
+    return
+  }
+  let rest = path.resolve(path.dirname(link), to).split(path.sep).filter(Boolean)
+  let at = path.sep
+  for (let links = 0; rest.length > 0 && links < 40;) {
+    const next = path.join(at, rest.shift()!)
+    let target: string
     try {
-      to = readlinkSync(at)
+      if (!lstatSync(next).isSymbolicLink()) {
+        at = next
+        continue
+      }
+      target = readlinkSync(next)
     } catch {
       return
     }
-    at = path.resolve(path.dirname(at), to)
-    try {
-      if (!lstatSync(at).isSymbolicLink()) return
-    } catch {
-      return
-    }
-    into.push(at)
+    into.push(next)
+    links++
+    rest = [...path.resolve(at, target).split(path.sep).filter(Boolean), ...rest]
+    at = path.sep
   }
 }
 
@@ -576,6 +586,7 @@ async function follow(
   bounds: LinkBounds | undefined,
   reached: string[] | undefined,
 ): Promise<string> {
+  if (reached !== undefined) hopsOf(link, reached)
   let real: string
   let st
   try {
@@ -586,7 +597,6 @@ async function follow(
   }
   if (seen.has(real) || otherProject(bounds, real) || ownOutput(bounds, real, st.isDirectory()))
     return NOTHING_BEHIND
-  if (reached !== undefined) hopsOf(link, reached)
   // The link is itself where the outputs are spelled (`dist -> build` under
   // `dist/**`): followed, each build re-keyed the task, so it was saved only
   // once its output already stood, and a fresh clone never hit.

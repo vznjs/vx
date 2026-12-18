@@ -623,18 +623,27 @@ describe('a write behind a linked input', () => {
     TIMEOUT,
   )
 
-  it(
-    'a link the chain passes through, repointed and put back during the command, is not saved',
-    async () => {
+  // Review: realpath shows none of the links on the way.
+  it.each([
+    ['the last hop', 'hop', 'v1.txt', 'hop', 'v2.txt'],
+    ['a folder in the target path', 'cur/f.txt', 'd1', 'cur', 'd2'],
+    ['a hop dangling at the key', 'hop', 'missing', 'hop', 'v2.txt'],
+  ])(
+    'a link the chain passes through (%s), repointed and put back during the command, is not saved',
+    async (_, via, was, moved, to) => {
+      await mkdir(path.join(outside, 'd1'))
+      await mkdir(path.join(outside, 'd2'))
+      await writeFile(path.join(outside, 'd1', 'f.txt'), 'v1\n')
+      await writeFile(path.join(outside, 'd2', 'f.txt'), 'v2\n')
       await writeFile(path.join(outside, 'v1.txt'), 'v1\n')
       await writeFile(path.join(outside, 'v2.txt'), 'v2\n')
-      const hop = path.join(outside, 'hop')
-      await symlink('v1.txt', hop)
+      const hop = path.join(outside, moved)
+      await symlink(was, hop)
       app = await addProject(root, 'a', {
-        config: `export default { tasks: { build: { exec: { command: 'ln -sfn v2.txt ${hop} && cat src/s > out.txt && ln -sfn v1.txt ${hop}' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+        config: `export default { tasks: { build: { exec: { command: 'ln -sfn ${to} ${hop} && cat src/s > out.txt && ln -sfn ${was} ${hop}' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
         files: { 'src/a.txt': 'a\n' },
       })
-      await symlink(hop, path.join(app, 'src', 's'))
+      await symlink(path.join(outside, via), path.join(app, 'src', 's'))
       commit('fixture')
       expect(statusOf(await build()), said.join('')).toBe('success')
       expect(await out()).toBe('v2\n')
