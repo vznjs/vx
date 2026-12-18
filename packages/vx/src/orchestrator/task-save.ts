@@ -4,7 +4,7 @@
 import { span } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import type { Attempts } from './attempt.js'
-import { outputsStep, type OwnOutputs } from './attempt-outputs.js'
+import { missingOutputs, outputsStep, type OwnOutputs } from './attempt-outputs.js'
 import {
   backdateUnsaved,
   keyStillTrue,
@@ -139,6 +139,16 @@ export async function applySave(
           deferSave: args.run.deferSave,
           // A sink listens: say what the save cost.
           measure: args.run.explainMiss !== undefined,
+          outputsMissing: () =>
+            missingOutputs([
+              { base: node.projectDir, globs: outputs, nestedDirs: nestedProjectDirs },
+              {
+                base: args.run.workspaceRoot,
+                globs: wsOutputs,
+                nestedDirs: [],
+                scope: 'workspace',
+              },
+            ]).length > 0,
         }),
       )
       args.run.keyedTasks?.saved(args, hash)

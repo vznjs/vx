@@ -1,0 +1,71 @@
+// A task's output files deleted after its command passed and before the save
+// resolved them (another process, a checkout) left the folder standing: the
+// save took that empty folder as the entry, and every later hit was up to
+// date with no file, its dependants failing on a green producer.
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { expect, it } from 'bun:test'
+import { Cache } from '../src/cache/index.js'
+import type { TaskNode } from '../src/graph/index.js'
+import { missingOutputs } from '../src/orchestrator/attempt-outputs.js'
+import { saveMiss } from '../src/orchestrator/miss-save.js'
+
+async function save(outputs: string[], lay: (projectDir: string) => void) {
+  const ws = mkdtempSync(path.join(tmpdir(), 'vx-gone-before-save-'))
+  try {
+    const projectDir = path.join(ws, 'app')
+    mkdirSync(projectDir, { recursive: true })
+    lay(projectDir)
+    const node = {
+      id: 'app#build',
+      projectName: 'app',
+      taskName: 'build',
+      projectDir,
+      deps: [],
+      config: { exec: { command: 'true' }, outputs: { files: outputs }, cache: true },
+    } as unknown as TaskNode
+    const cache = new Cache(path.join(ws, '.vx', 'cache'))
+    const warnings: string[] = []
+    const { landed } = await saveMiss({
+      node,
+      hash: 'h',
+      cache,
+      log: { status() {}, warn: (line: string) => void warnings.push(line) } as never,
+      workspaceRoot: ws,
+      nestedProjectDirs: [],
+      outputs,
+      wsOutputs: [],
+      captured: [],
+      command: 'true',
+      durationMs: 1,
+      stdout: '',
+      // As task-save asks it.
+      outputsMissing: () =>
+        missingOutputs([{ base: projectDir, globs: outputs, nestedDirs: [] }]).length > 0,
+    })
+    await landed
+    const saved = (await cache.get('h')) !== null
+    cache.close()
+    return { saved, warnings }
+  } finally {
+    rmSync(ws, { recursive: true, force: true })
+  }
+}
+
+it('an output folder emptied before the save saves nothing', async () => {
+  const r = await save(['dist/**'], (p) => mkdirSync(path.join(p, 'dist')))
+  expect(r.saved).toBe(false)
+  expect(r.warnings).toEqual([
+    '[vx] app#build: outputs matched no files (dist/**) — the result stands, but is not saved: a later hit would restore nothing',
+  ])
+})
+
+it('an output folder holding its files is saved', async () => {
+  const r = await save(['dist/**'], (p) => {
+    mkdirSync(path.join(p, 'dist'))
+    writeFileSync(path.join(p, 'dist', 'out'), 'x')
+  })
+  expect(r).toEqual({ saved: true, warnings: [] })
+})

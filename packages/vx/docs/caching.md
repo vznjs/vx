@@ -1270,9 +1270,10 @@ way. Outputs a
 remote executor that does not, or a deferred download
 (`--cache-download=none`), lands elsewhere are not checked here.
 Outputs that matched nothing by the save (that executor or a deferred
-fetch landed none, or the folder was deleted as the task ended) are not
-saved: `the result stands, but is not saved`, so no later hit restores
-nothing (`tests/execute-task.test.ts`, `tests/deferred-output-empty.test.ts`).
+fetch landed none, or the folder was deleted or emptied as the task
+ended) are not saved: `the result stands, but is not saved`, so no later
+hit restores nothing (`tests/execute-task.test.ts`,
+`tests/deferred-output-empty.test.ts`, `tests/output-gone-before-save.test.ts`).
 `outputs.files: []` declares no output and checks nothing.
 A wildcard whose folder is on disk only in the other Unicode form
 (`café/**` typed composed over a decomposed folder) is said beside
