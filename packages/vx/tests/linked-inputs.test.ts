@@ -728,6 +728,26 @@ describe('a write behind a linked input', () => {
   )
 
   it(
+    'a link through outputs spelled through a link, past a hop the task rewrites, is saved',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && ln -sfn ../vendor/v1 dist/current && cat src/s > out.txt' }, inputs: { files: ['src/**', 'vendor/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n', 'vendor/v1/f.txt': 'v1\n' },
+      })
+      await mkdir(path.join(app, 'build'))
+      await symlink('build', path.join(app, 'dist'))
+      await symlink('../vendor/v1', path.join(app, 'build', 'current'))
+      await symlink('../dist/current/f.txt', path.join(app, 'src', 's'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\nbuild\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(said.join('')).not.toContain('changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a link whose target lies past a hop the task rewrites in its outputs is saved',
     async () => {
       app = await addProject(root, 'a', {

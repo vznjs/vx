@@ -598,6 +598,7 @@ function hopsOf(link: string, bounds: LinkBounds | undefined, into: Reached): vo
   let rest: string[] = [path.basename(link)]
   let at = realOr(path.dirname(link))
   let first = true
+  let pastOutput = false
   for (let links = 0; rest.length > 0 && links < 40;) {
     const name = rest.shift()!
     if (name === '' || name === '.') continue
@@ -620,9 +621,10 @@ function hopsOf(link: string, bounds: LinkBounds | undefined, into: Reached): vo
     }
     // The link itself is the input, checked as its own file. A hop the
     // task's outputs hold is rewritten by every build: a tree's root too
-    // (`dist` under `dist/**`).
-    if (!first && !ownOutput(bounds, next, isDirAt(next)))
-      into.set(next, { ctimeMs: st.ctimeMs, dev: st.dev })
+    // (`dist` under `dist/**`), and every hop past one (`dist -> build`
+    // spells `build/current` as `dist/current`).
+    if (!first && !pastOutput && ownOutput(bounds, next, isDirAt(next))) pastOutput = true
+    if (!first && !pastOutput) into.set(next, { ctimeMs: st.ctimeMs, dev: st.dev })
     first = false
     links++
     if (path.isAbsolute(target)) at = path.sep
