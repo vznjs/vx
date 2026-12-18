@@ -1,7 +1,7 @@
 // After a miss's command: does the key still describe the inputs it ran
 // over? If not, the save is withheld; the result stands.
 
-import { existsSync, lstatSync } from 'node:fs'
+import { existsSync, lstatSync, readlinkSync } from 'node:fs'
 import { lstat, lutimes } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -549,10 +549,16 @@ function outputMoved(
   const near = claims !== undefined && atOrUnder(projectDir, node.projectDir)
   const base = projectDir.endsWith('/') ? projectDir : `${projectDir}/`
   for (const r of rows as readonly StampedOutputRow[]) {
-    if (r.path.endsWith('/') || r.mode === LINK_MODE) continue
+    if (r.path.endsWith('/')) continue
     const ws = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
     const abs = ws ? path.join(root, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length)) : base + r.path
     if ((near || ws) && claims?.(abs) === true) continue
+    // A link's row holds its target's length and CRC-32: one repointed
+    // (`ln -sfn`) while the dependant ran led it to other bytes.
+    if (r.mode === LINK_MODE) {
+      if (!linkHeld(abs, r)) return true
+      continue
+    }
     const s = lstatOrAbsent(abs)
     if (
       s === undefined ||
@@ -571,6 +577,17 @@ function outputMoved(
     }
   }
   return false
+}
+
+/** Whether `abs` is still the link `r` names (save.ts writes its target's length and CRC-32). */
+function linkHeld(abs: string, r: OutputFileRow): boolean {
+  try {
+    if (!lstatSync(abs).isSymbolicLink()) return false
+    const to = readlinkSync(abs, 'buffer')
+    return to.byteLength === r.size && Bun.hash.crc32(to) === r.mtimeMs
+  } catch {
+    return false
+  }
 }
 
 /** A row as `recordOutputStamps` leaves it: the mtime it stamped, beside the entry's. */
