@@ -389,6 +389,21 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
   const empty =
     noFiles &&
     (tree.emptyDirs.length + wsTree.emptyDirs.length === 0 || a.outputsMissing?.() === true)
+  // A literal output the attempt found and the save does not was deleted as
+  // the task ended: the entry would hold the others alone, up to date on
+  // every hit. Asked only of literal outputs: a wildcard's walk is the save's.
+  if (
+    !empty &&
+    [...a.outputs, ...a.wsOutputs].some((g) => !g.startsWith('!') && isLiteralPattern(g)) &&
+    a.outputsMissing?.() === true
+  ) {
+    warnOf(log)(
+      `[vx] ${node.id}: an output the task wrote is gone since its command ended — ` +
+        `the result stands, but is not saved: a later hit would restore without it`,
+    )
+    markWritten(a, outputFiles, wsOutputFiles)
+    return { landed: Promise.resolve({}) }
+  }
   const dead = empty
     ? []
     : deadOutputGlobs(

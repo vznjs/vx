@@ -1274,6 +1274,8 @@ fetch landed none, or the folder was deleted or emptied as the task
 ended) are not saved: `the result stands, but is not saved`, so no later
 hit restores nothing (`tests/execute-task.test.ts`,
 `tests/deferred-output-empty.test.ts`, `tests/output-gone-before-save.test.ts`).
+Nor is a run whose literal output, there when the command ended, is gone
+by the save: a hit would restore the others without it.
 `outputs.files: []` declares no output and checks nothing.
 A wildcard whose folder is on disk only in the other Unicode form
 (`café/**` typed composed over a decomposed folder) is said beside

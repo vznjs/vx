@@ -1,7 +1,8 @@
 // A task's output files deleted after its command passed and before the save
 // resolved them (another process, a checkout) left the folder standing: the
 // save took that empty folder as the entry, and every later hit was up to
-// date with no file, its dependants failing on a green producer.
+// date with no file, its dependants failing on a green producer. A literal
+// output deleted so left the entry without it, silently.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -66,6 +67,26 @@ it('an output folder holding its files is saved', async () => {
   const r = await save(['dist/**'], (p) => {
     mkdirSync(path.join(p, 'dist'))
     writeFileSync(path.join(p, 'dist', 'out'), 'x')
+  })
+  expect(r).toEqual({ saved: true, warnings: [] })
+})
+
+it('a literal output deleted before the save saves nothing', async () => {
+  const r = await save(['dist/x', 'dist/y'], (p) => {
+    mkdirSync(path.join(p, 'dist'))
+    writeFileSync(path.join(p, 'dist', 'y'), 'y')
+  })
+  expect(r.saved).toBe(false)
+  expect(r.warnings).toEqual([
+    '[vx] app#build: an output the task wrote is gone since its command ended — the result stands, but is not saved: a later hit would restore without it',
+  ])
+})
+
+it('literal outputs all present are saved', async () => {
+  const r = await save(['dist/x', 'dist/y'], (p) => {
+    mkdirSync(path.join(p, 'dist'))
+    writeFileSync(path.join(p, 'dist', 'x'), 'x')
+    writeFileSync(path.join(p, 'dist', 'y'), 'y')
   })
   expect(r).toEqual({ saved: true, warnings: [] })
 })
