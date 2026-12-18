@@ -30,16 +30,19 @@ afterEach(async () => {
 })
 
 it.each([
-  ['a literal output', "['src/gen.txt']"],
-  ['a folder output', "['src/gen/**']"],
-])(
+  ['a literal output', "['src/gen.txt']", true, 'saveMiss', 'resolveOutputTree'],
+  ['a folder output', "['src/gen/**']", true, 'saveMiss', 'resolveOutputTree'],
+  // Uncached: its outputs are listed once its command ends, to stamp them.
+  ['an uncached literal output', "['src/gen.txt']", false, 'markWrittenOutputs', 'resolveOutputs'],
+  ['an uncached folder output', "['src/gen/**']", false, 'markWrittenOutputs', 'resolveOutputs'],
+] as const)(
   '%s gone before its save leaves the dependant unsaved',
-  async (_, outs) => {
+  async (_, outs, cached, caller, fn) => {
     const file = outs.includes('gen/') ? 'src/gen/g.txt' : 'src/gen.txt'
     const app = await addProject(root, 'app', {
       config: `export default { tasks: {
       gen: { exec: { command: 'mkdir -p ${path.dirname(file)} && cat schema > ${file}' },
-        inputs: { files: ['schema'] }, outputs: { files: ${outs} }, cache: true },
+        inputs: { files: ['schema'] }, outputs: { files: ${outs} }, cache: ${cached} },
       build: { exec: { command: 'mkdir -p dist && { cat ${file} || echo none; } > dist/o' },
         dependsOn: ['gen'], inputs: { files: ['src/**', '!src/gen.txt', '!src/gen/**'] },
         outputs: { files: ['dist/**'] }, cache: true },
@@ -49,16 +52,17 @@ it.each([
     gitIn(root)('add', '-A')
     gitIn(root)('commit', '-q', '-m', 'fixture')
 
-    const resolve = inputs.resolveOutputTree
-    const spy = spyOn(inputs, 'resolveOutputTree').mockImplementation(async (args) => {
+    const resolve = (
+      fn === 'resolveOutputs' ? inputs.resolveOutputs : inputs.resolveOutputTree
+    ) as (args: unknown) => Promise<unknown>
+    const spy = spyOn(inputs, fn).mockImplementation((async (args: {
+      outputs: readonly string[]
+    }) => {
       // The save's own read, after the attempt found the file.
-      if (
-        args.outputs.some((g) => g.startsWith('src/gen')) &&
-        new Error().stack?.includes('saveMiss')
-      )
+      if (args.outputs.some((g) => g.startsWith('src/gen')) && new Error().stack?.includes(caller))
         await rm(path.join(app, file), { force: true })
       return resolve(args)
-    })
+    }) as never)
     try {
       expect((await run({ cwd: root, tasks: ['app#build'], log: logger })).ok).toBe(true)
     } finally {

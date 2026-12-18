@@ -256,6 +256,23 @@ export async function applySave(
             outputs,
             wsOutputs,
           })
+          // The attempt found them, so they went as it ended (a `git clean`,
+          // another process): its key names files no longer here, and a
+          // dependant folding it built without them, up to date next run
+          // once they are made again.
+          if (
+            ran.exitCode === 0 &&
+            missingOutputs([
+              { base: node.projectDir, globs: outputs, nestedDirs: nestedProjectDirs },
+              {
+                base: args.run.workspaceRoot,
+                globs: wsOutputs,
+                nestedDirs: [],
+                scope: 'workspace',
+              },
+            ]).length > 0
+          )
+            check.unkeyed = true
         } catch (err) {
           if (!isErrno(err)) throw err
           forgetUndeclaredWrites(
