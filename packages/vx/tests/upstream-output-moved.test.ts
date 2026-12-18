@@ -393,6 +393,14 @@ it('a remote-hit dependency output rewritten mid-run is not uploaded', async () 
   await writeFile(path.join(marks, 'go'), '')
   expect((await run({ cwd: root, tasks: ['build'], log: logger, ...remote })).ok).toBe(true)
   expect(store.size).toBe(2)
+  // Untouched, the remote hit lets its dependant save.
+  await rm(path.join(lib, 'dist'), { recursive: true })
+  await writeFile(path.join(app, 'src/a'), 'w\n')
+  status = []
+  const quiet = await run({ cwd: root, tasks: ['build'], log: logger, ...remote })
+  expect(quiet.outcomes.map((o) => o.status)).toEqual(['cache-hit-remote', 'success'])
+  expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([])
+  expect(store.size).toBe(3)
   await rm(path.join(marks, 'go'))
   await rm(path.join(marks, 'started'))
   await rm(path.join(lib, 'dist'), { recursive: true })
@@ -406,7 +414,7 @@ it('a remote-hit dependency output rewritten mid-run is not uploaded', async () 
   expect(r.ok).toBe(true)
   expect(r.outcomes.find((o) => o.node.id === 'lib#build')?.status).toBe('cache-hit-remote')
   expect(status.filter((l) => l.includes('changed while it ran'))).toHaveLength(1)
-  expect(store.size).toBe(2)
+  expect(store.size).toBe(3)
 }, 30_000)
 
 function memoryRemote(): { store: Map<string, Uint8Array>; remoteCache: RemoteCacheLayer } {
