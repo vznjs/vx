@@ -1414,6 +1414,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'upstream-input-moved',
     'upstream-input-scale',
     'upstream-input-window-race',
+    'upstream-output-gone-before-save',
     'upstream-output-moved',
     'user-error-classify',
     'util-hash',

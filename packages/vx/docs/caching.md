@@ -1097,7 +1097,11 @@ a cache dir vx cannot write) a dependency's fresh files are stamped in
 memory, so an upload is held the same way, and so are an uncached
 dependency's files once its command ends (a codegen the build reads).
 A dependency restored from the remote is held the same way; it was
-skipped before, and its output deleted mid-run was uploaded. Each output is `lstat`ed once
+skipped before, and its output deleted mid-run was uploaded. A dependency
+whose output was deleted after its command passed and before its save
+(`outputs matched no files`, or `an output the task wrote is gone`) has
+a key that names a file no longer there, so its dependants save nothing
+either. Each output is `lstat`ed once
 per dependant's save, and not again for a dependant whose command ended
 before the last check found them held. So are the inputs of every task the key folds, dependencies of
 dependencies too (`inputs.tasks` decides which): an editor's save or a

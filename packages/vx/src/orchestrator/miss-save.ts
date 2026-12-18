@@ -230,7 +230,10 @@ export interface SaveFacts {
   outputBytes?: number
   /** The entry landed: the outcome's `saved`, set only once it has. */
   saved?: true
-  /** A save's re-check after the slot went (`TaskOutcome.cache.unkeyed`). */
+  /**
+   * A save's re-check after the slot went, or outputs gone before the save
+   * packed them (`TaskOutcome.cache.unkeyed`).
+   */
   unkeyed?: true
   /** The input that re-check found moved (`TaskOutcome.cache.driftedInput`). */
   driftedInput?: string | null
@@ -407,7 +410,7 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
         `the result stands, but is not saved: a later hit would restore without it`,
     )
     markWritten(a, outputFiles, wsOutputFiles)
-    return { landed: Promise.resolve({}) }
+    return { landed: Promise.resolve({ unkeyed: true }) }
   }
   const dead = empty
     ? []
@@ -431,7 +434,7 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
         ]),
     )
     markWritten(a, outputFiles, wsOutputFiles)
-    return { landed: Promise.resolve({}) }
+    return { landed: Promise.resolve({ unkeyed: true }) }
   }
   if (dead.length > 0) {
     const literal = [...a.outputs, ...a.wsOutputs].filter(
