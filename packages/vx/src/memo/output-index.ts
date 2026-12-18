@@ -79,12 +79,15 @@ function secondOf(statMs: number, datedMs: number): boolean {
 }
 
 /**
- * A link's target as save.ts stores it: read as text and encoded again,
- * so a target that is not UTF-8 compares as the row holds it.
+ * A link's target as a row holds it, or undefined when unreadable or not
+ * UTF-8: the row is of its text, where every such byte reads as U+FFFD, so
+ * two such targets would compare equal. Never current, never held.
  */
 export function linkTargetBytes(abs: string): Uint8Array | undefined {
   try {
-    return new TextEncoder().encode(readlinkSync(abs))
+    const raw = readlinkSync(abs, 'buffer')
+    const text = new TextEncoder().encode(raw.toString('utf8'))
+    return Buffer.compare(raw, text) === 0 ? raw : undefined
   } catch {
     return undefined
   }

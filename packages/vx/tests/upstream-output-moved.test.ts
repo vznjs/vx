@@ -6,7 +6,7 @@
 // longer holds what that task left.
 
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -156,29 +156,48 @@ it.each([true, false])(
   30_000,
 )
 
-// The row holds the target as save.ts reads it, text encoded again: compared
-// as raw bytes, a target that is not UTF-8 read as moved on every run.
-it('a dependency output link to a name that is not UTF-8 lets its dependant save', async () => {
-  await addProject(root, 'lib', {
+// A row holds a link's target as text, where every byte that is not UTF-8
+// reads as U+FFFD: two such targets compare equal, so neither is ever held.
+it('a dependency output link repointed between names that are not UTF-8 is not saved over', async () => {
+  const lib = await addProject(root, 'lib', {
     config: `export default { tasks: { build: {
-      exec: { command: 'mkdir -p dist && cat src/a > dist/o && sh mk.sh' },
+      exec: { command: 'mkdir -p dist && sh mk.sh' },
       inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
     } } }`,
-    files: { 'src/a': 'A\n', 'mk.sh': 'ln -sfn "$(printf \'\\377\')" dist/odd\n' },
+    files: {
+      'src/a': 'A\n',
+      'mk.sh':
+        // Its targets stay out of the outputs: vx refuses an output name that is not UTF-8.
+        'ln -sfn "../keep/$(printf \'\\377\')" dist/cur\n',
+    },
   })
-  await addProject(root, 'app', {
+  const app = await addProject(root, 'app', {
     config: `export default { tasks: { build: {
-      exec: { command: 'mkdir -p dist && cat ../lib/dist/o > dist/o' },
+      exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cat ../lib/dist/cur > dist/o' },
       dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
     } } }`,
     files: { 'src/a': 'x\n' },
   })
-  await writeFile(path.join(marks, 'go'), '')
-  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nkeep/\n')
+  await mkdir(path.join(lib, 'keep'))
+  const keep = Buffer.from(`${path.join(lib, 'keep')}/`)
+  await writeFile(Buffer.concat([keep, Buffer.from([0xff])]), 'A\n')
+  await writeFile(Buffer.concat([keep, Buffer.from([0xfe])]), 'OTHER\n')
   gitIn(root)('add', '-A')
   gitIn(root)('commit', '-q', '-m', 'fixture')
-  expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
-  expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([])
+
+  const running = run({ cwd: root, tasks: ['build'], log: logger })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  await rm(path.join(lib, 'dist/cur'))
+  await symlink(Buffer.from([...Buffer.from('../keep/'), 0xfe]), path.join(lib, 'dist/cur'))
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(true)
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('OTHER\n')
+  // Read as text, both targets were the same row: app saved OTHER under a
+  // key whose lib holds the first.
+  expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([
+    '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process) — the result stands, but is not saved under a key that names the bytes it was built from',
+  ])
 }, 30_000)
 
 // The dependant's bytes are wrong under a right key, so its own dependant,
