@@ -1086,6 +1086,8 @@ async function restoreOutputsOnce(
       // folder, a link) are the artifact's.
       ['rename', 'lstat', 'stat'].includes((err as NodeJS.ErrnoException).syscall ?? '') &&
       !inTree(missing, ix.cacheDir) &&
+      // An output folder that is a link to nowhere fails every run: its own.
+      lstatOrAbsent(path.dirname(missing))?.isSymbolicLink() !== true &&
       !inTree(missing, ix.artifactDir) &&
       !(ix.storeDir !== undefined && inTree(missing, ix.storeDir)) &&
       !(staged !== undefined && inTree(missing, staged)) &&
