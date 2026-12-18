@@ -594,6 +594,41 @@ function isDirAt(p: string): boolean {
 }
 
 /**
+ * Each own output folder the task spells through a link (`dist/**` with
+ * `dist -> build`): its real path, and the spelling the outputs use.
+ */
+const spellingsByRun = new WeakMap<RunBounds, Map<string, readonly (readonly [string, string])[]>>()
+
+function outputSpellings(bounds: LinkBounds): readonly (readonly [string, string])[] {
+  let byTask = spellingsByRun.get(bounds.run)
+  if (byTask === undefined) spellingsByRun.set(bounds.run, (byTask = new Map()))
+  const known = byTask.get(bounds.taskId)
+  if (known !== undefined) return known
+  const files = bounds.run.task(bounds.taskId)?.config.outputs?.files ?? []
+  const out: (readonly [string, string])[] = []
+  for (const g of splitNegations(files).positive.flatMap(braceAlternatives)) {
+    const prefix = staticPrefix(normalizeGlob(g))
+    if (prefix === '.' || prefix === '') continue
+    const spelled = path.join(bounds.own, prefix)
+    const real = realOr(spelled)
+    if (real !== spelled) out.push([real, spelled])
+  }
+  byTask.set(bounds.taskId, out)
+  return out
+}
+
+/** Whether the real path `p` is the task's own output, as spelled or through an output folder's link. */
+function owned(bounds: LinkBounds | undefined, p: string): boolean {
+  if (bounds === undefined) return false
+  const isDir = isDirAt(p)
+  if (ownOutput(bounds, p, isDir)) return true
+  return outputSpellings(bounds).some(
+    ([real, spelled]) =>
+      within(real, p) && ownOutput(bounds, path.join(spelled, path.relative(real, p)), isDir),
+  )
+}
+
+/**
  * The links resolving `link`'s target passes through, at any component
  * (`a -> l2 -> v1.txt`, `s -> ../vendor/current/f.txt` with `current -> v1`),
  * `..` taken as the kernel takes it, after each link: one repointed and put
@@ -603,7 +638,6 @@ function hopsOf(link: string, bounds: LinkBounds | undefined, into: Reached): vo
   let rest: string[] = [path.basename(link)]
   let at = realOr(path.dirname(link))
   let first = true
-  let pastOutput = false
   for (let links = 0; rest.length > 0 && links < 40;) {
     const name = rest.shift()!
     if (name === '' || name === '.') continue
@@ -626,10 +660,8 @@ function hopsOf(link: string, bounds: LinkBounds | undefined, into: Reached): vo
     }
     // The link itself is the input, checked as its own file. A hop the
     // task's outputs hold is rewritten by every build: a tree's root too
-    // (`dist` under `dist/**`), and every hop past one (`dist -> build`
-    // spells `build/current` as `dist/current`).
-    if (!first && !pastOutput && ownOutput(bounds, next, isDirAt(next))) pastOutput = true
-    if (!first && !pastOutput) into.set(next, { ctimeMs: st.ctimeMs, dev: st.dev })
+    // (`dist` under `dist/**`).
+    if (!first && !owned(bounds, next)) into.set(next, { ctimeMs: st.ctimeMs, dev: st.dev })
     first = false
     links++
     if (path.isAbsolute(target)) at = path.sep
@@ -670,7 +702,7 @@ async function follow(
   if (st.isFile()) {
     // The task's own output, through a link no bounds hold (a root
     // `docs/api -> ../packages/a/out.txt`): every build rewrites it.
-    if (reached !== undefined && !ownOutput(hops, real)) note(reached, real)
+    if (reached !== undefined && !owned(hops, real)) note(reached, real)
     return `file\0${await hashFile(real).catch(absentOr)}`
   }
   if (!st.isDirectory()) return 'special'
@@ -684,7 +716,7 @@ async function follow(
   const parts = await Promise.all(
     behind.map(async (rel) => {
       const abs = path.join(real, rel)
-      if (reached !== undefined && !ownOutput(hops, abs)) note(reached, abs)
+      if (reached !== undefined && !owned(hops, abs)) note(reached, abs)
       const id = await hashFile(abs).catch(absentOr)
       return id.startsWith('120000:')
         ? `${rel}\0${id}\0${await follow(abs, hashFile, inner, bounds, reached, hops)}`

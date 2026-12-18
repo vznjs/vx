@@ -1,4 +1,4 @@
-import { lstatSync, type Stats } from 'node:fs'
+import { lstatSync, type Stats, statfsSync } from 'node:fs'
 import path from 'node:path'
 import type { InputStability, TaskConfig } from '../config.js'
 import {
@@ -659,22 +659,19 @@ export async function movedInput(
   // holds now: edited and put back, its digest matched and the entry saved
   // the other content's output.
   const hashFile = (file: string): Promise<string> => cache.memo.hashFile(file)
-  // Stamps are asked only on the link's own device, which own inputs share:
-  // a target on another mount (an NFS share) may keep another clock than
-  // the one `commandFrom` is read on. There the digest alone judges.
+  // A network file system stamps on its server's clock, not the one
+  // `commandFrom` is read on: there the digest alone judges. Local mounts
+  // share the kernel's.
   for (const f of facts) {
     if (f.behind === undefined) continue
     const reached: Reached | undefined = commandFrom === undefined ? undefined : new Map()
     if ((await behindLink(f.path, hashFile, f.task, reached)) !== f.behind) return f.path
-    if (reached === undefined || reached.size === 0) continue
-    let dev: number
-    try {
-      dev = lstatSync(f.path).dev
-    } catch {
-      return f.path
-    }
+    if (reached === undefined) continue
     for (const [abs, st] of reached) {
-      if (st.dev !== dev || !writtenDuring(st.ctimeMs, commandFrom!, f.behindCtimes?.get(abs)))
+      if (
+        !writtenDuring(st.ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) ||
+        onNetworkFs(abs, st.dev)
+      )
         continue
       // Outside the workspace no check for another writer can place a
       // write: only a stamp at or before the start is judged by bytes
@@ -688,6 +685,34 @@ export async function movedInput(
     }
   }
   return undefined
+}
+
+/** Linux statfs magics of file systems whose stamps a server's clock sets. */
+const NETWORK_FS = new Set([
+  0x6969, // nfs
+  0x517b, // smb
+  0xff534d42, // cifs
+  0xfe534d42, // smb2
+  0x65735546, // fuse (sshfs, s3fs, …)
+  0x01021997, // 9p
+  0x00c36400, // ceph
+  0x5346414f, // afs
+  0x0bd00bd0, // lustre
+])
+const networkDevs = new Map<number, boolean>()
+
+/** Whether `abs`, on device `dev`, lies on a network file system: asked once a device. */
+function onNetworkFs(abs: string, dev: number): boolean {
+  let known = networkDevs.get(dev)
+  if (known === undefined) {
+    try {
+      known = process.platform === 'linux' && NETWORK_FS.has(Number(statfsSync(abs).type))
+    } catch {
+      known = false
+    }
+    networkDevs.set(dev, known)
+  }
+  return known
 }
 
 /**

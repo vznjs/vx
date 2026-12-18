@@ -748,6 +748,51 @@ describe('a write behind a linked input', () => {
   )
 
   it(
+    'a link to an output the task rewrites, through an output folder that is a link, is saved',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'echo gen > dist/gen.txt && cat src/a.txt > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await mkdir(path.join(app, 'build'))
+      await symlink('build', path.join(app, 'dist'))
+      await writeFile(path.join(app, 'build', 'gen.txt'), 'gen\n')
+      await symlink('../dist/gen.txt', path.join(app, 'src', 's'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\nbuild\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(said.join('')).not.toContain('changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a hop past one in the outputs, repointed and put back during the command, is not saved',
+    async () => {
+      await mkdir(path.join(outside, 'v1'))
+      await mkdir(path.join(outside, 'v2'))
+      await writeFile(path.join(outside, 'v1', 'f.txt'), 'v1\n')
+      await writeFile(path.join(outside, 'v2', 'f.txt'), 'v2\n')
+      const sdk = path.join(outside, 'current')
+      await symlink('v1', sdk)
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && ln -sfn ${sdk} dist/current && ln -sfn v2 ${sdk} && cat src/s > out.txt && ln -sfn v1 ${sdk}' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await mkdir(path.join(app, 'dist'))
+      await symlink(sdk, path.join(app, 'dist', 'current'))
+      await symlink('../dist/current/f.txt', path.join(app, 'src', 's'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('v2\n')
+      expect(said.join('')).toContain('`packages/a/src/s` changed after its key was taken')
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a link whose target lies past a hop the task rewrites in its outputs is saved',
     async () => {
       app = await addProject(root, 'a', {
