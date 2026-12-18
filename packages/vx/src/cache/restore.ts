@@ -624,17 +624,17 @@ async function copyTree(
     dated.set(`outputs/${r.path}`, Math.floor(st.mtimeMs))
     return true
   }
-  // A write into the project whose folder is gone: another process removed
-  // it as the restore wrote there (a `git clean`, an `rm -rf dist`). The
-  // artifact is whole; called corrupt, it was dropped. A staged write's
-  // ENOENT stays the outer catch's (another vx run cleaning `.vx/tmp/`).
-  const vanished = (err: unknown, to: string, rel: string): never => {
-    // A symlink's error names the link it makes as `dest`.
-    const e = err as NodeJS.ErrnoException & { dest?: string }
+  // A write or rename into the project whose folder is gone: another
+  // process removed it as the restore wrote there (a `git clean`, an
+  // `rm -rf dist`). The artifact is whole; called corrupt, it was dropped.
+  // Judged by the folder, not the error's path: a clone names its source.
+  // A staged root's own folder is made by the restore, so its writes are not
+  // judged; a temp gone from `.vx/tmp/` stays the outer catch's (another vx
+  // run cleaning it).
+  const vanished = (err: unknown, rel: string): never => {
     if (
-      e.code === 'ENOENT' &&
-      (e.path === to || e.dest === to) &&
-      to === path.join(projectDir, rel)
+      (err as NodeJS.ErrnoException).code === 'ENOENT' &&
+      lstatOrAbsent(path.dirname(path.join(projectDir, rel))) === undefined
     )
       throw new ArtifactVanishedError(
         hash,
@@ -642,6 +642,9 @@ async function copyTree(
       )
     throw err
   }
+  const inRoot = (rel: string): boolean => roots.some((d) => rel === d || rel.startsWith(`${d}/`))
+  const written = (rel: string) => (err: unknown) =>
+    inRoot(rel) ? Promise.reject(err) : vanished(err, rel)
   const landed: string[] = []
   let landing = false
   // Every file here is written, so each is dated now (see `dated`).
@@ -663,7 +666,7 @@ async function copyTree(
     const copyOne = async (r: OutputFileRow): Promise<void> => {
       if (replaced.has(r.path) && keptAsIs(r)) return
       const to = target(r.path)
-      const n = await copy(to, r.path).catch((err: unknown) => vanished(err, to, r.path))
+      const n = await copy(to, r.path).catch(written(r.path))
       if (n !== r.size)
         throw new CorruptArtifactError(hash, `${r.path} holds ${n} bytes, recorded ${r.size}`)
       try {
@@ -687,15 +690,15 @@ async function copyTree(
       }
     }
     await settleEach(files, copyOne)
-    await settleEach(links, ([rel, to]) =>
-      symlink(to, target(rel)).catch((err: unknown) => vanished(err, target(rel), rel)),
-    )
+    await settleEach(links, ([rel, to]) => symlink(to, target(rel)).catch(written(rel)))
     if (src.swapped()) throw new ArtifactVanishedError(hash)
     landing = true
     // At once, every one settled before a failure is handled, as the
     // copies; one alone is awaited, as a 1,601-restore run felt the promises.
     const land = async (rel: string): Promise<void> => {
-      await renameNew(temps.get(rel)!, path.join(projectDir, rel))
+      await renameNew(temps.get(rel)!, path.join(projectDir, rel)).catch((err: unknown) =>
+        vanished(err, rel),
+      )
       landed.push(rel)
     }
     if (roots.length === 1) await land(roots[0]!)
@@ -706,7 +709,9 @@ async function copyTree(
     }
     if (replaced.size > 0) {
       const over = await Promise.allSettled(
-        [...replaced].map(([rel, temp]) => rename(temp, path.join(projectDir, rel))),
+        [...replaced].map(([rel, temp]) =>
+          rename(temp, path.join(projectDir, rel)).catch((err: unknown) => vanished(err, rel)),
+        ),
       )
       const failed = over.find((c) => c.status === 'rejected')
       if (failed !== undefined) throw failed.reason
