@@ -370,6 +370,53 @@ it('with local writes off, an entry the run-end sweep drops is never uploaded', 
   expect(store.size).toBe(1)
 }, 30_000)
 
+// A dependency restored from the remote has its own status, which the check
+// left out: its output deleted or rewritten before the dependant read it was
+// built over and uploaded, every machine replaying it.
+it('a remote-hit dependency output rewritten mid-run is not uploaded', async () => {
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cat src/a ../lib/dist/o > dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  const { store, remoteCache } = memoryRemote()
+  const remote = { remoteCache, cache: parseCachePolicy('local:,remote:rw') }
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await run({ cwd: root, tasks: ['build'], log: logger, ...remote })).ok).toBe(true)
+  expect(store.size).toBe(2)
+  // Untouched, the remote hit lets its dependant save.
+  await rm(path.join(lib, 'dist'), { recursive: true })
+  await writeFile(path.join(app, 'src/a'), 'w\n')
+  status = []
+  const quiet = await run({ cwd: root, tasks: ['build'], log: logger, ...remote })
+  expect(quiet.outcomes.map((o) => o.status)).toEqual(['cache-hit-remote', 'success'])
+  expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([])
+  expect(store.size).toBe(3)
+  await rm(path.join(marks, 'go'))
+  await rm(path.join(marks, 'started'))
+  await rm(path.join(lib, 'dist'), { recursive: true })
+  await writeFile(path.join(app, 'src/a'), 'y\n')
+  status = []
+  const running = run({ cwd: root, tasks: ['build'], log: logger, ...remote })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  await writeFile(path.join(lib, 'dist/o'), 'B\n')
+  await writeFile(path.join(marks, 'go'), '')
+  const r = await running
+  expect(r.ok).toBe(true)
+  expect(r.outcomes.find((o) => o.node.id === 'lib#build')?.status).toBe('cache-hit-remote')
+  expect(status.filter((l) => l.includes('changed while it ran'))).toHaveLength(1)
+  expect(store.size).toBe(3)
+}, 30_000)
+
 function memoryRemote(): { store: Map<string, Uint8Array>; remoteCache: RemoteCacheLayer } {
   const store = new Map<string, Uint8Array>()
   const remoteCache: RemoteCacheLayer = {
