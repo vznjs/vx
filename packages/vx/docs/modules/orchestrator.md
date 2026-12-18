@@ -1776,6 +1776,7 @@ export interface InputFact {
   ctimeMs?: number // the ctime of the describe's stat behind the digest (none for an index OID)
   behind?: string // a link's content as the key folds it (`behindLink`)
   task?: string // a link's task, which bounds what `behindLink` follows
+  behindCtimes?: ReadonlyMap<string, number> // ctimes of what `behindLink` read, at the describe
 }
 export async function movedInput(
   facts: readonly InputFact[],

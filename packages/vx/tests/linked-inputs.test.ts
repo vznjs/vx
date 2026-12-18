@@ -628,6 +628,8 @@ describe('a write behind a linked input', () => {
     ['the last hop', 'hop', 'v1.txt', 'hop', 'v2.txt'],
     ['a folder in the target path', 'cur/f.txt', 'd1', 'cur', 'd2'],
     ['a hop dangling at the key', 'hop', 'missing', 'hop', 'v2.txt'],
+    // `..` after a link climbs from where it points, not from its name.
+    ['a hop past `..` after a link', 'up/../hop', 'v1.txt', 'sub/hop', 'v2.txt'],
   ])(
     'a link the chain passes through (%s), repointed and put back during the command, is not saved',
     async (_, via, was, moved, to) => {
@@ -637,18 +639,41 @@ describe('a write behind a linked input', () => {
       await writeFile(path.join(outside, 'd2', 'f.txt'), 'v2\n')
       await writeFile(path.join(outside, 'v1.txt'), 'v1\n')
       await writeFile(path.join(outside, 'v2.txt'), 'v2\n')
+      await mkdir(path.join(outside, 'sub', 'd'), { recursive: true })
+      await writeFile(path.join(outside, 'sub', 'v1.txt'), 'v1\n')
+      await writeFile(path.join(outside, 'sub', 'v2.txt'), 'v2\n')
+      await symlink(path.join('sub', 'd'), path.join(outside, 'up'))
       const hop = path.join(outside, moved)
       await symlink(was, hop)
       app = await addProject(root, 'a', {
         config: `export default { tasks: { build: { exec: { command: 'ln -sfn ${to} ${hop} && cat src/s > out.txt && ln -sfn ${was} ${hop}' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
         files: { 'src/a.txt': 'a\n' },
       })
-      await symlink(path.join(outside, via), path.join(app, 'src', 's'))
+      await symlink(`${outside}/${via}`, path.join(app, 'src', 's'))
       commit('fixture')
       expect(statusOf(await build()), said.join('')).toBe('success')
       expect(await out()).toBe('v2\n')
       expect(said.join('')).toContain('`packages/a/src/s` changed after its key was taken')
       expect(statusOf(await build()), said.join('')).toBe('success')
+    },
+    TIMEOUT,
+  )
+
+  // Review: a hop in the task's own outputs, rewritten by every build, keys
+  // as nothing behind; checked by its stamp, the task was never saved.
+  it(
+    'a link through a hop the task itself rewrites in its outputs is saved',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist/v && ln -sfn v dist/current && echo built > out.txt' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await symlink('../dist/current', path.join(app, 'src', 'out'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(said.join('')).not.toContain('changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
     },
     TIMEOUT,
   )

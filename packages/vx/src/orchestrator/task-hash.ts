@@ -448,6 +448,8 @@ export interface InputFact {
   behind?: string
   /** For a link, the task whose input it is: what `behindLink` bounds it by. */
   task?: string
+  /** For a link, the ctime of each path `behindLink` read, as the describe saw it. */
+  behindCtimes?: ReadonlyMap<string, number>
 }
 
 /**
@@ -491,10 +493,13 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // did not fold matching it (a stale entry).
   const hashFile = (f: string): Promise<string> => args.cache.memo.hashFile(f)
   const behind = new Map<string, string>()
+  const behindCtimes = new Map<string, Map<string, number>>()
   await Promise.all(
     sorted.map(async (f, i) => {
-      if (digests[i]!.startsWith('120000:'))
-        behind.set(f, await behindLink(f, hashFile, args.node.id))
+      if (!digests[i]!.startsWith('120000:')) return
+      const reached: string[] = []
+      behind.set(f, await behindLink(f, hashFile, args.node.id, reached))
+      behindCtimes.set(f, ctimesOf(reached))
     }),
   )
   // The key folds these same digests: asked again, each file was a second
@@ -523,6 +528,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     if (linked !== undefined) {
       fact.behind = linked
       fact.task = args.node.id
+      fact.behindCtimes = behindCtimes.get(f)!
     }
     return fact
   })
@@ -651,23 +657,28 @@ export async function movedInput(
   // holds now: edited and put back, its digest matched and the entry saved
   // the other content's output.
   const hashFile = (file: string): Promise<string> => cache.memo.hashFile(file)
+  // Judged by its stamp alone, never by `byBytes`: these are real paths,
+  // which a check for another writer by project folder cannot place.
   for (const f of facts) {
     if (f.behind === undefined) continue
     const reached: string[] | undefined = commandFrom === undefined ? undefined : []
     if ((await behindLink(f.path, hashFile, f.task, reached)) !== f.behind) return f.path
-    for (const abs of reached ?? []) {
-      let ctimeMs: number
-      try {
-        ctimeMs = lstatSync(abs).ctimeMs
-      } catch {
-        continue
-      }
-      // No describe saw these ctimes: one equal to the start is taken for
-      // the command's (a missed save, never a stale hit).
-      if (writtenDuring(ctimeMs, commandFrom!) && byBytes?.(abs, ctimeMs) !== true) return f.path
+    for (const [abs, ctimeMs] of ctimesOf(reached ?? [])) {
+      if (writtenDuring(ctimeMs, commandFrom!, f.behindCtimes?.get(abs))) return f.path
     }
   }
   return undefined
+}
+
+/** Each path's ctime, a gone one left out. */
+function ctimesOf(paths: readonly string[]): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const p of paths) {
+    try {
+      out.set(p, lstatSync(p).ctimeMs)
+    } catch {}
+  }
+  return out
 }
 
 /**

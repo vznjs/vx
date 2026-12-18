@@ -548,20 +548,22 @@ export function behindLink(
 
 /**
  * The links resolving `link`'s target passes through, at any component
- * (`a -> l2 -> v1.txt`, `s -> ../vendor/current/f.txt` with `current -> v1`):
- * one repointed and put back moves nothing realpath shows.
+ * (`a -> l2 -> v1.txt`, `s -> ../vendor/current/f.txt` with `current -> v1`),
+ * `..` taken as the kernel takes it, after each link: one repointed and put
+ * back moves nothing realpath shows.
  */
 function hopsOf(link: string, into: string[]): void {
-  let to: string
-  try {
-    to = readlinkSync(link)
-  } catch {
-    return
-  }
-  let rest = path.resolve(path.dirname(link), to).split(path.sep).filter(Boolean)
-  let at: string = path.sep
+  let rest: string[] = [path.basename(link)]
+  let at = realOr(path.dirname(link))
+  let first = true
   for (let links = 0; rest.length > 0 && links < 40;) {
-    const next = path.join(at, rest.shift()!)
+    const name = rest.shift()!
+    if (name === '' || name === '.') continue
+    if (name === '..') {
+      at = path.dirname(at)
+      continue
+    }
+    const next = path.join(at, name)
     let target: string
     try {
       if (!lstatSync(next).isSymbolicLink()) {
@@ -572,10 +574,12 @@ function hopsOf(link: string, into: string[]): void {
     } catch {
       return
     }
-    into.push(next)
+    // The link itself is the input, checked as its own file.
+    if (!first) into.push(next)
+    first = false
     links++
-    rest = [...path.resolve(at, target).split(path.sep).filter(Boolean), ...rest]
-    at = path.sep
+    if (path.isAbsolute(target)) at = path.sep
+    rest = [...target.split(path.sep), ...rest]
   }
 }
 
@@ -586,13 +590,14 @@ async function follow(
   bounds: LinkBounds | undefined,
   reached: string[] | undefined,
 ): Promise<string> {
-  if (reached !== undefined) hopsOf(link, reached)
   let real: string
   let st
   try {
     real = realpathSync(link)
     st = statSync(real)
   } catch {
+    // Dangling now: a hop may point where it read during the command.
+    if (reached !== undefined) hopsOf(link, reached)
     return NOTHING_BEHIND
   }
   if (seen.has(real) || otherProject(bounds, real) || ownOutput(bounds, real, st.isDirectory()))
@@ -606,6 +611,7 @@ async function follow(
   // A repository's own store, as a `.git/**` input names nothing: walked,
   // every commit and index write re-keyed the task. Its target string keys.
   if (real.split(path.sep).includes('.git')) return NOTHING_BEHIND
+  if (reached !== undefined) hopsOf(link, reached)
   if (st.isFile()) {
     reached?.push(real)
     return `file\0${await hashFile(real).catch(absentOr)}`
