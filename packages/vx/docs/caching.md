@@ -1876,6 +1876,11 @@ dropped before. So is a folder removed as the restore writes in it (an
 `rm -rf dist`): `another process removed the folder of <file> as its
 restore wrote it; kept the entry`.
 
+A restore that finds a path it was laying out gone some other way (a
+workspace output's folder, removed as the restore renamed files into it)
+restores once more: the second restore lays the whole tree, and the run
+reads it as a hit. Lost again, it is a miss that keeps the entry.
+
 ## Storage layout
 
 A directory this user cannot write into (another user's `.vx/cache`,

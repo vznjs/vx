@@ -170,6 +170,13 @@ export function declaredName(declared: DeclaredOutputs): (name: string, dir?: bo
         : true
 }
 
+/** A restore's ENOENT on a path it was laying out: the outputs moved under it, so it restores again. */
+class OutputPathGoneError extends CorruptArtifactError {
+  constructor(hash: string, cause: unknown) {
+    super(hash, 'a path its restore was laying out is gone', cause)
+  }
+}
+
 export async function restoreOutputs(
   ix: StoreIndex,
   hash: string,
@@ -188,11 +195,22 @@ export async function restoreOutputs(
     // reads as corrupt. Rows that changed are that race: restore again on the
     // rows read now, and drop an entry only while its rows are the ones that
     // failed.
-    if (entryChanged(ix, hash, used.rows)) {
+    // An output path another process removed mid-restore is asked again too:
+    // a restore over a tree left still is whole, and a dropped entry would
+    // cost the task's run and its save.
+    if (err instanceof OutputPathGoneError || entryChanged(ix, hash, used.rows)) {
       try {
         await restoreOutputsOnce(ix, hash, projectDir, workspaceRoot, outputs, used, true)
         return
       } catch (again) {
+        // Lost again: another process keeps cleaning those outputs (a `vx
+        // watch` beside the run). A miss that keeps the entry; the task's save
+        // replaces it. Any other failure is reported as itself.
+        if (again instanceof OutputPathGoneError)
+          throw new ArtifactVanishedError(
+            hash,
+            'another process removed an output folder as its restore wrote it; kept the entry',
+          )
         if (!(again instanceof CorruptArtifactError)) throw again
         failed = again
       }
@@ -1055,6 +1073,29 @@ async function restoreOutputsOnce(
       const rel = path.relative(tree, missing!).split(path.sep).join('/')
       throw new CorruptArtifactError(hash, `${rel} is missing from its stored tree`)
     }
+    // A path the restore was laying out, gone: another process removed an
+    // output folder as it wrote there (`rm -rf dist`, a `git clean`). Asked
+    // again before the entry goes. A
+    // rename whose staged file stood names its destination (`destinationGone`).
+    const staged = workspaceRoot === undefined ? undefined : stagingRoot(workspaceRoot)
+    if (
+      code === 'ENOENT' &&
+      typeof missing === 'string' &&
+      // A rename into it (named by `destinationGone`) or a look at a folder
+      // the restore made: other calls failing there (a chmod of a moded
+      // folder, a link) are the artifact's.
+      ['rename', 'lstat', 'stat'].includes((err as NodeJS.ErrnoException).syscall ?? '') &&
+      !inTree(missing, ix.cacheDir) &&
+      // An output folder that is a link to nowhere fails every run: its own.
+      lstatOrAbsent(path.dirname(missing))?.isSymbolicLink() !== true &&
+      !inTree(missing, ix.artifactDir) &&
+      !(ix.storeDir !== undefined && inTree(missing, ix.storeDir)) &&
+      !(staged !== undefined && inTree(missing, staged)) &&
+      !missing.split(path.sep).some((part) => part.startsWith('.vx-tmp-')) &&
+      (inTree(missing, projectDir) ||
+        (workspaceRoot !== undefined && inTree(missing, workspaceRoot)))
+    )
+      throw new OutputPathGoneError(hash, err)
     // A file the restore just staged is gone before its commit: another process
     // cleaned the same outputs (a `vx watch` beside a `vx run`). The artifact
     // is intact; the tree was not ours alone.

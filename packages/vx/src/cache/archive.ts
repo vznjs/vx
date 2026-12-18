@@ -1962,7 +1962,7 @@ class Extractor {
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'EEXIST' && code !== 'ENOTEMPTY' && code !== 'ENOTDIR' && code !== 'EISDIR') {
-        throw err
+        throw destinationGone(err, t.at, top)
       }
     }
     for (const dir of t.dirs) await this.makeDirIn(t.base, dir)
@@ -1987,8 +1987,10 @@ class Extractor {
       await rename(from, to)
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EACCES' || !this.reopen(path.dirname(to)))
-        throw err
-      await rename(from, to)
+        throw destinationGone(err, from, to)
+      await rename(from, to).catch((again: unknown) => {
+        throw destinationGone(again, from, to)
+      })
     }
   }
 
@@ -2460,4 +2462,19 @@ function hasDotSegment(p: string): boolean {
 function hasParentSegment(p: string): boolean {
   if (p === '..' || p.startsWith('../') || p.endsWith('/..')) return true
   return p.includes('/../')
+}
+
+/**
+ * A rename's ENOENT whose staged source still stands: the destination's folder
+ * went (another process removed it). Named by the destination, so the restore
+ * reads it as an output path gone, not as its staging cleaned.
+ */
+function destinationGone(err: unknown, from: string, to: string): unknown {
+  if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || lstatOrAbsent(from) === undefined)
+    return err
+  return Object.assign(new Error(`ENOENT: no such file or directory, rename into '${to}'`), {
+    code: 'ENOENT',
+    path: to,
+    syscall: 'rename',
+  })
 }
