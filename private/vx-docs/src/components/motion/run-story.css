@@ -1,0 +1,296 @@
+/* The look of every motion picture (RunStory.astro). Theme tokens only,
+   through the widget frame (demos/widget.css). Grey is work, the accent is
+   what the claim is about (a cache hit, the critical chain, what a save
+   reruns), faint fills are what came before. Motion is the run itself;
+   nothing here animates forever. */
+
+vx-run-story {
+  display: block;
+  --st-ink: color-mix(in srgb, var(--vx-fg) 55%, var(--vx-surface));
+  --st-faint: color-mix(in srgb, var(--vx-fg) 9%, transparent);
+  --st-hair: color-mix(in srgb, var(--vx-fg) 9%, transparent);
+}
+.vx-story .st-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+.vx-story .st-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.vx-story .st-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.7rem 0.3rem 0.4rem;
+  color: var(--vx-muted);
+  background: transparent;
+  border-color: var(--vx-border);
+  white-space: nowrap;
+  transition:
+    color 200ms ease-out,
+    border-color 200ms ease-out;
+}
+.vx-story .st-step[aria-pressed='true'] {
+  color: var(--vx-fg);
+  background: var(--vx-surface-2);
+  border-color: var(--vx-fg);
+  box-shadow: none;
+}
+.vx-story .st-step .n {
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  font-size: 11px;
+  border: 1px solid currentColor;
+}
+.vx-story .st-metric {
+  display: grid;
+  justify-items: end;
+  line-height: 1.1;
+}
+.vx-story .st-metric-n {
+  font-family: var(--vx-font-display);
+  font-size: 2rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--vx-fg);
+}
+.vx-story .st-metric-l {
+  font-size: 12px;
+  color: var(--vx-muted);
+}
+.vx-story .st-cmd {
+  margin: 0.75rem 0 1rem;
+  font-family: var(--vx-mono);
+  font-size: 13px;
+  color: var(--vx-fg);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.vx-story .st-cmd .m {
+  color: var(--vx-muted);
+}
+
+.vx-story .st-chart {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 0.875rem;
+}
+.vx-story .st-plot {
+  grid-column: 2;
+  grid-row: 1 / span var(--st-rows);
+  position: relative;
+  pointer-events: none;
+}
+.vx-story :is(.st-tick, .st-end, .st-head-line, .st-mark) {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px solid var(--st-hair);
+}
+.vx-story .st-end {
+  border-left: 1.5px solid var(--vx-fg);
+  opacity: 0;
+  transition: opacity 300ms ease-out;
+}
+.vx-story vx-run-story[data-done] .st-end {
+  opacity: 0.6;
+}
+.vx-story .st-head-line {
+  border-left: 1.5px solid var(--vx-fg);
+  opacity: 0;
+}
+.vx-story vx-run-story.playing .st-head-line {
+  opacity: 0.35;
+}
+.vx-story .st-mark {
+  border-left: 1.5px dashed var(--vx-muted);
+  transition: opacity 300ms ease-out;
+}
+.vx-story .st-mark > span {
+  position: absolute;
+  top: -1.1rem;
+  left: 0;
+  transform: translateX(-50%);
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  color: var(--vx-muted);
+  white-space: nowrap;
+}
+.vx-story .st-saved {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--vx-accent) 7%, transparent);
+  border-left: 1px dashed color-mix(in srgb, var(--vx-accent) 50%, transparent);
+  opacity: 0;
+  transition: opacity 400ms ease-out;
+}
+.vx-story vx-run-story[data-done] .st-saved {
+  opacity: 1;
+}
+.vx-story .st-saved[hidden] {
+  display: none;
+}
+.vx-story .st-saved-l {
+  position: absolute;
+  right: 0;
+  top: -1.1rem;
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  color: var(--vx-fg);
+  white-space: nowrap;
+}
+.vx-story .st-name {
+  grid-column: 1;
+  align-self: center;
+  font-family: var(--vx-mono);
+  font-size: 12px;
+  color: var(--vx-muted);
+  white-space: nowrap;
+}
+.vx-story .st-lane {
+  grid-column: 2;
+  position: relative;
+  height: 2rem;
+}
+.vx-story .st-lane .bar {
+  position: absolute;
+  top: 50%;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.vx-story .st-lane .bar.run {
+  background: var(--st-ink);
+}
+.vx-story .st-lane .bar.focus {
+  background: var(--vx-accent);
+}
+.vx-story .st-lane .bar.hit {
+  background: var(--vx-accent);
+  min-width: 4px;
+}
+.vx-story .st-lane .bar.start {
+  background: repeating-linear-gradient(135deg, var(--st-faint) 0 3px, transparent 3px 6px);
+  box-shadow: inset 0 0 0 1px var(--st-faint);
+}
+.vx-story .st-lane .bar:is(.ghost, .past) {
+  background: var(--st-faint);
+}
+/* A labelled bar is tall enough for its words. */
+.vx-story .st-lane .bar:has(.lbl) {
+  height: 20px;
+  margin-top: -10px;
+  border-radius: 4px;
+}
+.vx-story .st-lane .lbl {
+  display: block;
+  padding: 0 0.45rem;
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  line-height: 20px;
+  white-space: nowrap;
+  color: var(--vx-bg);
+}
+.vx-story .st-lane .bar:is(.ghost, .past) .lbl {
+  color: var(--vx-muted);
+}
+.vx-story .st-lane .bar.focus .lbl {
+  color: var(--vx-on-accent);
+}
+.vx-story :is(.bar, .tag, .st-mark)[data-off] {
+  visibility: hidden;
+}
+.vx-story .st-lane .tag {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-left: 0.5rem;
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  color: var(--vx-fg);
+  white-space: nowrap;
+}
+.vx-story .st-axis {
+  grid-column: 2;
+  position: relative;
+  height: 1.25rem;
+  margin-top: 0.25rem;
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  color: var(--vx-muted);
+  font-variant-numeric: tabular-nums;
+}
+.vx-story .st-axis span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.vx-story .st-axis span:first-child {
+  transform: none;
+}
+.vx-story .st-axis span.end {
+  transform: translateX(-100%);
+}
+.vx-story .st-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+.vx-story .st-say {
+  margin: 0;
+  color: var(--vx-text);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+.vx-story .st-replay {
+  flex: none;
+  color: var(--vx-muted);
+  background: transparent;
+}
+/* Marks carry their label above the lanes, so a story with marks leaves room. */
+.vx-story .st-chart:has(.st-mark, .st-saved:not([hidden])) {
+  margin-top: 1.5rem;
+}
+
+@media (max-width: 32rem) {
+  .vx-story .st-steps {
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    width: 100%;
+    gap: 0.25rem;
+  }
+  .vx-story .st-step {
+    justify-content: center;
+    padding: 0.35rem 0.25rem;
+    font-size: 12px;
+  }
+  .vx-story .st-step .n {
+    display: none;
+  }
+  .vx-story .st-metric {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+  .vx-story .st-metric-n {
+    font-size: 1.75rem;
+  }
+  .vx-story .st-axis span:nth-child(even) {
+    visibility: hidden;
+  }
+}
