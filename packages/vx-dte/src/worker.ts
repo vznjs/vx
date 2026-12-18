@@ -72,9 +72,18 @@ type WorkerOptions = {
  */
 export async function runWorker(opts: WorkerOptions): Promise<number> {
   const checkout = await readCheckout(opts)
-  for (;;) {
+  // One join silent before it is taken may join again; a taken one renews it.
+  for (let spare = true; ;) {
     let silent = false
-    const code = await serve(opts, checkout, () => (silent = true))
+    const code = await serve(
+      opts,
+      checkout,
+      (taken) => {
+        silent = true
+        spare = taken
+      },
+      spare,
+    )
     if (!silent) return code
   }
 }
@@ -109,7 +118,10 @@ async function readCheckout(opts: WorkerOptions) {
 async function serve(
   opts: WorkerOptions,
   { base, tracked, cores, memory, info }: Awaited<ReturnType<typeof readCheckout>>,
-  silenced: () => void,
+  /** The orchestrator went silent and this worker joins again; `taken` when this join was. */
+  silenced: (taken: boolean) => void,
+  /** Silent before this join is taken, it may join once more. */
+  spare: boolean,
 ): Promise<number> {
   let me
   try {
@@ -259,13 +271,22 @@ async function serve(
   }
   const ended = (err: RelayError): number => {
     if (err.message === ORCHESTRATOR_SILENT) {
-      if (welcomed) silenced()
+      // Silent before it took this worker: an orchestrator held ~10 s as its
+      // workers joined lost every one, and a run with no adapter waited for a
+      // worker for good. Joined again once; a join that again is never taken
+      // ends. One an adapter started is the adapter's: the run fails fast
+      // without it, as it would on a rejoin it had not yet heard.
+      const again = welcomed || (spare && opts.id === undefined)
+      if (again) silenced(welcomed)
       ui.print(
         'err',
         ui.status(
           'warn',
           'vx dte worker',
-          `the orchestrator went silent: the tasks running here were stopped, and the run gives them to other workers${welcomed ? '; joining it again' : ''}`,
+          (welcomed
+            ? 'the orchestrator went silent: the tasks running here were stopped, and the run gives them to other workers'
+            : 'the orchestrator went silent before it took this worker') +
+            (again ? '; joining it again' : ''),
         ),
       )
       return 0
