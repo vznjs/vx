@@ -355,6 +355,8 @@ interface CopySource {
   bytes(rel: string): Uint8Array
   /** Writes `rel`'s bytes at `to`, answering how many. */
   write(to: string, rel: string): Promise<number>
+  /** Whether `rel`'s source still stands: an ENOENT then is the destination's. */
+  holds(rel: string): boolean
   /** Whether another process's re-save replaced the source mid-copy. */
   swapped(): boolean
   /**
@@ -400,6 +402,8 @@ function treeSource(hash: string, tree: string, ino: number): CopySource {
     // The tree renamed aside mid-copy would give later files from another
     // build. A changed inode is that race: a miss, and the other process's
     // entry is kept.
+    holds: (rel) =>
+      lstatOrAbsent(path.join(tree, rel)) !== undefined && lstatOrAbsent(tree)?.ino === ino,
     swapped: () => lstatOrAbsent(tree)?.ino !== ino,
     reopens: true,
     writesNow: false,
@@ -418,6 +422,7 @@ function inlineSource(
     },
     bytes: (rel) => art.files.get(rel)!,
     write: (to, rel) => Bun.write(to, art.files.get(rel)!, { createPath: false }),
+    holds: () => true,
     swapped: () => false,
     reopens,
     writesNow: true,
@@ -624,6 +629,34 @@ async function copyTree(
     dated.set(`outputs/${r.path}`, Math.floor(st.mtimeMs))
     return true
   }
+  // A write or rename into the project whose folder is gone: another
+  // process removed it as the restore wrote there (a `git clean`, an
+  // `rm -rf dist`, perhaps made again since). The artifact is whole; called
+  // corrupt, it was dropped. An ENOENT whose source still stands is the
+  // destination's, whatever path the error names (a clone names its source).
+  // A staged root's own folder is made by the restore, so its writes are not
+  // judged; a temp gone from `.vx/tmp/` stays the outer catch's (another vx
+  // run cleaning it).
+  const vanished = (err: unknown, rel: string, sourceStands: boolean): never => {
+    if (
+      (err as NodeJS.ErrnoException).code === 'ENOENT' &&
+      (sourceStands || lstatOrAbsent(path.dirname(path.join(projectDir, rel))) === undefined)
+    )
+      throw new ArtifactVanishedError(
+        hash,
+        `another process removed the folder of ${printable(rel)} as its restore wrote it; kept the entry`,
+      )
+    throw err
+  }
+  const inRoot = (rel: string): boolean => roots.some((d) => rel === d || rel.startsWith(`${d}/`))
+  const written = (rel: string) => (err: unknown) =>
+    inRoot(rel) || (replaced.has(rel) && !isSibling(replaced.get(rel)!, rel))
+      ? Promise.reject(err)
+      : vanished(err, rel, src.holds(rel))
+  const isSibling = (temp: string, rel: string): boolean =>
+    path.dirname(temp) === path.dirname(path.join(projectDir, rel))
+  const renamedIn = (temp: string, rel: string) => (err: unknown) =>
+    vanished(err, rel, lstatOrAbsent(temp) !== undefined)
   const landed: string[] = []
   let landing = false
   // Every file here is written, so each is dated now (see `dated`).
@@ -645,7 +678,7 @@ async function copyTree(
     const copyOne = async (r: OutputFileRow): Promise<void> => {
       if (replaced.has(r.path) && keptAsIs(r)) return
       const to = target(r.path)
-      const n = await copy(to, r.path)
+      const n = await copy(to, r.path).catch(written(r.path))
       if (n !== r.size)
         throw new CorruptArtifactError(hash, `${r.path} holds ${n} bytes, recorded ${r.size}`)
       try {
@@ -669,13 +702,15 @@ async function copyTree(
       }
     }
     await settleEach(files, copyOne)
-    await settleEach(links, ([rel, to]) => symlink(to, target(rel)))
+    await settleEach(links, ([rel, to]) => symlink(to, target(rel)).catch(written(rel)))
     if (src.swapped()) throw new ArtifactVanishedError(hash)
     landing = true
     // At once, every one settled before a failure is handled, as the
     // copies; one alone is awaited, as a 1,601-restore run felt the promises.
     const land = async (rel: string): Promise<void> => {
-      await renameNew(temps.get(rel)!, path.join(projectDir, rel))
+      await renameNew(temps.get(rel)!, path.join(projectDir, rel)).catch(
+        renamedIn(temps.get(rel)!, rel),
+      )
       landed.push(rel)
     }
     if (roots.length === 1) await land(roots[0]!)
@@ -686,7 +721,9 @@ async function copyTree(
     }
     if (replaced.size > 0) {
       const over = await Promise.allSettled(
-        [...replaced].map(([rel, temp]) => rename(temp, path.join(projectDir, rel))),
+        [...replaced].map(([rel, temp]) =>
+          rename(temp, path.join(projectDir, rel)).catch(renamedIn(temp, rel)),
+        ),
       )
       const failed = over.find((c) => c.status === 'rejected')
       if (failed !== undefined) throw failed.reason

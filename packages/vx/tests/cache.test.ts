@@ -1084,6 +1084,91 @@ describe('Cache storage (v10)', () => {
     expect(await cache.get('h-gone')).not.toBeNull()
   })
 
+  it('a restore whose output folder another process removes keeps the entry', async () => {
+    // An `rm -rf dist` beside the restore took the folder it was writing in:
+    // the next write met ENOENT, and the entry was called corrupt and dropped,
+    // also when the folder stood again by the time the failure was judged.
+    const { mkdir, writeFile, rm } = await import('node:fs/promises')
+    const dist = path.join(projectDir, 'dist')
+    await mkdir(dist, { recursive: true })
+    const files = [path.join(dist, 'out.txt')]
+    for (const f of files) await writeFile(f, f)
+    await cache.save({
+      hash: 'h-dir-gone',
+      projectDir,
+      outputFiles: files,
+      entry: { taskId: 'pkg#build', command: 'build', durationMs: 1, stdout: '' },
+    })
+    for (const f of files) await rm(f)
+    const fs = await import('node:fs')
+    const real = Bun.write
+    let removed = 0
+    const write = real as (...a: unknown[]) => Promise<number>
+    const struck = spyOn(Bun, 'write').mockImplementation((async (
+      to: unknown,
+      ...rest: never[]
+    ) => {
+      if (String(to) !== files[0] || removed++ > 0) return await write(to, ...rest)
+      // Made again before the failure is judged (`rm -rf dist && mkdir dist`).
+      fs.rmSync(dist, { recursive: true, force: true })
+      try {
+        return await write(to, ...rest)
+      } finally {
+        fs.mkdirSync(dist)
+      }
+    }) as typeof Bun.write)
+    let caught: unknown
+    try {
+      await cache.restoreOutputs('h-dir-gone', projectDir)
+    } catch (err) {
+      caught = err
+    } finally {
+      struck.mockRestore()
+    }
+    expect(removed).toBe(1)
+    expect(caught).toBeInstanceOf(ArtifactVanishedError)
+    expect((caught as Error).message).toBe(
+      'another process removed the folder of dist/out.txt as its restore wrote it; kept the entry',
+    )
+    expect(await cache.get('h-dir-gone')).not.toBeNull()
+  })
+
+  it('a restore over stale outputs whose folder another process removes keeps the entry', async () => {
+    // A stale dist/out.txt is replaced through a staged temp; the folder was
+    // gone by its rename, and the run failed as if another vx run held it.
+    const { mkdir, writeFile } = await import('node:fs/promises')
+    const dist = path.join(projectDir, 'dist')
+    await mkdir(dist, { recursive: true })
+    const out = path.join(dist, 'out.txt')
+    await writeFile(out, 'new')
+    await cache.save({
+      hash: 'h-stale-gone',
+      projectDir,
+      outputFiles: [out],
+      entry: { taskId: 'pkg#build', command: 'build', durationMs: 1, stdout: '' },
+    })
+    await writeFile(out, 'old')
+    const fs = await import('node:fs')
+    const fsp = await import('node:fs/promises')
+    const real = fsp.rename.bind(fsp)
+    let removed = 0
+    const struck = spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+      if (String(to) === out && removed++ === 0) fs.rmSync(dist, { recursive: true, force: true })
+      return real(from, to)
+    })
+    let caught: unknown
+    try {
+      await cache.restoreOutputs('h-stale-gone', projectDir)
+    } catch (err) {
+      caught = err
+    } finally {
+      struck.mockRestore()
+    }
+    expect(removed).toBe(1)
+    expect(caught).toBeInstanceOf(ArtifactVanishedError)
+    expect(await cache.get('h-stale-gone')).not.toBeNull()
+  })
+
   it('get() returns null when the entry has never been written', async () => {
     expect(await cache.get('never-written')).toBeNull()
   })
