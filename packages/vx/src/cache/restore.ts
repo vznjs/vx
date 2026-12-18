@@ -170,6 +170,13 @@ export function declaredName(declared: DeclaredOutputs): (name: string, dir?: bo
         : true
 }
 
+/** A restore's ENOENT on a path it was laying out: corrupt only if a second restore meets one too. */
+class OutputPathGoneError extends CorruptArtifactError {
+  constructor(hash: string, cause: unknown) {
+    super(hash, 'artifact is not a readable archive', cause)
+  }
+}
+
 export async function restoreOutputs(
   ix: StoreIndex,
   hash: string,
@@ -188,7 +195,10 @@ export async function restoreOutputs(
     // reads as corrupt. Rows that changed are that race: restore again on the
     // rows read now, and drop an entry only while its rows are the ones that
     // failed.
-    if (entryChanged(ix, hash, used.rows)) {
+    // An output path another process removed mid-restore is asked again too:
+    // a restore over a tree left still is whole, and a dropped entry would
+    // cost the task's run and its save.
+    if (err instanceof OutputPathGoneError || entryChanged(ix, hash, used.rows)) {
       try {
         await restoreOutputsOnce(ix, hash, projectDir, workspaceRoot, outputs, used, true)
         return
@@ -1055,6 +1065,26 @@ async function restoreOutputsOnce(
       const rel = path.relative(tree, missing!).split(path.sep).join('/')
       throw new CorruptArtifactError(hash, `${rel} is missing from its stored tree`)
     }
+    // A path the restore was laying out, gone: another process removed an
+    // output folder as it wrote there (`rm -rf dist`, a `git clean`), or the
+    // artifact lacks a folder it names. Asked again before the entry goes. A
+    // rename out of staging names the staged file first: still there, the
+    // destination's folder is what went.
+    const staged = workspaceRoot === undefined ? undefined : stagingRoot(workspaceRoot)
+    const laid = (p: unknown): boolean =>
+      typeof p === 'string' &&
+      !inTree(p, ix.artifactDir) &&
+      !(ix.storeDir !== undefined && inTree(p, ix.storeDir)) &&
+      !(staged !== undefined && inTree(p, staged)) &&
+      !path.basename(p).startsWith('.vx-tmp-') &&
+      (inTree(p, projectDir) || (workspaceRoot !== undefined && inTree(p, workspaceRoot)))
+    const dest = (err as { dest?: unknown }).dest
+    if (
+      code === 'ENOENT' &&
+      (laid(missing) ||
+        (laid(dest) && missing !== undefined && lstatOrAbsent(missing) !== undefined))
+    )
+      throw new OutputPathGoneError(hash, err)
     // A file the restore just staged is gone before its commit: another process
     // cleaned the same outputs (a `vx watch` beside a `vx run`). The artifact
     // is intact; the tree was not ours alone.

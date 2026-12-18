@@ -1169,6 +1169,51 @@ describe('Cache storage (v10)', () => {
     expect(await cache.get('h-stale-gone')).not.toBeNull()
   })
 
+  it('a workspace output folder another process removes mid-restore keeps the entry', async () => {
+    // Workspace outputs restore through the extractor: an ENOENT on a folder
+    // it was laying out was called a corrupt artifact and the entry dropped.
+    // A second restore lays the whole tree.
+    const { mkdir, writeFile, rm } = await import('node:fs/promises')
+    const gen = path.join(workspaceRoot, 'gen')
+    const files = ['a/x.txt', 'b/y.txt'].map((f) => path.join(gen, f))
+    for (const f of files) {
+      await mkdir(path.dirname(f), { recursive: true })
+      await writeFile(f, f)
+    }
+    await cache.save({
+      hash: 'h-ws-gone',
+      projectDir,
+      outputFiles: [],
+      workspaceOutputFiles: files,
+      workspaceRoot: workspaceRoot,
+      entry: { taskId: 'pkg#build', command: 'build', durationMs: 1, stdout: '' },
+    })
+    // The folders stay: each file renames into one as it lands.
+    for (const f of files) await rm(f)
+    const fs = await import('node:fs')
+    const fsp = await import('node:fs/promises')
+    let removed = 0
+    const take = (p: unknown): void => {
+      if (removed === 0 && String(p).startsWith(`${gen}/`) && fs.existsSync(gen)) {
+        fs.rmSync(gen, { recursive: true, force: true })
+        removed++
+      }
+    }
+    const real = fsp.rename.bind(fsp)
+    const struck = spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+      take(to)
+      return real(from, to)
+    })
+    try {
+      await cache.restoreOutputs('h-ws-gone', projectDir, workspaceRoot)
+    } finally {
+      struck.mockRestore()
+    }
+    expect(removed).toBe(1)
+    for (const f of files) expect(fs.readFileSync(f, 'utf8')).toBe(f)
+    expect(await cache.get('h-ws-gone')).not.toBeNull()
+  })
+
   it('get() returns null when the entry has never been written', async () => {
     expect(await cache.get('never-written')).toBeNull()
   })
