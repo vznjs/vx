@@ -204,6 +204,13 @@ export async function restoreOutputs(
         return
       } catch (again) {
         if (!(again instanceof CorruptArtifactError)) throw again
+        // Gone again: another process keeps cleaning those outputs (a `vx
+        // watch` beside the run). A miss that keeps the entry.
+        if (err instanceof OutputPathGoneError && again instanceof OutputPathGoneError)
+          throw new ArtifactVanishedError(
+            hash,
+            'another process removed an output folder as its restore wrote it, twice; kept the entry',
+          )
         failed = again
       }
     }
@@ -1076,7 +1083,7 @@ async function restoreOutputsOnce(
       !inTree(p, ix.artifactDir) &&
       !(ix.storeDir !== undefined && inTree(p, ix.storeDir)) &&
       !(staged !== undefined && inTree(p, staged)) &&
-      !path.basename(p).startsWith('.vx-tmp-') &&
+      !p.split(path.sep).some((part) => part.startsWith('.vx-tmp-')) &&
       (inTree(p, projectDir) || (workspaceRoot !== undefined && inTree(p, workspaceRoot)))
     const dest = (err as { dest?: unknown }).dest
     if (
