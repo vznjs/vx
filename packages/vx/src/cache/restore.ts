@@ -206,7 +206,7 @@ export async function restoreOutputs(
         // Lost again: another process keeps cleaning those outputs (a `vx
         // watch` beside the run). A miss that keeps the entry; the task's save
         // replaces it. Any other failure is reported as itself.
-        if (err instanceof OutputPathGoneError && again instanceof OutputPathGoneError)
+        if (again instanceof OutputPathGoneError)
           throw new ArtifactVanishedError(
             hash,
             'another process removed an output folder as its restore wrote it; kept the entry',
@@ -1081,8 +1081,11 @@ async function restoreOutputsOnce(
     if (
       code === 'ENOENT' &&
       typeof missing === 'string' &&
-      // A moded folder the artifact never lays fails its chmod: damage.
-      (err as NodeJS.ErrnoException).syscall !== 'chmod' &&
+      // A rename into it (named by `destinationGone`) or a look at a folder
+      // the restore made: other calls failing there (a chmod of a moded
+      // folder, a link) are the artifact's.
+      ['rename', 'lstat', 'stat'].includes((err as NodeJS.ErrnoException).syscall ?? '') &&
+      !inTree(missing, ix.cacheDir) &&
       !inTree(missing, ix.artifactDir) &&
       !(ix.storeDir !== undefined && inTree(missing, ix.storeDir)) &&
       !(staged !== undefined && inTree(missing, staged)) &&

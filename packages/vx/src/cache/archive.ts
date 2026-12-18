@@ -2475,5 +2475,6 @@ function destinationGone(err: unknown, from: string, to: string): unknown {
   return Object.assign(new Error(`ENOENT: no such file or directory, rename into '${to}'`), {
     code: 'ENOENT',
     path: to,
+    syscall: 'rename',
   })
 }
