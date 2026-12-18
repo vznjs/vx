@@ -170,7 +170,10 @@ export function declaredName(declared: DeclaredOutputs): (name: string, dir?: bo
         : true
 }
 
-/** A restore's ENOENT on a path it was laying out: corrupt only if a second restore meets one too. */
+const pathOf = (err: CorruptArtifactError): unknown =>
+  (err.cause as { path?: unknown } | undefined)?.path
+
+/** A restore's ENOENT on a path it was laying out: corrupt only if a second restore meets it again. */
 class OutputPathGoneError extends CorruptArtifactError {
   constructor(hash: string, cause: unknown) {
     super(hash, 'a path its restore was laying out is gone', cause)
@@ -204,10 +207,12 @@ export async function restoreOutputs(
         return
       } catch (again) {
         if (!(again instanceof CorruptArtifactError)) throw again
-        // Gone on the second restore: another process keeps cleaning those
-        // outputs (a `vx watch` beside the run). A miss that keeps the entry;
-        // the task's save replaces it, were it damaged after all.
-        if (again instanceof OutputPathGoneError)
+        // Another path gone on the second restore: another process keeps
+        // cleaning those outputs (a `vx watch` beside the run). A miss that
+        // keeps the entry.
+        // The same path both times is the artifact's own fault (a folder it
+        // never lays): dropped as before.
+        if (again instanceof OutputPathGoneError && pathOf(again) !== pathOf(err))
           throw new ArtifactVanishedError(
             hash,
             'another process removed an output folder as its restore wrote it; kept the entry',

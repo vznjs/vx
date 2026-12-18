@@ -1988,7 +1988,9 @@ class Extractor {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EACCES' || !this.reopen(path.dirname(to)))
         throw destinationGone(err, from, to)
-      await rename(from, to)
+      await rename(from, to).catch((again: unknown) => {
+        throw destinationGone(again, from, to)
+      })
     }
   }
 
