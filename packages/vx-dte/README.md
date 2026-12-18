@@ -1007,6 +1007,9 @@ a worker's when it is done.
 - A send unacknowledged for 6 s goes again.
 - A worker that loses its orchestrator stops its tasks, says so, and joins
   the run again as a new worker. Once the run is over it exits.
+- One the run had not yet taken joins again once, so an orchestrator held
+  as its workers joined still gets them. A join that again is never taken
+  ends.
 - A worker the orchestrator lost that speaks again is answered no more. So
   it does the same: its tasks already run elsewhere.
 - Nobody probes, the relay answers neither, and nobody pings.

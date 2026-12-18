@@ -72,9 +72,9 @@ type WorkerOptions = {
  */
 export async function runWorker(opts: WorkerOptions): Promise<number> {
   const checkout = await readCheckout(opts)
-  for (;;) {
+  for (let first = true; ; first = false) {
     let silent = false
-    const code = await serve(opts, checkout, () => (silent = true))
+    const code = await serve(opts, checkout, () => (silent = true), first)
     if (!silent) return code
   }
 }
@@ -110,6 +110,8 @@ async function serve(
   opts: WorkerOptions,
   { base, tracked, cores, memory, info }: Awaited<ReturnType<typeof readCheckout>>,
   silenced: () => void,
+  /** This worker's first join: silent before it is taken, it joins once more. */
+  first: boolean,
 ): Promise<number> {
   let me
   try {
@@ -259,13 +261,20 @@ async function serve(
   }
   const ended = (err: RelayError): number => {
     if (err.message === ORCHESTRATOR_SILENT) {
-      if (welcomed) silenced()
+      // Silent before it took this worker: an orchestrator held ~10 s as its
+      // workers joined lost every one, and the run waited for a worker for
+      // good. Joined again once; a join that again is never taken ends.
+      const again = welcomed || first
+      if (again) silenced()
       ui.print(
         'err',
         ui.status(
           'warn',
           'vx dte worker',
-          `the orchestrator went silent: the tasks running here were stopped, and the run gives them to other workers${welcomed ? '; joining it again' : ''}`,
+          (welcomed
+            ? 'the orchestrator went silent: the tasks running here were stopped, and the run gives them to other workers'
+            : 'the orchestrator went silent before it took this worker') +
+            (again ? '; joining it again' : ''),
         ),
       )
       return 0
