@@ -657,25 +657,38 @@ export async function movedInput(
   // holds now: edited and put back, its digest matched and the entry saved
   // the other content's output.
   const hashFile = (file: string): Promise<string> => cache.memo.hashFile(file)
-  // Judged by its stamp alone, never by `byBytes`: these are real paths,
-  // which a check for another writer by project folder cannot place.
+  // Stamps are asked only on the link's own device: `commandFrom` is read
+  // on the cache's clock, which another mount's (an NFS server's) need not
+  // share. Elsewhere the digest alone judges, as before.
   for (const f of facts) {
     if (f.behind === undefined) continue
     const reached: string[] | undefined = commandFrom === undefined ? undefined : []
     if ((await behindLink(f.path, hashFile, f.task, reached)) !== f.behind) return f.path
-    for (const [abs, ctimeMs] of ctimesOf(reached ?? [])) {
-      if (writtenDuring(ctimeMs, commandFrom!, f.behindCtimes?.get(abs))) return f.path
+    if (reached === undefined || reached.length === 0) continue
+    let dev: number
+    try {
+      dev = lstatSync(f.path).dev
+    } catch {
+      return f.path
+    }
+    for (const [abs, ctimeMs] of ctimesOf(reached, dev)) {
+      if (
+        writtenDuring(ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) &&
+        byBytes?.(abs, ctimeMs) !== true
+      )
+        return f.path
     }
   }
   return undefined
 }
 
-/** Each path's ctime, a gone one left out. */
-function ctimesOf(paths: readonly string[]): Map<string, number> {
+/** Each path's ctime, a gone one and, given `dev`, one on another device left out. */
+function ctimesOf(paths: readonly string[], dev?: number): Map<string, number> {
   const out = new Map<string, number>()
   for (const p of paths) {
     try {
-      out.set(p, lstatSync(p).ctimeMs)
+      const st = lstatSync(p)
+      if (dev === undefined || st.dev === dev) out.set(p, st.ctimeMs)
     } catch {}
   }
   return out

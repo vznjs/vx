@@ -662,6 +662,25 @@ describe('a write behind a linked input', () => {
   // Review: a hop in the task's own outputs, rewritten by every build, keys
   // as nothing behind; checked by its stamp, the task was never saved.
   it(
+    'a link whose target lies past a hop the task rewrites in its outputs is saved',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && ln -sfn ../vendor/v1 dist/current && cat src/s > out.txt' }, inputs: { files: ['src/**', 'vendor/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n', 'vendor/v1/f.txt': 'v1\n' },
+      })
+      await mkdir(path.join(app, 'dist'))
+      await symlink('../vendor/v1', path.join(app, 'dist', 'current'))
+      await symlink('../dist/current/f.txt', path.join(app, 'src', 's'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(said.join('')).not.toContain('changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a link through a hop the task itself rewrites in its outputs is saved',
     async () => {
       app = await addProject(root, 'a', {

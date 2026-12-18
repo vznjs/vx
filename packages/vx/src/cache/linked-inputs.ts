@@ -552,7 +552,7 @@ export function behindLink(
  * `..` taken as the kernel takes it, after each link: one repointed and put
  * back moves nothing realpath shows.
  */
-function hopsOf(link: string, into: string[]): void {
+function hopsOf(link: string, bounds: LinkBounds | undefined, into: string[]): void {
   let rest: string[] = [path.basename(link)]
   let at = realOr(path.dirname(link))
   let first = true
@@ -574,8 +574,10 @@ function hopsOf(link: string, into: string[]): void {
     } catch {
       return
     }
-    // The link itself is the input, checked as its own file.
-    if (!first) into.push(next)
+    // The link itself is the input, checked as its own file. A hop the
+    // task's outputs hold is rewritten by every build, one in another
+    // project is that project's to key.
+    if (!first && !ownOutput(bounds, next) && !otherProject(bounds, next)) into.push(next)
     first = false
     links++
     if (path.isAbsolute(target)) at = path.sep
@@ -597,7 +599,7 @@ async function follow(
     st = statSync(real)
   } catch {
     // Dangling now: a hop may point where it read during the command.
-    if (reached !== undefined) hopsOf(link, reached)
+    if (reached !== undefined) hopsOf(link, bounds, reached)
     return NOTHING_BEHIND
   }
   if (seen.has(real) || otherProject(bounds, real) || ownOutput(bounds, real, st.isDirectory()))
@@ -611,7 +613,7 @@ async function follow(
   // A repository's own store, as a `.git/**` input names nothing: walked,
   // every commit and index write re-keyed the task. Its target string keys.
   if (real.split(path.sep).includes('.git')) return NOTHING_BEHIND
-  if (reached !== undefined) hopsOf(link, reached)
+  if (reached !== undefined) hopsOf(link, bounds, reached)
   if (st.isFile()) {
     reached?.push(real)
     return `file\0${await hashFile(real).catch(absentOr)}`
