@@ -1241,7 +1241,7 @@
   ],
   "tools": {
     "vx": "this commit",
-    "turbo": "2.11.10",
+    "turbo": "2.11.17",
     "nx": "24.1.1",
     "vite-task": "1.4.0",
     "nix": "2.34.6",
@@ -1317,22 +1317,22 @@
     },
     "turbo": {
       "all": {
-        "pass": 1325,
+        "pass": 1341,
         "can": 1734,
         "of": 2061
       },
       "correctness": {
-        "pass": 1079,
+        "pass": 1096,
         "can": 1410,
         "of": 1718
       },
       "efficiency": {
-        "pass": 246,
+        "pass": 245,
         "can": 324,
         "of": 343
       },
       "graph": {
-        "pass": 186,
+        "pass": 189,
         "can": 248,
         "of": 295
       },
@@ -1342,22 +1342,22 @@
         "of": 153
       },
       "affected": {
-        "pass": 149,
+        "pass": 151,
         "can": 193,
         "of": 196
       },
       "cache": {
-        "pass": 90,
+        "pass": 91,
         "can": 111,
         "of": 137
       },
       "inputs": {
-        "pass": 342,
+        "pass": 348,
         "can": 480,
         "of": 500
       },
       "outputs": {
-        "pass": 239,
+        "pass": 241,
         "can": 314,
         "of": 327
       },
@@ -1367,7 +1367,7 @@
         "of": 31
       },
       "env": {
-        "pass": 129,
+        "pass": 131,
         "can": 133,
         "of": 145
       },
@@ -3097,7 +3097,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "did not run ui#check, core#check"
         },
         "nx": {
           "status": "pass"
@@ -3130,7 +3132,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "did not run ui#check, core#check, inner#check"
         },
         "nx": {
           "status": "pass"
@@ -3163,7 +3167,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "did not run core#check"
         },
         "nx": {
           "status": "pass"
@@ -3196,7 +3202,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "did not run app#check"
         },
         "nx": {
           "status": "pass"
@@ -3229,7 +3237,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "did not run web#check, admin#check"
         },
         "nx": {
           "status": "pass"
@@ -3262,7 +3272,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "did not run ui#check"
         },
         "nx": {
           "status": "pass"
@@ -4101,9 +4113,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -4138,7 +4148,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "ran web#e2e, expected it replayed or left out"
         },
         "nx": {
           "status": "pass"
@@ -4515,8 +4527,8 @@
         },
         "turbo": {
           "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "step": 4,
+          "detail": "did not run api#dev, web#e2e"
         },
         "nx": {
           "status": "pass"
@@ -4552,8 +4564,8 @@
         },
         "turbo": {
           "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "step": 2,
+          "detail": "did not finish within 30 s"
         },
         "nx": {
           "status": "fail",
@@ -4687,9 +4699,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "did not run app#dev, app#smoke"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -4757,9 +4767,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "did not run app#dev, app#smoke"
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -4796,7 +4804,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "left running: /home/user/vx/.claude/worktrees/cfm/node_modules/.bun/@turbo+linux-64@2.11.10/node_modules/@turbo/linux-64/bin/turbo run t --ui=stream --summarize; sh -c trap \"sleep 0.3; echo done > cleanup.txt; exit 0\" TERM HUP; touch started; while :; do sleep 0.05; done; sleep 0.05"
+          "detail": "succeeded, expected a failure"
         },
         "nx": {
           "status": "fail",
@@ -9663,9 +9671,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 5,
-          "detail": "packages/a/out/LICENSE is \"license v1\", expected \"license v2\""
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -9740,9 +9746,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 6,
-          "detail": "packages/a/out/keep.txt is \"keep v1\\n\", expected \"keep v2\\n\""
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -10655,9 +10659,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 5,
-          "detail": "packages/a/out.txt is \"V1\\nW1\\n\", expected \"V2\\nW1\\n\""
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -10696,9 +10698,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 5,
-          "detail": "packages/a/out.txt is \"V1\\nW1\\n\", expected \"V2\\nW1\\n\""
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -10737,9 +10737,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 6,
-          "detail": "packages/a/out.txt is \"V1\\n\", expected \"V2\\n\""
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -10777,9 +10775,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 5,
-          "detail": "packages/a/out.txt is \"O1\\n\", expected \"O2\\n\""
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -10853,9 +10849,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 5,
-          "detail": "packages/a/out.txt is \"S1\\n\", expected \"S2\\n\""
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -10893,9 +10887,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 6,
-          "detail": "packages/a/out.txt is \"V1\\n\", expected \"V2\\n\""
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -10935,9 +10927,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 5,
-          "detail": "packages/a/out.txt is \"O1\\nZ1\\n\", expected \"O2\\nZ1\\n\""
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -10976,9 +10966,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 5,
-          "detail": "packages/a/out.txt is \"none\\n\", expected \"N\\n\""
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -11013,7 +11001,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "exited 1, expected success"
         },
         "nx": {
           "status": "pass"
@@ -15745,8 +15735,8 @@
         },
         "turbo": {
           "status": "fail",
-          "step": 11,
-          "detail": "play 1 of 5: packages/a/dist/x.txt is \"x2\\n\", a stale result"
+          "step": 5,
+          "detail": "play 1 of 5: packages/a/dist/x.txt is \"x1\\n\", expected \"x2\\n\""
         },
         "nx": {
           "status": "fail",
@@ -16842,8 +16832,8 @@
         },
         "turbo": {
           "status": "fail",
-          "step": 5,
-          "detail": "play 1 of 5: packages/a/build/b.js is \"x1\\n\", expected \"x2\\n\""
+          "step": 11,
+          "detail": "play 1 of 5: packages/a/build/b.js is \"x2\\n\", a stale result"
         },
         "nx": {
           "status": "fail",
@@ -16949,8 +16939,8 @@
         },
         "turbo": {
           "status": "fail",
-          "step": 11,
-          "detail": "play 1 of 5: packages/b/dist/a.txt is \"x2\\n\", a stale result"
+          "step": 5,
+          "detail": "play 1 of 5: packages/b/dist/a.txt is \"x1\\n\", expected \"x2\\n\""
         },
         "nx": {
           "status": "fail",
@@ -17307,7 +17297,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 1, expected success"
         },
         "nx": {
           "status": "pass"
@@ -22101,7 +22093,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "a#build started before b#build finished"
+          "detail": "exited 1, expected success"
         },
         "nx": {
           "status": "fail",
@@ -24201,7 +24193,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "did not run a#build"
         },
         "nx": {
           "status": "pass"
@@ -25154,9 +25148,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "packages/a/seen.txt is \"|/tmp/conf-tmp|/tmp/conf-temp\", expected \"/tmp/.|/tmp/conf-tmp|/tmp/conf-temp\""
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -25284,9 +25276,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 2,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -26067,7 +26057,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "left running: /home/user/vx/.claude/worktrees/cfm/node_modules/.bun/@turbo+linux-64@2.11.10/node_modules/@turbo/linux-64/bin/turbo run after --ui=stream --summarize; sleep 60"
+          "detail": "succeeded, expected a failure"
         },
         "nx": {
           "status": "pass"
@@ -26180,7 +26170,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "packages/a/cleaned.txt is missing, expected \"cleaned\\n\""
+          "detail": "succeeded, expected a failure"
         },
         "nx": {
           "status": "fail",
@@ -26544,7 +26534,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "exited 129, expected success"
+          "detail": "packages/a/done.txt is missing, expected \"done\\n\""
         },
         "nx": {
           "status": "fail",
@@ -28167,8 +28157,8 @@
         },
         "turbo": {
           "status": "fail",
-          "step": 2,
-          "detail": "exited 1, expected success"
+          "step": 1,
+          "detail": "did not run x#lint, y#lint"
         },
         "nx": {
           "status": "pass"
@@ -28489,9 +28479,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -28526,9 +28514,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "did not run app#e2e"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -28563,9 +28549,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -28603,9 +28587,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -28641,9 +28623,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -28824,9 +28804,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -28896,9 +28874,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -29632,9 +29608,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 3,
-          "detail": "did not run a#test, b#test"
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -30915,9 +30889,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 2,
-          "detail": "did not run c#test"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -36897,9 +36869,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 5,
-          "detail": "packages/a/out/LICENSE is \"license v1\", expected \"license v2\""
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -40677,7 +40647,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 3,
+          "detail": "ran ok#build, expected it replayed or left out"
         },
         "nx": {
           "status": "pass"
@@ -40885,7 +40857,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "did not run b#lint, b#test"
+          "detail": "did not run b#test"
         },
         "nx": {
           "status": "pass"
@@ -56897,7 +56869,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "did not run core#check, ui#check"
+          "detail": "did not run web#check, core#check, ui#check"
         },
         "nx": {
           "status": "n/a",
@@ -56934,7 +56906,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "did not run core#check, web#check"
+          "detail": "did not run ui#check, core#check, web#check"
         },
         "nx": {
           "status": "n/a",
@@ -56969,7 +56941,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "ran web#check, docs#check, expected it replayed or left out"
         },
         "nx": {
           "status": "pass"
@@ -57002,7 +56976,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "ran core#check, expected it replayed or left out"
         },
         "nx": {
           "status": "pass"
@@ -57035,7 +57011,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "did not run inner#check"
         },
         "nx": {
           "status": "pass"
@@ -57708,7 +57686,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "did not run x#build, y#build"
         },
         "nx": {
           "status": "pass"
@@ -57815,7 +57795,9 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "pass"
+          "status": "fail",
+          "step": 1,
+          "detail": "did not run toolkit#check"
         },
         "nx": {
           "status": "pass"
@@ -62499,9 +62481,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -62537,9 +62517,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -62971,9 +62949,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -63009,9 +62985,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -63051,7 +63025,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "exited 1, expected success"
+          "detail": "packages/app/db-saw.txt is \"api-alive\\n\", expected \"api-gone\\n\""
         },
         "nx": {
           "status": "fail",
@@ -63091,7 +63065,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "did not run app#srv, app#e2e"
+          "detail": "packages/app/outlived is missing, expected \"\""
         },
         "nx": {
           "status": "pass"
@@ -63590,9 +63564,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -63693,9 +63665,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "fail",
@@ -66905,7 +66875,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "did not run docs#test"
+          "detail": "ran app#test, expected it replayed or left out"
         },
         "nx": {
           "status": "pass"
@@ -67399,9 +67369,7 @@
           "status": "pass"
         },
         "turbo": {
-          "status": "fail",
-          "step": 1,
-          "detail": "exited 1, expected success"
+          "status": "pass"
         },
         "nx": {
           "status": "pass"
@@ -68924,7 +68892,7 @@
         "turbo": {
           "status": "fail",
           "step": 3,
-          "detail": "exited 1, expected success"
+          "detail": "did not run suite#e2e"
         },
         "nx": {
           "status": "fail",
@@ -68964,7 +68932,7 @@
         "turbo": {
           "status": "fail",
           "step": 1,
-          "detail": "did not run y#build"
+          "detail": "ran a#build, expected it replayed or left out"
         },
         "nx": {
           "status": "pass"

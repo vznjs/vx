@@ -11,6 +11,9 @@ function fromRoot(glob: string): { pattern: string; base: 'workspace' } {
   return { pattern: glob, base: 'workspace' }
 }
 
+/** Every package.json field Vite Task's `from` takes. */
+const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies']
+
 export const viteTask: Adapter = {
   name: 'vite-task',
   pkg: 'vite-plus',
@@ -70,8 +73,9 @@ export const viteTask: Adapter = {
           {
             // No command: an empty list of commands, which runs none.
             command: command(name, t) ?? [],
+            // `^` is every kind of workspace dependency a package can name; Vite Task's `from` lists them.
             dependsOn: (spec.dependsOn ?? []).map((d) =>
-              d.startsWith('^') ? { task: d.slice(1), from: 'dependencies' } : d,
+              d.startsWith('^') ? { task: d.slice(1), from: DEPENDENCY_FIELDS } : d,
             ),
             cache:
               spec.cache === false
