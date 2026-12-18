@@ -872,7 +872,10 @@ export class Orchestrator extends RunReport<Worker> {
       } else if (pin === 'wait') p.hold(id)
       else {
         p.ready(id)
-        if (pin.only !== undefined || pin.avoid !== undefined) pins.set(id, pin)
+        // Set even when free: `job.again` below is only for one made again
+        // during this pass, and read for one whose pin had lapsed it tied
+        // the task to a lost worker, beside an idle one, for good.
+        pins.set(id, pin)
       }
     }
     const byLabel = new Map<string, Worker>()
