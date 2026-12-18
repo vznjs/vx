@@ -74,6 +74,11 @@ const bumpY = [
   { write: { 'packages/b/package.json': manifest('b', { y: 'file:../../vendor/y2' }) } },
   { install: true as const },
 ]
+/** The root moves its own dependency r to r2. */
+const bumpRootNamed = [
+  { write: { 'package.json': externalNamed('y1', undefined, 'r2').files!['package.json']! } },
+  { install: true as const },
+]
 const bumpX = [
   { write: { 'packages/a/package.json': manifest('a', { x: 'file:../../vendor/x2' }) } },
   {
@@ -302,9 +307,10 @@ const FROM_EXTERNAL = ['inputs-external', 'vx-lockfile/external-per-name']
 
 /**
  * a → xx (vendor/xx → z, vendor/z1) and y; a's build reads z through xx and
- * is keyed on `xx` alone. c → y, keyed on all it installs. The root may override z.
+ * is keyed on `xx` alone. c → y, keyed on all it installs. The root may
+ * override z, and declares the tool r (vendor/r1 or vendor/r2).
  */
-function externalNamed(y = 'y1', overrides?: Record<string, string>): WorkspaceSpec {
+function externalNamed(y = 'y1', overrides?: Record<string, string>, r = 'r1'): WorkspaceSpec {
   const projects: WorkspaceSpec['projects'] = {
     a: {
       tasks: {
@@ -335,7 +341,12 @@ function externalNamed(y = 'y1', overrides?: Record<string, string>): WorkspaceS
       ...vendored('z2', 'z'),
       ...vendored('y1', 'y'),
       ...vendored('y2', 'y'),
-      'package.json': rootManifest(projects, overrides ? { overrides } : {}),
+      ...vendored('r1', 'r'),
+      ...vendored('r2', 'r'),
+      'package.json': rootManifest(projects, {
+        devDependencies: { r: `file:./vendor/${r}` },
+        ...(overrides ? { overrides } : {}),
+      }),
     },
   }
 }
@@ -1292,9 +1303,7 @@ export default [
       { run: 'build', expect: { exit: 0, files: { [out('a')]: 'z1\n' } } },
       {
         write: {
-          'package.json': rootManifest(externalNamed().projects, {
-            overrides: { z: 'file:./vendor/z2' },
-          }),
+          'package.json': externalNamed('y1', { z: 'file:./vendor/z2' }).files!['package.json']!,
         },
       },
       { install: true },
@@ -1319,6 +1328,43 @@ export default [
         affected: 'build',
         base: 'HEAD~1',
         expect: { exit: 0, ran: ['c#build'], notRan: ['a#build'] },
+      },
+    ],
+  }),
+  defineCase({
+    id: 'inputs/external-root-dependency-change-reruns',
+    category: 'inputs',
+    kind: 'correctness',
+    title:
+      'A change to a dependency the workspace root declares runs a task again, whatever its external dependencies name',
+    why: 'A project lists the packages it uses, but the root’s are not its to choose: a compiler, a test runner or a config the whole workspace shares runs every task. Here the root moves `r` while `a`’s build names only `xx`. A runner that filters the root’s packages by the project’s list replays a build made with the old tool, under a green run.',
+    from: FROM_EXTERNAL,
+    needs: ['external-dependencies'],
+    workspace: externalNamed(),
+    steps: [
+      { run: 'build', expect: { exit: 0 } },
+      ...bumpRootNamed,
+      { run: 'build', expect: { exit: 0, ran: ['a#build', 'c#build'] } },
+    ],
+  }),
+
+  defineCase({
+    id: 'affected/external-root-dependency-change-selects-task',
+    category: 'affected',
+    kind: 'correctness',
+    title:
+      'A committed change to a dependency the workspace root declares selects a task, whatever its external dependencies name',
+    why: 'The root’s packages reach every project, and no project’s list can rule them out. Here the root moves `r` while `a`’s build names only `xx`. A runner that leaves `a` out of affected never checks the change against it, and the build that ships was made with the old tool.',
+    from: FROM_EXTERNAL,
+    needs: ['external-dependencies', 'affected'],
+    workspace: externalNamed(),
+    steps: [
+      ...bumpRootNamed,
+      { commit: 'bump r' },
+      {
+        affected: 'build',
+        base: 'HEAD~1',
+        expect: { exit: 0, ran: ['a#build', 'c#build'] },
       },
     ],
   }),

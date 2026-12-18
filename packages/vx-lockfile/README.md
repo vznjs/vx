@@ -422,7 +422,7 @@ Under yarn 1, any change to them re-keys every project and selects every project
 
 Berry records them on the root workspace's entry, ranges and what they resolve to. So there only the field each name sits in is read.
 
-A root bump then re-keys what the root's digest reaches. An `inputs.external` that lists none of the root's packages keeps its key.
+A root bump then re-keys what the root's digest reaches, every task with an `inputs.external` too: the root's dependencies always count.
 
 For the same reason a yarn 1 key reads every workspace's `package.json`. Say `packages/a` moves `is-number` `^6` → `^7` beside `packages/b`'s `^7`.
 

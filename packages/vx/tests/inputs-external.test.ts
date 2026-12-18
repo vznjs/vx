@@ -1,5 +1,6 @@
-// `inputs.external`: a task keys only the external dependencies it names,
-// each with what it reaches, plus what they all share. The fixture's claim
+// `inputs.external`: a task keys only the project's external dependencies
+// it names, each with what it reaches, plus what they all share and every
+// root dependency (the project does not control them). The fixture's claim
 // reads `deps.lock` lines `<dir> install=<v> <name>=<v> …`, so a bump is a
 // one-word edit. Run through the CLI: `vx lock` checks the names, a run
 // keys them (`vx why` names the part that moved), and `--affected` selects
@@ -112,16 +113,16 @@ afterEach(async () => {
 it(
   'a task keys only the names it lists: a bump of another keeps its hit',
   async () => {
-    await project({ narrow: task(['x']), none: task([]), all: task(), root: task(['z']) })
+    await project({ narrow: task(['x']), none: task([]), all: task() })
     expect(vx('lock').code).toBe(0)
-    const tasks = ['narrow', 'none', 'all', 'root']
+    const tasks = ['narrow', 'none', 'all']
     vx('run', ...tasks.map((t) => `a#${t}`))
     // y moved: only the task keying every name misses.
     await deps('install=i1 x=1 y=2')
     expect(vx('lock').code).toBe(0)
     const afterY = outcomes(...tasks)
     expect(afterY['all']).not.toContain('hit')
-    for (const t of ['narrow', 'none', 'root']) expect(afterY[t]).toContain('hit')
+    for (const t of ['narrow', 'none']) expect(afterY[t]).toContain('hit')
     // x moved: the task listing it misses; `vx why` names the part.
     await deps('install=i1 x=2 y=2')
     expect(vx('lock').code).toBe(0)
@@ -129,12 +130,10 @@ it(
     expect(afterX['narrow']).not.toContain('hit')
     expect(afterX['none']).toContain('hit')
     expect(vx('why', 'a#narrow').out).toContain('org/claim/deps:x')
-    // The root's names join the project's.
+    // A root dependency moved: every task misses, whatever it lists.
     await deps('install=i1 x=2 y=2', '. install=r1 z=2')
     expect(vx('lock').code).toBe(0)
-    const afterZ = outcomes(...tasks)
-    expect(afterZ['root']).not.toContain('hit')
-    expect(afterZ['narrow']).toContain('hit')
+    for (const outcome of Object.values(outcomes(...tasks))) expect(outcome).not.toContain('hit')
     // What every name shares moves every task, `[]` included.
     await deps('install=i2 x=2 y=2', '. install=r1 z=2')
     expect(vx('lock').code).toBe(0)
@@ -163,6 +162,12 @@ it(
     await deps('install=i1 x=2 y=2')
     expect(vx('lock').code).toBe(0)
     expect(plan('narrow', 'all').sort()).toEqual(['a#all', 'a#narrow'])
+    // A root dependency moved: selected whatever it lists.
+    git('add', '-A')
+    git('commit', '-qm', 'x')
+    await deps('install=i1 x=2 y=2', '. install=r1 z=2')
+    expect(vx('lock').code).toBe(0)
+    expect(plan('narrow', 'all').sort()).toEqual(['a#all', 'a#narrow'])
   },
   TIMEOUT,
 )
@@ -175,6 +180,9 @@ it(
     expect(typo.code).not.toBe(0)
     expect(typo.out).toContain('a#t.inputs.external: "nope" does nothing')
     expect(typo.out).toContain('declared: x, y, z')
+    // A root dependency may be listed, though it is keyed whatever the list says.
+    await project({ t: task(['x', 'z']) })
+    expect(vx('lock').code).toBe(0)
     // A `!` taking back nothing an earlier entry selected.
     await project({ t: task(['x', '!y']) })
     expect(vx('lock').out).toContain('"!y" does nothing')
@@ -202,6 +210,63 @@ it(
     const none = vx('lock')
     expect(none.code).not.toBe(0)
     expect(none.out).toContain('no plugin keys this project')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a project outside every member keys every root dependency, whatever it lists',
+  async () => {
+    await project({})
+    await mkdir(path.join(root, 'tools/b'), { recursive: true })
+    await writeFile(
+      path.join(root, 'tools/b/vx.config.mjs'),
+      `export default ${JSON.stringify({ name: 'b', tasks: { none: task([]) } })}\n`,
+    )
+    expect(vx('lock').code).toBe(0)
+    vx('run', 'b#none')
+    await deps('install=i1 x=1 y=1', '. install=r1 z=2')
+    expect(vx('lock').code).toBe(0)
+    const r = vx('run', 'b#none')
+    expect(r.code).toBe(0)
+    const last = JSON.parse(vx('last', '--format', 'json').out) as { tasks: { status: string }[] }
+    expect(last.tasks[0]!.status).not.toContain('hit')
+    // Listing a root one is allowed.
+    await writeFile(
+      path.join(root, 'tools/b/vx.config.mjs'),
+      `export default ${JSON.stringify({ name: 'b', tasks: { none: task(['z']) } })}\n`,
+    )
+    expect(vx('lock').code).toBe(0)
+  },
+  TIMEOUT,
+)
+
+it(
+  "the root project filters the root's dependencies as its own",
+  async () => {
+    await project({})
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default ${JSON.stringify({ name: 'ws', tasks: { narrow: task(['z']) } })}\n`,
+    )
+    await deps('install=i1 x=1 y=1', '. install=r1 z=1 w=1')
+    expect(vx('lock').code).toBe(0)
+    const status = () => {
+      expect(vx('run', 'ws#narrow').code).toBe(0)
+      const last = JSON.parse(vx('last', '--format', 'json').out) as {
+        tasks: { status: string }[]
+      }
+      return last.tasks[0]!.status
+    }
+    status()
+    // w is not in its list: a hit.
+    await deps('install=i1 x=1 y=1', '. install=r1 z=1 w=2')
+    expect(vx('lock').code).toBe(0)
+    expect(status()).toContain('hit')
+    // CONTROL: z is.
+    await deps('install=i1 x=1 y=1', '. install=r1 z=2 w=2')
+    expect(vx('lock').code).toBe(0)
+    expect(status()).not.toContain('hit')
   },
   TIMEOUT,
 )
