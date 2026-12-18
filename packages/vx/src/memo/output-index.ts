@@ -758,17 +758,12 @@ export class OutputIndex {
     const now = Date.now()
     const add = (abs: string, before: Stats, rel: string): void => {
       // A link's row as a save writes it: its target's length and CRC-32. One
-      // swapped since it was taken can match nothing, so it reads as moved.
+      // gone can match nothing, so it reads as moved.
       if (before.isSymbolicLink()) {
-        const s = lstatOrAbsent(abs)
-        // As a file's: a link made again may take the freed inode.
-        const same =
-          s !== undefined &&
-          s.ino === before.ino &&
-          s.size === before.size &&
-          s.mtimeMs === before.mtimeMs &&
-          s.ctimeMs === before.ctimeMs
-        const to = same ? linkTargetBytes(abs) : undefined
+        // Read now, not checked against its stat when taken: a save with local
+        // writes off rewrites an absolute link in place (a new inode), and a
+        // repoint in between is any output's edit before its stamp.
+        const to = lstatOrAbsent(abs)?.isSymbolicLink() === true ? linkTargetBytes(abs) : undefined
         rows.push({
           path: rel,
           size: to?.byteLength ?? -1,

@@ -599,7 +599,8 @@ it.skipIf(!otherFs)('a link restored across filesystems stays a link', async () 
 
 // Read as text, each byte that is not UTF-8 is U+FFFD: the entry held a link
 // a hit laid to another name, and two such targets compared equal.
-it.skipIf(process.platform === 'win32')(
+// APFS may refuse such a name.
+it.skipIf(process.platform === 'win32' || process.platform === 'darwin')(
   'a link whose target is not UTF-8 fails the save and names the link',
   async () => {
     const { root, dir } = await workspace(
