@@ -1010,6 +1010,7 @@ a worker's when it is done.
 - One the run had not yet taken joins again once, so an orchestrator held
   as its workers joined still gets them. A join that again is never taken
   ends.
+- A worker an adapter started leaves instead: the adapter's run fails fast.
 - A worker the orchestrator lost that speaks again is answered no more. So
   it does the same: its tasks already run elsewhere.
 - Nobody probes, the relay answers neither, and nobody pings.

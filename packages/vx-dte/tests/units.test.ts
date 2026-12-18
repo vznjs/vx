@@ -554,6 +554,62 @@ it('a worker its orchestrator went silent on before taking it joins again', asyn
   }
 })
 
+// Taken, then silenced, it joins again; that join silenced too before it is
+// taken (the orchestrator still held) joins once more, as a first one does.
+it('a worker silenced again before its rejoin is taken joins once more', async () => {
+  let silent = false
+  const served = servedRelay({ heartbeatMs: 100 }, (frame) => {
+    if (!silent) return frame
+    const f = JSON.parse(frame) as { sends?: { to: string }[] }
+    if (f.sends === undefined) return frame
+    return JSON.stringify({ ...f, sends: f.sends.filter((one) => one.to === 'host') })
+  })
+  const written: string[] = []
+  const write = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((chunk: string) => {
+    written.push(String(chunk))
+    return true
+  }) as typeof process.stderr.write
+  try {
+    const o = sealOrchestrator(
+      await join(served.url, R, 'orchestrator', null, undefined),
+      R,
+      secretProof('s'),
+    )
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root: process.cwd(),
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => fakeArtifacts().artifacts,
+    })
+    const joins: string[] = []
+    const joined = async (n: number): Promise<void> => {
+      for (let i = 0; i < 300 && joins.length < n; i++)
+        for (const { from, body } of flat(await o.poll())) {
+          const m = body as { type: string; id?: string }
+          if (from === 'relay' && m.type === 'joined') joins.push(m.id!)
+        }
+      expect(joins.length).toBe(n)
+    }
+    await joined(1)
+    await o.send(joins[0]!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
+    silent = true
+    await joined(3)
+    silent = false
+    await o.send(joins[2]!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
+    expect(written.join('')).toContain(
+      'the orchestrator went silent before it took this worker; joining it again',
+    )
+    await o.leave()
+    expect(await code).toBe(0)
+  } finally {
+    process.stderr.write = write
+    await served.stop()
+  }
+})
+
 // Every worker whose hello came a heartbeat late warned "sending report to
 // the orchestrator failed: no session with the orchestrator yet": its
 // heartbeat, before the run took it, had no one to tell.
