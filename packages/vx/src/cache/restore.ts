@@ -170,8 +170,9 @@ export function declaredName(declared: DeclaredOutputs): (name: string, dir?: bo
         : true
 }
 
-const pathOf = (err: CorruptArtifactError): unknown =>
-  (err.cause as { path?: unknown } | undefined)?.path
+/** Damage a retry proved: a corrupt artifact, not an output path gone again. */
+const isDamage = (err: unknown): boolean =>
+  err instanceof CorruptArtifactError && !(err instanceof OutputPathGoneError)
 
 /** A restore's ENOENT on a path it was laying out: corrupt only if a second restore meets it again. */
 class OutputPathGoneError extends CorruptArtifactError {
@@ -206,17 +207,15 @@ export async function restoreOutputs(
         await restoreOutputsOnce(ix, hash, projectDir, workspaceRoot, outputs, used, true)
         return
       } catch (again) {
-        if (!(again instanceof CorruptArtifactError)) throw again
-        // Another path gone on the second restore: another process keeps
-        // cleaning those outputs (a `vx watch` beside the run). A miss that
-        // keeps the entry.
-        // The same path both times is the artifact's own fault (a folder it
-        // never lays): dropped as before.
-        if (again instanceof OutputPathGoneError && pathOf(again) !== pathOf(err))
+        // Lost again, or met what the other process left (a folder where a
+        // file goes): it keeps cleaning those outputs (a `vx watch` beside the
+        // run). A miss that keeps the entry; the task's save replaces it.
+        if (err instanceof OutputPathGoneError && !isDamage(again))
           throw new ArtifactVanishedError(
             hash,
             'another process removed an output folder as its restore wrote it; kept the entry',
           )
+        if (!(again instanceof CorruptArtifactError)) throw again
         failed = again
       }
     }
@@ -1086,6 +1085,8 @@ async function restoreOutputsOnce(
     if (
       code === 'ENOENT' &&
       typeof missing === 'string' &&
+      // A moded folder the artifact never lays fails its chmod: damage.
+      (err as NodeJS.ErrnoException).syscall !== 'chmod' &&
       !inTree(missing, ix.artifactDir) &&
       !(ix.storeDir !== undefined && inTree(missing, ix.storeDir)) &&
       !(staged !== undefined && inTree(missing, staged)) &&
