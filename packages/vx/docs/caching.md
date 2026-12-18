@@ -1872,7 +1872,9 @@ A file another process removes just as the restore writes it (a `git
 clean` beside the run) is a miss that keeps the entry too: `[vx] <id>:
 another process removed <file> as its restore wrote it; kept the
 entry — running it` (`tests/cache.test.ts`). It was called corrupt and
-dropped before.
+dropped before. So is a folder removed as the restore writes in it (an
+`rm -rf dist`): `another process removed the folder of <file> as its
+restore wrote it; kept the entry`.
 
 ## Storage layout
 
