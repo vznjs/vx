@@ -1866,6 +1866,12 @@ A failure that is another process re-saving the key since the probe
 (its rows changed) restores the new entry instead, or is a plain miss
 that keeps it: vx drops only the entry that failed.
 
+A file another process removes just as the restore writes it (a `git
+clean` beside the run) is a miss that keeps the entry too: `[vx] <id>:
+another process removed <file> as its restore wrote it; kept the
+entry — running it` (`tests/cache.test.ts`). It was called corrupt and
+dropped before.
+
 ## Storage layout
 
 A directory this user cannot write into (another user's `.vx/cache`,

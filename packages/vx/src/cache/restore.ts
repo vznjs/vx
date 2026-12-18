@@ -28,6 +28,7 @@ import {
   restoredMode,
   settleEach,
   span,
+  printable,
   statOrAbsent,
   UserError,
 } from '../util/index.js'
@@ -1013,6 +1014,20 @@ async function restoreOutputsOnce(
       throw new UserError(
         `restore of ${hash} into ${projectDir} was interrupted: a file it had just written vanished (${(err as Error).message}). ` +
           `Another vx run is using this workspace — re-run once it is done.`,
+      )
+    }
+    // A file the restore wrote in place is gone before it was dated: another
+    // process removed it (a `git clean`, another run's clean). The artifact is
+    // whole; called corrupt, it was dropped. A miss: the task runs.
+    if (
+      code === 'ENOENT' &&
+      !inTree(missing, ix.artifactDir) &&
+      (inTree(missing, projectDir) ||
+        (workspaceRoot !== undefined && inTree(missing, workspaceRoot)))
+    ) {
+      throw new ArtifactVanishedError(
+        hash,
+        `another process removed ${printable(path.relative(inTree(missing, projectDir) ? projectDir : workspaceRoot!, missing!))} as its restore wrote it; kept the entry`,
       )
     }
     throw new CorruptArtifactError(hash, 'artifact is not a readable archive', err)
