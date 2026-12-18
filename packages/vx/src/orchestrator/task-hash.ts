@@ -674,13 +674,17 @@ export async function movedInput(
       )
         continue
       // Outside the workspace no check for another writer can place a
-      // write: only a stamp at or before the start is judged by bytes
-      // (which matched), and only where `byBytes` would judge one so.
+      // write: only a stamp before the start, or at it and seen so by the
+      // describe, is judged by bytes (which matched), and only where
+      // `byBytes` would judge one so.
       const spelled = workspaceSpelling(f.path, abs)
+      const seen = f.behindCtimes?.get(abs)
       const byStamp =
         spelled !== undefined
           ? byBytes?.(spelled, st.ctimeMs) !== true
-          : byBytes === undefined || st.ctimeMs > commandFrom!
+          : byBytes === undefined ||
+            st.ctimeMs > commandFrom! ||
+            (st.ctimeMs === commandFrom! && seen !== st.ctimeMs)
       if (byStamp) return f.path
     }
   }
@@ -706,7 +710,9 @@ function onNetworkFs(abs: string, dev: number): boolean {
   let known = networkDevs.get(dev)
   if (known === undefined) {
     try {
-      known = process.platform === 'linux' && NETWORK_FS.has(Number(statfsSync(abs).type))
+      // Its folder: a link's own statfs answers for its target's file system.
+      known =
+        process.platform === 'linux' && NETWORK_FS.has(Number(statfsSync(path.dirname(abs)).type))
     } catch {
       known = false
     }
