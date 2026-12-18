@@ -215,7 +215,7 @@ export function filesBehind(dir: string): string[]
 // The content behind a symlinked input as the key folds it: a file's
 // identity, or a digest of every file `filesBehind` lists, none in another
 // project. The run's re-check compares it again before a miss is saved,
-// and asks when each file `reached` collects was last written.
+// and asks when each file and link hop `reached` collects was last written.
 export function behindLink(
   link: string,
   hashFile: (file: string) => Promise<string>,

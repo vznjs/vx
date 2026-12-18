@@ -662,7 +662,10 @@ export async function movedInput(
       } catch {
         continue
       }
-      if (writtenDuring(ctimeMs, commandFrom!) && byBytes?.(abs, ctimeMs) !== true) return f.path
+      // A stamp equal to the start is taken for an upstream's write: no
+      // describe saw these files' ctimes to tell.
+      if (writtenDuring(ctimeMs, commandFrom!, ctimeMs) && byBytes?.(abs, ctimeMs) !== true)
+        return f.path
     }
   }
   return undefined

@@ -622,6 +622,27 @@ describe('a write behind a linked input', () => {
     },
     TIMEOUT,
   )
+
+  it(
+    'a link the chain passes through, repointed and put back during the command, is not saved',
+    async () => {
+      await writeFile(path.join(outside, 'v1.txt'), 'v1\n')
+      await writeFile(path.join(outside, 'v2.txt'), 'v2\n')
+      const hop = path.join(outside, 'hop')
+      await symlink('v1.txt', hop)
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'ln -sfn v2.txt ${hop} && cat src/s > out.txt && ln -sfn v1.txt ${hop}' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`,
+        files: { 'src/a.txt': 'a\n' },
+      })
+      await symlink(hop, path.join(app, 'src', 's'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('v2\n')
+      expect(said.join('')).toContain('`packages/a/src/s` changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+    },
+    TIMEOUT,
+  )
 })
 
 // Principle 6: a glob never crosses into another project, through a link

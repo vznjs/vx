@@ -16,7 +16,7 @@
 // input keys; with none it is refused (`VX_E_NESTED_INPUT`), as a glob into
 // another project is. A link among `inputs.workspaceFiles` has no boundary.
 
-import { readdirSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import {
   anyTaskGlob,
@@ -546,6 +546,29 @@ export function behindLink(
   return follow(link, hashFile, new Set(), boundsOf(link, taskId), reached)
 }
 
+/**
+ * The links a chain passes through after `link` (`a -> l2 -> v1.txt` adds
+ * `l2`): one repointed and put back moves nothing realpath shows.
+ */
+function hopsOf(link: string, into: string[]): void {
+  let at = link
+  for (let i = 0; i < 40; i++) {
+    let to: string
+    try {
+      to = readlinkSync(at)
+    } catch {
+      return
+    }
+    at = path.resolve(path.dirname(at), to)
+    try {
+      if (!lstatSync(at).isSymbolicLink()) return
+    } catch {
+      return
+    }
+    into.push(at)
+  }
+}
+
 async function follow(
   link: string,
   hashFile: (file: string) => Promise<string>,
@@ -563,6 +586,7 @@ async function follow(
   }
   if (seen.has(real) || otherProject(bounds, real) || ownOutput(bounds, real, st.isDirectory()))
     return NOTHING_BEHIND
+  if (reached !== undefined) hopsOf(link, reached)
   // The link is itself where the outputs are spelled (`dist -> build` under
   // `dist/**`): followed, each build re-keyed the task, so it was saved only
   // once its output already stood, and a fresh clone never hit.
