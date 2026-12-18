@@ -28,6 +28,7 @@ import {
   restoredMode,
   settleEach,
   span,
+  printable,
   statOrAbsent,
   UserError,
 } from '../util/index.js'
@@ -647,14 +648,25 @@ async function copyTree(
       const n = await copy(to, r.path)
       if (n !== r.size)
         throw new CorruptArtifactError(hash, `${r.path} holds ${n} bytes, recorded ${r.size}`)
-      const mode = restoredMode(r.mode)
-      if (mode !== plain) await chmod(to, mode)
-      if (src.writesNow) {
-        dated.set(`outputs/${r.path}`, Math.floor(lstatSync(to).mtimeMs))
-        return
+      try {
+        const mode = restoredMode(r.mode)
+        if (mode !== plain) await chmod(to, mode)
+        if (src.writesNow) {
+          dated.set(`outputs/${r.path}`, Math.floor(lstatSync(to).mtimeMs))
+          return
+        }
+        await utimes(to, nowDate, nowDate)
+        dated.set(`outputs/${r.path}`, now)
+      } catch (err) {
+        // The file this restore just wrote is gone: another process removed
+        // it (a `git clean`). The artifact is whole; called corrupt, it was
+        // dropped. A miss: the task runs.
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+        throw new ArtifactVanishedError(
+          hash,
+          `another process removed ${printable(r.path)} as its restore wrote it; kept the entry`,
+        )
       }
-      await utimes(to, nowDate, nowDate)
-      dated.set(`outputs/${r.path}`, now)
     }
     await settleEach(files, copyOne)
     await settleEach(links, ([rel, to]) => symlink(to, target(rel)))

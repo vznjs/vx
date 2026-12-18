@@ -16,6 +16,7 @@ import {
   zstdContentSize,
 } from '../src/cache/cache.js'
 import { decodedTar, STREAM_DECODE_FROM } from '../src/cache/zstd.js'
+import { ArtifactVanishedError } from '../src/cache/layer.js'
 import { diskBytes, UserError, xxh3hex } from '../src/util/index.js'
 import { skipAsRoot } from './helpers/nonroot-gate.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -1029,6 +1030,59 @@ describe('Cache storage (v10)', () => {
     // The other run did strike: it took staged files out from under the restore.
     expect(removed).toBeGreaterThan(0)
   }, 30_000)
+
+  it('a restored file another process removes as it lands keeps the entry', async () => {
+    // A `git clean` beside the restore took the file it had just written: the
+    // date read after the write met ENOENT, and the entry was called corrupt
+    // and dropped, though its artifact was whole.
+    const { mkdir, writeFile, rm } = await import('node:fs/promises')
+    const dist = path.join(projectDir, 'dist')
+    await mkdir(dist, { recursive: true })
+    const out = path.join(dist, 'out.txt')
+    await writeFile(out, 'hi')
+    await cache.save({
+      hash: 'h-gone',
+      projectDir,
+      outputFiles: [out],
+      entry: { taskId: 'pkg#build', command: 'build', durationMs: 1, stdout: '' },
+    })
+    await rm(out)
+    const fs = await import('node:fs')
+    const real = fs.lstatSync.bind(fs)
+    const real2 = fs.promises.utimes.bind(fs.promises)
+    let removed = 0
+    const take = (p: unknown): void => {
+      if (String(p) === out && fs.existsSync(out)) {
+        fs.unlinkSync(out)
+        removed++
+      }
+    }
+    const struck = spyOn(fs, 'lstatSync').mockImplementation(((p: string, o?: never) => {
+      take(p)
+      return real(p, o)
+    }) as typeof fs.lstatSync)
+    const fsp = await import('node:fs/promises')
+    const struck2 = spyOn(fsp, 'utimes').mockImplementation(async (p, a, m) => {
+      take(p)
+      return real2(p, a, m)
+    })
+    let caught: unknown
+    try {
+      await cache.restoreOutputs('h-gone', projectDir)
+    } catch (err) {
+      caught = err
+    } finally {
+      struck.mockRestore()
+      struck2.mockRestore()
+    }
+    expect(removed).toBe(1)
+    // A miss: the task runs, and the entry stays.
+    expect(caught).toBeInstanceOf(ArtifactVanishedError)
+    expect((caught as Error).message).toBe(
+      'another process removed dist/out.txt as its restore wrote it; kept the entry',
+    )
+    expect(await cache.get('h-gone')).not.toBeNull()
+  })
 
   it('get() returns null when the entry has never been written', async () => {
     expect(await cache.get('never-written')).toBeNull()
