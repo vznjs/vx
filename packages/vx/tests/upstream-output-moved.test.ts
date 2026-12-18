@@ -386,7 +386,7 @@ it('a dependency that ran with local writes off leaves its dependant saved', asy
 // Its links too: an absolute one the save rewrites in place, as the relative
 // link landing on the same path, is the link the task left.
 it('with local writes off, a dependency output link the save rewrites leaves its dependant saved', async () => {
-  const lib = await addProject(root, 'lib', {
+  await addProject(root, 'lib', {
     config: `export default { tasks: { build: {
       exec: { command: 'mkdir -p dist && cat src/a > dist/real && ln -sfn "$PWD/dist/real" dist/cur' },
       inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
