@@ -277,7 +277,9 @@ export function withSaveFacts(o: TaskOutcome, f: SaveFacts): TaskOutcome {
  * `landed` settles when the entry is in the cache — at once without a lane —
  * with what it cost when `measure` asked.
  */
-export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveFacts> }> {
+export async function saveMiss(
+  a: SaveMissArgs,
+): Promise<{ landed: Promise<SaveFacts>; gone?: true }> {
   const { node, cache, log } = a
   const endResolve = span('miss: resolve outputs')
   // An additive task owns only the files it wrote (item 588), no directory.
@@ -410,7 +412,7 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
         `the result stands, but is not saved: a later hit would restore without it`,
     )
     markWritten(a, outputFiles, wsOutputFiles)
-    return { landed: Promise.resolve({ unkeyed: true }) }
+    return { landed: Promise.resolve({ unkeyed: true }), gone: true }
   }
   const dead = empty
     ? []
@@ -434,7 +436,10 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
         ]),
     )
     markWritten(a, outputFiles, wsOutputFiles)
-    return { landed: Promise.resolve({ unkeyed: true }) }
+    // Gone only where the attempt found them; an executor that checks none
+    // may have landed none.
+    if (a.outputsMissing === undefined) return { landed: Promise.resolve({}) }
+    return { landed: Promise.resolve({ unkeyed: true }), gone: true }
   }
   if (dead.length > 0) {
     const literal = [...a.outputs, ...a.wsOutputs].filter(

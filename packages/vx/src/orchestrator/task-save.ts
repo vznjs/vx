@@ -117,7 +117,7 @@ export async function applySave(
         })
       return { saved: false }
     case 'save': {
-      const { landed } = await outputsStep('save', ran.exitCode, ran.spentMs, () =>
+      const { landed, gone } = await outputsStep('save', ran.exitCode, ran.spentMs, () =>
         saveMiss({
           ...verdict.own,
           node,
@@ -159,6 +159,9 @@ export async function applySave(
               }),
         }),
       )
+      // Its outputs went before the save packed them: the key names bytes no
+      // longer on disk, so a dependant folding it saves nothing built on them.
+      if (gone === true) check.unkeyed = true
       args.run.keyedTasks?.saved(args, hash)
       // A run that settles the outcome on `landed` learns there whether the
       // entry is in; without one, the save is done (a `--force` save may
@@ -167,11 +170,7 @@ export async function applySave(
         args.run.deferredSaves.set(node.id, landed)
         return { saved: false }
       }
-      const facts = await landed
-      // Its outputs went before the save packed them: the key names bytes no
-      // longer on disk, so a dependant folding it saves nothing built on them.
-      if (facts.unkeyed === true) check.unkeyed = true
-      return { saved: facts.saved === true }
+      return { saved: (await landed).saved === true }
     }
     case 'count':
       // Nothing reads after it, so nothing to mark: only its row's `outputs`,
@@ -262,6 +261,8 @@ export async function applySave(
           // once they are made again.
           if (
             ran.exitCode === 0 &&
+            args.executor.capabilities?.remote !== true &&
+            result.outputs?.kind !== 'deferred' &&
             missingOutputs([
               { base: node.projectDir, globs: outputs, nestedDirs: nestedProjectDirs },
               {
