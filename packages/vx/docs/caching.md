@@ -1098,7 +1098,7 @@ memory, so an upload is held the same way, and so are an uncached
 dependency's files once its command ends (a codegen the build reads).
 A dependency restored from the remote is held the same way; it was
 skipped before, and its output deleted mid-run was uploaded. So is a
-dependency's output link, stamped or held in memory: one repointed
+dependency's output link, by its target's bytes: one repointed
 (`ln -sfn`) while its dependant ran was skipped, and the dependant
 replayed the other target's bytes. A dependency
 whose outputs all went, or a literal one, after its command passed and
@@ -2283,7 +2283,9 @@ leading out of it or into `.git` (as text, and on disk: a
 link already there before a `..` is followed, so with a committed
 `up -> ..` the target `../up/../x` is out), fails the save by name
 (the restore's own check, so no entry is stored that every restore refuses), as the config
-spells the path (`workspaceFiles output gen/latest`). An output that
+spells the path (`workspaceFiles output gen/latest`). So does a link
+whose target is not valid UTF-8: read as text it is another name, and a
+hit laid the link to that. An output that
 another process swaps for a link, rewrites or resizes while the save
 copies it is not saved: `outputs/dist/a.js changed while it was saved:
 it is not the file the task left`. The save checks each file again after

@@ -597,6 +597,24 @@ it.skipIf(!otherFs)('a link restored across filesystems stays a link', async () 
   expect(readlinkSync(path.join(dest, 'dist/l'))).toBe('target.txt')
 })
 
+// Read as text, each byte that is not UTF-8 is U+FFFD: the entry held a link
+// a hit laid to another name, and two such targets compared equal.
+it.skipIf(process.platform === 'win32')(
+  'a link whose target is not UTF-8 fails the save and names the link',
+  async () => {
+    const { root, dir } = await workspace(
+      'rm -rf dist && mkdir -p dist && echo a > dist/a && ln -s "$(printf \'\\377\')" dist/odd',
+    )
+    const r = await build(root)
+    expect(r.out + r.err).toContain('output dist/odd is a symlink whose target is not valid UTF-8')
+    rmSync(path.join(dir, 'dist'), { recursive: true })
+    // Before: restored, the link named U+FFFD.
+    expect(await ok(root)).not.toContain('1↓')
+    expect(readlinkSync(path.join(dir, 'dist/odd'), 'buffer')).toEqual(Buffer.from([0xff]))
+  },
+  TIMEOUT,
+)
+
 it.skipIf(process.platform === 'win32')(
   'a shared library soname chain in the outputs is saved and comes back as links',
   async () => {

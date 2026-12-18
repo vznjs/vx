@@ -356,6 +356,13 @@ export async function planArtifact(args: PackArgs): Promise<ArtifactPlan> {
       // Kept as the link, never read through: no byte of its target enters
       // the artifact.
       const to = await readlinkOf(abs)
+      // Read as text, every byte that is not UTF-8 is U+FFFD: a hit would lay
+      // a link to another name. A valid target may hold U+FFFD itself.
+      if (to.includes('\uFFFD') && !readlinkSync(abs, 'buffer').equals(Buffer.from(to))) {
+        throw new UserError(
+          `${shown} is a symlink whose target is not valid UTF-8 (shown with \uFFFD: ${to}): a hit would restore a link to another name — rename the target, or take the link back with a '!' entry`,
+        )
+      }
       // A venv's `bin/python -> /usr/local/bin/python3` names no checkout, so
       // "make it relative" is no fix to suggest.
       if (path.isAbsolute(to) && args.root !== undefined && !inside(to, args.root)) {

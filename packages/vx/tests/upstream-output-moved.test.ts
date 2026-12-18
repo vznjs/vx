@@ -156,13 +156,13 @@ it.each([true, false])(
   30_000,
 )
 
-// A row holds a link's target as text, where every byte that is not UTF-8
-// reads as U+FFFD: two such targets compare equal, so neither is ever held.
+// A save refuses a link target that is not UTF-8; an uncached task's rows,
+// in memory, hold its raw bytes. As text both targets were U+FFFD: equal.
 it('a dependency output link repointed between names that are not UTF-8 is not saved over', async () => {
   const lib = await addProject(root, 'lib', {
     config: `export default { tasks: { build: {
       exec: { command: 'mkdir -p dist && sh mk.sh' },
-      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: false,
     } } }`,
     files: {
       'src/a': 'A\n',
@@ -193,8 +193,6 @@ it('a dependency output link repointed between names that are not UTF-8 is not s
   await writeFile(path.join(marks, 'go'), '')
   expect((await running).ok).toBe(true)
   expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('OTHER\n')
-  // Read as text, both targets were the same row: app saved OTHER under a
-  // key whose lib holds the first.
   expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([
     '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process) — the result stands, but is not saved under a key that names the bytes it was built from',
   ])

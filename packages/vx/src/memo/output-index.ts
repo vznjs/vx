@@ -79,15 +79,12 @@ function secondOf(statMs: number, datedMs: number): boolean {
 }
 
 /**
- * A link's target as a row holds it, or undefined when unreadable or not
- * UTF-8: the row is of its text, where every such byte reads as U+FFFD, so
- * two such targets would compare equal. Never current, never held.
+ * A link's target bytes, as a row's length and CRC-32 hold them (a save
+ * refuses a target that is not UTF-8, so its text is these bytes).
  */
 export function linkTargetBytes(abs: string): Uint8Array | undefined {
   try {
-    const raw = readlinkSync(abs, 'buffer')
-    const text = new TextEncoder().encode(raw.toString('utf8'))
-    return Buffer.compare(raw, text) === 0 ? raw : undefined
+    return readlinkSync(abs, 'buffer')
   } catch {
     return undefined
   }
@@ -764,7 +761,14 @@ export class OutputIndex {
       // swapped since it was taken can match nothing, so it reads as moved.
       if (before.isSymbolicLink()) {
         const s = lstatOrAbsent(abs)
-        const to = s?.ino === before.ino ? linkTargetBytes(abs) : undefined
+        // As a file's: a link made again may take the freed inode.
+        const same =
+          s !== undefined &&
+          s.ino === before.ino &&
+          s.size === before.size &&
+          s.mtimeMs === before.mtimeMs &&
+          s.ctimeMs === before.ctimeMs
+        const to = same ? linkTargetBytes(abs) : undefined
         rows.push({
           path: rel,
           size: to?.byteLength ?? -1,
