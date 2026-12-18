@@ -389,6 +389,26 @@ export async function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveF
   const empty =
     noFiles &&
     (tree.emptyDirs.length + wsTree.emptyDirs.length === 0 || a.outputsMissing?.() === true)
+  // A literal output the attempt found and the tree lacks was deleted as the
+  // task ended: the entry would hold the others alone, up to date on every
+  // hit. Judged on the tree the save packs, not a second look at the disk
+  // (a file put back by then is still not in it). Only where the attempt
+  // checked the disk, and not for an additive task's own files.
+  if (
+    !empty &&
+    a.outputsMissing !== undefined &&
+    ((a.ownOutputFiles === undefined &&
+      literalOutsAbsent(a.outputs, node.projectDir, outputFiles, tree.emptyDirs)) ||
+      (a.ownWsOutputFiles === undefined &&
+        literalOutsAbsent(a.wsOutputs, a.workspaceRoot, wsOutputFiles, wsTree.emptyDirs)))
+  ) {
+    warnOf(log)(
+      `[vx] ${node.id}: an output the task wrote is gone since its command ended — ` +
+        `the result stands, but is not saved: a later hit would restore without it`,
+    )
+    markWritten(a, outputFiles, wsOutputFiles)
+    return { landed: Promise.resolve({}) }
+  }
   const dead = empty
     ? []
     : deadOutputGlobs(
@@ -688,6 +708,28 @@ function deadOutputGlobs(
   // which a glob reaching below it does not match.
   for (const p of [...own, ...ws]) if (linksToDir(p)) return []
   return [...ownWild, ...wsWild]
+}
+
+/** Whether a positive literal of `globs` names nothing in the resolved tree. */
+function literalOutsAbsent(
+  globs: readonly string[],
+  base: string,
+  files: readonly string[],
+  emptyDirs: readonly string[],
+): boolean {
+  const lits = splitNegations(globs)
+    .positive.map((g) => literalPath(normalizeGlob(g))?.replace(/\/+$/, ''))
+    .filter((l): l is string => l !== undefined && l !== null && l !== '')
+  if (lits.length === 0) return false
+  const have = new Set<string>()
+  for (const p of [...files, ...emptyDirs]) {
+    // A file names every folder above it: `dist` is in the tree as `dist/a`.
+    for (let r = relPosix(base, p); r !== '' && !have.has(r); r = path.posix.dirname(r)) {
+      have.add(r)
+      if (!r.includes('/')) break
+    }
+  }
+  return lits.some((l) => !have.has(l))
 }
 
 function linksToDir(abs: string): boolean {
