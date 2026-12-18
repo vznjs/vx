@@ -13,7 +13,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { CASES } from '../cases/index.ts'
+import { CASES, SEVERITY } from '../cases/index.ts'
 import { ADAPTERS } from './adapters/index.ts'
 import { runCase, type Outcome } from './harness.ts'
 import {
@@ -107,6 +107,7 @@ const rows = cases.map((c) => ({
   ref: ref(c.id),
   category: c.category,
   kind: c.kind,
+  severity: SEVERITY[c.id]!,
   title: c.title,
   why: c.why,
   from: c.from,

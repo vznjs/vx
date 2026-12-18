@@ -7,6 +7,7 @@ const row = (id: string, outcomes: Record<string, 'pass' | 'fail' | 'n/a'>): Cas
   ref: id,
   category: 'cache',
   kind: 'correctness',
+  severity: 'critical',
   title: `title ${id}`,
   why: `why ${id}`,
   from: [],

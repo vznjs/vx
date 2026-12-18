@@ -13,11 +13,13 @@ import {
   CATEGORIES,
   inline,
   issues,
+  issuesAt,
   note,
   percent,
   RESULTS,
   supports,
   RANKED,
+  SEVERITIES,
   TOOLS,
   toolName,
   toolShort,
@@ -312,5 +314,22 @@ describe('the conformance page', () => {
     expect(html).toContain('https://github.com/vznjs/vx/blob/main/private/vx-conformance/README.md')
     expect(unescape(html)).toContain('took the tests of vx, Turbo, Nx, Vite Task, Nix and moon')
     expect(html).not.toContain('id="coverage"')
+  })
+
+  it('splits each tool’s issues by severity, adding up to its issues', () => {
+    expect(RESULTS.cases.every((c) => SEVERITIES.some((s) => s.id === c.severity))).toBe(true)
+    const board = html.slice(html.indexOf('id="severity"'))
+    for (const s of SEVERITIES) {
+      const r = board.slice(board.indexOf(`data-severity="${s.id}"`))
+      const shown = [...r.matchAll(/<span class="cfm-pct"[^>]*>\s*(\d+)\s*</g)]
+        .slice(0, RANKED.length)
+        .map((m) => Number(m[1]))
+      expect(shown).toEqual(RANKED.map((t) => issuesAt(t, s.id)))
+    }
+    for (const t of RANKED) {
+      const total = SEVERITIES.reduce((n, s) => n + issuesAt(t, s.id), 0)
+      const sc = RESULTS.scores[t]!['all']!
+      expect(total).toBe(sc.can - sc.pass)
+    }
   })
 })

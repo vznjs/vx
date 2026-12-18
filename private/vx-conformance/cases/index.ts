@@ -1,4 +1,4 @@
-import type { Case } from '../src/spec.ts'
+import type { Case, Severity } from '../src/spec.ts'
 import affectedGit from './affected-git.ts'
 import affectedMore from './affected-more.ts'
 import affectedTasks from './affected-tasks.ts'
@@ -77,6 +77,7 @@ import minedNixFunc2 from './mined-nix-func2.ts'
 import minedIssues2 from './mined-issues2.ts'
 import minedMoonVt from './mined-moon-vt.ts'
 import watch from './watch.ts'
+import severity from './severity.json'
 
 /** Every case, in the results' order. */
 export const CASES: Case[] = [
@@ -159,3 +160,6 @@ export const CASES: Case[] = [
   ...minedIssues2,
   ...minedMoonVt,
 ]
+
+/** Each case's {@link Severity}, by id: what a failure of it costs a user. */
+export const SEVERITY: Record<string, Severity> = severity as Record<string, Severity>
