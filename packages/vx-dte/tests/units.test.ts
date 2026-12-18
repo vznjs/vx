@@ -4168,6 +4168,52 @@ it('an uncached task’s dependant waits on its worker, then has it made again o
   }
 })
 
+// Made again on the worker its dependant's other upstreams lie on, and that
+// worker lost before it took it: the pin outlived the worker, and the task
+// waited beside an idle one for good (an orchestrator held 9 s mid-run while a
+// worker was killed, fz8 82107).
+it('an uncached task made again for a worker that is then lost runs on another', async () => {
+  const h = await harness(
+    new Map([node('g1'), node('g2'), node('g3'), node('x'), node('u', ['g1', 'g2', 'g3'])]),
+  )
+  try {
+    const a = await h.worker(1, 'a')
+    for (const g of ['g1', 'g3']) {
+      const done = h.o.execute(h.req(g))
+      expect(await a.batches()).toEqual([[g]])
+      await a.finish(g, runKey(R, g))
+      await done
+    }
+    void h.o.execute(h.req('x'))
+    expect(await a.batches()).toEqual([['x']])
+    const b = await h.worker(1, 'b')
+    const g2 = h.o.execute(h.req('g2'))
+    expect(await b.batches()).toEqual([['g2']])
+    await b.finish('g2', runKey(R, 'g2'))
+    await g2
+    // u reads g1 and g3 on a and g2 on b: g2 is made again for a, which x fills.
+    const u = h.o.execute(h.req('u'))
+    await Bun.sleep(100)
+    await a.leave()
+    const sends = new Map<string, number>()
+    for (let i = 0; i < 10; i++) {
+      const got = (await b.batches()).flat()
+      if (got.length === 0) break
+      for (const t of got) {
+        const n = sends.get(t) ?? 0
+        sends.set(t, n + 1)
+        await b.finish(t, runKey(R, t, n + (t === 'g2' ? 1 : 0)))
+      }
+      if (got.includes('u')) break
+    }
+    // g2 made again here, then x, g1 and g3 (a's), then u.
+    expect([...sends.keys()].sort()).toEqual(['g1', 'g2', 'g3', 'u', 'x'])
+    expect((await u).exitCode).toBe(0)
+  } finally {
+    await h.stop()
+  }
+})
+
 it('an uncached task made again for its dependant and failing fails the dependant, saying why', async () => {
   const h = await harness(
     new Map([node('g'), node('x'), node('u', ['g'])]),
