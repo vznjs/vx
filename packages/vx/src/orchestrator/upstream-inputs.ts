@@ -132,12 +132,23 @@ export class KeyedTasks {
    * (`openedAt`, later than its `cleanAt`). A save stats only these of its
    * closure. A window stamps its projects, not each of their tasks: 10,000
    * tasks in one project were each marked again by every command, tasks².
+   * All by `index`: a save asks every task of its closure (~1,100 on the
+   * site's 9,603), and string-keyed maps made those asks half a cold run's
+   * main-thread CPU.
    */
-  private readonly marked = new Set<string>()
-  /** The `opens` count when each task was last found unmoved. */
-  private readonly cleanAt = new Map<string, number>()
-  /** The `opens` count of the last window reaching each project directory. */
-  private readonly openedAt = new Map<string, number>()
+  private readonly marked: Uint8Array
+  /** Whether each task was dispatched (`keyed` holds it). */
+  private readonly keyedBit: Uint8Array
+  /** The `opens` count when each task was last found unmoved, or -1. */
+  private readonly cleanAt: Int32Array
+  /** Each task's project, by index into `openedAt`. */
+  private readonly projectOf: Int32Array
+  /** The `opens` count of the last window reaching each project, by `projectIndex`. */
+  private readonly openedAt: Int32Array
+  private readonly projectIndex = new Map<string, number>()
+  /** Each node by `index`, and the indices its key folds (`foldedOf`). */
+  private readonly nodeAt: TaskNode[] = []
+  private readonly foldedIdx: (Int32Array | undefined)[] = []
   /** The `opens` count of the last window reaching the whole workspace. */
   private workspaceOpenedAt = 0
   private projectDirs: string[] | undefined
@@ -171,15 +182,28 @@ export class KeyedTasks {
     private readonly windows?: CommandWindows,
   ) {
     let i = 0
-    for (const id of nodes.keys()) this.index.set(id, i++)
+    const projectOf: number[] = []
+    for (const [id, node] of nodes) {
+      this.index.set(id, i++)
+      this.nodeAt.push(node)
+      let p = this.projectIndex.get(node.projectDir)
+      if (p === undefined) this.projectIndex.set(node.projectDir, (p = this.projectIndex.size))
+      projectOf.push(p)
+    }
     this.marks = new Uint32Array(i)
+    this.marked = new Uint8Array(i)
+    this.keyedBit = new Uint8Array(i)
+    this.cleanAt = new Int32Array(i).fill(-1)
+    this.projectOf = Int32Array.from(projectOf)
+    this.openedAt = new Int32Array(this.projectIndex.size)
     windows?.onOpen((dir, reach) => {
       this.opens++
       if (reach === 'workspace') {
         this.workspaceOpenedAt = this.opens
         return
       }
-      for (const projectDir of this.projectsAt(dir)) this.openedAt.set(projectDir, this.opens)
+      for (const projectDir of this.projectsAt(dir))
+        this.openedAt[this.projectIndex.get(projectDir)!] = this.opens
     })
   }
 
@@ -215,7 +239,9 @@ export class KeyedTasks {
   dispatched(args: ExecuteArgs): void {
     const { id } = args.node
     this.keyed.set(id, { args, at: this.keysFrom, atMs: this.keysFromMs })
-    this.marked.add(id)
+    const i = this.index.get(id)
+    if (i !== undefined) this.keyedBit[i] = 1
+    this.mark(id)
     const { config, addsToOutputsOf } = args.node
     if (
       (addsToOutputsOf?.length ?? 0) === 0 &&
@@ -226,19 +252,28 @@ export class KeyedTasks {
 
   /** Whether a write in contract may have reached keyed task `id` since it was last found unmoved. */
   private isDirty(id: string): boolean {
-    if (this.marked.has(id)) return true
-    const k = this.keyed.get(id)
-    if (k === undefined) return false
-    const clean = this.cleanAt.get(id) ?? -1
-    return (
-      this.workspaceOpenedAt > clean || (this.openedAt.get(k.args.node.projectDir) ?? 0) > clean
-    )
+    const i = this.index.get(id)
+    return i !== undefined && this.isDirtyAt(i)
+  }
+
+  private isDirtyAt(i: number): boolean {
+    if (this.marked[i] === 1) return true
+    if (this.keyedBit[i] === 0) return false
+    const clean = this.cleanAt[i]!
+    return this.workspaceOpenedAt > clean || this.openedAt[this.projectOf[i]!]! > clean
+  }
+
+  private mark(id: string): void {
+    const i = this.index.get(id)
+    if (i !== undefined) this.marked[i] = 1
   }
 
   /** Task `id` found unmoved: clean until it is keyed again or a window reaches it. */
   private drop(id: string): void {
-    this.marked.delete(id)
-    this.cleanAt.set(id, this.opens)
+    const i = this.index.get(id)
+    if (i === undefined) return
+    this.marked[i] = 0
+    this.cleanAt[i] = this.opens
   }
 
   /** The task takes its key now. */
@@ -247,7 +282,7 @@ export class KeyedTasks {
     if (k === undefined) return
     k.at = clockOf(args.run)
     k.atMs = Date.now()
-    this.marked.add(args.node.id)
+    this.mark(args.node.id)
   }
 
   /** The task took its key at `at` (the file system's clock), `atMs` (ms epoch), before its dispatch (`prepareKey`). */
@@ -256,7 +291,7 @@ export class KeyedTasks {
     if (k === undefined) return
     k.at = at
     k.atMs = atMs
-    this.marked.add(args.node.id)
+    this.mark(args.node.id)
   }
 
   /**
@@ -295,7 +330,7 @@ export class KeyedTasks {
       k.facts = described.facts
       if (described.added !== undefined) k.added = described.added
     }
-    this.marked.add(args.node.id)
+    this.mark(args.node.id)
   }
 
   /**
@@ -679,27 +714,43 @@ export class KeyedTasks {
    */
   private dirtyUnder(node: TaskNode): string[] {
     const found: string[] = []
-    this.walkFolded([node], (id) => {
-      if (this.isDirty(id)) found.push(id)
+    this.walkFolded([node], (i) => {
+      if (this.isDirtyAt(i)) found.push(this.nodeAt[i]!.id)
     })
     return found
   }
 
   /** Visit once each task the keys of `from` fold, transitively; returns the walk's mark. */
-  private walkFolded(from: readonly TaskNode[], visit: (id: string) => void): number {
+  private walkFolded(from: readonly TaskNode[], visit: (i: number) => void): number {
     const walk = ++this.walks
-    const stack = [...from]
+    const marks = this.marks
+    const stack = from.map((node) => this.foldedOf(node))
     while (stack.length > 0) {
-      for (const id of this.folded(stack.pop()!)) {
-        const i = this.index.get(id)
-        const dep = this.nodes.get(id)
-        if (i === undefined || dep === undefined || this.marks[i] === walk) continue
-        this.marks[i] = walk
-        visit(id)
-        stack.push(dep)
+      const ids = stack.pop()!
+      for (let k = 0; k < ids.length; k++) {
+        const i = ids[k]!
+        if (marks[i] === walk) continue
+        marks[i] = walk
+        visit(i)
+        stack.push(this.foldedIdx[i] ?? this.foldedOf(this.nodeAt[i]!))
       }
     }
     return walk
+  }
+
+  /** The indices of the tasks `node`'s key folds directly, in this run's graph. */
+  private foldedOf(node: TaskNode): Int32Array {
+    const at = this.index.get(node.id)
+    const known = at === undefined ? undefined : this.foldedIdx[at]
+    if (known !== undefined) return known
+    const found: number[] = []
+    for (const id of this.folded(node)) {
+      const i = this.index.get(id)
+      if (i !== undefined) found.push(i)
+    }
+    const idx = Int32Array.from(found)
+    if (at !== undefined) this.foldedIdx[at] = idx
+    return idx
   }
 }
 
