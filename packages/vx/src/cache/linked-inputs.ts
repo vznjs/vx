@@ -132,7 +132,12 @@ interface LinkBounds {
   readonly anywhere: boolean
 }
 
-function boundsOf(link: string, taskId: string | undefined): LinkBounds | undefined {
+function boundsOf(
+  link: string,
+  taskId: string | undefined,
+  /** A link outside its task's project gets bounds too, `anywhere`: for its own outputs only. */
+  outside = false,
+): LinkBounds | undefined {
   if (taskId === undefined || boundsByRoot.size === 0) return undefined
   const at = realOr(path.dirname(link))
   for (const [root, run] of boundsByRoot) {
@@ -141,7 +146,10 @@ function boundsOf(link: string, taskId: string | undefined): LinkBounds | undefi
     if (node === undefined) return undefined
     const own = realOr(node.projectDir)
     // Outside its project: an `inputs.workspaceFiles` link, which has no boundary.
-    if (!within(own, at)) return undefined
+    if (!within(own, at)) {
+      if (!outside) return undefined
+      return { root, link, taskId, own, run, projects: realProjects(run), anywhere: true }
+    }
     // Inside it, one only `inputs.workspaceFiles` names is that too: the root
     // project holds every path, and vercel/ai's root `check` (workspaceFiles
     // `**/*`) was refused for its README.md -> packages/ai/README.md. Its own
@@ -157,13 +165,15 @@ function boundsOf(link: string, taskId: string | undefined): LinkBounds | undefi
     const anywhere =
       !takesIn(inputs?.files, relPosix(own, name), isDir) &&
       takesIn(inputs?.workspaceFiles, relPosix(realOr(root), name), isDir)
-    const projects = (run.real ??= run.projects
-      .map((p) => ({ name: p.name, dir: realOr(p.dir) }))
-      .sort((a, b) => b.dir.length - a.dir.length))
-    return { root, link, taskId, own, run, projects, anywhere }
+    return { root, link, taskId, own, run, projects: realProjects(run), anywhere }
   }
   return undefined
 }
+
+const realProjects = (run: RunBounds): ProjectAt[] =>
+  (run.real ??= run.projects
+    .map((p) => ({ name: p.name, dir: realOr(p.dir) }))
+    .sort((a, b) => b.dir.length - a.dir.length))
 
 /**
  * Whether `globs` take in the link `rel`: name it, or, for a directory link,
@@ -554,7 +564,10 @@ export function behindLink(
   taskId?: string,
   reached?: Reached,
 ): Promise<string> {
-  return follow(link, hashFile, new Set(), boundsOf(link, taskId), reached)
+  const bounds = boundsOf(link, taskId)
+  // Hops in the task's own outputs are left out wherever the link lies.
+  const hops = reached === undefined ? undefined : (bounds ?? boundsOf(link, taskId, true))
+  return follow(link, hashFile, new Set(), bounds, reached, hops)
 }
 
 /** Each path a link's content was read from, with its stamp before the read. */
@@ -623,10 +636,11 @@ async function follow(
   seen: ReadonlySet<string>,
   bounds: LinkBounds | undefined,
   reached: Reached | undefined,
+  hops?: LinkBounds,
 ): Promise<string> {
   // Whatever lies behind it now (nothing, an output, another project), a
   // hop may have pointed elsewhere while the command read through it.
-  if (reached !== undefined) hopsOf(link, bounds, reached)
+  if (reached !== undefined) hopsOf(link, hops, reached)
   let real: string
   let st
   try {
@@ -664,7 +678,7 @@ async function follow(
       if (reached !== undefined) note(reached, abs)
       const id = await hashFile(abs).catch(absentOr)
       return id.startsWith('120000:')
-        ? `${rel}\0${id}\0${await follow(abs, hashFile, inner, bounds, reached)}`
+        ? `${rel}\0${id}\0${await follow(abs, hashFile, inner, bounds, reached, hops)}`
         : `${rel}\0${id}`
     }),
   )

@@ -707,6 +707,27 @@ describe('a write behind a linked input', () => {
   )
 
   it(
+    'a workspace link through a hop the task rewrites in its outputs is saved',
+    async () => {
+      app = await addProject(root, 'a', {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && ln -sfn ../vendor/v1 dist/current && cat ../../docs/api > out.txt' }, inputs: { files: ['vendor/**'], workspaceFiles: ['docs/**'] }, outputs: { files: ['out.txt', 'dist/**'] }, cache: true } } }`,
+        files: { 'vendor/v1/f.txt': 'v1\n' },
+      })
+      await mkdir(path.join(app, 'dist'))
+      await symlink('../vendor/v1', path.join(app, 'dist', 'current'))
+      await mkdir(path.join(root, 'docs'))
+      await symlink('../packages/a/dist/current/f.txt', path.join(root, 'docs', 'api'))
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\nout.txt\ndist\n')
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('v1\n')
+      expect(said.join('')).not.toContain('changed after its key was taken')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a link whose target lies past a hop the task rewrites in its outputs is saved',
     async () => {
       app = await addProject(root, 'a', {
