@@ -10,6 +10,6 @@ app	{"path":"packages/app"}
 {"cache":true,"dependsOn":["build"],"exec":{"command":"sh tests/main.sh"},"inputs":{"files":["tests/**"]},"outputs":{"files":[]}}
 	test
 lib	{"path":"packages/lib"}
-#2oskfgu
-{"cache":true,"exec":{"command":"mkdir -p dist && cp src/*.js dist/"},"inputs":{"files":["src/**"]},"outputs":{"files":["dist/**"]}}
+#1k8ks7f
+{"cache":true,"exec":{"command":"mkdir -p dist && cp src/*.js dist/"},"inputs":{"files":["src/**","package.json"]},"outputs":{"files":["dist/**"]}}
 	build

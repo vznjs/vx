@@ -10,7 +10,8 @@ export default defineProject({
     },
     build: {
       exec: { command: 'mkdir -p dist && cp src/*.js dist/' },
-      inputs: { files: ['src/**'] },
+      // package.json's `exports` picks the file a dependant's bundler reads.
+      inputs: { files: ['src/**', 'package.json'] },
       outputs: { files: ['dist/**'] },
       cache: true,
     },
