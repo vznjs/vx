@@ -19,6 +19,7 @@ export {
   DIR_MODE,
   LINK_MODE,
   linkTargetBytes,
+  type TakenStats,
   digestOrAbsent,
   OUTPUT_DIRS_OVER_CAP,
   type OutputDirRow,

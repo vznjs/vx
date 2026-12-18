@@ -21,7 +21,7 @@ import {
   resolveWorkspaceOutputTree,
   type TaskInputComponent,
 } from '../cache/index.js'
-import { WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
+import { linkTargetBytes, type TakenStats, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
 import type { TaskNode, TaskOutcome } from '../graph/index.js'
 import {
   anyTaskGlob,
@@ -473,8 +473,8 @@ export async function saveMiss(
   // Local writes off: the files' stats now, before the outcome lets a
   // dependant start; the save stamps only a file still as it was.
   const unstored = cache.localWritesEnabled === false
-  const taken = unstored ? statsOf(outputFiles) : undefined
-  const wsTaken = unstored ? statsOf(wsOutputFiles) : undefined
+  const taken = unstored ? statsOf(outputFiles, true) : undefined
+  const wsTaken = unstored ? statsOf(wsOutputFiles, true) : undefined
   const save = async (): Promise<void> => {
     const saveStart = a.measure === true ? performance.now() : 0
     const endSave = span('miss: save')
@@ -825,11 +825,23 @@ export function unicodeFormHint(globs: readonly (readonly [base: string, glob: s
   return hint
 }
 
-function statsOf(files: readonly string[]): Map<string, Stats> {
+function statsOf(files: readonly string[], targets = false): Map<string, Stats> {
   const out = new Map<string, Stats>()
   for (const f of files) {
     const s = lstatOrAbsent(f)
-    if (s !== undefined) out.set(f, s)
+    if (s === undefined) continue
+    // Taken now, as the save keeps it: an absolute one as the relative link
+    // landing on the same path (archive.ts), which the save writes in place.
+    if (targets && s.isSymbolicLink()) {
+      const to = linkTargetBytes(f)
+      if (to !== undefined) {
+        const text = Buffer.from(to).toString('utf8')
+        ;(s as TakenStats).linkTarget = path.isAbsolute(text)
+          ? Buffer.from(path.relative(path.dirname(f), text) || '.')
+          : to
+      }
+    }
+    out.set(f, s)
   }
   return out
 }

@@ -1153,6 +1153,10 @@ async function linkRefusal(
   nameOf: ReadonlyMap<string, string>,
   realDirs: Map<string, Promise<string>>,
 ): Promise<string | undefined> {
+  // An entry saved before the save refused a target that is not UTF-8 holds
+  // its text, U+FFFD for each such byte: laid, the link names another file.
+  if (to.includes('\uFFFD'))
+    return `archive link ${name} names U+FFFD, a target that was not UTF-8 when saved: ${to}`
   let refused = bound === undefined ? undefined : linkRefused(path.dirname(target), to, bound.dir)
   if (refused === 'out') return `archive link ${name} points out of the ${bound!.where}: ${to}`
   const via = throughLink(path.dirname(target), to, linked)

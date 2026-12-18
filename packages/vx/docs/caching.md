@@ -2285,7 +2285,8 @@ link already there before a `..` is followed, so with a committed
 (the restore's own check, so no entry is stored that every restore refuses), as the config
 spells the path (`workspaceFiles output gen/latest`). So does a link
 whose target is not valid UTF-8: read as text it is another name, and a
-hit laid the link to that. An output that
+hit laid the link to that. An entry saved before holds U+FFFD there, and
+its restore is refused (a miss). An output that
 another process swaps for a link, rewrites or resizes while the save
 copies it is not saved: `outputs/dist/a.js changed while it was saved:
 it is not the file the task left`. The save checks each file again after

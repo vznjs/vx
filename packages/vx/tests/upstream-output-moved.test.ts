@@ -383,6 +383,37 @@ it('a dependency that ran with local writes off leaves its dependant saved', asy
   expect(store.size).toBe(2)
 }, 30_000)
 
+// Its links too: an absolute one the save rewrites in place, as the relative
+// link landing on the same path, is the link the task left.
+it('with local writes off, a dependency output link the save rewrites leaves its dependant saved', async () => {
+  await addProject(root, 'lib', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a > dist/real && ln -sfn "$PWD/dist/real" dist/cur' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  await addProject(root, 'app', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat ../lib/dist/cur > dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  const { store, remoteCache } = memoryRemote()
+  status = []
+  const r = await run({
+    cwd: root,
+    tasks: ['build'],
+    log: logger,
+    remoteCache,
+    cache: parseCachePolicy('local:,remote:rw'),
+  })
+  expect(r.ok).toBe(true)
+  expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([])
+  expect(store.size).toBe(2)
+}, 30_000)
+
 // Off the local store, the dependency's fresh files are stamped in memory,
 // so an output rewritten mid-run still withholds the upload.
 it('with local writes off, a dependency output rewritten mid-run is not uploaded', async () => {

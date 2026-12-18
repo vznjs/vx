@@ -78,6 +78,9 @@ function secondOf(statMs: number, datedMs: number): boolean {
   return grain > 0 && datedMs >= statMs && datedMs - statMs < grain
 }
 
+/** Stats taken at a command's end; a link's carry its target as a save keeps it. */
+export type TakenStats = Stats & { linkTarget?: Uint8Array }
+
 /**
  * A link's target bytes, as a row's length and CRC-32 hold them (a save
  * refuses a target that is not UTF-8, so its text is these bytes).
@@ -760,10 +763,12 @@ export class OutputIndex {
       // A link's row as a save writes it: its target's length and CRC-32. One
       // gone can match nothing, so it reads as moved.
       if (before.isSymbolicLink()) {
-        // Read now, not checked against its stat when taken: a save with local
-        // writes off rewrites an absolute link in place (a new inode), and a
-        // repoint in between is any output's edit before its stamp.
-        const to = lstatOrAbsent(abs)?.isSymbolicLink() === true ? linkTargetBytes(abs) : undefined
+        // Its target as taken with its stats, before a dependant could start
+        // (a save with local writes off then rewrites an absolute link in
+        // place: a new inode), else read now.
+        const to =
+          (before as TakenStats).linkTarget ??
+          (lstatOrAbsent(abs)?.isSymbolicLink() === true ? linkTargetBytes(abs) : undefined)
         rows.push({
           path: rel,
           size: to?.byteLength ?? -1,
