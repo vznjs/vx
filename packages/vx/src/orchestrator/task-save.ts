@@ -117,7 +117,7 @@ export async function applySave(
         })
       return { saved: false }
     case 'save': {
-      const { landed } = await outputsStep('save', ran.exitCode, ran.spentMs, () =>
+      const { landed, gone } = await outputsStep('save', ran.exitCode, ran.spentMs, () =>
         saveMiss({
           ...verdict.own,
           node,
@@ -159,6 +159,9 @@ export async function applySave(
               }),
         }),
       )
+      // Its outputs went before the save packed them: the key names bytes no
+      // longer on disk, so a dependant folding it saves nothing built on them.
+      if (gone === true) check.unkeyed = true
       args.run.keyedTasks?.saved(args, hash)
       // A run that settles the outcome on `landed` learns there whether the
       // entry is in; without one, the save is done (a `--force` save may
@@ -206,17 +209,18 @@ export async function applySave(
         return { saved: false }
       }
       try {
-        return {
-          saved: false,
-          unsavedBytes: await markUnsaved({
-            node,
-            workspaceRoot: args.run.workspaceRoot,
-            nestedProjectDirs,
-            gitFilesCache: args.run.gitFilesCache,
-            outputs,
-            wsOutputs,
-          }),
-        }
+        const marked = await markUnsaved({
+          node,
+          workspaceRoot: args.run.workspaceRoot,
+          nestedProjectDirs,
+          gitFilesCache: args.run.gitFilesCache,
+          outputs,
+          wsOutputs,
+        })
+        // Withheld for another reason (a process it left, a server gone):
+        // its key still claims outputs that went as it ended.
+        if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
+        return { saved: false, unsavedBytes: marked.bytes }
       } catch (err) {
         if (!isErrno(err)) throw err
         // Outputs it cannot list are none it can mark: a reader after it
@@ -242,7 +246,7 @@ export async function applySave(
         (outputs.length > 0 || wsOutputs.length > 0)
       ) {
         try {
-          await markWrittenOutputs({
+          const marked = await markWrittenOutputs({
             node,
             hash,
             cache: args.run.cache,
@@ -252,6 +256,7 @@ export async function applySave(
             outputs,
             wsOutputs,
           })
+          if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
         } catch (err) {
           if (!isErrno(err)) throw err
           forgetUndeclaredWrites(
@@ -263,6 +268,33 @@ export async function applySave(
       }
       return { saved: false }
   }
+}
+
+/**
+ * Outputs the attempt found on this disk that went as it ended (a `git
+ * clean`, another process): its key names files no longer here, and a
+ * dependant folding it built without them, up to date the next run once
+ * they are made again. Judged by the attempt's own rule, where it ran here.
+ */
+function outputsGone(m: MissRun, ran: Attempts): boolean {
+  const { args, policy } = m
+  if (
+    ran.exitCode !== 0 ||
+    args.executor.capabilities?.remote === true ||
+    policy.deferred ||
+    ran.result.outputs?.kind === 'deferred'
+  )
+    return false
+  return (
+    missingOutputs([
+      {
+        base: args.node.projectDir,
+        globs: policy.outputs,
+        nestedDirs: args.outputNestedDirs ?? args.nestedProjectDirs,
+      },
+      { base: args.run.workspaceRoot, globs: policy.wsOutputs, nestedDirs: [], scope: 'workspace' },
+    ]).length > 0
+  )
 }
 
 /** A refusal the file system answered (`ENAMETOOLONG`, `ELOOP`, `EACCES`), not a bug of vx's. */

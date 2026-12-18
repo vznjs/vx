@@ -17,6 +17,7 @@ async function save(
   outputs: string[],
   lay: (projectDir: string) => void,
   beforeCheck?: (projectDir: string) => void,
+  checked = true,
 ) {
   const ws = mkdtempSync(path.join(tmpdir(), 'vx-gone-before-save-'))
   try {
@@ -33,7 +34,7 @@ async function save(
     } as unknown as TaskNode
     const cache = new Cache(path.join(ws, '.vx', 'cache'))
     const warnings: string[] = []
-    const { landed } = await saveMiss({
+    const { landed, gone } = await saveMiss({
       node,
       hash: 'h',
       cache,
@@ -46,16 +47,22 @@ async function save(
       command: 'true',
       durationMs: 1,
       stdout: '',
-      // As task-save asks it.
-      outputsMissing: () => {
-        beforeCheck?.(projectDir)
-        return missingOutputs([{ base: projectDir, globs: outputs, nestedDirs: [] }]).length > 0
-      },
+      // As task-save asks it, where the attempt checked this disk.
+      ...(checked
+        ? {
+            outputsMissing: () => {
+              beforeCheck?.(projectDir)
+              return (
+                missingOutputs([{ base: projectDir, globs: outputs, nestedDirs: [] }]).length > 0
+              )
+            },
+          }
+        : {}),
     })
     await landed
     const saved = (await cache.get('h')) !== null
     cache.close()
-    return { saved, warnings }
+    return { saved, warnings, ...(gone === true ? { gone } : {}) }
   } finally {
     rmSync(ws, { recursive: true, force: true })
   }
@@ -64,6 +71,8 @@ async function save(
 it('an output folder emptied before the save saves nothing', async () => {
   const r = await save(['dist/**'], (p) => mkdirSync(path.join(p, 'dist')))
   expect(r.saved).toBe(false)
+  // Its key names files no longer here: dependants folding it save nothing.
+  expect(r.gone).toBe(true)
   expect(r.warnings).toEqual([
     '[vx] app#build: outputs matched no files (dist/**) — the result stands, but is not saved: a later hit would restore nothing',
   ])
@@ -83,6 +92,7 @@ it('a literal output deleted before the save saves nothing', async () => {
     writeFileSync(path.join(p, 'dist', 'y'), 'y')
   })
   expect(r.saved).toBe(false)
+  expect(r.gone).toBe(true)
   expect(r.warnings).toEqual([
     '[vx] app#build: an output the task wrote is gone since its command ended — the result stands, but is not saved: a later hit would restore without it',
   ])
@@ -117,4 +127,10 @@ it('a literal folder output holding files is saved', async () => {
     writeFileSync(path.join(p, 'types', 'i.d.ts'), 'i')
   })
   expect(r).toEqual({ saved: true, warnings: [] })
+})
+
+it('outputs an unchecking executor never landed are not called gone', async () => {
+  const r = await save(['dist/**'], () => {}, undefined, false)
+  expect(r.saved).toBe(false)
+  expect(r.gone).toBeUndefined()
 })

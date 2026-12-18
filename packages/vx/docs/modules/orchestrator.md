@@ -1228,14 +1228,14 @@ export function withCheckFacts(
   check: KeyCheck,
   unsavedBytes: number | undefined,
 ): SaveFacts
-export function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveFacts> }>
+export function saveMiss(a: SaveMissArgs): Promise<{ landed: Promise<SaveFacts>; gone?: true }>
 
 export type UnsavedArgs = Pick<
   SaveMissArgs,
   'node' | 'workspaceRoot' | 'nestedProjectDirs' | 'gitFilesCache' | 'outputs' | 'wsOutputs'
 >
-export function markUnsaved(a: UnsavedArgs): Promise<void>
-export function markWrittenOutputs(a: UnsavedArgs): Promise<void>
+export function markUnsaved(a: UnsavedArgs): Promise<{ bytes: number; thin: boolean }>
+export function markWrittenOutputs(a: UnsavedArgs): Promise<{ thin: boolean }>
 
 // save-lane.ts
 export interface SaveLane {
@@ -1251,7 +1251,11 @@ export function createSaveLane(
 nothing (it failed, the policy writes nothing, an upstream failed): its
 outputs are resolved and marked exactly as a save's are. Before it, a
 reader after such a task kept the snapshot's index OIDs for them and
-restored the bytes from before the command (item 750).
+restored the bytes from before the command (item 750). `thin` says the
+listed files lack a literal or hold none; only then does the save look
+at the disk again with the attempt's rule, and outputs gone since the
+command ended (`gone` from `saveMiss` too) mark the outcome `unkeyed`,
+so no dependant folding its key is saved.
 
 ### The save lane (2026-09-10)
 
