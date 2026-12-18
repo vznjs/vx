@@ -20,7 +20,7 @@ import {
   WORKSPACE_OUTPUT_PREFIX,
 } from '../memo/index.js'
 import { type ExecuteResult } from '../exec/index.js'
-import type { TaskNode, TaskOutcome } from '../graph/index.js'
+import { isPassStatus, type TaskNode, type TaskOutcome } from '../graph/index.js'
 import { atOrUnder, wildcardAt, toRealPath } from '../sandbox/index.js'
 import {
   lstatOrAbsent,
@@ -496,8 +496,7 @@ export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<
   const deps: TaskOutcome[] = []
   const add = (o: TaskOutcome): void => {
     if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
-    else if ((o.status === 'success' || o.status === 'cache-hit') && o.hash !== undefined)
-      deps.push(o)
+    else if (isPassStatus(o.status) && o.hash !== undefined) deps.push(o)
   }
   args.upstream.forEach(add)
   if (deps.length === 0) return true

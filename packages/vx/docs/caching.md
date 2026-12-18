@@ -1095,7 +1095,9 @@ that deletes or rewrites a dependency's output is withheld the same way,
 on every run. With local writes off (`--cache-policy local:,remote:rw`, or
 a cache dir vx cannot write) a dependency's fresh files are stamped in
 memory, so an upload is held the same way, and so are an uncached
-dependency's files once its command ends (a codegen the build reads). Each output is `lstat`ed once
+dependency's files once its command ends (a codegen the build reads).
+A dependency restored from the remote is held the same way; it was
+skipped before, and its output deleted mid-run was uploaded. Each output is `lstat`ed once
 per dependant's save, and not again for a dependant whose command ended
 before the last check found them held. So are the inputs of every task the key folds, dependencies of
 dependencies too (`inputs.tasks` decides which): an editor's save or a
