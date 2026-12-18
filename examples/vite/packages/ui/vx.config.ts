@@ -4,7 +4,8 @@ export default defineProject({
   tasks: {
     build: {
       exec: { command: 'vite build' },
-      inputs: { files: ['src/**', '!src/**/*.test.ts', 'vite.config.ts'] },
+      // package.json's `exports` picks the file web's bundler reads.
+      inputs: { files: ['src/**', '!src/**/*.test.ts', 'vite.config.ts', 'package.json'] },
       outputs: { files: ['dist/**'] },
       cache: true,
     },
