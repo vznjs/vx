@@ -5,7 +5,7 @@
 // run. The dependant's save is withheld when a dependency's output no
 // longer holds what that task left.
 
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,6 +14,19 @@ import { parseCachePolicy, type RemoteCacheLayer } from '../src/cache/index.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+
+// macOS refuses a file name that is not UTF-8 (EILSEQ).
+function rawNamesWork(): boolean {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-raw-'))
+  try {
+    writeFileSync(Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([0xff])]), '')
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 let root: string
 let marks: string
@@ -159,7 +172,7 @@ it.each([true, false])(
 // A save refuses a link target that is not UTF-8; an uncached task's rows,
 // in memory, hold its raw bytes. As text both targets were U+FFFD: equal.
 // APFS refuses a name that is not UTF-8.
-it.skipIf(process.platform === 'darwin')(
+it.skipIf(!rawNamesWork())(
   'a dependency output link repointed between names that are not UTF-8 is not saved over',
   async () => {
     const lib = await addProject(root, 'lib', {
