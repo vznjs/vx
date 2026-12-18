@@ -1,5 +1,5 @@
-// `inputs.external`: which of a project's external dependencies a task's
-// key folds, by name. Core knows only names: what a name is (an npm
+// `inputs.external`: which of a project's own external dependencies a
+// task's key folds, by name; the root's are keyed whatever it lists. Core knows only names: what a name is (an npm
 // package, a crate) and what it reaches is the lockfile claimant's
 // (`FingerprintClaim.external`). Read as `inputs.tasks` is: in order, last
 // match wins, `!` excludes, `*` the only wildcard and it matches any
@@ -75,7 +75,7 @@ export function validateExternal(list: unknown, where: string): void {
 
 /**
  * The entries of `patterns` that do nothing over `names` (the project's
- * and the root's declared dependencies): a literal naming no dependency
+ * own declared dependencies): a literal naming no dependency
  * (a typo, a transitive package, which is never declared) and a `!` entry
  * that takes back nothing selected before it. A `*` pattern may match
  * none: `@types/*` in a project with no types is no mistake.

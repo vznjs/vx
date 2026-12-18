@@ -200,8 +200,10 @@ One project: `@demo/web`. Its slice moved; `@demo/ui`'s did not.
 
 ## Key a task on some dependencies
 
-A task keys every dependency its project and the root declare. List the ones it reads in
+A task keys every dependency its project declares. List the ones it reads in
 `inputs.external`, and a bump of any other leaves it cached.
+
+The root's dependencies **always** count: the project does not control them.
 
 ```ts title="packages/web/vx.config.ts" ins={7}
 import { defineProject } from '@vzn/vx/config'
@@ -220,7 +222,7 @@ export default defineProject({
 
 Each name brings everything it depends on: a bump deep under `vite` still runs `build`.
 
-```ansi title="bump ms in the root package.json"
+```ansi title="bump ms in packages/web/package.json"
 [2m$[0m vx run build test --all --output-logs hash-only
 
 [38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2ma8d83a050a64e167[0m
@@ -228,6 +230,8 @@ Each name brings everything it depends on: a bump deep under `vite` still runs `
 ```
 
 `build` is **up-to-date**: `ms` is not in its list. `test` lists nothing, so it keys every dependency and runs.
+
+A bump in the root `package.json` runs both.
 
 | Write                        | Means                                   |
 | ---------------------------- | --------------------------------------- |

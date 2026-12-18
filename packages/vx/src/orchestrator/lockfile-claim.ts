@@ -835,9 +835,11 @@ function digestFor(members: ReadonlyMap<string, string>, member: string): string
 
 /**
  * A project's external parts, as `digestFor` folds its digest: its nearest
- * listed member's and the root's. `''` is what every name shares (the
- * install part); each other key a declared name `patterns` selects (all
- * when undefined), a name both declare folding both.
+ * listed member's and the root's. `''` is what every task keys whatever it
+ * lists: what every name shares and, in a project below the root, all of
+ * the root's names, which the project does not control. Each other key is
+ * a name the project itself declares that `patterns` selects (all when
+ * undefined).
  */
 function externalParts(
   ext: ExternalDigests,
@@ -856,13 +858,15 @@ function externalParts(
     out[''] = 'no-importer'
     return out
   }
-  out[''] = root === undefined ? own.install : xxh3hex(`${own.install}\0${root.install}`)
-  const names = [...new Set([...own.names.keys(), ...(root?.names.keys() ?? [])])].sort()
-  for (const name of names) {
-    if (!externalSelects(patterns, name)) continue
-    const a = own.names.get(name)
-    const b = root?.names.get(name)
-    out[name] = a !== undefined && b !== undefined ? xxh3hex(`${a}\0${b}`) : (a ?? b)!
+  if (root === undefined) out[''] = own.install
+  else {
+    const rootNames = [...root.names].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    out[''] = xxh3hex(
+      [own.install, root.install, ...rootNames.map(([n, d]) => `${n}=${d}`)].join('\0'),
+    )
+  }
+  for (const name of [...own.names.keys()].sort()) {
+    if (externalSelects(patterns, name)) out[name] = own.names.get(name)!
   }
   return out
 }
