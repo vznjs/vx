@@ -666,11 +666,17 @@ export async function movedInput(
     if (f.behind === undefined) continue
     const reached: Reached | undefined = commandFrom === undefined ? undefined : new Map()
     if ((await behindLink(f.path, hashFile, f.task, reached)) !== f.behind) return f.path
-    if (reached === undefined) continue
+    if (reached === undefined || reached.size === 0) continue
+    let linkDev: number
+    try {
+      linkDev = lstatSync(f.path).dev
+    } catch {
+      return f.path
+    }
     for (const [abs, st] of reached) {
       if (
         !writtenDuring(st.ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) ||
-        onNetworkFs(abs, st.dev)
+        onNetworkFs(abs, st.dev, linkDev)
       )
         continue
       // Outside the workspace no check for another writer can place a
@@ -708,14 +714,17 @@ const NETWORK_FS = new Set([
 ])
 const networkDevs = new Map<number, boolean>()
 
-/** Whether `abs`, on device `dev`, lies on a network file system: asked once a device. */
-function onNetworkFs(abs: string, dev: number): boolean {
+/**
+ * Whether `abs`, on device `dev`, lies on a network file system: asked once
+ * a device. Where no magic tells (macOS), any device but the link's own.
+ */
+function onNetworkFs(abs: string, dev: number, linkDev: number): boolean {
+  if (process.platform !== 'linux') return dev !== linkDev
   let known = networkDevs.get(dev)
   if (known === undefined) {
     try {
       // Its folder: a link's own statfs answers for its target's file system.
-      known =
-        process.platform === 'linux' && NETWORK_FS.has(Number(statfsSync(path.dirname(abs)).type))
+      known = NETWORK_FS.has(Number(statfsSync(path.dirname(abs)).type))
     } catch {
       known = false
     }
