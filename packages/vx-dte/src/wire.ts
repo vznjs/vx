@@ -927,11 +927,17 @@ async function connect(
   // alive: one that leaves a frame unanswered for two heartbeats is dead.
   const answer = (k: number, p: { settle(a: Answer): void; reject(err: Error): void }): void => {
     pending.set(k, p)
-    setTimeout(() => {
+    const judge = (): void => {
       if (!pending.has(k)) return
       closed(UNANSWERED)
       ws.close()
-    }, answerMs(hb)).unref()
+    }
+    // Judged a turn later: a process that did not run (stopped, a paused
+    // machine) runs its overdue timers before it reads its socket, and the
+    // close dropped the answer waiting there and every frame behind it, a
+    // relay's `joined` notice too, which is sent once: the run waited for
+    // a worker that had joined.
+    setTimeout(() => setTimeout(judge, 0).unref(), answerMs(hb)).unref()
   }
   const refused = (a: Answer): RelayError =>
     new RelayError(a.status!, `relay send: ${a.status} ${printable(a.error ?? '')}`)

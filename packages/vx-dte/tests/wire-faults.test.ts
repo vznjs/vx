@@ -611,6 +611,52 @@ it('an orchestrator whose wall clock steps a minute: the worker says alive', asy
   await child.exited
 }, 30_000)
 
+// A whole process stopped (Ctrl-Z, a paused machine) runs its overdue
+// timers before it reads its socket: a frame's answer timer closed a socket
+// whose answer was waiting in it, and the close dropped the relay's `joined`
+// notice behind it, which the relay sends once. The run waited for a worker
+// that had joined (DTE hang, seed 90058).
+it('a process stopped past a frame’s answer reads its socket before it judges it: a worker that joined then is heard', async () => {
+  const s = servedRelay({ heartbeatMs: 500 })
+  const child = Bun.spawn(['bun', `${import.meta.dir}/wire-stop-fixture.ts`, s.url, R2], {
+    stdout: 'pipe',
+    stderr: 'inherit',
+    timeout: 20_000,
+  })
+  try {
+    const reader = child.stdout.getReader()
+    let buf = ''
+    const line = async (): Promise<string> => {
+      for (;;) {
+        const i = buf.indexOf('\n')
+        if (i !== -1) {
+          const l = buf.slice(0, i)
+          buf = buf.slice(i + 1)
+          return l
+        }
+        const { value, done } = await reader.read()
+        if (done) return ''
+        buf += new TextDecoder().decode(value)
+      }
+    }
+    expect(await line()).toBe('joined')
+    expect(await line()).toBe('stopping')
+    // It stops itself right after the line.
+    await Bun.sleep(300)
+    const a = await join(s.url, R2, 'worker', null, undefined)
+    // Past the frame's answer wait (1 s at a 500 ms heartbeat), short of a peer's loss.
+    await Bun.sleep(1_500)
+    child.kill('SIGCONT')
+    const heard = await Promise.race([line(), Bun.sleep(3_000).then(() => 'never')])
+    expect(heard).toBe(`heard ${a.id}`)
+    await a.leave().catch(() => undefined)
+  } finally {
+    child.kill('SIGKILL')
+    await child.exited
+    await s.stop()
+  }
+}, 30_000)
+
 /** A relay thread that ends on its own: `answers` join first, then dies at the `die()` call. */
 function dyingThread(answers: boolean) {
   const real = globalThis.Worker
