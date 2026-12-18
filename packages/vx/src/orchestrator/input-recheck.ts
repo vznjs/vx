@@ -1,7 +1,7 @@
 // After a miss's command: does the key still describe the inputs it ran
 // over? If not, the save is withheld; the result stands.
 
-import { existsSync, lstatSync, readlinkSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { lstat, lutimes } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -14,6 +14,7 @@ import {
 import {
   digestOrAbsent,
   LINK_MODE,
+  linkTargetBytes,
   type OutputFileRow,
   racyWindowMs,
   stampGrainMs,
@@ -579,15 +580,11 @@ function outputMoved(
   return false
 }
 
-/** Whether `abs` is still the link `r` names (save.ts writes its target's length and CRC-32). */
+/** Whether `abs` is still the link `r` names: its target's length and CRC-32. */
 function linkHeld(abs: string, r: OutputFileRow): boolean {
-  try {
-    if (!lstatSync(abs).isSymbolicLink()) return false
-    const to = readlinkSync(abs, 'buffer')
-    return to.byteLength === r.size && Bun.hash.crc32(to) === r.mtimeMs
-  } catch {
-    return false
-  }
+  if (lstatOrAbsent(abs)?.isSymbolicLink() !== true) return false
+  const to = linkTargetBytes(abs)
+  return to !== undefined && to.byteLength === r.size && Bun.hash.crc32(to) === r.mtimeMs
 }
 
 /** A row as `recordOutputStamps` leaves it: the mtime it stamped, beside the entry's. */

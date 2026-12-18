@@ -115,39 +115,70 @@ it('a dependency output git ignores, rewritten mid-run, is not replayed', async 
 // A link the dependency wrote, repointed while the dependant ran: the
 // check skipped link rows, so the dependant saved the other target's bytes
 // and hit them once lib restored the link as it was.
-it('a dependency output link repointed mid-run is not replayed', async () => {
-  const lib = await addProject(root, 'lib', {
-    config: `export default { tasks: { build: {
+// Uncached, its rows are stamped in memory only, links too.
+it.each([true, false])(
+  'a dependency output link repointed mid-run is not replayed (cached: %p)',
+  async (cached) => {
+    const lib = await addProject(root, 'lib', {
+      config: `export default { tasks: { build: {
       exec: { command: 'mkdir -p dist && cat src/a > dist/real && echo OTHER > dist/other && ln -sfn real dist/cur' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: ${cached},
+    } } }`,
+      files: { 'src/a': 'A\n' },
+    })
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cat ../lib/dist/cur > dist/o' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'fixture')
+
+    const running = run({ cwd: root, tasks: ['build'], log: logger })
+    while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+    await rm(path.join(lib, 'dist/cur'))
+    await symlink('other', path.join(lib, 'dist/cur'))
+    await writeFile(path.join(marks, 'go'), '')
+    expect((await running).ok).toBe(true)
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('OTHER\n')
+
+    await rm(path.join(lib, 'dist'), { recursive: true })
+    await rm(path.join(app, 'dist'), { recursive: true })
+    // Before the fix: lib restored (or, uncached, ran) cur -> real and app
+    // hit, replaying OTHER.
+    expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
+    expect(await readFile(path.join(lib, 'dist/cur'), 'utf8')).toBe('A\n')
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+  },
+  30_000,
+)
+
+// The row holds the target as save.ts reads it, text encoded again: compared
+// as raw bytes, a target that is not UTF-8 read as moved on every run.
+it('a dependency output link to a name that is not UTF-8 lets its dependant save', async () => {
+  await addProject(root, 'lib', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a > dist/o && sh mk.sh' },
       inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
     } } }`,
-    files: { 'src/a': 'A\n' },
+    files: { 'src/a': 'A\n', 'mk.sh': 'ln -sfn "$(printf \'\\377\')" dist/odd\n' },
   })
-  const app = await addProject(root, 'app', {
+  await addProject(root, 'app', {
     config: `export default { tasks: { build: {
-      exec: { command: 'touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cat ../lib/dist/cur > dist/o' },
+      exec: { command: 'mkdir -p dist && cat ../lib/dist/o > dist/o' },
       dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
     } } }`,
     files: { 'src/a': 'x\n' },
   })
+  await writeFile(path.join(marks, 'go'), '')
   await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
   gitIn(root)('add', '-A')
   gitIn(root)('commit', '-q', '-m', 'fixture')
-
-  const running = run({ cwd: root, tasks: ['build'], log: logger })
-  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
-  await rm(path.join(lib, 'dist/cur'))
-  await symlink('other', path.join(lib, 'dist/cur'))
-  await writeFile(path.join(marks, 'go'), '')
-  expect((await running).ok).toBe(true)
-  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('OTHER\n')
-
-  await rm(path.join(lib, 'dist'), { recursive: true })
-  await rm(path.join(app, 'dist'), { recursive: true })
-  // Before the fix: lib restored cur -> real and app hit, replaying OTHER.
   expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
-  expect(await readFile(path.join(lib, 'dist/cur'), 'utf8')).toBe('A\n')
-  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('A\n')
+  expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([])
 }, 30_000)
 
 // The dependant's bytes are wrong under a right key, so its own dependant,

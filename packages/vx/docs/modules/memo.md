@@ -232,6 +232,8 @@ export const OUTPUT_DIRS_RACY_MS = 50
 // disk mode is wider than the row's (a restore narrows it back).
 export const LINK_MODE = 0o120000
 export const DIR_MODE = 0o040000
+// A link's target as a row stores it: read as text, encoded again (length and CRC-32 go in the row).
+export function linkTargetBytes(abs: string): Uint8Array | undefined
 export function wideDirMode(disk: number): boolean
 // Every directory above the rows' paths, which a restore makes first.
 export function rowAncestors(rows: readonly OutputFileRow[]): string[]

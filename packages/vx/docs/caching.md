@@ -1098,8 +1098,9 @@ memory, so an upload is held the same way, and so are an uncached
 dependency's files once its command ends (a codegen the build reads).
 A dependency restored from the remote is held the same way; it was
 skipped before, and its output deleted mid-run was uploaded. So is a
-dependency's output link: one repointed (`ln -sfn`) while its dependant
-ran was skipped, and the dependant replayed the other target's bytes. A dependency
+dependency's output link, stamped or held in memory: one repointed
+(`ln -sfn`) while its dependant ran was skipped, and the dependant
+replayed the other target's bytes. A dependency
 whose outputs all went, or a literal one, after its command passed and
 before its save (`outputs matched no files … not saved`, or `an output
 the task wrote is gone`) has a key that

@@ -78,11 +78,23 @@ function secondOf(statMs: number, datedMs: number): boolean {
   return grain > 0 && datedMs >= statMs && datedMs - statMs < grain
 }
 
+/**
+ * A link's target as save.ts stores it: read as text and encoded again,
+ * so a target that is not UTF-8 compares as the row holds it.
+ */
+export function linkTargetBytes(abs: string): Uint8Array | undefined {
+  try {
+    return new TextEncoder().encode(readlinkSync(abs))
+  } catch {
+    return undefined
+  }
+}
+
 /** A link row is current while a link with that target stands there; never followed. */
 function linkCurrent(abs: string, e: { size: number; mtimeMs: number }): boolean {
   if (!lstatSync(abs).isSymbolicLink()) return false
-  const to = readlinkSync(abs, 'buffer')
-  return to.byteLength === e.size && Bun.hash.crc32(to) === e.mtimeMs
+  const to = linkTargetBytes(abs)
+  return to !== undefined && to.byteLength === e.size && Bun.hash.crc32(to) === e.mtimeMs
 }
 
 const SAVED_KEPT = 1024
@@ -745,6 +757,19 @@ export class OutputIndex {
     const rows: StampedRow[] = []
     const now = Date.now()
     const add = (abs: string, before: Stats, rel: string): void => {
+      // A link's row as a save writes it: its target's length and CRC-32. One
+      // swapped since it was taken can match nothing, so it reads as moved.
+      if (before.isSymbolicLink()) {
+        const s = lstatOrAbsent(abs)
+        const to = s?.ino === before.ino ? linkTargetBytes(abs) : undefined
+        rows.push({
+          path: rel,
+          size: to?.byteLength ?? -1,
+          mode: LINK_MODE,
+          mtimeMs: to === undefined ? -1 : Bun.hash.crc32(to),
+        })
+        return
+      }
       if (!before.isFile()) return
       const row: StampedRow = {
         path: rel,
