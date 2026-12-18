@@ -661,6 +661,27 @@ describe('a write behind a linked input', () => {
 
   // Review: a hop in the task's own outputs, rewritten by every build, keys
   // as nothing behind; checked by its stamp, the task was never saved.
+  // Review: the hop check asked the boundary, which refuses; a chain only
+  // passing through another project, ending outside every one, keys as before.
+  it(
+    'a link through a hop in another project, ending outside every project, runs and hits',
+    async () => {
+      await writeFile(path.join(outside, 'tool'), 't1\n')
+      const b = await addProject(root, 'b', {
+        config: `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['bin/**'] }, outputs: { files: [] }, cache: true } } }`,
+      })
+      await mkdir(path.join(b, 'bin'))
+      await symlink(path.join(outside, 'tool'), path.join(b, 'bin', 'tool'))
+      await project('src/tool')
+      await symlink('../../b/bin/tool', path.join(app, 'src', 'tool'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      expect(await out()).toBe('t1\n')
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
   it(
     'a link whose target lies past a hop the task rewrites in its outputs is saved',
     async () => {

@@ -657,9 +657,9 @@ export async function movedInput(
   // holds now: edited and put back, its digest matched and the entry saved
   // the other content's output.
   const hashFile = (file: string): Promise<string> => cache.memo.hashFile(file)
-  // Stamps are asked only on the link's own device: `commandFrom` is read
-  // on the cache's clock, which another mount's (an NFS server's) need not
-  // share. Elsewhere the digest alone judges, as before.
+  // Stamps are asked only on the link's own device, which own inputs share:
+  // a target on another mount (an NFS share) may keep another clock than
+  // the one `commandFrom` is read on. There the digest alone judges.
   for (const f of facts) {
     if (f.behind === undefined) continue
     const reached: string[] | undefined = commandFrom === undefined ? undefined : []

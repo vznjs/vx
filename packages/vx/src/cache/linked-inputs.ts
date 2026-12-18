@@ -546,6 +546,12 @@ export function behindLink(
   return follow(link, hashFile, new Set(), boundsOf(link, taskId), reached)
 }
 
+/** Whether `p` lies in a project other than the link's own: never a refusal, unlike `otherProject`. */
+function inOtherProject(bounds: LinkBounds | undefined, p: string): boolean {
+  const owner = bounds?.projects.find((at) => within(at.dir, p))
+  return owner !== undefined && owner.dir !== bounds!.own
+}
+
 /**
  * The links resolving `link`'s target passes through, at any component
  * (`a -> l2 -> v1.txt`, `s -> ../vendor/current/f.txt` with `current -> v1`),
@@ -577,7 +583,7 @@ function hopsOf(link: string, bounds: LinkBounds | undefined, into: string[]): v
     // The link itself is the input, checked as its own file. A hop the
     // task's outputs hold is rewritten by every build, one in another
     // project is that project's to key.
-    if (!first && !ownOutput(bounds, next) && !otherProject(bounds, next)) into.push(next)
+    if (!first && !ownOutput(bounds, next) && !inOtherProject(bounds, next)) into.push(next)
     first = false
     links++
     if (path.isAbsolute(target)) at = path.sep
