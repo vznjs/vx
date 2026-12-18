@@ -1086,7 +1086,8 @@ describe('Cache storage (v10)', () => {
 
   it('a restore whose output folder another process removes keeps the entry', async () => {
     // An `rm -rf dist` beside the restore took the folder it was writing in:
-    // the next write met ENOENT, and the entry was called corrupt and dropped.
+    // the next write met ENOENT, and the entry was called corrupt and dropped,
+    // also when the folder stood again by the time the failure was judged.
     const { mkdir, writeFile, rm } = await import('node:fs/promises')
     const dist = path.join(projectDir, 'dist')
     await mkdir(dist, { recursive: true })
@@ -1102,10 +1103,19 @@ describe('Cache storage (v10)', () => {
     const fs = await import('node:fs')
     const real = Bun.write
     let removed = 0
-    const struck = spyOn(Bun, 'write').mockImplementation(((to: unknown, ...rest: never[]) => {
-      if (String(to) === files[0] && removed++ === 0)
-        fs.rmSync(dist, { recursive: true, force: true })
-      return (real as (...a: unknown[]) => Promise<number>)(to, ...rest)
+    const write = real as (...a: unknown[]) => Promise<number>
+    const struck = spyOn(Bun, 'write').mockImplementation((async (
+      to: unknown,
+      ...rest: never[]
+    ) => {
+      if (String(to) !== files[0] || removed++ > 0) return await write(to, ...rest)
+      // Made again before the failure is judged (`rm -rf dist && mkdir dist`).
+      fs.rmSync(dist, { recursive: true, force: true })
+      try {
+        return await write(to, ...rest)
+      } finally {
+        fs.mkdirSync(dist)
+      }
     }) as typeof Bun.write)
     let caught: unknown
     try {
