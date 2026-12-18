@@ -91,7 +91,17 @@ A case is `correctness` when failing it leaves a wrong tree or exit code,
 `efficiency` when failing it reruns work nothing asked for, and `data`
 when it is about what the tool reports of a run: cache status, time, CPU,
 memory, output size, read from its output, files or API. How a log reads
-is not measured. Every case has a `why`: 3–4 sentences on why the
+is not measured.
+
+Every case also has a severity in `cases/severity.json` (a test holds the
+table to the cases): `critical`, a silent wrong result (wrong files, a stale
+replay, a task run before what it needs, a missed affected project, a
+failure reported as a pass); `major`, costs time or shows itself (an extra
+rerun, the wrong projects picked, a run that fails, hangs or leaves a
+process behind); `minor`, rare setups and odd spellings. No score weighs
+it: the site's "Issues by severity" table only splits each tool's issues.
+
+Every case has a `why`: 3–4 sentences on why the
 outcome is right and what the alternative costs a user, shown collapsed
 under the case on the site. `from`
 names the vx tests the case is drawn from. `needs` names a feature a

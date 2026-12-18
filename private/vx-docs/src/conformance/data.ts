@@ -13,6 +13,8 @@ const raw: unknown = live ? JSON.parse(readFileSync(live, 'utf8')) : committed
 
 export type Status = 'pass' | 'fail' | 'n/a'
 
+export type Severity = 'critical' | 'major' | 'minor'
+
 export interface Outcome {
   status: Status
   step?: number
@@ -32,6 +34,8 @@ export interface Case {
   ref: string
   category: string
   kind: string
+  /** What a failure of it costs a user. No score weighs it. */
+  severity: Severity
   title: string
   why: string
   from: string[]
@@ -146,3 +150,34 @@ export const inline = (s: string): string =>
 /** A failing or inapplicable cell's note, in plain text. */
 export const note = (o: Outcome): string =>
   [o.step === undefined ? '' : `Step ${o.step}: `, o.detail ?? ''].join('')
+
+/** The severities, worst first, each with what a failure at it costs a user. */
+export const SEVERITIES: { id: Severity; name: string; about: string }[] = [
+  {
+    id: 'critical',
+    name: 'Critical',
+    about:
+      'A silent wrong result: wrong files, a stale replay, a task run before what it needs, a missed affected project, a failure reported as a pass.',
+  },
+  {
+    id: 'major',
+    name: 'Major',
+    about:
+      'Costs time or shows itself: an extra rerun, the wrong projects picked, a run that fails, hangs or leaves a process behind.',
+  },
+  {
+    id: 'minor',
+    name: 'Minor',
+    about: 'Rare setups and odd spellings: unusual names, characters, quoting or glob forms.',
+  },
+]
+
+/** A tool's issues (cases it has the feature for but fails) at one severity, or at all of them. */
+export const issuesAt = (t: string, sev?: Severity): number =>
+  RESULTS.cases.filter(
+    (c) => (sev === undefined || c.severity === sev) && c.outcomes[t]?.status === 'fail',
+  ).length
+
+/** How many cases have this severity. */
+export const casesAt = (sev: Severity): number =>
+  RESULTS.cases.filter((c) => c.severity === sev).length

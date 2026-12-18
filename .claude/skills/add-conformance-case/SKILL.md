@@ -25,6 +25,9 @@ fields, expectations, adapters, sandbox). This skill is the procedure.
 - `category`: the file's area. `kind`: `correctness` (wrong tree or exit
   code), `efficiency` (reruns work nobody asked for) or `data` (what the
   tool reports).
+- Severity: add `"<id>": "critical" | "major" | "minor"` to
+  `cases/severity.json` (README says which is which; the inventory test
+  fails a case without one).
 - `title`: plain, one line. `why`: 3-4 sentences, why the outcome is right
   and what the alternative costs a user. No AI-smelling copy.
 - `from`: existing test files the case is drawn from

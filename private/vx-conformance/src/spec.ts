@@ -281,6 +281,18 @@ export interface Selector {
  */
 export type Kind = 'correctness' | 'efficiency' | 'data'
 
+/**
+ * What a failure of the case costs a user; no score weighs it, every case
+ * counts the same. `critical`: a silent wrong result (wrong files on disk, a
+ * stale replay, a task run before what it needs, a missed affected project, a
+ * failure reported as a pass). `major`: costs time or shows itself (an extra
+ * rerun, the wrong projects picked, a run that fails, hangs or leaves a
+ * process behind). `minor`: rare setups and odd spellings (unusual names,
+ * characters, shell quoting or glob forms). Each case's is in
+ * `cases/severity.json`.
+ */
+export type Severity = 'critical' | 'major' | 'minor'
+
 export type Category =
   | 'graph'
   | 'inputs'

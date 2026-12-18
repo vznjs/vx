@@ -7,7 +7,7 @@ import type { Adapter } from './adapter.ts'
 import type { Outcome } from './harness.ts'
 import { pkgDir } from './tools.ts'
 import { INVENTORY, VERDICTS, type Verdict } from './inventory.ts'
-import type { Case, Category, Kind } from './spec.ts'
+import type { Case, Category, Kind, Severity } from './spec.ts'
 
 export interface Coverage {
   /** Test files a case draws from. */
@@ -55,6 +55,7 @@ export interface Results {
     ref: string
     category: Category
     kind: Kind
+    severity: Severity
     title: string
     why: string
     from: string[]

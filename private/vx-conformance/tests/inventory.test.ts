@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { expect, test } from 'bun:test'
-import { CASES } from '../cases/index.ts'
+import { CASES, SEVERITY } from '../cases/index.ts'
 import { INVENTORY } from '../src/inventory.ts'
 import { ref } from '../src/report.ts'
 
@@ -82,4 +82,10 @@ test('every case has a unique id under its category and cites a source', () => {
     expect(c.id.startsWith(`${c.category}/`)).toBe(true)
     expect(c.from.length).toBeGreaterThan(0)
   }
+})
+
+test('every case has a severity, and the table names no other case', () => {
+  const ids = CASES.map((c) => c.id)
+  expect(Object.keys(SEVERITY).filter((id) => !ids.includes(id))).toEqual([])
+  expect(ids.filter((id) => !['critical', 'major', 'minor'].includes(SEVERITY[id]!))).toEqual([])
 })

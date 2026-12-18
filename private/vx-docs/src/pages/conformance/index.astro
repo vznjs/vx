@@ -12,11 +12,14 @@ import WidePage from '../../components/WidePage.astro'
 import {
   about,
   agree,
+  casesAt,
   CATEGORIES,
   groupName,
   inline,
+  issuesAt,
   RESULTS,
   RANKED,
+  SEVERITIES,
   toolName,
   toolShort,
 } from '../../conformance/data.ts'
@@ -162,6 +165,69 @@ const REFS = Object.fromEntries(cases.map((c) => [c.ref, c.category]))
               </details>
             ))
           }
+        </div>
+      </div>
+    </section>
+
+    <section class="cfm-section" id="severity">
+      <div class="container">
+        <h2>Issues by severity</h2>
+        <p class="cfm-sub">
+          Each tool's issues split by what they cost you. The scores above count every case the
+          same; this only shows which issues hurt most.
+        </p>
+        <div class="cfm-board cfm-sev">
+          <div class="cfm-row cfm-head" aria-hidden="true">
+            <span class="cfm-name" />
+            {
+              RANKED.map((t) => (
+                <span class="cfm-tool">
+                  <span class="cfm-long">{toolName(t)}</span>
+                  <span class="cfm-short">{toolShort(t)}</span>
+                </span>
+              ))
+            }
+          </div>
+          {
+            SEVERITIES.map((s) => (
+              <div class="cfm-row" data-severity={s.id}>
+                <span class="cfm-name">
+                  <h3>{s.name}</h3>
+                  <span class="cfm-cat-count">{casesAt(s.id)} cases</span>
+                  <span class="cfm-sev-about">{s.about}</span>
+                </span>
+                {RANKED.map((t) => (
+                  <span class="cfm-cell" data-tool={t}>
+                    <span class="cfm-who" aria-hidden="true">
+                      {toolShort(t)}
+                    </span>
+                    <span class="cfm-sr">{toolName(t)}</span>
+                    <span class="cfm-pct" data-none={issuesAt(t, s.id) === 0 ? '' : undefined}>
+                      {issuesAt(t, s.id)}
+                    </span>
+                    <span class="cfm-of">{issuesAt(t, s.id) === 1 ? 'issue' : 'issues'}</span>
+                  </span>
+                ))}
+              </div>
+            ))
+          }
+          <div class="cfm-row cfm-all">
+            <span class="cfm-name">All issues</span>
+            {
+              RANKED.map((t) => (
+                <span class="cfm-cell" data-tool={t}>
+                  <span class="cfm-who" aria-hidden="true">
+                    {toolShort(t)}
+                  </span>
+                  <span class="cfm-sr">{toolName(t)}</span>
+                  <span class="cfm-pct" data-none={issuesAt(t) === 0 ? '' : undefined}>
+                    {issuesAt(t)}
+                  </span>
+                  <span class="cfm-of">{issuesAt(t) === 1 ? 'issue' : 'issues'}</span>
+                </span>
+              ))
+            }
+          </div>
         </div>
       </div>
     </section>
