@@ -80,18 +80,23 @@ export const turbo: Adapter = {
           ? [...(spec.outputs ?? []), ...spec.rootOutputs.map(fromRoot)]
           : spec.outputs
         // Turborepo refuses a dependency on a persistent task; its docs' way to
-        // have one up while a task runs is `with`.
-        const persistent = (d: string) => {
-          if (d.startsWith('^'))
-            return (p.deps ?? []).some((n) => ws.projects[n]?.tasks?.[d.slice(1)]?.persistent)
+        // have one up while a task runs is `with`, which names tasks, never `^`.
+        const isPersistent = (pn: string, tn: string) => !!ws.projects[pn]?.tasks?.[tn]?.persistent
+        const after: string[] = []
+        const alongside: string[] = []
+        for (const d of spec.dependsOn ?? []) {
           const at = d.indexOf('#')
-          const [pn, tn] = at > 0 ? [d.slice(0, at), d.slice(at + 1)] : [name, d]
-          return !!ws.projects[pn]?.tasks?.[tn]?.persistent
+          if (d.startsWith('^')) {
+            const tn = d.slice(1)
+            const deps = (p.deps ?? []).filter((n) => ws.projects[n]?.tasks?.[tn] !== undefined)
+            if (!deps.some((n) => isPersistent(n, tn))) after.push(dep(d))
+            else for (const n of deps) (isPersistent(n, tn) ? alongside : after).push(key(n, tn))
+          } else if (isPersistent(at > 0 ? d.slice(0, at) : name, at > 0 ? d.slice(at + 1) : d))
+            alongside.push(dep(d))
+          else after.push(dep(d))
         }
-        const deps = spec.dependsOn ?? []
-        const alongside = deps.filter(persistent).map(dep)
         tasks[key(name, t)] = {
-          dependsOn: deps.filter((d) => !persistent(d)).map(dep),
+          dependsOn: after,
           ...(alongside.length > 0 ? { with: alongside } : {}),
           ...(inputs ? { inputs } : {}),
           ...(spec.env ? { env: spec.env } : {}),
