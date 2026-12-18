@@ -209,7 +209,7 @@ export async function applySave(
         return { saved: false }
       }
       try {
-        const unsavedBytes = await markUnsaved({
+        const marked = await markUnsaved({
           node,
           workspaceRoot: args.run.workspaceRoot,
           nestedProjectDirs,
@@ -219,8 +219,8 @@ export async function applySave(
         })
         // Withheld for another reason (a process it left, a server gone):
         // its key still claims outputs that went as it ended.
-        if (outputsGone(m, ran)) check.unkeyed = true
-        return { saved: false, unsavedBytes }
+        if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
+        return { saved: false, unsavedBytes: marked.bytes }
       } catch (err) {
         if (!isErrno(err)) throw err
         // Outputs it cannot list are none it can mark: a reader after it
@@ -246,7 +246,7 @@ export async function applySave(
         (outputs.length > 0 || wsOutputs.length > 0)
       ) {
         try {
-          await markWrittenOutputs({
+          const marked = await markWrittenOutputs({
             node,
             hash,
             cache: args.run.cache,
@@ -256,7 +256,7 @@ export async function applySave(
             outputs,
             wsOutputs,
           })
-          if (outputsGone(m, ran)) check.unkeyed = true
+          if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
         } catch (err) {
           if (!isErrno(err)) throw err
           forgetUndeclaredWrites(

@@ -391,9 +391,10 @@ export async function saveMiss(
   // Empty directories are saved and a hit makes them, unless the attempt's
   // check would now refuse them: its files were deleted as the task ended,
   // the folder left standing, and every later hit was up to date with none.
+  // One look: the save's verdict and the `gone` it hands dependants agree.
+  const missingNow = noFiles ? a.outputsMissing?.() : undefined
   const empty =
-    noFiles &&
-    (tree.emptyDirs.length + wsTree.emptyDirs.length === 0 || a.outputsMissing?.() === true)
+    noFiles && (tree.emptyDirs.length + wsTree.emptyDirs.length === 0 || missingNow === true)
   // A literal output the attempt found and the tree lacks was deleted as the
   // task ended: the entry would hold the others alone, up to date on every
   // hit. Judged on the tree the save packs, not a second look at the disk
@@ -439,7 +440,7 @@ export async function saveMiss(
     // Gone only where the attempt's own rule says so now: an executor that
     // checks none may have landed none, an additive task added none, and a
     // socket the attempt counted is no file the save takes.
-    if (a.outputsMissing?.() !== true) return { landed: Promise.resolve({}) }
+    if (missingNow !== true) return { landed: Promise.resolve({}) }
     return { landed: Promise.resolve({ unkeyed: true }), gone: true }
   }
   if (dead.length > 0) {
@@ -577,10 +578,29 @@ export type UnsavedArgs = Pick<
  * save's: resolved and marked the same way. Returns their bytes, the
  * row's `outputs`: blank, an unsaved miss read as one that wrote nothing.
  */
-export async function markUnsaved(a: UnsavedArgs): Promise<number> {
+export async function markUnsaved(a: UnsavedArgs): Promise<{ bytes: number; thin: boolean }> {
   const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
   markWritten(a, outputFiles, wsOutputFiles)
-  return sizeOf(a.node.projectDir, outputFiles) + sizeOf(a.workspaceRoot, wsOutputFiles)
+  return {
+    bytes: sizeOf(a.node.projectDir, outputFiles) + sizeOf(a.workspaceRoot, wsOutputFiles),
+    thin: thinOutputs(a, outputFiles, wsOutputFiles),
+  }
+}
+
+/**
+ * Whether the files listed lack what the attempt required (a literal, or
+ * any file at all): only then is a second look at the disk worth its walk.
+ */
+function thinOutputs(
+  a: Pick<UnsavedArgs, 'node' | 'workspaceRoot' | 'outputs' | 'wsOutputs'>,
+  outputFiles: readonly string[],
+  wsOutputFiles: readonly string[],
+): boolean {
+  return (
+    outputFiles.length + wsOutputFiles.length === 0 ||
+    literalOutsAbsent(a.outputs, a.node.projectDir, outputFiles, []) ||
+    literalOutsAbsent(a.wsOutputs, a.workspaceRoot, wsOutputFiles, [])
+  )
 }
 
 /**
@@ -590,7 +610,7 @@ export async function markUnsaved(a: UnsavedArgs): Promise<number> {
  */
 export async function markWrittenOutputs(
   a: UnsavedArgs & Pick<SaveMissArgs, 'hash' | 'cache'>,
-): Promise<void> {
+): Promise<{ thin: boolean }> {
   const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
   markWritten(a, outputFiles, wsOutputFiles)
   a.cache.memo.stampUnstored?.(
@@ -601,6 +621,7 @@ export async function markWrittenOutputs(
     statsOf(wsOutputFiles),
     true,
   )
+  return { thin: thinOutputs(a, outputFiles, wsOutputFiles) }
 }
 
 /** An unsaved miss nothing reads after: only the bytes of its outputs, its row's `outputs`. */
