@@ -127,6 +127,9 @@ export type Status =
   | 'skipped'
   | 'run'
   | 'cached'
+  /** A persistent task (a server). */
+  | 'running'
+  | 'stopped'
 
 export interface Row {
   task: string
@@ -135,8 +138,16 @@ export interface Row {
   ms?: number
   /** The command it ran, where the page is about the command. */
   cmd?: string
+  /** The worker it ran on, and its CPU, in a run with distributed task execution. */
+  worker?: string
+  cpu?: string
+  /** A line of its log, where the page is about what it printed. */
+  log?: string[]
   /** Why the task is in the run (`--affected`), in vx's words. */
   why?: string
+  /** What the sandbox refused, in vx's words, and the grant that fixes it. */
+  violations?: string[]
+  fix?: string
   /** The lines that say why it failed, trimmed from its log. */
   error?: string[]
 }
@@ -170,4 +181,47 @@ export const tally = (rows: Row[]): string => {
     .filter(([k]) => k > 0)
     .map(([k, w]) => `${k} ${w}`)
     .join(' · ')
+}
+
+// Quickstart walkthrough: the reader's own app, built three times.
+const app = {
+  task: 'my-app#build',
+  reads: 'src/',
+  tool: 'vite build',
+  writes: 'dist/',
+  scale: 626,
+} as const
+export const quickstartRuns: Result[] = [
+  {
+    ...cachingRuns[0]!,
+    ...app,
+    id: 'qs-first',
+    ms: 626,
+    label:
+      'First run: vite build ran, wrote dist/, and vx stored dist/ in the cache. success, 626 ms.',
+  },
+  {
+    ...cachingRuns[1]!,
+    ...app,
+    id: 'qs-again',
+    ms: 5,
+    label:
+      'Second run: vx found the key and dist/ is already what it stored, so vite did not run. up-to-date, 5 ms.',
+  },
+  {
+    ...cachingRuns[2]!,
+    ...app,
+    id: 'qs-restore',
+    ms: 10,
+    label:
+      'After deleting dist/: vx found the key and copied dist/ back from the cache; vite did not run. restored-local, 10 ms.',
+  },
+]
+
+/** A run with distributed task execution's worker, as its workers line says. */
+export interface Worker {
+  name: string
+  state: 'stopped' | 'left'
+  done: number
+  tasks?: string[]
 }

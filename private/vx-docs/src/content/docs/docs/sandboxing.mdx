@@ -6,7 +6,7 @@ description: Run a task where only the workspace files you declared exist, so an
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { sandboxWalls } from '../../../components/docs/pictures/sandboxing.js'
 import { Aside } from '@astrojs/starlight/components'
-import { GraphStory, sandboxReads } from '../../../components/motion'
+import { GraphStory, RunTable, sandboxReads } from '../../../components/motion'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Compare, Takeaway, NextStep } from '../../../components/learn'
 
 A cache is only as right as a task's inputs. Put the task in a box: it sees only the files you grant, and vx names every file it reached for outside them.
@@ -51,39 +51,11 @@ build: {
 },
 ```
 
-```ansi title="vx run @demo/ui#build"
-[2m$[0m vx run @demo/ui#build
-
-[2m┌─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m>[0m $ vite build
-[36mvite v8.3.8 [32mbuilding client environment for production...[36m[39m
-transforming...
-[32m✓[0m 1 modules transformed.
-[31m✗[39m Build failed in 23ms
-[31merror during build:
-[31mBuild failed with 1 error:
-
-[31m[UNRESOLVED_ENTRY] [0mCannot resolve entry module index.html.
-[31m
-    at aggregateBindingErrorsIntoJsError (file:///repo/node_modules/.bun/rolldown@1.2.19/node_modules/rolldown/dist/shared/error-CLo6EJKG.mjs:50:18)
-    at unwrapBindingResult (file:///repo/node_modules/.bun/rolldown@1.2.19/node_modules/rolldown/dist/shared/error-CLo6EJKG.mjs:20:128)
-    at #build (file:///repo/node_modules/.bun/rolldown@1.2.19/node_modules/rolldown/dist/shared/rolldown-AohEFLrh.mjs:146:34)
-    at async buildEnvironment (file:///repo/node_modules/.bun/vite@8.3.8/node_modules/vite/dist/node/chunks/node.js:34787:66)
-    at async Object.build (file:///repo/node_modules/.bun/vite@8.3.8/node_modules/vite/dist/node/chunks/node.js:35208:19)
-    at async Object.buildApp (file:///repo/node_modules/.bun/vite@8.3.8/node_modules/vite/dist/node/chunks/node.js:35205:153)
-    at async CAC.<anonymous> (file:///repo/node_modules/.bun/vite@8.3.8/node_modules/vite/dist/node/cli.js:789:3) {
-  errors: [Getter/Setter]
-}[39m
-[0m[2m├─[0m [1m[38;2;239;68;68mSANDBOX VIOLATIONS (3)[0m [2m────────────────────────────────────[0m
-
-access(/repo/packages/ui/vite.config.ts) = -1 ENOENT  [/repo/packages/ui/vite.config.ts]
-access(/repo/packages/ui/package.json) = -1 ENOENT  [/repo/packages/ui/package.json]
-openat(/repo/packages/ui/package.json) = -1 ENOENT  [/repo/packages/ui/package.json]
-vx: the sandbox hid paths outside the project that exist on this machine, which are not reported as violations: /repo/package.json. If the task reads one, grant it, e.g. `allow: { read: ['../../package.json'] }`.
-
-[2mfix: exec.sandbox.allow: { read: ['package.json', 'vite.config.ts'] }[0m
-
-[2m└─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(884ms)[0m [1m[38;2;239;68;68mfailed (exit 1, 3 sandbox violations)[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'failed', ms: 884, error: ['[UNRESOLVED_ENTRY] Cannot resolve entry module index.html.'], violations: ['access(/repo/packages/ui/vite.config.ts) = -1 ENOENT', 'access(/repo/packages/ui/package.json) = -1 ENOENT', 'openat(/repo/packages/ui/package.json) = -1 ENOENT'], fix: "exec.sandbox.allow: { read: ['package.json', 'vite.config.ts'] }" },
+  ]}
+/>
 
 vite never read its config, so it looked for an app's `index.html` and failed. vx names what it reached for: `vite.config.ts` and `package.json`.
 
@@ -121,34 +93,11 @@ build: {
 },
 ```
 
-```ansi title="vx run @demo/ui#build"
-[2m$[0m vx run @demo/ui#build
-
-[2m┌─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m>[0m $ vite build
-[31mfailed to load config from /repo/packages/ui/vite.config.ts[39m
-[31merror during build:
-Error: EROFS: read-only file system, open '/repo/packages/ui/node_modules/.vite-temp/vite.config.ts.timestamp-1795479363449-8d8ae977b38c4.mjs'
-    at async open (node:internal/fs/promises:639:25)
-    at async Object.writeFile (node:internal/fs/promises:1222:14)
-    at async loadConfigFromBundledFile (file:///repo/node_modules/.bun/vite@8.3.8/node_modules/vite/dist/node/chunks/node.js:38171:3)
-    at async bundleAndLoadConfigFile (file:///repo/node_modules/.bun/vite@8.3.8/node_modules/vite/dist/node/chunks/node.js:38019:21)
-    at async loadConfigFromFile (file:///repo/node_modules/.bun/vite@8.3.8/node_modules/vite/dist/node/chunks/node.js:37979:42)
-    at async resolveConfig (file:///repo/node_modules/.bun/vite@8.3.8/node_modules/vite/dist/node/chunks/node.js:37580:22)
-    at async createBuilder (file:///repo/node_modules/.bun/vite@8.3.8/node_modules/vite/dist/node/chunks/node.js:35183:17)
-    at async CAC.<anonymous> (file:///repo/node_modules/.bun/vite@8.3.8/node_modules/vite/dist/node/cli.js:778:19) {
-  errno: -30,
-  code: 'EROFS',
-  syscall: 'open',
-  path: '/repo/packages/ui/node_modules/.vite-temp/vite.config.ts.timestamp-1795479363449-8d8ae977b38c4.mjs'
-}[39m
-[0m[2m├─[0m [1m[38;2;239;68;68mSANDBOX VIOLATIONS (1)[0m [2m────────────────────────────────────[0m
-
-openat(/repo/packages/ui/node_modules/.vite-temp/vite.config.ts.timestamp-1795479363449-8d8ae977b38c4.mjs) = a write no grant covers  [/repo/packages/ui/node_modules/.vite-temp/vite.config.ts.timestamp-1795479363449-8d8ae977b38c4.mjs]
-
-[2mfix: exec.sandbox.allow: { write: ['node_modules/.vite-temp/'] }[0m
-
-[2m└─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(761ms)[0m [1m[38;2;239;68;68mfailed (exit 1, 1 sandbox violation)[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'failed', ms: 761, error: ["Error: EROFS: read-only file system, open '/repo/packages/ui/node_modules/.vite-temp/vite.config.ts.timestamp-1795479363449-8d8ae977b38c4.mjs'"], violations: ['openat(/repo/packages/ui/node_modules/.vite-temp/vite.config.ts.timestamp-1795479363449-8d8ae977b38c4.mjs) = a write no grant covers'], fix: "exec.sandbox.allow: { write: ['node_modules/.vite-temp/'] }" },
+  ]}
+/>
 
 Vite reads its config this time, and needs one more folder: it bundles the config into `node_modules/.vite-temp/` first.
 
@@ -185,26 +134,11 @@ build: {
 },
 ```
 
-```ansi title="vx run @demo/ui#build"
-[2m$[0m vx run @demo/ui#build
-
-[2m┌─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m>[0m $ vite build
-[36mvite v8.3.8 [32mbuilding client environment for production...[36m[39m
-transforming...
-[32m✓[0m 2 modules transformed.
-rendering chunks...
-computing gzip size...
-[2mdist/[0m[36mindex.js  [0m[1;2m0.17 kB[0m[2m │ gzip: 0.15 kB[0m
-
-[32m✓ built in 40ms[39m
-[0m[2m├─[0m [1m[38;2;239;68;68mSANDBOX VIOLATIONS (1)[0m [2m────────────────────────────────────[0m
-
-access(/repo/packages/ui/public) = -1 ENOENT  [/repo/packages/ui/public]
-
-[2mfix: exec.sandbox.allow: { read: ['public'] }[0m
-
-[2m└─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(928ms)[0m [1m[38;2;239;68;68mfailed (exited 0, 1 sandbox violation)[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'failed', ms: 928, violations: ['access(/repo/packages/ui/public) = -1 ENOENT'], fix: "exec.sandbox.allow: { read: ['public'] }" },
+  ]}
+/>
 
 Vite built, then looked for `public/`: it copies those files into `dist/`. Grant it, and since they shape the output, add `public` to `inputs.files` too.
 
@@ -243,20 +177,11 @@ build: {
 },
 ```
 
-```ansi title="vx run @demo/ui#build"
-[2m$[0m vx run @demo/ui#build
-
-[2m┌─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m>[0m $ vite build
-[36mvite v8.3.8 [32mbuilding client environment for production...[36m[39m
-transforming...
-[32m✓[0m 2 modules transformed.
-rendering chunks...
-computing gzip size...
-[2mdist/[0m[36mindex.js  [0m[1;2m0.17 kB[0m[2m │ gzip: 0.15 kB[0m
-
-[32m✓ built in 80ms[39m
-[0m[2m└─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(723ms)[0m [2msuccess[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 723 },
+  ]}
+/>
 
 **success**. Every file the build reads is in its key. An edit to `vite.config.ts` or `public/` builds again, instead of putting back an old `dist/`.
 
@@ -303,15 +228,13 @@ exec: {
 
 A failed sandboxed task ends with two parts. Each tells you one thing:
 
-```ansi
-[0m[2m├─[0m [1m[38;2;239;68;68mSANDBOX VIOLATIONS (1)[0m [2m────────────────────────────────────[0m
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'failed', ms: 928, violations: ['access(/repo/packages/ui/public) = -1 ENOENT'], fix: "exec.sandbox.allow: { read: ['public'] }" },
+  ]}
+/>
 
-access(/repo/packages/ui/public) = -1 ENOENT  [/repo/packages/ui/public]
-
-[2mfix: exec.sandbox.allow: { read: ['public'] }[0m
-```
-
-1. **The violations**: what the task did, and the full path in `[ ]`.
+1. **The violations**: what the task did, with the full path.
 2. **`fix:`** the grants that would have let it, ready to paste.
 
 A grant is access, never an input. What the output depends on is yours to put in `inputs`, and every input needs a read grant.
@@ -370,19 +293,11 @@ ping: {
 
 The call is refused, and named:
 
-```ansi title="vx run @demo/web#ping"
-[2m$[0m vx run @demo/web#ping
-
-[2m┌─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mping[0m [2m>[0m $ curl -sS -o /dev/null https://example.com
-curl: (56) CONNECT tunnel failed, response 403
-[2m├─[0m [1m[38;2;239;68;68mSANDBOX VIOLATIONS (1)[0m [2m────────────────────────────────────[0m
-
-deny network-outbound example.com:443 (host is not on the allow list)
-
-[2mfix: exec.sandbox.allow: { network: ['example.com'] }[0m
-
-[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mping[0m [2m──[0m [2m(69ms)[0m [1m[38;2;239;68;68mfailed (exit 56, 1 sandbox violation)[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#ping', status: 'failed', ms: 69, error: ['curl: (56) CONNECT tunnel failed, response 403'], violations: ['deny network-outbound example.com:443 (host is not on the allow list)'], fix: "exec.sandbox.allow: { network: ['example.com'] }" },
+  ]}
+/>
 
 Grant hosts by name. A `*.` prefix covers subdomains:
 

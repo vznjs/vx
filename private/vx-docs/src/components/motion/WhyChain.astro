@@ -1,0 +1,62 @@
+---
+// `vx why` as a picture: the change that made a task run, travelling to it
+// along its dependencies (file → task → … → the task asked about), then
+// what changed in its key. vx's own words, no report layout.
+import '../demos/widget.css'
+import './run-result.css'
+
+interface Change {
+  kind: string
+  name: string
+  before?: string
+  after?: string
+}
+interface Props {
+  /** From the cause to the task asked about: a file, then tasks. */
+  path: string[]
+  /** vx's verdict line. */
+  verdict?: string
+  changes?: Change[]
+  /** vx's What to do line. */
+  todo?: string
+}
+
+const { path, verdict, changes = [], todo } = Astro.props
+const last = path.length - 1
+const label = `Why ${path[last]}: ${path.join(' → ')}.${verdict ? ` ${verdict}.` : ''}${changes.map((c) => ` ${c.kind} ${c.name} changed.`).join('')}${todo ? ` ${todo}.` : ''}`
+---
+
+<figure class="vx-demo not-content vx-result vx-why" role="img" aria-label={label}>
+  <div class="wy-chain" aria-hidden="true">
+    {
+      path.map((c, i) => (
+        <>
+          {i > 0 && <span class="wy-link" />}
+          <span class="wy-node" data-cause={i === 0 ? '' : undefined} data-asked={i === last ? '' : undefined}>
+            <span class="rr-name">{c}</span>
+            <span class="rr-say">{i === 0 ? 'changed' : 'new key'}</span>
+          </span>
+        </>
+      ))
+    }
+  </div>
+  {verdict && <p class="wy-verdict" aria-hidden="true">{verdict}</p>}
+  {
+    changes.length > 0 && (
+      <div class="wy-changes" aria-hidden="true">
+        {changes.map((c) => (
+          <div class="wy-change">
+            <span class="wy-kind">{c.kind}</span>
+            <span class="wy-name">{c.name}</span>
+            {c.before && c.after && (
+              <span class="wy-diff">
+                <span class="wy-old">{c.before}</span> → {c.after}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    )
+  }
+  {todo && <p class="wy-todo" aria-hidden="true">{todo}</p>}
+</figure>

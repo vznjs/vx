@@ -1,0 +1,39 @@
+---
+// A verb's report (vx init, vx info, vx upgrade, vx-migrate) as a picture:
+// a label and the things under it as chips, the one that matters lit. No
+// terminal layout, only what the reader needs from it.
+import '../demos/widget.css'
+import './run-result.css'
+
+interface Section {
+  label: string
+  items: string[]
+  /** The section the text is about. */
+  focus?: boolean
+}
+interface Props {
+  title?: string
+  sections: Section[]
+}
+
+const { title, sections } = Astro.props
+const label = `${title ? `${title}: ` : ''}${sections.map((s) => `${s.label} ${s.items.join(', ')}`).join('; ')}.`
+---
+
+<figure class="vx-demo not-content vx-result vx-report" role="img" aria-label={label}>
+  {title && <div class="rr-head" aria-hidden="true"><span class="rr-task">{title}</span></div>}
+  <div class="rp-rows" aria-hidden="true">
+    {
+      sections.map((s) => (
+        <div class="rp-row" data-focus={s.focus ? '' : undefined}>
+          <span class="rp-label">{s.label}</span>
+          <span class="rp-items">
+            {s.items.map((i) => (
+              <span class="rp-item">{i}</span>
+            ))}
+          </span>
+        </div>
+      ))
+    }
+  </div>
+</figure>

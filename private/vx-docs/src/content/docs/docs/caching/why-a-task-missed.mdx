@@ -8,6 +8,7 @@ import { rootCause } from '../../../../components/docs/pictures/caching.js'
 import { Aside } from '@astrojs/starlight/components'
 import { Levels, Deeper, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../../components/learn'
 import { CacheSim } from '../../../../components/play'
+import { WhyChain } from '../../../../components/motion'
 
 A task ran when you expected a skip. Ask vx why:
 
@@ -21,29 +22,16 @@ vx why @demo/ui#build
 
 You edited `packages/ui/src/index.ts` and built. `vx why` compares this run with the one before:
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhy[0m[4m[58;2;110;118;129m [2m@demo/ui#build[0m[4m[58;2;110;118;129m                                                                                                    [0m
-  [2mrun     [0m  [38;2;203;213;225m01a209cb-579f-71e1-b5ba-9a1a6018b8c4[0m
-  [2mthis run[0m  [38;2;203;213;225m2026-11-23T19:04:10.943Z · success · executed · key da8bbb5e7693ba71[0m
-  [2mprevious[0m  [38;2;203;213;225m2026-11-23T19:04:10.632Z · success · executed · key 323a4fbfdde6fd8e[0m
-  [2mverdict [0m  [38;2;234;179;8mcache key changed: file packages/ui/src/index.ts[0m
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m1 of 4[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mchange   kind  name                      before → after[0m
-  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mfile[0m  [1mpackages/ui/src/index.ts[0m  [38;2;203;213;225md00491fd7e5bb6fa28c517a0bb32b8b506539d4d → 0cfbf08886fca9a91cb753ec8734c84fcbe52c9f[0m
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat to do[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [2mfile    [0m  [38;2;203;213;225man edit re-runs by design; a file the task does not read belongs out of inputs.files[0m
-```
+<WhyChain path={['packages/ui/src/index.ts', '@demo/ui#build']} verdict={'cache key changed: file packages/ui/src/index.ts'} changes={[{ kind: 'file', name: 'packages/ui/src/index.ts', before: 'd00491fd7e5b', after: '0cfbf08886fc' }]} todo={'an edit re-runs by design; a file the task does not read belongs out of inputs.files'} />
 
 Four parts, top to bottom:
 
 | Part | Tells you |
 | --- | --- |
-| **Why** | both runs, each with its result and key |
-| `verdict` | the answer in one line: what moved |
-| **What changed** | each moved part, before and after; `1 of 4` means 1 of the key's 4 parts moved |
-| **What to do** | whether this is expected, and how to fix it if not |
+| the boxes | what changed, and the task it reached |
+| the verdict | the answer in one line: what moved |
+| the changes | each moved part of the key, before and after |
+| the last line | whether this is expected, and how to fix it if not |
 
 The keys differ and the verdict names the file. That run was **expected**: you edited an input.
 
@@ -59,25 +47,9 @@ The keys differ and the verdict names the file. That run was **expected**: you e
 vx why @demo/web#build
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhy[0m[4m[58;2;110;118;129m [2m@demo/web#build[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mrun     [0m  [38;2;203;213;225m01a209cb-579f-71e1-b5ba-9a1a6018b8c4[0m
-  [2mthis run[0m  [38;2;203;213;225m2026-11-23T19:04:10.990Z · success · executed · key 4b39fc8fe6cb1046[0m
-  [2mprevious[0m  [38;2;203;213;225m2026-11-23T19:04:10.690Z · success · executed · key 5dffef39d12efd08[0m
-  [2mverdict [0m  [38;2;234;179;8mcache key changed: upstream @demo/ui#build[0m
+<WhyChain path={['packages/ui/src/index.ts', '@demo/ui#build', '@demo/web#build']} verdict={'cache key changed: upstream @demo/ui#build'} changes={[{ kind: 'upstream', name: '@demo/ui#build', before: '323a4fbfdde6fd8e', after: 'da8bbb5e7693ba71' }]} />
 
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m1 of 5[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mchange   kind      name            before → after[0m
-  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mupstream[0m  [1m@demo/ui#build[0m  [38;2;203;213;225m323a4fbfdde6fd8e → da8bbb5e7693ba71[0m
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mRoot cause[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m[2m ← [0m[38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m[2m ← [0m[1mfile packages/ui/src/index.ts[0m
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat to do[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [2mfile    [0m  [38;2;203;213;225man edit re-runs by design; a file the task does not read belongs out of inputs.files[0m
-```
-
-The verdict says `upstream @demo/ui#build`: a task it depends on got a new key. **Root cause** follows the tasks back to the file you touched.
+The verdict says `upstream @demo/ui#build`: a task it depends on got a new key. The boxes follow the tasks back to the file you touched.
 
 <Takeaway>trace a re-run through any number of tasks to the edit that started it.</Takeaway>
 
@@ -88,33 +60,16 @@ The `kind` column says what moved. Step through the three you meet most:
 <Walkthrough title="Three reasons a task runs">
 <Frame title="file: an input changed">
 
-```ansi
-  [2mverdict [0m  [38;2;234;179;8mcache key changed: file packages/ui/src/index.ts[0m
-```
+<WhyChain path={['packages/ui/src/index.ts', '@demo/ui#build']} verdict={'cache key changed: file packages/ui/src/index.ts'} />
 
-The edit above. `What to do` says an edit runs by design. If the task does not read that file, take it out of `inputs.files`.
+The edit above. vx says an edit runs by design. If the task does not read that file, take it out of `inputs.files`.
 
 </Frame>
 <Frame title="env: a variable changed">
 
 `@demo/web#build` lists `MODE` in `inputs.env`. The last two runs had `MODE=staging`, then `MODE=production`:
 
-```ansi
-[2m$[0m vx why @demo/web#build
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhy[0m[4m[58;2;110;118;129m [2m@demo/web#build[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mrun     [0m  [38;2;203;213;225m01a209c1-1e0f-76ba-8830-5c5ac8b5bb21[0m
-  [2mthis run[0m  [38;2;203;213;225m2026-11-23T18:53:00.858Z · success · executed · key dacc0c92098b463a[0m
-  [2mprevious[0m  [38;2;203;213;225m2026-11-23T18:53:00.245Z · success · executed · key f019b0fdc69a5ac5[0m
-  [2mverdict [0m  [38;2;234;179;8mcache key changed: env MODE[0m
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m1 of 9[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mchange   kind  name  before → after[0m
-  [38;2;234;179;8mchanged[0m  [38;2;203;213;225menv[0m   [1mMODE[0m  [38;2;203;213;225mbc7ff980bab9217c → 11bb989f56d9506d[0m
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat to do[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [2menv     [0m  [38;2;203;213;225mthe variable's value moved; one the task does not read belongs out of inputs.env[0m
-```
+<WhyChain path={['MODE', '@demo/web#build']} verdict={'cache key changed: env MODE'} changes={[{ kind: 'env', name: 'MODE', before: 'bc7ff980bab9217c', after: '11bb989f56d9506d' }]} todo={"the variable's value moved; one the task does not read belongs out of inputs.env"} />
 
 vx shows a hash of each value, never the value itself.
 
@@ -123,22 +78,7 @@ vx shows a hash of each value, never the value itself.
 
 The command in `vx.config.ts` became `vite build --minify false`:
 
-```ansi
-[2m$[0m vx why @demo/ui#build
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhy[0m[4m[58;2;110;118;129m [2m@demo/ui#build[0m[4m[58;2;110;118;129m                                                                                                    [0m
-  [2mrun     [0m  [38;2;203;213;225m01a209c1-2257-776d-aec6-52a982c786aa[0m
-  [2mthis run[0m  [38;2;203;213;225m2026-11-23T18:53:01.941Z · success · executed · key 498a9bc9f7d6cf6d[0m
-  [2mprevious[0m  [38;2;203;213;225m2026-11-23T18:53:00.845Z · cache-hit · up-to-date · key 69575ae4d3029055[0m
-  [2mverdict [0m  [38;2;234;179;8mcache key changed: config[0m
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m1 of 7[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mchange   kind    name    before → after[0m
-  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mconfig[0m  [1mconfig[0m  [38;2;203;213;225me47ffa458aad2c6b → b5cea63a07bf16fc[0m
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat to do[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [2mconfig  [0m  [38;2;203;213;225mthe task's evaluated config changed (its vx.config or a file it imports); [0m[1m`vx show @demo/ui#build`[0m[38;2;203;213;225m prints it as it is now[0m
-```
+<WhyChain path={['config', '@demo/ui#build']} verdict={'cache key changed: config'} changes={[{ kind: 'config', name: 'config', before: 'e47ffa458aad2c6b', after: 'b5cea63a07bf16fc' }]} todo={"the task's evaluated config changed (its vx.config or a file it imports); `vx show @demo/ui#build` prints it as it is now"} />
 
 `vx show @demo/ui#build` prints the task's current config.
 

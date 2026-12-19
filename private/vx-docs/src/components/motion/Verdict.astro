@@ -13,11 +13,13 @@ interface Props {
   tone?: 'ok' | 'error' | 'note'
   /** What vx said. */
   say: string
+  /** The lines vx printed under it: where, and what is wrong. */
+  detail?: string[]
   /** The `fix` vx offered. */
   fix?: string
 }
 
-const { by, tone = 'error', say, fix } = Astro.props
+const { by, tone = 'error', say, detail = [], fix } = Astro.props
 const mark = { ok: '✓', error: '✗', note: '›' }[tone]
 ---
 
@@ -27,6 +29,7 @@ const mark = { ok: '✓', error: '✗', note: '›' }[tone]
     <span class="vd-by">{by}</span>
     <span class="vd-say">{say}</span>
   </div>
+  {detail.length > 0 && <div class="vd-detail">{detail.join('\n')}</div>}
   {
     fix && (
       <div class="vd-fix">

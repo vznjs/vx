@@ -444,12 +444,9 @@ describe('the flaky-tasks post shows the rows a run prints', () => {
     ])
   })
 
-  it("the CI guide's copy is the same row, in its colours", () => {
+  it("the CI guide's picture is the same row", () => {
     const page = readFileSync(path.join(DOCS, 'docs', 'ci.mdx'), 'utf8')
-    const sample = /```ansi\n(.*flaky.*)\n```/.exec(page)![1]!
-    // eslint-disable-next-line no-control-regex
-    expect(sample.replace(/\x1b\[[0-9;]*m/g, '')).toBe(row('@demo/web#test', 'failed', 3, 3, 1))
-    expect(sample).toContain('\x1b[')
+    pictureHolds(picture(page, '### Flaky tasks'), row('@demo/web#test', 'failed', 3, 3, 1))
   })
 })
 

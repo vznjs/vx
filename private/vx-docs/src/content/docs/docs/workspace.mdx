@@ -10,6 +10,7 @@ import { Aside, FileTree, Tabs, TabItem, Badge, Steps } from '@astrojs/starlight
 import { Levels, Deeper, Concept, Quiz, Compare, Takeaway, NextStep } from '../../../components/learn'
 import { ConfigExplorer } from '../../../components/play'
 import ErrorFinder from '../../../components/docs/troubleshooting/ErrorFinder.astro'
+import { Report, Verdict } from '../../../components/motion'
 
 You have vx installed. Now meet the folder it works in, your workspace. One small file marks it:
 
@@ -190,11 +191,7 @@ Pick a folder to run `vx` in:
 
 Run vx where no `.vx/workspace.ts` is found, and it tells you what to do:
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225mno .vx/workspace.ts in /tmp/nows/packages/web or a parent up to the git root[0m
-
-  [2mfix[0m  [1mvx init[0m
-```
+<Verdict by="vx run" tone="error" say={'no .vx/workspace.ts in /tmp/nows/packages/web or a parent up to the git root'} fix={'vx init'} />
 
 <Takeaway>run `vx` from any folder of your workspace and know which root it uses.</Takeaway>
 
@@ -224,9 +221,7 @@ Runs never read your `vx.config.ts` files. `vx lock` reads them once and writes 
 vx lock
 ```
 
-```ansi
-[38;2;34;197;94m✓[0m [1mvx lock[0m  [38;2;203;213;225m2 project configs → .vx/projects.lock, .vx/dependencies.lock[0m
-```
+<Verdict by="vx lock" tone="ok" say={'2 project configs → .vx/projects.lock, .vx/dependencies.lock'} />
 
 Beside each config, `vx.lock.json` shows what vx really read. Plugins can add to a task, and this is where you see it:
 
@@ -256,9 +251,7 @@ inputs: { files: ['src/**'] },
 
 When a git merge leaves a conflict in the lock, every run refuses it:
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225m.vx/projects.lock holds a git merge conflict: run [0m[1m`vx lock`[0m[38;2;203;213;225m, which writes it anew from the configs[0m
-```
+<Verdict by="vx run" tone="error" say={'.vx/projects.lock holds a git merge conflict: run `vx lock`, which writes it anew from the configs'} />
 
 Resolve the `vx.config.ts` files, then run `vx lock`. It writes both locks from the merged configs.
 
@@ -331,24 +324,16 @@ When more than one is set, the most specific wins. Switch each one on or off:
 
 Not sure where a value came from? `vx info` lists every setting that is not at its default, and its source:
 
-```ansi
-  [2mworkers         [0m  [38;2;203;213;225m4 — VX_RUN_CONCURRENCY (4 cores)[0m
-  [2msettings        [0m  [38;2;203;213;225mrun.concurrency 4 (VX_RUN_CONCURRENCY), run.timeout 10m (.vx/workspace)[0m
-```
+<Report title={'vx info'}
+  sections={[
+    { label: 'workers', items: ['4', 'VX_RUN_CONCURRENCY (4 cores)'] },
+    { label: 'settings', items: ['run.concurrency 4 (VX_RUN_CONCURRENCY)', 'run.timeout 10m (.vx/workspace)'], focus: true },
+  ]}
+/>
 
 Durations and sizes carry a unit: `'30s'`, `'10m'`, `'32KiB'`. A bare number is refused, with the line:
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225mconfig refused[0m
-
-  [1m.vx/workspace.ts:6:10[0m
-  [1m`run.timeout`[0m[38;2;203;213;225m takes a duration with its unit, like '600s' or '600ms' (got 600)[0m
-
-    4 | export default defineWorkspace({
-    5 |   plugins: [npm()],
-  > 6 |   run: { timeout: 600 },
-      |          ^
-```
+<Verdict by="vx run" tone="error" say={'config refused'} detail={['.vx/workspace.ts:6:10', "`run.timeout` takes a duration with its unit, like '600s' or '600ms' (got 600)"]} />
 
 <Quiz q="The file says run.timeout: '10m' and CI sets VX_RUN_TIMEOUT=20m. A task sets no exec.timeout. What limit does it get?">
   `20m`. The variable beats the file. A typed `--timeout` would beat both, and a task's own
@@ -399,17 +384,7 @@ vx pipeline pr
 
 `vx lock` checks every task a pipeline names, in `tasks` and `excludeDependencies`, so a typo fails before CI does:
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx lock[0m  [38;2;203;213;225mlock not written[0m
-
-  [1m.vx/workspace.ts:5:11[0m
-  [1m`pipelines.pr.tasks`[0m[38;2;203;213;225m names biuld, which no project declares; tasks: build, lint, test[0m
-
-  [2m  3 |[0m export default {
-  [2m  4 |[0m   pipelines: {
-  [2m> 5 |[0m     pr: { tasks: ['lint', 'test', 'biuld'], affected: true, failFast: true },
-  [2m    |[0m           [38;2;239;68;68m^[0m
-```
+<Verdict by="vx lock" tone="error" say={'lock not written'} detail={['.vx/workspace.ts:5:11', '`pipelines.pr.tasks` names biuld, which no project declares; tasks: build, lint, test']} />
 
 See [Run a pipeline](../ci/run-a-pipeline/).
 
@@ -442,14 +417,7 @@ export default defineWorkspace({
 
 Forget to tag `@demo/ui` as `lib`, and `vx lock` refuses, naming the rule:
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx lock[0m  [38;2;203;213;225mlock not written[0m
-
-  [38;2;203;213;225m1 dependency breaks run.rules.dependencies[0m
-  [38;2;203;213;225m@demo/web depends on @demo/ui, which run.rules.dependencies[0] (from 'tag:app') does not allow[0m
-
-  [2mfix[0m  [1mdrop the dependency, or change the project's tags or the rule[0m
-```
+<Verdict by="vx lock" tone="error" say={'lock not written'} detail={['1 dependency breaks run.rules.dependencies', "@demo/web depends on @demo/ui, which run.rules.dependencies[0] (from 'tag:app') does not allow"]} fix={"drop the dependency, or change the project's tags or the rule"} />
 
 Add `tags: ['lib']` to `@demo/ui`, run `vx lock` again, and it passes. A `deny` list works the other way, and beats `allow`.
 
@@ -620,14 +588,7 @@ All of them are in [the settings table](../../schema/workspace/#settings).
 
 Two tasks writing the same path would delete each other's files. `vx lock` refuses it:
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx lock[0m  [38;2;203;213;225mlock not written[0m
-
-  [38;2;203;213;225m@demo/ui#build and @demo/ui#types both write dist/**[0m
-  [2mvx clears a task's outputs before it runs, so one deletes the other's[0m
-
-  [2mfix[0m  [1mgive each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts[0m
-```
+<Verdict by="vx lock" tone="error" say={'lock not written'} detail={['@demo/ui#build and @demo/ui#types both write dist/**', "vx clears a task's outputs before it runs, so one deletes the other's"]} fix={'give each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts'} />
 
 With `exclusiveOutputs: false`, a task that waits on another may add files to its folder. It owns only the files it added.
 
@@ -657,13 +618,9 @@ Paste what vx printed, or open a code:
 
 A run reads the lock, not your configs. `vx lock --check` shows what drifted:
 
-```ansi title="vx lock --check"
-[38;2;239;68;68m✗[0m [1mvx lock --check[0m  [38;2;203;213;225mpackages/web/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'[0m
+<Verdict by="vx lock --check" tone="error" say={"packages/web/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'"} detail={['tasks.build.exec.command: "vite build" → "vite build --mode staging"']} />
 
-  [38;2;203;213;225mtasks.build.exec.command: "vite build" → "vite build --mode staging"[0m
-```
-
-Look at the second line: the old command, then the new one. Run `vx lock` to take it.
+Look at the line under it: the old command, then the new one. Run `vx lock` to take it.
 
 ### Every message, word for word
 
