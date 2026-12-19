@@ -2058,31 +2058,47 @@
   font-size: 11px;
 }
 
-/* ---- the help strip above the stage: one quiet line to /support/ ---- */
+/* ---- the help strip above the stage: the whole line links to /support/ ---- */
 .help-strip {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
-  gap: 4px 12px;
-  margin: 0;
+  gap: 12px;
   padding: 10px max(16px, env(safe-area-inset-left, 0px));
   border-bottom: 1px solid color-mix(in srgb, var(--tone-read) 35%, transparent);
   background: color-mix(in srgb, var(--tone-read) 10%, var(--st-sky-1));
   font: 400 15px/1.4 var(--font-body);
   color: var(--st-hi);
-  text-align: center;
-  text-wrap: balance;
-}
-@media (max-width: 620px) {
-  .help-strip span:first-child {
-    display: none;
-  }
-}
-.help-strip a {
-  font-weight: 600;
-  color: var(--tone-read);
   text-decoration: none;
 }
-.help-strip a:hover {
+.help-cta {
+  font-weight: 600;
+  color: var(--tone-read);
+}
+.help-arr {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--tone-read);
+  color: var(--st-sky-1);
+  font-weight: 700;
+  transition: transform 0.2s;
+}
+.help-strip:hover .help-arr {
+  transform: translateX(3px);
+}
+.help-strip:hover .help-cta {
   text-decoration: underline;
+}
+@media (max-width: 620px) {
+  .help-strip {
+    justify-content: space-between;
+    padding-block: 12px;
+  }
+  .help-free {
+    display: none;
+  }
 }
