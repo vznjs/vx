@@ -16,6 +16,7 @@ import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../comp
 import { TaskGraph, GlobTester, ConfigExplorer } from '../../../components/play'
 import ErrorFinder from '../../../components/docs/troubleshooting/ErrorFinder.astro'
 import PmAdd from '../../../components/docs/PmAdd.astro'
+import { GraphStory, dependsRun } from '../../../components/motion'
 
 `@demo/web` has the quickstart's `build`; `@demo/ui` has no tasks yet. By
 the end of this page they lint, build in order, and skip work already done.
@@ -125,6 +126,8 @@ export default defineProject({
 
 `@demo/ui#build` ran first and held back `@demo/web#build` until it was
 done. Tasks with nothing between them run at the same time.
+
+<GraphStory story={dependsRun} />
 
 Try each kind of entry on `web#build` here:
 

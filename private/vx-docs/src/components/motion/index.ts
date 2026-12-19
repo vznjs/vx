@@ -1,4 +1,6 @@
-// The docs' motion pictures: each concept as a run played on a timeline
-// (story.ts). A page places one with `<RunStory story={caching} />`.
+// The docs' motion pictures. A run on a timeline: `<RunStory story={caching} />`
+// (story.ts). A graph that lights up or becomes the run: `<GraphStory story={dependsRun} />`
+// (graph.ts).
 export { default as RunStory } from './RunStory.astro'
-export { caching, criticalPath, remoteCacheRun, watch } from './stories.js'
+export { default as GraphStory } from './GraphStory.astro'
+export { affected, caching, criticalPath, remoteCacheRun, dependsRun, watch } from './stories.js'

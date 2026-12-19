@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'bun:test'
-import { caching, criticalPath, remoteCacheRun, watch } from '../src/components/motion/stories.js'
+import { box, runEnd, stageHeight } from '../src/components/motion/graph.js'
+import {
+  affected,
+  caching,
+  criticalPath,
+  dependsRun,
+  remoteCacheRun,
+  watch,
+} from '../src/components/motion/stories.js'
 import { ends, laneHtml, live, type Step, type Story } from '../src/components/motion/story.js'
 
 const STORIES = [caching, criticalPath, remoteCacheRun, watch]
@@ -65,5 +73,33 @@ describe('motion stories', () => {
     const step = caching.steps[0]!
     expect(laneHtml(caching, step, 1, 1)).toContain('data-off')
     expect(laneHtml(caching, step, 1, ends(step))).not.toContain('data-off')
+  })
+})
+
+describe('graph stories', () => {
+  it('runs each task only after what it waits for', () => {
+    const at = (id: string) => dependsRun.nodes.find((n) => n.id === id)!
+    for (const [from, to] of dependsRun.edges)
+      expect(at(to).start!).toBeGreaterThanOrEqual(at(from).end!)
+    expect(runEnd(dependsRun)).toBeLessThanOrEqual(dependsRun.axis.end)
+    expect(dependsRun.steps.at(-1)!.metric).toBe(`${runEnd(dependsRun).toFixed(1)} s`)
+  })
+
+  it('affected reaches the changed project and what uses it, never more', () => {
+    const last = affected.steps.at(-1)!.states!
+    const reached = new Set(['ui'])
+    for (const [from, to] of affected.edges) if (reached.has(from)) reached.add(to)
+    for (const n of affected.nodes) expect(last[n.id] !== 'skipped').toBe(reached.has(n.id))
+  })
+
+  it('keeps every node inside the stage in both views', () => {
+    for (const s of [dependsRun, affected])
+      for (const n of s.nodes)
+        for (const view of ['graph', 'run'] as const) {
+          const b = box(s, n, view)
+          expect(b.left).toBeGreaterThanOrEqual(0)
+          expect(b.left + b.width).toBeLessThanOrEqual(100.001)
+          expect(b.top + b.height).toBeLessThanOrEqual(stageHeight(s))
+        }
   })
 })

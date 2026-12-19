@@ -4,7 +4,8 @@
    reruns), faint fills are what came before. Motion is the run itself;
    nothing here animates forever. */
 
-vx-run-story {
+vx-run-story,
+vx-graph-story {
   display: block;
   --st-ink: color-mix(in srgb, var(--vx-fg) 55%, var(--vx-surface));
   --st-faint: color-mix(in srgb, var(--vx-fg) 9%, transparent);

@@ -1,4 +1,5 @@
 // The stories the docs pages play (story.ts says how one is drawn).
+import type { GraphStory } from './graph.js'
 import type { Bar, Kind, Story } from './story.js'
 
 const bar = (row: number, start: number, end: number, kind: Kind = 'run', label?: string): Bar => ({
@@ -179,4 +180,99 @@ export const watch: Story = {
     },
   ],
   caption: 'Each save reruns only the tasks the saved file reaches.',
+}
+
+// Task graph: five tasks of the story workspace. web and admin use ui;
+// web#test tests web's build; api stands alone. Claim: a task runs only
+// after what it depends on, and everything else runs side by side.
+export const dependsRun: GraphStory = {
+  id: 'task-graph',
+  command: 'vx run build test',
+  nodes: [
+    { id: 'ui#build', col: 0, row: 0, lane: 0, start: 0, end: 3 },
+    { id: 'api#build', col: 0, row: 2, lane: 1, start: 0, end: 2 },
+    { id: 'web#build', col: 1, row: 0, lane: 2, start: 3, end: 7 },
+    { id: 'admin#build', col: 1, row: 1, lane: 3, start: 3, end: 5.5 },
+    { id: 'web#test', col: 2, row: 0, lane: 4, start: 7, end: 9 },
+  ],
+  edges: [
+    ['ui#build', 'web#build'],
+    ['ui#build', 'admin#build'],
+    ['web#build', 'web#test'],
+  ],
+  cols: 3,
+  rows: 3,
+  lanes: 5,
+  axis: { end: 9.5, ticks: [0, 2, 4, 6, 8], unit: 's' },
+  metricLabel: 'run time',
+  steps: [
+    {
+      name: 'The graph',
+      did: 'what waits for what',
+      say: 'An arrow means "runs after". web and admin wait for ui; web#test waits for web.',
+      view: 'graph',
+      metric: '5 tasks',
+      metricLabel: 'in the graph',
+    },
+    {
+      name: 'The run',
+      did: 'the run',
+      say: 'ui and api start at once. web and admin start when ui ends, side by side.',
+      view: 'run',
+      metric: '9.0 s',
+    },
+  ],
+  caption: 'vx runs a task after the tasks it waits for, and everything else at the same time.',
+}
+
+// Affected: the story workspace's four projects. A change in ui reaches
+// web and admin, which use it; api is untouched.
+export const affected: GraphStory = {
+  id: 'affected',
+  command: 'vx run build --affected=main',
+  nodes: [
+    { id: 'ui', col: 0, row: 1 },
+    { id: 'web', col: 1, row: 0 },
+    { id: 'admin', col: 1, row: 2 },
+    { id: 'api', col: 2, row: 1 },
+  ],
+  edges: [
+    ['ui', 'web'],
+    ['ui', 'admin'],
+  ],
+  cols: 3,
+  rows: 3,
+  lanes: 0,
+  axis: { end: 1, ticks: [], unit: 's' },
+  metricLabel: 'builds that run',
+  steps: [
+    {
+      name: 'The change',
+      did: 'you edited ui/src/button.ts',
+      say: 'Your branch changed one file, in ui.',
+      view: 'graph',
+      states: { ui: 'changed' },
+      notes: { ui: 'changed' },
+      metric: '1 file',
+    },
+    {
+      name: 'What it reaches',
+      did: 'web and admin use ui',
+      say: 'web and admin use ui, so the change reaches them too.',
+      view: 'graph',
+      states: { ui: 'changed', web: 'reached', admin: 'reached' },
+      notes: { ui: 'changed', web: 'uses ui', admin: 'uses ui' },
+      metric: '3 of 4',
+    },
+    {
+      name: 'The run',
+      did: 'only what the change reaches',
+      say: 'vx builds ui, web and admin. api is untouched, so it does not run at all.',
+      view: 'graph',
+      states: { ui: 'changed', web: 'reached', admin: 'reached', api: 'skipped' },
+      notes: { ui: 'runs', web: 'runs', admin: 'runs', api: 'skipped' },
+      metric: '3 of 4',
+    },
+  ],
+  caption: 'With --affected, a run builds what your change can reach and skips the rest.',
 }
