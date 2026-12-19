@@ -5272,7 +5272,9 @@ it('a worker lays a dependency’s outputs exactly as its entry holds them', asy
   const root = await tmp()
   await mkdir(path.join(root, 'p/dist'), { recursive: true })
   await mkdir(path.join(root, 'p/n/dist'), { recursive: true })
+  await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
   await writeFile(path.join(root, 'p/dist/stale.txt'), 'old')
+  await writeFile(path.join(root, 'p/dist/types/stale.d.ts'), 'old')
   await writeFile(path.join(root, 'p/n/dist/kept.txt'), 'nested')
   const served = servedRelay()
   try {
@@ -5298,8 +5300,12 @@ it('a worker lays a dependency’s outputs exactly as its entry holds them', asy
         async resend() {
           return false
         },
-        async restore() {
-          await writeFile(path.join(root, 'p/dist/a.txt'), 'd')
+        async restore(key) {
+          await mkdir(path.join(root, 'p/dist/types'), { recursive: true })
+          await writeFile(
+            path.join(root, key === 'k-d' ? 'p/dist/a.txt' : 'p/dist/types/t.d.ts'),
+            'd',
+          )
           return []
         },
       }),
@@ -5315,9 +5321,17 @@ it('a worker lays a dependency’s outputs exactly as its entry holds them', asy
           outputs: { files: ['**/dist/**'], workspaceFiles: [] },
           nested: ['p/n'],
         },
+        // Over the first's outputs, as an additive task's are.
+        {
+          task: 'd2',
+          key: 'k-d2',
+          project: 'p',
+          outputs: { files: ['dist/types/**'], workspaceFiles: [] },
+          nested: [],
+        },
       ],
       nested: [],
-      command: 'ls p/dist > seen.txt && test -f p/n/dist/kept.txt',
+      command: 'find p/dist -type f | sort > seen.txt && test -f p/n/dist/kept.txt',
       cwd: '',
       project: '',
       env: {},
@@ -5339,7 +5353,10 @@ it('a worker lays a dependency’s outputs exactly as its entry holds them', asy
       }
     }
     expect(await code).toBe(0)
-    expect([end, await readFile(path.join(root, 'seen.txt'), 'utf8')]).toEqual([0, 'a.txt\n'])
+    expect([end, await readFile(path.join(root, 'seen.txt'), 'utf8')]).toEqual([
+      0,
+      'p/dist/a.txt\np/dist/types/t.d.ts\n',
+    ])
   } finally {
     await served.stop()
   }

@@ -509,17 +509,16 @@ async function serve(
    * does: a file an earlier run or a build outside vx left under them (a
    * checkout the worker reuses) was read by its dependant, whose entry kept
    * the stray and replayed it everywhere. Not a tracked file, a nested
-   * project's, or one another dependency or entry here may have laid.
+   * project's, or one an entry held here laid (each is in `holds` before
+   * its restore writes).
    */
-  const clearFor = async (d: DepOrder, deps: readonly DepOrder[]): Promise<void> => {
+  const clearFor = async (d: DepOrder): Promise<void> => {
     const under = await outputFiles(opts.root, d.project, d.outputs)
     if (under.length === 0) return
-    const others = [
-      ...deps.filter((o) => o !== d).map((o) => names(o.project, o.outputs)),
-      ...[...holds].filter(([k]) => k !== d.key).map(([, held]) => held),
-    ]
-    const { cleared } = leftUnder(under, trackedPastLinks(opts.root, tracked), d.nested, others)
-    for (const f of cleared) await rm(path.join(opts.root, f), { force: true })
+    const { cleared } = leftUnder(under, trackedPastLinks(opts.root, tracked), d.nested, [])
+    // Asked at each file: a restore begun meanwhile laid its files there.
+    const another = (f: string): boolean => [...holds].some(([k, held]) => k !== d.key && held(f))
+    for (const f of cleared) if (!another(f)) await rm(path.join(opts.root, f), { force: true })
   }
 
   const runTask = async (m: RunOrder, free: () => void): Promise<void> => {
@@ -540,7 +539,7 @@ async function serve(
     for (const d of m.deps) {
       let got = present.get(d.key)
       if (got === undefined) {
-        got = clearFor(d, m.deps)
+        got = clearFor(d)
           .then(() =>
             artifacts.restore(d.key, {
               id: d.task,
