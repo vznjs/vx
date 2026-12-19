@@ -1,0 +1,84 @@
+---
+// Paid help around vx (M 2026-12-19): enterprise support and migration.
+// Everything vx is stays MIT; these sell the team's time,
+// never a feature. The landing's strip and the header link here.
+import WidePage from '../components/WidePage.astro'
+import '../styles/support.css'
+
+// Where a team asks for support or a migration.
+const CONTACT = 'mailto:contact@exelord.com'
+
+const OFFERS = [
+  { id: 'support', label: 'For large teams', title: 'Enterprise support' },
+  { id: 'migration', label: 'From Turborepo or Nx', title: 'Migration' },
+]
+
+const DETAILS: Record<string, { points: string[]; cta: { label: string; href: string } }> = {
+  support: {
+    points: [
+      'A response time agreed in writing.',
+      'Priority on the bugs that block your team.',
+      'Answers and documents for your security review.',
+      'Help tuning caching, sandboxing and distributed task execution on your workspace.',
+    ],
+    cta: { label: 'Ask about support', href: CONTACT },
+  },
+  migration: {
+    points: [
+      'We translate your turbo.json or Nx config into native vx config, one project at a time.',
+      'We fix what vx lock refuses, so the result follows vx rules from day one.',
+      'We run your own CI on both before you switch, and show you what differs.',
+      'Your team reviews every config we write and owns it after.',
+    ],
+    cta: { label: 'Plan a migration', href: CONTACT },
+  },
+}
+---
+
+<WidePage
+  title="Enterprise support and migration"
+  description="vx is free and MIT, every feature. Pay the team that builds it for enterprise support or a migration."
+  edit="src/pages/support.astro"
+>
+  <section class="page-hero">
+    <div class="container">
+      <p class="vx-kicker">// support</p>
+      <h1>Free and open. Help when you want it.</h1>
+      <p class="lede">
+        Every feature, plugin and server of vx is MIT and yours to host. You can pay the team that
+        builds it for its time, never for a feature.
+      </p>
+    </div>
+  </section>
+
+  <section class="sup">
+    <div class="container sup-grid">
+    {
+      OFFERS.map((o) => (
+        <article class="sup-offer" id={o.id}>
+          <p class="sup-label">{o.label}</p>
+          <h2>{o.title}</h2>
+          <ul>
+            {DETAILS[o.id]!.points.map((p) => (
+              <li>{p}</li>
+            ))}
+          </ul>
+          <a class="btn btn-primary" href={DETAILS[o.id]!.cta.href}>
+            {DETAILS[o.id]!.cta.label} <span class="arr">→</span>
+          </a>
+        </article>
+      ))
+    }
+    </div>
+  </section>
+
+  <section class="sup-promise">
+    <div class="container">
+      <h2>What paying never changes</h2>
+      <p>
+        No feature is held back for customers. A fix we make for you ships in the open repository,
+        for everyone, in the next release.
+      </p>
+    </div>
+  </section>
+</WidePage>
