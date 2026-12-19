@@ -1,0 +1,62 @@
+/* /support/: the three offers, one card each, in the landing's tokens. */
+.sup {
+  padding: 8px var(--gutter) 48px;
+}
+.sup-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.sup-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface-card);
+  scroll-margin-top: calc(var(--sl-nav-height, 4rem) + 24px);
+}
+.sup-offer:target {
+  border-color: var(--phosphor);
+}
+.sup-label {
+  margin: 0;
+  font: var(--fw-medium) 13px / 1 var(--font-mono);
+  color: var(--phosphor);
+}
+.sup-offer h2 {
+  margin: 0;
+  font-size: 28px;
+}
+.sup-offer ul {
+  flex: 1;
+  margin: 4px 0 8px;
+  padding-left: 1.1em;
+  font: var(--fw-regular) 15px / 1.55 var(--font-body);
+  color: var(--text);
+}
+.sup-offer li + li {
+  margin-top: 6px;
+}
+.sup-offer .btn {
+  align-self: flex-start;
+}
+.sup-promise {
+  padding: 0 var(--gutter) 64px;
+}
+.sup-promise h2 {
+  margin: 0;
+  font-size: 22px;
+}
+.sup-promise p {
+  max-width: 40em;
+  margin: 10px 0 0;
+  font: var(--fw-regular) 16px / 1.5 var(--font-body);
+  color: var(--text-mut);
+}
+@media (max-width: 960px) {
+  .sup-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

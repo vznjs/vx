@@ -18,6 +18,7 @@ const PLACES: [string, string][] = [
   ['Conformance', 'conformance/'],
   ['Blog', 'blog/'],
   ['Releases', 'releases/'],
+  ['Support', 'support/'],
 ]
 // The path a new user walks (M 2026-11-23): start, define tasks, run them,
 // cache them, CI, then distributed task execution; the reference groups

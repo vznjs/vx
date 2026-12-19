@@ -11,7 +11,7 @@
 
 import type { StarlightUserConfig } from '@astrojs/starlight/types'
 
-export type SectionId = 'home' | 'docs' | 'conformance' | 'blog' | 'releases'
+export type SectionId = 'home' | 'docs' | 'conformance' | 'blog' | 'releases' | 'support'
 
 declare global {
   namespace App {
@@ -28,6 +28,7 @@ export const SECTIONS: readonly { id: SectionId; label: string; href: string }[]
   { id: 'conformance', label: 'Conformance', href: 'conformance/' },
   { id: 'blog', label: 'Blog', href: 'blog/' },
   { id: 'releases', label: 'Releases', href: 'releases/' },
+  { id: 'support', label: 'Support', href: 'support/' },
 ]
 
 type SidebarItem = NonNullable<StarlightUserConfig['sidebar']>[number]

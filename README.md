@@ -156,6 +156,12 @@ The config may still change before 1.0.
 vx takes issues, not pull requests: report a bug or ask for a feature in
 [issues](https://github.com/vznjs/vx/issues).
 
+## Support
+
+vx is MIT, every feature. The team that builds it offers
+[enterprise support and migration help](https://vznjs.github.io/vx/support/),
+and you can [sponsor the open work](https://github.com/sponsors/TODO-M-ACCOUNT).
+
 ## License
 
 [MIT](https://github.com/vznjs/vx/blob/main/LICENSE). The prebuilt binaries
