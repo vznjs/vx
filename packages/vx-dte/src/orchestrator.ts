@@ -49,6 +49,7 @@ import { FEWEST_CORES, leaves, otherCores, Planner, type Need, type Size } from 
 import { RelayError, unsent, type Participant } from './wire.js'
 import { ORCHESTRATOR, Trace } from './trace.js'
 import { leftUnder, names, outputFiles, pruneDirs, trackedPastLinks } from './outputs.js'
+import { printable } from './printable.js'
 import { repoEnv } from './host.js'
 import { type Declared, LEARN_MS, type RecordedWorker, RunReport } from './report.js'
 
@@ -2463,7 +2464,7 @@ export class Orchestrator extends RunReport<Worker> {
             // Said at once: a worker started by hand that faulted (a leftover it
             // could not clear) left the run waiting for another worker, the
             // cause only in that worker's own log.
-            this.warn(`dte: ${a.label} could not run ${m.task}: ${m.reason}`)
+            this.warn(`dte: ${a.label} could not run ${m.task}: ${printable(m.reason)}`)
             // It began it whether or not its `start` came first.
             this.begun(a, m.task)
             if (this.retry(a, j, m.reason) !== undefined) this.enqueue([j])
