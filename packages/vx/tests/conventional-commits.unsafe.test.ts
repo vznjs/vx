@@ -299,6 +299,8 @@ const KNOWN = new Set([
   'ef9b58ad5e69d219fcf1954a88b8da8963149d27',
   // #6223's, type style; the branch takes no force push.
   'bad2b3ba46a3d3352cefb7c20e26ecf36e8a1a51',
+  // #6521's conformance sort, 75 chars; the branch takes no force push.
+  '231f31f2459af752d8b8574d860c2648121c6c19',
 ])
 
 it('every commit the PR adds has a Conventional Commits subject', () => {
