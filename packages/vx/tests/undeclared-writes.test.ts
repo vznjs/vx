@@ -380,26 +380,24 @@ describe('execute-task drops what the command may have written, and nothing else
     expect(fresh.has(root)).toBe(false)
   })
 
-  it("ownWriteDirs: a grant reaching git's own ignore rules writes more than its folders", () => {
-    const node = (write: string[]) =>
+  it('ownWriteDirs: only plain folders of the project, named without a link', () => {
+    const node = (write: string[], writeRoot = false) =>
       ({
         id: 'app#gen',
         projectDir: path.join(root, 'app'),
-        config: { exec: { command: 'true', sandbox: { allow: { write } } } },
-      }) as TaskNode
-    const home = process.env['XDG_CONFIG_HOME']
-    process.env['XDG_CONFIG_HOME'] = path.join(root, 'cfg')
-    try {
-      expect(ownWriteDirs(node(['gen/', '/elsewhere/cache/']))).toEqual(['gen'])
-      expect(ownWriteDirs(node(['gen/', `${root}/cfg/git/`]))).toBeUndefined()
-      expect(ownWriteDirs(node(['gen/', `${root}/cfg/`]))).toBeUndefined()
-      expect(ownWriteDirs(node(['gen/', '/elsewhere/repo/.git/info/']))).toBeUndefined()
-      expect(ownWriteDirs(node(['gen/', '/x/ignore']), '/x/ignore')).toBeUndefined()
-      expect(ownWriteDirs(node(['./']))).toBeUndefined()
-    } finally {
-      if (home === undefined) delete process.env['XDG_CONFIG_HOME']
-      else process.env['XDG_CONFIG_HOME'] = home
-    }
+        config: { exec: { command: 'true', sandbox: { allow: { write, writeRoot } } } },
+      }) as unknown as TaskNode
+    expect(ownWriteDirs(node(['gen/', 'out/x']))).toEqual(['gen', 'out/x'])
+    // Anywhere else may reach git's own ignore rules (a linked config folder).
+    expect(ownWriteDirs(node(['gen/', '/elsewhere/cache/']))).toBeUndefined()
+    expect(ownWriteDirs(node(['gen/', '~/.config/git/']))).toBeUndefined()
+    // The sandbox binds each brace alternative and each glob's folder.
+    expect(ownWriteDirs(node(['gen/{out,../src}/']))).toBeUndefined()
+    expect(ownWriteDirs(node(['gen/*/']))).toBeUndefined()
+    expect(ownWriteDirs(node(['gen/../src/']))).toBeUndefined()
+    expect(ownWriteDirs(node(['./']))).toBeUndefined()
+    expect(ownWriteDirs(node(['gen/'], true))).toBeUndefined()
+    expect(ownWriteDirs(node([]))).toBeUndefined()
   })
 
   it(

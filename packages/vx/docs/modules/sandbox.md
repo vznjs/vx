@@ -1921,7 +1921,7 @@ export type WriteReach = 'none' | 'project' | 'workspace'
 export function undeclaredWriteReach(node: TaskNode, workspaceRoot: string): WriteReach
 export function commandWriteReach(node: TaskNode, workspaceRoot: string): WriteReach
 export function grantedWriteGlobs(node: TaskNode): string[] | undefined
-export function ownWriteDirs(node: TaskNode, excludesFile?: string): string[] | undefined
+export function ownWriteDirs(node: TaskNode): string[] | undefined
 export function mayWriteFingerprint(
   node: TaskNode,
   workspaceRoot: string,
@@ -2017,11 +2017,11 @@ export function mayWriteFingerprint(
   it for a cached task too, as where that task may rewrite its own
   inputs in place (a formatter, item 750).
 - `ownWriteDirs` is the folders of its project a sandboxed command may
-  write, when that is all a key can see it write: each named without a
-  link, no `writeRoot`, no grant at the project itself, and no grant
-  elsewhere reaching git's ignore rules (`core.excludesFile`, the git
-  config folder, a `.git`). The fact drop keeps a listing when each lies
-  in a folder git ignores whole (`orchestrator.md`).
+  write, when that is all it may write: every write grant a plain
+  project folder (no wildcard, brace, `..` or `~`) named without a link.
+  A grant elsewhere may reach git's own ignore rules, so it answers
+  undefined, as do `writeRoot` and no grant. The fact drop keeps a
+  listing when each lies in a folder git ignores whole (`orchestrator.md`).
 - `grantedWriteGlobs` is where a sandboxed task's write grants reach in
   its own project, as project-relative globs (`dir/**`), so the
   stability gate checks a same-project reader against them as against

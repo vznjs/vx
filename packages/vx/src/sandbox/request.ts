@@ -1689,41 +1689,33 @@ export function grantedWriteGlobs(node: TaskNode): string[] | undefined {
 }
 
 /**
- * The folders of its own project a sandboxed command may write, by their
- * project-relative names, when that is all a key can see it write: each
- * named without a link (the sandbox binds a grant's real path), and no
- * grant elsewhere reaching git's own ignore rules (`excludesFile`, the
- * user's git config folder, a `.git`). Undefined when the command may
- * write more: no sandbox, `writeRoot`, the project itself.
+ * The folders of its own project a sandboxed command may write, when that
+ * is all it may write: every write grant a plain folder of the project
+ * (`gen/`: no wildcard, brace, `..` or `~`) named without a link, since
+ * the sandbox binds a grant's real path. A grant anywhere else may reach
+ * git's own ignore rules (`core.excludesFile`, a linked config folder), so
+ * it answers undefined, as do no sandbox and `writeRoot`.
  */
-export function ownWriteDirs(node: TaskNode, excludesFile?: string): string[] | undefined {
+export function ownWriteDirs(node: TaskNode): string[] | undefined {
   const sandbox = node.config.exec?.sandbox
-  if (sandbox === undefined || sandbox.allow?.writeRoot === true) return undefined
+  const grants = sandbox?.allow?.write ?? []
+  if (sandbox?.allow?.writeRoot === true || grants.length === 0) return undefined
   const realProject = toRealPath(node.projectDir)
-  const gitRules = [
-    path.join(process.env['XDG_CONFIG_HOME'] || path.join(homedir(), '.config'), 'git'),
-    ...(excludesFile !== undefined ? [path.resolve(expandHome(excludesFile))] : []),
-  ]
   const dirs: string[] = []
-  for (const grant of sandbox.allow?.write ?? []) {
-    const prefix = grantPrefix(grant)
-    const literal = !BUN_GLOB_WILDCARDS.test(grant) && !namesDirectory(grant)
-    const spelled = path.resolve(
-      node.projectDir,
-      expandHome(literal ? path.dirname(prefix) : prefix),
-    )
-    const real = toRealPath(spelled)
-    if (atOrUnder(spelled, node.projectDir)) {
-      const rel = relPosix(node.projectDir, spelled)
-      if (rel === '' || real !== path.join(realProject, rel)) return undefined
-      dirs.push(rel)
-    } else if (
-      real.split(path.sep).includes('.git') ||
-      gitRules.some((r) => atOrUnder(r, real) || atOrUnder(real, r))
+  for (const grant of grants) {
+    const rel = grant.endsWith('/') ? grant.slice(0, -1) : grant
+    if (
+      rel === '' ||
+      BUN_GLOB_WILDCARDS.test(rel) ||
+      path.isAbsolute(rel) ||
+      rel.split('/').some((s) => s === '' || s === '.' || s === '..' || s.startsWith('~'))
     )
       return undefined
+    if (toRealPath(path.join(node.projectDir, rel)) !== path.join(realProject, rel))
+      return undefined
+    dirs.push(rel)
   }
-  return dirs.length === 0 ? undefined : dirs
+  return dirs
 }
 
 /**

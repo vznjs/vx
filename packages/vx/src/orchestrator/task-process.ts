@@ -44,7 +44,7 @@ export function forgetUndeclaredWrites(
  * whole (`ownWriteDirs`): no listing moves.
  */
 function writesOnlyIgnored(node: TaskNode, gitFilesCache: GitFilesCache): boolean {
-  const dirs = ownWriteDirs(node, gitFilesCache.configValue('core.excludesfile') ?? undefined)
+  const dirs = ownWriteDirs(node)
   return dirs !== undefined && gitFilesCache.writesOnlyIgnored(node.projectDir, dirs)
 }
 
