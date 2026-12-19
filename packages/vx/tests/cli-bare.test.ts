@@ -48,7 +48,7 @@ describe('a bare vx', () => {
     await writeFile(path.join(dir, 'package.json'), '{"name":"x"}\n')
     await Bun.write(path.join(dir, '.vx/workspace.mjs'), 'export default {}\n')
     expect(await run([])).toBe(0)
-    expect(stdout).toStartWith('vx — task orchestration you own\n')
+    expect(stdout).toStartWith('vx: task orchestration you own\n')
     expect(stderr).toBe('')
   })
 
@@ -56,7 +56,7 @@ describe('a bare vx', () => {
     for (const flag of ['--help', '-h']) {
       stdout = ''
       expect(await run([flag])).toBe(0)
-      expect(stdout).toStartWith('vx — task orchestration you own\n')
+      expect(stdout).toStartWith('vx: task orchestration you own\n')
     }
     expect(stderr).toBe('')
   })
