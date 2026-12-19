@@ -1,0 +1,181 @@
+/* Graph stories (GraphStory.astro), on top of run-story.css's frame. A box
+   is the same element in both views; its position, size and corner move
+   with one ease, so the graph visibly becomes the run. */
+
+.vx-graph .gs-stage {
+  position: relative;
+  margin-bottom: 1.25rem;
+}
+.vx-graph .gs-node {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--vx-border);
+  border-radius: 8px;
+  background: var(--vx-surface-2);
+  overflow: visible;
+  transition:
+    left 700ms cubic-bezier(0.4, 0, 0.2, 1),
+    top 700ms cubic-bezier(0.4, 0, 0.2, 1),
+    width 700ms cubic-bezier(0.4, 0, 0.2, 1),
+    height 700ms cubic-bezier(0.4, 0, 0.2, 1),
+    border-color 400ms ease-out,
+    background-color 400ms ease-out,
+    opacity 400ms ease-out;
+}
+.vx-graph .gs-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--vx-fg) 24%, transparent);
+}
+.vx-graph vx-graph-story[data-view='graph'] .gs-fill {
+  opacity: 0;
+}
+/* An arrowhead where an edge comes in: the target waits for the source. */
+.vx-graph .gs-node[data-in]::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 50%;
+  margin-top: -4px;
+  border: 4px solid transparent;
+  border-left: 6px solid var(--vx-muted);
+  transition: opacity 400ms ease-out;
+}
+.vx-graph .gs-node[data-in][data-state='reached']::before {
+  border-left-color: var(--vx-accent);
+}
+.vx-graph vx-graph-story[data-view='run'] .gs-node[data-in]::before {
+  opacity: 0;
+}
+.vx-graph .gs-label {
+  position: relative;
+  font-family: var(--vx-mono);
+  font-size: 12px;
+  color: var(--vx-fg);
+  white-space: nowrap;
+}
+.vx-graph .gs-note {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 0.25rem;
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  color: var(--vx-muted);
+  white-space: nowrap;
+}
+.vx-graph .gs-node[data-state='changed'] {
+  border-color: var(--vx-accent);
+  background: var(--vx-accent);
+}
+.vx-graph .gs-node[data-state='changed'] .gs-label {
+  color: var(--vx-on-accent);
+}
+.vx-graph .gs-node[data-state='reached'] {
+  border-color: var(--vx-accent);
+  background: var(--vx-accent-soft);
+}
+.vx-graph .gs-node[data-state='blocked'] {
+  border-color: var(--vx-danger);
+  border-style: dashed;
+}
+.vx-graph .gs-node[data-state='blocked'] .gs-note {
+  color: var(--vx-danger);
+}
+.vx-graph .gs-node[data-in][data-state='blocked']::before {
+  border-left-color: var(--vx-danger);
+}
+.vx-graph .gs-node[data-state='skipped'] {
+  border-style: dashed;
+  opacity: 0.45;
+}
+
+.vx-graph .gs-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--vx-muted);
+  stroke-width: 1.5;
+  transition: opacity 400ms ease-out;
+}
+.vx-graph .gs-edges path {
+  transition: stroke 400ms ease-out;
+}
+.vx-graph .gs-edges path.lit {
+  stroke: var(--vx-accent);
+}
+.vx-graph .gs-edges path.blocked {
+  stroke: var(--vx-danger);
+  stroke-dasharray: 4 4;
+}
+
+/* The run view: boxes are bars on lanes, labelled at their left. */
+.vx-graph vx-graph-story[data-view='run'] .gs-edges {
+  opacity: 0;
+}
+.vx-graph vx-graph-story[data-view='run'] .gs-node {
+  justify-content: flex-start;
+  padding-left: 0.5rem;
+  border-radius: 5px;
+}
+.vx-graph .gs-grid,
+.vx-graph .gs-axis {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  opacity: 0;
+  transition: opacity 400ms ease-out;
+}
+.vx-graph vx-graph-story[data-view='run'] :is(.gs-grid, .gs-axis) {
+  opacity: 1;
+}
+.vx-graph .gs-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--st-hair);
+}
+.vx-graph .gs-grid .st-head-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1.5px solid var(--vx-fg);
+  opacity: 0;
+}
+.vx-graph vx-graph-story.playing .gs-grid .st-head-line {
+  opacity: 0.35;
+}
+.vx-graph .gs-axis {
+  height: 1.25rem;
+  font-family: var(--vx-mono);
+  font-size: 11px;
+  color: var(--vx-muted);
+  font-variant-numeric: tabular-nums;
+}
+.vx-graph .gs-axis span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.vx-graph .gs-axis span:first-child {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vx-graph :is(.gs-node, .gs-edges, .gs-edges path, .gs-grid, .gs-axis) {
+    transition: none;
+  }
+}
+@media (max-width: 32rem) {
+  .vx-graph .gs-label {
+    font-size: 11px;
+  }
+}

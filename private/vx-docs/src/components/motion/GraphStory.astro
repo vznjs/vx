@@ -1,0 +1,100 @@
+---
+// A graph story (graph.ts): boxes and arrows that either light up step by
+// step, or slide onto a time axis and fill as the run plays. The server
+// draws the last step's end; `graph-story.ts` plays the steps.
+import '../demos/widget.css'
+import './run-story.css'
+import './graph-story.css'
+import { box, boxStyle, edgePaths, edgeState, runEnd, stageHeight, SIZE, type GraphStory } from './graph.js'
+
+interface Props {
+  story: GraphStory
+}
+
+const { story } = Astro.props
+const last = story.steps.length - 1
+const end = story.steps[last]!
+const h = stageHeight(story)
+const label = story.steps.map((s, i) => `${i + 1}. ${s.name}: ${s.say}`).join(' ')
+const pct = (v: number) => `${((v / story.axis.end) * 100).toFixed(3)}%`
+---
+
+<figure class="vx-demo not-content vx-story vx-graph" data-story={story.id}>
+  <vx-graph-story data-step={last} data-view={end.view}>
+    <div class="st-head">
+      <div class="st-steps" role="group" aria-label="Steps">
+        {
+          story.steps.map((s, i) => (
+            <button type="button" class="st-step" data-i={i} aria-pressed={String(i === last)}>
+              <span class="n">{i + 1}</span>
+              {s.name}
+            </button>
+          ))
+        }
+      </div>
+      <div class="st-metric" aria-hidden="true">
+        <span class="st-metric-n">{end.metric}</span>
+        <span class="st-metric-l">{end.metricLabel ?? story.metricLabel}</span>
+      </div>
+    </div>
+
+    <p class="st-cmd">
+      <span class="m">$</span> {story.command} <span class="m"># <span class="st-did">{end.did}</span></span>
+    </p>
+
+    <div class="gs-stage" role="img" aria-label={label} style={`height:${h}px`}>
+      <div class="gs-grid" aria-hidden="true" style={`height:${story.lanes * SIZE.lane}px`}>
+        {story.axis.ticks.map((t) => <span class="gs-tick" style={`left:${pct(t)}`} />)}
+        <span class="st-head-line" style={`left:${pct(runEnd(story))}`} />
+      </div>
+      <svg class="gs-edges" aria-hidden="true" viewBox={`0 0 100 ${h}`} preserveAspectRatio="none">
+        {
+          edgePaths(story).map((e) => (
+            <path
+              d={e.d}
+              data-from={e.from}
+              data-to={e.to}
+              class={edgeState(end, e.from, e.to)}
+              vector-effect="non-scaling-stroke"
+            />
+          ))
+        }
+      </svg>
+      {
+        story.nodes.map((n) => (
+          <span
+            class="gs-node"
+            aria-hidden="true"
+            data-id={n.id}
+            data-state={end.states?.[n.id]}
+            data-in={story.edges.some(([, to]) => to === n.id) ? '' : undefined}
+            style={boxStyle(box(story, n, end.view))}
+          >
+            {/* The end state reads whole without script or with reduced motion. */}
+            <span class="gs-fill" style={end.view === 'run' ? 'width:100%' : undefined} />
+            <span class="gs-label">{n.id}</span>
+            <span class="gs-note">{end.notes?.[n.id]}</span>
+          </span>
+        ))
+      }
+      <span class="gs-axis" aria-hidden="true" style={`top:${story.lanes * SIZE.lane + 4}px`}>
+        {
+          story.axis.ticks.map((t) => (
+            <span style={`left:${pct(t)}`}>{t === 0 ? '0' : `${t} ${story.axis.unit}`}</span>
+          ))
+        }
+      </span>
+    </div>
+
+    <div class="st-foot">
+      <p class="st-say" aria-live="polite">{end.say}</p>
+      <button type="button" class="st-replay" hidden>Replay</button>
+    </div>
+    <script type="application/json" set:html={JSON.stringify(story)} />
+  </vx-graph-story>
+  <figcaption>{story.caption}</figcaption>
+</figure>
+
+<script>
+  import './graph-story.ts'
+</script>
