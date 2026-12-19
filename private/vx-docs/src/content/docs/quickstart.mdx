@@ -307,8 +307,7 @@ Pick a change, guess whether vite runs, then see what vx printed for it.
 
 When a task runs and you did not expect it, ask vx. After the `src/main.js` edit:
 
-<WhyChain chain={['src/main.js', 'my-app#build']} verdict={'cache key changed: file src/main.js'}
-  changes={[{ kind: 'file', name: 'src/main.js', before: '223a4e510830', after: '9606de7a8336' }]} />
+<WhyChain path={['src/main.js', 'my-app#build']} verdict={'cache key changed: file src/main.js'} changes={[{ kind: 'file', name: 'src/main.js', before: '223a4e510830', after: '9606de7a8336' }]} />
 
 The **verdict** names the one file that made the task run.
 

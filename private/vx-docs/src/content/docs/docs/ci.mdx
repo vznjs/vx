@@ -12,7 +12,7 @@ import AffectedPicker from '../../../components/docs/ci/AffectedPicker.astro'
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
 import PmAdd from '../../../components/docs/PmAdd.astro'
-import { GraphStory, affected } from '../../../components/motion'
+import { affected, GraphStory, RunTable, Verdict } from '../../../components/motion'
 
 On CI, a pull request runs only the projects it changed. A push to `main` runs every project. Each is one command:
 
@@ -28,55 +28,32 @@ vx pipeline main   # a push to main
 <Walkthrough title="The two pipelines, run in turn on one machine">
 <Frame title="1. A push to main: every task runs">
 
-```ansi title="vx pipeline main"
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m266ms[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;232;121;249mlint[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m289ms[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;232;121;249mlint[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m494ms[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m308ms[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m1.01s[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m680ms[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
+<RunTable
+  rows={[
+    { task: '@demo/ui#lint', status: 'success', ms: 266 },
+    { task: '@demo/web#lint', status: 'success', ms: 289 },
+    { task: '@demo/ui#build', status: 'success', ms: 494 },
+    { task: '@demo/web#build', status: 'success', ms: 308 },
+    { task: '@demo/ui#test', status: 'success', ms: 1010 },
+    { task: '@demo/web#test', status: 'success', ms: 680 },
+  ]} ms={1230}
+/>
 
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mSummary[0m[4m[58;2;110;118;129m                                           [2mvx 0.0.0[0m
-  [2mprojects[0m  [38;2;234;179;8m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;234;179;8m2 in run[0m [2m·[0m [2m2 total[0m
-  [2mtasks   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;34;197;94m6 success[0m [2m·[0m [2m6 total[0m
-  [2mcache   [0m  [38;2;56;189;248m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mlocal[0m [38;2;56;189;248m6↑[0m
-
-  [2minfo    [0m  4 workers [2m·[0m local cache
-            run 01a20a26-d531-7757-8393-c012639c963c
-  [2mtime    [0m  1.23s [2m·[0m [2mmax 1.01s[0m [2m·[0m [2mavg 508ms[0m [2m·[0m [2mmin 266ms[0m
-```
-
-This chapter trims the demo to two projects: `@demo/web` builds on `@demo/ui`. Six tasks run. Each one stores its result in the cache: **local 6↑**.
+This chapter trims the demo to two projects: `@demo/web` builds on `@demo/ui`. Six tasks run. Each one stores its result in the cache.
 
 </Frame>
 <Frame title="2. A pull request edits packages/web: only web runs">
 
-```ansi title="vx pipeline pr"
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m        [38;2;203;213;225m63ms[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;232;121;249mlint[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m306ms[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m676ms[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'up-to-date' },
+    { task: '@demo/web#lint', status: 'success', ms: 63 },
+    { task: '@demo/web#build', status: 'success', ms: 306 },
+    { task: '@demo/web#test', status: 'success', ms: 676 },
+  ]} ms={720}
+/>
 
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mSummary[0m[4m[58;2;110;118;129m                                           [2mvx 0.0.0[0m
-  [2mprojects[0m  [38;2;234;179;8m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;234;179;8m2 in run[0m [2m·[0m [2m2 total[0m
-  [2mtasks   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;34;197;94m4 success[0m [2m·[0m [2m4 total[0m
-  [2mcache   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰[0m[38;2;56;189;248m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mlocal[0m [38;2;34;197;94m1✓[0m [38;2;56;189;248m3↑[0m
-
-  [2minfo    [0m  4 workers [2m·[0m local cache
-            run 01a20a26-dbe0-73c2-b510-ac566e90e4d6
-  [2mtime    [0m  720ms [2m·[0m [2mmax 676ms[0m [2m·[0m [2mavg 348ms[0m [2m·[0m [2mmin 63ms[0m
-```
-
-Three tasks ran, all in `@demo/web`. Read the cache line: **1✓** is `@demo/ui#build`, which web needs, from frame 1's cache. A fresh CI machine runs it again unless a [remote cache](../remote-cache/) holds it.
+Three tasks ran, all in `@demo/web`. `@demo/ui#build`, which web needs, is **up-to-date** from frame 1's cache. A fresh CI machine runs it again unless a [remote cache](../remote-cache/) holds it.
 
 </Frame>
 <Frame title="3. On GitHub, a push to main breaks a test">
@@ -281,17 +258,11 @@ Runs read `.vx/projects.lock`, not your `vx.config.ts` files. The workflow's che
 vx lock --check
 ```
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx lock --check[0m  [38;2;203;213;225mpackages/ui/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'[0m
-
-  [38;2;203;213;225mtasks.build.inputs.files[1]: (none) → "package.json"[0m
-```
+<Verdict by="vx lock --check" tone="error" say={"packages/ui/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'"} detail={['tasks.build.inputs.files[1]: (none) → "package.json"']} />
 
 It exits `1` and names the field that moved, before → after. Run `vx lock`, commit, push. Then the check passes:
 
-```ansi
-[38;2;34;197;94m✓[0m [1mvx lock --check[0m  [38;2;203;213;225mup to date (2 projects)[0m
-```
+<Verdict by="vx lock --check" tone="ok" say={'up to date (2 projects)'} />
 
 <Takeaway>catch a forgotten `vx lock` before it reaches `main`.</Takeaway>
 
@@ -305,9 +276,7 @@ Two branches changed configs, and git left a conflict in the lock. Every run ref
 vx run build --all
 ```
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225m.vx/projects.lock holds a git merge conflict: run [0m[1m`vx lock`[0m[38;2;203;213;225m, which writes it anew from the configs[0m
-```
+<Verdict by="vx run" tone="error" say={'.vx/projects.lock holds a git merge conflict: run `vx lock`, which writes it anew from the configs'} />
 
 Never edit the lock by hand:
 
@@ -321,9 +290,7 @@ Never edit the lock by hand:
    vx lock
    ```
 
-   ```ansi
-   [38;2;34;197;94m✓[0m [1mvx lock[0m  [38;2;203;213;225m2 project configs → .vx/projects.lock, .vx/dependencies.lock[0m
-   ```
+   <Verdict by="vx lock" tone="ok" say={'2 project configs → .vx/projects.lock, .vx/dependencies.lock'} />
 
 3. Commit: `git add -A && git commit`.
 
@@ -383,9 +350,11 @@ A task with [`exec.sandbox`](../sandboxing/) needs the OS sandbox on the runner.
 
 A task that fails on inputs it passed on before is marked flaky in the log:
 
-```ansi
-            [38;2;239;68;68mfailed[0m  [2mmiss[0m           [2m—[0m     [38;2;203;213;225m3ms[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m—[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m [2mflaky - passed 3× before[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#test', status: 'failed', ms: 3, why: 'flaky - passed 3× before' },
+  ]}
+/>
 
 <Takeaway>clear a lock conflict, and shape each CI job with one line in `.vx/workspace.ts`.</Takeaway>
 
@@ -465,21 +434,13 @@ github({ title: 'web checks', cacheScope: false })
 
 `pr` on `main` itself has no base to compare with:
 
-```ansi title="vx pipeline pr, on main"
-[38;2;239;68;68m✗[0m [1mvx pipeline[0m  [38;2;203;213;225m--affected has no default on the base branch (main): run vx pipeline main, which has no [0m[1m`affected`[0m[38;2;203;213;225m (the cache skips what did not change), or name the last good commit, --affected=<sha>[0m
-
-  [38;2;203;213;225m--affected is [0m[1m`pipelines.pr.affected`[0m[38;2;203;213;225m in .vx/workspace[0m
-```
+<Verdict by="vx pipeline" tone="error" say={'--affected has no default on the base branch (main): run vx pipeline main, which has no `affected` (the cache skips what did not change), or name the last good commit, --affected=<sha>'} detail={['--affected is `pipelines.pr.affected` in .vx/workspace']} />
 
 Run `main` there. The cache still skips what did not change.
 
 A pipeline name that does not exist names the closest one:
 
-```ansi title="vx pipeline prr"
-[38;2;239;68;68m✗[0m [1mvx pipeline[0m  [38;2;203;213;225mno pipeline named prr; pipelines: pr, main[0m
-
-  [2mfix[0m  [1mvx pipeline pr[0m
-```
+<Verdict by="vx pipeline" tone="error" say={'no pipeline named prr; pipelines: pr, main'} fix={'vx pipeline pr'} />
 
 A config changed without `vx lock` runs as the lock holds it, unrefused: only `vx lock --check` catches it ([Keep the lock fresh](#keep-the-lock-fresh)).
 

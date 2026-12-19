@@ -5,22 +5,26 @@
 // and release. A plan (`--dry`) shows what would run and what the cache holds.
 import '../demos/widget.css'
 import './run-result.css'
-import { showMs, statusTone, tally, type Row } from './result.js'
+import { showMs, statusTone, tally, type Row, type Worker } from './result.js'
 
 interface Props {
   rows: Row[]
   /** The run's wall time, as vx printed it. */
   ms?: number
+  /** What this run is, when a page shows several side by side. */
+  title?: string
   /** A plan's predicted wall time, from the tasks' last times. */
   predicted?: number
+  /** A run with distributed task execution's workers, or why none started. */
+  workers?: Worker[] | string
   /** A plan (`--dry`): nothing ran. */
   plan?: boolean
   label?: string
 }
 
-const { rows, ms, predicted, plan = false } = Astro.props
+const { rows, ms, predicted, title, workers, plan = false } = Astro.props
 const scale = Math.max(1, ...rows.map((r) => r.ms ?? 0))
-const head = `${plan ? 'Plan · ' : ''}${tally(rows)}`
+const head = `${title ? `${title} · ` : ''}${plan ? 'Plan · ' : ''}${tally(rows)}`
 const label =
   Astro.props.label ??
   `${head}${predicted === undefined ? '' : `, about ${showMs(predicted)} predicted`}${ms === undefined ? '' : `, ${showMs(ms)}`}. ${rows.map((r) => `${r.task} ${r.status}${r.ms === undefined ? '' : ` ${showMs(r.ms)}`}${r.why ? `, ${r.why}` : ''}`).join('; ')}.`
@@ -45,13 +49,45 @@ const label =
               </span>
             )}
             {r.ms !== undefined && !plan && <span class="rt-ms">{showMs(r.ms)}</span>}
+            {(r.worker || r.cpu) && (
+              <span class="rt-meta">
+                {r.worker && <span>on {r.worker}</span>}
+                {r.cpu && <span>cpu {r.cpu}</span>}
+              </span>
+            )}
             {r.cmd && <span class="rt-cmd">$ {r.cmd}</span>}
+            {r.log && <span class="rt-log">{r.log.join('\n')}</span>}
             {r.why && <span class="rt-why">{r.why}</span>}
             {r.error && <span class="rt-error">{r.error.join('\n')}</span>}
+            {r.violations && <span class="rt-violations">{r.violations.join('\n')}</span>}
+            {r.fix && (
+              <span class="rt-fix">
+                <span class="vd-fix-l">fix</span>
+                <code>{r.fix}</code>
+              </span>
+            )}
           </div>
         ))
       }
     </div>
+    {
+      typeof workers === 'string' ? (
+        <p class="rt-workers-none">workers: {workers}</p>
+      ) : (
+        workers && (
+          <div class="rt-workers">
+            {workers.map((w) => (
+              <div class="rt-worker" data-state={w.state}>
+                <span class="rt-worker-name">{w.name}</span>
+                <span class="rt-worker-state">{w.state}</span>
+                <span class="rt-worker-done">{w.done} done</span>
+                {w.tasks && <span class="rt-worker-tasks">{w.tasks.join(' · ')}</span>}
+              </div>
+            ))}
+          </div>
+        )
+      )
+    }
   </vx-run-result>
 </figure>
 

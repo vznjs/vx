@@ -127,6 +127,9 @@ export type Status =
   | 'skipped'
   | 'run'
   | 'cached'
+  /** A persistent task (a server). */
+  | 'running'
+  | 'stopped'
 
 export interface Row {
   task: string
@@ -135,8 +138,16 @@ export interface Row {
   ms?: number
   /** The command it ran, where the page is about the command. */
   cmd?: string
+  /** The worker it ran on, and its CPU, in a run with distributed task execution. */
+  worker?: string
+  cpu?: string
+  /** A line of its log, where the page is about what it printed. */
+  log?: string[]
   /** Why the task is in the run (`--affected`), in vx's words. */
   why?: string
+  /** What the sandbox refused, in vx's words, and the grant that fixes it. */
+  violations?: string[]
+  fix?: string
   /** The lines that say why it failed, trimmed from its log. */
   error?: string[]
 }
@@ -206,3 +217,11 @@ export const quickstartRuns: Result[] = [
       'After deleting dist/: vx found the key and copied dist/ back from the cache; vite did not run. restored-local, 10 ms.',
   },
 ]
+
+/** A run with distributed task execution's worker, as its workers line says. */
+export interface Worker {
+  name: string
+  state: 'stopped' | 'left'
+  done: number
+  tasks?: string[]
+}

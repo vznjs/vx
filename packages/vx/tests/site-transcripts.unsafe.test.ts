@@ -40,19 +40,6 @@ function vx(...args: string[]): { code: number | null; stdout: string; stderr: s
   return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() }
 }
 
-/**
- * The fenced block after the one whose line is `command`, the first such
- * past `past` when a page runs that command more than once.
- */
-function printed(page: string, command: string, past = ''): string {
-  const from = page.indexOf(past)
-  expect(from).toBeGreaterThan(-1)
-  const at = page.indexOf(`\n${command}\n`, from)
-  expect(at).toBeGreaterThan(-1)
-  const after = page.indexOf('```', page.indexOf('```', at) + 3)
-  return /```[^\n]*\n([\s\S]*?)\n```/.exec(page.slice(after))![1]!
-}
-
 function git(...args: string[]): void {
   expect(Bun.spawnSync({ cmd: ['git', ...args], cwd: root, env: ENV }).exitCode).toBe(0)
 }
@@ -68,20 +55,6 @@ function stable(text: string): string {
     .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, '<time>')
     .replace(/\bkey [0-9a-f]{16}\b/g, 'key <key>')
     .trimEnd()
-}
-
-/** The fenced block holding `marker`, its opening `$ ` line dropped, dedented. */
-function sample(page: string, marker: string): string {
-  const at = page.indexOf(marker)
-  expect(at).toBeGreaterThan(-1)
-  const open = page.lastIndexOf('```', at)
-  const body = /```[^\n]*\n([\s\S]*?)\n\s*```/.exec(page.slice(open))![1]!
-  const lines = body.split('\n')
-  const indent = Math.min(...lines.filter((l) => l.trim()).map((l) => /^ */.exec(l)![0].length))
-  return lines
-    .map((l) => l.slice(indent))
-    .filter((l, i) => i > 0 || !l.startsWith('$ '))
-    .join('\n')
 }
 
 beforeAll(async () => {
@@ -236,7 +209,7 @@ describe('the one-task guides show what vx prints', () => {
 
   it("the workspace page's vx lock line", () => {
     const page = readFileSync(path.join(GUIDES, '..', 'docs', 'workspace.mdx'), 'utf8')
-    expect(printed(page, 'vx lock')).toBe(locked)
+    pictureHolds(picture(page, '\nvx lock\n'), locked)
   })
 
   it('check-the-lock: a drifted config, then a current lock', async () => {
@@ -247,9 +220,9 @@ describe('the one-task guides show what vx prints', () => {
     await writeFile(file, config('ui', ''))
     const ok = runColour('lock', '--check')
     expect(drift.code).toBe(1)
-    expect(printed(page, 'vx lock --check')).toBe(drift.stderr.trim())
+    pictureHolds(picture(page, '\nvx lock --check\n'), drift.stderr)
     expect(ok.code).toBe(0)
-    expect(page).toContain(`\n${(ok.stdout + ok.stderr).trim()}\n`)
+    pictureHolds(picture(page, 'Then the check passes'), ok.stdout + ok.stderr)
   })
 
   it('why-a-task-missed: a changed file, then a changed upstream', () => {
@@ -259,7 +232,7 @@ describe('the one-task guides show what vx prints', () => {
     for (const task of ['@demo/ui#build', '@demo/web#build']) {
       const r = runColour('why', task)
       expect(r.code).toBe(0)
-      expect(stable(plain(printed(page, `vx why ${task}`)))).toBe(stable(plain(r.stdout)))
+      pictureHolds(picture(page, `\nvx why ${task}\n`), r.stdout)
     }
   })
 })
@@ -277,19 +250,6 @@ describe('the newcomer guides show what vx prints', () => {
   const run = (...args: string[]) => at(ws, ENV, args)
   const runColour = (...args: string[]) => at(ws, COLOUR, args)
   const sh = (...args: string[]) => Bun.spawnSync({ cmd: args, cwd: ws, env: ENV }).exitCode
-  /** A line with its timings, CPU and memory blanked and its spacing folded. */
-  const loose = (line: string) =>
-    plain(line)
-      .replace(/[~+−-]?\d+(?:\.\d+)?(?:ms|s|%|[KMG]?B)(?=[\s)]|$)/g, '<n>')
-      .replace(/\s+/g, ' ')
-      .trim()
-  /** Each line of the sample is a line vx printed, and the sample keeps vx's colours. */
-  const holds = (sample: string, out: string) => {
-    expect(sample).toContain(String.fromCharCode(27))
-    const printedLines = out.split('\n').map(loose)
-    for (const line of sample.split('\n').filter((l) => plain(l).trim() !== ''))
-      expect(printedLines).toContain(loose(line))
-  }
   const config = (test: string) => `export default {
   tasks: {
     build: {
@@ -386,11 +346,7 @@ export default {
     expect(run('lock').code).toBe(0)
     expect(r.code).toBe(1)
     // The page runs vite; the fixture copies a file. vx's own lines are held.
-    const own = printed(page, 'vx run @demo/ui#build', 'but vite writes `dist/index.js`')
-      .split('\n')
-      .filter((l) => /^(?:\[vx\]|└─)/.test(plain(l)))
-    expect(own.length).toBe(2)
-    holds(own.join('\n'), r.out)
+    pictureHolds(picture(page, 'but vite writes `dist/index.js`'), r.out)
   })
 
   it('fix-a-lock-conflict: a run refuses the merged lock, vx lock writes it again', async () => {
@@ -410,11 +366,11 @@ export default {
     expect(sh('git', 'merge', '-q', 'other')).not.toBe(0)
     const refused = runColour('run', 'build', '--all')
     expect(refused.code).toBe(1)
-    expect(printed(page, 'vx run build --all')).toBe(refused.out.trim())
+    pictureHolds(picture(page, '\nvx run build --all\n'), refused.out)
     expect(sh('git', 'checkout', '--theirs', 'packages/ui/vx.config.mjs')).toBe(0)
     const locked = runColour('lock')
     expect(locked.code).toBe(0)
-    expect(sample(page, 'project configs →')).toBe(locked.out.trim())
+    pictureHolds(picture(page, 'Never edit the lock by hand'), locked.out)
   })
 })
 
@@ -501,25 +457,13 @@ describe("the sandboxing guide's failures", () => {
       } as TaskOutcome),
     ].join('\n')
   const page = readFileSync(path.join(GUIDES, '..', 'docs', 'sandboxing.mdx'), 'utf8')
-  // The page shows a recorded coloured run: compared without its colours,
-  // its typed command line, and with the run's own duration made stable.
-  const tab = (title: string): string =>
-    plain(sample(page.slice(page.indexOf(title)), 'vx run @demo/ui#build'))
-      .replace(/^\$ vx run @demo\/ui#build\n\n/, '')
-      .replace(/\(\d+ms\)/g, '(12ms)')
-  // vite's own output, as recorded: the lines between the frame's open and
-  // its violations. What vx draws around it is held to the formatter.
-  const tool = (shown: string): string => {
-    const lines = shown.split('\n')
-    const end = lines.findIndex((l) => l.startsWith('├─ SANDBOX VIOLATIONS'))
-    return lines.slice(1, end).join('\n')
-  }
   const ui = '/repo/packages/ui'
 
+  // Each picture's task, word, violations and fix are what vx's frame says.
   it('are the frames vx draws', () => {
     expect(page).toContain(`command: '${command}'`)
-    const one = tab('title="1. vite fails, and vx says why"')
-    expect(one).toBe(
+    pictureHolds(
+      picture(page, 'title="1. vite fails, and vx says why"'),
       frame(
         [
           `access(${ui}/vite.config.ts) = -1 ENOENT  [${ui}/vite.config.ts]`,
@@ -528,25 +472,26 @@ describe("the sandboxing guide's failures", () => {
           "vx: the sandbox hid paths outside the project that exist on this machine, which are not reported as violations: /repo/package.json. If the task reads one, grant it, e.g. `allow: { read: ['../../package.json'] }`.",
         ],
         { read: ['package.json', 'vite.config.ts'] },
-        tool(one),
+        '',
         3,
       ),
     )
-    const two = tab('title="2. Grant the config, run again"')
-    const temp = /\[(\/repo\/packages\/ui\/node_modules\/\.vite-temp\/[^\]]+)\]/.exec(two)![1]!
-    expect(two).toBe(
+    const two = picture(page, 'title="2. Grant the config, run again"')
+    const temp = /^openat\((\S+)\)/.exec(two.rows![0]!.violations![0]!)![1]!
+    pictureHolds(
+      two,
       frame(
         [`openat(${temp}) = a write no grant covers  [${temp}]`],
         { write: ['node_modules/.vite-temp/'] },
-        tool(two),
+        '',
       ),
     )
-    const three = tab('title="3. Grant the temp folder"')
-    expect(three).toBe(
+    pictureHolds(
+      picture(page, 'title="3. Grant the temp folder"'),
       frame(
         [`access(${ui}/public) = -1 ENOENT  [${ui}/public]`],
         { read: ['public'] },
-        tool(three),
+        '',
         1,
         // vite built: the violation alone failed it.
         true,
@@ -860,38 +805,6 @@ describe('the running patterns show what vx prints at phone width', () => {
   const vxSync = (...args: string[]) =>
     Bun.spawnSync({ cmd: [process.execPath, BIN, ...args], cwd: ws, env: ENV }).exitCode
   const guide = (rel: string) => readFileSync(path.join(GUIDES, rel), 'utf8')
-  // A figure is a time, a size or a usual time; the critical-path mark
-  // follows timing, which a fixture's shell does not share with vitest.
-  const loose = (line: string) =>
-    plain(line)
-      .replace(/[~+−-]?\d+(?:\.\d+)?(?:ms|s|%|[KMG]?B)(?=[\s)]|$)/g, '<n>')
-      .replace(/◆/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-  /** vx's own lines of a sample: its tables, summaries and frame edges, not the tool's. */
-  // A `vx:` step row shows only past 150 ms, which a fixture need not reach;
-  // so does the `Tasks` header over step rows alone.
-  const own = (sample: string) => {
-    const lines = sample.split('\n').map(plain)
-    const step = (l: string | undefined) => l !== undefined && / vx:\S/.test(l)
-    return sample.split('\n').filter((l, i) => {
-      const p = lines[i]!
-      if (step(p)) return false
-      if (/^ {2}Tasks\b/.test(p) && step(lines[i + 1])) {
-        let j = i + 1
-        while (step(lines[j])) j++
-        if (!/^ {12}\S/.test(lines[j] ?? '')) return false
-      }
-      return /^(?: {2}(?:Plan|Tasks|tasks|predicted)\b| {12}\S|\[vx\]|└─|┌─.* > failed)/.test(p)
-    })
-  }
-  const holds = (sample: string, out: string) => {
-    expect(sample).toContain(ESC)
-    const lines = own(sample)
-    expect(lines.length).toBeGreaterThan(0)
-    const printedLines = out.split('\n').map(loose)
-    for (const line of lines) expect(printedLines).toContain(loose(line))
-  }
   const config = (name: string, tasks: string) => `export default {
   name: '@demo/${name}',
   tasks: {
@@ -1091,6 +1004,6 @@ export default {
     expect(sh('git', 'reset', '-q', '--hard', 'HEAD~1')).toBe(0)
     expect(vxSync('lock')).toBe(0)
     expect(r.code).toBe(0)
-    holds(printed(page, 'vx pipeline pr --dry'), r.out)
+    pictureHolds(picture(page, '\nvx pipeline pr --dry\n'), r.out)
   })
 })

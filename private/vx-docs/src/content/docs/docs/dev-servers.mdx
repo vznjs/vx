@@ -8,7 +8,7 @@ import { serverLife } from '../../../components/docs/pictures/dev-servers.js'
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components'
 import Timeline from '../../../components/running/Timeline.astro'
 import { Levels, Deeper, Concept, Quiz, Compare, Takeaway, NextStep } from '../../../components/learn'
-import { RunStory, watch } from '../../../components/motion'
+import { RunStory, RunTable, Verdict, watch } from '../../../components/motion'
 
 Start the app's dev server, wait until it answers, check the page, stop the server. One command.
 
@@ -18,23 +18,14 @@ vx run smoke
 
 <Levels />
 
-```ansi title="vx run smoke"
-[2m$[0m vx run smoke
+<RunTable
+  rows={[
+    { task: '@demo/web#smoke', status: 'success', ms: 99, cmd: 'curl -sf http://localhost:5173/ -o /dev/null && echo "page served"', log: ['page served'] },
+    { task: '@demo/web#dev', status: 'stopped', ms: 383 },
+  ]}
+/>
 
-
-[2m┌─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;96;165;250msmoke[0m [2m>[0m $ curl -sf http://localhost:5173/ -o /dev/null && echo "page served"
-page served
-[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;96;165;250msmoke[0m [2m──[0m [2m(99ms)[0m [2msuccess[0m
-
-[2m┌─[0m [38;2;6;182;212m▸[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;147;197;253mdev[0m [2m>[0m $ vite --port 5173 --strictPort
-[2m├─[0m [1m[38;2;34;197;94mSTDOUT (since ready)[0m [2m──────────────────────────────────────[0m
-
-[2m  [32m➜[39m  [1mNetwork[22m[2m: use [22m[1m--host[22m[2m to expose[22m[0m
-
-[2m└─[0m [38;2;6;182;212m▸[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;147;197;253mdev[0m [2m──[0m [2m(383ms)[0m [2mstopped[0m
-```
-
-`smoke` passed against a live `vite`. `dev` started first, but its frame prints last, once the run ends. It closes **stopped**: the server stayed up until the check was done, then vx stopped it.
+`smoke` passed against a live `vite`. `dev` started first. It ends **stopped**: the server stayed up until the check was done, then vx stopped it.
 
 <Diagram {...serverLife} />
 
@@ -66,19 +57,7 @@ export default defineProject({
 <Aside type="caution" title="No cache on a server">
 A server never exits, so there is nothing to store. `vx lock` refuses `cache: true` on it:
 
-```ansi title="cache: true on dev"
-[2m$[0m vx lock
-
-[38;2;239;68;68m✗[0m [1mvx lock[0m  [38;2;203;213;225mlock not written[0m
-
-  [1mvx.config.ts:8:7[0m
-  [38;2;203;213;225mtasks.dev: [0m[1m`cache`[0m[38;2;203;213;225m is not allowed on a persistent task — persistent tasks don't terminate, so there's no exit to cache[0m
-
-    6 |       dependsOn: ['^build'],
-    7 |       exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' }, timeout: '30s' },
-  > 8 |       cache: true,
-      |       ^
-```
+<Verdict by="vx lock" tone="error" say={'lock not written'} detail={['vx.config.ts:8:7', "tasks.dev: `cache` is not allowed on a persistent task — persistent tasks don't terminate, so there's no exit to cache"]} />
 </Aside>
 
 <Takeaway>run your dev server as a task, with its libraries built first.</Takeaway>
@@ -102,39 +81,22 @@ Ready when `vite` prints `➜  Local:   http://localhost:5173/`. `smoke` finds t
 
 Without `readyWhen`, `curl` ran too early:
 
-```ansi title="persistent: {}"
-[2m$[0m vx run smoke
+<RunTable
+  rows={[
+    { task: '@demo/web#smoke', status: 'failed', ms: 13, error: ['exit 7'] },
+  ]}
+/>
 
-[2m┌─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;96;165;250msmoke[0m [2m>[0m $ curl -sf http://localhost:5173/ -o /dev/null && echo "page served"
-[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;96;165;250msmoke[0m [2m──[0m [2m(13ms)[0m [1m[38;2;239;68;68mfailed (exit 7)[0m
-```
-
-Read the frame: **failed (exit 7)**, curl's code for "could not connect".
+Read the task: **failed** with exit 7, curl's code for "could not connect".
 
 What if the line never comes? `exec.timeout` caps the wait. Here `readyWhen` looks for `Listening on`, a line `vite` never prints:
 
-```ansi title="readyWhen: 'Listening on', timeout: '3s'"
-[2m$[0m vx run smoke
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache     ±usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;239;68;68mfailed[0m  [2mno-cache[0m       [2m—[0m   [38;2;203;213;225m3.01s[0m     [2m—[0m      [2m—[0m       [2m—[0m       [38;2;203;213;225m1[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;147;197;253mdev[0m
-            [38;2;234;179;8mskipped[0m [2m—[0m              [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2m—[0m              [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250msmoke[0m [2m• blocked by @demo/web#dev[0m
-
-[2m┌─[0m [38;2;6;182;212m▸[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;147;197;253mdev[0m [2m>[0m [1m[38;2;239;68;68mfailed (never ready: timed out, exit 143)[0m
-
-[2mpackages/web $ vite --port 5173 --strictPort[0m
-
-[2m├─[0m [1mOUTPUT[0m [2m────────────────────────────────────────────────────[0m
-
-
-  [32m[1mVITE[22m v8.3.8[39m  [2mready in [0m[1m155[22m[2m[0m ms[22m
-
-  [32m➜[39m  [1mLocal[22m:   [36mhttp://localhost:[1m5173[22m/[39m
-[2m  [32m➜[39m  [1mNetwork[22m[2m: use [22m[1m--host[22m[2m to expose[22m
-[1m[38;2;234;179;8m[vx][0m[2m @demo/web#dev: not ready: no line matched readyWhen /Listening on/ within 3s; killed; the task's exec.timeout; raise it to give it longer[0m
-
-[2m└─[0m [38;2;6;182;212m▸[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;147;197;253mdev[0m [2m──[0m [2m(3.01s)[0m [1m[38;2;239;68;68mfailed (never ready: timed out, exit 143)[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#dev', status: 'failed', ms: 3010, error: ["[vx] @demo/web#dev: not ready: no line matched readyWhen /Listening on/ within 3s; killed; the task's exec.timeout; raise it to give it longer"] },
+    { task: '@demo/web#smoke', status: 'skipped', why: 'blocked by @demo/web#dev' },
+  ]}
+/>
 
 Read the `[vx]` line: vx names the pattern and the wait, and skips `smoke`, which needed the server.
 
@@ -176,28 +138,13 @@ vx watch dev
 
 Edit `packages/ui/src/index.ts` and save:
 
-```ansi title="after saving packages/ui/src/index.ts"
-[2m$[0m vx watch dev
+<RunTable
+  rows={[
+    { task: '@demo/web#dev', status: 'running', ms: 180, log: ['changed @demo/ui src/index.ts', '@demo/web#dev still running'] },
+  ]} title={'watching 2 projects · 2 tasks'}
+/>
 
-[2m┌─[0m [38;2;6;182;212m▸[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;147;197;253mdev[0m [2m>[0m $ vite --port 5173 --strictPort
-[38;2;6;182;212mwatching 2 projects · 2 tasks[0m
-
-  [32m[1mVITE[22m v8.3.8[39m  [2mready in [0m[1m147[22m[2m[0m ms[22m
-
-  [32m➜[39m  [1mLocal[22m:   [36mhttp://localhost:[1m5173[22m/[39m
-[0m[2m└─[0m [38;2;6;182;212m▸[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;147;197;253mdev[0m [2m──[0m [2m(180ms)[0m [38;2;6;182;212mrunning[0m
-
-[2m  [32m➜[39m  [1mNetwork[22m[2m: use [22m[1m--host[22m[2m to expose[22m
-[0m  [38;2;6;182;212m▸[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;147;197;253mdev[0m [2mrunning[0m
-
-[38;2;6;182;212mchanged @demo/ui src/index.ts[0m
-[2m┌─[0m [38;2;6;182;212m▸[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;147;197;253mdev[0m [2m>[0m $ vite --port 5173 --strictPort
-[2m└─[0m [38;2;6;182;212m▸[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;147;197;253mdev[0m [2m──[0m [38;2;6;182;212mstill running[0m
-
-  [38;2;6;182;212m▸[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;147;197;253mdev[0m [2mrunning[0m
-```
-
-vx rebuilt `@demo/ui` with no frame: a dependency that passes prints nothing. The `dev` frame reads **still running**: vx kept the server, and `vite` reloaded the page itself.
+vx rebuilt `@demo/ui` with no frame: a dependency that passes prints nothing. `dev` reads **still running**: vx kept the server, and `vite` reloaded the page itself.
 
 <Takeaway>edit a library and see it in the app without restarting anything.</Takeaway>
 

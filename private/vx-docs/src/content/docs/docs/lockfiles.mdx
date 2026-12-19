@@ -7,6 +7,7 @@ import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { lockfileSlices } from '../../../components/docs/pictures/lockfiles.ts'
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
+import { Report, RunTable, Verdict, WhyChain } from '../../../components/motion'
 
 Bump a dependency of one project. vx rebuilds that project and leaves the rest alone.
 
@@ -27,56 +28,32 @@ export default defineWorkspace({ plugins: [bun()] })
 <Walkthrough title="@demo/web bumps ms from 2.1.2 to 2.1.3">
 <Frame title="1. Install: vx sees the lockfile moved">
 
-```ansi title="after editing packages/web/package.json"
-[2m$[0m bun install
-[2m$[0m vx run build --all
-
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225mbun.lock changed since [0m[1m`vx lock`[0m[38;2;203;213;225m: run [0m[1m`vx lock`[0m
-```
+<Verdict by="vx run" tone="error" say={'bun.lock changed since `vx lock`: run `vx lock`'} />
 
 vx stops before running anything. A run never guesses from a lockfile it has not read.
 
 </Frame>
 <Frame title="2. Lock: vx reads the new install">
 
-```ansi title="vx lock"
-[2m$[0m vx lock
-
-[38;2;34;197;94m✓[0m [1mvx lock[0m  [38;2;203;213;225m1 project config → .vx/projects.lock, .vx/dependencies.lock[0m
-```
+<Verdict by="vx lock" tone="ok" say={'1 project config → .vx/projects.lock, .vx/dependencies.lock'} />
 
 Commit `.vx/dependencies.lock` with `bun.lock`.
 
 </Frame>
 <Frame title="3. Run: only @demo/web builds">
 
-```ansi title="the run after the bump"
-[2m$[0m vx run build --all --output-logs hash-only
-
-[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m922c5b5c2c3746a7[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'success' },
+  ]} title={'the run after the bump'}
+/>
 
 `@demo/web#build`: **success**, it ran. `ms` is in no other project's slice, so nothing else would run for it.
 
 </Frame>
 <Frame title="4. Ask why">
 
-```ansi title="vx why"
-[2m$[0m vx why @demo/web#build
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhy[0m[4m[58;2;110;118;129m [2m@demo/web#build[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mrun     [0m  [38;2;203;213;225m01a26214-8972-75e1-bcdb-2be430b985f2[0m
-  [2mthis run[0m  [38;2;203;213;225m2026-12-10T22:30:42.825Z · success · executed · key 922c5b5c2c3746a7[0m
-  [2mprevious[0m  [38;2;203;213;225m2026-12-10T22:30:42.432Z · success · executed · key 4fd57912a584ebc2[0m
-  [2mverdict [0m  [38;2;234;179;8mcache key changed: plugin @vzn/vx-lockfile/bun[0m
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m1 of 5[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mchange   kind    name                  before → after[0m
-  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mplugin[0m  [1m@vzn/vx-lockfile/bun[0m  [38;2;203;213;225mf37a91c0a5460a03 → 89490d5a5b05df9d[0m
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat to do[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [2mplugin  [0m  [38;2;203;213;225m@vzn/vx-lockfile keys on bun.lock, bunfig.toml, .npmrc: what this task reads of them moved; that plugin decides what goes into the key[0m
-```
+<WhyChain path={['bun.lock', '@demo/web#build']} verdict={'cache key changed: plugin @vzn/vx-lockfile/bun'} changes={[{ kind: 'plugin', name: '@vzn/vx-lockfile/bun', before: 'f37a91c0a5460a03', after: '89490d5a5b05df9d' }]} todo={'@vzn/vx-lockfile keys on bun.lock, bunfig.toml, .npmrc: what this task reads of them moved; that plugin decides what goes into the key'} />
 
 Read the **verdict**: `plugin @vzn/vx-lockfile/bun`. The install changed this project's dependencies.
 
@@ -138,17 +115,17 @@ Then run `vx lock` and commit what it writes.
 The plugin cuts the lockfile into one slice per project: the packages that project reaches.
 A slice goes into the keys of that project's tasks only.
 
-```ansi title="bump ms in @demo/web"
-[2m$[0m vx run build --all --output-logs hash-only
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'success' },
+  ]} title={'bump ms in @demo/web'}
+/>
 
-[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m922c5b5c2c3746a7[0m
-```
-
-```ansi title="bump clsx in @demo/ui"
-[2m$[0m vx run build --all --output-logs hash-only
-
-[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m9a209d80a4bb49ee[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'success' },
+  ]} title={'bump clsx in @demo/ui'}
+/>
 
 After the `clsx` bump, `@demo/web#build` runs too: it builds on `@demo/ui`, whose slice moved.
 `@demo/ui` has no build of its own yet; [Tasks](../tasks/) gives it one.
@@ -171,13 +148,7 @@ to vx, so `dependsOn: ['^build']` ("build my dependencies first") knows `@demo/u
 
 Without a plugin, projects go by their folder (`packages/ui`), and `vx lock` refuses a `^`. With `dependsOn: ['^build']` on `@demo/web#build`:
 
-```ansi title="no plugin in .vx/workspace.ts"
-[2m$[0m vx lock
-
-[38;2;239;68;68m✗[0m [1mvx lock[0m  [38;2;203;213;225mlock not written[0m
-
-  [38;2;203;213;225mpackages/web#build: ^build needs project edges; add pnpm()/bun()/npm()/yarn() from @vzn/vx-lockfile to plugins in .vx/workspace.ts and install so its lockfile exists, or a plugin that returns [0m[1m`deps`[0m
-```
+<Verdict by="vx lock" tone="error" say={'lock not written'} detail={['packages/web#build: ^build needs project edges; add pnpm()/bun()/npm()/yarn() from @vzn/vx-lockfile to plugins in .vx/workspace.ts and install so its lockfile exists, or a plugin that returns `deps`']} />
 
 <Takeaway>use `^build`: the lockfile tells vx that `@demo/ui` builds before `@demo/web`.</Takeaway>
 
@@ -186,13 +157,11 @@ Without a plugin, projects go by their folder (`packages/ui`), and `vx lock` ref
 `--affected` runs the projects a change touched. With a plugin, a lockfile change counts too: only the
 projects whose slice moved are affected.
 
-```ansi title="after the ms bump in @demo/web, before the commit"
-[2m$[0m vx show --affected=HEAD
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mProjects[0m[4m[58;2;110;118;129m [2m1[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [2mproject    dir           tasks[0m
-  [38;2;244;114;182m@demo/web[0m  [38;2;203;213;225mpackages/web[0m  [38;2;203;213;225m1 task[0m
-```
+<Report
+  sections={[
+    { label: 'affected', items: ['@demo/web'], focus: true },
+  ]}
+/>
 
 One project: `@demo/web`. Its slice moved; `@demo/ui`'s did not.
 
@@ -222,12 +191,12 @@ export default defineProject({
 
 Each name brings everything it depends on: a bump deep under `vite` still runs `build`.
 
-```ansi title="bump ms in packages/web/package.json"
-[2m$[0m vx run build test --all --output-logs hash-only
-
-[38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2ma8d83a050a64e167[0m
-[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m [2m136e7dc9c2e8515e[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'up-to-date' },
+    { task: '@demo/web#test', status: 'success' },
+  ]} title={'bump ms in packages/web/package.json'}
+/>
 
 `build` is **up-to-date**: `ms` is not in its list. `test` lists nothing, so it keys every dependency and runs.
 
@@ -277,14 +246,11 @@ export default defineWorkspace({ plugins: [bun({ scope: 'workspace' })] })
 
 With `'workspace'`, the same `ms` bump in `@demo/web` affects every project. Once `@demo/ui` has a build of its own, it is listed too:
 
-```ansi title="scope: 'workspace'"
-[2m$[0m vx show --affected=HEAD
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mProjects[0m[4m[58;2;110;118;129m [2m2[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [2mproject    dir           tasks[0m
-  [38;2;192;132;252m@demo/ui[0m   [38;2;203;213;225mpackages/ui[0m   [38;2;203;213;225m1 task[0m
-  [38;2;244;114;182m@demo/web[0m  [38;2;203;213;225mpackages/web[0m  [38;2;203;213;225m1 task[0m
-```
+<Report
+  sections={[
+    { label: 'affected', items: ['@demo/ui', '@demo/web'], focus: true },
+  ]}
+/>
 
 ### A tool every project uses
 
@@ -382,9 +348,7 @@ A project's `package.json` keys a task only when its `inputs.files` cover it: `*
 
   An edit to a patch then re-runs the task; `vx why` names it:
 
-  ```ansi
-  [2mverdict [0m  [38;2;234;179;8mcache key changed: file patches/x+1.0.0.patch[0m
-  ```
+  <WhyChain path={['patches/x+1.0.0.patch']} verdict={'cache key changed: file patches/x+1.0.0.patch'} />
 
 - **A file an install script writes** (`prisma generate`'s client, a node-gyp addon) is in no
   lockfile, so an install that changes it re-keys nothing.
