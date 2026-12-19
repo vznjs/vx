@@ -5362,6 +5362,89 @@ it('a worker lays a dependency’s outputs exactly as its entry holds them', asy
   }
 })
 
+// An entry keeps an empty folder: one an earlier run left under outputs on a
+// worker was saved with the task, or read by a dependant, and replayed by
+// every hit (2026-12-19).
+it('a worker removes empty folders under outputs, as a hit or a clean here does', async () => {
+  const root = await tmp()
+  for (const d of ['p/dist/v0', 'p/dist/v9', 'p/out/old', 'p/out/v', 'p/dist/keep/tmp'])
+    await mkdir(path.join(root, d), { recursive: true })
+  await writeFile(path.join(root, 'p/dist/v9/x.txt'), 'old')
+  await writeFile(path.join(root, 'p/out/v/s.txt'), 'old')
+  const served = servedRelay()
+  try {
+    const o = sealOrchestrator(
+      await join(served.url, R, 'orchestrator', null, undefined),
+      R,
+      secretProof('s'),
+    )
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root,
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => ({
+        async save() {},
+        async output() {
+          return null
+        },
+        async share() {
+          return false
+        },
+        async resend() {
+          return false
+        },
+        async restore() {
+          await writeFile(path.join(root, 'p/dist/a.txt'), 'd')
+          return []
+        },
+      }),
+    })
+    const order = {
+      task: 't',
+      runKey: runKey(R, 't'),
+      deps: [
+        {
+          task: 'd',
+          key: 'k-d',
+          project: 'p',
+          outputs: { files: ['dist/**', '!dist/keep/**'], workspaceFiles: [] },
+          nested: [],
+        },
+      ],
+      nested: [],
+      command: 'find p/dist p/out | sort > seen.txt && echo o > p/out/o.txt',
+      cwd: '',
+      project: 'p',
+      env: {},
+      outputs: { files: ['out/**'], workspaceFiles: [] },
+      cores: 1,
+      memory: 0,
+    } as unknown as RunOrder
+    let end: number | undefined
+    for (let i = 0; i < 100 && end === undefined; i++) {
+      for (const { from, body } of flat(await o.poll())) {
+        const m = body as { type: string; id?: string; result?: { exitCode: number } }
+        if (from === 'relay' && m.type === 'joined') {
+          await o.send(m.id!, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
+          await o.send(m.id!, { type: 'batch', n: 1, root, realRoot: root, tasks: [order] })
+        } else if (m.type === 'end') {
+          end = m.result!.exitCode
+          await o.send(from, { type: 'exit' })
+        }
+      }
+    }
+    expect(await code).toBe(0)
+    expect([end, await readFile(path.join(root, 'seen.txt'), 'utf8')]).toEqual([
+      0,
+      'p/dist\np/dist/a.txt\np/dist/keep\np/dist/keep/tmp\np/out\n',
+    ])
+  } finally {
+    await served.stop()
+  }
+})
+
 // A stopped run whose worker was lost before it answered the cancel waited
 // on that task forever (2026-10-22).
 it('a task stopped while its worker is lost ends as stopped', async () => {

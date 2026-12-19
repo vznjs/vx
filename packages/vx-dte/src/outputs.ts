@@ -3,18 +3,20 @@
 // are not saved as this one's.
 
 import { realpathSync } from 'node:fs'
-import { lstat, readdir, realpath, stat } from 'node:fs/promises'
+import { lstat, readdir, realpath, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { outputDirPrefixes, restorableOutput } from '@vzn/vx'
 
 /**
  * The files declared outputs name, workspace-relative: `files` under the
  * project, `workspaceFiles` under the root. A `!` glob drops what it matches.
+ * `emptyDirs` gets the empty directories the walk met.
  */
 export async function outputFiles(
   root: string,
   project: string,
   outputs: { readonly files: readonly string[]; readonly workspaceFiles: readonly string[] },
+  emptyDirs?: string[],
 ): Promise<string[]> {
   const found = new Set<string>()
   // Core's own matcher, so a glob means here what it means to a restore.
@@ -32,9 +34,13 @@ export async function outputFiles(
           // path there, and clearing one threw. quiet: a path that is not there
           // is no output
           if (err.code === 'ENOTDIR' && wanted(rel) && (await lstat(at).catch(() => null))) add(rel)
-          return []
+          return undefined
         },
       )
+      if (entries === undefined) return
+      // Only one the globs could fill: a `!` subtree's or a `*.js` glob's stays.
+      if (entries.length === 0 && rel !== '' && wanted(`${rel}/x`))
+        emptyDirs?.push(base === '' ? rel : `${base}/${rel}`)
       for (const e of entries) {
         const child = rel === '' ? e.name : `${rel}/${e.name}`
         if (e.isDirectory()) {
@@ -78,6 +84,54 @@ export async function outputFiles(
   await scan(project, outputs.files, 'project')
   await scan('', outputs.workspaceFiles, 'workspace')
   return [...found].sort()
+}
+
+/**
+ * Remove the directories a clear emptied (`left`: the files it removed) and
+ * the empty ones it met, bottom-up, as core's clean does: an entry keeps an
+ * empty directory, so one an earlier run left was saved and replayed by every
+ * hit. Only strictly below a glob's static root (`dist` for `dist/**`), where
+ * the globs could fill it (not a `!` subtree), never in a nested project, never
+ * one `keep` names (another entry's).
+ */
+export async function pruneDirs(
+  root: string,
+  project: string,
+  outputs: { readonly files: readonly string[]; readonly workspaceFiles: readonly string[] },
+  nested: readonly string[],
+  left: readonly string[],
+  emptyDirs: readonly string[],
+  keep: (dir: string) => boolean,
+): Promise<void> {
+  const roots = (base: string, globs: readonly string[]): string[] => {
+    const dirs = outputDirPrefixes(globs.filter((g) => !g.startsWith('!')))
+    // A glob with no static root (`**/dist/**`) reaches the whole tree: left alone.
+    if (dirs === null || dirs.includes('')) return []
+    return dirs.map((d) => (base === '' ? d : `${base}/${d}`))
+  }
+  const scope = [...roots(project, outputs.files), ...roots('', outputs.workspaceFiles)]
+  if (scope.length === 0) return
+  const fills = names(project, outputs)
+  const prunable = (dir: string): boolean =>
+    scope.some((r) => dir.startsWith(`${r}/`)) &&
+    fills(`${dir}/x`) &&
+    !nested.some((n) => dir === n || dir.startsWith(`${n}/`)) &&
+    !keep(dir)
+  let level = new Set([...left.map((f) => path.posix.dirname(f)), ...emptyDirs])
+  while (level.size > 0) {
+    const parents = new Set<string>()
+    await Promise.all(
+      [...level].filter(prunable).map(async (dir) => {
+        // quiet: a directory still holding something stays
+        const gone = await rmdir(path.join(root, dir)).then(
+          () => true,
+          (err: NodeJS.ErrnoException) => err.code === 'ENOENT',
+        )
+        if (gone) parents.add(path.posix.dirname(dir))
+      }),
+    )
+    level = parents
+  }
 }
 
 /**

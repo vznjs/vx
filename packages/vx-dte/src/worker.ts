@@ -39,7 +39,7 @@ import {
   type ToWorker,
   type WiredResult,
 } from './messages.js'
-import { leftUnder, names, outputFiles, trackedPastLinks } from './outputs.js'
+import { leftUnder, names, outputFiles, pruneDirs, trackedPastLinks } from './outputs.js'
 import { serverFit } from './server-fit.js'
 import { changedFiles, snapshot, unfilter } from './tree.js'
 import { sealWorker, type Proof } from './seal.js'
@@ -513,12 +513,21 @@ async function serve(
    * its restore writes).
    */
   const clearFor = async (d: DepOrder): Promise<void> => {
-    const under = await outputFiles(opts.root, d.project, d.outputs)
-    if (under.length === 0) return
+    const empty: string[] = []
+    const under = await outputFiles(opts.root, d.project, d.outputs, empty)
+    if (under.length === 0 && empty.length === 0) return
     const { cleared } = leftUnder(under, trackedPastLinks(opts.root, tracked), d.nested, [])
     // Asked at each file: a restore begun meanwhile laid its files there.
     const another = (f: string): boolean => [...holds].some(([k, held]) => k !== d.key && held(f))
-    for (const f of cleared) if (!another(f)) await rm(path.join(opts.root, f), { force: true })
+    const left: string[] = []
+    for (const f of cleared)
+      if (!another(f)) {
+        await rm(path.join(opts.root, f), { force: true })
+        left.push(f)
+      }
+    await pruneDirs(opts.root, d.project, d.outputs, d.nested, left, empty, (dir) =>
+      another(`${dir}/x`),
+    )
   }
 
   const runTask = async (m: RunOrder, free: () => void): Promise<void> => {
@@ -582,7 +591,8 @@ async function serve(
     // is a dependency's: an additive task (outputs over its upstream's tree)
     // found the files it builds on gone.
     const upstream = m.deps.map((d) => names(d.project, d.outputs))
-    const under = await outputFiles(opts.root, m.project, m.outputs)
+    const empty: string[] = []
+    const under = await outputFiles(opts.root, m.project, m.outputs, empty)
     const {
       cleared,
       held: upstreams,
@@ -601,6 +611,9 @@ async function serve(
         holds.delete(key)
       }
     for (const f of cleared) await rm(path.join(opts.root, f), { force: true })
+    await pruneDirs(opts.root, m.project, m.outputs, m.nested, cleared, empty, (dir) =>
+      [...upstream, ...holds.values()].some((held) => held(`${dir}/x`)),
+    )
     // Built here: the walls, real paths and grants are this machine's.
     const serves = (m.servers ?? []).map((sv) => sv.task)
     // Counted a user once its server is up: `onServer` makes the set.
