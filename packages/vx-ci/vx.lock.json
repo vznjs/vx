@@ -13,7 +13,8 @@
       "inputs": {
         "files": [
           "package.json",
-          "src/**"
+          "src/**",
+          "tsconfig.json"
         ]
       }
     },

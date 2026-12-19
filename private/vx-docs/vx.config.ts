@@ -69,7 +69,15 @@ export default defineProject({
           'bun --bun astro sync && oxlint --type-aware --type-check astro.config.mjs ec.config.mjs scripts src tests',
         env: { define: { ASTRO_TELEMETRY_DISABLED: '1', VX_DOCS_TYPES: '1' } },
         sandbox: {
-          ignore: { read: ['../../.gitignore'] },
+          // astro sync looks up for a workspace root; it needs none.
+          ignore: {
+            read: [
+              '../../.gitignore',
+              '../../package.json',
+              '../../tsconfig.json',
+              '../../bun.lock',
+            ],
+          },
           allow: {
             read: ['**/*'],
             write: ['.astro/**'],
