@@ -113,9 +113,10 @@ class RunStory extends HTMLElement {
     this.querySelector<HTMLElement>('.st-head-line')!.style.left = pct(Math.min(t, end), axis)
     this.toggleAttribute('data-done', done)
     const n = this.querySelector('.st-metric-n')!
-    if (step.metric !== undefined) n.textContent = done ? step.metric : n.textContent
-    else n.textContent = `${Math.min(t, end).toFixed(1)} ${story.axis.unit}`
+    // A step with its own headline shows it only once its run is over.
     if (done) n.textContent = metric(story, step)
+    else if (step.metric !== undefined) n.textContent = '…'
+    else n.textContent = `${Math.min(t, end).toFixed(1)} ${story.axis.unit}`
   }
 }
 
