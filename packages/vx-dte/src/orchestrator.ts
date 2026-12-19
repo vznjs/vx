@@ -10,7 +10,7 @@
 // as its own.
 
 import { realpathSync } from 'node:fs'
-import { realpath, rm } from 'node:fs/promises'
+import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import {
   hostPlatform,
@@ -48,7 +48,14 @@ import { Usage } from './usage.js'
 import { FEWEST_CORES, leaves, otherCores, Planner, type Need, type Size } from './plan/index.js'
 import { RelayError, unsent, type Participant } from './wire.js'
 import { ORCHESTRATOR, Trace } from './trace.js'
-import { leftUnder, names, outputFiles, pruneDirs, trackedPastLinks } from './outputs.js'
+import {
+  leftUnder,
+  names,
+  outputFiles,
+  pruneDirs,
+  removeLeft,
+  trackedPastLinks,
+} from './outputs.js'
 import { repoEnv } from './host.js'
 import { type Declared, LEARN_MS, type RecordedWorker, RunReport } from './report.js'
 
@@ -2109,8 +2116,7 @@ export class Orchestrator extends RunReport<Worker> {
         )
       const where = await at
       if (where === undefined) continue
-      if (where === path.join(this.realRoot, dir))
-        await rm(path.join(this.o.root, f), { force: true })
+      if (where === path.join(this.realRoot, dir)) await removeLeft(path.join(this.o.root, f))
       else
         this.warn(
           `dte: ${task}: kept ${f}, which the worker removed: a link on its path leads elsewhere`,
@@ -2141,7 +2147,7 @@ export class Orchestrator extends RunReport<Worker> {
     const empty: string[] = []
     const under = await outputFiles(this.o.root, project, job.req.outputs, empty)
     const { cleared } = leftUnder(under, trackedPastLinks(this.o.root, tree.files), nested, held)
-    for (const f of cleared) await rm(path.join(this.o.root, f), { force: true })
+    for (const f of cleared) await removeLeft(path.join(this.o.root, f))
     await pruneDirs(this.o.root, project, job.req.outputs, nested, cleared, empty, (dir) =>
       held.some((h) => h(`${dir}/x`)),
     )
