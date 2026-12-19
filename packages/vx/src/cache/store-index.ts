@@ -867,9 +867,11 @@ function attachStore(
         ix.db.prepare('ATTACH DATABASE ? AS store').run(':memory:')
         absent = true
       }
+      // The full wait for the switch: a new store's first opener holds its
+      // write lock while it makes the tables.
+      if (!inspecting) ix.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
       toWal(ix.db, 'store')
       if (inspecting) break
-      ix.db.exec('PRAGMA busy_timeout = 5000')
       // One stat, SQLite's: is the file open still the one at its name?
       const moved = new Int32Array(2)
       ix.db.fileControl('store', SQLITE_FCNTL_HAS_MOVED, moved)
