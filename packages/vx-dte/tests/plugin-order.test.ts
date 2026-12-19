@@ -408,12 +408,17 @@ async function plans(
   workers: NonNullable<NonNullable<Parameters<typeof dte>[0]>['workers']>,
   nodes: [string, string[], Record<string, unknown>, Partial<TaskNode>][],
   cached: string[] = [],
+  adapter = true,
 ): Promise<string | undefined> {
   const relay = serveRelay({ port: 0, hostname: '127.0.0.1' })
   const env = { run: process.env['VX_DTE_RUN'], secret: process.env['VX_DTE_SECRET'] }
   process.env['VX_DTE_RUN'] = crypto.randomUUID()
   process.env['VX_DTE_SECRET'] = 'place-secret'
-  const plugin = dte({ relay: relay.url, workers, adapter: { spawn: () => {} } })
+  const plugin = dte({
+    relay: relay.url,
+    workers,
+    ...(adapter ? { adapter: { spawn: () => {} } } : {}),
+  })
   const root = await mkdtemp(path.join(os.tmpdir(), 'vx-dte-place-'))
   try {
     await writeFile(path.join(root, 'f'), 'x')
@@ -488,6 +493,22 @@ it('refuses a plan whose task reads an uncached upstream’s files from a worker
   expect(await plans(workers, graph('alpha'), ['g#gen'])).toBeUndefined()
   // Naming no type, it runs again on the dependant's.
   expect(await plans(workers, graph())).toBeUndefined()
+}, 30_000)
+
+// With no adapter a worker joins as the first type of its platform: a task
+// naming another type waited forever for a worker none could start, unsaid.
+it('refuses a task naming a worker type no worker can join as, with no adapter', async () => {
+  const machines = { small: { max: 1, cpu: 1, memory: '1GB' } }
+  const workers = { linux: { machines }, gpu: { machines } }
+  const graph = (worker: string): Parameters<typeof plans>[1] => [
+    ['a#one', [], {}, { worker: 'linux' }],
+    ['a#two', ['a#one'], { worker }, { worker }],
+  ]
+  expect(await plans(workers, graph('gpu'), [], false)).toMatch(
+    /a#two runs on worker type 'gpu' \(exec.worker\), and with no adapter every worker joins on its own as the first type of its platform \(linux:/,
+  )
+  expect(await plans(workers, graph('linux'), [], false)).toBeUndefined()
+  expect(await plans(workers, graph('gpu'))).toBeUndefined()
 }, 30_000)
 
 it('refuses a plan whose task reads an uncached upstream’s files from a platform it does not declare', async () => {

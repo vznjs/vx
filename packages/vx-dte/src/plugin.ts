@@ -663,6 +663,20 @@ export function dte(options: DteOptions = {}) {
         throw new UserError(
           `dte(): ${bound.dependant} runs on ${where(graph.get(bound.dependant)!)} and reads what uncached ${bound.upstream} leaves where it runs, which cannot be there: its exec.worker or exec.platforms say ${where(graph.get(bound.upstream)!)}. Cache ${bound.upstream}, or run both alike`,
         )
+      // With no adapter every worker joins on its own, as the first type of
+      // its platform: a task placed on another type waited for a worker no
+      // one could start, and the run hung unsaid.
+      if (adapter === undefined && multi) {
+        const stuck = [...graph.values()].find(
+          (n) =>
+            n.config.exec?.command !== undefined &&
+            where(n) !== joinedPlace(undefined, platformOf(n)),
+        )
+        if (stuck !== undefined)
+          throw new UserError(
+            `dte(): ${stuck.id} runs on worker type '${stuck.worker}' (exec.worker), and with no adapter every worker joins on its own as the first type of its platform (${joinedPlace(undefined, platformOf(stuck))}). Give dte() an adapter that starts '${stuck.worker}' workers, or drop the exec.worker`,
+          )
+      }
       const ids = [...graph.values()]
         .filter((n) => n.config.exec?.command !== undefined)
         .map((n) => n.id)
