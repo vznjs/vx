@@ -518,9 +518,13 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
         let late = false
         stopImport = () => (late = true)
         let abandoned = false
+        let answered = false
+        const stop = new AbortController()
+        const asked = performance.now()
         const weights = (async () => {
           const hashes = [...new Set(timed.flatMap((id) => timedDefs.get(id) ?? []))]
-          const { timings: got, flaky } = await server.query(refs, hashes)
+          const { timings: got, flaky } = await server.query(refs, hashes, stop.signal)
+          answered = true
           if (flaky.size > 0 && !late) ctx.flaky(ids.filter((id) => flaky.has(defs.get(id) ?? '')))
           const timings = new Map<string, number>()
           const needs = new Map<string, TaskResources>()
@@ -540,6 +544,8 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
           const sha = `vx-history-server:${Bun.hash(JSON.stringify([...got])).toString(16)}`
           if (!provider.hasImported(sha)) provider.importTimings(sha, timings, needs, timedDefs)
           const fresh = await provider.resourcesFor(ids)
+          // Over by now: in `vx watch` the next run's reservations are set.
+          if (late) return undefined
           reservations = reservationsFor(nodes.keys(), fresh, options)
           return order(fresh)
         })().catch((err: unknown) => {
@@ -556,9 +562,14 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
         abandonQuery = () => {
           if (settled) return
           abandoned = true
-          ctx.warn(
-            `[vx] vx-history: the timings of the history server at ${shown(server.url)} were not applied: no answer before the run ended`,
-          )
+          stop.abort()
+          // A server merely slower than a short run is no fault to say; one
+          // silent past the bound teardown once waited is.
+          const waited = Math.round(performance.now() - asked)
+          if (!answered && waited >= UPLOAD_WAIT_MS)
+            ctx.warn(
+              `[vx] vx-history: the timings of the history server at ${shown(server.url)} were not applied: no answer in the ${waited} ms the run took`,
+            )
         }
         ctx.refine(weights)
       }

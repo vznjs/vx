@@ -106,7 +106,7 @@ A ref over the 512 characters a server takes is said and not read. The run reads
 
 The run starts on its local history and re-ranks the tasks not yet started when the answer lands. It never waits for it.
 
-A query that fails is said. The run's end never waits for one: an answer after it would order nothing, so a query still unanswered then is said and dropped.
+A query that fails is said. The run's end never waits for one: an answer after it would order nothing. A query still unanswered then is dropped, and said if it went 2 s or more unanswered.
 
 ### What a run sends
 

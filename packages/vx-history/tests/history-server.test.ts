@@ -1206,7 +1206,7 @@ describe('vx run with vxHistory({ url })', () => {
       await mkdir(path.join(other, 'pkg'), { recursive: true })
       await writeFile(
         path.join(other, 'pkg', 'vx.config.mjs'),
-        "export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: [] } } } }\n",
+        "export default { tasks: { build: { exec: { command: 'sleep 2.2' }, inputs: { files: [] } } } }\n",
       )
       await Bun.write(
         path.join(other, '.vx/workspace.mjs'),
@@ -1243,11 +1243,15 @@ describe('vx run with vxHistory({ url })', () => {
         new Response(cli.stderr).text(),
         cli.exited,
       ])
-      const said = `${out}${err}`.split('\n').filter((l) => l.startsWith('[vx] vx-history:'))
+      // The run outlasts the 2 s bound: the server is said, its time the run's.
+      const said = `${out}${err}`
+        .split('\n')
+        .filter((l) => l.startsWith('[vx] vx-history:'))
+        .map((l) => l.replace(/\d+ ms/, 'N ms'))
       expect([code, said, answered]).toEqual([
         0,
         [
-          `[vx] vx-history: the timings of the history server at ${at} were not applied: no answer before the run ended`,
+          `[vx] vx-history: the timings of the history server at ${at} were not applied: no answer in the N ms the run took`,
         ],
         false,
       ])

@@ -517,7 +517,11 @@ export class HistoryServer {
   private readonly limits = new Map<string, number>()
 
   /** Each held hash's numbers under the first of `refs` that holds them, and the flaky ones: one request a run. */
-  async query(refs: readonly string[], hashes: readonly string[]): Promise<Answer> {
+  async query(
+    refs: readonly string[],
+    hashes: readonly string[],
+    stop?: AbortSignal,
+  ): Promise<Answer> {
     // A hash the server cannot hold was a 400 for the whole query.
     hashes = hashes.filter(isOpaque)
     if (hashes.length === 0 || this.refused) return { timings: new Map(), flaky: new Set() }
@@ -525,7 +529,7 @@ export class HistoryServer {
       const res = await this.call(
         '/v1/timings/query',
         { ...this.named, refs, hashes: part },
-        undefined,
+        stop,
         sized,
       )
       const max = SMALL_ANSWER_BYTES + part.length * QUERY_BYTES_PER_HASH
