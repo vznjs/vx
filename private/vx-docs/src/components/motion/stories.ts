@@ -68,9 +68,9 @@ export const criticalPath: Story = {
       did: 'a fresh CI runner',
       say: 'vx does not know the times, so short lint and test tasks start first and the long chain waits.',
       bars: [
-        bar(0, 0, 3, 'run', 'ui#lint'),
-        bar(1, 0, 3, 'run', 'api#test'),
-        bar(0, 3, 5, 'run', 'api#lint'),
+        bar(0, 0, 3),
+        bar(1, 0, 3),
+        bar(0, 3, 5),
         bar(1, 3, 7, 'focus', 'ui#build'),
         bar(1, 7, 11, 'focus', 'web#build'),
         bar(1, 11, 15, 'focus', 'web#e2e'),
@@ -84,9 +84,9 @@ export const criticalPath: Story = {
         bar(0, 0, 4, 'focus', 'ui#build'),
         bar(0, 4, 8, 'focus', 'web#build'),
         bar(0, 8, 12, 'focus', 'web#e2e'),
-        bar(1, 0, 3, 'run', 'ui#lint'),
-        bar(1, 3, 6, 'run', 'api#test'),
-        bar(1, 6, 8, 'run', 'api#lint'),
+        bar(1, 0, 3),
+        bar(1, 3, 6),
+        bar(1, 6, 8),
       ],
       saved: { to: 15, label: '3.0 min saved' },
     },
@@ -96,7 +96,7 @@ export const criticalPath: Story = {
 
 // Remote cache: a push to main builds and stores; a pull request later
 // downloads the same results. Claim: CI builds a task once for everyone.
-const mainBuild = [bar(0, 0, 4, 'run', 'build'), bar(0, 4, 6, 'run', 'test')]
+const mainBuild = [bar(0, 0, 4), bar(0, 4, 6)]
 export const remoteCacheRun: Story = {
   id: 'remote-cache',
   command: 'vx run build test',
@@ -419,4 +419,58 @@ export const sandboxReads: GraphStory = {
     },
   ],
   caption: 'A sandboxed task sees only what you grant, so a hidden read fails and is named.',
+}
+
+// Distributed task execution: seven tasks, one chain (ui#build → web#build →
+// web#e2e, 10 min). Claim: workers split the run, it ends with the longest
+// chain plus one startup, and a run with nothing to do starts no machine.
+const oneMachine = [
+  bar(0, 0, 3, 'focus', 'ui#build'),
+  bar(0, 3, 5),
+  bar(0, 5, 9, 'focus', 'web#build'),
+  bar(0, 9, 12),
+  bar(0, 12, 14),
+  bar(0, 14, 17),
+  bar(0, 17, 20, 'focus', 'web#e2e'),
+]
+export const dteSpread: Story = {
+  id: 'dte',
+  command: 'vx run build test',
+  rows: ['CI job', 'worker 1', 'worker 2'],
+  axis: { end: 20.5, ticks: [0, 4, 8, 12, 16, 20], unit: 'min' },
+  metricLabel: 'run time',
+  steps: [
+    {
+      name: 'One machine',
+      did: 'without dte()',
+      say: 'The CI job runs all seven tasks itself. ui#build, web#build and web#e2e wait on each other: the longest chain.',
+      bars: oneMachine,
+    },
+    {
+      name: 'Two workers',
+      did: 'with dte()',
+      say: 'Two workers start and split the tasks. The run ends when the longest chain does.',
+      bars: [
+        ...ghosts(oneMachine),
+        bar(1, 0, 1, 'start'),
+        bar(1, 1, 4, 'focus', 'ui#build'),
+        bar(1, 4, 8, 'focus', 'web#build'),
+        bar(1, 8, 11, 'focus', 'web#e2e'),
+        bar(2, 0, 1, 'start'),
+        bar(2, 1, 3),
+        bar(2, 3, 6),
+        bar(2, 6, 8),
+        bar(2, 8, 11),
+      ],
+      saved: { to: 20, label: '9.0 min saved' },
+    },
+    {
+      name: 'No change',
+      did: 'push again',
+      say: 'Every result is in the cache, so vx starts no worker at all.',
+      bars: [hit(0, 0, 0.4, '7 from cache')],
+      metric: '0.4 min',
+    },
+  ],
+  caption: 'Workers end the run with its longest chain. A result in the cache needs no machine.',
 }

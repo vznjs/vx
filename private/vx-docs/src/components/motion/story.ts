@@ -72,16 +72,48 @@ export const metric = (story: Story, step: Step): string =>
 
 export const pct = (v: number, axis: number): string => `${((v / axis) * 100).toFixed(3)}%`
 
+// The narrowest plot a story gets, in px, on a phone and wider (measured at
+// 390 and 1280 px viewports), and a label's width at 11px mono.
+const PLOT_PX = { phone: 270, wide: 500 }
+const labelPx = (label: string): number => label.length * 6.7 + 15
+
+/** Where a bar's label fits whole: everywhere, only wider than a phone, or nowhere. */
+function barFit(story: Story, b: Bar): 'all' | 'wide' | 'none' {
+  const share = (b.end - b.start) / story.axis.end
+  const need = labelPx(b.label ?? '')
+  if (share * PLOT_PX.phone >= need) return 'all'
+  return share * PLOT_PX.wide >= need ? 'wide' : 'none'
+}
+const RANK = { all: 2, wide: 1, none: 0 } as const
+
+/** Where a step's labels show: all of them or none, so no bar reads as unnamed beside named ones. */
+export function labelFit(story: Story, step: Step): 'all' | 'wide' | 'none' {
+  let fit: 'all' | 'wide' | 'none' = 'all'
+  for (const b of step.bars) {
+    if (b.label === undefined) continue
+    const f = barFit(story, b)
+    if (RANK[f] < RANK[fit]) fit = f
+  }
+  return fit
+}
+
 /** One lane's bars as HTML, `t` units into the step's run. */
 export function laneHtml(story: Story, step: Step, row: number, t: number): string {
   const done = t >= ends(step)
   const end = story.axis.end
+  const fit = labelFit(story, step)
   return step.bars
     .filter((b) => b.row === row)
     .map((b) => {
       const grown = live(b) ? Math.max(0, Math.min(t, b.end) - b.start) : b.end - b.start
       const seen = !live(b) || t > b.start || done
-      const label = b.label === undefined ? '' : `<span class="lbl">${b.label}</span>`
+      // A labelled bar keeps its height when its words do not fit.
+      const label =
+        b.label === undefined
+          ? ''
+          : fit === 'none'
+            ? '<span class="lbl"></span>'
+            : `<span class="lbl${fit === 'wide' ? ' wide' : ''}">${b.label}</span>`
       const tag =
         b.tag === undefined
           ? ''

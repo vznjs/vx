@@ -5,12 +5,20 @@ import {
   caching,
   criticalPath,
   dependsRun,
+  dteSpread,
   inputsKey,
   remoteCacheRun,
   sandboxReads,
   watch,
 } from '../src/components/motion/stories.js'
-import { ends, laneHtml, live, type Step, type Story } from '../src/components/motion/story.js'
+import {
+  ends,
+  labelFit,
+  laneHtml,
+  live,
+  type Step,
+  type Story,
+} from '../src/components/motion/story.js'
 
 const STORIES = [caching, criticalPath, remoteCacheRun, watch]
 const ran = (s: Step) => s.bars.filter((b) => b.kind === 'run' || b.kind === 'focus')
@@ -127,5 +135,33 @@ describe('inputs and sandbox stories', () => {
     const run = sandboxReads.steps[1]!
     expect(edgeState(run, 'package.json', 'vite build')).toBe('blocked')
     expect(edgeState(run, 'src/', 'vite build')).toBe('lit')
+  })
+})
+
+describe('distributed task execution story', () => {
+  const chain = (s: Step) => s.bars.filter((b) => b.kind === 'focus')
+  it('workers end the run with the longest chain plus one startup', () => {
+    const [one, two] = dteSpread.steps
+    const length = chain(one!).reduce((n, b) => n + b.end - b.start, 0)
+    const startup = Math.max(...two!.bars.filter((b) => b.kind === 'start').map((b) => b.end))
+    expect(Math.max(...two!.bars.filter(live).map((b) => b.end))).toBe(length + startup)
+    expect(two!.saved?.to).toBe(Math.max(...one!.bars.filter(live).map((b) => b.end)))
+  })
+  it('a run with every result cached starts no worker', () => {
+    const last = dteSpread.steps.at(-1)!
+    expect(last.bars.every((b) => b.row === 0 && b.kind === 'hit')).toBe(true)
+  })
+})
+
+describe('bar labels', () => {
+  it('a step names all its bars or none, where they fit whole', () => {
+    expect(labelFit(dteSpread, dteSpread.steps[1]!)).toBe('wide')
+    expect(labelFit(criticalPath, criticalPath.steps[1]!)).toBe('wide')
+    const tight = {
+      ...dteSpread.steps[1]!,
+      bars: [{ row: 2, start: 1, end: 2, kind: 'run' as const, label: 'api#build' }],
+    }
+    expect(labelFit(dteSpread, tight)).toBe('none')
+    expect(laneHtml(dteSpread, tight, 2, 20)).not.toContain('api#build')
   })
 })

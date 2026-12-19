@@ -297,4 +297,7 @@ vx-graph-story {
   .vx-story .st-axis span:nth-child(even) {
     visibility: hidden;
   }
+  .vx-story .st-lane .lbl.wide {
+    visibility: hidden;
+  }
 }

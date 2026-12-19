@@ -8,6 +8,7 @@ export {
   caching,
   criticalPath,
   dependsRun,
+  dteSpread,
   inputsKey,
   remoteCacheRun,
   sandboxReads,
