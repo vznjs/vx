@@ -811,6 +811,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    */
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void {
     if (relPaths.length === 0) return
+    // In no partition, a `.gitignore` still rules the ones below it.
+    if (relPaths.some(isIgnoreFile)) this.rulesMayHaveMoved()
     for (const key of this.keys()) {
       if (key === workspaceRoot) {
         this.recordChanged(key, relPaths)
@@ -839,8 +841,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   private recordChanged(partitionDir: string, written: readonly string[]): void {
-    if (written.some((r) => r === '.gitignore' || r.endsWith('/.gitignore')))
-      this.rulesMayHaveMoved()
+    if (written.some(isIgnoreFile)) this.rulesMayHaveMoved()
     const relPaths = realNames(partitionDir, written)
     if (relPaths === undefined) {
       this.delete(partitionDir)
@@ -1161,11 +1162,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    */
   commandRan(partitionDir: string, dirs: readonly string[] | undefined): void {
     if (this.rulesMoved) return
-    if (
-      dirs === undefined ||
-      dirs.length === 0 ||
-      !dirs.every((d) => this.ignoredWhole(partitionDir, `${d}/-`))
-    )
+    if (dirs === undefined || !dirs.every((d) => this.ignoredWhole(partitionDir, `${d}/-`)))
       this.rulesMayHaveMoved()
   }
 
@@ -1286,6 +1283,8 @@ function takesPending(
   upTo.set(key, i)
   return false
 }
+
+const isIgnoreFile = (rel: string): boolean => rel === '.gitignore' || rel.endsWith('/.gitignore')
 
 /** No glob metacharacter — the entry names one exact path. */
 

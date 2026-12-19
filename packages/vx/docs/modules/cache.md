@@ -2198,9 +2198,9 @@ snapshot from `snapshotFor`, so no token, unless the path lies in a
 folder git ignored whole at the enumeration (`!! gen/`): no rule takes
 back a file there, so no listing gains it. Only a folder below the
 partition counts (an embedded repo in an ignored `vendor/` has rules of
-its own). A written `.gitignore`, a dropped partition, or any local
-command that may write past such folders (`commandRan`) ends that for
-the run, and drops the partitions it kept. Refused on any mark, six in
+its own). A written or restored `.gitignore` (in a partition or not), a
+dropped partition, or any command that may write past such folders
+(`commandRan`) ends that for the run, and drops the partitions it kept. Refused on any mark, six in
 seven of a cold 8,002-task bench run's keys stored no fold row, and the
 restore after derived them again (2026-11-11). `declarationDigest` does
 the same for the workspace partition, per `workspaceFiles` declaration:

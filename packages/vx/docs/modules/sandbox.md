@@ -2022,7 +2022,8 @@ export function mayWriteFingerprint(
   `~`) named without a link. A file-shaped grant binds its parent folder
   where it is absent.
   A grant elsewhere may reach git's own ignore rules, so it answers
-  undefined, as do `writeRoot` and no grant. The fact drop keeps a
+  undefined, as do `writeRoot` and no sandbox; a sandbox with no write
+  grant answers none. The fact drop keeps a
   listing when each lies in a folder git ignores whole (`orchestrator.md`).
 - `grantedWriteGlobs` is where a sandboxed task's write grants reach in
   its own project, as project-relative globs (`dir/**`), so the

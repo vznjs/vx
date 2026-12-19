@@ -12,7 +12,6 @@ import {
   type ServerSpec,
 } from '../exec/index.js'
 import type { TaskNode } from '../graph/index.js'
-import { ownWriteDirs } from '../sandbox/index.js'
 import { expandEnvNames, parseDuration, taskEnvSource } from '../util/index.js'
 
 /**
@@ -20,40 +19,38 @@ import { expandEnvNames, parseDuration, taskEnvSource } from '../util/index.js'
  * them (`undeclaredWriteReach`): the project's git snapshot and its index OIDs.
  * The next reader re-enumerates the project (one `git ls-files`) and hashes its
  * files by content; the per-declaration file-list memos are keyed on the
- * snapshot array, so they miss with it. `ran`: the reach is the command's own
- * (its write grants bound it), not an input a check found moved.
+ * snapshot array, so they miss with it. `own`: the folders the command's
+ * sandbox bound for its writes (`ownWriteDirs`, read before it ran), when
+ * the reach is the command's own, not an input a check found moved.
  */
 export function forgetUndeclaredWrites(
   node: TaskNode,
   gitFilesCache: GitFilesCache | undefined,
   reach: 'none' | 'project' | 'workspace',
-  ran = false,
+  own?: readonly string[],
 ): void {
   if (gitFilesCache === undefined || reach === 'none') return
   if (reach === 'workspace') {
     gitFilesCache.clear()
     return
   }
-  if (ran && writesOnlyIgnored(node, gitFilesCache)) return
+  // A sandbox that may write only in folders git ignores whole moves no listing.
+  if (own !== undefined && gitFilesCache.writesOnlyIgnored(node.projectDir, own)) return
   gitFilesCache.delete(node.projectDir)
   gitFilesCache.invalidateWorkspacePartition()
 }
 
 /**
- * Whether a sandbox lets the command write only in folders git ignores
- * whole (`ownWriteDirs`): no listing moves.
+ * A command ran: one that may write past folders git ignores whole
+ * (`own`, from `ownWriteDirs` before it ran) may have moved the ignore
+ * rules (`commandRan`).
  */
-function writesOnlyIgnored(node: TaskNode, gitFilesCache: GitFilesCache): boolean {
-  const dirs = ownWriteDirs(node)
-  return dirs !== undefined && gitFilesCache.writesOnlyIgnored(node.projectDir, dirs)
-}
-
-/**
- * A command ran on this machine: one that may write past folders git
- * ignores whole may have moved the ignore rules (`commandRan`).
- */
-export function noteCommandRan(node: TaskNode, gitFilesCache: GitFilesCache | undefined): void {
-  gitFilesCache?.commandRan(node.projectDir, ownWriteDirs(node))
+export function noteCommandRan(
+  node: TaskNode,
+  gitFilesCache: GitFilesCache | undefined,
+  own: readonly string[] | undefined,
+): void {
+  gitFilesCache?.commandRan(node.projectDir, own)
 }
 
 /** The two bin directories a task's PATH starts with: its own, then the root's (once when they coincide). */

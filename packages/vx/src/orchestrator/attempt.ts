@@ -69,7 +69,7 @@ import {
 import { failServer } from './persistent.js'
 import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
 import { failedOutputLog } from './output-log.js'
-import { mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
+import { mayWriteFingerprint, ownWriteDirs, undeclaredWriteReach } from '../sandbox/index.js'
 
 export interface FailedAttempt {
   endedAt: number
@@ -127,6 +127,8 @@ export async function runAttempts(
     args.executor.capabilities?.remote === true
       ? 'none'
       : undeclaredWriteReach(node, args.run.workspaceRoot)
+  // Read before the command runs: it may move a link its grants name.
+  const own = ownWriteDirs(node)
   const writesFingerprint =
     args.executor.capabilities?.remote !== true &&
     mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])
@@ -200,9 +202,9 @@ export async function runAttempts(
       leftRunning = true
       args.run.leftRunning?.(node)
     }
-    if (args.executor.capabilities?.remote !== true)
-      noteCommandRan(args.node, args.run.gitFilesCache)
-    forgetUndeclaredWrites(args.node, args.run.gitFilesCache, writeReach, true)
+    // A remote executor may give it back to run here.
+    noteCommandRan(args.node, args.run.gitFilesCache, own)
+    forgetUndeclaredWrites(args.node, args.run.gitFilesCache, writeReach, own)
     if (writesFingerprint) args.run.fingerprintWatch?.wrote()
     spentMs += result.durationMs
     queuedMs += result.queuedMs ?? 0

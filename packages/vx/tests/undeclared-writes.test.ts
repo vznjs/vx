@@ -393,7 +393,7 @@ describe('execute-task drops what the command may have written, and nothing else
       }) as TaskNode
     const grant = { read: ['.'], write: ['gen/'] }
     git.set(root, ['a.txt'])
-    forgetUndeclaredWrites(node(grant), git, 'project', true)
+    forgetUndeclaredWrites(node(grant), git, 'project', ownWriteDirs(node(grant)))
     expect(git.has(root)).toBe(true)
     // Not the command's own reach: a moved input's OIDs go.
     forgetUndeclaredWrites(node(grant), git, 'project')
@@ -402,7 +402,8 @@ describe('execute-task drops what the command may have written, and nothing else
     const fresh = new GitFilesCache()
     fresh.setIgnored(root, ['gen/'])
     fresh.set(root, ['a.txt'])
-    forgetUndeclaredWrites(node({ ...grant, writeRoot: true }), fresh, 'project', true)
+    const rooted = node({ ...grant, writeRoot: true })
+    forgetUndeclaredWrites(rooted, fresh, 'project', ownWriteDirs(rooted))
     expect(fresh.has(root)).toBe(false)
   })
 
@@ -425,7 +426,8 @@ describe('execute-task drops what the command may have written, and nothing else
     expect(ownWriteDirs(node(['gen/../src/']))).toBeUndefined()
     expect(ownWriteDirs(node(['./']))).toBeUndefined()
     expect(ownWriteDirs(node(['gen/'], true))).toBeUndefined()
-    expect(ownWriteDirs(node([]))).toBeUndefined()
+    // A sandbox with no write grant writes nothing.
+    expect(ownWriteDirs(node([]))).toEqual([])
   })
 
   it(

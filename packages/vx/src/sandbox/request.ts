@@ -1694,12 +1694,13 @@ export function grantedWriteGlobs(node: TaskNode): string[] | undefined {
  * (`gen/`, with its slash: no wildcard, brace, `..` or `~`) named without a link, since
  * the sandbox binds a grant's real path. A grant anywhere else may reach
  * git's own ignore rules (`core.excludesFile`, a linked config folder), so
- * it answers undefined, as do no sandbox and `writeRoot`.
+ * it answers undefined, as do no sandbox and `writeRoot`. A sandbox with
+ * no write grant writes nothing: none.
  */
 export function ownWriteDirs(node: TaskNode): string[] | undefined {
   const sandbox = node.config.exec?.sandbox
-  const grants = sandbox?.allow?.write ?? []
-  if (sandbox?.allow?.writeRoot === true || grants.length === 0) return undefined
+  if (sandbox === undefined || sandbox.allow?.writeRoot === true) return undefined
+  const grants = sandbox.allow?.write ?? []
   const realProject = toRealPath(node.projectDir)
   const dirs: string[] = []
   for (const grant of grants) {

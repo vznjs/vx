@@ -17,7 +17,12 @@ import { maskedStreams, secretMask, testTimerMs } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { commandWriteReach, mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
+import {
+  commandWriteReach,
+  mayWriteFingerprint,
+  ownWriteDirs,
+  undeclaredWriteReach,
+} from '../sandbox/index.js'
 import { encodeOutputLog, failedOutputHead, failedOutputTail } from './output-log.js'
 import { explainServerExit, timeServer } from './persistent.js'
 import { shellVerdict } from './shell-verdict.js'
@@ -229,7 +234,11 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     if (verdict !== undefined) lines.push(serverSecrets?.mask(verdict) ?? verdict)
     return lines
   }
+  // Before it spawns (it may move a link its grants name), and whether or
+  // not it gets ready: it may write from its first moment.
+  const own = ownWriteDirs(node)
   const spawn = runPersistent(persistentOpts)
+  noteCommandRan(args.node, args.run.gitFilesCache, own)
   // Said once if readiness is slow: a dependency's output is hidden unless
   // it fails, and with no `exec.timeout` the wait never ends, so a run
   // whose `readyWhen` never matched showed nothing at all.
@@ -325,7 +334,6 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   explainServerExit(child, (code) => exitNotes(code, child.signalCode ?? undefined))
   timeServer(child, spawn.liveMs, keptNow)
   args.run.persistentRegistry?.set(node.id, child)
-  noteCommandRan(args.node, args.run.gitFilesCache)
   forgetUndeclaredWrites(
     args.node,
     args.run.gitFilesCache,

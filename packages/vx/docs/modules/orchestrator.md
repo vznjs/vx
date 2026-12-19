@@ -835,8 +835,10 @@ deletes the project's git snapshot and its index OIDs, the
 workspace-wide partition;
 `'workspace'` clears every partition. A sandboxed task whose write
 grants all lie in folders of its project git ignored whole
-(`ownWriteDirs`, `writesOnlyIgnored`) drops only the file facts: no
-listing moves. A later `.gitignore` write drops those partitions too.
+(`ownWriteDirs`, read before the command runs, `writesOnlyIgnored`)
+drops only the file facts: no listing moves. Every command, a server's
+from its spawn, reports its grants (`commandRan`): one that may write
+past such folders may have moved git's ignore rules. A later `.gitignore` write drops those partitions too.
 A caller passing `'project'` for an input it found moved still drops
 the partition. The next reader
 re-enumerates (one `git ls-files`) and hashes by content. A task on a

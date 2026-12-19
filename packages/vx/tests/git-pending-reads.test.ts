@@ -119,3 +119,16 @@ it('a folder ignored at or above the partition is no rule of its own listing', (
   expect(cache.snapshotFor('/w/vendor/lib', [new Bun.Glob('src/**')])).toBeUndefined()
   expect(cache.writesOnlyIgnored('/w/vendor/lib', ['src'])).toBe(false)
 })
+
+it('a sandbox writing nothing moves no rules; a restored workspace .gitignore does', () => {
+  const cache = new GitFilesCache()
+  cache.setIgnored('/w', ['p/gen/'])
+  cache.set('/w/p', ['src/a.ts'])
+  const globs = [new Bun.Glob('gen/**')]
+  cache.markOutputsChanged('/w/p', ['gen/g.txt'])
+  cache.commandRan('/w/p', [])
+  expect(cache.snapshotFor('/w/p', globs)).toEqual(['src/a.ts'])
+  // In no partition: the root is no project here.
+  cache.markWorkspaceOutputsChanged('/w', ['.gitignore'])
+  expect(cache.snapshotFor('/w/p', globs)).toBeUndefined()
+})
