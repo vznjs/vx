@@ -18,7 +18,10 @@
         "sandbox": {
           "ignore": {
             "read": [
-              "../../.gitignore"
+              "../../.gitignore",
+              "../../package.json",
+              "../../tsconfig.json",
+              "../../bun.lock"
             ]
           },
           "allow": {

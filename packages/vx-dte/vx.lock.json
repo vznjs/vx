@@ -13,7 +13,8 @@
       "inputs": {
         "files": [
           "package.json",
-          "src/**"
+          "src/**",
+          "tsconfig.json"
         ]
       }
     },
@@ -22,7 +23,8 @@
       "inputs": {
         "files": [
           "README.md",
-          "package.json"
+          "package.json",
+          "tests/sim.ts"
         ]
       }
     },

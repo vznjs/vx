@@ -69,14 +69,15 @@ export default defineProject({
     build: {
       description: 'nothing to build — consumed as source',
       dependsOn: ['^build'],
-      inputs: { files: ['package.json', 'src/**'] },
+      inputs: { files: ['package.json', 'src/**', 'tsconfig.json'] },
     },
 
     // What @vzn/vx-docs reads from this package through its node_modules
-    // (the plugin pages): never run, its key reaches the site's tasks.
+    // (the plugin pages, and the sim scripts/hero-run.ts plays): never run,
+    // its key reaches the site's tasks.
     site: {
       description: 'the files the site reads from this package',
-      inputs: { files: ['README.md', 'package.json'] },
+      inputs: { files: ['README.md', 'package.json', 'tests/sim.ts'] },
     },
 
     // What @vzn/vx-dte-lab plays through its node_modules: the planner,

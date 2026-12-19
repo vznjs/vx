@@ -1,7 +1,7 @@
 {"version":10,"nestedWorkspaces":["examples/basic","examples/ci","examples/next","examples/turbo","examples/vite","private/vx-bench/real/astro","private/vx-bench/real/calcom","private/vx-bench/real/create-t3-turbo","private/vx-bench/real/medusa","private/vx-bench/real/novu","private/vx-bench/real/payload","private/vx-bench/real/react-email","private/vx-bench/real/refine","private/vx-bench/real/solid","private/vx-bench/real/strapi","private/vx-bench/real/tanstack-query","private/vx-bench/real/tanstack-router","private/vx-bench/real/unocss","private/vx-bench/real/vueuse"]}
 @vzn/vx-cache-server	{"path":"packages/vx-cache-server"}
-#uhxjlbs
-{"dependsOn":["^build"],"description":"nothing to build — consumed as source","inputs":{"files":["package.json","src/**"]}}
+#yyaognu
+{"dependsOn":["^build"],"description":"nothing to build — consumed as source","inputs":{"files":["package.json","src/**","tsconfig.json"]}}
 	build
 #1o9csrk
 {"dependsOn":["^build"]}
@@ -52,7 +52,7 @@
 {"cache":true,"dependsOn":["install"],"description":"bun test","exec":{"command":"bun test --only-failures --timeout=30000","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"sandbox":{"allow":{"read":["**/*"]}}},"inputs":{"files":["tests/**","wrangler.jsonc","package.json"]},"outputs":{"files":[]}}
 	test.bun
 @vzn/vx-migrate	{"path":"packages/vx-migrate"}
-#uhxjlbs
+#yyaognu
 	build
 #1o9csrk
 	install
@@ -110,7 +110,7 @@
 {"cache":true,"dependsOn":["install"],"description":"docker compose up, each server answering, then a clean stop","exec":{"command":"sh tests/smoke.sh"},"inputs":{"files":["package.json","compose.yaml","tests/smoke.sh"],"workspaceFiles":["packages/vx-dte-server/Dockerfile","packages/vx-dte-server/src/**","packages/vx-cache-server/Dockerfile","packages/vx-cache-server/src/**","packages/vx-history-server/Dockerfile","packages/vx-history-server/src/**","packages/vx-devtools/package.json","packages/vx-devtools/src/**"]},"outputs":{"files":[]}}
 	test.docker
 @vzn/vx-otel	{"path":"packages/vx-otel"}
-#uhxjlbs
+#yyaognu
 	build
 #1o9csrk
 	install
@@ -173,8 +173,8 @@
 #16td8t5
 {"cache":true,"dependsOn":["install"],"description":"oxfmt --check (no rewrite; CI-safe)","exec":{"command":"oxfmt --check .","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["**/*","!src/content/docs/all-features.md","!src/content/docs/api.md","!src/content/docs/architecture.md","!src/content/docs/benchmarks.md","!src/content/docs/caching.md","!src/content/docs/cli.md","!src/content/docs/compare/turbo-nx-support.md","!src/content/docs/comparison.md","!src/content/docs/execution.md","!src/content/docs/flows.md","!src/content/docs/optimizations.md","!src/content/docs/overview.md","!src/content/docs/parity.md","!src/content/docs/patterns.md","!src/content/docs/schema.md","!src/content/docs/security.md","!src/content/docs/switchboard.md","!src/content/docs/upstream-ledger.md","!src/content/docs/modules/**","!src/content/docs/design/**","!src/content/docs/plugins/**","!src/content/docs/cli/**","!src/content/docs/schema/**","!public/_img/**","!dist/**"]},"outputs":{"files":[]}}
 	lint.oxfmt
-#3rrc5sd
-{"cache":true,"dependsOn":["install","^site"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"bun --bun astro sync && oxlint --type-aware --type-check astro.config.mjs ec.config.mjs scripts src tests","env":{"define":{"ASTRO_TELEMETRY_DISABLED":"1","VX_DOCS_TYPES":"1"}},"sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"],"write":[".astro/**"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["astro.config.mjs","ec.config.mjs","scripts/**","src/**","!src/content/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+#3pii8h5
+{"cache":true,"dependsOn":["install","^site"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"bun --bun astro sync && oxlint --type-aware --type-check astro.config.mjs ec.config.mjs scripts src tests","env":{"define":{"ASTRO_TELEMETRY_DISABLED":"1","VX_DOCS_TYPES":"1"}},"sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"],"write":[".astro/**"]},"ignore":{"read":["../../.gitignore","../../package.json","../../tsconfig.json","../../bun.lock"]}}},"inputs":{"files":["astro.config.mjs","ec.config.mjs","scripts/**","src/**","!src/content/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
 #142fjfw
 {"dependsOn":["deploy"]}
@@ -669,7 +669,7 @@
 {"description":"the test helpers core's dependants import","inputs":{"files":["package.json","tests/helpers/**"]}}
 	testing
 @vzn/vx-cache	{"path":"packages/vx-cache"}
-#uhxjlbs
+#yyaognu
 	build
 #1o9csrk
 	install
@@ -804,7 +804,7 @@
 #2im0nbr
 	test.bun
 @vzn/vx-lockfile	{"path":"packages/vx-lockfile"}
-#uhxjlbs
+#yyaognu
 	build
 #1o9csrk
 	install
@@ -830,7 +830,7 @@
 {"cache":true,"dependsOn":["install","^testing"],"description":"bun test, shard 3 of 3","exec":{"command":"bun test --only-failures --timeout=30000 tests/bun-catalog-precise.test.ts tests/bun.test.ts tests/discover-parity.test.ts tests/discover.test.ts tests/entry-shapes.test.ts tests/ignored-member.test.ts tests/installed-tree.test.ts tests/io-refusals.test.ts tests/link-outside-root.test.ts tests/linked-dirs.test.ts tests/memo-identity.test.ts tests/npm-nested-workspace.test.ts tests/pnpm-manifest-files.test.ts tests/pnpm.test.ts tests/root-workspace-dep.test.ts tests/settings.test.ts tests/sparse-checkout.test.ts tests/yarn-bound-descriptor.test.ts tests/yarn-classic-workspace-deps.test.ts tests/yarn-numeric-range.test.ts","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["src/**","tests/**","package.json"]},"outputs":{"files":[]}}
 	test.bun.shard-3
 @vzn/vx-dte-server	{"path":"packages/vx-dte-server"}
-#uhxjlbs
+#yyaognu
 	build
 #1o9csrk
 	install
@@ -854,7 +854,7 @@
 {"cache":true,"dependsOn":["install"],"description":"docker build, then one run and the conformance suite through the container","exec":{"command":"sh tests/docker/smoke.sh"},"inputs":{"files":["package.json","Dockerfile","src/**","tests/docker/**","tests/conformance.ts"],"workspaceFiles":["packages/vx-devtools/package.json","packages/vx-devtools/src/**"]},"outputs":{"files":[]}}
 	test.docker
 @vzn/vx-ci	{"path":"packages/vx-ci"}
-#uhxjlbs
+#yyaognu
 	build
 #1o9csrk
 	install
@@ -874,7 +874,7 @@
 {"cache":true,"dependsOn":["install","^testing"],"description":"bun test","exec":{"command":"bun test --only-failures --timeout=30000","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","VX_CACHE_DIR":".vx/cache"}},"sandbox":{"allow":{"localBinding":true,"read":["**/*"],"systemInfo":["vfs.disk-space","net.link.addr"]}}},"inputs":{"files":["src/**","tests/**","package.json","bunfig.toml"]},"outputs":{"files":[]}}
 	test.bun
 @vzn/vx-history	{"path":"packages/vx-history"}
-#uhxjlbs
+#yyaognu
 	build
 #1o9csrk
 	install
@@ -921,7 +921,7 @@
 {"cache":true,"dependsOn":["install"],"description":"bun test","exec":{"command":"bun test --only-failures --timeout=30000","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"},"passThrough":["VX_REQUIRE_SANDBOX"]}},"inputs":{"files":["src/**","cases/**","package.json","tests/**"],"workspaceFiles":["packages/*/tests/*.test.ts"]},"outputs":{"files":[]}}
 	test.bun
 @vzn/vx-history-server	{"path":"packages/vx-history-server"}
-#uhxjlbs
+#yyaognu
 	build
 #1o9csrk
 	install
@@ -943,7 +943,7 @@
 #28hlb9v
 	test.docker
 @vzn/vx-dte	{"path":"packages/vx-dte"}
-#uhxjlbs
+#yyaognu
 	build
 #1o9csrk
 	install
@@ -960,7 +960,8 @@
 #2iedgf6
 {"description":"the planner and sim tests the DTE lab replays","inputs":{"files":["src/**","tests/**","scripts/**","package.json"]}}
 	sim
-#2an9k9g
+#j53yjyp
+{"description":"the files the site reads from this package","inputs":{"files":["README.md","package.json","tests/sim.ts"]}}
 	site
 #lewu2os
 	test
@@ -1031,7 +1032,7 @@
 #2im0nbr
 	test.bun
 @vzn/vx-devtools	{"path":"packages/vx-devtools"}
-#uhxjlbs
+#yyaognu
 	build
 #1o9csrk
 	install
