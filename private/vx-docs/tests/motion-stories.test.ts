@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { box, edgeState, runEnd, stageHeight } from '../src/components/motion/graph.js'
+import { barPct, cacheFlow, cachingRuns } from '../src/components/motion/result.js'
 import {
   affected,
   caching,
@@ -163,5 +164,24 @@ describe('bar labels', () => {
     }
     expect(labelFit(dteSpread, tight)).toBe('none')
     expect(laneHtml(dteSpread, tight, 2, 20)).not.toContain('api#build')
+  })
+})
+
+describe('run results', () => {
+  it('cachingRuns share one scale, and a bar never passes it', () => {
+    const scale = Math.max(...cachingRuns.map((r) => r.ms))
+    for (const r of cachingRuns) {
+      expect(r.scale).toBe(scale)
+      expect(Number.parseFloat(barPct(r))).toBeLessThanOrEqual(100)
+    }
+  })
+
+  it('a skipped tool never writes, and only a cache step copies back', () => {
+    for (const r of cachingRuns) {
+      if (r.run.state === 'skipped') expect(r.out.state).not.toBe('written')
+      if (r.out.state === 'copied') expect(cacheFlow(r)).toBe('restore')
+      expect(r.label).toContain(r.outcome)
+      expect(r.label).toContain(`${r.ms} ms`)
+    }
   })
 })

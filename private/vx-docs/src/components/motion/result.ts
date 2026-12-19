@@ -1,0 +1,116 @@
+// A run's result as a picture, in place of its terminal output: where the
+// bytes went (the files the task reads, the tool, the folder it writes, the
+// cache) and the word vx ended with. Terminal output changes with every tool
+// and release; this says only what the reader needs. `RunResult.astro` draws it.
+
+/** The word vx prints at the end of a task's line. */
+export type Outcome = 'success' | 'up-to-date' | 'restored-local' | 'failed'
+
+export type Part = 'src' | 'run' | 'out' | 'cache'
+
+export interface Result {
+  id: string
+  /** The task, as vx names it. */
+  task: string
+  /** The folder the task reads, the tool it runs, the folder it writes. */
+  reads: string
+  tool: string
+  writes: string
+  outcome: Outcome
+  /** The task's time, from a real run. */
+  ms: number
+  /** The longest run of the set, so pictures beside each other share one bar scale. */
+  scale: number
+  /** What each part did. */
+  src: { state: 'same' | 'edited' }
+  run: { state: 'ran' | 'skipped' | 'failed' }
+  out: { state: 'written' | 'kept' | 'copied' | 'gone' }
+  cache: { state: 'stored' | 'found' }
+  /** The parts the step is about: they take the accent, the rest stays grey. */
+  focus: Part[]
+  /** One sentence for a reader who cannot see the picture. */
+  label: string
+}
+
+/** Whether the tool did the work; a cache step's bar takes the accent. */
+export const fromCache = (r: Result): boolean => r.run.state === 'skipped'
+
+/** The time bar's length, at least a sliver so a 5 ms run is seen. */
+export const barPct = (r: Result): string => `${Math.max(2, (r.ms / r.scale) * 100).toFixed(1)}%`
+
+/** The words under each part. */
+export const SAYS = {
+  src: { same: 'unchanged', edited: 'edited' },
+  run: { ran: 'ran', skipped: 'did not run', failed: 'failed' },
+  out: { written: 'written', kept: 'already right', copied: 'copied back', gone: 'gone' },
+  cache: { stored: 'stored', found: 'key found' },
+} as const
+
+/** Which way the line between the output folder and the cache points. */
+export const cacheFlow = (r: Result): 'store' | 'restore' | 'none' =>
+  r.cache.state === 'stored' ? 'store' : r.out.state === 'copied' ? 'restore' : 'none'
+
+const ui = {
+  task: '@demo/ui#build',
+  reads: 'src/',
+  tool: 'vite build',
+  writes: 'dist/',
+  scale: 231,
+} as const
+
+// Caching walkthrough: one build, four runs. Times and words from the run
+// the page recorded.
+export const cachingRuns: Result[] = [
+  {
+    ...ui,
+    id: 'first-run',
+    focus: ['cache'],
+    outcome: 'success',
+    ms: 185,
+    src: { state: 'same' },
+    run: { state: 'ran' },
+    out: { state: 'written' },
+    cache: { state: 'stored' },
+    label:
+      'First run: vite build ran, wrote dist/, and vx stored dist/ in the cache. success, 185 ms.',
+  },
+  {
+    ...ui,
+    id: 'run-again',
+    focus: ['out', 'cache'],
+    outcome: 'up-to-date',
+    ms: 5,
+    src: { state: 'same' },
+    run: { state: 'skipped' },
+    out: { state: 'kept' },
+    cache: { state: 'found' },
+    label:
+      'Run again: vx found the key, dist/ is already what it stored, so vite did not run. up-to-date, 5 ms.',
+  },
+  {
+    ...ui,
+    id: 'dist-deleted',
+    focus: ['out', 'cache'],
+    outcome: 'restored-local',
+    ms: 10,
+    src: { state: 'same' },
+    run: { state: 'skipped' },
+    out: { state: 'copied' },
+    cache: { state: 'found' },
+    label:
+      'After deleting dist/: vx found the key and copied dist/ back from the cache; vite did not run. restored-local, 10 ms.',
+  },
+  {
+    ...ui,
+    id: 'src-edited',
+    focus: ['src'],
+    outcome: 'success',
+    ms: 231,
+    src: { state: 'edited' },
+    run: { state: 'ran' },
+    out: { state: 'written' },
+    cache: { state: 'stored' },
+    label:
+      'After editing src/index.ts: a new key, so vite build ran, wrote dist/, and vx stored it. success, 231 ms.',
+  },
+]

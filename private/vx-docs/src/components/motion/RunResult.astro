@@ -1,0 +1,81 @@
+---
+// A run's result as a picture (result.ts): the files the task reads, the
+// tool, the folder it writes and the cache, joined the way the bytes went,
+// then the word vx ended with and the time on one shared scale. No command,
+// no log: those change with every tool and release. The server draws the
+// end state; `run-result.ts` lights the path once when it comes on screen.
+import '../demos/widget.css'
+import './run-result.css'
+import { barPct, cacheFlow, fromCache, SAYS, type Part, type Result } from './result.js'
+
+interface Props {
+  result: Result
+}
+
+const { result: r } = Astro.props
+const flow = cacheFlow(r)
+const ran = r.run.state !== 'skipped'
+// The order the path lights in: the way the bytes went.
+const order: Part[] = ran ? ['src', 'run', 'out', 'cache'] : ['src', 'cache', 'out']
+const step = (p: Part) => {
+  const i = order.indexOf(p)
+  return i < 0 ? undefined : i
+}
+const node = (p: Part, name: string, say: string, state: string) => ({ p, name, say, state })
+const nodes = [
+  node('src', r.reads, SAYS.src[r.src.state], r.src.state),
+  node('run', r.tool, SAYS.run[r.run.state], r.run.state),
+  node('out', r.writes, SAYS.out[r.out.state], r.out.state),
+  node('cache', 'cache', SAYS.cache[r.cache.state], r.cache.state),
+]
+const focus = (p: Part) => r.focus.includes(p)
+const tone = r.outcome === 'failed' ? 'danger' : fromCache(r) ? 'accent' : 'ink'
+---
+
+<figure class="vx-demo not-content vx-result" data-result={r.id}>
+  <vx-run-result>
+    <div class="rr-head">
+      <span class="rr-task">{r.task}</span>
+      <span class="rr-outcome" data-tone={tone}>{r.outcome}</span>
+    </div>
+
+    <div class="rr-flow" role="img" aria-label={r.label}>
+      {
+        nodes.map((n) => (
+          <span
+            class="rr-node"
+            style={`grid-area:${n.p}${step(n.p) === undefined ? '' : `;--i:${step(n.p)}`}`}
+            data-part={n.p}
+            data-state={n.state}
+            data-focus={focus(n.p) ? '' : undefined}
+            data-idle={step(n.p) === undefined ? '' : undefined}
+            aria-hidden="true"
+          >
+            <span class="rr-name">{n.name}</span>
+            <span class="rr-say">{n.say}</span>
+          </span>
+        ))
+      }
+      <span class="rr-link" style="grid-area:a;--i:0.5" data-k="a" data-on={ran ? '' : undefined} aria-hidden="true" />
+      <span class="rr-link" style="grid-area:b;--i:1.5" data-k="b" data-on={ran ? '' : undefined} aria-hidden="true" />
+      <span
+        class="rr-link"
+        style={`grid-area:c;--i:${ran ? 2.5 : 0.5}`}
+        data-k="c"
+        data-flow={flow}
+        data-on={flow === 'none' ? undefined : ''}
+        data-focus={flow !== 'none' && focus('cache') ? '' : undefined}
+        aria-hidden="true"
+      />
+    </div>
+
+    <div class="rr-time" aria-hidden="true">
+      <span class="rr-bar"><span class="rr-fill" data-tone={tone} style={`--w:${barPct(r)}`} /></span>
+      <span class="rr-ms">{r.ms} ms</span>
+    </div>
+  </vx-run-result>
+</figure>
+
+<script>
+  import './run-result.ts'
+</script>

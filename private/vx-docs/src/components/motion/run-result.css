@@ -1,0 +1,217 @@
+/* The look of a run's result (RunResult.astro), the motion pictures' look
+   (run-story.css): grey is work, the accent is what the step is about, red
+   only a failure, faint dashes what did not happen. Theme tokens only. */
+
+vx-run-result {
+  display: block;
+  --rr-ink: color-mix(in srgb, var(--vx-fg) 55%, var(--vx-surface));
+  --rr-faint: color-mix(in srgb, var(--vx-fg) 14%, transparent);
+  --rr-ms: 320ms;
+}
+.vx-result .rr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1.25rem;
+  font-family: var(--vx-mono);
+  font-size: 13px;
+}
+.vx-result .rr-task {
+  color: var(--vx-muted);
+}
+.vx-result .rr-outcome {
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--rr-ink);
+  color: var(--vx-fg);
+}
+.vx-result .rr-outcome[data-tone='accent'] {
+  border-color: var(--vx-accent);
+  background: color-mix(in srgb, var(--vx-accent) 14%, transparent);
+}
+.vx-result .rr-outcome[data-tone='danger'] {
+  border-color: var(--vx-danger);
+  color: var(--vx-danger);
+}
+
+/* The flow: one row of four parts on a desktop. */
+.vx-result .rr-flow {
+  display: grid;
+  grid-template-columns: 1fr 2.25rem 1fr 2.25rem 1fr 2.25rem 1fr;
+  grid-template-areas: 'src a run b out c cache';
+  align-items: center;
+}
+.vx-result .rr-node {
+  display: grid;
+  gap: 0.15rem;
+  justify-items: center;
+  padding: 0.55rem 0.4rem;
+  border: 1.5px solid var(--rr-ink);
+  border-radius: 8px;
+  background: var(--vx-surface-2);
+  text-align: center;
+  min-width: 0;
+}
+.vx-result .rr-name {
+  font-family: var(--vx-mono);
+  font-size: 13px;
+  color: var(--vx-fg);
+  white-space: nowrap;
+}
+.vx-result .rr-say {
+  font-size: 12.5px;
+  color: var(--vx-muted);
+  white-space: nowrap;
+}
+.vx-result .rr-node[data-idle] {
+  border-style: dashed;
+  border-color: var(--rr-faint);
+  background: transparent;
+}
+.vx-result .rr-node[data-idle] .rr-name {
+  color: var(--vx-muted);
+}
+.vx-result .rr-node[data-focus] {
+  border-color: var(--vx-accent);
+  background: color-mix(in srgb, var(--vx-accent) 12%, var(--vx-surface-2));
+  box-shadow: inset 0 0 0 1px var(--vx-accent);
+}
+.vx-result .rr-node[data-focus] .rr-say {
+  color: var(--vx-fg);
+}
+.vx-result .rr-node[data-state='failed'] {
+  border-color: var(--vx-danger);
+}
+.vx-result .rr-node[data-state='failed'] .rr-say {
+  color: var(--vx-danger);
+}
+
+/* A link: a line with a head at its far end. `back` points the other way. */
+.vx-result .rr-link {
+  display: flex;
+  align-items: center;
+  height: 10px;
+  color: var(--rr-faint);
+}
+.vx-result .rr-link::before {
+  content: '';
+  flex: 1;
+  border-top: 1.5px dashed currentColor;
+}
+.vx-result .rr-link[data-on] {
+  color: var(--rr-ink);
+}
+.vx-result .rr-link[data-on]::before {
+  border-top-style: solid;
+}
+.vx-result .rr-link[data-on]::after {
+  content: '';
+  border: 5px solid transparent;
+  border-left: 7px solid currentColor;
+  border-right: 0;
+}
+.vx-result .rr-link[data-focus] {
+  color: var(--vx-accent);
+}
+.vx-result .rr-link[data-k='c'][data-flow='restore'] {
+  transform: scaleX(-1);
+}
+
+/* The time, on one scale for every picture of a set. */
+.vx-result .rr-time {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+.vx-result .rr-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--vx-fg) 6%, transparent);
+  overflow: hidden;
+}
+.vx-result .rr-fill {
+  display: block;
+  height: 100%;
+  width: var(--w);
+  border-radius: 4px;
+  background: var(--rr-ink);
+}
+.vx-result .rr-fill[data-tone='accent'] {
+  background: var(--vx-accent);
+}
+.vx-result .rr-fill[data-tone='danger'] {
+  background: var(--vx-danger);
+}
+.vx-result .rr-ms {
+  min-width: 4.5ch;
+  font-family: var(--vx-mono);
+  font-size: 13px;
+  color: var(--vx-fg);
+  text-align: right;
+}
+
+/* On a phone the flow turns at the tool: reads → tool, then down to the
+   output, and the cache sits left of it, so the store points left. */
+@media (max-width: 32rem) {
+  .vx-result .rr-flow {
+    grid-template-columns: 1fr 1.75rem 1fr;
+    grid-template-rows: auto 1.75rem auto;
+    grid-template-areas:
+      'src a run'
+      '. . b'
+      'cache c out';
+  }
+  .vx-result .rr-link[data-k='b'] {
+    flex-direction: column;
+    justify-self: center;
+    width: 10px;
+    height: 100%;
+  }
+  .vx-result .rr-link[data-k='b']::before {
+    border-top: 0;
+    border-left: 1.5px dashed currentColor;
+  }
+  .vx-result .rr-link[data-k='b'][data-on]::before {
+    border-left-style: solid;
+  }
+  .vx-result .rr-link[data-k='b'][data-on]::after {
+    border: 5px solid transparent;
+    border-top: 7px solid currentColor;
+    border-bottom: 0;
+  }
+  .vx-result .rr-link[data-k='c'][data-flow='store'] {
+    transform: scaleX(-1);
+  }
+  .vx-result .rr-link[data-k='c'][data-flow='restore'] {
+    transform: none;
+  }
+}
+
+/* Played once on screen (run-result.ts): the path lights part by part,
+   then the time bar fills. Without script or with reduced motion the end
+   state is drawn as is. */
+vx-run-result[data-arm] :is(.rr-node, .rr-link)[style*='--i'] {
+  opacity: 0.25;
+}
+vx-run-result[data-arm] .rr-fill {
+  width: 0;
+}
+vx-run-result[data-play] :is(.rr-node, .rr-link)[style*='--i'] {
+  opacity: 1;
+  transition: opacity var(--rr-ms) ease-out;
+  transition-delay: calc(var(--i) * var(--rr-ms));
+}
+vx-run-result[data-play] .rr-fill {
+  width: var(--w);
+  transition: width 600ms ease-out;
+  transition-delay: calc(4 * var(--rr-ms));
+}
+
+/* Inside a walkthrough frame the picture sits between its title and text. */
+.sl-markdown-content .vx-walk-frame .vx-result {
+  margin-block: 1rem;
+}
