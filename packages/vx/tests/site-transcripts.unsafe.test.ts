@@ -561,13 +561,17 @@ describe("the sandboxing guide's failures", () => {
   })
 })
 
-// The quickstart's two terminal lines, from the run its steps make: a root
+// The quickstart's pictures, from the run its steps make: a root
 // project, run twice, then a source edit.
 describe("the quickstart's output", () => {
   it('the second run is up-to-date, and vx why names the edited file', async () => {
     const page = readFileSync(path.resolve(GUIDES, '..', 'quickstart.mdx'), 'utf8')
-    const hit = /```ansi title="second run"\n(?:.*\n)*?(.*└─.*)\n/.exec(page)![1]!
-    const verdict = plain(/```ansi\n(?:.*\n)*?(.*verdict.*)\n/.exec(page)![1]!)
+    // The page draws its runs from the motion kit's data, and vx why as a chain.
+    const { quickstartRuns } = (await import(
+      path.resolve(GUIDES, '../../../components/motion/result.ts')
+    )) as { quickstartRuns: { outcome: string; task: string }[] }
+    for (const i of [0, 1, 2]) expect(page).toContain(`<RunResult result={quickstartRuns[${i}]} />`)
+    const verdict = /<WhyChain[^>]*verdict=\{'([^']*)'\}/.exec(page)![1]!
     const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-site-quickstart-'))
     try {
       await mkdir(path.join(dir, '.vx'))
@@ -623,21 +627,20 @@ describe("the quickstart's output", () => {
         }).stdout.toString() as string
       run('lock')
       run('run', 'build')
-      const ms = (t: string) => t.replace(/\(\d+ms\)/g, '(<ms>)')
-      expect(ms(runColour('run', 'build')).split('\n')).toContain(ms(hit))
-      // A restore replays the saved log too: the third run's sample showed
-      // the closing line alone.
-      const third = /```ansi title="third run"\n([\s\S]*?)```/.exec(page)![1]!
+      const close = (out: string) => /└─ (\S+) ── \(\d+ms\) (\S+)/.exec(plain(out))!.slice(1)
+      expect(close(runColour('run', 'build'))).toEqual([
+        quickstartRuns[1]!.task,
+        quickstartRuns[1]!.outcome,
+      ])
       await rm(path.join(dir, 'dist'), { recursive: true })
-      const restored = run('run', 'build')
-      expect([restored.includes('restored-local'), restored.includes('┌─')]).toEqual([
-        true,
-        plain(third).includes('┌─'),
+      expect(close(run('run', 'build'))).toEqual([
+        quickstartRuns[2]!.task,
+        quickstartRuns[2]!.outcome,
       ])
       await writeFile(path.join(dir, 'src/main.js'), '2\n')
       run('run', 'build')
       const why = runColour('why', 'build')
-      expect(plain(why).split('\n')).toContain(verdict)
+      expect(plain(why).replace(/\s+/g, ' ')).toContain(`verdict ${verdict}`)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -857,13 +860,6 @@ describe('the running patterns show what vx prints at phone width', () => {
   const vxSync = (...args: string[]) =>
     Bun.spawnSync({ cmd: [process.execPath, BIN, ...args], cwd: ws, env: ENV }).exitCode
   const guide = (rel: string) => readFileSync(path.join(GUIDES, rel), 'utf8')
-  /** The ansi block after `marker` on the page. */
-  const block = (page: string, marker: string) => {
-    const at = page.indexOf(marker)
-    expect(at).toBeGreaterThan(-1)
-    const open = page.indexOf('```ansi\n', at)
-    return page.slice(open + 8, page.indexOf('\n```', open + 8))
-  }
   // A figure is a time, a size or a usual time; the critical-path mark
   // follows timing, which a fixture's shell does not share with vitest.
   const loose = (line: string) =>
@@ -1004,10 +1000,10 @@ ${deps ? "      dependsOn: ['^build'],\n" : ''}      exec: { command: '${command
     expect(vxSync('cache', 'clean')).toBe(0)
     expect(sh('rm', '-rf', 'packages/ui/dist')).toBe(0)
     expect(race.code).toBe(1)
-    holds(block(page, '<TabItem label="Without ^build">'), race.out)
+    pictureHolds(picture(page, '<TabItem label="Without ^build">'), race.out)
     const ordered = await phone('run', 'build', '--filter', '@demo/web')
     expect(ordered.code).toBe(0)
-    holds(block(page, '<TabItem label="With ^build">'), ordered.out)
+    pictureHolds(picture(page, '<TabItem label="With ^build">'), ordered.out)
   })
 
   it('running-tasks: a filter brings what its tasks need', async () => {

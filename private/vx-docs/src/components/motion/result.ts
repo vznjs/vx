@@ -171,3 +171,38 @@ export const tally = (rows: Row[]): string => {
     .map(([k, w]) => `${k} ${w}`)
     .join(' · ')
 }
+
+// Quickstart walkthrough: the reader's own app, built three times.
+const app = {
+  task: 'my-app#build',
+  reads: 'src/',
+  tool: 'vite build',
+  writes: 'dist/',
+  scale: 626,
+} as const
+export const quickstartRuns: Result[] = [
+  {
+    ...cachingRuns[0]!,
+    ...app,
+    id: 'qs-first',
+    ms: 626,
+    label:
+      'First run: vite build ran, wrote dist/, and vx stored dist/ in the cache. success, 626 ms.',
+  },
+  {
+    ...cachingRuns[1]!,
+    ...app,
+    id: 'qs-again',
+    ms: 5,
+    label:
+      'Second run: vx found the key and dist/ is already what it stored, so vite did not run. up-to-date, 5 ms.',
+  },
+  {
+    ...cachingRuns[2]!,
+    ...app,
+    id: 'qs-restore',
+    ms: 10,
+    label:
+      'After deleting dist/: vx found the key and copied dist/ back from the cache; vite did not run. restored-local, 10 ms.',
+  },
+]

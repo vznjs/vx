@@ -410,3 +410,131 @@ vx-run-result[data-play] .rt-row {
   transition: opacity var(--rr-ms) ease-out;
   transition-delay: calc(var(--i) * var(--rr-ms));
 }
+
+.vx-verdict .vd-detail {
+  margin: 0.6rem 0 0 2.15rem;
+  font-family: var(--vx-mono);
+  font-size: 12.5px;
+  color: var(--vx-muted);
+  white-space: pre-wrap;
+}
+
+/* vx why (WhyChain.astro): the change travelling to the task. */
+.vx-why .wy-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0;
+}
+.vx-why .wy-node {
+  display: grid;
+  gap: 0.15rem;
+  justify-items: center;
+  padding: 0.5rem 0.8rem;
+  border: 1.5px solid var(--rr-ink, color-mix(in srgb, var(--vx-fg) 55%, var(--vx-surface)));
+  border-radius: 8px;
+  background: var(--vx-surface-2);
+}
+.vx-why .wy-node[data-cause] {
+  border-color: var(--vx-accent);
+  background: color-mix(in srgb, var(--vx-accent) 12%, var(--vx-surface-2));
+  box-shadow: inset 0 0 0 1px var(--vx-accent);
+}
+.vx-why .wy-node[data-cause] .rr-say {
+  color: var(--vx-fg);
+}
+.vx-why .wy-link {
+  display: flex;
+  align-items: center;
+  width: 2rem;
+  height: 10px;
+  color: color-mix(in srgb, var(--vx-fg) 55%, var(--vx-surface));
+}
+.vx-why .wy-link::before {
+  content: '';
+  flex: 1;
+  border-top: 1.5px solid currentColor;
+}
+.vx-why .wy-link::after {
+  content: '';
+  border: 5px solid transparent;
+  border-left: 7px solid currentColor;
+  border-right: 0;
+}
+.vx-why .wy-verdict {
+  margin: 1rem 0 0;
+  color: var(--vx-fg);
+}
+.vx-why .wy-changes {
+  display: grid;
+  margin-top: 0.75rem;
+}
+.vx-why .wy-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.75rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid color-mix(in srgb, var(--vx-fg) 8%, transparent);
+  font-family: var(--vx-mono);
+  font-size: 13px;
+}
+.vx-why .wy-kind {
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--vx-accent);
+  font-size: 12px;
+}
+.vx-why .wy-diff {
+  color: var(--vx-muted);
+}
+.vx-why .wy-old {
+  text-decoration: line-through;
+}
+
+/* A verb's report (Report.astro): a label, then its things as chips. */
+.vx-report .rp-rows {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.6rem 1rem;
+  align-items: baseline;
+}
+.vx-report .rp-row {
+  display: contents;
+}
+.vx-report .rp-label {
+  font-family: var(--vx-mono);
+  font-size: 12.5px;
+  color: var(--vx-muted);
+}
+.vx-report .rp-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.vx-report .rp-item {
+  padding: 0.1rem 0.55rem;
+  border-radius: 6px;
+  border: 1.5px solid color-mix(in srgb, var(--vx-fg) 22%, transparent);
+  background: var(--vx-surface-2);
+  font-family: var(--vx-mono);
+  font-size: 12.5px;
+  color: var(--vx-fg);
+  overflow-wrap: anywhere;
+}
+.vx-report .rp-row[data-focus] .rp-item {
+  border-color: var(--vx-accent);
+  background: color-mix(in srgb, var(--vx-accent) 12%, var(--vx-surface-2));
+}
+@media (max-width: 32rem) {
+  .vx-report .rp-rows {
+    grid-template-columns: 1fr;
+    gap: 0.3rem;
+  }
+  .vx-report .rp-row:not(:first-child) .rp-label {
+    margin-top: 0.5rem;
+  }
+  .vx-why .wy-link {
+    width: 1.25rem;
+  }
+}

@@ -16,7 +16,7 @@ import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../comp
 import { TaskGraph, GlobTester, ConfigExplorer } from '../../../components/play'
 import ErrorFinder from '../../../components/docs/troubleshooting/ErrorFinder.astro'
 import PmAdd from '../../../components/docs/PmAdd.astro'
-import { GraphStory, dependsRun, inputsKey } from '../../../components/motion'
+import { dependsRun, GraphStory, inputsKey, RunTable, Verdict } from '../../../components/motion'
 
 `@demo/web` has the quickstart's `build`; `@demo/ui` has no tasks yet. By
 the end of this page they lint, build in order, and skip work already done.
@@ -52,14 +52,13 @@ project that has it:
 vx lock
 ```
 
-```ansi
-[2m$[0m vx run lint --all
+<RunTable
+  rows={[
+    { task: '@demo/ui#lint', status: 'success', ms: 58 },
+  ]}
+/>
 
-[4m  [0m[1;4;38;2;167;139;250mTasks[0m[4m     [0m[4;38;2;148;163;184mstatus  cache       time   task[0m[4m[0m
-            [38;2;34;197;94msuccess[0m [38;2;148;163;184mno-cache[0m    [38;2;203;213;225m58ms[0m   [38;2;192;132;252m@demo/ui[0m[38;2;148;163;184m#[0m[38;2;232;121;249mlint[0m
-```
-
-The row says `success`. `no-cache` means vx ran it fresh, because you
+The task ends with `success`. vx ran it fresh, because you
 did not ask it to cache.
 
 <Takeaway>run any command through vx: a linter, a test runner, a script.</Takeaway>
@@ -116,13 +115,12 @@ export default defineProject({
 })
 ```
 
-```ansi
-[2m$[0m vx run build --all
-
-[4m  [0m[1;4;38;2;167;139;250mTasks[0m[4m     [0m[4;38;2;148;163;184mstatus  cache       time   task[0m[4m[0m
-            [38;2;34;197;94msuccess[0m [38;2;148;163;184mno-cache[0m   [38;2;203;213;225m321ms[0m   [38;2;192;132;252m@demo/ui[0m[38;2;148;163;184m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [38;2;148;163;184mno-cache[0m   [38;2;203;213;225m199ms[0m   [38;2;244;114;182m@demo/web[0m[38;2;148;163;184m#[0m[38;2;244;114;182mbuild[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 321 },
+    { task: '@demo/web#build', status: 'success', ms: 199 },
+  ]}
+/>
 
 `@demo/ui#build` ran first and held back `@demo/web#build` until it was
 done. Tasks with nothing between them run at the same time.
@@ -183,33 +181,12 @@ Pick a tab and watch the run.
 
 Both start at once. `vite` looks for `@demo/ui` before it is built:
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;239;68;68mfailed[0m  [2mmiss[0m       [38;2;203;213;225m187ms[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m194ms[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-
-[2m┌─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m>[0m [1m[38;2;239;68;68mfailed (exit 1)[0m
-
-[2mpackages/web $ vite build[0m
-
-[2m├─[0m [1mOUTPUT[0m [2m──────────────────────────────────────────────────[0m
-
-[36mvite v8.3.8 [32mbuilding client environment for production...[36m[39m
-transforming...
-[32m✓[0m 4 modules transformed.
-rendering chunks...
-computing gzip size...
-[2mdist/[0m[32mindex.html                [0m[1;2m0.13 kB[0m[2m │ gzip: 0.13 kB[0m
-[2mdist/[0m[2massets/[0m[36mindex-BSUu6s4j.js  [0m[1;2m0.76 kB[0m[2m │ gzip: 0.44 kB[0m
-
-[31m✗[39m Build failed in 40ms
-[31merror during build:
-[31mBuild failed with 1 error:
-
-[38;2;239;68;68mError: [vite]: Rolldown failed to resolve import "@demo/ui" from "/repo/packages/web/src/index.ts".[0m
-
-[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(187ms)[0m [1m[38;2;239;68;68mfailed (exit 1)[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'failed', ms: 187, error: ['Rolldown failed to resolve import "@demo/ui" from "/repo/packages/web/src/index.ts".'] },
+    { task: '@demo/ui#build', status: 'success', ms: 194 },
+  ]}
+/>
 
 </TabItem>
 <TabItem label="With ^build">
@@ -226,11 +203,12 @@ computing gzip size...
 
 `ui` builds first, then `web`:
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m184ms[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m199ms[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 184 },
+    { task: '@demo/web#build', status: 'success', ms: 199 },
+  ]}
+/>
 
 </TabItem>
 </Tabs>
@@ -268,18 +246,14 @@ outputs instead of running:
 Give `web`'s build the same three fields, then run it twice. The second
 run finds both keys:
 
-```ansi
-[2m$[0m vx run build --all
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'up-to-date' },
+    { task: '@demo/web#build', status: 'up-to-date' },
+  ]} ms={20}
+/>
 
-[4m  [0m[1;4;38;2;167;139;250mSummary[0m[4m                                       [0m[4;38;2;148;163;184mvx 0.0.0[0m
-  [38;2;148;163;184mtasks   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;34;197;94m2 success[0m [38;2;148;163;184m·[0m [38;2;148;163;184m2 total[0m
-  [38;2;148;163;184mcache   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;148;163;184mlocal[0m [38;2;34;197;94m2✓[0m
-  [38;2;148;163;184mtime    [0m  20ms
-```
-
-`2✓` is two hits. The run took 20 ms, because no `vite build` ran.
+Both are **up-to-date**: two hits. The run took 20 ms, because no `vite build` ran.
 
 Type globs and watch which files a task reads. Files of other projects never match:
 
@@ -299,29 +273,11 @@ Declared outputs are a promise. When the command ends:
 If `vite build` writes `dist/index.js` but you declared `dist/ui.js`, the
 task fails and nothing is saved:
 
-```ansi
-[2m$[0m vx run build --filter @demo/ui
-
-[4m  [0m[1;4;38;2;167;139;250mTasks[0m[4m     [0m[4;38;2;148;163;184mstatus  cache       time   task[0m[4m[0m
-            [38;2;239;68;68mfailed[0m  [38;2;148;163;184mmiss[0m       [38;2;203;213;225m271ms[0m   [38;2;192;132;252m@demo/ui[0m[38;2;148;163;184m#[0m[38;2;244;114;182mbuild[0m
-
-[38;2;148;163;184m┌─[0m [1;38;2;192;132;252m@demo/ui[0m[38;2;148;163;184m#[0m[1;38;2;244;114;182mbuild[0m [38;2;148;163;184m>[0m [1;38;2;239;68;68mfailed (exited 0, no file matched di[0m[1;38;2;239;68;68mst/ui.js)[0m
-
-[38;2;148;163;184mpackages/ui $ vite build[0m
-
-[38;2;148;163;184m├─[0m [1mOUTPUT[0m [38;2;148;163;184m──────────────────────────────────────────────[0m
-
-[36mvite v8.3.8 [0m[32mbuilding client environment for production..[0m[32m.[0m
-transforming...
-[32m✓[0m 2 modules transformed.
-rendering chunks...
-computing gzip size...
-[38;2;148;163;184mdist/[0m[36mindex.js  [0m[1;38;2;148;163;184m0.06 kB[0m[38;2;148;163;184m │ gzip: 0.08 kB[0m
-
-[32m✓ built in 65ms[0m
-
-[38;2;148;163;184m└─[0m [1;38;2;192;132;252m@demo/ui[0m[38;2;148;163;184m#[0m[1;38;2;244;114;182mbuild[0m [38;2;148;163;184m──[0m [38;2;148;163;184m(271ms)[0m [1;38;2;239;68;68mfailed (exited 0, no file m[0m[1;38;2;239;68;68matched dist/ui.js)[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'failed', ms: 271, error: ['exited 0, no file matched dist/ui.js'] },
+  ]}
+/>
 
 The row names the missing file. Fix the path, or the command.
 
@@ -422,37 +378,12 @@ build: {
 By default a failed task skips its transitive dependents and runs the
 rest, so one run shows every failure:
 
-```ansi
-[2m$[0m vx run build --all
-
-[4m  [0m[1;4;38;2;167;139;250mTasks[0m[4m     [0m[4;38;2;148;163;184mstatus  cache       time   task[0m[4m[0m
-            [38;2;239;68;68mfailed[0m  [38;2;148;163;184mmiss[0m       [38;2;203;213;225m169ms[0m   [38;2;192;132;252m@demo/ui[0m[38;2;148;163;184m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;234;179;8mskipped[0m [38;2;148;163;184m—[0m              [38;2;148;163;184m—[0m   [38;2;244;114;182m@demo/web[0m[38;2;148;163;184m#[0m[38;2;244;114;182mbuild[0m [38;2;148;163;184m•[0m[38;2;148;163;184m blocked by @demo/ui#build[0m
-
-[38;2;148;163;184m┌─[0m [1;38;2;192;132;252m@demo/ui[0m[38;2;148;163;184m#[0m[1;38;2;244;114;182mbuild[0m [38;2;148;163;184m>[0m [1;38;2;239;68;68mfailed (exit 1)[0m
-
-[38;2;148;163;184mpackages/ui $ vite build[0m
-
-[38;2;148;163;184m├─[0m [1mOUTPUT[0m [38;2;148;163;184m──────────────────────────────────────────────[0m
-
-[36mvite v8.3.8 [0m[32mbuilding client environment for production..[0m[32m.[0m
-transforming...
-[32m✓[0m 1 modules transformed.
-[31m✗[0m Build failed in 16ms
-[31merror during build:[0m
-[31mBuild failed with 1 error:[0m
-
-[31m[builtin:vite-transform] [0mExpected `)` but found `EOF`
-   [38;2;148;148;148m╭─[[0m src/index.ts:1:36 [38;2;148;148;148m][0m
-   [38;2;148;148;148m│[0m
- [38;2;148;148;148m1 │[0m [38;2;178;178;178mexport const greet = (name => name[0m
- [38;2;88;88;88m  │[0m                                    │
- [38;2;88;88;88m  │[0m                                    ╰─ `)` expected
-[38;2;148;148;148m───╯[0m
-
-
-[38;2;148;163;184m└─[0m [1;38;2;192;132;252m@demo/ui[0m[38;2;148;163;184m#[0m[1;38;2;244;114;182mbuild[0m [38;2;148;163;184m──[0m [38;2;148;163;184m(169ms)[0m [1;38;2;239;68;68mfailed (exit 1)[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'failed', ms: 169, error: ['Expected `)` but found `EOF`'] },
+    { task: '@demo/web#build', status: 'skipped', why: 'blocked by @demo/ui#build' },
+  ]}
+/>
 
 The skipped row names its blocker: `blocked by @demo/ui#build`. To
 stop everything at the first failure, add `--fail-fast`.
@@ -649,19 +580,7 @@ live in [Workspace](../workspace/).
 
 `vx lock` checks every config before it writes the lock. A mistake stops it and points at the line:
 
-```ansi title="vx lock"
-[38;2;239;68;68m✗[0m [1mvx lock[0m  [38;2;203;213;225mlock not written[0m
-
-  [1mpackages/web/vx.config.ts:7:7[0m
-  [38;2;203;213;225mtasks.build.outputs must be an object (fields: clean, files, workspaceFiles), not an array[0m
-
-    5 |       exec: { command: 'vite build' },
-    6 |       inputs: { files: ['src/**', 'vite.config.ts'] },
-  > 7 |       outputs: ['dist/**'],
-      |       ^
-
-  [2mfix[0m  [1muse `{ files: [...] }`[0m
-```
+<Verdict by="vx lock" tone="error" say={'lock not written'} detail={['packages/web/vx.config.ts:7:7', 'tasks.build.outputs must be an object (fields: clean, files, workspaceFiles), not an array']} fix={'use `{ files: [...] }`'} />
 
 Paste what vx printed, or open a code:
 
