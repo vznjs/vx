@@ -199,6 +199,7 @@ describe('execute-task drops what the command may have written, and nothing else
   async function survivors(
     config: TaskNode['config'],
     executor: TaskExecutor = localExecutor(),
+    ignored?: string[],
   ): Promise<{ partitions: string[]; said?: string[] }> {
     const dir = await addProject(root, 'app', { files: { 'config.json': 'X' } })
     const said: string[] = []
@@ -208,6 +209,7 @@ describe('execute-task drops what the command may have written, and nothing else
     const digest = await cache.memo.hashFile(path.join(dir, 'package.json'))
     const git = new GitFilesCache()
     git.setWorkspaceRoot(root)
+    if (ignored !== undefined) git.setIgnored(root, ignored)
     for (const p of [dir, OTHER, root]) {
       git.set(p, ['package.json'])
       git.setOids(p, new Map([[path.join(p, 'package.json'), digest]]))
@@ -313,6 +315,30 @@ describe('execute-task drops what the command may have written, and nothing else
         cache: true,
       }
       expect(await survivors(cached, ranHere)).toEqual(all)
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a sandbox that may write only in a folder git ignores whole drops nothing',
+    async () => {
+      const cfg = {
+        exec: { command: 'true', sandbox: { allow: { read: ['.'], write: ['gen/'] } } },
+      }
+      const all = { partitions: ['app', 'other', 'workspace'] }
+      expect(await survivors(cfg, ranHere, ['packages/app/gen/'])).toEqual(all)
+      await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })
+      // Ignored file by file, a new name there may be listed: its project goes.
+      expect(await survivors(cfg, ranHere, ['packages/app/gen/a.txt'])).toEqual({
+        partitions: ['other'],
+      })
+      await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })
+      const wider = {
+        exec: { command: 'true', sandbox: { allow: { read: ['.'], write: ['gen/', 'src/'] } } },
+      }
+      expect(await survivors(wider, ranHere, ['packages/app/gen/'])).toEqual({
+        partitions: ['other'],
+      })
     },
     TIMEOUT,
   )

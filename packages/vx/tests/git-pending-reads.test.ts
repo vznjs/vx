@@ -50,3 +50,22 @@ it('keeps a file identity until a write to it, and none hashed before one', () =
   cache.clear()
   expect(cache.identityOf('/p/a.txt')).toBeUndefined()
 })
+
+it('a write in a folder git ignores whole keeps the listing, until a .gitignore is written', () => {
+  const cache = new GitFilesCache()
+  cache.setIgnored('/w', ['p/gen/', 'p/x/c.txt'])
+  cache.set('/w/p', ['src/a.ts'])
+  const globs = [new Bun.Glob('src/**'), new Bun.Glob('gen/**'), new Bun.Glob('x/**')]
+  cache.markOutputsChanged('/w/p', ['gen/g.txt', 'gen/sub/h.txt'])
+  // No rule takes back a file whose folder is excluded: no listing gains it.
+  expect(cache.snapshotFor('/w/p', globs)).toEqual(['src/a.ts'])
+  // Ignored by name only: a new name beside it may be listed.
+  cache.markOutputsChanged('/w/p', ['x/d.txt'])
+  expect(cache.snapshotFor('/w/p', globs)).toBeUndefined()
+  cache.set('/w/p', ['src/a.ts'])
+  cache.markOutputsChanged('/w/p', ['gen/g.txt'])
+  expect(cache.snapshotFor('/w/p', globs)).toEqual(['src/a.ts'])
+  // The rules may have moved: the path passed over is read again.
+  cache.markOutputsChanged('/w/p', ['.gitignore'])
+  expect(cache.snapshotFor('/w/p', globs)).toBeUndefined()
+})

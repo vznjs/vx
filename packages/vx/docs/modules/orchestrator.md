@@ -833,7 +833,9 @@ run drops the facts it holds about where `undeclaredWriteReach`
 (`orchestrator.md`) says the task may have written: `'project'`
 deletes the project's git snapshot and its index OIDs, the
 workspace-wide partition;
-`'workspace'` clears every partition. The next reader
+`'workspace'` clears every partition. A sandboxed task whose write
+grants in its project all lie in folders git ignored whole
+(`writesOnlyIgnored`) drops only the file facts: no listing moves. The next reader
 re-enumerates (one `git ls-files`) and hashes by content. A task on a
 remote executor wrote on its own disk and drops nothing (item 743:
 turborepo#13788, `tests/undeclared-writes.test.ts`). Any task that

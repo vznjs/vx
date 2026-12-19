@@ -2068,6 +2068,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     digest: () => string | undefined,
   ): void
   snapshotFor(projectDir: string, inputGlobs: readonly Bun.Glob[]): readonly string[] | undefined
+  writesOnlyIgnored(partitionDir: string, relDirs: readonly string[]): boolean // each folder in one git ignored whole: drops only file facts
   get undecodableNames(): ReadonlySet<string> // listed paths whose names are not UTF-8 (lossy spelling)
   markUndecodable(absPaths: readonly string[]): void
   setGitVars(listing: string | null): void // the enumeration's `git var -l`
@@ -2192,7 +2193,10 @@ re-enumeration ends it for the run, and so does a save, clean or restore
 that writes a listed path. One that writes only outside the snapshot (a
 build's ignored `dist/`) leaves it: the listed files are as the digest
 names them, and a task whose input globs take a marked path gets no
-snapshot from `snapshotFor`, so no token. Refused on any mark, six in
+snapshot from `snapshotFor`, so no token, unless the path lies in a
+folder git ignored whole at the enumeration (`!! gen/`): no rule takes
+back a file there, so no listing gains it. A written `.gitignore` ends
+that for the run. Refused on any mark, six in
 seven of a cold 8,002-task bench run's keys stored no fold row, and the
 restore after derived them again (2026-11-11). `declarationDigest` does
 the same for the workspace partition, per `workspaceFiles` declaration:

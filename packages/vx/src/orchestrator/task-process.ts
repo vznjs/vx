@@ -12,6 +12,7 @@ import {
   type ServerSpec,
 } from '../exec/index.js'
 import type { TaskNode } from '../graph/index.js'
+import { grantedWriteGlobs } from '../sandbox/index.js'
 import { expandEnvNames, parseDuration, taskEnvSource } from '../util/index.js'
 
 /**
@@ -31,6 +32,16 @@ export function forgetUndeclaredWrites(
     gitFilesCache.clear()
     return
   }
+  // A sandbox that may write only in folders git ignores whole lists the same.
+  const granted = node.config.exec?.sandbox === undefined ? undefined : grantedWriteGlobs(node)
+  if (
+    granted !== undefined &&
+    gitFilesCache.writesOnlyIgnored(
+      node.projectDir,
+      granted.map((g) => g.slice(0, -'/**'.length)),
+    )
+  )
+    return
   gitFilesCache.delete(node.projectDir)
   gitFilesCache.invalidateWorkspacePartition()
 }

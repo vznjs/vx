@@ -667,6 +667,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
           : `${root}/`
         : undefined
     this.ignored = { root, base, paths, asked: new Map() }
+    this.ignoredDirs = undefined
   }
 
   /**
@@ -838,6 +839,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   private recordChanged(partitionDir: string, written: readonly string[]): void {
+    if (!this.rulesMoved && written.some((r) => r === '.gitignore' || r.endsWith('/.gitignore'))) {
+      // Paths `ignoredWhole` passed over are read again.
+      this.rulesMoved = true
+      this.read = new WeakMap()
+    }
     const relPaths = realNames(partitionDir, written)
     if (relPaths === undefined) {
       this.delete(partitionDir)
@@ -1121,9 +1127,47 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const snap = this.get(projectDir)
     if (snap === undefined) return undefined
     const pending = this.changed.get(projectDir)
-    if (pending !== undefined && this.pendingMatch(pending, inputGlobs)) return undefined
+    if (pending !== undefined && this.pendingMatch(projectDir, pending, inputGlobs))
+      return undefined
     return snap
   }
+
+  /**
+   * Whether `rel` (under `partitionDir`) lies in a directory git ignored whole
+   * at the enumeration (`!! gen/`, listed only when nothing in it is tracked):
+   * no write there adds to or takes from a listing, since no rule can take
+   * back a file whose directory is excluded. Until a task writes a
+   * `.gitignore`: the rules may then have moved.
+   */
+  private ignoredWhole(partitionDir: string, rel: string): boolean {
+    const ig = this.ignored
+    if (ig === null || this.rulesMoved) return false
+    let dirs = this.ignoredDirs
+    if (dirs === undefined)
+      this.ignoredDirs = dirs = new Set(ig.paths.filter((p) => p.endsWith('/')))
+    if (dirs.size === 0) return false
+    const at = relPosix(ig.root, path.resolve(partitionDir, rel))
+    if (at.startsWith('../')) return false
+    for (let i = at.indexOf('/'); i > 0; i = at.indexOf('/', i + 1))
+      if (dirs.has(at.slice(0, i + 1))) return true
+    return false
+  }
+
+  /**
+   * Whether every directory of `relDirs` (under `partitionDir`) lies in one
+   * git ignored whole (`ignoredWhole`): a command that may write only there
+   * moves no listing and no index OID, only the facts about files, which go.
+   */
+  writesOnlyIgnored(partitionDir: string, relDirs: readonly string[]): boolean {
+    if (relDirs.length === 0 || !relDirs.every((d) => this.ignoredWhole(partitionDir, `${d}/-`)))
+      return false
+    this.forgetFacts()
+    return true
+  }
+
+  private ignoredDirs: ReadonlySet<string> | undefined
+  /** A `.gitignore` was written this run: `ignoredWhole` answers no more. */
+  private rulesMoved = false
 
   /**
    * How far each glob has read a `changed` list, -1 once it matched: the
@@ -1131,16 +1175,20 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * once. Every task asked again from the start: 9000 tasks writing into
    * one project cost 10 s of reads (2026-10-25).
    */
-  private readonly read = new WeakMap<readonly string[], Map<Bun.Glob, number>>()
+  private read = new WeakMap<readonly string[], Map<Bun.Glob, number>>()
 
-  private pendingMatch(pending: readonly string[], globs: readonly Bun.Glob[]): boolean {
+  private pendingMatch(
+    partitionDir: string,
+    pending: readonly string[],
+    globs: readonly Bun.Glob[],
+  ): boolean {
     let upTo = this.read.get(pending)
     if (upTo === undefined) this.read.set(pending, (upTo = new Map()))
     for (const g of globs) {
       let i = upTo.get(g) ?? 0
       if (i < 0) return true
       for (; i < pending.length; i++)
-        if (g.match(pending[i]!)) {
+        if (g.match(pending[i]!) && !this.ignoredWhole(partitionDir, pending[i]!)) {
           upTo.set(g, -1)
           return true
         }
