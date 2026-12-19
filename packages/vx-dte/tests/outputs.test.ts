@@ -12,7 +12,7 @@ await mock.module('node:fs/promises', () => ({
     return realReaddir(dir, opts)
   },
 }))
-const { leftUnder, outputFiles, trackedPastLinks } = await import('../src/outputs.js')
+const { leftUnder, outputFiles, removeLeft, trackedPastLinks } = await import('../src/outputs.js')
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vx-dte-outputs-'))
 afterAll(() => fs.rm(root, { recursive: true, force: true }))
@@ -113,4 +113,20 @@ it('keeps a committed file reached through a linked output directory', async () 
   const { cleared, committed } = leftUnder(under, tracked, [], [])
   expect(committed).toEqual(['k/dist/away', 'k/dist/logo.txt'])
   expect(cleared).toEqual(['k/dist/a.js'])
+})
+
+// A leftover in a folder made read-only (`chmod -R a-w dist`) failed a
+// non-root worker's clear, where core's clean opens the folder for it
+// (2026-12-19). Root skips the mode check, so it holds only off root.
+it('removes a leftover from a read-only folder of this user’s and gives the mode back', async () => {
+  const dir = path.join(root, 'ro/dist/v0')
+  await fs.mkdir(dir, { recursive: true })
+  await fs.writeFile(path.join(dir, 'old.txt'), 'old')
+  await fs.chmod(dir, 0o555)
+  try {
+    await removeLeft(path.join(dir, 'old.txt'))
+    expect([await fs.readdir(dir), (await fs.stat(dir)).mode & 0o777]).toEqual([[], 0o555])
+  } finally {
+    await fs.chmod(dir, 0o755)
+  }
 })

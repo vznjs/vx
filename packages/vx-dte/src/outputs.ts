@@ -3,7 +3,7 @@
 // are not saved as this one's.
 
 import { realpathSync } from 'node:fs'
-import { lstat, readdir, realpath, rmdir, stat } from 'node:fs/promises'
+import { chmod, lstat, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { outputDirPrefixes, restorableOutput } from '@vzn/vx'
 
@@ -84,6 +84,29 @@ export async function outputFiles(
   await scan(project, outputs.files, 'project')
   await scan('', outputs.workspaceFiles, 'workspace')
   return [...found].sort()
+}
+
+/**
+ * Remove a file an earlier run left, as core's clean does: in a folder of
+ * this user's made read-only (`chmod -R a-w dist`), the folder is opened for
+ * the remove and given its mode back. A non-root worker failed the task there,
+ * and the run waited for another worker.
+ */
+export async function removeLeft(abs: string): Promise<void> {
+  try {
+    await rm(abs, { force: true })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EACCES') throw err
+    const dir = path.dirname(abs)
+    const { mode } = await stat(dir)
+    await chmod(dir, mode | 0o700)
+    try {
+      await rm(abs, { force: true })
+    } finally {
+      // quiet: the remove's own error is the one worth reporting
+      await chmod(dir, mode & 0o7777).catch(() => {})
+    }
+  }
 }
 
 /**
