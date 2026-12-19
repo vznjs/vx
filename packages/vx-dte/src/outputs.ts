@@ -92,12 +92,16 @@ export async function outputFiles(
  * the remove and given its mode back. A non-root worker failed the task there,
  * and the run waited for another worker.
  */
-export async function removeLeft(abs: string): Promise<void> {
-  await opened(abs, () => rm(abs, { force: true }))
+export async function removeLeft(abs: string, keepOpen = false): Promise<void> {
+  await opened(abs, () => rm(abs, { force: true }), keepOpen)
 }
 
-/** `act` on `abs`, once more with its folder opened (and its mode given back) on EACCES. */
-async function opened(abs: string, act: () => Promise<void>): Promise<void> {
+/**
+ * `act` on `abs`, once more with its folder opened on EACCES, its mode given
+ * back unless `keepOpen`: the task's command runs next, and a `dist` given
+ * back read-only refused its own write, as core's clean before a run keeps it.
+ */
+async function opened(abs: string, act: () => Promise<void>, keepOpen = false): Promise<void> {
   try {
     await act()
   } catch (err) {
@@ -105,11 +109,13 @@ async function opened(abs: string, act: () => Promise<void>): Promise<void> {
     const dir = path.dirname(abs)
     const { mode } = await stat(dir)
     await chmod(dir, mode | 0o700)
+    let done = false
     try {
       await act()
+      done = true
     } finally {
       // quiet: the act's own error is the one worth reporting
-      await chmod(dir, mode & 0o7777).catch(() => {})
+      if (!(keepOpen && done)) await chmod(dir, mode & 0o7777).catch(() => {})
     }
   }
 }
@@ -130,6 +136,7 @@ export async function pruneDirs(
   left: readonly string[],
   emptyDirs: readonly string[],
   keep: (dir: string) => boolean,
+  keepOpen = false,
 ): Promise<void> {
   const roots = (base: string, globs: readonly string[]): string[] => {
     const dirs = outputDirPrefixes(globs.filter((g) => !g.startsWith('!')))
@@ -152,7 +159,7 @@ export async function pruneDirs(
       [...level].filter(prunable).map(async (dir) => {
         // quiet: a directory still holding something stays
         const at = path.join(root, dir)
-        const gone = await opened(at, () => rmdir(at)).then(
+        const gone = await opened(at, () => rmdir(at), keepOpen).then(
           () => true,
           (err: NodeJS.ErrnoException) => err.code === 'ENOENT',
         )

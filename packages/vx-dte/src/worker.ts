@@ -617,9 +617,16 @@ async function serve(
         present.delete(key)
         holds.delete(key)
       }
-    for (const f of cleared) await removeLeft(path.join(opts.root, f))
-    await pruneDirs(opts.root, m.project, m.outputs, m.nested, cleared, empty, (dir) =>
-      [...upstream, ...holds.values()].some((held) => held(`${dir}/x`)),
+    for (const f of cleared) await removeLeft(path.join(opts.root, f), true)
+    await pruneDirs(
+      opts.root,
+      m.project,
+      m.outputs,
+      m.nested,
+      cleared,
+      empty,
+      (dir) => [...upstream, ...holds.values()].some((held) => held(`${dir}/x`)),
+      true,
     )
     // Built here: the walls, real paths and grants are this machine's.
     const serves = (m.servers ?? []).map((sv) => sv.task)
