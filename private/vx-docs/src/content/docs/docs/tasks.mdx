@@ -7,7 +7,7 @@ import { Aside, Badge, Tabs, TabItem } from '@astrojs/starlight/components'
 import Timeline from '../../../components/running/Timeline.astro'
 import ProjectMap from '../../../components/running/ProjectMap.astro'
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
-import { cacheKey, taskGraph } from '../../../components/docs/pictures.js'
+import { taskGraph } from '../../../components/docs/pictures.js'
 import GraphExplorer from '../../../components/demos/GraphExplorer.astro'
 import demoPlan from '../../../components/demos/model/graph-explorer-demo.json'
 import DependsOn from '../../../components/demos/DependsOn.astro'
@@ -16,6 +16,7 @@ import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../comp
 import { TaskGraph, GlobTester, ConfigExplorer } from '../../../components/play'
 import ErrorFinder from '../../../components/docs/troubleshooting/ErrorFinder.astro'
 import PmAdd from '../../../components/docs/PmAdd.astro'
+import { GraphStory, dependsRun, inputsKey } from '../../../components/motion'
 
 `@demo/web` has the quickstart's `build`; `@demo/ui` has no tasks yet. By
 the end of this page they lint, build in order, and skip work already done.
@@ -125,6 +126,8 @@ export default defineProject({
 
 `@demo/ui#build` ran first and held back `@demo/web#build` until it was
 done. Tasks with nothing between them run at the same time.
+
+<GraphStory story={dependsRun} />
 
 Try each kind of entry on `web#build` here:
 
@@ -260,7 +263,7 @@ build: {
 vx hashes the inputs into a **key**. A key it has seen restores the
 outputs instead of running:
 
-<Diagram {...cacheKey} />
+<GraphStory story={inputsKey} />
 
 Give `web`'s build the same three fields, then run it twice. The second
 run finds both keys:

@@ -4,7 +4,8 @@
    reruns), faint fills are what came before. Motion is the run itself;
    nothing here animates forever. */
 
-vx-run-story {
+vx-run-story,
+vx-graph-story {
   display: block;
   --st-ink: color-mix(in srgb, var(--vx-fg) 55%, var(--vx-surface));
   --st-faint: color-mix(in srgb, var(--vx-fg) 9%, transparent);
@@ -53,6 +54,8 @@ vx-run-story {
 .vx-story .st-metric {
   display: grid;
   justify-items: end;
+  /* Stays at the right when the steps push it onto its own line. */
+  margin-left: auto;
   line-height: 1.1;
 }
 .vx-story .st-metric-n {
@@ -283,6 +286,7 @@ vx-run-story {
     display: none;
   }
   .vx-story .st-metric {
+    margin-left: 0;
     display: flex;
     align-items: baseline;
     gap: 0.5rem;
@@ -291,6 +295,9 @@ vx-run-story {
     font-size: 1.75rem;
   }
   .vx-story .st-axis span:nth-child(even) {
+    visibility: hidden;
+  }
+  .vx-story .st-lane .lbl.wide {
     visibility: hidden;
   }
 }

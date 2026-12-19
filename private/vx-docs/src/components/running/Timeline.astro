@@ -2,7 +2,9 @@
 // A run drawn as lanes over time: one row per task, one bar per span.
 // Built at render time, no client script. The bars grow in the order they
 // start, once, each time the figure is shown (a Tabs switch replays it),
-// so a reader watches the run happen. Tones are the diagram kit's.
+// so a reader watches the run happen. Tones are the diagram kit's, drawn
+// in the motion pictures' look: grey is work, the accent is what the
+// picture is about, red and amber only for a failure or a stop.
 export type Tone = 'accent' | 'ok' | 'danger' | 'warn' | 'link' | 'muted'
 
 export interface Bar {
@@ -91,6 +93,8 @@ const ticks = [0, end / 2, end]
 
 <style>
   .vx-run-timeline {
+    --tl-ink: color-mix(in srgb, var(--vx-fg) 55%, var(--vx-surface));
+    --tl-faint: color-mix(in srgb, var(--vx-fg) 9%, transparent);
     margin: 1.5rem 0;
     padding: 1rem 1rem 0.75rem;
     border: 1px solid var(--vx-border);
@@ -101,7 +105,7 @@ const ticks = [0, end / 2, end]
   }
   .lanes {
     display: grid;
-    gap: 0.5rem;
+    gap: 0.25rem;
   }
   .lane {
     display: grid;
@@ -110,7 +114,7 @@ const ticks = [0, end / 2, end]
     gap: 0.75rem;
   }
   .task {
-    color: var(--vx-fg);
+    color: var(--vx-muted);
     background: none;
     padding: 0;
     overflow: hidden;
@@ -119,42 +123,52 @@ const ticks = [0, end / 2, end]
   }
   .track {
     position: relative;
-    height: 1.6rem;
-    border-radius: 6px;
-    background: var(--vx-surface-2);
+    height: 2rem;
+    border-bottom: 1px solid var(--tl-faint);
   }
   .axis .track {
     height: 2.4rem;
-    background: none;
+    border: 0;
   }
   .bar {
     position: absolute;
-    top: 0;
-    bottom: 0;
+    top: 50%;
+    height: 20px;
+    margin-top: -10px;
     display: flex;
     align-items: center;
     overflow: hidden;
-    border-radius: 6px;
-    border: 1.5px solid currentColor;
-    background: color-mix(in srgb, currentColor 22%, transparent);
+    border-radius: 4px;
+    background: currentColor;
     transform-origin: left center;
-    animation: grow 0.5s ease-out both;
+    animation: grow 0.4s ease-out both;
   }
+  /* A task that never ends fades out at the right edge. */
   .bar.open {
-    border-right-style: dashed;
-    border-radius: 6px 0 0 6px;
+    border-radius: 4px 0 0 4px;
+    mask-image: linear-gradient(to right, #000 80%, transparent);
   }
   .word {
-    padding: 0 0.4rem;
-    color: var(--vx-fg);
+    padding: 0 0.45rem;
+    font-size: 11px;
+    color: var(--vx-bg);
     white-space: nowrap;
+  }
+  .bar.t-accent .word {
+    color: var(--vx-on-accent);
+  }
+  .bar.t-muted {
+    color: var(--tl-faint);
+  }
+  .bar.t-muted .word {
+    color: var(--vx-muted);
   }
   .mark {
     position: absolute;
-    top: -0.25rem;
-    bottom: -0.25rem;
+    top: -0.125rem;
+    bottom: -0.125rem;
     width: 0;
-    border-left: 2px dashed currentColor;
+    border-left: 1.5px dashed currentColor;
   }
   .tick,
   .mark-label {
@@ -180,8 +194,9 @@ const ticks = [0, end / 2, end]
   .t-accent {
     color: var(--vx-accent);
   }
-  .t-ok {
-    color: var(--vx-ok);
+  .t-ok,
+  .t-link {
+    color: var(--tl-ink);
   }
   .t-danger {
     color: var(--vx-danger);
@@ -189,10 +204,7 @@ const ticks = [0, end / 2, end]
   .t-warn {
     color: var(--vx-warn);
   }
-  .t-link {
-    color: var(--vx-link);
-  }
-  .t-muted {
+    .t-muted {
     color: var(--vx-muted);
   }
   figcaption {

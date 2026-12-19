@@ -61,7 +61,7 @@ const edges: Array<[Name, Name]> = [
           <text x={at[n].x + BOX.w / 2} y={at[n].y + 25}>
             @demo/{n}
           </text>
-          {changed === n && <circle cx={at[n].x + BOX.w - 4} cy={at[n].y + 4} r="7" class="dot" />}
+          {changed === n && <circle cx={at[n].x + BOX.w - 4} cy={at[n].y + 4} r="5" class="dot" />}
         </g>
       ))
     }
@@ -94,7 +94,6 @@ const edges: Array<[Name, Name]> = [
     color: var(--vx-accent);
   }
   .t-accent rect {
-    stroke-width: 2.5;
     fill: color-mix(in srgb, var(--vx-accent) 16%, var(--vx-surface-2));
   }
   .t-muted {
@@ -119,7 +118,8 @@ const edges: Array<[Name, Name]> = [
     font-size: 12px;
   }
   .dot {
-    fill: var(--vx-warn);
+    /* The edited file's mark: ink, so the accent stays the picked projects. */
+    fill: var(--vx-fg);
   }
   figcaption {
     font-family: var(--vx-font-body);

@@ -12,6 +12,7 @@ import AffectedPicker from '../../../components/docs/ci/AffectedPicker.astro'
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
 import PmAdd from '../../../components/docs/PmAdd.astro'
+import { GraphStory, affected } from '../../../components/motion'
 
 On CI, a pull request runs only the projects it changed. A push to `main` runs every project. Each is one command:
 
@@ -254,6 +255,8 @@ Push, and open a pull request to see it run.
 <Concept term="Affected">
   A task is affected when the change touches its inputs, or a task it depends on is affected.
 </Concept>
+
+<GraphStory story={affected} />
 
 Pick a file. The tasks light up as `vx pipeline pr` ran them:
 

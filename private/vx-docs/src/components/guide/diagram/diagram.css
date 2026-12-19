@@ -56,6 +56,10 @@
   fill: var(--vx-fg);
 }
 
+/* The motion pictures' grammar (components/motion): grey is the drawing,
+   the accent is what the picture is about, red only a failure. ok, link
+   and warn were green, blue and amber; they now read as a stronger grey,
+   so one picture never carries more than one colour beside red. */
 .vx-diagram .box rect {
   fill: var(--vx-surface-2);
   stroke: var(--vx-border);
@@ -76,30 +80,13 @@
 .vx-diagram .box.accent rect {
   fill: color-mix(in srgb, var(--vx-accent) 12%, var(--vx-surface-2));
   stroke: var(--vx-accent);
-  stroke-width: 2.5;
 }
-.vx-diagram .box.link rect {
-  stroke: var(--vx-link);
-  stroke-width: 2.5;
-}
-.vx-diagram .box.ok rect {
-  stroke: var(--vx-ok);
-  stroke-width: 2.5;
-}
-.vx-diagram .box.ok .sub {
-  fill: var(--vx-ok);
-}
-.vx-diagram .box.warn rect {
-  stroke: var(--vx-warn);
-  stroke-width: 2.5;
-}
-.vx-diagram .box.warn .sub {
-  fill: var(--vx-warn);
+.vx-diagram .box:is(.link, .ok, .warn) rect {
+  stroke: var(--vx-muted);
 }
 .vx-diagram .box.danger rect {
   fill: color-mix(in srgb, var(--vx-danger) 10%, var(--vx-surface-2));
   stroke: var(--vx-danger);
-  stroke-width: 2.5;
 }
 .vx-diagram .box.danger .sub {
   fill: var(--vx-danger);
@@ -122,15 +109,11 @@
   font-size: 13px;
   fill: var(--vx-muted);
 }
-.vx-diagram .frame.link rect {
-  stroke: var(--vx-link);
-  stroke-width: 2.5;
+.vx-diagram .frame:is(.link, .ok) rect {
+  stroke: var(--vx-muted);
 }
 .vx-diagram .frame.accent rect {
   stroke: var(--vx-accent);
-}
-.vx-diagram .frame.ok rect {
-  stroke: var(--vx-ok);
 }
 .vx-diagram .frame.danger rect {
   stroke: var(--vx-danger);
@@ -138,7 +121,7 @@
 
 .vx-diagram .arrow path {
   fill: none;
-  stroke-width: 2;
+  stroke-width: 1.5;
 }
 .vx-diagram .arrow path.dashed {
   stroke-dasharray: 5 4;
@@ -151,20 +134,11 @@
   stroke-width: 4px;
   stroke-linejoin: round;
 }
-.vx-diagram .arrow.default path {
+.vx-diagram .arrow:is(.default, .link, .ok, .warn) path {
   stroke: var(--vx-muted);
 }
 .vx-diagram .arrow.accent path {
   stroke: var(--vx-accent);
-}
-.vx-diagram .arrow.link path {
-  stroke: var(--vx-link);
-}
-.vx-diagram .arrow.ok path {
-  stroke: var(--vx-ok);
-}
-.vx-diagram .arrow.warn path {
-  stroke: var(--vx-warn);
 }
 .vx-diagram .arrow.danger path {
   stroke: var(--vx-danger);
@@ -175,20 +149,11 @@
 .vx-diagram .arrow.muted path {
   stroke: var(--vx-border);
 }
-.vx-diagram .head.default {
+.vx-diagram .head:is(.default, .link, .ok, .warn) {
   fill: var(--vx-muted);
 }
 .vx-diagram .head.accent {
   fill: var(--vx-accent);
-}
-.vx-diagram .head.link {
-  fill: var(--vx-link);
-}
-.vx-diagram .head.ok {
-  fill: var(--vx-ok);
-}
-.vx-diagram .head.warn {
-  fill: var(--vx-warn);
 }
 .vx-diagram .head.danger {
   fill: var(--vx-danger);
@@ -200,7 +165,7 @@
 .vx-diagram .note {
   font-size: 14px;
 }
-.vx-diagram .note.default {
+.vx-diagram .note:is(.default, .link, .ok, .warn) {
   fill: var(--vx-fg);
 }
 .vx-diagram .note.muted {
@@ -208,15 +173,6 @@
 }
 .vx-diagram .note.accent {
   fill: var(--vx-accent);
-}
-.vx-diagram .note.link {
-  fill: var(--vx-link);
-}
-.vx-diagram .note.ok {
-  fill: var(--vx-ok);
-}
-.vx-diagram .note.warn {
-  fill: var(--vx-warn);
 }
 .vx-diagram .note.danger {
   fill: var(--vx-danger);

@@ -1622,6 +1622,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-docs/llms',
     'vx-docs/mermaid-ids',
     'vx-docs/motion-budget',
+    'vx-docs/motion-stories',
     'vx-docs/og-image',
     'vx-docs/page-structure',
     'vx-docs/play-cache-sim',

@@ -7,7 +7,7 @@ import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { dteRun } from '../../../components/docs/pictures.js'
 import { Aside, CardGrid, LinkCard } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
-import DteSpread from '../../../components/learn/dte/DteSpread.astro'
+import { RunStory, dteSpread } from '../../../components/motion'
 
 One CI job is too slow for your build? Hand its tasks to more machines. You still start one job and get one result.
 
@@ -17,9 +17,9 @@ vx run build test lint --all
 
 <Levels />
 
-<DteSpread />
+<RunStory story={dteSpread} />
 
-Press the buttons to see the plan change. Each bar is a task on the worker that runs it. A task the cache already has never needs a worker.
+Each bar is a task on the machine that runs it. A task the cache already has never needs a worker.
 
 <Concept term="Worker">
   A machine that joins your run, takes tasks, runs them and hands back what they made. With an
@@ -27,8 +27,8 @@ Press the buttons to see the plan change. Each bar is a task on the worker that 
 </Concept>
 
 <Quiz q="Every task changed and you allow 3 workers. Why does vx start only 2?">
-  Two workers already end the run with the outlined path: `@demo/web#test` waits for
-  `@demo/ui#build`, and no extra machine shortens that.
+  Two workers already end the run with its longest path: `web#e2e` waits for `web#build`, which
+  waits for `ui#build`. No extra machine shortens that.
 
   A third would cost a startup and end no sooner, so vx never starts it.
 </Quiz>

@@ -77,6 +77,8 @@ const KNOWN = new Set([
   'dc86634f55b60f946a83a771f804ff09b8191c06',
   // #5878's samples commit, pushed before its subject was cut: 72 chars.
   'eec979c5095e82856fe89a7dabe45c1f759cc29b',
+  // #6498's formatting commit, typed `style:`; the branch takes no force push.
+  'e0bd046ce3df5300642bd40ca4a8fc9c1e2e43c7',
   // #5857's docs commit, pushed before its subject was cut: 73 chars.
   '43f425aaef22213753a90394a7f7d945cf11e241',
   // #5813's nx and vite-task refusal, pushed before its subject was cut: 74 chars.
