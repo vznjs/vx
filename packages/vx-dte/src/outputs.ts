@@ -109,13 +109,11 @@ async function opened(abs: string, act: () => Promise<void>, keepOpen = false): 
     const dir = path.dirname(abs)
     const { mode } = await stat(dir)
     await chmod(dir, mode | 0o700)
-    let done = false
     try {
       await act()
-      done = true
     } finally {
       // quiet: the act's own error is the one worth reporting
-      if (!(keepOpen && done)) await chmod(dir, mode & 0o7777).catch(() => {})
+      if (!keepOpen) await chmod(dir, mode & 0o7777).catch(() => {})
     }
   }
 }
