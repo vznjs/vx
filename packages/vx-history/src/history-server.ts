@@ -409,6 +409,7 @@ export class HistoryServer {
   ): Promise<Response> {
     // The token is shared: one caller's stop (an abandoned query) must not
     // abort the fetch the run's upload waits on too.
+    if (signal?.aborted === true) throw signal.reason
     const bearer = this.writes ? await abortable(this.bearer(), signal) : ''
     if (bearer !== '') this.sent.add(bearer)
     const json = body === undefined ? undefined : JSON.stringify(body)
@@ -619,7 +620,6 @@ export class HistoryServer {
 /** `p`, or `signal`'s reason once it aborts first. */
 function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (signal === undefined) return p
-  if (signal.aborted) return Promise.reject(signal.reason)
   return new Promise<T>((resolve, reject) => {
     const off = () => reject(signal.reason)
     signal.addEventListener('abort', off, { once: true })

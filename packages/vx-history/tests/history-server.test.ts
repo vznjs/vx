@@ -19,6 +19,8 @@ let iss: Issuer
 let srv: Bun.Server<undefined>
 let seen: { path: string; body: string }[]
 let url = ''
+/** Made once the server has answered a query, for a task to wait on. */
+let answeredMark: string | undefined
 
 beforeAll(async () => {
   iss = await issuer()
@@ -37,7 +39,10 @@ beforeAll(async () => {
     hostname: '127.0.0.1',
     fetch: async (req) => {
       seen.push({ path: new URL(req.url).pathname, body: await req.clone().text() })
-      return handle(req)
+      const res = await handle(req)
+      if (answeredMark !== undefined && new URL(req.url).pathname === '/v1/timings/query')
+        await writeFile(answeredMark, '')
+      return res
     },
   })
   url = srv.url.href.replace(/\/$/, '')
@@ -1067,7 +1072,24 @@ describe('vx run with vxHistory({ url })', () => {
         db.close()
       }
       const mid = seen.length
-      await run({ cwd: root, tasks: ['build'], handleSignals: false })
+      // The run's end drops a query still unanswered: the task waits for it.
+      const cfg = path.join(root, 'pkg', 'vx.config.mjs')
+      const plain = await Bun.file(cfg).text()
+      answeredMark = path.join(root, 'answered')
+      await writeFile(
+        cfg,
+        plain.replace(
+          "command: 'true'",
+          "command: 'until [ -e ../answered ]; do sleep 0.05; done; sleep 0.3'",
+        ),
+      )
+      try {
+        await run({ cwd: root, tasks: ['build'], handleSignals: false })
+      } finally {
+        answeredMark = undefined
+        await writeFile(cfg, plain)
+        await rm(path.join(root, 'answered'), { force: true })
+      }
       const query = seen.slice(mid).find((r) => r.path === '/v1/timings/query')
       expect((JSON.parse(query!.body) as { hashes: string[] }).hashes).toContain('meter-def')
       const again = new Cache(path.join(root, '.vx', 'cache'))
