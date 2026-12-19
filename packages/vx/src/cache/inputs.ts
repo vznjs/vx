@@ -2799,6 +2799,29 @@ interface FilesPlan {
   isIgnored: (rel: string) => boolean
   /** Where a path it takes can be (`scanPrefixes`), or null: anywhere. */
   scan: readonly string[] | null
+  /** Whether no untracked path under a directory can be an input (`InputListing.holdsNone`). */
+  holdsNone: (rel: string) => boolean
+}
+
+/**
+ * Whether every untracked path under a directory is taken back by a `!` entry
+ * or is the task's own output, memoised per plan. A `!` in the outputs may hand
+ * a path under it back to the inputs: not answered from the outputs then.
+ */
+function holdsNoneOf(
+  isExcluded: (rel: string) => boolean,
+  ownOutputs: readonly string[],
+): (rel: string) => boolean {
+  const own = ownOutputs.some((g) => g.startsWith('!')) ? undefined : outputMatcher(ownOutputs)
+  const memo = new Map<string, boolean>()
+  return (rel) => {
+    let none = memo.get(rel)
+    if (none === undefined) {
+      none = excludedBeneath(isExcluded, rel) || (own !== undefined && excludedBeneath(own, rel))
+      memo.set(rel, none)
+    }
+    return none
+  }
 }
 
 /**
@@ -2825,6 +2848,7 @@ function filesPlan(
       else positive.push(entry)
     }
   }
+  const isExcluded = anyTaskGlob([...ALWAYS_IGNORE, ...asTrees(negative)])
   // Outputs alone still make a plan: a committed file under them is keyed.
   const plan =
     positive.length === 0 && splitNegations(ownOutputs).positive.length === 0
@@ -2832,7 +2856,7 @@ function filesPlan(
       : {
           positive,
           negative,
-          isExcluded: anyTaskGlob([...ALWAYS_IGNORE, ...asTrees(negative)]),
+          isExcluded,
           // A path the task's own outputs take back with `!` stays an input.
           ownOutput: outputMatcher(ownOutputs),
           positiveGlobs: asTrees(positive).map(globFor),
@@ -2845,6 +2869,7 @@ function filesPlan(
           ownOnly: new Map<string, boolean>(),
           isIgnored: anyTaskGlob(ALWAYS_IGNORE),
           scan: scanPrefixes(positive, ownOutputs),
+          holdsNone: holdsNoneOf(isExcluded, ownOutputs),
         }
   filesPlans.set(key, plan)
   return plan
@@ -3439,6 +3464,7 @@ function listingFor(
     nested,
     prefixes: plan.prefixes,
     literals: plan.literals,
+    holdsNone: plan.holdsNone,
   }
 }
 
@@ -3515,6 +3541,11 @@ export interface InputListing {
   prefixes: readonly string[]
   /** The literal entries, each naming one path. */
   literals: readonly string[]
+  /**
+   * Whether no path a listing does not hold can be an input under directory
+   * `rel` (its own output folder): a name added there needs no `git ls-files`.
+   */
+  holdsNone?: (rel: string) => boolean
 }
 
 function reachOf(entries: readonly string[]): { prefixes: string[]; literals: string[] } {
@@ -3621,7 +3652,7 @@ function addedTo(
       const rel = dir === '' ? e.name : `${dir}/${e.name}`
       if (e.isDirectory()) {
         if (known.has(rel) || e.name === 'node_modules' || l.nested(`${rel}/`)) continue
-        if (!reaches(l.prefixes, rel)) continue
+        if (!reaches(l.prefixes, rel) || l.holdsNone?.(rel) === true) continue
         // An unlisted directory this one did not gain: a name added in it, or
         // below, moved only its own ctime (an empty `src/gen/` the command
         // or an editor wrote into).
