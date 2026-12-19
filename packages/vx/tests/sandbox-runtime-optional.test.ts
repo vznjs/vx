@@ -57,7 +57,15 @@ it('vx from source runs without the sandbox runtime, and names it for a sandboxe
   const boxed = vx('run', 'app#boxed')
   expect(boxed.code).toBe(1)
   expect(boxed.said).toContain(
-    "sandbox not available: the sandbox needs the @anthropic-ai/sandbox-runtime package: add it to the workspace's dependencies",
+    'sandbox not available: the sandbox needs @anthropic-ai/sandbox-runtime@0.0.83: install it where vx is installed',
   )
   expect(boxed.said).not.toContain('boxed-42')
 }, 60_000)
+
+it('the line names the version package.json pins the peer to', async () => {
+  const pkg = await Bun.file(path.join(root, 'package.json')).json()
+  const session = await Bun.file(path.join(root, 'src/sandbox/session.ts')).text()
+  const range = pkg.peerDependencies['@anthropic-ai/sandbox-runtime'] as string
+  expect([range, pkg.devDependencies['@anthropic-ai/sandbox-runtime']]).toEqual([range, range])
+  expect(session).toContain(`const SRT_VERSION = '${range.replace(/^\^/, '')}'`)
+})

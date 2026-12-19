@@ -538,7 +538,7 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 ### Common problems
 
 - **`write /proc/self/uid_map: Operation not permitted`.** You are root in a container. Run as a normal user, or set `weakerWhenNested: true`.
-- **`the sandbox needs the @anthropic-ai/sandbox-runtime package`.** No prebuilt vx fits this machine, so vx runs from its source, and the sandbox runtime comes as a package there. Add `@anthropic-ai/sandbox-runtime` to the workspace's dependencies.
+- **`the sandbox needs @anthropic-ai/sandbox-runtime@0.0.83`.** No prebuilt vx fits this machine, so vx runs from its source, and the sandbox runtime comes as a package there. Install that version where vx is installed: beside it in the workspace, or globally for a global vx.
 - **`bwrap: No permissions to create new namespace`.** The container's default profiles forbid it. Start it with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined`.
 - **`File exists` or `Not a directory` from the task's own `mkdir`.** A write grant with no trailing slash is a file. Write `'coverage/'`.
 - **A file the task creates later is refused on Linux** ("Read-only file system") under a glob outside the project (`~/.cache/tool/*.log`). Grant its folder: `'~/.cache/tool/'`.

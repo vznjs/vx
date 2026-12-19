@@ -158,10 +158,12 @@ function srtMissingReason(err: unknown): string | undefined {
     (typeof e?.message === 'string' && /^Cannot find (module|package)/.test(e.message))
   if (!missing || typeof e.message !== 'string' || !e.message.includes(SRT_PACKAGE))
     return undefined
-  return `the sandbox needs the ${SRT_PACKAGE} package: add it to the workspace's dependencies`
+  return `the sandbox needs ${SRT_PACKAGE}@${SRT_VERSION}: install it where vx is installed`
 }
 
 const SRT_PACKAGE = '@anthropic-ai/sandbox-runtime'
+/** The one version vx's deep imports fit: package.json's peer range (sandbox-runtime-optional.test.ts). */
+const SRT_VERSION = '0.0.83'
 
 async function probeUncached(weakerNested: boolean): Promise<SandboxAvailability> {
   let srt: SrtModule
