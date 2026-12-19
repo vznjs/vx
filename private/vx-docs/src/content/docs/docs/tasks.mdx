@@ -248,7 +248,7 @@ Add three fields and vx skips a build whose files did not change:
 ```ts title="packages/ui/vx.config.ts" ins={3-5}
 build: {
   exec: { command: 'vite build' },
-  inputs: { files: ['src/**', 'vite.config.ts'] },
+  inputs: { files: ['src/**', 'vite.config.ts', 'package.json'] },
   outputs: { files: ['dist/index.js'] },
   cache: true,
 },
@@ -259,6 +259,10 @@ build: {
 | `inputs.files` | the files that change the result |
 | `outputs.files` | the files the command makes |
 | `cache` | `true` to save and reuse them |
+
+List `package.json` when the command reads it. Build and test tools
+read fields like `type` and `exports` there. Leave it out when the
+command never opens it.
 
 vx hashes the inputs into a **key**. A key it has seen restores the
 outputs instead of running:
@@ -367,7 +371,7 @@ export default defineProject({
     test: {
       exec: { command: 'vitest run --coverage' },
       inputs: {
-        files: ['src/**', 'vitest.config.ts'],
+        files: ['src/**', 'vitest.config.ts', 'package.json'],
         workspaceFiles: ['tsconfig.base.json'],
       },
       outputs: { files: ['coverage/**'] },
@@ -395,7 +399,7 @@ build: {
       secret: ['SENTRY_AUTH_TOKEN'],
     },
   },
-  inputs: { files: ['src/**', 'index.html', 'vite.config.*'], env: ['VITE_API_URL'] },
+  inputs: { files: ['src/**', 'index.html', 'vite.config.*', 'package.json'], env: ['VITE_API_URL'] },
 },
 ```
 
@@ -612,7 +616,7 @@ export default defineProject({
         },
       },
       inputs: {
-        files: ['src/**', 'e2e/**'],
+        files: ['src/**', 'e2e/**', 'package.json'],
         workspaceFiles: ['tsconfig.base.json'],
         env: ['BASE_URL'],
         tasks: ['*', '^*'],

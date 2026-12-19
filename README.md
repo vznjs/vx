@@ -54,7 +54,7 @@ export default {
     build: {
       dependsOn: ['^build'], // build what web uses first: @demo/ui
       exec: { command: 'vite build' }, // the tool itself, never a package script
-      inputs: { files: ['src/**', 'index.html', 'vite.config.ts'] }, // what it reads
+      inputs: { files: ['src/**', 'index.html', 'vite.config.ts', 'package.json'] }, // what it reads
       outputs: { files: ['dist/**'] }, // what it writes
       cache: true, // skip it while the inputs stay the same
     },

@@ -323,7 +323,7 @@ A one-line note on what the task does, shown in the task picker and in
 test: {
   description: 'bun test against the tests/ tree',
   exec: { command: 'bun test' },
-  inputs: { files: ['src/**', 'tests/**'] },
+  inputs: { files: ['src/**', 'tests/**', 'package.json'] },
   outputs: { files: [] },
   cache: true,
 }
@@ -819,7 +819,7 @@ agent: {
     },
     // `e2e`'s key folds this one: with no `inputs` it is new each run,
     // and `e2e` is never saved.
-    inputs: { files: ['src/**', 'index.html', 'vite.config.ts'] },
+    inputs: { files: ['src/**', 'index.html', 'vite.config.ts', 'package.json'] },
   },
   e2e: {
     dependsOn: ['dev:run'],
@@ -1272,7 +1272,7 @@ The files, environment variables and command outputs a task reads. vx builds the
 ```ts
 build: {
   exec: { command: 'vite build' },
-  inputs: { files: ['src/**', 'vite.config.ts'], env: ['NODE_ENV'] },
+  inputs: { files: ['src/**', 'vite.config.ts', 'package.json'], env: ['NODE_ENV'] },
 }
 ```
 
@@ -1335,8 +1335,12 @@ interface InputsConfig {
 The files whose content decides whether the task runs again.
 
 ```ts
-inputs: { files: ['src/**', 'vite.config.ts'] },
+inputs: { files: ['src/**', 'vite.config.ts', 'package.json'] },
 ```
+
+List `package.json` when the command reads it (most build and test tools
+read `type`, `exports` or their own section there); vx adds no file on its
+own.
 
 | Write         | Means                                     |
 | ------------- | ----------------------------------------- |
@@ -1635,7 +1639,7 @@ Which dependencies' keys count toward this task's key.
 e2e: {
   exec: { command: 'vitest run' },
   dependsOn: ['build'],
-  inputs: { files: ['tests/**', 'vitest.config.*'], tasks: [] },
+  inputs: { files: ['tests/**', 'vitest.config.*', 'package.json'], tasks: [] },
 }
 ```
 
@@ -2113,7 +2117,7 @@ its outputs instead. Without it, the task always runs.
 ```ts
 build: {
   exec: { command: 'vite build' },
-  inputs: { files: ['src/**', 'vite.config.ts'] },
+  inputs: { files: ['src/**', 'vite.config.ts', 'package.json'] },
   outputs: { files: ['dist/**'] },
   cache: true,
 }
@@ -3720,7 +3724,7 @@ export default defineProject({
       exec: { command: 'vite build', env: { passThrough: ['NODE_ENV'] } },
       dependsOn: ['^build'],
       inputs: {
-        files: ['src/**', '!**/*.test.ts', 'vite.config.ts'],
+        files: ['src/**', '!**/*.test.ts', 'vite.config.ts', 'package.json'],
         env: ['NODE_ENV'],
       },
       outputs: { files: ['dist/**'] },
@@ -3733,7 +3737,7 @@ export default defineProject({
       description: 'run unit tests',
       exec: { command: 'bun test', env: { passThrough: ['CI'] } },
       dependsOn: ['build'],
-      inputs: { files: ['src/**', 'tests/**'] },
+      inputs: { files: ['src/**', 'tests/**', 'package.json'] },
       outputs: { files: [] },
       cache: true,
     },
@@ -3839,7 +3843,7 @@ export default defineProject({
       },
       inputs: {
         // The app playwright's webServer starts: a page edit makes e2e run again.
-        files: ['e2e/**', 'src/**', 'playwright.config.ts'],
+        files: ['e2e/**', 'src/**', 'playwright.config.ts', 'package.json'],
         runtime: ['playwright --version'],
         workspaceRuntime: ['node -v'],
       },
@@ -3891,7 +3895,7 @@ export function viteBuild(opts?: { config?: string }): TaskConfig {
   return {
     description: 'bundle with Vite',
     exec: { command: opts?.config ? `vite build --config ${opts.config}` : 'vite build' },
-    inputs: { files: ['src/**', opts?.config ?? 'vite.config.ts'] },
+    inputs: { files: ['src/**', opts?.config ?? 'vite.config.ts', 'package.json'] },
     outputs: { files: ['dist/**'] },
     cache: true,
   }

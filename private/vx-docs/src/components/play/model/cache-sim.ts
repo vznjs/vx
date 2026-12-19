@@ -108,7 +108,7 @@ const spec = (p: (typeof PROJECTS)[number], task: TaskName): TaskSpec => {
         ...base,
         command: 'vite build',
         dependsOn,
-        files: ['src/**', 'vite.config.ts'],
+        files: ['src/**', 'vite.config.ts', 'package.json'],
         env: p.name === 'web' ? ['MODE'] : [],
         outputs: ['dist/**'],
         log: `✓ built in ${Math.round(p.ms * 0.65)}ms`,

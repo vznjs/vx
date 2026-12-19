@@ -57,8 +57,8 @@ export const STORY: readonly StoryTask[] = [
   '@demo/admin',
   '@demo/api',
 ].flatMap((p) => [
-  t(p, 'build', 'vite build', ['^build'], ['src/**', 'vite.config.ts']),
-  t(p, 'test', 'vitest run', ['^build'], ['src/**']),
+  t(p, 'build', 'vite build', ['^build'], ['src/**', 'vite.config.ts', 'package.json']),
+  t(p, 'test', 'vitest run', ['^build'], ['src/**', 'package.json']),
   t(p, 'lint', 'oxlint src', [], ['src/**']),
 ])
 

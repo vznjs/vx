@@ -212,7 +212,7 @@ export default defineProject({
   tasks: {
     build: {
       exec: { command: 'vite build' },
-      inputs: { files: ['src/**'], external: ['vite', 'clsx'] },
+      inputs: { files: ['src/**', 'package.json'], external: ['vite', 'clsx'] },
       outputs: { files: ['dist/**'] },
       cache: true,
     },

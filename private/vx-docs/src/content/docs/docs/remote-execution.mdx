@@ -161,7 +161,7 @@ install: {
 build: {
   dependsOn: ['^build', '//#install'],
   exec: { command: 'vite build' },
-  inputs: { files: ['src/**', 'vite.config.ts'] },
+  inputs: { files: ['src/**', 'vite.config.ts', 'package.json'] },
   outputs: { files: ['dist/**'] },
   cache: true,
 },
@@ -234,7 +234,7 @@ A worker gets no environment from your machine. Give it a value one of two ways:
 build: {
   exec: { command: 'vite build', env: { define: { NODE_ENV: 'production' }, passThrough: ['API_URL'] } },
   inputs: {
-    files: ['src/**', 'vite.config.*'],
+    files: ['src/**', 'vite.config.*', 'package.json'],
     env: ['API_URL'],
   },
 },

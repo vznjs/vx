@@ -282,13 +282,15 @@ export const inputsKey: GraphStory = {
   command: 'vx run ui#build',
   nodes: [
     { id: 'src/**', col: 0, row: 0 },
-    { id: 'vite.config.ts', col: 0, row: 2 },
+    { id: 'vite.config.ts', col: 0, row: 1 },
+    { id: 'package.json', col: 0, row: 2 },
     { id: 'vite build', col: 1, row: 1 },
     { id: 'dist/index.js', col: 2, row: 1 },
   ],
   edges: [
     ['src/**', 'vite build'],
     ['vite.config.ts', 'vite build'],
+    ['package.json', 'vite build'],
     ['vite build', 'dist/index.js'],
   ],
   cols: 3,
@@ -301,11 +303,11 @@ export const inputsKey: GraphStory = {
     {
       name: 'Inputs',
       did: 'what build reads',
-      say: 'build declares the files that change its result: src/** and vite.config.ts.',
+      say: 'build declares the files that change its result: src/**, vite.config.ts and package.json.',
       view: 'graph',
-      states: { 'src/**': 'changed', 'vite.config.ts': 'changed' },
-      notes: { 'src/**': 'input', 'vite.config.ts': 'input' },
-      metric: '2 inputs',
+      states: { 'src/**': 'changed', 'vite.config.ts': 'changed', 'package.json': 'changed' },
+      notes: { 'src/**': 'input', 'vite.config.ts': 'input', 'package.json': 'input' },
+      metric: '3 inputs',
       metricLabel: 'declared',
     },
     {
@@ -313,8 +315,8 @@ export const inputsKey: GraphStory = {
       did: 'vx hashes them',
       say: 'vx hashes those files into a key, before the command runs.',
       view: 'graph',
-      states: { 'src/**': 'changed', 'vite.config.ts': 'changed' },
-      notes: { 'src/**': 'hashed', 'vite.config.ts': 'hashed' },
+      states: { 'src/**': 'changed', 'vite.config.ts': 'changed', 'package.json': 'changed' },
+      notes: { 'src/**': 'hashed', 'vite.config.ts': 'hashed', 'package.json': 'hashed' },
       metric: '7f3a91',
     },
     {
@@ -325,6 +327,7 @@ export const inputsKey: GraphStory = {
       states: {
         'src/**': 'changed',
         'vite.config.ts': 'changed',
+        'package.json': 'changed',
         'vite build': 'reached',
         'dist/index.js': 'reached',
       },
@@ -339,6 +342,7 @@ export const inputsKey: GraphStory = {
       states: {
         'src/**': 'changed',
         'vite.config.ts': 'changed',
+        'package.json': 'changed',
         'vite build': 'skipped',
         'dist/index.js': 'reached',
       },
@@ -401,7 +405,7 @@ export const sandboxReads: GraphStory = {
     {
       name: 'The fix',
       did: 'grant the two files',
-      say: 'Grant both files, and add vite.config.ts to the inputs. The build passes.',
+      say: 'Grant both files and add them to the inputs. The build passes.',
       view: 'graph',
       states: {
         'src/': 'changed',

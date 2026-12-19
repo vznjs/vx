@@ -12,7 +12,7 @@ A task's cache key is one short hash of everything that can change its result. S
 build: {
   exec: { command: 'vite build' },
   dependsOn: ['^build'],
-  inputs: { files: ['src/**', 'index.html', 'vite.config.ts'], env: ['VITE_API_URL'] },
+  inputs: { files: ['src/**', 'index.html', 'vite.config.ts', 'package.json'], env: ['VITE_API_URL'] },
   outputs: { files: ['dist/**'] },
   cache: true,
 },

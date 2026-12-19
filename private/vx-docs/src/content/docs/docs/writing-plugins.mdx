@@ -23,7 +23,7 @@ export function vitest(): VxPlugin {
       config.tasks ??= {}
       config.tasks['test'] ??= {
         exec: { command: 'vitest run' },
-        inputs: { files: ['src/**', 'vite.config.ts'] },
+        inputs: { files: ['src/**', 'vite.config.ts', 'package.json'] },
         outputs: { files: [] },
         cache: true,
       }
