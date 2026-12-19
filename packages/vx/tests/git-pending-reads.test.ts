@@ -69,3 +69,15 @@ it('a write in a folder git ignores whole keeps the listing, until a .gitignore 
   cache.markOutputsChanged('/w/p', ['.gitignore'])
   expect(cache.snapshotFor('/w/p', globs)).toBeUndefined()
 })
+
+it('an undeclared write elsewhere may have been a .gitignore: the ignored folder counts no more', () => {
+  const cache = new GitFilesCache()
+  cache.setIgnored('/w', ['p/gen/'])
+  cache.set('/w/p', ['src/a.ts'])
+  cache.set('/w/q', ['b.ts'])
+  const globs = [new Bun.Glob('gen/**')]
+  cache.markOutputsChanged('/w/p', ['gen/g.txt'])
+  expect(cache.snapshotFor('/w/p', globs)).toEqual(['src/a.ts'])
+  cache.delete('/w/q')
+  expect(cache.snapshotFor('/w/p', globs)).toBeUndefined()
+})

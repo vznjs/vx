@@ -7,7 +7,7 @@
 // under a green run (turborepo#13788, item 743). Every row here failed on
 // the tree before the fix.
 
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { Cache, GitFilesCache } from '../src/cache/index.js'
@@ -18,6 +18,7 @@ import type { Logger } from '../src/report/index.js'
 import { prepareRun } from './helpers/orchestrator.js'
 import { run } from './helpers/orchestrator.js'
 import { executeTask } from '../src/orchestrator/execute-task.js'
+import { forgetUndeclaredWrites } from '../src/orchestrator/task-process.js'
 import { startLocalShortCircuit } from '../src/orchestrator/local-shortcircuit.js'
 import { undeclaredWriteReach } from '../src/sandbox/request.js'
 import { createHashCache } from '../src/orchestrator/task-hash.js'
@@ -333,6 +334,18 @@ describe('execute-task drops what the command may have written, and nothing else
         partitions: ['other'],
       })
       await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })
+      await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })
+      // A grant through a link: the sandbox binds where it leads.
+      const linked = {
+        exec: { command: 'true', sandbox: { allow: { read: ['.'], write: ['gen/out/'] } } },
+      }
+      await mkdir(path.join(root, 'packages', 'app', 'gen'), { recursive: true })
+      await mkdir(path.join(root, 'packages', 'app', 'src'), { recursive: true })
+      await symlink('../src', path.join(root, 'packages', 'app', 'gen', 'out'))
+      expect(await survivors(linked, ranHere, ['packages/app/gen/'])).toEqual({
+        partitions: ['other'],
+      })
+      await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })
       const wider = {
         exec: { command: 'true', sandbox: { allow: { read: ['.'], write: ['gen/', 'src/'] } } },
       }
@@ -342,6 +355,30 @@ describe('execute-task drops what the command may have written, and nothing else
     },
     TIMEOUT,
   )
+
+  it('writeRoot, or an input a check found moved, drops the partition still', () => {
+    const git = new GitFilesCache()
+    git.setIgnored(root, ['gen/'])
+    const node = (allow: object) =>
+      ({
+        id: 'root#gen',
+        projectDir: root,
+        config: { exec: { command: 'true', sandbox: { allow } } },
+      }) as TaskNode
+    const grant = { read: ['.'], write: ['gen/'] }
+    git.set(root, ['a.txt'])
+    forgetUndeclaredWrites(node(grant), git, 'project', true)
+    expect(git.has(root)).toBe(true)
+    // Not the command's own reach: a moved input's OIDs go.
+    forgetUndeclaredWrites(node(grant), git, 'project')
+    expect(git.has(root)).toBe(false)
+    git.set(root, ['a.txt'])
+    const fresh = new GitFilesCache()
+    fresh.setIgnored(root, ['gen/'])
+    fresh.set(root, ['a.txt'])
+    forgetUndeclaredWrites(node({ ...grant, writeRoot: true }), fresh, 'project', true)
+    expect(fresh.has(root)).toBe(false)
+  })
 
   it(
     'a persistent task, once ready',

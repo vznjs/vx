@@ -839,11 +839,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   private recordChanged(partitionDir: string, written: readonly string[]): void {
-    if (!this.rulesMoved && written.some((r) => r === '.gitignore' || r.endsWith('/.gitignore'))) {
-      // Paths `ignoredWhole` passed over are read again.
-      this.rulesMoved = true
-      this.read = new WeakMap()
-    }
+    if (written.some((r) => r === '.gitignore' || r.endsWith('/.gitignore')))
+      this.rulesMayHaveMoved()
     const relPaths = realNames(partitionDir, written)
     if (relPaths === undefined) {
       this.delete(partitionDir)
@@ -1165,6 +1162,13 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return true
   }
 
+  /** `ignoredWhole` answers no more; the paths it passed over are read again. */
+  private rulesMayHaveMoved(): void {
+    if (this.rulesMoved) return
+    this.rulesMoved = true
+    this.read = new WeakMap()
+  }
+
   private ignoredDirs: ReadonlySet<string> | undefined
   /** A `.gitignore` was written this run: `ignoredWhole` answers no more. */
   private rulesMoved = false
@@ -1207,6 +1211,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   override delete(key: string): boolean {
     this.forgetFacts()
+    // An undeclared write may have been a `.gitignore`.
+    this.rulesMayHaveMoved()
     this.stagedChecked = false
     this.changed.delete(key)
     this.oids.delete(key)
@@ -1216,6 +1222,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   override clear(): void {
     this.forgetFacts()
+    this.rulesMayHaveMoved()
     this.stagedChecked = false
     this.changed.clear()
     this.oids.clear()

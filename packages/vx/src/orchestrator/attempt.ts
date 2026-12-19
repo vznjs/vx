@@ -195,7 +195,7 @@ export async function runAttempts(
       leftRunning = true
       args.run.leftRunning?.(node)
     }
-    forgetUndeclaredWrites(args.node, args.run.gitFilesCache, writeReach)
+    forgetUndeclaredWrites(args.node, args.run.gitFilesCache, writeReach, true)
     if (writesFingerprint) args.run.fingerprintWatch?.wrote()
     spentMs += result.durationMs
     queuedMs += result.queuedMs ?? 0

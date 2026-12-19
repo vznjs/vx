@@ -12,7 +12,7 @@ import {
   type ServerSpec,
 } from '../exec/index.js'
 import type { TaskNode } from '../graph/index.js'
-import { grantedWriteGlobs } from '../sandbox/index.js'
+import { grantedWriteGlobs, toRealPath } from '../sandbox/index.js'
 import { expandEnvNames, parseDuration, taskEnvSource } from '../util/index.js'
 
 /**
@@ -20,30 +20,40 @@ import { expandEnvNames, parseDuration, taskEnvSource } from '../util/index.js'
  * them (`undeclaredWriteReach`): the project's git snapshot and its index OIDs.
  * The next reader re-enumerates the project (one `git ls-files`) and hashes its
  * files by content; the per-declaration file-list memos are keyed on the
- * snapshot array, so they miss with it.
+ * snapshot array, so they miss with it. `ran`: the reach is the command's own
+ * (its write grants bound it), not an input a check found moved.
  */
 export function forgetUndeclaredWrites(
   node: TaskNode,
   gitFilesCache: GitFilesCache | undefined,
   reach: 'none' | 'project' | 'workspace',
+  ran = false,
 ): void {
   if (gitFilesCache === undefined || reach === 'none') return
   if (reach === 'workspace') {
     gitFilesCache.clear()
     return
   }
-  // A sandbox that may write only in folders git ignores whole lists the same.
-  const granted = node.config.exec?.sandbox === undefined ? undefined : grantedWriteGlobs(node)
-  if (
-    granted !== undefined &&
-    gitFilesCache.writesOnlyIgnored(
-      node.projectDir,
-      granted.map((g) => g.slice(0, -'/**'.length)),
-    )
-  )
-    return
+  if (ran && writesOnlyIgnored(node, gitFilesCache)) return
   gitFilesCache.delete(node.projectDir)
   gitFilesCache.invalidateWorkspacePartition()
+}
+
+/**
+ * Whether a sandbox lets the command write only in folders git ignores
+ * whole, each named without a link (the sandbox binds a grant's real
+ * path): no listing moves. `writeRoot` writes anywhere in the root.
+ */
+function writesOnlyIgnored(node: TaskNode, gitFilesCache: GitFilesCache): boolean {
+  const sandbox = node.config.exec?.sandbox
+  if (sandbox === undefined || sandbox.allow?.writeRoot === true) return false
+  const granted = grantedWriteGlobs(node)
+  if (granted === undefined || granted.length === 0) return false
+  const dirs = granted.map((g) => g.slice(0, -'/**'.length))
+  const real = toRealPath(node.projectDir)
+  if (dirs.some((d) => toRealPath(path.join(node.projectDir, d)) !== path.join(real, d)))
+    return false
+  return gitFilesCache.writesOnlyIgnored(node.projectDir, dirs)
 }
 
 /** The two bin directories a task's PATH starts with: its own, then the root's (once when they coincide). */
