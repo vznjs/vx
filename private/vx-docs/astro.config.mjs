@@ -158,7 +158,7 @@ export default defineConfig({
     starlight({
       title: 'vx',
       description:
-        'Correct, sandboxed, extensible task orchestration. Plugins decide where tasks run and where the cache lives. MIT, no cloud, no account.',
+        'vx runs the tasks in your repo in the right order and skips the ones whose files did not change. Open source, and every server it uses is one you host.',
       logo: {
         src: './src/assets/logo.svg',
         // The title text beside it already says vx: a screen reader would

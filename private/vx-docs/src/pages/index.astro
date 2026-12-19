@@ -25,9 +25,9 @@ import { RESULTS, TOOLS, toolName } from '../conformance/data.ts'
 
 const base = import.meta.env.BASE_URL // '/vx/' on Pages, '/' on a custom domain
 const href = (p: string) => `${base}${p}`
-const TITLE = 'vx — task orchestration you own'
+const TITLE = 'vx: task orchestration you own'
 const DESCRIPTION =
-  'Correct, sandboxed, extensible task orchestration. Plugins decide where tasks run and where the cache lives. MIT, no cloud, no account.'
+  'vx runs the tasks in your repo in the right order and skips the ones whose files did not change. Open source, and every server it uses is one you host.'
 
 const latest = (await posts('releases'))[0]!
 

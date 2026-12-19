@@ -6854,7 +6854,7 @@ vx help lock
 ```
 
 ```ansi
-[1m[38;2;6;182;212mvx[0m — task orchestration you own
+[1m[38;2;6;182;212mvx:[0m task orchestration you own
 
 [1mUsage[0m[1m:[0m
   [1m[38;2;6;182;212mvx lock[0m[38;2;34;211;238m [--check] [--format pretty|json][0m

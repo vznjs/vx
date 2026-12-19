@@ -7,8 +7,8 @@ const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 const ABOUT: Record<Kind, [string, string]> = {
-  blog: ['vx | Blog', 'Stories and design notes behind vx.'],
-  releases: ['vx | Releases', 'What each vx release changed.'],
+  blog: ['vx | Blog', 'How vx works, what we measured, and why it is built the way it is.'],
+  releases: ['vx | Releases', 'What changed in each vx version.'],
 }
 
 export async function feed(kind: Kind, site: URL | undefined): Promise<Response> {

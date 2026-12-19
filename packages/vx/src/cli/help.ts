@@ -207,7 +207,7 @@ function own(lines: string[], names: (line: string) => boolean, quoted: string):
 
 export function helpText(pluginCommands: readonly string[] = []): string {
   return [
-    'vx — task orchestration you own',
+    'vx: task orchestration you own',
     '',
     'Usage:',
     '  vx run [OPTIONS] [TASK | PKG#TASK ...] [-- forwarded-args...]',
