@@ -2359,6 +2359,27 @@ it('an idle worker that faulted is let go', async () => {
   }
 })
 
+// A worker's fault was said only in its own log: with workers started by
+// hand, the run then waited for another, saying only that (2026-12-19).
+it('a worker’s fault is said on the run’s side', async () => {
+  const said: string[] = []
+  const h = await harness(new Map([node('t1')]), undefined, undefined, undefined, undefined, {
+    warn: (m) => said.push(m),
+  })
+  try {
+    const a = await h.worker(1)
+    void h.o.execute(h.req('t1'))
+    expect(await a.batches()).toEqual([['t1']])
+    await a.say({ type: 'fault', task: 't1', reason: 'EACCES: permission denied, rm dist/x' })
+    for (let i = 0; i < 40 && said.length === 0; i++) await Bun.sleep(25)
+    expect(said).toContain(
+      '[vx] dte: worker#1 could not run t1: EACCES: permission denied, rm dist/x',
+    )
+  } finally {
+    await h.stop()
+  }
+})
+
 // A worker that faulted a task, or dropped one it began, failed the run at
 // once when it was the only one, its sizes allowing more: a lost worker was
 // replaced, as the plan asked again before the run counted who is left.

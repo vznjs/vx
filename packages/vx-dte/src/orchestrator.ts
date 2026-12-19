@@ -2460,6 +2460,10 @@ export class Orchestrator extends RunReport<Worker> {
           } else if (m.type === 'fault') {
             const j = a.busy.get(m.task)
             if (j === undefined) continue
+            // Said at once: a worker started by hand that faulted (a leftover it
+            // could not clear) left the run waiting for another worker, the
+            // cause only in that worker's own log.
+            this.warn(`dte: ${a.label} could not run ${m.task}: ${m.reason}`)
             // It began it whether or not its `start` came first.
             this.begun(a, m.task)
             if (this.retry(a, j, m.reason) !== undefined) this.enqueue([j])

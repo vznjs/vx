@@ -790,6 +790,7 @@ every task the one it runs depends on.
   reset connection) is its worker's fault.
 - That worker takes no more tasks, and the task runs on another. A second
   fault fails the run.
+- The run says each fault as it comes, naming the worker and its reason.
 - Before a task runs, its worker removes the files under its outputs that
   an earlier task left.
 - It keeps committed files (one reached through a linked output
