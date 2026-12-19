@@ -13,7 +13,6 @@ import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep }
 import { RunTimeline } from '../../../components/play'
 import RunPicker from '../../../components/demos/RunPicker.astro'
 import ErrorFinder from '../../../components/docs/troubleshooting/ErrorFinder.astro'
-import { GraphStory, affected } from '../../../components/motion'
 
 `vx run <task>` runs a task, and every task it needs first.
 
@@ -455,8 +454,6 @@ picked tasks.
 <Takeaway>run a task in exactly the projects you mean, by name, folder or neighbours.</Takeaway>
 
 ## 4. Run only what changed
-
-<GraphStory story={affected} />
 
 You open a branch and edit `ui` and `api`:
 
