@@ -1072,6 +1072,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-servers/worker-url',
   ],
   internal: [
+    'added-input-own-outputs',
     'added-input-subdirs',
     'admit-warning-prefix',
     'alive-helper.unsafe',

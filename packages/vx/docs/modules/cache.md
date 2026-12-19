@@ -1390,6 +1390,7 @@ export interface InputListing {
   nested: (rel: string) => boolean // inside a nested project
   prefixes: readonly string[] // directories a positive entry reaches, '' for the root
   literals: readonly string[]
+  holdsNone?: (rel: string) => boolean // no untracked path under this directory is an input (its own outputs, or a `!`)
 }
 
 // An input file that exists now and that `keyFiles` lacks, or undefined.
@@ -1764,7 +1765,9 @@ directory a positive entry reaches, reads one whose ctime moved since
 name there matches the declaration and the key lacks it, or names an
 unlisted directory; a literal absent from the key that exists now is
 asked too, and a new link to a directory a glob may match below
-(`InputListing.linked`). An unlisted directory a glob reaches (empty, only
+(`InputListing.linked`). An unlisted directory the task's own outputs or a
+`!` input take whole (`holdsNone`, a `dist/` the clean made again) is no
+candidate. An unlisted directory a glob reaches (empty, only
 ignored files, or absent at the key) is walked for a moved ctime
 (`unlistedMoved`, up to 1,000 directories; past that, it counts as moved).
 `quick` reads only the listed directories that moved and walks nothing:
