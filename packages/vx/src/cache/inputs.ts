@@ -3674,7 +3674,7 @@ function addedTo(
       }
     }
   }
-  if (candidates.length === 0) return undefined
+  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, vxOwn))) return undefined
   for (const rel of runGitLsFiles(l.root, listingEnv(l.root, l.workspaceRoot)).files) {
     if (!candidates.some((c) => c === '' || rel === c || rel.startsWith(`${c}/`))) continue
     if (isInstalledPath(rel) || l.nested(rel)) continue
@@ -3751,6 +3751,51 @@ function subdirsOf(abs: string, ctimeMs: number): Dirent[] {
 /** Whether a ctime is from before the listing, past the racy window. */
 const before = (ctimeMs: number, listedAt: number): boolean =>
   ctimeMs < listedAt - racyWindowMs(ctimeMs, FILE_HASH_RACY_MS)
+
+/** Names one `mayHoldNew` walk reads at most: past it, git answers. */
+const KNOWN_WALK_NAMES = 2_000
+
+/**
+ * Whether git could name an input under the candidate `rel` that the key did
+ * not fold. A folder is walked first: when every name in it is a key file
+ * (a dependency's output the key read after it ran), vx's own, or no input,
+ * git can name none of them, and no spawn is needed. The walk sees a
+ * superset of what git lists, so it never hides a name git would give.
+ */
+function mayHoldNew(
+  l: InputListing,
+  rel: string,
+  keyFiles: ReadonlySet<string>,
+  vxOwn: (abs: string) => boolean,
+): boolean {
+  if (rel === '') return true
+  const stack: Array<[string, string]> = [[path.resolve(l.root, rel), rel]]
+  let seen = 0
+  while (stack.length > 0) {
+    const [at, atRel] = stack.pop()!
+    let entries
+    try {
+      const st = dirStat(at)
+      if (st === undefined) continue
+      if (!st.isDirectory()) return true
+      entries = dirEntries(at)
+    } catch {
+      return true
+    }
+    for (const e of entries) {
+      if (++seen > KNOWN_WALK_NAMES) return true
+      const r = `${atRel}/${e.name}`
+      const abs = path.join(at, e.name)
+      if (e.isDirectory()) {
+        if (e.name !== 'node_modules' && !l.nested(`${r}/`)) stack.push([abs, r])
+        continue
+      }
+      if (keyFiles.has(abs) || vxOwn(abs) || isInstalledPath(r) || l.nested(r)) continue
+      if (l.isInput(r) || (e.isSymbolicLink() && l.linked(r))) return true
+    }
+  }
+  return false
+}
 
 /** Directories one `unlistedMoved` walk reads at most: it runs on a saving miss only. */
 const UNLISTED_WALK_DIRS = 1_000
