@@ -619,6 +619,8 @@ a worker of the platform core placed it on.
 - It refuses it too when none of that type's machines runs one of the
   task's platforms.
 - A worker that joins on its own is of the first type with its platform.
+- So with no adapter, a task whose `exec.worker` names another type
+  refuses the run before a worker starts: no worker could ever take it.
 
 </details>
 
