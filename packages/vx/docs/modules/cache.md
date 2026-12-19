@@ -1770,6 +1770,9 @@ asked too, and a new link to a directory a glob may match below
 candidate. An unlisted directory a glob reaches (empty, only
 ignored files, or absent at the key) is walked for a moved ctime
 (`unlistedMoved`, up to 1,000 directories; past that, it counts as moved).
+Before git is asked, each candidate directory is walked (`mayHoldNew`, up
+to 2,000 names): one holding only key files (a dependency's ignored
+output the key read) or vx's own asks git nothing.
 `quick` reads only the listed directories that moved and walks nothing:
 the look a miss takes just before its first attempt, one `lstat` per
 listed directory when nothing moved.
