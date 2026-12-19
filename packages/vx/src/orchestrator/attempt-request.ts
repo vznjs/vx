@@ -286,7 +286,14 @@ function uncoveredIn(
     const covers = (c: Claim) =>
       whole(c) && atOrUnder(at, c.head) && c.except.filter(reaches).every(held)
     if (near.some(covers)) continue
-    reads.push({ path: at, tasks: of.map((t) => t.id).sort() })
+    // Only the project's own: a task elsewhere is no place to key its files.
+    reads.push({
+      path: at,
+      tasks: of
+        .filter((t) => t.projectDir === dir)
+        .map((t) => t.id)
+        .sort(),
+    })
     for (const c of near) claims.push({ ...c, path: at })
     // A nested project is its own: globs stop there, and its link is walled
     // unless its own key is folded. Its installed packages are the

@@ -79,7 +79,8 @@ export function keyedProjects(
  * A run's lookup of the tasks behind `keyedProjects` in the given project
  * directories: each one whose key the task's key folds, transitively, that
  * declares `inputs` (the default `build` too). Their inputs and outputs are
- * the files of that project the key holds; a read of another file there is
+ * the files of that project the key holds (and a task's workspace globs, in
+ * any project); a read of another file there is
  * noted (`uncoveredReadsNote`): `ui#build` keyed on `src/**` left
  * `ui/package.json` unkeyed, and an edit to its `main` replayed the app's
  * build. Walked per ask, not memoized: a map of every task below each node
@@ -102,10 +103,19 @@ export function keyHolders(
         if (seen.has(dep.id)) continue
         seen.add(dep.id)
         stack.push(dep)
-        if (dep.config.inputs === undefined || !dirs.has(dep.projectDir)) continue
-        const at = out.get(dep.projectDir)
-        if (at === undefined) out.set(dep.projectDir, [dep])
-        else at.push(dep)
+        if (dep.config.inputs === undefined) continue
+        // Its workspace globs may hold files in any project (a generator
+        // writing another package's `channels.d.ts`): a holder of each one
+        // asked, whose claims the reader's check narrows to what they reach.
+        const wide =
+          (dep.config.inputs.workspaceFiles?.length ?? 0) +
+            (dep.config.outputs?.workspaceFiles?.length ?? 0) >
+          0
+        for (const dir of wide ? dirs : dirs.has(dep.projectDir) ? [dep.projectDir] : []) {
+          const at = out.get(dir)
+          if (at === undefined) out.set(dir, [dep])
+          else at.push(dep)
+        }
       }
     }
     return out
