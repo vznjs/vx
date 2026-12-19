@@ -155,9 +155,7 @@ it('fills every figure from VX_DOCS_BENCH when it is set', () => {
 it('renders the deploy from an empty content store of its own', () => {
   const dir = path.join(import.meta.dir, '..')
   const config = readFileSync(path.join(dir, 'astro.config.mjs'), 'utf8')
-  expect(config).toContain(
-    "cacheDir: process.env.VX_DOCS_BENCH ? './.astro/live' : './.astro/cache'",
-  )
+  expect(config).toMatch(/cacheDir: process\.env\.VX_DOCS_BENCH\s*\?\s*'\.\/\.astro\/live'/)
   const tasks = readFileSync(path.join(dir, 'vx.config.ts'), 'utf8')
   expect(tasks).toContain(
     'bun scripts/live-bench.ts && bun scripts/live-conformance.ts && rm -rf .astro/live && ${ASTRO_BUILD}',

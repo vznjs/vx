@@ -21,6 +21,11 @@ export default defineProject({
       dependsOn: ['lint.*'],
     },
 
+    // Keeps the lint's `--type-check` and has no `lint.tsrs`: the UI needs
+    // the DOM lib, and the program reaches core's source through
+    // @vzn/vx-dte, where `tsrs --noEmit` reports core's Bun-only types as
+    // errors in core's files. `--type-check` reports only the files linted
+    // here, which are all of this project's.
     'lint.oxlint': {
       description: 'oxlint with tsrs-backed type-aware checks',
       exec: {

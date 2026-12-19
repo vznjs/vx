@@ -8,7 +8,13 @@
     "lint.oxlint": {
       "description": "oxlint with tsrs-backed type-aware checks",
       "exec": {
-        "command": "oxlint --type-aware --type-check astro.config.mjs scripts src/bench src/components src/conformance src/nav src/pages src/plugins tests",
+        "command": "bun --bun astro sync && oxlint --type-aware --type-check astro.config.mjs ec.config.mjs scripts src tests",
+        "env": {
+          "define": {
+            "ASTRO_TELEMETRY_DISABLED": "1",
+            "VX_DOCS_TYPES": "1"
+          }
+        },
         "sandbox": {
           "ignore": {
             "read": [
@@ -18,6 +24,9 @@
           "allow": {
             "read": [
               "**/*"
+            ],
+            "write": [
+              ".astro/**"
             ],
             "systemInfo": [
               "vfs.disk-space"
@@ -32,18 +41,10 @@
       "inputs": {
         "files": [
           "astro.config.mjs",
+          "ec.config.mjs",
           "scripts/**",
-          "src/env.d.ts",
-          "src/bench/**",
-          "src/data/bench.json",
-          "src/conformance/**",
-          "src/data/conformance.json",
-          "src/blog/**",
-          "src/components/**",
-          "src/llms/**",
-          "src/nav/**",
-          "src/pages/**",
-          "src/plugins/**",
+          "src/**",
+          "!src/content/**",
           "tests/**",
           "package.json",
           ".oxlintrc.json",
