@@ -9,6 +9,7 @@ import { Aside, Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../../components/learn'
 import PmExec from '../../../../components/docs/PmExec.astro'
 import PmAdd from '../../../../components/docs/PmAdd.astro'
+import { RunTable, Verdict } from '../../../../components/motion'
 
 The Distributed task execution server, or DTE server, is the relay where one `vx run` meets its workers on other CI machines. You host it:
 
@@ -71,11 +72,9 @@ AUDIENCE=https://relay.example.com \
 bunx @vzn/vx-dte-server --port 8080
 ```
 
-```ansi
-[38;2;34;197;94m✓[0m [1mvx-dte-server[0m  listening on [38;2;6;182;212mhttp://0.0.0.0:8080[0m
-```
+<Verdict by="vx-dte-server" tone="ok" say={'listening on http://0.0.0.0:8080'} />
 
-The green line means it is up. Put it behind HTTPS.
+A ✓ means it is up. Put it behind HTTPS.
 
 </TabItem>
 <TabItem label="Docker">
@@ -169,11 +168,14 @@ vx:
 </Frame>
 <Frame title="4. Push: workers take tasks">
 
-```ansi title="the end of the run"
-  [2mworkers [0m  [38;2;96;165;250mlinux.cpu4[0m[2m#[0m[38;2;167;139;250m1[0m  stopped  2 done · warm-up 0.1s · @demo/ui#build, @demo/web#build
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 16, worker: 'linux.cpu4#1' },
+    { task: '@demo/web#build', status: 'success', ms: 3010, worker: 'linux.cpu4#1' },
+  ]} workers={[{ name: 'linux.cpu4#1', state: 'stopped', done: 2, tasks: ['@demo/ui#build', '@demo/web#build'] }]}
+/>
 
-Read the **workers** line: worker `linux.cpu4#1` joined through the relay and ran 2 tasks.
+Worker `linux.cpu4#1` joined through the relay and ran 2 tasks.
 
 </Frame>
 </Walkthrough>
@@ -192,9 +194,7 @@ Read the **workers** line: worker `linux.cpu4#1` joined through the relay and ra
 bunx @vzn/vx-dte-server --no-auth --port 8080
 ```
 
-```ansi
-[38;2;34;197;94m✓[0m [1mvx-dte-server[0m  listening on [38;2;6;182;212mhttp://127.0.0.1:8080[0m
-```
+<Verdict by="vx-dte-server" tone="ok" say={'listening on http://127.0.0.1:8080'} />
 
 <Takeaway>run the relay locally with no CI tokens.</Takeaway>
 
@@ -229,14 +229,9 @@ On Cloudflare, set `AUDIENCE` only when your tokens name a URL other than the on
 
 The Bun relay names what is missing and stops:
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx-dte-server[0m  missing ALLOW and AUDIENCE (or --no-auth)
-[2musage: vx-dte-server [--port 8080] [--host 0.0.0.0][0m
-```
+<Verdict by="vx-dte-server" tone="error" say={'missing ALLOW and AUDIENCE (or --no-auth)'} detail={['usage: vx-dte-server [--port 8080] [--host 0.0.0.0]']} />
 
-```ansi title="--no-auth --host 0.0.0.0"
-[38;2;239;68;68m✗[0m [1mvx-dte-server[0m  --no-auth listens on loopback only
-```
+<Verdict by="vx-dte-server" tone="error" say={'--no-auth listens on loopback only'} />
 
 ### Connections
 

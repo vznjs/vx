@@ -7,6 +7,7 @@ import Diagram from '../../../../components/guide/diagram/Diagram.astro'
 import { dteWorkerTypes } from '../../../../components/docs/pictures/dte-howtos.js'
 import { Aside } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../../components/learn'
+import { RunTable } from '../../../../components/motion'
 
 Give end-to-end tests machines of their own, while every other task shares the usual ones.
 
@@ -73,16 +74,15 @@ e2e: {
 
 Run `vx lock`, then `vx dte init --force` to write the new machines into `vx-worker.yml`. Now run it:
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache     ±usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m        [2m+1ms[0m    [38;2;203;213;225m16ms[0m   [2m24%[0m  [2m1.8MB[0m      [2m3B[0m       [38;2;203;213;225m2[0m [38;2;96;165;250mlinux.cpu4[0m[2m#[0m[38;2;167;139;250m1[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m        [2m+0ms[0m     [38;2;203;213;225m3ms[0m  [2m141%[0m  [2m1.8MB[0m      [2m3B[0m       [38;2;203;213;225m1[0m [38;2;96;165;250mlinux.cpu4[0m[2m#[0m[38;2;167;139;250m1[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m        [2m+1ms[0m    [38;2;203;213;225m19ms[0m    [2m5%[0m  [2m1.7MB[0m      [2m0B[0m       [2m0[0m [38;2;244;114;182me2e.cpu4[0m[2m#[0m[38;2;167;139;250m1[0m     [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;147;197;253me2e[0m
-  [2mworkers [0m  [38;2;244;114;182me2e.cpu4[0m[2m#[0m[38;2;167;139;250m1[0m    stopped  1 done · warm-up 0.2s · @demo/web#e2e
-  [2m        [0m  [38;2;96;165;250mlinux.cpu4[0m[2m#[0m[38;2;167;139;250m1[0m  left     2 done · warm-up 0.1s · @demo/ui#build, @demo/web#build
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 16, worker: 'linux.cpu4#1' },
+    { task: '@demo/web#build', status: 'success', ms: 3, worker: 'linux.cpu4#1' },
+    { task: '@demo/web#e2e', status: 'success', ms: 19, worker: 'e2e.cpu4#1' },
+  ]} workers={[{ name: 'e2e.cpu4#1', state: 'stopped', done: 1, tasks: ['@demo/web#e2e'] }, { name: 'linux.cpu4#1', state: 'left', done: 2, tasks: ['@demo/ui#build', '@demo/web#build'] }]}
+/>
 
-Read the **worker** column: both builds ran on `linux.cpu4#1`, the tests on `e2e.cpu4#1`. Each worker left when its work was done.
+Both builds ran on `linux.cpu4#1`, the tests on `e2e.cpu4#1`. Each worker left when its work was done.
 
 <Quiz q="You add a lint task with no exec.worker. Which machines run it?">
   `linux`: it is listed first and runs on the same platform. `e2e` only gets tasks that name it.

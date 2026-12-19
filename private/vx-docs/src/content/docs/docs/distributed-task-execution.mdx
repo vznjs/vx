@@ -7,7 +7,7 @@ import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { dteRun } from '../../../components/docs/pictures.js'
 import { Aside, CardGrid, LinkCard } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
-import { RunStory, dteSpread } from '../../../components/motion'
+import { dteSpread, Report, RunStory, RunTable } from '../../../components/motion'
 
 One CI job is too slow for your build? Hand its tasks to more machines. You still start one job and get one result.
 
@@ -57,30 +57,32 @@ A worker checks out your commit, runs each task it gets, and saves the outputs t
 </Frame>
 <Frame title="4. One result">
 
-```ansi title="the Tasks table: the worker column says who ran what"
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache     ±usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;239;68;68m+18ms[0m    [38;2;203;213;225m69ms[0m   [2m51%[0m   [2m51MB[0m      [2m0B[0m       [2m0[0m [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;96;165;250m2[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;232;121;249mlint[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;239;68;68m+20ms[0m    [38;2;203;213;225m81ms[0m   [2m37%[0m   [2m50MB[0m      [2m0B[0m       [2m0[0m [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;96;165;250m2[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;232;121;249mlint[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [2m+21ms[0m   [38;2;203;213;225m261ms[0m   [2m90%[0m   [2m93MB[0m     [2m68B[0m       [38;2;203;213;225m2[0m [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;167;139;250m1[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [2m−25ms[0m   [38;2;203;213;225m427ms[0m   [2m89%[0m  [2m114MB[0m      [2m0B[0m       [2m0[0m [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;167;139;250m1[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [2m−14ms[0m   [38;2;203;213;225m236ms[0m  [2m111%[0m  [2m100MB[0m    [2m909B[0m       [2m0[0m [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;167;139;250m1[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [2m+24ms[0m   [38;2;203;213;225m430ms[0m   [2m94%[0m   [2m88MB[0m      [2m0B[0m       [2m0[0m [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;167;139;250m1[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
-  [2mworkers [0m  [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;167;139;250m1[0m  stopped  4 done · warm-up 0.2s
-  [2m        [0m  [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;96;165;250m2[0m  left     2 done · warm-up 0.2s · @demo/web#lint, @demo/ui#lint
-  [2m        [0m  [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;232;121;249m3[0m  left     0 done · warm-up 0.2s
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 261, worker: 'linux.cpu2#1' },
+    { task: '@demo/web#build', status: 'success', ms: 236, worker: 'linux.cpu2#1' },
+    { task: '@demo/ui#test', status: 'success', ms: 427, worker: 'linux.cpu2#1' },
+    { task: '@demo/web#test', status: 'success', ms: 430, worker: 'linux.cpu2#1' },
+    { task: '@demo/ui#lint', status: 'success', ms: 81, worker: 'linux.cpu2#2' },
+    { task: '@demo/web#lint', status: 'success', ms: 69, worker: 'linux.cpu2#2' },
+  ]} workers={[{ name: 'linux.cpu2#1', state: 'stopped', done: 4 }, { name: 'linux.cpu2#2', state: 'left', done: 2, tasks: ['@demo/web#lint', '@demo/ui#lint'] }]}
+/>
 
-Read the `worker` column: worker `#1` of the `linux.cpu2` machines ran four tasks, `#2` two. `#3` joined and left with nothing to do. It is the run the replay above shows.
+Worker `#1` of the `linux.cpu2` machines ran four tasks, `#2` two. It is the run the replay above shows.
 
 </Frame>
 <Frame title="5. Push again, nothing changed">
 
-```ansi title="every task from the cache"
-  [2mcache   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mlocal[0m [38;2;34;197;94m6✓[0m
-
-  [2mworkers [0m  [2mnone started: no task needed one[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'restored-local' },
+    { task: '@demo/ui#test', status: 'restored-local' },
+    { task: '@demo/ui#lint', status: 'restored-local' },
+    { task: '@demo/web#build', status: 'restored-local' },
+    { task: '@demo/web#test', status: 'restored-local' },
+    { task: '@demo/web#lint', status: 'restored-local' },
+  ]} workers={'none started: no task needed one'}
+/>
 
 **none started**: every task came from the cache, so the run cost no machine.
 
@@ -112,20 +114,18 @@ On CI, workers meet your run at a relay you host: [Distributed task execution se
 
 ### Only the changed tasks run
 
-An edit in `packages/web` misses only `@demo/web`'s tasks. `@demo/ui`'s come from the cache (`3✓`), and workers run the other three (`3↑`: run and saved):
+An edit in `packages/web` misses only `@demo/web`'s tasks. `@demo/ui`'s come from the cache, and workers run the other three:
 
-```ansi title="after a web edit"
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache     ±usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;239;68;68m+20ms[0m    [38;2;203;213;225m89ms[0m   [2m46%[0m   [2m51MB[0m      [2m0B[0m       [2m0[0m [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;96;165;250m2[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;232;121;249mlint[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m      [38;2;239;68;68m+112ms[0m   [38;2;203;213;225m350ms[0m   [2m98%[0m   [2m99MB[0m    [2m909B[0m       [2m0[0m [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;167;139;250m1[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m        [2m−3ms[0m   [38;2;203;213;225m403ms[0m  [2m102%[0m  [2m112MB[0m      [2m0B[0m       [2m0[0m [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;96;165;250m2[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
-
-  [2mcache   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m[38;2;56;189;248m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mlocal[0m [38;2;34;197;94m3✓[0m [38;2;56;189;248m3↑[0m
-
-  [2mworkers [0m  [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;167;139;250m1[0m  left     1 done · warm-up 0.2s · @demo/web#build
-  [2m        [0m  [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;96;165;250m2[0m  stopped  2 done · warm-up 0.2s · @demo/web#lint, @demo/web#test
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'restored-local' },
+    { task: '@demo/ui#test', status: 'restored-local' },
+    { task: '@demo/ui#lint', status: 'restored-local' },
+    { task: '@demo/web#build', status: 'success', ms: 350, worker: 'linux.cpu2#1' },
+    { task: '@demo/web#test', status: 'success', ms: 403, worker: 'linux.cpu2#2' },
+    { task: '@demo/web#lint', status: 'success', ms: 89, worker: 'linux.cpu2#2' },
+  ]} workers={[{ name: 'linux.cpu2#1', state: 'left', done: 1, tasks: ['@demo/web#build'] }, { name: 'linux.cpu2#2', state: 'stopped', done: 2, tasks: ['@demo/web#lint', '@demo/web#test'] }]}
+/>
 
 ### One task on another machine, or a bigger one
 
@@ -288,24 +288,18 @@ Names use letters, digits, `_` and `-`.
 
 <Deeper level="details" title="Reading the workers lines">
 
-```ansi title="the same run’s end"
-  [2mworkers [0m  [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;167;139;250m1[0m  stopped  4 done · warm-up 0.2s
-  [2m        [0m  [2m              declared 2c/8G · actual [0m[38;2;239;68;68m4c/14G[0m
-  [2m        [0m  [2m              online 0.8s · busy 0.8s · idle 0.0s[0m
-  [2m        [0m  [2m              cpu peak 1.9 · used avg 1.6 cores · machine avg 3.0 · booked avg 1.9[0m
-  [2m        [0m  [2m              cpu utilization machine 100% · tasks 84% · worker 6%[0m
-  [2m        [0m  [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;96;165;250m2[0m  left     2 done · warm-up 0.2s · @demo/web#lint, @demo/ui#lint
-  [2m        [0m  [2m              declared 2c/8G · actual [0m[38;2;239;68;68m4c/14G[0m
-  [2m        [0m  [38;2;244;114;182mlinux.cpu2[0m[2m#[0m[38;2;232;121;249m3[0m  left     0 done · warm-up 0.2s
-  [2m        [0m  [2m              declared 2c/8G · actual [0m[38;2;239;68;68m4c/14G[0m
-  [2m        [0m  [2m              online 0.0s · busy 0.0s · idle 0.0s[0m
-  [2m        [0m  [2mprobe         at 0.0s: 6 tasks left to run, 0 known misses[0m
-  [2m        [0m  [2masked         2 at 0.0s for 6 tasks (6 measured), estimate 0.7s · 1 at 0.6s for 6 tasks (6 measured), estimate 0.5s[0m
-  [2m        [0m  [2mideal         1.0s: the best the workers it may start allow, its longest chain or each platform's work on all their cores[0m
-  [2m        [0m  [2mperfect       1.0s: its longest chain as long as it took, no task waiting for a worker, holding 2.5 core-s at least[0m
-  [2m        [0m  [2mbest          2 × linux.cpu2 (2c/8G linux-x64): 1.0s, the fewest of its sizes[0m
-  [2m        [0m  [2many           2 × (2c/8G linux-x64): 1.0s, of any cores, the least core time[0m
-```
+<Report title={'workers'}
+  sections={[
+    { label: 'linux.cpu2#1', items: ['stopped', '4 done', 'declared 2c/8G', 'actual 4c/14G', 'online 0.8s', 'busy 0.8s', 'idle 0.0s'], focus: true },
+    { label: 'linux.cpu2#2', items: ['left', '2 done', 'declared 2c/8G', 'actual 4c/14G'] },
+    { label: 'probe', items: ['at 0.0s', '6 tasks left to run', '0 known misses'] },
+    { label: 'asked', items: ['2 at 0.0s, estimate 0.7s', '1 at 0.6s, estimate 0.5s'] },
+    { label: 'ideal', items: ['1.0s'] },
+    { label: 'perfect', items: ['1.0s', '2.5 core-s at least'] },
+    { label: 'best', items: ['2 × linux.cpu2: 1.0s'] },
+    { label: 'any', items: ['2 × 2c/8G: 1.0s'] },
+  ]}
+/>
 
 | Line | Says |
 | --- | --- |

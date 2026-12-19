@@ -1,0 +1,45 @@
+---
+// Where a run's time went, one bar per part on one scale (`VX_DEBUG_TIMING=1`'s
+// stage table, a plugin's own figures). The part the page is about is the
+// accent; the rest is grey work.
+import '../demos/widget.css'
+import './run-result.css'
+import { showMs } from './result.js'
+
+interface Props {
+  bars: { name: string; ms: number; focus?: boolean; note?: string }[]
+  title: string
+  /** The total, as vx printed it. */
+  ms?: number
+}
+
+const { bars, title, ms } = Astro.props
+const scale = Math.max(1, ...bars.map((b) => b.ms))
+const label = `${title}${ms === undefined ? '' : `, ${showMs(ms)}`}. ${bars.map((b) => `${b.name} ${showMs(b.ms)}${b.note ? `, ${b.note}` : ''}`).join('; ')}.`
+---
+
+<figure class="vx-demo not-content vx-result vx-table vx-stages" role="img" aria-label={label}>
+  <vx-run-result aria-hidden="true">
+    <div class="rr-head">
+      <span class="rr-task">{title}</span>
+      {ms !== undefined && <span class="rr-total">{showMs(ms)}</span>}
+    </div>
+    <div class="rt-rows">
+      {
+        bars.map((b, i) => (
+          <div class="rt-row" data-tone={b.focus ? 'accent' : 'ink'} style={`--i:${i * 0.4}`}>
+            <span class="rt-task">{b.name}</span>
+            <span class="rt-bar">
+              <span class="rr-fill" data-tone={b.focus ? 'accent' : 'ink'} style={`--w:${Math.max(1.5, (b.ms / scale) * 100).toFixed(1)}%`} />
+            </span>
+            <span class="rt-ms">{b.note ?? showMs(b.ms)}</span>
+          </div>
+        ))
+      }
+    </div>
+  </vx-run-result>
+</figure>
+
+<script>
+  import './run-result.ts'
+</script>

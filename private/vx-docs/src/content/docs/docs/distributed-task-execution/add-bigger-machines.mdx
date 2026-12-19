@@ -7,6 +7,7 @@ import Diagram from '../../../../components/guide/diagram/Diagram.astro'
 import { dteBiggerMachine } from '../../../../components/docs/pictures/dte-howtos.js'
 import { Aside } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../../components/learn'
+import { RunTable } from '../../../../components/motion'
 
 List two machine sizes. vx learns which tasks need the big one, and starts it only for them.
 
@@ -85,27 +86,26 @@ Look at the two keys: `linux.cpu4` and `linux.cpu16`, one per size.
 <Walkthrough title="One build, two runs">
 <Frame title="1. Run 1: the build fills linux.cpu4#1">
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache     ±usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m           [2m—[0m    [38;2;203;213;225m16ms[0m   [2m21%[0m  [2m2.1MB[0m     [2m23B[0m       [38;2;203;213;225m1[0m [38;2;96;165;250mlinux.cpu4[0m[2m#[0m[38;2;167;139;250m1[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m           [2m—[0m   [38;2;203;213;225m3.01s[0m  [2m396%[0m   [2m24MB[0m     [2m19B[0m       [2m0[0m [38;2;96;165;250mlinux.cpu4[0m[2m#[0m[38;2;167;139;250m1[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-  [2mworkers [0m  [38;2;96;165;250mlinux.cpu4[0m[2m#[0m[38;2;167;139;250m1[0m  stopped  2 done · warm-up 0.2s · @demo/ui#build, @demo/web#build
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 16, worker: 'linux.cpu4#1', cpu: '21%' },
+    { task: '@demo/web#build', status: 'success', ms: 3010, worker: 'linux.cpu4#1', cpu: '396%' },
+  ]} workers={[{ name: 'linux.cpu4#1', state: 'stopped', done: 2, tasks: ['@demo/ui#build', '@demo/web#build'] }]}
+/>
 
-Read the **cpu** column: `@demo/web#build` used **396%**, every core of a 4-core machine.
+`@demo/web#build` used **396%** cpu, every core of a 4-core machine.
 
 </Frame>
 <Frame title="2. Run 2: vx starts linux.cpu16#1 for it">
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache     ±usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m        [2m+3ms[0m    [38;2;203;213;225m19ms[0m   [2m18%[0m  [2m2.1MB[0m     [2m23B[0m       [38;2;203;213;225m1[0m [38;2;96;165;250mlinux.cpu4[0m[2m#[0m[38;2;167;139;250m1[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [2m+12ms[0m   [38;2;203;213;225m3.02s[0m  [2m394%[0m   [2m23MB[0m     [2m19B[0m       [2m0[0m [38;2;129;140;248mlinux.cpu16…[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-  [2mworkers [0m  [38;2;96;165;250mlinux.cpu4[0m[2m#[0m[38;2;167;139;250m1[0m   left     1 done · warm-up 0.1s · @demo/ui#build
-  [2m        [0m  [38;2;232;121;249mlinux.cpu16[0m[2m#[0m[38;2;167;139;250m1[0m  stopped  1 done · warm-up 0.1s · @demo/web#build
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 19, worker: 'linux.cpu4#1', cpu: '18%' },
+    { task: '@demo/web#build', status: 'success', ms: 3020, worker: 'linux.cpu16#1', cpu: '394%' },
+  ]} workers={[{ name: 'linux.cpu4#1', state: 'left', done: 1, tasks: ['@demo/ui#build'] }, { name: 'linux.cpu16#1', state: 'stopped', done: 1, tasks: ['@demo/web#build'] }]}
+/>
 
-The small build stays on `linux.cpu4#1`. The heavy one gets `linux.cpu16#1`: the worker column cuts long names, the workers line names it in full.
+The small build stays on `linux.cpu4#1`. The heavy one gets `linux.cpu16#1`.
 
 </Frame>
 </Walkthrough>

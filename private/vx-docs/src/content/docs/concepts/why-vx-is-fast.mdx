@@ -7,6 +7,7 @@ import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { readyFirst, threeOutcomes } from '../../../components/docs/pictures/why-fast.js'
 import { Aside } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
+import { RunTable, TimeBars } from '../../../components/motion'
 
 vx is fast because it does **less work**, and the work it skips is proven safe to skip.
 
@@ -19,46 +20,46 @@ vx run build
 <Walkthrough title="One build, four runs">
 <Frame title="1. You edit @demo/ui: it rebuilds">
 
-```ansi title="after an edit"
-[2mpackages/web $[0m vx run build
-[0m[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(254ms)[0m [2msuccess[0m
-  [2mtime    [0m  537ms [2m·[0m [2mmax 254ms[0m [2m·[0m [2mavg 237ms[0m [2m·[0m [2mmin 220ms[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'success', ms: 254 },
+  ]} ms={537}
+/>
 
-vx shows the task you asked for: `@demo/web` built, **success**. `@demo/ui#build` ran before it, out of sight. The time line counts both.
+vx shows the task you asked for: `@demo/web` built, **success**. `@demo/ui#build` ran before it, out of sight. The run's time counts both.
 
 </Frame>
 <Frame title="2. Nothing changed: nothing runs">
 
-```ansi title="again"
-[2mpackages/web $[0m vx run build
-[0m[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(3ms)[0m [2mup-to-date[0m
-  [2mtime    [0m  27ms
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'up-to-date', ms: 3 },
+  ]} ms={27}
+/>
 
-The task line ends in **up-to-date**. vx touched no file.
+It ends **up-to-date**. vx touched no file.
 
 </Frame>
 <Frame title="3. You delete dist/: vx copies it back">
 
-```ansi title="dist/ deleted"
-[2mpackages/web $[0m vx run build
-[0m[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(12ms)[0m [2mrestored-local[0m
-  [2mtime    [0m  37ms
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'restored-local', ms: 12 },
+  ]} ms={37}
+/>
 
-The task line ends in **restored-local**: the files came back from the cache. vite never started.
+It ends **restored-local**: the files came back from the cache. vite never started.
 
 </Frame>
 <Frame title="4. You undo the edit: the old result comes back">
 
-```ansi title="edit undone"
-[2mpackages/web $[0m vx run build
-[0m[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(16ms)[0m [2mrestored-local[0m
-  [2mtime    [0m  42ms
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'restored-local', ms: 16 },
+  ]} ms={42}
+/>
 
-The task line ends in **restored-local**. The files match an earlier run, so its result is reused.
+It ends **restored-local**. The files match an earlier run, so its result is reused.
 
 </Frame>
 </Walkthrough>
@@ -199,25 +200,25 @@ It names the input that changed ([Caching](../../docs/caching/)).
 
 `VX_DEBUG_TIMING=1` prints each stage of a run. The up-to-date run from frame 2:
 
-```ansi
-[2mpackages/web $[0m VX_DEBUG_TIMING=1 vx run build
-[1m[38;2;6;182;212m[vx timing][0m[2m  stage                    own   cumulative[0m
-[2m             startup                 84.0ms      84.0ms[0m
-[2m             workspace config         0.3ms      84.3ms[0m
-[2m             discover projects        2.4ms      86.7ms[0m
-[2m             package graph            0.5ms      87.1ms[0m
-[2m             open cache               7.4ms      94.5ms[0m
-[2m             load configs             3.1ms      97.6ms[0m
-[2m             build graph              4.2ms     101.8ms[0m
-[2m             git enumeration         13.7ms     115.5ms[0m
-[2m             plugin stages            8.1ms     123.6ms[0m
-[2m             classify + probe        19.0ms     142.6ms[0m
-[2m             schedule                 0.1ms     142.7ms[0m
-[2m             run graph               14.3ms     157.0ms[0m
-[2m             record history           4.5ms     161.6ms[0m
-[2m             output dir snapshots     0.6ms     162.2ms[0m
-[2m             close                    6.8ms     169.0ms[0m
-```
+<TimeBars title={'VX_DEBUG_TIMING=1 vx run build'} ms={169}
+  bars={[
+    { name: 'startup', ms: 84.0, focus: true },
+    { name: 'workspace config', ms: 0.3 },
+    { name: 'discover projects', ms: 2.4 },
+    { name: 'package graph', ms: 0.5 },
+    { name: 'open cache', ms: 7.4 },
+    { name: 'load configs', ms: 3.1 },
+    { name: 'build graph', ms: 4.2 },
+    { name: 'git enumeration', ms: 13.7 },
+    { name: 'plugin stages', ms: 8.1 },
+    { name: 'classify + probe', ms: 19.0 },
+    { name: 'schedule', ms: 0.1 },
+    { name: 'run graph', ms: 14.3 },
+    { name: 'record history', ms: 4.5 },
+    { name: 'output dir snapshots', ms: 0.6 },
+    { name: 'close', ms: 6.8 },
+  ]}
+/>
 
 Most of the time is **startup**: loading vx itself. Every stage after it is a few milliseconds. The full table: [Timing](../../modules/util/#srcutiltimingts--vx_debug_timing-stage-table).
 

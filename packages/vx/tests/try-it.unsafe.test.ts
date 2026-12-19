@@ -272,12 +272,20 @@ describe('vx init in a Turbo or Nx repo: the first run builds, the second hits',
   }
 })
 
-const SGR = new RegExp(String.fromCharCode(27) + '\\[[0-9;]*m', 'g')
-
-/** An `ansi` sample as a run with colour off prints it: the report opens
- *  on a blank line the sample leaves out. */
-function printedPlain(fence: string): string {
-  return versionless(`\n${fence.replace(SGR, '')}`)
+/** The report's picture (`<Report sections={[…]} />`) holds to a run's
+ *  report: each item of the sections that quote vx word for word appears
+ *  in the output. The others (install, notes) are vx's words shortened. */
+function reportHolds(block: string, out: string): void {
+  const report = /<Report[\s\S]*?\/>/.exec(block)?.[0]
+  expect(report).toBeDefined()
+  const sections = [...report!.matchAll(/\{ label: '([^']+)', items: \[([^\]]*)\]/g)].map(
+    (m) => [m[1]!, [...m[2]!.matchAll(/'([^']*)'/g)].map((i) => i[1]!)] as const,
+  )
+  const quoted = sections.filter(([label]) => ['from', 'tasks', 'files'].includes(label))
+  expect(quoted.map(([label]) => label)).toContain('files')
+  const flat = out.replace(/\s+/g, ' ')
+  for (const [label, items] of quoted)
+    for (const item of items) expect(`${label}: ${flat}`).toContain(item)
 }
 
 /**
@@ -326,11 +334,11 @@ describe('the migrate guide shows what vx init and vx-migrate write, and the nat
     commit(root)
     const block = guideBlock('Turborepo', WRITES)
     expect(fences(block, 'sh').map((f) => f.trim())).toEqual([INIT_NATIVE])
-    const [out] = fences(block, 'ansi').map(printedPlain)
     // `vx init` runs the installed vx-migrate (else the registry's, through bun x).
     expect(step(root, 'npm install -D @vzn/vx @vzn/vx-migrate').code).toBe(0)
     const init = step(root, INIT_NATIVE)
-    expect([init.code, versionless(init.out)]).toEqual([0, out!])
+    expect(init.code).toBe(0)
+    reportHolds(block, init.out)
     expect(readFileSync(path.join(root, '.vx/workspace.ts'), 'utf8')).toBe(
       tsFence(block, 'WorkspaceConfig'),
     )
@@ -346,10 +354,10 @@ describe('the migrate guide shows what vx init and vx-migrate write, and the nat
     commit(root)
     const block = guideBlock('Nx', WRITES)
     expect(fences(block, 'sh').map((f) => f.trim())).toEqual([INIT_NATIVE])
-    const [out] = fences(block, 'ansi').map(printedPlain)
     expect(step(root, 'npm install -D @vzn/vx @vzn/vx-migrate').code).toBe(0)
     const init = step(root, INIT_NATIVE)
-    expect([init.code, versionless(init.out)]).toEqual([0, out!])
+    expect(init.code).toBe(0)
+    reportHolds(block, init.out)
     expect(readFileSync(path.join(root, 'packages', 'lib', 'vx.config.ts'), 'utf8')).toBe(
       tsFence(block, 'ProjectConfig'),
     )
@@ -361,12 +369,12 @@ describe('the migrate guide shows what vx init and vx-migrate write, and the nat
     commit(root)
     const block = guideBlock('Turborepo', KEEP)
     expect(fences(block, 'sh').map((f) => f.trim())).toEqual([INIT_KEEP])
-    const [out] = fences(block, 'ansi').map(printedPlain)
     const cacheLine = /^`(turboCache\(\): [^`]*)`$/m.exec(block)?.[1]
     expect(cacheLine).toBeDefined()
     expect(step(root, 'npm install -D @vzn/vx @vzn/vx-migrate').code).toBe(0)
     const init = step(root, INIT_KEEP)
-    expect([init.code, versionless(init.out)]).toEqual([0, out!])
+    expect(init.code).toBe(0)
+    reportHolds(block, init.out)
     expect(readFileSync(path.join(root, '.vx/workspace.ts'), 'utf8')).toBe(
       tsFence(block, 'WorkspaceConfig'),
     )
@@ -387,10 +395,10 @@ describe('the migrate guide shows what vx init and vx-migrate write, and the nat
     commit(root)
     const block = guideBlock('Nx', KEEP)
     expect(fences(block, 'sh').map((f) => f.trim())).toEqual([INIT_KEEP])
-    const [out] = fences(block, 'ansi').map(printedPlain)
     expect(step(root, 'npm install -D @vzn/vx @vzn/vx-migrate').code).toBe(0)
     const init = step(root, INIT_KEEP)
-    expect([init.code, versionless(init.out)]).toEqual([0, out!])
+    expect(init.code).toBe(0)
+    reportHolds(block, init.out)
     expect(readFileSync(path.join(root, '.vx/workspace.ts'), 'utf8')).toBe(
       tsFence(block, 'WorkspaceConfig'),
     )

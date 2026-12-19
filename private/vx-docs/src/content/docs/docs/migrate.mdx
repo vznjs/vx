@@ -7,6 +7,7 @@ import { Aside, FileTree, Steps } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Compare, Takeaway, NextStep } from '../../../components/learn'
 import InstallVx from '../../../components/docs/InstallVx.astro'
 import PmExec from '../../../components/docs/PmExec.astro'
+import { Report, RunTable } from '../../../components/motion'
 
 Bring your tasks over with one command. vx reads what you already have and writes a `vx.config.ts` for each package.
 
@@ -125,26 +126,19 @@ No Turborepo or Nx? Each `package.json` script becomes a task. `--dry` shows the
 
 <PmExec pkg="@vzn/vx-migrate" args="--dry" />
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx-migrate 0.0.0[0m[4m[58;2;110;118;129m                                                                                                      [0m
-  [2mfrom    [0m  [38;2;203;213;225mpackage.json scripts[0m
-  [2mdry run [0m  [38;2;203;213;225mnothing written[0m
-  [2mtasks   [0m  [38;2;34;197;94m5 clean[0m[2m · [0m[38;2;234;179;8m2 todo[0m
-  [2mtodo    [0m  [38;2;203;213;225m@demo/ui#build, @demo/web#build:[0m
-            [38;2;203;213;225m  cache: add [0m[1m`inputs: { files: ['**'] }, outputs: { files: ['dist/**'] }, cache: true`[0m[38;2;203;213;225m with this package's[0m
-              [38;2;203;213;225mreal outputs, and narrow the inputs to what it reads — without it the task always runs, and so does every[0m
-              [38;2;203;213;225mtask that depends on it; a block with EMPTY outputs would be a cached no-op, not an uncached task[0m
-  [2mfiles   [0m  [38;2;203;213;225mpackages/ui/vx.config.ts[0m
-            [38;2;203;213;225mpackages/web/vx.config.ts[0m
-            [38;2;203;213;225m.vx/workspace.ts[0m
-            [38;2;203;213;225m.vx/.gitignore[0m
-  [2mnote    [0m  [38;2;203;213;225meach script became a task with its command verbatim; caching needs declared inputs and outputs, so no task[0m
-            [38;2;203;213;225mgot [0m[1m`cache: true`[0m
+<Report title={'vx-migrate'}
+  sections={[
+    { label: 'from', items: ['package.json scripts'] },
+    { label: 'dry run', items: ['nothing written'] },
+    { label: 'tasks', items: ['5 clean', '2 todo'] },
+    { label: 'todo', items: ['@demo/ui#build', '@demo/web#build', 'add inputs and outputs to cache them'], focus: true },
+    { label: 'files', items: ['packages/ui/vx.config.ts', 'packages/web/vx.config.ts', '.vx/workspace.ts', '.vx/.gitignore'] },
+    { label: 'note', items: ['each script became a task with its command as is', 'no task got cache: true'] },
+    { label: 'next', items: ['vx run build --all'] },
+  ]}
+/>
 
-  [2mnext    [0m  [1mvx run build --all[0m
-```
-
-Read the `todo` row: both `build` tasks wait for you. `dev` runs `vite`, so it became a persistent task.
+Both `build` tasks wait for you in **todo**. `dev` runs `vite`, so it became a persistent task.
 
 Write the files:
 
@@ -180,20 +174,14 @@ vx run build --all
 vx run build --all
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mSummary[0m[4m[58;2;110;118;129m                                                                                                       [2mvx 0.0.0[0m
-  [2mprojects[0m  [38;2;234;179;8m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;234;179;8m2 in run[0m [2m·[0m [2m2 total[0m
-  [2mtasks   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;34;197;94m2 success[0m [2m·[0m [2m2 total[0m
-  [2mcache   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mlocal[0m [38;2;34;197;94m2✓[0m
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'up-to-date' },
+    { task: '@demo/web#build', status: 'up-to-date' },
+  ]} ms={36}
+/>
 
-  [2minfo    [0m  4 workers [2m·[0m local cache [2m·[0m run 01a20a07-a344-75e4-9b14-2c18e759b5b2
-  [2mtime    [0m  36ms
-```
-
-Read the `cache` row: `2✓`. Both builds are up to date, so nothing ran.
+Both builds are up to date, so nothing ran.
 
 <Quiz q="Why does vx not guess which files vite build reads?">
   A guess can miss a file. Then an edit to it would not change the key, and vx would replay an old
@@ -215,24 +203,20 @@ depends on `packages/lib`, and npm keeps the lockfile.
 vx init --native
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx-migrate 0.0.0[0m[4m[58;2;110;118;129m                                                                                                      [0m
-  [2mfrom    [0m  [38;2;203;213;225mturbo.json[0m
-  [2mran     [0m  [38;2;203;213;225mnpm install -D @vzn/vx-lockfile @vzn/vx-history[0m
-  [2mran     [0m  [38;2;203;213;225mnpm uninstall @vzn/vx-migrate[0m
-  [2mtasks   [0m  [38;2;34;197;94m3 clean[0m
-  [2mfiles   [0m  [38;2;203;213;225mpackages/app/vx.config.ts[0m
-            [38;2;203;213;225mpackages/lib/vx.config.ts[0m
-            [38;2;203;213;225m.vx/workspace.ts[0m
-            [38;2;203;213;225m.vx/.gitignore[0m
-  [2mlock    [0m  [38;2;203;213;225m2 project configs → .vx/projects.lock, .vx/dependencies.lock[0m
-  [2mnote    [0m  [38;2;203;213;225mTurbo passes its builtin env (HOME, CI, PATH, VERCEL_* and the rest) to each task; vx passes the names a task lists — add the ones a task reads to exec.env.passThrough[0m
-            [38;2;203;213;225mno package has a file the outputs of build ("dist/**") match yet, so they were not checked: a vx run fails when it misses an output path or writes none of its outputs; a wildcard may match nothing beside one that matched (Turbo cached what was present) — keep only the outputs each command always writes[0m
+<Report title={'vx-migrate'}
+  sections={[
+    { label: 'from', items: ['turbo.json'] },
+    { label: 'installed', items: ['@vzn/vx-lockfile', '@vzn/vx-history'] },
+    { label: 'removed', items: ['@vzn/vx-migrate'] },
+    { label: 'tasks', items: ['3 clean'] },
+    { label: 'files', items: ['packages/app/vx.config.ts', 'packages/lib/vx.config.ts', '.vx/workspace.ts', '.vx/.gitignore'] },
+    { label: 'lock', items: ['2 project configs', '.vx/projects.lock', '.vx/dependencies.lock'] },
+    { label: 'note', items: ['a task gets only the environment variables it lists: add the ones it reads to exec.env.passThrough', 'the outputs of build (dist/**) match no file yet: keep only the outputs each command always writes'], focus: true },
+    { label: 'next', items: ['vx run build --all'] },
+  ]}
+/>
 
-  [2mnext    [0m  [1mvx run build --all[0m
-```
-
-Read the `note` lines: a task sees only the environment variables it lists.
+The **note** says it: a task sees only the environment variables it lists.
 
 <Aside type="caution">
   vx checks a task's outputs after it runs: each output path must exist, and at least one output
@@ -326,17 +310,16 @@ export default {
 } satisfies WorkspaceConfig
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx-migrate 0.0.0[0m[4m[58;2;110;118;129m                                                                                                      [0m
-  [2mfrom    [0m  [38;2;203;213;225mturbo.json, run by turbo() from @vzn/vx-migrate[0m
-  [2mran     [0m  [38;2;203;213;225mnpm install -D @vzn/vx-migrate@0.0.661 @vzn/vx-lockfile@0.0.661 @vzn/vx-history@0.0.661[0m
-  [2mfiles   [0m  [38;2;203;213;225m.vx/workspace.ts
-            .vx/.gitignore[0m
-  [2mlock    [0m  [38;2;203;213;225m0 project configs → .vx/projects.lock, .vx/dependencies.lock (and the tasks a plugin maps for app, lib)[0m
-  [2mnote    [0m  [38;2;203;213;225ma temporary start: vx init --native writes native config[0m
-
-  [2mnext    [0m  [1mvx run build --all[0m
-```
+<Report title={'vx-migrate'}
+  sections={[
+    { label: 'from', items: ['turbo.json, run by turbo()'] },
+    { label: 'installed', items: ['@vzn/vx-migrate', '@vzn/vx-lockfile', '@vzn/vx-history'] },
+    { label: 'files', items: ['.vx/workspace.ts', '.vx/.gitignore'] },
+    { label: 'lock', items: ['the tasks turbo() maps for app, lib'] },
+    { label: 'note', items: ['a temporary start: vx init --native writes native config'], focus: true },
+    { label: 'next', items: ['vx run build --all'] },
+  ]}
+/>
 
 It is a check, not a way to keep running the old config. Then
 `@vzn/vx-migrate` writes the configs and drops the plugin.
@@ -396,23 +379,18 @@ the lockfile.
 vx init --native
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx-migrate 0.0.0[0m[4m[58;2;110;118;129m                                                                                                      [0m
-  [2mfrom    [0m  [38;2;203;213;225mnx graph[0m
-  [2mran     [0m  [38;2;203;213;225mnpm install -D @vzn/vx-lockfile @vzn/vx-history[0m
-  [2mran     [0m  [38;2;203;213;225mnpm uninstall @vzn/vx-migrate[0m
-  [2mtasks   [0m  [38;2;34;197;94m2 clean[0m
-  [2mfiles   [0m  [38;2;203;213;225mpackages/app/vx.config.ts[0m
-            [38;2;203;213;225mpackages/lib/vx.config.ts[0m
-            [38;2;203;213;225m.vx/workspace.ts[0m
-            [38;2;203;213;225m.vx/.gitignore[0m
-  [2mlock    [0m  [38;2;203;213;225m2 project configs → .vx/projects.lock, .vx/dependencies.lock[0m
-  [2mnote    [0m  [38;2;203;213;225mmigrating from the resolved project-graph snapshot — plugin-inferred targets are frozen as static config; [0m[1m`nx:run-commands`[0m[38;2;203;213;225m targets are their shell lines[0m
-            [38;2;203;213;225mNx caches whichever of a target's outputs exist; vx fails a task when one of its literal output paths matches nothing ("outputs matched no files"; a wildcard may match nothing beside one that matched): 2 tasks declare literal outputs — remove each path its command never writes, or make it a wildcard[0m
-            [38;2;203;213;225mNx keys a task on its own inputs only; vx also keys it on each task it depends on, so an input only that task reads (a spec file under [0m[1m`default`[0m[38;2;203;213;225m) re-runs it here, where Nx replays it: 1 task (app#build) — [0m[1m`inputs.tasks: []`[0m[38;2;203;213;225m in its vx.config decouples it as Nx does, and a hit may then replay output built from an older upstream[0m
-
-  [2mnext    [0m  [1mvx run build --all[0m
-```
+<Report title={'vx-migrate'}
+  sections={[
+    { label: 'from', items: ['nx graph'] },
+    { label: 'installed', items: ['@vzn/vx-lockfile', '@vzn/vx-history'] },
+    { label: 'removed', items: ['@vzn/vx-migrate'] },
+    { label: 'tasks', items: ['2 clean'] },
+    { label: 'files', items: ['packages/app/vx.config.ts', 'packages/lib/vx.config.ts', '.vx/workspace.ts', '.vx/.gitignore'] },
+    { label: 'lock', items: ['2 project configs', '.vx/projects.lock', '.vx/dependencies.lock'] },
+    { label: 'note', items: ['Nx targets are frozen as static config; nx:run-commands targets are their shell lines', '2 tasks declare literal outputs: remove each path its command never writes, or make it a wildcard', '1 task (app#build) re-runs when an input only its dependency reads changes: inputs.tasks: [] decouples it as Nx does'], focus: true },
+    { label: 'next', items: ['vx run build --all'] },
+  ]}
+/>
 
 This is `packages/lib/vx.config.ts`, as written:
 
@@ -469,17 +447,16 @@ export default {
 } satisfies WorkspaceConfig
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx-migrate 0.0.0[0m[4m[58;2;110;118;129m                                                                                                      [0m
-  [2mfrom    [0m  [38;2;203;213;225mnx.json, run by nx() from @vzn/vx-migrate[0m
-  [2mran     [0m  [38;2;203;213;225mnpm install -D @vzn/vx-migrate@0.0.661 @vzn/vx-lockfile@0.0.661 @vzn/vx-history@0.0.661[0m
-  [2mfiles   [0m  [38;2;203;213;225m.vx/workspace.ts
-            .vx/.gitignore[0m
-  [2mlock    [0m  [38;2;203;213;225m0 project configs → .vx/projects.lock, .vx/dependencies.lock (and the tasks a plugin maps for app, lib)[0m
-  [2mnote    [0m  [38;2;203;213;225ma temporary start: vx init --native writes native config[0m
-
-  [2mnext    [0m  [1mvx run build --all[0m
-```
+<Report title={'vx-migrate'}
+  sections={[
+    { label: 'from', items: ['nx.json, run by nx()'] },
+    { label: 'installed', items: ['@vzn/vx-migrate', '@vzn/vx-lockfile', '@vzn/vx-history'] },
+    { label: 'files', items: ['.vx/workspace.ts', '.vx/.gitignore'] },
+    { label: 'lock', items: ['the tasks nx() maps for app, lib'] },
+    { label: 'note', items: ['a temporary start: vx init --native writes native config'], focus: true },
+    { label: 'next', items: ['vx run build --all'] },
+  ]}
+/>
 
 </Deeper>
 
