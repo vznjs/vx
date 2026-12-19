@@ -832,6 +832,8 @@ export function inputFolders(
     }
   }
   const out = new Map<string, string[]>()
+  const walls = nested.map(toRealPath)
+  const realHeads = new Map<string, string>()
   for (const f of unseen) {
     // The shallowest: one grant for the folder a glob names.
     const head = heads
@@ -841,8 +843,11 @@ export function inputFolders(
     if (head === undefined) continue
     // A grant stops at a nested project's wall: name the project's own
     // folder, or `packages` is suggested again on every run.
-    const wall = nested
-      .filter((d) => d !== head && atOrUnder(d, head) && atOrUnder(f, d))
+    // Asked as real paths: the refused files are (keyedOutsideGrants).
+    const real = realHeads.get(head) ?? toRealPath(head)
+    realHeads.set(head, real)
+    const wall = walls
+      .filter((d) => d !== real && atOrUnder(d, real) && atOrUnder(f, d))
       .sort((a, b) => b.length - a.length)[0]
     const at = wall ?? head
     out.set(at, [...(out.get(at) ?? []), f])
