@@ -29,7 +29,7 @@ test('API_URL is https', () => {
 ```ts title="packages/web/vx.config.ts"
 test: {
   exec: { command: 'vitest run' },
-  inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*'] },
+  inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*', 'package.json'] },
   outputs: { files: [] },
   cache: true,
 },
@@ -91,7 +91,7 @@ Read the `[vx]` line: vx names the variable it held back, and the fix.
 
 ```ts title="packages/web/vx.config.ts" ins={1}
 exec: { command: 'vitest run', env: { passThrough: ['API_URL'] } },
-inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*'] },
+inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*', 'package.json'] },
 outputs: { files: [] },
 cache: true,
 ```
@@ -141,7 +141,7 @@ cache: true,
 ```ts title="packages/web/vx.config.ts" del={1} ins={2,3}
 exec: { command: 'vitest run', env: { passThrough: ['API_URL'] } },
 exec: { command: 'vitest run' },
-inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*'], env: ['API_URL'] },
+inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*', 'package.json'], env: ['API_URL'] },
 outputs: { files: [] },
 cache: true,
 ```
@@ -213,7 +213,7 @@ export default defineProject({
         command: 'vitest run',
         env: { passThrough: ['API_URL'] },
       },
-      inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*'] },
+      inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*', 'package.json'] },
       outputs: { files: [] },
       cache: true,
     },
@@ -239,7 +239,7 @@ export default defineProject({
 
 ```ts
 exec: { command: 'vitest run', env: { passThrough: ['API_URL'] } },
-inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*'] },
+inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*', 'package.json'] },
 ```
 
 New `API_URL` → **up-to-date**, old result.
@@ -249,7 +249,7 @@ New `API_URL` → **up-to-date**, old result.
 
 ```ts
 exec: { command: 'vitest run' },
-inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*'], env: ['API_URL'] },
+inputs: { files: ['src/**', 'vite.config.*', 'vitest.config.*', 'package.json'], env: ['API_URL'] },
 ```
 
 New `API_URL` → the test **runs**.
@@ -276,7 +276,7 @@ build: {
     command: 'vite build',
     env: { define: { NODE_ENV: 'production' } },
   },
-  inputs: { files: ['src/**', 'index.html', 'vite.config.*'] },
+  inputs: { files: ['src/**', 'index.html', 'vite.config.*', 'package.json'] },
   outputs: { files: ['dist/**'] },
   cache: true,
 },
@@ -344,7 +344,7 @@ Vite writes `VITE_*` values into the bundle. Key on them in `inputs.env`, or a n
 
 ```ts mark={2}
 exec: { command: 'vite build' },
-inputs: { files: ['src/**', 'index.html', 'vite.config.*'], env: ['VITE_*'] },
+inputs: { files: ['src/**', 'index.html', 'vite.config.*', 'package.json'], env: ['VITE_*'] },
 outputs: { files: ['dist/**'] },
 cache: true,
 ```

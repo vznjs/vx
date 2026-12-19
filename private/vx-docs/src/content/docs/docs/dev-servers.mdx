@@ -55,7 +55,7 @@ export default defineProject({
     dev: {
       dependsOn: ['^build'],
       exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
-      inputs: { files: ['src/**', 'index.html', 'vite.config.ts'] },
+      inputs: { files: ['src/**', 'index.html', 'vite.config.ts', 'package.json'] },
     },
   },
 })
@@ -210,13 +210,13 @@ Playwright tests can be cached: their key holds the server's key, so an app edit
 ```ts mark={8}
 dev: {
   exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' }, timeout: '30s' },
-  inputs: { files: ['src/**', 'index.html', 'vite.config.ts'] },
+  inputs: { files: ['src/**', 'index.html', 'vite.config.ts', 'package.json'] },
 },
 e2e: {
   dependsOn: ['dev'],
   exec: { command: 'playwright test' },
   cache: true,
-  inputs: { files: ['e2e/**'] },
+  inputs: { files: ['e2e/**', 'package.json'] },
   outputs: { files: ['playwright-report/**'] },
 },
 ```
@@ -230,12 +230,12 @@ Each server is its own task. The web server waits for the API, and the tests wai
 ```ts
 api: {
   exec: { command: 'bun --watch src/server.ts', persistent: { readyWhen: 'Listening on' } },
-  inputs: { files: ['src/**'] },
+  inputs: { files: ['src/**', 'package.json'] },
 },
 dev: {
   dependsOn: ['api'],
   exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
-  inputs: { files: ['src/**', 'index.html', 'vite.config.ts'] },
+  inputs: { files: ['src/**', 'index.html', 'vite.config.ts', 'package.json'] },
 },
 e2e: {
   dependsOn: ['dev'],
@@ -250,7 +250,7 @@ A persistent task never exits, so vx could never judge its sandbox. `vx lock` re
 ```ts
 dev: {
   exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
-  inputs: { files: ['src/**', 'index.html', 'vite.config.ts'] },
+  inputs: { files: ['src/**', 'index.html', 'vite.config.ts', 'package.json'] },
 },
 e2e: {
   dependsOn: ['dev'],
@@ -259,7 +259,7 @@ e2e: {
     command: 'playwright test --output test-results/run',
     sandbox: { allow: { read: ['.'], write: ['test-results/'], network: ['localhost:5173'] } },
   },
-  inputs: { files: ['e2e/**'] },
+  inputs: { files: ['e2e/**', 'package.json'] },
   outputs: { files: ['test-results/**'] },
   cache: true,
 },

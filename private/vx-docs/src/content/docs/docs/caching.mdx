@@ -70,7 +70,7 @@ export default defineProject({
   tasks: {
     build: {
       exec: { command: 'vite build' },
-      inputs: { files: ['src/**', 'vite.config.ts'] },
+      inputs: { files: ['src/**', 'vite.config.ts', 'package.json'] },
       outputs: { files: ['dist/**'] },
       cache: true,
     },
@@ -223,7 +223,7 @@ A `!` glob keeps test files out of the build's key, so editing a test does not r
 
 ```ts mark={2}
 build: {
-  inputs: { files: ['src/**', '!src/**/*.test.ts', 'vite.config.ts'] },
+  inputs: { files: ['src/**', '!src/**/*.test.ts', 'vite.config.ts', 'package.json'] },
 }
 ```
 
@@ -233,7 +233,7 @@ build: {
 
 ```ts mark={3}
 inputs: {
-  files: ['src/**', 'vite.config.ts'],
+  files: ['src/**', 'vite.config.ts', 'package.json'],
   workspaceFiles: ['tsconfig.base.json'],
 },
 ```
@@ -245,7 +245,7 @@ inputs: {
 ```ts mark={4}
 exec: { command: 'vite build' },
 inputs: {
-  files: ['src/**', 'vite.config.ts'],
+  files: ['src/**', 'vite.config.ts', 'package.json'],
   env: ['MODE'],
 },
 ```

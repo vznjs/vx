@@ -25,10 +25,10 @@ const sibling = project === '@demo/ui' ? 'web' : 'ui'
 const presets: Array<[string, string[]]> =
   mode === 'inputs'
     ? [
-        ['Skip tests', ['src/**', 'vite.config.ts', '!src/**/*.test.tsx']],
+        ['Skip tests', ['src/**', 'vite.config.ts', 'package.json', '!src/**/*.test.tsx']],
         ['A folder name', ['src', 'vite.config.ts']],
         ['Everything', ['**']],
-        ['Add .env', ['src/**', 'vite.config.ts', '.env']],
+        ['Add .env', ['src/**', 'vite.config.ts', 'package.json', '.env']],
         ['Own dist', ['src/**', 'dist/**']],
         [`Reach into ${sibling}`, [`../${sibling}/src/**`]],
       ]

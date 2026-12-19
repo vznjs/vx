@@ -89,7 +89,7 @@ function underIgnoredDir(rootRel: string): boolean {
 }
 
 export const DEFAULT_PATTERNS: Record<Mode, string[]> = {
-  inputs: ['src/**', 'vite.config.ts'],
+  inputs: ['src/**', 'vite.config.ts', 'package.json'],
   outputs: ['dist/**'],
 }
 

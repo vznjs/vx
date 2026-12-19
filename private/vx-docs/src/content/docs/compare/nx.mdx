@@ -44,7 +44,7 @@ build: {
   exec: { command: 'vite build' },
   dependsOn: ['^build'],
   inputs: {
-    files: ['src/**/*', 'vite.config.ts'],
+    files: ['src/**/*', 'vite.config.ts', 'package.json'],
   },
   outputs: { files: ['dist'] },
   cache: true,
@@ -190,7 +190,7 @@ export default {
     build: {
       exec: { command: 'vite build' },
       dependsOn: ['^build'],
-      inputs: { files: ['src/**/*', 'vite.config.ts'] },
+      inputs: { files: ['src/**/*', 'vite.config.ts', 'package.json'] },
       outputs: { files: ['dist'] },
       cache: true,
     },

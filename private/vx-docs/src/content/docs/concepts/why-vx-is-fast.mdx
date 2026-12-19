@@ -151,7 +151,7 @@ A file outside `inputs.files` never moves the key. A smaller list means fewer re
 build: {
   dependsOn: ['^build'],
   exec: { command: 'vite build' },
-  inputs: { files: ['src/**', 'index.html', 'vite.config.ts'] },
+  inputs: { files: ['src/**', 'index.html', 'vite.config.ts', 'package.json'] },
   outputs: { files: ['dist/**'] },
   cache: true,
 },

@@ -92,9 +92,9 @@ The `vx:` line names a workspace file the sandbox hid too; this build does not n
 </Frame>
 <Frame title="2. Grant the config, run again">
 
-Copy the `fix:` line into `read`. A grant is access only, never the key: the config shapes the output, so add `vite.config.ts` to `inputs.files` yourself.
+Copy the `fix:` line into `read`. A grant is access only, never the key: both files shape the output, so add them to `inputs.files` yourself.
 
-```ts title="packages/ui/vx.config.ts" ins={8-9,18}
+```ts title="packages/ui/vx.config.ts" ins={8-9,18-19}
 build: {
   exec: {
     command: 'vite build',
@@ -113,6 +113,7 @@ build: {
     files: [
       'src/**',
       'vite.config.ts',
+      'package.json',
     ],
   },
   outputs: { files: ['dist/**'] },
@@ -176,6 +177,7 @@ build: {
     files: [
       'src/**',
       'vite.config.ts',
+      'package.json',
     ],
   },
   outputs: { files: ['dist/**'] },
@@ -233,6 +235,7 @@ build: {
       'src/**',
       'public',
       'vite.config.ts',
+      'package.json',
     ],
   },
   outputs: { files: ['dist/**'] },

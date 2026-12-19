@@ -283,7 +283,7 @@ const PROJECT_VALUES: Record<string, string> = {
   'tasks.*.exec.platforms': "['linux-x64', 'darwin-arm64']",
   'tasks.*.exec.worker': "'ubuntu'",
   'tasks.*.exec.retries': '1',
-  'tasks.*.inputs.files': "['src/**', 'vite.config.ts']",
+  'tasks.*.inputs.files': "['src/**', 'vite.config.ts', 'package.json']",
   'tasks.*.inputs.workspaceFiles': "['.oxlintrc.json']",
   'tasks.*.inputs.env': "['MODE']",
   'tasks.*.inputs.tasks': "['^build']",
