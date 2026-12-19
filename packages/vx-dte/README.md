@@ -765,6 +765,8 @@ every task the one it runs depends on.
 - Before a restore it removes other files under those outputs, as a hit
   here does: tracked files, nested projects' and those of entries it holds
   stay.
+- Folders left empty there go too, as a clean here removes them: an entry
+  keeps an empty folder, so a hit would replay it.
 - Files a task writes without declaring them stay on the worker.
 
 <details><summary>Details</summary>

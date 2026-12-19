@@ -48,7 +48,7 @@ import { Usage } from './usage.js'
 import { FEWEST_CORES, leaves, otherCores, Planner, type Need, type Size } from './plan/index.js'
 import { RelayError, unsent, type Participant } from './wire.js'
 import { ORCHESTRATOR, Trace } from './trace.js'
-import { leftUnder, names, outputFiles, trackedPastLinks } from './outputs.js'
+import { leftUnder, names, outputFiles, pruneDirs, trackedPastLinks } from './outputs.js'
 import { repoEnv } from './host.js'
 import { type Declared, LEARN_MS, type RecordedWorker, RunReport } from './report.js'
 
@@ -2138,10 +2138,13 @@ export class Orchestrator extends RunReport<Worker> {
     })
     const project = path.relative(this.o.root, node?.projectDir ?? job.req.cwd)
     const nested = node === undefined ? [] : nestedIn(nodes!, node.projectDir, this.o.root)
-    const under = await outputFiles(this.o.root, project, job.req.outputs)
-    for (const f of leftUnder(under, trackedPastLinks(this.o.root, tree.files), nested, held)
-      .cleared)
-      await rm(path.join(this.o.root, f), { force: true })
+    const empty: string[] = []
+    const under = await outputFiles(this.o.root, project, job.req.outputs, empty)
+    const { cleared } = leftUnder(under, trackedPastLinks(this.o.root, tree.files), nested, held)
+    for (const f of cleared) await rm(path.join(this.o.root, f), { force: true })
+    await pruneDirs(this.o.root, project, job.req.outputs, nested, cleared, empty, (dir) =>
+      held.some((h) => h(dir)),
+    )
   }
 
   /**
