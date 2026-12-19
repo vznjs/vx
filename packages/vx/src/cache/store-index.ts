@@ -79,14 +79,14 @@ function lockedIndex(dbFile: string, err: unknown): UserError | undefined {
 const BUSY_TIMEOUT_MS = 5000
 
 /**
- * Switch `schema` to WAL, waiting out another opener as `busy_timeout` does.
+ * Switch `schema` to WAL, waiting out another opener as `busy_timeout` does
+ * (both callers set it to `BUSY_TIMEOUT_MS` first; asking it is a statement more).
  * On a new file the switch meets the other opener's write lock and SQLite
  * answers SQLITE_BUSY at once, skipping the busy handler (it would deadlock):
  * two runs' first opens of one new cache failed "locked … past 5s" in 0.2 s.
  */
 function toWal(db: Database, schema: 'main' | 'store'): void {
-  const wait = (db.query('PRAGMA busy_timeout').get() as { timeout: number }).timeout
-  const until = Date.now() + wait
+  const until = Date.now() + BUSY_TIMEOUT_MS
   for (;;) {
     try {
       db.exec(`PRAGMA ${schema}.journal_mode = WAL`)
