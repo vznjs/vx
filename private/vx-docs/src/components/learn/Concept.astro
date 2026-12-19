@@ -12,24 +12,21 @@ interface Props {
 </aside>
 
 <style>
+  /* A rule, not a card: the page already holds many framed pictures. */
   .vx-concept {
-    border: 1px solid color-mix(in srgb, var(--vx-accent) 30%, var(--vx-border));
-    border-left: 3px solid var(--vx-accent);
-    background: linear-gradient(100deg, var(--vx-accent-soft), color-mix(in srgb, var(--vx-surface) 60%, var(--vx-bg)) 70%);
-    border-radius: 12px;
-    padding: 0.9rem 1.15rem;
-    margin: 1.25rem 0;
+    border-left: 2px solid var(--vx-accent);
+    padding: 0.1rem 0 0.1rem 1rem;
+    margin: 1.5rem 0;
   }
   .vx-concept-head {
-    margin: 0 0 0.3rem;
+    margin: 0 0 0.25rem;
     color: var(--vx-fg);
   }
   .vx-concept-tag {
-    font-family: var(--vx-mono);
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.14em;
-    color: var(--vx-accent);
+    color: var(--vx-muted);
+  }
+  .vx-concept-body {
+    margin-top: 0.25rem;
   }
   .vx-concept-body :global(p) {
     margin: 0;

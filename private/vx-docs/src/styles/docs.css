@@ -93,6 +93,39 @@
   letter-spacing: 0.04em;
 }
 
+/* ───────────────────────────  Reading  ─────────────────────────── */
+
+/* Calm text (M 12-19: "hard to read, messy and crowded"). Starlight's 1.75
+   leading with a 1rem block gap left a paragraph break no wider than a line
+   break, so paragraphs ran together; on a desktop the 45rem column held ~95
+   characters a line. Tighter leading, a clear gap between blocks, and on wide
+   screens a larger size in a narrower column, near 70 characters. */
+:root[data-has-sidebar] {
+  --sl-line-height: 1.6;
+  --sl-content-gap-y: 1.25rem;
+}
+@media (min-width: 50rem) {
+  :root[data-has-sidebar] {
+    --sl-content-width: 42rem;
+  }
+  :root[data-has-sidebar] .sl-markdown-content {
+    font-size: 1.0625rem;
+  }
+  /* Text lines stop near 70 characters; pictures keep the whole column. */
+  :root[data-has-sidebar] .sl-markdown-content > :is(p, ul, ol) {
+    max-width: 36em;
+  }
+}
+:root[data-has-sidebar] .sl-markdown-content li + li:not(:where(.not-content *)) {
+  margin-top: 0.45rem;
+}
+:root[data-has-sidebar]
+  .sl-markdown-content
+  :not(h1, h2, h3, h4, h5, h6)
+  + :is(h3, h4):not(:where(.not-content *)) {
+  margin-top: 2em;
+}
+
 /* ───────────────────────────  Body  ─────────────────────────── */
 
 .sl-markdown-content :is(h2, h3) {
@@ -120,16 +153,16 @@
   color: var(--vx-fg);
 }
 
-/* Inline code reads like the landing's: the accent in mono on a tinted chip. */
+/* Inline code is quiet: text colour in mono on a faint chip, no frame. A
+   green framed chip on every path made most lines carry two or three bright
+   boxes (M 12-19). */
 .sl-markdown-content code:not(:where(.not-content *, pre *)) {
-  color: color-mix(in srgb, var(--vx-accent) 80%, var(--vx-fg));
-  background: color-mix(in srgb, var(--vx-accent) 9%, var(--vx-surface));
-  border: 1px solid color-mix(in srgb, var(--vx-accent) 16%, transparent);
-  border-radius: 5px;
-  font-size: 0.86em;
-}
-:root[data-theme='light'] .sl-markdown-content code:not(:where(.not-content *, pre *)) {
-  color: var(--sl-color-accent-high);
+  color: var(--vx-fg);
+  background: color-mix(in srgb, var(--vx-fg) 7%, transparent);
+  border: 0;
+  border-radius: 4px;
+  padding: 0.08em 0.3em;
+  font-size: 0.85em;
 }
 .sl-markdown-content a code:not(:where(.not-content *, pre *)) {
   color: inherit;
@@ -203,9 +236,7 @@
   background: color-mix(in srgb, var(--sl-color-asides-border) 7%, var(--vx-bg));
 }
 .sl-markdown-content .starlight-aside__title {
-  font: 500 0.75rem / 1.2 var(--vx-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
+  font: 600 0.95rem / 1.3 var(--vx-font-body);
 }
 
 /* ───────────────────────────  Sidebar  ─────────────────────────── */
@@ -371,9 +402,8 @@ starlight-toc a[aria-current='true']:hover {
     td:not(:first-child)[data-label]::before {
     content: attr(data-label);
     display: block;
-    font: 500 0.68rem / 1.6 var(--vx-mono);
-    text-transform: uppercase;
-    letter-spacing: 0.12em;
+    font-size: 0.8rem;
+    line-height: 1.5;
     color: var(--vx-muted);
   }
   .sl-markdown-content .vx-table-scroll:has(th:nth-child(3)) td:empty {

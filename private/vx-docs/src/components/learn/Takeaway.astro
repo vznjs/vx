@@ -7,23 +7,21 @@
 <p class="vx-takeaway"><span class="vx-takeaway-tag">You can now</span> <span><slot /></span></p>
 
 <style>
+  /* One line of text after a check mark, no card: a section's quiet close. */
   .vx-takeaway {
-    display: flex;
-    gap: 0.6rem;
-    align-items: baseline;
-    margin: 1.25rem 0 2rem;
-    padding: 0.75rem 1.1rem;
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--vx-ok) 7%, var(--vx-bg));
-    border: 1px solid color-mix(in srgb, var(--vx-ok) 35%, var(--vx-border));
+    margin: 1.5rem 0 2rem;
+    padding-left: 1.6rem;
+    position: relative;
     color: var(--vx-fg);
   }
-  .vx-takeaway-tag {
-    flex: none;
-    font-family: var(--vx-mono);
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.14em;
+  .vx-takeaway::before {
+    content: '✓';
+    position: absolute;
+    left: 0;
     color: var(--vx-ok);
+    font-weight: 700;
+  }
+  .vx-takeaway-tag {
+    font-weight: 600;
   }
 </style>
