@@ -27,7 +27,7 @@ Each bar is a task on the machine that runs it. A task the cache already has nev
 </Concept>
 
 <Quiz q="Every task changed and you allow 3 workers. Why does vx start only 2?">
-  Two workers already end the run with its longest chain: `web#e2e` waits for `web#build`, which
+  Two workers already end the run with its longest path: `web#e2e` waits for `web#build`, which
   waits for `ui#build`. No extra machine shortens that.
 
   A third would cost a startup and end no sooner, so vx never starts it.

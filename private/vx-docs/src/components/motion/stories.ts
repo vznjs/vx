@@ -66,7 +66,7 @@ export const criticalPath: Story = {
     {
       name: 'No history',
       did: 'a fresh CI runner',
-      say: 'vx does not know the times, so short lint and test tasks start first and the long chain waits.',
+      say: 'vx does not know the times, so short lint and test tasks start first and the longest path waits.',
       bars: [
         bar(0, 0, 3),
         bar(1, 0, 3),
@@ -79,7 +79,7 @@ export const criticalPath: Story = {
     {
       name: 'With history',
       did: 'with the history server',
-      say: 'vx knows the chain is longest and starts it first. The short tasks fill the other slot.',
+      say: 'vx knows the longest path and starts it first. The short tasks fill the other slot.',
       bars: [
         bar(0, 0, 4, 'focus', 'ui#build'),
         bar(0, 4, 8, 'focus', 'web#build'),
@@ -91,7 +91,7 @@ export const criticalPath: Story = {
       saved: { to: 15, label: '3.0 min saved' },
     },
   ],
-  caption: 'Same tasks, same two slots. Starting the longest chain first ends the run sooner.',
+  caption: 'Same tasks, same two slots. Starting the longest path first ends the run sooner.',
 }
 
 // Remote cache: a push to main builds and stores; a pull request later
@@ -443,13 +443,13 @@ export const dteSpread: Story = {
     {
       name: 'One machine',
       did: 'without dte()',
-      say: 'The CI job runs all seven tasks itself. ui#build, web#build and web#e2e wait on each other: the longest chain.',
+      say: 'The CI job runs all seven tasks itself. ui#build, web#build and web#e2e wait on each other: the longest path.',
       bars: oneMachine,
     },
     {
       name: 'Two workers',
       did: 'with dte()',
-      say: 'Two workers start and split the tasks. The run ends when the longest chain does.',
+      say: 'Two workers start and split the tasks. The run ends when the longest path does.',
       bars: [
         ...ghosts(oneMachine),
         bar(1, 0, 1, 'start'),
@@ -472,5 +472,5 @@ export const dteSpread: Story = {
       metric: '0.4 min',
     },
   ],
-  caption: 'Workers end the run with its longest chain. A result in the cache needs no machine.',
+  caption: 'Workers end the run with its longest path. A result in the cache needs no machine.',
 }
