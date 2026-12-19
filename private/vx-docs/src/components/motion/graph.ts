@@ -2,7 +2,7 @@
 // onto a time axis as the run (view 'run'), or lit step by step to show
 // what a change reaches (states). Ideal example values (M 12-07).
 
-export type State = 'changed' | 'reached' | 'skipped'
+export type State = 'changed' | 'reached' | 'skipped' | 'blocked'
 
 export interface GraphNode {
   id: string
@@ -37,6 +37,8 @@ export interface GraphStory {
   edges: Array<[string, string]>
   cols: number
   rows: number
+  /** A box's width in the graph view, as a share of the stage (default NODE_W). */
+  nodeWidth?: number
   lanes: number
   axis: { end: number; ticks: number[]; unit: string }
   metricLabel: string
@@ -47,13 +49,13 @@ export interface GraphStory {
 /** Pixel sizes of the stage, shared by the server render and the player. */
 export const SIZE = { graphRow: 56, node: 32, lane: 34, bar: 24, axis: 26 }
 /** A node's width in the graph view, as a share of the stage. */
-export const NODE_W = 24
+const NODE_W = 24
 
 export const stageHeight = (s: GraphStory): number =>
   Math.max(s.rows * SIZE.graphRow, s.lanes * SIZE.lane + SIZE.axis)
 
 const graphLeft = (s: GraphStory, n: GraphNode): number =>
-  s.cols === 1 ? 0 : (n.col * (100 - NODE_W)) / (s.cols - 1)
+  s.cols === 1 ? 0 : (n.col * (100 - (s.nodeWidth ?? NODE_W))) / (s.cols - 1)
 const graphTop = (s: GraphStory, n: GraphNode): number =>
   n.row * SIZE.graphRow +
   (stageHeight(s) - s.rows * SIZE.graphRow) / 2 +
@@ -68,7 +70,7 @@ export function box(s: GraphStory, n: GraphNode, view: 'graph' | 'run') {
       top: n.lane * SIZE.lane + (SIZE.lane - SIZE.bar) / 2,
       height: SIZE.bar,
     }
-  return { left: graphLeft(s, n), width: NODE_W, top: graphTop(s, n), height: SIZE.node }
+  return { left: graphLeft(s, n), width: s.nodeWidth ?? NODE_W, top: graphTop(s, n), height: SIZE.node }
 }
 
 export const boxStyle = (b: ReturnType<typeof box>): string =>
@@ -95,3 +97,12 @@ export function edgePaths(s: GraphStory): Array<{ from: string; to: string; d: s
 
 /** When the run view's run ends. */
 export const runEnd = (s: GraphStory): number => Math.max(0, ...s.nodes.map((n) => n.end ?? 0))
+
+/** How an edge reads in a step: blocked when its source is, lit when both ends are in play. */
+export function edgeState(step: GraphStep, from: string, to: string): 'blocked' | 'lit' | undefined {
+  const a = step.states?.[from]
+  const b = step.states?.[to]
+  if (a === 'blocked') return 'blocked'
+  const on = (x: State | undefined) => x !== undefined && x !== 'skipped'
+  return on(a) && on(b) ? 'lit' : undefined
+}
