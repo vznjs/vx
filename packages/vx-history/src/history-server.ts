@@ -321,7 +321,7 @@ export class HistoryServer {
    * again a minute before it ends (it lives minutes, a run can outlive it),
    * else `VX_HISTORY_TOKEN`.
    */
-  private bearer(signal?: AbortSignal): Promise<string> {
+  private bearer(): Promise<string> {
     const held = this.held
     if (held !== undefined && (held.exp === 0 || Date.now() < held.exp - 60_000)) {
       return Promise.resolve(held.jwt)
@@ -332,7 +332,7 @@ export class HistoryServer {
         return { jwt: this.env['VX_HISTORY_TOKEN'] ?? '', exp: 0 }
       const u = new URL(ask)
       u.searchParams.set('audience', new URL(this.url).origin)
-      const res = await this.askGithub(u, signal)
+      const res = await this.askGithub(u)
       if (!res.ok)
         throw new Error(`GitHub's OIDC endpoint: ${(await refusal(res, this.hidden)).message}`)
       const { text, over } = await upTo(res, SMALL_ANSWER_BYTES)
@@ -383,13 +383,13 @@ export class HistoryServer {
   }
 
   /** GitHub's OIDC endpoint: a 4xx is final. */
-  private askGithub(ask: URL, signal?: AbortSignal): Promise<Response> {
+  private askGithub(ask: URL): Promise<Response> {
     this.sent.add(this.env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'] ?? '')
     return this.tried(
       () =>
         this.fetchImpl(ask, {
           headers: { authorization: `bearer ${this.env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'] ?? ''}` },
-          signal: deadline(this.bounds.timeoutMs, signal),
+          signal: deadline(this.bounds.timeoutMs),
         }),
       (status) => status === undefined || status === 429 || status >= 500,
     )
@@ -407,7 +407,9 @@ export class HistoryServer {
     sized?: { count: number; header: string },
     answered?: (status: number | undefined) => void,
   ): Promise<Response> {
-    const bearer = this.writes ? await this.bearer(signal) : ''
+    // The token is shared: one caller's stop (an abandoned query) must not
+    // abort the fetch the run's upload waits on too.
+    const bearer = this.writes ? await abortable(this.bearer(), signal) : ''
     if (bearer !== '') this.sent.add(bearer)
     const json = body === undefined ? undefined : JSON.stringify(body)
     // A 500 is the server's own failure, maybe after the fold: sent again, a
@@ -612,4 +614,15 @@ export class HistoryServer {
       }),
     )
   }
+}
+
+/** `p`, or `signal`'s reason once it aborts first. */
+function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return p
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const off = () => reject(signal.reason)
+    signal.addEventListener('abort', off, { once: true })
+    p.then(resolve, reject).finally(() => signal.removeEventListener('abort', off))
+  })
 }

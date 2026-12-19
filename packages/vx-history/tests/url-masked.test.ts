@@ -18,7 +18,7 @@ async function warned(url: string): Promise<string[]> {
     await mkdir(path.join(other, 'pkg'), { recursive: true })
     await writeFile(
       path.join(other, 'pkg', 'vx.config.mjs'),
-      "export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: [] } } } }\n",
+      "export default { tasks: { build: { exec: { command: 'sleep 0.5' }, inputs: { files: [] } } } }\n",
     )
     await Bun.write(
       path.join(other, '.vx/workspace.mjs'),
