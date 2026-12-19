@@ -4,7 +4,7 @@
 
 import path from 'node:path'
 import os from 'node:os'
-import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import type { SandboxConfig } from '../config.js'
 import type { ResolvedSandboxConfig } from '../exec/index.js'
 import {
@@ -30,7 +30,7 @@ import {
 } from './paths.js'
 import type { SandboxedRunArgs } from './runtime.js'
 import { wallsGlobsReach } from './seatbelt.js'
-import { homeSpelling, isCredential, jsString } from './paths.js'
+import { homeSpelling, jsString } from './paths.js'
 
 /**
  * Canonical form of every path the sandbox policy is expressed in.
@@ -770,7 +770,8 @@ export function outputsOutsideWrites(
  * negation inside), holding refused inputs: the grant to suggest in their
  * place. Granting each file listed 31 of them, and the next new source file
  * failed the run again. Keyed by the folder, each with the refused files
- * under it; a file no such glob names stays out.
+ * under it; a file no such glob names stays out. A file in a nested
+ * project is keyed by that project's folder.
  */
 export function inputFolders(
   unseen: readonly string[],
@@ -831,42 +832,25 @@ export function inputFolders(
     }
   }
   const out = new Map<string, string[]>()
+  const walls = nested.map(toRealPath)
+  const realHeads = new Map<string, string>()
   for (const f of unseen) {
     // The shallowest: one grant for the folder a glob names.
     const head = heads
       .map((h) => h(f))
       .filter((h): h is string => h !== undefined)
       .sort((a, b) => a.length - b.length)[0]
-    if (head !== undefined) out.set(head, [...(out.get(head) ?? []), f])
+    if (head === undefined) continue
+    // A grant stops at a nested project's wall: name the project's own
+    // folder, or `packages` is suggested again on every run.
+    // Asked as real paths: the refused files are (keyedOutsideGrants).
+    const real = realHeads.get(head) ?? toRealPath(head)
+    realHeads.set(head, real)
+    const wall = walls
+      .filter((d) => d !== real && atOrUnder(d, real) && atOrUnder(f, d))
+      .sort((a, b) => b.length - a.length)[0]
+    const at = wall ?? head
+    out.set(at, [...(out.get(at) ?? []), f])
   }
-  // A folder holding a credential file (`src/.env`) is no grant to
-  // suggest: named alone, that file gets none (sandbox/fix.ts). Asked of
-  // the disk too: an ignored `.env` is no input, yet the folder reads it.
-  for (const [head, files] of out)
-    if (files.some((f) => isCredential(f, [])) || holdsCredential(head, nested)) out.delete(head)
   return out
-}
-
-/**
- * Whether a `.env` lies under `dir`, past the nested projects a grant never
- * reaches (a fixture's `.env`); past `budget` entries, said yes (unsure).
- */
-function holdsCredential(
-  dir: string,
-  walled: readonly string[] = [],
-  budget = { left: 20_000 },
-): boolean {
-  let names: import('node:fs').Dirent[]
-  try {
-    names = readdirSync(dir, { withFileTypes: true })
-  } catch {
-    return false
-  }
-  for (const d of names) {
-    if (--budget.left < 0) return true
-    const at = path.join(dir, d.name)
-    if (isCredential(at, [])) return true
-    if (d.isDirectory() && !walled.includes(at) && holdsCredential(at, walled, budget)) return true
-  }
-  return false
 }

@@ -449,8 +449,10 @@ export function outputsOutsideWrites(
 // grant per file refused the run again on the next new file. The
 // project's own `**` (no negation) names the project, `.`; a workspace
 // glob over the root names no folder. A negation taking back a nested
-// project whole is no negation here, nor is a `.env` inside one: the
-// nested project is walled from a grant above it (vitejs/vite's src fixtures).
+// project whole is no negation here: the nested project is walled from a
+// grant above it (vitejs/vite's src fixtures). A refused file inside a
+// nested project names that project's folder. What the folder holds
+// (a `.env` too) changes nothing: a grant means what it says.
 export function inputFolders(
   unseen: readonly string[],
   inputs: readonly { base; globs }[],
