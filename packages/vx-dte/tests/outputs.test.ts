@@ -137,3 +137,18 @@ it('removes a leftover from a read-only folder of this user’s and gives the mo
     await fs.chmod(dir, 0o755).catch(() => {})
   }
 })
+
+// Given back read-only before the task's command, `mkdir dist/v1` failed
+// there, where core's clean before a run leaves the folder open.
+it('leaves a read-only folder open after the clear before a run', async () => {
+  const dir = path.join(root, 'ro2/dist')
+  await fs.mkdir(dir, { recursive: true })
+  await fs.writeFile(path.join(dir, 'old.txt'), 'old')
+  await fs.chmod(dir, 0o555)
+  try {
+    await removeLeft(path.join(dir, 'old.txt'), true)
+    expect([await fs.readdir(dir), (await fs.stat(dir)).mode & 0o777]).toEqual([[], 0o755])
+  } finally {
+    await fs.chmod(dir, 0o755)
+  }
+})
