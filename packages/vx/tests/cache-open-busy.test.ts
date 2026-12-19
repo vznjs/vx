@@ -60,6 +60,38 @@ describe('opening the cache under another process’s lock', () => {
     TIMEOUT,
   )
 
+  // Two runs' first opens of one new cache: the other opener's write lock
+  // on the still rollback-journaled file makes the WAL switch answer
+  // SQLITE_BUSY at once, the busy handler skipped. The run failed "locked
+  // … past 5s" in 0.2 s (2 in ~800 paired first runs under load).
+  it(
+    'a new cache another opener is writing waits for its WAL switch',
+    async () => {
+      const cacheDir = path.join(dir, 'cache')
+      await Bun.write(path.join(cacheDir, '.keep'), '')
+      const script = `
+        import { Database } from 'bun:sqlite'
+        const db = new Database(${JSON.stringify(path.join(cacheDir, 'cache.db'))}, { create: true })
+        db.exec('BEGIN IMMEDIATE')
+        console.log('held')
+        await Bun.sleep(1000)
+        db.exec('COMMIT')
+        db.close()
+      `
+      const proc = Bun.spawn([process.execPath, '-e', script], { stdout: 'pipe', stderr: 'pipe' })
+      const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader()
+      const first = await reader.read()
+      expect(new TextDecoder().decode(first.value)).toContain('held')
+      const started = Date.now()
+      const cache = new Cache(cacheDir)
+      const waited = Date.now() - started
+      cache.close()
+      expect(await proc.exited).toBe(0)
+      expect(waited).toBeGreaterThan(500)
+    },
+    TIMEOUT,
+  )
+
   // Two processes opening one NEW cache: both read no version row, both
   // insert one, and the second died with `UNIQUE constraint failed:
   // schema_meta.key` (2 in 100 paired runs on a fresh `.vx`, upstream survey
