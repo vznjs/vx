@@ -7,6 +7,7 @@ import GraphExplorer from '../../../components/demos/GraphExplorer.astro'
 import demoPlan from '../../../components/demos/model/graph-explorer-demo.json'
 import { Aside, Steps } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../components/learn'
+import { RunTable } from '../../../components/motion'
 
 See which tasks wait on which, and why. Ask vx for the plan of a run: nothing runs.
 
@@ -58,22 +59,20 @@ Drop `--format json` and vx prints the same plan as a table:
 vx run build test --all --dry
 ```
 
-```ansi title="one file edited in @demo/ui"
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mPlan[0m[4m[58;2;110;118;129m [2m8[0m[4m[58;2;110;118;129m    [2mstatus  cache      usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m      [2m~697ms[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;129;140;248m@demo/admin[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m      [2m~777ms[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [38;2;203;213;225m4[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94mcached[0m  [38;2;56;189;248mlocal[0m          [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;232;121;249m@demo/api[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m      [2m~829ms[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m       [2m~1.2s[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;129;140;248m@demo/admin[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;34;197;94mcached[0m  [38;2;56;189;248mlocal[0m          [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;232;121;249m@demo/api[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m       [2m~1.4s[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m       [2m~1.4s[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'run', blocks: 4 },
+    { task: '@demo/admin#build', status: 'run', blocks: 0 },
+    { task: '@demo/web#build', status: 'run', blocks: 0 },
+    { task: '@demo/admin#test', status: 'run', blocks: 0 },
+    { task: '@demo/ui#test', status: 'run', blocks: 0 },
+    { task: '@demo/web#test', status: 'run', blocks: 0 },
+    { task: '@demo/api#build', status: 'cached', blocks: 0 },
+    { task: '@demo/api#test', status: 'cached', blocks: 0 },
+  ]} plan predicted={2130}
+/>
 
-  [2mtasks    [0m  [38;2;203;213;225m8 planned · 2 cache hits (2 local) · 6 would run[0m
-  [2mpredicted[0m  [38;2;203;213;225m~2.13s wall · ~6.26s total execution[0m
-```
-
-Read **blocks**: how many tasks wait on that row. `@demo/ui#build` blocks 4, so while it runs, four tasks wait.
+**blocks** counts the tasks that wait on a task. `@demo/ui#build` blocks 4, so while it runs, four tasks wait.
 
 **usual** is the task's usual run time from past runs; a cached row has none. **worker** is where it would run: `local` is this machine.
 
@@ -134,15 +133,15 @@ The plan is plain JSON, so `jq` answers questions the picture does not:
 jq '[.tasks[] | select(.cacheStatus == "miss") | .id]' plan.json
 ```
 
-```ansi title="the demo plan"
-[1;39m[
-  [0;32m"@demo/admin#build"[0m[1;39m,
-  [0;32m"@demo/ui#build"[0m[1;39m,
-  [0;32m"@demo/web#build"[0m[1;39m,
-  [0;32m"@demo/admin#test"[0m[1;39m,
-  [0;32m"@demo/ui#test"[0m[1;39m,
-  [0;32m"@demo/web#test"[0m[1;39m
-[1;39m][0m
+```json
+[
+  "@demo/admin#build",
+  "@demo/ui#build",
+  "@demo/web#build",
+  "@demo/admin#test",
+  "@demo/ui#test",
+  "@demo/web#test"
+]
 ```
 
 ### What sets the run's length?
@@ -153,16 +152,16 @@ jq '[.tasks[] | select(.cacheStatus == "miss") | .id]' plan.json
 jq '.predicted' plan.json
 ```
 
-```ansi title="the demo plan"
-[1;39m{
-  [0m[1;34m"wallMs"[0m[1;39m: [0m[0;39m2129[0m[1;39m,
-  [0m[1;34m"workMs"[0m[1;39m: [0m[0;39m6256[0m[1;39m,
-  [0m[1;34m"unknownCount"[0m[1;39m: [0m[0;39m0[0m[1;39m,
-  [0m[1;34m"criticalPath"[0m[1;39m: [0m[1;39m[
-    [0;32m"@demo/ui#build"[0m[1;39m,
-    [0;32m"@demo/web#test"[0m[1;39m
-  [1;39m][0m[1;39m
-[1;39m}[0m
+```json
+{
+  "wallMs": 2129,
+  "workMs": 6256,
+  "unknownCount": 0,
+  "criticalPath": [
+    "@demo/ui#build",
+    "@demo/web#test"
+  ]
+}
 ```
 
 Make a task on that path faster and the whole run ends sooner. Speed up one off it and the run does not change.

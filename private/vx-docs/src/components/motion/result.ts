@@ -130,6 +130,8 @@ export type Status =
   /** A persistent task (a server). */
   | 'running'
   | 'stopped'
+  /** A task with no command: nothing to run. */
+  | 'noop'
 
 export interface Row {
   task: string
@@ -141,6 +143,10 @@ export interface Row {
   /** The worker it ran on, and its CPU, in a run with distributed task execution. */
   worker?: string
   cpu?: string
+  /** Its cache key, where the page is about keys. */
+  key?: string
+  /** How many tasks wait on it. */
+  blocks?: number
   /** A line of its log, where the page is about what it printed. */
   log?: string[]
   /** Why the task is in the run (`--affected`), in vx's words. */
@@ -156,7 +162,7 @@ export interface Row {
 export const statusTone = (s: Status): 'ink' | 'accent' | 'danger' | 'idle' =>
   s === 'failed'
     ? 'danger'
-    : s === 'aborted' || s === 'skipped'
+    : s === 'aborted' || s === 'skipped' || s === 'noop'
       ? 'idle'
       : s === 'up-to-date' || s.startsWith('restored') || s === 'cached'
         ? 'accent'
@@ -175,7 +181,14 @@ export const tally = (rows: Row[]): string => {
     [n('ink'), plan ? 'would run' : 'ran'],
     [n('accent'), 'from cache'],
     [n('danger'), 'failed'],
-    [n('idle'), rows.some((r) => r.status === 'aborted') ? 'aborted' : 'skipped'],
+    [
+      n('idle'),
+      rows.some((r) => r.status === 'aborted')
+        ? 'aborted'
+        : rows.some((r) => r.status === 'noop')
+          ? 'no-op'
+          : 'skipped',
+    ],
   ] as const
   return parts
     .filter(([k]) => k > 0)

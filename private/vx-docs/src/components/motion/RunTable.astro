@@ -49,10 +49,12 @@ const label =
               </span>
             )}
             {r.ms !== undefined && !plan && <span class="rt-ms">{showMs(r.ms)}</span>}
-            {(r.worker || r.cpu) && (
+            {(r.worker || r.cpu || r.key || r.blocks !== undefined) && (
               <span class="rt-meta">
                 {r.worker && <span>on {r.worker}</span>}
                 {r.cpu && <span>cpu {r.cpu}</span>}
+                {r.blocks !== undefined && <span>blocks {r.blocks}</span>}
+                {r.key && <span>key {r.key}</span>}
               </span>
             )}
             {r.cmd && <span class="rt-cmd">$ {r.cmd}</span>}

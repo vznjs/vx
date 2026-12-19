@@ -8,6 +8,7 @@ import { pluginsAroundRun } from '../../../components/docs/pictures/plugins.js'
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Compare, Takeaway, NextStep } from '../../../components/learn'
 import PmAdd from '../../../components/docs/PmAdd.astro'
+import { Report, Verdict } from '../../../components/motion'
 
 You already use two plugins: `vxCache()` for the remote cache and `dte()` for Distributed task
 execution. Every plugin works the same way. See the ones your workspace loads:
@@ -53,27 +54,20 @@ vx info
 
 </Steps>
 
-```ansi title="vx info"
-[2m$[0m vx info
+<Report title={'vx info'}
+  sections={[
+    { label: 'vx', items: ['0.0.664'] },
+    { label: 'workspace root', items: ['/home/me/demo'] },
+    { label: 'projects', items: ['2 (6 tasks)'] },
+    { label: 'plugins', items: ['@vzn/vx-lockfile', '@vzn/vx-otel'], focus: true },
+  ]}
+/>
 
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx info[0m[4m[58;2;110;118;129m                                                                                                               [0m
-  [2mvx              [0m  [38;2;203;213;225m0.0.664[0m
-  [2mworkspace root  [0m  [38;2;203;213;225m/home/me/demo[0m
-  [2mprojects        [0m  [38;2;203;213;225m2 (6 tasks)[0m
-  [2mplugins         [0m  [38;2;203;213;225m2 — @vzn/vx-lockfile (discover, key, fingerprint); @vzn/vx-otel (telemetry)[0m
-```
-
-Read the **plugins** line: both plugins load, and each names the parts of a run it changes.
+Both plugins load.
 
 A typo in an option stops the run before any task starts, and vx names the fix:
 
-```ansi title="otel({ servicename: 'demo' })"
-[2m$[0m vx run build
-
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225motel() has unknown option "servicename" (allowed: compression, endpoint, headers, live, logs, logsEndpoint, metrics, metricsEndpoint, serviceName, timeoutMs, tracesEndpoint)[0m
-
-  [2mfix[0m  [1mserviceName[0m
-```
+<Verdict by="vx run" tone="error" say={'otel() has unknown option "servicename"'} detail={['allowed: compression, endpoint, headers, live, logs, logsEndpoint, metrics, metricsEndpoint, serviceName, timeoutMs, tracesEndpoint']} fix={'serviceName'} />
 
 <Takeaway>add any plugin and see it load with `vx info`.</Takeaway>
 

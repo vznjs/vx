@@ -643,3 +643,24 @@ vx-run-result[data-play] .rt-row {
   font-size: 12.5px;
   color: var(--vx-muted);
 }
+
+.vx-stages .rt-rows {
+  grid-template-columns: max-content minmax(4rem, 1fr) max-content;
+}
+.vx-stages .rt-row,
+.vx-stages .rt-row:first-child {
+  grid-template-areas: 'task bar ms';
+  padding: 0.25rem 0;
+  border-top: 0;
+}
+@media (max-width: 32rem) {
+  .vx-stages .rt-rows {
+    grid-template-columns: max-content minmax(3rem, 1fr) max-content;
+  }
+  .vx-stages .rt-row {
+    grid-template-areas: 'task bar ms';
+  }
+  .vx-stages .rt-bar {
+    margin-top: 0;
+  }
+}

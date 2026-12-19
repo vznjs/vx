@@ -8,6 +8,7 @@ import AllowExplorer from '../../../../components/demos/AllowExplorer.astro'
 import { serversMap } from '../../../../components/docs/pictures/servers.js'
 import { Aside } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../../components/learn'
+import { Verdict } from '../../../../components/motion'
 
 vx needs no server. Three servers you host add what one machine cannot. Start all three in one line:
 
@@ -107,13 +108,13 @@ docker compose up -d                 # all three
 docker compose up -d cache history   # only the ones you need
 ```
 
-Each server says it is up in one green line:
+Each server says it is up:
 
-```ansi title="docker compose logs"
-[38;2;34;197;94m✓[0m [1mvx-dte-server[0m  listening on [38;2;6;182;212mhttp://0.0.0.0:8080[0m
-[38;2;34;197;94m✓[0m [1mvx-cache-server[0m  listening on [38;2;6;182;212mhttp://0.0.0.0:8080/[0m
-[38;2;34;197;94m✓[0m [1mvx-history-server[0m  listening on [38;2;6;182;212mhttp://0.0.0.0:8080/[0m
-```
+<Verdict by="vx-dte-server" tone="ok" say={'listening on http://0.0.0.0:8080'} />
+
+<Verdict by="vx-cache-server" tone="ok" say={'listening on http://0.0.0.0:8080/'} />
+
+<Verdict by="vx-history-server" tone="ok" say={'listening on http://0.0.0.0:8080/'} />
 
 <Aside type="caution">
   Put HTTPS in front of each server. A CI token is a bearer token: whoever reads it can use it until
@@ -215,14 +216,9 @@ A renamed repository starts with an empty cache.
 
 The Bun server and its image refuse to start without `ALLOW` or `AUDIENCE`, and name what is missing:
 
-```ansi title="no ALLOW"
-[38;2;239;68;68m✗[0m [1mvx-cache-server[0m  set ALLOW
-[2musage: vx-cache-server [--port 8080] [--host 0.0.0.0][0m
-```
+<Verdict by="vx-cache-server" tone="error" say={'set ALLOW'} detail={['usage: vx-cache-server [--port 8080] [--host 0.0.0.0]']} />
 
-```ansi title="an ALLOW entry with no issuer or workflow"
-[38;2;239;68;68m✗[0m [1mvx-dte-server[0m  ALLOW: acme/app is not issuer:owner/repo:workflow
-```
+<Verdict by="vx-dte-server" tone="error" say={'ALLOW: acme/app is not issuer:owner/repo:workflow'} />
 
 A Worker with `ALLOW` empty starts, and refuses every request: `ALLOW is empty: set it to the CI workflows this server serves`.
 

@@ -9,6 +9,7 @@ import { Aside, Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Compare, Takeaway, NextStep } from '../../../../components/learn'
 import PmAdd from '../../../../components/docs/PmAdd.astro'
 import PmExec from '../../../../components/docs/PmExec.astro'
+import { Verdict } from '../../../../components/motion'
 
 One CI machine builds `@demo/ui`. Every other machine, and every later run, gets the result instead of building it again.
 
@@ -78,11 +79,9 @@ S3_ACCESS_KEY_ID=… S3_SECRET_ACCESS_KEY=… \
 bunx @vzn/vx-cache-server --port 8080
 ```
 
-```ansi
-[38;2;34;197;94m✓[0m [1mvx-cache-server[0m  listening on [38;2;6;182;212mhttp://0.0.0.0:8080/[0m
-```
+<Verdict by="vx-cache-server" tone="ok" say={'listening on http://0.0.0.0:8080/'} />
 
-The green line means it is up. Run as many as you like over one bucket, behind a load balancer.
+A ✓ means it is up. Run as many as you like over one bucket, behind a load balancer.
 
 </TabItem>
 <TabItem label="Docker">
@@ -271,9 +270,7 @@ On Workers each lookup is one subrequest, so a higher `MAX_CHECK_HASHES` must fi
 
 A bad value stops the Bun server before it listens:
 
-```ansi title="MAX_UPLOAD_BYTES=abc"
-[38;2;239;68;68m✗[0m [1mvx-cache-server[0m  MAX_UPLOAD_BYTES: not a whole number above 0: abc
-```
+<Verdict by="vx-cache-server" tone="error" say={'MAX_UPLOAD_BYTES: not a whole number above 0: abc'} />
 
 ### `vxCache()` options
 

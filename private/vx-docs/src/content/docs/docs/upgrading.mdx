@@ -5,6 +5,7 @@ description: Move your workspace to a newer vx with one command, then see what e
 
 import { Aside, Steps } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Compare, Takeaway, NextStep } from '../../../components/learn'
+import { Report, RunTable } from '../../../components/motion'
 
 You, your team and your agents all run the same vx. One command keeps it current: it moves vx, and every `@vzn` plugin with it, to the newest release.
 
@@ -17,62 +18,50 @@ vx upgrade
 <Walkthrough title="@demo moves from 0.0.663 to 0.0.664">
 <Frame title="1. vx upgrade installs the release and locks again">
 
-```ansi title="vx upgrade"
-[2m$[0m vx upgrade
+<Report title={'vx upgrade'}
+  sections={[
+    { label: 'project', items: ['0.0.663 → 0.0.664', '@vzn/vx', '@vzn/vx-lockfile'] },
+    { label: 'global', items: ['0.0.663 → 0.0.664'] },
+    { label: 'vx lock', items: ['4 project configs', '.vx/projects.lock', '.vx/dependencies.lock'], focus: true },
+  ]}
+/>
 
-[38;2;6;182;212m›[0m [1mvx upgrade[0m  [38;2;203;213;225mproject 0.0.663 → 0.0.664[0m
-
-  [1mbun add @vzn/vx@0.0.664 @vzn/vx-lockfile@0.0.664 --dev[0m[2m in /work/demo[0m
-[0m[1mbun add [0m[2mv1.4.5 (a7733435c)[0m
-Saved lockfile
-
-[0m[32minstalled[0m [1m@vzn/vx[0m[2m@0.0.664[0m with binaries:
-[0m [2m- [0m[1mvx[0m
-[0m[32minstalled[0m [1m@vzn/vx-lockfile[0m[2m@0.0.664[0m
-
-[0m[2m[[1m5.00ms[0m[2m][0m[2m done[0m
-[38;2;6;182;212m›[0m [1mvx upgrade[0m  [38;2;203;213;225mglobal 0.0.663 → 0.0.664[0m
-
-  [1mbun add @vzn/vx@0.0.664[0m[2m in /home/you/.bun/bin/../install/global[0m
-[0m[1mbun add [0m[2mv1.4.5 (a7733435c)[0m
-Saved lockfile
-
-[0m[32minstalled[0m [1m@vzn/vx[0m[2m@0.0.664[0m with binaries:
-[0m [2m- [0m[1mvx[0m
-
-[32m2[0m packages[0m installed [0m[2m[[1m8.00ms[0m[2m][0m[0m
-[38;2;34;197;94m✓[0m [1mvx lock[0m  [38;2;203;213;225m4 project configs → .vx/projects.lock, .vx/dependencies.lock[0m
-```
-
-The project moves first, then the global vx. The last line is `vx lock`, run for you.
+The project moves first, then the global vx. Then `vx lock` runs for you.
 
 </Frame>
 <Frame title="2. Commit what changed">
 
-```ansi title="git status --short"
- [31mM[m .vx/dependencies.lock
- [31mM[m bun.lock
- [31mM[m package.json
-```
+<Report title={'git status'}
+  sections={[
+    { label: 'changed', items: ['.vx/dependencies.lock', 'bun.lock', 'package.json'], focus: true },
+  ]}
+/>
 
 `package.json` and `bun.lock` pin the new vx, and `vx lock` updated `.vx/dependencies.lock`. Commit all three.
 
 </Frame>
 <Frame title="3. The first build runs again, once">
 
-```ansi title="vx run build, before and after"
-[2m$[0m vx run build --output-logs hash-only    # on 0.0.663
-[38;2;34;197;94mup-to-date[0m [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m3c79c97aac04d37f[0m
-[38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m801fcbed06cd4f6d[0m
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'up-to-date', key: '3c79c97aac04d37f' },
+    { task: '@demo/web#build', status: 'up-to-date', key: '801fcbed06cd4f6d' },
+  ]} title={'on 0.0.663'}
+/>
 
-[2m$[0m vx run build --output-logs hash-only    # on 0.0.664: new keys
-[38;2;34;197;94msuccess[0m [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m [2mc820b074c4bc6f93[0m
-[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m49df925736feb647[0m
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', key: 'c820b074c4bc6f93' },
+    { task: '@demo/web#build', status: 'success', key: '49df925736feb647' },
+  ]} title={'on 0.0.664: new keys'}
+/>
 
-[2m$[0m vx run build --output-logs hash-only    # on 0.0.664 again
-[38;2;34;197;94mup-to-date[0m [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m [2mc820b074c4bc6f93[0m
-[38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m49df925736feb647[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'up-to-date', key: 'c820b074c4bc6f93' },
+    { task: '@demo/web#build', status: 'up-to-date', key: '49df925736feb647' },
+  ]} title={'on 0.0.664 again'}
+/>
 
 Old key **801fcbed** on 0.0.663. One real build on 0.0.664, then a hit under the new key **49df9257**.
 
@@ -112,16 +101,20 @@ Old key **801fcbed** on 0.0.663. One real build on 0.0.664, then a hit under the
 <Compare leftTitle="vx 0.0.663" rightTitle="vx 0.0.664">
 <div slot="left">
 
-```ansi
-[38;2;34;197;94mup-to-date[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m801fcbed06cd4f6d[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'up-to-date', key: '801fcbed06cd4f6d' },
+  ]}
+/>
 
 </div>
 <div slot="right">
 
-```ansi
-[38;2;34;197;94msuccess[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m49df925736feb647[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'success', key: '49df925736feb647' },
+  ]}
+/>
 
 </div>
 </Compare>

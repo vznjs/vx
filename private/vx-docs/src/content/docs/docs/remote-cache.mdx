@@ -4,7 +4,7 @@ description: CI builds a task once, and every other machine downloads the result
 ---
 
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
-import { RunStory, remoteCacheRun } from '../../../components/motion'
+import { remoteCacheRun, RunStory, RunTable, Verdict } from '../../../components/motion'
 import { remoteCache } from '../../../components/docs/pictures.js'
 import { branchReads } from '../../../components/docs/pictures/remote-cache.js'
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components'
@@ -29,22 +29,26 @@ vxCache({
 <Walkthrough title="One build, two CI runs">
 <Frame title="1. A push to main: tasks run, results go up">
 
-The run's summary shows a `remote` line. `↑` counts the results uploaded.
+The tasks run, and their results go up to the remote cache.
 
-```ansi title="push to main"
-  [2mcache   [0m  [38;2;37;99;235m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mremote[0m [38;2;37;99;235m2↑[0m [2m556 B[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 261 },
+    { task: '@demo/ui#test', status: 'success', ms: 427 },
+  ]} title={'remote: 2 uploaded · 556 B'}
+/>
 
 </Frame>
 <Frame title="2. A pull request: the same tasks come down">
 
-The pull request did not touch `@demo/ui`, so its key matches. `↓` counts the results downloaded; nothing ran.
+The pull request did not touch `@demo/ui`, so its key matches. Both results come down; nothing runs.
 
-```ansi title="pull request from feat-x"
-  [2mcache   [0m  [38;2;37;99;235m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mremote[0m [38;2;37;99;235m2↓[0m [2m556 B[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'restored-remote' },
+    { task: '@demo/ui#test', status: 'restored-remote' },
+  ]} title={'remote: 2 downloaded · 556 B'}
+/>
 
 </Frame>
 </Walkthrough>
@@ -403,9 +407,7 @@ For a server that ignores that header (Vercel), `turboCache({ scope: 'key' })` a
 
 vx says what went wrong once, then runs on without the remote:
 
-```ansi
-[1m[38;2;234;179;8m[vx][0m[2m plugin '@vzn/vx-cache': probe of 2 artifacts at http://127.0.0.1:28461 failed: HTTP 401: no bearer token: a read with no token was refused; remote cache off for this run[0m
-```
+<Verdict by="@vzn/vx-cache" tone="note" say={'probe of 2 artifacts at http://127.0.0.1:28461 failed: HTTP 401: no bearer token'} detail={['a read with no token was refused', 'remote cache off for this run']} />
 
 | Message | Cause | Fix |
 | --- | --- | --- |

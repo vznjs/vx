@@ -8,6 +8,7 @@ import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { agentLoop } from '../../../components/docs/pictures/agents.js'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
 import PmExec from '../../../components/docs/PmExec.astro'
+import { RunTable, Verdict } from '../../../components/motion'
 
 Your coding agent runs the same commands you do. Add `--format json` and every answer comes back as data it can read.
 
@@ -65,10 +66,11 @@ Step through what the agent does next.
 <Walkthrough title="From red to green, without reading a log">
 <Frame title="1. Run: the exit code says it failed">
 
-```ansi title="the run's last line"
-[2m$[0m vx run test --all
-[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;96;165;250mtest[0m [2m──[0m [2m(481ms)[0m [1m[38;2;239;68;68mfailed (exit 1)[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#test', status: 'failed', ms: 481, error: ['exit 1'] },
+  ]}
+/>
 
 The exit code is `1`. The agent does not scroll the log. It asks vx.
 
@@ -100,14 +102,15 @@ vx last --failed --format json | jq '.tasks[] | select(.status == "failed") | {t
 
 The agent fixes `index.ts`, runs the same command, and checks the result with `vx last`:
 
-```ansi title="vx last"
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m [2m3[0m[4m[58;2;110;118;129m   [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m482ms[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;34;197;94msuccess[0m [38;2;34;197;94mfresh[0m        [38;2;203;213;225m2ms[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [38;2;34;197;94mfresh[0m        [38;2;203;213;225m0ms[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;96;165;250mtest[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/web#test', status: 'success', ms: 482 },
+    { task: '@demo/ui#build', status: 'up-to-date' },
+    { task: '@demo/ui#test', status: 'up-to-date' },
+  ]} title={'vx last'}
+/>
 
-`@demo/ui` did not change. **fresh** in the cache column means up to date: their outputs were already in place, so vx skipped both tasks. Only `@demo/web#test` ran. Exit code `0`.
+`@demo/ui` did not change. **up-to-date** means their outputs were already in place, so vx skipped both tasks. Only `@demo/web#test` ran. Exit code `0`.
 
 </Frame>
 </Walkthrough>
@@ -185,11 +188,9 @@ The exit code is the verdict:
 
 A refused command, asked for JSON, prints one line with a stable `code`. People still get the message on stderr:
 
-```ansi title="a typo in the task name"
-[2m$[0m vx run biuld --all --dry --format json
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225mno projects declare task(s): biuld[0m
+<Verdict by="vx run" tone="error" say={'no projects declare task(s): biuld'} fix={'build'} />
 
-  [2mfix[0m  [1mbuild[0m
+```json
 {"ok":false,"error":{"code":"VX_E_UNKNOWN_TASK","message":"vx run: no projects declare task(s): biuld. Did you mean build?","docs":"https://vznjs.github.io/vx/cli/#vx_e_unknown_task"}}
 ```
 
