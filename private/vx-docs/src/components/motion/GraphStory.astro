@@ -5,7 +5,7 @@
 import '../demos/widget.css'
 import './run-story.css'
 import './graph-story.css'
-import { box, boxStyle, edgePaths, stageHeight, SIZE, type GraphStory } from './graph.js'
+import { box, boxStyle, edgePaths, edgeState, stageHeight, SIZE, type GraphStory } from './graph.js'
 
 interface Props {
   story: GraphStory
@@ -50,7 +50,13 @@ const pct = (v: number) => `${((v / story.axis.end) * 100).toFixed(3)}%`
       <svg class="gs-edges" aria-hidden="true" viewBox={`0 0 100 ${h}`} preserveAspectRatio="none">
         {
           edgePaths(story).map((e) => (
-            <path d={e.d} data-from={e.from} data-to={e.to} vector-effect="non-scaling-stroke" />
+            <path
+              d={e.d}
+              data-from={e.from}
+              data-to={e.to}
+              class={edgeState(end, e.from, e.to)}
+              vector-effect="non-scaling-stroke"
+            />
           ))
         }
       </svg>

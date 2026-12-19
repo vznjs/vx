@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'bun:test'
-import { box, runEnd, stageHeight } from '../src/components/motion/graph.js'
+import { box, edgeState, runEnd, stageHeight } from '../src/components/motion/graph.js'
 import {
   affected,
   caching,
   criticalPath,
   dependsRun,
+  inputsKey,
   remoteCacheRun,
+  sandboxReads,
   watch,
 } from '../src/components/motion/stories.js'
 import { ends, laneHtml, live, type Step, type Story } from '../src/components/motion/story.js'
@@ -93,7 +95,7 @@ describe('graph stories', () => {
   })
 
   it('keeps every node inside the stage in both views', () => {
-    for (const s of [dependsRun, affected])
+    for (const s of [dependsRun, affected, inputsKey, sandboxReads])
       for (const n of s.nodes)
         for (const view of ['graph', 'run'] as const) {
           const b = box(s, n, view)
@@ -101,5 +103,29 @@ describe('graph stories', () => {
           expect(b.left + b.width).toBeLessThanOrEqual(100.001)
           expect(b.top + b.height).toBeLessThanOrEqual(stageHeight(s))
         }
+  })
+})
+
+describe('inputs and sandbox stories', () => {
+  it('the key is the same on the run that restores', () => {
+    const [, key, first, again] = inputsKey.steps
+    expect(first!.metric).toBe(key!.metric)
+    expect(again!.metric).toBe(key!.metric)
+    expect(again!.notes?.['dist/index.js']).toBe('from cache')
+    expect(again!.states?.['vite build']).toBe('skipped')
+  })
+  it('the sandbox refuses only what was not granted, then the fix grants it', () => {
+    const [grant, run, fix] = sandboxReads.steps
+    expect(grant!.states?.['src/']).toBe('changed')
+    const refused = Object.entries(run!.states ?? {}).filter(
+      ([id, s]) => s === 'blocked' && id !== 'vite build',
+    )
+    expect(String(refused.length)).toBe(run!.metric)
+    for (const [id] of refused) expect(fix!.states?.[id]).toBe('changed')
+  })
+  it('a blocked edge leaves a refused file; a granted read stays lit', () => {
+    const run = sandboxReads.steps[1]!
+    expect(edgeState(run, 'package.json', 'vite build')).toBe('blocked')
+    expect(edgeState(run, 'src/', 'vite build')).toBe('lit')
   })
 })

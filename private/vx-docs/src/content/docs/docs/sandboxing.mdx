@@ -6,6 +6,7 @@ description: Run a task where only the workspace files you declared exist, so an
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { sandboxWalls } from '../../../components/docs/pictures/sandboxing.js'
 import { Aside } from '@astrojs/starlight/components'
+import { GraphStory, sandboxReads } from '../../../components/motion'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Compare, Takeaway, NextStep } from '../../../components/learn'
 
 A cache is only as right as a task's inputs. Put the task in a box: it sees only the files you grant, and vx names every file it reached for outside them.
@@ -21,6 +22,8 @@ exec: {
   },
 },
 ```
+
+<GraphStory story={sandboxReads} />
 
 <Levels />
 

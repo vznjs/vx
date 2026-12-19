@@ -3,4 +3,13 @@
 // (graph.ts).
 export { default as RunStory } from './RunStory.astro'
 export { default as GraphStory } from './GraphStory.astro'
-export { affected, caching, criticalPath, remoteCacheRun, dependsRun, watch } from './stories.js'
+export {
+  affected,
+  caching,
+  criticalPath,
+  dependsRun,
+  inputsKey,
+  remoteCacheRun,
+  sandboxReads,
+  watch,
+} from './stories.js'

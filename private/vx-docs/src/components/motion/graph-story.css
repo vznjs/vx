@@ -80,6 +80,16 @@
   border-color: var(--vx-accent);
   background: var(--vx-accent-soft);
 }
+.vx-graph .gs-node[data-state='blocked'] {
+  border-color: var(--vx-danger);
+  border-style: dashed;
+}
+.vx-graph .gs-node[data-state='blocked'] .gs-note {
+  color: var(--vx-danger);
+}
+.vx-graph .gs-node[data-in][data-state='blocked']::before {
+  border-left-color: var(--vx-danger);
+}
 .vx-graph .gs-node[data-state='skipped'] {
   border-style: dashed;
   opacity: 0.45;
@@ -101,6 +111,10 @@
 }
 .vx-graph .gs-edges path.lit {
   stroke: var(--vx-accent);
+}
+.vx-graph .gs-edges path.blocked {
+  stroke: var(--vx-danger);
+  stroke-dasharray: 4 4;
 }
 
 /* The run view: boxes are bars on lanes, labelled at their left. */

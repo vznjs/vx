@@ -3,7 +3,7 @@
 // lane of the time axis, then a playhead fills each one while its task
 // runs. Plays once when first on screen; nothing loops. Under reduced
 // motion a step shows its end at once.
-import { box, boxStyle, runEnd, type GraphStory } from './graph.js'
+import { box, boxStyle, edgeState, runEnd, type GraphStory } from './graph.js'
 
 const SLIDE_MS = 700
 const SWEEP_MS = 2200
@@ -100,8 +100,9 @@ class GraphStoryEl extends HTMLElement {
       el.querySelector('.gs-note')!.textContent = step.notes?.[n.id] ?? ''
     }
     for (const p of this.querySelectorAll<SVGPathElement>('.gs-edges path')) {
-      const lit = step.states?.[p.dataset['to']!] === 'reached'
-      p.classList.toggle('lit', lit)
+      const state = edgeState(step, p.dataset['from']!, p.dataset['to']!)
+      p.classList.toggle('lit', state === 'lit')
+      p.classList.toggle('blocked', state === 'blocked')
     }
     this.querySelector('.st-metric-l')!.textContent = step.metricLabel ?? story.metricLabel
     this.#fill(k * runEnd(story))
