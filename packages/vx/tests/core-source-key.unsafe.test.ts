@@ -83,6 +83,7 @@ describe('a dependant re-keys on the source of every package it imports (item 68
         'run',
         'test',
         'lint.oxlint',
+        'lint.tsrs',
         '--all',
         '--dry',
         '--format',
@@ -110,7 +111,7 @@ describe('a dependant re-keys on the source of every package it imports (item 68
     const missing: string[] = []
     let checked = 0
     for (const t of tasks) {
-      if (!/#(test|lint\.oxlint)$/.test(t.id)) continue
+      if (!/#(test|lint\.oxlint|lint\.tsrs)$/.test(t.id)) continue
       const reached = reach(t.id)
       for (const dep of edges.get(t.id.split('#')[0]!) ?? []) {
         checked++

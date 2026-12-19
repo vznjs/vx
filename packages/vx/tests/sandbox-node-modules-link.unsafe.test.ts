@@ -289,6 +289,37 @@ describe.skipIf(!available || process.platform !== 'linux')(
       TIMEOUT,
     )
 
+    // A folded task in another project whose `outputs.workspaceFiles` land in
+    // the keyed package holds those files: Playwright's protocol#build writes
+    // packages/playwright-core/src/client/channels.d.ts, and its dependant
+    // was told its key did not hold the file (2026-12-19).
+    it(
+      "a file another project's folded task declares in its workspace outputs is read unnoted",
+      async () => {
+        await addProject(fixture.root, '@x/gen', {
+          files: { 'src/index.js': '' },
+          config: `export default { tasks: { build: { exec: { command: 'echo gen > ../x-b/gen.d.ts' }, inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['packages/x-b/gen.d.ts'] }, cache: true } } }`,
+        })
+        await addProject(fixture.root, '@x/b', {
+          files: { 'src/index.js': 'b 1\n' },
+          config: `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }`,
+        })
+        const app = await addProject(fixture.root, '@x/app', {
+          files: { 'src/index.js': '' },
+          config: appConfig('node_modules/@x/b/gen.d.ts', 'src/**', ['^build', '@x/gen#build']),
+        })
+        await mkdir(path.join(app, 'node_modules', '@x'), { recursive: true })
+        await symlink('../../../x-b', path.join(app, 'node_modules', '@x', 'b'))
+        const r = await runTest()
+        expectOk(r, fixture)
+        expect(await readFile(path.join(app, 'dist', 'out.txt'), 'utf8')).toBe('gen\n')
+        expect(testOutcome(r)?.sandbox?.lines ?? []).not.toContainEqual(
+          expect.stringContaining('its key does not hold'),
+        )
+      },
+      TIMEOUT,
+    )
+
     it(
       'CONTROL: the file in its inputs, or a package with the default build, is read unnoted',
       async () => {

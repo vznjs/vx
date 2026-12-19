@@ -727,7 +727,10 @@ function refusedResult(
   }))
   const lines: SandboxViolation[] = []
   if (unseen.length > 0) {
-    const grants = sandboxFix(denied, projectDir, workspaceRoot)?.read ?? []
+    // Walls given: a grant above a nested project covers none of it.
+    const grants =
+      sandboxFix(denied, projectDir, workspaceRoot, undefined, undefined, [], undefined, nested)
+        ?.read ?? []
     const said = `vx: this task's inputs hold files its sandbox grants no read of, so it was not run: ${listed(unseen.map(shown))}.`
     // A credential store is walled on purpose and never suggested (sandbox/fix.ts).
     lines.push({

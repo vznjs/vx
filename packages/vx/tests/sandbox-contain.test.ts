@@ -98,8 +98,6 @@ describe('inputFolders', () => {
     expect(folders(['/w/p/src/a.ts'], ['src/**/*.ts'])).toEqual({})
     expect(folders(['/w/p/src/a.ts'], ['src/**', '!src/gen/**'])).toEqual({})
     expect(folders(['/w/p/src/a.ts'], ['s*/**'])).toEqual({ '/w/p/src': ['/w/p/src/a.ts'] })
-    // A credential file in it: the folder is no grant to suggest.
-    expect(folders(['/w/p/src/a.ts', '/w/p/src/.env'], ['src/**'])).toEqual({})
     expect(folders(['/w/p/a.ts'], ['./**'])).toEqual({})
     expect(folders(['/w/a/src/x.ts'], [], ['*/src/**', '!a/src/gen/**'])).toEqual({})
     expect(folders(['/w/a/src/x.ts'], [], ['**/src/**'])).toEqual({})
@@ -117,25 +115,30 @@ describe('inputFolders', () => {
       )
     expect(of(['src/**', '!src/fx/**'])).toEqual({ '/w/p/src': ['/w/p/src/a.ts'] })
     expect(of(['src/**', '!src/fx'])).toEqual({ '/w/p/src': ['/w/p/src/a.ts'] })
-    // A fixture's `.env` inside the walled project is no reason either.
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-folders-'))
-    try {
-      mkdirSync(path.join(dir, 'src', 'fx'), { recursive: true })
-      writeFileSync(path.join(dir, 'src', 'fx', '.env'), 'K=v\n')
-      const a = path.join(dir, 'src', 'a.ts')
-      const fold = (nested: string[]) =>
-        Object.keys(
-          Object.fromEntries(
-            inputFolders([a], [{ base: dir, globs: ['src/**', '!src/fx/**'] }], dir, nested),
-          ),
-        )
-      expect(fold([path.join(dir, 'src', 'fx')])).toEqual([path.join(dir, 'src')])
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
     // CONTROL: one that takes back other files still keeps them per file.
     expect(of(['src/**', '!src/fx/**', '!src/gen/**'])).toEqual({})
     expect(of(['src/**', '!src/fx/*.ts'])).toEqual({})
+  })
+
+  // A root lint keying `packages/**` was told to grant `packages`: a grant
+  // stops at each nested project's wall, so the line came back every run.
+  it("names a nested project's own folder, not the folder above its wall", () => {
+    const of = (nested: string[]) =>
+      Object.fromEntries(
+        inputFolders(
+          ['/w/packages/a/x.ts', '/w/packages/b/src/y.ts', '/w/packages/z.ts'],
+          [{ base: '/w', globs: ['packages/**'] }],
+          '/w',
+          nested,
+        ),
+      )
+    expect(of(['/w/packages/a', '/w/packages/b'])).toEqual({
+      '/w/packages/a': ['/w/packages/a/x.ts'],
+      '/w/packages/b': ['/w/packages/b/src/y.ts'],
+      '/w/packages': ['/w/packages/z.ts'],
+    })
+    // CONTROL: with no project there, the folder is one grant.
+    expect(Object.keys(of([]))).toEqual(['/w/packages'])
   })
 
   // `inputs.files: ['**']` refused every file, one grant each: the next
@@ -158,20 +161,18 @@ describe('inputFolders', () => {
     expect(own(['**', '!dist/**'])).toEqual({})
   })
 
-  it('CONTROL: nor is a folder an ignored `.env` lies in, read from the disk', () => {
+  // Grants mean what they say (M 2026-12-11): a `.env` in a folder is no
+  // reason to suggest each file instead of the folder.
+  it('names the folder whatever files it holds, a `.env` too', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-folders-'))
     try {
       mkdirSync(path.join(dir, 'src', 'cfg'), { recursive: true })
-      writeFileSync(path.join(dir, 'src', 'a.ts'), '')
-      const of = () =>
-        Object.keys(
-          Object.fromEntries(
-            inputFolders([path.join(dir, 'src', 'a.ts')], [{ base: dir, globs: ['src/**'] }]),
-          ),
-        )
-      expect(of()).toEqual([path.join(dir, 'src')])
       writeFileSync(path.join(dir, 'src', 'cfg', '.env.local'), 'K=v\n')
-      expect(of()).toEqual([])
+      const a = path.join(dir, 'src', 'a.ts')
+      const env = path.join(dir, 'src', '.env')
+      expect(
+        Object.fromEntries(inputFolders([a, env], [{ base: dir, globs: ['src/**'] }])),
+      ).toEqual({ [path.join(dir, 'src')]: [a, env] })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

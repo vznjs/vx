@@ -494,6 +494,27 @@ describe.skipIf(!available || process.platform !== 'linux')('a folder listed in 
     ])
   })
 
+  // A root lint keying `packages/**` was told to grant `packages`, which
+  // stops at each nested project's wall: the same line came back every run.
+  it("names each nested project's folder to a root task, never the folder above", async () => {
+    await addProject(root, 'a', { files: { 'src/x.ts': '' } })
+    await writeFile(path.join(root, 'packages', 'z.txt'), 'z\n')
+    await writeFile(
+      path.join(root, 'vx.config.mjs'),
+      `export default { tasks: { t: {
+        exec: { command: 'true', sandbox: { allow: { read: ['package.json'] } } },
+        cache: true, inputs: { files: [], workspaceFiles: ['packages/**'] }, outputs: { files: [] },
+      } } }\n`,
+    )
+    const r = await run({ cwd: root, tasks: ['t'], log: quiet })
+    expect([r.outcomes[0]?.status, r.outcomes[0]?.sandbox?.lines?.at(-1)]).toEqual([
+      'failed',
+      "vx: this task's inputs hold files its sandbox grants no read of, so it was not run: " +
+        'packages/a/package.json, packages/a/src/x.ts, packages/z.txt. ' +
+        "Grant it, e.g. `allow: { read: ['packages', 'packages/a'] }`.",
+    ])
+  })
+
   it('CONTROL: a cached pass that saw its project whole names nothing', async () => {
     expect(await hollow(['.'])).toEqual(['success', []])
   })

@@ -52,23 +52,35 @@ export default defineProject({
 
     // The site's TypeScript is type-checked like every package's (item 702):
     // `bun test` and astro's build only transpile, so a type error in a
-    // widget's model or a test failed nothing. The directories
-    // are named, not `.`: a type-checker pointed at a directory holding a
-    // symlinked node_modules walks it. `src/content/`, `src/llms/` and
-    // `src/blog/` are left out: they import `astro:content`, whose types
-    // exist only after astro generates them; src/env.d.ts gives the rest of
-    // astro's types. They are inputs all the same, as the files checked
-    // import them. The check follows the tests' imports across the boundary
-    // into core's source (a devDependency, its key through `install`).
+    // widget's model or a test failed nothing. The site keeps the lint's
+    // `--type-check` and has no `lint.tsrs`: its program reaches core's
+    // source (tests import `@vzn/vx`) under the DOM lib, where `tsrs --noEmit`
+    // reports core's Bun-only types as errors in core's files; `--type-check`
+    // reports only the files linted here, which are every source file of the
+    // site. The directories are named, not `.`: a type-checker pointed at a
+    // directory holding a symlinked node_modules walks it. `astro sync`
+    // first writes the `astro:content` types src/blog and src/llms need,
+    // into a content cache of its own (VX_DOCS_TYPES, astro.config.mjs) so
+    // it never touches the build's.
     'lint.oxlint': {
-      description: 'oxlint with tsgolint-backed type-aware checks',
+      description: 'oxlint with tsrs-backed type-aware checks',
       exec: {
         command:
-          'oxlint --type-aware --type-check astro.config.mjs scripts src/bench src/components src/conformance src/nav src/pages src/plugins tests',
+          'bun --bun astro sync && oxlint --type-aware --type-check astro.config.mjs ec.config.mjs scripts src tests',
+        env: { define: { ASTRO_TELEMETRY_DISABLED: '1', VX_DOCS_TYPES: '1' } },
         sandbox: {
-          ignore: { read: ['../../.gitignore'] },
+          // astro sync looks up for a workspace root; it needs none.
+          ignore: {
+            read: [
+              '../../.gitignore',
+              '../../package.json',
+              '../../tsconfig.json',
+              '../../bun.lock',
+            ],
+          },
           allow: {
             read: ['**/*'],
+            write: ['.astro/**'],
             systemInfo: ['vfs.disk-space'],
           },
         },
@@ -77,20 +89,12 @@ export default defineProject({
       inputs: {
         files: [
           'astro.config.mjs',
+          'ec.config.mjs',
           'scripts/**',
-          'src/env.d.ts',
-          'src/bench/**',
-          // src/bench/data.ts imports it.
-          'src/data/bench.json',
-          'src/conformance/**',
-          // src/conformance/data.ts imports it.
-          'src/data/conformance.json',
-          'src/blog/**',
-          'src/components/**',
-          'src/llms/**',
-          'src/nav/**',
-          'src/pages/**',
-          'src/plugins/**',
+          // The pages are not code; astro sync's types come from
+          // src/content.config.ts.
+          'src/**',
+          '!src/content/**',
           'tests/**',
           'package.json',
           '.oxlintrc.json',

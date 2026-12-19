@@ -69,14 +69,15 @@ export default defineProject({
     build: {
       description: 'nothing to build — consumed as source',
       dependsOn: ['^build'],
-      inputs: { files: ['package.json', 'src/**'] },
+      inputs: { files: ['package.json', 'src/**', 'tsconfig.json'] },
     },
 
     // What @vzn/vx-docs reads from this package through its node_modules
-    // (the plugin pages): never run, its key reaches the site's tasks.
+    // (the plugin pages, and the sim scripts/hero-run.ts plays): never run,
+    // its key reaches the site's tasks.
     site: {
       description: 'the files the site reads from this package',
-      inputs: { files: ['README.md', 'package.json'] },
+      inputs: { files: ['README.md', 'package.json', 'tests/sim.ts'] },
     },
 
     // What @vzn/vx-dte-lab plays through its node_modules: the planner,
@@ -91,9 +92,9 @@ export default defineProject({
     },
 
     'lint.oxlint': {
-      description: 'oxlint with tsgolint-backed type-aware checks',
+      description: 'oxlint with tsrs-backed type-aware rules',
       exec: {
-        command: 'oxlint --type-aware --type-check --ignore-pattern node_modules',
+        command: 'oxlint --type-aware --ignore-pattern node_modules',
         sandbox: {
           ignore: { read: ['../../.gitignore', '../../tsconfig.json'] },
           allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] },
@@ -110,6 +111,23 @@ export default defineProject({
           '.oxlintrc.json',
           'tsconfig.json',
         ],
+      },
+      outputs: { files: [] },
+      cache: true,
+    },
+
+    'lint.tsrs': {
+      description: 'tsrs --noEmit: type-check every file of the tsconfig program',
+      exec: {
+        command: 'tsrs --noEmit -p .',
+        sandbox: {
+          ignore: { read: ['../../.gitignore', '../../tsconfig.json'] },
+          allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] },
+        },
+      },
+      dependsOn: ['install'],
+      inputs: {
+        files: ['*.ts', 'src/**', 'tests/**', 'scripts/**', 'package.json', 'tsconfig.json'],
       },
       outputs: { files: [] },
       cache: true,

@@ -1638,7 +1638,9 @@ The grant is per package, not per file: an edge to `ui#build`
 (inputs `src/**`) also admits a read of `ui/package.json`, whose edit
 moves no key. On Linux such a read is a run warning naming the file and
 the folded task whose `inputs.files` would hold it
-(`uncoveredReadsNote`; `ignore.read` takes one back). The rule holds a task with `inputs` whether it is cached or not:
+(`uncoveredReadsNote`; `ignore.read` takes one back). A folded task's
+`workspaceFiles` (inputs or outputs) hold files in any project they reach:
+a generator writing another package's `channels.d.ts` keys that read. The rule holds a task with `inputs` whether it is cached or not:
 a cached dependant folds an uncached task's key, so a sibling that
 task read unkeyed was a stale hit there (a persistent server with
 `inputs` too, under a cached e2e)
