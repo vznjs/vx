@@ -33,6 +33,8 @@ export interface DepOrder {
   /** Workspace-relative. */
   project: string
   outputs: { files: string[]; workspaceFiles: string[] }
+  /** Projects nested in its project, workspace-relative: their files are none of its outputs. */
+  nested: string[]
 }
 
 /** One task a worker is sent. */
