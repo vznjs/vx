@@ -12,8 +12,8 @@
 #166q5e0
 {"cache":true,"dependsOn":["install"],"description":"oxfmt --check (no rewrite; CI-safe)","exec":{"command":"oxfmt --check .","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["**/*"]},"outputs":{"files":[]}}
 	lint.oxfmt
-#3c7rn8j
-{"cache":true,"dependsOn":["install"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["*.ts","src/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+#3ac50v2
+{"cache":true,"dependsOn":["install"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["*.ts","src/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
 #2an9k9g
 {"description":"the files the site reads from this package","inputs":{"files":["README.md","package.json"]}}
@@ -37,8 +37,8 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#m3e3ffs
-{"cache":true,"dependsOn":["install"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["*.ts","src/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+#8jghytg
+{"cache":true,"dependsOn":["install"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["*.ts","src/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
 #lewu2os
 	test
@@ -54,8 +54,8 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#31lt8ob
-{"cache":true,"dependsOn":["install","^testing"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["*.ts","src/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+#2oh9kpy
+{"cache":true,"dependsOn":["install","^testing"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["*.ts","src/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
 #2an9k9g
 	site
@@ -86,8 +86,8 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#1m5zfri
-{"cache":true,"dependsOn":["install"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["*.ts","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+#suxtbgs
+{"cache":true,"dependsOn":["install"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["*.ts","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
 #lewu2os
 	test
@@ -106,7 +106,7 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#31lt8ob
+#2oh9kpy
 	lint.oxlint
 #2an9k9g
 	site
@@ -159,8 +159,8 @@
 #16td8t5
 {"cache":true,"dependsOn":["install"],"description":"oxfmt --check (no rewrite; CI-safe)","exec":{"command":"oxfmt --check .","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["**/*","!src/content/docs/all-features.md","!src/content/docs/api.md","!src/content/docs/architecture.md","!src/content/docs/benchmarks.md","!src/content/docs/caching.md","!src/content/docs/cli.md","!src/content/docs/compare/turbo-nx-support.md","!src/content/docs/comparison.md","!src/content/docs/execution.md","!src/content/docs/flows.md","!src/content/docs/optimizations.md","!src/content/docs/overview.md","!src/content/docs/parity.md","!src/content/docs/patterns.md","!src/content/docs/schema.md","!src/content/docs/security.md","!src/content/docs/switchboard.md","!src/content/docs/upstream-ledger.md","!src/content/docs/modules/**","!src/content/docs/design/**","!src/content/docs/plugins/**","!src/content/docs/cli/**","!src/content/docs/schema/**","!public/_img/**","!dist/**"]},"outputs":{"files":[]}}
 	lint.oxfmt
-#1vrwrzr
-{"cache":true,"dependsOn":["install","^site"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check astro.config.mjs scripts src/bench src/components src/conformance src/nav src/pages src/plugins tests","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["astro.config.mjs","scripts/**","src/env.d.ts","src/bench/**","src/data/bench.json","src/conformance/**","src/data/conformance.json","src/blog/**","src/components/**","src/llms/**","src/nav/**","src/pages/**","src/plugins/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+#1dsos87
+{"cache":true,"dependsOn":["install","^site"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check astro.config.mjs scripts src/bench src/components src/conformance src/nav src/pages src/plugins tests","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["astro.config.mjs","scripts/**","src/env.d.ts","src/bench/**","src/data/bench.json","src/conformance/**","src/data/conformance.json","src/blog/**","src/components/**","src/llms/**","src/nav/**","src/pages/**","src/plugins/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
 #142fjfw
 {"dependsOn":["deploy"]}
@@ -186,7 +186,7 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#31lt8ob
+#2oh9kpy
 	lint.oxlint
 #2an9k9g
 	site
@@ -269,8 +269,8 @@
 #291d1mq
 {"cache":true,"dependsOn":["install"],"description":"oxfmt --check (no rewrite; CI-safe)","exec":{"command":"oxfmt --check .","sandbox":{"allow":{"read":["."],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["**/*","!dist/**","!**/*.bun-build","!**/.????????????????-????????.tmp/**"]},"outputs":{"files":[]}}
 	lint.oxfmt
-#3i21ayo
-{"cache":true,"dependsOn":["install"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["."],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["**/*","!dist/**","!**/*.bun-build","!**/.????????????????-????????.tmp/**"]},"outputs":{"files":[]}}
+#342ycpa
+{"cache":true,"dependsOn":["install"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["."],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["**/*","!dist/**","!**/*.bun-build","!**/.????????????????-????????.tmp/**"]},"outputs":{"files":[]}}
 	lint.oxlint
 #2x58hvh
 {"dependsOn":["canary","deploy"]}
@@ -658,7 +658,7 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#31lt8ob
+#2oh9kpy
 	lint.oxlint
 #2an9k9g
 	site
@@ -694,8 +694,8 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#3bioem4
-{"cache":true,"dependsOn":["install","^testing"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["*.ts","real/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+#2u6oxur
+{"cache":true,"dependsOn":["install","^testing"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["*.ts","real/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
 #2wmiv1v
 {"dependsOn":["perf.*"]}
@@ -724,8 +724,8 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#eoyja1e
-{"cache":true,"dependsOn":["install"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["*.ts","plugins/**","fingerprint/**","migrators/**","distribute/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+#2cszgm2
+{"cache":true,"dependsOn":["install"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["*.ts","plugins/**","fingerprint/**","migrators/**","distribute/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
 #lewu2os
 	test
@@ -744,8 +744,8 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#2ldtnqe
-{"cache":true,"dependsOn":["install","^sim"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["*.ts","src/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+#2kd1pup
+{"cache":true,"dependsOn":["install","^sim"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["*.ts","src/**","tests/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
 #lewu2os
 	test
@@ -768,7 +768,7 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#m3e3ffs
+#8jghytg
 	lint.oxlint
 #lewu2os
 	test
@@ -783,7 +783,7 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#31lt8ob
+#2oh9kpy
 	lint.oxlint
 #2an9k9g
 	site
@@ -807,7 +807,7 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#3c7rn8j
+#3ac50v2
 	lint.oxlint
 #3el0sys
 {"description":"the files the site reads from this package","inputs":{"files":["README.md","package.json","PROTOCOL.md"]}}
@@ -829,7 +829,7 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#31lt8ob
+#2oh9kpy
 	lint.oxlint
 #2an9k9g
 	site
@@ -847,7 +847,7 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#31lt8ob
+#2oh9kpy
 	lint.oxlint
 #2an9k9g
 	site
@@ -872,8 +872,8 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#1pjk8lo
-{"cache":true,"dependsOn":["install"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["src/**","cases/**","package.json","tests/**","*.ts",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+#2ehc8cv
+{"cache":true,"dependsOn":["install"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore"]}}},"inputs":{"files":["src/**","cases/**","package.json","tests/**","*.ts",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
 #lewu2os
 	test
@@ -889,7 +889,7 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#3c7rn8j
+#3ac50v2
 	lint.oxlint
 #2an9k9g
 	site
@@ -909,8 +909,8 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#1nrz6v5
-{"cache":true,"dependsOn":["install"],"description":"oxlint with tsgolint-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["*.ts","src/**","tests/**","scripts/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
+#3a3vzq7
+{"cache":true,"dependsOn":["install"],"description":"oxlint with tsrs-backed type-aware checks","exec":{"command":"oxlint --type-aware --type-check --ignore-pattern node_modules","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"]},"ignore":{"read":["../../.gitignore","../../tsconfig.json"]}}},"inputs":{"files":["*.ts","src/**","tests/**","scripts/**","package.json",".oxlintrc.json","tsconfig.json"]},"outputs":{"files":[]}}
 	lint.oxlint
 #2iedgf6
 {"description":"the planner and sim tests the DTE lab replays","inputs":{"files":["src/**","tests/**","scripts/**","package.json"]}}
@@ -977,7 +977,7 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#m3e3ffs
+#8jghytg
 	lint.oxlint
 #lewu2os
 	test
@@ -992,7 +992,7 @@
 	lint
 #166q5e0
 	lint.oxfmt
-#3c7rn8j
+#3ac50v2
 	lint.oxlint
 #2an9k9g
 	site
