@@ -12,6 +12,7 @@ import {
   SQLITE_FCNTL_PERSIST_WAL,
   unreadableIndex,
   isIndexFull,
+  isIndexLocked,
   closeDb,
   SCHEMA_VERSION,
 } from '../index-db/index.js'
@@ -76,6 +77,26 @@ function lockedIndex(dbFile: string, err: unknown): UserError | undefined {
 }
 
 const BUSY_TIMEOUT_MS = 5000
+
+/**
+ * Switch `schema` to WAL, waiting out another opener as `busy_timeout` does.
+ * On a new file the switch meets the other opener's write lock and SQLite
+ * answers SQLITE_BUSY at once, skipping the busy handler (it would deadlock):
+ * two runs' first opens of one new cache failed "locked … past 5s" in 0.2 s.
+ */
+function toWal(db: Database, schema: 'main' | 'store'): void {
+  const wait = (db.query('PRAGMA busy_timeout').get() as { timeout: number }).timeout
+  const until = Date.now() + wait
+  for (;;) {
+    try {
+      db.exec(`PRAGMA ${schema}.journal_mode = WAL`)
+      return
+    } catch (err) {
+      if (!isIndexLocked(err) || Date.now() >= until) throw err
+      Bun.sleepSync(5)
+    }
+  }
+}
 
 /** The longest index path SQLite opens: its unix `MAX_PATHNAME`, 512, less `-journal`. */
 const SQLITE_PATH_MAX = 512 - '-journal'.length
@@ -403,7 +424,7 @@ export class StoreIndex {
     }
     readable(() => {
       this.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
-      this.db.exec('PRAGMA journal_mode = WAL')
+      toWal(this.db, 'main')
       // Keep `-wal` and `-shm` when the last connection closes: a cache
       // directory this user may not write (a CI cache restored read-only)
       // cannot make them again, and every open there would fail before the
@@ -846,7 +867,7 @@ function attachStore(
         ix.db.prepare('ATTACH DATABASE ? AS store').run(':memory:')
         absent = true
       }
-      ix.db.exec('PRAGMA store.journal_mode = WAL')
+      toWal(ix.db, 'store')
       if (inspecting) break
       ix.db.exec('PRAGMA busy_timeout = 5000')
       // One stat, SQLite's: is the file open still the one at its name?
