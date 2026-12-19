@@ -1691,7 +1691,7 @@ export function grantedWriteGlobs(node: TaskNode): string[] | undefined {
 /**
  * The folders of its own project a sandboxed command may write, when that
  * is all it may write: every write grant a plain folder of the project
- * (`gen/`: no wildcard, brace, `..` or `~`) named without a link, since
+ * (`gen/`, with its slash: no wildcard, brace, `..` or `~`) named without a link, since
  * the sandbox binds a grant's real path. A grant anywhere else may reach
  * git's own ignore rules (`core.excludesFile`, a linked config folder), so
  * it answers undefined, as do no sandbox and `writeRoot`.
@@ -1703,7 +1703,9 @@ export function ownWriteDirs(node: TaskNode): string[] | undefined {
   const realProject = toRealPath(node.projectDir)
   const dirs: string[] = []
   for (const grant of grants) {
-    const rel = grant.endsWith('/') ? grant.slice(0, -1) : grant
+    // A file-shaped grant binds its parent folder where it is absent.
+    if (!grant.endsWith('/')) return undefined
+    const rel = grant.slice(0, -1)
     if (
       rel === '' ||
       BUN_GLOB_WILDCARDS.test(rel) ||

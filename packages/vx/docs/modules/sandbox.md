@@ -2018,7 +2018,9 @@ export function mayWriteFingerprint(
   inputs in place (a formatter, item 750).
 - `ownWriteDirs` is the folders of its project a sandboxed command may
   write, when that is all it may write: every write grant a plain
-  project folder (no wildcard, brace, `..` or `~`) named without a link.
+  project folder with its slash (`gen/`: no wildcard, brace, `..` or
+  `~`) named without a link. A file-shaped grant binds its parent folder
+  where it is absent.
   A grant elsewhere may reach git's own ignore rules, so it answers
   undefined, as do `writeRoot` and no grant. The fact drop keeps a
   listing when each lies in a folder git ignores whole (`orchestrator.md`).

@@ -2069,6 +2069,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   ): void
   snapshotFor(projectDir: string, inputGlobs: readonly Bun.Glob[]): readonly string[] | undefined
   writesOnlyIgnored(partitionDir: string, relDirs: readonly string[]): boolean // each folder in one git ignored whole: drops only file facts
+  commandRan(partitionDir: string, dirs: readonly string[] | undefined): void // one that may write past folders git ignores whole may move the rules
   get undecodableNames(): ReadonlySet<string> // listed paths whose names are not UTF-8 (lossy spelling)
   markUndecodable(absPaths: readonly string[]): void
   setGitVars(listing: string | null): void // the enumeration's `git var -l`
@@ -2195,8 +2196,11 @@ build's ignored `dist/`) leaves it: the listed files are as the digest
 names them, and a task whose input globs take a marked path gets no
 snapshot from `snapshotFor`, so no token, unless the path lies in a
 folder git ignored whole at the enumeration (`!! gen/`): no rule takes
-back a file there, so no listing gains it. A written `.gitignore` ends
-that for the run. Refused on any mark, six in
+back a file there, so no listing gains it. Only a folder below the
+partition counts (an embedded repo in an ignored `vendor/` has rules of
+its own). A written `.gitignore`, a dropped partition, or any local
+command that may write past such folders (`commandRan`) ends that for
+the run, and drops the partitions it kept. Refused on any mark, six in
 seven of a cold 8,002-task bench run's keys stored no fold row, and the
 restore after derived them again (2026-11-11). `declarationDigest` does
 the same for the workspace partition, per `workspaceFiles` declaration:

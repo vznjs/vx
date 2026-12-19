@@ -1143,11 +1143,30 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     if (dirs === undefined)
       this.ignoredDirs = dirs = new Set(ig.paths.filter((p) => p.endsWith('/')))
     if (dirs.size === 0) return false
+    const base = relPosix(ig.root, partitionDir)
+    if (base.startsWith('../')) return false
     const at = relPosix(ig.root, path.resolve(partitionDir, rel))
-    if (at.startsWith('../')) return false
-    for (let i = at.indexOf('/'); i > 0; i = at.indexOf('/', i + 1))
+    // Only a folder below the partition: one at or above it (an embedded
+    // repo in an ignored `vendor/`) is listed by rules of its own.
+    const from = base === '' ? 0 : base.length + 1
+    for (let i = at.indexOf('/', from); i > 0; i = at.indexOf('/', i + 1))
       if (dirs.has(at.slice(0, i + 1))) return true
     return false
+  }
+
+  /**
+   * A command ran here: unless it may write only in folders git ignores
+   * whole (`dirs`, its project's), it may have written a `.gitignore` or
+   * git's own excludes, and `ignoredWhole` answers no more.
+   */
+  commandRan(partitionDir: string, dirs: readonly string[] | undefined): void {
+    if (this.rulesMoved) return
+    if (
+      dirs === undefined ||
+      dirs.length === 0 ||
+      !dirs.every((d) => this.ignoredWhole(partitionDir, `${d}/-`))
+    )
+      this.rulesMayHaveMoved()
   }
 
   /**

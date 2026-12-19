@@ -48,6 +48,14 @@ function writesOnlyIgnored(node: TaskNode, gitFilesCache: GitFilesCache): boolea
   return dirs !== undefined && gitFilesCache.writesOnlyIgnored(node.projectDir, dirs)
 }
 
+/**
+ * A command ran on this machine: one that may write past folders git
+ * ignores whole may have moved the ignore rules (`commandRan`).
+ */
+export function noteCommandRan(node: TaskNode, gitFilesCache: GitFilesCache | undefined): void {
+  gitFilesCache?.commandRan(node.projectDir, ownWriteDirs(node))
+}
+
 /** The two bin directories a task's PATH starts with: its own, then the root's (once when they coincide). */
 export function taskBinDirs(node: TaskNode, workspaceRoot: string): string[] {
   const bins = [path.join(node.projectDir, 'node_modules', '.bin')]

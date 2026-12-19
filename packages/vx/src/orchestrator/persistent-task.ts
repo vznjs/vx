@@ -27,6 +27,7 @@ import { keylessOf } from './task-policy.js'
 import {
   forgetUndeclaredWrites,
   isAborted,
+  noteCommandRan,
   taskBinDirs,
   taskEnv,
   taskTimeoutMs,
@@ -324,6 +325,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   explainServerExit(child, (code) => exitNotes(code, child.signalCode ?? undefined))
   timeServer(child, spawn.liveMs, keptNow)
   args.run.persistentRegistry?.set(node.id, child)
+  noteCommandRan(args.node, args.run.gitFilesCache)
   forgetUndeclaredWrites(
     args.node,
     args.run.gitFilesCache,

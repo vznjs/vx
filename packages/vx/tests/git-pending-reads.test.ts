@@ -96,3 +96,26 @@ it('a partition kept past a write in an ignored folder goes once the rules move'
   cache.set('/w/p', ['src/a.ts'])
   expect(cache.writesOnlyIgnored('/w/p', ['gen'])).toBe(false)
 })
+
+it('a command that may write past ignored folders may move the rules', () => {
+  const cache = new GitFilesCache()
+  cache.setIgnored('/w', ['p/gen/', 'p/dist/'])
+  cache.set('/w/p', ['src/a.ts'])
+  const globs = [new Bun.Glob('gen/**')]
+  cache.markOutputsChanged('/w/p', ['gen/g.txt'])
+  cache.commandRan('/w/p', ['gen', 'dist'])
+  expect(cache.snapshotFor('/w/p', globs)).toEqual(['src/a.ts'])
+  // Unsandboxed, or granted a folder git lists: a `.gitignore` may be new.
+  cache.commandRan('/w/p', undefined)
+  expect(cache.snapshotFor('/w/p', globs)).toBeUndefined()
+})
+
+it('a folder ignored at or above the partition is no rule of its own listing', () => {
+  const cache = new GitFilesCache()
+  // An embedded repo inside the outer repo's ignored `vendor/`.
+  cache.setIgnored('/w', ['vendor/'])
+  cache.set('/w/vendor/lib', ['src/a.ts'])
+  cache.markOutputsChanged('/w/vendor/lib', ['src/new.ts'])
+  expect(cache.snapshotFor('/w/vendor/lib', [new Bun.Glob('src/**')])).toBeUndefined()
+  expect(cache.writesOnlyIgnored('/w/vendor/lib', ['src'])).toBe(false)
+})

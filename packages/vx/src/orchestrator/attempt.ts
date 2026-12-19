@@ -60,7 +60,12 @@ import {
 } from '../sandbox/index.js'
 import { sandboxFix } from '../sandbox/index.js'
 import { shellVerdict, unpassedEnv } from './shell-verdict.js'
-import { forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-process.js'
+import {
+  forgetUndeclaredWrites,
+  noteCommandRan,
+  taskBinDirs,
+  timeoutOwner,
+} from './task-process.js'
 import { failServer } from './persistent.js'
 import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
 import { failedOutputLog } from './output-log.js'
@@ -195,6 +200,8 @@ export async function runAttempts(
       leftRunning = true
       args.run.leftRunning?.(node)
     }
+    if (args.executor.capabilities?.remote !== true)
+      noteCommandRan(args.node, args.run.gitFilesCache)
     forgetUndeclaredWrites(args.node, args.run.gitFilesCache, writeReach, true)
     if (writesFingerprint) args.run.fingerprintWatch?.wrote()
     spentMs += result.durationMs

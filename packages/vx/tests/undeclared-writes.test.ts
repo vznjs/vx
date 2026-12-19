@@ -201,6 +201,7 @@ describe('execute-task drops what the command may have written, and nothing else
     config: TaskNode['config'],
     executor: TaskExecutor = localExecutor(),
     ignored?: string[],
+    after?: (git: GitFilesCache, dir: string) => void,
   ): Promise<{ partitions: string[]; said?: string[] }> {
     const dir = await addProject(root, 'app', { files: { 'config.json': 'X' } })
     const said: string[] = []
@@ -246,6 +247,7 @@ describe('execute-task drops what the command may have written, and nothing else
         nestedProjectDirs: [],
       })
       for (const child of persistentRegistry.values()) child.kill()
+      after?.(git, dir)
       const name = (p: string) => (p === dir ? 'app' : p === OTHER ? 'other' : 'workspace')
       // A partition's index OIDs go with it, never outlive it.
       expect([dir, OTHER, root].filter((p) => git.oidsFor(p) !== undefined)).toEqual(
@@ -356,6 +358,30 @@ describe('execute-task drops what the command may have written, and nothing else
     TIMEOUT,
   )
 
+  it(
+    'any command that may write past ignored folders may have moved the ignore rules',
+    async () => {
+      const cached = (write: string[]) => ({
+        exec: { command: 'true', sandbox: { allow: { read: ['.'], write } } },
+        inputs: { files: ['package.json'] },
+        outputs: { files: [] },
+        cache: true,
+      })
+      const kept = async (write: string[]) => {
+        let held: boolean | undefined
+        await survivors(cached(write), ranHere, ['packages/app/gen/'], (git, dir) => {
+          held = git.writesOnlyIgnored(dir, ['gen'])
+        })
+        await rm(path.join(root, 'packages', 'app'), { recursive: true, force: true })
+        return held
+      }
+      expect(await kept(['gen/'])).toBe(true)
+      // Granted a folder git lists: it may have written a `.gitignore` there.
+      expect(await kept(['src/'])).toBe(false)
+    },
+    TIMEOUT,
+  )
+
   it('writeRoot, or an input a check found moved, drops the partition still', () => {
     const git = new GitFilesCache()
     git.setIgnored(root, ['gen/'])
@@ -387,7 +413,9 @@ describe('execute-task drops what the command may have written, and nothing else
         projectDir: path.join(root, 'app'),
         config: { exec: { command: 'true', sandbox: { allow: { write, writeRoot } } } },
       }) as unknown as TaskNode
-    expect(ownWriteDirs(node(['gen/', 'out/x']))).toEqual(['gen', 'out/x'])
+    expect(ownWriteDirs(node(['gen/', 'out/x/']))).toEqual(['gen', 'out/x'])
+    // A file-shaped grant binds its parent folder where it is absent.
+    expect(ownWriteDirs(node(['gen']))).toBeUndefined()
     // Anywhere else may reach git's own ignore rules (a linked config folder).
     expect(ownWriteDirs(node(['gen/', '/elsewhere/cache/']))).toBeUndefined()
     expect(ownWriteDirs(node(['gen/', '~/.config/git/']))).toBeUndefined()
