@@ -2519,7 +2519,8 @@ Default: no sandbox. The full reference is [`modules/sandbox.md`](./modules/sand
 **Credentials**
 
 - `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.config/gh`, `~/.config/gcloud`: a credential path is never put in the `fix:` line.
-- So are `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials`, `~/.docker/config.json` and a `.env` file.
+- So are `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials` and `~/.docker/config.json`.
+- A `.env` file is a normal file: it gets the grant any file does.
 - An agent applies the line as given, so a credential is named apart, as one to grant only on purpose.
 
 **Wider than they read**
@@ -6729,8 +6730,8 @@ reads why without the terminal.
 - `sandboxFix`: the `exec.sandbox.allow` entries (`read`, `write`,
   `network`, `systemInfo`) that would have granted its denials.
 - `sandboxFix` holds the grants the terminal prints as `fix:`.
-- `withheld`: the credential paths it denied and left out, a `.env` file
-  or a store under home the sandbox denies (`security.md`).
+- `withheld`: the credential paths it denied and left out, a store under
+  home the sandbox denies (`security.md`).
 - It never names inputs: a grant is access, never the key.
 - `inputMoved`: the input that changed during the run, for a task failed
   by `inputs.stability.severity: 'error'`.

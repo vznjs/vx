@@ -291,13 +291,7 @@ export async function addHints(
         // `.git` file) is walled: git and the tools that ask it for ignore
         // rules probe it, and it holds nothing to grant a pass.
         !p.split(path.sep).includes('.git') &&
-        [p, real].every(
-          (q) =>
-            !walls.some((w) => atOrUnder(q, w) && !atOrUnder(root, w)) &&
-            // A dependency that probed `.env` and swallowed the miss must not
-            // be told how to reach it (fix.ts, Security 2026-10-12).
-            !isCredential(q, []),
-        ) &&
+        [p, real].every((q) => !walls.some((w) => atOrUnder(q, w) && !atOrUnder(root, w))) &&
         statOrAbsent(p) !== undefined
       )
     })
@@ -619,7 +613,7 @@ function listedInPart(
     }
     const hidden = names.filter((n) => {
       const p = path.join(dir, n)
-      return n !== '.git' && !named.has(p) && !shown(p) && !walledOff(p) && !isCredential(p, [])
+      return n !== '.git' && !named.has(p) && !shown(p) && !walledOff(p)
     })
     if (hidden.length > 0 && !out.some((o) => o.dir === dir)) out.push({ dir, hidden })
   }
@@ -703,14 +697,10 @@ function hiddenReadsHint(
   const more = paths.length > 5 ? ` and ${paths.length - 5} more` : ''
   const project = toRealPath(within)
   const deny = walled.map(toRealPath)
-  // Named through a link, judged by its target too: `cfg -> ../../.env`
-  // read as `cfg` must not be granted as if it were no credential.
+  // Named through a link, judged by its target too: a link into a wall
+  // is no grant to suggest.
   const open = (p: string) =>
-    [p, toRealPath(p)].every(
-      (q) =>
-        !deny.some((w) => atOrUnder(q, w) && !atOrUnder(project, w)) &&
-        (q === p || !isCredential(q, [])),
-    )
+    [p, toRealPath(p)].every((q) => !deny.some((w) => atOrUnder(q, w) && !atOrUnder(project, w)))
   const grantable = paths.find(open)
   const said =
     `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +

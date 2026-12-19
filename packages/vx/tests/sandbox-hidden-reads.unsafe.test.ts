@@ -333,10 +333,17 @@ describe.skipIf(!available || process.platform !== 'linux')('a read hidden by th
     expect(await outcome('cat < ../../.git/info/exclude || true')).toEqual(['success', []])
   })
 
-  it('CONTROL: a link to a credential file is not named on a pass', async () => {
+  it('a link to a `.env` is named on a pass, as any file', async () => {
     await writeFile(path.join(root, '.env'), 'SECRET=1\n')
     await symlink('.env', path.join(root, 'local.cfg'))
-    expect(await outcome('cat < ../../local.cfg || true')).toEqual(['success', []])
+    expect(await outcome('cat < ../../local.cfg || true')).toEqual([
+      'success',
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/local.cfg. If the task reads one, grant ` +
+          "it, e.g. `allow: { read: ['../../local.cfg'] }`.",
+      ],
+    ])
   })
 
   it('CONTROL: a path the host lacks too is the tool’s own miss', async () => {
@@ -763,7 +770,8 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
 
   // An agent applies a suggested grant as given: a keyed `.env` is
   // failed on the same way, but no grant to it is named.
-  it('fails one whose key holds a walled credential file without suggesting its grant', async () => {
+  // A `.env` is a normal file (M 2026-12-11): it gets the grant any file does.
+  it('fails one whose key holds a `.env` no grant reaches, naming its grant', async () => {
     await writeFile(path.join(root, '.env'), 'K=v\n')
     await addProject(root, 'app', {
       config: cached('(cat < ../../.env || echo fallback) > out.txt', ['.'], ['.env']),
@@ -771,9 +779,9 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
     const o = await t()
     expect([o?.status, o?.sandbox?.fix?.read, o?.sandbox?.lines?.at(-1)]).toEqual([
       'failed',
-      undefined,
+      ['../../.env'],
       `vx: this task's inputs hold files its sandbox grants no read of, so it was not run: ` +
-        `${root}/.env. It is walled on purpose, so vx suggests no grant for it: drop it from the inputs.`,
+        `${root}/.env. Grant it, e.g. \`allow: { read: ['../../.env'] }\`.`,
     ])
   })
 
@@ -832,7 +840,7 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
     expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])
   })
 
-  it('CONTROL: a pass that probed a workspace .env names nothing', async () => {
+  it('a pass that read a hidden workspace `.env` names it, as any file', async () => {
     await writeFile(path.join(root, '.env'), 'TOKEN=x\n')
     await addProject(root, 'app', {
       config: cached(
@@ -842,7 +850,15 @@ describe.skipIf(!available)('a file the key holds that no grant reaches', () => 
       ),
     })
     const o = await t()
-    expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual(['success', true, undefined])
+    expect([o?.status, o?.cache?.saved, o?.sandbox?.lines]).toEqual([
+      'success',
+      true,
+      [
+        `vx: the sandbox hid paths outside the project that exist on this machine, which are ` +
+          `not reported as violations: ${root}/.env. If the task reads one, grant it, e.g. ` +
+          "`allow: { read: ['../../.env'] }`.",
+      ],
+    ])
   })
 
   // A hidden folder is named (above, 'names a hidden folder beside a
