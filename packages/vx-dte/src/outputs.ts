@@ -3,7 +3,7 @@
 // are not saved as this one's.
 
 import { realpathSync } from 'node:fs'
-import { lstat, readdir, realpath, rmdir, stat } from 'node:fs/promises'
+import { chmod, lstat, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { outputDirPrefixes, restorableOutput } from '@vzn/vx'
 
@@ -87,6 +87,34 @@ export async function outputFiles(
 }
 
 /**
+ * Remove a file an earlier run left, as core's clean does: in a folder of
+ * this user's made read-only (`chmod -R a-w dist`), the folder is opened for
+ * the remove and given its mode back. A non-root worker failed the task there,
+ * and the run waited for another worker.
+ */
+export async function removeLeft(abs: string): Promise<void> {
+  await opened(abs, () => rm(abs, { force: true }))
+}
+
+/** `act` on `abs`, once more with its folder opened (and its mode given back) on EACCES. */
+async function opened(abs: string, act: () => Promise<void>): Promise<void> {
+  try {
+    await act()
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EACCES') throw err
+    const dir = path.dirname(abs)
+    const { mode } = await stat(dir)
+    await chmod(dir, mode | 0o700)
+    try {
+      await act()
+    } finally {
+      // quiet: the act's own error is the one worth reporting
+      await chmod(dir, mode & 0o7777).catch(() => {})
+    }
+  }
+}
+
+/**
  * Remove the directories a clear emptied (`left`: the files it removed) and
  * the empty ones it met, bottom-up, as core's clean does: an entry keeps an
  * empty directory, so one an earlier run left was saved and replayed by every
@@ -123,7 +151,8 @@ export async function pruneDirs(
     await Promise.all(
       [...level].filter(prunable).map(async (dir) => {
         // quiet: a directory still holding something stays
-        const gone = await rmdir(path.join(root, dir)).then(
+        const at = path.join(root, dir)
+        const gone = await opened(at, () => rmdir(at)).then(
           () => true,
           (err: NodeJS.ErrnoException) => err.code === 'ENOENT',
         )

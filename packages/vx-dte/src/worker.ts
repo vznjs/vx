@@ -6,7 +6,7 @@
 // there under its key; the relay carries only orders and status.
 
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { lstat, rm } from 'node:fs/promises'
+import { lstat } from 'node:fs/promises'
 import os, { constants } from 'node:os'
 import path from 'node:path'
 import {
@@ -39,7 +39,14 @@ import {
   type ToWorker,
   type WiredResult,
 } from './messages.js'
-import { leftUnder, names, outputFiles, pruneDirs, trackedPastLinks } from './outputs.js'
+import {
+  leftUnder,
+  names,
+  outputFiles,
+  pruneDirs,
+  removeLeft,
+  trackedPastLinks,
+} from './outputs.js'
 import { serverFit } from './server-fit.js'
 import { changedFiles, snapshot, unfilter } from './tree.js'
 import { sealWorker, type Proof } from './seal.js'
@@ -522,7 +529,7 @@ async function serve(
     const left: string[] = []
     for (const f of cleared)
       if (!another(f)) {
-        await rm(path.join(opts.root, f), { force: true })
+        await removeLeft(path.join(opts.root, f))
         left.push(f)
       }
     await pruneDirs(opts.root, d.project, d.outputs, d.nested, left, empty, (dir) =>
@@ -610,7 +617,7 @@ async function serve(
         present.delete(key)
         holds.delete(key)
       }
-    for (const f of cleared) await rm(path.join(opts.root, f), { force: true })
+    for (const f of cleared) await removeLeft(path.join(opts.root, f))
     await pruneDirs(opts.root, m.project, m.outputs, m.nested, cleared, empty, (dir) =>
       [...upstream, ...holds.values()].some((held) => held(`${dir}/x`)),
     )
