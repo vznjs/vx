@@ -159,8 +159,7 @@ vx takes issues, not pull requests: report a bug or ask for a feature in
 ## Support
 
 vx is MIT, every feature. The team that builds it offers
-[enterprise support and migration help](https://vznjs.github.io/vx/support/),
-and you can [sponsor the open work](https://github.com/sponsors/TODO-M-ACCOUNT).
+[enterprise support and migration help](https://vznjs.github.io/vx/support/).
 
 ## License
 

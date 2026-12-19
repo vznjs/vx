@@ -1,19 +1,16 @@
 ---
-// Paid help around vx (M 2026-12-19): enterprise support, migration and
-// sponsorship. Everything vx is stays MIT; these sell the team's time,
+// Paid help around vx (M 2026-12-19): enterprise support and migration.
+// Everything vx is stays MIT; these sell the team's time,
 // never a feature. The landing's strip and the header link here.
 import WidePage from '../components/WidePage.astro'
 import '../styles/support.css'
 
-// Where a team asks for support or a migration, and VZN's GitHub Sponsors
-// page (.github/FUNDING.yml names the same account).
+// Where a team asks for support or a migration.
 const CONTACT = 'mailto:contact@exelord.com'
-const SPONSORS = 'https://github.com/sponsors/TODO-M-ACCOUNT'
 
 const OFFERS = [
   { id: 'support', label: 'For large teams', title: 'Enterprise support' },
   { id: 'migration', label: 'From Turborepo or Nx', title: 'Migration' },
-  { id: 'sponsor', label: 'Fund the open work', title: 'Sponsor' },
 ]
 
 const DETAILS: Record<string, { points: string[]; cta: { label: string; href: string } }> = {
@@ -35,19 +32,12 @@ const DETAILS: Record<string, { points: string[]; cta: { label: string; href: st
     ],
     cta: { label: 'Plan a migration', href: CONTACT },
   },
-  sponsor: {
-    points: [
-      'Pays for the work everyone gets: conformance runs, benchmarks and hardening.',
-      'Personal and company tiers through GitHub Sponsors.',
-    ],
-    cta: { label: 'Sponsor vx', href: SPONSORS },
-  },
 }
 ---
 
 <WidePage
-  title="Support, migration and sponsorship"
-  description="vx is free and MIT, every feature. Pay the team that builds it for enterprise support or a migration, or sponsor the open work."
+  title="Enterprise support and migration"
+  description="vx is free and MIT, every feature. Pay the team that builds it for enterprise support or a migration."
   edit="src/pages/support.astro"
 >
   <section class="page-hero">
