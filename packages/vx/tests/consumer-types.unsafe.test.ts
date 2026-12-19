@@ -11,7 +11,7 @@
 // vx-dte, vx-dte-server and vx-reapi on dead names, and with
 // `noPropertyAccessFromIndexSignature` (@tsconfig/strictest) on 152
 // `process.env.X` reads (hardening, 2026-11-24).
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
@@ -32,11 +32,14 @@ function entries(): string[] {
 }
 
 /** What tsc says over every public entry under bun init's options plus `extra`. */
-function check(extra: Record<string, boolean>): { said: string; code: number | null } {
+function check(
+  extra: Record<string, boolean>,
+  given?: (dir: string) => string[],
+): { said: string; code: number | null } {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-consumer-types-'))
   try {
-    const files = entries()
-    expect(files.length).toBeGreaterThan(10)
+    const files = given?.(dir) ?? entries()
+    expect(files.length).toBeGreaterThan(given === undefined ? 10 : 1)
     writeFileSync(
       path.join(dir, 'tsconfig.json'),
       JSON.stringify({
@@ -85,6 +88,20 @@ it('every public entry type-checks under a strict user’s flags (@tsconfig/stri
       noUnusedParameters: true,
       exactOptionalPropertyTypes: true,
       noPropertyAccessFromIndexSignature: true,
+    }),
+  ).toEqual({ said: '', code: 0 })
+}, 60_000)
+
+// The sandbox runtime is an optional peer (M, 2026-12-19): a user who never
+// installed it still type-checks @vzn/vx. Checked from a copy of the source
+// outside the repo, where no node_modules holds the runtime.
+it('@vzn/vx type-checks with no sandbox runtime installed', () => {
+  expect(
+    check({}, (dir) => {
+      const copy = path.join(dir, 'vx')
+      cpSync(path.join(ROOT, 'packages/vx/src'), path.join(copy, 'src'), { recursive: true })
+      cpSync(path.join(ROOT, 'packages/vx/package.json'), path.join(copy, 'package.json'))
+      return [path.join(copy, 'src/index.ts'), path.join(copy, 'src/config.ts')]
     }),
   ).toEqual({ said: '', code: 0 })
 }, 60_000)

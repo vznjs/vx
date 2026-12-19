@@ -165,6 +165,8 @@ export async function emitMainPackage(args: { version: string; outDir: string })
     homepage: string
     keywords: string[]
     dependencies?: Record<string, string>
+    peerDependencies?: Record<string, string>
+    peerDependenciesMeta?: Record<string, unknown>
     exports: Record<string, unknown>
     typesVersions?: Record<string, unknown>
   }
@@ -209,6 +211,10 @@ export async function emitMainPackage(args: { version: string; outDir: string })
     // Runtime deps the library source needs when imported (the binary embeds
     // its own copy). Mirrors the workspace root so versions never drift.
     dependencies: corePkg.dependencies ?? {},
+    // The sandbox runtime: the binary embeds it, so npm fetches it for no
+    // one; vx run from source loads it only for a sandboxed task.
+    peerDependencies: corePkg.peerDependencies,
+    peerDependenciesMeta: corePkg.peerDependenciesMeta,
     files: [...CORE_ENTRIES, ...PACKAGE_DATA, 'skills', 'launcher.cjs', 'README.md', 'LICENSE'],
     repository: REPOSITORY,
     homepage: corePkg.homepage,

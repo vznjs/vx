@@ -6,17 +6,23 @@
 // union and its address guard). A task names itself to a proxy by a
 // username it writes, so only the socket it was given says which task it is.
 
-import { BlockList } from 'node:net'
+import { BlockList, type Socket } from 'node:net'
 
 /** The deep modules of the runtime the front is built from: its own proxy code, not a copy. */
 async function loadProxyParts() {
   // Literal specifiers: `bun build --compile` embeds only what it can see.
   const [http, socks, mux, pattern, parent, address] = await Promise.all([
+    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/http-proxy.js'),
+    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/socks-proxy.js'),
+    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/mux-proxy.js'),
+    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/domain-pattern.js'),
+    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/parent-proxy.js'),
+    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/address.js'),
   ])
   return { http, socks, mux, pattern, parent, address }
@@ -89,7 +95,7 @@ export async function startTaskProxy(opts: {
   })
   const front = mux.createMuxProxyServer({
     httpServer,
-    handleSocksConnection: (s) => socksServer.handleConnection(s),
+    handleSocksConnection: (s: Socket) => socksServer.handleConnection(s),
   })
   await front.listenHttpBackend()
   await new Promise<void>((resolve, reject) => {

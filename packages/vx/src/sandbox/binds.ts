@@ -35,6 +35,7 @@ import { shellQuote } from '../exec/index.js'
 import type { ResolvedSandboxConfig } from '../exec/index.js'
 import type { SandboxedRunArgs } from './runtime.js'
 
+// @ts-ignore the runtime is an optional peer: a user's tsc without it must pass
 type SrtModule = typeof import('@anthropic-ai/sandbox-runtime')
 type SrtTaskConfig = NonNullable<Parameters<SrtModule['SandboxManager']['wrapWithSandbox']>[2]>
 

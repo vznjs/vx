@@ -69,6 +69,12 @@ Three more companions, split 2026-09-09 as pure code motion:
 - `sandbox/deny-scan.ts` — `scopedMandatoryDenies`: SRT's mandatory
   write denies (`.bashrc`, `.mcp.json`, `.vscode/`, `.git/hooks`, …),
   found within each task's write grants instead of the whole root.
+- `sandbox/srt-seccomp.ts` — SRT's helper binaries as `type: 'file'`
+  imports, apart from `seccomp-helper.ts`: SRT is an optional peer of
+  `@vzn/vx` (2026-12-19; the binary embeds it, npm installs it for no
+  one), so only a sandboxed run imports this file and SRT. Without it, a
+  source run's sandbox probe says which package to add, `vx lock`
+  refuses a network list for the same reason, and a plain task runs.
 - `sandbox/seccomp-helper.ts` — `applySeccompPath`: SRT's Linux
   `apply-seccomp` helper where a task can exec it. SRT looks beside its
   own files, then under `npm root -g`; a compiled vx bundles SRT's JS
