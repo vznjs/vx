@@ -7271,7 +7271,7 @@
       ]
     },
     "lint.oxlint": {
-      "description": "oxlint with tsgolint-backed type-aware checks",
+      "description": "oxlint with tsrs-backed type-aware checks",
       "dependsOn": [
         "install"
       ],

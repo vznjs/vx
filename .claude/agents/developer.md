@@ -58,7 +58,7 @@ src/`. All three must pass before you push.
 - `bun test src/` runs the test suite. `vi.spyOn` / `vi.restoreAllMocks`
   work via Bun's vitest-compat layer.
 - `bun run lint` is `oxlint --type-aware --type-check` — that's our
-  typechecker too (via `tsgolint`).
+  typechecker too (via `tsrs`).
 - `bun run format` is `oxfmt .`.
 - No build step. Source is the runtime entry.
 

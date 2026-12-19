@@ -61,7 +61,7 @@ export default defineProject({
     // import them. The check follows the tests' imports across the boundary
     // into core's source (a devDependency, its key through `install`).
     'lint.oxlint': {
-      description: 'oxlint with tsgolint-backed type-aware checks',
+      description: 'oxlint with tsrs-backed type-aware checks',
       exec: {
         command:
           'oxlint --type-aware --type-check astro.config.mjs scripts src/bench src/components src/conformance src/nav src/pages src/plugins tests',

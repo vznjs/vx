@@ -91,7 +91,7 @@ export default defineProject({
     },
 
     'lint.oxlint': {
-      description: 'oxlint with tsgolint-backed type-aware checks',
+      description: 'oxlint with tsrs-backed type-aware checks',
       exec: {
         command: 'oxlint --type-aware --type-check --ignore-pattern node_modules',
         sandbox: {

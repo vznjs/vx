@@ -3,7 +3,7 @@
 /// <reference types="astro/client" />
 
 // A .ts file that re-exports components (the teaching kit's index.ts) is
-// type-checked by tsgolint, which has no Astro plugin to read a .astro file.
+// type-checked by tsrs, which has no Astro plugin to read a .astro file.
 declare module '*.astro' {
   const Component: (props: Record<string, unknown>) => unknown
   export default Component
