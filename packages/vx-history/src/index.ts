@@ -551,7 +551,15 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
             )
           return undefined
         })
-        abandonQuery = () => (abandoned = true)
+        let settled = false
+        void weights.then(() => (settled = true))
+        abandonQuery = () => {
+          if (settled) return
+          abandoned = true
+          ctx.warn(
+            `[vx] vx-history: the timings of the history server at ${shown(server.url)} were not applied: no answer before the run ended`,
+          )
+        }
         ctx.refine(weights)
       }
       return order(table)
@@ -588,8 +596,9 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
   // Stops the server's answer from landing once the run is over: no row
   // lands after the cache closes.
   let stopImport: (() => void) | undefined
-  // Silences the run's query: teardown does not wait for it (a run never
-  // slows for history, M 12-16), and an answer after the run orders nothing.
+  // Says the run's query unanswered and drops it: teardown does not wait for
+  // it (a run never slows for history, M 12-16); an answer after the run
+  // orders nothing.
   let abandonQuery: (() => void) | undefined
   // The timings file is written for a run only: `schedule` also orders a
   // `--dry` plan, which has no `setup` and records nothing.

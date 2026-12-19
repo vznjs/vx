@@ -1244,7 +1244,13 @@ describe('vx run with vxHistory({ url })', () => {
         cli.exited,
       ])
       const said = `${out}${err}`.split('\n').filter((l) => l.startsWith('[vx] vx-history:'))
-      expect([code, said, answered]).toEqual([0, [], false])
+      expect([code, said, answered]).toEqual([
+        0,
+        [
+          `[vx] vx-history: the timings of the history server at ${at} were not applied: no answer before the run ended`,
+        ],
+        false,
+      ])
     } finally {
       await late.stop(true)
       await rm(other, { recursive: true, force: true })
