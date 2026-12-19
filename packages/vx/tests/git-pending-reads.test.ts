@@ -81,3 +81,18 @@ it('an undeclared write elsewhere may have been a .gitignore: the ignored folder
   cache.delete('/w/q')
   expect(cache.snapshotFor('/w/p', globs)).toBeUndefined()
 })
+
+it('a partition kept past a write in an ignored folder goes once the rules move', () => {
+  const cache = new GitFilesCache()
+  cache.setIgnored('/w', ['p/gen/'])
+  cache.set('/w/p', ['src/a.ts'])
+  cache.set('/w/q', ['b.ts'])
+  expect(cache.writesOnlyIgnored('/w/p', ['gen'])).toBe(true)
+  expect(cache.has('/w/p')).toBe(true)
+  // A restored `.gitignore` may list what the kept write made.
+  cache.markOutputsChanged('/w/q', ['.gitignore'])
+  expect(cache.has('/w/p')).toBe(false)
+  expect(cache.has('/w/q')).toBe(true)
+  cache.set('/w/p', ['src/a.ts'])
+  expect(cache.writesOnlyIgnored('/w/p', ['gen'])).toBe(false)
+})

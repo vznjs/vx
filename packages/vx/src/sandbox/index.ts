@@ -19,6 +19,7 @@ export {
   commandWriteReach,
   dependencyReads,
   grantedWriteGlobs,
+  ownWriteDirs,
   mayWriteFingerprint,
   placeholderSweeper,
   prepareSandbox,

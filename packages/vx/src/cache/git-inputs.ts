@@ -1159,14 +1159,22 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     if (relDirs.length === 0 || !relDirs.every((d) => this.ignoredWhole(partitionDir, `${d}/-`)))
       return false
     this.forgetFacts()
+    this.keptFor.add(partitionDir)
     return true
   }
+
+  /** Partitions `writesOnlyIgnored` kept: a move of the rules drops them after all. */
+  private readonly keptFor = new Set<string>()
 
   /** `ignoredWhole` answers no more; the paths it passed over are read again. */
   private rulesMayHaveMoved(): void {
     if (this.rulesMoved) return
     this.rulesMoved = true
     this.read = new WeakMap()
+    if (this.keptFor.size === 0) return
+    for (const dir of this.keptFor) this.delete(dir)
+    this.keptFor.clear()
+    this.invalidateWorkspacePartition()
   }
 
   private ignoredDirs: ReadonlySet<string> | undefined

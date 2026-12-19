@@ -20,7 +20,7 @@ import { run } from './helpers/orchestrator.js'
 import { executeTask } from '../src/orchestrator/execute-task.js'
 import { forgetUndeclaredWrites } from '../src/orchestrator/task-process.js'
 import { startLocalShortCircuit } from '../src/orchestrator/local-shortcircuit.js'
-import { undeclaredWriteReach } from '../src/sandbox/request.js'
+import { ownWriteDirs, undeclaredWriteReach } from '../src/sandbox/request.js'
 import { createHashCache } from '../src/orchestrator/task-hash.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
@@ -378,6 +378,28 @@ describe('execute-task drops what the command may have written, and nothing else
     fresh.set(root, ['a.txt'])
     forgetUndeclaredWrites(node({ ...grant, writeRoot: true }), fresh, 'project', true)
     expect(fresh.has(root)).toBe(false)
+  })
+
+  it("ownWriteDirs: a grant reaching git's own ignore rules writes more than its folders", () => {
+    const node = (write: string[]) =>
+      ({
+        id: 'app#gen',
+        projectDir: path.join(root, 'app'),
+        config: { exec: { command: 'true', sandbox: { allow: { write } } } },
+      }) as TaskNode
+    const home = process.env['XDG_CONFIG_HOME']
+    process.env['XDG_CONFIG_HOME'] = path.join(root, 'cfg')
+    try {
+      expect(ownWriteDirs(node(['gen/', '/elsewhere/cache/']))).toEqual(['gen'])
+      expect(ownWriteDirs(node(['gen/', `${root}/cfg/git/`]))).toBeUndefined()
+      expect(ownWriteDirs(node(['gen/', `${root}/cfg/`]))).toBeUndefined()
+      expect(ownWriteDirs(node(['gen/', '/elsewhere/repo/.git/info/']))).toBeUndefined()
+      expect(ownWriteDirs(node(['gen/', '/x/ignore']), '/x/ignore')).toBeUndefined()
+      expect(ownWriteDirs(node(['./']))).toBeUndefined()
+    } finally {
+      if (home === undefined) delete process.env['XDG_CONFIG_HOME']
+      else process.env['XDG_CONFIG_HOME'] = home
+    }
   })
 
   it(

@@ -834,8 +834,11 @@ run drops the facts it holds about where `undeclaredWriteReach`
 deletes the project's git snapshot and its index OIDs, the
 workspace-wide partition;
 `'workspace'` clears every partition. A sandboxed task whose write
-grants in its project all lie in folders git ignored whole
-(`writesOnlyIgnored`) drops only the file facts: no listing moves. The next reader
+grants all lie in folders of its project git ignored whole
+(`ownWriteDirs`, `writesOnlyIgnored`) drops only the file facts: no
+listing moves. A later `.gitignore` write drops those partitions too.
+A caller passing `'project'` for an input it found moved still drops
+the partition. The next reader
 re-enumerates (one `git ls-files`) and hashes by content. A task on a
 remote executor wrote on its own disk and drops nothing (item 743:
 turborepo#13788, `tests/undeclared-writes.test.ts`). Any task that

@@ -1689,6 +1689,44 @@ export function grantedWriteGlobs(node: TaskNode): string[] | undefined {
 }
 
 /**
+ * The folders of its own project a sandboxed command may write, by their
+ * project-relative names, when that is all a key can see it write: each
+ * named without a link (the sandbox binds a grant's real path), and no
+ * grant elsewhere reaching git's own ignore rules (`excludesFile`, the
+ * user's git config folder, a `.git`). Undefined when the command may
+ * write more: no sandbox, `writeRoot`, the project itself.
+ */
+export function ownWriteDirs(node: TaskNode, excludesFile?: string): string[] | undefined {
+  const sandbox = node.config.exec?.sandbox
+  if (sandbox === undefined || sandbox.allow?.writeRoot === true) return undefined
+  const realProject = toRealPath(node.projectDir)
+  const gitRules = [
+    path.join(process.env['XDG_CONFIG_HOME'] || path.join(homedir(), '.config'), 'git'),
+    ...(excludesFile !== undefined ? [path.resolve(expandHome(excludesFile))] : []),
+  ]
+  const dirs: string[] = []
+  for (const grant of sandbox.allow?.write ?? []) {
+    const prefix = grantPrefix(grant)
+    const literal = !BUN_GLOB_WILDCARDS.test(grant) && !namesDirectory(grant)
+    const spelled = path.resolve(
+      node.projectDir,
+      expandHome(literal ? path.dirname(prefix) : prefix),
+    )
+    const real = toRealPath(spelled)
+    if (atOrUnder(spelled, node.projectDir)) {
+      const rel = relPosix(node.projectDir, spelled)
+      if (rel === '' || real !== path.join(realProject, rel)) return undefined
+      dirs.push(rel)
+    } else if (
+      real.split(path.sep).includes('.git') ||
+      gitRules.some((r) => atOrUnder(r, real) || atOrUnder(real, r))
+    )
+      return undefined
+  }
+  return dirs.length === 0 ? undefined : dirs
+}
+
+/**
  * May this task's command rewrite a root file a plugin claims (`claimed`:
  * a lockfile, `pnpm-workspace.yaml`)? Those sit at the workspace root, so
  * an unsandboxed task may only when the root is its own project (`pnpm
