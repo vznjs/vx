@@ -38,7 +38,9 @@ export async function outputFiles(
         },
       )
       if (entries === undefined) return
-      if (entries.length === 0 && rel !== '') emptyDirs?.push(base === '' ? rel : `${base}/${rel}`)
+      // Only one the globs could fill: a `!` subtree's or a `*.js` glob's stays.
+      if (entries.length === 0 && rel !== '' && wanted(`${rel}/x`))
+        emptyDirs?.push(base === '' ? rel : `${base}/${rel}`)
       for (const e of entries) {
         const child = rel === '' ? e.name : `${rel}/${e.name}`
         if (e.isDirectory()) {
@@ -88,8 +90,9 @@ export async function outputFiles(
  * Remove the directories a clear emptied (`left`: the files it removed) and
  * the empty ones it met, bottom-up, as core's clean does: an entry keeps an
  * empty directory, so one an earlier run left was saved and replayed by every
- * hit. Only strictly below a glob's static root (`dist` for `dist/**`), never
- * in a nested project, never one `keep` names (another entry's).
+ * hit. Only strictly below a glob's static root (`dist` for `dist/**`), where
+ * the globs could fill it (not a `!` subtree), never in a nested project, never
+ * one `keep` names (another entry's).
  */
 export async function pruneDirs(
   root: string,
@@ -108,8 +111,10 @@ export async function pruneDirs(
   }
   const scope = [...roots(project, outputs.files), ...roots('', outputs.workspaceFiles)]
   if (scope.length === 0) return
+  const fills = names(project, outputs)
   const prunable = (dir: string): boolean =>
     scope.some((r) => dir.startsWith(`${r}/`)) &&
+    fills(`${dir}/x`) &&
     !nested.some((n) => dir === n || dir.startsWith(`${n}/`)) &&
     !keep(dir)
   let level = new Set([...left.map((f) => path.posix.dirname(f)), ...emptyDirs])

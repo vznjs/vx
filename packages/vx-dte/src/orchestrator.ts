@@ -2143,7 +2143,7 @@ export class Orchestrator extends RunReport<Worker> {
     const { cleared } = leftUnder(under, trackedPastLinks(this.o.root, tree.files), nested, held)
     for (const f of cleared) await rm(path.join(this.o.root, f), { force: true })
     await pruneDirs(this.o.root, project, job.req.outputs, nested, cleared, empty, (dir) =>
-      held.some((h) => h(dir)),
+      held.some((h) => h(`${dir}/x`)),
     )
   }
 

@@ -519,9 +519,15 @@ async function serve(
     const { cleared } = leftUnder(under, trackedPastLinks(opts.root, tracked), d.nested, [])
     // Asked at each file: a restore begun meanwhile laid its files there.
     const another = (f: string): boolean => [...holds].some(([k, held]) => k !== d.key && held(f))
-    const left = cleared.filter((f) => !another(f))
-    for (const f of left) await rm(path.join(opts.root, f), { force: true })
-    await pruneDirs(opts.root, d.project, d.outputs, d.nested, left, empty, another)
+    const left: string[] = []
+    for (const f of cleared)
+      if (!another(f)) {
+        await rm(path.join(opts.root, f), { force: true })
+        left.push(f)
+      }
+    await pruneDirs(opts.root, d.project, d.outputs, d.nested, left, empty, (dir) =>
+      another(`${dir}/x`),
+    )
   }
 
   const runTask = async (m: RunOrder, free: () => void): Promise<void> => {
@@ -606,7 +612,7 @@ async function serve(
       }
     for (const f of cleared) await rm(path.join(opts.root, f), { force: true })
     await pruneDirs(opts.root, m.project, m.outputs, m.nested, cleared, empty, (dir) =>
-      [...upstream, ...holds.values()].some((held) => held(dir)),
+      [...upstream, ...holds.values()].some((held) => held(`${dir}/x`)),
     )
     // Built here: the walls, real paths and grants are this machine's.
     const serves = (m.servers ?? []).map((sv) => sv.task)

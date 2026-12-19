@@ -5367,7 +5367,7 @@ it('a worker lays a dependency’s outputs exactly as its entry holds them', asy
 // every hit (2026-12-19).
 it('a worker removes empty folders under outputs, as a hit or a clean here does', async () => {
   const root = await tmp()
-  for (const d of ['p/dist/v0', 'p/dist/v9', 'p/out/old', 'p/out/v'])
+  for (const d of ['p/dist/v0', 'p/dist/v9', 'p/out/old', 'p/out/v', 'p/dist/keep/tmp'])
     await mkdir(path.join(root, d), { recursive: true })
   await writeFile(path.join(root, 'p/dist/v9/x.txt'), 'old')
   await writeFile(path.join(root, 'p/out/v/s.txt'), 'old')
@@ -5409,7 +5409,7 @@ it('a worker removes empty folders under outputs, as a hit or a clean here does'
           task: 'd',
           key: 'k-d',
           project: 'p',
-          outputs: { files: ['dist/**'], workspaceFiles: [] },
+          outputs: { files: ['dist/**', '!dist/keep/**'], workspaceFiles: [] },
           nested: [],
         },
       ],
@@ -5438,7 +5438,7 @@ it('a worker removes empty folders under outputs, as a hit or a clean here does'
     expect(await code).toBe(0)
     expect([end, await readFile(path.join(root, 'seen.txt'), 'utf8')]).toEqual([
       0,
-      'p/dist\np/dist/a.txt\np/out\n',
+      'p/dist\np/dist/a.txt\np/dist/keep\np/dist/keep/tmp\np/out\n',
     ])
   } finally {
     await served.stop()
