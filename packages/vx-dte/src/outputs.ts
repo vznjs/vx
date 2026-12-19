@@ -93,17 +93,22 @@ export async function outputFiles(
  * and the run waited for another worker.
  */
 export async function removeLeft(abs: string): Promise<void> {
+  await opened(abs, () => rm(abs, { force: true }))
+}
+
+/** `act` on `abs`, once more with its folder opened (and its mode given back) on EACCES. */
+async function opened(abs: string, act: () => Promise<void>): Promise<void> {
   try {
-    await rm(abs, { force: true })
+    await act()
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EACCES') throw err
     const dir = path.dirname(abs)
     const { mode } = await stat(dir)
     await chmod(dir, mode | 0o700)
     try {
-      await rm(abs, { force: true })
+      await act()
     } finally {
-      // quiet: the remove's own error is the one worth reporting
+      // quiet: the act's own error is the one worth reporting
       await chmod(dir, mode & 0o7777).catch(() => {})
     }
   }
@@ -146,7 +151,8 @@ export async function pruneDirs(
     await Promise.all(
       [...level].filter(prunable).map(async (dir) => {
         // quiet: a directory still holding something stays
-        const gone = await rmdir(path.join(root, dir)).then(
+        const at = path.join(root, dir)
+        const gone = await opened(at, () => rmdir(at)).then(
           () => true,
           (err: NodeJS.ErrnoException) => err.code === 'ENOENT',
         )

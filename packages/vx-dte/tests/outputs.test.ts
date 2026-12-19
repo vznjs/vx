@@ -12,7 +12,8 @@ await mock.module('node:fs/promises', () => ({
     return realReaddir(dir, opts)
   },
 }))
-const { leftUnder, outputFiles, removeLeft, trackedPastLinks } = await import('../src/outputs.js')
+const { leftUnder, outputFiles, pruneDirs, removeLeft, trackedPastLinks } =
+  await import('../src/outputs.js')
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vx-dte-outputs-'))
 afterAll(() => fs.rm(root, { recursive: true, force: true }))
@@ -123,10 +124,16 @@ it('removes a leftover from a read-only folder of this user’s and gives the mo
   await fs.mkdir(dir, { recursive: true })
   await fs.writeFile(path.join(dir, 'old.txt'), 'old')
   await fs.chmod(dir, 0o555)
+  await fs.chmod(path.dirname(dir), 0o555)
   try {
     await removeLeft(path.join(dir, 'old.txt'))
     expect([await fs.readdir(dir), (await fs.stat(dir)).mode & 0o777]).toEqual([[], 0o555])
+    const outputs = { files: ['dist/**'], workspaceFiles: [] }
+    await pruneDirs(root, 'ro', outputs, [], ['ro/dist/v0/old.txt'], [], () => false)
+    const dist = path.dirname(dir)
+    expect([await fs.readdir(dist), (await fs.stat(dist)).mode & 0o777]).toEqual([[], 0o555])
   } finally {
-    await fs.chmod(dir, 0o755)
+    await fs.chmod(path.dirname(dir), 0o755)
+    await fs.chmod(dir, 0o755).catch(() => {})
   }
 })
