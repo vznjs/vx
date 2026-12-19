@@ -70,7 +70,12 @@ export function box(s: GraphStory, n: GraphNode, view: 'graph' | 'run') {
       top: n.lane * SIZE.lane + (SIZE.lane - SIZE.bar) / 2,
       height: SIZE.bar,
     }
-  return { left: graphLeft(s, n), width: s.nodeWidth ?? NODE_W, top: graphTop(s, n), height: SIZE.node }
+  return {
+    left: graphLeft(s, n),
+    width: s.nodeWidth ?? NODE_W,
+    top: graphTop(s, n),
+    height: SIZE.node,
+  }
 }
 
 export const boxStyle = (b: ReturnType<typeof box>): string =>
@@ -99,7 +104,11 @@ export function edgePaths(s: GraphStory): Array<{ from: string; to: string; d: s
 export const runEnd = (s: GraphStory): number => Math.max(0, ...s.nodes.map((n) => n.end ?? 0))
 
 /** How an edge reads in a step: blocked when its source is, lit when both ends are in play. */
-export function edgeState(step: GraphStep, from: string, to: string): 'blocked' | 'lit' | undefined {
+export function edgeState(
+  step: GraphStep,
+  from: string,
+  to: string,
+): 'blocked' | 'lit' | undefined {
   const a = step.states?.[from]
   const b = step.states?.[to]
   if (a === 'blocked') return 'blocked'
