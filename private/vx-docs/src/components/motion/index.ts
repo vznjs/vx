@@ -5,6 +5,8 @@
 export { default as RunStory } from './RunStory.astro'
 export { default as GraphStory } from './GraphStory.astro'
 export { default as RunResult } from './RunResult.astro'
+export { default as RunTable } from './RunTable.astro'
+export { default as Verdict } from './Verdict.astro'
 export { cachingRuns } from './result.js'
 export {
   affected,

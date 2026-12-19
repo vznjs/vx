@@ -1,0 +1,38 @@
+---
+// One line vx ends with when it stops before or after a run (a refusal, a
+// lock written, a server listening), as a picture: a mark, the verb, what it
+// said, and the fix vx offers. The words are vx's own, so a reader can find
+// them again in the terminal.
+import '../demos/widget.css'
+import './run-result.css'
+
+interface Props {
+  /** The verb or program that spoke: `vx run`, `vx lock`, `vx-cache-server`. */
+  by: string
+  /** ok (✓), error (✗) or note (›). */
+  tone?: 'ok' | 'error' | 'note'
+  /** What vx said. */
+  say: string
+  /** The `fix` vx offered. */
+  fix?: string
+}
+
+const { by, tone = 'error', say, fix } = Astro.props
+const mark = { ok: '✓', error: '✗', note: '›' }[tone]
+---
+
+<figure class="vx-demo not-content vx-result vx-verdict" data-tone={tone}>
+  <div class="vd-line">
+    <span class="vd-mark" aria-hidden="true">{mark}</span>
+    <span class="vd-by">{by}</span>
+    <span class="vd-say">{say}</span>
+  </div>
+  {
+    fix && (
+      <div class="vd-fix">
+        <span class="vd-fix-l">fix</span>
+        <code>{fix}</code>
+      </div>
+    )
+  }
+</figure>

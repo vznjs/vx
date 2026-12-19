@@ -12,6 +12,7 @@ import type { TaskOutcome } from '../src/graph/outcome.js'
 import type { TaskNode } from '../src/graph/task-graph.js'
 import { formatFrameClose, formatFrameOpen } from '../src/report/framed-output.js'
 import { BIN } from './helpers/vx.js'
+import { picture, pictureHolds } from './helpers/site-pictures.js'
 
 const SRC = path.resolve(import.meta.dir, '..', 'src')
 const GUIDES = path.resolve(import.meta.dir, '../../../private/vx-docs/src/content/docs/docs')
@@ -167,7 +168,7 @@ describe('the guides show what vx prints', () => {
       expect(at(process.execPath, BIN, 'lock').exitCode).toBe(0)
       const run = at(process.execPath, BIN, 'run', 'build', '--filter', '@demo/wbe')
       expect(run.exitCode).toBe(1)
-      expect(printed(page, 'vx run build --filter @demo/wbe')).toBe(run.stderr.toString().trim())
+      pictureHolds(picture(page, '\nvx run build --filter @demo/wbe\n'), run.stderr.toString())
     } finally {
       await rm(shop, { recursive: true, force: true })
     }
@@ -1015,7 +1016,7 @@ ${deps ? "      dependsOn: ['^build'],\n" : ''}      exec: { command: '${command
     expect(vxSync('run', 'build', '--all')).toBe(0)
     const r = await phone('run', 'build', '--filter', '@demo/web', '--dry')
     expect(r.code).toBe(0)
-    holds(block(page, '<Deeper level="patterns" title="Run one project\'s tasks">'), r.out)
+    pictureHolds(picture(page, '<Deeper level="patterns" title="Run one project\'s tasks">'), r.out)
   })
 
   it('running-tasks: three edits, three plans', async () => {
@@ -1033,10 +1034,7 @@ ${deps ? "      dependsOn: ['^build'],\n" : ''}      exec: { command: '${command
       expect(sh('git', 'checkout', '-q', 'main')).toBe(0)
       expect(sh('git', 'branch', '-qD', 'edit')).toBe(0)
       expect(r.code).toBe(0)
-      // A path no input declares reaches no task: one line, no table.
-      if (tab === 'Edit ui/README.md') {
-        expect(loose(block(page, `<TabItem label="${tab}">`))).toContain(loose(r.out))
-      } else holds(block(page, `<TabItem label="${tab}">`), r.out)
+      pictureHolds(picture(page, `<TabItem label="${tab}">`), r.out)
     }
   })
 
@@ -1044,17 +1042,17 @@ ${deps ? "      dependsOn: ['^build'],\n" : ''}      exec: { command: '${command
     const page = guide('running-tasks.mdx')
     const rest = await phone('run', 'test', '--all', '--no-cache')
     expect(rest.code).toBe(1)
-    holds(printed(page, 'vx run test --all --no-cache'), rest.out)
+    pictureHolds(picture(page, '\nvx run test --all --no-cache\n'), rest.out)
     const fast = await phone('run', 'test', '--all', '--no-cache', '--fail-fast')
     expect(fast.code).toBe(1)
-    holds(printed(page, 'vx run test --all --no-cache --fail-fast'), fast.out)
+    pictureHolds(picture(page, '\nvx run test --all --no-cache --fail-fast\n'), fast.out)
   })
 
   it('running-tasks: --timeout fails the task', async () => {
     const page = guide('running-tasks.mdx')
     const r = await phone('run', '@demo/web#e2e', '--timeout', '3s')
     expect(r.code).toBe(1)
-    holds(printed(page, 'vx run @demo/web#e2e --timeout 3s'), r.out)
+    pictureHolds(picture(page, '\nvx run @demo/web#e2e --timeout 3s\n'), r.out)
   })
 
   it('run-a-pipeline: pr on a branch plans what the change reaches', async () => {

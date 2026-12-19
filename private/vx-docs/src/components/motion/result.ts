@@ -114,3 +114,60 @@ export const cachingRuns: Result[] = [
       'After editing src/index.ts: a new key, so vite build ran, wrote dist/, and vx stored it. success, 231 ms.',
   },
 ]
+
+/** A task's row in a run's result (`RunTable.astro`), with the word vx ended
+ *  it with. A plan (`--dry`) has only `run` and `cached`. */
+export type Status =
+  | 'success'
+  | 'up-to-date'
+  | 'restored-local'
+  | 'restored-remote'
+  | 'failed'
+  | 'aborted'
+  | 'skipped'
+  | 'run'
+  | 'cached'
+
+export interface Row {
+  task: string
+  status: Status
+  /** The task's time, from a real run; none in a plan or for a task vx ran quietly. */
+  ms?: number
+  /** The command it ran, where the page is about the command. */
+  cmd?: string
+  /** Why the task is in the run (`--affected`), in vx's words. */
+  why?: string
+  /** The lines that say why it failed, trimmed from its log. */
+  error?: string[]
+}
+
+/** The look of a status: work, from the cache, failed, or did not happen. */
+export const statusTone = (s: Status): 'ink' | 'accent' | 'danger' | 'idle' =>
+  s === 'failed'
+    ? 'danger'
+    : s === 'aborted' || s === 'skipped'
+      ? 'idle'
+      : s === 'up-to-date' || s.startsWith('restored') || s === 'cached'
+        ? 'accent'
+        : 'ink'
+
+/** The time as vx prints it. */
+export const showMs = (ms: number): string =>
+  ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`
+
+/** The head's count: what ran, what came from the cache, what failed. */
+export const tally = (rows: Row[]): string => {
+  const n = (t: ReturnType<typeof statusTone>) =>
+    rows.filter((r) => statusTone(r.status) === t).length
+  const plan = rows.some((r) => r.status === 'run' || r.status === 'cached')
+  const parts = [
+    [n('ink'), plan ? 'would run' : 'ran'],
+    [n('accent'), 'from cache'],
+    [n('danger'), 'failed'],
+    [n('idle'), rows.some((r) => r.status === 'aborted') ? 'aborted' : 'skipped'],
+  ] as const
+  return parts
+    .filter(([k]) => k > 0)
+    .map(([k, w]) => `${k} ${w}`)
+    .join(' · ')
+}

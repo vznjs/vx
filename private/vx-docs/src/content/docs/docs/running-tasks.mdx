@@ -11,6 +11,7 @@ export const neverEnds = { lanes: [{ task: '@demo/web#e2e', bars: [{ from: 0, to
 export const limitHit = { lanes: [{ task: '@demo/web#e2e', bars: [{ from: 0, to: 10, tone: 'danger', label: 'timed out' }] }], marks: [{ at: 10, label: 'limit', tone: 'danger' }] }
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
 import { RunTimeline } from '../../../components/play'
+import { RunTable, Verdict } from '../../../components/motion'
 import RunPicker from '../../../components/demos/RunPicker.astro'
 import ErrorFinder from '../../../components/docs/troubleshooting/ErrorFinder.astro'
 
@@ -201,44 +202,16 @@ cd packages/web
 vx run build
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94msuccess[0m [2minternal[0m   [38;2;203;213;225m189ms[0m   [38;2;147;197;253mvx[0m[2m:[0m[38;2;96;165;250mload[0m
-[2m┌─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m>[0m $ vite build
-[36mvite v8.3.8 [32mbuilding client environment for production...[36m[39m
-transforming...
-[32m✓[0m 9 modules transformed.
-rendering chunks...
-computing gzip size...
-[2mdist/[0m[32mindex.html                 [0m[1;2m 0.45 kB[0m[2m │ gzip: 0.29 kB[0m
-[2mdist/[0m[2massets/[0m[32mvite-BF8QNONU.svg   [0m[1;2m 8.70 kB[0m[2m │ gzip: 1.60 kB[0m
-[2mdist/[0m[2massets/[0m[32mhero-CLDdwZDr.png   [0m[1;2m13.05 kB[0m
-[2mdist/[0m[2massets/[0m[35mindex-CsUDhMuy.css  [0m[1;2m 4.10 kB[0m[2m │ gzip: 1.46 kB[0m
-[2mdist/[0m[2massets/[0m[36mindex-CAoPt-vL.js   [0m[1;2m 4.05 kB[0m[2m │ gzip: 1.77 kB[0m
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 627 },
+    { task: '@demo/web#build', status: 'success', ms: 633 },
+  ]} ms={1560}
+/>
 
-[32m✓ built in 128ms[39m
-[0m[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;244;114;182mbuild[0m [2m──[0m [2m(633ms)[0m [2msuccess[0m
-
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mSummary[0m[4m[58;2;110;118;129m                                           [2mvx 0.0.0[0m
-  [2mprojects[0m  [38;2;234;179;8m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m[2m▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱[0m
-            [38;2;234;179;8m2 in run[0m [2m·[0m [2m4 total[0m
-  [2mtasks   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;34;197;94m2 success[0m [2m·[0m [2m2 total[0m
-  [2mcache   [0m  [38;2;56;189;248m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mlocal[0m [38;2;56;189;248m2↑[0m
-
-  [2minfo    [0m  4 workers [2m·[0m local cache
-            run 01a20ae3-3389-7624-9011-cc495c7df8d4
-  [2mtime    [0m  1.56s [2m·[0m [2mmax 633ms[0m [2m·[0m [2mavg 630ms[0m [2m·[0m [2mmin 627ms[0m
-```
-
-Look at `2 in run`. You asked for one build and got two: `@demo/ui`
-built first, because `web` waits on it. Only `web`'s log is shown; the
-tasks it needs run quietly unless they fail.
-
-The `vx:load` row is vx reading your configs. It shows when that takes
-over 150 ms.
+You asked for one build and got two: `@demo/ui`
+built first, because `web` waits on it. vx shows the log of the task you
+asked for; the tasks it needs run quietly unless they fail.
 
 <Takeaway>build any project, with everything it needs, from inside its folder.</Takeaway>
 
@@ -250,50 +223,31 @@ declares it. Step through three runs of the same command:
 <Walkthrough title="vx run build --all, three times">
 <Frame title="1. Two builds run, two are up to date">
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m480ms[0m   [38;2;129;140;248m@demo/admin[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m657ms[0m   [38;2;232;121;249m@demo/api[0m[2m#[0m[38;2;244;114;182mbuild[0m
-
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mSummary[0m[4m[58;2;110;118;129m                                           [2mvx 0.0.0[0m
-  [2mprojects[0m  [38;2;234;179;8m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;234;179;8m4 in run[0m [2m·[0m [2m4 total[0m
-  [2mtasks   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;34;197;94m4 success[0m [2m·[0m [2m4 total[0m
-  [2mcache   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m[38;2;56;189;248m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mlocal[0m [38;2;34;197;94m2✓[0m [38;2;56;189;248m2↑[0m
-
-  [2minfo    [0m  4 workers [2m·[0m local cache
-            run 01a20ae3-3acf-7572-9de2-aaa0877fc4a9
-  [2mtime    [0m  813ms [2m·[0m [2mmax 657ms[0m [2m·[0m [2mavg 569ms[0m [2m·[0m [2mmin 480ms[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'up-to-date' },
+    { task: '@demo/web#build', status: 'up-to-date' },
+    { task: '@demo/admin#build', status: 'success', ms: 480 },
+    { task: '@demo/api#build', status: 'success', ms: 657 },
+  ]} ms={813}
+/>
 
 Only `api` and `admin` ran. `ui` and `web` were built in section 1, so
-the `cache` line counts them as `2✓`.
+they are **up-to-date**.
 
 </Frame>
 <Frame title="2. Again: nothing changed, nothing runs">
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94msuccess[0m [2minternal[0m   [38;2;203;213;225m151ms[0m   [38;2;147;197;253mvx[0m[2m:[0m[38;2;96;165;250mload[0m
+<RunTable
+  rows={[
+    { task: '@demo/admin#build', status: 'up-to-date' },
+    { task: '@demo/api#build', status: 'up-to-date' },
+    { task: '@demo/ui#build', status: 'up-to-date' },
+    { task: '@demo/web#build', status: 'up-to-date' },
+  ]} ms={60}
+/>
 
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mSummary[0m[4m[58;2;110;118;129m                                           [2mvx 0.0.0[0m
-  [2mprojects[0m  [38;2;234;179;8m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;234;179;8m4 in run[0m [2m·[0m [2m4 total[0m
-  [2mtasks   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;34;197;94m4 success[0m [2m·[0m [2m4 total[0m
-  [2mcache   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mlocal[0m [38;2;34;197;94m4✓[0m
-
-  [2minfo    [0m  4 workers [2m·[0m local cache
-            run 01a20ae3-401b-72e7-8600-d91826b923cd
-  [2mtime    [0m  60ms
-```
-
-`4✓` in 60 ms. Every output is already on disk.
+All four **up-to-date** in 60 ms. Every output is already on disk.
 
 </Frame>
 <Frame title="3. Delete every dist/, then run again">
@@ -303,25 +257,16 @@ rm -rf packages/*/dist
 vx run build --all
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94msuccess[0m [2minternal[0m   [38;2;203;213;225m235ms[0m   [38;2;147;197;253mvx[0m[2m:[0m[38;2;96;165;250mload[0m
+<RunTable
+  rows={[
+    { task: '@demo/admin#build', status: 'restored-local' },
+    { task: '@demo/api#build', status: 'restored-local' },
+    { task: '@demo/ui#build', status: 'restored-local' },
+    { task: '@demo/web#build', status: 'restored-local' },
+  ]} ms={125}
+/>
 
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mSummary[0m[4m[58;2;110;118;129m                                           [2mvx 0.0.0[0m
-  [2mprojects[0m  [38;2;234;179;8m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;234;179;8m4 in run[0m [2m·[0m [2m4 total[0m
-  [2mtasks   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;34;197;94m4 success[0m [2m·[0m [2m4 total[0m
-  [2mcache   [0m  [38;2;56;189;248m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mlocal[0m [38;2;56;189;248m4↓[0m
-
-  [2minfo    [0m  4 workers [2m·[0m local cache
-            run 01a20ae3-444e-7360-a6f8-8ecd09cef7dc
-  [2mtime    [0m  125ms
-```
-
-`4↓`: vx put each `dist/` back from its cache instead of building.
+**restored-local**: vx put each `dist/` back from its cache instead of building.
 
 </Frame>
 </Walkthrough>
@@ -363,15 +308,14 @@ tests against its fresh build:
 vx run test --filter '...@demo/ui' --dry
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mPlan[0m[4m[58;2;110;118;129m [2m4[0m[4m[58;2;110;118;129m    [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;129;140;248m@demo/admin[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;34;197;94mcached[0m  [38;2;56;189;248mlocal[0m          [2m—[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
-
-  [2mtasks   [0m  [38;2;203;213;225m4 planned · 1 cache hit (1 local) · 3 would run[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'cached' },
+    { task: '@demo/admin#test', status: 'run' },
+    { task: '@demo/ui#test', status: 'run' },
+    { task: '@demo/web#test', status: 'run' },
+  ]} plan
+/>
 
 Every filter must match a project. A typo stops the run before anything
 starts, and `fix` names what you meant:
@@ -380,11 +324,7 @@ starts, and `fix` names what you meant:
 vx run test --filter @demo/wbe
 ```
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225mno projects matched filter(s): "@demo/wbe"[0m
-
-  [2mfix[0m  [1m@demo/web[0m
-```
+<Verdict by="vx run" tone="error" say={'no projects matched filter(s): "@demo/wbe"'} fix="@demo/web" />
 
 <Deeper level="details" title="Every filter form, and how filters combine">
 
@@ -432,15 +372,14 @@ along. Filter on `web`, and its `^build` builds `ui` first:
 vx run build --filter @demo/web --dry
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mPlan[0m[4m[58;2;110;118;129m [2m2[0m[4m[58;2;110;118;129m    [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94mcached[0m  [38;2;56;189;248mlocal[0m          [2m—[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94mcached[0m  [38;2;56;189;248mlocal[0m          [2m—[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'cached' },
+    { task: '@demo/web#build', status: 'cached' },
+  ]} plan
+/>
 
-  [2mtasks   [0m  [38;2;203;213;225m2 planned · 2 cache hits (2 local)[0m
-```
-
-Two rows, not one: `web` waits for `@demo/ui#build`, so it comes along
+Two tasks, not one: `web` waits for `@demo/ui#build`, so it comes along
 too. Both are cache hits here, since section 2 built them.
 
 When you know
@@ -470,24 +409,17 @@ see the list first:
 vx run test --affected=main --dry
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mPlan[0m[4m[58;2;110;118;129m [2m5[0m[4m[58;2;110;118;129m    [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;129;140;248m@demo/admin[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [2maffected: packages/ui/src/index.ts changed (an input), via @demo/ui#build[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;232;121;249m@demo/api[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [2maffected: packages/api/src/index.ts changed (an input)[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [2maffected: packages/ui/src/index.ts changed (an input)[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [2maffected: packages/ui/src/index.ts changed (an input), via @demo/ui#build[0m
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'run', why: 'affected: packages/ui/src/index.ts changed (an input)' },
+    { task: '@demo/admin#test', status: 'run', why: 'affected: packages/ui/src/index.ts changed (an input), via @demo/ui#build' },
+    { task: '@demo/api#test', status: 'run', why: 'affected: packages/api/src/index.ts changed (an input)' },
+    { task: '@demo/ui#test', status: 'run', why: 'affected: packages/ui/src/index.ts changed (an input)' },
+    { task: '@demo/web#test', status: 'run', why: 'affected: packages/ui/src/index.ts changed (an input), via @demo/ui#build' },
+  ]} plan predicted={627}
+/>
 
-  [2mtasks    [0m  [38;2;203;213;225m5 planned · 5 would run[0m
-  [2mpredicted[0m  [38;2;203;213;225m~627ms wall · ~627ms total execution · 4 tasks[0m
-             [38;2;203;213;225mnever timed (+?)[0m
-```
-
-Every row says why it is there. `web#test` runs because `ui` changed and
+Every task says why it is there. `web#test` runs because `ui` changed and
 it waits on `ui#build`. Try **`--affected`** in the picker above, then
 switch the task to `lint`.
 
@@ -538,18 +470,13 @@ really runs. The orange dot is the edit; bright boxes are affected.
 
 `ui` changed, and both apps use it. All three rebuild:
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mPlan[0m[4m[58;2;110;118;129m [2m3[0m[4m[58;2;110;118;129m    [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;129;140;248m@demo/admin[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [2maffected: packages/ui/src/index.ts changed (an input), via @demo/ui#build[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [2maffected: packages/ui/src/index.ts changed (an input)[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [2maffected: packages/ui/src/index.ts changed (an input), via @demo/ui#build[0m
-
-  [2mtasks    [0m  [38;2;203;213;225m3 planned · 3 would run[0m
-  [2mpredicted[0m  [38;2;203;213;225m~1.26s wall · ~1.74s total execution[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'run', why: 'affected: packages/ui/src/index.ts changed (an input)' },
+    { task: '@demo/admin#build', status: 'run', why: 'affected: packages/ui/src/index.ts changed (an input), via @demo/ui#build' },
+    { task: '@demo/web#build', status: 'run', why: 'affected: packages/ui/src/index.ts changed (an input), via @demo/ui#build' },
+  ]} plan predicted={1260}
+/>
 
 </TabItem>
 <TabItem label="Edit web/src">
@@ -559,15 +486,12 @@ really runs. The orange dot is the edit; bright boxes are affected.
 Nothing uses `web`, so only `web` rebuilds. `ui` comes along as a
 dependency and is a cache hit:
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mPlan[0m[4m[58;2;110;118;129m [2m2[0m[4m[58;2;110;118;129m    [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [2maffected: packages/web/src/main.js changed (an input)[0m
-            [38;2;34;197;94mcached[0m  [38;2;56;189;248mlocal[0m          [2m—[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-
-  [2mtasks    [0m  [38;2;203;213;225m2 planned · 1 cache hit (1 local) · 1 would run[0m
-  [2mpredicted[0m  [38;2;203;213;225m~633ms wall · ~633ms total execution[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'cached' },
+    { task: '@demo/web#build', status: 'run', why: 'affected: packages/web/src/main.js changed (an input)' },
+  ]} plan predicted={633}
+/>
 
 </TabItem>
 <TabItem label="Edit ui/README.md">
@@ -577,9 +501,7 @@ dependency and is a cache hit:
 No task lists the README in its `inputs`, so it is in no key. Nothing is
 affected and nothing runs:
 
-```ansi
-[38;2;6;182;212m›[0m [1mvx run[0m  [38;2;203;213;225mNothing affected: the change reaches no build task[0m
-```
+<Verdict by="vx run" tone="note" say={'Nothing affected: the change reaches no build task'} />
 
 </TabItem>
 </Tabs>
@@ -599,24 +521,12 @@ twice and independent tasks run side by side.
 vx run lint test --filter @demo/api
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m647ms[0m   [38;2;232;121;249m@demo/api[0m[2m#[0m[38;2;232;121;249mlint[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m       [38;2;203;213;225m1.36s[0m   [38;2;232;121;249m@demo/api[0m[2m#[0m[38;2;96;165;250mtest[0m
-
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mSummary[0m[4m[58;2;110;118;129m                                           [2mvx 0.0.0[0m
-  [2mprojects[0m  [38;2;234;179;8m▰▰▰▰▰▰▰▰▰▰▰▰[0m[2m▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱[0m
-            [38;2;234;179;8m1 in run[0m [2m·[0m [2m4 total[0m
-  [2mtasks   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;34;197;94m2 success[0m [2m·[0m [2m2 total[0m
-  [2mcache   [0m  [38;2;56;189;248m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mlocal[0m [38;2;56;189;248m2↑[0m
-
-  [2minfo    [0m  4 workers [2m·[0m local cache
-            run 01a20ae3-591c-74f6-b473-fd1ddd8b2dc8
-  [2mtime    [0m  1.64s [2m·[0m [2mmax 1.36s[0m [2m·[0m [2mavg 1.00s[0m [2m·[0m [2mmin 647ms[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/api#lint', status: 'success', ms: 647 },
+    { task: '@demo/api#test', status: 'success', ms: 1360 },
+  ]} ms={1640}
+/>
 
 Two more ways to name tasks, from anywhere in the workspace:
 
@@ -639,35 +549,14 @@ Everything after `--` goes to the task's command.
 vx run @demo/web#test -- --reporter=dot
 ```
 
-```ansi
-[2m┌─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;96;165;250mtest[0m [2m>[0m $ vitest run src --reporter=dot
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 723 },
+    { task: '@demo/web#test', status: 'success', ms: 1450, cmd: 'vitest run src --reporter=dot' },
+  ]} ms={2390}
+/>
 
-[1m[30m[46m RUN [49m[39m[22m [36mv5.1.1 [39m[90m/repo/packages/web[39m
-
-[33m[39m[32m·[39m
-
-[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
-[2m      Tests [22m [1m[32m1 passed[39m[22m[90m (1)[39m
-[2m   Start at [22m 00:10:05
-[2m   Duration [22m 547ms[2m (transform 51%, import 31%, tests 9%, worker 8%)[22m
-
-[0m[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;96;165;250mtest[0m [2m──[0m [2m(1.45s)[0m [2msuccess[0m
-
-
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mSummary[0m[4m[58;2;110;118;129m                                           [2mvx 0.0.0[0m
-  [2mprojects[0m  [38;2;234;179;8m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m[2m▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱[0m
-            [38;2;234;179;8m2 in run[0m [2m·[0m [2m4 total[0m
-  [2mtasks   [0m  [38;2;34;197;94m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [38;2;34;197;94m2 success[0m [2m·[0m [2m2 total[0m
-  [2mcache   [0m  [38;2;56;189;248m▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰[0m
-            [2mlocal[0m [38;2;56;189;248m2↑[0m
-
-  [2minfo    [0m  4 workers [2m·[0m local cache
-            run 01a20ae3-60a8-767b-af39-1eac940875bb
-  [2mtime    [0m  2.39s [2m·[0m [2mmax 1.45s[0m [2m·[0m [2mavg 1.09s[0m [2m·[0m [2mmin 723ms[0m
-```
-
-The first line shows what ran: `vitest run src --reporter=dot`. The
+`web#test` ran `vitest run src --reporter=dot`. The
 forwarded words are part of the task's cache key, so a run with other
 flags is never replayed for this one.
 
@@ -678,26 +567,12 @@ command a flag was meant for:
 vx run test --all -- --bail
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;239;68;68mfailed[0m  [2minternal[0m   [38;2;203;213;225m326ms[0m   [38;2;147;197;253mvx[0m[2m:[0m[38;2;96;165;250mload[0m
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225mforwarded args (after --) go to one task in one[0m
-          [38;2;203;213;225mproject, and this run asks for 4:[0m
-          [38;2;203;213;225m@demo/admin#test, @demo/api#test, @demo/ui#test,[0m
-          [38;2;203;213;225m…; run that task alone, e.g. vx run[0m
-          [38;2;203;213;225m@demo/admin#test -- …[0m
-```
+<Verdict by="vx run" tone="error" say={'forwarded args (after --) go to one task in one project, and this run asks for 4: @demo/admin#test, @demo/api#test, @demo/ui#test, …; run that task alone, e.g. vx run @demo/admin#test -- …'} />
 
 vx has no short flags. Type `vx run test -t adds --filter @demo/api`
 and vx catches the `-t`; `fix` shows where it goes:
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225munknown flag: -t[0m
-
-  [2msee vx run --help[0m
-
-  [2mfix[0m  [1mvx run test --filter @demo/api -- -t adds[0m
-```
+<Verdict by="vx run" tone="error" say={'unknown flag: -t'} fix="vx run test --filter @demo/api -- -t adds" />
 
 <Deeper level="details" title="Where forwarded words land">
 
@@ -724,22 +599,20 @@ echo "export const tone = 'dark'" >> packages/ui/src/index.ts
 vx run build --all --dry
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mPlan[0m[4m[58;2;110;118;129m [2m4[0m[4m[58;2;110;118;129m    [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;129;140;248m@demo/admin[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;232;121;249m@demo/api[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
-
-  [2mtasks    [0m  [38;2;203;213;225m4 planned · 4 would run[0m
-  [2mpredicted[0m  [38;2;203;213;225m~1.36s wall · ~2.49s total execution[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'run' },
+    { task: '@demo/admin#build', status: 'run' },
+    { task: '@demo/api#build', status: 'run' },
+    { task: '@demo/web#build', status: 'run' },
+  ]} plan predicted={1360}
+/>
 
 Nothing ran. Read it row by row:
 
 - `ui`, `web` and `admin` run: `ui` changed, and both apps build on it.
 - `api#build` runs too: `api` changed in section 4, and no build ran since.
-- `predicted` adds up how long these tasks took last time: about 1.4 s.
+- The prediction adds up how long these tasks took last time: about 1.4 s.
 
 `--dry --format json` prints the same plan for scripts. The next page
 browses it.
@@ -867,56 +740,15 @@ tasks that need a failed one are skipped:
 vx run test --all --no-cache
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94msuccess[0m [2minternal[0m   [38;2;203;213;225m151ms[0m   [38;2;147;197;253mvx[0m[2m:[0m[38;2;96;165;250mload[0m
-            [38;2;34;197;94msuccess[0m [2mno-cache[0m   [38;2;203;213;225m1.01s[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mno-cache[0m   [38;2;203;213;225m1.64s[0m [38;2;234;179;8m◆[0m [38;2;232;121;249m@demo/api[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;239;68;68mfailed[0m  [2mno-cache[0m   [38;2;203;213;225m1.68s[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;34;197;94msuccess[0m [2mno-cache[0m   [38;2;203;213;225m1.17s[0m   [38;2;129;140;248m@demo/admin[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;34;197;94msuccess[0m [2mno-cache[0m   [38;2;203;213;225m1.20s[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
-
-[2m┌─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;96;165;250mtest[0m [2m>[0m [1m[38;2;239;68;68mfailed (exit 1)[0m
-
-[2mpackages/ui $ vitest run src[0m
-
-[2m├─[0m [1mOUTPUT[0m [2m──────────────────────────────────────────────────[0m
-
-
-[1m[30m[46m RUN [49m[39m[22m [36mv5.1.1 [39m[90m/repo/packages/ui[39m
-
- [31m❯[39m src/index.test.ts [2m([22m[2m1 test[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 16[2mms[22m[39m
-[31m   [31m×[31m adds[39m[32m 8[2mms[22m[39m
-
-[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
-[2m      Tests [22m [1m[31m1 failed[39m[22m[90m (1)[39m
-[2m   Start at [22m 00:10:15
-[2m   Duration [22m 811ms[2m (transform 35%, tests 28%, worker 20%, import 17%)[22m
-
-
-[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
-
-[41m[1m FAIL [22m[49m src/index.test.ts[2m > [22madds
-[31m[1mAssertionError[22m: expected 2 to be 3 // Object.is equality[39m
-
-[32m- Expected[39m
-[31m+ Received[39m
-
-[32m- 3[39m
-[31m+ 2[39m
-
-[36m [2m❯[22m src/index.test.ts:[2m3:34[22m[39m
-    [90m  1|[39m [35mimport[39m { expect[33m,[39m test } [35mfrom[39m [32m'vitest'[39m
-    [90m  2|[39m
-    [90m  3|[39m [34mtest[39m([32m'adds'[39m[33m,[39m () [33m=>[39m [34mexpect[39m([34m1[39m [33m+[39m [34m1[39m)[33m.[39m[34mtoBe[39m([34m3[39m))
-    [90m   |[39m                                  [31m^[39m
-    [90m  4|[39m
-
-[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
-[0m
-
-[2m└─[0m [1m[38;2;192;132;252m@demo/ui[0m[2m#[0m[1m[38;2;96;165;250mtest[0m [2m──[0m [2m(1.68s)[0m [1m[38;2;239;68;68mfailed (exit 1)[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 1010 },
+    { task: '@demo/api#test', status: 'success', ms: 1640 },
+    { task: '@demo/ui#test', status: 'failed', ms: 1680, error: ['× adds', 'AssertionError: expected 2 to be 3'] },
+    { task: '@demo/admin#test', status: 'success', ms: 1170 },
+    { task: '@demo/web#test', status: 'success', ms: 1200 },
+  ]}
+/>
 
 </TabItem>
 <TabItem label="--fail-fast">
@@ -941,15 +773,15 @@ vx kills every test still running and ends the run. Their rows say `aborted`:
 vx run test --all --no-cache --fail-fast
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94msuccess[0m [2minternal[0m   [38;2;203;213;225m161ms[0m   [38;2;147;197;253mvx[0m[2m:[0m[38;2;96;165;250mload[0m
-            [38;2;34;197;94msuccess[0m [2mno-cache[0m   [38;2;203;213;225m637ms[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;239;68;68mfailed[0m  [2mno-cache[0m   [38;2;203;213;225m1.18s[0m   [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;249;115;22maborted[0m [2m—[0m          [38;2;203;213;225m1.28s[0m   [38;2;232;121;249m@demo/api[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;249;115;22maborted[0m [2m—[0m          [38;2;203;213;225m623ms[0m   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;249;115;22maborted[0m [2m—[0m          [38;2;203;213;225m674ms[0m   [38;2;129;140;248m@demo/admin[0m[2m#[0m[38;2;96;165;250mtest[0m
-```
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'success', ms: 637 },
+    { task: '@demo/ui#test', status: 'failed', ms: 1180 },
+    { task: '@demo/api#test', status: 'aborted', ms: 1280 },
+    { task: '@demo/web#test', status: 'aborted', ms: 623 },
+    { task: '@demo/admin#test', status: 'aborted', ms: 674 },
+  ]}
+/>
 
 </TabItem>
 </Tabs>
@@ -1003,18 +835,13 @@ To try it, pass `--timeout` to one run:
 vx run @demo/web#e2e --timeout 3s
 ```
 
-```ansi
-[4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache       time   task[0m[4m[58;2;110;118;129m                 [0m
-            [38;2;34;197;94msuccess[0m [2minternal[0m   [38;2;203;213;225m302ms[0m   [38;2;147;197;253mvx[0m[2m:[0m[38;2;96;165;250mload[0m
-[2m┌─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;147;197;253me2e[0m [2m>[0m $ vitest run e2e
+<RunTable
+  rows={[
+    { task: '@demo/web#e2e', status: 'failed', ms: 3100, error: ['timed out after 3000ms, killed (SIGTERM), exit 143'] },
+  ]}
+/>
 
-[1m[30m[46m RUN [49m[39m[22m [36mv5.1.1 [39m[90m/repo/packages/web[39m
-
-[1m[38;2;234;179;8m[vx][0m[2m timed out after 3000ms — killed (SIGTERM); the run's timeout (--timeout, VX_RUN_TIMEOUT or run.timeout); raise it, or set the task's exec.timeout[0m
-[2m└─[0m [1m[38;2;244;114;182m@demo/web[0m[2m#[0m[1m[38;2;147;197;253me2e[0m [2m──[0m [2m(3.10s)[0m [1m[38;2;239;68;68mfailed (timed out, exit 143)[0m
-```
-
-Read the last words: `failed (timed out)`. vx exits `1`, and a timed-out
+The task **failed**: it timed out. vx exits `1`, and a timed-out
 task is never cached.
 
 | Where | Setting | Applies to |
@@ -1047,11 +874,7 @@ cd packages/web
 vx run < /dev/null
 ```
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225mmissing task name (stdin is not a TTY, so no picker; tasks here: build, dev, e2e, lint, smoke, test)[0m
-
-  [2msee vx run --help[0m
-```
+<Verdict by="vx run" tone="error" say={'missing task name (stdin is not a TTY, so no picker; tasks here: build, dev, e2e, lint, smoke, test)'} />
 
 <Takeaway>find and run any task without knowing its name.</Takeaway>
 
@@ -1064,11 +887,7 @@ A typo stops the run before anything starts. The **fix** line says what you mean
 vx run biuld --all
 ```
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225mno projects declare task(s): biuld[0m
-
-  [2mfix[0m  [1mbuild[0m
-```
+<Verdict by="vx run" tone="error" say={'no projects declare task(s): biuld'} fix="build" />
 
 <Deeper level="details" title="When it goes wrong">
 
@@ -1082,11 +901,7 @@ A typo in `--filter` names the closest project:
 vx run build --filter @demo/wbe
 ```
 
-```ansi
-[38;2;239;68;68m✗[0m [1mvx run[0m  [38;2;203;213;225mno projects matched filter(s): "@demo/wbe"[0m
-
-  [2mfix[0m  [1m@demo/web[0m
-```
+<Verdict by="vx run" tone="error" say={'no projects matched filter(s): "@demo/wbe"'} fix="@demo/web" />
 
 - **`not inside a project`.** Run from a package's folder, or add `--all` or `--filter <name>`.
 - **`no projects declare task(s)`.** A typo, or a config changed without `vx lock`. `vx show` lists every task.
