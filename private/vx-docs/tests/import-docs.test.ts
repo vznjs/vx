@@ -16,9 +16,11 @@ import {
   deriveDescription,
   designIndex,
   importDocs,
+  noDash,
   outRelFor,
   transformFile,
 } from '../scripts/import-docs.js'
+import { DESCRIPTIONS } from '../scripts/descriptions.js'
 
 const SOURCES = [
   'README.md',
@@ -108,6 +110,56 @@ describe('a span the site skips', () => {
   })
 })
 
+// Search and share cards showed a reference page's first paragraph cut at
+// 158 characters, em dashes and all, and `VX_RUN_TIMEOUT` as VXRUNTIMEOUT
+// (M 2026-12-19: "No em dashes. Best content possible").
+describe('metadata', () => {
+  it('a page with a written description gets it, not its first paragraph', () => {
+    const page = transformFile(
+      'cli.md',
+      '# CLI\n\nSome long opening paragraph here.\n',
+      links,
+      'cli/',
+    )
+    expect(page).toContain(`description: ${JSON.stringify(DESCRIPTIONS['cli/'])}`)
+  })
+
+  it('a code span keeps its text whole; emphasis marks go', () => {
+    expect(
+      deriveDescription(['`VX_RUN_TIMEOUT` and `vx.config.*` are **read** _here_ every run.']),
+    ).toBe('VX_RUN_TIMEOUT and vx.config.* are read here every run.')
+  })
+
+  it('no title or description carries an em dash', () => {
+    const page = transformFile(
+      'design/ui-2026-01.md',
+      '# src/ui/ — one look\n\nIt draws — every line vx prints.\n',
+      links,
+    )
+    expect(page).toContain('title: "src/ui/: one look"')
+    expect(page).toContain('description: "It draws: every line vx prints."')
+    expect(noDash('a — b')).toBe('a: b')
+  })
+
+  it('every written description is short, has no em dash, and names a page the import writes', async () => {
+    const out = await mkdtemp(path.join(tmpdir(), 'vx-desc-'))
+    try {
+      await importDocs(undefined, out)
+      for (const [url, text] of Object.entries(DESCRIPTIONS)) {
+        expect(text.length).toBeLessThanOrEqual(160)
+        expect(text).not.toContain('—')
+        const base = path.join(out, url.replace(/\/$/, ''))
+        const page = await readFile(`${base}.md`, 'utf8').catch(() =>
+          readFile(path.join(base, 'index.md'), 'utf8'),
+        )
+        expect(page).toContain(`description: ${JSON.stringify(text)}`)
+      }
+    } finally {
+      await rm(out, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('frontmatter', () => {
   it('the H1 becomes the title and leaves the body; a README with none is the Overview', () => {
     const page = transformFile('modules/cache.md', '# The `cache`\n\nBody text.\n', links)
@@ -118,7 +170,7 @@ describe('frontmatter', () => {
 
   it('the description and the edit link name the source', () => {
     const page = transformFile(
-      'modules/cache.md',
+      'modules/other.md',
       '# C\n\nThe local cache stores every artifact under its key.\n',
       links,
     )
@@ -127,7 +179,7 @@ describe('frontmatter', () => {
       GENERATED_MARK,
       'title: "C"',
       'description: "The local cache stores every artifact under its key."',
-      'editUrl: "https://github.com/vznjs/vx/edit/main/packages/vx/docs/modules/cache.md"',
+      'editUrl: "https://github.com/vznjs/vx/edit/main/packages/vx/docs/modules/other.md"',
       'pagefind: false',
     ])
   })

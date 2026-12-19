@@ -15,6 +15,7 @@ import { Glob } from 'bun'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
+import { DESCRIPTIONS } from './descriptions.ts'
 
 const HERE = import.meta.dir
 // Every package as this project installed it (its devDependencies): each
@@ -168,6 +169,9 @@ function transformProse(line: string, sourceDir: string, prefix: string, linkMap
 
 const yaml = (s: string) => JSON.stringify(s)
 
+/** Metadata never carries an em dash: in a title or a snippet it reads as generated text (M, 2026-12-19). */
+export const noDash = (s: string): string => s.replace(/\s*—\s*/g, ': ')
+
 export function deriveDescription(lines: string[]): string {
   // A paragraph, not a line: a skipped paragraph (a bold status note, a
   // list) must not hand its second line to the description.
@@ -193,12 +197,20 @@ export function deriveDescription(lines: string[]): string {
   ]
   for (const para of ranked) {
     if (/^[#>|-]|^\* |^\d+\.|^<|^!\[|^:::/.test(para)) continue
-    const plain = para
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/[`*_]/g, '')
-      .replace(/<([A-Za-z][\w./*-]*)>/g, '$1')
-      .replace(/\s+/g, ' ')
-      .trim()
+    const plain = noDash(
+      para
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        // Emphasis marks go; a code span keeps its text whole: `VX_RUN_TIMEOUT`
+        // read VXRUNTIMEOUT and `vx.config.*` vx.config. (2026-12-19).
+        .split(/(`[^`]*`)/)
+        .map((part, i) =>
+          i % 2 ? part.slice(1, -1) : part.replace(/\*\*|__|(?<!\w)[*_]|[*_](?!\w)/g, ''),
+        )
+        .join('')
+        .replace(/<([A-Za-z][\w./*-]*)>/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
     if (plain.length < 24) continue
     return plain.length > 158 ? `${plain.slice(0, 157).replace(/\s+\S*$/, '')}…` : plain
   }
@@ -256,7 +268,8 @@ export function transformFile(
     title = base === 'README' ? 'Overview' : base
   }
 
-  const description = deriveDescription(lines)
+  title = noDash(title)
+  const description = DESCRIPTIONS[url] ?? deriveDescription(lines)
 
   // Transform body line-by-line, skipping fenced code blocks.
   let inFence = false
@@ -537,17 +550,24 @@ function pluginPackages(packagesDir: string): string[] {
  * the package never disagree. A relative link points into the repo, which
  * the site does not serve, so it opens on GitHub.
  */
-function transformReadme(dir: string, content: string, file = 'README.md'): string {
+function transformReadme(
+  dir: string,
+  content: string,
+  file = 'README.md',
+  url = `plugins/${dir}/`,
+): string {
   const repoBase = `packages/${dir}/`
   const lines = content.replace(/\r\n/g, '\n').split('\n')
   const h1 = lines.findIndex((l) => /^#\s+/.test(l))
-  const title = h1 === -1 ? `@vzn/${dir}` : lines[h1]!.replace(/^#\s+/, '').replace(/`/g, '').trim()
+  const title = noDash(
+    h1 === -1 ? `@vzn/${dir}` : lines[h1]!.replace(/^#\s+/, '').replace(/`/g, '').trim(),
+  )
   if (h1 !== -1) lines.splice(h1, 1)
   // The npm README's link line points at the site and the repo: on the site
   // itself it is noise above the first sentence.
   const links = lines.findIndex((l) => /^Website:/i.test(l))
   if (links !== -1) lines.splice(links, 1)
-  const description = deriveDescription(lines)
+  const description = DESCRIPTIONS[url] ?? deriveDescription(lines)
   const toRepo = (url: string): string | null =>
     /^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('#') || url.startsWith('//')
       ? null
@@ -610,7 +630,7 @@ export function designIndex(
   return `---
 ${GENERATED_MARK}
 title: Design notes
-description: Forward-looking proposals and historical design notes for vx — the record of what was explored and why.
+description: Proposals and past design notes for vx, the record of what was explored and why.
 ---
 
 These are forward-looking proposals and historical design notes — the
@@ -716,7 +736,7 @@ export async function importDocs(
   const switchboard = await Bun.file(path.join(packagesDir, 'vx-dte-server', 'PROTOCOL.md')).text()
   await Bun.write(
     path.join(outDir, 'switchboard.md'),
-    transformReadme('vx-dte-server', switchboard, 'PROTOCOL.md'),
+    transformReadme('vx-dte-server', switchboard, 'PROTOCOL.md', 'switchboard/'),
   )
   return sources.length + plugins.length + 1
 }
