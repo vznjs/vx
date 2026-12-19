@@ -106,7 +106,7 @@ A ref over the 512 characters a server takes is said and not read. The run reads
 
 The run starts on its local history and re-ranks the tasks not yet started when the answer lands. It never waits for it.
 
-A query that fails is said even when the run has already ended. One with no answer within the 2 s teardown waits is said too.
+A query that fails while the run goes is said. The run's end never waits for one: an answer after it would order nothing.
 
 ### What a run sends
 

@@ -543,23 +543,15 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
           reservations = reservationsFor(nodes.keys(), fresh, options)
           return order(fresh)
         })().catch((err: unknown) => {
-          // Said after the run too, while teardown waits for it: a
-          // never-fail plugin still warns. Past that wait, teardown said it.
+          // Said while the run goes: a never-fail plugin still warns. Once
+          // it is over, the answer would order nothing.
           if (!abandoned)
             ctx.warn(
               `[vx] vx-history: the timings of the history server at ${shown(server.url)} were not applied: ${err instanceof Error ? err.message : String(err)}`,
             )
           return undefined
         })
-        querying = {
-          settled: weights.then(() => true as const),
-          abandon: () => {
-            abandoned = true
-            ctx.warn(
-              `[vx] vx-history: the timings of the history server at ${shown(server.url)} were not applied: no answer in the ${UPLOAD_WAIT_MS} ms a teardown waits`,
-            )
-          },
-        }
+        abandonQuery = () => (abandoned = true)
         ctx.refine(weights)
       }
       return order(table)
@@ -596,8 +588,9 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
   // Stops the server's answer from landing once the run is over: no row
   // lands after the cache closes.
   let stopImport: (() => void) | undefined
-  // The run's query, settled or not: teardown waits for it within its bound.
-  let querying: { settled: Promise<true>; abandon: () => void } | undefined
+  // Silences the run's query: teardown does not wait for it (a run never
+  // slows for history, M 12-16), and an answer after the run orders nothing.
+  let abandonQuery: (() => void) | undefined
   // The timings file is written for a run only: `schedule` also orders a
   // `--dry` plan, which has no `setup` and records nothing.
   let scheduled:
@@ -693,14 +686,8 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
   hooks.teardown = async () => {
     stopImport?.()
     stopImport = undefined
-    // Waited beside the file and the upload, under the same bound.
-    const query = querying
-    querying = undefined
-    const queryWait = query === undefined ? undefined : waitFor(UPLOAD_WAIT_MS)
-    const queried =
-      query === undefined
-        ? undefined
-        : Promise.race([query.settled, queryWait!.done.then(() => false as const)])
+    abandonQuery?.()
+    abandonQuery = undefined
     const server = remote
     const sent = reported
     remote = undefined
@@ -771,8 +758,6 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
           )
         }
       }
-      if ((await queried) === false) query!.abandon()
-      queryWait?.cancel()
     }
   }
   // What the run's tasks reserve, learned in `schedule` (one history read

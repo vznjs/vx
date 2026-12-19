@@ -1184,15 +1184,17 @@ describe('vx run with vxHistory({ url })', () => {
     }
   }, 30_000)
 
-  // A never-fail plugin still warns (CLAUDE.md): a query that failed after
-  // the run's last task was dropped unsaid, the run ordered on less.
-  it('says a query that fails after the run has ended', async () => {
+  // A run never slows for history (M 12-16): teardown waited up to 2 s for
+  // a query whose answer could order nothing, on every run with a miss.
+  it('ends a run without waiting for its query', async () => {
+    let answered = false
     const late = Bun.serve({
       port: 0,
       hostname: '127.0.0.1',
       fetch: async (req) => {
         if (new URL(req.url).pathname === '/v1/timings/query') {
-          await Bun.sleep(700)
+          await Bun.sleep(10_000)
+          answered = true
           return new Response('{"message":"busy"}', { status: 500 })
         }
         return new Response(null, { status: 204 })
@@ -1242,12 +1244,7 @@ describe('vx run with vxHistory({ url })', () => {
         cli.exited,
       ])
       const said = `${out}${err}`.split('\n').filter((l) => l.startsWith('[vx] vx-history:'))
-      expect([code, said]).toEqual([
-        0,
-        [
-          `[vx] vx-history: the timings of the history server at ${at} were not applied: HTTP 500: busy`,
-        ],
-      ])
+      expect([code, said, answered]).toEqual([0, [], false])
     } finally {
       await late.stop(true)
       await rm(other, { recursive: true, force: true })
