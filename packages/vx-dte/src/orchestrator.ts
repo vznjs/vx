@@ -103,6 +103,7 @@ interface Job {
 
 /** An upstream's files, as an order names them (`DepOrder`). */
 type DepFiles = Pick<DepOrder, 'project' | 'outputs'>
+type DepPlace = Pick<DepOrder, 'project' | 'outputs' | 'nested'>
 
 /** The longest a task waits on the worker holding its upstream's files before they are made again (2026-10-23: 10 s on any wait). */
 const PIN_WAIT_MS = 10_000
@@ -356,7 +357,7 @@ export class Orchestrator extends RunReport<Worker> {
   /** The plugins any of the run's lends lent a token. */
   private readonly lenders = new Set<string>()
   /** Each graph's upstreams as orders name them (`dep`). */
-  private readonly deps = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepFiles | null>>()
+  private readonly deps = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepPlace | null>>()
   /** `made`'s answers, once per graph. */
   private readonly outs = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepFiles | null>>()
   /** Each graph's dependants of each task, walked once (`skipped`). */
@@ -1451,7 +1452,7 @@ export class Orchestrator extends RunReport<Worker> {
    * Upstream `id` as an order names it, once per graph: its project and
    * outputs. Undefined: it is not in the graph, or leaves no files.
    */
-  private dep(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): DepFiles | undefined {
+  private dep(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): DepPlace | undefined {
     if (nodes === undefined) return undefined
     let of = this.deps.get(nodes)
     if (of === undefined) this.deps.set(nodes, (of = new Map()))
@@ -1465,6 +1466,7 @@ export class Orchestrator extends RunReport<Worker> {
           : {
               project: path.relative(this.o.root, n.projectDir),
               outputs: { files: [...outs.files], workspaceFiles: [...(outs.workspaceFiles ?? [])] },
+              nested: nestedIn(nodes, n.projectDir, this.o.root),
             }
       of.set(id, d)
     }
@@ -1522,7 +1524,7 @@ export class Orchestrator extends RunReport<Worker> {
         const key = this.savedAs.get(id) ?? this.upstreamKeys.get(id) ?? this.o.keyOf(id)
         if (d === undefined || key === undefined) continue
         a.has.add(id)
-        deps.push({ task: id, key, project: d.project, outputs: d.outputs })
+        deps.push({ task: id, key, project: d.project, outputs: d.outputs, nested: d.nested })
       }
       // A task sent here leaves its outputs here for its dependants.
       a.has.add(req.taskId)

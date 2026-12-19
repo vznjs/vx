@@ -762,6 +762,8 @@ every task the one it runs depends on.
 - It restores each after its own dependencies, so an additive task's
   rewrite of an upstream file stands.
 - It skips the ones it ran or restored before.
+- Before a restore it removes other files under those outputs, as a hit
+  here does: tracked files, nested projects' and other dependencies' stay.
 - Files a task writes without declaring them stay on the worker.
 
 <details><summary>Details</summary>
