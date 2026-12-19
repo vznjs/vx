@@ -3521,6 +3521,45 @@ it('a quiet run names a task no idle worker took', async () => {
   }
 }, 30_000)
 
+// With no adapter a Mac task waited for good beside the Linux worker that
+// had joined, and the run said nothing: no Mac worker joins unless someone
+// starts one.
+it('a quiet run with no adapter names a task no worker here can take', async () => {
+  const waiting: string[] = []
+  const beat = 200
+  const h = await harness(
+    new Map([node('mac', [], 'darwin-arm64')]),
+    undefined,
+    beat,
+    undefined,
+    undefined,
+    {
+      stalled: (w) => waiting.push(w),
+      stallMs: 300,
+    },
+  )
+  try {
+    const a = await h.worker(2, undefined, 'linux-x64')
+    void h.o.execute({ ...h.req('mac'), platform: 'darwin-arm64' } as ExecuteRequest)
+    const alive = setInterval(
+      () => void a.say({ type: 'report', running: [], batch: 0, load: { cpu: 0, memory: 0 } }),
+      beat,
+    )
+    try {
+      const until = performance.now() + 10_000
+      while (performance.now() < until && !waiting.some((w) => w.startsWith('mac:')))
+        await Bun.sleep(100)
+    } finally {
+      clearInterval(alive)
+    }
+    expect(waiting.join('\n')).toMatch(
+      /^mac: waiting \d+ s for a worker of darwin-arm64 to join run \S+ on the relay$/m,
+    )
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
 // An additive task rewrites its upstream's file: restored after it, the
 // upstream put the old bytes back (2026-10-25).
 it('an order lists each dependency after its own dependencies', async () => {

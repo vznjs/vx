@@ -1775,11 +1775,22 @@ export class Orchestrator extends RunReport<Worker> {
     const idle = [...this.workers.values()].filter(
       (a) => !a.faulty && a.busy.size === 0 && now - a.joinedAt >= quiet,
     )
-    for (const [id, j] of this.waiting)
-      if (idle.some((a) => j.need.platform === undefined || a.platform === j.need.platform))
+    // With no adapter, no worker comes unless someone starts one: once a
+    // worker has joined (before that, `sayWait` speaks), a task no worker
+    // here can take (its platform's all left, or none of it ever joined)
+    // waited for good and the run said nothing.
+    const fits = (a: Worker, j: Job) =>
+      j.need.platform === undefined || a.platform === j.need.platform
+    const present = [...this.workers.values()].filter((a) => !a.faulty)
+    const unstarted = this.o.adapter !== true && this.workers.size + this.gone.length > 0
+    for (const [id, j] of this.waiting) {
+      const s = `${Math.round((now - (j.queuedAt ?? now)) / 1000)} s`
+      if (idle.some((a) => fits(a, j))) lines.push(`${id}: waiting for a worker for ${s}`)
+      else if (unstarted && !present.some((a) => fits(a, j)))
         lines.push(
-          `${id}: waiting for a worker for ${Math.round((now - (j.queuedAt ?? now)) / 1000)} s`,
+          `${id}: waiting ${s} for a worker${j.need.platform === undefined ? '' : ` of ${j.need.platform}`} to join run ${this.o.run} on the relay`,
         )
+    }
     if (lines.length === 0) return
     this.movedAt = now
     this.trace.mark(ORCHESTRATOR, 'stalled', { waiting: lines })
