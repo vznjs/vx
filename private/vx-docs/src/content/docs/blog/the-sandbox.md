@@ -81,7 +81,7 @@ vx links neither to the other, so the violation is judged against the
 grants alone. Grant `read: ['src', '.eslintrc']` and every failure is an
 input you missed.
 
-The fix line never offers `~/.ssh` or a `.env` file.
+The fix line never offers `~/.ssh` or another credential store the sandbox walls.
 
 ## What it costs
 

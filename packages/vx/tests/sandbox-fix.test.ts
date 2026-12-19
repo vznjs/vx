@@ -496,8 +496,7 @@ describe('sandboxFix', () => {
         read(home('.pypirc')),
         read(home('.config/gcloud/credentials.db')),
         read(path.join(dir, '.env')),
-        v('deny(1) file-write-create', ['write'], path.join(dir, '.env.local')),
-        // Near misses stay grants.
+        // A `.env` is a normal file (M 2026-12-11), as are near misses.
         read(home('.sshrc')),
         read(home('.config/ghx')),
         read(path.join(dir, '.envrc')),
@@ -507,10 +506,8 @@ describe('sandboxFix', () => {
       dir,
     )
     expect(fix).toEqual({
-      read: ['.envrc', 'env', '~/.config/ghx', '~/.sshrc'],
+      read: ['.env', '.envrc', 'env', '~/.config/ghx', '~/.sshrc'],
       withheld: [
-        '.env',
-        '.env.local',
         '~/.aws/credentials',
         '~/.config/gcloud/credentials.db',
         '~/.config/gh/hosts.yml',
