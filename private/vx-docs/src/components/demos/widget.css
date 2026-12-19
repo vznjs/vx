@@ -31,7 +31,6 @@
 }
 @media (max-width: 40rem) {
   .vx-demo {
-    margin-inline: -0.5rem;
     padding: 1rem 0.75rem 0.75rem;
   }
 }

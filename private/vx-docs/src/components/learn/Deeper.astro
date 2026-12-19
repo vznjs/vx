@@ -39,22 +39,12 @@ const n = level === 'patterns' ? 2 : 3
   .vx-deeper[open] > summary {
     border-bottom: 1px solid var(--vx-border);
   }
+  /* The level is a quiet word before the title; colour stays for meaning. */
   .vx-deeper-badge {
-    font-family: var(--vx-mono);
-    font-size: 0.7rem;
+    font-family: var(--vx-font-body);
+    font-size: 0.85rem;
     font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    border-radius: 999px;
-    padding: 0.15rem 0.55rem;
-    border: 1px solid color-mix(in srgb, currentColor 50%, transparent);
-    background: color-mix(in srgb, currentColor 10%, transparent);
-  }
-  .vx-deeper-patterns {
-    color: var(--vx-link);
-  }
-  .vx-deeper-details {
-    color: var(--vx-warn);
+    color: var(--vx-muted);
   }
   .vx-deeper-body {
     padding: 0.4rem 1.1rem 1rem;
