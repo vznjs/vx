@@ -215,3 +215,198 @@ vx-run-result[data-play] .rr-fill {
 .sl-markdown-content .vx-walk-frame .vx-result {
   margin-block: 1rem;
 }
+
+/* A run's tasks (RunTable.astro): status, task, time bar, time. */
+.vx-table .rr-head {
+  margin-bottom: 0.75rem;
+}
+.vx-result .rr-total {
+  font-family: var(--vx-mono);
+  font-size: 13px;
+  color: var(--vx-fg);
+}
+.vx-table .rt-rows {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(4rem, 1fr) max-content;
+}
+.vx-table .rt-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  grid-template-areas:
+    'status task bar ms'
+    '. cmd cmd cmd'
+    '. why why why'
+    '. error error error';
+  align-items: center;
+  column-gap: 1rem;
+  padding: 0.45rem 0;
+  border-top: 1px solid color-mix(in srgb, var(--vx-fg) 8%, transparent);
+}
+.vx-table .rt-row:first-child {
+  border-top: 0;
+}
+.vx-table .rt-status {
+  grid-area: status;
+  justify-self: start;
+  padding: 0.05rem 0.55rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--rr-ink);
+  font-family: var(--vx-mono);
+  font-size: 12px;
+  color: var(--vx-fg);
+  white-space: nowrap;
+}
+.vx-table .rt-row[data-tone='accent'] .rt-status {
+  border-color: var(--vx-accent);
+  background: color-mix(in srgb, var(--vx-accent) 14%, transparent);
+}
+.vx-table .rt-row[data-tone='danger'] .rt-status {
+  border-color: var(--vx-danger);
+  color: var(--vx-danger);
+}
+.vx-table .rt-row[data-tone='idle'] .rt-status {
+  border-style: dashed;
+  border-color: var(--rr-faint);
+  color: var(--vx-muted);
+}
+.vx-table .rt-task {
+  grid-area: task;
+  font-family: var(--vx-mono);
+  font-size: 13px;
+  color: var(--vx-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vx-table .rt-row[data-tone='idle'] .rt-task {
+  color: var(--vx-muted);
+}
+.vx-table .rt-bar {
+  grid-area: bar;
+  height: 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--vx-fg) 6%, transparent);
+  overflow: hidden;
+}
+.vx-table .rt-row[data-tone='idle'] .rr-fill {
+  background: var(--rr-faint);
+}
+.vx-table .rt-ms {
+  grid-area: ms;
+  font-family: var(--vx-mono);
+  font-size: 13px;
+  color: var(--vx-fg);
+  text-align: right;
+}
+.vx-table .rt-why {
+  grid-area: why;
+  margin-top: 0.2rem;
+  font-size: 13px;
+  color: var(--vx-muted);
+}
+.vx-table .rt-cmd {
+  grid-area: cmd;
+  margin-top: 0.2rem;
+  font-family: var(--vx-mono);
+  font-size: 12px;
+  color: var(--vx-muted);
+}
+.vx-table .rt-error {
+  grid-area: error;
+  margin-top: 0.35rem;
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--vx-danger);
+  font-family: var(--vx-mono);
+  font-size: 12px;
+  color: var(--vx-danger);
+  white-space: pre-wrap;
+}
+@media (max-width: 32rem) {
+  .vx-table .rt-rows {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+  .vx-table .rt-row {
+    column-gap: 0.6rem;
+    grid-template-areas:
+      'status task ms'
+      'bar bar bar'
+      'cmd cmd cmd'
+      'why why why'
+      'error error error';
+  }
+  .vx-table .rt-bar {
+    margin-top: 0.4rem;
+  }
+  .vx-table .rt-cmd,
+  .vx-table .rt-why {
+    margin-top: 0.35rem;
+  }
+}
+
+/* One line vx ended with (Verdict.astro). */
+.vx-verdict {
+  padding-block: 0.9rem;
+}
+.vx-verdict .vd-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+}
+.vx-verdict .vd-mark {
+  display: inline-grid;
+  place-items: center;
+  align-self: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  font-size: 12px;
+  border: 1.5px solid var(--rr-ink, var(--vx-border));
+  color: var(--vx-fg);
+}
+.vx-verdict[data-tone='ok'] .vd-mark {
+  border-color: var(--vx-accent);
+  background: color-mix(in srgb, var(--vx-accent) 14%, transparent);
+}
+.vx-verdict[data-tone='error'] .vd-mark {
+  border-color: var(--vx-danger);
+  color: var(--vx-danger);
+}
+.vx-verdict .vd-by {
+  font-family: var(--vx-mono);
+  font-size: 13px;
+  color: var(--vx-muted);
+}
+.vx-verdict .vd-say {
+  flex: 1 1 16rem;
+  color: var(--vx-fg);
+  line-height: 1.5;
+}
+.vx-verdict .vd-fix {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.7rem 0 0 2.15rem;
+}
+.vx-verdict .vd-fix-l {
+  font-family: var(--vx-mono);
+  font-size: 12px;
+  color: var(--vx-muted);
+}
+.vx-verdict .vd-fix code {
+  padding: 0.1rem 0.5rem;
+  border-radius: 6px;
+  border: 1.5px solid var(--vx-accent);
+  background: color-mix(in srgb, var(--vx-accent) 12%, transparent);
+  font-size: 13px;
+}
+
+vx-run-result[data-arm] .rt-row {
+  opacity: 0.25;
+}
+vx-run-result[data-play] .rt-row {
+  opacity: 1;
+  transition: opacity var(--rr-ms) ease-out;
+  transition-delay: calc(var(--i) * var(--rr-ms));
+}

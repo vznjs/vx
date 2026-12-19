@@ -1,0 +1,60 @@
+---
+// A run's result as a picture (result.ts `Row`): one row per task with the
+// word vx ended it with and its time on one bar scale, then why it is in the
+// run or why it failed. No command and no log: those change with every tool
+// and release. A plan (`--dry`) shows what would run and what the cache holds.
+import '../demos/widget.css'
+import './run-result.css'
+import { showMs, statusTone, tally, type Row } from './result.js'
+
+interface Props {
+  rows: Row[]
+  /** The run's wall time, as vx printed it. */
+  ms?: number
+  /** A plan's predicted wall time, from the tasks' last times. */
+  predicted?: number
+  /** A plan (`--dry`): nothing ran. */
+  plan?: boolean
+  label?: string
+}
+
+const { rows, ms, predicted, plan = false } = Astro.props
+const scale = Math.max(1, ...rows.map((r) => r.ms ?? 0))
+const head = `${plan ? 'Plan · ' : ''}${tally(rows)}`
+const label =
+  Astro.props.label ??
+  `${head}${predicted === undefined ? '' : `, about ${showMs(predicted)} predicted`}${ms === undefined ? '' : `, ${showMs(ms)}`}. ${rows.map((r) => `${r.task} ${r.status}${r.ms === undefined ? '' : ` ${showMs(r.ms)}`}${r.why ? `, ${r.why}` : ''}`).join('; ')}.`
+---
+
+<figure class="vx-demo not-content vx-result vx-table" role="img" aria-label={label}>
+  <vx-run-result aria-hidden="true">
+    <div class="rr-head">
+      <span class="rr-task">{head}</span>
+      {ms !== undefined && <span class="rr-total">{showMs(ms)}</span>}
+      {predicted !== undefined && <span class="rr-total">~{showMs(predicted)} predicted</span>}
+    </div>
+    <div class="rt-rows">
+      {
+        rows.map((r, i) => (
+          <div class="rt-row" data-tone={statusTone(r.status)} style={`--i:${i * 0.4}`}>
+            <span class="rt-status">{r.status}</span>
+            <span class="rt-task">{r.task}</span>
+            {r.ms !== undefined && !plan && (
+              <span class="rt-bar">
+                <span class="rr-fill" data-tone={statusTone(r.status)} style={`--w:${Math.max(1.5, (r.ms / scale) * 100).toFixed(1)}%`} />
+              </span>
+            )}
+            {r.ms !== undefined && !plan && <span class="rt-ms">{showMs(r.ms)}</span>}
+            {r.cmd && <span class="rt-cmd">$ {r.cmd}</span>}
+            {r.why && <span class="rt-why">{r.why}</span>}
+            {r.error && <span class="rt-error">{r.error.join('\n')}</span>}
+          </div>
+        ))
+      }
+    </div>
+  </vx-run-result>
+</figure>
+
+<script>
+  import './run-result.ts'
+</script>

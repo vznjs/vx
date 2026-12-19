@@ -23,6 +23,7 @@ import { WATCH_REFUSED_FLAGS } from '../src/cli/help.js'
 import { createTelemetrySource } from '../src/orchestrator/telemetry.js'
 import type { RunSummaryRecord, TelemetrySink } from '../src/orchestrator/telemetry.js'
 import { PLATFORM_UNSAFE_SHARD_COUNT, UNSAFE_SHARD_COUNT } from '../vx.config.js'
+import { picture, pictureHolds } from './helpers/site-pictures.js'
 
 const GUIDES = path.resolve(
   import.meta.dir,
@@ -85,10 +86,10 @@ function fencedBlock(page: string, lang: string, firstLine: string): string {
   return page.slice(body, end)
 }
 
-// The Running tasks page's "See the plan first" sample: the rows vx plans
+// The Running tasks page's "See the plan first" picture: the rows vx plans
 // for the demo workspace after an edit to ui (three builds run, api's is a
 // local hit, ui blocks two). The sample came from a run with history, so
-// its `usual` times and `predicted` line are read past.
+// its predicted time is read past.
 describe('the Running tasks page shows what --dry prints', () => {
   it('its plan is formatPlanText on four misses', () => {
     const page = readFileSync(path.join(DOCS, 'docs', 'running-tasks.mdx'), 'utf8')
@@ -111,21 +112,10 @@ describe('the Running tasks page shows what --dry prints', () => {
         task('@demo/web#build', 'miss', ['@demo/ui#build']),
       ],
     } as unknown as RunPlan
-    const start = page.indexOf('```ansi\n', page.indexOf('\n## 7. See the plan first\n'))
-    const block = page.slice(start + '```ansi\n'.length, page.indexOf('\n```', start))
-    const norm = (text: string) =>
-      text
-        .replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;:]*m`, 'g'), '')
-        .split('\n')
-        .filter((l) => !/^\s*predicted\s/.test(l))
-        .map((l) =>
-          l
-            .replace(/~\d+ms/, '—')
-            .replace(/\s+/g, ' ')
-            .trim(),
-        )
-        .filter((l) => l !== '')
-    expect(norm(block)).toEqual(norm(formatPlanText(plan, { enabled: false, columns: 60 })))
+    pictureHolds(
+      picture(page, '\n## 7. See the plan first\n'),
+      formatPlanText(plan, { enabled: false, columns: 60 }),
+    )
   })
 })
 
