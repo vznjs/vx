@@ -224,6 +224,7 @@ src/sandbox/runtime.ts
 src/sandbox/seatbelt.ts
 src/sandbox/seccomp-helper.ts
 src/sandbox/session.ts
+src/sandbox/srt-seccomp.ts
 src/sandbox/task-proxy.ts
 src/sandbox/tmp.ts
 src/sandbox/trace.ts

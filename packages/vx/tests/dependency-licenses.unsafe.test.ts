@@ -26,11 +26,17 @@ function closure(root: string): Map<string, string> {
   const seen = new Map<string, string>()
   const walk = (dir: string): void => {
     const pj = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'))
-    const deps = Object.keys({ ...pj.dependencies, ...pj.optionalDependencies })
+    // Core's peers too: the sandbox runtime is one, and the binary embeds it.
+    const deps = Object.keys({
+      ...pj.dependencies,
+      ...pj.optionalDependencies,
+      ...(pj.name === '@vzn/vx' ? pj.peerDependencies : {}),
+    })
     for (const name of deps) {
       const at = resolveFrom(dir, name)
       if (at === undefined) {
         if (pj.optionalDependencies?.[name] !== undefined) continue
+        if (pj.peerDependenciesMeta?.[name]?.optional === true) continue
         throw new Error(`${pj.name}: ${name} is not installed`)
       }
       const dep = JSON.parse(readFileSync(path.join(at, 'package.json'), 'utf8'))

@@ -61,10 +61,16 @@
   "engines": {
     "bun": ">=1.4.5"
   },
-  "dependencies": {
+  "peerDependencies": {
     "@anthropic-ai/sandbox-runtime": "^0.0.83"
   },
+  "peerDependenciesMeta": {
+    "@anthropic-ai/sandbox-runtime": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@anthropic-ai/sandbox-runtime": "^0.0.83",
     "@types/bun": "^1.4.0"
   },
   "publishConfig": {

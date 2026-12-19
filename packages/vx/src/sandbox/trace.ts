@@ -206,14 +206,16 @@ export function collectRecords(
   if (!collectorOn) {
     collectorOn = true
     let seen = store.getTotalCount()
-    store.subscribe((all) => {
-      const total = store.getTotalCount()
-      const fresh = Math.min(total - seen, all.length)
-      seen = total
-      for (const v of fresh > 0 ? all.slice(-fresh) : []) {
-        collecting.get(v.encodedCommand ?? '')?.push({ line: v.line, timestamp: v.timestamp })
-      }
-    })
+    store.subscribe(
+      (all: readonly { line: string; encodedCommand?: string; timestamp: Date }[]) => {
+        const total = store.getTotalCount()
+        const fresh = Math.min(total - seen, all.length)
+        seen = total
+        for (const v of fresh > 0 ? all.slice(-fresh) : []) {
+          collecting.get(v.encodedCommand ?? '')?.push({ line: v.line, timestamp: v.timestamp })
+        }
+      },
+    )
   }
   const key = Buffer.from(command.slice(0, 100)).toString('base64')
   const list: SandboxViolation[] = []

@@ -261,6 +261,16 @@ describe('the published plugin packages', async () => {
     ])
   })
 
+  // The binary embeds the sandbox runtime, so npm fetched ~12 MB for no
+  // one: @vzn/vx names it only as an optional peer (M, 2026-12-19).
+  it('@vzn/vx installs no sandbox runtime: it is an optional peer', async () => {
+    const m = (await Bun.file(path.join(mainDir, 'package.json')).json()) as Record<string, any>
+    const srt = '@anthropic-ai/sandbox-runtime'
+    expect([m.dependencies?.[srt], m.optionalDependencies?.[srt]]).toEqual([undefined, undefined])
+    expect(m.peerDependencies?.[srt]).toMatch(/^\^0\./)
+    expect(m.peerDependenciesMeta?.[srt]).toEqual({ optional: true })
+  })
+
   it('ship every file they declare, with every bin still executable', async () => {
     const missing: string[] = []
     const notExecutable: string[] = []

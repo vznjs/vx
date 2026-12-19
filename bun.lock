@@ -28,12 +28,16 @@
       "bin": {
         "vx": "./src/bin.ts",
       },
-      "dependencies": {
-        "@anthropic-ai/sandbox-runtime": "^0.0.83",
-      },
       "devDependencies": {
+        "@anthropic-ai/sandbox-runtime": "^0.0.83",
         "@types/bun": "^1.4.0",
       },
+      "peerDependencies": {
+        "@anthropic-ai/sandbox-runtime": "^0.0.83",
+      },
+      "optionalPeers": [
+        "@anthropic-ai/sandbox-runtime",
+      ],
     },
     "packages/vx-cache": {
       "name": "@vzn/vx-cache",

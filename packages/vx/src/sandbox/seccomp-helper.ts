@@ -9,15 +9,13 @@
 // observer (a refused write named nothing, and one the task swallowed
 // passed) and no AF_UNIX block. Bun embeds a `type: 'file'` import in the
 // binary; from there it is copied out once per user, since nothing execs
-// a bunfs path.
+// a bunfs path. The runtime's own helpers load from srt-seccomp.ts, only
+// when a sandboxed run asks.
 
-import arm64 from '@anthropic-ai/sandbox-runtime/vendor/seccomp/arm64/apply-seccomp' with { type: 'file' }
-import x64 from '@anthropic-ai/sandbox-runtime/vendor/seccomp/x64/apply-seccomp' with { type: 'file' }
 import { type EmbeddedBinary, embeddedBinaryPath } from '../util/index.js'
 import observeArm64 from './observe/vx-observe-arm64' with { type: 'file' }
 import observeX64 from './observe/vx-observe-x64' with { type: 'file' }
 
-const EMBEDDED: EmbeddedBinary = { x64, arm64 }
 /** vx's own observer (`observe/vx-observe.c`), built by `scripts/build-observe.ts`. */
 const OBSERVE: EmbeddedBinary = { x64: observeX64, arm64: observeArm64 }
 
@@ -29,7 +27,7 @@ let observe: Promise<string | undefined> | undefined
  * must do (another platform or architecture, no home to copy into).
  */
 export function applySeccompPath(): Promise<string | undefined> {
-  seccomp ??= embeddedBinaryPath(EMBEDDED)
+  seccomp ??= import('./srt-seccomp.js').then((m) => embeddedBinaryPath(m.SECCOMP))
   return seccomp
 }
 
