@@ -2864,7 +2864,8 @@ CREATE TABLE artifacts_meta (
 
 WAL mode is on; readers don't block writers. `PRAGMA busy_timeout =
 5000` makes concurrent `vx run` invocations queue instead of failing
-with `SQLITE_BUSY`.
+with `SQLITE_BUSY`; the WAL switch on a new index, where SQLite skips
+the busy handler, is retried for as long.
 
 > **Trust boundary (Tier 3):** `entry_inputs` stores a digest of each
 > value-bearing component — `env`, `runtime`, `ws-runtime`, `forward`
