@@ -52,7 +52,7 @@ export default defineProject({
 
     // The site's TypeScript is type-checked like every package's (item 702):
     // `bun test` and astro's build only transpile, so a type error in a
-    // widget's model or a test failed nothing. The site keeps oxlint's
+    // widget's model or a test failed nothing. The site keeps the lint's
     // `--type-check` and has no `lint.tsrs`: its program reaches core's
     // source (tests import `@vzn/vx`) under the DOM lib, where `tsrs --noEmit`
     // reports core's Bun-only types as errors in core's files; `--type-check`
