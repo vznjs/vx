@@ -4,6 +4,7 @@ description: Build a task once on CI; every other run downloads the result inste
 ---
 
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
+import { RunStory, remoteCacheRun } from '../../../components/motion'
 import { remoteCache } from '../../../components/docs/pictures.js'
 import { branchReads } from '../../../components/docs/pictures/remote-cache.js'
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components'
@@ -22,6 +23,8 @@ vxCache({
 ```
 
 <Levels />
+
+<RunStory story={remoteCacheRun} />
 
 <Walkthrough title="One build, two CI runs">
 <Frame title="1. A push to main: tasks run, results go up">

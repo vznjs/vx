@@ -8,6 +8,7 @@ import { serverLife } from '../../../components/docs/pictures/dev-servers.js'
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components'
 import Timeline from '../../../components/running/Timeline.astro'
 import { Levels, Deeper, Concept, Quiz, Compare, Takeaway, NextStep } from '../../../components/learn'
+import { RunStory, watch } from '../../../components/motion'
 
 Start the app's dev server, wait until it answers, check the page, stop the server. One command.
 
@@ -166,6 +167,8 @@ When the run ends, vx sends the server `SIGTERM`. A server still alive 2 seconds
   `vx watch` runs a task, then runs it again each time a file changes. A dev server stays up; only
   what changed is rebuilt.
 </Concept>
+
+<RunStory story={watch} />
 
 ```sh
 vx watch dev

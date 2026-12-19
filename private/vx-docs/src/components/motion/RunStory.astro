@@ -1,0 +1,92 @@
+---
+// One story (story.ts) as a picture: step buttons, the headline number,
+// the command with what happened before it, lanes of bars on one time axis,
+// and the step's sentence. The server draws the last step's end, so the
+// page reads the same without script or with reduced motion;
+// `run-story.ts` plays the steps the first time the picture is on screen.
+import '../demos/widget.css'
+import './run-story.css'
+import { amount, ends, laneHtml, marksHtml, metric, pct, savedStyle, type Story } from './story.js'
+
+interface Props {
+  story: Story
+}
+
+const { story } = Astro.props
+const last = story.steps.length - 1
+const end = story.steps[last]!
+const label = story.steps
+  .map((s, i) => `${i + 1}. ${s.name}: ${s.say} ${story.metricLabel}: ${metric(story, s)}.`)
+  .join(' ')
+const at = (v: number) => pct(v, story.axis.end)
+---
+
+<figure class="vx-demo not-content vx-story" data-story={story.id}>
+  <vx-run-story data-step={last}>
+    <div class="st-head">
+      <div class="st-steps" role="group" aria-label="Steps">
+        {
+          story.steps.map((s, i) => (
+            <button type="button" class="st-step" data-i={i} aria-pressed={String(i === last)}>
+              <span class="n">{i + 1}</span>
+              {s.name}
+            </button>
+          ))
+        }
+      </div>
+      <div class="st-metric" aria-hidden="true">
+        <span class="st-metric-n">{metric(story, end)}</span>
+        <span class="st-metric-l">{story.metricLabel}</span>
+      </div>
+    </div>
+
+    <p class="st-cmd">
+      <span class="m">$</span> {story.command} <span class="m"># <span class="st-did">{end.did}</span></span>
+    </p>
+
+    <div class="st-chart" role="img" aria-label={label} style={`--st-rows:${story.rows.length}`}>
+      <div class="st-plot" aria-hidden="true">
+        {story.axis.ticks.map((t) => <span class="st-tick" style={`left:${at(t)}`} />)}
+        <span class="st-saved" hidden={end.saved === undefined} style={savedStyle(story, end)}>
+          <span class="st-saved-l">{end.saved?.label}</span>
+        </span>
+        <span class="st-marks" set:html={marksHtml(story, end, ends(end))} />
+        <span class="st-end" style={`left:${at(ends(end))}`} />
+        <span class="st-head-line" />
+      </div>
+      {
+        story.rows.map((row, i) => (
+          <>
+            <span class="st-name" aria-hidden="true" style={`grid-row:${i + 1}`}>
+              {row}
+            </span>
+            <span
+              class="st-lane"
+              aria-hidden="true"
+              style={`grid-row:${i + 1}`}
+              set:html={laneHtml(story, end, i, ends(end))}
+            />
+          </>
+        ))
+      }
+      <span class="st-axis" aria-hidden="true" style={`grid-row:${story.rows.length + 1}`}>
+        {
+          story.axis.ticks.map((t) => (
+            <span style={`left:${at(t)}`} class={t / story.axis.end > 0.9 ? 'end' : undefined}>{t === 0 ? '0' : amount(t, story.axis.unit).replace('.0', '')}</span>
+          ))
+        }
+      </span>
+    </div>
+
+    <div class="st-foot">
+      <p class="st-say" aria-live="polite">{end.say}</p>
+      <button type="button" class="st-replay" hidden>Replay</button>
+    </div>
+    <script type="application/json" set:html={JSON.stringify(story)} />
+  </vx-run-story>
+  <figcaption>{story.caption}</figcaption>
+</figure>
+
+<script>
+  import './run-story.ts'
+</script>

@@ -10,7 +10,7 @@ import { runEnds, cacheHome } from '../../../components/docs/pictures/caching.js
 import { Aside } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Compare, Takeaway, NextStep } from '../../../components/learn'
 import ErrorFinder from '../../../components/docs/troubleshooting/ErrorFinder.astro'
-import CacheRuns from '../../../components/motion/CacheRuns.astro'
+import { RunStory, caching } from '../../../components/motion'
 
 Run a build twice. The second time, vx does no work: it puts back what the first run made.
 
@@ -19,7 +19,7 @@ vx run @demo/ui#build
 vx run @demo/ui#build
 ```
 
-<CacheRuns />
+<RunStory story={caching} />
 
 <Levels />
 

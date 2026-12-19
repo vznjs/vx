@@ -1,0 +1,182 @@
+// The stories the docs pages play (story.ts says how one is drawn).
+import type { Bar, Kind, Story } from './story.js'
+
+const bar = (row: number, start: number, end: number, kind: Kind = 'run', label?: string): Bar => ({
+  row,
+  start,
+  end,
+  kind,
+  ...(label === undefined ? {} : { label }),
+})
+const hit = (row: number, start: number, len = 0.1, tag = 'from cache'): Bar => ({
+  row,
+  start,
+  end: start + len,
+  kind: 'hit',
+  tag,
+})
+const ghosts = (bars: Bar[]): Bar[] =>
+  bars.map(({ row, start, end }) => ({ row, start, end, kind: 'ghost' as const }))
+
+// Caching: four builds of the story workspace (web and admin use ui), run
+// three times. Claim: an unchanged task does not run again.
+const firstBuild = [bar(0, 0, 3), bar(1, 3, 7), bar(2, 3, 5.5), bar(3, 0, 2)]
+export const caching: Story = {
+  id: 'caching',
+  command: 'vx run build',
+  rows: ['ui#build', 'web#build', 'admin#build', 'api#build'],
+  axis: { end: 7.5, ticks: [0, 1, 2, 3, 4, 5, 6, 7], unit: 's' },
+  metricLabel: 'run time',
+  steps: [
+    {
+      name: 'First run',
+      did: 'first run',
+      say: 'Every task runs, ui first, since web and admin depend on it.',
+      bars: firstBuild,
+    },
+    {
+      name: 'Run again',
+      did: 'nothing changed',
+      say: 'Nothing changed, so no task runs. vx puts back what each one made.',
+      bars: [...ghosts(firstBuild), hit(0, 0), hit(1, 0.1), hit(2, 0.1), hit(3, 0)],
+      saved: { to: 7, label: '6.8 s saved' },
+    },
+    {
+      name: 'Edit a file',
+      did: 'after editing api/src/index.ts',
+      say: 'Only api read the file you changed, so only api runs.',
+      bars: [...ghosts(firstBuild), hit(0, 0), hit(1, 0.1), hit(2, 0.1), bar(3, 0, 2)],
+      saved: { to: 7, label: '5.0 s saved' },
+    },
+  ],
+  caption: 'Run it again and vx skips the work. Only what an edit reaches runs.',
+}
+
+// History: six tasks on two slots. ui#build → web#build → web#e2e wait on
+// each other (the critical path, 12 min); three short tasks do not.
+// Claim: knowing task times, vx starts the long chain first and ends sooner.
+export const criticalPath: Story = {
+  id: 'critical-path',
+  command: 'vx run build test lint',
+  rows: ['slot 1', 'slot 2'],
+  axis: { end: 15.5, ticks: [0, 3, 6, 9, 12, 15], unit: 'min' },
+  metricLabel: 'run time',
+  steps: [
+    {
+      name: 'No history',
+      did: 'a fresh CI runner',
+      say: 'vx does not know the times, so short lint and test tasks start first and the long chain waits.',
+      bars: [
+        bar(0, 0, 3, 'run', 'ui#lint'),
+        bar(1, 0, 3, 'run', 'api#test'),
+        bar(0, 3, 5, 'run', 'api#lint'),
+        bar(1, 3, 7, 'focus', 'ui#build'),
+        bar(1, 7, 11, 'focus', 'web#build'),
+        bar(1, 11, 15, 'focus', 'web#e2e'),
+      ],
+    },
+    {
+      name: 'With history',
+      did: 'with the history server',
+      say: 'vx knows the chain is longest and starts it first. The short tasks fill the other slot.',
+      bars: [
+        bar(0, 0, 4, 'focus', 'ui#build'),
+        bar(0, 4, 8, 'focus', 'web#build'),
+        bar(0, 8, 12, 'focus', 'web#e2e'),
+        bar(1, 0, 3, 'run', 'ui#lint'),
+        bar(1, 3, 6, 'run', 'api#test'),
+        bar(1, 6, 8, 'run', 'api#lint'),
+      ],
+      saved: { to: 15, label: '3.0 min saved' },
+    },
+  ],
+  caption: 'Same tasks, same two slots. Starting the longest chain first ends the run sooner.',
+}
+
+// Remote cache: a push to main builds and stores; a pull request later
+// downloads the same results. Claim: CI builds a task once for everyone.
+const mainBuild = [bar(0, 0, 4, 'run', 'build'), bar(0, 4, 6, 'run', 'test')]
+export const remoteCacheRun: Story = {
+  id: 'remote-cache',
+  command: 'vx run build test',
+  rows: ['push to main', 'pull request'],
+  axis: { end: 6.5, ticks: [0, 1, 2, 3, 4, 5, 6], unit: 'min' },
+  metricLabel: 'run time',
+  steps: [
+    {
+      name: 'Push to main',
+      did: 'on main',
+      say: 'main runs build and test, then sends both results to the cache server.',
+      bars: mainBuild,
+      marks: [{ at: 6, label: 'stored' }],
+      metric: '6.0 min',
+    },
+    {
+      name: 'Pull request',
+      did: 'on a pull request',
+      say: 'Nothing build and test read has changed, so the pull request downloads both results.',
+      bars: [
+        ...mainBuild.map((b) => ({ ...b, kind: 'past' as const })),
+        ...ghosts(mainBuild).map((b) => ({ ...b, row: 1 })),
+        hit(1, 0, 0.3, 'downloaded'),
+      ],
+      saved: { to: 6, label: '5.7 min saved' },
+      metric: '0.3 min',
+    },
+  ],
+  caption: 'CI builds a task once. Every later run with the same inputs downloads it.',
+}
+
+// Watch: three builds (web uses ui), two saves. Claim: a save reruns only
+// the tasks the file reaches.
+export const watch: Story = {
+  id: 'watch',
+  command: 'vx watch build',
+  rows: ['ui#build', 'web#build', 'api#build'],
+  axis: { end: 15, ticks: [0, 3, 6, 9, 12, 15], unit: 's' },
+  metricLabel: 'ran',
+  steps: [
+    {
+      name: 'Start',
+      did: 'watch starts',
+      say: 'Watch runs every task once, then waits for a save.',
+      bars: [bar(0, 0, 2), bar(1, 2, 3.5), bar(2, 0, 2.5)],
+      metric: '3 tasks',
+    },
+    {
+      name: 'Save in ui',
+      did: 'you save ui/src/button.ts',
+      say: 'ui#build reads the file and web#build uses ui, so only those two run again.',
+      bars: [
+        bar(0, 0, 2, 'past'),
+        bar(1, 2, 3.5, 'past'),
+        bar(2, 0, 2.5, 'past'),
+        bar(0, 6, 8, 'focus'),
+        bar(1, 8, 9.5, 'focus'),
+      ],
+      marks: [{ at: 6, label: 'save' }],
+      from: 4.5,
+      metric: '2 tasks',
+    },
+    {
+      name: 'Save in api',
+      did: 'you save api/src/index.ts',
+      say: 'Only api#build reads it. ui and web stay as they are.',
+      bars: [
+        bar(0, 0, 2, 'past'),
+        bar(1, 2, 3.5, 'past'),
+        bar(2, 0, 2.5, 'past'),
+        bar(0, 6, 8, 'past'),
+        bar(1, 8, 9.5, 'past'),
+        bar(2, 12, 14.5, 'focus'),
+      ],
+      marks: [
+        { at: 6, label: 'save' },
+        { at: 12, label: 'save' },
+      ],
+      from: 10.5,
+      metric: '1 task',
+    },
+  ],
+  caption: 'Each save reruns only the tasks the saved file reaches.',
+}
