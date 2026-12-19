@@ -27,9 +27,9 @@ export default defineProject({
     },
 
     'lint.oxlint': {
-      description: 'oxlint with tsrs-backed type-aware checks',
+      description: 'oxlint with tsrs-backed type-aware rules',
       exec: {
-        command: 'oxlint --type-aware --type-check --ignore-pattern node_modules',
+        command: 'oxlint --type-aware --ignore-pattern node_modules',
         sandbox: {
           ignore: { read: ['../../.gitignore', '../../tsconfig.json'] },
           allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] },
@@ -38,6 +38,23 @@ export default defineProject({
       dependsOn: ['install', '^testing'],
       inputs: {
         files: ['*.ts', 'src/**', 'tests/**', 'package.json', '.oxlintrc.json', 'tsconfig.json'],
+      },
+      outputs: { files: [] },
+      cache: true,
+    },
+
+    'lint.tsrs': {
+      description: 'tsrs --noEmit: type-check every file of the tsconfig program',
+      exec: {
+        command: 'tsrs --noEmit -p .',
+        sandbox: {
+          ignore: { read: ['../../.gitignore', '../../tsconfig.json'] },
+          allow: { read: ['**/*'], systemInfo: ['vfs.disk-space'] },
+        },
+      },
+      dependsOn: ['install', '^testing'],
+      inputs: {
+        files: ['*.ts', 'src/**', 'tests/**', 'package.json', 'tsconfig.json'],
       },
       outputs: { files: [] },
       cache: true,

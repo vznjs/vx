@@ -41,8 +41,8 @@ the seams are wide enough. Alpha, owner-delegated: you own it, ship it.
 
 Bun ≥ 1.4.5 only (`bun:sqlite`, `Bun.spawn`, `Bun.Glob`, `Bun.zstd*` are
 hard dependencies; the artifact's tar is vx's own streaming code, and
-`Bun.Archive` is a TEST oracle only). `bun test`. `oxlint --type-aware --type-check` +
-`oxfmt`. No build step: `src/bin.ts` runs via shebang; release binaries via
+`Bun.Archive` is a TEST oracle only). `bun test`. `oxlint --type-aware` + `tsrs --noEmit`
+(`lint.tsrs`, every tsconfig file) + `oxfmt`. No build step: `src/bin.ts` runs via shebang; release binaries via
 `bun build --compile`. Dependencies need a written reason next to them.
 
 ## Layout

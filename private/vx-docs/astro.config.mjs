@@ -22,7 +22,13 @@ export default defineConfig({
   // Main's deploy (VX_DOCS_BENCH set) renders into a cache of its own,
   // emptied first: the content store keeps each page as rendered, so the
   // build's copy held the committed bench figures (2026-11-06).
-  cacheDir: process.env.VX_DOCS_BENCH ? './.astro/live' : './.astro/cache',
+  // The lint's `astro sync` (VX_DOCS_TYPES) keeps one too: it may run beside
+  // the build, which empties `.astro/cache` first.
+  cacheDir: process.env.VX_DOCS_BENCH
+    ? './.astro/live'
+    : process.env.VX_DOCS_TYPES
+      ? './.astro/types'
+      : './.astro/cache',
   vite: {
     cacheDir: './.astro/vite',
     // Starlight's <Steps> and <Tabs> parse markdown at render time with
