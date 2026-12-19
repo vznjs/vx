@@ -770,7 +770,8 @@ export function outputsOutsideWrites(
  * negation inside), holding refused inputs: the grant to suggest in their
  * place. Granting each file listed 31 of them, and the next new source file
  * failed the run again. Keyed by the folder, each with the refused files
- * under it; a file no such glob names stays out.
+ * under it; a file no such glob names stays out. A file in a nested
+ * project is keyed by that project's folder.
  */
 export function inputFolders(
   unseen: readonly string[],
@@ -837,7 +838,14 @@ export function inputFolders(
       .map((h) => h(f))
       .filter((h): h is string => h !== undefined)
       .sort((a, b) => a.length - b.length)[0]
-    if (head !== undefined) out.set(head, [...(out.get(head) ?? []), f])
+    if (head === undefined) continue
+    // A grant stops at a nested project's wall: name the project's own
+    // folder, or `packages` is suggested again on every run.
+    const wall = nested
+      .filter((d) => d !== head && atOrUnder(d, head) && atOrUnder(f, d))
+      .sort((a, b) => b.length - a.length)[0]
+    const at = wall ?? head
+    out.set(at, [...(out.get(at) ?? []), f])
   }
   // A folder holding a credential file (`src/.env`) is no grant to
   // suggest: named alone, that file gets none (sandbox/fix.ts). Asked of

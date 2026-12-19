@@ -138,6 +138,27 @@ describe('inputFolders', () => {
     expect(of(['src/**', '!src/fx/*.ts'])).toEqual({})
   })
 
+  // A root lint keying `packages/**` was told to grant `packages`: a grant
+  // stops at each nested project's wall, so the line came back every run.
+  it("names a nested project's own folder, not the folder above its wall", () => {
+    const of = (nested: string[]) =>
+      Object.fromEntries(
+        inputFolders(
+          ['/w/packages/a/x.ts', '/w/packages/b/src/y.ts', '/w/packages/z.ts'],
+          [{ base: '/w', globs: ['packages/**'] }],
+          '/w',
+          nested,
+        ),
+      )
+    expect(of(['/w/packages/a', '/w/packages/b'])).toEqual({
+      '/w/packages/a': ['/w/packages/a/x.ts'],
+      '/w/packages/b': ['/w/packages/b/src/y.ts'],
+      '/w/packages': ['/w/packages/z.ts'],
+    })
+    // CONTROL: with no project there, the folder is one grant.
+    expect(Object.keys(of([]))).toEqual(['/w/packages'])
+  })
+
   // `inputs.files: ['**']` refused every file, one grant each: the next
   // new file refused the run again. The project's own `**` names it whole.
   it("the project's own `**` names the project; a workspace `**` or a negation does not", () => {

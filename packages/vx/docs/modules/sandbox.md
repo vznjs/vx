@@ -451,6 +451,7 @@ export function outputsOutsideWrites(
 // glob over the root names no folder. A negation taking back a nested
 // project whole is no negation here, nor is a `.env` inside one: the
 // nested project is walled from a grant above it (vitejs/vite's src fixtures).
+// A refused file inside a nested project names that project's folder.
 export function inputFolders(
   unseen: readonly string[],
   inputs: readonly { base; globs }[],
