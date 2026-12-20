@@ -215,7 +215,7 @@ build: {
 
 </Steps>
 
-Without it, vx runs each task as written, without its `sandbox`. On CI, run `vx setup` before vx to install the OS sandbox ([vx-sandbox](../../plugins/vx-sandbox/#set-up-a-machine-vx-setup)).
+Without it, `vx lock` refuses a task that sets `sandbox`. On CI, run `vx setup` before vx to install the OS sandbox ([vx-sandbox](../../plugins/vx-sandbox/#set-up-a-machine-vx-setup)).
 
 Add `sandbox` to a task's `exec`. An empty one, `sandbox: {}`, grants nothing in the workspace: not even the task's own folder.
 
@@ -560,7 +560,7 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 ### Common problems
 
 - **`write /proc/self/uid_map: Operation not permitted`.** You are root in a container. Run as a normal user, or set `weakerWhenNested: true`.
-- **A task's `sandbox` does nothing.** No sandbox plugin is declared. Install `@vzn/vx-sandbox` and add `sandbox()` to `plugins` in `.vx/workspace.ts`.
+- **`vx lock` says no plugin runs a sandbox.** A task sets `sandbox`, and no sandbox plugin is declared. Install `@vzn/vx-sandbox` and add `sandbox()` to `plugins` in `.vx/workspace.ts`.
 - **`bwrap: No permissions to create new namespace`.** The container's default profiles forbid it. Start it with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined`.
 - **`File exists` or `Not a directory` from the task's own `mkdir`.** A write grant with no trailing slash is a file. Write `'coverage/'`.
 - **A file the task creates later is refused on Linux** ("Read-only file system") under a glob outside the project (`~/.cache/tool/*.log`). Grant its folder: `'~/.cache/tool/'`.
