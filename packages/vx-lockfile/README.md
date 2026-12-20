@@ -335,6 +335,8 @@ So a `--omit=dev` / `--prod` / `--production` install passes. So does a filtered
 
 Under pnpm's isolated linker, a workspace the filter left out is judged only once it has a `node_modules` of its own.
 
+A workspace the lockfile no longer has (a checkout removed it, its `node_modules` stayed) is not judged: pnpm keeps its record after a filtered install.
+
 Where pnpm's record and the lockfile name other dependencies for one package, its links in `node_modules/.pnpm` decide: pnpm 11 keeps the old one in its record after a filtered install relinks it.
 
 Not checked:

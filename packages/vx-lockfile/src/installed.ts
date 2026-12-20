@@ -238,7 +238,14 @@ function pnpmCompare(
   const skipped = new Set<string>()
   for (const [importer, deps] of tree.importers) {
     const wanted = want.importers.get(importer)
-    if (wanted === undefined) continue
+    // A workspace a checkout removed: a filtered install keeps its record
+    // (its node_modules is gitignored, so it stays), and what it alone
+    // reaches was refused until an unfiltered install, though pnpm said
+    // "Already up to date".
+    if (wanted === undefined) {
+      skipped.add(importer)
+      continue
+    }
     // A workspace a `--filter` install left out: pnpm 11.29 records it as
     // `docs: {}`, pnpm 11.28 keeps what an earlier install recorded, so after
     // a checkout every run was refused over a workspace never installed.
