@@ -1302,6 +1302,20 @@ kleur@4.1.5:
     const older = new Date(Date.now() - 120_000)
     await utimes(path.join(root, 'packages/a/package.json'), older, older)
     expect(await run(yarn())).toBe('ok')
+    // Nor is a's package.json edited after a focus, with yarn.lock as it was.
+    await utimes(path.join(root, 'packages/a/package.json'), new Date(), new Date())
+    await utimes(path.join(root, 'yarn.lock'), older, older)
+    expect(await run(yarn())).toBe('ok')
+    // The same pull's bump of the root, listed, is read too: a full install.
+    await write({
+      'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
+      'yarn.lock': lock.replace('is-number: "npm:6.0.0"', 'is-number: "npm:7.0.0"'),
+    })
+    await utimes(path.join(root, 'node_modules/.yarn-state.yml'), installed, installed)
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (the root's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
+    await write({ 'yarn.lock': lock })
     // CONTROL: the install puts a's own copy beside it.
     await write({
       'node_modules/.yarn-state.yml': `${before}\n"a@workspace:packages/a":\n  locations:\n    - "node_modules/a"\n\n"is-number@npm:7.0.0":\n  locations:\n    - "packages/a/node_modules/is-number"\n`,
