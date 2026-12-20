@@ -49,6 +49,11 @@ const workspaceFile = path.join(dir, '..', '..', '.vx', 'workspace.ts')
 const pipelines = ((await import(workspaceFile)) as { default: WorkspaceConfig }).default.pipelines!
 const worker = read('vx-worker.yml').jobs['worker']!
 const bench = read('bench.yml').jobs['bench']!
+/** The sandbox install's own action (M 2026-12-20: "create an action other can use as well"). */
+const action = Bun.YAML.parse(
+  readFileSync(path.join(dir, '..', '..', 'packages', 'vx-sandbox', 'action.yml'), 'utf8'),
+) as { runs: { steps: Step[] } }
+const SANDBOX = './packages/vx-sandbox'
 const checkout = (j: Job | undefined): Step | undefined =>
   j?.steps?.find((s) => String(s.uses).startsWith('actions/checkout@'))
 
@@ -242,7 +247,11 @@ describe('ci.yml', () => {
     const cached = jobs.flatMap((j) =>
       j.steps!.filter((s) => s.uses?.startsWith('actions/cache')).map((s) => s.with?.['path']),
     )
-    expect(cached).toEqual(jobs.map(() => '~/.cache/vx/setup-debs'))
+    expect(cached).toEqual([])
+    const paths = action.runs.steps
+      .filter((s) => s.uses?.startsWith('actions/cache'))
+      .map((s) => s.with?.['path'])
+    expect(paths).toEqual(['~/.cache/vx/setup-debs', '~/.cache/vx/setup-debs'])
   })
 
   // Spotlight indexed what a Mac worker's tasks wrote: a fixed test
@@ -256,19 +265,15 @@ describe('ci.yml', () => {
     ])
   })
 
-  // The worker saves under `vx-setup-debs-<RUNNER_OS>-<RUNNER_ARCH>-<image>`:
+  // The action saves under `vx-setup-debs-<RUNNER_OS>-<RUNNER_ARCH>-<image>`:
   // a key led by the image matched no restore, and every worker fetched
   // again (2026-10-23).
-  it('restores the setup packages by the prefix setup saves them under', () => {
-    const restore = worker.steps!.find(
-      (s) =>
-        s.uses?.startsWith('actions/cache/restore') &&
-        s.with?.['path'] === '~/.cache/vx/setup-debs',
-    )!
+  it('restores the setup packages by the prefix it saves them under', () => {
+    const restore = action.runs.steps.find((s) => s.uses?.startsWith('actions/cache/restore'))!
     expect(restore.with?.['restore-keys']).toBe(
       'vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-',
     )
-    expect(worker.steps!.find((s) => s.id === 'debs')?.run).toBe(
+    expect(action.runs.steps.find((s) => s.id === 'debs')?.run).toBe(
       'echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"',
     )
   })
@@ -380,9 +385,11 @@ describe('vx-worker.yml', () => {
   // runs the code of whatever sha it was handed, so only main's own code
   // may save what every later worker installs as root.
   it('saves the setup packages only from main at main', () => {
-    const save = worker.steps!.find((s) => s.uses?.startsWith('actions/cache/save'))!
+    const step = worker.steps!.find((s) => s.uses === SANDBOX)!
+    expect(step.with?.['save']).toBe("${{ inputs.sha == github.sha && 'auto' || 'false' }}")
+    const save = action.runs.steps.find((s) => s.uses?.startsWith('actions/cache/save'))!
     expect(save.if).toBe(
-      "runner.os == 'Linux' && steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && inputs.sha == github.sha",
+      "runner.os == 'Linux' && steps.restore.outputs.cache-hit != 'true' && (inputs.save == 'true' || (inputs.save == 'auto' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))",
     )
   })
 
@@ -398,10 +405,7 @@ describe('vx-worker.yml', () => {
       'oven-sh/setup-bun',
       'bun install --frozen-lockfile',
       'bun install --frozen-lockfile',
-      'echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"',
-      'actions/cache/restore',
-      'bun packages/vx-sandbox/src/bin.mjs install --debs ~/.cache/vx/setup-debs',
-      'actions/cache/save',
+      SANDBOX,
       'bun packages/vx/src/bin.ts dte worker',
     ])
   })

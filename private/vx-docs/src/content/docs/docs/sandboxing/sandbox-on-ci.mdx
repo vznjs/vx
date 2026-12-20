@@ -71,29 +71,15 @@ ci:
 
 ## Keep the packages between jobs
 
-A fresh runner fetches the packages each job. `--debs <dir>` keeps them in a folder; cache that folder with your CI's own cache, keyed by the runner image:
+A fresh runner fetches the packages each job. On GitHub Actions, the sandbox's own action runs the same install and keeps the packages in the job's cache, per runner image:
 
 ```yaml title=".github/workflows/ci.yml"
-- id: debs
-  run: echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
-- id: restore
-  uses: actions/cache/restore@v5
-  with:
-    path: ~/.cache/vx/setup-debs
-    key: ${{ steps.debs.outputs.key }}
-    restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
-- run: npx @vzn/vx-sandbox install --debs ~/.cache/vx/setup-debs
-- if: steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-  uses: actions/cache/save@v5
-  with:
-    path: ~/.cache/vx/setup-debs
-    key: ${{ steps.debs.outputs.key }}
+- uses: vznjs/vx/packages/vx-sandbox@main
 ```
 
-<Aside type="caution" title="Save only from your default branch">
-  The packages install as root with no signature check. A cache a pull request could write would
-  reach every later job.
-</Aside>
+It saves the packages only on your default branch: they install as root with no signature check. `save: false` turns saving off.
+
+On another CI, `--debs <dir>` keeps the packages in a folder for its own cache, as the GitLab tab above does.
 
 <Takeaway>skip the package fetch on every job after the first.</Takeaway>
 
