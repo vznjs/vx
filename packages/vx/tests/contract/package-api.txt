@@ -3188,6 +3188,11 @@ export interface WorkspaceConfig {
   pipelines?: Record<string, Pipeline>
   plugins?: readonly (Plugin | undefined | null | false)[]
 }
+== type WorkspaceDefaults (src/workspace/affected.ts)
+export interface WorkspaceDefaults {
+  clean: boolean
+  strategy: boolean
+}
 == type WorkspaceFilesCache (src/cache/inputs.ts)
 export type WorkspaceFilesCache = Map<
   string,
