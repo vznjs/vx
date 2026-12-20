@@ -525,12 +525,19 @@ function yarnBerryCompare(
   } catch {
     // None: no catalog to read.
   }
+  const catalogs = yarnLock().catalogsOf(rc)
   // A focused install (`yarn workspaces focus`) lists the root without its
   // dependencies, and the focused workspaces maybe without their dev ones:
   // what Node finds above them is another package's copy (probed on babel,
-  // Yarn 4.19). Only a full install, listing every workspace, is checked.
-  for (const id of lock.workspaces.values()) if (!listed.has(id)) return { dirs: [] }
-  const catalogs = yarnLock().catalogsOf(rc)
+  // Yarn 4.19). A workspace a pull added is unlisted too, but there the
+  // root's dependencies are installed: Node found the root's copy where the
+  // new workspace's version was not installed, and its build was saved
+  // under the new lockfile's key.
+  if ([...lock.workspaces.values()].some((id) => !listed.has(id))) {
+    const rootDeps = [...yarnLock().directEntries(lock, '.', catalogs).values()]
+    const full = rootDeps.length > 0 && rootDeps.every((ids) => ids.some((id) => listed.has(id)))
+    if (!full) return { dirs: [] }
+  }
   const direct = yarnLock().directVersions(lock, catalogs)
   // A pull that adds a patch: the unpatched copy, at the version the patch
   // names, sits where Yarn installs the patched one, and the lockfile lists

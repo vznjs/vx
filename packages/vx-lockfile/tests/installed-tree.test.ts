@@ -1265,6 +1265,44 @@ kleur@4.1.5:
     expect(await run(yarn())).toBe('ok')
   })
 
+  // A pull adds workspace a (is-number 7); the root keeps is-number 6. With
+  // no install, Node finds the root's copy from a: it built against 6 and
+  // was saved under the new lockfile's key (Yarn 4.19, probes/pmwalk2).
+  it('refuses a Yarn 2+ workspace a pull added where Node finds another version', async () => {
+    const lock = yarnBerry('7.0.0')
+      .replace(
+        '"is-number@npm:7.0.0":',
+        `"is-number@npm:6.0.0":
+  version: 6.0.0
+  resolution: "is-number@npm:6.0.0"
+  checksum: 10c0/6.0.0
+  languageName: node
+  linkType: hard
+
+"is-number@npm:7.0.0":`,
+      )
+      .replace(
+        '  resolution: "root@workspace:."\n',
+        '  resolution: "root@workspace:."\n  dependencies:\n    is-number: "npm:6.0.0"\n',
+      )
+    const before = `${yarnState('6.0.0').replace(/"a@workspace[^]*?\n\n/, '')}`
+    await write({
+      ...MANIFESTS,
+      'yarn.lock': lock,
+      'node_modules/.yarn-state.yml': before,
+      'node_modules/is-number/package.json': pkg('6.0.0'),
+    })
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
+    // CONTROL: the install puts a's own copy beside it.
+    await write({
+      'node_modules/.yarn-state.yml': `${before}\n"a@workspace:packages/a":\n  locations:\n    - "node_modules/a"\n\n"is-number@npm:7.0.0":\n  locations:\n    - "packages/a/node_modules/is-number"\n`,
+      'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
+    })
+    expect(await run(yarn())).toBe('ok')
+  })
+
   // `nodeLinker: pnpm` writes no .yarn-state.yml: its record is the store,
   // one directory per locator, named after the locator's hash (Yarn 4.19).
   it('refuses a package Yarn 2+ put in its pnpm store that the lockfile does not resolve to', async () => {
