@@ -236,7 +236,7 @@ here, itself or in a brace group.
 
 | File                                                                                        | Topic                                                                                                                           |
 | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| [`sandbox.md`](./sandbox.md#srcsandbox--the-task-sandbox)                                   | `src/sandbox/seam.ts` — the one declared sandbox runtime and the calls core makes through it.                                   |
+| [`sandbox.md`](./sandbox.md#srcsandboxseamts--the-declared-sandbox-runtime)                 | `src/sandbox/seam.ts` — the one declared sandbox runtime and the calls core makes through it.                                   |
 |                                                                                             | `src/sandbox/host.ts` — the internals core lends the plugin (`sandboxHost`).                                                    |
 | [`sandbox.md`](./sandbox.md#vx-sandboxsrcruntimets--sandbox-wrapper-for-per-task-isolation) | `vx-sandbox/src/runtime.ts` — `runSandboxed` + violation tracking via `@anthropic-ai/sandbox-runtime`.                          |
 |                                                                                             | `src/sandbox/paths.ts` — `toRealPath`, `absolutize`, `atOrUnder`, `isUnderAny`, `sandboxReads`, `unique`.                       |

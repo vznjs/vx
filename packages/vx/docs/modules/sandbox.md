@@ -1,5 +1,7 @@
 # `src/sandbox/` — the task sandbox
 
+## `src/sandbox/seam.ts` — the declared sandbox runtime
+
 Core owns `exec.sandbox`: its schema and types (`config.ts`), what a
 grant may name, and the seam a run calls through (`src/sandbox/seam.ts`,
 `SandboxRuntime` in `types.ts`). Running it is a plugin's: the one
