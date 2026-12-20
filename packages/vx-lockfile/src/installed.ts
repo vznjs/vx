@@ -194,12 +194,12 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
  */
 function unlisted(root: string, tree: Json, lock: Json): string | undefined {
   const dirs = new Set(['node_modules'])
-  for (const p of Object.keys(tree)) {
+  for (const p of [...Object.keys(tree), ...Object.keys(lock)]) {
+    if (p === '' || p.startsWith('..')) continue
+    // A package's own folder, which a dedupe can empty of record entries.
+    dirs.add(`${p}/node_modules`)
     const at = p.lastIndexOf('node_modules/')
     if (at >= 0) dirs.add(p.slice(0, at + 'node_modules'.length))
-  }
-  for (const p of Object.keys(lock)) {
-    if (p !== '' && !p.includes('node_modules/')) dirs.add(`${p}/node_modules`)
   }
   const names = (dir: string): string[] => {
     try {
@@ -211,7 +211,11 @@ function unlisted(root: string, tree: Json, lock: Json): string | undefined {
   for (const dir of dirs) {
     for (const name of names(dir)) {
       const ids = name.startsWith('@') ? names(`${dir}/${name}`).map((n) => `${name}/${n}`) : [name]
-      for (const id of ids) if (!(`${dir}/${id}` in tree)) return `${dir}/${id}`
+      for (const id of ids) {
+        const at = `${dir}/${id}`
+        // Only a package: a tool's folder or an emptied one is none.
+        if (!(at in tree) && versionAt(root, at) !== undefined) return at
+      }
     }
   }
   return undefined

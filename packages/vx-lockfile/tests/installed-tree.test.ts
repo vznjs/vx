@@ -659,10 +659,29 @@ describe('npm(): node_modules/.package-lock.json', () => {
     expect(await run(npm())).toBe(
       'node_modules was installed from a different package-lock.json (packages/a/node_modules/is-number is installed, and node_modules/.package-lock.json does not list it) — run `npm install`',
     )
-    // CONTROL: the tree the record names; a dot folder is no package.
+    // A dedupe can leave no record entry under a package's own folder.
     await rm(path.join(root, 'packages/a/node_modules/is-number'), { recursive: true })
-    await write({ 'packages/a/node_modules/.vite/x': '' })
-    expect(await run(npm())).toBe('ok')
+    await write({ 'node_modules/is-number/node_modules/ms/package.json': pkg('2.0.0') })
+    expect(await run(npm())).toContain(
+      '(node_modules/is-number/node_modules/ms is installed, and node_modules/.package-lock.json does not list it)',
+    )
+    // CONTROL: the tree the record names; a dot folder, a tool's folder
+    // with no package.json and a folder outside the workspace are no package.
+    await rm(path.join(root, 'node_modules/is-number/node_modules'), { recursive: true })
+    await write({
+      'packages/a/node_modules/.vite/x': '',
+      'packages/a/node_modules/generated/x.js': '',
+    })
+    const outside = `../${path.basename(root)}-shared`
+    await write({ [`${outside}/node_modules/x/package.json`]: pkg('1.0.0') })
+    const lock = JSON.parse(npmLock('7.0.0'))
+    lock.packages[outside] = { version: '1.0.0' }
+    await write({ 'package-lock.json': JSON.stringify(lock) })
+    try {
+      expect(await run(npm())).toBe('ok')
+    } finally {
+      await rm(path.join(root, outside), { recursive: true, force: true })
+    }
   })
 
   // `npm install --dry-run` (npm 10.9) rewrites the record to the new
