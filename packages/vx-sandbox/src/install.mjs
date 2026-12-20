@@ -80,8 +80,9 @@ export async function setup(o) {
   const sudo = (o.root ?? process.getuid?.() === 0) ? [] : ['sudo']
   /** @param {readonly string[]} argv */
   const run = async (argv) => {
-    const code = await sh([...sudo, ...argv])
-    if (code !== 0) throw new InstallError(`\`${argv.join(' ')}\` exited ${code}`)
+    const full = [...sudo, ...argv]
+    const code = await sh(full)
+    if (code !== 0) throw new InstallError(`\`${full.join(' ')}\` exited ${code}`)
   }
   const missing = BINARIES.filter((b) => !has(b))
   const debs = readdir(o.debs).filter((f) => f.endsWith('.deb'))
