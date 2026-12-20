@@ -1,6 +1,6 @@
 ---
 title: Sandbox tasks on CI
-description: One vx setup step before your run, and every sandboxed task runs in its box on the CI runner too.
+description: One vx setup sandbox step before your run, and every sandboxed task runs in its box on the CI runner too.
 ---
 
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components'
@@ -12,7 +12,7 @@ A CI runner needs the OS sandbox before vx can use it. One step installs it and 
 ```yaml title=".github/workflows/ci.yml" ins={3}
 - run: npm ci
 - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
-- run: vx setup
+- run: vx setup sandbox
 - run: vx run build test --all
 ```
 
@@ -20,14 +20,14 @@ A CI runner needs the OS sandbox before vx can use it. One step installs it and 
 
 <Verdict by="vx setup" tone="ok" say="the sandbox runs on this machine" />
 
-<Concept term="vx setup">
+<Concept term="vx setup sandbox">
   A command the sandbox plugin adds. On Linux it installs bubblewrap, socat, strace and ripgrep,
   lets bubblewrap start, and fails the step if the sandbox cannot run. On macOS it does nothing.
 </Concept>
 
 ## Add the step
 
-`vx setup` exists where `sandbox()` is declared ([Sandbox a task](../sandbox-a-task/)). Put it after your install, before the first `vx run`:
+`vx setup sandbox` exists where `sandbox()` is declared ([Sandbox a task](../sandbox-a-task/)). Put it after your install, before the first `vx run`:
 
 <Tabs syncKey="ci">
 <TabItem label="GitHub Actions">
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-node@v5
       - run: npm ci
       - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
-      - run: vx setup
+      - run: vx setup sandbox
       - run: vx lock --check
       - run: vx run build test --all
 ```
@@ -55,7 +55,7 @@ ci:
   script:
     - npm ci
     - export PATH="$PWD/node_modules/.bin:$PATH"
-    - vx setup --debs .vx-setup-debs
+    - vx setup sandbox --debs .vx-setup-debs
     - vx lock --check
     - vx run build test --all
   cache:
@@ -80,7 +80,7 @@ A fresh runner fetches the packages each job. Restore them first, and save only 
     key: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}
     restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
 - id: setup
-  run: vx setup
+  run: vx setup sandbox
 - if: steps.setup.outputs.fetched == 'true' && github.ref == 'refs/heads/main'
   uses: actions/cache/save@v5
   with:
@@ -109,12 +109,12 @@ sandbox: { weakerWhenNested: true, allow: { read: ['.'], write: ['dist/'] } },
 ```
 
 <Quiz q="vx info on the runner says the sandbox is unavailable. What happens to a sandboxed task?">
-  It fails. vx never runs a task unboxed where you asked for a box; run `vx setup` on that runner.
+  It fails. vx never runs a task unboxed where you asked for a box; run `vx setup sandbox` on that runner.
 </Quiz>
 
 <Takeaway>sandbox tasks on a runner that is a container too.</Takeaway>
 
-<Deeper level="details" title="What vx setup does">
+<Deeper level="details" title="What vx setup sandbox does">
 
 - On Linux: installs what is missing (apt-get with sudo, or apk), lets bubblewrap make user namespaces where AppArmor restricts them, and starts a sandbox to prove it.
 - On macOS: nothing. The system sandbox is built in.

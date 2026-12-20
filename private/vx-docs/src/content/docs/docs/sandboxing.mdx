@@ -10,7 +10,7 @@ import PmAdd from '../../../components/docs/PmAdd.astro'
 import { GraphStory, RunTable, sandboxReads } from '../../../components/motion'
 import { Levels, Deeper, Concept, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
 
-A cache is only as right as a task's inputs. Put the task in a box: it sees only the files you grant, and vx names every file it reached for outside them.
+Put a task in a box: it sees only the files you grant, and vx names every file it reached for outside them.
 
 ```ts mark={3-8}
 exec: {
@@ -33,22 +33,21 @@ exec: {
 
 `@demo/ui` builds with `vite build`. Grant it the files you think it reads, and the folder it writes:
 
-```ts title="packages/ui/vx.config.ts" mark={4-9}
+```ts title="packages/ui/vx.config.ts" mark={4-13}
 build: {
   exec: {
     command: 'vite build',
     sandbox: {
       allow: {
-        read: ['src/'],
-        write: ['dist/'],
+        read: [
+          'src/',
+        ],
+        write: [
+          'dist/',
+        ],
       },
     },
   },
-  inputs: {
-    files: ['src/**'],
-  },
-  outputs: { files: ['dist/**'] },
-  cache: true,
 },
 ```
 
@@ -65,9 +64,9 @@ The `vx:` line names a workspace file the sandbox hid too; this build does not n
 </Frame>
 <Frame title="2. Grant the config, run again">
 
-Copy the `fix:` line into `read`. A grant is access only, never the key: both files shape the output, so add them to `inputs.files` yourself.
+Copy the `fix:` line into `read`. A grant is access only: it changes nothing in the key.
 
-```ts title="packages/ui/vx.config.ts" ins={8-9,18-19}
+```ts title="packages/ui/vx.config.ts" ins={8-9}
 build: {
   exec: {
     command: 'vite build',
@@ -78,19 +77,12 @@ build: {
           'package.json',
           'vite.config.ts',
         ],
-        write: ['dist/'],
+        write: [
+          'dist/',
+        ],
       },
     },
   },
-  inputs: {
-    files: [
-      'src/**',
-      'vite.config.ts',
-      'package.json',
-    ],
-  },
-  outputs: { files: ['dist/**'] },
-  cache: true,
 },
 ```
 
@@ -123,15 +115,6 @@ build: {
       },
     },
   },
-  inputs: {
-    files: [
-      'src/**',
-      'vite.config.ts',
-      'package.json',
-    ],
-  },
-  outputs: { files: ['dist/**'] },
-  cache: true,
 },
 ```
 
@@ -141,12 +124,12 @@ build: {
   ]}
 />
 
-Vite built, then looked for `public/`: it copies those files into `dist/`. Grant it, and since they shape the output, add `public` to `inputs.files` too.
+Vite built, then looked for `public/`: it copies those files into `dist/`. Grant it.
 
 </Frame>
 <Frame title="4. Every file accounted for">
 
-```ts title="packages/ui/vx.config.ts" ins={9,22}
+```ts title="packages/ui/vx.config.ts" ins={9}
 build: {
   exec: {
     command: 'vite build',
@@ -184,7 +167,7 @@ build: {
   ]}
 />
 
-**success**. Every file the build reads is in its key. An edit to `vite.config.ts` or `public/` builds again, instead of putting back an old `dist/`.
+**success**. Inputs and outputs are their own: each input sits inside a read grant, and each output inside a write grant.
 
 </Frame>
 </Walkthrough>
@@ -226,7 +209,7 @@ build: {
 
 </Steps>
 
-The first sandboxed task, step by step: [Sandbox a task](sandbox-a-task/). On CI, one `vx setup` step installs the OS sandbox: [Sandbox tasks on CI](sandbox-on-ci/).
+The first sandboxed task, step by step: [Sandbox a task](sandbox-a-task/). On CI, one `vx setup sandbox` step installs the OS sandbox: [Sandbox tasks on CI](sandbox-on-ci/).
 
 <Takeaway>sandbox any task: start from `read: ['.']` and its output folder, then add what the report names.</Takeaway>
 
@@ -240,9 +223,9 @@ A failed sandboxed task ends with what it touched and the grant that allows it:
   ]}
 />
 
-A grant is access, never an input: what shapes the output also goes in `inputs`. Reading every report, and the common problems: [Fix a task the sandbox stopped](fix-a-stopped-task/).
+Reading every report, and the common problems: [Fix a task the sandbox stopped](fix-a-stopped-task/).
 
-<Takeaway>turn any violation into a grant, and decide whether it also belongs in the key.</Takeaway>
+<Takeaway>turn any violation into a grant. A grant is access, never an input.</Takeaway>
 
 ## What a task can see
 
@@ -262,9 +245,9 @@ Each path is one short page, with a real run to compare against.
 
 <CardGrid>
   <LinkCard title="Sandbox a task" href="sandbox-a-task/" description="Install the plugin, box one task, grant what the report names." />
-  <LinkCard title="Sandbox tasks on CI" href="sandbox-on-ci/" description="One vx setup step on GitHub Actions or GitLab." />
+  <LinkCard title="Sandbox tasks on CI" href="sandbox-on-ci/" description="One vx setup sandbox step on GitHub Actions or GitLab." />
   <LinkCard title="Reach the network" href="reach-the-network/" description="Allow the exact hosts a task calls, and test against a dev server." />
-  <LinkCard title="Fix a stopped task" href="fix-a-stopped-task/" description="Read the report, grant, and keep the cache key right." />
+  <LinkCard title="Fix a stopped task" href="fix-a-stopped-task/" description="Read the report and grant what the task needs." />
 </CardGrid>
 
 <Takeaway>pick the next step that fits you, and know what each one needs.</Takeaway>
@@ -363,7 +346,7 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 
 | Platform | Needs |
 | --- | --- |
-| Linux | `bubblewrap` (`bwrap`), `socat` and `ripgrep` (`rg`); `vx setup` installs them. vx names an undeclared read itself (Linux 5.5), or with `strace`. |
+| Linux | `bubblewrap` (`bwrap`), `socat` and `ripgrep` (`rg`); `vx setup sandbox` installs them. vx names an undeclared read itself (Linux 5.5), or with `strace`. |
 | macOS | The system sandbox, built in. Its report can miss a line under load; the refusal never does. |
 
 `vx info` says whether this machine can sandbox.

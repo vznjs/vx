@@ -1,10 +1,10 @@
 ---
 title: Fix a task the sandbox stopped
-description: Read a failed sandboxed task's report, grant what it needs, and decide what belongs in its key.
+description: Read a failed sandboxed task's report and grant what it needs.
 ---
 
 import { Aside } from '@astrojs/starlight/components'
-import { Levels, Deeper, Quiz, Compare, Takeaway, NextStep } from '../../../../components/learn'
+import { Levels, Deeper, Takeaway, NextStep } from '../../../../components/learn'
 import { RunTable, Verdict } from '../../../../components/motion'
 
 A sandboxed task failed. Its report names what it reached for, and the grant that allows it:
@@ -27,39 +27,19 @@ Paste, `vx lock`, run again. Repeat until the task is green.
 
 <Takeaway>turn any sandbox report into the grant that ends it.</Takeaway>
 
-## Decide what goes in the key
+## When the inputs are outside the grants
 
-A grant is access, never an input. What shapes the output goes in `inputs` too, and every input needs a read grant.
+Inputs and grants are separate. One rule links them: every input lies inside a read grant, and every output inside a write grant. A task that breaks it is never run:
 
-<Compare leftTitle="Grant only" rightTitle="Grant and input">
-<div slot="left">
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'failed', ms: 0, violations: ['an input outside the read grants: package.json', 'an input outside the read grants: public/favicon.svg', 'an input outside the read grants: vite.config.ts'], fix: "exec.sandbox.allow: { read: ['package.json', 'public/favicon.svg', 'vite.config.ts'] }" },
+  ]}
+/>
 
-```ts
-read: ['public'],
-inputs: { files: ['src/**'] },
-```
+Grant what the `fix:` line names. A grant is access only: it never makes a cached result stale.
 
-An edit to `public/` is a cache **hit**: the old `dist/` comes back.
-
-</div>
-<div slot="right">
-
-```ts
-read: ['public'],
-inputs: { files: ['src/**', 'public'] },
-```
-
-An edit to `public/` is a **miss**: the build runs with it.
-
-</div>
-</Compare>
-
-<Quiz q="A test runner reads fixtures/ but its result never depends on their content. What do you add?">
-  Only the grant, `read: ['fixtures/']`. An input would re-run the task on every edit, and this
-  one never changes the result.
-</Quiz>
-
-<Takeaway>keep the cache right: grant what a task reads, key what shapes its output.</Takeaway>
+<Takeaway>inputs inside read grants, outputs inside write grants.</Takeaway>
 
 ## A file outside the project
 
@@ -90,7 +70,7 @@ sandbox: {
 
 ### Close off the machine
 
-By default `/usr` and `~/.cache` are readable and outside the key. `hermetic: true` closes them too. Grant the tool you run, and key it with `inputs.runtime`:
+By default `/usr` and `~/.cache` are readable. `hermetic: true` closes them too. Grant the tool you run:
 
 ```ts
 sandbox: {
