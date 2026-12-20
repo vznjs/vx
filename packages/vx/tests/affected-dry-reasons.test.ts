@@ -234,7 +234,8 @@ describe('vx run --affected --dry says why each requested task was kept', () => 
     // runs the sandbox too.
     const source = (boxed: boolean) => (boxed ? SANDBOX_WORKSPACE : 'export default {}\n')
     try {
-      await Bun.write(path.join(ws, '.vx/workspace.mjs'), source(false))
+      // `vx lock` refuses exec.sandbox with no plugin: locked with it, then dropped.
+      await Bun.write(path.join(ws, '.vx/workspace.mjs'), source(true))
       await addProject(ws, 'a', {
         config: cached(`\n      exec: { command: 'true', sandbox: {} },`).replace(
           "      exec: { command: 'true' },\n",
@@ -244,6 +245,7 @@ describe('vx run --affected --dry says why each requested task was kept', () => 
       })
       await addProject(ws, 'b', { config: cached(), files: { 'src/a.js': 'export {}\n' } })
       await lock(ws)
+      await Bun.write(path.join(ws, '.vx/workspace.mjs'), source(false))
       gitInitCommit(ws)
       await Bun.write(path.join(ws, '.vx/workspace.mjs'), source(true))
       const p = Bun.spawnSync({
