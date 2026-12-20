@@ -5536,6 +5536,9 @@ vx info` shows the row a runner sees.
   never downgrades. So the row warns first.
 - The warning reads
   `unavailable — <why>; 3 tasks declare exec.sandbox and will fail`.
+- With no sandbox plugin in `.vx/workspace.ts`, a run drops each
+  `exec.sandbox` and runs the task as written.
+- The row then ends `3 tasks declare exec.sandbox and run unsandboxed`.
 - A workspace path no sandbox can mount is unavailable too, as a run
   refuses each sandboxed task there: under `/dev`, a line break, a
   backslash on Linux, or `[`, `]`, `*` or `?` on macOS.
@@ -5551,7 +5554,8 @@ unreported`: the sandbox works but cannot report the reads it denies.
   `--version` fails, or it may not attach.
 - Untraced, the sandbox still enforces. A task that tolerates a denied
   read passes and caches, with no word of it.
-- JSON: `sandbox.untraced`, the reason or `null`.
+- JSON: `sandbox.untraced`, the reason or `null`; `sandbox.plugin`,
+  whether a sandbox plugin is declared.
 
 </div>
 </details>
@@ -5704,7 +5708,7 @@ no second source.
 | `lockfile`                                                           | whether there is a lock                                                                                                                                                                                                                                                         |
 | `lockError`                                                          | why a run refuses the lock there, null when it reads it or there is none                                                                                                                                                                                                        |
 | `workspaceError` (`{ code, message }`)                               | why `.vx/workspace` did not load, null when it loads                                                                                                                                                                                                                            |
-| `sandbox` (`{ available, reason, declared, untraced }`)              | (`declared` the count of tasks with `exec.sandbox`; `untraced` why denied reads go unreported, or null)                                                                                                                                                                         |
+| `sandbox` (`{ available, reason, declared, untraced, plugin }`)      | (`declared` the count of tasks with `exec.sandbox`; `untraced` why denied reads go unreported, or null; `plugin` whether a sandbox plugin runs them)                                                                                                                                                                         |
 
 </div>
 </details>
