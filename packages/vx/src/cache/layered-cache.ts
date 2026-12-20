@@ -626,6 +626,7 @@ export class LayeredCache implements CacheLayer {
     // artifact first, the upload is skipped.
     const hash = args.hash
     const durationMs = args.entry.durationMs
+    const absent = args.absent === true
     // Local writes off: no artifact on disk to read later, so pack the bytes
     // NOW, while the outputs are on disk.
     let packed: Uint8Array | undefined
@@ -651,12 +652,26 @@ export class LayeredCache implements CacheLayer {
         // quiet: a local temp, no remote: none writable holds the bytes in memory.
       }
     }
-    const spill = spilled
+    this.hold(hash, durationMs, absent, writable, packed, spilled)
+  }
+
+  /**
+   * Holds the upload of `hash` until the run drains. Built outside `save`:
+   * a closure made in an async method keeps its arguments, and `args.entry`
+   * carries the task's whole log (up to 16 Mi characters), held to the end.
+   */
+  private hold(
+    hash: string,
+    durationMs: number,
+    absent: boolean,
+    writable: readonly RemoteLane[],
+    kept: Uint8Array | undefined,
+    spill: string | undefined,
+  ): void {
     // quiet: removing a local temp, no remote; a leftover is the OS temp's.
     const unspill = (): void => {
       if (spill !== undefined) void unlink(spill).catch(() => undefined)
     }
-    const kept = packed
     const body = (): Promise<{ body: Blob; release?: () => Promise<void> }> =>
       kept !== undefined
         ? Promise.resolve({ body: new Blob([kept]) })
@@ -665,9 +680,7 @@ export class LayeredCache implements CacheLayer {
           : this.local.pinArtifact(hash)
     const send = (): Promise<boolean> =>
       Promise.all(
-        writable.map((lane) =>
-          lane.upload(hash, durationMs, body, this.local.uploads, args.absent === true),
-        ),
+        writable.map((lane) => lane.upload(hash, durationMs, body, this.local.uploads, absent)),
       ).then((held) => held.includes(true))
     // Held until the run drains: the sweep once its graph is done may find an
     // input under this entry written after its key was taken (a task writing

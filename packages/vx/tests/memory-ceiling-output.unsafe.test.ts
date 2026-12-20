@@ -6,7 +6,13 @@
 // `.unsafe`: a traced task's exit is strace's, and strace failed under
 // output floods before (output-memory.unsafe.test.ts, item 925).
 
+import { mkdtempSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test'
+import { pluginSource } from './helpers/plugin.js'
+import { until } from './helpers/watch-loop.js'
 import {
   floor,
   linux,
@@ -14,6 +20,7 @@ import {
   peakMib,
   removeScratch,
   run,
+  scratch,
   spawnVx,
   task,
   text,
@@ -28,6 +35,63 @@ afterEach(removeScratch, TIMEOUT * 3)
 // vx was piped into `sleep 2` alone, and the loop read nothing of it.
 const SLOW =
   '{ sleep 2; while c=$(dd bs=64k count=16 iflag=fullblock status=none | wc -c); [ "$c" -gt 0 ]; do sleep 0.02; done; }'
+
+/**
+ * The live heap, in MiB, once `tasks` cached tasks have each printed 4 MiB
+ * (and failed, with `fail`), read while one more task waits. `remote`
+ * adds a remote the run writes, whose uploads wait for the run's end.
+ */
+async function heldMib(tasks: number, fail: boolean, remote = false): Promise<number> {
+  const names = Array.from({ length: tasks }, (_, i) => `t${i}`)
+  const each = names
+    .map((n) => {
+      const command = `${text(4 * MIB)}; touch ../../${n}.done${fail ? '; exit 1' : ''}`
+      return `${n}: { exec: { command: ${JSON.stringify(command)} }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true }`
+    })
+    .join(', ')
+  // It waits for every one's mark, not on them: a failure skips its dependants.
+  const wait = `until [ $(ls ../../*.done | wc -l) -eq ${tasks} ]; do sleep 0.1; done; touch ../../.ready; sleep 60`
+  const store = scratch(mkdtempSync(path.join(os.tmpdir(), 'vx-mem-remote-')))
+  const at = (h: string): string => `${JSON.stringify(store)} + '/' + ${h}`
+  const plugin = pluginSource(
+    'test/file-remote',
+    `{ cache: () => ({
+        endpoint: ${JSON.stringify(store)},
+        async has(h) { const f = Bun.file(${at('h')}); return (await f.exists()) ? { size: f.size } : null },
+        async get() { return null },
+        async put(h, body) { await Bun.write(${at('h')}, body) },
+      }) }`,
+  )
+  const root = await workspace(
+    {
+      a: `export default { tasks: { ${each}, end: { exec: { command: ${JSON.stringify(wait)} } } } }\n`,
+    },
+    remote ? { plugins: [plugin] } : {},
+  )
+  const policy = remote ? ['--cache-policy=local:rw,remote:rw'] : []
+  const s = spawnVx(root, [
+    'run',
+    ...names.map((n) => `a#${n}`),
+    'a#end',
+    '--concurrency',
+    '3',
+    ...policy,
+  ])
+  try {
+    await until(() => Bun.file(path.join(root, '.ready')).exists(), 'the last task', 60_000)
+    // The last mark lands before its task's outcome: let that one settle.
+    await Bun.sleep(500)
+    s.proc.kill('SIGUSR2')
+    const heap = `${s.probe}.heap`
+    await until(
+      async () => (await Bun.file(heap).exists()) && (await Bun.file(heap).text()).trim() !== '',
+      'a heap reading',
+    )
+    return Number((await readFile(heap, 'utf8')).trim()) / MIB
+  } finally {
+    s.proc.kill('SIGKILL')
+  }
+}
 
 let base = 0
 beforeAll(async () => {
@@ -99,6 +163,46 @@ describe.skipIf(!linux)('vx peak memory under task output', () => {
       const root = await workspace({ a: task(`${text(300 * MIB)}; exit 1`) })
       const s = spawnVx(root, ['run', 'a#out', '--no-cache', '--output-logs=errors-only'], SLOW)
       expect((await peakMib(s, 1)) - base).toBeLessThan(128)
+    },
+    TIMEOUT,
+  )
+
+  it(
+    "a cached task's output is let go once its entry is saved, not at the run's end",
+    async () => {
+      // Each saved task's log stayed reachable until the run ended, through a
+      // closure the run keeps for dependants (cached-task.ts addedOf): 40
+      // tasks printing 21 MB each held 1.1 GiB. Read as the live heap while
+      // the last task waits, 15 tasks against 3: main held 8 MiB more for each
+      // (+99 MiB).
+      const few = await heldMib(3, false)
+      const many = await heldMib(15, false)
+      expect(many - few).toBeLessThan(32)
+    },
+    TIMEOUT,
+  )
+
+  it(
+    "a failed cached task keeps only its failure's head and tail",
+    async () => {
+      // A failure's kept log (run.logs.failedHead / failedTail) was slices of
+      // the whole capture's text, which a slice keeps alive: each failure held
+      // its whole kept log until the run ended. 15 failures against 3.
+      const few = await heldMib(3, true)
+      const many = await heldMib(15, true)
+      expect(many - few).toBeLessThan(32)
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'an upload waiting for the run to drain holds the artifact, not the log',
+    async () => {
+      // A remote's upload waits for the run's end, and the closure holding it
+      // was made in the async save, which kept the whole entry, log and all.
+      const few = await heldMib(3, false, true)
+      const many = await heldMib(15, false, true)
+      expect(many - few).toBeLessThan(32)
     },
     TIMEOUT,
   )
