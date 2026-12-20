@@ -705,6 +705,7 @@ describe('vx info (e2e)', () => {
         reason: expect.any(String),
         declared: 0,
         untraced: facts.sandbox.available ? facts.sandbox.untraced : null,
+        plugin: true,
       })
       expect([null, 'string']).toContain(
         facts.sandbox.untraced === null ? null : typeof facts.sandbox.untraced,
@@ -871,11 +872,37 @@ describe('vx info — no sandbox plugin', () => {
         reason: 'no sandbox plugin is declared in .vx/workspace.ts',
         declared: 0,
         untraced: null,
+        plugin: false,
       })
     } finally {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  // A run drops exec.sandbox when no plugin runs it; the doctor counted the
+  // dropped config, so it said 0 tasks declare one while a run ran it unboxed.
+  it(
+    'counts the sandboxes a run will run unsandboxed',
+    async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), 'vx-show-nosb-'))
+      try {
+        await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+        await Bun.write(
+          path.join(root, 'vx.config.mjs'),
+          `export default { tasks: { build: { exec: { command: 'true', sandbox: { allow: { read: ['.'] } } } } } }\n`,
+        )
+        Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
+        const facts = JSON.parse((await vx(root, ['info', '--format', 'json'])).out)
+        expect([facts.sandbox.declared, facts.sandbox.plugin]).toEqual([1, false])
+        expect((await vx(root, ['info'])).out).toContain(
+          '1 task declares exec.sandbox and runs unsandboxed',
+        )
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
 })
 
 // The Linux sandbox mounts a fresh /dev, so no sandboxed task runs in a
@@ -900,6 +927,7 @@ describe.skipIf(process.platform !== 'linux' || !existsSync('/dev/shm'))(
           reason: `the workspace is under /dev, which the Linux sandbox replaces with its own`,
           declared: 0,
           untraced: null,
+          plugin: true,
         })
       },
       TIMEOUT,
@@ -922,6 +950,7 @@ describe.skipIf(process.platform !== 'linux' || !existsSync('/dev/shm'))(
             reason: `the temp directory ${shm} is under /dev, which the Linux sandbox replaces with its own`,
             declared: 0,
             untraced: null,
+            plugin: true,
           })
         } finally {
           if (was === undefined) delete process.env['TMPDIR']
@@ -972,7 +1001,13 @@ describe('vx info — a workspace path the sandbox cannot mount', () => {
         await Bun.write(path.join(root, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
         Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
         const facts = await collectInfo(root, { warn: () => {} })
-        expect(facts.sandbox).toEqual({ available: false, reason, declared: 0, untraced: null })
+        expect(facts.sandbox).toEqual({
+          available: false,
+          reason,
+          declared: 0,
+          untraced: null,
+          plugin: true,
+        })
       }
     },
     TIMEOUT,
@@ -1017,7 +1052,7 @@ describe('vx info — the rendered rows', () => {
     lockfile: true,
     lockError: null,
     workspaceError: null,
-    sandbox: { available: true, reason: '', declared: 1, untraced: null },
+    sandbox: { available: true, reason: '', declared: 1, untraced: null, plugin: true },
   }
 
   it('one cache hit is a hit, not hits', () => {
@@ -1124,7 +1159,13 @@ describe('vx info — the rendered rows', () => {
         { taskId: 'b#e2e', project: 'b', task: 'e2e', keys: 1, passes: 3, failures: 1 },
       ],
       lockfile: false,
-      sandbox: { available: false, reason: 'bwrap missing', declared: 2, untraced: null },
+      sandbox: {
+        available: false,
+        reason: 'bwrap missing',
+        declared: 2,
+        untraced: null,
+        plugin: true,
+      },
     }
     expect(renderInfo(degraded)).toBe(
       [
@@ -1224,7 +1265,10 @@ describe('vx info — the rendered rows', () => {
     ).toBe('  git status cache  core.fsmonitor, core.untrackedCache off')
     expect(
       row(
-        { ...healthy, sandbox: { available: false, reason: 'root', declared: 0, untraced: null } },
+        {
+          ...healthy,
+          sandbox: { available: false, reason: 'root', declared: 0, untraced: null, plugin: true },
+        },
         'sandbox',
       ),
     ).toBe('  sandbox           unavailable — root; 0 tasks declare exec.sandbox')
@@ -1234,7 +1278,13 @@ describe('vx info — the rendered rows', () => {
       row(
         {
           ...healthy,
-          sandbox: { available: true, reason: '', declared: 1, untraced: 'strace is not on PATH' },
+          sandbox: {
+            available: true,
+            reason: '',
+            declared: 1,
+            untraced: 'strace is not on PATH',
+            plugin: true,
+          },
         },
         'sandbox',
       ),

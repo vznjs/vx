@@ -391,6 +391,11 @@ interface LoadProjectsBase {
    */
   lock?: boolean
   /**
+   * `vx info`: keep each task's `exec.sandbox` though no sandbox plugin runs
+   * it, so the doctor can count what a run would run unsandboxed.
+   */
+  keepSandbox?: boolean
+  /**
    * Entries this process already loaded with the same cache dir and lock (the
    * CLI's selection pass): taken as is instead of evaluated and staged again,
    * so the stage's cost and warnings come once per run. Never across runs.
@@ -484,7 +489,8 @@ export async function loadProjects(args: LoadProjectsArgs): Promise<LoadedProjec
   // M 2026-12-20: core knows no sandbox. With no plugin to run
   // `exec.sandbox`, a run runs each task as written without it; the lock
   // keeps what the config says.
-  const noSandbox = args.lock !== true && !plugins.some((p) => p.sandbox !== undefined)
+  const noSandbox =
+    args.lock !== true && args.keepSandbox !== true && !plugins.some((p) => p.sandbox !== undefined)
   const stage = hooks ? new Map<string, ProjectConfig>() : undefined
   // Asked only when a config is to be read: a run whose every project the
   // CLI's selection pass staged never parses the lock.

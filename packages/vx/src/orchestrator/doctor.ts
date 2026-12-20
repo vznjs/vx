@@ -165,9 +165,18 @@ export interface InfoFacts {
    * seatbelt), with the probe's own reason. `untraced` is why an available
    * Linux sandbox cannot report the reads it denied (no `strace`, or one
    * that may not attach), else null: the sandbox still enforces, and a task
-   * that tolerates a denied read passes with no word of it.
+   * that tolerates a denied read passes with no word of it. `plugin` is
+   * whether a sandbox plugin is declared: without one a run drops each
+   * `exec.sandbox` and runs the task unsandboxed, so `declared` is what
+   * the configs say, not what runs sandboxed.
    */
-  sandbox: { available: boolean; reason: string; declared: number; untraced: string | null }
+  sandbox: {
+    available: boolean
+    reason: string
+    declared: number
+    untraced: string | null
+    plugin: boolean
+  }
 }
 
 export interface CollectInfoOptions {
@@ -246,7 +255,7 @@ async function collectWorkspaceInfo(
   { workspaceConfig, plugins, settingPlugins }: Awaited<ReturnType<typeof loadWorkspacePlugins>>,
   workspaceError: InfoFacts['workspaceError'],
   opts: CollectInfoOptions,
-  probing: Promise<Omit<InfoFacts['sandbox'], 'declared'>>,
+  probing: Promise<Omit<InfoFacts['sandbox'], 'declared' | 'plugin'>>,
 ): Promise<InfoFacts> {
   const warn = opts.warn ?? warnToStderr
   const cacheDir =
@@ -336,6 +345,7 @@ async function collectWorkspaceInfo(
         packageGraph: buildPackageGraph([...metas]),
         configs: lock,
         warn,
+        keepSandbox: true,
       })
       for (const p of loaded.projects.values()) {
         const tasks = p.config.tasks ?? {}
@@ -378,8 +388,8 @@ async function collectWorkspaceInfo(
         : undefined
   const sandbox =
     reason !== undefined
-      ? { available: false, reason, untraced: null, declared: sandboxed }
-      : { ...probed, declared: sandboxed }
+      ? { available: false, reason, untraced: null, declared: sandboxed, plugin: true }
+      : { ...probed, declared: sandboxed, plugin: sandboxRuntime() !== undefined }
   // A home the store cannot live in leaves the entries in the cache dir
   // (store-index.ts): no store, not one shared by the checkouts.
   const cacheStore = indexStore === cacheDir ? null : (indexStore ?? storeRoot)
@@ -453,7 +463,7 @@ const NO_SANDBOX_PLUGIN = 'no sandbox plugin is declared in .vx/workspace.ts'
  * standalone process alive; reset after asking, since the doctor runs
  * nothing.
  */
-async function sandboxProbe(): Promise<Omit<InfoFacts['sandbox'], 'declared'>> {
+async function sandboxProbe(): Promise<Omit<InfoFacts['sandbox'], 'declared' | 'plugin'>> {
   if (sandboxRuntime() === undefined)
     return { available: false, reason: NO_SANDBOX_PLUGIN, untraced: null }
   try {

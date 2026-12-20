@@ -194,7 +194,10 @@ function describeSandbox(s: InfoFacts['sandbox']): string {
   if (s.available && s.untraced !== null)
     return `available (${declared}), untraced — ${s.untraced}, so the reads it denies go unreported`
   if (s.available) return `available (${declared})`
-  return `unavailable — ${s.reason}; ${declared}${s.declared > 0 ? ' and will fail' : ''}`
+  // With no sandbox plugin a run drops each exec.sandbox and runs the task as
+  // written; any other unavailable sandbox fails the tasks that declare one.
+  const fate = s.plugin ? ' and will fail' : ` and run${s.declared === 1 ? 's' : ''} unsandboxed`
+  return `unavailable — ${s.reason}; ${declared}${s.declared > 0 ? fate : ''}`
 }
 
 /** `4 — the CPU count`, `2 — cgroup CPU quota 2 of 8 cores`, `8 —.vx/workspace.ts (4 cores)`. */
