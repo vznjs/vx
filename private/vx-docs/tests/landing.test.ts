@@ -36,7 +36,18 @@ const DIST = path.resolve(import.meta.dir, '../dist')
 const BASE = (process.env['BASE_PATH'] ?? '/vx').replace(/\/?$/, '/')
 
 // Every band under the stage, top to bottom.
-const SECTIONS = ['proof', 'speed', 'data', 'dte', 'flaky', 'plugins', 'agents', 'voices', 'start']
+const SECTIONS = [
+  'proof',
+  'sandbox',
+  'speed',
+  'data',
+  'dte',
+  'flaky',
+  'plugins',
+  'agents',
+  'voices',
+  'start',
+]
 
 // The anchors the old chapters and landings redirect to (redirects.test.ts),
 // each on the step, vow or card that now says it.
@@ -195,13 +206,16 @@ describe('the landing page', () => {
   })
 
   // What matters (M 2026-11-25: Distributed task execution, cache,
-  // history, speed, conformance), each linked to its proof; words only
+  // history, speed, conformance; M 2026-12-20: the sandbox beside DTE,
+  // and "Say DTE" on every width),
+  // each linked to its proof; words only
   // (M 2026-11-26: "No number on strip"), one compact line.
-  it('names the five things that matter, each linked to its proof', () => {
+  it('names the six things that matter, each linked to its proof', () => {
     const ul = /<ul class="specs">([\s\S]*?)<\/ul>/.exec(stage)![1]!
     const specs = [...ul.matchAll(/<a href="([^"]*)">([\s\S]*?)<\/a>/g)]
-    expect(specs.map((m) => [m[1], text(m[2]!.replace(/<abbr[\s\S]*?<\/abbr>/, ''))])).toEqual([
-      [`${BASE}docs/distributed-task-execution/`, 'Distributed task execution'],
+    expect(specs.map((m) => [m[1], text(m[2]!)])).toEqual([
+      [`${BASE}docs/distributed-task-execution/`, 'DTE'],
+      [`${BASE}docs/sandboxing/`, 'Sandbox'],
       [`${BASE}docs/caching/`, 'Cache'],
       [`${BASE}cli/why/`, 'History'],
       [`${BASE}benchmarks/`, 'Speed'],
@@ -327,11 +341,21 @@ describe('the landing page', () => {
     expect(hrefs(dte)).toEqual([`${BASE}plugins/vx-dte/`])
   })
 
+  it('draws Sandboxing as one task in its box, its facts beside it', () => {
+    const sbx = section(html, 'sandbox')
+    expect(text(sbx)).toContain('@vzn/vx-sandbox')
+    expect([...sbx.matchAll(/class="sbx-row sbx-ok"/g)]).toHaveLength(2)
+    expect([...sbx.matchAll(/class="sbx-row sbx-no"/g)]).toHaveLength(2)
+    expect([...sbx.matchAll(/<li>\s*<strong>/g)]).toHaveLength(4)
+    expect(hrefs(sbx)).toEqual([`${BASE}docs/sandboxing/`])
+  })
+
   // Every package beside core, a server named beside the plugin that talks to it.
   it('shows every plugin, each server beside its plugin, and your own', () => {
     const plugins = section(html, 'plugins')
     const PKGS = [
       'vx-dte',
+      'vx-sandbox',
       'vx-cache',
       'vx-history',
       'vx-lockfile',

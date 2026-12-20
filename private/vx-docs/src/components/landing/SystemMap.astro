@@ -27,7 +27,12 @@ const summary = `${run.tasks.length} tasks · ${hits} cached · ${run.workers.le
       >
         <g class="wires">
           {WIRES.map((w) => (
-            <path class:list={['wire', { dashed: w.dashed }]} data-wire={w.id} d={wirePath(name, w)} />
+            <path
+              class:list={['wire', { dashed: w.dashed }]}
+              data-wire={w.id}
+              data-own={BOXES.find((b) => b.id === (w.from === 'core' ? w.to : w.from))?.tone ?? ''}
+              d={wirePath(name, w)}
+            />
           ))}
         </g>
         {BOXES.filter((b) => b.id !== 'core').map((b) => {

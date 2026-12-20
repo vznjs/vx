@@ -3,7 +3,7 @@
 // system graph as the hero in 3D over a futuristic grid, scroll-driven,
 // speed lines). Top to bottom: the stage (HeroStage: the graph tilted over
 // an endless grid, standing up as you scroll and playing one CI run), the
-// conformance scoreboard, the benchmark race, Distributed task execution,
+// conformance scoreboard, Sandboxing, the benchmark race, Distributed task execution,
 // the parts (every plugin and server), agents, and the one command to
 // start. Every figure is read from src/data: the bench rows and the
 // conformance results. At rest (no script, reduced motion) the page is
@@ -14,6 +14,7 @@ import { SCOPE } from '../components/landing/scope.ts'
 import { BURN_ROWS, burnClip, ratioLabel, tailPct } from '../components/landing/race.ts'
 import HeroStage from '../components/landing/HeroStage.astro'
 import DteRun from '../components/landing/DteRun.astro'
+import SandboxRun from '../components/landing/SandboxRun.astro'
 import Voices from '../components/landing/Voices.astro'
 import '../styles/landing.css'
 import '../styles/stage.css'
@@ -27,7 +28,7 @@ const base = import.meta.env.BASE_URL // '/vx/' on Pages, '/' on a custom domain
 const href = (p: string) => `${base}${p}`
 const TITLE = 'vx: task orchestration you own'
 const DESCRIPTION =
-  'vx runs any command in your repo in the right order, skips work whose inputs have not changed, and can spread one CI run over many machines. Open source, MIT.'
+  'vx runs any command in your repo in the right order, skips work whose inputs have not changed, sandboxes each task to the files you grant, and can spread one CI run over many machines. Open source, MIT.'
 
 const latest = (await posts('releases'))[0]!
 
@@ -99,6 +100,7 @@ const benchRun = bench('provenance')
 // ---- the parts: every package beside core, in its colour on the graph ----
 const parts = [
   { pkg: 'vx-dte', server: 'vx-dte-server', tone: 'dte', title: 'Distributed task execution', line: 'One run across every worker your CI can start.' },
+  { pkg: 'vx-sandbox', tone: 'sandbox', title: 'Sandboxing', line: 'Each task sees only the files and hosts you grant.' },
   { pkg: 'vx-cache', server: 'vx-cache-server', tone: 'remote', title: 'Remote cache', line: 'One bucket. CI writes, everyone reads.' },
   { pkg: 'vx-history', server: 'vx-history-server', tone: 'read', title: 'Shared history', line: 'Every CI run’s timings, so the critical path goes first.' },
   { pkg: 'vx-lockfile', tone: 'read', title: 'Lockfile keys', line: 'pnpm, bun, npm or yarn: each task keyed on its own dependencies.' },
@@ -168,11 +170,23 @@ const startCommands = [
           </ol>
         </div>
         <ul class="vows">
-          <li id="sandbox"><strong>Sandboxed.</strong> A task cannot read a workspace file it did not declare.</li>
+          <li><strong>Sandboxed.</strong> A task cannot read a workspace file it did not declare.</li>
           <li><strong>Keyed on everything.</strong> Every file, setting and env var a task declares is in its cache key.</li>
           <li><strong>Exact replays.</strong> A cache hit leaves the disk as the real run would.</li>
         </ul>
         <a class="band-link" href={href('conformance/')}>Every case, every tool <span class="arr">→</span></a>
+      </div>
+    </section>
+
+    <section class="band" id="sandbox">
+      <div class="band-in">
+        <header class="band-head">
+          <p class="kicker">Sandboxing</p>
+          <h2>A task sees only<br /><em>what you grant.</em></h2>
+          <p class="band-sub">Add <code>@vzn/vx-sandbox</code> and each task runs in a box with only the files and hosts you grant; vx names whatever it reached for outside them.</p>
+        </header>
+        <SandboxRun />
+        <a class="band-link" href={href('docs/sandboxing/')}>Sandboxing <span class="arr">→</span></a>
       </div>
     </section>
 
