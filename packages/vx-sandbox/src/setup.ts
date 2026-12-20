@@ -200,7 +200,8 @@ export async function runSetup(argv: readonly string[]): Promise<number> {
   // Kept where a CI cache can save it: a hit installs the packages from it,
   // no index fetch (14 to 52 s).
   let debs = path.join(os.homedir(), '.cache', 'vx', 'setup-debs')
-  if (argv[0] !== 'sandbox') wrong(argv[0] === undefined ? 'name what to set up' : `unknown setup: ${argv[0]}`)
+  if (argv[0] !== 'sandbox')
+    wrong(argv[0] === undefined ? 'name what to set up' : `unknown setup: ${argv[0]}`)
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] !== '--debs') wrong(`unknown argument: ${argv[i]}`)
     if (argv[i + 1] === undefined) wrong('--debs needs a directory')

@@ -44,10 +44,10 @@ The full guide, every grant and the report: [Sandboxing](https://vznjs.github.io
 
 ## Requirements
 
-| Platform | Needs                                                                                     |
-| -------- | ----------------------------------------------------------------------------------------- |
+| Platform | Needs                                                                                             |
+| -------- | ------------------------------------------------------------------------------------------------- |
 | Linux    | `bubblewrap` (`bwrap`), `socat`, `strace` and `ripgrep` (`rg`). `vx setup sandbox` installs them. |
-| macOS    | The system sandbox, built in.                                                             |
+| macOS    | The system sandbox, built in.                                                                     |
 
 ## Set up a machine: `vx setup sandbox`
 
