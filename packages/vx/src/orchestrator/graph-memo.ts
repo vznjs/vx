@@ -25,6 +25,11 @@ export interface GraphMemo {
   folds: FoldMemo
   lock: string
   metas: readonly ProjectMeta[]
+  /**
+   * Whether a sandbox plugin runs `exec.sandbox`: with none, a run loads
+   * each task without it (projects.ts), so the same lock names two configs.
+   */
+  sandbox: boolean
 }
 
 /**
@@ -34,6 +39,7 @@ export interface GraphMemo {
  */
 const GRAPH_PARTS = memoParts<BuildGraphOptions & Omit<GraphMemo, 'folds'>>({
   lock: (lock) => lock,
+  sandbox: (on) => (on ? '1' : '0'),
   workspaceRoot: (root) => root ?? '',
   rules: (rules) => JSON.stringify(rules ?? null),
   packageGraph: (graph) => String(graph.edgeSource),
@@ -88,6 +94,7 @@ export function memoGraph(
     ...options,
     lock: memo.lock,
     metas: memo.metas,
+    sandbox: memo.sandbox,
   })
   if (token === undefined) return { nodes: buildTaskGraph(options), token: undefined }
   const { projects } = options

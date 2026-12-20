@@ -39,7 +39,7 @@ const memoOn = (lock: string, list = metas): GraphMemo => {
   db.exec(
     'CREATE TABLE fold_memo (task_id TEXT PRIMARY KEY, probe TEXT NOT NULL, key TEXT NOT NULL, seen_at INTEGER NOT NULL)',
   )
-  return { folds: new IndexFoldMemo(db, true), lock, metas: list }
+  return { folds: new IndexFoldMemo(db, true), lock, metas: list, sandbox: false }
 }
 
 const options = (projects: Map<string, ProjectEntry>, list = metas) => ({
@@ -86,6 +86,9 @@ it('another lock, another edge, another project each build afresh', () => {
 
   const moved = metas.map((m) => (m.name === 'a' ? { ...m, configPath: null } : m))
   expect(memoGraph(options(tasks(['build'])), { ...memo, metas: moved }).token).not.toBe(first)
+
+  // The same lock loads each task with or without its exec.sandbox.
+  expect(memoGraph(options(tasks(['build'])), { ...memo, sandbox: true }).token).not.toBe(first)
 })
 
 it('a scoped load is never remembered', () => {
