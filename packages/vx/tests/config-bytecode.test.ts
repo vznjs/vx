@@ -163,6 +163,27 @@ describe('workspace config bytecode', () => {
     TIMEOUT,
   )
 
+  // Bun's bundler takes a package's `module` entry, its runtime the `main`
+  // one: the bundle ran other code than the source, and the import check
+  // (the runtime's answer) never matched, so every run built it again.
+  it(
+    'a package with `main` and `module` entries runs the one the source runs, from the bundle',
+    async () => {
+      const dual = path.join(root, 'node_modules', 'vx-dual')
+      await mkdir(dual, { recursive: true })
+      await writeFile(
+        path.join(dual, 'package.json'),
+        JSON.stringify({ name: 'vx-dual', main: 'main.js', module: 'module.mjs' }),
+      )
+      await writeFile(path.join(dual, 'main.js'), "exports.which = 'main'\n")
+      await writeFile(path.join(dual, 'module.mjs'), "export const which = 'module'\n")
+      await writeProbe('which', "import { which } from 'vx-dual'")
+      expect(probe()).toMatchObject({ value: 'main', bundled: false })
+      expect(probe()).toMatchObject({ value: 'main', bundled: true })
+    },
+    TIMEOUT,
+  )
+
   // The source load is Bun resolving each specifier anew: a file added where
   // it now looks first is what runs, though every bundled file is unchanged.
   for (const [spec, bundled, added] of [

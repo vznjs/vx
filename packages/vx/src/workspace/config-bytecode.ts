@@ -290,6 +290,20 @@ async function build(
         {
           name: 'vx-config-bytecode',
           setup(build) {
+            // A bare specifier resolves as the runtime resolves it: Bun's
+            // bundler takes a package's `module` entry where the runtime takes
+            // `main`, so the bundle ran other code than the source, and the
+            // import check (the runtime's answer) failed every run.
+            build.onResolve({ filter: /^[^./]/ }, (args) => {
+              if (args.path === '@vzn/vx' || args.path.startsWith('@vzn/vx/')) return undefined
+              let to: string
+              try {
+                to = Bun.resolveSync(args.path, args.resolveDir)
+              } catch {
+                return undefined
+              }
+              return path.isAbsolute(to) ? { path: to } : undefined
+            })
             build.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
               const file = realpathSync(args.path)
               if (loaded.has(file)) {
