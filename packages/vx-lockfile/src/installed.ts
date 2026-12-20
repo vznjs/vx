@@ -100,6 +100,10 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     const version = obj(raw)['version']
     if (!p.includes('node_modules/') || typeof version !== 'string') continue
     const installed = versionAt(root, p)
+    // `--package-lock-only` records every platform's optional package; an
+    // install skips the others, as it skips one that fails to build.
+    const optional = obj(raw)['optional'] === true || obj(raw)['devOptional'] === true
+    if (installed === undefined && optional) continue
     if (installed !== version && (installed !== undefined || !stored(p, version))) {
       return `${p} is ${installed === undefined ? 'not installed' : String(installed)}, node_modules/.package-lock.json names ${String(version)}`
     }

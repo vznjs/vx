@@ -609,6 +609,35 @@ describe('npm(): node_modules/.package-lock.json', () => {
     expect(await run(npm())).toBe('ok')
   })
 
+  // `npm install --package-lock-only` (npm 9-10) writes every optional
+  // platform package into the record, installed or not: each run after it
+  // was refused until `npm install`.
+  it("takes a record's optional package this machine never installs", async () => {
+    const withOptional = (text: string, v: string): string => {
+      const lock = JSON.parse(text)
+      lock.packages['node_modules/@x/darwin-arm64'] = {
+        version: v,
+        dev: true,
+        optional: true,
+        os: ['darwin'],
+        cpu: ['arm64'],
+      }
+      return JSON.stringify(lock)
+    }
+    await write({
+      ...MANIFESTS,
+      'package-lock.json': withOptional(npmLock('7.0.0'), '1.0.0'),
+      ...npmInstall(npmTree('7.0.0')),
+      'node_modules/.package-lock.json': withOptional(npmTree('7.0.0'), '1.0.0'),
+    })
+    expect(await run(npm())).toBe('ok')
+    // CONTROL: installed at another version, it still counts.
+    await write({ 'node_modules/@x/darwin-arm64/package.json': pkg('1.0.1') })
+    expect(await run(npm())).toContain(
+      'node_modules/@x/darwin-arm64 is 1.0.1, node_modules/.package-lock.json names 1.0.0',
+    )
+  })
+
   // `npm install --dry-run` (npm 10.9) rewrites the record to the new
   // lockfile and leaves the tree: the record matched and the old tree built.
   it('refuses a record the tree does not hold', async () => {
