@@ -4,7 +4,14 @@ import { describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inputFolders, outputsOutsideWrites } from '../src/sandbox/index.js'
+import type { SandboxRuntime } from '../src/sandbox/index.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
+
+// The sandbox plugin's own functions: core's seam answers only once a
+// workspace declaring the plugin loaded, which this file never does.
+const { inputFolders, outputsOutsideWrites } = (await import(
+  path.join(SANDBOX_SRC, 'grants.ts')
+)) as Pick<SandboxRuntime, 'inputFolders' | 'outputsOutsideWrites'>
 
 const project = '/w/p'
 const named = (write: string[], files: string[], workspaceFiles: string[] = []) =>

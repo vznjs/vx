@@ -14,7 +14,7 @@ void mock.module('node:fs', () => ({
     rename(from, to)
   },
 }))
-const { stagedOutputs } = await import('../../src/sandbox/binds.js')
+const { stagedOutputs } = await import('@vzn/vx-sandbox/testing')
 const dir = process.argv[2]!
 const dist = path.join(dir, 'app', 'dist')
 stagedOutputs(`bwrap --tmpfs ${dir} --bind ${dist} ${dist} -- sh`, {

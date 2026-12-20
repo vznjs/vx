@@ -86,8 +86,8 @@ caches your first task in five minutes.
 - **Clean exits:** Ctrl-C reaps each task's process group.
 - **Distributed task execution:** split one CI run across workers your
   own CI starts. No vendor in between.
-- **A plugin at every step of a run** (16 hooks, `commands` included):
-  remote cache, remote execution, telemetry, CLI verbs. Core needs none.
+- **A plugin at every step of a run** (17 hooks, `commands` included):
+  remote cache, remote execution, the sandbox, telemetry, CLI verbs. Core needs none.
 - **Free:** MIT. No paywall, no cloud, no account.
 
 ## Learn vx
@@ -125,6 +125,7 @@ none, vx runs and caches on your machine.
 | [`@vzn/vx-ci`](https://vznjs.github.io/vx/plugins/vx-ci/)                         | A GitHub Actions job summary                                         |
 | [`@vzn/vx-otel`](https://vznjs.github.io/vx/plugins/vx-otel/)                     | OpenTelemetry traces, metrics and logs, no SDK                       |
 | [`@vzn/vx-reapi`](https://vznjs.github.io/vx/plugins/vx-reapi/)                   | Remote cache and remote execution over Bazel's REAPI                 |
+| [`@vzn/vx-sandbox`](https://vznjs.github.io/vx/plugins/vx-sandbox/)               | Runs `exec.sandbox`: a task sees only the files and hosts you grant  |
 | [`@vzn/vx-devtools`](https://vznjs.github.io/vx/plugins/vx-devtools/)             | The CI token check the servers and plugins share                     |
 
 Write your own: [Write a plugin](https://vznjs.github.io/vx/docs/writing-plugins/).

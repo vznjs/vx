@@ -5,10 +5,16 @@
 // the task does not now says so, by name only.
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test'
 import { unpassedEnv } from '../src/orchestrator/shell-verdict.js'
-import { SANDBOX_SET_ENV } from '../src/sandbox/session.js'
+import { setSandboxRuntime } from '../src/sandbox/index.js'
+import { sandbox } from '@vzn/vx-sandbox'
+import { SANDBOX_SET_ENV } from '@vzn/vx-sandbox/testing'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
+
+// The sandboxed cases ask the declared runtime which variables it sets.
+beforeAll(() => setSandboxRuntime(sandbox().sandbox))
+afterAll(() => setSandboxRuntime(undefined))
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
 const LINE = (names: string, one: boolean): string =>
@@ -64,7 +70,7 @@ describe('unpassedEnv', () => {
   })
 
   it("holds the sandbox's names to the ones the runtime sets", async () => {
-    const srt = await import('@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-utils.js')
+    const srt = (await import('@vzn/vx-sandbox/testing')).srtSandboxUtils
     const set = srt
       .generateProxyEnvVars(3128, 3128, undefined, 'token', false, 'cmd')
       .map((v: string) => v.split('=')[0]!)

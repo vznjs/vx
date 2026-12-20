@@ -5,11 +5,22 @@
 
 import os from 'node:os'
 import path from 'node:path'
-import type { InputsConfig, TaskOutputs } from '../config.js'
-import type { OutputOwnerOf, SandboxViolation } from '../exec/index.js'
-import { atOrUnder, homeSpelling, isCredential, MOUNT_WILDCARDS, toRealPath } from './paths.js'
-import type { SandboxFix } from '../graph/index.js'
-import {
+import { credentialStorePaths } from './request.js'
+import { sandboxHost } from '@vzn/vx'
+import type {
+  InputsConfig,
+  TaskOutputs,
+  OutputOwnerOf,
+  SandboxViolation,
+  SandboxFix,
+} from '@vzn/vx'
+
+const {
+  atOrUnder,
+  homeSpelling,
+  isCredential,
+  MOUNT_WILDCARDS,
+  toRealPath,
   anyTaskGlob,
   asTrees,
   braceAlternatives,
@@ -20,8 +31,7 @@ import {
   normalizeGlob,
   relPosix,
   staticPrefix,
-} from '../util/index.js'
-import { credentialStorePaths } from './request.js'
+} = sandboxHost
 
 type Kind = Exclude<keyof SandboxFix, 'withheld'>
 

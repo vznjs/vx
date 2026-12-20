@@ -8,8 +8,8 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
-import { buildCustomConfig } from '../src/sandbox/binds.js'
-import { pendingWriteGrants, resolveSandboxConfig } from '../src/sandbox/grants.js'
+import { buildCustomConfig } from '@vzn/vx-sandbox/testing'
+import { pendingWriteGrants, resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
 // ui draws the notices the modules under test say (util/notice.ts), as in vx.
 import '../src/ui/index.js'
 

@@ -33,6 +33,7 @@ import { vxPath } from '../handoff.js'
 import { VERSION } from '../version.js'
 import {
   probeSandbox,
+  sandboxRuntime,
   tmpUnderDev,
   unmountable,
   resetSandbox,
@@ -367,8 +368,8 @@ async function collectWorkspaceInfo(
   const probed = await probing
   // The host's runtime may start, but no sandboxed task runs here (a run
   // refuses each one, sandbox/request.ts).
-  const bad = unmountable(toRealPath(root))
-  const devTmp = tmpUnderDev()
+  const bad = sandboxRuntime() === undefined ? null : unmountable(toRealPath(root))
+  const devTmp = sandboxRuntime() === undefined ? undefined : tmpUnderDev()
   const reason =
     bad !== null
       ? `the workspace${bad.why.startsWith('is ') ? '' : ' path'} ${bad.why}`
@@ -444,6 +445,8 @@ async function collectWorkspaceInfo(
   }
 }
 
+const NO_SANDBOX_PLUGIN = 'no sandbox plugin is declared in .vx/workspace.ts'
+
 /**
  * The runtime probe's verdict — one sandboxed `true` (memoized). The probe
  * initializes the Linux runtime, whose proxy sockets would keep a
@@ -451,6 +454,8 @@ async function collectWorkspaceInfo(
  * nothing.
  */
 async function sandboxProbe(): Promise<Omit<InfoFacts['sandbox'], 'declared'>> {
+  if (sandboxRuntime() === undefined)
+    return { available: false, reason: NO_SANDBOX_PLUGIN, untraced: null }
   try {
     const verdict = await probeSandbox()
     const untraced = verdict.available ? await untracedReason() : null

@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { SANDBOX_INDEX } from './helpers/core-index.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { BIN } from './helpers/vx.js'
 
@@ -25,7 +26,8 @@ describe.skipIf(!available)('a sandboxed task on a worker', () => {
       '.gitignore': 'out\nstamp\nraw.txt\nstray.txt\nres.txt\nfolder\n.vx/cache\n',
       '.vx/workspace.mjs': `import { dte } from ${JSON.stringify(DTE)}
 import { local } from ${JSON.stringify(LOCAL)}
-export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1, cpu: 2, memory: '1GB' } } } }, adapter: local() })] }
+import { sandbox } from ${JSON.stringify(SANDBOX_INDEX)}
+export default { plugins: [sandbox(), dte({ workers: { linux: { machines: { small: { max: 1, cpu: 2, memory: '1GB' } } } }, adapter: local() })] }
 `,
       'secret/s.txt': 'secret\n',
       'secret/vx.config.mjs': `export default { name: 'secret', tasks: {} }\n`,
@@ -200,7 +202,8 @@ export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1
       await writeFile(
         config,
         `import { dte } from ${JSON.stringify(DTE)}
-export default { plugins: [dte({ relay: ${JSON.stringify(server.url)} })] }
+import { sandbox } from ${JSON.stringify(SANDBOX_INDEX)}
+export default { plugins: [sandbox(), dte({ relay: ${JSON.stringify(server.url)} })] }
 `,
       )
       commit()

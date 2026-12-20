@@ -1,67 +1,70 @@
 {"version":7,"files":["bun.lock"],"edges":true}
 
 @vzn/vx-cache-server
-@vzn/vx,@vzn/vx-devtools		L6WX11LV8tc
+@vzn/vx,@vzn/vx-devtools		Ltbjpp9R0xw
 
 @vzn/vx-cache-service
-@vzn/vx,@vzn/vx-cache-server,@vzn/vx-devtools		wt5ALdXXeVc
+@vzn/vx,@vzn/vx-cache-server,@vzn/vx-devtools		7ICKp9JNayM
 
 @vzn/vx-migrate
-@vzn/vx		uNAgFPFh_Kw
+@vzn/vx		cxUUCr242hE
 
 @vzn/vx-servers
-@vzn/vx		XGKZxIZDUpg
+@vzn/vx		NMt1adaW53o
 
 @vzn/vx-otel
-@vzn/vx		zb1SMv63aAI
+@vzn/vx		Br4rseuInfY
 
 @vzn/vx-docs
-@vzn/vx,@vzn/vx-bench,@vzn/vx-cache,@vzn/vx-cache-server,@vzn/vx-ci,@vzn/vx-devtools,@vzn/vx-dte,@vzn/vx-dte-server,@vzn/vx-history,@vzn/vx-history-server,@vzn/vx-lockfile,@vzn/vx-migrate,@vzn/vx-otel,@vzn/vx-reapi		8Ky9eftw-oo
+@vzn/vx,@vzn/vx-bench,@vzn/vx-cache,@vzn/vx-cache-server,@vzn/vx-ci,@vzn/vx-devtools,@vzn/vx-dte,@vzn/vx-dte-server,@vzn/vx-history,@vzn/vx-history-server,@vzn/vx-lockfile,@vzn/vx-migrate,@vzn/vx-otel,@vzn/vx-reapi,@vzn/vx-sandbox		rf9uhtPPJHQ
 
 @vzn/vx-reapi
-@vzn/vx		pzKgKwrZzCw
+@vzn/vx		AVenYpNLYWw
 
 @vzn/vx
-		oOQcKZU5gG4
+@vzn/vx-sandbox		8HF9Uhw0LBk
 
 @vzn/vx-cache
-@vzn/vx,@vzn/vx-cache-server,@vzn/vx-devtools		nUH2JYzZrdg
+@vzn/vx,@vzn/vx-cache-server,@vzn/vx-devtools		_3S5nf9TnaA
 
 @vzn/vx-bench
-@vzn/vx,@vzn/vx-conformance,@vzn/vx-history,@vzn/vx-lockfile		2fVbCToirFw
+@vzn/vx,@vzn/vx-conformance,@vzn/vx-history,@vzn/vx-lockfile		lViRUxl3lxg
 
 @vzn/vx-plugin-examples
-@vzn/vx		z_CzFY0Jr-4
+@vzn/vx		5RnC9JE1tnU
 
 @vzn/vx-dte-lab
-@vzn/vx,@vzn/vx-dte		xDY-mHILZUc
+@vzn/vx,@vzn/vx-dte		_ShDekrPUIs
 
 @vzn/vx-dte-service
-@vzn/vx,@vzn/vx-dte-server		IB86iz7K9TQ
+@vzn/vx,@vzn/vx-dte-server		Hlf4mPY22Pg
 
 @vzn/vx-lockfile
-@vzn/vx		MN4hf1YDAXI
+@vzn/vx		dh9PtWD_J5A
 
 @vzn/vx-dte-server
-@vzn/vx,@vzn/vx-devtools		Kero5jvj-Zg
+@vzn/vx,@vzn/vx-devtools		LOKaeRI0U7g
 
 @vzn/vx-ci
-@vzn/vx		LsDgX2UTbTk
+@vzn/vx		cfnMq6pCmQ4
+
+@vzn/vx-sandbox
+@vzn/vx		aXU4sRG3nD0
 
 @vzn/vx-history
-@vzn/vx,@vzn/vx-devtools,@vzn/vx-history-server		JYwGcGVXIjY
+@vzn/vx,@vzn/vx-devtools,@vzn/vx-history-server		9nJ4ZXhjS8U
 
 @vzn/vx-conformance
-@vzn/vx,@vzn/vx-lockfile		5h7qVoqUaOQ
+@vzn/vx,@vzn/vx-lockfile,@vzn/vx-sandbox		aGKd0tfZWLc
 
 @vzn/vx-history-server
-@vzn/vx,@vzn/vx-devtools		RSIgjUd33y0
+@vzn/vx,@vzn/vx-devtools		LFyKTSMN3NY
 
 @vzn/vx-dte
-@vzn/vx,@vzn/vx-devtools,@vzn/vx-dte-server		TNEHo81QJjI
+@vzn/vx,@vzn/vx-devtools,@vzn/vx-dte-server		NJHt1Yr0wXU
 
 @vzn/vx-history-service
-@vzn/vx,@vzn/vx-devtools,@vzn/vx-history-server		UUtHXDOhdZc
+@vzn/vx,@vzn/vx-devtools,@vzn/vx-history-server		suCFQVuz5DI
 
 @vzn/vx-devtools
-@vzn/vx		U7QpBLdVLf4
+@vzn/vx		9O77ZmStvpA

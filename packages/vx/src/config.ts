@@ -299,6 +299,7 @@ export interface Plugin {
   schedule?(nodes: unknown, ctx: unknown): unknown
   admit?(task: unknown, ctx: unknown): unknown
   readonly commands?: Readonly<Record<string, unknown>>
+  readonly sandbox?: object
   cache?(ctx: unknown): unknown
   executor?(ctx: unknown): unknown
   telemetry?(ctx: unknown): unknown
@@ -325,6 +326,7 @@ export const PLUGIN_HOOKS = [
   'schedule',
   'admit',
   'executor',
+  'sandbox',
   'cache',
   'telemetry',
   'output',
@@ -333,10 +335,10 @@ export const PLUGIN_HOOKS = [
   'teardown',
 ] as const
 export type PluginHook = (typeof PLUGIN_HOOKS)[number]
-/** The hooks that are functions; `commands` and `fingerprint` are objects. */
+/** The hooks that are functions; `commands`, `fingerprint` and `sandbox` are objects. */
 export const PLUGIN_FUNCTION_HOOKS = PLUGIN_HOOKS.filter(
-  (h): h is Exclude<PluginHook, 'commands' | 'fingerprint'> =>
-    h !== 'commands' && h !== 'fingerprint',
+  (h): h is Exclude<PluginHook, 'commands' | 'fingerprint' | 'sandbox'> =>
+    h !== 'commands' && h !== 'fingerprint' && h !== 'sandbox',
 )
 type PluginHookKeys = Exclude<keyof Plugin, 'name'>
 type HooksNotListed = Exclude<PluginHookKeys, PluginHook>

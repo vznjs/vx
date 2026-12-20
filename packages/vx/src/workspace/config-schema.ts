@@ -481,6 +481,7 @@ export function validateWorkspace(config: WorkspaceConfig, configPath: string): 
     }
     const verbOwners = new Map<string, string>()
     const fileClaimants = new Map<string, { name: string; at: number }>()
+    let sandboxOwner: string | undefined
     const seenAt = new Map<object, number>()
     for (const [i, p] of (config.plugins as readonly unknown[]).entries()) {
       // A factory that declines returns nothing, and `cond && plugin()` is
@@ -656,6 +657,19 @@ export function validateWorkspace(config: WorkspaceConfig, configPath: string): 
           }
           fileClaimants.set(file, { name: plug.name, at: i })
         }
+      }
+      if (plug.sandbox !== undefined) {
+        if (typeof plug.sandbox !== 'object' || plug.sandbox === null) {
+          throw new UserError(
+            `${configPath}: \`plugins[${i}].sandbox\` of plugin '${pkg}' must be a sandbox runtime object`,
+          )
+        }
+        if (sandboxOwner !== undefined) {
+          throw new UserError(
+            `${configPath}: plugins '${sandboxOwner}' and '${plug.name}' both run the sandbox — a workspace has one sandbox plugin`,
+          )
+        }
+        sandboxOwner = plug.name
       }
       // A plugin must contribute at least one capability or lifecycle hook
       // — an empty `{ name }` object is a no-op authoring mistake.

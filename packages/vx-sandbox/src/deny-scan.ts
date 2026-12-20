@@ -16,8 +16,9 @@
 import { lstatSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { relPosix } from '../util/index.js'
-import { atOrUnder, MOUNT_WILDCARDS } from './paths.js'
+import { sandboxHost } from '@vzn/vx'
+
+const { relPosix, atOrUnder, MOUNT_WILDCARDS } = sandboxHost
 
 /** SRT's `DEFAULT_MANDATORY_DENY_SEARCH_DEPTH`; rg lists files one level deeper. */
 const SEARCH_DEPTH = 3

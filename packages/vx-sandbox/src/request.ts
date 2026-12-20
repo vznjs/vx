@@ -7,11 +7,30 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync }
 import { lstat, mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
-import { repoFacts, repoRootOf } from '../cache/index.js'
-import type { ExecConfig } from '../config.js'
-import type { ExecuteRequest, ResolvedSandboxConfig, SandboxViolation } from '../exec/index.js'
 import { bindableWrites, globDir, punchWalls } from './binds.js'
-import {
+import { initSandbox, probeSandbox, resetSandbox } from './session.js'
+import { taskTmpRoot } from './tmp.js'
+import { dependencyReadLinks, resolveSandboxConfig, throughLinks } from './grants.js'
+import { thrownReason } from './probe.js'
+import { sandboxHost } from '@vzn/vx'
+import type {
+  ExecConfig,
+  ExecuteRequest,
+  ResolvedSandboxConfig,
+  SandboxViolation,
+  TaskNode,
+  SandboxArmer,
+  SandboxedNode,
+  ReadableDep,
+  DependencyReads,
+  SandboxRequest,
+  Placeholder,
+  WithheldLink,
+} from '@vzn/vx'
+
+const {
+  repoFacts,
+  repoRootOf,
   atOrUnder,
   grantAlternatives,
   isMountableLiteral,
@@ -21,14 +40,6 @@ import {
   unmountable,
   toRealPath,
   nameDir,
-} from './paths.js'
-import { initSandbox, probeSandbox, resetSandbox } from './session.js'
-import { taskTmpRoot } from './tmp.js'
-import { dependencyReadLinks, resolveSandboxConfig, throughLinks } from './grants.js'
-import { thrownReason } from './probe.js'
-import type { TaskNode } from '../graph/index.js'
-import {
-  BUN_GLOB_WILDCARDS,
   grantPrefix,
   forgetPlaceholder,
   lstatOrAbsent,
@@ -40,31 +51,7 @@ import {
   ignoreDir,
   storesHome,
   UserError,
-} from '../util/index.js'
-
-/**
- * Arm the sandbox runtime for a run, lazily: only when at least one task
- * opts in through its `sandbox: {...}` block. A task that needs sandboxing
- * on a platform without one is a hard error, so it never silently runs
- * unsandboxed. Returns whether the runtime was armed — the run resets it
- * at the end (`resetSandbox`), or the next run inits on top of stale
- * proxy state.
- */
-export interface SandboxArmer {
-  /**
-   * Probe availability and start the runtime, once; every later call
-   * shares the same promise. Throws the `sandbox not available` UserError
-   * when the platform cannot host it.
-   */
-  arm(): Promise<void>
-  /** True once `arm()` has completed — the run then owns a runtime to reset. */
-  readonly armed: boolean
-}
-
-/** What the run's sandbox union reads of a task: a `TaskNode`, or a worker's order. */
-export interface SandboxedNode {
-  readonly config: { readonly exec?: { readonly sandbox?: ExecConfig['sandbox'] } }
-}
+} = sandboxHost
 
 /**
  * What SRT's run-wide `initialize()` is armed with, folded from every
@@ -575,24 +562,6 @@ function bindBytes(p: string): number {
   return 2 * Buffer.byteLength(p) + 16
 }
 
-/** A dependency as `dependencyReads` reads it: a `TaskNode`, or what an order carries of one. */
-export interface ReadableDep {
-  readonly id: string
-  readonly projectDir: string
-  readonly config: {
-    readonly outputs?: {
-      readonly files: readonly string[]
-      readonly workspaceFiles?: readonly string[]
-    }
-  }
-}
-
-/** `dependencyReads`: the paths to bind, and the heads whose refused reads are reported. */
-export interface DependencyReads {
-  readonly reads: readonly string[]
-  readonly reported: readonly string[]
-}
-
 /**
  * The binds that grant exactly the outputs at `abs` (`rel` from the
  * dependency's base): itself when it is a file `isOutput` takes or a
@@ -740,41 +709,6 @@ function outputDirBinds(
     } else whole = false
   }
   return { binds: whole ? [abs] : binds, whole }
-}
-
-/**
- * The sandbox half of the request, plus the empty files vx created so a
- * literal write grant had something to bind (`placeholders`). They are
- * vx's, not the task's, until the task writes them: `sweepPlaceholders`
- * takes back the ones it never touched. `withheld` names the linked
- * dependencies a cached task was denied, for the hint a denial under one
- * earns (`withheldLinkLine`).
- */
-export interface SandboxRequest {
-  sandbox: NonNullable<ExecuteRequest['sandbox']>
-  placeholders: Placeholder[]
-  withheld: WithheldLink[]
-  /** Ignored paths no task declares in a keyed project a link or read grant reaches (canonical), by its dir as vx holds it. */
-  unkeyed: Array<{ dir: string; path: string }>
-  /** The keyed projects a link or read grant reaches, by their dirs as vx holds them, with their nested projects' (canonical) (Linux, as `unkeyed`). */
-  reached: Array<{ dir: string; nested: string[] }>
-}
-
-/** An empty file vx created for a bind, and its mtime at creation. */
-export interface Placeholder {
-  path: string
-  mtimeMs: number
-}
-
-/** A workspace link whose target the task's key does not answer for. */
-export interface WithheldLink {
-  /** The canonical target, inside the workspace root. */
-  dir: string
-  /** The name it is installed under (`@x/ui`). */
-  name: string
-  /** The target and the link, workspace-relative POSIX, for the hint. */
-  target: string
-  link: string
 }
 
 /**
@@ -1618,100 +1552,6 @@ async function denyAround(dir: string, keep: readonly string[]): Promise<string[
 /** `~/x` against the user's home; anything else unchanged. */
 function expandHome(p: string): string {
   return p.startsWith('~') ? path.join(homedir(), p.slice(1)) : p
-}
-
-/** Where a command may have written: nothing a key reads, its own project, or any project. */
-export type WriteReach = 'none' | 'project' | 'workspace'
-
-/**
- * Where a task that ran a command may have written files no declaration
- * names — the files whose run-start facts (the git snapshot, its index
- * OIDs) a later key must not reuse (item 743).
- *
- * A cached task declares its outputs and is held to them: its save checks
- * them. A task with no `cache: true` is held to nothing, even when it
- * declares outputs, so it may have written anywhere `commandWriteReach` says. An unsandboxed write into another project is
- * out of contract, as it is for a cached task.
- */
-export function undeclaredWriteReach(node: TaskNode, workspaceRoot: string): WriteReach {
-  if (node.config.cache === true) return 'none'
-  // Its declared workspace outputs are in contract, and no save marks them:
-  // a dependant in the project they land in was keyed on the run-start bytes.
-  if ((node.config.outputs?.workspaceFiles?.length ?? 0) > 0) return 'workspace'
-  return commandWriteReach(node, workspaceRoot)
-}
-
-/**
- * Where a task's command may write at all: anywhere in its own project
- * (`'project'`), unless a sandbox bounds it — no write grant writes nothing
- * a key reads (`'none'`), and a grant that leaves the project for elsewhere
- * in the workspace reaches every project (`'workspace'`). A grant outside
- * the workspace reaches no input. A cached task's reach is where it may
- * rewrite its own inputs in place (a formatter), which the stability gate
- * reads (stable-keys.ts).
- */
-export function commandWriteReach(node: TaskNode, workspaceRoot: string): WriteReach {
-  const exec = node.config.exec
-  if (exec === undefined) return 'none'
-  if (exec.sandbox === undefined) return 'project'
-  let reach: 'none' | 'project' = 'none'
-  for (const grant of exec.sandbox.allow?.write ?? []) {
-    const abs = path.resolve(node.projectDir, expandHome(grantPrefix(grant)))
-    if (atOrUnder(abs, node.projectDir)) reach = 'project'
-    else if (atOrUnder(abs, workspaceRoot) || atOrUnder(workspaceRoot, abs)) return 'workspace'
-  }
-  return reach
-}
-
-/**
- * Where a sandboxed command's write grants let it write in its own
- * project, as project-relative globs, so a same-project reader is checked
- * against them as against declared outputs (A-20): the server granted
- * `node_modules/.vite/` reaches an e2e reading `e2e/**` nowhere. A literal
- * without a trailing `/` counts as its directory (Linux binds a file
- * grant's whole directory). Undefined when a grant is the project itself:
- * then anywhere. A grant outside the project is not here
- * (`commandWriteReach`).
- */
-export function grantedWriteGlobs(node: TaskNode): string[] | undefined {
-  const globs: string[] = []
-  for (const grant of node.config.exec?.sandbox?.allow?.write ?? []) {
-    const prefix = grantPrefix(grant)
-    const literal = !BUN_GLOB_WILDCARDS.test(grant) && !namesDirectory(grant)
-    const dir = literal ? path.dirname(prefix) : prefix
-    const abs = path.resolve(node.projectDir, expandHome(dir))
-    if (!atOrUnder(abs, node.projectDir)) continue
-    const rel = relPosix(node.projectDir, abs)
-    if (rel === '') return undefined
-    globs.push(`${rel}/**`)
-  }
-  return globs
-}
-
-/**
- * May this task's command rewrite a root file a plugin claims (`claimed`:
- * a lockfile, `pnpm-workspace.yaml`)? Those sit at the workspace root, so
- * an unsandboxed task may only when the root is its own project (`pnpm
- * install` without `--frozen-lockfile` in a root task); a sandboxed one
- * when a write grant covers one. Anyone else writing there crosses a
- * project boundary, out of contract. With nothing claimed, no key folds a
- * root file this way.
- */
-export function mayWriteFingerprint(
-  node: TaskNode,
-  workspaceRoot: string,
-  claimed: readonly string[],
-): boolean {
-  const exec = node.config.exec
-  if (exec === undefined || claimed.length === 0) return false
-  if (exec.sandbox === undefined) return node.projectDir === workspaceRoot
-  for (const grant of exec.sandbox.allow?.write ?? []) {
-    const abs = path.resolve(node.projectDir, expandHome(grantPrefix(grant)))
-    for (const f of claimed) {
-      if (atOrUnder(path.join(workspaceRoot, f), abs)) return true
-    }
-  }
-  return false
 }
 
 let devTmpAnswer: { from: string; dir: string | undefined } | undefined

@@ -10,8 +10,12 @@ import { describe, expect, it } from 'bun:test'
 import { headingSlugs, proseLinks } from './helpers/markdown-anchors.js'
 import { relPosix } from '../src/util/index.js'
 import { setting } from '../src/settings.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 const pkg = path.resolve(import.meta.dir, '..')
+/** Core's source, and the sandbox plugin's, which sandbox.md documents (M, 2026-12-20). */
+const SOURCES = [path.join(pkg, 'src'), SANDBOX_SRC]
+const sourceFiles = (): string[] => SOURCES.flatMap((d) => walk(d, '.ts'))
 
 function walk(dir: string, ext: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -117,9 +121,9 @@ describe('every camelCase name a module page quotes is in the source', () => {
   ])
   it('each one is a word of src/, tests/ or scripts/', () => {
     const words = new Set<string>()
-    for (const dir of ['src', 'tests', 'scripts']) {
+    for (const dir of [...SOURCES, path.join(pkg, 'tests'), path.join(pkg, 'scripts')]) {
       for (const ext of ['.ts', '.json']) {
-        for (const f of walk(path.join(pkg, dir), ext)) {
+        for (const f of walk(dir, ext)) {
           if (f === import.meta.path) continue
           for (const w of readFileSync(f, 'utf8').match(/[A-Za-z_$][\w$]*/g) ?? []) words.add(w)
         }
@@ -147,7 +151,7 @@ describe('every camelCase name a module page quotes is in the source', () => {
 describe("every declaration a module page's ts block shows is in src/", () => {
   it('each function, class, interface, type and const it declares exists', () => {
     const declared = new Set<string>()
-    for (const f of walk(path.join(pkg, 'src'), '.ts')) {
+    for (const f of sourceFiles()) {
       for (const m of readFileSync(f, 'utf8').matchAll(
         /\b(?:function|class|interface|type|const|let)\s+([A-Za-z_]\w*)/g,
       )) {
@@ -196,7 +200,7 @@ describe("a module page's ts block gives each function the parameters src does",
   const decl = /\bfunction\s+(\w+)\s*(?:<[^(]*?>)?\(/g
   it('each documented function has as many parameters as its one declaration', () => {
     const counts = new Map<string, number[]>()
-    for (const f of walk(path.join(pkg, 'src'), '.ts')) {
+    for (const f of sourceFiles()) {
       const t = uncomment(readFileSync(f, 'utf8'))
       for (const m of t.matchAll(/export (?:async )?function\s+(\w+)\s*(?:<[^(]*?>)?\(/g)) {
         const n = arity(t, m.index! + m[0].length - 1)

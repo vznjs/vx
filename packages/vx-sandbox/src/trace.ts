@@ -4,10 +4,12 @@
 // platforms: SRT's store records, collected per command (`collectRecords`).
 
 import { createConnection } from 'node:net'
-import { shellQuote, type SandboxViolation } from '../exec/index.js'
 import { observePath } from './seccomp-helper.js'
-import { executablePath, helperEnv, taskShell, notify } from '../util/index.js'
 import type { SrtModule } from './session.js'
+import { sandboxHost } from '@vzn/vx'
+import type { SandboxViolation } from '@vzn/vx'
+
+const { shellQuote, executablePath, helperEnv, taskShell, notify } = sandboxHost
 
 /**
  * The in-sandbox watcher's body: each signal name vx writes down fd 3 goes

@@ -9,10 +9,11 @@ import { realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
-import { deniedCalls, observedWrites } from '../src/sandbox/violations.js'
+import { deniedCalls, observedWrites } from '@vzn/vx-sandbox/testing'
 import { envFlag } from './helpers/env.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
-const dir = path.join(import.meta.dir, '..', 'src', 'sandbox', 'observe')
+const dir = path.join(SANDBOX_SRC, 'observe')
 const arch = process.arch === 'x64' || process.arch === 'arm64' ? process.arch : undefined
 const helper = path.join(dir, `vx-observe-${arch}`)
 

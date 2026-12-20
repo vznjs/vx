@@ -1,24 +1,15 @@
 // The checks behind `probeSandbox` (session.ts): whether this host can
 // sandbox at all, and why not in the user's terms when it cannot.
 
+import type { SandboxAvailability } from '@vzn/vx'
 import path from 'node:path'
 import os from 'node:os'
-import {
-  ESSENTIAL_ENV,
-  helperDirs,
-  helperEnv,
-  taskShell,
-  isTmpdirRefusal,
-  TMPDIR_HINT,
-} from '../util/index.js'
 import type { SrtModule } from './session.js'
 import { sandboxTmpdir } from './tmp.js'
+import { sandboxHost } from '@vzn/vx'
 
-export interface SandboxAvailability {
-  available: boolean
-  /** Reason it isn't available (platform / missing deps). Empty when available. */
-  reason: string
-}
+const { ESSENTIAL_ENV, helperDirs, helperEnv, taskShell, isTmpdirRefusal, TMPDIR_HINT } =
+  sandboxHost
 
 /**
  * Can a seatbelt policy be applied in THIS process at all?

@@ -52,6 +52,7 @@ import { DEFAULT_BUILD, parseDependencySpec } from '../graph/index.js'
 import { workspaceFile } from '../handoff.js'
 import { applyConfigHooks, applyDiscoverHooks, applyProjectHooks, hasHook } from './plugin-host.js'
 import type { BranchFacts, VxPlugin } from './plugin.js'
+import { setSandboxRuntime } from '../sandbox/index.js'
 import { freezeDeep, readOnly } from './read-only.js'
 import { holdLockFiles } from './run-lock.js'
 import { type ExtraHashes, withExtraHashes } from './lockfile-claim.js'
@@ -89,6 +90,7 @@ export async function loadWorkspacePlugins(
     }
   }
   const plugins = (loaded?.plugins ?? []) as readonly VxPlugin[]
+  setSandboxRuntime(plugins.find((p) => p.sandbox !== undefined)?.sandbox)
   const branch: BranchFacts = {}
   const settingPlugins = new Map<string, string>()
   if (loaded === null || !hasHook(plugins, 'config')) {
@@ -479,6 +481,10 @@ export async function loadProjects(args: LoadProjectsArgs): Promise<LoadedProjec
   // a stale hit). Only `vx lock` runs the hooks; a run follows what it
   // recorded.
   const hooks = args.lock === true && hasHook(plugins, 'project')
+  // M 2026-12-20: core knows no sandbox. With no plugin to run
+  // `exec.sandbox`, a run runs each task as written without it; the lock
+  // keeps what the config says.
+  const noSandbox = args.lock !== true && !plugins.some((p) => p.sandbox !== undefined)
   const stage = hooks ? new Map<string, ProjectConfig>() : undefined
   // Asked only when a config is to be read: a run whose every project the
   // CLI's selection pass staged never parses the lock.
@@ -760,7 +766,7 @@ export async function loadProjects(args: LoadProjectsArgs): Promise<LoadedProjec
         config = JSON.parse(JSON.stringify(config))
         stage!.set(meta.dir, config)
       }
-      const built = withDefaultBuild(config)
+      const built = withDefaultBuild(noSandbox ? unsandboxed(config) : config)
       const named = rootName === undefined ? built : rootSpelled(built, rootName)
       projects.set(meta.name, { name: meta.name, dir: meta.dir, config: named })
       for (const name of crossDepProjects(named)) {
@@ -773,6 +779,18 @@ export async function loadProjects(args: LoadProjectsArgs): Promise<LoadedProjec
   return stage === undefined
     ? { projects, configured, ...left }
     : { projects, configured, stage, reads: reads!, ...left }
+}
+
+/** `config` with no task's `exec.sandbox`; the same object when none has one. */
+function unsandboxed(config: ProjectConfig): ProjectConfig {
+  let tasks: NonNullable<ProjectConfig['tasks']> | undefined
+  for (const [name, task] of Object.entries(config.tasks ?? {})) {
+    if (task.exec?.sandbox === undefined) continue
+    const { sandbox: _, ...exec } = task.exec
+    tasks ??= { ...config.tasks }
+    tasks[name] = { ...task, exec }
+  }
+  return tasks === undefined ? config : { ...config, tasks }
 }
 
 function withDefaultBuild(config: ProjectConfig): ProjectConfig {

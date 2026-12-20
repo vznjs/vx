@@ -6,6 +6,5 @@ src/cache-scope.ts
 src/gitlab.ts
 src/index.ts
 src/plugin.ts
-src/setup.ts
 src/sink.ts
 src/summary.ts

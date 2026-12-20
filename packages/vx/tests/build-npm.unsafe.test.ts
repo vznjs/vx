@@ -261,14 +261,17 @@ describe('the published plugin packages', async () => {
     ])
   })
 
-  // The binary embeds the sandbox runtime, so npm fetched ~12 MB for no
-  // one: @vzn/vx names it only as an optional peer (M, 2026-12-19).
-  it('@vzn/vx installs no sandbox runtime: it is an optional peer', async () => {
+  // The sandbox is a plugin (M, 2026-12-20): @vzn/vx names no sandbox
+  // runtime at all, and @vzn/vx-sandbox depends on it.
+  it('@vzn/vx names no sandbox runtime; @vzn/vx-sandbox depends on it', async () => {
     const m = (await Bun.file(path.join(mainDir, 'package.json')).json()) as Record<string, any>
     const srt = '@anthropic-ai/sandbox-runtime'
-    expect([m.dependencies?.[srt], m.optionalDependencies?.[srt]]).toEqual([undefined, undefined])
-    expect(m.peerDependencies?.[srt]).toMatch(/^\^0\./)
-    expect(m.peerDependenciesMeta?.[srt]).toEqual({ optional: true })
+    const named = (p: Record<string, any>) =>
+      ['dependencies', 'optionalDependencies', 'peerDependencies'].map((k) => p[k]?.[srt])
+    expect(named(m)).toEqual([undefined, undefined, undefined])
+    const sb = emitted.find((e) => e.name === '@vzn/vx-sandbox')!
+    const s = (await Bun.file(path.join(sb.dir, 'package.json')).json()) as Record<string, any>
+    expect(s.dependencies?.[srt]).toMatch(/^\^0\./)
   })
 
   it('ship every file they declare, with every bin still executable', async () => {

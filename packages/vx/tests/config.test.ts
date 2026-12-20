@@ -385,6 +385,7 @@ describe('the plugin vocabulary config.ts owns', () => {
       'schedule',
       'admit',
       'executor',
+      'sandbox',
       'cache',
       'telemetry',
       'output',
@@ -394,10 +395,10 @@ describe('the plugin vocabulary config.ts owns', () => {
     ])
   })
 
-  it('PLUGIN_FUNCTION_HOOKS is every hook except the two that are objects', () => {
+  it('PLUGIN_FUNCTION_HOOKS is every hook except the three that are objects', () => {
     // The loader demands a function of each of these, so membership decides
-    // what it refuses: `commands` is a record and `fingerprint` a claim
-    // object, and admitting either would reject a legal plugin.
+    // what it refuses: `commands` is a record, `fingerprint` a claim
+    // object and `sandbox` a runtime, and admitting any would reject a legal plugin.
     expect([...PLUGIN_FUNCTION_HOOKS]).toEqual([
       'config',
       'discover',
@@ -418,7 +419,7 @@ describe('the plugin vocabulary config.ts owns', () => {
     // added to PLUGIN_HOOKS cannot quietly go missing here.
     const all: readonly string[] = PLUGIN_HOOKS
     const fns: readonly string[] = PLUGIN_FUNCTION_HOOKS
-    expect(all.filter((h) => !fns.includes(h))).toEqual(['fingerprint', 'commands'])
+    expect(all.filter((h) => !fns.includes(h))).toEqual(['fingerprint', 'sandbox', 'commands'])
     expect(fns.filter((h) => !all.includes(h))).toEqual([])
   })
 })

@@ -8,9 +8,6 @@ GitHub Actions and GitLab CI integration for [`@vzn/vx`](https://vznjs.github.io
 - **Branch and cache scope**: name the run's branch and cache scope from
   the CI event, and the base commit a bare `--affected` compares with
   ([below](#cache-scope)).
-- **Sandbox runtime**: `vx setup github` / `vx setup gitlab` installs
-  and proves the OS sandbox on the runner
-  ([below](#the-sandbox-runtime-vx-setup)).
 - **Job summary**: `github()` writes each `vx run` that starts its tasks
   as a summary on the workflow run page.
 
@@ -251,83 +248,6 @@ A remote reads these refs, in order:
 3. The default branch: `baseBranch`, else `CI_DEFAULT_BRANCH`.
 
 A merge train reads only its target.
-
-## The sandbox runtime: `vx setup`
-
-A task that declares `exec.sandbox` needs the OS sandbox on the machine
-that runs it. One step before vx runs sets it up:
-
-```yaml
-# GitHub Actions
-- run: bun vx setup github
-```
-
-```yaml
-# GitLab CI
-script:
-  - bun vx setup gitlab
-```
-
-- On Linux the sandbox is bubblewrap, socat, strace and ripgrep, with
-  bwrap allowed its user namespaces.
-- On macOS the sandbox is built in and the step does nothing.
-- The step installs what is missing, by apt-get with sudo, or apk.
-- It lets bwrap make user namespaces where AppArmor restricts them
-  (Ubuntu 24+).
-- Ubuntu 26's `bwrap-userns-restrict` profile is replaced, as it strips
-  the namespace the sandbox nests.
-- It proves bwrap starts a sandbox, failing the step if it cannot.
-
-The packages it fetched stay in a directory the job's cache can keep:
-
-- `~/.cache/vx/setup-debs` on Actions.
-- `.vx-setup-debs` under `CI_PROJECT_DIR` on GitLab.
-- Or `--debs <dir>`.
-
-<details>
-<summary>Details: reusing the fetched packages</summary>
-
-- When that directory holds the packages, they install with no index
-  fetch.
-- They are fetched again when they do not install (an older image's) or
-  leave a tool missing (one that image had already).
-- The directory holds a `*` `.gitignore`, so no task's inputs read it.
-  On GitLab it sits in the checkout.
-- On Actions, the step's outputs, written to `GITHUB_OUTPUT`, are
-  `fetched` and `key`. So a cache step saves only what it fetched.
-- `key` is `vx-setup-debs-<RUNNER_OS>-<RUNNER_ARCH>-<image>-<version>`,
-  the runner image's, which the restore prefix below finds.
-
-</details>
-
-Save only from the default branch's own runs:
-
-- The restored debs install as root with `dpkg -i`, which checks no
-  signature.
-- A restore takes the newest key of the prefix.
-- So a pull request's code saving there would reach every later job.
-
-```yaml
-- uses: actions/cache/restore@v5
-  with:
-    path: ~/.cache/vx/setup-debs
-    key: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}
-    restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
-- id: setup
-  run: bun vx setup github
-- if: steps.setup.outputs.fetched == 'true' && github.ref == 'refs/heads/main'
-  uses: actions/cache/save@v5
-  with:
-    path: ~/.cache/vx/setup-debs
-    key: ${{ steps.setup.outputs.key }}
-```
-
-The verb is the plugin's. Core has no `setup` verb.
-
-- `vx setup github` exists where `github()` is declared and the job is
-  on Actions.
-- `vx setup gitlab` exists where `gitlab()` is declared and the job is
-  on GitLab CI.
 
 ## How it works
 

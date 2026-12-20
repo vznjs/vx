@@ -1,17 +1,16 @@
-// The published vx is a compiled binary, and SRT's Linux seccomp helper
-// (`apply-seccomp`) is a file SRT looks for beside its own, then under
-// `npm root -g`. The binary bundles SRT's JS without its `vendor/`, so
-// 0.0.655 found no helper: no write observer and no AF_UNIX block. A
-// refused write was reported by nothing (`tsc`: "EROFS … mkdir dist", no
-// word of the sandbox, no fix), and every sandboxed run spawned npm to
-// ask. Source runs found the vendored file, so no test saw it.
+// The published vx is a compiled binary, and the sandbox is a plugin
+// (`@vzn/vx-sandbox`) it loads from the workspace's install. Its helpers
+// (SRT's `apply-seccomp`, vx's observer) are files of that install: a
+// compiled vx must find them there and run them in place, or a refused
+// write is reported by nothing (0.0.655: "EROFS … mkdir dist", no word of
+// the sandbox, no fix). Built as the release builds it (vx.config.ts).
 
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { applySeccompPath } from '../src/sandbox/seccomp-helper.js'
+import { applySeccompPath } from '@vzn/vx-sandbox/testing'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 
@@ -40,7 +39,23 @@ describe.skipIf(!available || process.platform !== 'linux')('a compiled vx', () 
     tmp = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-compiled-sb-')))
     bin = path.join(tmp, 'vx')
     const built = Bun.spawnSync({
-      cmd: [process.execPath, 'build', '--compile', 'src/bin.ts', '--outfile', bin],
+      cmd: [
+        process.execPath,
+        'build',
+        '--compile',
+        '--no-compile-autoload-dotenv',
+        '--no-compile-autoload-bunfig',
+        '--compile-autoload-package-json',
+        '--compile-autoload-tsconfig',
+        '--minify',
+        '--bytecode',
+        '--compile-jit-policy=16',
+        '--format=esm',
+        '--splitting',
+        'src/bin.ts',
+        '--outfile',
+        bin,
+      ],
       cwd: pkg,
       stderr: 'pipe',
     })
@@ -76,50 +91,19 @@ describe.skipIf(!available || process.platform !== 'linux')('a compiled vx', () 
     expect(r.code).toBe(1)
   }, 60_000)
 
-  it('copies each helper out once, as this user’s own file', () => {
-    const dir = path.join(tmp, 'xdg', 'vx', 'helpers')
-    const all = readdirSync(dir).sort()
-    // Hidden from git: a cache home inside a task's inputs keys none of it.
-    expect(all[0]).toBe('.gitignore')
-    const names = all.slice(1)
-    // The runtime's seccomp helper, and vx's own observer.
-    expect(names.map((n) => n.replace(/-[^-]+$/, ''))).toEqual([
-      'apply-seccomp',
-      `vx-observe-${process.arch}`,
-    ])
-    const stats = (): number[] => names.map((n) => statSync(path.join(dir, n)).mtimeMs)
-    const before = stats()
-    expect([
-      ...names.map((n) => statSync(path.join(dir, n)).mode & 0o777),
-      statSync(dir).mode & 0o777,
-    ]).toEqual([0o755, 0o755, 0o700])
-    vx('run', 'leak', '--all')
-    expect(stats()).toEqual(before)
-  }, 60_000)
-
-  // The helpers copied out under a cache home inside the workspace were
-  // hidden with the rest of it: a task granted only `src` failed exit 127,
-  // "apply-seccomp: No such file or directory" (2026-12-14).
-  it('runs a task whose grants leave out a cache home inside the workspace', () => {
+  // Run in place from the plugin's install: nothing copied out, so a task
+  // granted only `src` still reaches them (2026-12-14: copies under a cache
+  // home inside the workspace were hidden, exit 127).
+  it('runs the helpers in place, copying none out', () => {
     const r = run({ XDG_CACHE_HOME: path.join(root, '.cache') }, 'run', 'narrow', '--all')
     expect(r.out).not.toContain('No such file or directory')
     expect(r.code).toBe(0)
-  }, 60_000)
-
-  it('falls back to the temp dir where the cache home cannot be written', () => {
-    const t = path.join(tmp, 't')
-    mkdirSync(t)
-    const r = run({ XDG_CACHE_HOME: '/proc/none', TMPDIR: t }, 'run', 'leak', '--all')
-    expect(r.out).toContain('a write no grant covers')
-    expect(readdirSync(path.join(t, `vx-helpers-${process.getuid!()}`))).toHaveLength(3)
+    expect(existsSync(path.join(root, '.cache', 'vx', 'helpers'))).toBe(false)
   }, 60_000)
 })
 
-it.skipIf(process.platform !== 'linux')(
-  'from source the helper is SRT’s vendored file',
-  async () => {
-    const p = await applySeccompPath()
-    expect(p).toMatch(/sandbox-runtime\/vendor\/seccomp\/(x64|arm64)\/apply-seccomp$/)
-    expect(existsSync(p!)).toBe(true)
-  },
-)
+it.skipIf(process.platform !== 'linux')('the seccomp helper is SRT’s vendored file', async () => {
+  const p = await applySeccompPath()
+  expect(p).toMatch(/sandbox-runtime\/vendor\/seccomp\/(x64|arm64)\/apply-seccomp$/)
+  expect(existsSync(p!)).toBe(true)
+})

@@ -18,6 +18,18 @@ const LOCKFILE = path.join(
   'src',
   'index.ts',
 )
+// A case's exec.sandbox runs through the sandbox plugin, as a user's would.
+const SANDBOX = path.join(
+  import.meta.dir,
+  '..',
+  '..',
+  '..',
+  '..',
+  'packages',
+  'vx-sandbox',
+  'src',
+  'index.ts',
+)
 const VX = 'node_modules/.bin/vx'
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -55,7 +67,7 @@ export const vx: Adapter = {
     await mkdir(path.join(dir, '.vx'), { recursive: true })
     await writeFile(
       path.join(dir, '.vx', 'workspace.mjs'),
-      `import { bun } from ${JSON.stringify(LOCKFILE)}\nexport default { plugins: [bun()]${ws.sharedOutputs ? ', run: { rules: { exclusiveOutputs: false } }' : ''} }\n`,
+      `import { bun } from ${JSON.stringify(LOCKFILE)}\nimport { sandbox } from ${JSON.stringify(SANDBOX)}\nexport default { plugins: [bun(), sandbox()]${ws.sharedOutputs ? ', run: { rules: { exclusiveOutputs: false } }' : ''} }\n`,
     )
     for (const [name, p] of Object.entries(ws.projects)) {
       const tasks = Object.fromEntries(

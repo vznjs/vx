@@ -4,7 +4,7 @@
 // passing; a base timed on the same box at the same minute is the reference
 // that moves with nothing but the change.
 
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { vxCompileEntries, vxCompileFlags } from './compile-entries.js'
@@ -187,10 +187,20 @@ export function buildBase(repo: string, sha: string, outfile: string): void {
     // bench's own link to core (the sandbox grants that path, not
     // packages/vx): a base that moved one is timed with the head's copy, as
     // no lockfile lives in packages/vx.
-    symlinkSync(
+    // A base from before the sandbox moved out of core imports its runtime
+    // itself: the plugin's install lends what core's lacks.
+    const modules = path.join(src, 'packages/vx/node_modules')
+    mkdirSync(modules)
+    for (const from of [
       path.join(import.meta.dir, 'node_modules/@vzn/vx/node_modules'),
-      path.join(src, 'packages/vx/node_modules'),
-    )
+      path.join(repo, 'packages/vx-sandbox/node_modules'),
+    ]) {
+      if (!existsSync(from)) continue
+      for (const name of readdirSync(from)) {
+        if (!existsSync(path.join(modules, name)))
+          symlinkSync(path.join(from, name), path.join(modules, name))
+      }
+    }
     run(
       [
         'bun',

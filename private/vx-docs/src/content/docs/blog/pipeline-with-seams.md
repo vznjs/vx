@@ -60,6 +60,7 @@ run and `commands` for new verbs.
 | `schedule`    | Return a priority per ready task.                                                          |
 | `admit`       | Vet each local dispatch against what is running right now; `false` holds the task.         |
 | `executor`    | Decide where one task's command runs.                                                      |
+| `sandbox`     | Wall a sandboxed task in: the one sandbox runtime (`@vzn/vx-sandbox`).                     |
 | `cache`       | Provide a remote where artifacts live.                                                     |
 | `telemetry`   | Receive plain-data run records. Cannot change behaviour, by construction.                  |
 | `output`      | Return a Logger that draws the run's terminal output in place of vx's.                     |

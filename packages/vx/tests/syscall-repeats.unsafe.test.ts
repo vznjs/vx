@@ -39,6 +39,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { Cache } from '../src/cache/index.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 import { isInline } from './helpers/stored-artifact.js'
 import { addProject, gitIn, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 
@@ -62,14 +63,14 @@ interface Call {
 }
 
 /**
- * Run `script` (TypeScript, may import from `SRC`) under strace; return the
+ * Run `script` (TypeScript, may import from `$SRC` or `$SANDBOX`) under strace; return the
  * file-system calls of the bun process itself — every thread of it, and
  * none of the children it spawned (a process that went on to execve).
  */
 async function trace(dir: string, script: string): Promise<Call[]> {
   const file = path.join(dir, `script-${Math.random().toString(36).slice(2)}.ts`)
   const log = `${file}.strace`
-  await writeFile(file, script.replaceAll('$SRC', SRC))
+  await writeFile(file, script.replaceAll('$SANDBOX', SANDBOX_SRC).replaceAll('$SRC', SRC))
   const p = Bun.spawnSync({
     cmd: [
       strace!,
@@ -692,7 +693,7 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
       const calls = await trace(
         dir,
         `
-        import { refusedWrites } from '$SRC/sandbox/violations.js'
+        import { refusedWrites } from '$SANDBOX/violations.js'
         const v = refusedWrites(${JSON.stringify(records)}, [${JSON.stringify(path.join(root, 'out'))}])
         if (v.length !== 1) throw new Error(JSON.stringify(v))
         `,
@@ -721,7 +722,7 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
       const calls = await trace(
         dir,
         `
-        import { sandboxFix } from '$SRC/sandbox/fix.js'
+        import { sandboxFix } from '$SANDBOX/fix.js'
         const vs = ${JSON.stringify(vs)}.map((v) => ({ ...v, timestamp: new Date() }))
         const f = sandboxFix(vs, ${JSON.stringify(project)}, ${JSON.stringify(path.dirname(project))}, undefined, { files: ['f'] }, [], { files: [] })
         if (f?.write.length !== 1 || f.read.length === 0) throw new Error(JSON.stringify(f))

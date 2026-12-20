@@ -15,6 +15,7 @@ import {
 } from '../cache/index.js'
 import { PLUGIN_PACKAGE, type ProjectConfig, type WorkspaceConfig } from '../config.js'
 import type { TaskExecutor } from '../exec/index.js'
+import type { SandboxRuntime } from '../sandbox/index.js'
 import type { TaskNode, TaskOutcome, TaskStatus } from '../graph/index.js'
 import {
   errorCode,
@@ -194,6 +195,14 @@ export interface VxPlugin {
    * runs here. Persistent tasks never reach an executor.
    */
   executor?(ctx: ExecutorContext): TaskExecutor | undefined | Promise<TaskExecutor | undefined>
+
+  /**
+   * Run sandboxed tasks: the runtime behind every task's `exec.sandbox`.
+   * One per workspace; without one a run runs each task without its
+   * `exec.sandbox`. Core keeps the config and its types; the runtime
+   * decides how a grant is enforced.
+   */
+  readonly sandbox?: SandboxRuntime
 
   // --- OBSERVE-ONLY capability (cannot change behavior — by construction) ---
 

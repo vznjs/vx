@@ -72,7 +72,7 @@ package manager's members), `project` (a project's tasks),
 lockfile claimed and keyed per project), `measures` (what a plugin
 times beside the tasks), `schedule` (which ready task
 runs first), `admit` (whether it runs now), `executor` (where one
-task's command runs), `cache` (where artifacts live), `telemetry`
+task's command runs), `sandbox` (what walls it), `cache` (where artifacts live), `telemetry`
 (where run records go), `output` (who draws the terminal), `commands`
 (which verbs exist), with `setup`
 and `teardown` around the run — and applies **none** of them by
@@ -226,14 +226,15 @@ contract, and cross-module imports go through it only, enforced by
 | `memo/`         | what a warm run remembers: file hashes, folds, lockfile parses, output stamps             |
 | `index-db/`     | cache.db's one schema and its SQLite helpers                                              |
 | `exec/`         | per-task execution primitives (spawn, env, kill tree), the executor contract              |
-| `sandbox/`      | a task's sandbox: the request, the run under bwrap or seatbelt, the violations            |
+| `sandbox/`      | the sandbox seam: exec.sandbox run by the declared plugin (`@vzn/vx-sandbox`)             |
 | `ui/`           | the only module that draws: tokens, components, panels, the streams                       |
 | `util/`         | small shared helpers                                                                      |
 
 Every source file is documented under [`modules/`](./modules/). Tests live
 in `tests/`. The published plugin packages are `@vzn/vx-reapi` (Bazel
 remote cache and remote execution), `@vzn/vx-otel` (OpenTelemetry
-traces, metrics and logs), `@vzn/vx-ci` (job summary),
+traces, metrics and logs), `@vzn/vx-sandbox` (the sandbox that runs
+`exec.sandbox`), `@vzn/vx-ci` (job summary),
 `@vzn/vx-lockfile` (per-project keys from the package manager's
 lockfile), `@vzn/vx-history` (order by the critical path
 learned from run history) and `@vzn/vx-migrate` (migration from Turbo or Nx:

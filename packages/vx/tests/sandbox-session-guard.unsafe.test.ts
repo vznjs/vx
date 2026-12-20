@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { isAlive, waitForDead } from './helpers/alive.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 const TIMEOUT = 60_000
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
@@ -173,7 +174,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
       'leaves no bridge socat running',
       async () => {
         const script = path.join(root, 'cut.ts')
-        const exec = path.resolve(import.meta.dir, '../src/sandbox/session.ts')
+        const exec = path.join(SANDBOX_SRC, 'session.ts')
         await writeFile(
           script,
           `

@@ -229,6 +229,9 @@ describe('package boundaries', () => {
       // through core's restore gate, so both refuse the same names.
       'restorableOutput',
       'run',
+      // Widened 2026-12-20: the sandbox left core for @vzn/vx-sandbox (M),
+      // which runs on core's internals it reaches through this one object.
+      'sandboxHost',
       // Widened 2026-10-28: `@vzn/vx-dte`'s github() refuses to hand a
       // worker, as a shown dispatch input, a value core would mask.
       'secretNamed',

@@ -245,7 +245,7 @@ stateDiagram-v2
 
 ## 7. Sandboxed task — violation → failure
 
-Owner: `sandbox/runtime.ts` (SRT wrapper). Activation is
+Owner: `sandbox/seam.ts` (the declared runtime, `@vzn/vx-sandbox`'s SRT wrapper). Activation is
 per-task (`exec.sandbox`), no workspace inheritance. Baseline policy:
 read and write nothing, deny-read = workspace root; core adds
 `node_modules` and the workspace packages linked there (never a link to

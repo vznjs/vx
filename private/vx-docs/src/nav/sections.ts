@@ -199,6 +199,7 @@ const SIDEBAR_GROUPS: Record<'Docs', SidebarItem[]> = {
         { label: '@vzn/vx-migrate', link: '/plugins/vx-migrate/' },
         { label: '@vzn/vx-otel', link: '/plugins/vx-otel/' },
         { label: '@vzn/vx-reapi', link: '/plugins/vx-reapi/' },
+        { label: '@vzn/vx-sandbox', link: '/plugins/vx-sandbox/' },
         { label: '@vzn/vx-history', link: '/plugins/vx-history/' },
         { label: '@vzn/vx-cache', link: '/plugins/vx-cache/' },
         { label: '@vzn/vx-cache-server', link: '/plugins/vx-cache-server/' },

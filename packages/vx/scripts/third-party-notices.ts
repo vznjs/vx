@@ -89,8 +89,11 @@ export async function renderNotices(bunVersion: string, bunLicense: string): Pro
   return [
     'Third-party notices for the vx binary\n\n' +
       'The vx binary (the @vzn/vx-<platform> npm packages and the GitHub release\n' +
-      'assets) is vx compiled with Bun. It embeds the Bun runtime and the npm\n' +
-      'packages below; their licenses follow. vx itself is MIT (LICENSE).\n\n' +
+      (pkgs.length === 0
+        ? 'assets) is vx compiled with Bun. It embeds the Bun runtime; its license\n' +
+          'follows. vx itself is MIT (LICENSE).\n\n'
+        : 'assets) is vx compiled with Bun. It embeds the Bun runtime and the npm\n' +
+          'packages below; their licenses follow. vx itself is MIT (LICENSE).\n\n') +
       `Bun v${bunVersion}\n` +
       pkgs.map((p) => `${p.name}@${p.version} (${p.license})\n`).join(''),
     section(bunTitle(bunVersion), bunLicense.trimEnd()),

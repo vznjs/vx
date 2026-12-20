@@ -30,7 +30,7 @@
 // and an unrunnable suite gets ignored rather than fixed.
 
 import { afterAll } from 'bun:test'
-import { probeSandbox, resetSandbox } from '../../src/sandbox/session.js'
+import { probeSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
 import { envFlag } from './env.js'
 
 const required = (): boolean => envFlag('VX_REQUIRE_SANDBOX')

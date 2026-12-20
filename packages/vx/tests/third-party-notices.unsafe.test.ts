@@ -37,9 +37,9 @@ describe('third-party notices', () => {
     const bun = committedBunLicense(committed, pinnedBun())
     expect(bun).toContain('JavaScriptCore')
     expect(await renderNotices(pinnedBun(), bun!)).toBe(committed)
-    // Floor: the sandbox runtime is in the binary, so a bundle walk that
-    // finds no package cannot pass.
-    expect(committed).toContain('\n@anthropic-ai/sandbox-runtime@')
+    // Core has no dependency and the sandbox is a plugin (M, 2026-12-20):
+    // the binary embeds no npm package. One joining it fails above.
+    expect(committed).not.toContain('\n@anthropic-ai/sandbox-runtime@')
   })
 
   it('render the same from the repo root, where the docs say to run it', async () => {

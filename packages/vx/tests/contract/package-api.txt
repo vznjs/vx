@@ -163,6 +163,24 @@ export class TaskLogBuffer {
   size(): number
   budgetUsed(): number
 }
+== class TaskPipes (src/exec/pipes.ts)
+export class TaskPipes {
+  readonly stdin: number | 'pipe' | 'ignore'
+  readonly stdio: readonly [number | 'pipe', number | 'pipe']
+  readonly #read: readonly number[]
+  readonly #stdinWrite: number | undefined
+  constructor(terminal?: boolean, held?: boolean)
+  spawned(): void
+  streams(
+    child: ReturnType<typeof Bun.spawn>,
+  ): [
+    ReadableStream<Uint8Array> | number | undefined,
+    ReadableStream<Uint8Array> | number | undefined,
+  ]
+  async writersLeft(): Promise<boolean>
+  close(): void
+  closeStdin(): void
+}
 == class UserError (src/util/errors.ts)
 export class UserError extends Error {
   readonly code: string
@@ -171,14 +189,53 @@ export class UserError extends Error {
   constructor(message: string, code: string)
   constructor(message: string, code = 'VX_E_REFUSED')
 }
+== const BUN_GLOB_WILDCARDS (src/util/paths.ts)
+export const BUN_GLOB_WILDCARDS = /[*?[\]{}]/
 == const cmd (src/ui/components.ts)
 export const cmd = (text: string): Inline => ({ style: 'strong', text })
 == const dim (src/ui/components.ts)
 export const dim = (text: string): Inline => ({ style: 'muted', text })
+== const ESSENTIAL_ENV (src/util/essential-env.ts)
+export const ESSENTIAL_ENV: readonly string[] = [
+  'PATH',
+  'HOME',
+  'SHELL',
+  'USER',
+  'LOGNAME',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TERM',
+  'COLORTERM',
+  'FORCE_COLOR',
+  'NO_COLOR',
+  'CI',
+  'NODE_OPTIONS',
+  'COREPACK_HOME',
+  'PNPM_HOME',
+  'RUSTUP_HOME',
+  'CARGO_HOME',
+  'GOPATH',
+  'GOMODCACHE',
+  'GOCACHE',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_STATE_HOME',
+  'XDG_RUNTIME_DIR',
+]
 == const id (src/ui/components.ts)
 export const id = (text: string): Inline => ({ style: 'id', text })
+== const jsString (src/sandbox/paths.ts)
+export const jsString = (p: string): string =>
+  p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`
 == const LOG_WIRE_VERSION (src/orchestrator/task-log-buffer.ts)
 export const LOG_WIRE_VERSION = 1
+== const MOUNT_WILDCARDS (src/sandbox/paths.ts)
+export const MOUNT_WILDCARDS = /[*?[\]]/
 == const path (src/ui/components.ts)
 export const path = (text: string): Inline => ({ style: 'strong', text })
 == const PERSISTENT_TODO (src/workspace/migration.ts)
@@ -201,6 +258,7 @@ export const PLUGIN_HOOKS = [
   'schedule',
   'admit',
   'executor',
+  'sandbox',
   'cache',
   'telemetry',
   'output',
@@ -208,6 +266,12 @@ export const PLUGIN_HOOKS = [
   'commands',
   'teardown',
 ] as const
+== const POST_EXIT_CUT_LINE (src/exec/runner.ts)
+export const POST_EXIT_CUT_LINE =
+  `[vx] output after the task's shell exited was cut: a process it left running ` +
+  `still held its stdout/stderr ${POST_EXIT_DRAIN_MS} ms later\n`
+== const POST_EXIT_DRAIN_MS (src/util/settle.ts)
+export const POST_EXIT_DRAIN_MS = 250
 == const PROJECT_CONFIG_FILENAMES (src/workspace/workspace.ts)
 export const PROJECT_CONFIG_FILENAMES = [
   'vx.config.ts',
@@ -217,19 +281,44 @@ export const PROJECT_CONFIG_FILENAMES = [
   'vx.config.cts',
   'vx.config.cjs',
 ]
+== const SANDBOXED_TASK (src/exec/runner.ts)
+export const SANDBOXED_TASK = 'sandboxed task'
+== const stagePutBack (src/cache/inputs.ts)
+export const stagePutBack = (stage: string): string => `${stage}.put-back`
 == const strong (src/ui/components.ts)
 export const strong = (text: string): Inline => ({ style: 'strong', text })
 == const TELEMETRY_SCHEMA_VERSION (src/orchestrator/telemetry.ts)
 export const TELEMETRY_SCHEMA_VERSION = 4
+== const TMPDIR_HINT (src/util/errors.ts)
+export const TMPDIR_HINT = 'point TMPDIR at a writable directory'
 == const tone (src/ui/components.ts)
 export const tone = (t: Style, text: string, bold = false): Inline =>
   bold ? { style: t, text, bold } : { style: t, text }
 == const VERSION (src/version.ts)
 export const VERSION: string = pkg.version
+== const VX_RUN_TREE_ENV (src/exec/kill-tree.ts)
+export const VX_RUN_TREE_ENV = 'VX_RUN_TREE'
+== function absolutize (src/sandbox/paths.ts)
+export function absolutize(p: string, cwd?: string): string
+== function anyTaskGlob (src/util/paths.ts)
+export function anyTaskGlob(rawPatterns: readonly string[]): (rel: string) => boolean
 == function applyMigration (src/orchestrator/migration.ts)
 export async function applyMigration(args: ApplyMigrationArgs): Promise<number>
+== function armTimeout (src/exec/runner.ts)
+export function armTimeout(
+  proc: ReturnType<typeof Bun.spawn>,
+  timeoutMs: number | undefined,
+): { timedOut: () => boolean; sigkilled: () => boolean; settle: () => Promise<void> }
+== function asTrees (src/util/paths.ts)
+export function asTrees(patterns: readonly string[]): string[]
+== function atOrUnder (src/sandbox/paths.ts)
+export function atOrUnder(p: string, dir: string): boolean
+== function braceAlternatives (src/util/paths.ts)
+export function braceAlternatives(pattern: string): string[]
 == function branchCacheScope (src/workspace/config-schema.ts)
 export function branchCacheScope(repo: string, branch: string): string
+== function closeSignalChannel (src/exec/kill-tree.ts)
+export function closeSignalChannel(child: Child): void
 == function code (src/ui/components.ts)
 export function code(frame: string): Block
 == function colorsOf (src/ui/terminal.ts)
@@ -286,8 +375,22 @@ export function defineWorkspace<T extends WorkspaceConfig>(
       watch?: Known<At<T, 'watch'>, WatchSettings>
     },
 ): T
+== function drainOrAbort (src/exec/runner.ts)
+export async function drainOrAbort(
+  streams: Promise<unknown>,
+  ac: AbortController,
+  taken: StreamTally,
+  stop?: AbortSignal,
+  writersLeft?: () => Promise<boolean>,
+): Promise<boolean>
+== function dropStage (src/cache/inputs.ts)
+export function dropStage(stage: string): void
+== function embeddedBinaryPath (src/util/embedded-binary.ts)
+export async function embeddedBinaryPath(from: EmbeddedBinary): Promise<string | undefined>
 == function excerpt (src/ui/components.ts)
 export function excerpt(title: string, body: string): Block
+== function executablePath (src/util/which.ts)
+export function executablePath(name: string): string
 == function executorFallback (src/exec/executor.ts)
 export function executorFallback(reason: string): Error
 == function exitSignal (src/exec/runner.ts)
@@ -301,30 +404,79 @@ export async function findWorkspaceRoot(
 ): Promise<string>
 == function fix (src/ui/components.ts)
 export function fix(action: Inline): Block
+== function forgetPlaceholder (src/util/placeholders.ts)
+export function forgetPlaceholder(abs: string): void
 == function gap (src/ui/components.ts)
 export function gap(): Block
+== function globOf (src/sandbox/paths.ts)
+export function globOf(pattern: string): Bun.Glob
 == function globTakenBack (src/workspace/config-schema.ts)
 export function globTakenBack(glob: string, negatives: readonly string[]): 'whole' | 'part' | null
+== function grantAlternatives (src/sandbox/paths.ts)
+export function grantAlternatives(grant: string): string[]
+== function grantPrefix (src/util/paths.ts)
+export function grantPrefix(rawGlob: string): string
+== function groupOutlives (src/exec/kill-tree.ts)
+export async function groupOutlives(child: Child, ms: number): Promise<boolean>
+== function guardLine (src/exec/kill-tree.ts)
+export function guardLine(fd: number): string
+== function guardSession (src/exec/kill-tree.ts)
+export function guardSession(pids: readonly number[], paths: readonly string[]): () => void
+== function heldBy (src/sandbox/paths.ts)
+export function heldBy(abs: string, grants: Iterable<string>, denies: readonly string[]): boolean
+== function helperDirs (src/util/embedded-binary.ts)
+export function helperDirs(): string[]
+== function helperEnv (src/util/hide-env.ts)
+export function helperEnv(): Record<string, string>
+== function holdSecret (src/util/secret-mask.ts)
+export function holdSecret(value: string): void
+== function holdStage (src/cache/inputs.ts)
+export function holdStage(stage: string): void
+== function homeDir (src/util/paths.ts)
+export function homeDir(): string | undefined
+== function homeSpelling (src/sandbox/paths.ts)
+export function homeSpelling(abs: string): string | undefined
 == function hostPlatform (src/exec/executor.ts)
 export function hostPlatform(): string
+== function ignoreDir (src/util/write-file.ts)
+export function ignoreDir(dir: string): void
 == function inline (src/ui/components.ts)
 export function inline(x: Inline, c: ColorSupport): string
 == function isCacheHit (src/graph/task-status.ts)
 export function isCacheHit(status: string): boolean
+== function isCredential (src/sandbox/paths.ts)
+export function isCredential(abs: string, stores: readonly string[]): boolean
 == function isLiteralPattern (src/util/paths.ts)
 export function isLiteralPattern(glob: string): boolean
+== function isMountableLiteral (src/sandbox/paths.ts)
+export function isMountableLiteral(grant: string): boolean
 == function isPassStatus (src/graph/task-status.ts)
 export function isPassStatus(status: string): boolean
 == function isSecretUnavailable (src/util/secrets.ts)
 export function isSecretUnavailable(err: unknown): err is SecretUnavailable
 == function isStarterConfig (src/workspace/migration.ts)
 export function isStarterConfig(file: string): boolean
+== function isTmpdirRefusal (src/util/errors.ts)
+export function isTmpdirRefusal(err: unknown): err is NodeJS.ErrnoException
+== function isUnderAny (src/sandbox/paths.ts)
+export function isUnderAny(abs: string, allow: Set<string>): boolean
 == function isUserError (src/util/errors.ts)
 export function isUserError(err: unknown): err is UserError
 == function jsonErrorAt (src/util/json-position.ts)
 export function jsonErrorAt(text: string, jsonc = false): string | undefined
+== function killTree (src/exec/kill-tree.ts)
+export function killTree(
+  child: Child,
+  signal: 'SIGINT' | 'SIGTERM' | 'SIGKILL',
+  escapees = true,
+): void
 == function line (src/ui/components.ts)
 export function line(...items: Inline[]): Block
+== function lineEnds (src/exec/runner.ts)
+export function lineEnds(
+  onStdout?: (chunk: string) => void,
+  onStderr?: (chunk: string) => void,
+):
 == function loadProjectConfig (src/workspace/project-loader.ts)
 export async function loadProjectConfig(configPath: string): Promise<ProjectConfig>
 == function loadResolvedProjects (src/orchestrator/projects.ts)
@@ -332,16 +484,24 @@ export async function loadResolvedProjects(
   workspaceRoot: string,
   opts: { scope?: 'all' | readonly string[]; warn?: (message: string) => void } = {},
 ): Promise<Map<string, ProjectEntry>>
+== function localBindingOn (src/sandbox/paths.ts)
+export function localBindingOn(c: { localBinding?: boolean | readonly number[] }): boolean
 == function localHistory (src/history/history.ts)
 export function localHistory(cache: Cache, options: LocalHistoryOptions = {}): LocalHistory
 == function lockfileClaim (src/orchestrator/lockfile-claim.ts)
 export function lockfileClaim<L = unknown>(
   options: LockfileClaimOptions<L>,
 ): LockfileClaimHooks<L>
+== function loopbackPorts (src/sandbox/paths.ts)
+export function loopbackPorts(network: true | readonly string[] | undefined): number[]
+== function lstatOrAbsent (src/util/real-path.ts)
+export function lstatOrAbsent(p: string): Stats | undefined
 == function machineMemoryBytes (src/util/cgroup.ts)
 export function machineMemoryBytes(probe: CgroupProbe = {}): number
 == function machineParallelism (src/util/cgroup.ts)
 export function machineParallelism(probe: CgroupProbe = {}): number
+== function markTree (src/exec/kill-tree.ts)
+export function markTree(child: Child, token: string): void
 == function mergeBaseWith (src/workspace/affected.ts)
 export async function mergeBaseWith(
   workspaceRoot: string,
@@ -349,12 +509,24 @@ export async function mergeBaseWith(
 ): Promise<string | undefined>
 == function missingOutputs (src/orchestrator/attempt-outputs.ts)
 export function missingOutputs(sets: readonly OutputSet[]): string[]
+== function namedHead (src/sandbox/paths.ts)
+export function namedHead(p: string): string
+== function nameDir (src/sandbox/paths.ts)
+export function nameDir(dir: string): void
+== function namedPath (src/sandbox/paths.ts)
+export function namedPath(grant: string): string | undefined
+== function namesDirectory (src/sandbox/paths.ts)
+export function namesDirectory(grant: string): boolean
 == function next (src/ui/components.ts)
 export function next(command: Inline): Block
 == function normalizeGlob (src/util/paths.ts)
 export function normalizeGlob(glob: string): string
+== function notePlaceholder (src/util/placeholders.ts)
+export function notePlaceholder(abs: string, mtimeMs: number): void
 == function notice (src/ui/components.ts)
 export function notice(p: NoticeParts): Block
+== function notify (src/util/notice.ts)
+export function notify(n: Notice): void
 == function outputCovers (src/graph/task-graph.ts)
 export function outputCovers(glob: string, file: string): boolean
 == function outputDirPrefixes (src/util/paths.ts)
@@ -374,6 +546,10 @@ export async function planRun(options: RunOptions): Promise<RunPlan>
 export async function prepareRun(options: RunOptions, log: Logger): Promise<PreparedRun>
 == function print (src/ui/terminal.ts)
 export function print(stream: StreamName, ...blocks: Block[]): void
+== function printable (src/util/paths.ts)
+export function printable(s: string): string
+== function procfsIsOwn (src/util/procfs.ts)
+export function procfsIsOwn(): boolean
 == function pruneOrphanPersistentNotes (src/workspace/migration.ts)
 export function pruneOrphanPersistentNotes(
   projects: readonly {
@@ -389,16 +565,37 @@ export function pruneOrphanPersistentNotes(
 export function quoteTsLiteral(s: string): string
 == function reachDigests (src/orchestrator/lockfile-claim.ts)
 export function reachDigests(g: ReachGraph): string[]
+== function realPathOnce (src/sandbox/paths.ts)
+export function realPathOnce(): (p: string) => string
 == function refuseUnknownOptions (src/orchestrator/plugin.ts)
 export function refuseUnknownOptions<T>(
   factory: string,
   options: unknown,
   kinds: PluginOptionKinds<T>,
 ): void
+== function releaseGroup (src/exec/kill-tree.ts)
+export function releaseGroup(child: Child): void
+== function relPosix (src/util/paths.ts)
+export function relPosix(from: string, to: string): string
+== function removeStage (src/cache/inputs.ts)
+export function removeStage(dir: string): void
+== function renameDirAcross (src/cache/inputs.ts)
+export function renameDirAcross(from: string, to: string): void
 == function render (src/ui/components.ts)
 export function render(blocks: readonly Block[], colors: ColorSupport): string
+== function replacedBySandbox (src/sandbox/paths.ts)
+export function replacedBySandbox(dir: string): boolean
+== function repoFacts (src/cache/git-inputs.ts)
+export function repoFacts(dir: string): RepoFacts | null
+== function repoRootOf (src/cache/git-inputs.ts)
+export function repoRootOf(workspaceRoot: string, gitPrefix: string): string
 == function report (src/ui/components.ts)
 export function report(title: string, rows: readonly FieldRow[]): Block
+== function resourceUsageToCpuRss (src/exec/runner.ts)
+export function resourceUsageToCpuRss(
+  usage: ReturnType<ReturnType<typeof Bun.spawn>['resourceUsage']>,
+  floorBytes: number | ((peak: number) => number) = 0,
+): { cpuMs?: number; peakRssBytes?: number }
 == function restorableOutput (src/util/paths.ts)
 export function restorableOutput(
   globs: readonly string[],
@@ -406,18 +603,60 @@ export function restorableOutput(
 ): (rel: string) => boolean
 == function run (src/orchestrator/run.ts)
 export async function run(options: RunOptions): Promise<RunSummary>
+== function runTime (src/exec/kill-tree.ts)
+export function runTime(): number
+== function sandboxArgTooLongText (src/exec/runner.ts)
+export function sandboxArgTooLongText(bytes: number): string
+== function sandboxReads (src/sandbox/paths.ts)
+export function sandboxReads(sandbox: SandboxView, file: string): boolean
 == function say (src/ui/terminal.ts)
 export function say(t: Tone, line: string, stream: StreamName = 'err'): void
+== function scannable (src/util/paths.ts)
+export function scannable(pattern: string): string
 == function secretNamed (src/util/secret-mask.ts)
 export function secretNamed(name: string): boolean
 == function section (src/ui/components.ts)
 export function section(title: string, ...body: Block[]): Block
 export function section(title: string, count: Inline, ...body: Block[]): Block
 export function section(title: string, ...rest: (Block | Inline)[]): Block
+== function shellQuote (src/exec/runner.ts)
+export function shellQuote(arg: string): string
+== function signalExitCode (src/exec/runner.ts)
+export function signalExitCode(signal: string | number): number
+== function signalThrough (src/exec/kill-tree.ts)
+export function signalThrough(child: Child, fd: number): void
+== function spawnFailureText (src/exec/runner.ts)
+export function spawnFailureText(
+  err: unknown,
+  cwd: string,
+  what = 'task',
+  command?: string,
+  env?: NodeJS.ProcessEnv,
+): string
+== function spawnGuarded (src/exec/kill-tree.ts)
+export function spawnGuarded<C = Child>(spawn: (guard: number | undefined) => C): C
 == function splitTaskId (src/util/task-id.ts)
 export function splitTaskId(id: string): [project: string, task: string]
+== function staticPrefix (src/util/paths.ts)
+export function staticPrefix(rawGlob: string): string
+== function statOrAbsent (src/util/real-path.ts)
+export function statOrAbsent(p: string): Stats | undefined
 == function status (src/ui/components.ts)
 export function status(t: Tone, verb: string, headline: Inline): Block
+== function stopSignal (src/exec/runner.ts)
+export function stopSignal(reason: unknown): 'SIGINT' | 'SIGTERM'
+== function storesHome (src/util/paths.ts)
+export function storesHome(): string | undefined
+== function streamToString (src/exec/runner.ts)
+export async function streamToString(
+  stream: ReadableStream<Uint8Array> | number | undefined,
+  onChunk?: (s: string) => void,
+  signal?: AbortSignal,
+  retain = true,
+  taken?: StreamTally,
+): Promise<string>
+== function sweepDeadShell (src/exec/kill-tree.ts)
+export function sweepDeadShell(child: Child, escapees: boolean): void
 == function table (src/ui/components.ts)
 export function table(columns: readonly Column[], rows: readonly (readonly Inline[])[]): Block
 == function tagged (src/ui/components.ts)
@@ -426,12 +665,26 @@ export function tagged(t: Tone, line: string, c: ColorSupport): string
 export function taskDefinitions(nodes: Iterable<TaskNode>): Map<string, string>
 == function taskNameProblem (src/workspace/config-schema.ts)
 export function taskNameProblem(name: string): string | null
+== function taskShell (src/util/which.ts)
+export function taskShell(): string
 == function text (src/ui/components.ts)
 export function text(...items: Inline[]): Block
+== function toRealPath (src/sandbox/paths.ts)
+export function toRealPath(p: string): string
 == function transient (src/ui/terminal.ts)
 export function transient(line: Inline): () => void
+== function treeToken (src/exec/kill-tree.ts)
+export function treeToken(): string
+== function unique (src/sandbox/paths.ts)
+export function unique(arr: readonly string[]): string[]
+== function unmountable (src/sandbox/paths.ts)
+export function unmountable(dir: string): { why: string; rest: string } | null
+== function watchTree (src/exec/proc-sample.ts)
+export function watchTree(pid: number): { stop(): TreeUsage | undefined }
 == function why (src/ui/components.ts)
 export function why(line: Inline): Block
+== function wildcardAt (src/sandbox/paths.ts)
+export function wildcardAt(grant: string): number
 == function withForwardArgs (src/exec/runner.ts)
 export function withForwardArgs(command: string, args: readonly string[] | undefined): string
 == function workerRuntime (src/orchestrator/worker-runtime.ts)
@@ -439,6 +692,8 @@ export function workerRuntime(opts: {
   readonly root: string
   readonly onServer?: (taskId: string, pid: number | undefined) => void
 }): WorkerRuntime
+== function xxh3hex (src/util/hash.ts)
+export function xxh3hex(input: string | Uint8Array, seed: bigint = 0n): string
 == type AbortedOutcome (src/graph/outcome.ts)
 export interface AbortedOutcome
   extends StartedOutcome, None<FailureFacts>, BlockFacts, None<PlatformFacts> {
@@ -723,6 +978,8 @@ export interface CgroupProbe {
   readonly root?: string
   readonly procSelfCgroup?: string
 }
+== type Child (src/exec/kill-tree.ts)
+export type Child = ReturnType<typeof Bun.spawn>
 == type CiContext (src/orchestrator/run-context.ts)
 export interface CiContext {
   ci: boolean
@@ -767,6 +1024,11 @@ export interface DeclaredOutputs {
   files: readonly string[]
   workspaceFiles: readonly string[]
   absent?: ReadonlySet<string>
+}
+== type DependencyReads (src/sandbox/types.ts)
+export interface DependencyReads {
+  readonly reads: readonly string[]
+  readonly reported: readonly string[]
 }
 == type DependencyRule (src/config.ts)
 export interface DependencyRule {
@@ -846,6 +1108,8 @@ export interface DistributionGraphTask {
 }
 == type Duration (src/config.ts)
 export type Duration = `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`
+== type EmbeddedBinary (src/util/embedded-binary.ts)
+export type EmbeddedBinary = Partial<Record<NodeJS.Architecture, string>>
 == type EmptyAt (src/config.ts)
 type EmptyAt<I, F extends string> = I extends { readonly [Q in F]: infer V }
   ? [V] extends [readonly []]
@@ -1365,6 +1629,12 @@ type NoOpNeedsExec<Task> = Task extends { exec: unknown }
       ? { exec: ExecConfig }
       : unknown
     : unknown
+== type Notice (src/util/notice.ts)
+export interface Notice {
+  readonly kind: 'line' | 'notice'
+  readonly tone: Tone
+  readonly text: string
+}
 == type NoticeParts (src/ui/components.ts)
 export interface NoticeParts {
   tone: Tone
@@ -1512,6 +1782,8 @@ export interface OutputFileRow {
   ino?: number
   ctimeMs?: number
 }
+== type OutputOwner (src/sandbox/types.ts)
+export type OutputOwner = OutputOwnerOf
 == type OutputOwnerOf (src/exec/executor.ts)
 export interface OutputOwnerOf {
   readonly id: string
@@ -1571,6 +1843,11 @@ export interface Pipeline {
   dry?: boolean
   format?: 'pretty' | 'json'
 }
+== type Placeholder (src/sandbox/types.ts)
+export interface Placeholder {
+  path: string
+  mtimeMs: number
+}
 == type PlannedTask (src/orchestrator/plan.ts)
 export interface PlannedTask {
   node: TaskNode
@@ -1613,6 +1890,7 @@ export interface Plugin {
   schedule?(nodes: unknown, ctx: unknown): unknown
   admit?(task: unknown, ctx: unknown): unknown
   readonly commands?: Readonly<Record<string, unknown>>
+  readonly sandbox?: object
   cache?(ctx: unknown): unknown
   executor?(ctx: unknown): unknown
   telemetry?(ctx: unknown): unknown
@@ -1776,6 +2054,17 @@ export interface ReachGraph {
   readonly material: readonly string[]
   readonly edges: ReadonlyArray<readonly number[]>
 }
+== type ReadableDep (src/sandbox/types.ts)
+export interface ReadableDep {
+  readonly id: string
+  readonly projectDir: string
+  readonly config: {
+    readonly outputs?: {
+      readonly files: readonly string[]
+      readonly workspaceFiles?: readonly string[]
+    }
+  }
+}
 == type ReadableOutputs (src/exec/executor.ts)
 export interface ReadableOutputs {
   readonly taskId: string
@@ -1833,6 +2122,14 @@ export interface RemoteOpenContext extends PluginSecrets {
 export interface RemoteTraffic {
   inFlight: number
   readonly keys: Map<string, RemoteKeyTraffic>
+}
+== type RepoFacts (src/cache/git-inputs.ts)
+export interface RepoFacts {
+  prefix: string
+  commonDir: string
+  objectFormat: 'sha1' | 'sha256'
+  indexFile: string
+  gitDir: string
 }
 == type ResolvedRemote (src/cache/remote-lane.ts)
 export interface ResolvedRemote {
@@ -2136,6 +2433,16 @@ export interface RunSummaryRecord {
   idealMs?: number
   advice?: readonly WorkerAdvice[]
 }
+== type SandboxArmer (src/sandbox/types.ts)
+export interface SandboxArmer {
+  arm(): Promise<void>
+  readonly armed: boolean
+}
+== type SandboxAvailability (src/sandbox/types.ts)
+export interface SandboxAvailability {
+  available: boolean
+  reason: string
+}
 == type SandboxConfig (src/config.ts)
 export interface SandboxConfig {
   allow?: SandboxGrants
@@ -2148,6 +2455,43 @@ export interface SandboxConfig {
 == type SandboxDenials (src/config.ts)
 export interface SandboxDenials {
   network?: readonly string[]
+}
+== type SandboxedNode (src/sandbox/types.ts)
+export interface SandboxedNode {
+  readonly config: { readonly exec?: { readonly sandbox?: ExecConfig['sandbox'] } }
+}
+== type SandboxedRunArgs (src/sandbox/types.ts)
+export interface SandboxedRunArgs {
+  command: string
+  cwd: string
+  env: NodeJS.ProcessEnv
+  forwardArgs?: readonly string[] | undefined
+  onStdout?: (chunk: string) => void
+  onStderr?: (chunk: string) => void
+  liveChildren?: Set<ReturnType<typeof Bun.spawn>>
+  onSpawn?: (pid: number) => void
+  signal?: AbortSignal
+  timeoutMs?: number
+  capture?: CaptureConfig
+  baseAllowRead: readonly string[]
+  baseDenyRead: readonly string[]
+  readonly reportWithin: string
+  readonly reportLinked: readonly string[]
+  readonly keyRoot?: string
+  readonly keyNested?: readonly string[]
+  readonly upstreamOutputs?: readonly string[]
+  readonly ownedOutputs?: readonly string[]
+  readonly outputOwners?: ExecuteSandbox['outputOwners']
+  readonly keyedFiles?: readonly InputFile[]
+  readonly inputFiles?: () => Promise<readonly string[]>
+  readonly unkeyedReads?: ExecuteSandbox['unkeyedReads']
+  readonly unkeyedClaims?: ExecuteSandbox['unkeyedClaims']
+  readonly uncoveredReads?: ExecuteSandbox['uncoveredReads']
+  config: ResolvedSandboxConfig
+}
+== type SandboxedRunResult (src/sandbox/types.ts)
+export interface SandboxedRunResult extends RunResult {
+  violations: SandboxViolation[]
 }
 == type SandboxFix (src/graph/outcome.ts)
 export interface SandboxFix {
@@ -2176,6 +2520,120 @@ export interface SandboxIgnore {
   write?: readonly string[]
   systemInfo?: readonly string[]
   network?: readonly string[]
+}
+== type SandboxRequest (src/sandbox/types.ts)
+export interface SandboxRequest {
+  sandbox: NonNullable<ExecuteRequest['sandbox']>
+  placeholders: Placeholder[]
+  withheld: WithheldLink[]
+  unkeyed: Array<{ dir: string; path: string }>
+  reached: Array<{ dir: string; nested: string[] }>
+}
+== type SandboxRuntime (src/sandbox/types.ts)
+export interface SandboxRuntime {
+  readonly setEnv: ReadonlySet<string>
+  networkPatternRefusal(
+    projects: Iterable<{ readonly name: string; readonly config: ProjectConfig }>,
+  ): Promise<string | undefined>
+  probeSandbox(opts?: { weakerNested?: boolean }): Promise<SandboxAvailability>
+  resetSandbox(): Promise<void>
+  untracedReason(): Promise<string | null>
+  tmpUnderDev(): string | undefined
+  prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | null
+  standAtRoot(workspaceRoot: string): () => void
+  sandboxRequestFor(
+    node: Pick<TaskNode, 'projectDir'>,
+    sandbox: NonNullable<ExecConfig['sandbox']>,
+    workspaceRoot: string,
+    keyed: ReadonlySet<string> | undefined,
+    nested?: readonly string[],
+    cacheDir?: string,
+    dependencyOutputs?: readonly string[],
+    dependencyReported?: readonly string[],
+    nestedOf?: (projectDir: string) => readonly string[],
+    ignoredOf?: (projectDir: string) => Promise<readonly string[]>,
+  ): Promise<SandboxRequest>
+  dependencyReads(deps: readonly ReadableDep[], workspaceRoot: string): Promise<DependencyReads>
+  runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRunResult>
+  sweepPlaceholders(placeholders: readonly Placeholder[]): Promise<string[]>
+  untouchedPlaceholderLine(projectDir: string, placeholder: string): string
+  reachedWithheld(
+    withheld: readonly WithheldLink[],
+    violations: readonly SandboxViolation[],
+  ): WithheldLink[]
+  withheldLinkLine(
+    taskId: string,
+    w: WithheldLink,
+    project: string | undefined,
+    keying?: readonly string[],
+    cut?: string,
+    dependsOn?: readonly string[],
+  ): string
+  keyedOutsideGrants(
+    sandbox: {
+      readonly baseAllowRead: readonly string[]
+      readonly baseDenyRead: readonly string[]
+      readonly config: ResolvedSandboxConfig
+    },
+    workspaceRoot: string,
+    rels: readonly string[],
+  ): string[]
+  inputFolders(
+    unseen: readonly string[],
+    inputs: readonly { readonly base: string; readonly globs: readonly string[] }[],
+    projectDir?: string,
+    nested?: readonly string[],
+  ): Map<string, string[]>
+  outputsOutsideWrites(
+    write: readonly string[],
+    outputs: readonly { readonly base: string; readonly globs: readonly string[] }[],
+    projectDir: string,
+  ): { shown: string; grant: string }[]
+  sandboxFix(
+    violations: readonly SandboxViolation[],
+    projectDir: string,
+    workspaceRoot: string,
+    mask?: (text: string) => string,
+    inputs?: Pick<InputsConfig, 'files' | 'workspaceFiles'>,
+    upstream?: readonly string[],
+    outputs?: Partial<TaskOutputs>,
+    nested?: readonly string[],
+    reads?: readonly string[],
+    ignored?: (dir: string) => boolean,
+    others?: readonly OutputOwner[],
+  ): SandboxFix | undefined
+  nestedWritesHint(
+    violations: readonly SandboxViolation[],
+    projectDir: string,
+    workspaceRoot: string,
+    nested: readonly string[],
+    upstream?: readonly string[],
+    others?: readonly OutputOwner[],
+  ): SandboxViolation | undefined
+  othersOutputsHint(
+    violations: readonly SandboxViolation[],
+    projectDir: string,
+    workspaceRoot: string,
+    others: readonly OutputOwner[],
+    upstream?: readonly string[],
+    kind?: 'read' | 'write' | 'missed',
+  ): SandboxViolation | undefined
+  rootFileWriteHint(
+    violations: readonly SandboxViolation[],
+    projectDir: string,
+    workspaceRoot: string,
+  ): SandboxViolation | undefined
+}
+== type SandboxView (src/sandbox/paths.ts)
+interface SandboxView {
+  readonly baseAllowRead: readonly string[]
+  readonly baseDenyRead: readonly string[]
+  readonly config: {
+    readonly allowRead: readonly string[]
+    readonly allowWrite: readonly string[]
+    readonly hermetic?: boolean
+    readonly linkedReads?: readonly { readonly at: string }[]
+  }
 }
 == type SandboxViolation (src/exec/executor.ts)
 export interface SandboxViolation {
@@ -2305,6 +2763,10 @@ export interface StoreOptions {
 }
 == type StreamName (src/ui/terminal.ts)
 export type StreamName = 'out' | 'err'
+== type StreamTally (src/exec/runner.ts)
+export interface StreamTally {
+  chars: number
+}
 == type Style (src/util/styled.ts)
 export type Style =
   | 'ok'
@@ -2653,6 +3115,7 @@ export interface VxPlugin {
   readonly commands?: Readonly<Record<string, PluginCommand>>
   cache?(ctx: CacheContext): RemoteCacheLayer | undefined | Promise<RemoteCacheLayer | undefined>
   executor?(ctx: ExecutorContext): TaskExecutor | undefined | Promise<TaskExecutor | undefined>
+  readonly sandbox?: SandboxRuntime
   telemetry?(
     ctx: TelemetryContext,
   ):
@@ -2669,6 +3132,13 @@ export interface WatchSettings {
   poll?: boolean
   debounce?: Duration
   pollInterval?: Duration
+}
+== type WithheldLink (src/sandbox/types.ts)
+export interface WithheldLink {
+  dir: string
+  name: string
+  target: string
+  link: string
 }
 == type WorkerAdvice (src/exec/executor.ts)
 export interface WorkerAdvice {
@@ -2750,11 +3220,14 @@ export interface WorkspaceRules {
   exclusiveOutputs?: boolean
   dependencies?: readonly DependencyRule[]
 }
+== type WriteReach (src/sandbox/reach.ts)
+export type WriteReach = 'none' | 'project' | 'workspace'
 == runtime values
 LOG_WIRE_VERSION = 1
 PERSISTENT_TODO = "persistent task — set persistent.readyWhen (regex matched against output) so dependents unblock on readiness, and consider exec.timeout to bound the wait"
 PLATFORMS = ["linux-x64","linux-arm64","darwin-x64","darwin-arm64"]
-PLUGIN_HOOKS = ["config","discover","project","graph","key","fingerprint","measures","schedule","admit","executor","cache","telemetry","output","setup","commands","teardown"]
+PLUGIN_HOOKS = ["config","discover","project","graph","key","fingerprint","measures","schedule","admit","executor","sandbox","cache","telemetry","output","setup","commands","teardown"]
 PROJECT_CONFIG_FILENAMES = ["vx.config.ts","vx.config.mts","vx.config.js","vx.config.mjs","vx.config.cts","vx.config.cjs"]
+sandboxHost = {"BUN_GLOB_WILDCARDS":{},"ESSENTIAL_ENV":["PATH","HOME","SHELL","USER","LOGNAME","TMPDIR","TEMP","TMP","LANG","LC_ALL","LC_CTYPE","TERM","COLORTERM","FORCE_COLOR","NO_COLOR","CI","NODE_OPTIONS","COREPACK_HOME","PNPM_HOME","RUSTUP_HOME","CARGO_HOME","GOPATH","GOMODCACHE","GOCACHE","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME","XDG_RUNTIME_DIR"],"MOUNT_WILDCARDS":{},"POST_EXIT_CUT_LINE":"[vx] output after the task's shell exited was cut: a process it left running still held its stdout/stderr 250 ms later\n","POST_EXIT_DRAIN_MS":250,"SANDBOXED_TASK":"sandboxed task","TMPDIR_HINT":"point TMPDIR at a writable directory","VX_RUN_TREE_ENV":"VX_RUN_TREE"}
 TELEMETRY_SCHEMA_VERSION = 4
 ui = {}

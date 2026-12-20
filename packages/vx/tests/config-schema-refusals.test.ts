@@ -177,6 +177,20 @@ describe('workspace refusals the sweep found unheld (item 653)', () => {
     expect(refusal({ plugins: [stamped] })).toBeNull()
   })
 
+  // One sandbox per workspace: two runtimes would each arm the same run.
+  it('a sandbox hook that is no object, or a second one, is refused', () => {
+    const p = (name: string, sandbox: unknown) => ({ ...testPlugin(name, { setup() {} }), sandbox })
+    expect([
+      refusal({ plugins: [p('s1', () => null)] }),
+      refusal({ plugins: [p('s1', {}), p('s2', {})] }),
+      refusal({ plugins: [p('s1', {})] }),
+    ]).toEqual([
+      `${WS}: \`plugins[0].sandbox\` of plugin 's1' must be a sandbox runtime object`,
+      `${WS}: plugins 's1' and 's2' both run the sandbox — a workspace has one sandbox plugin`,
+      null,
+    ])
+  })
+
   // X-19: a misspelled hook was never called and never said.
   it('a key that names no hook is refused, the nearest hinted', () => {
     const p = (hooks: object) => ({ ...testPlugin('x19', { setup() {} }), ...hooks })
@@ -186,7 +200,7 @@ describe('workspace refusals the sweep found unheld (item 653)', () => {
       refusal({ plugins: [p({ teardown() {} })] }),
     ]).toEqual([
       `${WS}: plugin 'x19' declares 'excutor', which is no plugin hook — did you mean 'executor'?`,
-      `${WS}: plugin 'x19' declares 'zzzzzzzz', which is no plugin hook (hooks: config, discover, project, graph, key, fingerprint, measures, schedule, admit, executor, cache, telemetry, output, setup, commands, teardown)`,
+      `${WS}: plugin 'x19' declares 'zzzzzzzz', which is no plugin hook (hooks: config, discover, project, graph, key, fingerprint, measures, schedule, admit, executor, sandbox, cache, telemetry, output, setup, commands, teardown)`,
       null,
     ])
   })

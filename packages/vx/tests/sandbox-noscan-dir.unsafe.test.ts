@@ -18,14 +18,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 const available = await sandboxAvailable('sandbox noscan directory test')
-const EXEC = path.resolve(import.meta.dir, '..', 'src', 'sandbox', 'session.js')
+const EXEC = path.join(SANDBOX_SRC, 'session.js')
 
 /** The scan command a fresh process hands SRT under `tmp`. */
 async function scanCommand(tmp: string): Promise<string> {
   const code = `
-    const { SandboxManager } = await import('@anthropic-ai/sandbox-runtime')
+    const { SandboxManager } = await import('@vzn/vx-sandbox/testing')
     const { initSandbox, resetSandbox } = await import(${JSON.stringify(EXEC)})
     let seen
     const real = SandboxManager.initialize

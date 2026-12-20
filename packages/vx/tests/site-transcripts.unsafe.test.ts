@@ -13,6 +13,7 @@ import type { TaskNode } from '../src/graph/task-graph.js'
 import { formatFrameClose, formatFrameOpen } from '../src/report/framed-output.js'
 import { BIN } from './helpers/vx.js'
 import { picture, pictureHolds } from './helpers/site-pictures.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 const SRC = path.resolve(import.meta.dir, '..', 'src')
 const GUIDES = path.resolve(import.meta.dir, '../../../private/vx-docs/src/content/docs/docs')
@@ -500,7 +501,7 @@ describe("the sandboxing guide's failures", () => {
   })
 
   it('the write record is the one the sandbox writes', () => {
-    expect(readFileSync(path.join(SRC, 'sandbox', 'violations.ts'), 'utf8')).toContain(
+    expect(readFileSync(path.join(SANDBOX_SRC, 'violations.ts'), 'utf8')).toContain(
       'line: `${syscall}(${raw}) = a write no grant covers  [${abs}]`',
     )
   })

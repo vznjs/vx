@@ -9,10 +9,10 @@ import {
   rootFileWriteHint,
   sandboxFix,
   type OutputOwner,
-} from '../src/sandbox/fix.js'
-import { CREDENTIAL_STORES } from '../src/sandbox/request.js'
+} from '@vzn/vx-sandbox/testing'
+import { CREDENTIAL_STORES } from '@vzn/vx-sandbox/testing'
 import { homeSpelling } from '../src/sandbox/paths.js'
-import { refusedWrites } from '../src/sandbox/violations.js'
+import { refusedWrites } from '@vzn/vx-sandbox/testing'
 import { validateProjectConfig } from '../src/workspace/config-schema.js'
 
 let dir: string

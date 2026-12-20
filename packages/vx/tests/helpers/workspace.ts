@@ -13,6 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { localWorkspaceSource } from './local-workspace.js'
 import { edgesSource, packagesSource, type EdgeMap } from './plugin.js'
+import { SANDBOX_WORKSPACE } from './core-index.js'
 
 export interface WorkspaceOptions {
   /** mkdtemp prefix; name the suite so a leaked directory says who left it. */
@@ -24,8 +25,8 @@ export interface WorkspaceOptions {
   /**
    * `.vx/workspace.mjs` declaring the `packages()` test plugin, which names
    * each `packages/*` member by its package.json as a lockfile plugin
-   * would (core names a project by its path). Default true; false writes a
-   * bare `export default {}`: the file marks the root either way.
+   * would (core names a project by its path). Default true; false declares
+   * only the sandbox plugin: the file marks the root either way.
    */
   workspaceFile?: boolean
   /**
@@ -112,7 +113,7 @@ export async function makeWorkspace(opts: WorkspaceOptions = {}): Promise<string
     )
   } else if (opts.workspaceFile !== false)
     await Bun.write(path.join(root, '.vx/workspace.mjs'), localWorkspaceSource([packagesSource()]))
-  else await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+  else await Bun.write(path.join(root, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
   await mkdir(path.join(root, 'packages'), { recursive: true })
   const git = opts.git ?? 'init'
   if (git === 'init') gitInit(root)

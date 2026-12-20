@@ -34,54 +34,9 @@
 import path from 'node:path'
 import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { rm, unlink } from 'node:fs/promises'
-import {
-  armTimeout,
-  drainOrAbort,
-  lineEnds,
-  POST_EXIT_CUT_LINE,
-  shellQuote,
-  withForwardArgs,
-  signalExitCode,
-  stopSignal,
-  SANDBOXED_TASK,
-  sandboxArgTooLongText,
-  spawnFailureText,
-  streamToString,
-  resourceUsageToCpuRss,
-  type CaptureConfig,
-  type ResolvedSandboxConfig,
-  type RunResult,
-  type SandboxViolation,
-  type StreamTally,
-  type TreeUsage,
-  TaskPipes,
-  watchTree,
-  closeSignalChannel,
-  groupOutlives,
-  releaseGroup,
-  runTime,
-  signalThrough,
-  sweepDeadShell,
-  guardLine,
-  markTree,
-  spawnGuarded,
-  treeToken,
-  VX_RUN_TREE_ENV,
-  type ExecuteSandbox,
-  type InputFile,
-} from '../exec/index.js'
 import { applySeccompPath, observePath } from './seccomp-helper.js'
 import { type ArgsProfile, collapseArgsProfile, expandArgsProfile } from './args-profile.js'
 import { gitDataDirsOf, helpersUnderWrites } from './request.js'
-import {
-  lstatOrAbsent,
-  statOrAbsent,
-  printable,
-  taskShell,
-  POST_EXIT_DRAIN_MS,
-  UserError,
-  xxh3hex,
-} from '../util/index.js'
 import {
   bindableReads,
   bindableWrites,
@@ -100,13 +55,6 @@ import {
   stagedOutputs,
   stageableGrants,
 } from './binds.js'
-import {
-  atOrUnder,
-  loopbackPorts,
-  MOUNT_WILDCARDS,
-  replacedBySandbox,
-  toRealPath,
-} from './paths.js'
 import { madeMandatoryDenies, mandatoryDenyHits, srtDefaultWritePaths } from './deny-scan.js'
 import {
   keptReadOnly,
@@ -194,80 +142,56 @@ import {
   unkeyedReadsNote,
   uncoveredReadsNote,
 } from './hints.js'
+import { sandboxHost } from '@vzn/vx'
+import type {
+  ResolvedSandboxConfig,
+  SandboxViolation,
+  StreamTally,
+  TreeUsage,
+  SandboxedRunArgs,
+  SandboxedRunResult,
+} from '@vzn/vx'
 
-export interface SandboxedRunArgs {
-  command: string
-  cwd: string
-  env: NodeJS.ProcessEnv
-  forwardArgs?: readonly string[] | undefined
-  onStdout?: (chunk: string) => void
-  onStderr?: (chunk: string) => void
-  /** See `RunOptions.liveChildren` — same contract for sandboxed spawns. */
-  liveChildren?: Set<ReturnType<typeof Bun.spawn>>
-  /** See `RunOptions.onSpawn`. */
-  onSpawn?: (pid: number) => void
-  /** `ExecuteRequest.signal`: once aborted, the tracer retry spawns nothing. */
-  signal?: AbortSignal
-  /** See `RunOptions.timeoutMs` — SIGTERM the child after this many ms. */
-  timeoutMs?: number
-  /** See `CaptureConfig` — which streams are retained on the result. */
-  capture?: CaptureConfig
-  /**
-   * Baseline reads — paths the sandbox allows beside the task's own
-   * `allow.read`. Core passes the project's and the root's
-   * `node_modules` and the workspace dependencies linked from them
-   * (sandbox/request.ts); nothing is derived from `cache`.
-   */
-  baseAllowRead: readonly string[]
-  /**
-   * Read-deny anchor. Combined with allowRead it produces the effective
-   * deny set: anything under one of these paths that isn't in allowRead
-   * is forbidden. Pass `[workspaceRoot]` to enforce project boundaries.
-   */
-  baseDenyRead: readonly string[]
-  /**
-   * Only denials on a path under this directory are reported. A denial
-   * outside it is still ENFORCED — the task cannot leave its project — but
-   * that is the wall doing its job, not a finding to fail a run over.
-   */
-  readonly reportWithin: string
-  /** Canonical directories whose denials are reported too (`ExecuteSandbox.reportLinked`). */
-  readonly reportLinked: readonly string[]
-  /** `ExecuteSandbox.keyRoot`. */
-  readonly keyRoot?: string
-  /** `ExecuteSandbox.keyNested`. */
-  readonly keyNested?: readonly string[]
-  /** `ExecuteSandbox.dependencyReads` and `dependencyReported`: the dependencies' outputs. */
-  readonly upstreamOutputs?: readonly string[]
-  /**
-   * Directories the task's declared outputs claim whole (`dist/**`),
-   * absolute: only these may be staged (`stagedOutputs`), since no other
-   * task may write or rely on what is in them while it runs.
-   */
-  readonly ownedOutputs?: readonly string[]
-  /** `ExecuteSandbox.outputOwners`. */
-  readonly outputOwners?: ExecuteSandbox['outputOwners']
-  /** A cached task's keyed files (`TaskInputs.files`, workspace-relative), for the note on a hollow pass. */
-  readonly keyedFiles?: readonly InputFile[]
-  /** `ExecuteSandbox.inputFiles`: an uncached task's, for the same note. */
-  readonly inputFiles?: () => Promise<readonly string[]>
-  /** `ExecuteSandbox.unkeyedReads`: a read of one is noted (`unkeyedReadsNote`). */
-  readonly unkeyedReads?: ExecuteSandbox['unkeyedReads']
-  /** `ExecuteSandbox.unkeyedClaims`: the keyed globs in those folders. */
-  readonly unkeyedClaims?: ExecuteSandbox['unkeyedClaims']
-  /** `ExecuteSandbox.uncoveredReads`: a read of another file there is noted (`uncoveredReadsNote`). */
-  readonly uncoveredReads?: ExecuteSandbox['uncoveredReads']
-  /**
-   * User-declared sandbox block (after path-resolution). Path lists are
-   * unioned with the baselines; bool/object fields fall through to SRT.
-   */
-  config: ResolvedSandboxConfig
-}
-
-export interface SandboxedRunResult extends RunResult {
-  /** Violations captured during this task. Empty when nothing tripped. */
-  violations: SandboxViolation[]
-}
+const {
+  TaskPipes,
+  armTimeout,
+  drainOrAbort,
+  lineEnds,
+  POST_EXIT_CUT_LINE,
+  shellQuote,
+  withForwardArgs,
+  signalExitCode,
+  stopSignal,
+  SANDBOXED_TASK,
+  sandboxArgTooLongText,
+  spawnFailureText,
+  streamToString,
+  resourceUsageToCpuRss,
+  watchTree,
+  closeSignalChannel,
+  groupOutlives,
+  releaseGroup,
+  runTime,
+  signalThrough,
+  sweepDeadShell,
+  guardLine,
+  markTree,
+  spawnGuarded,
+  treeToken,
+  VX_RUN_TREE_ENV,
+  lstatOrAbsent,
+  statOrAbsent,
+  printable,
+  taskShell,
+  POST_EXIT_DRAIN_MS,
+  UserError,
+  xxh3hex,
+  atOrUnder,
+  loopbackPorts,
+  MOUNT_WILDCARDS,
+  replacedBySandbox,
+  toRealPath,
+} = sandboxHost
 
 /**
  * The shell that gives a sandboxed task its OWN `JAVA_TOOL_OPTIONS`. When
@@ -973,7 +897,7 @@ async function prepareAttempt(
 /** The sandboxed command, spawned, and the trace log it writes. */
 interface Spawned {
   proc: ReturnType<typeof Bun.spawn>
-  pipes: TaskPipes
+  pipes: InstanceType<typeof TaskPipes>
   straceLog: string | undefined
 }
 

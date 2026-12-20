@@ -19,16 +19,17 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { initSandbox, resetSandbox } from '../src/sandbox/session.js'
-import { resolveSandboxConfig } from '../src/sandbox/grants.js'
-import { stagedOutputs } from '../src/sandbox/binds.js'
-import { runSandboxed } from '../src/sandbox/runtime.js'
-import { removedMounts } from '../src/sandbox/violations.js'
-import { taskTmpRoot } from '../src/sandbox/tmp.js'
+import { initSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
+import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
+import { stagedOutputs } from '@vzn/vx-sandbox/testing'
+import { runSandboxed } from '@vzn/vx-sandbox/testing'
+import { removedMounts } from '@vzn/vx-sandbox/testing'
+import { taskTmpRoot } from '@vzn/vx-sandbox/testing'
 import { stagePutBack, sweepStaging } from '../src/cache/index.js'
 import { run as runVx } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 const available = await sandboxAvailable('sandbox grant removal test')
 describe.skipIf(!available || process.platform !== 'linux')('removing a write grant', () => {
@@ -130,7 +131,7 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
   // restore failed, where the task only wrote into it. It stays a mount.
   it.skipIf(!userns)('leaves a mount point unstaged', () => {
     const script =
-      `const { stagedOutputs } = await import(${JSON.stringify(path.join(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'))});` +
+      `const { stagedOutputs } = await import(${JSON.stringify(path.join(SANDBOX_SRC, 'binds.ts'))});` +
       `const s = stagedOutputs(${JSON.stringify(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()} -- sh`)}, ` +
       `{ cwd: ${JSON.stringify(path.join(dir, 'app'))}, allowRead: [], allowWrite: [${JSON.stringify(dist())}], ` +
       `granted: [${JSON.stringify(dist())}], owned: [${JSON.stringify(dist())}], tag: '0123456789abcdef' });` +
@@ -156,7 +157,7 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     mkdirSync(other)
     mkdirSync(path.join(dist(), 'assets'))
     const script =
-      `const { stagedOutputs } = await import(${JSON.stringify(path.join(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'))});` +
+      `const { stagedOutputs } = await import(${JSON.stringify(path.join(SANDBOX_SRC, 'binds.ts'))});` +
       `const s = stagedOutputs(${JSON.stringify(`bwrap --tmpfs ${dir} --bind ${dist()} ${dist()} -- sh`)}, ` +
       `{ cwd: ${JSON.stringify(path.join(dir, 'app'))}, allowRead: [], allowWrite: [${JSON.stringify(dist())}], ` +
       `granted: [${JSON.stringify(dist())}], owned: [${JSON.stringify(dist())}], tag: '0123456789abcdef' });` +
@@ -195,7 +196,7 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     writeFileSync(path.join(lower, 'app', 'dist', 'old.js'), 'old')
     const m = path.join(dir, 'm')
     const mdist = path.join(m, 'app', 'dist')
-    const binds = JSON.stringify(path.join(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'))
+    const binds = JSON.stringify(path.join(SANDBOX_SRC, 'binds.ts'))
     const script = `
       const { stagedOutputs } = await import(${binds})
       const fs = await import('node:fs')

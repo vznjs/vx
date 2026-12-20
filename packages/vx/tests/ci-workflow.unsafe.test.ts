@@ -256,7 +256,7 @@ describe('ci.yml', () => {
     ])
   })
 
-  // `vx setup github` saves under `vx-setup-debs-<RUNNER_OS>-<RUNNER_ARCH>-<image>`
+  // `vx setup` saves under `vx-setup-debs-<RUNNER_OS>-<RUNNER_ARCH>-<image>`
   // (vx-ci's debsKey): a key led by the image matched no restore, and
   // every worker fetched again (2026-10-23).
   it('restores the setup packages by the prefix setup saves them under', () => {
@@ -385,7 +385,7 @@ describe('vx-worker.yml', () => {
 
   // The worker is what a developer would write (2026-10-23: "why vx
   // runner runs twice?"): the runtime set up by the CI plugin before the
-  // worker starts (owner: "vx setup github", "we should do before"), its
+  // worker starts (owner: "vx setup github", "we should do before"; now `vx setup`), its
   // packages kept per runner image, and no mount of its own.
   it('is Spotlight off, the package database read ahead, checkout, Bun, install, the sandbox runtime and the worker', () => {
     expect(worker.steps!.map((s) => s.uses?.split('@')[0] ?? s.run)).toEqual([
@@ -396,7 +396,7 @@ describe('vx-worker.yml', () => {
       'bun install --frozen-lockfile',
       'bun install --frozen-lockfile',
       'actions/cache/restore',
-      'bun packages/vx/src/bin.ts setup github',
+      'bun packages/vx/src/bin.ts setup',
       'actions/cache/save',
       'bun packages/vx/src/bin.ts dte worker',
     ])

@@ -6,9 +6,9 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { resolveSandboxConfig } from '../src/sandbox/grants.js'
-import { parseStraceViolations, refusedWrites } from '../src/sandbox/violations.js'
-import { sandboxFix } from '../src/sandbox/fix.js'
+import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
+import { parseStraceViolations, refusedWrites } from '@vzn/vx-sandbox/testing'
+import { sandboxFix } from '@vzn/vx-sandbox/testing'
 
 let dir: string
 beforeEach(() => {

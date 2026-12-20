@@ -1,7 +1,7 @@
-// The sandbox runtime is an optional peer of @vzn/vx (M, 2026-12-19): the
-// binary embeds it, and vx run from source loads it only for a sandboxed
-// task. Run from a copy of the source with no runtime installed, a plain
-// task runs and a sandboxed one fails with one line naming the package.
+// Core depends on no sandbox and knows no sandbox plugin (M, 2026-12-20):
+// exec.sandbox is its config, running it a plugin's. Run from a copy of the
+// source with no packages installed, `vx lock` takes a sandboxed task and a
+// run runs it as written.
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -13,7 +13,7 @@ afterAll(async () => {
   for (const d of dirs) await rm(d, { recursive: true, force: true })
 })
 
-it('vx from source runs without the sandbox runtime, and names it for a sandboxed task', async () => {
+it('vx from source runs with no sandbox installed, a sandboxed task as written', async () => {
   const out = await mkdtemp(path.join(os.tmpdir(), 'vx-no-srt-'))
   dirs.push(out)
   const copy = path.join(out, 'vx')
@@ -51,21 +51,27 @@ it('vx from source runs without the sandbox runtime, and names it for a sandboxe
     return { code: r.exitCode, said: `${r.stdout.toString()}${r.stderr.toString()}` }
   }
   expect(vx('lock').code).toBe(0)
-  const plain = vx('run', 'app#plain')
-  expect(plain.said).toContain('plain-42')
-  expect(plain.code).toBe(0)
-  const boxed = vx('run', 'app#boxed')
-  expect(boxed.code).toBe(1)
-  expect(boxed.said).toContain(
-    'sandbox not available: the sandbox needs @anthropic-ai/sandbox-runtime@0.0.83: install it where vx is installed',
-  )
-  expect(boxed.said).not.toContain('boxed-42')
+  const ran = vx('run', 'app#plain', 'app#boxed')
+  expect(ran.said).toContain('plain-42')
+  expect(ran.said).toContain('boxed-42')
+  expect(ran.code).toBe(0)
 }, 60_000)
 
-it('the line names the version package.json pins the peer to', async () => {
+it('no core source imports a sandbox runtime', async () => {
   const pkg = await Bun.file(path.join(root, 'package.json')).json()
-  const session = await Bun.file(path.join(root, 'src/sandbox/session.ts')).text()
-  const range = pkg.peerDependencies['@anthropic-ai/sandbox-runtime'] as string
-  expect([range, pkg.devDependencies['@anthropic-ai/sandbox-runtime']]).toEqual([range, range])
-  expect(session).toContain(`const SRT_VERSION = '${range.replace(/^\^/, '')}'`)
+  const named = Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies })
+  expect(named.filter((n) => n.includes('sandbox'))).toEqual([])
+  const glob = new Bun.Glob('src/**/*.ts')
+  const importing: string[] = []
+  for await (const rel of glob.scan(root))
+    if ((await Bun.file(path.join(root, rel)).text()).includes('@anthropic-ai/sandbox-runtime'))
+      importing.push(rel)
+  expect(importing).toEqual([])
+})
+
+it('no core source names a sandbox plugin package', async () => {
+  const naming: string[] = []
+  for await (const rel of new Bun.Glob('src/**/*.ts').scan(root))
+    if ((await Bun.file(path.join(root, rel)).text()).includes('vx-sandbox')) naming.push(rel)
+  expect(naming).toEqual([])
 })

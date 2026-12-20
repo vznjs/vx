@@ -4,18 +4,6 @@
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { type OutputOwnerOf, type SandboxViolation } from '../exec/index.js'
-import { helperDirs, lstatOrAbsent, relPosix, staticPrefix, statOrAbsent } from '../util/index.js'
-import {
-  absolutize,
-  atOrUnder,
-  homeSpelling,
-  isCredential,
-  jsString,
-  realPathOnce,
-  toRealPath,
-  wildcardAt,
-} from './paths.js'
 import { srtDefaultWritePaths } from './deny-scan.js'
 import {
   deniedCalls,
@@ -23,7 +11,7 @@ import {
   observedWrites,
   refusedWritesOutside,
 } from './violations.js'
-import type { SandboxedRunArgs, Ended, Denials, Wrap } from './runtime.js'
+import type { Ended, Denials, Wrap } from './runtime.js'
 import { taskTmpRoot } from './tmp.js'
 import { credentialStorePaths, gitDataDirs, gitDataDirsOf } from './request.js'
 import {
@@ -32,6 +20,24 @@ import {
   unkeyedOutputsHint,
   type OthersOutputs,
 } from './fix.js'
+import { sandboxHost } from '@vzn/vx'
+import type { OutputOwnerOf, SandboxViolation, SandboxedRunArgs } from '@vzn/vx'
+
+const {
+  helperDirs,
+  lstatOrAbsent,
+  relPosix,
+  staticPrefix,
+  statOrAbsent,
+  absolutize,
+  atOrUnder,
+  homeSpelling,
+  isCredential,
+  jsString,
+  realPathOnce,
+  toRealPath,
+  wildcardAt,
+} = sandboxHost
 
 /**
  * vx's own notes beside the denials, each a `hint` never counted as one,

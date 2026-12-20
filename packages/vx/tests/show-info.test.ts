@@ -17,6 +17,7 @@ import { diskBytes, formatBytes } from '../src/util/index.js'
 import { CACHE_VERSION } from '../src/cache/index.js'
 import { SCHEMA_VERSION } from '../src/index-db/index.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
+import { SANDBOX_WORKSPACE } from './helpers/core-index.js'
 import { edgesSource, packagesSource, PLUGIN_IMPORT, pluginSource } from './helpers/plugin.js'
 import { noticed } from './helpers/notice.js'
 import { vx } from './helpers/vx.js'
@@ -485,7 +486,9 @@ describe('vx show under a `project` plugin (e2e)', () => {
       expect(info.out).toMatch(/^  projects +2 \(2 tasks, 2 default builds\)$/m)
       // The doctor names each plugin and the seams it fills, in pipeline
       // order.
-      expect(info.out).toMatch(/^  plugins +2 — vx-test-packages \(discover\); gen \(project\)$/m)
+      expect(info.out).toMatch(
+        /^  plugins +2 — vx-test-packages \(discover, sandbox\); gen \(project\)$/m,
+      )
       // The two entries a factory declined are not counted, and the doc says so.
       const doc = await Bun.file(path.join(import.meta.dir, '..', 'docs', 'cli.md')).text()
       expect(doc).toContain(
@@ -528,7 +531,7 @@ describe('vx info (e2e)', () => {
       expect(r.out).toMatch(/^  workspace root +\S/m)
       expect(r.out).toContain(path.basename(root))
       expect(r.out).toMatch(row('projects', '2 (4 tasks)'))
-      expect(r.out).toMatch(row('plugins', '1 — vx-test-packages (discover)'))
+      expect(r.out).toMatch(row('plugins', '1 — vx-test-packages (discover, sandbox)'))
       // The worker count a run defaults to, with its source, and the memory
       // a packing policy budgets — the two numbers a container hides.
       expect(r.out).toMatch(/^  workers +[1-9]\d* — (the CPU count|cgroup CPU quota )/m)
@@ -856,6 +859,25 @@ describe('vx info — the sandbox row is stable across invocations', () => {
   })
 })
 
+describe('vx info — no sandbox plugin', () => {
+  it('calls the sandbox unavailable and names the plugin it needs', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'vx-show-nosb-'))
+    try {
+      await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+      Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
+      const facts = await collectInfo(root, { warn: () => {} })
+      expect(facts.sandbox).toEqual({
+        available: false,
+        reason: 'no sandbox plugin is declared in .vx/workspace.ts',
+        declared: 0,
+        untraced: null,
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
 // The Linux sandbox mounts a fresh /dev, so no sandboxed task runs in a
 // workspace under /dev/shm; the doctor called the sandbox available there.
 describe.skipIf(process.platform !== 'linux' || !existsSync('/dev/shm'))(
@@ -870,7 +892,7 @@ describe.skipIf(process.platform !== 'linux' || !existsSync('/dev/shm'))(
       'calls the sandbox unavailable, and says why',
       async () => {
         root = await mkdtemp('/dev/shm/vx-show-')
-        await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+        await Bun.write(path.join(root, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
         Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
         const facts = await collectInfo(root, { warn: () => {} })
         expect(facts.sandbox).toEqual({
@@ -889,7 +911,7 @@ describe.skipIf(process.platform !== 'linux' || !existsSync('/dev/shm'))(
       async () => {
         const ws = await mkdtemp(path.join(os.tmpdir(), 'vx-show-tmp-'))
         const shm = await mkdtemp('/dev/shm/vx-show-tmp-')
-        await Bun.write(path.join(ws, '.vx/workspace.mjs'), 'export default {}\n')
+        await Bun.write(path.join(ws, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
         Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: ws })
         const was = process.env['TMPDIR']
         process.env['TMPDIR'] = shm
@@ -947,7 +969,7 @@ describe('vx info — a workspace path the sandbox cannot mount', () => {
       ]
       for (const [name, reason] of cases) {
         const root = path.join(parent, name)
-        await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+        await Bun.write(path.join(root, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
         Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
         const facts = await collectInfo(root, { warn: () => {} })
         expect(facts.sandbox).toEqual({ available: false, reason, declared: 0, untraced: null })

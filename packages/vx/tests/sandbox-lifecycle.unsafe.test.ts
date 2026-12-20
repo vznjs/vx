@@ -14,27 +14,27 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { addProject, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
-import { initSandbox, probeSandbox, resetSandbox } from '../src/sandbox/session.js'
-import { resolveSandboxConfig } from '../src/sandbox/grants.js'
-import { wrapSandboxedCommand } from '../src/sandbox/runtime.js'
+import { initSandbox, probeSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
+import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
+import { wrapSandboxedCommand } from '@vzn/vx-sandbox/testing'
 import {
   buildCustomConfig,
   punchedLinks,
   punchWritePaths,
   withPunchedLinks,
-} from '../src/sandbox/binds.js'
+} from '@vzn/vx-sandbox/testing'
 import {
   bridgedPorts,
   portBridgeHostArgv,
   portBridgeInner,
   portBridgeSocket,
-} from '../src/sandbox/bridges.js'
+} from '@vzn/vx-sandbox/testing'
 import { localBindingOn } from '../src/sandbox/paths.js'
 import { run } from './helpers/orchestrator.js'
 import { isAlive, waitForDead } from './helpers/alive.js'
-import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
+import { SandboxManager } from '@vzn/vx-sandbox/testing'
 import { validateProjectConfig } from '../src/workspace/index.js'
-import { prepareSandbox } from '../src/sandbox/request.js'
+import { prepareSandbox } from '@vzn/vx-sandbox/testing'
 import type { TaskNode } from '../src/graph/index.js'
 import { taskShell } from '../src/util/index.js'
 import {
@@ -45,6 +45,7 @@ import {
   collectingLogger,
   makeWorkspace,
 } from './helpers/sandbox-fixture.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 const available = await sandboxAvailable('sandbox-runtime tests')
 
@@ -425,7 +426,7 @@ describe.skipIf(!available || process.platform !== 'linux')('the runtime lifecyc
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'vx-npm-'))
     try {
       await writeFile(path.join(tmp, 'npm'), `#!/bin/sh\necho x >> ${tmp}/asked\n`, { mode: 0o755 })
-      const src = path.resolve(import.meta.dir, '../src/sandbox/session.ts')
+      const src = path.join(SANDBOX_SRC, 'session.ts')
       const asked = async (init: string): Promise<boolean> => {
         await rm(path.join(tmp, 'asked'), { force: true })
         const p = Bun.spawn(['bun', '-e', `${init}; process.exit(0)`], {
@@ -493,7 +494,7 @@ describe.skipIf(!available || process.platform !== 'linux')('the runtime lifecyc
     // its own: SRT's socket sequence keeps counting across resets, so only
     // a fresh process's first listener sits at the seq the sweep starts on.
     const script = [
-      `import { initSandbox, resetSandbox } from ${JSON.stringify(path.resolve(import.meta.dir, '..', 'src', 'sandbox', 'session.ts'))}`,
+      `import { initSandbox, resetSandbox } from ${JSON.stringify(path.join(SANDBOX_SRC, 'session.ts'))}`,
       `import { existsSync } from 'node:fs'`,
       `import path from 'node:path'`,
       `import os from 'node:os'`,
@@ -544,7 +545,7 @@ describe.skipIf(!available || process.platform !== 'linux')('the runtime lifecyc
     try {
       const script = [
         `Object.defineProperty(process, 'pid', { value: 4242 })`,
-        `const { initSandbox } = await import(${JSON.stringify(path.resolve(import.meta.dir, '..', 'src', 'sandbox', 'session.ts'))})`,
+        `const { initSandbox } = await import(${JSON.stringify(path.join(SANDBOX_SRC, 'session.ts'))})`,
         `await initSandbox().then(() => console.log('up'), (e) => console.log(e.message))`,
       ].join('\n')
       const r = Bun.spawnSync(

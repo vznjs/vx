@@ -19,7 +19,7 @@ import { prepareRun } from './helpers/orchestrator.js'
 import { run } from './helpers/orchestrator.js'
 import { executeTask } from '../src/orchestrator/execute-task.js'
 import { startLocalShortCircuit } from '../src/orchestrator/local-shortcircuit.js'
-import { undeclaredWriteReach } from '../src/sandbox/request.js'
+import { undeclaredWriteReach } from '../src/sandbox/index.js'
 import { createHashCache } from '../src/orchestrator/task-hash.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 

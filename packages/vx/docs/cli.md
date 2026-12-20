@@ -2459,7 +2459,7 @@ A task that touches a path it was not granted fails, and nothing is cached for i
 fix: exec.sandbox.allow: { read: ['tsconfig.json'], write: ['dist/'] }
 ```
 
-Default: no sandbox. The full reference is [`modules/sandbox.md`](./modules/sandbox.md#srcsandboxruntimets--sandbox-wrapper-for-per-task-isolation).
+Default: no sandbox. The full reference is [`modules/sandbox.md`](./modules/sandbox.md#vx-sandboxsrcruntimets--sandbox-wrapper-for-per-task-isolation).
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
@@ -4029,8 +4029,8 @@ refuses one that is not a version.
   `GH_TOKEN`.
 - `release.github.<os>.upload` reaches `api.github.com` and
   `uploads.github.com`.
-- Every Linux job that runs a task itself runs `vx setup github`
-  (`@vzn/vx-ci`) before its first `vx run`. A distributed run leaves that
+- Every Linux job that runs a task itself runs `vx setup`
+  (`@vzn/vx-sandbox`) before its first `vx run`. A distributed run leaves that
   to its workers.
 - A declared sandbox whose runtime is missing is a hard error, not a
   downgrade.
@@ -5562,7 +5562,7 @@ unreported`: the sandbox works but cannot report the reads it denies.
 
 - `plugins`: the seams each fills, in pipeline order (`config`, `discover`,
   `project`, `graph`, `key`, `fingerprint`, `measures`, `schedule`, `admit`,
-  `executor`, `cache`, `telemetry`, `output`, `setup`, `commands`).
+  `executor`, `sandbox`, `cache`, `telemetry`, `output`, `setup`, `commands`).
 - With no plugin, the row reads `none`.
 - `plugins` reads the declarations. `otel()` with no endpoint declines
   each task at run time, yet still lists its seam.
