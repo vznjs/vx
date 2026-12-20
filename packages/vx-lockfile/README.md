@@ -289,7 +289,7 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 - Yarn 1: `node_modules/.yarn-integrity`.
 - Yarn 2+: `node_modules/.yarn-state.yml`. It reads each package installed, then each workspace it lists: its registry dependencies' versions where Node resolves them.
 
-  A workspace it does not list is read when yarn.lock and its package.json are newer than the state, or `.yarn/install-state.gz` names another yarn.lock: a pull added it.
+  A workspace it does not list is read when its package.json is newer than the state and yarn.lock changed since (`.yarn/install-state.gz` names another, or it is newer): a pull added it.
 
   For a dependency the lockfile resolves to a `patch:` entry, it reads the locator installed there. So a pull that adds a patch refuses too.
 

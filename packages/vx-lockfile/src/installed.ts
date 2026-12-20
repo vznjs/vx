@@ -500,14 +500,17 @@ function newerThanState(root: string, file: string): boolean {
  * writes yarn.lock before .yarn-state.yml; `--mode=update-lockfile` writes
  * yarn.lock and then this record from it, installing nothing.
  */
-function installedFrom(root: string, lockText: string): boolean | undefined {
+function installedFrom(root: string): boolean | undefined {
   let stored: string | undefined
   let rewritten = false
+  // As Yarn hashes it: the bytes, a byte order mark included.
+  let bytes: Uint8Array | undefined
   try {
     const file = path.join(root, '.yarn', 'install-state.gz')
     const installed = statSync(path.join(root, 'node_modules', '.yarn-state.yml')).mtimeMs
     const locked = statSync(path.join(root, 'yarn.lock')).mtimeMs
     rewritten = locked > installed && statSync(file).mtimeMs >= locked
+    bytes = readFileSync(path.join(root, 'yarn.lock'))
     const state = Bun.gunzipSync(readFileSync(file))
     stored = /lockFileChecksum[^0-9a-f]{1,8}([0-9a-f]{128})/.exec(
       new TextDecoder('latin1').decode(state),
@@ -515,9 +518,9 @@ function installedFrom(root: string, lockText: string): boolean | undefined {
   } catch {
     // None, or another place (installStatePath): it cannot tell.
   }
-  if (stored === undefined) return undefined
+  if (stored === undefined || bytes === undefined) return undefined
   for (let format = 0; format < 10; format++)
-    if (new Bun.CryptoHasher('sha512').update(`${format}${lockText}`).digest('hex') === stored)
+    if (new Bun.CryptoHasher('sha512').update(`${format}`).update(bytes).digest('hex') === stored)
       return rewritten ? undefined : true
   return false
 }
@@ -534,7 +537,6 @@ function installedFrom(root: string, lockText: string): boolean | undefined {
  */
 function yarnBerryCompare(
   lock: import('./yarn.js').Lockfile,
-  lockText: string,
   markerText: string,
   root: string,
 ): Verdict {
@@ -576,15 +578,11 @@ function yarnBerryCompare(
   // Yarn's own record of the yarn.lock it installed from decides first: a
   // checkout or a cache restore moves every mtime.
   const unlisted = [...lock.workspaces].filter(([, id]) => !listed.has(id)).map(([dir]) => dir)
-  const from = unlisted.length > 0 ? installedFrom(root, lockText) : undefined
+  const from = unlisted.length > 0 ? installedFrom(root) : undefined
   if (from === true) return { dirs: [] }
   const pulled = from === false || (unlisted.length > 0 && newerThanState(root, 'yarn.lock'))
   const added = new Set(
-    from === false
-      ? unlisted
-      : pulled
-        ? unlisted.filter((dir) => newerThanState(root, `${dir}/package.json`))
-        : [],
+    pulled ? unlisted.filter((dir) => newerThanState(root, `${dir}/package.json`)) : [],
   )
   if (added.size === 0 && unlisted.length > 0) return { dirs: [] }
   // A full install apart from what a pull added is read whole; a focus only
@@ -1010,7 +1008,7 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
     compare: (lock, parse, marker, root) => {
       const parsed = parse(lock) as import('./yarn.js').Lockfile
       if (marker!.file.endsWith('.yarn-state.yml'))
-        return yarnBerryCompare(parsed, lock, marker!.text, root)
+        return yarnBerryCompare(parsed, marker!.text, root)
       if (marker!.file.startsWith('.pnp.')) return { mismatch: yarnPnpCompare(parsed, marker!) }
       return {
         mismatch: marker!.file.endsWith('.yarn-integrity')
