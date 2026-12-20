@@ -614,7 +614,11 @@ next first load requires the bundle instead, while its manifest still
 holds: a config reached through a link still links to the file it was
 built from, every input file hashes as it did and every import, bare or
 relative, resolves to the same real path (`./preset` finds a new
-`preset.ts` before the bundled `preset.js`). Anything else, a bundle
+`preset.ts` before the bundled `preset.js`). The build resolves each bare
+specifier as the runtime does (`Bun.resolveSync`): its own resolver
+took a package's `module` entry where the runtime takes `main`, so the
+bundle ran other code than the source and, never fresh, was built again
+on every run. Anything else, a bundle
 that throws on require or exports no default object (its bytes lost to a power cut) included, loads the source and builds again. Any plugin gets this; none is named.
 
 The bundle is built from the bytes the manifest records, transpiled
