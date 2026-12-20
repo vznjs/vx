@@ -100,6 +100,9 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     const version = obj(raw)['version']
     if (!p.includes('node_modules/') || typeof version !== 'string') continue
     const installed = versionAt(root, p)
+    // `--package-lock-only` (npm 9-10) records every platform's optional
+    // package; an install skips the ones for another machine.
+    if (installed === undefined && elsewhere(obj(raw))) continue
     if (installed !== version && (installed !== undefined || !stored(p, version))) {
       return `${p} is ${installed === undefined ? 'not installed' : String(installed)}, node_modules/.package-lock.json names ${String(version)}`
     }
@@ -109,6 +112,11 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
   // to it, none of them the lockfile's paths, so every run after a good
   // install refused. There the install is its set of name@version.
   const linked = Object.keys(tree).some((p) => p.startsWith('node_modules/.store/'))
+  if (!linked) {
+    const extra = unlisted(root, tree, lock)
+    if (extra !== undefined)
+      return `${extra} is installed, and node_modules/.package-lock.json does not list it`
+  }
   const have = new Set<string>()
   if (linked) {
     const listed = new Map<string, Json[]>()
@@ -176,6 +184,87 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     }
   }
   return undefined
+}
+
+/**
+ * A package folder on disk the record leaves out, in a `node_modules` the
+ * record or a workspace holds. The record is not the tree: `npm install
+ * --package-lock-only` and `--dry-run` rewrite it to the new lockfile and
+ * leave a dropped nested copy where Node still resolves it first.
+ */
+function unlisted(root: string, tree: Json, lock: Json): string | undefined {
+  const dirs = new Set(['node_modules'])
+  // Only a name the lockfile places: a generator's own folder
+  // (`@generated/*`) is no install, and `npm install` cannot remove it.
+  const placed = new Set(
+    Object.keys(lock)
+      .filter((p) => p.includes('node_modules/'))
+      .map(nameAt),
+  )
+  for (const [p, e] of [...Object.entries(tree), ...Object.entries(lock)]) {
+    if (p === '' || p.startsWith('..')) continue
+    // A package's own folder, which a dedupe can empty of record entries; a
+    // workspace's link names its folder, listed by the folder's path.
+    if (obj(e)['link'] !== true) dirs.add(`${p}/node_modules`)
+    const at = p.lastIndexOf('node_modules/')
+    if (at >= 0) dirs.add(p.slice(0, at + 'node_modules'.length))
+  }
+  const names = (dir: string): string[] => {
+    try {
+      return readdirSync(path.join(root, dir)).filter((n) => !n.startsWith('.'))
+    } catch {
+      return []
+    }
+  }
+  for (const dir of dirs) {
+    for (const name of names(dir)) {
+      const ids = name.startsWith('@') ? names(`${dir}/${name}`).map((n) => `${name}/${n}`) : [name]
+      for (const id of ids) {
+        const at = `${dir}/${id}`
+        // Only a package: a tool's folder or an emptied one is none.
+        if (!(at in tree) && placed.has(id) && versionAt(root, at) !== undefined) return at
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Whether a record entry's `os` / `cpu` / `libc` leave this machine out, as
+ * npm reads them: any `!name` that is this machine, or a list of names
+ * none of which is.
+ */
+function elsewhere(e: Json): boolean {
+  const excludes = (field: string, value: string): boolean => {
+    const list = e[field]
+    if (!Array.isArray(list)) return false
+    const names = list.filter((n): n is string => typeof n === 'string')
+    if (names.includes(`!${value}`)) return true
+    const only = names.filter((n) => !n.startsWith('!'))
+    return only.length > 0 && !only.includes(value)
+  }
+  const c = process.platform === 'linux' && Array.isArray(e['libc']) ? hostLibc() : null
+  return (
+    excludes('os', process.platform) ||
+    excludes('cpu', process.arch) ||
+    (c !== null && excludes('libc', c))
+  )
+}
+
+let libc: string | null | undefined
+/** `glibc` or `musl`, as npm names this Linux's C library; null when unknown. */
+function hostLibc(): string | null {
+  if (libc !== undefined) return libc
+  try {
+    const report = process.report?.getReport() as
+      | { header?: { glibcVersionRuntime?: string } }
+      | undefined
+    const header = report?.header
+    libc = header === undefined ? null : header.glibcVersionRuntime === undefined ? 'musl' : 'glibc'
+  } catch {
+    libc = null
+  }
+  return libc
 }
 
 /** The package name a `node_modules/` path ends in. */

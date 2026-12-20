@@ -609,6 +609,98 @@ describe('npm(): node_modules/.package-lock.json', () => {
     expect(await run(npm())).toBe('ok')
   })
 
+  // `npm install --package-lock-only` (npm 9-10) writes every optional
+  // platform package into the record, installed or not: each run after it
+  // was refused until `npm install`.
+  it("takes a record's package for another machine", async () => {
+    const withPlatform = (text: string, os: string): string => {
+      const lock = JSON.parse(text)
+      lock.packages['node_modules/@x/native'] = {
+        version: '1.0.0',
+        dev: true,
+        optional: true,
+        os: [os],
+      }
+      return JSON.stringify(lock)
+    }
+    await write({
+      ...MANIFESTS,
+      'package-lock.json': withPlatform(npmLock('7.0.0'), 'aix'),
+      ...npmInstall(npmTree('7.0.0')),
+      'node_modules/.package-lock.json': withPlatform(npmTree('7.0.0'), 'aix'),
+    })
+    expect(await run(npm())).toBe('ok')
+    // CONTROL: installed at another version, it still counts.
+    await write({ 'node_modules/@x/native/package.json': pkg('1.0.1') })
+    expect(await run(npm())).toContain(
+      'node_modules/@x/native is 1.0.1, node_modules/.package-lock.json names 1.0.0',
+    )
+    // CONTROL: one for this machine the tree lacks still refuses.
+    await rm(path.join(root, 'node_modules/@x'), { recursive: true })
+    await write({
+      'package-lock.json': withPlatform(npmLock('7.0.0'), process.platform),
+      'node_modules/.package-lock.json': withPlatform(npmTree('7.0.0'), process.platform),
+    })
+    expect(await run(npm())).toContain(
+      'node_modules/@x/native is not installed, node_modules/.package-lock.json names 1.0.0',
+    )
+  })
+
+  // `npm install --package-lock-only` (npm 10) rewrites the record too: a
+  // nested copy the new lockfile dropped stayed on disk, unlisted, and Node
+  // resolved it first. The old tree built and saved under the new key.
+  it('refuses a package on disk the record does not list', async () => {
+    await write({
+      ...MANIFESTS,
+      'package-lock.json': npmLock('7.0.0'),
+      ...npmInstall(npmTree('7.0.0')),
+      'packages/a/node_modules/is-number/package.json': pkg('5.0.0'),
+    })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different package-lock.json (packages/a/node_modules/is-number is installed, and node_modules/.package-lock.json does not list it) — run `npm install`',
+    )
+    // A dedupe can leave no record entry under a package's own folder.
+    await rm(path.join(root, 'packages/a/node_modules/is-number'), { recursive: true })
+    const deduped = JSON.parse(npmLock('7.0.0'))
+    deduped.packages['node_modules/ms'] = { version: '2.1.3' }
+    const dedupedRecord = { ...deduped, packages: { ...deduped.packages } }
+    delete dedupedRecord.packages['']
+    await write({
+      'package-lock.json': JSON.stringify(deduped),
+      ...npmInstall(JSON.stringify(dedupedRecord)),
+      'node_modules/is-number/node_modules/ms/package.json': pkg('2.0.0'),
+    })
+    expect(await run(npm())).toContain(
+      '(node_modules/is-number/node_modules/ms is installed, and node_modules/.package-lock.json does not list it)',
+    )
+    // CONTROL: the tree the record names, a workspace's nested package seen
+    // through its link too; a dot folder, a tool's folder with no
+    // package.json, a generator's package the lockfile never places and a
+    // folder outside the workspace are no install.
+    await rm(path.join(root, 'node_modules/is-number/node_modules'), { recursive: true })
+    await symlink('../packages/a', path.join(root, 'node_modules/a'))
+    const outside = `../${path.basename(root)}-shared`
+    const lock = JSON.parse(npmLock('7.0.0'))
+    lock.packages[outside] = { version: '1.0.0' }
+    lock.packages['packages/a/node_modules/is-number'] = { version: '5.0.0' }
+    const record = { ...lock, packages: { ...lock.packages } }
+    delete record.packages['']
+    await write({
+      'packages/a/node_modules/.vite/x': '',
+      'packages/a/node_modules/generated/x.js': '',
+      'node_modules/@generated/client/package.json': pkg('1.0.0'),
+      'packages/a/node_modules/is-number/package.json': pkg('5.0.0'),
+      [`${outside}/node_modules/x/package.json`]: pkg('1.0.0'),
+      'package-lock.json': JSON.stringify(lock),
+      'node_modules/.package-lock.json': JSON.stringify(record),
+    })
+    try {
+      expect(await run(npm())).toBe('ok')
+    } finally {
+      await rm(path.join(root, outside), { recursive: true, force: true })
+    }
+  })
+
   // `npm install --dry-run` (npm 10.9) rewrites the record to the new
   // lockfile and leaves the tree: the record matched and the old tree built.
   it('refuses a record the tree does not hold', async () => {

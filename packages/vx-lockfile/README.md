@@ -320,6 +320,14 @@ npm's record is checked against the tree too. `npm install --dry-run` (npm 10.9)
 
 So a package the record lists that the tree lacks, or holds at another version, refuses.
 
+So does a package folder on disk the record leaves out, of a name the lockfile places.
+
+`npm install --package-lock-only` rewrites the record too. A nested copy the new lockfile dropped stays where Node resolves it first.
+
+A generator's own package (`@generated/*`) is no install, so it passes.
+
+A package the record lists for another machine (its `os`, `cpu` or `libc`) passes when the tree lacks it: `npm install --package-lock-only` records every platform's, and an install skips them.
+
 Only what the install put there counts:
 
 - a package the lockfile does not list, or names at another version;
