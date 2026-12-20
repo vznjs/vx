@@ -242,8 +242,10 @@ function pnpmCompare(
     // (its node_modules is gitignored, so it stays), and what it alone
     // reaches was refused until an unfiltered install, though pnpm said
     // "Already up to date".
+    // The root is always a workspace: a lockfile with no root dependencies
+    // may list no `.`, and what the record still links there counts.
     if (wanted === undefined) {
-      skipped.add(importer)
+      if (importer !== '.' && importer !== '') skipped.add(importer)
       continue
     }
     // A workspace a `--filter` install left out: pnpm 11.29 records it as

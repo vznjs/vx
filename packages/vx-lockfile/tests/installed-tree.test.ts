@@ -784,6 +784,9 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
         .replace('  .: {}\n', ''),
     })
     expect(await run(pnpm())).toContain('is installed, and the lockfile does not list it')
+    // CONTROL: the root counts even where the lockfile lists no `.`.
+    await write({ 'pnpm-lock.yaml': pnpmLock('5.0.0').replace('  .: {}\n', '') })
+    expect(await run(pnpm())).toContain('is installed, and the lockfile does not list it')
   })
 
   // pnpm 11.28 keeps what an earlier install recorded for a workspace a
