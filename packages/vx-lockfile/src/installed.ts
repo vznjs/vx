@@ -502,11 +502,12 @@ function newerThanState(root: string, file: string): boolean {
  */
 function installedFrom(root: string, lockText: string): boolean | undefined {
   let stored: string | undefined
+  let rewritten = false
   try {
     const file = path.join(root, '.yarn', 'install-state.gz')
     const installed = statSync(path.join(root, 'node_modules', '.yarn-state.yml')).mtimeMs
     const locked = statSync(path.join(root, 'yarn.lock')).mtimeMs
-    if (locked > installed && statSync(file).mtimeMs >= locked) return undefined
+    rewritten = locked > installed && statSync(file).mtimeMs >= locked
     const state = Bun.gunzipSync(readFileSync(file))
     stored = /lockFileChecksum[^0-9a-f]{1,8}([0-9a-f]{128})/.exec(
       new TextDecoder('latin1').decode(state),
@@ -517,7 +518,7 @@ function installedFrom(root: string, lockText: string): boolean | undefined {
   if (stored === undefined) return undefined
   for (let format = 0; format < 10; format++)
     if (new Bun.CryptoHasher('sha512').update(`${format}${lockText}`).digest('hex') === stored)
-      return true
+      return rewritten ? undefined : true
   return false
 }
 

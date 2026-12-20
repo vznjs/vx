@@ -1347,6 +1347,12 @@ kleur@4.1.5:
     expect(await run(yarn())).toBe(
       "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
     )
+    // A restore that wrote a record from another yarn.lock after the checkout.
+    await utimes(path.join(root, 'packages/a/package.json'), checkout, checkout)
+    await record(yarnBerry('6.0.0'), new Date(Date.now() + 1_000))
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
     // CONTROL: the install puts a's own copy beside it.
     await write({
       'node_modules/.yarn-state.yml': `${before}\n"a@workspace:packages/a":\n  locations:\n    - "node_modules/a"\n\n"is-number@npm:7.0.0":\n  locations:\n    - "packages/a/node_modules/is-number"\n`,
