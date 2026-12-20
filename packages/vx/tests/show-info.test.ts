@@ -899,9 +899,7 @@ describe('vx info — no sandbox plugin', () => {
         const info = (...args: string[]) => vx(root, ['info', ...args], { bin: BIN })
         const facts = JSON.parse((await info('--format', 'json')).out)
         expect([facts.sandbox.declared, facts.sandbox.plugin]).toEqual([1, false])
-        expect((await info()).out).toContain(
-          '1 task declares exec.sandbox and runs unsandboxed',
-        )
+        expect((await info()).out).toContain('1 task declares exec.sandbox and runs unsandboxed')
       } finally {
         await rm(root, { recursive: true, force: true })
       }
