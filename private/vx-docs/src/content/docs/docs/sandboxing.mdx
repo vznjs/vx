@@ -5,10 +5,10 @@ description: Run a task where only the workspace files you declared exist, so an
 
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { sandboxWalls } from '../../../components/docs/pictures/sandboxing.js'
-import { Aside, Steps } from '@astrojs/starlight/components'
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components'
 import PmAdd from '../../../components/docs/PmAdd.astro'
 import { GraphStory, RunTable, sandboxReads } from '../../../components/motion'
-import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Compare, Takeaway, NextStep } from '../../../components/learn'
+import { Levels, Deeper, Concept, Walkthrough, Frame, Takeaway, NextStep } from '../../../components/learn'
 
 A cache is only as right as a task's inputs. Put the task in a box: it sees only the files you grant, and vx names every file it reached for outside them.
 
@@ -213,42 +213,26 @@ build: {
    })
    ```
 
+3. Add `sandbox` to a task's `exec`, starting wide, then `vx lock`:
+
+   ```ts mark={3-6}
+   exec: {
+     command: 'vite build',
+     sandbox: {
+       allow: { read: ['.'], write: ['dist/'] },
+     },
+   },
+   ```
+
 </Steps>
 
-Without it, vx runs each task as written, without its `sandbox`. On CI, run `vx setup` before vx to install the OS sandbox ([vx-sandbox](../../plugins/vx-sandbox/#set-up-a-machine-vx-setup)).
-
-Add `sandbox` to a task's `exec`. An empty one, `sandbox: {}`, grants nothing in the workspace: not even the task's own folder.
-
-So most blocks start the same way, and grow from the report:
-
-```ts mark={5-6}
-exec: {
-  command: 'vite build',
-  sandbox: {
-    allow: {
-      read: ['.'],
-      write: ['dist/'],
-    },
-  },
-},
-```
-
-| Grant | What it opens |
-| --- | --- |
-| `read: ['.']` | the whole project, read-only. Before it, only `node_modules` is readable. |
-| `write: ['dist/']` | one folder to write. Before it, only the task's own temp folder. |
-| `network: ['registry.npmjs.org']` | one host. Before it, none. |
-
-<Aside type="note">
-  `outputs` and `inputs` grant nothing. The sandbox reads only `allow`, so a folder the task writes
-  goes in both `allow.write` and `outputs.files`.
-</Aside>
+The first sandboxed task, step by step: [Sandbox a task](sandbox-a-task/). On CI, one `vx setup` step installs the OS sandbox: [Sandbox tasks on CI](sandbox-on-ci/).
 
 <Takeaway>sandbox any task: start from `read: ['.']` and its output folder, then add what the report names.</Takeaway>
 
 ## Read the report
 
-A failed sandboxed task ends with two parts. Each tells you one thing:
+A failed sandboxed task ends with what it touched and the grant that allows it:
 
 <RunTable
   rows={[
@@ -256,38 +240,7 @@ A failed sandboxed task ends with two parts. Each tells you one thing:
   ]}
 />
 
-1. **The violations**: what the task did, with the full path.
-2. **`fix:`** the grants that would have let it, ready to paste.
-
-A grant is access, never an input. What the output depends on is yours to put in `inputs`, and every input needs a read grant.
-
-<Compare leftTitle="Grant only" rightTitle="Grant and input">
-<div slot="left">
-
-```ts
-read: ['vite.config.ts'],
-inputs: { files: ['src/**'] },
-```
-
-The build reads the config. An edit to it is a cache **hit**: the old `dist/` comes back.
-
-</div>
-<div slot="right">
-
-```ts
-read: ['vite.config.ts'],
-inputs: { files: ['src/**', 'vite.config.ts'] },
-```
-
-An edit to the config is a **miss**: the build runs with it.
-
-</div>
-</Compare>
-
-<Quiz q="A test runner reads fixtures/ but its result never depends on their content. What do you add?">
-  Only the grant, `read: ['fixtures/']`. Leave it out of `inputs`: an input re-runs the task on
-  every edit, and this one would never change the result.
-</Quiz>
+A grant is access, never an input: what shapes the output also goes in `inputs`. Reading every report, and the common problems: [Fix a task the sandbox stopped](fix-a-stopped-task/).
 
 <Takeaway>turn any violation into a grant, and decide whether it also belongs in the key.</Takeaway>
 
@@ -303,153 +256,18 @@ An edit to the config is a **miss**: the build runs with it.
 
 <Takeaway>predict what a sandboxed task can read before you run it.</Takeaway>
 
-## Let it reach the network
+## Pick your path
 
-A sandboxed task reaches no host until you list it. Add a task to `web` that calls one, then run `vx lock`:
+Each path is one short page, with a real run to compare against.
 
-```ts title="packages/web/vx.config.ts"
-ping: {
-  exec: { command: 'curl -sS -o /dev/null https://example.com', sandbox: {} },
-},
-```
+<CardGrid>
+  <LinkCard title="Sandbox a task" href="sandbox-a-task/" description="Install the plugin, box one task, grant what the report names." />
+  <LinkCard title="Sandbox tasks on CI" href="sandbox-on-ci/" description="One vx setup step on GitHub Actions or GitLab." />
+  <LinkCard title="Reach the network" href="reach-the-network/" description="Allow the exact hosts a task calls, and test against a dev server." />
+  <LinkCard title="Fix a stopped task" href="fix-a-stopped-task/" description="Read the report, grant, and keep the cache key right." />
+</CardGrid>
 
-The call is refused, and named:
-
-<RunTable
-  rows={[
-    { task: '@demo/web#ping', status: 'failed', ms: 69, error: ['curl: (56) CONNECT tunnel failed, response 403'], violations: ['deny network-outbound example.com:443 (host is not on the allow list)'], fix: "exec.sandbox.allow: { network: ['example.com'] }" },
-  ]}
-/>
-
-Grant hosts by name. A `*.` prefix covers subdomains:
-
-```ts mark={3}
-sandbox: {
-  allow: {
-    network: ['registry.npmjs.org', '*.sentry.io'],
-  },
-},
-```
-
-<Takeaway>see every host a task calls, and allow exactly those.</Takeaway>
-
-<Deeper level="patterns" title="Common setups">
-
-### A dev server and its end-to-end tests
-
-A server is never sandboxed: it never exits, so vx could never judge it. Its sandboxed test reaches it with `localhost:<port>`:
-
-```ts
-dev: {
-  exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
-},
-e2e: {
-  dependsOn: ['dev'],
-  exec: {
-    // Playwright empties its output folder first: give it one inside the grant.
-    command: 'playwright test --output test-results/run',
-    sandbox: { allow: { read: ['.'], write: ['test-results/'], network: ['localhost:5173'] } },
-  },
-},
-```
-
-A bare `localhost`, `127.0.0.1` or `0.0.0.0` reaches no port: name the one you need.
-
-<Takeaway>sandbox the tests that reach a server.</Takeaway>
-
-### Silence a noisy tool
-
-Some tools touch a file they do not need, under a new random name each run. `ignore` drops that line from the report:
-
-```ts
-sandbox: {
-  allow: { read: ['.'], write: ['dist/'] },
-  ignore: { write: ['*.bun-build'] },
-},
-```
-
-`ignore` grants nothing: the file stays refused. Use it only when the task's result does not need the file.
-
-`ignore.read` also quiets the warning for a dependency's undeclared files the task read, such as its `__pycache__`.
-
-<Takeaway>keep the report to the violations that matter.</Takeaway>
-
-### Publish with a token
-
-A publish needs the token in `~/.npmrc`, a credential store. Name it to open it:
-
-```ts
-publish: {
-  exec: {
-    command: 'npm publish',
-    sandbox: { allow: { read: ['.', '~/.npmrc'], network: ['registry.npmjs.org'] } },
-  },
-},
-```
-
-<Takeaway>open one credential store for the one task that needs it.</Takeaway>
-
-### Block one host
-
-`deny.network` wins over `allow.network`. Allow every subdomain, then take one back:
-
-```ts
-sandbox: {
-  allow: { read: ['.'], network: ['*.example.com'] },
-  deny: { network: ['telemetry.example.com'] },
-},
-```
-
-<Takeaway>allow a family of hosts and keep one out.</Takeaway>
-
-### Close off the machine
-
-By default `/usr` and `~/.cache` are readable and outside the key. `hermetic: true` closes them too. Grant the tool you run, and key it with `inputs.runtime`:
-
-```ts
-exec: {
-  command: 'vite build',
-  sandbox: {
-    hermetic: true,
-    allow: {
-      read: ['.', '/opt/node-22/'], // the node vite runs on
-      write: ['dist/', 'node_modules/.vite-temp/'],
-    },
-  },
-},
-```
-
-Grant a tool's libraries with it: `ldd $(command -v node)` lists them. A grant of a link (`/usr/bin/python3`) brings its target. vx still grants the shell the command runs in.
-
-<Takeaway>build with only the tools you named, nothing from the host.</Takeaway>
-
-### Read another project
-
-A task never reads another project's sources. It reads the outputs of the tasks it depends on, and its key already moves with them. `^build` is the `build` of each project this one depends on:
-
-```ts title="packages/web/vx.config.ts"
-build: {
-  dependsOn: ['^build'],
-  exec: {
-    command: 'vite build',
-    sandbox: { allow: { read: ['.'], write: ['dist/', 'node_modules/.vite-temp/'] } },
-  },
-},
-```
-
-<Takeaway>share files between projects through task outputs.</Takeaway>
-
-### Run inside a container
-
-As root in a container, the sandbox cannot start (`write /proc/self/uid_map: Operation not permitted`). Run as a normal user, or accept a weaker sandbox:
-
-```ts
-sandbox: { weakerWhenNested: true, allow: { read: ['.'], write: ['dist/'] } },
-```
-
-<Takeaway>sandbox tasks on a CI runner that is itself a container.</Takeaway>
-
-</Deeper>
+<Takeaway>pick the next step that fits you, and know what each one needs.</Takeaway>
 
 <Deeper level="details" title="Every option">
 
@@ -557,20 +375,10 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 - On Linux, a unix socket opened without `unixSockets` fails with the tool's own error (`Operation not permitted`), and no violation names it.
 - On Linux, a tool that only checks a path exists (`existsSync`, `test -e`) sees a hidden file as missing. vx names it: in the workspace on any task, elsewhere on a failed one.
 
-### Common problems
-
-- **`write /proc/self/uid_map: Operation not permitted`.** You are root in a container. Run as a normal user, or set `weakerWhenNested: true`.
-- **A task's `sandbox` does nothing.** No sandbox plugin is declared. Install `@vzn/vx-sandbox` and add `sandbox()` to `plugins` in `.vx/workspace.ts`.
-- **`bwrap: No permissions to create new namespace`.** The container's default profiles forbid it. Start it with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined`.
-- **`File exists` or `Not a directory` from the task's own `mkdir`.** A write grant with no trailing slash is a file. Write `'coverage/'`.
-- **A file the task creates later is refused on Linux** ("Read-only file system") under a glob outside the project (`~/.cache/tool/*.log`). Grant its folder: `'~/.cache/tool/'`.
-- **`bun build --compile --target=…` fails on a fresh machine** ("Network error downloading executable"). Grant `network: ['registry.npmjs.org']` and `write: ['~/.bun/install/cache/', '.*.tmp/**']`.
-- **`next build` with `output: 'standalone'` writes `node_modules/.bun/…` under the app.** Next looks for the lockfile, which the sandbox hides.
-- **Grant it:** `read: ['.', '../../bun.lock']`.
-- **`read packages/ui (linked at …/node_modules/@x/ui), and its key includes no task of packages/ui`.** The task imports a sibling its key never sees.
-- **Fix it:** depend on a task of it (`dependsOn: ['^build']`), or grant it with `allow.read`.
-- **`exit 127` under `hermetic: true`.** The tool's runtime or its libraries are outside the grants. Grant the runtime's folder and what `ldd` lists.
+- Common problems and their fixes: [Fix a task the sandbox stopped](fix-a-stopped-task/).
 
 </Deeper>
 
-<NextStep href="../../docs/ci/" title="CI">Your tasks are cached and proven. Run them on every push next.</NextStep>
+<NextStep href="sandbox-a-task/" title="Sandbox a task">
+  Box your first task and grant what it needs.
+</NextStep>

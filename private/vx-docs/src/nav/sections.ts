@@ -91,7 +91,16 @@ const SIDEBAR_GROUPS: Record<'Docs', SidebarItem[]> = {
     // "as big as DTE").
     {
       label: 'Sandboxing',
-      items: [{ label: 'Sandboxing', link: '/docs/sandboxing/' }],
+      items: [
+        { label: 'Sandboxing', link: '/docs/sandboxing/' },
+        { label: 'Sandbox a task', link: '/docs/sandboxing/sandbox-a-task/' },
+        { label: 'Sandbox tasks on CI', link: '/docs/sandboxing/sandbox-on-ci/' },
+        {
+          label: 'Let a sandboxed task reach the network',
+          link: '/docs/sandboxing/reach-the-network/',
+        },
+        { label: 'Fix a task the sandbox stopped', link: '/docs/sandboxing/fix-a-stopped-task/' },
+      ],
     },
     {
       label: 'Run on CI',

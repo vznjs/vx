@@ -1,0 +1,164 @@
+---
+title: Sandbox a task
+description: Install the sandbox plugin, give one task a box, and let the report tell you what to grant.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components'
+import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../../components/learn'
+import PmAdd from '../../../../components/docs/PmAdd.astro'
+import { RunTable, Verdict } from '../../../../components/motion'
+
+Put one task in a box. It sees only what you grant, and vx names every file it reached for outside.
+
+```ts title="packages/ui/vx.config.ts" mark={4-9}
+build: {
+  exec: {
+    command: 'vite build',
+    sandbox: {
+      allow: {
+        read: ['.'],
+        write: ['dist/'],
+      },
+    },
+  },
+  inputs: { files: ['src/**'] },
+  outputs: { files: ['dist/**'] },
+  cache: true,
+},
+```
+
+<Levels />
+
+<Concept term="Grant">
+  One entry under `allow`: a path the task may read or write, or a host it may reach. Anything not
+  granted is not there for the task.
+</Concept>
+
+## Add the plugin
+
+<Steps>
+
+1. Install it next to vx:
+
+   <PmAdd pkgs="@vzn/vx-sandbox" dev />
+
+2. Declare it in `.vx/workspace.ts`:
+
+   ```ts title=".vx/workspace.ts" ins={2,5}
+   import { defineWorkspace } from '@vzn/vx/config'
+   import { sandbox } from '@vzn/vx-sandbox'
+
+   export default defineWorkspace({
+     plugins: [sandbox()],
+   })
+   ```
+
+3. Ask this machine whether it can sandbox:
+
+   ```sh
+   vx info
+   ```
+
+</Steps>
+
+<Verdict by="vx info" tone="ok" say="sandbox  available (1 task declares exec.sandbox)" />
+
+On Linux the box is bubblewrap; on macOS it is built in. A Linux machine that lacks it: run `vx setup` once ([Sandbox tasks on CI](../sandbox-on-ci/)).
+
+<Takeaway>turn the sandbox on for the workspace and check the machine can run it.</Takeaway>
+
+## Give the task its box
+
+Start wide: read the whole project, write the output folder. Add `sandbox` to the task's `exec`, then lock:
+
+```sh
+vx lock
+vx run @demo/ui#build
+```
+
+An empty `sandbox: {}` grants nothing in the workspace, not even the task's own folder.
+
+| Grant | What it opens |
+| --- | --- |
+| `read: ['.']` | the whole project, read-only |
+| `write: ['dist/']` | one folder to write |
+| `network: ['registry.npmjs.org']` | one host |
+
+<Aside type="note">
+  `inputs` and `outputs` grant nothing. A folder the task writes goes in both `allow.write` and
+  `outputs.files`.
+</Aside>
+
+<Takeaway>sandbox any task with two lines: what it reads and where it writes.</Takeaway>
+
+## Grant what the report names
+
+The first run of a tool often reaches further than you guessed. vx stops it and says where:
+
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'failed', ms: 761, error: ["Error: EROFS: read-only file system, open '/repo/packages/ui/node_modules/.vite-temp/vite.config.ts.timestamp-1795479363449-8d8ae977b38c4.mjs'"], violations: ['openat(/repo/packages/ui/node_modules/.vite-temp/vite.config.ts.timestamp-1795479363449-8d8ae977b38c4.mjs) = a write no grant covers'], fix: "exec.sandbox.allow: { write: ['node_modules/.vite-temp/'] }" },
+  ]}
+/>
+
+Copy the `fix:` line into the task, `vx lock`, run again:
+
+```ts mark={5}
+sandbox: {
+  allow: {
+    read: ['.'],
+    write: [
+      'dist/',
+      'node_modules/.vite-temp/',
+    ],
+  },
+},
+```
+
+<RunTable rows={[{ task: '@demo/ui#build', status: 'success', ms: 723 }]} />
+
+<Quiz q="The fix line names node_modules/.vite-temp/. Does it go in outputs too?">
+  No. vite writes its bundled config there and reads it back; no other task needs it. Grant it,
+  and leave it out of `outputs`.
+</Quiz>
+
+<Takeaway>go from a failed sandboxed run to a green one by pasting the fix lines.</Takeaway>
+
+<Deeper level="patterns" title="Common setups">
+
+### Narrow the read grant
+
+`read: ['.']` is the quick start. List the files instead and the report names every one the tool reaches for:
+
+```ts
+read: ['src/', 'public', 'package.json', 'vite.config.ts'],
+```
+
+The full story, step by step: [Sandboxing](../).
+
+### Sandbox every task of a kind
+
+A config is TypeScript: build the block once and reuse it.
+
+```ts
+const box = (write: string[]) => ({ allow: { read: ['.'], write } })
+
+build: { exec: { command: 'vite build', sandbox: box(['dist/', 'node_modules/.vite-temp/']) } },
+test: { exec: { command: 'vitest run', sandbox: box([]) } },
+```
+
+<Takeaway>tighten grants file by file, and share one block across tasks.</Takeaway>
+
+</Deeper>
+
+<Deeper level="details" title="What the plugin does">
+
+- `sandbox()` takes no options. A workspace declares one sandbox plugin.
+- Core reads `exec.sandbox` and decides what each grant means; the plugin runs the box and reports what it refused.
+- Every field of `exec.sandbox`: [Sandboxing, every option](../#every-field).
+
+</Deeper>
+
+<NextStep href="../sandbox-on-ci/" title="Sandbox tasks on CI">
+  Run the same boxes on every push.
+</NextStep>
