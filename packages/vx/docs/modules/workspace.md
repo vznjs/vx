@@ -618,7 +618,10 @@ relative, resolves to the same real path (`./preset` finds a new
 specifier as the runtime does (`Bun.resolveSync`): its own resolver
 took a package's `module` entry where the runtime takes `main`, so the
 bundle ran other code than the source and, never fresh, was built again
-on every run. Anything else, a bundle
+on every run. A bare `import()` stays one, external by its real
+path and checked as the other imports are: a package a plugin loads only
+when a run needs it (a sandbox runtime) is neither parsed nor hashed on
+every run. Anything else, a bundle
 that throws on require or exports no default object (its bytes lost to a power cut) included, loads the source and builds again. Any plugin gets this; none is named.
 
 The bundle is built from the bytes the manifest records, transpiled
