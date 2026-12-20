@@ -2,6 +2,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { lock } from './helpers/orchestrator.js'
+import { SANDBOX_WORKSPACE } from './helpers/core-index.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { edgesSource, pluginSource } from './helpers/plugin.js'
 import { addProject, gitIn, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
@@ -219,6 +220,43 @@ describe('vx run --affected --dry says why each requested task was kept', () => 
         expect(out).toContain(`${id}  affected: .vx/workspace.mjs changed (workspace-wide)`)
       // No inputs: only a project change reaches it (M, 2026-11-25).
       expect(out).not.toContain('#lint')
+    } finally {
+      await rm(ws, { recursive: true, force: true })
+    }
+  })
+
+  it('declaring a sandbox plugin reaches every sandboxed task', async () => {
+    // With no sandbox plugin a run drops exec.sandbox, so declaring one moved
+    // every sandboxed task's key while no lock entry moved: --affected said
+    // nothing was affected and the sandbox judged none of them.
+    const ws = await makeWorkspace({ prefix: 'vx-affected-sandbox-', git: false })
+    // Core names a project by its path with no `packages()` plugin, which
+    // runs the sandbox too.
+    const source = (boxed: boolean) => (boxed ? SANDBOX_WORKSPACE : 'export default {}\n')
+    try {
+      await Bun.write(path.join(ws, '.vx/workspace.mjs'), source(false))
+      await addProject(ws, 'a', {
+        config: cached(`\n      exec: { command: 'true', sandbox: {} },`).replace(
+          "      exec: { command: 'true' },\n",
+          '',
+        ),
+        files: { 'src/a.js': 'export {}\n' },
+      })
+      await addProject(ws, 'b', { config: cached(), files: { 'src/a.js': 'export {}\n' } })
+      await lock(ws)
+      gitInitCommit(ws)
+      await Bun.write(path.join(ws, '.vx/workspace.mjs'), source(true))
+      const p = Bun.spawnSync({
+        cmd: [process.execPath, BIN, 'run', 'build', '--affected=HEAD', '--dry'],
+        cwd: ws,
+        env: { ...process.env, NO_COLOR: '1' },
+      })
+      expect([p.exitCode, p.stderr.toString()]).toEqual([0, ''])
+      const out = p.stdout.toString()
+      expect(out).toContain(
+        'packages/a#build  affected: .vx/workspace.mjs changed (workspace-wide)',
+      )
+      expect(out).not.toContain('packages/b#build')
     } finally {
       await rm(ws, { recursive: true, force: true })
     }

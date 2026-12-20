@@ -58,6 +58,7 @@ export interface AffectedChanges {
   configTasks?: ReadonlyMap<string, ReadonlySet<string>>
   externalMoved?: ReadonlyMap<string, ReadonlySet<string>>
   workspaceKeyed?: string
+  workspaceSandboxed?: string
 }
 ```
 

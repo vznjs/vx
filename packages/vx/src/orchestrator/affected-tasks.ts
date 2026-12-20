@@ -149,6 +149,14 @@ export function affectedRoots(
     changes.workspaceKeyed === undefined
       ? undefined
       : { kind: 'workspace', file: changes.workspaceKeyed, wide: true }
+  // Declaring a sandbox plugin moves every sandboxed task's key: with none,
+  // a run drops `exec.sandbox` as it loads (projects.ts).
+  const sandboxReason: AffectedReason | undefined =
+    changes.workspaceSandboxed === undefined
+      ? undefined
+      : { kind: 'workspace', file: changes.workspaceSandboxed, wide: true }
+  const boxedByWorkspace = (n: TaskNode): boolean =>
+    sandboxReason !== undefined && n.config.exec?.sandbox !== undefined
   const seeded = (n: TaskNode): boolean => {
     const task = n.config
     const keyed = task.inputs !== undefined
@@ -209,6 +217,10 @@ export function affectedRoots(
       seeds?.set(n.id, wsReason)
       return true
     }
+    if (boxedByWorkspace(n)) {
+      seeds?.set(n.id, sandboxReason!)
+      return true
+    }
     return false
   }
   // Only the affected projects' tasks are matched, and those a path names
@@ -219,7 +231,7 @@ export function affectedRoots(
   const unloaded = [...changes.projects].some((p) => !projects.has(p))
   const wide = changes.changed.length > 0 || changes.nested !== undefined
   const asked = (n: TaskNode): boolean =>
-    touched.has(n.projectName) || wsReason !== undefined
+    touched.has(n.projectName) || wsReason !== undefined || boxedByWorkspace(n)
       ? seeded(n)
       : wide && (n.config.inputs?.workspaceFiles?.length ?? 0) > 0 && seeded(n)
   // The deps a key folds (`inputs.tasks`, less order-only edges): one whose
