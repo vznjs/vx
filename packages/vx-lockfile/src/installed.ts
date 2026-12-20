@@ -494,6 +494,33 @@ function newerThanState(root: string, file: string): boolean {
 }
 
 /**
+ * Whether Yarn's install state names yarn.lock as it is now: it keeps its
+ * lockFileChecksum, sha512 of a format number and the text (1 in Yarn 2
+ * and 3, 3 in Yarn 4.19). Undefined when no state tells. Only an install
+ * writes it beside .yarn-state.yml: `--mode=update-lockfile` writes it
+ * alone, later, from the new yarn.lock, installing nothing.
+ */
+function installedFrom(root: string, lockText: string): boolean | undefined {
+  let stored: string | undefined
+  try {
+    const file = path.join(root, '.yarn', 'install-state.gz')
+    const nodeModules = statSync(path.join(root, 'node_modules', '.yarn-state.yml')).mtimeMs
+    if (statSync(file).mtimeMs > nodeModules + 200) return undefined
+    const state = Bun.gunzipSync(readFileSync(file))
+    stored = /lockFileChecksum[^0-9a-f]{1,8}([0-9a-f]{128})/.exec(
+      new TextDecoder('latin1').decode(state),
+    )?.[1]
+  } catch {
+    // None, or another place (installStatePath): it cannot tell.
+  }
+  if (stored === undefined) return undefined
+  for (let format = 0; format < 10; format++)
+    if (new Bun.CryptoHasher('sha512').update(`${format}${lockText}`).digest('hex') === stored)
+      return true
+  return false
+}
+
+/**
  * Yarn 2+'s node_modules state: the packages it installed by locator. A
  * locator the lockfile does not resolve to is another install; a missing
  * one may be a platform's optional package, so only the extra counts.
@@ -505,6 +532,7 @@ function newerThanState(root: string, file: string): boolean {
  */
 function yarnBerryCompare(
   lock: import('./yarn.js').Lockfile,
+  lockText: string,
   markerText: string,
   root: string,
 ): Verdict {
@@ -543,8 +571,12 @@ function yarnBerryCompare(
   // A workspace a pull added is unlisted too: yarn.lock and its package.json
   // are newer than the state, and Node found the root's copy at another
   // version than its own, which built and was saved under the new key.
+  // Yarn's own record of the yarn.lock it installed from decides first: a
+  // checkout or a cache restore moves every mtime.
   const unlisted = [...lock.workspaces].filter(([, id]) => !listed.has(id)).map(([dir]) => dir)
-  const pulled = unlisted.length > 0 && newerThanState(root, 'yarn.lock')
+  const from = unlisted.length > 0 ? installedFrom(root, lockText) : undefined
+  if (from === true) return { dirs: [] }
+  const pulled = from === false || (unlisted.length > 0 && newerThanState(root, 'yarn.lock'))
   const added = new Set(
     pulled ? unlisted.filter((dir) => newerThanState(root, `${dir}/package.json`)) : [],
   )
@@ -972,7 +1004,7 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
     compare: (lock, parse, marker, root) => {
       const parsed = parse(lock) as import('./yarn.js').Lockfile
       if (marker!.file.endsWith('.yarn-state.yml'))
-        return yarnBerryCompare(parsed, marker!.text, root)
+        return yarnBerryCompare(parsed, lock, marker!.text, root)
       if (marker!.file.startsWith('.pnp.')) return { mismatch: yarnPnpCompare(parsed, marker!) }
       return {
         mismatch: marker!.file.endsWith('.yarn-integrity')

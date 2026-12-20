@@ -25,7 +25,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-async function write(files: Record<string, string>): Promise<void> {
+async function write(files: Record<string, string | Uint8Array>): Promise<void> {
   for (const [rel, text] of Object.entries(files)) {
     await mkdir(path.dirname(path.join(root, rel)), { recursive: true })
     await writeFile(path.join(root, rel), text)
@@ -1316,6 +1316,33 @@ kleur@4.1.5:
       "node_modules was installed from a different yarn.lock (the root's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
     )
     await write({ 'yarn.lock': lock })
+    await rm(path.join(root, 'packages/a/node_modules'), { recursive: true })
+    // Yarn's record of the yarn.lock it installed from, v8-serialized:
+    // lockFileChecksum is sha512 of 3 and the text (Yarn 4.19).
+    const record = async (from: string, at: Date) => {
+      const file = path.join(root, '.yarn/install-state.gz')
+      const sum = new Bun.CryptoHasher('sha512').update(`3${from}`).digest('hex')
+      await write({
+        '.yarn/install-state.gz': Bun.gzipSync(`o"\x10lockFileChecksum"\x80\x01${sum}{`),
+      })
+      await utimes(file, at, at)
+    }
+    // A focus from this yarn.lock, restored with old mtimes onto a checkout.
+    await record(lock, installed)
+    expect(await run(yarn())).toBe('ok')
+    // From another yarn.lock: the same pull, whatever the mtimes.
+    await record(yarnBerry('6.0.0'), installed)
+    const checkout = new Date(Date.now() - 90_000)
+    await utimes(path.join(root, 'yarn.lock'), checkout, checkout)
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
+    // `--mode=update-lockfile` wrote the record later, installing nothing.
+    await record(lock, new Date())
+    await utimes(path.join(root, 'yarn.lock'), new Date(), new Date())
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
     // CONTROL: the install puts a's own copy beside it.
     await write({
       'node_modules/.yarn-state.yml': `${before}\n"a@workspace:packages/a":\n  locations:\n    - "node_modules/a"\n\n"is-number@npm:7.0.0":\n  locations:\n    - "packages/a/node_modules/is-number"\n`,
