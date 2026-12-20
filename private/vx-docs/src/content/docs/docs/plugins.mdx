@@ -521,6 +521,7 @@ From `@vzn/vx-ci`. Each acts only on its own CI.
 | `summaryFile` | `github()` only: where the job summary goes. | `GITHUB_STEP_SUMMARY` |
 | `title` | `github()` only: the summary's heading. | `'vx run'` |
 | `cacheScope` | Keeps each branch's remote cache entries apart and compares a pull request with its base. `false` turns it off. `VX_CACHE_SCOPE` beats it. | `true` |
+| `sandbox` | `vx setup` installs the sandbox runtime. Without it the step does nothing. | `false` |
 
 ### `reapi()`
 

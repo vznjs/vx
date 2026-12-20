@@ -421,9 +421,10 @@ Both work with no options. Each does nothing outside its own CI.
 | `summaryFile` | `github()` | `$GITHUB_STEP_SUMMARY` | The file the job summary goes to. |
 | `title` | `github()` | `'vx run'` | The summary's heading. |
 | `cacheScope` | both | `true` | Name the base commit for `affected`, and keep a branch's remote cache entries apart. `false` turns it off. |
+| `sandbox` | both | `false` | `vx setup` installs the sandbox runtime. Without it the step does nothing. |
 
 ```ts
-github({ title: 'web checks', cacheScope: false })
+github({ title: 'web checks', cacheScope: false, sandbox: true })
 ```
 
 </Deeper>
