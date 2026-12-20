@@ -722,6 +722,7 @@ export interface AffectedChanges {
   externalMoved?: ReadonlyMap<string, ReadonlySet<string>>
   workspaceKeyed?: string
   workspaceSandboxed?: string
+  workspaceDefaults?: WorkspaceDefaults & { file: string }
 }
 == type AffectedReason (src/orchestrator/affected-tasks.ts)
 export interface AffectedReason {

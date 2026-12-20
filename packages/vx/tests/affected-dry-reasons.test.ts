@@ -262,6 +262,56 @@ describe('vx run --affected --dry says why each requested task was kept', () => 
     }
   })
 
+  it('a workspace default a key folds reaches every task that inherits it', async () => {
+    // outputs.clean and inputs.stability.strategy fold into the key of every
+    // task that sets none of its own (caching.md), and the lock holds neither:
+    // --affected said nothing was affected while the run missed every task.
+    const ws = await makeWorkspace({ prefix: 'vx-affected-defaults-', git: false })
+    const own = (field: string) =>
+      cached().replace('outputs: { files: [] },', `outputs: { files: [] }, ${field}`)
+    try {
+      await addProject(ws, 'a', { config: cached(), files: { 'src/a.js': 'export {}\n' } })
+      await addProject(ws, 'b', {
+        config: own("inputs: { files: ['src/**'], stability: { strategy: 'mutable' } },").replace(
+          "      inputs: { files: ['src/**'] }, ",
+          '      ',
+        ),
+        files: { 'src/a.js': 'export {}\n' },
+      })
+      await addProject(ws, 'c', {
+        config: own('').replace(
+          'outputs: { files: [] }, ',
+          'outputs: { files: [], clean: false },',
+        ),
+        files: { 'src/a.js': 'export {}\n' },
+      })
+      await lock(ws)
+      gitInitCommit(ws)
+      const affected = async (fields: string): Promise<string> => {
+        await Bun.write(
+          path.join(ws, '.vx/workspace.mjs'),
+          localWorkspaceSource([edgesSource()], '', undefined, fields),
+        )
+        const p = Bun.spawnSync({
+          cmd: [process.execPath, BIN, 'run', 'build', '--affected=HEAD', '--dry'],
+          cwd: ws,
+          env: { ...process.env, NO_COLOR: '1' },
+        })
+        expect([p.exitCode, p.stderr.toString()]).toEqual([0, ''])
+        return p.stdout.toString()
+      }
+      const said = (out: string): string[] =>
+        ['a', 'b', 'c'].filter((n) => out.includes(`${n}#build  affected: .vx/workspace.mjs`))
+      expect(said(await affected('outputs: { clean: false }'))).toEqual(['a', 'b'])
+      expect(said(await affected("inputs: { stability: { strategy: 'unchecked' } }"))).toEqual([
+        'a',
+        'c',
+      ])
+    } finally {
+      await rm(ws, { recursive: true, force: true })
+    }
+  })
+
   it('text: a claimed root file that reached some projects says so, not workspace-wide', async () => {
     // A lockfile claim names the projects whose digest moved; the label
     // said "(workspace-wide)" of a change that reached one project.

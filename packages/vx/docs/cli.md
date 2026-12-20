@@ -849,6 +849,11 @@ inputs stop at every project below it.
   without one, a run drops `exec.sandbox`, so declaring it moves those keys.
 - Removing the sandbox plugin moves those keys too, and the edit names no
   sandbox: run that change without `--affected`.
+- While it sets `outputs.clean` or `inputs.stability.strategy`, it marks
+  every task with `inputs` that sets none of its own: the key folds the
+  workspace's ([caching](caching.md)).
+- Removing such a default moves those keys too: run that change without
+  `--affected`.
 - A comment marks only the tasks marked always.
 - `--filter '[<ref>]'` still selects every project for it.
 - An edit to a file it imports counts the same, directly or through another file.
