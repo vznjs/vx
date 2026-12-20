@@ -112,6 +112,11 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
   // to it, none of them the lockfile's paths, so every run after a good
   // install refused. There the install is its set of name@version.
   const linked = Object.keys(tree).some((p) => p.startsWith('node_modules/.store/'))
+  if (!linked) {
+    const extra = unlisted(root, tree, lock)
+    if (extra !== undefined)
+      return `${extra} is installed, and node_modules/.package-lock.json does not list it`
+  }
   const have = new Set<string>()
   if (linked) {
     const listed = new Map<string, Json[]>()
@@ -176,6 +181,37 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
         continue
       if (e['dev'] === true || e['optional'] === true || e['devOptional'] === true) continue
       return `${at} is not installed`
+    }
+  }
+  return undefined
+}
+
+/**
+ * A package folder on disk the record leaves out, in a `node_modules` the
+ * record or a workspace holds. The record is not the tree: `npm install
+ * --package-lock-only` and `--dry-run` rewrite it to the new lockfile and
+ * leave a dropped nested copy where Node still resolves it first.
+ */
+function unlisted(root: string, tree: Json, lock: Json): string | undefined {
+  const dirs = new Set(['node_modules'])
+  for (const p of Object.keys(tree)) {
+    const at = p.lastIndexOf('node_modules/')
+    if (at >= 0) dirs.add(p.slice(0, at + 'node_modules'.length))
+  }
+  for (const p of Object.keys(lock)) {
+    if (p !== '' && !p.includes('node_modules/')) dirs.add(`${p}/node_modules`)
+  }
+  const names = (dir: string): string[] => {
+    try {
+      return readdirSync(path.join(root, dir)).filter((n) => !n.startsWith('.'))
+    } catch {
+      return []
+    }
+  }
+  for (const dir of dirs) {
+    for (const name of names(dir)) {
+      const ids = name.startsWith('@') ? names(`${dir}/${name}`).map((n) => `${name}/${n}`) : [name]
+      for (const id of ids) if (!(`${dir}/${id}` in tree)) return `${dir}/${id}`
     }
   }
   return undefined

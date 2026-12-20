@@ -646,6 +646,25 @@ describe('npm(): node_modules/.package-lock.json', () => {
     )
   })
 
+  // `npm install --package-lock-only` (npm 10) rewrites the record too: a
+  // nested copy the new lockfile dropped stayed on disk, unlisted, and Node
+  // resolved it first. The old tree built and saved under the new key.
+  it('refuses a package on disk the record does not list', async () => {
+    await write({
+      ...MANIFESTS,
+      'package-lock.json': npmLock('7.0.0'),
+      ...npmInstall(npmTree('7.0.0')),
+      'packages/a/node_modules/is-number/package.json': pkg('5.0.0'),
+    })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different package-lock.json (packages/a/node_modules/is-number is installed, and node_modules/.package-lock.json does not list it) — run `npm install`',
+    )
+    // CONTROL: the tree the record names; a dot folder is no package.
+    await rm(path.join(root, 'packages/a/node_modules/is-number'), { recursive: true })
+    await write({ 'packages/a/node_modules/.vite/x': '' })
+    expect(await run(npm())).toBe('ok')
+  })
+
   // `npm install --dry-run` (npm 10.9) rewrites the record to the new
   // lockfile and leaves the tree: the record matched and the old tree built.
   it('refuses a record the tree does not hold', async () => {
