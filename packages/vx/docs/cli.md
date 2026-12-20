@@ -5221,6 +5221,9 @@ run `vx lock` first.
   tasks to shows those tasks.
 - ``no lock: run `vx lock` ``: with no lock, `vx show` refuses as a run
   does.
+- A workspace `outputs.clean` or `inputs.stability.strategy` default a
+  task inherits shows as its value, marked `(workspace default)`; JSON
+  prints the value alone.
 
 </div>
 </details>
