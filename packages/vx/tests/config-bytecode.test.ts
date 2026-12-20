@@ -184,6 +184,74 @@ describe('workspace config bytecode', () => {
     TIMEOUT,
   )
 
+  // A plugin that loads a package only when a run needs it (the sandbox
+  // runtime): bundled, that package was parsed, and its files hashed, on
+  // every run. Kept an `import()` by real path, still checked for a move.
+  it(
+    'a bare `import()` stays lazy in the bundle and follows the package when it moves',
+    async () => {
+      const lazyAt = async (dir: string, value: string): Promise<void> => {
+        await mkdir(dir, { recursive: true })
+        await writeFile(
+          path.join(dir, 'package.json'),
+          JSON.stringify({ name: 'vx-lazy', type: 'module', main: 'index.js' }),
+        )
+        await writeFile(path.join(dir, 'index.js'), `export const value = '${value}'\n`)
+      }
+      const lazy = path.join(root, 'node_modules', 'vx-lazy')
+      await lazyAt(lazy, 'lazy')
+      await writeFile(
+        path.join(plugin, 'index.ts'),
+        `import { definePlugin } from '@vzn/vx'\n` +
+          `export default () => definePlugin(import.meta, { commands: { probe: { description: 'probe', async run() {\n` +
+          `  const { value } = await import('vx-lazy')\n` +
+          `  console.log(JSON.stringify({ value, bundled: (new Error().stack ?? '').includes('/compiled/workspace-') }))\n  return 0\n` +
+          `} } } })\n`,
+      )
+      expect(probe()).toMatchObject({ value: 'lazy', bundled: false })
+      expect(probe()).toMatchObject({ value: 'lazy', bundled: true })
+      const manifest = (await compiled()).find((f) => f.endsWith('.json'))!
+      const inputs = Object.keys(
+        (await Bun.file(path.join(root, '.vx', 'cache', 'compiled', manifest)).json()).inputs,
+      )
+      expect(inputs.some((f) => f.includes('vx-lazy'))).toBe(false)
+      const moved = path.join(root, 'vendor', 'vx-lazy')
+      await lazyAt(moved, 'moved')
+      await rm(lazy, { recursive: true })
+      await symlink(moved, lazy)
+      expect(probe()).toMatchObject({ value: 'moved', bundled: false })
+      expect(probe()).toMatchObject({ value: 'moved', bundled: true })
+    },
+    TIMEOUT,
+  )
+
+  // Imported statically and with `import()`, a package bundled once and
+  // loaded again would run as two copies; the source shares one.
+  it(
+    'a package imported both statically and with `import()` keeps one copy',
+    async () => {
+      const shared = path.join(root, 'node_modules', 'vx-shared')
+      await mkdir(shared, { recursive: true })
+      await writeFile(
+        path.join(shared, 'package.json'),
+        JSON.stringify({ name: 'vx-shared', type: 'module', main: 'index.js' }),
+      )
+      await writeFile(path.join(shared, 'index.js'), 'export const seen = new Set()\n')
+      await writeFile(
+        path.join(plugin, 'index.ts'),
+        `import { definePlugin } from '@vzn/vx'\n` +
+          `import { seen } from 'vx-shared'\n` +
+          `export default () => definePlugin(import.meta, { commands: { probe: { description: 'probe', async run() {\n` +
+          `  ;(await import('vx-shared')).seen.add(1)\n` +
+          `  console.log(JSON.stringify({ value: seen.size, bundled: (new Error().stack ?? '').includes('/compiled/workspace-') }))\n  return 0\n` +
+          `} } } })\n`,
+      )
+      expect(probe()).toMatchObject({ value: 1, bundled: false })
+      expect(probe()).toMatchObject({ value: 1, bundled: false })
+    },
+    TIMEOUT,
+  )
+
   // The source load is Bun resolving each specifier anew: a file added where
   // it now looks first is what runs, though every bundled file is unchanged.
   for (const [spec, bundled, added] of [

@@ -264,6 +264,8 @@ async function build(
   const inputs: Record<string, string> = {}
   let faithful = true
   const transpilers = new Map<string, Bun.Transpiler>()
+  const lazy: [string, string, string][] = []
+  const bundled = new Set<string>()
   // Two builds of one process may now overlap (a `vx watch` cycle's edit).
   const tmp = path.join(dir, `.tmp-${process.pid}-${Date.now()}-${++builds}`)
   try {
@@ -294,15 +296,28 @@ async function build(
             // bundler takes a package's `module` entry where the runtime takes
             // `main`, so the bundle ran other code than the source, and the
             // import check (the runtime's answer) failed every run.
+            // A bare `import()` stays one, by real path: a plugin loads such a
+            // package only when a run needs it (a sandbox runtime), and
+            // bundled it was parsed and its files hashed on every run.
             build.onResolve({ filter: /^[^./]/ }, (args) => {
               if (args.path === '@vzn/vx' || args.path.startsWith('@vzn/vx/')) return undefined
+              const dynamic = args.kind === 'dynamic-import'
+              // The freshness check resolves a lazy import from the real dir.
+              const from = dynamic ? realpathSync(args.resolveDir) : args.resolveDir
               let to: string
               try {
-                to = Bun.resolveSync(args.path, args.resolveDir)
+                to = Bun.resolveSync(args.path, from)
               } catch {
                 return undefined
               }
-              return path.isAbsolute(to) ? { path: to } : undefined
+              if (!path.isAbsolute(to)) return undefined
+              const real = realpathSync(to)
+              if (!dynamic) {
+                bundled.add(real)
+                return { path: to }
+              }
+              lazy.push([from, args.path, real])
+              return { path: real, external: true }
             })
             build.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
               const file = realpathSync(args.path)
@@ -358,8 +373,11 @@ async function build(
       version: COMPILED_VERSION,
       entry: entryFile,
       inputs,
-      imports: importsOf(built.metafile),
-      ...(faithful && bytecode ? {} : { skip: true as const }),
+      imports: [...importsOf(built.metafile), ...lazy],
+      // A file reached both ways would run as two module copies; the source runs one.
+      ...(faithful && bytecode && !lazy.some(([, , real]) => bundled.has(real))
+        ? {}
+        : { skip: true as const }),
     }
     // The metafile names every input; one no onLoad saw (a JSON import) is
     // bytes the manifest does not check.
