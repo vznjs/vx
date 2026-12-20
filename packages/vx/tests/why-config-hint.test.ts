@@ -37,9 +37,38 @@ describe('vx why — a config change', () => {
     const r = vx(root, 'why', 'app#build')
     expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: '' })
     expect(r.out.split('\n').filter((l) => l.startsWith('  config    '))).toEqual([
-      "  config    the task's evaluated config changed (its vx.config, a file it imports, or a plugin in .vx/workspace.ts that shapes it, such as sandbox()); `vx show app#build` prints it as it is now",
+      "  config    the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), or an outputs.clean or inputs.stability default it inherits); `vx show app#build` prints it as it is now",
     ])
     // Three vx processes: past bun's 5 s default on a loaded macOS runner.
+  }, 60_000)
+
+  // A workspace `outputs.clean` the task inherits folds into its config
+  // part, and `vx show` does not print it: the advice names it.
+  it('names a workspace default when only that moved', async () => {
+    const ws = await mkdtemp(path.join(os.tmpdir(), 'vx-why-default-'))
+    try {
+      await writeFile(path.join(ws, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n')
+      await writeFile(path.join(ws, 'package.json'), JSON.stringify({ name: 'r', private: true }))
+      await Bun.write(path.join(ws, '.vx/workspace.mjs'), localWorkspaceSource())
+      const dir = path.join(ws, 'packages', 'app')
+      await mkdir(path.join(dir, 'src'), { recursive: true })
+      await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name: 'app' }))
+      await writeFile(path.join(dir, 'src', 'x.ts'), 'x\n')
+      await writeFile(path.join(dir, 'vx.config.mjs'), config('true'))
+      expect(Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: ws }).exitCode).toBe(0)
+      expect(vx(ws, 'run', 'build', '--all').code).toBe(0)
+      await Bun.write(
+        path.join(ws, '.vx/workspace.mjs'),
+        localWorkspaceSource([], '', undefined, 'outputs: { clean: false }'),
+      )
+      expect(vx(ws, 'run', 'build', '--all').code).toBe(0)
+      const r = vx(ws, 'why', 'app#build')
+      expect(r.out.split('\n').filter((l) => l.startsWith('  config    '))).toEqual([
+        "  config    the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), or an outputs.clean or inputs.stability default it inherits); `vx show app#build` prints it as it is now",
+      ])
+    } finally {
+      await rm(ws, { recursive: true, force: true })
+    }
   }, 60_000)
 })
 
