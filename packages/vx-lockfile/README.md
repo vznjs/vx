@@ -322,7 +322,7 @@ So a package the record lists that the tree lacks, or holds at another version, 
 
 So does a package folder the record leaves out, of a name the lockfile places, in a `node_modules` the record or a workspace holds (a generator's own package, such as `@generated/*`, is none): `npm install --package-lock-only` rewrites the record too, and a nested copy the new lockfile dropped stays where Node resolves it first.
 
-A package the record lists for another machine (its `os`, `cpu` or `libc`), or an optional one only such a package depends on, passes when the tree lacks it: `npm install --package-lock-only` records every platform's, and an install skips them.
+A package the record lists for another machine (its `os`, `cpu` or `libc`) passes when the tree lacks it: `npm install --package-lock-only` records every platform's, and an install skips them.
 
 Only what the install put there counts:
 

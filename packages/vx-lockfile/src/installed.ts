@@ -96,12 +96,13 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
   // The record is not the tree: `npm install --dry-run` (npm 10.9) rewrites
   // it to the new lockfile and installs nothing.
   const stored = npmStore(root)
-  const skipped = otherMachines(tree)
   for (const [p, raw] of Object.entries(tree)) {
     const version = obj(raw)['version']
     if (!p.includes('node_modules/') || typeof version !== 'string') continue
     const installed = versionAt(root, p)
-    if (installed === undefined && skipped.has(p)) continue
+    // `--package-lock-only` (npm 9-10) records every platform's optional
+    // package; an install skips the ones for another machine.
+    if (installed === undefined && elsewhere(obj(raw))) continue
     if (installed !== version && (installed !== undefined || !stored(p, version))) {
       return `${p} is ${installed === undefined ? 'not installed' : String(installed)}, node_modules/.package-lock.json names ${String(version)}`
     }
@@ -186,34 +187,6 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
 }
 
 /**
- * The record's packages an install on this machine skips. `--package-lock-only`
- * (npm 9-10) records every platform's optional package, and each one's
- * optional dependencies, which only it reaches.
- */
-function otherMachines(tree: Json): Set<string> {
-  const skipped = new Set<string>()
-  const optional = (e: Json) => e['optional'] === true || e['devOptional'] === true
-  for (const [p, e] of Object.entries(tree)) if (elsewhere(obj(e))) skipped.add(p)
-  const dependants = new Map<string, string[]>()
-  for (const [p, e] of Object.entries(tree)) {
-    const deps = { ...obj(obj(e)['dependencies']), ...obj(obj(e)['optionalDependencies']) }
-    for (const name of Object.keys(deps)) dependants.set(name, [...(dependants.get(name) ?? []), p])
-  }
-  for (let grew = true; grew;) {
-    grew = false
-    for (const [p, e] of Object.entries(tree)) {
-      if (skipped.has(p) || !optional(obj(e)) || !p.includes('node_modules/')) continue
-      const by = dependants.get(nameAt(p)) ?? []
-      if (by.length > 0 && by.every((d) => skipped.has(d))) {
-        skipped.add(p)
-        grew = true
-      }
-    }
-  }
-  return skipped
-}
-
-/**
  * A package folder on disk the record leaves out, in a `node_modules` the
  * record or a workspace holds. The record is not the tree: `npm install
  * --package-lock-only` and `--dry-run` rewrite it to the new lockfile and
@@ -270,20 +243,27 @@ function elsewhere(e: Json): boolean {
     const only = names.filter((n) => !n.startsWith('!'))
     return only.length > 0 && !only.includes(value)
   }
+  const c = process.platform === 'linux' && Array.isArray(e['libc']) ? hostLibc() : null
   return (
     excludes('os', process.platform) ||
     excludes('cpu', process.arch) ||
-    (process.platform === 'linux' && Array.isArray(e['libc']) && excludes('libc', hostLibc()))
+    (c !== null && excludes('libc', c))
   )
 }
 
-let libc: string | undefined
-/** `glibc` or `musl`, as npm names this Linux's C library. */
-function hostLibc(): string {
-  const report = process.report?.getReport() as
-    | { header?: { glibcVersionRuntime?: string } }
-    | undefined
-  libc ??= report?.header?.glibcVersionRuntime === undefined ? 'musl' : 'glibc'
+let libc: string | null | undefined
+/** `glibc` or `musl`, as npm names this Linux's C library; null when unknown. */
+function hostLibc(): string | null {
+  if (libc !== undefined) return libc
+  try {
+    const report = process.report?.getReport() as
+      | { header?: { glibcVersionRuntime?: string } }
+      | undefined
+    const header = report?.header
+    libc = header === undefined ? null : header.glibcVersionRuntime === undefined ? 'musl' : 'glibc'
+  } catch {
+    libc = null
+  }
   return libc
 }
 

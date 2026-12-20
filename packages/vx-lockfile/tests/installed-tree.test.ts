@@ -620,10 +620,7 @@ describe('npm(): node_modules/.package-lock.json', () => {
         dev: true,
         optional: true,
         os: [os],
-        dependencies: { bindings: '1.0.0' },
       }
-      // Its own dependency: no platform fields, reached only through it.
-      lock.packages['node_modules/bindings'] = { version: '1.0.0', dev: true, optional: true }
       return JSON.stringify(lock)
     }
     await write({
