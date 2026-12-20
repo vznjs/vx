@@ -1,0 +1,89 @@
+---
+// Sandboxing, drawn: one task in its box. What it was granted lights up as
+// it reads and writes; the two files it reached for outside the grant are
+// blocked, the task fails, nothing is cached, and vx names the grant that
+// fixes it. The same story as the Sandboxing page's first walkthrough. An
+// illustration, not a recording. Static first; the sweep plays only on
+// screen and never with reduced motion.
+
+interface Row {
+  path: string
+  grant: 'read' | 'write' | null
+  /** Where the row lights, in % of the sweep. */
+  at: number
+}
+
+const rows: Row[] = [
+  { path: 'src/', grant: 'read', at: 10 },
+  { path: 'package.json', grant: null, at: 30 },
+  { path: 'vite.config.ts', grant: null, at: 48 },
+  { path: 'dist/', grant: 'write', at: 66 },
+]
+
+const facts = [
+  { term: 'Only what you grant.', line: 'A task sees the files, folders and hosts its sandbox allows. Nothing else is there.' },
+  { term: 'Caught, never cached.', line: 'A reach outside the grant fails the task, so a wrong result never reaches the cache.' },
+  { term: 'Named, with the fix.', line: 'vx lists every file the task reached for, and the grant that allows it.' },
+  { term: 'Linux and macOS.', line: 'bubblewrap on Linux, the system sandbox on macOS; one step sets up CI.' },
+]
+const T = 6 // seconds per sweep
+---
+
+<div class="sbx-run" style={`--sweep: ${T}s`}>
+  <div class="sbx-box" role="img" aria-label="Illustration: @demo/ui#build runs vite build in a sandbox that grants src/ to read and dist/ to write; it reads src/, is blocked reading package.json and vite.config.ts, writes dist/, fails, and vx prints the grant that fixes it.">
+    <div class="sbx-head">
+      <strong>@demo/ui#build</strong>
+      <code>vite build</code>
+      <span class="sbx-status">failed</span>
+    </div>
+    <ul class="sbx-rows">
+      {
+        rows.map((r) => (
+          <li class:list={['sbx-row', r.grant ? 'sbx-ok' : 'sbx-no']} style={`--at:${r.at}`}>
+            <code class="sbx-path">{r.path}</code>
+            <span class="sbx-grant">{r.grant ? `granted: ${r.grant}` : 'not granted'}</span>
+            <span class="sbx-result">{r.grant === 'read' ? 'read' : r.grant === 'write' ? 'written' : 'blocked'}</span>
+          </li>
+        ))
+      }
+    </ul>
+    <div class="sbx-foot">
+      <span class="sbx-label">nothing cached · fix</span>
+      <code>exec.sandbox.allow: {'{'} read: ['package.json', 'vite.config.ts'] {'}'}</code>
+    </div>
+  </div>
+  <ul class="sbx-facts">
+    {
+      facts.map((f) => (
+        <li>
+          <strong>{f.term}</strong> {f.line}
+        </li>
+      ))
+    }
+  </ul>
+</div>
+
+<script>
+  // One pass over the box each time it comes on screen, then again every
+  // few seconds while it stays there.
+  for (const el of document.querySelectorAll<HTMLElement>('.sbx-run')) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) continue
+    el.classList.add('js')
+    const sweep = parseFloat(getComputedStyle(el).getPropertyValue('--sweep')) * 1000
+    let loop: ReturnType<typeof setInterval> | undefined
+    const go = (): void => {
+      el.classList.remove('go')
+      void el.offsetWidth
+      el.classList.add('go')
+    }
+    new IntersectionObserver(
+      ([e]) => {
+        clearInterval(loop)
+        if (!e!.isIntersecting) return
+        go()
+        loop = setInterval(go, sweep + 2500)
+      },
+      { threshold: 0.35 },
+    ).observe(el)
+  }
+</script>

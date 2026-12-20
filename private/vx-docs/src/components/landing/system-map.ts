@@ -7,7 +7,7 @@
 // of wires; SystemMap.astro draws both, HeroStage.astro plays the run.
 // tests/landing.test.ts holds the story.
 
-export type Tone = 'core' | 'read' | 'remote' | 'dte' | 'report'
+export type Tone = 'core' | 'read' | 'remote' | 'dte' | 'sandbox' | 'report'
 type Side = 'top' | 'bottom' | 'left' | 'right'
 
 export interface Box {
@@ -73,6 +73,13 @@ export const BOXES: Box[] = [
     tone: 'read',
   },
   { id: 'history', label: 'History', sub: 'vx-history · task timings', tone: 'read' },
+  // Under History, as big as DTE (M 2026-12-20): every task, on every worker, runs in it.
+  {
+    id: 'sandbox',
+    label: 'Sandbox',
+    sub: 'vx-sandbox · every read and write',
+    tone: 'sandbox',
+  },
   { id: 'ci', label: 'CI', sub: 'vx-ci · GitHub Actions, GitLab', tone: 'read' },
   { id: 'reports', label: 'Reports', sub: 'vx-otel · traces, metrics, logs', tone: 'report' },
   {
@@ -92,6 +99,7 @@ export const WIRES: Wire[] = [
   { id: 'lockfile', from: 'lockfile', to: 'core' },
   { id: 'migrate', from: 'migrate', to: 'core' },
   { id: 'history', from: 'history', to: 'core' },
+  { id: 'sandbox', from: 'core', to: 'sandbox' },
   { id: 'ci', from: 'ci', to: 'core' },
   { id: 'reports', from: 'core', to: 'reports' },
   { id: 'cache', from: 'core', to: 'cache' },
@@ -136,7 +144,7 @@ export const GROUPS: Group[] = [
     id: 'run',
     title: 'Run',
     hooks: ['executor', 'sandbox', 'output'],
-    line: "Distributed task execution boots workers as needed; outputs land in the cache, and each task's time streams to history.",
+    line: 'Distributed task execution boots workers as needed, and each sandboxed task sees only what you granted it.',
     tone: 'dte',
   },
   {
@@ -279,7 +287,7 @@ export function play(run: Run): Play {
       ['history', 'relay'],
       ['history', 'relay'],
     ],
-    run: [['relay', 'cache', 'reports', 'history'], []],
+    run: [['relay', 'sandbox', 'cache', 'reports', 'history'], ['sandbox']],
     report: [
       ['ci', 'history', 'reports'],
       ['ci', 'history'],
@@ -486,7 +494,8 @@ const WIDE: Layout = {
     ws: { x: 150, y: 16, w: 280, h: 62 },
     lockfile: { x: 460, y: 16, w: 280, h: 62 },
     migrate: { x: 770, y: 16, w: 280, h: 62 },
-    history: { x: 14, y: 150, w: 240, h: 66 },
+    history: { x: 10, y: 110, w: 262, h: 66 },
+    sandbox: { x: 10, y: 200, w: 262, h: 66 },
     core: { x: 300, y: 124, w: 600, h: 118 },
     ci: { x: 946, y: 110, w: 240, h: 66 },
     reports: { x: 946, y: 200, w: 240, h: 66 },
@@ -500,7 +509,8 @@ const WIDE: Layout = {
     ws: [{ side: 'bottom' }, { side: 'top', at: 0.2 }],
     lockfile: [{ side: 'bottom' }, { side: 'top', at: 0.5 }],
     migrate: [{ side: 'bottom' }, { side: 'top', at: 0.8 }],
-    history: [{ side: 'right' }, { side: 'left', at: 0.25 }],
+    history: [{ side: 'right' }, { side: 'left', at: 0.2 }],
+    sandbox: [{ side: 'left', at: 0.7 }, { side: 'right' }],
     ci: [{ side: 'left' }, { side: 'right', at: 0.2 }],
     reports: [{ side: 'right', at: 0.7 }, { side: 'left' }],
     relay: [
@@ -538,7 +548,7 @@ const WIDE: Layout = {
   },
 }
 
-// A phone: three small boxes over the core, pairs of boxes under it, the relay and
+// A phone: three small boxes over the core, four under it, the relay and
 // the cache side by side, the workers last; side wires bend into the margins.
 const NARROW: Layout = {
   width: 360,
@@ -550,9 +560,10 @@ const NARROW: Layout = {
     lockfile: { x: 124, y: 0, w: 112, h: 66 },
     migrate: { x: 248, y: 0, w: 112, h: 66 },
     core: { x: 0, y: 104, w: 360, h: 160 },
-    history: { x: 0, y: 302, w: 112, h: 62 },
-    ci: { x: 124, y: 302, w: 112, h: 62 },
-    reports: { x: 248, y: 302, w: 112, h: 62 },
+    history: { x: 0, y: 302, w: 84, h: 62 },
+    sandbox: { x: 92, y: 302, w: 84, h: 62 },
+    ci: { x: 184, y: 302, w: 84, h: 62 },
+    reports: { x: 276, y: 302, w: 84, h: 62 },
     relay: { x: 0, y: 400, w: 172, h: 62 },
     cache: { x: 188, y: 400, w: 172, h: 62 },
     slot1: { x: 0, y: 502, w: 112, h: 84 },
@@ -563,9 +574,10 @@ const NARROW: Layout = {
     ws: [{ side: 'bottom' }, { side: 'top', at: 0.16 }],
     lockfile: [{ side: 'bottom' }, { side: 'top', at: 0.5 }],
     migrate: [{ side: 'bottom' }, { side: 'top', at: 0.84 }],
-    history: [{ side: 'top' }, { side: 'bottom', at: 0.16 }],
-    ci: [{ side: 'top' }, { side: 'bottom', at: 0.5 }],
-    reports: [{ side: 'bottom', at: 0.84 }, { side: 'top' }],
+    history: [{ side: 'top' }, { side: 'bottom', at: 0.12 }],
+    sandbox: [{ side: 'bottom', at: 0.37 }, { side: 'top' }],
+    ci: [{ side: 'top' }, { side: 'bottom', at: 0.63 }],
+    reports: [{ side: 'bottom', at: 0.88 }, { side: 'top' }],
     relay: [
       { side: 'left', at: 0.6 },
       { side: 'left', at: 0.5 },

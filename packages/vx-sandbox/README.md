@@ -38,7 +38,7 @@ exec: {
 
 `sandbox()` takes no options. A workspace declares one sandbox plugin.
 
-Without it, vx runs each task as written, without its sandbox. `vx info` says whether this machine can sandbox.
+Without it, `vx lock` refuses a task that sets `exec.sandbox`. `vx info` says whether this machine can sandbox.
 
 The full guide, every grant and the report: [Sandboxing](https://vznjs.github.io/vx/docs/sandboxing/).
 

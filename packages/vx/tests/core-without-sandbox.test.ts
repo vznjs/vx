@@ -1,7 +1,7 @@
 // Core depends on no sandbox and knows no sandbox plugin (M, 2026-12-20):
 // exec.sandbox is its config, running it a plugin's. Run from a copy of the
-// source with no packages installed, `vx lock` takes a sandboxed task and a
-// run runs it as written.
+// source with no packages installed, `vx lock` refuses a sandboxed task
+// (no plugin runs it) and runs the rest.
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -13,7 +13,7 @@ afterAll(async () => {
   for (const d of dirs) await rm(d, { recursive: true, force: true })
 })
 
-it('vx from source runs with no sandbox installed, a sandboxed task as written', async () => {
+it('vx from source runs with no sandbox installed, and refuses a sandboxed task', async () => {
   const out = await mkdtemp(path.join(os.tmpdir(), 'vx-no-srt-'))
   dirs.push(out)
   const copy = path.join(out, 'vx')
@@ -50,10 +50,16 @@ it('vx from source runs with no sandbox installed, a sandboxed task as written',
     })
     return { code: r.exitCode, said: `${r.stdout.toString()}${r.stderr.toString()}` }
   }
+  const refused = vx('lock')
+  expect(refused.said).toContain('app#boxed set exec.sandbox, but no plugin')
+  expect(refused.code).not.toBe(0)
+  await writeFile(
+    path.join(ws, 'app/vx.config.mjs'),
+    `export default { tasks: { plain: { exec: { command: 'echo plain-$((40 + 2))' } } } }\n`,
+  )
   expect(vx('lock').code).toBe(0)
-  const ran = vx('run', 'app#plain', 'app#boxed')
+  const ran = vx('run', 'app#plain')
   expect(ran.said).toContain('plain-42')
-  expect(ran.said).toContain('boxed-42')
   expect(ran.code).toBe(0)
 }, 60_000)
 

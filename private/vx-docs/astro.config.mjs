@@ -164,7 +164,7 @@ export default defineConfig({
     starlight({
       title: 'vx',
       description:
-        'vx runs any command in your repo in the right order, skips work whose inputs have not changed, and can spread one CI run over many machines. Open source, MIT.',
+        'vx runs any command in your repo in the right order, skips work whose inputs have not changed, sandboxes each task to the files you grant, and can spread one CI run over many machines. Open source, MIT.',
       logo: {
         src: './src/assets/logo.svg',
         // The title text beside it already says vx: a screen reader would

@@ -20,7 +20,7 @@ import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { SANDBOX_WORKSPACE } from './helpers/core-index.js'
 import { edgesSource, packagesSource, PLUGIN_IMPORT, pluginSource } from './helpers/plugin.js'
 import { noticed } from './helpers/notice.js'
-import { vx } from './helpers/vx.js'
+import { BIN, vx } from './helpers/vx.js'
 
 // `vx lock`, then the verb: show and info read the lock.
 const TIMEOUT = 30_000
@@ -886,17 +886,20 @@ describe('vx info — no sandbox plugin', () => {
     async () => {
       const root = await mkdtemp(path.join(os.tmpdir(), 'vx-show-nosb-'))
       try {
-        await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+        await Bun.write(path.join(root, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
         await Bun.write(
           path.join(root, 'vx.config.mjs'),
           `export default { tasks: { build: { exec: { command: 'true', sandbox: { allow: { read: ['.'] } } } } } }\n`,
         )
         Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
-        const facts = JSON.parse((await vx(root, ['info', '--format', 'json'])).out)
+        // `vx lock` refuses exec.sandbox with no plugin: locked with it, then dropped.
+        expect((await vx(root, ['lock'])).code).toBe(0)
+        await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+        // The plain CLI: the test's relocking one would now be refused.
+        const info = (...args: string[]) => vx(root, ['info', ...args], { bin: BIN })
+        const facts = JSON.parse((await info('--format', 'json')).out)
         expect([facts.sandbox.declared, facts.sandbox.plugin]).toEqual([1, false])
-        expect((await vx(root, ['info'])).out).toContain(
-          '1 task declares exec.sandbox and runs unsandboxed',
-        )
+        expect((await info()).out).toContain('1 task declares exec.sandbox and runs unsandboxed')
       } finally {
         await rm(root, { recursive: true, force: true })
       }
