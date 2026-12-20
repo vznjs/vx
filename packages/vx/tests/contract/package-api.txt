@@ -722,6 +722,7 @@ export interface AffectedChanges {
   externalMoved?: ReadonlyMap<string, ReadonlySet<string>>
   workspaceKeyed?: string
   workspaceSandboxed?: string
+  workspaceDefaults?: WorkspaceDefaults & { file: string }
 }
 == type AffectedReason (src/orchestrator/affected-tasks.ts)
 export interface AffectedReason {
@@ -3186,6 +3187,11 @@ export interface WorkspaceConfig {
   history?: HistorySettings
   pipelines?: Record<string, Pipeline>
   plugins?: readonly (Plugin | undefined | null | false)[]
+}
+== type WorkspaceDefaults (src/workspace/affected.ts)
+export interface WorkspaceDefaults {
+  clean: boolean
+  strategy: boolean
 }
 == type WorkspaceFilesCache (src/cache/inputs.ts)
 export type WorkspaceFilesCache = Map<

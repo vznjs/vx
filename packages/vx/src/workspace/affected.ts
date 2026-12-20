@@ -141,6 +141,19 @@ export interface AffectedArgs {
    * (`AffectedChanges.workspaceSandboxed`).
    */
   sandboxPlugin?: () => Promise<boolean>
+  /**
+   * Which task defaults the workspace config sets that a key folds
+   * (`outputs.clean`, `inputs.stability.strategy`), asked only when it
+   * moved: its edit may have moved every key that inherits one
+   * (`AffectedChanges.workspaceDefaults`).
+   */
+  workspaceDefaults?: () => Promise<WorkspaceDefaults>
+}
+
+/** The task defaults a workspace config sets that a task's key folds when it sets none of its own. */
+export interface WorkspaceDefaults {
+  clean: boolean
+  strategy: boolean
 }
 
 export interface FingerprintClaims {
@@ -303,6 +316,11 @@ export interface AffectedChanges {
    * so the edit may have moved each sandboxed task's key.
    */
   workspaceSandboxed?: string
+  /**
+   * The workspace config, or a file it imports, that changed while it sets
+   * a default a key folds: every task that inherits one.
+   */
+  workspaceDefaults?: WorkspaceDefaults & { file: string }
 }
 
 /** `<base>...HEAD` / `<base>..HEAD`: the base alone, read as `affectedChanges` reads it. */
@@ -368,6 +386,13 @@ export async function affectedChanges(
   let keyed: Promise<boolean> | undefined
   const keyPlugins = (): Promise<boolean> =>
     (keyed ??= args.keyPlugins?.() ?? Promise.resolve(false))
+  let defaults: Promise<WorkspaceDefaults> | undefined
+  const workspaceDefaults = (): Promise<WorkspaceDefaults> =>
+    (defaults ??= args.workspaceDefaults?.() ?? Promise.resolve({ clean: false, strategy: false }))
+  const setsDefaults = async (): Promise<boolean> => {
+    const d = await workspaceDefaults()
+    return d.clean || d.strategy
+  }
   let boxed: Promise<boolean> | undefined
   const sandboxPlugin = (): Promise<boolean> =>
     (boxed ??= args.sandboxPlugin?.() ?? Promise.resolve(false))
@@ -376,7 +401,7 @@ export async function affectedChanges(
   // 2026-11-25), whose diff already names its project.
   if (
     workspaceConfig === undefined &&
-    (!perTask || (await keyPlugins()) || (await sandboxPlugin()))
+    (!perTask || (await keyPlugins()) || (await sandboxPlugin()) || (await setsDefaults()))
   ) {
     const imports = await workspaceImport({
       workspaceRoot: args.workspaceRoot,
@@ -394,6 +419,10 @@ export async function affectedChanges(
     workspaceConfig !== undefined && (await keyPlugins()) ? workspaceConfig : undefined
   const workspaceSandboxed =
     workspaceConfig !== undefined && (await sandboxPlugin()) ? workspaceConfig : undefined
+  const inherited =
+    workspaceConfig !== undefined && (await setsDefaults())
+      ? { ...(await workspaceDefaults()), file: workspaceConfig }
+      : undefined
 
   const nestedDirs = [...diff.nested].map((rel) => rel.replace(/\/$/, ''))
   // A nested repository is one changed path standing for its files: a glob
@@ -417,6 +446,7 @@ export async function affectedChanges(
     ...(externalOnly.size > 0 ? { externalMoved: externalOnly } : {}),
     ...(workspaceKeyed !== undefined ? { workspaceKeyed } : {}),
     ...(workspaceSandboxed !== undefined ? { workspaceSandboxed } : {}),
+    ...(inherited !== undefined ? { workspaceDefaults: inherited } : {}),
   })
   if (changed.length === 0 || args.workspaceGlobOwners === undefined) return done()
   const globOwners = await args.workspaceGlobOwners(changed, nestedDirs, dirLinks, untrackedSet)

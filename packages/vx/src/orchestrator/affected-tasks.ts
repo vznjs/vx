@@ -149,14 +149,24 @@ export function affectedRoots(
     changes.workspaceKeyed === undefined
       ? undefined
       : { kind: 'workspace', file: changes.workspaceKeyed, wide: true }
-  // Declaring a sandbox plugin moves every sandboxed task's key: with none,
-  // a run drops `exec.sandbox` as it loads (projects.ts).
-  const sandboxReason: AffectedReason | undefined =
-    changes.workspaceSandboxed === undefined
-      ? undefined
-      : { kind: 'workspace', file: changes.workspaceSandboxed, wide: true }
-  const boxedByWorkspace = (n: TaskNode): boolean =>
-    sandboxReason !== undefined && n.config.exec?.sandbox !== undefined
+  // The workspace config moved a key no lock entry names: declaring a
+  // sandbox plugin moves every sandboxed task's (with none, a run drops
+  // `exec.sandbox` as it loads, projects.ts), and a default a key folds
+  // (caching.md) every task's that sets none of its own.
+  const defaults = changes.workspaceDefaults
+  const movedByWorkspace = (n: TaskNode): string | undefined => {
+    const { exec, inputs, outputs } = n.config
+    if (changes.workspaceSandboxed !== undefined && exec?.sandbox !== undefined)
+      return changes.workspaceSandboxed
+    if (
+      defaults !== undefined &&
+      inputs !== undefined &&
+      ((defaults.clean && outputs?.clean === undefined) ||
+        (defaults.strategy && inputs.stability?.strategy === undefined))
+    )
+      return defaults.file
+    return undefined
+  }
   const seeded = (n: TaskNode): boolean => {
     const task = n.config
     const keyed = task.inputs !== undefined
@@ -217,8 +227,9 @@ export function affectedRoots(
       seeds?.set(n.id, wsReason)
       return true
     }
-    if (boxedByWorkspace(n)) {
-      seeds?.set(n.id, sandboxReason!)
+    const byWorkspace = movedByWorkspace(n)
+    if (byWorkspace !== undefined) {
+      seeds?.set(n.id, { kind: 'workspace', file: byWorkspace, wide: true })
       return true
     }
     return false
@@ -231,7 +242,7 @@ export function affectedRoots(
   const unloaded = [...changes.projects].some((p) => !projects.has(p))
   const wide = changes.changed.length > 0 || changes.nested !== undefined
   const asked = (n: TaskNode): boolean =>
-    touched.has(n.projectName) || wsReason !== undefined || boxedByWorkspace(n)
+    touched.has(n.projectName) || wsReason !== undefined || movedByWorkspace(n) !== undefined
       ? seeded(n)
       : wide && (n.config.inputs?.workspaceFiles?.length ?? 0) > 0 && seeded(n)
   // The deps a key folds (`inputs.tasks`, less order-only edges): one whose

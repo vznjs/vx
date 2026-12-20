@@ -518,6 +518,14 @@ export async function resolveFilters(
         const ws = workspaceOfDiscovery(projects) ?? (await loadCliWorkspace(root))
         return ws.plugins.some((p) => p.sandbox !== undefined)
       },
+      workspaceDefaults: async () => {
+        const projects = await discovering
+        const ws = workspaceOfDiscovery(projects) ?? (await loadCliWorkspace(root))
+        return {
+          clean: ws.workspaceConfig?.outputs?.clean !== undefined,
+          strategy: ws.workspaceConfig?.inputs?.stability?.strategy !== undefined,
+        }
+      },
       ...(verb === 'show' ? {} : { lockedClaims: true as const }),
       untracked: async () => (await enumeration())?.untracked ?? null,
       links: async () => {

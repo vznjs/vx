@@ -1260,6 +1260,7 @@ export interface AffectedArgs {
   flagged?: () => Promise<readonly string[] | null>
   keyPlugins?: () => Promise<boolean> // a `key` plugin claims no file: asked only when the workspace config moved
   sandboxPlugin?: () => Promise<boolean> // a sandbox plugin is declared: asked only when the workspace config moved
+  workspaceDefaults?: () => Promise<WorkspaceDefaults> // which key-folded task defaults it sets ({ clean, strategy }): asked only when it moved
   /** Which projects declare a `workspaceFiles` glob matching these paths.
    *  Asked about every changed path, once something changed (item 954). */
   workspaceGlobOwners?: (
@@ -1301,6 +1302,7 @@ export interface AffectedChanges {
   externalMoved?: ReadonlyMap<string, ReadonlySet<string>> // project whole only through a claim → the dependency names that moved it ('' shared)
   workspaceKeyed?: string // the workspace config (or import) that moved while a key plugin claims no file: every keyed task
   workspaceSandboxed?: string // the workspace config (or import) that moved while a sandbox plugin is declared: every sandboxed task
+  workspaceDefaults?: WorkspaceDefaults & { file: string } // it moved while setting outputs.clean / inputs.stability.strategy: every task inheriting one
 }
 export function affectedChanges(args: AffectedArgs, perTask?: boolean): Promise<AffectedChanges> // perTask false: affectedProjects' set only
 /** The base side of a lockfile refusal under `--affected`: no install changes it, so name another base. */

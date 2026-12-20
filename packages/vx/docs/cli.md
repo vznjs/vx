@@ -737,6 +737,8 @@ plus untracked files, so a new source file counts, as it does in the key.
   (`src/**/*.ts` over `src/v`), as its key reads what is behind it.
 - A gitignored file a task names (`.env.local`, `dist/**`) never
   selects it. The key still hashes it, so the task misses when it changed.
+- An environment variable in `inputs.env` never selects it either: the diff
+  is git's. The key still folds its value, so the task misses when it changed.
 
 What `vx lock` writes:
 
@@ -849,6 +851,11 @@ inputs stop at every project below it.
   without one, a run drops `exec.sandbox`, so declaring it moves those keys.
 - Removing the sandbox plugin moves those keys too, and the edit names no
   sandbox: run that change without `--affected`.
+- While it sets `outputs.clean` or `inputs.stability.strategy`, it marks
+  every task with `inputs` that sets none of its own: the key folds the
+  workspace's ([caching](caching.md)).
+- Removing such a default moves those keys too: run that change without
+  `--affected`.
 - A comment marks only the tasks marked always.
 - `--filter '[<ref>]'` still selects every project for it.
 - An edit to a file it imports counts the same, directly or through another file.
