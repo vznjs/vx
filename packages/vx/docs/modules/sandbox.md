@@ -9,9 +9,10 @@ plugin whose `sandbox` field holds a runtime (`@vzn/vx-sandbox`'s
 `sandbox()`), set as the workspace loads (`setSandboxRuntime`; `sandboxRuntime()` reads it
 back, undefined with none). Core
 imports no sandbox and names no plugin (M, 2026-12-20). With none
-declared, `vx lock` refuses nothing (`sandboxConfigRefusal` asks only a
-declared plugin), a run loads each task without its `exec.sandbox`
-(`orchestrator/projects.ts`), and `vx info` says no sandbox plugin is
+declared, `vx lock` refuses a task that sets `exec.sandbox`
+(`sandboxConfigRefusal`, M 2026-12-20), and a run on a lock taken before
+the plugin left loads each task without its `exec.sandbox`
+(`orchestrator/projects.ts`); `vx info` says no sandbox plugin is
 declared. The plugin's own verb, `vx setup` (`vx-sandbox/src/setup.ts`),
 readies a machine. Core keeps `paths.ts` and `reach.ts` (the write reach a cache
 save checks) and lends the plugin its internals as `sandboxHost`

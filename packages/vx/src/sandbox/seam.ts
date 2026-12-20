@@ -34,13 +34,21 @@ type Rt = SandboxRuntime
 export const SANDBOX_SET_ENV: { has(name: string): boolean } = {
   has: (name) => current?.setEnv.has(name) === true,
 }
-/** `vx lock`: the sandbox plugin's word on the sandboxed tasks; none without one. */
+/** `vx lock`: the sandbox plugin's word on the sandboxed tasks; with none
+ *  declared, a task that sets `exec.sandbox` is refused (M, 2026-12-20). */
 export function sandboxConfigRefusal(
   projects: Iterable<{ readonly name: string; readonly config: ProjectConfig }>,
 ): Promise<string | undefined> {
-  return current === undefined
-    ? Promise.resolve(undefined)
-    : current.networkPatternRefusal(projects)
+  if (current !== undefined) return current.networkPatternRefusal(projects)
+  const boxed: string[] = []
+  for (const p of projects)
+    for (const [task, t] of Object.entries(p.config.tasks ?? {}))
+      if (t.exec?.sandbox !== undefined) boxed.push(`${p.name}#${task}`)
+  if (boxed.length === 0) return Promise.resolve(undefined)
+  const more = boxed.length > 1 ? ` and ${boxed.length - 1} more` : ''
+  return Promise.resolve(
+    `${boxed[0]}${more} set exec.sandbox, but no plugin in .vx/workspace.ts runs a sandbox: declare one in plugins, or remove exec.sandbox`,
+  )
 }
 export const probeSandbox: Rt['probeSandbox'] = (opts) => needed().probeSandbox(opts)
 export const resetSandbox: Rt['resetSandbox'] = () =>
