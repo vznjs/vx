@@ -82,25 +82,16 @@ script:
 ### Keep the packages between jobs
 
 `--debs <dir>` is where the fetched packages stay (default
-`~/.cache/vx/setup-debs`). Cache that folder with your CI's own cache, keyed by the runner
-image; the command keeps no key and writes no CI output.
+`~/.cache/vx/setup-debs`). The command keeps no cache key and writes no
+CI output: cache that folder with your CI's own cache.
+
+On GitHub Actions, this package's action does it: the same install, with
+the packages restored and saved per runner image.
 
 ```yaml
-# GitHub Actions
-- id: debs
-  run: echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
-- id: restore
-  uses: actions/cache/restore@v5
+- uses: vznjs/vx/packages/vx-sandbox@main
   with:
-    path: ~/.cache/vx/setup-debs
-    key: ${{ steps.debs.outputs.key }}
-    restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
-- run: npx @vzn/vx-sandbox install --debs ~/.cache/vx/setup-debs
-- if: steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-  uses: actions/cache/save@v5
-  with:
-    path: ~/.cache/vx/setup-debs
-    key: ${{ steps.debs.outputs.key }}
+    save: auto # default: save only on the default branch; or true, false
 ```
 
 - When the folder holds the packages, they install with no index fetch.
@@ -108,7 +99,7 @@ image; the command keeps no key and writes no CI output.
   leave a tool missing.
 - The folder holds a `*` `.gitignore`, so no task's inputs read it.
 - The packages install as root with `dpkg -i`, which checks no
-  signature: save that cache only from your own default branch.
+  signature: `auto` saves only from the default branch.
 
 ### In a Docker image
 

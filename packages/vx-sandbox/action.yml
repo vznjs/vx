@@ -1,0 +1,53 @@
+# `uses: vznjs/vx/packages/vx-sandbox@<ref>`: `@vzn/vx-sandbox install`,
+# with the fetched packages kept in the job's cache per runner image
+# (M 2026-12-20: "create an action other can use as well"). The install
+# itself writes no cache key; this action keeps it.
+name: vx sandbox
+description: Install the OS sandbox vx runs sandboxed tasks in, and cache its packages per runner image.
+branding:
+  icon: box
+  color: purple
+inputs:
+  save:
+    description: >-
+      Save the fetched packages: `auto` (only on the default branch: they
+      install as root with no signature check), `true` or `false`. A job
+      that runs code it does not trust must not use this action at all: its
+      code is that job's.
+    default: auto
+runs:
+  using: composite
+  steps:
+    - name: Key the sandbox packages
+      id: debs
+      if: runner.os == 'Linux'
+      shell: bash
+      # Led by the distro: a self-hosted runner has no ImageOS, and its
+      # packages must never install on another release.
+      run: |
+        distro=$(. /etc/os-release && echo "$ID$VERSION_ID")
+        echo "prefix=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$distro-" >> "$GITHUB_OUTPUT"
+        echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$distro-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+    - name: Restore the sandbox packages
+      id: restore
+      if: runner.os == 'Linux'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/vx/setup-debs
+        key: ${{ steps.debs.outputs.key }}
+        restore-keys: ${{ steps.debs.outputs.prefix }}
+    # The action's own copy of the bin: the same version as the action,
+    # with no npm fetch.
+    - name: Install the sandbox
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/bin.mjs" install --debs ~/.cache/vx/setup-debs
+    - name: Save the sandbox packages
+      if: >-
+        runner.os == 'Linux' && steps.restore.outputs.cache-hit != 'true' &&
+        (inputs.save == 'true' || (inputs.save == 'auto' &&
+        (github.event_name == 'schedule' ||
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch))))
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/vx/setup-debs
+        key: ${{ steps.debs.outputs.key }}

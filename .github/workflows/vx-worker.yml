@@ -83,25 +83,28 @@ jobs:
         timeout-minutes: 3
         run: bun install --frozen-lockfile
 
-      # The sandbox runtime. Its packages are kept per runner image, by our
-      # own cache steps (M 2026-12-20: the install only installs): a hit
-      # installs them with no index fetch (14 to 52 s of a worker's warm-up,
-      # 2026-10-22). Led by the image alone, no restore ever matched.
+      # The sandbox runtime, its packages kept as packages/vx-sandbox's
+      # action keeps them. Not that action: it is the checkout's, the code
+      # of whatever sha this worker was handed, so a pull request's could
+      # save what every later main job installs as root. The save gate
+      # lives here, in main's own workflow file.
       - name: Key the sandbox packages
         id: debs
-        run: echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+        if: runner.os == 'Linux'
+        run: |
+          distro=$(. /etc/os-release && echo "$ID$VERSION_ID")
+          echo "prefix=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$distro-" >> "$GITHUB_OUTPUT"
+          echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$distro-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - name: Restore the sandbox packages
         id: restore
+        if: runner.os == 'Linux'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/vx/setup-debs
           key: ${{ steps.debs.outputs.key }}
-          restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
+          restore-keys: ${{ steps.debs.outputs.prefix }}
       - name: Set up the sandbox
         run: bun packages/vx-sandbox/src/bin.mjs install --debs ~/.cache/vx/setup-debs
-      # `dpkg -i` checks no signature, and a restore takes the newest key
-      # of the prefix: only main's own code saves what every later worker
-      # installs as root. A worker runs whatever sha it was handed.
       - name: Save the sandbox packages
         if: runner.os == 'Linux' && steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && inputs.sha == github.sha
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

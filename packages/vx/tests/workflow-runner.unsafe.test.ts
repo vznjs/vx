@@ -6,7 +6,7 @@
 // platform packages. Every task in this repo declares `exec.sandbox` and a
 // declared sandbox that cannot be built is a hard error, so the rule is the
 // class: a Linux job that runs a vx task installs the runtime first, by
-// `@vzn/vx-sandbox install`, the one place that install is written.
+// `@vzn/vx-sandbox install` through its action, the one place that install is written.
 //
 // `.unsafe`: the workflows live at the repo root, which a sandboxed project
 // task may not read (the cross-project law).
@@ -17,7 +17,10 @@ import type { WorkspaceConfig } from '../src/config.ts'
 
 const repo = path.resolve(import.meta.dir, '..', '..', '..')
 const workflowDir = path.join(repo, '.github', 'workflows')
-const SETUP = 'bun packages/vx-sandbox/src/bin.mjs install'
+/** The sandbox install's own action (packages/vx-sandbox/action.yml). */
+const SETUP = './packages/vx-sandbox'
+/** vx-worker's own install: its checkout is the code of any sha, so not the action. */
+const WORKER_SETUP = 'bun packages/vx-sandbox/src/bin.mjs install'
 
 interface Step {
   uses?: string
@@ -74,7 +77,7 @@ for (const file of files) {
       continue
     }
     covered.push(`${file}#${name}`)
-    const at = steps.findIndex((s) => s.run?.startsWith(SETUP) === true)
+    const at = steps.findIndex((s) => s.uses === SETUP || s.run?.startsWith(WORKER_SETUP) === true)
     if (at === -1 || at > steps.findIndex(runsVxTask)) missing.push(`${file}#${name}`)
   }
 }
@@ -132,12 +135,11 @@ describe('a workflow `run:` step', () => {
 
   it('in a release workflow, is the install or one vx task', () => {
     const release = steps.filter(({ at }) => /^(?:npm|auto-release)\.yml#/.test(at))
-    expect(release.length).toBeGreaterThan(5)
+    expect(release.length).toBeGreaterThan(4)
     const custom = release
       .filter(
         ({ run }) =>
           run !== 'bun install --frozen-lockfile' &&
-          run !== SETUP &&
           run !== 'bun packages/vx/src/bin.ts lock --check' &&
           run !== 'bun packages/vx/src/bin.ts pipeline npm' &&
           !/^bun packages\/vx\/src\/bin\.ts run [\w. -]+ --filter @vzn\/vx(?: --concurrency \d+)?$/.test(
