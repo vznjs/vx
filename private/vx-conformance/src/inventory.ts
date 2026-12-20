@@ -1070,7 +1070,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-plugin-examples/plugins/schedule',
     'vx-plugin-examples/plugins/telemetry',
     'vx-sandbox/plugin',
-    'vx-sandbox/setup',
+    'vx-sandbox/install',
     'vx-servers/compose',
     'vx-servers/worker-url',
   ],

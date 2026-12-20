@@ -144,12 +144,9 @@
 @vzn/vx-otel OTEL_TRACES_EXPORTER
 @vzn/vx-sandbox CLAUDE_CODE_TMPDIR
 @vzn/vx-sandbox CLAUDE_TMPDIR
-@vzn/vx-sandbox GITHUB_OUTPUT
 @vzn/vx-sandbox HOME
 @vzn/vx-sandbox JAVA_TOOL_OPTIONS
 @vzn/vx-sandbox PATH
-@vzn/vx-sandbox RUNNER_ARCH
-@vzn/vx-sandbox RUNNER_OS
 @vzn/vx-sandbox VX_DEBUG_STRACE
 @vzn/vx-sandbox XDG_CACHE_HOME
 @vzn/vx-sandbox XDG_CONFIG_HOME

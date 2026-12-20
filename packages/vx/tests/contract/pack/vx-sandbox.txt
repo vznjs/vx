@@ -3,6 +3,7 @@ README.md
 index.ts
 package.json
 src/args-profile.ts
+src/bin.mjs
 src/binds.ts
 src/bridges.ts
 src/deny-scan.ts
@@ -10,6 +11,8 @@ src/fix.ts
 src/grants.ts
 src/hints.ts
 src/index.ts
+src/install.d.mts
+src/install.mjs
 src/observe/source.sha256
 src/observe/vx-observe-arm64
 src/observe/vx-observe-x64
@@ -20,7 +23,6 @@ src/runtime.ts
 src/seatbelt.ts
 src/seccomp-helper.ts
 src/session.ts
-src/setup.ts
 src/srt-seccomp.ts
 src/task-proxy.ts
 src/tmp.ts

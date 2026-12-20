@@ -1,0 +1,27 @@
+// The types of install.mjs, plain JavaScript so Node runs it from node_modules.
+
+/** A refusal the bin prints as one line: no stack. */
+export declare class InstallError extends Error {
+  readonly code: string
+  constructor(message: string, code?: string)
+}
+
+/** A command's exit code; it writes to this process's stdout and stderr. */
+export type Shell = (argv: readonly string[]) => Promise<number>
+
+export interface SetupOptions {
+  /** Where fetched packages are kept, for a CI cache to save and restore. */
+  readonly debs: string
+  readonly platform?: NodeJS.Platform
+  readonly root?: boolean
+  readonly sh?: Shell
+  readonly has?: (bin: string) => boolean
+  readonly print?: (line: string) => void
+  /** Whether this runs in a container, where a sandbox that cannot start is said, not failed. */
+  readonly container?: () => boolean
+  /** Whether the kernel lets a program make user namespaces only under an AppArmor profile. */
+  readonly restricted?: () => boolean
+}
+
+export declare function setup(o: SetupOptions): Promise<number>
+export declare function runInstall(argv: readonly string[]): Promise<number>

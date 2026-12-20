@@ -13,7 +13,7 @@ declared, `vx lock` refuses a task that sets `exec.sandbox`
 (`sandboxConfigRefusal`, M 2026-12-20), and a run on a lock taken before
 the plugin left loads each task without its `exec.sandbox`
 (`orchestrator/projects.ts`); `vx info` says no sandbox plugin is
-declared. The plugin's own verb, `vx setup sandbox` (`vx-sandbox/src/setup.ts`),
+declared. The package's own bin, `@vzn/vx-sandbox install` (`vx-sandbox/src/install.mjs`),
 readies a machine. Core keeps `paths.ts` and `reach.ts` (the write reach a cache
 save checks) and lends the plugin its internals as `sandboxHost`
 (`host.ts`). Everything below under `vx-sandbox/src/` is the plugin's.

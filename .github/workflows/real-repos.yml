@@ -52,7 +52,7 @@ jobs:
           key: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}
           restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
       - name: Set up the sandbox
-        run: bun packages/vx/src/bin.ts setup sandbox
+        run: bun packages/vx-sandbox/src/bin.mjs install --debs ~/.cache/vx/setup-debs
       - name: vx run bench.real
         run: bun packages/vx/src/bin.ts run @vzn/vx-bench#bench.real --concurrency 1
       - name: Upload the real-repo rows
