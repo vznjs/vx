@@ -588,20 +588,6 @@ export function classicCopies(
   return [...out].sort()
 }
 
-/** A workspace's direct dependencies, each by the entries it resolves to (berry). */
-export function directEntries(
-  lock: Lockfile,
-  dir: string,
-  catalogs: Catalogs,
-): ReadonlyMap<string, readonly string[]> {
-  const id = lock.workspaces.get(dir)
-  const out = new Map<string, readonly string[]>()
-  if (id === undefined) return out
-  for (const [name, range] of lock.entries.get(id)!.installed)
-    out.set(name, resolveDescriptor(lock, id, name, range, catalogs))
-  return out
-}
-
 /**
  * Each workspace's installed dependencies that resolve to registry entries
  * of one version, by workspace dir: name → version (the install check).

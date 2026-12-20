@@ -1267,7 +1267,7 @@ kleur@4.1.5:
 
   // A pull adds workspace a (is-number 7); the root keeps is-number 6. With
   // no install, Node finds the root's copy from a: it built against 6 and
-  // was saved under the new lockfile's key (Yarn 4.19, probes/pmwalk2).
+  // was saved under the new lockfile's key (Yarn 4.19).
   it('refuses a Yarn 2+ workspace a pull added where Node finds another version', async () => {
     const lock = yarnBerry('7.0.0')
       .replace(
@@ -1288,13 +1288,18 @@ kleur@4.1.5:
     const before = `${yarnState('6.0.0').replace(/"a@workspace[^]*?\n\n/, '')}`
     await write({
       ...MANIFESTS,
-      'yarn.lock': lock,
       'node_modules/.yarn-state.yml': before,
       'node_modules/is-number/package.json': pkg('6.0.0'),
+      'yarn.lock': lock,
     })
+    const installed = new Date(Date.now() - 60_000)
+    await utimes(path.join(root, 'node_modules/.yarn-state.yml'), installed, installed)
     expect(await run(yarn())).toBe(
       "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
     )
+    // A focus that left a out reads the same, written after yarn.lock.
+    await utimes(path.join(root, 'node_modules/.yarn-state.yml'), new Date(), new Date())
+    expect(await run(yarn())).toBe('ok')
     // CONTROL: the install puts a's own copy beside it.
     await write({
       'node_modules/.yarn-state.yml': `${before}\n"a@workspace:packages/a":\n  locations:\n    - "node_modules/a"\n\n"is-number@npm:7.0.0":\n  locations:\n    - "packages/a/node_modules/is-number"\n`,

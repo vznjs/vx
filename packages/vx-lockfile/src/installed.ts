@@ -483,6 +483,16 @@ function yarnClassicCompare(
   return undefined
 }
 
+/** Whether yarn.lock changed after Yarn wrote its install state. */
+function pulledSince(root: string): boolean {
+  try {
+    const lock = statSync(path.join(root, 'yarn.lock')).mtimeMs
+    return lock > statSync(path.join(root, 'node_modules', '.yarn-state.yml')).mtimeMs
+  } catch {
+    return false
+  }
+}
+
 /**
  * Yarn 2+'s node_modules state: the packages it installed by locator. A
  * locator the lockfile does not resolve to is another install; a missing
@@ -526,17 +536,14 @@ function yarnBerryCompare(
     // None: no catalog to read.
   }
   const catalogs = yarnLock().catalogsOf(rc)
-  // A focused install (`yarn workspaces focus`) lists the root without its
-  // dependencies, and the focused workspaces maybe without their dev ones:
-  // what Node finds above them is another package's copy (probed on babel,
-  // Yarn 4.19). A workspace a pull added is unlisted too, but there the
-  // root's dependencies are installed: Node found the root's copy where the
-  // new workspace's version was not installed, and its build was saved
-  // under the new lockfile's key.
-  if ([...lock.workspaces.values()].some((id) => !listed.has(id))) {
-    const rootDeps = [...yarnLock().directEntries(lock, '.', catalogs).values()]
-    const full = rootDeps.length > 0 && rootDeps.every((ids) => ids.some((id) => listed.has(id)))
-    if (!full) return { dirs: [] }
+  // A focused install (`yarn workspaces focus`) lists only the workspaces
+  // it installed: what Node finds above the others is another package's copy
+  // (probed on babel, Yarn 4.19). A workspace a pull added is unlisted too,
+  // and its state reads the same; there yarn.lock is newer than the state,
+  // and Node found the root's copy at another version than the new
+  // workspace's, which built and was saved under the new lockfile's key.
+  if ([...lock.workspaces.values()].some((id) => !listed.has(id)) && !pulledSince(root)) {
+    return { dirs: [] }
   }
   const direct = yarnLock().directVersions(lock, catalogs)
   // A pull that adds a patch: the unpatched copy, at the version the patch
