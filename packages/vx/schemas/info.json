@@ -237,7 +237,7 @@
       "type": "object",
       "description": "whether this host can run exec.sandbox, and how many tasks declare one",
       "additionalProperties": false,
-      "required": ["available", "reason", "declared", "untraced"],
+      "required": ["available", "reason", "declared", "untraced", "plugin"],
       "properties": {
         "available": {
           "type": "boolean",
@@ -246,7 +246,11 @@
         "reason": { "type": "string", "description": "why no task here can; empty when available" },
         "declared": {
           "type": "integer",
-          "description": "how many loaded tasks declare exec.sandbox"
+          "description": "how many tasks declare exec.sandbox"
+        },
+        "plugin": {
+          "type": "boolean",
+          "description": "whether a sandbox plugin is declared; without one a run runs these tasks unsandboxed"
         },
         "untraced": {
           "type": ["string", "null"],
