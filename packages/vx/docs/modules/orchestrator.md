@@ -4470,6 +4470,7 @@ export interface GraphMemo {
   folds: FoldMemo
   lock: string // lockDigest of the lock the configs were read from (lockfile.md)
   metas: readonly ProjectMeta[]
+  sandbox: boolean // a sandbox plugin runs exec.sandbox (without one a run loads tasks without it)
 }
 export function memoGraph(
   options: Parameters<typeof buildTaskGraph>[0],
@@ -4478,8 +4479,8 @@ export function memoGraph(
 ```
 
 - `memoGraph` — `buildTaskGraph`, answered from the memo on a token
-  match. The token is the code (`codeIdentity`), the lock's bytes, the
-  root, the rules, whether edges have a source, the requested tasks, each
+  match. The token is the code (`codeIdentity`), the lock's bytes,
+  whether a sandbox plugin is declared, the root, the rules, whether edges have a source, the requested tasks, each
   discovered project's name, directory, config path and direct deps, and
   the loaded project names. The row holds each node's project, task,
   `requested`, deps, addition marks and stand-ins (`standInsOf`); a row naming a task no loaded

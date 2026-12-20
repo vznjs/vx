@@ -871,7 +871,14 @@ async function buildGraph(
       ? lockDigest(await ws.readLock())
       : undefined
   const graphMemo: GraphMemo | undefined =
-    lock === undefined ? undefined : { folds: hashCache.folds!, lock, metas: projectMetas }
+    lock === undefined
+      ? undefined
+      : {
+          folds: hashCache.folds!,
+          lock,
+          metas: projectMetas,
+          sandbox: plugins.some((p) => p.sandbox !== undefined),
+        }
   const graphOf = (req: typeof requested) => {
     const built = memoGraph(
       {
