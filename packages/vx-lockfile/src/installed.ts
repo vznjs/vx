@@ -483,13 +483,13 @@ function yarnClassicCompare(
   return undefined
 }
 
-/** Whether yarn.lock changed after Yarn wrote its install state. */
-function pulledSince(root: string): boolean {
+/** Whether a workspace's package.json was written after Yarn's install state: a pull added it. */
+function addedSince(root: string, dir: string): boolean {
   try {
-    const lock = statSync(path.join(root, 'yarn.lock')).mtimeMs
-    return lock > statSync(path.join(root, 'node_modules', '.yarn-state.yml')).mtimeMs
+    const state = statSync(path.join(root, 'node_modules', '.yarn-state.yml')).mtimeMs
+    return statSync(path.join(root, dir, 'package.json')).mtimeMs > state
   } catch {
-    return false
+    return true
   }
 }
 
@@ -536,15 +536,19 @@ function yarnBerryCompare(
     // None: no catalog to read.
   }
   const catalogs = yarnLock().catalogsOf(rc)
-  // A focused install (`yarn workspaces focus`) lists only the workspaces
-  // it installed: what Node finds above the others is another package's copy
-  // (probed on babel, Yarn 4.19). A workspace a pull added is unlisted too,
-  // and its state reads the same; there yarn.lock is newer than the state,
-  // and Node found the root's copy at another version than the new
-  // workspace's, which built and was saved under the new lockfile's key.
-  if ([...lock.workspaces.values()].some((id) => !listed.has(id)) && !pulledSince(root)) {
-    return { dirs: [] }
-  }
+  // A focused install (`yarn workspaces focus`) lists the root without its
+  // dependencies, and the focused workspaces maybe without their dev ones:
+  // what Node finds above them is another package's copy (probed on babel,
+  // Yarn 4.19). Only a full install, listing every workspace, is checked.
+  // A workspace a pull added is unlisted too: its package.json is newer
+  // than the state, and Node found the root's copy at another version than
+  // its own, which built and was saved under the new lockfile's key.
+  const unlisted = [...lock.workspaces].filter(([, id]) => !listed.has(id))
+  const judged =
+    unlisted.length === 0
+      ? undefined
+      : new Set(unlisted.filter(([dir]) => addedSince(root, dir)).map(([dir]) => dir))
+  if (judged?.size === 0) return { dirs: [] }
   const direct = yarnLock().directVersions(lock, catalogs)
   // A pull that adds a patch: the unpatched copy, at the version the patch
   // names, sits where Yarn installs the patched one, and the lockfile lists
@@ -565,6 +569,7 @@ function yarnBerryCompare(
     }
   }
   for (const [dir] of lock.workspaces) {
+    if (judged !== undefined && !judged.has(dir)) continue
     for (const [name, version] of direct.get(dir)!) {
       for (let d = dir; ; d = path.posix.dirname(d)) {
         const installed = versionAt(

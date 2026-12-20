@@ -1297,8 +1297,10 @@ kleur@4.1.5:
     expect(await run(yarn())).toBe(
       "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
     )
-    // A focus that left a out reads the same, written after yarn.lock.
-    await utimes(path.join(root, 'node_modules/.yarn-state.yml'), new Date(), new Date())
+    // A focus that left a out reads the same, written after a's package.json,
+    // even when a checkout or a cache restore wrote yarn.lock after it.
+    const older = new Date(Date.now() - 120_000)
+    await utimes(path.join(root, 'packages/a/package.json'), older, older)
     expect(await run(yarn())).toBe('ok')
     // CONTROL: the install puts a's own copy beside it.
     await write({
