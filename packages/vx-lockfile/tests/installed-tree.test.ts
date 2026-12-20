@@ -620,7 +620,10 @@ describe('npm(): node_modules/.package-lock.json', () => {
         dev: true,
         optional: true,
         os: [os],
+        dependencies: { bindings: '1.0.0' },
       }
+      // Its own dependency: no platform fields, reached only through it.
+      lock.packages['node_modules/bindings'] = { version: '1.0.0', dev: true, optional: true }
       return JSON.stringify(lock)
     }
     await write({
@@ -661,13 +664,22 @@ describe('npm(): node_modules/.package-lock.json', () => {
     )
     // A dedupe can leave no record entry under a package's own folder.
     await rm(path.join(root, 'packages/a/node_modules/is-number'), { recursive: true })
-    await write({ 'node_modules/is-number/node_modules/ms/package.json': pkg('2.0.0') })
+    const deduped = JSON.parse(npmLock('7.0.0'))
+    deduped.packages['node_modules/ms'] = { version: '2.1.3' }
+    const dedupedRecord = { ...deduped, packages: { ...deduped.packages } }
+    delete dedupedRecord.packages['']
+    await write({
+      'package-lock.json': JSON.stringify(deduped),
+      ...npmInstall(JSON.stringify(dedupedRecord)),
+      'node_modules/is-number/node_modules/ms/package.json': pkg('2.0.0'),
+    })
     expect(await run(npm())).toContain(
       '(node_modules/is-number/node_modules/ms is installed, and node_modules/.package-lock.json does not list it)',
     )
     // CONTROL: the tree the record names, a workspace's nested package seen
     // through its link too; a dot folder, a tool's folder with no
-    // package.json and a folder outside the workspace are no package.
+    // package.json, a generator's package the lockfile never places and a
+    // folder outside the workspace are no install.
     await rm(path.join(root, 'node_modules/is-number/node_modules'), { recursive: true })
     await symlink('../packages/a', path.join(root, 'node_modules/a'))
     const outside = `../${path.basename(root)}-shared`
@@ -679,6 +691,7 @@ describe('npm(): node_modules/.package-lock.json', () => {
     await write({
       'packages/a/node_modules/.vite/x': '',
       'packages/a/node_modules/generated/x.js': '',
+      'node_modules/@generated/client/package.json': pkg('1.0.0'),
       'packages/a/node_modules/is-number/package.json': pkg('5.0.0'),
       [`${outside}/node_modules/x/package.json`]: pkg('1.0.0'),
       'package-lock.json': JSON.stringify(lock),

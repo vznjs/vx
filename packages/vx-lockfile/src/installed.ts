@@ -96,13 +96,12 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
   // The record is not the tree: `npm install --dry-run` (npm 10.9) rewrites
   // it to the new lockfile and installs nothing.
   const stored = npmStore(root)
+  const skipped = otherMachines(tree)
   for (const [p, raw] of Object.entries(tree)) {
     const version = obj(raw)['version']
     if (!p.includes('node_modules/') || typeof version !== 'string') continue
     const installed = versionAt(root, p)
-    // `--package-lock-only` (npm 9-10) records every platform's optional
-    // package; an install skips the ones for another machine.
-    if (installed === undefined && elsewhere(obj(raw))) continue
+    if (installed === undefined && skipped.has(p)) continue
     if (installed !== version && (installed !== undefined || !stored(p, version))) {
       return `${p} is ${installed === undefined ? 'not installed' : String(installed)}, node_modules/.package-lock.json names ${String(version)}`
     }
@@ -187,6 +186,34 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
 }
 
 /**
+ * The record's packages an install on this machine skips. `--package-lock-only`
+ * (npm 9-10) records every platform's optional package, and each one's
+ * optional dependencies, which only it reaches.
+ */
+function otherMachines(tree: Json): Set<string> {
+  const skipped = new Set<string>()
+  const optional = (e: Json) => e['optional'] === true || e['devOptional'] === true
+  for (const [p, e] of Object.entries(tree)) if (elsewhere(obj(e))) skipped.add(p)
+  const dependants = new Map<string, string[]>()
+  for (const [p, e] of Object.entries(tree)) {
+    const deps = { ...obj(obj(e)['dependencies']), ...obj(obj(e)['optionalDependencies']) }
+    for (const name of Object.keys(deps)) dependants.set(name, [...(dependants.get(name) ?? []), p])
+  }
+  for (let grew = true; grew;) {
+    grew = false
+    for (const [p, e] of Object.entries(tree)) {
+      if (skipped.has(p) || !optional(obj(e)) || !p.includes('node_modules/')) continue
+      const by = dependants.get(nameAt(p)) ?? []
+      if (by.length > 0 && by.every((d) => skipped.has(d))) {
+        skipped.add(p)
+        grew = true
+      }
+    }
+  }
+  return skipped
+}
+
+/**
  * A package folder on disk the record leaves out, in a `node_modules` the
  * record or a workspace holds. The record is not the tree: `npm install
  * --package-lock-only` and `--dry-run` rewrite it to the new lockfile and
@@ -194,6 +221,13 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
  */
 function unlisted(root: string, tree: Json, lock: Json): string | undefined {
   const dirs = new Set(['node_modules'])
+  // Only a name the lockfile places: a generator's own folder
+  // (`@generated/*`) is no install, and `npm install` cannot remove it.
+  const placed = new Set(
+    Object.keys(lock)
+      .filter((p) => p.includes('node_modules/'))
+      .map(nameAt),
+  )
   for (const [p, e] of [...Object.entries(tree), ...Object.entries(lock)]) {
     if (p === '' || p.startsWith('..')) continue
     // A package's own folder, which a dedupe can empty of record entries; a
@@ -215,7 +249,7 @@ function unlisted(root: string, tree: Json, lock: Json): string | undefined {
       for (const id of ids) {
         const at = `${dir}/${id}`
         // Only a package: a tool's folder or an emptied one is none.
-        if (!(at in tree) && versionAt(root, at) !== undefined) return at
+        if (!(at in tree) && placed.has(id) && versionAt(root, at) !== undefined) return at
       }
     }
   }
