@@ -89,7 +89,7 @@ On GitHub Actions, this package's action does it: the same install, with
 the packages restored and saved per runner image.
 
 ```yaml
-- uses: vznjs/vx/packages/vx-sandbox@main
+- uses: vznjs/vx/packages/vx-sandbox@v0.0.669
   with:
     save: auto # default: save only on the default branch; or true, false
 ```
