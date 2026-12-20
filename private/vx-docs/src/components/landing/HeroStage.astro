@@ -168,6 +168,9 @@ const specs = [
       const done = document.createElementNS(NS, 'rect')
       for (const [k, val] of [['x', x], ['y', s.y + 3], ['width', 0], ['height', s.h - 6], ['rx', 3]] as const) done.setAttribute(k, `${val}`)
       done.setAttribute('class', 'bar-done')
+      const box = document.createElementNS(NS, 'rect')
+      for (const [k, val] of [['x', x - 1.5], ['y', s.y + 1.5], ['width', w + 3], ['height', s.h - 3], ['rx', 4]] as const) box.setAttribute(k, `${val}`)
+      box.setAttribute('class', 'bar-box')
       const label = document.createElementNS(NS, 'text')
       label.setAttribute('x', `${x + 5}`)
       label.setAttribute('y', `${s.y + s.h / 2 + 4}`)
@@ -176,7 +179,7 @@ const specs = [
       // A narrow bar names the task alone; one too narrow for that, a cut of it.
       const full = w > 110 ? b.id : b.id.split('#')[1]!
       label.textContent = full.length > room ? `${full.slice(0, Math.max(0, room - 1))}…` : full
-      g.append(face, done, label)
+      g.append(box, face, done, label)
       s.g.querySelector('.bars')!.append(g)
       v.bars.set(b.id, (made = { g, done }))
       return made
@@ -231,7 +234,7 @@ const specs = [
         const held = cur?.wires.includes(id) ?? false
         const on = live.has(id) || held
         w.classList.toggle('live', on)
-        if (on) w.dataset['tone'] = live.get(id) ?? P.flows.find((x) => x.wire === id && x.from < cur!.to && x.to > cur!.from)?.tone ?? ''
+        if (on) w.dataset['tone'] = live.get(id) ?? P.flows.find((x) => x.wire === id && x.from < cur!.to && x.to > cur!.from)?.tone ?? w.dataset['own'] ?? ''
       })
 
       // Groups lit now: more than one at once while the run streams.

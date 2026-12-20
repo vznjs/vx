@@ -495,6 +495,9 @@
 .map-svg .wire.live[data-tone='dte'] {
   stroke: var(--tone-dte);
 }
+.map-svg .wire.live[data-tone='sandbox'] {
+  stroke: var(--tone-sandbox);
+}
 .map-svg .wire.live[data-tone='report'] {
   stroke: var(--tone-report);
 }
@@ -614,6 +617,13 @@
   fill: color-mix(in srgb, var(--tone-dte) 30%, var(--st-slot));
   stroke: var(--tone-dte);
   stroke-width: 1;
+}
+/* Every task runs inside the sandbox, on every worker: a thin box round it. */
+.map-svg .bar-box {
+  fill: none;
+  stroke: var(--tone-sandbox);
+  stroke-width: 1;
+  opacity: 0.8;
 }
 .map-svg .bar-done {
   fill: color-mix(in srgb, var(--tone-dte) 60%, transparent);
