@@ -11,7 +11,9 @@ inputs:
   save:
     description: >-
       Save the fetched packages: `auto` (only on the default branch: they
-      install as root with no signature check), `true` or `false`.
+      install as root with no signature check), `true` or `false`. A job
+      that runs code it does not trust must not use this action at all: its
+      code is that job's.
     default: auto
 runs:
   using: composite
@@ -20,7 +22,12 @@ runs:
       id: debs
       if: runner.os == 'Linux'
       shell: bash
-      run: echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      # Led by the distro: a self-hosted runner has no ImageOS, and its
+      # packages must never install on another release.
+      run: |
+        distro=$(. /etc/os-release && echo "$ID$VERSION_ID")
+        echo "prefix=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$distro-" >> "$GITHUB_OUTPUT"
+        echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$distro-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
     - name: Restore the sandbox packages
       id: restore
       if: runner.os == 'Linux'
@@ -28,7 +35,7 @@ runs:
       with:
         path: ~/.cache/vx/setup-debs
         key: ${{ steps.debs.outputs.key }}
-        restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
+        restore-keys: ${{ steps.debs.outputs.prefix }}
     # The action's own copy of the bin: the same version as the action,
     # with no npm fetch.
     - name: Install the sandbox
@@ -38,7 +45,8 @@ runs:
       if: >-
         runner.os == 'Linux' && steps.restore.outputs.cache-hit != 'true' &&
         (inputs.save == 'true' || (inputs.save == 'auto' &&
-        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+        (github.event_name == 'schedule' ||
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch))))
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/vx/setup-debs

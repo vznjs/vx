@@ -243,15 +243,13 @@ describe('ci.yml', () => {
   // long as a cold install (4-9 s against about 5 s, main 68b851d): only
   // the sandbox runtime of a worker and the benchmark jobs is kept.
   it('carries no vx cache between runs', () => {
-    const jobs = [...Object.values(doc.jobs), bench, worker]
-    const cached = jobs.flatMap((j) =>
-      j.steps!.filter((s) => s.uses?.startsWith('actions/cache')).map((s) => s.with?.['path']),
-    )
-    expect(cached).toEqual([])
-    const paths = action.runs.steps
-      .filter((s) => s.uses?.startsWith('actions/cache'))
-      .map((s) => s.with?.['path'])
-    expect(paths).toEqual(['~/.cache/vx/setup-debs', '~/.cache/vx/setup-debs'])
+    const cachedBy = (steps: Step[]) =>
+      steps.filter((s) => s.uses?.startsWith('actions/cache')).map((s) => s.with?.['path'])
+    const jobs = [...Object.values(doc.jobs), bench]
+    expect(jobs.flatMap((j) => cachedBy(j.steps!))).toEqual([])
+    const debs = ['~/.cache/vx/setup-debs', '~/.cache/vx/setup-debs']
+    expect(cachedBy(action.runs.steps)).toEqual(debs)
+    expect(cachedBy(worker.steps!)).toEqual(debs)
   })
 
   // Spotlight indexed what a Mac worker's tasks wrote: a fixed test
@@ -265,17 +263,23 @@ describe('ci.yml', () => {
     ])
   })
 
-  // The action saves under `vx-setup-debs-<RUNNER_OS>-<RUNNER_ARCH>-<image>`:
-  // a key led by the image matched no restore, and every worker fetched
-  // again (2026-10-23).
+  // Saved under `vx-setup-debs-<RUNNER_OS>-<RUNNER_ARCH>-<distro>-<image>`: a
+  // key led by the image matched no restore (2026-10-23), and a self-hosted
+  // runner has no image, so its distro's packages must not reach another.
+  // The worker keys as the action does.
   it('restores the setup packages by the prefix it saves them under', () => {
-    const restore = action.runs.steps.find((s) => s.uses?.startsWith('actions/cache/restore'))!
-    expect(restore.with?.['restore-keys']).toBe(
-      'vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-',
-    )
-    expect(action.runs.steps.find((s) => s.id === 'debs')?.run).toBe(
-      'echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"',
-    )
+    for (const steps of [action.runs.steps, worker.steps!]) {
+      const restore = steps.find((s) => s.uses?.startsWith('actions/cache/restore'))!
+      expect(restore.with?.['restore-keys']).toBe('${{ steps.debs.outputs.prefix }}')
+      expect(steps.find((s) => s.id === 'debs')?.run).toBe(
+        [
+          'distro=$(. /etc/os-release && echo "$ID$VERSION_ID")',
+          'echo "prefix=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$distro-" >> "$GITHUB_OUTPUT"',
+          'echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$distro-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"',
+          '',
+        ].join('\n'),
+      )
+    }
   })
 
   // release-notes.yml was a workflow of its own for one task.
@@ -385,11 +389,19 @@ describe('vx-worker.yml', () => {
   // runs the code of whatever sha it was handed, so only main's own code
   // may save what every later worker installs as root.
   it('saves the setup packages only from main at main', () => {
-    const step = worker.steps!.find((s) => s.uses === SANDBOX)!
-    expect(step.with?.['save']).toBe("${{ inputs.sha == github.sha && 'auto' || 'false' }}")
-    const save = action.runs.steps.find((s) => s.uses?.startsWith('actions/cache/save'))!
+    expect(worker.steps!.some((s) => s.uses === SANDBOX)).toBe(false)
+    const save = worker.steps!.find((s) => s.uses?.startsWith('actions/cache/save'))!
     expect(save.if).toBe(
-      "runner.os == 'Linux' && steps.restore.outputs.cache-hit != 'true' && (inputs.save == 'true' || (inputs.save == 'auto' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))",
+      "runner.os == 'Linux' && steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && inputs.sha == github.sha",
+    )
+  })
+
+  // `auto` saves on the default branch; a scheduled run's event names no
+  // repository, and runs there.
+  it("the action's `auto` saves only on the default branch", () => {
+    const save = action.runs.steps.find((s) => s.uses?.startsWith('actions/cache/save'))!
+    expect(save.if?.replace(/\s+/g, ' ').trim()).toBe(
+      "runner.os == 'Linux' && steps.restore.outputs.cache-hit != 'true' && (inputs.save == 'true' || (inputs.save == 'auto' && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))))",
     )
   })
 
@@ -405,7 +417,10 @@ describe('vx-worker.yml', () => {
       'oven-sh/setup-bun',
       'bun install --frozen-lockfile',
       'bun install --frozen-lockfile',
-      SANDBOX,
+      'distro=$(. /etc/os-release && echo "$ID$VERSION_ID")\necho "prefix=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$distro-" >> "$GITHUB_OUTPUT"\necho "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$distro-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"\n',
+      'actions/cache/restore',
+      'bun packages/vx-sandbox/src/bin.mjs install --debs ~/.cache/vx/setup-debs',
+      'actions/cache/save',
       'bun packages/vx/src/bin.ts dte worker',
     ])
   })

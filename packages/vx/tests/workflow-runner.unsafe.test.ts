@@ -19,6 +19,8 @@ const repo = path.resolve(import.meta.dir, '..', '..', '..')
 const workflowDir = path.join(repo, '.github', 'workflows')
 /** The sandbox install's own action (packages/vx-sandbox/action.yml). */
 const SETUP = './packages/vx-sandbox'
+/** vx-worker's own install: its checkout is the code of any sha, so not the action. */
+const WORKER_SETUP = 'bun packages/vx-sandbox/src/bin.mjs install'
 
 interface Step {
   uses?: string
@@ -75,7 +77,7 @@ for (const file of files) {
       continue
     }
     covered.push(`${file}#${name}`)
-    const at = steps.findIndex((s) => s.uses === SETUP)
+    const at = steps.findIndex((s) => s.uses === SETUP || s.run?.startsWith(WORKER_SETUP) === true)
     if (at === -1 || at > steps.findIndex(runsVxTask)) missing.push(`${file}#${name}`)
   }
 }
