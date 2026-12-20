@@ -547,6 +547,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'sandbox-parent-env.unsafe',
     'sandbox-paths',
     'sandbox-placeholder-nested.unsafe',
+    'sandbox-plugin-keys.unsafe',
     'sandbox-plugin-seam.unsafe',
     'sandbox-port-bridge-ready.unsafe',
     'sandbox-port-held.unsafe',
