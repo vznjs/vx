@@ -1327,19 +1327,23 @@ kleur@4.1.5:
       })
       await utimes(file, at, at)
     }
-    // A focus from this yarn.lock, restored with old mtimes onto a checkout.
-    await record(lock, installed)
+    // A focus from this yarn.lock, restored with old mtimes onto a checkout,
+    // its record written after build scripts ran.
+    await record(lock, new Date(installed.getTime() + 5_000))
     expect(await run(yarn())).toBe('ok')
     // From another yarn.lock: the same pull, whatever the mtimes.
     await record(yarnBerry('6.0.0'), installed)
     const checkout = new Date(Date.now() - 90_000)
     await utimes(path.join(root, 'yarn.lock'), checkout, checkout)
+    await utimes(path.join(root, 'packages/a/package.json'), checkout, checkout)
     expect(await run(yarn())).toBe(
       "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
     )
-    // `--mode=update-lockfile` wrote the record later, installing nothing.
+    // `--mode=update-lockfile` wrote yarn.lock, then the record from it.
+    await utimes(path.join(root, 'packages/a/package.json'), new Date(), new Date())
+    const updated = new Date(Date.now() - 10_000)
+    await utimes(path.join(root, 'yarn.lock'), updated, updated)
     await record(lock, new Date())
-    await utimes(path.join(root, 'yarn.lock'), new Date(), new Date())
     expect(await run(yarn())).toBe(
       "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
     )

@@ -496,16 +496,17 @@ function newerThanState(root: string, file: string): boolean {
 /**
  * Whether Yarn's install state names yarn.lock as it is now: it keeps its
  * lockFileChecksum, sha512 of a format number and the text (1 in Yarn 2
- * and 3, 3 in Yarn 4.19). Undefined when no state tells. Only an install
- * writes it beside .yarn-state.yml: `--mode=update-lockfile` writes it
- * alone, later, from the new yarn.lock, installing nothing.
+ * and 3, 3 in Yarn 4.19). Undefined when no state tells. An install
+ * writes yarn.lock before .yarn-state.yml; `--mode=update-lockfile` writes
+ * yarn.lock and then this record from it, installing nothing.
  */
 function installedFrom(root: string, lockText: string): boolean | undefined {
   let stored: string | undefined
   try {
     const file = path.join(root, '.yarn', 'install-state.gz')
-    const nodeModules = statSync(path.join(root, 'node_modules', '.yarn-state.yml')).mtimeMs
-    if (statSync(file).mtimeMs > nodeModules + 200) return undefined
+    const installed = statSync(path.join(root, 'node_modules', '.yarn-state.yml')).mtimeMs
+    const locked = statSync(path.join(root, 'yarn.lock')).mtimeMs
+    if (locked > installed && statSync(file).mtimeMs >= locked) return undefined
     const state = Bun.gunzipSync(readFileSync(file))
     stored = /lockFileChecksum[^0-9a-f]{1,8}([0-9a-f]{128})/.exec(
       new TextDecoder('latin1').decode(state),
@@ -578,7 +579,11 @@ function yarnBerryCompare(
   if (from === true) return { dirs: [] }
   const pulled = from === false || (unlisted.length > 0 && newerThanState(root, 'yarn.lock'))
   const added = new Set(
-    pulled ? unlisted.filter((dir) => newerThanState(root, `${dir}/package.json`)) : [],
+    from === false
+      ? unlisted
+      : pulled
+        ? unlisted.filter((dir) => newerThanState(root, `${dir}/package.json`))
+        : [],
   )
   if (added.size === 0 && unlisted.length > 0) return { dirs: [] }
   // A full install apart from what a pull added is read whole; a focus only
