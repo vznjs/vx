@@ -297,7 +297,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
             return wantsFacts
               ? {
                   facts: inputs.keyed(d.facts),
-                  added: (quick?: boolean) => d.added(isPlaceholder, quick),
+                  added: addedOf(d),
                   described: d,
                 }
               : undefined
@@ -352,7 +352,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
         ? unsavedFacts
         : {
             facts: inputs.keyed(described.facts),
-            added: (quick?: boolean) => described.added(isPlaceholder, quick),
+            added: addedOf(described),
           },
       policy.save ? m.endedAt : undefined,
       // Read through a task its key folds, too: nothing it saves withholds.
@@ -503,6 +503,18 @@ export function prepareKey(args: ExecuteArgs): void {
   // Read by its dispatch, which rethrows it; a run that stops first never asks.
   taken.catch(() => {})
   prepared.set(args.node.id, taken)
+}
+
+/**
+ * An input file added since the key, asked through `described`. Built here,
+ * not in `executeCachedTask`: a closure there keeps that function's scope,
+ * the attempt's output with it, and the run keeps this one to its end
+ * (its kept log: up to 16 Mi characters a task).
+ */
+function addedOf(described: {
+  added: (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
+}): (quick?: boolean) => string | undefined {
+  return (quick) => described.added(isPlaceholder, quick)
 }
 
 function prepareMiss(args: ExecuteArgs, policy: TaskPolicy): PreparedMiss {

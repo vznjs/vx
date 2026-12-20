@@ -6,7 +6,10 @@
 // `.unsafe`: a traced task's exit is strace's, and strace failed under
 // output floods before (output-memory.unsafe.test.ts, item 925).
 
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test'
+import { until } from './helpers/watch-loop.js'
 import {
   floor,
   linux,
@@ -99,6 +102,46 @@ describe.skipIf(!linux)('vx peak memory under task output', () => {
       const root = await workspace({ a: task(`${text(300 * MIB)}; exit 1`) })
       const s = spawnVx(root, ['run', 'a#out', '--no-cache', '--output-logs=errors-only'], SLOW)
       expect((await peakMib(s, 1)) - base).toBeLessThan(128)
+    },
+    TIMEOUT,
+  )
+
+  it(
+    "a cached task's output is let go once its entry is saved, not at the run's end",
+    async () => {
+      // Each saved task's log stayed reachable until the run ended, through a
+      // closure the run keeps for dependants (cached-task.ts addedOf): 40
+      // tasks printing 21 MB each held 1.1 GiB. Read as the live heap while
+      // the last task waits, 15 tasks against 3: main held 8 MiB more for each.
+      const heldMib = async (tasks: number): Promise<number> => {
+        const names = Array.from({ length: tasks }, (_, i) => `t${i}`)
+        const each = names
+          .map(
+            (n) =>
+              `${n}: { exec: { command: ${JSON.stringify(text(4 * MIB))} }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true }`,
+          )
+          .join(', ')
+        const root = await workspace({
+          a: `export default { tasks: { ${each}, end: { dependsOn: ${JSON.stringify(names)}, exec: { command: 'touch ../../.ready && sleep 60' } } } }\n`,
+        })
+        const s = spawnVx(root, ['run', 'a#end', '--concurrency', '2'])
+        try {
+          await until(() => Bun.file(path.join(root, '.ready')).exists(), 'the last task', 60_000)
+          s.proc.kill('SIGUSR2')
+          const heap = `${s.probe}.heap`
+          await until(
+            async () =>
+              (await Bun.file(heap).exists()) && (await Bun.file(heap).text()).trim() !== '',
+            'a heap reading',
+          )
+          return Number((await readFile(heap, 'utf8')).trim()) / MIB
+        } finally {
+          s.proc.kill('SIGKILL')
+        }
+      }
+      const few = await heldMib(3)
+      const many = await heldMib(15)
+      expect(many - few).toBeLessThan(16)
     },
     TIMEOUT,
   )
