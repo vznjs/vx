@@ -49,7 +49,7 @@ const blobs = new Map<string, Uint8Array>()
 const faults = { on: false, next: rng(SEED), seen: [] as string[] }
 /**
  * Jobs that miss "at once": while `jobs` is set, a PUT waits until each of
- * that many jobs has asked for its hash, by GET and by check. Unheld, a job
+ * that many jobs has had its hash answered, by GET and by check. Unheld, a job
  * slow to start on a loaded machine asked after another had uploaded, and hit.
  * A job is told by its `vx-test-job` header: counted by asks, one job's retried
  * GET (a 500 ms timeout on a loaded runner) stood in for a job yet to ask, and
@@ -123,14 +123,21 @@ beforeAll(async () => {
               ? pick(GET_FAULTS)
               : 'ok'
       faults.seen.push(`${kind}:${fault}`)
+      // A lookup counts once answered: counted on arrival, the PUT it freed
+      // stored its blob before the lookup read the store, and the job hit.
+      const lookups: Array<[string, string]> = []
       if (race.jobs > 0) {
         const hash = p.slice('/v1/artifacts/'.length)
-        const job = req.headers.get('vx-test-job') ?? ''
-        if (kind === 'get' && p.startsWith('/v1/artifacts/')) asked(hash, job, 'get')
+        if (kind === 'get' && p.startsWith('/v1/artifacts/')) lookups.push([hash, 'get'])
         if (kind === 'check')
           for (const h of ((await req.clone().json()) as { hashes: string[] }).hashes)
-            asked(h, job, 'check')
+            lookups.push([h, 'check'])
         if (kind === 'put') await heard(hash)
+      }
+      const job = req.headers.get('vx-test-job') ?? ''
+      const answered = <T>(res: T): T => {
+        for (const [h, k] of lookups) asked(h, job, k)
+        return res
       }
       if (fault === '500' || fault === '503' || fault === '429') {
         await req.arrayBuffer().catch(() => undefined)
@@ -158,7 +165,7 @@ beforeAll(async () => {
         await reader.cancel().catch(() => undefined)
         return new Response('{"message":"torn"}', { status: 502 })
       }
-      const res = await handle(req as never)
+      const res = answered(await handle(req as never))
       if (kind !== 'get' || !p.startsWith('/v1/artifacts/') || res.status !== 200) return res
       const bytes = new Uint8Array(await res.arrayBuffer())
       const headers = new Headers(res.headers)
