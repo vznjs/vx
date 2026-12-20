@@ -201,7 +201,10 @@ function ensurePrivateDir(dir: string, make: boolean): string | null {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return errorText(err)
     }
   }
-  const st = lstatSync(dir)
+  // A link (`~/.cache/vx` moved to another disk) is judged by the folder it
+  // reaches: the store is written there. Judged by the link, the store went
+  // unused, silently.
+  const st = statSync(dir)
   if (!st.isDirectory()) return `${dir} is not a directory`
   const uid = process.getuid?.()
   if (uid !== undefined && st.uid !== uid) return `${dir} belongs to another user`

@@ -1983,7 +1983,7 @@ The store sits in the platform's cache folder, as pnpm's does:
 path, else `~/Library/Caches/vx/stores/<id>` on macOS and
 `~/.cache/vx/stores/<id>` elsewhere. This page writes the Linux default.
 Each of `vx`, `vx/stores` and `<id>` is
-owner-only; vx closes one of yours that others can read (chmod 700), and one others can write, or owned by another user, is not used. Design: [`design/shared-store-2026-10.md`](./design/shared-store-2026-10.md).
+owner-only; vx closes one of yours that others can read (chmod 700), and one others can write, or owned by another user, is not used. A link there (`~/.cache/vx` moved to another disk) is judged by the folder it reaches. Design: [`design/shared-store-2026-10.md`](./design/shared-store-2026-10.md).
 
 ```text
 ~/.cache/vx/stores/<id>/                           the shared store

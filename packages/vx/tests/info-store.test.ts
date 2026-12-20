@@ -2,7 +2,15 @@
 // the one the index last recorded: after HOME moved, info pointed at the
 // old home's store and counted its entries while a run opened another.
 
-import { existsSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -85,6 +93,32 @@ describe('vx info names the store a run opens', () => {
       const text = (await vx(['info'], home)).out
       expect(text).toContain('cache store       none: the cache dir holds the entries')
       expect(text).not.toContain('shared by')
+    },
+    TIMEOUT,
+  )
+  // `~/.cache/vx` linked to another disk: judged by the link (lstat), the
+  // store went unused and the entries stayed in the workspace, silently.
+  it(
+    'a home whose ~/.cache/vx is a link to a private folder uses the store there',
+    async () => {
+      const [home, disk] = homes as [string, string]
+      const target = path.join(disk, 'vx')
+      mkdirSync(target, { mode: 0o700 })
+      const link = path.dirname(storesUnder(home))
+      mkdirSync(path.dirname(link), { recursive: true, mode: 0o700 })
+      symlinkSync(target, link)
+      expect((await vx(['run', 'build', '--all'], home)).code).toBe(0)
+      expect(readdirSync(path.join(target, 'stores')).length).toBe(1)
+      const facts = JSON.parse((await vx(['info', '--format', 'json'], home)).out) as {
+        cacheStore: string | null
+      }
+      expect(facts.cacheStore).toStartWith(storesUnder(home))
+      // A target others can write is refused as a folder is.
+      chmodSync(target, 0o777)
+      const open = JSON.parse((await vx(['info', '--format', 'json'], home)).out) as {
+        cacheStore: string | null
+      }
+      expect(open.cacheStore).toBeNull()
     },
     TIMEOUT,
   )
