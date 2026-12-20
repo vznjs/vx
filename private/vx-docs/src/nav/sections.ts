@@ -85,8 +85,13 @@ const SIDEBAR_GROUPS: Record<'Docs', SidebarItem[]> = {
         { label: 'Caching', link: '/docs/caching/' },
         { label: 'Caching in depth', link: '/docs/caching/in-depth/' },
         { label: 'Find why a task missed the cache', link: '/docs/caching/why-a-task-missed/' },
-        { label: 'Sandboxing', link: '/docs/sandboxing/' },
       ],
+    },
+    // Its own chapter, like Distributed task execution (M 2026-12-20:
+    // "as big as DTE").
+    {
+      label: 'Sandboxing',
+      items: [{ label: 'Sandboxing', link: '/docs/sandboxing/' }],
     },
     {
       label: 'Run on CI',

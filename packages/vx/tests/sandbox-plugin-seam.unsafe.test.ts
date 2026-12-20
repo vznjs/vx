@@ -1,6 +1,7 @@
 // exec.sandbox is core config; running it is a sandbox plugin's. Core
-// knows no plugin (M 2026-12-20): with none declared, `vx lock` refuses
-// nothing and a run runs the task as written, without its sandbox.
+// knows no plugin (M 2026-12-20): with none declared, `vx lock` refuses a
+// task that sets exec.sandbox (M 16:50), naming no plugin; a lock taken
+// before the plugin left still runs the task as written.
 
 import { existsSync, realpathSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
@@ -33,13 +34,15 @@ describe('exec.sandbox with no sandbox plugin', () => {
     return { status: r.outcomes.map((o) => o.status), said: [...fx.log, ...fx.err].join('\n') }
   }
 
-  it('is locked, and run as written', async () => {
+  it('is refused by vx lock, naming the task and no plugin', async () => {
     await bare()
-    await lock(root)
-    const r = await runT()
-    expect(r.status).toEqual(['success'])
-    expect(existsSync(path.join(root, 'wrote.txt'))).toBe(true)
-    expect(r.said).not.toContain('sandbox')
+    const refused = await lock(root).then(
+      () => '',
+      (e: Error) => e.message,
+    )
+    expect(refused).toContain(
+      '//#t set exec.sandbox, but no plugin in .vx/workspace.ts runs a sandbox: declare one in plugins, or remove exec.sandbox',
+    )
   })
 
   it('runs as written when the plugin left after the lock was taken', async () => {

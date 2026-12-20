@@ -81,8 +81,9 @@ caches your first task in five minutes.
 - **A cache you can trust:** TypeScript configs are evaluated before
   hashing, so imports and computed values are in the key. Outputs are
   wiped before every run and restore: no stale file survives.
-- **Sandboxed tasks:** opt in per task; a workspace file the task did
-  not declare is out of its reach, so it cannot poison the cache.
+- **Sandboxed tasks** (`@vzn/vx-sandbox`): opt in per task; a workspace
+  file the task did not declare is out of its reach, so it cannot poison
+  the cache.
 - **Clean exits:** Ctrl-C reaps each task's process group.
 - **Distributed task execution:** split one CI run across workers your
   own CI starts. No vendor in between.
@@ -101,6 +102,7 @@ The [docs](https://vznjs.github.io/vx/docs/) are one story, in order:
 | run a task in every package, upstream first | [Tasks](https://vznjs.github.io/vx/docs/tasks/)                                           |
 | run only what a branch changed              | [Running tasks](https://vznjs.github.io/vx/docs/running-tasks/)                           |
 | know why a task ran again                   | [Caching](https://vznjs.github.io/vx/docs/caching/)                                       |
+| prove a task reads only what it declares    | [Sandboxing](https://vznjs.github.io/vx/docs/sandboxing/)                                 |
 | check every push on CI                      | [CI](https://vznjs.github.io/vx/docs/ci/)                                                 |
 | share the cache between CI jobs             | [Remote cache](https://vznjs.github.io/vx/docs/remote-cache/)                             |
 | split one CI run across machines            | [Distributed task execution](https://vznjs.github.io/vx/docs/distributed-task-execution/) |
