@@ -74,7 +74,7 @@ ci:
 A fresh runner fetches the packages each job. On GitHub Actions, the sandbox's own action runs the same install and keeps the packages in the job's cache, per runner image:
 
 ```yaml title=".github/workflows/ci.yml"
-- uses: vznjs/vx/packages/vx-sandbox@main
+- uses: vznjs/vx/packages/vx-sandbox@v0.0.669
 ```
 
 It saves the packages only on your default branch: they install as root with no signature check. `save: false` turns saving off.
