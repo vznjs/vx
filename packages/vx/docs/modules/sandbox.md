@@ -12,7 +12,7 @@ imports no sandbox and names no plugin (M, 2026-12-20). With none
 declared, `vx lock` refuses nothing (`sandboxConfigRefusal` asks only a
 declared plugin), a run loads each task without its `exec.sandbox`
 (`orchestrator/projects.ts`), and `vx info` says no sandbox plugin is
-declared. The plugin's own verb, `vx setup` (`vx-sandbox/src/setup.ts`),
+declared. The plugin's own verb, `vx setup sandbox` (`vx-sandbox/src/setup.ts`),
 readies a machine. Core keeps `paths.ts` and `reach.ts` (the write reach a cache
 save checks) and lends the plugin its internals as `sandboxHost`
 (`host.ts`). Everything below under `vx-sandbox/src/` is the plugin's.

@@ -1,4 +1,4 @@
-// `vx setup`: what a machine needs before `vx run` can run a sandboxed
+// `vx setup sandbox`: what a machine needs before `vx run` can run a sandboxed
 // task. On Linux: bubblewrap, socat, strace and ripgrep, bwrap allowed its
 // user namespaces, and a proof it runs. On macOS the sandbox is built in.
 // A CI job runs it as a step before vx runs; the verb is this plugin's.
@@ -185,10 +185,10 @@ export function debsKey(env: Record<string, string | undefined>): string {
   return `vx-setup-debs-${env['RUNNER_OS'] ?? ''}-${env['RUNNER_ARCH'] ?? ''}-${env['ImageOS'] ?? ''}-${env['ImageVersion'] ?? ''}`
 }
 
-/** The `setup` verb: `vx setup [--debs <dir>]`. */
+/** The `setup` verb: `vx setup sandbox [--debs <dir>]` (M 2026-12-20). */
 export async function runSetup(argv: readonly string[]): Promise<number> {
-  const usage = 'Usage: vx setup [--debs <dir>]'
-  // Asked for, the usage is an answer: `vx setup --help` exited 1.
+  const usage = 'Usage: vx setup sandbox [--debs <dir>]'
+  // Asked for, the usage is an answer: `vx setup sandbox --help` exited 1.
   if (argv.includes('--help') || argv.includes('-h')) {
     ui.say('info', usage, 'out')
     return 0
@@ -200,7 +200,8 @@ export async function runSetup(argv: readonly string[]): Promise<number> {
   // Kept where a CI cache can save it: a hit installs the packages from it,
   // no index fetch (14 to 52 s).
   let debs = path.join(os.homedir(), '.cache', 'vx', 'setup-debs')
-  for (let i = 0; i < argv.length; i++) {
+  if (argv[0] !== 'sandbox') wrong(argv[0] === undefined ? 'name what to set up' : `unknown setup: ${argv[0]}`)
+  for (let i = 1; i < argv.length; i++) {
     if (argv[i] !== '--debs') wrong(`unknown argument: ${argv[i]}`)
     if (argv[i + 1] === undefined) wrong('--debs needs a directory')
     debs = path.resolve(argv[++i]!)

@@ -6,7 +6,7 @@
 // platform packages. Every task in this repo declares `exec.sandbox` and a
 // declared sandbox that cannot be built is a hard error, so the rule is the
 // class: a Linux job that runs a vx task installs the runtime first, by
-// @vzn/vx-sandbox's `vx setup`, the one place that install is written.
+// @vzn/vx-sandbox's `vx setup sandbox`, the one place that install is written.
 //
 // `.unsafe`: the workflows live at the repo root, which a sandboxed project
 // task may not read (the cross-project law).
@@ -17,7 +17,7 @@ import type { WorkspaceConfig } from '../src/config.ts'
 
 const repo = path.resolve(import.meta.dir, '..', '..', '..')
 const workflowDir = path.join(repo, '.github', 'workflows')
-const SETUP = 'bun packages/vx/src/bin.ts setup'
+const SETUP = 'bun packages/vx/src/bin.ts setup sandbox'
 
 interface Step {
   uses?: string

@@ -1,7 +1,7 @@
 // `sandbox()`: the vx sandbox as a plugin. Core keeps each task's
 // `exec.sandbox` config and calls this runtime for every sandboxed task;
 // a workspace that declares no sandbox plugin runs each task without it.
-// `vx setup` readies a machine for it (M 2026-12-20: the plugin's own).
+// `vx setup sandbox` readies a machine for it (M 2026-12-20: the plugin's own).
 
 import { definePlugin, type SandboxRuntime, type VxPlugin } from '@vzn/vx'
 import { keyedOutsideGrants } from './binds.js'

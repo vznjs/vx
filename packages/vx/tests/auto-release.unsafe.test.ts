@@ -66,7 +66,7 @@ describe('auto-release.yml', () => {
   it('runs release.github.tag on main with every tag checked out, for the dispatched commit', () => {
     expect(runs.map((s) => [s.run, s.env])).toEqual([
       ['bun install --frozen-lockfile', undefined],
-      ['bun packages/vx/src/bin.ts setup', undefined],
+      ['bun packages/vx/src/bin.ts setup sandbox', undefined],
       [
         'bun packages/vx/src/bin.ts run release.github.tag --filter @vzn/vx',
         {

@@ -215,7 +215,7 @@ build: {
 
 </Steps>
 
-Without it, vx runs each task as written, without its `sandbox`. On CI, run `vx setup` before vx to install the OS sandbox ([vx-sandbox](../../plugins/vx-sandbox/#set-up-a-machine-vx-setup)).
+Without it, vx runs each task as written, without its `sandbox`. On CI, run `vx setup sandbox` before vx to install the OS sandbox ([vx-sandbox](../../plugins/vx-sandbox/#set-up-a-machine-vx-setup-sandbox)).
 
 Add `sandbox` to a task's `exec`. An empty one, `sandbox: {}`, grants nothing in the workspace: not even the task's own folder.
 
@@ -545,7 +545,7 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 
 | Platform | Needs |
 | --- | --- |
-| Linux | `bubblewrap` (`bwrap`), `socat` and `ripgrep` (`rg`); `vx setup` installs them. vx names an undeclared read itself (Linux 5.5), or with `strace`. |
+| Linux | `bubblewrap` (`bwrap`), `socat` and `ripgrep` (`rg`); `vx setup sandbox` installs them. vx names an undeclared read itself (Linux 5.5), or with `strace`. |
 | macOS | The system sandbox, built in. Its report can miss a line under load; the refusal never does. |
 
 `vx info` says whether this machine can sandbox.

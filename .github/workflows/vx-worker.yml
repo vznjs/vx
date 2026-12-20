@@ -94,7 +94,7 @@ jobs:
           restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
       - name: Set up the sandbox
         id: setup
-        run: bun packages/vx/src/bin.ts setup
+        run: bun packages/vx/src/bin.ts setup sandbox
       # `dpkg -i` checks no signature, and a restore takes the newest key
       # of the prefix: only main's own code saves what every later worker
       # installs as root. A worker runs whatever sha it was handed.
