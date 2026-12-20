@@ -255,13 +255,11 @@
   z-index: 3;
   max-width: 1240px;
   margin: 0 auto;
-  /* The hero is one screen: the copy at its top, close under the banner
-     (M 2026-12-20: "less space between"), the strip its base. The room
-     left over goes above the strip. */
+  /* The copy sits close under the banner and the strip close under the
+     copy, with no screen-tall gap (M 2026-12-20: "less space between"). */
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  min-height: min(100svh - var(--nav-h) - 72px, 880px);
 }
 /* The graph is its own section under the hero, with its own heading. A wire
    like the graph's own drops from the hero's base to it, so the two read as
@@ -404,7 +402,7 @@
 .specs {
   align-self: stretch;
   display: flex;
-  margin: auto 0 0;
+  margin: 64px 0 0;
   padding: 0;
   list-style: none;
   border: 1px solid var(--hair);
