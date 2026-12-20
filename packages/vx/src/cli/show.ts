@@ -7,7 +7,7 @@
 // project declaring it.
 
 import path from 'node:path'
-import type { ProjectConfig, TaskConfig } from '../config.js'
+import type { InputStability, ProjectConfig, TaskConfig } from '../config.js'
 import { declaredTask } from '../graph/index.js'
 import { isDefaultBuild } from '../graph/index.js'
 import { affectedTaskProjects, projectAtDir, shellQuote } from '../orchestrator/index.js'
@@ -214,6 +214,11 @@ export async function showCmd(args: readonly string[]): Promise<number> {
     closure: true,
     sparseLeft: new Map(),
   })
+  const wsConfig = workspaceOfDiscovery(metas)?.workspaceConfig
+  const d: Inherited = {
+    clean: wsConfig?.outputs?.clean,
+    strategy: wsConfig?.inputs?.stability?.strategy,
+  }
 
   if (parsed.target === undefined) {
     if (metas.length === 0)
@@ -285,7 +290,7 @@ export async function showCmd(args: readonly string[]): Promise<number> {
           : `no selected project declares ${projectName} (${n} outside the selection ${n === 1 ? 'does' : 'do'})`,
       )
     }
-    emit(renderTaskAcross(root, shown, projectName!, parsed.format))
+    emit(renderTaskAcross(root, shown, projectName!, parsed.format, d))
     return 0
   }
 
@@ -295,7 +300,7 @@ export async function showCmd(args: readonly string[]): Promise<number> {
   const dir = projectDir(root, meta)
 
   if (taskName === undefined) {
-    emit(renderProject(meta.name, dir, config, configNote(meta), parsed.format))
+    emit(renderProject(meta.name, dir, config, configNote(meta), parsed.format, d))
     return 0
   }
 
@@ -306,7 +311,7 @@ export async function showCmd(args: readonly string[]): Promise<number> {
       'VX_E_UNKNOWN_TASK',
     )
   }
-  emit(renderTask(meta.name, dir, taskName, task, parsed.format))
+  emit(renderTask(meta.name, dir, taskName, task, parsed.format, d))
   return 0
 }
 
@@ -333,11 +338,37 @@ function projectDir(root: string, meta: ProjectMeta): string {
 }
 
 /**
- * A task as `vx show` prints it: a secret variable's value masked in every
- * string it holds, where a TS config that builds one from `process.env` put it
- * (the command, `env.define`, a runtime probe, `readyWhen`, the description).
+ * The workspace `outputs.clean` and `inputs.stability.strategy` a task inherits
+ * where it sets none: a run folds and obeys them as the task's own.
  */
-function shownTask(task: TaskConfig): TaskConfig {
+type Inherited = { clean: boolean | undefined; strategy: InputStability['strategy'] | undefined }
+
+function inheriting(raw: TaskConfig, d: Inherited): TaskConfig {
+  let task = raw
+  if (d.clean !== undefined && task.outputs && task.outputs.clean === undefined)
+    task = { ...task, outputs: { ...task.outputs, clean: d.clean } }
+  const inputs = task.inputs
+  if (
+    d.strategy !== undefined &&
+    task.exec !== undefined &&
+    inputs !== undefined &&
+    inputs.stability?.strategy === undefined
+  )
+    task = {
+      ...task,
+      inputs: { ...inputs, stability: { ...inputs.stability, strategy: d.strategy } },
+    }
+  return task
+}
+
+/**
+ * A task as `vx show` prints it: an inherited workspace default filled in, and
+ * a secret variable's value masked in every string it holds, where a TS config
+ * that builds one from `process.env` put it (the command, `env.define`, a
+ * runtime probe, `readyWhen`, the description).
+ */
+function shownTask(raw: TaskConfig, d: Inherited): TaskConfig {
+  const task = inheriting(raw, d)
   const env = task.exec?.env
   const secrets =
     env?.define === undefined && (env?.secret ?? []).length === 0
@@ -366,11 +397,11 @@ function maskStrings(value: unknown, mask: (text: string) => string): unknown {
 }
 
 /** A project config with each task as `shownTask` prints it. */
-function shownConfig(config: ProjectConfig | null): ProjectConfig | null {
+function shownConfig(config: ProjectConfig | null, d: Inherited): ProjectConfig | null {
   if (config?.tasks === undefined) return config
   return {
     ...config,
-    tasks: Object.fromEntries(Object.entries(config.tasks).map(([n, t]) => [n, shownTask(t)])),
+    tasks: Object.fromEntries(Object.entries(config.tasks).map(([n, t]) => [n, shownTask(t, d)])),
   }
 }
 
@@ -463,11 +494,12 @@ function renderProject(
   config: ProjectConfig | null,
   note: string | null,
   format: 'pretty' | 'json',
+  d: Inherited,
 ): Shown {
   if (format === 'json') {
     // Round-trip so the printed object is exactly the JSON form of the
     // resolved config (drops `undefined` fields).
-    const shown = shownConfig(config)
+    const shown = shownConfig(config, d)
     const defaultBuild = Object.values(config?.tasks ?? {}).some((t) => isDefaultBuild(t))
     return `${JSON.stringify({ name, dir, defaultBuild, config: shown })}\n`
   }
@@ -485,7 +517,7 @@ function renderProject(
       isDefaultBuild(task)
         ? ui.line('  ', ui.id(`${name}#${taskName}`), ui.dim('  default'))
         : ui.text(ui.id(`${name}#${taskName}`)),
-      ui.fields(taskRows(task)),
+      ui.fields(taskRows(task, d)),
     ]),
   )
   return [ui.section(name, ui.fields(head), ...blocks)]
@@ -497,6 +529,7 @@ function renderTask(
   taskName: string,
   task: TaskConfig,
   format: 'pretty' | 'json',
+  d: Inherited,
 ): Shown {
   if (format === 'json') {
     const obj = {
@@ -504,11 +537,11 @@ function renderTask(
       dir,
       task: taskName,
       defaultBuild: isDefaultBuild(task),
-      config: shownTask(task),
+      config: shownTask(task, d),
     }
     return `${JSON.stringify(obj)}\n`
   }
-  return [taskReport(name, dir, taskName, task)]
+  return [taskReport(name, dir, taskName, task, d)]
 }
 
 function renderTaskAcross(
@@ -516,6 +549,7 @@ function renderTaskAcross(
   declaring: readonly ProjectEntry[],
   taskName: string,
   format: 'pretty' | 'json',
+  d: Inherited,
 ): Shown {
   if (format === 'json') {
     const list = declaring.map((p) => ({
@@ -523,18 +557,24 @@ function renderTaskAcross(
       dir: relPosix(root, p.dir) || '.',
       task: taskName,
       defaultBuild: isDefaultBuild(p.config.tasks![taskName]!),
-      config: shownTask(p.config.tasks![taskName]!),
+      config: shownTask(p.config.tasks![taskName]!, d),
     }))
     return `${JSON.stringify(list)}\n`
   }
   return declaring.map((p) =>
-    taskReport(p.name, relPosix(root, p.dir) || '.', taskName, p.config.tasks![taskName]!),
+    taskReport(p.name, relPosix(root, p.dir) || '.', taskName, p.config.tasks![taskName]!, d),
   )
 }
 
 /** The `app#build` panel: the project's dir, then every field the run reads. */
-function taskReport(name: string, dir: string, taskName: string, task: TaskConfig): ui.Block {
-  const rows = ui.fields([['dir', dir], ...taskRows(task)])
+function taskReport(
+  name: string,
+  dir: string,
+  taskName: string,
+  task: TaskConfig,
+  d: Inherited,
+): ui.Block {
+  const rows = ui.fields([['dir', dir], ...taskRows(task, d)])
   // Marked as the project view marks it: unmarked, it read as declared.
   return isDefaultBuild(task)
     ? ui.section(`${name}#${taskName}`, ui.dim(' default'), rows)
@@ -542,8 +582,8 @@ function taskReport(name: string, dir: string, taskName: string, task: TaskConfi
 }
 
 /** Every field the run reads, in the order the schema declares them. */
-function taskRows(raw: TaskConfig): ui.FieldRow[] {
-  const task = shownTask(raw)
+function taskRows(raw: TaskConfig, d: Inherited): ui.FieldRow[] {
+  const task = shownTask(raw, d)
   const rows: ui.FieldRow[] = []
   // An empty list is a value: a bare label read as a cut-off line.
   const list = (xs: readonly string[] | undefined): string | undefined =>
@@ -588,17 +628,30 @@ function taskRows(raw: TaskConfig): ui.FieldRow[] {
     add('inputs.external', list(inputs.external))
     add('inputs.runtime', list(inputs.runtime))
     add('inputs.workspaceRuntime', list(inputs.workspaceRuntime))
-    add('inputs.stability.strategy', inputs.stability?.strategy)
+    add(
+      'inputs.stability.strategy',
+      inherited(inputs.stability?.strategy, raw.inputs?.stability?.strategy),
+    )
     add('inputs.stability.severity', inputs.stability?.severity)
   }
   const outputs = task.outputs
   if (outputs !== undefined) {
     add('outputs.files', list(outputs.files))
     add('outputs.workspaceFiles', list(outputs.workspaceFiles))
-    add('outputs.clean', outputs.clean === undefined ? undefined : outputs.clean ? 'yes' : 'no')
+    add(
+      'outputs.clean',
+      inherited(
+        outputs.clean === undefined ? undefined : outputs.clean ? 'yes' : 'no',
+        raw.outputs?.clean,
+      ),
+    )
   }
   // The first question `vx why` raises ("declares no `cache: true`"), which
   // only --format json answered.
   if (task.cache === true) add('cache', 'yes')
   return rows
+}
+
+function inherited(value: string | undefined, own: unknown): string | undefined {
+  return value !== undefined && own === undefined ? `${value} (workspace default)` : value
 }
