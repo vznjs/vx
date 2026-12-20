@@ -1259,6 +1259,7 @@ export interface AffectedArgs {
   /** Assume-unchanged / skip-worktree paths from the run's enumeration; null or absent asks `git ls-files -v`. */
   flagged?: () => Promise<readonly string[] | null>
   keyPlugins?: () => Promise<boolean> // a `key` plugin claims no file: asked only when the workspace config moved
+  sandboxPlugin?: () => Promise<boolean> // a sandbox plugin is declared: asked only when the workspace config moved
   /** Which projects declare a `workspaceFiles` glob matching these paths.
    *  Asked about every changed path, once something changed (item 954). */
   workspaceGlobOwners?: (
@@ -1299,6 +1300,7 @@ export interface AffectedChanges {
   configTasks?: ReadonlyMap<string, ReadonlySet<string>> // project → the tasks its config edit moved in .vx/projects.lock (not whole)
   externalMoved?: ReadonlyMap<string, ReadonlySet<string>> // project whole only through a claim → the dependency names that moved it ('' shared)
   workspaceKeyed?: string // the workspace config (or import) that moved while a key plugin claims no file: every keyed task
+  workspaceSandboxed?: string // the workspace config (or import) that moved while a sandbox plugin is declared: every sandboxed task
 }
 export function affectedChanges(args: AffectedArgs, perTask?: boolean): Promise<AffectedChanges> // perTask false: affectedProjects' set only
 /** The base side of a lockfile refusal under `--affected`: no install changes it, so name another base. */

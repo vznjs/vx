@@ -135,6 +135,12 @@ export interface AffectedArgs {
    * have moved every key (`AffectedChanges.workspaceKeyed`).
    */
   keyPlugins?: () => Promise<boolean>
+  /**
+   * Whether a sandbox plugin runs `exec.sandbox`, asked only when the
+   * workspace config moved: declaring one moves every sandboxed task's key
+   * (`AffectedChanges.workspaceSandboxed`).
+   */
+  sandboxPlugin?: () => Promise<boolean>
 }
 
 export interface FingerprintClaims {
@@ -291,6 +297,12 @@ export interface AffectedChanges {
    * it, so per task the edit reaches every keyed task.
    */
   workspaceKeyed?: string
+  /**
+   * The workspace config, or a file it imports, that changed while a
+   * sandbox plugin is declared: with none a run drops every `exec.sandbox`,
+   * so the edit may have moved each sandboxed task's key.
+   */
+  workspaceSandboxed?: string
 }
 
 /** `<base>...HEAD` / `<base>..HEAD`: the base alone, read as `affectedChanges` reads it. */
@@ -356,10 +368,16 @@ export async function affectedChanges(
   let keyed: Promise<boolean> | undefined
   const keyPlugins = (): Promise<boolean> =>
     (keyed ??= args.keyPlugins?.() ?? Promise.resolve(false))
+  let boxed: Promise<boolean> | undefined
+  const sandboxPlugin = (): Promise<boolean> =>
+    (boxed ??= args.sandboxPlugin?.() ?? Promise.resolve(false))
   // A file the workspace config imports moves as the config does: it loads
   // live every run. A project config reaches a run only through the lock (M,
   // 2026-11-25), whose diff already names its project.
-  if (workspaceConfig === undefined && (!perTask || (await keyPlugins()))) {
+  if (
+    workspaceConfig === undefined &&
+    (!perTask || (await keyPlugins()) || (await sandboxPlugin()))
+  ) {
     const imports = await workspaceImport({
       workspaceRoot: args.workspaceRoot,
       changed,
@@ -374,6 +392,8 @@ export async function affectedChanges(
   }
   const workspaceKeyed =
     workspaceConfig !== undefined && (await keyPlugins()) ? workspaceConfig : undefined
+  const workspaceSandboxed =
+    workspaceConfig !== undefined && (await sandboxPlugin()) ? workspaceConfig : undefined
 
   const nestedDirs = [...diff.nested].map((rel) => rel.replace(/\/$/, ''))
   // A nested repository is one changed path standing for its files: a glob
@@ -396,6 +416,7 @@ export async function affectedChanges(
     ...(configTasks.size > 0 ? { configTasks } : {}),
     ...(externalOnly.size > 0 ? { externalMoved: externalOnly } : {}),
     ...(workspaceKeyed !== undefined ? { workspaceKeyed } : {}),
+    ...(workspaceSandboxed !== undefined ? { workspaceSandboxed } : {}),
   })
   if (changed.length === 0 || args.workspaceGlobOwners === undefined) return done()
   const globOwners = await args.workspaceGlobOwners(changed, nestedDirs, dirLinks, untrackedSet)
