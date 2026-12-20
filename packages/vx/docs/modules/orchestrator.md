@@ -3322,6 +3322,7 @@ interface LoadProjectsBase {
   configs: (() => Promise<Lockfile>) | 'evaluate' // the lock, asked only when a config is read; 'evaluate' is `vx lock`'s alone
   warn: (m: string) => void
   lock?: boolean // `vx lock`'s audit: the one load that runs the `project` hooks
+  keepSandbox?: boolean // `vx info`: keep each exec.sandbox no plugin runs, to count it
   staged?: ReadonlyMap<string, ProjectEntry> // entries a load in this process already produced
   sparseLater?: boolean // a project a sparse checkout or unchecked submodule left out loads from the lock into `sparseLeft` instead of refusing
 }
@@ -4974,10 +4975,12 @@ the rendered row only), `git`, `gitStatusCache`, `workspaceRoot`,
 `settings` (`{ [path]: { value, source, plugin? } }`; source `plugin`, with its
 name, for a value a plugin's `config` hook set),
 `orphans`, `runs24h`, `hits24h`, `restored24h` (of those hits, the ones that restored outputs), `flakyTasks`, `lockfile`, `sandbox`
-(`{ available, reason, declared, untraced }`: whether this host can run
-an `exec.sandbox`, the probe's reason, how many loaded tasks declare
-one, and why an available Linux sandbox cannot report the reads it
-denies, else null). See
+(`{ available, reason, declared, untraced, plugin }`: whether this host can run
+an `exec.sandbox`, the probe's reason, how many tasks declare
+one, why an available Linux sandbox cannot report the reads it
+denies, else null, and whether a sandbox plugin is declared; without
+one a run drops each `exec.sandbox`, so the doctor loads with
+`keepSandbox` to count them). See
 `docs/cli.md` § `vx info` for what each row means.
 
 ### Rules
