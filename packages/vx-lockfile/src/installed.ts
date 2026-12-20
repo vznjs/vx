@@ -194,10 +194,11 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
  */
 function unlisted(root: string, tree: Json, lock: Json): string | undefined {
   const dirs = new Set(['node_modules'])
-  for (const p of [...Object.keys(tree), ...Object.keys(lock)]) {
+  for (const [p, e] of [...Object.entries(tree), ...Object.entries(lock)]) {
     if (p === '' || p.startsWith('..')) continue
-    // A package's own folder, which a dedupe can empty of record entries.
-    dirs.add(`${p}/node_modules`)
+    // A package's own folder, which a dedupe can empty of record entries; a
+    // workspace's link names its folder, listed by the folder's path.
+    if (obj(e)['link'] !== true) dirs.add(`${p}/node_modules`)
     const at = p.lastIndexOf('node_modules/')
     if (at >= 0) dirs.add(p.slice(0, at + 'node_modules'.length))
   }

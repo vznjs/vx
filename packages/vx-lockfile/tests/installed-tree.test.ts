@@ -665,18 +665,25 @@ describe('npm(): node_modules/.package-lock.json', () => {
     expect(await run(npm())).toContain(
       '(node_modules/is-number/node_modules/ms is installed, and node_modules/.package-lock.json does not list it)',
     )
-    // CONTROL: the tree the record names; a dot folder, a tool's folder
-    // with no package.json and a folder outside the workspace are no package.
+    // CONTROL: the tree the record names, a workspace's nested package seen
+    // through its link too; a dot folder, a tool's folder with no
+    // package.json and a folder outside the workspace are no package.
     await rm(path.join(root, 'node_modules/is-number/node_modules'), { recursive: true })
+    await symlink('../packages/a', path.join(root, 'node_modules/a'))
+    const outside = `../${path.basename(root)}-shared`
+    const lock = JSON.parse(npmLock('7.0.0'))
+    lock.packages[outside] = { version: '1.0.0' }
+    lock.packages['packages/a/node_modules/is-number'] = { version: '5.0.0' }
+    const record = { ...lock, packages: { ...lock.packages } }
+    delete record.packages['']
     await write({
       'packages/a/node_modules/.vite/x': '',
       'packages/a/node_modules/generated/x.js': '',
+      'packages/a/node_modules/is-number/package.json': pkg('5.0.0'),
+      [`${outside}/node_modules/x/package.json`]: pkg('1.0.0'),
+      'package-lock.json': JSON.stringify(lock),
+      'node_modules/.package-lock.json': JSON.stringify(record),
     })
-    const outside = `../${path.basename(root)}-shared`
-    await write({ [`${outside}/node_modules/x/package.json`]: pkg('1.0.0') })
-    const lock = JSON.parse(npmLock('7.0.0'))
-    lock.packages[outside] = { version: '1.0.0' }
-    await write({ 'package-lock.json': JSON.stringify(lock) })
     try {
       expect(await run(npm())).toBe('ok')
     } finally {
