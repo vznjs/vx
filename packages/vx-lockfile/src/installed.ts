@@ -100,10 +100,9 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     const version = obj(raw)['version']
     if (!p.includes('node_modules/') || typeof version !== 'string') continue
     const installed = versionAt(root, p)
-    // `--package-lock-only` records every platform's optional package; an
-    // install skips the others, as it skips one that fails to build.
-    const optional = obj(raw)['optional'] === true || obj(raw)['devOptional'] === true
-    if (installed === undefined && optional) continue
+    // `--package-lock-only` (npm 9-10) records every platform's optional
+    // package; an install skips the ones for another machine.
+    if (installed === undefined && elsewhere(obj(raw))) continue
     if (installed !== version && (installed !== undefined || !stored(p, version))) {
       return `${p} is ${installed === undefined ? 'not installed' : String(installed)}, node_modules/.package-lock.json names ${String(version)}`
     }
@@ -180,6 +179,37 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     }
   }
   return undefined
+}
+
+/**
+ * Whether a record entry's `os` / `cpu` / `libc` leave this machine out, as
+ * npm reads them: any `!name` that is this machine, or a list of names
+ * none of which is.
+ */
+function elsewhere(e: Json): boolean {
+  const excludes = (field: string, value: string): boolean => {
+    const list = e[field]
+    if (!Array.isArray(list)) return false
+    const names = list.filter((n): n is string => typeof n === 'string')
+    if (names.includes(`!${value}`)) return true
+    const only = names.filter((n) => !n.startsWith('!'))
+    return only.length > 0 && !only.includes(value)
+  }
+  return (
+    excludes('os', process.platform) ||
+    excludes('cpu', process.arch) ||
+    (process.platform === 'linux' && Array.isArray(e['libc']) && excludes('libc', hostLibc()))
+  )
+}
+
+let libc: string | undefined
+/** `glibc` or `musl`, as npm names this Linux's C library. */
+function hostLibc(): string {
+  const report = process.report?.getReport() as
+    | { header?: { glibcVersionRuntime?: string } }
+    | undefined
+  libc ??= report?.header?.glibcVersionRuntime === undefined ? 'musl' : 'glibc'
+  return libc
 }
 
 /** The package name a `node_modules/` path ends in. */

@@ -320,7 +320,7 @@ npm's record is checked against the tree too. `npm install --dry-run` (npm 10.9)
 
 So a package the record lists that the tree lacks, or holds at another version, refuses.
 
-An optional package the record lists and the tree lacks passes: `npm install --package-lock-only` records every platform's, and an install skips the others.
+A package the record lists for another machine (its `os`, `cpu` or `libc`) that the tree lacks passes: `npm install --package-lock-only` records every platform's, and an install skips them.
 
 Only what the install put there counts:
 

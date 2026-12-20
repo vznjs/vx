@@ -612,29 +612,37 @@ describe('npm(): node_modules/.package-lock.json', () => {
   // `npm install --package-lock-only` (npm 9-10) writes every optional
   // platform package into the record, installed or not: each run after it
   // was refused until `npm install`.
-  it("takes a record's optional package this machine never installs", async () => {
-    const withOptional = (text: string, v: string): string => {
+  it("takes a record's package for another machine", async () => {
+    const withPlatform = (text: string, os: string): string => {
       const lock = JSON.parse(text)
-      lock.packages['node_modules/@x/darwin-arm64'] = {
-        version: v,
+      lock.packages['node_modules/@x/native'] = {
+        version: '1.0.0',
         dev: true,
         optional: true,
-        os: ['darwin'],
-        cpu: ['arm64'],
+        os: [os],
       }
       return JSON.stringify(lock)
     }
     await write({
       ...MANIFESTS,
-      'package-lock.json': withOptional(npmLock('7.0.0'), '1.0.0'),
+      'package-lock.json': withPlatform(npmLock('7.0.0'), 'aix'),
       ...npmInstall(npmTree('7.0.0')),
-      'node_modules/.package-lock.json': withOptional(npmTree('7.0.0'), '1.0.0'),
+      'node_modules/.package-lock.json': withPlatform(npmTree('7.0.0'), 'aix'),
     })
     expect(await run(npm())).toBe('ok')
     // CONTROL: installed at another version, it still counts.
-    await write({ 'node_modules/@x/darwin-arm64/package.json': pkg('1.0.1') })
+    await write({ 'node_modules/@x/native/package.json': pkg('1.0.1') })
     expect(await run(npm())).toContain(
-      'node_modules/@x/darwin-arm64 is 1.0.1, node_modules/.package-lock.json names 1.0.0',
+      'node_modules/@x/native is 1.0.1, node_modules/.package-lock.json names 1.0.0',
+    )
+    // CONTROL: one for this machine the tree lacks still refuses.
+    await rm(path.join(root, 'node_modules/@x'), { recursive: true })
+    await write({
+      'package-lock.json': withPlatform(npmLock('7.0.0'), process.platform),
+      'node_modules/.package-lock.json': withPlatform(npmTree('7.0.0'), process.platform),
+    })
+    expect(await run(npm())).toContain(
+      'node_modules/@x/native is not installed, node_modules/.package-lock.json names 1.0.0',
     )
   })
 
