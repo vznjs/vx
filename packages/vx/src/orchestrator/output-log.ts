@@ -91,7 +91,11 @@ export function failedOutputLog(
 ): string {
   if (!entrySized) return encodeOutputLog(capture.chunks(), mask)
   // Masked before the re-bound: its cut must not split a value first.
-  return encodeOutputLog(
+  const kept = encodeOutputLog(
     capture.rebound(failedOutputHead(), failedOutputTail(), (c) => maskStreams(c, mask)).chunks(),
   )
+  // Copied: the cut is slices of the masked stream's whole text (the
+  // entry's bounds, up to 16 Mi characters), and a slice keeps that text
+  // alive for as long as the run keeps the failure.
+  return Buffer.from(kept, 'utf16le').toString('utf16le')
 }
