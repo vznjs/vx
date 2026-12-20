@@ -1,0 +1,131 @@
+---
+title: Sandbox tasks on CI
+description: One vx setup sandbox step before your run, and every sandboxed task runs in its box on the CI runner too.
+---
+
+import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components'
+import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../../components/learn'
+import { Verdict } from '../../../../components/motion'
+
+A CI runner needs the OS sandbox before vx can use it. One step installs it and proves it starts:
+
+```yaml title=".github/workflows/ci.yml" ins={3}
+- run: npm ci
+- run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
+- run: vx setup sandbox
+- run: vx run build test --all
+```
+
+<Levels />
+
+<Verdict by="vx setup" tone="ok" say="the sandbox runs on this machine" />
+
+<Concept term="vx setup sandbox">
+  A command the sandbox plugin adds. On Linux it installs bubblewrap, socat, strace and ripgrep,
+  lets bubblewrap start, and fails the step if the sandbox cannot run. On macOS it does nothing.
+</Concept>
+
+## Add the step
+
+`vx setup sandbox` exists where `sandbox()` is declared ([Sandbox a task](../sandbox-a-task/)). Put it after your install, before the first `vx run`:
+
+<Tabs syncKey="ci">
+<TabItem label="GitHub Actions">
+
+```yaml title=".github/workflows/ci.yml" ins={9}
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+      - run: npm ci
+      - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: vx setup sandbox
+      - run: vx lock --check
+      - run: vx run build test --all
+```
+
+</TabItem>
+<TabItem label="GitLab CI">
+
+```yaml title=".gitlab-ci.yml" ins={6}
+ci:
+  image: node:24
+  script:
+    - npm ci
+    - export PATH="$PWD/node_modules/.bin:$PATH"
+    - vx setup sandbox --debs .vx-setup-debs
+    - vx lock --check
+    - vx run build test --all
+  cache:
+    paths: [.vx-setup-debs]
+```
+
+`--debs` keeps the fetched packages where GitLab's cache can.
+
+</TabItem>
+</Tabs>
+
+<Takeaway>get every sandboxed task boxed on CI with one line.</Takeaway>
+
+## Keep the packages between jobs
+
+A fresh runner fetches the packages each job. Restore them first, and save only from `main`:
+
+```yaml title=".github/workflows/ci.yml"
+- uses: actions/cache/restore@v5
+  with:
+    path: ~/.cache/vx/setup-debs
+    key: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}
+    restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
+- id: setup
+  run: vx setup sandbox
+- if: steps.setup.outputs.fetched == 'true' && github.ref == 'refs/heads/main'
+  uses: actions/cache/save@v5
+  with:
+    path: ~/.cache/vx/setup-debs
+    key: ${{ steps.setup.outputs.key }}
+```
+
+<Aside type="caution" title="Save only from main">
+  The packages install as root with no signature check. A pull request saving there would reach
+  every later job.
+</Aside>
+
+<Takeaway>skip the package fetch on every job after the first.</Takeaway>
+
+## Run inside a container
+
+A runner that is itself a container needs one of two things:
+
+| You see | Do this |
+| --- | --- |
+| `write /proc/self/uid_map: Operation not permitted` | run as a normal user, or set `weakerWhenNested: true` on the task's `sandbox` |
+| `bwrap: No permissions to create new namespace` | start the container with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined` |
+
+```ts
+sandbox: { weakerWhenNested: true, allow: { read: ['.'], write: ['dist/'] } },
+```
+
+<Quiz q="vx info on the runner says the sandbox is unavailable. What happens to a sandboxed task?">
+  It fails. vx never runs a task unboxed where you asked for a box; run `vx setup sandbox` on that runner.
+</Quiz>
+
+<Takeaway>sandbox tasks on a runner that is a container too.</Takeaway>
+
+<Deeper level="details" title="What vx setup sandbox does">
+
+- On Linux: installs what is missing (apt-get with sudo, or apk), lets bubblewrap make user namespaces where AppArmor restricts them, and starts a sandbox to prove it.
+- On macOS: nothing. The system sandbox is built in.
+- `--debs <dir>`: where fetched packages stay (default `~/.cache/vx/setup-debs`).
+- On GitHub Actions the step's outputs are `fetched` and `key`.
+- `vx info` says whether this machine can sandbox.
+
+Every detail: [@vzn/vx-sandbox](../../../plugins/vx-sandbox/#set-up-a-machine-vx-setup-sandbox).
+
+</Deeper>
+
+<NextStep href="../reach-the-network/" title="Let a sandboxed task reach the network">
+  Allow the exact hosts a task calls.
+</NextStep>

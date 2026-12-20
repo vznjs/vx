@@ -1,0 +1,114 @@
+---
+title: Fix a task the sandbox stopped
+description: Read a failed sandboxed task's report and grant what it needs.
+---
+
+import { Aside } from '@astrojs/starlight/components'
+import { Levels, Deeper, Takeaway, NextStep } from '../../../../components/learn'
+import { RunTable, Verdict } from '../../../../components/motion'
+
+A sandboxed task failed. Its report names what it reached for, and the grant that allows it:
+
+<RunTable
+  rows={[
+    { task: '@demo/ui#build', status: 'failed', ms: 928, violations: ['access(/repo/packages/ui/public) = -1 ENOENT'], fix: "exec.sandbox.allow: { read: ['public'] }" },
+  ]}
+/>
+
+<Levels />
+
+## Read the report
+
+1. **The tool's own error**: what broke, in the tool's words.
+2. **The violations**: each file, folder or host the task touched without a grant, with the full path.
+3. **`fix:`** the grants that would have let it, ready to paste into `exec.sandbox.allow`.
+
+Paste, `vx lock`, run again. Repeat until the task is green.
+
+<Takeaway>turn any sandbox report into the grant that ends it.</Takeaway>
+
+## When the inputs are outside the grants
+
+Inputs and grants are separate. One rule links them: every input lies inside a read grant, and every output inside a write grant. A task that breaks it is never run:
+
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'failed', ms: 0, violations: ['an input outside the read grants: package.json', 'an input outside the read grants: public/favicon.svg', 'an input outside the read grants: vite.config.ts'], fix: "exec.sandbox.allow: { read: ['package.json', 'public/favicon.svg', 'vite.config.ts'] }" },
+  ]}
+/>
+
+Grant what the `fix:` line names. A grant is access only: it never makes a cached result stale.
+
+<Takeaway>inputs inside read grants, outputs inside write grants.</Takeaway>
+
+## A file outside the project
+
+A task never reaches another project, or a workspace file you did not grant. Outside its project, a hidden path is not there at all, so vx names it beside the tool's error:
+
+<RunTable rows={[{ task: '@demo/web#build', status: 'failed', ms: 54, error: ['cat: ../../.env: No such file or directory'] }]} />
+
+<Verdict by="vx" tone="note" say="the sandbox hid paths outside the project that exist on this machine, which are not reported as violations: /repo/.env." fix="allow: { read: ['../../.env'] }" />
+
+Grant it only if the task should read it. To share files between projects, depend on the task that writes them instead: `dependsOn: ['^build']`.
+
+<Takeaway>tell a hidden file from a missing one, and pick the right fix.</Takeaway>
+
+<Deeper level="patterns" title="Common setups">
+
+### Silence a noisy tool
+
+Some tools touch a file they do not need, under a new random name each run. `ignore` drops that line from the report:
+
+```ts
+sandbox: {
+  allow: { read: ['.'], write: ['dist/'] },
+  ignore: { write: ['*.bun-build'] },
+},
+```
+
+`ignore` grants nothing: the file stays refused. `ignore.read` also quiets the warning for a dependency's undeclared files the task read.
+
+### Close off the machine
+
+By default `/usr` and `~/.cache` are readable. `hermetic: true` closes them too. Grant the tool you run:
+
+```ts
+sandbox: {
+  hermetic: true,
+  allow: {
+    read: ['.', '/opt/node-22/'], // the node vite runs on
+    write: ['dist/', 'node_modules/.vite-temp/'],
+  },
+},
+```
+
+Grant a tool's libraries with it: `ldd $(command -v node)` lists them.
+
+<Takeaway>quiet the noise, and build with only the tools you named.</Takeaway>
+
+</Deeper>
+
+<Deeper level="details" title="Common problems">
+
+- **`vx lock` says no plugin runs a sandbox.** A task sets `sandbox`, and no sandbox plugin is declared. Add `sandbox()` to `plugins` in `.vx/workspace.ts`.
+- **`File exists` or `Not a directory` from the task's own `mkdir`.** A write grant with no trailing slash is a file. Write `'coverage/'`.
+- **A file the task creates later is refused on Linux** ("Read-only file system") under a glob outside the project (`~/.cache/tool/*.log`). Grant its folder: `'~/.cache/tool/'`.
+- **`exit 127` under `hermetic: true`.** The tool's runtime or its libraries are outside the grants. Grant the runtime's folder and what `ldd` lists.
+- **`read packages/ui (linked at …/node_modules/@x/ui), and its key includes no task of packages/ui`.** The task imports a sibling its key never sees.
+- **Fix it:** depend on a task of it (`dependsOn: ['^build']`), or grant it with `allow.read`.
+- **A unix socket fails with `Operation not permitted` on Linux**, and no violation names it. Grant it: `unixSockets: ['/var/run/docker.sock']`.
+- **A tool that only checks a path exists** (`existsSync`, `test -e`) sees a hidden file as missing. vx names it: in the workspace on any task, elsewhere on a failed one.
+- **`bun build --compile --target=…` fails on a fresh machine** ("Network error downloading executable"). Grant `network: ['registry.npmjs.org']` and `write: ['~/.bun/install/cache/', '.*.tmp/**']`.
+- **`next build` with `output: 'standalone'` writes `node_modules/.bun/…` under the app.** Next looks for the lockfile, which the sandbox hides.
+- **Grant it:** `read: ['.', '../../bun.lock']`.
+- **`bwrap: No permissions to create new namespace`.** The container's default profiles forbid it: [Sandbox tasks on CI](../sandbox-on-ci/#run-inside-a-container).
+- **`write /proc/self/uid_map: Operation not permitted`.** You are root in a container: [Sandbox tasks on CI](../sandbox-on-ci/#run-inside-a-container).
+
+<Aside type="caution" title="On Linux a file write grant opens its folder">
+  `write: ['out.txt']` opens the whole folder that holds it. vx flags any other file the task
+  touches there. Keep outputs in a folder of their own.
+</Aside>
+
+</Deeper>
+
+<NextStep href="../../ci/" title="CI">Your tasks are cached and proven. Run them on every push next.</NextStep>

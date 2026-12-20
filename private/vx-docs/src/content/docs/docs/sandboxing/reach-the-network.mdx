@@ -1,0 +1,138 @@
+---
+title: Let a sandboxed task reach the network
+description: A sandboxed task reaches no host until you name it. vx names every host it tried, ready to grant.
+---
+
+import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../../components/learn'
+import { RunTable } from '../../../../components/motion'
+
+A sandboxed task reaches no host until you list it. Name the hosts it needs:
+
+```ts mark={3}
+sandbox: {
+  allow: {
+    network: ['registry.npmjs.org', '*.sentry.io'],
+  },
+},
+```
+
+<Levels />
+
+<Concept term="Host">
+  A name a task connects to: `example.com`, `*.example.com` for every subdomain, a port with
+  either (`example.com:443`), or `localhost:<port>` for a server on this machine.
+</Concept>
+
+## See what a task calls
+
+Add a task to `web` that calls one host, then run `vx lock`:
+
+```ts title="packages/web/vx.config.ts"
+ping: {
+  exec: { command: 'curl -sS -o /dev/null https://registry.npmjs.org/', sandbox: {} },
+},
+```
+
+The call is refused, and named:
+
+<RunTable
+  rows={[
+    { task: '@demo/web#ping', status: 'failed', ms: 53, error: ['curl: (56) CONNECT tunnel failed, response 403'], violations: ['deny network-outbound registry.npmjs.org:443 (host is not on the allow list)'], fix: "exec.sandbox.allow: { network: ['registry.npmjs.org'] }" },
+  ]}
+/>
+
+A refused request fails the task even when the tool shrugs it off.
+
+<Takeaway>find every host a task calls, from one run.</Takeaway>
+
+## Allow exactly those
+
+Paste the `fix:` line, `vx lock`, run again:
+
+```ts mark={4}
+ping: {
+  exec: {
+    command: 'curl -sS -o /dev/null https://registry.npmjs.org/',
+    sandbox: { allow: { network: ['registry.npmjs.org'] } },
+  },
+},
+```
+
+<RunTable rows={[{ task: '@demo/web#ping', status: 'success', ms: 164 }]} />
+
+<Quiz q="A task calls api.example.com and cdn.example.com. What is the shortest grant?">
+  `network: ['*.example.com']`. The `*.` prefix covers every subdomain, and nothing else.
+</Quiz>
+
+<Takeaway>open one host at a time, and know nothing else is open.</Takeaway>
+
+## Test against a dev server
+
+A server is never sandboxed: it never exits, so vx could never judge it. Its sandboxed tests reach it with `localhost:<port>`:
+
+```ts mark={10}
+dev: {
+  exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
+},
+e2e: {
+  dependsOn: ['dev'],
+  exec: {
+    // Playwright empties its output folder first: give it one inside the grant.
+    command: 'playwright test --output test-results/run',
+    sandbox: {
+      allow: { read: ['.'], write: ['test-results/'], network: ['localhost:5173'] },
+    },
+  },
+},
+```
+
+A bare `localhost`, `127.0.0.1` or `0.0.0.0` reaches no port: name the one you need.
+
+<Takeaway>sandbox the tests that reach a server, and only that server.</Takeaway>
+
+<Deeper level="patterns" title="Common setups">
+
+### Block one host
+
+`deny.network` wins over `allow.network`. Allow every subdomain, then take one back:
+
+```ts
+sandbox: {
+  allow: { read: ['.'], network: ['*.example.com'] },
+  deny: { network: ['telemetry.example.com'] },
+},
+```
+
+### Publish with a token
+
+A publish needs the token in `~/.npmrc`, a credential store vx denies by default. Name it to open it for this one task:
+
+```ts
+publish: {
+  exec: {
+    command: 'npm publish',
+    sandbox: { allow: { read: ['.', '~/.npmrc'], network: ['registry.npmjs.org'] } },
+  },
+},
+```
+
+### Bind a port
+
+A task that starts its own server for a moment binds localhost freely on Linux. On macOS grant it: `localBinding: true`. A port list, `localBinding: [5173]`, also opens those ports to the outside.
+
+<Takeaway>keep one host out, open one credential store, and bind the ports a test needs.</Takeaway>
+
+</Deeper>
+
+<Deeper level="details" title="Rules for hosts">
+
+- A scheme, a path, a host with no dot, `*` or `*.com` in `allow.network` is refused by `vx lock`.
+- `network: true` reaches every host another task of the run lists, and none in a run that lists none.
+- `deny.network` takes the same patterns, plus a bare `*` (every host).
+- On macOS, `weakerNetworkIsolation: true` sends traffic through a host proxy: lower overhead, weaker isolation.
+
+</Deeper>
+
+<NextStep href="../fix-a-stopped-task/" title="Fix a task the sandbox stopped">
+  Read any report and turn it into the right grant.
+</NextStep>
