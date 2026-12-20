@@ -36,6 +36,7 @@ const NOT_CONFIG = new Set([
   'cache.has',
   // vx info's JSON field.
   'sandbox.untraced',
+  'sandbox.plugin',
   // Vite Task's.
   'run.tasks',
 ])
