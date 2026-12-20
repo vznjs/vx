@@ -737,6 +737,8 @@ plus untracked files, so a new source file counts, as it does in the key.
   (`src/**/*.ts` over `src/v`), as its key reads what is behind it.
 - A gitignored file a task names (`.env.local`, `dist/**`) never
   selects it. The key still hashes it, so the task misses when it changed.
+- An environment variable in `inputs.env` never selects it either: the diff
+  is git's. The key still folds its value, so the task misses when it changed.
 
 What `vx lock` writes:
 
