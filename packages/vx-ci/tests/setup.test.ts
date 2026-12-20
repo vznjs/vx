@@ -211,7 +211,7 @@ it('takes only its own CI and --debs, and says what is wrong', async () => {
     [['github', '--x'], 'unknown argument: --x'],
   ]
   for (const [argv, said] of cases) {
-    const err = await runSetup('github', argv, os.tmpdir()).catch((e: unknown) => e)
+    const err = await runSetup('github', argv, os.tmpdir(), true).catch((e: unknown) => e)
     // A usage refusal, as core's are, for a reader of the JSON.
     expect([(err as Error).message, (err as { code?: string }).code]).toEqual([
       `${said}\nUsage: vx setup github [--debs <dir>]`,
@@ -226,13 +226,29 @@ it('prints its usage for --help and exits 0', async () => {
   process.stdout.write = ((chunk: string) => printed.push(chunk) > 0) as typeof write
   try {
     for (const argv of [['--help'], ['-h'], ['github', '--help']])
-      expect(await runSetup('github', argv, os.tmpdir())).toBe(0)
+      expect(await runSetup('github', argv, os.tmpdir(), true)).toBe(0)
   } finally {
     process.stdout.write = write
   }
   expect(printed.map(Bun.stripANSI)).toEqual(
     Array(3).fill('Usage: vx setup github [--debs <dir>]\n'),
   )
+})
+
+it('sets up nothing without `sandbox: true`', async () => {
+  const printed: string[] = []
+  const write = process.stdout.write
+  process.stdout.write = ((chunk: string) => printed.push(chunk) > 0) as typeof write
+  const debs = path.join(mkdtempSync(path.join(os.tmpdir(), 'vx-setup-')), 'debs')
+  try {
+    expect(await runSetup('github', ['github', '--debs', debs], os.tmpdir(), false)).toBe(0)
+  } finally {
+    process.stdout.write = write
+  }
+  expect(printed.map(Bun.stripANSI)).toEqual([
+    'vx setup: github() has no `sandbox: true`; nothing to set up\n',
+  ])
+  expect(existsSync(debs)).toBe(false)
 })
 
 // vx-worker.yml restores by `vx-setup-debs-<runner.os>-<runner.arch>-`

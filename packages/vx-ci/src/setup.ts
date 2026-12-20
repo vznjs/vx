@@ -192,6 +192,7 @@ export async function runSetup(
   ci: 'github' | 'gitlab',
   argv: readonly string[],
   defaultDebs: string,
+  sandbox: boolean,
 ): Promise<number> {
   const usage = `Usage: vx setup ${ci} [--debs <dir>]`
   // Asked for, the usage is an answer: `vx setup --help` exited 1.
@@ -210,6 +211,10 @@ export async function runSetup(
     if (argv[i] !== '--debs') wrong(`unknown argument: ${argv[i]}`)
     if (argv[i + 1] === undefined) wrong('--debs needs a directory')
     debs = path.resolve(argv[++i]!)
+  }
+  if (!sandbox) {
+    ui.say('info', `vx setup: ${ci}() has no \`sandbox: true\`; nothing to set up`, 'out')
+    return 0
   }
   await mkdir(debs, { recursive: true })
   const output = ci === 'github' ? process.env['GITHUB_OUTPUT'] : undefined

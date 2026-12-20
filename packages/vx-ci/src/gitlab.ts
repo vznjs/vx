@@ -16,6 +16,11 @@ export interface GitlabPluginOptions {
    * Default: on; `false` opts out.
    */
   cacheScope?: boolean
+  /**
+   * The workspace has sandboxed tasks: `vx setup` installs and proves the
+   * sandbox runtime. Without it, `vx setup` does nothing. Default: off.
+   */
+  sandbox?: boolean
 }
 
 export function gitlab(options: GitlabPluginOptions = {}): VxPlugin | undefined {
@@ -30,6 +35,7 @@ export function gitlab(options: GitlabPluginOptions = {}): VxPlugin | undefined 
             'gitlab',
             argv,
             path.join(process.env['CI_PROJECT_DIR'] ?? process.cwd(), '.vx-setup-debs'),
+            options.sandbox === true,
           ),
       },
     },

@@ -132,6 +132,7 @@ github({
   summaryFile: '/path/override.md', // default: $GITHUB_STEP_SUMMARY
   title: 'build & test', // default: 'vx run'
   cacheScope: false, // default: on; scope plugin cache entries by ref
+  sandbox: true, // default: off; `vx setup` installs the sandbox runtime
 })
 ```
 
@@ -255,7 +256,12 @@ A merge train reads only its target.
 ## The sandbox runtime: `vx setup`
 
 A task that declares `exec.sandbox` needs the OS sandbox on the machine
-that runs it. One step before vx runs sets it up:
+that runs it. Say so with `sandbox: true`, and one step before vx runs
+sets it up:
+
+```ts
+github({ sandbox: true }) // or gitlab({ sandbox: true })
+```
 
 ```yaml
 # GitHub Actions
@@ -271,6 +277,7 @@ script:
 - On Linux the sandbox is bubblewrap, socat, strace and ripgrep, with
   bwrap allowed its user namespaces.
 - On macOS the sandbox is built in and the step does nothing.
+- Without `sandbox: true`, the step does nothing.
 - The step installs what is missing, by apt-get with sudo, or apk.
 - It lets bwrap make user namespaces where AppArmor restricts them
   (Ubuntu 24+).

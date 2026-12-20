@@ -21,7 +21,7 @@ const ci = { profile: 'profile.json', env: distributed }
 export default defineWorkspace({
   plugins: [
     bun(),
-    github(),
+    github({ sandbox: true }),
     // Our own servers (private/vx-cache-service, private/vx-history-service):
     // CI jobs sign in with their OIDC token; off CI they read only, where a
     // server opens reads (READ_ACCESS=public).

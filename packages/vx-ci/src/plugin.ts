@@ -32,6 +32,11 @@ export interface GithubPluginOptions {
    * `false` opts out.
    */
   cacheScope?: boolean
+  /**
+   * The workspace has sandboxed tasks: `vx setup` installs and proves the
+   * sandbox runtime. Without it, `vx setup` does nothing. Default: off.
+   */
+  sandbox?: boolean
 }
 
 /** Each option `GithubPluginOptions` names, with its kind: derived from the type, so the two cannot drift. */
@@ -49,6 +54,7 @@ export function github(options: GithubPluginOptions = {}): VxPlugin | undefined 
             'github',
             argv,
             path.join(homedir(), '.cache', 'vx', 'setup-debs'),
+            options.sandbox === true,
           ),
       },
     },

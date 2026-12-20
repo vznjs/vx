@@ -33,10 +33,12 @@ const GITHUB_KEYS: PluginOptionKinds<GithubPluginOptions> = {
   summaryFile: 'string',
   title: 'string',
   cacheScope: 'boolean',
+  sandbox: 'boolean',
 }
 
 const GITLAB_KEYS: PluginOptionKinds<GitlabPluginOptions> = {
   cacheScope: 'boolean',
+  sandbox: 'boolean',
 }
 
 export function github(options: GithubPluginOptions = {}): VxPlugin | undefined {

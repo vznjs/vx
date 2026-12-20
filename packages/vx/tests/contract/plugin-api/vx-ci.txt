@@ -9,8 +9,10 @@ export interface GithubPluginOptions {
   summaryFile?: string
   title?: string
   cacheScope?: boolean
+  sandbox?: boolean
 }
 == type GitlabPluginOptions (src/gitlab.ts)
 export interface GitlabPluginOptions {
   cacheScope?: boolean
+  sandbox?: boolean
 }
