@@ -486,9 +486,9 @@ export async function loadProjects(args: LoadProjectsArgs): Promise<LoadedProjec
   // a stale hit). Only `vx lock` runs the hooks; a run follows what it
   // recorded.
   const hooks = args.lock === true && hasHook(plugins, 'project')
-  // M 2026-12-20: core knows no sandbox. With no plugin to run
-  // `exec.sandbox`, a run runs each task as written without it; the lock
-  // keeps what the config says.
+  // M 2026-12-20: core knows no sandbox. `vx lock` refuses `exec.sandbox`
+  // with no plugin to run it; a lock taken before the plugin left runs each
+  // task as written without it.
   const noSandbox =
     args.lock !== true && args.keepSandbox !== true && !plugins.some((p) => p.sandbox !== undefined)
   const stage = hooks ? new Map<string, ProjectConfig>() : undefined

@@ -18,6 +18,14 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Name what vx setup sets up
+
+`vx setup` → `vx setup sandbox`.
+
+### Refuse exec.sandbox with no sandbox plugin
+
+`vx lock` refuses a task that sets `exec.sandbox` when no plugin in `.vx/workspace.ts` runs a sandbox: declare `sandbox()` from `@vzn/vx-sandbox`, or drop `exec.sandbox`.
+
 ### Declare the sandbox plugin
 
 `exec.sandbox` runs sandboxed only with `sandbox()` from `@vzn/vx-sandbox` in `plugins`; without it a task runs unsandboxed. `vx setup github|gitlab` is `vx setup`, from that plugin.

@@ -38,31 +38,31 @@ exec: {
 
 `sandbox()` takes no options. A workspace declares one sandbox plugin.
 
-Without it, vx runs each task as written, without its sandbox. `vx info` says whether this machine can sandbox.
+Without it, `vx lock` refuses a task that sets `exec.sandbox`. `vx info` says whether this machine can sandbox.
 
 The full guide, every grant and the report: [Sandboxing](https://vznjs.github.io/vx/docs/sandboxing/).
 
 ## Requirements
 
-| Platform | Needs                                                                                     |
-| -------- | ----------------------------------------------------------------------------------------- |
-| Linux    | `bubblewrap` (`bwrap`), `socat`, `strace` and `ripgrep` (`rg`). `vx setup` installs them. |
-| macOS    | The system sandbox, built in.                                                             |
+| Platform | Needs                                                                                             |
+| -------- | ------------------------------------------------------------------------------------------------- |
+| Linux    | `bubblewrap` (`bwrap`), `socat`, `strace` and `ripgrep` (`rg`). `vx setup sandbox` installs them. |
+| macOS    | The system sandbox, built in.                                                                     |
 
-## Set up a machine: `vx setup`
+## Set up a machine: `vx setup sandbox`
 
 A sandboxed task needs the OS sandbox on the machine that runs it. One
 step before vx runs sets it up:
 
 ```yaml
 # GitHub Actions
-- run: bun vx setup
+- run: bun vx setup sandbox
 ```
 
 ```yaml
 # GitLab CI: keep the packages where its cache can
 script:
-  - bun vx setup --debs .vx-setup-debs
+  - bun vx setup sandbox --debs .vx-setup-debs
 ```
 
 - On Linux the sandbox is bubblewrap, socat, strace and ripgrep, with
@@ -107,7 +107,7 @@ Save only from the default branch's own runs:
     key: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}
     restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
 - id: setup
-  run: bun vx setup
+  run: bun vx setup sandbox
 - if: steps.setup.outputs.fetched == 'true' && github.ref == 'refs/heads/main'
   uses: actions/cache/save@v5
   with:
@@ -125,7 +125,7 @@ has no `setup` verb.
 - `CLAUDE_CODE_TMPDIR` (or `CLAUDE_TMPDIR`): the private directory for task temp folders and sockets.
 - `JAVA_TOOL_OPTIONS`: kept as the task's own, beside the sandbox's proxy flags.
 - `VX_DEBUG_STRACE=1`: trace with strace instead of the observer.
-- `GITHUB_OUTPUT`, `RUNNER_OS`, `RUNNER_ARCH`: `vx setup` on GitHub Actions writes its cache key.
+- `GITHUB_OUTPUT`, `RUNNER_OS`, `RUNNER_ARCH`: `vx setup sandbox` on GitHub Actions writes its cache key.
 
 ## How it works
 

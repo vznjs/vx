@@ -1,4 +1,4 @@
-// `vx setup` (M 2026-12-20: the sandbox plugin's own): a step before vx
+// `vx setup sandbox` (M 2026-12-20: the sandbox plugin's own): a step before vx
 // runs, the plugin's verb, not core's. What it runs, by machine.
 import { afterAll, expect, it } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -201,17 +201,20 @@ it('fails, named, where bwrap cannot start a sandbox', async () => {
   expect(m.go()).rejects.toThrow('bwrap cannot start a sandbox here (exit 1)')
 })
 
-it('takes only --debs, and says what is wrong', async () => {
+it('sets up only `sandbox`, takes only --debs, and says what is wrong', async () => {
   const cases: [string[], string][] = [
-    [['--debs'], '--debs needs a directory'],
-    [['--x'], 'unknown argument: --x'],
-    [['github'], 'unknown argument: github'],
+    [[], 'name what to set up'],
+    [['github'], 'unknown setup: github'],
+    [['--debs', 'x'], 'unknown setup: --debs'],
+    [['sandbox', '--debs'], '--debs needs a directory'],
+    [['sandbox', '--x'], 'unknown argument: --x'],
+    [['sandbox', 'github'], 'unknown argument: github'],
   ]
   for (const [argv, said] of cases) {
     const err = await runSetup(argv).catch((e: unknown) => e)
     // A usage refusal, as core's are, for a reader of the JSON.
     expect([(err as Error).message, (err as { code?: string }).code]).toEqual([
-      `${said}\nUsage: vx setup [--debs <dir>]`,
+      `${said}\nUsage: vx setup sandbox [--debs <dir>]`,
       'VX_E_USAGE',
     ])
   }
@@ -222,12 +225,14 @@ it('prints its usage for --help and exits 0', async () => {
   const write = process.stdout.write
   process.stdout.write = ((chunk: string) => printed.push(chunk) > 0) as typeof write
   try {
-    for (const argv of [['--help'], ['-h'], ['--debs', 'x', '--help']])
+    for (const argv of [['--help'], ['sandbox', '-h'], ['sandbox', '--debs', 'x', '--help']])
       expect(await runSetup(argv)).toBe(0)
   } finally {
     process.stdout.write = write
   }
-  expect(printed.map(Bun.stripANSI)).toEqual(Array(3).fill('Usage: vx setup [--debs <dir>]\n'))
+  expect(printed.map(Bun.stripANSI)).toEqual(
+    Array(3).fill('Usage: vx setup sandbox [--debs <dir>]\n'),
+  )
 })
 
 // vx-worker.yml restores by `vx-setup-debs-<runner.os>-<runner.arch>-`

@@ -90,6 +90,7 @@ Grant a tool's libraries with it: `ldd $(command -v node)` lists them.
 
 <Deeper level="details" title="Common problems">
 
+- **`vx lock` says no plugin runs a sandbox.** A task sets `sandbox`, and no sandbox plugin is declared. Add `sandbox()` to `plugins` in `.vx/workspace.ts`.
 - **`File exists` or `Not a directory` from the task's own `mkdir`.** A write grant with no trailing slash is a file. Write `'coverage/'`.
 - **A file the task creates later is refused on Linux** ("Read-only file system") under a glob outside the project (`~/.cache/tool/*.log`). Grant its folder: `'~/.cache/tool/'`.
 - **`exit 127` under `hermetic: true`.** The tool's runtime or its libraries are outside the grants. Grant the runtime's folder and what `ldd` lists.
@@ -97,6 +98,10 @@ Grant a tool's libraries with it: `ldd $(command -v node)` lists them.
 - **Fix it:** depend on a task of it (`dependsOn: ['^build']`), or grant it with `allow.read`.
 - **A unix socket fails with `Operation not permitted` on Linux**, and no violation names it. Grant it: `unixSockets: ['/var/run/docker.sock']`.
 - **A tool that only checks a path exists** (`existsSync`, `test -e`) sees a hidden file as missing. vx names it: in the workspace on any task, elsewhere on a failed one.
+- **`bun build --compile --target=…` fails on a fresh machine** ("Network error downloading executable"). Grant `network: ['registry.npmjs.org']` and `write: ['~/.bun/install/cache/', '.*.tmp/**']`.
+- **`next build` with `output: 'standalone'` writes `node_modules/.bun/…` under the app.** Next looks for the lockfile, which the sandbox hides.
+- **Grant it:** `read: ['.', '../../bun.lock']`.
+- **`bwrap: No permissions to create new namespace`.** The container's default profiles forbid it: [Sandbox tasks on CI](../sandbox-on-ci/#run-inside-a-container).
 - **`write /proc/self/uid_map: Operation not permitted`.** You are root in a container: [Sandbox tasks on CI](../sandbox-on-ci/#run-inside-a-container).
 
 <Aside type="caution" title="On Linux a file write grant opens its folder">

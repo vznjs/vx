@@ -25,10 +25,11 @@ it('a run keys a sandboxed task apart once the sandbox plugin is declared', asyn
       'a/in.txt': 'in\n',
       'b/vx.config.mjs': `export default { tasks: { build: { dependsOn: ['a#build'], exec: { command: 'echo b > out.txt' }, inputs: { files: ['in.txt'] }, outputs: { files: ['out.txt'] }, cache: true } } }\n`,
       'b/in.txt': 'in\n',
-      '.vx/workspace.mjs': 'export default {}\n',
     }
     for (const [rel, text] of Object.entries(files)) await Bun.write(path.join(root, rel), text)
+    // `vx lock` refuses exec.sandbox with no plugin: locked with it, then dropped.
     await lock(root)
+    await writeFile(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
     const runAll = async () => {
       const fx = { root, log: [] as string[], err: [] as string[] }
       const r = await coreRun({ cwd: root, tasks: ['a#build', 'b#build'], log: silentLogger(fx) })

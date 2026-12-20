@@ -30,7 +30,7 @@ const MEMBERS = [
   'rootFileWriteHint',
 ]
 
-it('is named by its package and fills the sandbox seam and `vx setup`', () => {
+it('is named by its package and fills the sandbox seam and `vx setup sandbox`', () => {
   const p = sandbox()
   expect(p.name).toBe('@vzn/vx-sandbox')
   expect(Object.keys(p).filter((k) => k !== 'name' && k !== 'dir')).toEqual(['sandbox', 'commands'])
