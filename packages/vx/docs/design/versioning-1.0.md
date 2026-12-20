@@ -86,8 +86,8 @@ Keyed by name: `tasks`, `tasks.<name>.exec.env.define`, `pipelines`, `pipelines.
 ### The plugin API
 
 - **Hooks**, in pipeline order: `config`, `discover`, `project`, `graph`, `key`,
-  `fingerprint`, `measures`, `schedule`, `admit`, `executor`, `cache`, `telemetry`,
-  `output`, `setup`, `commands`, `teardown`. A plugin is
+  `fingerprint`, `measures`, `schedule`, `admit`, `executor`, `sandbox`, `cache`,
+  `telemetry`, `output`, `setup`, `commands`, `teardown`. A plugin is
   `definePlugin(import.meta, hooks)`, and its name is its package's.
 - **Telemetry records**, schema version 4. The kinds are `run.start`,
   `task.start`, `task.log`, `task.sample`, `task.end` and `run.end`; each record

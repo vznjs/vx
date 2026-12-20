@@ -27,7 +27,7 @@ import {
   holdLockFiles,
   ignoredConfigRefusal,
   loadProjects,
-  networkPatternRefusal,
+  sandboxConfigRefusal,
 } from '../orchestrator/index.js'
 import { resolveSetting, runRules } from '../settings.js'
 import {
@@ -466,7 +466,7 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
       warn,
       projects: metas,
     })
-    const badNetwork = await networkPatternRefusal(projects.values())
+    const badNetwork = await sandboxConfigRefusal(projects.values())
     if (badNetwork !== undefined) throw new UserError(badNetwork, 'VX_E_LOCK')
     const names = new Set<string>()
     for (const entry of projects.values()) {

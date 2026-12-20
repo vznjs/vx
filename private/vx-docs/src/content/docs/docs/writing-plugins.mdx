@@ -156,9 +156,10 @@ A run passes the hooks in this order, with `setup` and `teardown` around it. Fil
 | 8 | `schedule(nodes, ctx)` | pick which ready task starts first |
 | 9 | `admit(task, ctx)` | hold a ready task back until something finishes |
 | 10 | `executor(ctx)` | run a task's command somewhere else |
-| 11 | `cache(ctx)` | keep results in your own remote cache |
-| 12 | `telemetry(ctx)` | send each run's records somewhere; it never changes the run |
-| 13 | `output(ctx)` | draw the terminal yourself |
+| 11 | `sandbox` | wall a sandboxed task in; one per workspace, as `@vzn/vx-sandbox` does |
+| 12 | `cache(ctx)` | keep results in your own remote cache |
+| 13 | `telemetry(ctx)` | send each run's records somewhere; it never changes the run |
+| 14 | `output(ctx)` | draw the terminal yourself |
 | start | `setup(ctx)` | connect, read a token, subscribe to events, before the first task |
 | CLI | `commands` | add a verb to `vx` |
 | end | `teardown()` | flush and close when the run ends |
@@ -191,6 +192,7 @@ interface VxPlugin {
   schedule?(nodes, ctx): Map<string, number>
   admit?(task, ctx): boolean
   executor?(ctx): TaskExecutor | undefined
+  sandbox?: SandboxRuntime // runs exec.sandbox: one per workspace
   cache?(ctx): RemoteCacheLayer | undefined
   telemetry?(ctx): TelemetrySink | TelemetrySink[] | undefined
   output?(ctx): Logger | undefined // draw the run yourself
@@ -200,7 +202,7 @@ interface VxPlugin {
 }
 ```
 
-Any hook but `admit`, `measures`, `fingerprint` and `commands` may return a promise. Most `ctx` objects share three fields:
+Any hook but `admit`, `measures`, `fingerprint`, `sandbox` and `commands` may return a promise. Most `ctx` objects share three fields:
 
 | Field | What it is |
 | --- | --- |

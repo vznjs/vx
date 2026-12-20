@@ -14,9 +14,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 const available = await sandboxAvailable('sandbox noscan test')
-const EXEC = path.resolve(import.meta.dir, '..', 'src', 'sandbox', 'session.js')
+const EXEC = path.join(SANDBOX_SRC, 'session.js')
 
 describe.skipIf(!available || process.platform !== 'linux')('the scan command gone', () => {
   let tmp = ''
@@ -29,7 +30,7 @@ describe.skipIf(!available || process.platform !== 'linux')('the scan command go
     const code = `
       const { existsSync, rmSync } = await import('node:fs')
       const path = await import('node:path')
-      const { SandboxManager } = await import('@anthropic-ai/sandbox-runtime')
+      const { SandboxManager } = await import('@vzn/vx-sandbox/testing')
       const { initSandbox, probeSandbox, resetSandbox } = await import(${JSON.stringify(EXEC)})
       let command
       const real = SandboxManager.initialize

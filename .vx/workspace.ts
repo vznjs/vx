@@ -4,6 +4,7 @@ import { vxCache } from '@vzn/vx-cache'
 import { dte, github as githubWorkers } from '@vzn/vx-dte'
 import { vxHistory } from '@vzn/vx-history'
 import { bun } from '@vzn/vx-lockfile'
+import { sandbox } from '@vzn/vx-sandbox'
 
 // A PR that changes the cache server runs on its Preview (ci.yml), and
 // hands it to the workers.
@@ -21,6 +22,7 @@ const ci = { profile: 'profile.json', env: distributed }
 export default defineWorkspace({
   plugins: [
     bun(),
+    sandbox(),
     github(),
     // Our own servers (private/vx-cache-service, private/vx-history-service):
     // CI jobs sign in with their OIDC token; off CI they read only, where a

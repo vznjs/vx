@@ -20,11 +20,13 @@ function index(): Array<[file: string, page: string, slug: string]> {
     if (link !== null) current = [link[1]!, link[2]!]
     else if ((cells[1] ?? '').trim() !== '') continue
     if (current === undefined) continue
-    for (const m of (cells[2] ?? '').matchAll(/`src\/([A-Za-z0-9_./{},-]+\.ts)`/g)) {
-      const group = /^(.*)\{([^}]*)\}(.*)$/.exec(m[1]!)
+    // The sandbox plugin's files (`vx-sandbox/src/x.ts`) are keyed `vx-sandbox/x.ts`.
+    for (const m of (cells[2] ?? '').matchAll(/`(vx-sandbox\/)?src\/([A-Za-z0-9_./{},-]+\.ts)`/g)) {
+      const rel = (m[1] ?? '') + m[2]!
+      const group = /^(.*)\{([^}]*)\}(.*)$/.exec(rel)
       const files = group
         ? group[2]!.split(',').map((p) => group[1]! + p.trim() + group[3]!)
-        : [m[1]!]
+        : [rel]
       for (const f of files) out.push([f, ...current])
     }
   }
@@ -82,7 +84,10 @@ export function sourcesBySection(): Map<string, string[]> {
   for (const [file, page, slug] of index()) {
     if (!within.has(page)) within.set(page, split(page).within)
     const key = `${page}#${within.get(page)!.get(slug) ?? slug}`
-    out.set(key, [...(out.get(key) ?? []), `src/${file}`])
+    const rel = file.startsWith('vx-sandbox/')
+      ? `../vx-sandbox/src/${file.slice('vx-sandbox/'.length)}`
+      : `src/${file}`
+    out.set(key, [...(out.get(key) ?? []), rel])
   }
   return out
 }

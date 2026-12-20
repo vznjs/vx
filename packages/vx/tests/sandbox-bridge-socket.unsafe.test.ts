@@ -8,12 +8,13 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { initSandbox, resetSandbox } from '../src/sandbox/session.js'
-import { resolveSandboxConfig } from '../src/sandbox/grants.js'
-import { runSandboxed } from '../src/sandbox/runtime.js'
-import { portBridgeSocket } from '../src/sandbox/bridges.js'
+import { initSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
+import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
+import { runSandboxed } from '@vzn/vx-sandbox/testing'
+import { portBridgeSocket } from '@vzn/vx-sandbox/testing'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { freePort } from './helpers/free-port.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 const available = await sandboxAvailable('sandbox bridge socket test')
 
@@ -101,11 +102,11 @@ describe.skipIf(!available || process.platform !== 'linux')('a port bridge’s s
       import { readdirSync } from 'node:fs'
       import path from 'node:path'
       const exec = {
-        ...(await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/sandbox/session.ts'))})),
-        ...(await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/sandbox/grants.ts'))})),
-        ...(await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/sandbox/runtime.ts'))})),
+        ...(await import(${JSON.stringify(path.join(SANDBOX_SRC, 'session.ts'))})),
+        ...(await import(${JSON.stringify(path.join(SANDBOX_SRC, 'grants.ts'))})),
+        ...(await import(${JSON.stringify(path.join(SANDBOX_SRC, 'runtime.ts'))})),
       }
-      const { portBridgeSocket } = await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/sandbox/bridges.ts'))})
+      const { portBridgeSocket } = await import(${JSON.stringify(path.join(SANDBOX_SRC, 'bridges.ts'))})
       await exec.initSandbox({ allowAllUnixSockets: true })
       const dir = ${JSON.stringify(dir)}
       const root = path.dirname(path.dirname(portBridgeSocket('t', ${port})))
@@ -161,9 +162,9 @@ describe.skipIf(!available || process.platform !== 'linux')('a port bridge’s s
     async (event) => {
       const script = `
       const exec = {
-        ...(await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/sandbox/session.ts'))})),
-        ...(await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/sandbox/grants.ts'))})),
-        ...(await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/sandbox/runtime.ts'))})),
+        ...(await import(${JSON.stringify(path.join(SANDBOX_SRC, 'session.ts'))})),
+        ...(await import(${JSON.stringify(path.join(SANDBOX_SRC, 'grants.ts'))})),
+        ...(await import(${JSON.stringify(path.join(SANDBOX_SRC, 'runtime.ts'))})),
       }
       const dir = ${JSON.stringify(dir)}
       const run = () => exec.runSandboxed({
@@ -202,7 +203,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a port bridge’s s
   // process went on, and every later file of the shard lost its sandbox.
   it('a probe after an emitted exit still finds the sandbox', async () => {
     const script = `
-      const exec = await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/sandbox/session.ts'))})
+      const exec = await import(${JSON.stringify(path.join(SANDBOX_SRC, 'session.ts'))})
       await exec.initSandbox({ allowAllUnixSockets: true })
       process.emit('exit', 0)
       const v = await exec.probeSandbox()

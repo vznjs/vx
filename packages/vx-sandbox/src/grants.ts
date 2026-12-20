@@ -5,9 +5,12 @@
 import path from 'node:path'
 import os from 'node:os'
 import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
-import type { SandboxConfig } from '../config.js'
-import type { ResolvedSandboxConfig } from '../exec/index.js'
-import {
+import { scratchWrites } from './binds.js'
+import { wallsGlobsReach } from './seatbelt.js'
+import { sandboxHost } from '@vzn/vx'
+import type { SandboxConfig, ResolvedSandboxConfig, SandboxedRunArgs } from '@vzn/vx'
+
+const {
   braceAlternatives,
   BUN_GLOB_WILDCARDS,
   grantPrefix,
@@ -16,9 +19,6 @@ import {
   scannable,
   statOrAbsent,
   UserError,
-} from '../util/index.js'
-import { scratchWrites } from './binds.js'
-import {
   atOrUnder,
   globOf,
   heldBy,
@@ -27,10 +27,9 @@ import {
   wildcardAt,
   namedPath,
   toRealPath,
-} from './paths.js'
-import type { SandboxedRunArgs } from './runtime.js'
-import { wallsGlobsReach } from './seatbelt.js'
-import { homeSpelling, jsString } from './paths.js'
+  homeSpelling,
+  jsString,
+} = sandboxHost
 
 /**
  * Canonical form of every path the sandbox policy is expressed in.

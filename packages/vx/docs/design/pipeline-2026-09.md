@@ -42,6 +42,7 @@ in pipeline order:
 | schedule    | `schedule(nodes, ctx)`               | once, before scheduling                   | per-task priorities (the two-tier scheduler input)                                            |
 | admit       | `admit(task, ctx)`                   | at every local dispatch                   | whether a ready task starts now beside what runs here (a plugin's own reservations)           |
 | execute     | `executor(ctx)`                      | once per run                              | WHERE one task's command runs (existing)                                                      |
+| execute     | `sandbox`                            | static; every sandboxed attempt           | HOW a sandboxed command is walled: the one sandbox runtime (2026-12-20)                       |
 | store       | `cache(ctx)`                         | once per run                              | WHERE artifacts live (existing)                                                               |
 | observe     | `telemetry(ctx)`                     | once per run                              | nothing — records out (existing)                                                              |
 | render      | `output(ctx)`                        | once per run                              | who draws the terminal: a `Logger` in place of core's (2026-10-14)                            |

@@ -36,7 +36,7 @@ In plugin terms the stages are named, in order:
 
 - `config` → `discover` → `project` → `graph` → `key` → `fingerprint`
   → `measures` → `schedule` → `admit`
-- then `executor`, `cache`, `telemetry`, `output`, `setup`, `teardown`
+- then `executor`, `sandbox`, `cache`, `telemetry`, `output`, `setup`, `teardown`
   and `commands`
 
 A plugin can fill any of them.

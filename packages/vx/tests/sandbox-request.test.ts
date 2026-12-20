@@ -34,7 +34,7 @@ import {
   sweepPlaceholders,
   untouchedPlaceholderLine,
   withheldLinkLine,
-} from '../src/sandbox/request.js'
+} from '@vzn/vx-sandbox/testing'
 import type { ExecConfig } from '../src/config.js'
 import { storesUnder } from './helpers/stores.js'
 

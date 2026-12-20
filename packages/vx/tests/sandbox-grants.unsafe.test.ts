@@ -14,25 +14,26 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { addProject, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
-import { initSandbox, probeSandbox, resetSandbox } from '../src/sandbox/session.js'
-import { pendingWriteGrants, resolveSandboxConfig } from '../src/sandbox/grants.js'
-import { runSandboxed } from '../src/sandbox/runtime.js'
+import { initSandbox, probeSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
+import { pendingWriteGrants, resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
+import { runSandboxed } from '@vzn/vx-sandbox/testing'
 import type { SandboxViolation } from '../src/exec/index.js'
-import { bindableWrites, buildCustomConfig, scratchWrites } from '../src/sandbox/binds.js'
+import { bindableWrites, buildCustomConfig, scratchWrites } from '@vzn/vx-sandbox/testing'
 import {
   deniedCalls,
   parseStraceViolations,
   refusedWrites,
   refusedWritesOutside,
   reportableViolations,
-} from '../src/sandbox/violations.js'
+} from '@vzn/vx-sandbox/testing'
 import { type RunSummary } from '../src/orchestrator/index.js'
 import { run } from './helpers/orchestrator.js'
 import { vx } from './helpers/vx.js'
 // SRT's own strip and glob compiler: what a macOS grant covers is its answer.
-import { removeTrailingGlobSuffix } from '@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-utils.js'
-import { globToRegex } from '@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js'
-import { sandboxRequestFor } from '../src/sandbox/request.js'
+import { srtSandboxUtils } from '@vzn/vx-sandbox/testing'
+const { removeTrailingGlobSuffix } = srtSandboxUtils
+import { globToRegex } from '@vzn/vx-sandbox/testing'
+import { sandboxRequestFor } from '@vzn/vx-sandbox/testing'
 import type { TaskNode } from '../src/graph/index.js'
 import {
   TIMEOUT,

@@ -24,6 +24,7 @@ import { createTelemetrySource } from '../src/orchestrator/telemetry.js'
 import type { RunSummaryRecord, TelemetrySink } from '../src/orchestrator/telemetry.js'
 import { PLATFORM_UNSAFE_SHARD_COUNT, UNSAFE_SHARD_COUNT } from '../vx.config.js'
 import { picture, pictureHolds } from './helpers/site-pictures.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 const GUIDES = path.resolve(
   import.meta.dir,
@@ -913,14 +914,8 @@ describe.each([
 // flag") after B-41 made it take effect for the task that grants it.
 describe('the sandboxing guide says what gitConfig grants', () => {
   it('the flag reaches the wrap per task, and the guide does not call it inert', () => {
-    const runtime = readFileSync(
-      path.resolve(import.meta.dir, '..', 'src', 'sandbox', 'session.ts'),
-      'utf8',
-    )
-    const binds = readFileSync(
-      path.resolve(import.meta.dir, '..', 'src', 'sandbox', 'binds.ts'),
-      'utf8',
-    )
+    const runtime = readFileSync(path.join(SANDBOX_SRC, 'session.ts'), 'utf8')
+    const binds = readFileSync(path.join(SANDBOX_SRC, 'binds.ts'), 'utf8')
     expect(binds).toContain('allowGitConfig: c.gitConfig')
     expect(runtime).toContain('perTaskRun')
     const row = readFileSync(path.join(DOCS, 'docs', 'sandboxing.mdx'), 'utf8')
@@ -938,10 +933,7 @@ describe('the sandboxing guide says what gitConfig grants', () => {
 // satisfied by either spelling — a negative grep is a claim about every one.
 describe('every page naming the Linux sandbox binaries names all three', () => {
   it('each is the set sandbox/probe.ts checks for, in either spelling', () => {
-    const runtime = readFileSync(
-      path.resolve(import.meta.dir, '..', 'src', 'sandbox', 'probe.ts'),
-      'utf8',
-    )
+    const runtime = readFileSync(path.join(SANDBOX_SRC, 'probe.ts'), 'utf8')
     const m = /'the sandbox runtime needs ([^']*) on PATH'/.exec(runtime)
     expect(m).not.toBeNull()
     // "bubblewrap (bwrap), socat and ripgrep (rg)" → the three binaries.
@@ -2008,7 +2000,9 @@ describe('the sandbox post judges a violation against the grants', () => {
     expect(src('orchestrator/attempt.ts')).toContain(
       'if (policy.sandboxed && violations.some((v) => v.hint !== true) && code === 0) {',
     )
-    expect(src('sandbox/request.ts')).toContain('reportWithin: node.projectDir')
+    expect(readFileSync(path.join(SANDBOX_SRC, 'request.ts'), 'utf8')).toContain(
+      'reportWithin: node.projectDir',
+    )
     const post = readFileSync(path.join(DOCS, 'blog', 'the-sandbox.md'), 'utf8').replace(
       /\s+/g,
       ' ',
@@ -2390,7 +2384,7 @@ describe('the sandbox pages say a refused temp write points at $TMPDIR', () => {
   // refused write outside the project names the directory to grant (J2-32).
   it('the hint names $TMPDIR there, and both pages say so', () => {
     const core = path.resolve(import.meta.dir, '..')
-    expect(readFileSync(path.join(core, 'src', 'sandbox', 'hints.ts'), 'utf8')).toContain(
+    expect(readFileSync(path.join(SANDBOX_SRC, 'hints.ts'), 'utf8')).toContain(
       'The task has its own temp directory, empty at its start: write under',
     )
     const flat = (p: string): string => readFileSync(p, 'utf8').replace(/\s+/g, ' ')

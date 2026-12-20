@@ -618,6 +618,19 @@ export function defineWorkspace<T extends WorkspaceConfig>(
 ): T
 ```
 
+## `DependencyReads`
+
+type · `src/sandbox/types.ts`
+
+`dependencyReads`: the paths to bind, and the heads whose refused reads are reported.
+
+```ts
+export interface DependencyReads {
+  readonly reads: readonly string[]
+  readonly reported: readonly string[]
+}
+```
+
 ## `DiscoverContext`
 
 type · `src/orchestrator/plugin.ts`
@@ -724,6 +737,16 @@ bare number is refused: a unit in the value keeps the name free of one.
 
 ```ts
 export type Duration = `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`
+```
+
+## `EmbeddedBinary`
+
+type · `src/util/embedded-binary.ts`
+
+A helper's path per architecture, as its `with { type: 'file' }` imports name it.
+
+```ts
+export type EmbeddedBinary = Partial<Record<NodeJS.Architecture, string>>
 ```
 
 ## `ExecConfig`
@@ -1921,6 +1944,16 @@ rows through the globs, so a source file beside outputs is no stray.
 export function outputDirPrefixes(globs: readonly string[]): string[] | null
 ```
 
+## `OutputOwner`
+
+type · `src/sandbox/types.ts`
+
+A task whose outputs another reads: the owner a hint names.
+
+```ts
+export type OutputOwner = OutputOwnerOf
+```
+
 ## `OutputOwnerOf`
 
 type · `src/exec/executor.ts`
@@ -2090,6 +2123,19 @@ export interface Pipeline {
 }
 ```
 
+## `Placeholder`
+
+type · `src/sandbox/types.ts`
+
+An empty file vx created for a bind, and its mtime at creation.
+
+```ts
+export interface Placeholder {
+  path: string
+  mtimeMs: number
+}
+```
+
 ## `PlannedTask`
 
 type · `src/orchestrator/plan.ts`
@@ -2167,6 +2213,7 @@ export const PLUGIN_HOOKS = [
   'schedule',
   'admit',
   'executor',
+  'sandbox',
   'cache',
   'telemetry',
   'output',
@@ -2520,6 +2567,25 @@ A dependency graph: one material string per node and its out-edges by index.
 export interface ReachGraph {
   readonly material: readonly string[]
   readonly edges: ReadonlyArray<readonly number[]>
+}
+```
+
+## `ReadableDep`
+
+type · `src/sandbox/types.ts`
+
+A dependency as `dependencyReads` reads it: a `TaskNode`, or what an order carries of one.
+
+```ts
+export interface ReadableDep {
+  readonly id: string
+  readonly projectDir: string
+  readonly config: {
+    readonly outputs?: {
+      readonly files: readonly string[]
+      readonly workspaceFiles?: readonly string[]
+    }
+  }
 }
 ```
 
@@ -3019,6 +3085,35 @@ export interface RunSummaryRecord {
 }
 ```
 
+## `SandboxArmer`
+
+type · `src/sandbox/types.ts`
+
+Arm the sandbox runtime for a run, lazily: only when at least one task
+opts in through its `sandbox: {...}` block. A task that needs sandboxing
+on a platform without one is a hard error, so it never silently runs
+unsandboxed. Returns whether the runtime was armed — the run resets it
+at the end (`resetSandbox`), or the next run inits on top of stale
+proxy state.
+
+```ts
+export interface SandboxArmer {
+  arm(): Promise<void>
+  readonly armed: boolean
+}
+```
+
+## `SandboxAvailability`
+
+type · `src/sandbox/types.ts`
+
+```ts
+export interface SandboxAvailability {
+  available: boolean
+  reason: string
+}
+```
+
 ## `SandboxConfig`
 
 type · `src/config.ts`
@@ -3067,6 +3162,63 @@ export interface SandboxDenials {
 }
 ```
 
+## `SandboxedNode`
+
+type · `src/sandbox/types.ts`
+
+What the run's sandbox union reads of a task: a `TaskNode`, or a worker's order.
+
+```ts
+export interface SandboxedNode {
+  readonly config: { readonly exec?: { readonly sandbox?: ExecConfig['sandbox'] } }
+}
+```
+
+## `SandboxedRunArgs`
+
+type · `src/sandbox/types.ts`
+
+```ts
+export interface SandboxedRunArgs {
+  command: string
+  cwd: string
+  env: NodeJS.ProcessEnv
+  forwardArgs?: readonly string[] | undefined
+  onStdout?: (chunk: string) => void
+  onStderr?: (chunk: string) => void
+  liveChildren?: Set<ReturnType<typeof Bun.spawn>>
+  onSpawn?: (pid: number) => void
+  signal?: AbortSignal
+  timeoutMs?: number
+  capture?: CaptureConfig
+  baseAllowRead: readonly string[]
+  baseDenyRead: readonly string[]
+  readonly reportWithin: string
+  readonly reportLinked: readonly string[]
+  readonly keyRoot?: string
+  readonly keyNested?: readonly string[]
+  readonly upstreamOutputs?: readonly string[]
+  readonly ownedOutputs?: readonly string[]
+  readonly outputOwners?: ExecuteSandbox['outputOwners']
+  readonly keyedFiles?: readonly InputFile[]
+  readonly inputFiles?: () => Promise<readonly string[]>
+  readonly unkeyedReads?: ExecuteSandbox['unkeyedReads']
+  readonly unkeyedClaims?: ExecuteSandbox['unkeyedClaims']
+  readonly uncoveredReads?: ExecuteSandbox['uncoveredReads']
+  config: ResolvedSandboxConfig
+}
+```
+
+## `SandboxedRunResult`
+
+type · `src/sandbox/types.ts`
+
+```ts
+export interface SandboxedRunResult extends RunResult {
+  violations: SandboxViolation[]
+}
+```
+
 ## `SandboxFix`
 
 type · `src/graph/outcome.ts`
@@ -3100,6 +3252,194 @@ export interface SandboxGrants {
 }
 ```
 
+## `sandboxHost`
+
+namespace · `src/sandbox/host.ts`
+
+```ts
+export const POST_EXIT_CUT_LINE =
+  `[vx] output after the task's shell exited was cut: a process it left running ` +
+  `still held its stdout/stderr ${POST_EXIT_DRAIN_MS} ms later\n`
+export const SANDBOXED_TASK = 'sandboxed task'
+export class TaskPipes {
+  readonly stdin: number | 'pipe' | 'ignore'
+  readonly stdio: readonly [number | 'pipe', number | 'pipe']
+  readonly #read: readonly number[]
+  readonly #stdinWrite: number | undefined
+  constructor(terminal?: boolean, held?: boolean)
+  spawned(): void
+  streams(
+    child: ReturnType<typeof Bun.spawn>,
+  ): [
+    ReadableStream<Uint8Array> | number | undefined,
+    ReadableStream<Uint8Array> | number | undefined,
+  ]
+  async writersLeft(): Promise<boolean>
+  close(): void
+  closeStdin(): void
+}
+export const VX_RUN_TREE_ENV = 'VX_RUN_TREE'
+export function armTimeout(
+  proc: ReturnType<typeof Bun.spawn>,
+  timeoutMs: number | undefined,
+): { timedOut: () => boolean; sigkilled: () => boolean; settle: () => Promise<void> }
+export function closeSignalChannel(child: Child): void
+export async function drainOrAbort(
+  streams: Promise<unknown>,
+  ac: AbortController,
+  taken: StreamTally,
+  stop?: AbortSignal,
+  writersLeft?: () => Promise<boolean>,
+): Promise<boolean>
+export async function groupOutlives(child: Child, ms: number): Promise<boolean>
+export function guardLine(fd: number): string
+export function guardSession(pids: readonly number[], paths: readonly string[]): () => void
+export function killTree(
+  child: Child,
+  signal: 'SIGINT' | 'SIGTERM' | 'SIGKILL',
+  escapees = true,
+): void
+export function lineEnds(
+  onStdout?: (chunk: string) => void,
+  onStderr?: (chunk: string) => void,
+):
+export function markTree(child: Child, token: string): void
+export function releaseGroup(child: Child): void
+export function resourceUsageToCpuRss(
+  usage: ReturnType<ReturnType<typeof Bun.spawn>['resourceUsage']>,
+  floorBytes: number | ((peak: number) => number) = 0,
+): { cpuMs?: number; peakRssBytes?: number }
+export function runTime(): number
+export function sandboxArgTooLongText(bytes: number): string
+export function shellQuote(arg: string): string
+export function signalExitCode(signal: string | number): number
+export function signalThrough(child: Child, fd: number): void
+export function spawnFailureText(
+  err: unknown,
+  cwd: string,
+  what = 'task',
+  command?: string,
+  env?: NodeJS.ProcessEnv,
+): string
+export function spawnGuarded<C = Child>(spawn: (guard: number | undefined) => C): C
+export function stopSignal(reason: unknown): 'SIGINT' | 'SIGTERM'
+export async function streamToString(
+  stream: ReadableStream<Uint8Array> | number | undefined,
+  onChunk?: (s: string) => void,
+  signal?: AbortSignal,
+  retain = true,
+  taken?: StreamTally,
+): Promise<string>
+export function sweepDeadShell(child: Child, escapees: boolean): void
+export function treeToken(): string
+export function watchTree(pid: number): { stop(): TreeUsage | undefined }
+export function withForwardArgs(command: string, args: readonly string[] | undefined): string
+export const BUN_GLOB_WILDCARDS = /[*?[\]{}]/
+export const ESSENTIAL_ENV: readonly string[] = [
+  'PATH',
+  'HOME',
+  'SHELL',
+  'USER',
+  'LOGNAME',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TERM',
+  'COLORTERM',
+  'FORCE_COLOR',
+  'NO_COLOR',
+  'CI',
+  'NODE_OPTIONS',
+  'COREPACK_HOME',
+  'PNPM_HOME',
+  'RUSTUP_HOME',
+  'CARGO_HOME',
+  'GOPATH',
+  'GOMODCACHE',
+  'GOCACHE',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_STATE_HOME',
+  'XDG_RUNTIME_DIR',
+]
+export const POST_EXIT_DRAIN_MS = 250
+export const TMPDIR_HINT = 'point TMPDIR at a writable directory'
+export class UserError extends Error {
+  readonly code: string
+  parts?: RefusalParts
+  constructor(message: string)
+  constructor(message: string, code: string)
+  constructor(message: string, code = 'VX_E_REFUSED')
+}
+export function anyTaskGlob(rawPatterns: readonly string[]): (rel: string) => boolean
+export function asTrees(patterns: readonly string[]): string[]
+export function braceAlternatives(pattern: string): string[]
+export async function embeddedBinaryPath(from: EmbeddedBinary): Promise<string | undefined>
+export function executablePath(name: string): string
+export function forgetPlaceholder(abs: string): void
+export function grantPrefix(rawGlob: string): string
+export function helperDirs(): string[]
+export function helperEnv(): Record<string, string>
+export function holdSecret(value: string): void
+export function homeDir(): string | undefined
+export function ignoreDir(dir: string): void
+export function isLiteralPattern(glob: string): boolean
+export function isTmpdirRefusal(err: unknown): err is NodeJS.ErrnoException
+export function lstatOrAbsent(p: string): Stats | undefined
+export function normalizeGlob(glob: string): string
+export function notePlaceholder(abs: string, mtimeMs: number): void
+export function notify(n: Notice): void
+export function printable(s: string): string
+export function procfsIsOwn(): boolean
+export function relPosix(from: string, to: string): string
+export function restorableOutput(
+  globs: readonly string[],
+  scope: 'project' | 'workspace' = 'project',
+): (rel: string) => boolean
+export function scannable(pattern: string): string
+export function statOrAbsent(p: string): Stats | undefined
+export function staticPrefix(rawGlob: string): string
+export function storesHome(): string | undefined
+export function taskShell(): string
+export function xxh3hex(input: string | Uint8Array, seed: bigint = 0n): string
+export function dropStage(stage: string): void
+export function holdStage(stage: string): void
+export function removeStage(dir: string): void
+export function renameDirAcross(from: string, to: string): void
+export function repoFacts(dir: string): RepoFacts | null
+export function repoRootOf(workspaceRoot: string, gitPrefix: string): string
+export const stagePutBack = (stage: string): string => `${stage}.put-back`
+export const MOUNT_WILDCARDS = /[*?[\]]/
+export function absolutize(p: string, cwd?: string): string
+export function atOrUnder(p: string, dir: string): boolean
+export function globOf(pattern: string): Bun.Glob
+export function grantAlternatives(grant: string): string[]
+export function heldBy(abs: string, grants: Iterable<string>, denies: readonly string[]): boolean
+export function homeSpelling(abs: string): string | undefined
+export function isCredential(abs: string, stores: readonly string[]): boolean
+export function isMountableLiteral(grant: string): boolean
+export function isUnderAny(abs: string, allow: Set<string>): boolean
+export const jsString = (p: string): string =>
+  p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`
+export function localBindingOn(c: { localBinding?: boolean | readonly number[] }): boolean
+export function loopbackPorts(network: true | readonly string[] | undefined): number[]
+export function nameDir(dir: string): void
+export function namedHead(p: string): string
+export function namedPath(grant: string): string | undefined
+export function namesDirectory(grant: string): boolean
+export function realPathOnce(): (p: string) => string
+export function replacedBySandbox(dir: string): boolean
+export function sandboxReads(sandbox: SandboxView, file: string): boolean
+export function toRealPath(p: string): string
+export function unique(arr: readonly string[]): string[]
+export function unmountable(dir: string): { why: string; rest: string } | null
+export function wildcardAt(grant: string): number
+```
+
 ## `SandboxIgnore`
 
 type · `src/config.ts`
@@ -3112,6 +3452,132 @@ export interface SandboxIgnore {
   write?: readonly string[]
   systemInfo?: readonly string[]
   network?: readonly string[]
+}
+```
+
+## `SandboxRequest`
+
+type · `src/sandbox/types.ts`
+
+The sandbox half of the request, plus the empty files vx created so a
+literal write grant had something to bind (`placeholders`). They are
+vx's, not the task's, until the task writes them: `sweepPlaceholders`
+takes back the ones it never touched. `withheld` names the linked
+dependencies a cached task was denied, for the hint a denial under one
+earns (`withheldLinkLine`).
+
+```ts
+export interface SandboxRequest {
+  sandbox: NonNullable<ExecuteRequest['sandbox']>
+  placeholders: Placeholder[]
+  withheld: WithheldLink[]
+  unkeyed: Array<{ dir: string; path: string }>
+  reached: Array<{ dir: string; nested: string[] }>
+}
+```
+
+## `SandboxRuntime`
+
+type · `src/sandbox/types.ts`
+
+A sandbox plugin's runtime: every call core makes into a sandbox. Core
+calls it only for a task with `exec.sandbox`, and a run with none never
+loads it.
+
+```ts
+export interface SandboxRuntime {
+  readonly setEnv: ReadonlySet<string>
+  networkPatternRefusal(
+    projects: Iterable<{ readonly name: string; readonly config: ProjectConfig }>,
+  ): Promise<string | undefined>
+  probeSandbox(opts?: { weakerNested?: boolean }): Promise<SandboxAvailability>
+  resetSandbox(): Promise<void>
+  untracedReason(): Promise<string | null>
+  tmpUnderDev(): string | undefined
+  prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | null
+  standAtRoot(workspaceRoot: string): () => void
+  sandboxRequestFor(
+    node: Pick<TaskNode, 'projectDir'>,
+    sandbox: NonNullable<ExecConfig['sandbox']>,
+    workspaceRoot: string,
+    keyed: ReadonlySet<string> | undefined,
+    nested?: readonly string[],
+    cacheDir?: string,
+    dependencyOutputs?: readonly string[],
+    dependencyReported?: readonly string[],
+    nestedOf?: (projectDir: string) => readonly string[],
+    ignoredOf?: (projectDir: string) => Promise<readonly string[]>,
+  ): Promise<SandboxRequest>
+  dependencyReads(deps: readonly ReadableDep[], workspaceRoot: string): Promise<DependencyReads>
+  runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRunResult>
+  sweepPlaceholders(placeholders: readonly Placeholder[]): Promise<string[]>
+  untouchedPlaceholderLine(projectDir: string, placeholder: string): string
+  reachedWithheld(
+    withheld: readonly WithheldLink[],
+    violations: readonly SandboxViolation[],
+  ): WithheldLink[]
+  withheldLinkLine(
+    taskId: string,
+    w: WithheldLink,
+    project: string | undefined,
+    keying?: readonly string[],
+    cut?: string,
+    dependsOn?: readonly string[],
+  ): string
+  keyedOutsideGrants(
+    sandbox: {
+      readonly baseAllowRead: readonly string[]
+      readonly baseDenyRead: readonly string[]
+      readonly config: ResolvedSandboxConfig
+    },
+    workspaceRoot: string,
+    rels: readonly string[],
+  ): string[]
+  inputFolders(
+    unseen: readonly string[],
+    inputs: readonly { readonly base: string; readonly globs: readonly string[] }[],
+    projectDir?: string,
+    nested?: readonly string[],
+  ): Map<string, string[]>
+  outputsOutsideWrites(
+    write: readonly string[],
+    outputs: readonly { readonly base: string; readonly globs: readonly string[] }[],
+    projectDir: string,
+  ): { shown: string; grant: string }[]
+  sandboxFix(
+    violations: readonly SandboxViolation[],
+    projectDir: string,
+    workspaceRoot: string,
+    mask?: (text: string) => string,
+    inputs?: Pick<InputsConfig, 'files' | 'workspaceFiles'>,
+    upstream?: readonly string[],
+    outputs?: Partial<TaskOutputs>,
+    nested?: readonly string[],
+    reads?: readonly string[],
+    ignored?: (dir: string) => boolean,
+    others?: readonly OutputOwner[],
+  ): SandboxFix | undefined
+  nestedWritesHint(
+    violations: readonly SandboxViolation[],
+    projectDir: string,
+    workspaceRoot: string,
+    nested: readonly string[],
+    upstream?: readonly string[],
+    others?: readonly OutputOwner[],
+  ): SandboxViolation | undefined
+  othersOutputsHint(
+    violations: readonly SandboxViolation[],
+    projectDir: string,
+    workspaceRoot: string,
+    others: readonly OutputOwner[],
+    upstream?: readonly string[],
+    kind?: 'read' | 'write' | 'missed',
+  ): SandboxViolation | undefined
+  rootFileWriteHint(
+    violations: readonly SandboxViolation[],
+    projectDir: string,
+    workspaceRoot: string,
+  ): SandboxViolation | undefined
 }
 ```
 
@@ -3245,6 +3711,18 @@ but an id also arrives from run history and plugins.
 
 ```ts
 export function splitTaskId(id: string): [project: string, task: string]
+```
+
+## `StreamTally`
+
+type · `src/exec/runner.ts`
+
+What a task's readers took, counted for `drainOrAbort`.
+
+```ts
+export interface StreamTally {
+  chars: number
+}
 ```
 
 ## `SucceededOutcome`
@@ -3859,6 +4337,7 @@ export interface VxPlugin {
   readonly commands?: Readonly<Record<string, PluginCommand>>
   cache?(ctx: CacheContext): RemoteCacheLayer | undefined | Promise<RemoteCacheLayer | undefined>
   executor?(ctx: ExecutorContext): TaskExecutor | undefined | Promise<TaskExecutor | undefined>
+  readonly sandbox?: SandboxRuntime
   telemetry?(
     ctx: TelemetryContext,
   ):
@@ -3896,6 +4375,21 @@ first.
 
 ```ts
 export function withForwardArgs(command: string, args: readonly string[] | undefined): string
+```
+
+## `WithheldLink`
+
+type · `src/sandbox/types.ts`
+
+A workspace link whose target the task's key does not answer for.
+
+```ts
+export interface WithheldLink {
+  dir: string
+  name: string
+  target: string
+  link: string
+}
 ```
 
 ## `WorkerAdvice`
@@ -4061,4 +4555,14 @@ export interface WorkspaceRules {
   exclusiveOutputs?: boolean
   dependencies?: readonly DependencyRule[]
 }
+```
+
+## `WriteReach`
+
+type · `src/sandbox/reach.ts`
+
+Where a command may have written: nothing a key reads, its own project, or any project.
+
+```ts
+export type WriteReach = 'none' | 'project' | 'workspace'
 ```

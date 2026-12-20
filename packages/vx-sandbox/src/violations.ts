@@ -6,7 +6,11 @@
 
 import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs'
 import path from 'node:path'
-import {
+import { bindableReads, bindableWrites, cutLinks } from './binds.js'
+import { sandboxHost } from '@vzn/vx'
+import type { ResolvedSandboxConfig, SandboxViolation, SandboxedRunArgs } from '@vzn/vx'
+
+const {
   absolutize,
   atOrUnder,
   heldBy,
@@ -16,11 +20,9 @@ import {
   realPathOnce,
   toRealPath,
   wildcardAt,
-} from './paths.js'
-import { bindableReads, bindableWrites, cutLinks } from './binds.js'
-import { lstatOrAbsent, printable } from '../util/index.js'
-import type { ResolvedSandboxConfig, SandboxViolation } from '../exec/index.js'
-import type { SandboxedRunArgs } from './runtime.js'
+  lstatOrAbsent,
+  printable,
+} = sandboxHost
 
 /**
  * Parse a strace log for denied filesystem syscalls and convert each

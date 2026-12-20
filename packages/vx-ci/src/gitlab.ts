@@ -3,7 +3,6 @@
 // 'true') the factory returns undefined, which `plugins` skips, so declaring it
 // costs nothing on a laptop.
 import { type BranchFacts, branchCacheScope, definePlugin, type VxPlugin } from '@vzn/vx'
-import path from 'node:path'
 import { warnMissing } from './cache-scope.js'
 
 export interface GitlabPluginOptions {
@@ -21,18 +20,6 @@ export interface GitlabPluginOptions {
 export function gitlab(options: GitlabPluginOptions = {}): VxPlugin | undefined {
   if (process.env['GITLAB_CI'] !== 'true') return undefined
   return definePlugin(import.meta, {
-    commands: {
-      // In the project: GitLab's `cache: paths` keeps only what is under it.
-      setup: {
-        description: 'gitlab: install and prove the sandbox runtime on this job',
-        run: async (argv) =>
-          (await import('./setup.js')).runSetup(
-            'gitlab',
-            argv,
-            path.join(process.env['CI_PROJECT_DIR'] ?? process.cwd(), '.vx-setup-debs'),
-          ),
-      },
-    },
     config(workspace, ctx) {
       if (options.cacheScope === false) return
       // GitLab sets each on every job; one that lacks them lost them.

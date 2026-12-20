@@ -22,6 +22,7 @@ import {
   PLUGIN_IMPORT,
   writeLocalWorkspace,
 } from './helpers/local-workspace.js'
+import { SANDBOX_INDEX, SANDBOX_WORKSPACE } from './helpers/core-index.js'
 import { parseRunArgs } from '../src/cli/run.js'
 import type { TaskNode, TaskOutcome } from '../src/graph/index.js'
 import { isAlive } from './helpers/alive.js'
@@ -96,7 +97,7 @@ describe('makeWorkspace', () => {
       'pnpm-workspace.yaml',
     ])
     expect(JSON.parse(await text(path.join(root, 'package.json'))).name).toBe('named-root')
-    expect(await text(path.join(root, '.vx/workspace.mjs'))).toBe('export default {}\n')
+    expect(await text(path.join(root, '.vx/workspace.mjs'))).toBe(SANDBOX_WORKSPACE)
   })
 
   it("git: 'commit' tracks everything written so far", async () => {
@@ -210,7 +211,9 @@ describe('the local workspace source', () => {
   it('imports definePlugin from core by absolute path', async () => {
     expect(CORE_INDEX).toBe(path.resolve(import.meta.dir, '../src/index.ts'))
     expect(existsSync(CORE_INDEX)).toBe(true)
-    expect(PLUGIN_IMPORT).toBe(`import { definePlugin } from ${JSON.stringify(CORE_INDEX)}\n`)
+    expect(PLUGIN_IMPORT).toBe(
+      `import { definePlugin } from ${JSON.stringify(CORE_INDEX)}\nimport { sandbox as vxTestSandbox } from ${JSON.stringify(SANDBOX_INDEX)}\n`,
+    )
     // `packages()` first, unless the list declares it: fixtures are named by their manifests.
     const pkgs = packagesSource()
     expect(localWorkspaceSource()).toBe(`${PLUGIN_IMPORT}\nexport default { plugins: [${pkgs}] }\n`)

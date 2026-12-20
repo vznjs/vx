@@ -14,7 +14,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'bun:test'
-import { observedWrites, refusedWrites } from '../src/sandbox/violations.js'
+import { observedWrites, refusedWrites } from '@vzn/vx-sandbox/testing'
 
 describe.skipIf(process.platform !== 'linux')('a write record naming a descriptor', () => {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vx-fd-rec-')))

@@ -337,7 +337,7 @@ upstream repos.
 - `vx lock` (runs read only the lock), `vx init` / `@vzn/vx-migrate`, `vx show`.
 - **The plugin pipeline (2026-09-02).** One `VxPlugin` hooks every
   stage — `config`, `discover`, `project`, `graph`, `key`, `fingerprint`,
-  `measures`, `schedule`, `admit` — beside the `executor` / `cache` / `telemetry` / `output`
+  `measures`, `schedule`, `admit` — beside the `executor` / `sandbox` / `cache` / `telemetry` / `output`
   capabilities, `commands` (new verbs) and the `setup` / `teardown`
   pair. Core applies no plugin by default; a workspace declares all
   of them.

@@ -4,7 +4,9 @@
 
 import path from 'node:path'
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs'
-import { UserError } from '../util/index.js'
+import { sandboxHost } from '@vzn/vx'
+
+const { UserError } = sandboxHost
 
 /**
  * The temp directory SRT hands every sandboxed task. It overrides `TMPDIR`

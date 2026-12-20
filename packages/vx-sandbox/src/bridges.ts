@@ -5,19 +5,24 @@
 
 import path from 'node:path'
 import { readFileSync, unlinkSync } from 'node:fs'
-import {
+import { startTaskProxy, type TaskProxy } from './task-proxy.js'
+import type { SrtModule } from './session.js'
+import { taskTmpdir, unlinkOnExit, liveTempFiles } from './tmp.js'
+import { collecting } from './trace.js'
+import { sandboxHost } from '@vzn/vx'
+import type { ResolvedSandboxConfig } from '@vzn/vx'
+
+const {
   shellQuote,
-  type ResolvedSandboxConfig,
   killTree,
   releaseGroup,
   guardLine,
   spawnGuarded,
-} from '../exec/index.js'
-import { startTaskProxy, type TaskProxy } from './task-proxy.js'
-import { executablePath, helperEnv, taskShell, procfsIsOwn } from '../util/index.js'
-import type { SrtModule } from './session.js'
-import { taskTmpdir, unlinkOnExit, liveTempFiles } from './tmp.js'
-import { collecting } from './trace.js'
+  executablePath,
+  helperEnv,
+  taskShell,
+  procfsIsOwn,
+} = sandboxHost
 
 /** The ports a list grants, deduped; `true` bridges nothing (the host sees no port on Linux). */
 export function bridgedPorts(c: Pick<ResolvedSandboxConfig, 'localBinding'>): number[] {

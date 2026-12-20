@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isUnsupportedBun, MIN_BUN, unsupportedBunMessage } from '../src/util/index.js'
 import { collectInfo } from '../src/orchestrator/index.js'
+import { SANDBOX_WORKSPACE } from './helpers/core-index.js'
 
 describe('isUnsupportedBun', () => {
   it('compares major, minor and patch in that order', () => {
@@ -60,7 +61,7 @@ describe('the doctor reports the runtime verdict, and nothing else does', () => 
     // before it reports anything (the gate caught exactly that).
     const root = mkdtempSync(path.join(tmpdir(), 'vx-bunver-'))
     await Bun.write(path.join(root, 'package.json'), JSON.stringify({ name: 'fixture' }))
-    await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+    await Bun.write(path.join(root, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
     const facts = await collectInfo(root, { cacheDir: path.join(root, 'cache') }).finally(() =>
       rmSync(root, { recursive: true, force: true }),
     )

@@ -22,19 +22,20 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
-import { initSandbox, releaseBridges, resetSandbox } from '../src/sandbox/session.js'
-import { resolveSandboxConfig } from '../src/sandbox/grants.js'
-import { runSandboxed, wrapSandboxedCommand } from '../src/sandbox/runtime.js'
+import { initSandbox, releaseBridges, resetSandbox } from '@vzn/vx-sandbox/testing'
+import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
+import { runSandboxed, wrapSandboxedCommand } from '@vzn/vx-sandbox/testing'
 import type { SandboxViolation } from '../src/exec/index.js'
-import { portBridgeSocket } from '../src/sandbox/bridges.js'
+import { portBridgeSocket } from '@vzn/vx-sandbox/testing'
 import { killTree } from '../src/exec/kill-tree.js'
 import { peakRssBytes } from '../src/exec/runner.js'
-import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
-import * as violations from '../src/sandbox/violations.js'
+import { SandboxManager } from '@vzn/vx-sandbox/testing'
+import * as violations from '@vzn/vx-sandbox/testing'
 import { taskRoot } from './helpers/sandbox-fixture.js'
 import { skipAsRoot } from './helpers/nonroot-gate.js'
 // ui draws the notices the modules under test say (util/notice.ts), as in vx.
 import '../src/ui/index.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 const available = await sandboxAvailable('sandbox-runtime tests')
 
@@ -528,7 +529,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
       const ws = path.join(dir, 'ws')
       await mkdir(ws)
       const script = [
-        `import { initSandbox, resetSandbox } from ${JSON.stringify(path.resolve(import.meta.dir, '..', 'src', 'sandbox', 'session.ts'))}\nimport { runSandboxed } from ${JSON.stringify(path.resolve(import.meta.dir, '..', 'src', 'sandbox', 'runtime.ts'))}\nimport { resolveSandboxConfig } from ${JSON.stringify(path.resolve(import.meta.dir, '..', 'src', 'sandbox', 'grants.ts'))}`,
+        `import { initSandbox, resetSandbox } from ${JSON.stringify(path.join(SANDBOX_SRC, 'session.ts'))}\nimport { runSandboxed } from ${JSON.stringify(path.join(SANDBOX_SRC, 'runtime.ts'))}\nimport { resolveSandboxConfig } from ${JSON.stringify(path.join(SANDBOX_SRC, 'grants.ts'))}`,
         `import { readdirSync } from 'node:fs'`,
         `const dir = process.cwd()`,
         `const args = (command, extra = {}) => ({ command, cwd: dir, env: process.env, baseAllowRead: [dir], baseDenyRead: [], reportWithin: dir, reportLinked: [], config: resolveSandboxConfig({ allow: { read: ['.'], write: ['.'] } }, dir), ...extra })`,
@@ -631,14 +632,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
       const { argv } = traced(spy.mock.calls)
       // Refused reads only: no widened grant asks for the ones that worked.
       expect(argv?.slice(0, 5)).toEqual([
-        path.resolve(
-          import.meta.dir,
-          '..',
-          'src',
-          'sandbox',
-          'observe',
-          `vx-observe-${process.arch}`,
-        ),
+        path.join(SANDBOX_SRC, 'observe', `vx-observe-${process.arch}`),
         '5',
         '0',
         Bun.which('sh')!,
@@ -866,7 +860,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
   // the probe.
   describe('strace detection', () => {
     const detecting = (pathDirs: string, together = false): unknown => {
-      const sandbox = path.resolve(import.meta.dir, '..', 'src', 'sandbox')
+      const sandbox = SANDBOX_SRC
       const script = [
         `import { initSandbox, resetSandbox } from ${JSON.stringify(path.join(sandbox, 'session.ts'))}\nimport { runSandboxed } from ${JSON.stringify(path.join(sandbox, 'runtime.ts'))}\nimport { resolveSandboxConfig } from ${JSON.stringify(path.join(sandbox, 'grants.ts'))}`,
         // ui draws the notices the sandbox says, as in vx.
@@ -908,7 +902,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
     it('an strace before 5.3 traces without --seccomp-bpf, one after with it', async () => {
       // `--seccomp-bpf` came in strace 5.3; an older one refuses the flag.
       const real = Bun.which('strace')!
-      const sandbox = path.resolve(import.meta.dir, '..', 'src', 'sandbox')
+      const sandbox = SANDBOX_SRC
       const seccomp = async (version: string): Promise<unknown> => {
         const bin = path.join(dir, `bin-${version}`)
         await mkdir(bin)
@@ -971,7 +965,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
       await writeFile(path.join(bin, 'strace'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
       const src = path.resolve(import.meta.dir, '..', 'src', 'exec')
       const script = [
-        `import { initSandbox, resetSandbox } from ${JSON.stringify(path.join(src, '..', 'sandbox', 'session.ts'))}\nimport { runSandboxed } from ${JSON.stringify(path.join(src, '..', 'sandbox', 'runtime.ts'))}\nimport { resolveSandboxConfig } from ${JSON.stringify(path.join(src, '..', 'sandbox', 'grants.ts'))}`,
+        `import { initSandbox, resetSandbox } from ${JSON.stringify(path.join(SANDBOX_SRC, 'session.ts'))}\nimport { runSandboxed } from ${JSON.stringify(path.join(SANDBOX_SRC, 'runtime.ts'))}\nimport { resolveSandboxConfig } from ${JSON.stringify(path.join(SANDBOX_SRC, 'grants.ts'))}`,
         `import { killTree } from ${JSON.stringify(path.join(src, 'kill-tree.ts'))}`,
         `import ${JSON.stringify(path.join(src, '..', 'ui', 'index.ts'))}`,
         `import { existsSync, readFileSync } from 'node:fs'`,
@@ -1063,7 +1057,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
       const bin = path.join(dir, 'bin')
       await mkdir(bin)
       await writeFile(path.join(bin, 'strace'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
-      const sandbox = path.resolve(import.meta.dir, '..', 'src', 'sandbox')
+      const sandbox = SANDBOX_SRC
       const ask = (
         pathDirs: string,
         strace: { VX_DEBUG_STRACE?: string } = {},

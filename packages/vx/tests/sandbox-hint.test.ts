@@ -4,7 +4,7 @@
 // in `exec.sandbox` met an unknown-field refusal instead of a fix.
 
 import { describe, expect, it } from 'bun:test'
-import { socketPathRefusal, unavailableReason } from '../src/sandbox/probe.js'
+import { socketPathRefusal, unavailableReason } from '@vzn/vx-sandbox/testing'
 import { helperDirs } from '../src/util/index.js'
 import { validateProjectConfig } from '../src/workspace/index.js'
 

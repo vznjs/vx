@@ -1,39 +1,55 @@
 // Module contract. Cross-module imports must come through here
-// (tests/module-boundaries.test.ts). The sandbox takes a task's request
-// and returns its result plus the violations it saw; what it exports is
-// only what the orchestrator and the façade call.
+// (tests/module-boundaries.test.ts). Core holds a sandboxed task's config,
+// what it reasons from that config alone (paths, write reach) and the seam
+// a sandbox plugin fills (`seam.ts`); the plugin runs the sandbox.
 
 export {
-  networkPatternRefusal,
-  probeSandbox,
-  releaseBridges,
-  resetSandbox,
-  SANDBOX_SET_ENV,
-} from './session.js'
-export { runSandboxed, wrapSandboxedCommand } from './runtime.js'
-export { untracedReason } from './trace.js'
-export { atOrUnder, sandboxReads, toRealPath, unmountable, wildcardAt } from './paths.js'
-export { keyedOutsideGrants } from './binds.js'
-export { inputFolders, outputsOutsideWrites } from './grants.js'
-export {
-  commandWriteReach,
   dependencyReads,
-  grantedWriteGlobs,
-  mayWriteFingerprint,
-  placeholderSweeper,
+  inputFolders,
+  keyedOutsideGrants,
+  nestedWritesHint,
+  othersOutputsHint,
+  outputsOutsideWrites,
   prepareSandbox,
-  standAtRoot,
+  probeSandbox,
   reachedWithheld,
+  resetSandbox,
+  rootFileWriteHint,
+  runSandboxed,
+  SANDBOX_SET_ENV,
+  sandboxConfigRefusal,
+  sandboxFix,
   sandboxRequestFor,
+  sandboxRuntime,
+  setSandboxRuntime,
+  standAtRoot,
   sweepPlaceholders,
   tmpUnderDev,
-  undeclaredWriteReach,
   untouchedPlaceholderLine,
+  untracedReason,
   withheldLinkLine,
-  type Placeholder,
-  type SandboxRequest,
-  type WithheldLink,
+} from './seam.js'
+export { atOrUnder, sandboxReads, toRealPath, unmountable, wildcardAt } from './paths.js'
+export {
+  commandWriteReach,
+  grantedWriteGlobs,
+  mayWriteFingerprint,
+  undeclaredWriteReach,
   type WriteReach,
-} from './request.js'
-export { nestedWritesHint, othersOutputsHint, rootFileWriteHint, sandboxFix } from './fix.js'
-export type { OutputOwner } from './fix.js'
+} from './reach.js'
+export type {
+  DependencyReads,
+  OutputOwner,
+  Placeholder,
+  ReadableDep,
+  SandboxArmer,
+  SandboxAvailability,
+  SandboxedNode,
+  SandboxedRunArgs,
+  SandboxedRunResult,
+  SandboxRequest,
+  SandboxRuntime,
+  WithheldLink,
+} from './types.js'
+import * as sandboxHost from './host.js'
+export { sandboxHost }

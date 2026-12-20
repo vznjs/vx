@@ -1,8 +1,7 @@
-// `vx setup github` / `vx setup gitlab`: what a CI machine needs before
-// `vx run` can run a sandboxed task. On Linux: bubblewrap, socat, strace
-// and ripgrep, bwrap allowed its user namespaces, and a proof it runs. On
-// macOS the sandbox is built in. A step of the job, before vx runs; the
-// verb is the plugin's, so a repo on neither CI has none.
+// `vx setup`: what a machine needs before `vx run` can run a sandboxed
+// task. On Linux: bubblewrap, socat, strace and ripgrep, bwrap allowed its
+// user namespaces, and a proof it runs. On macOS the sandbox is built in.
+// A CI job runs it as a step before vx runs; the verb is this plugin's.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -20,7 +19,6 @@ const shell: Shell = (argv) =>
   Bun.spawn([...argv], { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' }).exited
 
 export interface SetupOptions {
-  readonly ci: 'github' | 'gitlab'
   /** Where fetched packages are kept, for the job's cache to save and restore. */
   readonly debs: string
   readonly platform?: NodeJS.Platform
@@ -143,8 +141,8 @@ export async function setup(o: SetupOptions): Promise<number> {
     }
     await run(['apparmor_parser', '-r', '/etc/apparmor.d/bwrap'])
   }
-  // GitLab keeps it in the checkout, where a root task's `**` keyed the
-  // debs: a job that had them missed every hit saved without them.
+  // Kept in the checkout (GitLab caches only under it), a root task's `**`
+  // keyed the debs: a job that had them missed every hit saved without them.
   if (existsSync(o.debs)) await writeFile(path.join(o.debs, '.gitignore'), '*\n')
   if (o.output !== undefined && o.output !== '')
     await writeFile(o.output, `fetched=${fetched}\n`, { flag: 'a' })
@@ -165,7 +163,7 @@ export async function setup(o: SetupOptions): Promise<number> {
     throw new UserError(
       `vx setup: bwrap cannot start a sandbox here (exit ${code}): the machine must allow user namespaces`,
     )
-  print(`vx setup: the sandbox runs on this ${o.ci === 'github' ? 'runner' : 'job'}`)
+  print('vx setup: the sandbox runs on this machine')
   return 0
 }
 
@@ -187,13 +185,9 @@ export function debsKey(env: Record<string, string | undefined>): string {
   return `vx-setup-debs-${env['RUNNER_OS'] ?? ''}-${env['RUNNER_ARCH'] ?? ''}-${env['ImageOS'] ?? ''}-${env['ImageVersion'] ?? ''}`
 }
 
-/** The `setup` verb of `github()` or `gitlab()`: `vx setup <ci> [--debs <dir>]`. */
-export async function runSetup(
-  ci: 'github' | 'gitlab',
-  argv: readonly string[],
-  defaultDebs: string,
-): Promise<number> {
-  const usage = `Usage: vx setup ${ci} [--debs <dir>]`
+/** The `setup` verb: `vx setup [--debs <dir>]`. */
+export async function runSetup(argv: readonly string[]): Promise<number> {
+  const usage = 'Usage: vx setup [--debs <dir>]'
   // Asked for, the usage is an answer: `vx setup --help` exited 1.
   if (argv.includes('--help') || argv.includes('-h')) {
     ui.say('info', usage, 'out')
@@ -203,17 +197,18 @@ export async function runSetup(
   const wrong = (what: string): never => {
     throw new UserError(`${what}\n${usage}`, 'VX_E_USAGE')
   }
-  if (argv[0] === undefined) wrong(`missing the CI: vx setup ${ci}`)
-  if (argv[0] !== ci) wrong(`unknown CI: ${argv[0]} (this workspace sets up ${ci})`)
-  let debs = defaultDebs
-  for (let i = 1; i < argv.length; i++) {
+  // Kept where a CI cache can save it: a hit installs the packages from it,
+  // no index fetch (14 to 52 s).
+  let debs = path.join(os.homedir(), '.cache', 'vx', 'setup-debs')
+  for (let i = 0; i < argv.length; i++) {
     if (argv[i] !== '--debs') wrong(`unknown argument: ${argv[i]}`)
     if (argv[i + 1] === undefined) wrong('--debs needs a directory')
     debs = path.resolve(argv[++i]!)
   }
   await mkdir(debs, { recursive: true })
-  const output = ci === 'github' ? process.env['GITHUB_OUTPUT'] : undefined
+  // A GitHub Actions step's outputs: the key to save fetched packages under.
+  const output = process.env['GITHUB_OUTPUT']
   if (output !== undefined && output !== '')
     await writeFile(output, `key=${debsKey(process.env)}\n`, { flag: 'a' })
-  return setup({ ci, debs, output })
+  return setup({ debs, output })
 }

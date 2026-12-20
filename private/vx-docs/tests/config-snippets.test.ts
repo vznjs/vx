@@ -25,7 +25,16 @@ const MODULES = path.join(SITE, 'node_modules')
  *  for this pin: a call to one is checked against its own source, as the
  *  plugins guide's pin does. Typed `any`, a page's `type NxExecutorTarget`
  *  import read as a namespace and a callback's parameter as implicit `any`. */
-const TYPED = ['vx-cache', 'vx-ci', 'vx-dte', 'vx-history', 'vx-lockfile', 'vx-migrate', 'vx-otel']
+const TYPED = [
+  'vx-cache',
+  'vx-ci',
+  'vx-dte',
+  'vx-history',
+  'vx-lockfile',
+  'vx-migrate',
+  'vx-otel',
+  'vx-sandbox',
+]
 
 /** `vx-reapi`'s types reach gRPC's, which the site does not install. The
  *  pin is about core's config types, so it is ambient-typed as `any`, like

@@ -1,0 +1,17 @@
+{
+  "plugins": ["unicorn", "typescript", "import"],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "no-unused-vars": "warn",
+    "unicorn/no-useless-spread": "off",
+    "typescript/unbound-method": "off",
+    "typescript/await-thenable": "off",
+    // tsrs 7.1.0 flags `void x` on any value; tsgolint and typescript-eslint flag only
+    // void/undefined. Our `void` marks a value used on purpose (30 sites).
+    "typescript/no-meaningless-void-operator": "off",
+    "import/no-cycle": "error"
+  },
+  "ignorePatterns": ["node_modules", "dist"]
+}

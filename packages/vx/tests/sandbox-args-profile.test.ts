@@ -7,7 +7,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } fro
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { collapseArgsProfile, expandArgsProfile } from '../src/sandbox/args-profile.js'
+import { collapseArgsProfile, expandArgsProfile } from '@vzn/vx-sandbox/testing'
 
 let dir: string
 let fd: number

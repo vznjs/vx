@@ -6,6 +6,8 @@ import * as realOs from 'node:os'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, it, mock } from 'bun:test'
+import type { SandboxRuntime } from '../src/sandbox/index.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 // `mock.module` holds for the whole test process and a second one does not
 // undo it: show-info.test.ts, on a shard with this file, met no home. So
@@ -75,7 +77,10 @@ it('the registry reads no user .npmrc with no home', () => {
 })
 
 it('the sandbox is unavailable by name with no home, before the runtime reads one', async () => {
-  const { probeSandbox } = await import('../src/sandbox/index.js')
+  const { probeSandbox } = (await import(path.join(SANDBOX_SRC, 'session.ts'))) as Pick<
+    SandboxRuntime,
+    'probeSandbox'
+  >
   expect(await probeSandbox()).toEqual({
     available: false,
     reason:

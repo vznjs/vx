@@ -13,7 +13,7 @@ import { afterEach, expect, it } from 'bun:test'
 import { addedInput, resolveInputs } from '../src/cache/inputs.js'
 import { ChangeJudge } from '../src/cli/watch-judge.js'
 import { commandWindows } from '../src/orchestrator/index.js'
-import { sandboxRequestFor, sweepPlaceholders } from '../src/sandbox/request.js'
+import { sandboxRequestFor, sweepPlaceholders } from '@vzn/vx-sandbox/testing'
 import { isPlaceholder } from '../src/util/index.js'
 import { gitInit } from './helpers/workspace.js'
 

@@ -1,6 +1,21 @@
 # `src/sandbox/` — the task sandbox
 
-## `src/sandbox/runtime.ts` — sandbox wrapper for per-task isolation
+Core owns `exec.sandbox`: its schema and types (`config.ts`), what a
+grant may name, and the seam a run calls through (`src/sandbox/seam.ts`,
+`SandboxRuntime` in `types.ts`). Running it is a plugin's: the one
+plugin whose `sandbox` field holds a runtime (`@vzn/vx-sandbox`'s
+`sandbox()`), set as the workspace loads (`setSandboxRuntime`; `sandboxRuntime()` reads it
+back, undefined with none). Core
+imports no sandbox and names no plugin (M, 2026-12-20). With none
+declared, `vx lock` refuses nothing (`sandboxConfigRefusal` asks only a
+declared plugin), a run loads each task without its `exec.sandbox`
+(`orchestrator/projects.ts`), and `vx info` says no sandbox plugin is
+declared. The plugin's own verb, `vx setup` (`vx-sandbox/src/setup.ts`),
+readies a machine. Core keeps `paths.ts` and `reach.ts` (the write reach a cache
+save checks) and lends the plugin its internals as `sandboxHost`
+(`host.ts`). Everything below under `vx-sandbox/src/` is the plugin's.
+
+## `vx-sandbox/src/runtime.ts` — sandbox wrapper for per-task isolation
 
 ### Purpose
 
@@ -20,37 +35,37 @@ reported.
 
 ### Files
 
-`sandbox/runtime.ts` wraps and runs one task (`wrapSandboxedCommand`,
+`vx-sandbox/src/runtime.ts` wraps and runs one task (`wrapSandboxedCommand`,
 `runSandboxed`: the wrap, the attempt and its retry, the denials read
 back). It was one 4,500-line file until 2026-11-23, split by code motion
 along its seams; each file below imports only those under it, so no
 import cycle holds them together:
 
-- `sandbox/session.ts` — the run's SRT session: `initSandbox`,
+- `vx-sandbox/src/session.ts` — the run's SRT session: `initSandbox`,
   `resetSandbox` (deferred while a server runs), `probeSandbox`'s memo,
   `releaseBridges` (a task's end), `wrapForTask` (the per-task config a
   wrap holds), and the host helpers SRT runs (the no-op deny scan, the
   env-cut socat) and a hermetic task's reads.
-- `sandbox/probe.ts` — the checks behind `probeSandbox` and their
+- `vx-sandbox/src/probe.ts` — the checks behind `probeSandbox` and their
   reasons in the user's terms (`unavailableReason`, `socketPathRefusal`,
   `thrownReason`).
-- `sandbox/trace.ts` — the Linux tracer: the command's own process group
+- `vx-sandbox/src/trace.ts` — the Linux tracer: the command's own process group
   under vx's observer or strace (`ownGroupCommand`), which one this host
   can run (`traceFor`, `untracedReason`), and SRT's store records
   collected per command (`collectRecords`).
-- `sandbox/bridges.ts` — a task's own proxy front (`ownProxy`) and the
+- `vx-sandbox/src/bridges.ts` — a task's own proxy front (`ownProxy`) and the
   Linux port bridges (`localBinding` out, loopback `network` ports in),
   closed with the task (`closeTaskNet`).
-- `sandbox/tmp.ts` — a task's own TMPDIR and the temp files the
+- `vx-sandbox/src/tmp.ts` — a task's own TMPDIR and the temp files the
   process's `exit` removes.
-- `sandbox/grants.ts` — `resolveSandboxConfig`, grant expansion, the
+- `vx-sandbox/src/grants.ts` — `resolveSandboxConfig`, grant expansion, the
   canonical baselines.
-- `sandbox/seatbelt.ts` — the macOS profile rules vx adds to SRT's.
-- `sandbox/hints.ts` — the notes beside a failure's denials (`addHints`).
+- `vx-sandbox/src/seatbelt.ts` — the macOS profile rules vx adds to SRT's.
+- `vx-sandbox/src/hints.ts` — the notes beside a failure's denials (`addHints`).
 
 Three more companions, split 2026-09-09 as pure code motion:
 
-- `sandbox/violations.ts` — the Linux trace pass, over the observer's
+- `vx-sandbox/src/violations.ts` — the Linux trace pass, over the observer's
   lines or strace's, which share a shape (`deniedCalls`,
   `parseStraceViolations`; a call's result is read at its line's end,
   never from an argv string that spells one; `observedWrites` for the
@@ -58,7 +73,7 @@ Three more companions, split 2026-09-09 as pure code motion:
   report filters (`reportableViolations`: inside the project, a
   withheld linked package, or a write that landed through a widened
   grant anywhere, minus loopback noise, minus the task's `ignore`).
-- `sandbox/binds.ts` — write grants as bwrap can honour them
+- `vx-sandbox/src/binds.ts` — write grants as bwrap can honour them
   (`bindableWrites`), read grants punched around the write grants
   inside them (`punchWritePaths`), and the SRT custom config.
 - `sandbox/paths.ts` — `toRealPath`, `absolutize`, `atOrUnder`,
@@ -66,41 +81,26 @@ Three more companions, split 2026-09-09 as pure code motion:
   `unmountable`, `nameDir` / `wildcardAt` / `globOf` (a project
   directory whose name holds a wildcard, read as a name), `isCredential`
   (a credential-store path no hint grants).
-- `sandbox/deny-scan.ts` — `scopedMandatoryDenies`: SRT's mandatory
+- `vx-sandbox/src/deny-scan.ts` — `scopedMandatoryDenies`: SRT's mandatory
   write denies (`.bashrc`, `.mcp.json`, `.vscode/`, `.git/hooks`, …),
   found within each task's write grants instead of the whole root.
-- `sandbox/srt-seccomp.ts` — SRT's helper binaries as `type: 'file'`
-  imports, apart from `seccomp-helper.ts`: SRT is an optional peer of
-  `@vzn/vx` (2026-12-19; the binary embeds it, npm installs it for no
-  one), so only a sandboxed run imports this file and SRT. Without it, a
-  source run's sandbox probe says which package to add, `vx lock`
-  refuses a network list for the same reason, and a plain task runs.
-- `sandbox/seccomp-helper.ts` — `applySeccompPath`: SRT's Linux
-  `apply-seccomp` helper where a task can exec it. SRT looks beside its
-  own files, then under `npm root -g`; a compiled vx bundles SRT's JS
-  without its `vendor/`, so the published binary found none (0.0.655):
-  no write observer, so a refused write was reported by nothing and one
-  a task swallowed passed, no AF_UNIX block, and an `npm root -g` spawn
-  per sandboxed run (~90 ms). The helper is a `type: 'file'` import,
-  which Bun embeds in the binary; the binary copies it once to
-  `$XDG_CACHE_HOME/vx/helpers/` (`~/.cache`), named by its content hash,
-  and uses it only as this user's own file no one else may write. Where
-  that home cannot be written (a CI container's user with none) it goes
-  to `vx-helpers-<uid>/` under the OS temp dir (`helperDirs`); a temp dir
-  mounted noexec fails the probe, and its reason names the folder and
-  `XDG_CACHE_HOME` (`noExecHint` in `probe.ts`). vx runs
-  these helpers outside the sandbox (the observer's probe, vx-measure), so
-  a write grant at or inside either folder is refused (`refuseStoreWrites`),
-  and one above it (`~/.cache/`) lays the folder back read-only,
-  made first if missing (`helpersUnderWrites`): a task replaced the
-  observer with a script of its size and the next run ran it as the user.
-  The seccomp step runs inside the sandbox, so its file is granted read:
-  under a cache home inside the workspace (`XDG_CACHE_HOME=$PWD/.cache`)
-  it was hidden and every sandboxed task failed exit 127 (2026-12-14). From
-  source the import is the vendored file. `vendor-files.d.ts` types the
-  import (`compiled-sandbox.unsafe.test.ts`, which compiles vx and runs it).
-  `observePath` hands out vx's own observer the same way.
-- `sandbox/observe/vx-observe.c` — the observer (§ The observer), with
+- `vx-sandbox/src/srt-seccomp.ts` — the path of SRT's vendored `apply-seccomp`
+  per architecture (`Bun.resolveSync` into the SRT install), apart from
+  `seccomp-helper.ts` so only a sandboxed run resolves it.
+- `vx-sandbox/src/seccomp-helper.ts` — `applySeccompPath` and `observePath`:
+  SRT's Linux `apply-seccomp` helper and vx's own observer, run in place
+  from the plugin's install. SRT looks beside its own files, then under
+  `npm root -g`; the compiled vx of 0.0.655 bundled SRT's JS without its
+  `vendor/`, found none, and a refused write was reported by nothing.
+  Since the sandbox is a plugin (2026-12-20) both are files of the
+  workspace's install, never embedded in vx, so nothing is copied out
+  (`compiled-sandbox.unsafe.test.ts` compiles vx as the release does and
+  runs a sandboxed task). `embeddedBinaryPath` still hands back a copy
+  where an install dropped the file's mode. vx runs these helpers
+  outside the sandbox (the observer's probe, vx-measure), so a write
+  grant at or inside their folder is refused (`refuseStoreWrites`), and
+  one above it lays the folder back read-only (`helpersUnderWrites`).
+- `vx-sandbox/src/observe/vx-observe.c` — the observer (§ The observer), with
   the two binaries built from it (`scripts/build-observe.ts`) and
   `source.sha256`, the source they were built from.
 
@@ -277,11 +277,8 @@ cannot take fails instead of running on the run's proxy.
 ### Public surface
 
 ```ts
-export interface SandboxAvailability {
-  available: boolean
-  reason: string // empty when available
-}
-
+// SandboxAvailability, SandboxedRunArgs, SandboxedRunResult: core's seam
+// types (src/sandbox/types.ts, § the sandbox half of a request)
 export function probeSandbox(opts?: { weakerNested?: boolean }): Promise<SandboxAvailability>
 export function initSandbox(opts?: {
   allowedDomains?: readonly string[] // the run's union
@@ -308,31 +305,6 @@ export function resolveSandboxConfig(
 // scratchWrites judged, the mountless reported once each; the scratch returned
 export function pendingWriteGrants(config, fs, anchors, within): string[]
 
-export interface SandboxedRunArgs {
-  command: string
-  cwd: string
-  env: NodeJS.ProcessEnv
-  forwardArgs?: readonly string[]
-  onStdout?: (chunk: string) => void
-  onStderr?: (chunk: string) => void
-  liveChildren?: Set<ReturnType<typeof Bun.spawn>>
-  onSpawn?: (pid: number) => void // RunOptions.onSpawn
-  signal?: AbortSignal // ExecuteRequest.signal: once aborted, no tracer retry (B-36)
-  timeoutMs?: number
-  capture?: CaptureConfig
-  baseAllowRead: readonly string[] // node_modules + resolved workspace links
-  baseDenyRead: readonly string[] // [workspaceRoot, ...credential stores] — not its project's neighbours, nor ~/.ssh (L-41)
-  reportWithin: string // projectDir — only denials in here are worth reporting
-  reportLinked: readonly string[] // withheld linked packages (canonical) — reported too
-  keyRoot?: string // a cached task's workspace root: where its pass notes look
-  keyNested?: readonly string[] // the projects nested in its own
-  upstreamOutputs?: readonly string[] // the dependencies' outputs: a write refused there gets a note to run their task, no grant
-  config: ResolvedSandboxConfig // its allowWrite is the task's whole write set; SRT adds its own (§ A task's temp directory)
-}
-
-export interface SandboxedRunResult extends RunResult {
-  violations: SandboxViolation[]
-}
 export function runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRunResult>
 
 // The wrap without the run: the sandboxed command line, the tag its
@@ -1012,7 +984,7 @@ a host with IPv6 is untouched (B-22).
 ### The observer (Linux, 2026-11-18)
 
 A sandboxed task's command runs under `vx-observe`, vx's own program
-(`src/sandbox/observe/vx-observe.c`, 18 KB, no libc), where it ran under
+(`vx-sandbox/src/observe/vx-observe.c`, 18 KB, no libc), where it ran under
 strace. It installs a seccomp filter on the command that hands each file
 call the report reads to a supervisor (`SECCOMP_RET_USER_NOTIF`), which
 lets every call through unchanged: bwrap's mounts enforce, this reports.
@@ -1688,7 +1660,7 @@ no job under dash).
 ### Integration points
 
 - `src/orchestrator/run.ts` calls `prepareSandbox(nodes)`
-  (`sandbox/request.ts`): null when no node declares `exec.sandbox`,
+  (`vx-sandbox/src/request.ts`): null when no node declares `exec.sandbox`,
   else an armer whose `arm()` runs `probeSandbox` + `initSandbox` once,
   on the first sandboxed execution (`execute-task.ts` awaits it before
   the request), or earlier when one is sure to execute (C-76).
@@ -1823,7 +1795,7 @@ which Linux allows inside the namespace, so the list stays wide there:
 on macOS a task under `localBinding` can read a local service vx does
 not key on (B-13).
 
-## `src/sandbox/request.ts` — the sandbox half of a request
+## `vx-sandbox/src/request.ts` — the sandbox half of a request
 
 ### Purpose
 
@@ -1836,6 +1808,9 @@ concern has no cache-key or save logic in it.
 ### Public surface
 
 ```ts
+// The seam's types are core's (src/sandbox/types.ts): those below, and
+// SandboxAvailability, SandboxedNode, SandboxedRunArgs, SandboxedRunResult,
+// OutputOwner, and SandboxRuntime, the object VxPlugin.sandbox holds.
 export interface SandboxArmer {
   arm(): Promise<void>
   readonly armed: boolean
@@ -2120,7 +2095,7 @@ a linked package's nested projects);
 `tests/undeclared-writes.test.ts` for `undeclaredWriteReach`, each
 grant shape.
 
-## `src/sandbox/fix.ts` — the grants a failed run needed
+## `vx-sandbox/src/fix.ts` — the grants a failed run needed
 
 ### Purpose
 

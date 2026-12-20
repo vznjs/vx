@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Builds vx's Linux helpers from their C source:
-// src/sandbox/observe/vx-observe-{x64,arm64} from vx-observe.c and
+// @vzn/vx-sandbox's src/observe/vx-observe-{x64,arm64} from vx-observe.c and
 // src/exec/measure/vx-measure-{x64,arm64} from vx-measure.c.
 //
 //   bun scripts/build-observe.ts
@@ -21,9 +21,11 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const src = path.join(import.meta.dir, '..', 'src')
+// The sandbox plugin's source, through core's own node_modules.
+const sandboxSrc = path.dirname(Bun.resolveSync('@vzn/vx-sandbox', import.meta.dir))
 
 export const HELPERS = [
-  { dir: path.join(src, 'sandbox', 'observe'), name: 'vx-observe' },
+  { dir: path.join(sandboxSrc, 'observe'), name: 'vx-observe' },
   { dir: path.join(src, 'exec', 'measure'), name: 'vx-measure' },
 ] as const
 

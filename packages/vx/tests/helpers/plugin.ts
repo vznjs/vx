@@ -8,7 +8,11 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { definePlugin, type PluginHooks, type VxPlugin } from '../../src/index.js'
-import { PLUGIN_IMPORT } from './core-index.js'
+import { PLUGIN_IMPORT, SANDBOX_INDEX } from './core-index.js'
+
+/** The sandbox runtime the fixtures' `packages()` carries (`PLUGIN_IMPORT`). */
+const SANDBOX_RUNTIME: PluginHooks['sandbox'] =
+  SANDBOX_INDEX === '' ? undefined : (await import(SANDBOX_INDEX)).sandbox().sandbox
 
 let root: string | undefined
 const dirs = new Map<string, string>()
@@ -196,6 +200,7 @@ async function discoverPackages(
 export function packages(deps?: EdgeMap, reach: EdgeMap = {}): VxPlugin {
   return testPlugin('vx-test-packages', {
     discover: (ctx) => discoverPackages(ctx, deps ?? null, reach),
+    ...(SANDBOX_RUNTIME === undefined ? {} : { sandbox: SANDBOX_RUNTIME }),
   })
 }
 
@@ -208,7 +213,7 @@ export function edges(deps: EdgeMap = {}, reach: EdgeMap = {}): VxPlugin {
 export function packagesSource(deps?: EdgeMap, reach: EdgeMap = {}): string {
   return pluginSource(
     'vx-test-packages',
-    `{ discover: (ctx) => (${discoverPackages.toString()})(ctx, ${JSON.stringify(deps ?? null)}, ${JSON.stringify(reach)}) }`,
+    `{ discover: (ctx) => (${discoverPackages.toString()})(ctx, ${JSON.stringify(deps ?? null)}, ${JSON.stringify(reach)})${SANDBOX_INDEX === '' ? '' : ', sandbox: vxTestSandbox().sandbox'} }`,
   )
 }
 

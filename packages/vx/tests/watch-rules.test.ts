@@ -37,6 +37,7 @@ import { writeLocalWorkspace } from './helpers/local-workspace.js'
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
 import { skipAsRoot } from './helpers/nonroot-gate.js'
 import { NOT_CI } from './helpers/watch-loop.js'
+import { SANDBOX_WORKSPACE } from './helpers/core-index.js'
 
 describe('the ignore filter', () => {
   // Every project dir is watched RECURSIVELY, so without this a `bun install`
@@ -368,7 +369,7 @@ describe('sweepConfigs: which projects read what they like', () => {
         await writeFile(path.join(root, 'packages', name, 'package.json'), JSON.stringify({ name }))
         await writeFile(path.join(root, 'packages', name, 'vx.config.mjs'), config)
       }
-      await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+      await Bun.write(path.join(root, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
       await lock(root)
       const metas = await discoverCliProjects(root)
       const swept = await sweepConfigs(metas, root)
@@ -455,7 +456,7 @@ describe("sweepConfigs: a project's inputs stop at a nested project", () => {
         path.join(ui, 'vx.config.mjs'),
         `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } } } }\n`,
       )
-      await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+      await Bun.write(path.join(root, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
       await lock(root)
       const swept = await sweepConfigs(await discoverCliProjects(root), root, {}, [
         'build',
@@ -629,7 +630,7 @@ describe('the recursive root watcher keeps only the events a key can see', () =>
           `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: ['src/**'], workspaceFiles: ${globs} }, outputs: { files: [] }, cache: true } } }\n`,
         )
       }
-      await Bun.write(path.join(wsRoot, '.vx/workspace.mjs'), 'export default {}\n')
+      await Bun.write(path.join(wsRoot, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
       await lock(wsRoot)
       const projects = await discoverCliProjects(wsRoot)
       const swept = await sweepConfigs(projects, wsRoot)

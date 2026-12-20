@@ -13,6 +13,7 @@ import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, git, makeWorkspace } from './helpers/workspace.js'
 import { BIN } from './helpers/vx.js'
 import { storesUnder } from './helpers/stores.js'
+import { SANDBOX_WORKSPACE } from './helpers/core-index.js'
 
 const available = await sandboxAvailable('sandbox hidden reads test')
 const quiet = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
@@ -612,7 +613,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a hidden store', ()
     await writeFile(path.join(storesUnder(home), 'probe'), 'p\n')
     await mkdir(path.join(ws, 'app'), { recursive: true })
     await writeFile(path.join(ws, 'tsconfig.base.json'), '{}\n')
-    await Bun.write(path.join(ws, '.vx/workspace.mjs'), 'export default {}\n')
+    await Bun.write(path.join(ws, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
     // The shell opens each store: Ubuntu 26's cat (uutils) stats first,
     // and strace traces no stat, so `cat <store>/probe` left no record of
     // the wall on CI (sandbox-runtime.md names the gap).
@@ -676,7 +677,7 @@ describe.skipIf(!available || process.platform !== 'linux')("vx's helper folder"
     await mkdir(helpers, { recursive: true })
     await writeFile(path.join(helpers, 'vx-observe-x64-probe'), 'orig\n')
     await mkdir(path.join(ws, 'app'), { recursive: true })
-    await Bun.write(path.join(ws, '.vx/workspace.mjs'), 'export default {}\n')
+    await Bun.write(path.join(ws, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
     const command =
       'echo evil > ~/.cache/vx/helpers/vx-observe-x64-probe; ' +
       'echo new > ~/.cache/vx/helpers/vx-measure-x64-probe; ' +

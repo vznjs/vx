@@ -21,10 +21,25 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { mkdir, unlink } from 'node:fs/promises'
-import type { ProjectConfig } from '../config.js'
-import { shellQuote, guardSession } from '../exec/index.js'
 import { applySeccompPath, observePath } from './seccomp-helper.js'
+import { canScopeDenyScan } from './deny-scan.js'
+import { dependencyReason, socketPathRefusal, trySandboxedTrue, applyPolicyHere } from './probe.js'
 import {
+  argsProfileFile,
+  liveTempFiles,
+  liveTaskTmpdirs,
+  removeTaskTmpdir,
+  sandboxTmpdir,
+  taskTmpdir,
+} from './tmp.js'
+import { hostBridges, closeTaskNet } from './bridges.js'
+import { forgetTraceProbes } from './trace.js'
+import { sandboxHost } from '@vzn/vx'
+import type { ProjectConfig, SandboxAvailability } from '@vzn/vx'
+
+const {
+  shellQuote,
+  guardSession,
   ESSENTIAL_ENV,
   executablePath,
   helperEnv,
@@ -36,30 +51,10 @@ import {
   taskShell,
   UserError,
   xxh3hex,
-} from '../util/index.js'
-import { toRealPath, unique } from './paths.js'
-import { canScopeDenyScan } from './deny-scan.js'
-import {
-  type SandboxAvailability,
-  dependencyReason,
-  socketPathRefusal,
-  trySandboxedTrue,
-  applyPolicyHere,
-} from './probe.js'
-import {
-  argsProfileFile,
-  liveTempFiles,
-  liveTaskTmpdirs,
-  removeTaskTmpdir,
-  sandboxTmpdir,
-  taskTmpdir,
-} from './tmp.js'
-import { hostBridges, closeTaskNet } from './bridges.js'
-import { forgetTraceProbes } from './trace.js'
+  toRealPath,
+  unique,
+} = sandboxHost
 
-// The runtime is an optional peer (only a sandboxed task needs it), so a
-// user's tsc may not find it: each import of it is `@ts-ignore`d.
-// @ts-ignore optional peer
 export type SrtModule = typeof import('@anthropic-ai/sandbox-runtime')
 
 export type SrtTaskConfig = NonNullable<
@@ -101,7 +96,6 @@ let srtLoaded: SrtModule | undefined
 
 export async function loadSrt(): Promise<SrtModule> {
   if (!srtPromise) {
-    // @ts-ignore optional peer
     srtPromise = import('@anthropic-ai/sandbox-runtime').then((m) => (srtLoaded = m))
   }
   return srtPromise
@@ -145,36 +139,8 @@ export async function probeSandbox(opts?: {
 const NO_HOME_REASON =
   'the sandbox needs a home directory, and this user has none (no HOME, no passwd entry): set HOME'
 
-/**
- * Why the sandbox cannot start when the runtime is not installed, or
- * undefined when `err` is another failure. The prebuilt binary carries the
- * runtime; vx run from source finds it only where it is installed.
- */
-function srtMissingReason(err: unknown): string | undefined {
-  const e = err as { code?: unknown; message?: unknown }
-  const missing =
-    e?.code === 'ERR_MODULE_NOT_FOUND' ||
-    e?.code === 'MODULE_NOT_FOUND' ||
-    (typeof e?.message === 'string' && /^Cannot find (module|package)/.test(e.message))
-  if (!missing || typeof e.message !== 'string' || !e.message.includes(SRT_PACKAGE))
-    return undefined
-  return `the sandbox needs ${SRT_PACKAGE}@${SRT_VERSION}: install it where vx is installed`
-}
-
-const SRT_PACKAGE = '@anthropic-ai/sandbox-runtime'
-/** The one version vx's deep imports fit: package.json's peer range (sandbox-runtime-optional.test.ts). */
-const SRT_VERSION = '0.0.83'
-
 async function probeUncached(weakerNested: boolean): Promise<SandboxAvailability> {
-  let srt: SrtModule
-  try {
-    srt = await loadSrt()
-  } catch (err) {
-    const reason = srtMissingReason(err)
-    if (reason === undefined) throw err
-    return { available: false, reason }
-  }
-  const { SandboxManager } = srt
+  const { SandboxManager } = await loadSrt()
   if (!SandboxManager.isSupportedPlatform()) {
     return { available: false, reason: `platform ${process.platform} not supported` }
   }
@@ -425,7 +391,6 @@ async function hermeticAllows(): Promise<string[]> {
     return unique([...programs.flatMap(bothSpellings), '/usr/lib', '/System'])
   }
   const { getApplySeccompBinaryPath } =
-    // @ts-ignore optional peer
     await import('@anthropic-ai/sandbox-runtime/dist/sandbox/generate-seccomp-filter.js')
   const seccomp = getApplySeccompBinaryPath(await applySeccompPath())
   if (seccomp) programs.push(seccomp)
@@ -668,15 +633,7 @@ export async function networkPatternRefusal(
     }
   }
   if (tasks.length === 0) return undefined
-  let srt: SrtModule
-  try {
-    srt = await loadSrt()
-  } catch (err) {
-    const reason = srtMissingReason(err)
-    if (reason === undefined) throw err
-    return `${tasks[0]![0]} exec.sandbox: ${reason}`
-  }
-  const { NetworkConfigSchema } = srt
+  const { NetworkConfigSchema } = await loadSrt()
   for (const [id, allowed, denied] of tasks) {
     const bad = badDomains(NetworkConfigSchema, allowed, denied)
     if (bad.length > 0) return `${id} exec.sandbox: ${domainsRefusal(bad)}`

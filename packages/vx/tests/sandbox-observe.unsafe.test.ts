@@ -1,4 +1,4 @@
-// vx's own observer (`src/sandbox/observe/vx-observe.c`) in strace's place.
+// vx's own observer (`vx-sandbox/src/observe/vx-observe.c`) in strace's place.
 // On Linux a sandboxed task ran under strace for the report of the reads
 // the sandbox refused: a stop at every call of a new process until its
 // first traced one (3.5 ms of each Bun or Node spawn), and two at each
@@ -13,11 +13,11 @@ import { existsSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { initSandbox, resetSandbox } from '../src/sandbox/session.js'
-import { resolveSandboxConfig } from '../src/sandbox/grants.js'
-import { runSandboxed, wrapSandboxedCommand } from '../src/sandbox/runtime.js'
-import { untracedReason } from '../src/sandbox/trace.js'
-import { releaseBridges } from '../src/sandbox/index.js'
+import { initSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
+import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
+import { runSandboxed, wrapSandboxedCommand } from '@vzn/vx-sandbox/testing'
+import { untracedReason } from '@vzn/vx-sandbox/testing'
+import { releaseBridges } from '@vzn/vx-sandbox/testing'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 
 const available = await sandboxAvailable('sandbox observer test')

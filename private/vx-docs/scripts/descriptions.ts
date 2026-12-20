@@ -89,6 +89,8 @@ export const DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Move a Turborepo, Nx, Vite Task or package.json scripts repo to vx with one command, or run it on vx as it is while you try vx.',
   'plugins/vx-otel/':
     'Send every vx run, its tasks, metrics and logs to any OpenTelemetry backend over OTLP.',
+  'plugins/vx-sandbox/':
+    'Run each task in a sandbox that shows it only the files and hosts you grant, and names what it reached for outside them.',
   'plugins/vx-reapi/':
     'Use a Bazel Remote Execution API server, such as BuildBuddy or Buildbarn, as vx’s remote cache or to run tasks on its workers.',
   'switchboard/':

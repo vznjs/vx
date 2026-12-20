@@ -27,7 +27,7 @@ the workspace root (2026-10-13).
 
 Pipeline stages a plugin can fill, in order: `config` → `discover` → `project` →
 `graph` → `key` → `fingerprint` → `measures` → `schedule` → `admit` → `executor` /
-`cache` → `telemetry` / `output`, with `setup` / `teardown` around the run, plus
+`sandbox` / `cache` → `telemetry` / `output`, with `setup` / `teardown` around the run, plus
 `commands` (CLI verbs). Design: `docs/design/pipeline-2026-09.md`.
 
 Decision drivers, in order: **performance, modularity, extensibility.**
@@ -77,10 +77,12 @@ packages/vx/            @vzn/vx core (src/ + tests/ + docs/); paths below relati
                         remote hits
   src/index-db/         cache.db's one schema and SQLite helpers, below cache, memo and history
   src/exec/             runner (Bun.spawn), env isolation, kill tree, the executor contract
-  src/sandbox/          a task's sandbox: request in (grants, binds), run under bwrap/seatbelt,
-                        result plus violations out; the grants a failure needed (fix.ts)
+  src/sandbox/          the sandbox seam: exec.sandbox's config and types stay in core; seam.ts calls
+                        the one declared runtime, host.ts lends the plugin core's internals
   src/util/             incl. timing.ts (`VX_DEBUG_TIMING=1` stage table)
 packages/vx-reapi       Bazel REAPI plugin: remote cache + remote execution
+packages/vx-sandbox     sandbox(): runs exec.sandbox (M 2026-12-20: core depends on no sandbox): request
+                        in (grants, binds), run under bwrap/seatbelt, result plus violations out; fix.ts
 packages/vx-otel        OpenTelemetry telemetry plugin (no SDK dep)
 packages/vx-ci      GitHub Actions job summary plugin
 packages/vx-migrate     adoption, one package (2026-09-11): `turbo()` runs a Turbo repo unchanged (turbo.json +
@@ -139,7 +141,7 @@ packages import core only via `@vzn/vx` (`tests/package-boundaries.unsafe.test.t
   `bun packages/vx/src/bin.ts pipeline queue`, is for diagnosing a red CI.
   It refuses a Bun below `engines.bun` first (`check.bun.version`, item 575).
 - Before merging, run the built-in `code-review` skill on the PR; add
-  `security-review` when it touches the zygote, `src/sandbox/` or the
+  `security-review` when it touches the zygote, `src/sandbox/`, `packages/vx-sandbox` or the
   lock files (`.vx/*.lock`, `vx lock`); use `dataviz` for any site
   chart. Project skills in `.claude/skills/`: `add-conformance-case`,
   `thread-handoff` (org/handoff/<stream>.md on rotation), `docs-change`.

@@ -5,7 +5,8 @@ description: Run a task where only the workspace files you declared exist, so an
 
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
 import { sandboxWalls } from '../../../components/docs/pictures/sandboxing.js'
-import { Aside } from '@astrojs/starlight/components'
+import { Aside, Steps } from '@astrojs/starlight/components'
+import PmAdd from '../../../components/docs/PmAdd.astro'
 import { GraphStory, RunTable, sandboxReads } from '../../../components/motion'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Compare, Takeaway, NextStep } from '../../../components/learn'
 
@@ -194,6 +195,27 @@ build: {
 </Concept>
 
 ## Turn it on
+
+<Steps>
+
+1. Install the sandbox plugin next to vx:
+
+   <PmAdd pkgs="@vzn/vx-sandbox" dev />
+
+2. Call it in `plugins`:
+
+   ```ts title=".vx/workspace.ts" ins={2,5}
+   import { defineWorkspace } from '@vzn/vx/config'
+   import { sandbox } from '@vzn/vx-sandbox'
+
+   export default defineWorkspace({
+     plugins: [sandbox()],
+   })
+   ```
+
+</Steps>
+
+Without it, vx runs each task as written, without its `sandbox`. On CI, run `vx setup` before vx to install the OS sandbox ([vx-sandbox](../../plugins/vx-sandbox/#set-up-a-machine-vx-setup)).
 
 Add `sandbox` to a task's `exec`. An empty one, `sandbox: {}`, grants nothing in the workspace: not even the task's own folder.
 
@@ -523,7 +545,7 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 
 | Platform | Needs |
 | --- | --- |
-| Linux | `bubblewrap` (`bwrap`), `socat` and `ripgrep` (`rg`). vx names an undeclared read itself (Linux 5.5), or with `strace`. |
+| Linux | `bubblewrap` (`bwrap`), `socat` and `ripgrep` (`rg`); `vx setup` installs them. vx names an undeclared read itself (Linux 5.5), or with `strace`. |
 | macOS | The system sandbox, built in. Its report can miss a line under load; the refusal never does. |
 
 `vx info` says whether this machine can sandbox.
@@ -538,7 +560,7 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 ### Common problems
 
 - **`write /proc/self/uid_map: Operation not permitted`.** You are root in a container. Run as a normal user, or set `weakerWhenNested: true`.
-- **`the sandbox needs @anthropic-ai/sandbox-runtime@0.0.83`.** No prebuilt vx fits this machine, so vx runs from source. Install that package where vx is installed.
+- **A task's `sandbox` does nothing.** No sandbox plugin is declared. Install `@vzn/vx-sandbox` and add `sandbox()` to `plugins` in `.vx/workspace.ts`.
 - **`bwrap: No permissions to create new namespace`.** The container's default profiles forbid it. Start it with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined`.
 - **`File exists` or `Not a directory` from the task's own `mkdir`.** A write grant with no trailing slash is a file. Write `'coverage/'`.
 - **A file the task creates later is refused on Linux** ("Read-only file system") under a glob outside the project (`~/.cache/tool/*.log`). Grant its folder: `'~/.cache/tool/'`.

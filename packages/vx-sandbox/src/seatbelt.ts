@@ -4,10 +4,13 @@
 
 import path from 'node:path'
 import { lstatSync } from 'node:fs'
-import type { ResolvedSandboxConfig } from '../exec/index.js'
-import { notify, UserError } from '../util/index.js'
 import type { TaskSandboxConfig } from './binds.js'
-import {
+import { sandboxHost } from '@vzn/vx'
+import type { ResolvedSandboxConfig } from '@vzn/vx'
+
+const {
+  notify,
+  UserError,
   atOrUnder,
   localBindingOn,
   loopbackPorts,
@@ -15,7 +18,7 @@ import {
   namedPath,
   toRealPath,
   unique,
-} from './paths.js'
+} = sandboxHost
 
 /**
  * macOS: a grant's escaped bracket as seatbelt's SRT can read it. vx hands

@@ -328,3 +328,23 @@ export type {
 
 // The serializable per-task views.
 export type { TaskView, OutcomeView } from './report/index.js'
+// The sandbox seam: a sandbox plugin fills
+// `VxPlugin.sandbox` with a `SandboxRuntime`, built on `sandboxHost`.
+export {
+  sandboxHost,
+  type DependencyReads,
+  type OutputOwner,
+  type Placeholder,
+  type ReadableDep,
+  type SandboxArmer,
+  type SandboxAvailability,
+  type SandboxedNode,
+  type SandboxedRunArgs,
+  type SandboxedRunResult,
+  type SandboxRequest,
+  type SandboxRuntime,
+  type WithheldLink,
+  type WriteReach,
+} from './sandbox/index.js'
+export type { StreamTally } from './exec/index.js'
+export type { EmbeddedBinary } from './util/index.js'

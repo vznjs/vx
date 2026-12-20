@@ -6,9 +6,9 @@ import { realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { initSandbox, resetSandbox } from '../src/sandbox/session.js'
-import { resolveSandboxConfig } from '../src/sandbox/grants.js'
-import { runSandboxed } from '../src/sandbox/runtime.js'
+import { initSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
+import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
+import { runSandboxed } from '@vzn/vx-sandbox/testing'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 
 const available = await sandboxAvailable('sandbox arg-too-long test')

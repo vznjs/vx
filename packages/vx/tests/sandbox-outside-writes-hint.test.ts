@@ -5,8 +5,8 @@ import { realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
-import { othersOutputsAt } from '../src/sandbox/fix.js'
-import { outsideWritesHint } from '../src/sandbox/hints.js'
+import { othersOutputsAt } from '@vzn/vx-sandbox/testing'
+import { outsideWritesHint } from '@vzn/vx-sandbox/testing'
 
 describe('the refused outside writes hint', () => {
   // Not under the host temp root (a write there is told to use $TMPDIR),

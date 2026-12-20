@@ -9,8 +9,10 @@
 // from vx. The file's words are put back in the line for those edits and
 // written to vx's own file before the spawn (`collapseArgsProfile`).
 import { closeSync, fstatSync, openSync, readFileSync, statSync, writeSync } from 'node:fs'
-import { shellQuote } from '../exec/index.js'
 import { SHELL_WORD, unquoted } from './binds.js'
+import { sandboxHost } from '@vzn/vx'
+
+const { shellQuote } = sandboxHost
 
 /** SRT's `renderBwrapInvocation` when the mounts go through a file. */
 const ARGS_FORM =

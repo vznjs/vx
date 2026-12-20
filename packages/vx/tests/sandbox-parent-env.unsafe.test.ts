@@ -11,6 +11,7 @@ import path from 'node:path'
 import { afterAll, describe, expect, it } from 'bun:test'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { skipAsRoot } from './helpers/nonroot-gate.js'
+import { SANDBOX_WORKSPACE } from './helpers/core-index.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
 const available = await sandboxAvailable('sandbox parent env test')
@@ -39,7 +40,7 @@ describe.skipIf(!available)("a task and vx's own environment", () => {
       path.join(ws, 'package.json'),
       JSON.stringify({ name: 'r', private: true, workspaces: ['packages/*'] }),
     )
-    await Bun.write(path.join(ws, '.vx/workspace.mjs'), 'export default {}\n')
+    await Bun.write(path.join(ws, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
     await writeFile(path.join(ws, 'packages', 'a', 'package.json'), JSON.stringify({ name: 'a' }))
     await writeFile(path.join(ws, 'packages', 'a', 'canary.pat'), `${canary}\n`)
     await writeFile(

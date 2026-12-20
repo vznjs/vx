@@ -5,8 +5,6 @@
 // on a laptop. index.ts checks its options everywhere.
 import { appendFile, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { homedir } from 'node:os'
-import path from 'node:path'
 import { definePlugin, type VxPlugin } from '@vzn/vx'
 import { githubBranch } from './cache-scope.js'
 
@@ -39,19 +37,6 @@ export function github(options: GithubPluginOptions = {}): VxPlugin | undefined 
   if (process.env['GITHUB_ACTIONS'] !== 'true') return undefined
   // Its options were checked by index.ts's github(), the only caller.
   return definePlugin(import.meta, {
-    commands: {
-      // Kept where actions/cache can save it: a hit installs the packages from
-      // it, no index fetch (14 to 52 s).
-      setup: {
-        description: 'github: install and prove the sandbox runtime on this runner',
-        run: async (argv) =>
-          (await import('./setup.js')).runSetup(
-            'github',
-            argv,
-            path.join(homedir(), '.cache', 'vx', 'setup-debs'),
-          ),
-      },
-    },
     async config(workspace, ctx) {
       if (options.cacheScope === false) return
       ctx.setBranch(await githubBranch(process.env, workspace.baseBranch, (m) => ctx.warn(m)))

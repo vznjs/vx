@@ -12,17 +12,11 @@ import { BlockList, type Socket } from 'node:net'
 async function loadProxyParts() {
   // Literal specifiers: `bun build --compile` embeds only what it can see.
   const [http, socks, mux, pattern, parent, address] = await Promise.all([
-    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/http-proxy.js'),
-    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/socks-proxy.js'),
-    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/mux-proxy.js'),
-    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/domain-pattern.js'),
-    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/parent-proxy.js'),
-    // @ts-ignore optional peer (session.ts)
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/address.js'),
   ])
   return { http, socks, mux, pattern, parent, address }

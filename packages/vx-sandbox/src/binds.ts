@@ -18,7 +18,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
-import {
+import { rootConfigPaths } from './deny-scan.js'
+import { sandboxHost } from '@vzn/vx'
+import type { ResolvedSandboxConfig, SandboxedRunArgs } from '@vzn/vx'
+
+const {
   atOrUnder,
   isMountableLiteral,
   localBindingOn,
@@ -27,15 +31,18 @@ import {
   wildcardAt,
   toRealPath,
   unique,
-} from './paths.js'
-import { lstatOrAbsent, notify, statOrAbsent, UserError } from '../util/index.js'
-import { rootConfigPaths } from './deny-scan.js'
-import { dropStage, holdStage, removeStage, renameDirAcross, stagePutBack } from '../cache/index.js'
-import { shellQuote } from '../exec/index.js'
-import type { ResolvedSandboxConfig } from '../exec/index.js'
-import type { SandboxedRunArgs } from './runtime.js'
+  lstatOrAbsent,
+  notify,
+  statOrAbsent,
+  UserError,
+  dropStage,
+  holdStage,
+  removeStage,
+  renameDirAcross,
+  stagePutBack,
+  shellQuote,
+} = sandboxHost
 
-// @ts-ignore the runtime is an optional peer: a user's tsc without it must pass
 type SrtModule = typeof import('@anthropic-ai/sandbox-runtime')
 type SrtTaskConfig = NonNullable<Parameters<SrtModule['SandboxManager']['wrapWithSandbox']>[2]>
 

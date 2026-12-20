@@ -16,6 +16,7 @@ import { run } from './helpers/orchestrator.js'
 import { killIfAlive, waitForDead } from './helpers/alive.js'
 import { rng } from './helpers/rng.js'
 import { gitInitCommit } from './helpers/workspace.js'
+import { SANDBOX_WORKSPACE } from './helpers/core-index.js'
 
 const silent: Logger = {
   status: () => undefined,
@@ -65,7 +66,7 @@ async function scenario(seed: number, iter: number, stopAt?: number): Promise<st
   await mkdir(p, { recursive: true })
   await mkdir(pids)
   await writeFile(path.join(root, 'package.json'), '{"name":"fx","workspaces":["packages/*"]}')
-  await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+  await Bun.write(path.join(root, '.vx/workspace.mjs'), SANDBOX_WORKSPACE)
   await writeFile(path.join(p, 'package.json'), '{"name":"p"}')
   const n = 2 + Math.floor(rnd() * 6)
   const kinds: string[] = []

@@ -10,10 +10,16 @@ import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { formatBytes } from '../src/util/index.js'
 import { ulid } from '../src/util/ulid.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 import { moduleSection } from './helpers/module-page.js'
 
 const pkg = path.resolve(import.meta.dir, '..')
 const read = (rel: string) => readFileSync(path.join(pkg, rel), 'utf8')
+/** A source file by its module-page key: `vx-sandbox/x.ts` is the sandbox plugin's. */
+const source = (key: string) =>
+  key.startsWith('vx-sandbox/')
+    ? readFileSync(path.join(SANDBOX_SRC, key.slice('vx-sandbox/'.length)), 'utf8')
+    : read(`src/${key}`)
 
 /** Top-level field names of `interface <name> {…}` in a doc block or a source file. */
 function interfaceFields(text: string, name: string): string[] {
@@ -115,10 +121,10 @@ const SHAPES: ReadonlyArray<[source: string, name: string]> = [
   ['cli/plugin-commands.ts', 'ResolvedPluginCommand'],
   ['cli/plugin-commands.ts', 'UnresolvedPluginCommand'],
   ['orchestrator/admission.ts', 'AdmissionArgs'],
-  ['sandbox/request.ts', 'SandboxArmer'],
-  ['sandbox/request.ts', 'SandboxRequest'],
-  ['sandbox/request.ts', 'Placeholder'],
-  ['sandbox/request.ts', 'SandboxRunUnion'],
+  ['sandbox/types.ts', 'SandboxArmer'],
+  ['sandbox/types.ts', 'SandboxRequest'],
+  ['sandbox/types.ts', 'Placeholder'],
+  ['vx-sandbox/request.ts', 'SandboxRunUnion'],
   ['cache/git-inputs.ts', 'GitEnumeration'],
   ['cli/upgrade.ts', 'SignedRelease'],
   ['cli/upgrade.ts', 'ManagedInstall'],
@@ -147,10 +153,10 @@ const SHAPES: ReadonlyArray<[source: string, name: string]> = [
 ]
 
 describe('a module page declares an interface with the fields the module has', () => {
-  for (const [source, name] of SHAPES) {
-    it(`the page's ${name} is src/${source}'s`, () => {
-      const doc = interfaceFields(moduleSection(source), name)
-      const src = interfaceFields(read(`src/${source}`), name)
+  for (const [file, name] of SHAPES) {
+    it(`the page's ${name} is ${file}'s`, () => {
+      const doc = interfaceFields(moduleSection(file), name)
+      const src = interfaceFields(source(file), name)
       expect(src.length).toBeGreaterThan(0)
       expect(doc).toEqual(src)
     })
@@ -181,7 +187,7 @@ describe('a module page quotes a constant or a regex the module has', () => {
   })
 
   it("schema.md's credential stores are CREDENTIAL_STORES", () => {
-    const src = read('src/sandbox/request.ts')
+    const src = source('vx-sandbox/request.ts')
     const arr = /export const CREDENTIAL_STORES = \[([\s\S]*?)\n\]/.exec(src)
     expect(arr).not.toBeNull()
     const constant = [...arr![1]!.replace(/\/\/.*$/gm, '').matchAll(/'([^']+)'/g)].map((m) => m[1]!)

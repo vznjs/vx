@@ -135,7 +135,7 @@ export const GROUPS: Group[] = [
   {
     id: 'run',
     title: 'Run',
-    hooks: ['executor', 'output'],
+    hooks: ['executor', 'sandbox', 'output'],
     line: "Distributed task execution boots workers as needed; outputs land in the cache, and each task's time streams to history.",
     tone: 'dte',
   },

@@ -46,7 +46,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       # `release.github.tag` declares `exec.sandbox`: the runtime, as @vzn/vx-ci sets it up.
-      - run: bun packages/vx/src/bin.ts setup github
+      - run: bun packages/vx/src/bin.ts setup
 
       # Pick the commit, decide the version, write the notes, tag, release
       # and dispatch npm.yml, which builds and publishes it

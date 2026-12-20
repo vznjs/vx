@@ -16,6 +16,7 @@ specifier — enforced by `tests/package-boundaries.unsafe.test.ts`):
 | `packages/vx`                | `@vzn/vx` — the core runner. Everything below in this doc.                                                                                                                       |
 | `packages/vx-otel`           | `@vzn/vx-otel` — `otel()` telemetry plugin, OTLP/HTTP JSON traces, metrics and logs, zero SDK deps                                                                               |
 | `packages/vx-reapi`          | `@vzn/vx-reapi` — `reapi()` plugin: remote cache (Bazel AC/CAS) + remote execution over REAPI v2                                                                                 |
+| `packages/vx-sandbox`        | `@vzn/vx-sandbox` — `sandbox()` plugin: runs each task's `exec.sandbox` (bwrap on Linux, seatbelt on macOS)                                                                      |
 | `packages/vx-ci`             | `@vzn/vx-ci` — `github()` telemetry plugin: the GitHub Actions job summary                                                                                                       |
 | `packages/vx-history`        | `@vzn/vx-history` — `schedule` + `admit` + `commands` plugin: order by the critical path learned from run history, pack by what past executions used, `vx history`               |
 | `packages/vx-migrate`        | `@vzn/vx-migrate` — adoption: `turbo()` / `nx()` project-stage plugins, `nx-exec` (one Nx executor per process), `turboCache()` / `nxCache()` cache plugins, the migrate CLI     |
@@ -36,7 +37,7 @@ specifier — enforced by `tests/package-boundaries.unsafe.test.ts`):
 | `private/vx-history-service` | vznjs's own history server deploy: `@vzn/vx-history-server`'s worker with this repo's `ALLOW`, built by Workers Builds (private)                                                 |
 
 Core never imports a sibling package. The integrations reach core
-through two seams: the public API (59 runtime symbols, a deliberate
+through two seams: the public API (60 runtime symbols, a deliberate
 snapshot) and the plugin capabilities (below).
 
 ## Module map
@@ -196,6 +197,7 @@ the result. The capabilities:
 | `admit`       | pipeline stage | at every local dispatch: may this ready task start now beside the tasks running here (`ctx.running`, `ctx.concurrency`)? Synchronous and cheap; all answering plugins must admit; a throw is reported once and the plugin admits from then on; restore-tier hits, pooled tasks and groups are never asked nor listed as running. Core keeps no notion of what a task needs — `@vzn/vx-history` packs what its past executions used                                                                                                                                                                                                                                                                                                                                                                             |
 | `commands`    | CLI            | `{ verb: { description, run(argv, ctx) } }` (an array is refused) — consulted for a verb core does not know, when the cwd is inside a workspace declaring the plugin; `vx help` lists them                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `executor`    | behavior       | returns a `TaskExecutor` or declines. Consulted once per run; ALL kept in declaration order; each task is PLACED once before scheduling on the first that may take it (a `remote` executor is skipped for a task pinned local — persistent, `exec.sandbox`, `exec.remote: false`, a runtime probe in the key, or a dependant of a pinned task other than by a probe — then `accepts()` decides), and an executor with a `capacity` gets its own scheduler pool; core's own `localExecutor()` is appended at the TAIL, so a task every plugin declines runs here, unless an `exclusive` executor lifts every pin and refuses the run for a task that would land here                                                                                                                                            |
+| `sandbox`     | behavior       | a `SandboxRuntime` object that runs each task's `exec.sandbox` (M, 2026-12-20: core depends on no sandbox). One plugin per workspace; set as the workspace loads; with none, a run runs each task without its `exec.sandbox`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `cache`       | behavior       | returns a `CacheLayer` or declines. ALL kept in declaration order and CHAINED (lookup walks, save reaches all, the first owns the run index); the host's local store is appended at the TAIL, and a layer wrapping that handle subsumes it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `telemetry`   | observe-only   | returns `TelemetrySink`(s) or declines. ALL plugins' sinks are additive; a sink receives plain-data records (shared, frozen) and holds no run handle                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `output`      | terminal       | returns a `Logger` (the contract `run({ log })` takes) or declines. The first plugin, in declaration order, that returns one draws the run in place of core's renderer; never asked when an embedder passes `log`. A throw or a rejection hands the rest of the run back to core with one warning; a hook silent for 3 s is passed over                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -353,9 +355,9 @@ never branches on layering.
   The spawn retains no output: chunks reach the caller through the
   live callbacks, and the logger keeps the one bounded tail.
 
-- **`runSandboxed`** (`sandbox/runtime.ts`) — opt-in per-task
-  sandboxing via `@anthropic-ai/sandbox-runtime`, activated by a
-  `exec.sandbox` block in the task config. Fail-on-violation policy.
+- **`runSandboxed`** (`@vzn/vx-sandbox`, the `sandbox` seam) — opt-in
+  per-task sandboxing via `@anthropic-ai/sandbox-runtime`, activated by a
+  `exec.sandbox` block in the task config and the declared `sandbox()`. Fail-on-violation policy.
   Without that block, tasks run unsandboxed and under-declared
   `inputs.files` silently produce stale cache hits — the
   standard task-runner tradeoff (Turbo and Nx behave the same).
@@ -769,7 +771,7 @@ architecture:
   plugin system (`VxPlugin`) fills the pipeline stages (`config`,
   `discover`, `project`, `graph`, `key`, `fingerprint`, `measures`,
   `schedule`, `admit`),
-  `executor`, `cache`, `telemetry`, `output`, `setup` / `teardown` and CLI
+  `executor`, `sandbox`, `cache`, `telemetry`, `output`, `setup` / `teardown` and CLI
   `commands`: a `project` stage may add, remove or edit tasks, and an
   executor changes where a command runs, never the command.
   Presets-as-imports cover config reuse.

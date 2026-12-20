@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { loadWorkspaceConfig } from '../src/workspace/project-loader.js'
+import { SANDBOX_SRC } from './helpers/core-index.js'
 
 const SRC = path.join(import.meta.dir, '..', 'src')
 
@@ -24,7 +25,8 @@ function sourceFiles(dir: string): string[] {
 
 it('the members the guard reads are every `Bun.<name>` src/ reads, no more', () => {
   const read = new Set<string>()
-  for (const file of sourceFiles(SRC)) {
+  // The sandbox plugin is vx's own code too, loaded beside the workspace config.
+  for (const file of [...sourceFiles(SRC), ...sourceFiles(SANDBOX_SRC)]) {
     for (const m of readFileSync(file, 'utf8').matchAll(/\bBun\.([A-Za-z_$][\w$]*)/g)) {
       read.add(m[1]!)
     }
