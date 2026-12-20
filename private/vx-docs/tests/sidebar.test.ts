@@ -29,6 +29,7 @@ const DOCS_GROUPS = [
   'Define tasks',
   'Run tasks',
   'Cache results',
+  'Sandboxing',
   'Run on CI',
   'Distributed task execution',
   'Extend vx',
