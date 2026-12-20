@@ -754,6 +754,41 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
     expect(await run(pnpm())).toContain("packages/a's is-number 5.0.0 is not installed")
   })
 
+  // pnpm 12.18: a checkout removed packages/b (its gitignored node_modules
+  // stayed), and a filtered install kept b's record and what b reached:
+  // "ms@2.1.3 is installed, and the lockfile does not list it", while pnpm
+  // said "Already up to date".
+  it('takes the record of a workspace the lockfile no longer has', async () => {
+    const record = pnpmLock('5.0.0')
+      .replace(
+        '\npackages:\n',
+        '\n  packages/b:\n    dependencies:\n      ms:\n        specifier: 2.1.3\n        version: 2.1.3\n\npackages:\n',
+      )
+      .replace(
+        '\nsnapshots:\n',
+        '\n  ms@2.1.3:\n    resolution: {integrity: sha512-ms}\n\nsnapshots:\n',
+      )
+      .concat('\n  ms@2.1.3: {}\n')
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': pnpmLock('5.0.0'),
+      'node_modules/.pnpm/lock.yaml': record,
+    })
+    await mkdir(path.join(root, 'packages', 'b', 'node_modules'), { recursive: true })
+    expect(await run(pnpm())).toBe('ok')
+    // CONTROL: the same package reached from a workspace the lockfile has.
+    await write({
+      'node_modules/.pnpm/lock.yaml': record
+        .replace('  packages/b:\n', '  .:\n')
+        .replace('  .: {}\n', ''),
+    })
+    expect(await run(pnpm())).toContain('is installed, and the lockfile does not list it')
+    // CONTROL: the root counts even where the lockfile lists no `.`.
+    await write({ 'pnpm-lock.yaml': pnpmLock('5.0.0').replace('  .: {}\n', '') })
+    expect(await run(pnpm())).toContain('is installed, and the lockfile does not list it')
+  })
+
   // pnpm 11.28 keeps what an earlier install recorded for a workspace a
   // `--filter` install left out: after a checkout, every run was refused
   // over a workspace never installed.
