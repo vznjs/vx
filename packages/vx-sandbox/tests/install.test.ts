@@ -107,6 +107,22 @@ it('gives the fetched packages back to the job by id, and as root leaves them', 
   expect(asRoot.ran.filter((c) => c.startsWith('chown'))).toEqual([])
 })
 
+// A user with no sudo rights, or none without a terminal, saw only
+// "`rm -rf <debs>` exited 1": sudo failed, not the command it named.
+it('a failed step names it as run, sudo included', async () => {
+  const debs = tmp('vx-setup-')
+  const go = setup({
+    debs,
+    platform: 'linux',
+    root: false,
+    restricted: () => false,
+    print: () => {},
+    has: (b) => b === 'apt-get',
+    sh: async (argv) => (argv[0] === 'sudo' ? 1 : 0),
+  })
+  expect(go).rejects.toThrow(`\`sudo rm -rf ${debs}\` exited 1`)
+})
+
 it('installs the kept packages with no index fetch, as root without sudo', async () => {
   const m = machine({ bins: ['apt-get', 'dpkg'], root: true })
   for (const p of KEPT) writeFileSync(path.join(m.debs, `${p}.deb`), '')
